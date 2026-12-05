@@ -359,40 +359,40 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(348, BranchTruth_Plain_BRANCH_IF_TRUE) \
     X(349, BranchTruth_Slot_BRANCH_IF_FALSE) \
     X(350, BranchTruth_Slot_BRANCH_IF_TRUE) \
-    X(351, BranchTruth_Generic) \
-    X(352, BranchNone_Test_L) \
-    X(353, BranchNone_Test) \
-    X(354, BranchTruth_Observed) \
-    X(355, BranchNone_Observed) \
-    X(356, Jump_Direct) \
-    X(357, Jump_Trailing) \
-    X(358, Jump_Poll) \
-    X(359, Jump_Warm) \
-    X(360, Jump_Observed) \
-    X(361, Const_Pool_T) \
-    X(362, Const_Pool) \
-    X(363, Const_Small) \
-    X(364, Const_Common_T) \
-    X(365, Const_Common) \
-    X(366, LocalRead_Bound_TL) \
-    X(367, LocalRead_Bound) \
-    X(368, LocalRead_Checked) \
-    X(369, LocalWrite_Store) \
-    X(370, LocalWrite_Restore) \
-    X(371, SaveLocal_Take) \
-    X(372, LocalDelete_Checked) \
-    X(373, Move_Transfer) \
-    X(374, Move_Copy) \
-    X(375, Rotate_Cycle) \
-    X(376, Retire_Close) \
-    X(377, UNKNOWN_OPCODE) \
-    X(378, UNKNOWN_OPCODE) \
-    X(379, UNKNOWN_OPCODE) \
-    X(380, UNKNOWN_OPCODE) \
-    X(381, UNKNOWN_OPCODE) \
-    X(382, UNKNOWN_OPCODE) \
-    X(383, UNKNOWN_OPCODE) \
-    X(384, UNKNOWN_OPCODE) \
+    X(351, BranchTruth_KeepBool) \
+    X(352, BranchTruth_KeepInt) \
+    X(353, BranchTruth_KeepFloat) \
+    X(354, BranchTruth_KeepList) \
+    X(355, BranchTruth_KeepNone) \
+    X(356, BranchTruth_KeepStr) \
+    X(357, BranchTruth_KeepPlain) \
+    X(358, BranchTruth_KeepSlot) \
+    X(359, BranchTruth_Generic) \
+    X(360, BranchNone_Test_L) \
+    X(361, BranchNone_Test) \
+    X(362, BranchTruth_Observed) \
+    X(363, BranchNone_Observed) \
+    X(364, Jump_Direct) \
+    X(365, Jump_Trailing) \
+    X(366, Jump_Poll) \
+    X(367, Jump_Warm) \
+    X(368, Jump_Observed) \
+    X(369, Const_Pool_T) \
+    X(370, Const_Pool) \
+    X(371, Const_Small) \
+    X(372, Const_Common_T) \
+    X(373, Const_Common) \
+    X(374, LocalRead_Bound_TL) \
+    X(375, LocalRead_Bound) \
+    X(376, LocalRead_Checked) \
+    X(377, LocalWrite_Store) \
+    X(378, LocalWrite_Restore) \
+    X(379, SaveLocal_Take) \
+    X(380, LocalDelete_Checked) \
+    X(381, Move_Transfer) \
+    X(382, Move_Copy) \
+    X(383, Rotate_Cycle) \
+    X(384, Retire_Close) \
     X(385, UNKNOWN_OPCODE) \
     X(386, UNKNOWN_OPCODE) \
     X(387, UNKNOWN_OPCODE) \
@@ -874,40 +874,40 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(348, BranchTruth_Plain_BRANCH_IF_TRUE) \
     X(349, BranchTruth_Slot_BRANCH_IF_FALSE) \
     X(350, BranchTruth_Slot_BRANCH_IF_TRUE) \
-    X(351, BranchTruth_Generic) \
-    X(352, BranchNone_Test_L) \
-    X(353, BranchNone_Test) \
-    X(354, BranchTruth_Observed) \
-    X(355, BranchNone_Observed) \
-    X(356, Jump_Direct) \
-    X(357, Jump_Trailing) \
-    X(358, Jump_Poll) \
-    X(359, Jump_Warm) \
-    X(360, Jump_Observed) \
-    X(361, Const_Pool_T) \
-    X(362, Const_Pool) \
-    X(363, Const_Small) \
-    X(364, Const_Common_T) \
-    X(365, Const_Common) \
-    X(366, LocalRead_Bound_TL) \
-    X(367, LocalRead_Bound) \
-    X(368, LocalRead_Checked) \
-    X(369, LocalWrite_Store) \
-    X(370, LocalWrite_Restore) \
-    X(371, SaveLocal_Take) \
-    X(372, LocalDelete_Checked) \
-    X(373, Move_Transfer) \
-    X(374, Move_Copy) \
-    X(375, Rotate_Cycle) \
-    X(376, Retire_Close) \
-    X(377, UNKNOWN_OPCODE) \
-    X(378, UNKNOWN_OPCODE) \
-    X(379, UNKNOWN_OPCODE) \
-    X(380, UNKNOWN_OPCODE) \
-    X(381, UNKNOWN_OPCODE) \
-    X(382, UNKNOWN_OPCODE) \
-    X(383, UNKNOWN_OPCODE) \
-    X(384, UNKNOWN_OPCODE) \
+    X(351, BranchTruth_KeepBool) \
+    X(352, BranchTruth_KeepInt) \
+    X(353, BranchTruth_KeepFloat) \
+    X(354, BranchTruth_KeepList) \
+    X(355, BranchTruth_KeepNone) \
+    X(356, BranchTruth_KeepStr) \
+    X(357, BranchTruth_KeepPlain) \
+    X(358, BranchTruth_KeepSlot) \
+    X(359, BranchTruth_Generic) \
+    X(360, BranchNone_Test_L) \
+    X(361, BranchNone_Test) \
+    X(362, BranchTruth_Observed) \
+    X(363, BranchNone_Observed) \
+    X(364, Jump_Direct) \
+    X(365, Jump_Trailing) \
+    X(366, Jump_Poll) \
+    X(367, Jump_Warm) \
+    X(368, Jump_Observed) \
+    X(369, Const_Pool_T) \
+    X(370, Const_Pool) \
+    X(371, Const_Small) \
+    X(372, Const_Common_T) \
+    X(373, Const_Common) \
+    X(374, LocalRead_Bound_TL) \
+    X(375, LocalRead_Bound) \
+    X(376, LocalRead_Checked) \
+    X(377, LocalWrite_Store) \
+    X(378, LocalWrite_Restore) \
+    X(379, SaveLocal_Take) \
+    X(380, LocalDelete_Checked) \
+    X(381, Move_Transfer) \
+    X(382, Move_Copy) \
+    X(383, Rotate_Cycle) \
+    X(384, Retire_Close) \
     X(385, UNKNOWN_OPCODE) \
     X(386, UNKNOWN_OPCODE) \
     X(387, UNKNOWN_OPCODE) \
@@ -1244,6 +1244,14 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(BranchTruth_Plain_BRANCH_IF_TRUE) \
     X(BranchTruth_Slot_BRANCH_IF_FALSE) \
     X(BranchTruth_Slot_BRANCH_IF_TRUE) \
+    X(BranchTruth_KeepBool) \
+    X(BranchTruth_KeepInt) \
+    X(BranchTruth_KeepFloat) \
+    X(BranchTruth_KeepList) \
+    X(BranchTruth_KeepNone) \
+    X(BranchTruth_KeepStr) \
+    X(BranchTruth_KeepPlain) \
+    X(BranchTruth_KeepSlot) \
     X(BranchTruth_Observed) \
     X(Jump_Direct) \
     X(Jump_Trailing) \

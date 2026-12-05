@@ -677,6 +677,92 @@ logged_type_test(compiler *c, _PyTraceRef cond)
     return f->type == (uintptr_t)const_value(c, eq.b);
 }
 
+/* The Python type of a logged or constant value operand, or NULL */
+static PyTypeObject *
+logged_pytype(compiler *c, _PyTraceRef r)
+{
+    const _PyTraceFact *f = logged_fact_of(c, r);
+    if (f != NULL) {
+        if (f->type != 0) {
+            return (PyTypeObject *)f->type;
+        }
+        if (f->tag == _PyTrace_TAG_INT) {
+            return &PyLong_Type;
+        }
+        if (f->tag == _PyTrace_TAG_FLOAT) {
+            return &PyFloat_Type;
+        }
+    }
+    if (is_const(c, r) && c->ir->ins[r].rep == _PyTRACE_REP_WORD) {
+        uint64_t bits = (uint64_t)const_value(c, r);
+        if (bits != 0) {
+            return PyValue_TYPE((PyValue){bits});
+        }
+    }
+    return NULL;
+}
+
+/* Decide builtins.Isinstance's subtype tests on the logged operand type and a
+ * constant class so a false isinstance follows ^NotSub -> ^False instead of
+ * blindly settling to the hot ^True edge (which emits a doomed guard and makes
+ * a following BranchTruth fold to the wrong exit). */
+static int
+logged_isinstance_test(compiler *c, _PyTraceRef cond)
+{
+    const _PyTraceIns *ins = &c->ir->ins[cond];
+    if (ins->op == _PyTRACE_OP_builtins_IsInstanceOf) {
+        _PyTraceV_builtins_IsInstanceOf v = _PyTraceV_builtins_IsInstanceOf_of(c->ir, cond);
+        PyTypeObject *xtp = logged_pytype(c, v.x);
+        if (xtp != NULL && is_const(c, v.t)) {
+            PyTypeObject *ctp = (PyTypeObject *)(uintptr_t)const_value(c, v.t);
+            if (ctp != NULL && PyType_Check(ctp)) {
+                return PyType_IsSubtype(xtp, ctp) ? 1 : 0;
+            }
+        }
+        return -1;
+    }
+    if (ins->op == _PyTRACE_OP_builtins_IsInstanceOfAny) {
+        _PyTraceV_builtins_IsInstanceOfAny v = _PyTraceV_builtins_IsInstanceOfAny_of(c->ir, cond);
+        PyTypeObject *xtp = logged_pytype(c, v.x);
+        if (xtp != NULL && is_const(c, v.t)) {
+            PyObject *tup = (PyObject *)(uintptr_t)const_value(c, v.t);
+            if (tup != NULL && PyTuple_CheckExact(tup)) {
+                Py_ssize_t n = Py_SIZE(tup);
+                const PyValue *items = _PyTuple_ITEMS((const PyTupleObject *)tup);
+                for (Py_ssize_t i = 0; i < n; i++) {
+                    PyValueBorrow iv = PyValue_Borrow(items[i]);
+                    if (!PyValue_IsObject(iv)) {
+                        return -1;
+                    }
+                    PyObject *item = PyValue_AsKnownObjectBorrow(iv);
+                    if (!PyType_Check(item)) {
+                        return -1;
+                    }
+                    if (xtp == (PyTypeObject *)item ||
+                        PyType_IsSubtype(xtp, (PyTypeObject *)item)) {
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+        }
+        return -1;
+    }
+    if (ins->op == _PyTRACE_OP_builtins_IsTypeOf) {
+        _PyTraceV_builtins_IsTypeOf v = _PyTraceV_builtins_IsTypeOf_of(c->ir, cond);
+        PyTypeObject *xtp = logged_pytype(c, v.x);
+        if (xtp != NULL && is_const(c, v.c)) {
+            PyValue cv = {(uint64_t)const_value(c, v.c)};
+            if (PyValue_IsObject(cv)) {
+                return (PyObject *)xtp == PyValue_AsKnownObjectBorrow(cv) ? 1 : 0;
+            }
+            return 0;
+        }
+        return -1;
+    }
+    return -1;
+}
+
 /* A test row's result on the logged operands (jit.md 3.2): 0 when a
  * logged fact fails one of its test facts, which are necessary for true; 1
  * when every one holds and the row is declared `decides`, so they are
@@ -817,7 +903,13 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
         chosen = t < 0 ? -1 : !t;
     }
     else if (chosen < 0) {
-        chosen = settle(c, op->aux, 2);
+        int t = logged_isinstance_test(c, cond);
+        if (t >= 0) {
+            chosen = !t;
+        }
+        else {
+            chosen = settle(c, op->aux, 2);
+        }
     }
     if (chosen < 0) {
         return refuse(c, "the case edge at block %u is not settled by the log",

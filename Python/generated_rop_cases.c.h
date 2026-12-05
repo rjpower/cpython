@@ -14972,7 +14972,6 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    bool adapt_before_use_branch_truth3_branch_keeps;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     int ret1;
@@ -14980,15 +14979,18 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     PyValueBorrow adapt_before_use_branch_truth3_v_v;
     PyValueBorrow adapt_before_use_branch_truth3_v_v1;
     bool adapt_before_use_branch_truth3_exact_bool;
-    int adapt_before_use_branch_truth3_c_bool;
+    bool adapt_before_use_branch_truth3_bk_bool;
+    int adapt_before_use_branch_truth3_c_keep_bool;
     int ret2;
     PyValueBorrow adapt_before_use_branch_truth3_v_v2;
     bool adapt_before_use_branch_truth3_exact_int;
-    int adapt_before_use_branch_truth3_c_int;
+    bool adapt_before_use_branch_truth3_bk_int;
+    int adapt_before_use_branch_truth3_c_keep_int;
     int ret3;
     PyValueBorrow adapt_before_use_branch_truth3_v_vf;
     bool adapt_before_use_branch_truth3_inline_float;
-    int adapt_before_use_branch_truth3_c_float;
+    bool adapt_before_use_branch_truth3_bk_float;
+    int adapt_before_use_branch_truth3_c_keep_float;
     int ret4;
     PyValueBorrow adapt_before_use_branch_truth3_v_v3;
     bool exact_list5_is_object;
@@ -14996,11 +14998,13 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     PyTypeObject * exact_list5_type;
     PyTypeObject * exact_list5_of;
     bool exact_list5_exact;
-    int adapt_before_use_branch_truth3_c_list;
+    bool adapt_before_use_branch_truth3_bk_list;
+    int adapt_before_use_branch_truth3_c_keep_list;
     int ret5;
     PyValueBorrow adapt_before_use_branch_truth3_v_v4;
     bool adapt_before_use_branch_truth3_exact_none;
-    int adapt_before_use_branch_truth3_c_none;
+    bool adapt_before_use_branch_truth3_bk_none;
+    int adapt_before_use_branch_truth3_c_keep_none;
     int ret6;
     PyValueBorrow adapt_before_use_branch_truth3_v_v5;
     bool exact_str4_is_object;
@@ -15008,17 +15012,36 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     PyTypeObject * exact_str4_type;
     PyTypeObject * exact_str4_of;
     bool exact_str4_exact;
-    int adapt_before_use_branch_truth3_c_str;
+    bool adapt_before_use_branch_truth3_bk_str;
+    int adapt_before_use_branch_truth3_c_keep_str;
     int ret7;
     PyValueBorrow adapt_before_use_branch_truth3_v_v6;
     bool adapt_before_use_branch_truth3_is_object;
     PyValueBorrow adapt_before_use_branch_truth3_v_v7;
-    int adapt_before_use_branch_truth3_c_plain;
+    bool adapt_before_use_branch_truth3_bk_plain;
+    int adapt_before_use_branch_truth3_c_keep_plain;
     int ret8;
     PyValueBorrow adapt_before_use_branch_truth3_v_v8;
-    int adapt_before_use_branch_truth3_c_slot;
+    bool adapt_before_use_branch_truth3_bk_slot;
+    int adapt_before_use_branch_truth3_c_keep_slot;
     int ret9;
-    _PyRopSrcs srcs10;
+    int adapt_before_use_branch_truth3_c_slot;
+    int ret10;
+    int adapt_before_use_branch_truth3_c_plain;
+    int ret11;
+    int adapt_before_use_branch_truth3_c_str;
+    int ret12;
+    int adapt_before_use_branch_truth3_c_none;
+    int ret13;
+    int adapt_before_use_branch_truth3_c_list;
+    int ret14;
+    int adapt_before_use_branch_truth3_c_float;
+    int ret15;
+    int adapt_before_use_branch_truth3_c_int;
+    int ret16;
+    int adapt_before_use_branch_truth3_c_bool;
+    int ret17;
+    _PyRopSrcs srcs18;
     bool branch_taken1_inverse;
     PyValue own_value = PyValue_NULL;
     bool hit;
@@ -15085,8 +15108,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_TryInt;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickBool:
-    adapt_before_use_branch_truth3_c_bool = _PyRop_Members_BranchTruth_Bool[(uint32_t)IR_C(ir_word)];
-    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_bool));
+    adapt_before_use_branch_truth3_bk_bool = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
+    if (adapt_before_use_branch_truth3_bk_bool) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepBool;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropBool;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepBool:
+    adapt_before_use_branch_truth3_c_keep_bool = ROP_HANDLER_BranchTruth_KeepBool;
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_keep_bool));
     if (ret2 == 0) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
     }
@@ -15104,8 +15133,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_TryFloat;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickInt:
-    adapt_before_use_branch_truth3_c_int = _PyRop_Members_BranchTruth_Int[(uint32_t)IR_C(ir_word)];
-    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_int));
+    adapt_before_use_branch_truth3_bk_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
+    if (adapt_before_use_branch_truth3_bk_int) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepInt;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropInt;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepInt:
+    adapt_before_use_branch_truth3_c_keep_int = ROP_HANDLER_BranchTruth_KeepInt;
+    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_keep_int));
     if (Py_UNLIKELY(ret3 > 0)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
     }
@@ -15121,8 +15156,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_TryList;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickFloat:
-    adapt_before_use_branch_truth3_c_float = _PyRop_Members_BranchTruth_Float[(uint32_t)IR_C(ir_word)];
-    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_float));
+    adapt_before_use_branch_truth3_bk_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
+    if (adapt_before_use_branch_truth3_bk_float) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepFloat;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropFloat;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepFloat:
+    adapt_before_use_branch_truth3_c_keep_float = ROP_HANDLER_BranchTruth_KeepFloat;
+    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_keep_float));
     if (Py_UNLIKELY(ret4 > 0)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
     }
@@ -15149,8 +15190,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_TryNone;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickList:
-    adapt_before_use_branch_truth3_c_list = _PyRop_Members_BranchTruth_List[(uint32_t)IR_C(ir_word)];
-    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_list));
+    adapt_before_use_branch_truth3_bk_list = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
+    if (adapt_before_use_branch_truth3_bk_list) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepList;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropList;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepList:
+    adapt_before_use_branch_truth3_c_keep_list = ROP_HANDLER_BranchTruth_KeepList;
+    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_keep_list));
     if (Py_UNLIKELY(ret5 > 0)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
     }
@@ -15169,8 +15216,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_TryStr;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickNone:
-    adapt_before_use_branch_truth3_c_none = _PyRop_Members_BranchTruth_None[(uint32_t)IR_C(ir_word)];
-    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_none));
+    adapt_before_use_branch_truth3_bk_none = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
+    if (adapt_before_use_branch_truth3_bk_none) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepNone;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropNone;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepNone:
+    adapt_before_use_branch_truth3_c_keep_none = ROP_HANDLER_BranchTruth_KeepNone;
+    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_keep_none));
     if (Py_UNLIKELY(ret6 > 0)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
     }
@@ -15197,8 +15250,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_TryObject;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickStr:
-    adapt_before_use_branch_truth3_c_str = _PyRop_Members_BranchTruth_Str[(uint32_t)IR_C(ir_word)];
-    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_str));
+    adapt_before_use_branch_truth3_bk_str = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
+    if (adapt_before_use_branch_truth3_bk_str) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepStr;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropStr;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepStr:
+    adapt_before_use_branch_truth3_c_keep_str = ROP_HANDLER_BranchTruth_KeepStr;
+    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_keep_str));
     if (Py_UNLIKELY(ret7 > 0)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
     }
@@ -15221,8 +15280,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ValidatePlain", _PyRop_ValidatePlain(((_PyFbUnary *)IR_FB(IR_B(ir_word))), adapt_before_use_branch_truth3_v_v7))) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_TrySlot;
     }
-    adapt_before_use_branch_truth3_c_plain = _PyRop_Members_BranchTruth_Plain[(uint32_t)IR_C(ir_word)];
-    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_plain));
+    adapt_before_use_branch_truth3_bk_plain = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
+    if (adapt_before_use_branch_truth3_bk_plain) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepPlain;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropPlain;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepPlain:
+    adapt_before_use_branch_truth3_c_keep_plain = ROP_HANDLER_BranchTruth_KeepPlain;
+    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_keep_plain));
     if (Py_UNLIKELY(ret8 > 0)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
     }
@@ -15235,8 +15300,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ValidateSlot", _PyRop_ValidateSlot(((_PyFbUnary *)IR_FB(IR_B(ir_word))), adapt_before_use_branch_truth3_v_v8))) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Backoff;
     }
-    adapt_before_use_branch_truth3_c_slot = _PyRop_Members_BranchTruth_Slot[(uint32_t)IR_C(ir_word)];
-    ret9 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_slot));
+    adapt_before_use_branch_truth3_bk_slot = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
+    if (adapt_before_use_branch_truth3_bk_slot) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepSlot;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropSlot;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickKeepSlot:
+    adapt_before_use_branch_truth3_c_keep_slot = ROP_HANDLER_BranchTruth_KeepSlot;
+    ret9 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_keep_slot));
     if (Py_UNLIKELY(ret9 > 0)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
     }
@@ -15247,6 +15318,86 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample) {
     rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Backoff:
     _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Backoff", _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h));
     goto rop_BranchTruth_Generic_Run;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropSlot:
+    adapt_before_use_branch_truth3_c_slot = _PyRop_Members_BranchTruth_Slot[(uint32_t)IR_C(ir_word)];
+    ret10 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_slot));
+    if (Py_UNLIKELY(ret10 > 0)) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
+    }
+    if (ret10 == 0) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropPlain:
+    adapt_before_use_branch_truth3_c_plain = _PyRop_Members_BranchTruth_Plain[(uint32_t)IR_C(ir_word)];
+    ret11 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_plain));
+    if (Py_UNLIKELY(ret11 > 0)) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
+    }
+    if (ret11 == 0) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropStr:
+    adapt_before_use_branch_truth3_c_str = _PyRop_Members_BranchTruth_Str[(uint32_t)IR_C(ir_word)];
+    ret12 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_str));
+    if (Py_UNLIKELY(ret12 > 0)) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
+    }
+    if (ret12 == 0) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropNone:
+    adapt_before_use_branch_truth3_c_none = _PyRop_Members_BranchTruth_None[(uint32_t)IR_C(ir_word)];
+    ret13 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_none));
+    if (Py_UNLIKELY(ret13 > 0)) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
+    }
+    if (ret13 == 0) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropList:
+    adapt_before_use_branch_truth3_c_list = _PyRop_Members_BranchTruth_List[(uint32_t)IR_C(ir_word)];
+    ret14 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_list));
+    if (Py_UNLIKELY(ret14 > 0)) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
+    }
+    if (ret14 == 0) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropFloat:
+    adapt_before_use_branch_truth3_c_float = _PyRop_Members_BranchTruth_Float[(uint32_t)IR_C(ir_word)];
+    ret15 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_float));
+    if (Py_UNLIKELY(ret15 > 0)) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
+    }
+    if (ret15 == 0) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropInt:
+    adapt_before_use_branch_truth3_c_int = _PyRop_Members_BranchTruth_Int[(uint32_t)IR_C(ir_word)];
+    ret16 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_int));
+    if (Py_UNLIKELY(ret16 > 0)) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
+    }
+    if (ret16 == 0) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    rop_BranchTruth_Generic_adapt_before_use_branch_truth3_PickDropBool:
+    adapt_before_use_branch_truth3_c_bool = _PyRop_Members_BranchTruth_Bool[(uint32_t)IR_C(ir_word)];
+    ret17 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h, adapt_before_use_branch_truth3_c_bool));
+    if (Py_UNLIKELY(ret17 > 0)) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Changed;
+    }
+    if (ret17 == 0) {
+        goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+    }
+    goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
     rop_BranchTruth_Generic_truth_at_origin2_Failed:
     IR_OUTLINE_GOTO(Cold_BranchTruth_Generic_truth_at_origin2_Failed);
     rop_BranchTruth_Generic_truth_at_origin2_No:
@@ -15289,7 +15440,6 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin2_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    bool adapt_before_use_branch_truth3_branch_keeps;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     int ret1;
@@ -15297,15 +15447,18 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin2_Failed) {
     PyValueBorrow adapt_before_use_branch_truth3_v_v;
     PyValueBorrow adapt_before_use_branch_truth3_v_v1;
     bool adapt_before_use_branch_truth3_exact_bool;
-    int adapt_before_use_branch_truth3_c_bool;
+    bool adapt_before_use_branch_truth3_bk_bool;
+    int adapt_before_use_branch_truth3_c_keep_bool;
     int ret2;
     PyValueBorrow adapt_before_use_branch_truth3_v_v2;
     bool adapt_before_use_branch_truth3_exact_int;
-    int adapt_before_use_branch_truth3_c_int;
+    bool adapt_before_use_branch_truth3_bk_int;
+    int adapt_before_use_branch_truth3_c_keep_int;
     int ret3;
     PyValueBorrow adapt_before_use_branch_truth3_v_vf;
     bool adapt_before_use_branch_truth3_inline_float;
-    int adapt_before_use_branch_truth3_c_float;
+    bool adapt_before_use_branch_truth3_bk_float;
+    int adapt_before_use_branch_truth3_c_keep_float;
     int ret4;
     PyValueBorrow adapt_before_use_branch_truth3_v_v3;
     bool exact_list5_is_object;
@@ -15313,11 +15466,13 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin2_Failed) {
     PyTypeObject * exact_list5_type;
     PyTypeObject * exact_list5_of;
     bool exact_list5_exact;
-    int adapt_before_use_branch_truth3_c_list;
+    bool adapt_before_use_branch_truth3_bk_list;
+    int adapt_before_use_branch_truth3_c_keep_list;
     int ret5;
     PyValueBorrow adapt_before_use_branch_truth3_v_v4;
     bool adapt_before_use_branch_truth3_exact_none;
-    int adapt_before_use_branch_truth3_c_none;
+    bool adapt_before_use_branch_truth3_bk_none;
+    int adapt_before_use_branch_truth3_c_keep_none;
     int ret6;
     PyValueBorrow adapt_before_use_branch_truth3_v_v5;
     bool exact_str4_is_object;
@@ -15325,17 +15480,36 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin2_Failed) {
     PyTypeObject * exact_str4_type;
     PyTypeObject * exact_str4_of;
     bool exact_str4_exact;
-    int adapt_before_use_branch_truth3_c_str;
+    bool adapt_before_use_branch_truth3_bk_str;
+    int adapt_before_use_branch_truth3_c_keep_str;
     int ret7;
     PyValueBorrow adapt_before_use_branch_truth3_v_v6;
     bool adapt_before_use_branch_truth3_is_object;
     PyValueBorrow adapt_before_use_branch_truth3_v_v7;
-    int adapt_before_use_branch_truth3_c_plain;
+    bool adapt_before_use_branch_truth3_bk_plain;
+    int adapt_before_use_branch_truth3_c_keep_plain;
     int ret8;
     PyValueBorrow adapt_before_use_branch_truth3_v_v8;
-    int adapt_before_use_branch_truth3_c_slot;
+    bool adapt_before_use_branch_truth3_bk_slot;
+    int adapt_before_use_branch_truth3_c_keep_slot;
     int ret9;
-    _PyRopSrcs srcs10;
+    int adapt_before_use_branch_truth3_c_slot;
+    int ret10;
+    int adapt_before_use_branch_truth3_c_plain;
+    int ret11;
+    int adapt_before_use_branch_truth3_c_str;
+    int ret12;
+    int adapt_before_use_branch_truth3_c_none;
+    int ret13;
+    int adapt_before_use_branch_truth3_c_list;
+    int ret14;
+    int adapt_before_use_branch_truth3_c_float;
+    int ret15;
+    int adapt_before_use_branch_truth3_c_int;
+    int ret16;
+    int adapt_before_use_branch_truth3_c_bool;
+    int ret17;
+    _PyRopSrcs srcs18;
     bool branch_taken1_inverse;
     PyValue own_value = PyValue_NULL;
     bool hit;
@@ -15345,8 +15519,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin2_Failed) {
     bool adapt_before_use_branch_truth3_exact_list;
     goto rop_BranchTruth_Generic_truth_at_origin2_Failed;
     rop_BranchTruth_Generic_truth_at_origin2_Failed:
-    srcs10 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
-    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs10));
+    srcs18 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs18));
     PROCESS_ERROR_AT(RAISE, 31, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin2_Failed)
@@ -15361,7 +15535,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin2_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Generic);
-            bool adapt_before_use_branch_truth3_branch_keeps;
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             int ret1;
@@ -15369,15 +15542,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin2_Failed)
             PyValueBorrow adapt_before_use_branch_truth3_v_v;
             PyValueBorrow adapt_before_use_branch_truth3_v_v1;
             bool adapt_before_use_branch_truth3_exact_bool;
-            int adapt_before_use_branch_truth3_c_bool;
+            bool adapt_before_use_branch_truth3_bk_bool;
+            int adapt_before_use_branch_truth3_c_keep_bool;
             int ret2;
             PyValueBorrow adapt_before_use_branch_truth3_v_v2;
             bool adapt_before_use_branch_truth3_exact_int;
-            int adapt_before_use_branch_truth3_c_int;
+            bool adapt_before_use_branch_truth3_bk_int;
+            int adapt_before_use_branch_truth3_c_keep_int;
             int ret3;
             PyValueBorrow adapt_before_use_branch_truth3_v_vf;
             bool adapt_before_use_branch_truth3_inline_float;
-            int adapt_before_use_branch_truth3_c_float;
+            bool adapt_before_use_branch_truth3_bk_float;
+            int adapt_before_use_branch_truth3_c_keep_float;
             int ret4;
             PyValueBorrow adapt_before_use_branch_truth3_v_v3;
             bool exact_list5_is_object;
@@ -15385,11 +15561,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin2_Failed)
             PyTypeObject * exact_list5_type;
             PyTypeObject * exact_list5_of;
             bool exact_list5_exact;
-            int adapt_before_use_branch_truth3_c_list;
+            bool adapt_before_use_branch_truth3_bk_list;
+            int adapt_before_use_branch_truth3_c_keep_list;
             int ret5;
             PyValueBorrow adapt_before_use_branch_truth3_v_v4;
             bool adapt_before_use_branch_truth3_exact_none;
-            int adapt_before_use_branch_truth3_c_none;
+            bool adapt_before_use_branch_truth3_bk_none;
+            int adapt_before_use_branch_truth3_c_keep_none;
             int ret6;
             PyValueBorrow adapt_before_use_branch_truth3_v_v5;
             bool exact_str4_is_object;
@@ -15397,17 +15575,36 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin2_Failed)
             PyTypeObject * exact_str4_type;
             PyTypeObject * exact_str4_of;
             bool exact_str4_exact;
-            int adapt_before_use_branch_truth3_c_str;
+            bool adapt_before_use_branch_truth3_bk_str;
+            int adapt_before_use_branch_truth3_c_keep_str;
             int ret7;
             PyValueBorrow adapt_before_use_branch_truth3_v_v6;
             bool adapt_before_use_branch_truth3_is_object;
             PyValueBorrow adapt_before_use_branch_truth3_v_v7;
-            int adapt_before_use_branch_truth3_c_plain;
+            bool adapt_before_use_branch_truth3_bk_plain;
+            int adapt_before_use_branch_truth3_c_keep_plain;
             int ret8;
             PyValueBorrow adapt_before_use_branch_truth3_v_v8;
-            int adapt_before_use_branch_truth3_c_slot;
+            bool adapt_before_use_branch_truth3_bk_slot;
+            int adapt_before_use_branch_truth3_c_keep_slot;
             int ret9;
-            _PyRopSrcs srcs10;
+            int adapt_before_use_branch_truth3_c_slot;
+            int ret10;
+            int adapt_before_use_branch_truth3_c_plain;
+            int ret11;
+            int adapt_before_use_branch_truth3_c_str;
+            int ret12;
+            int adapt_before_use_branch_truth3_c_none;
+            int ret13;
+            int adapt_before_use_branch_truth3_c_list;
+            int ret14;
+            int adapt_before_use_branch_truth3_c_float;
+            int ret15;
+            int adapt_before_use_branch_truth3_c_int;
+            int ret16;
+            int adapt_before_use_branch_truth3_c_bool;
+            int ret17;
+            _PyRopSrcs srcs18;
             bool branch_taken1_inverse;
             PyValue own_value = PyValue_NULL;
             bool hit;
@@ -15415,12 +15612,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin2_Failed)
             bool truth_at_origin2_hit;
             bool adapt_before_use_branch_truth3_exact_str;
             bool adapt_before_use_branch_truth3_exact_list;
-            adapt_before_use_branch_truth3_branch_keeps = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)IR_C(ir_word)));
-            if (adapt_before_use_branch_truth3_branch_keeps) {
-                goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
+            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h)))) {
+                goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample;
             }
-            goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Tick;
-            rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_Extern(0, "val.ValueTruth", _PyRop_ValueTruth(a0));
@@ -15467,10 +15661,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin2_Failed)
             goto rop_BranchTruth_Generic_Dropped;
             rop_BranchTruth_Generic_Kept:
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Tick:
-            if (_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h))) {
-                goto rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Run;
-            }
+            rop_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample:
             IR_OUTLINE_GOTO(Cold_BranchTruth_Generic_adapt_before_use_branch_truth3_Sample);
             rop_BranchTruth_Generic_truth_at_origin2_Failed:
             IR_OUTLINE_GOTO(Cold_BranchTruth_Generic_truth_at_origin2_Failed);
@@ -47980,6 +48171,810 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_DISPATCH();
+        }
+
+        TARGET(BranchTruth_KeepBool) {
+            // BranchTruth.KeepBool (inline)
+            int opcode = ROP_HANDLER_BranchTruth_KeepBool;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_KeepBool);
+            PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow v;
+            bool exact_bool;
+            bool bool_is_true;
+            bool branch_taken1_inverse;
+            bool hit;
+            bool branch_taken;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            exact_bool = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactBool", PyValue_BoolCheck(v));
+            if (Py_UNLIKELY(!(exact_bool))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            bool_is_true = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BoolIsTrue", PyValue_IsTrue(v));
+            hit = bool_is_true;
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_IF_TRUE:
+                    goto rop_BranchTruth_KeepBool_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepBool_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepBool_branch_taken1_Inverse;
+                default:
+                    goto rop_BranchTruth_KeepBool_branch_taken1_Inverse;
+            }
+            rop_BranchTruth_KeepBool_branch_taken1_Same:
+            branch_taken = hit;
+            rop_BranchTruth_KeepBool_branch_taken1_rest:
+            if (branch_taken) {
+                goto rop_BranchTruth_KeepBool_Taken;
+            }
+            goto rop_BranchTruth_KeepBool_Fall;
+            rop_BranchTruth_KeepBool_Taken:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE:
+                    goto rop_BranchTruth_KeepBool_Kept;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepBool_Kept;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepBool_Dropped;
+                default:
+                    goto rop_BranchTruth_KeepBool_Dropped;
+            }
+            rop_BranchTruth_KeepBool_Kept:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepBool_branch_taken1_Inverse:
+            branch_taken1_inverse = (hit == false);
+            branch_taken = branch_taken1_inverse;
+            goto rop_BranchTruth_KeepBool_branch_taken1_rest;
+            rop_BranchTruth_KeepBool_Fall:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                IR_HOME_WRITE(home_value, A, 0, PyValue_NULL);
+            }
+            DISPATCH();
+            rop_BranchTruth_KeepBool_Dropped:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                IR_HOME_WRITE(home_value, A, 0, PyValue_NULL);
+            }
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+        TARGET(BranchTruth_KeepInt) {
+            // BranchTruth.KeepInt (inline)
+            int opcode = ROP_HANDLER_BranchTruth_KeepInt;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_KeepInt);
+            PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow v;
+            bool inline_int;
+            int64_t s;
+            bool nonzero;
+            bool exact_int;
+            bool int_nonzero;
+            bool branch_taken1_inverse;
+            PyValue own_value = PyValue_NULL;
+            bool hit;
+            bool branch_taken;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            inline_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(v, v));
+            if (inline_int) {
+                goto rop_BranchTruth_KeepInt_Inline;
+            }
+            goto rop_BranchTruth_KeepInt_Boxed;
+            rop_BranchTruth_KeepInt_Inline:
+            s = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntScaled", _PyValue_IntScaled(v));
+            nonzero = (s != 0);
+            hit = nonzero;
+            rop_BranchTruth_KeepInt_Test:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_IF_TRUE:
+                    goto rop_BranchTruth_KeepInt_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepInt_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepInt_branch_taken1_Inverse;
+                default:
+                    goto rop_BranchTruth_KeepInt_branch_taken1_Inverse;
+            }
+            rop_BranchTruth_KeepInt_branch_taken1_Same:
+            branch_taken = hit;
+            rop_BranchTruth_KeepInt_branch_taken1_rest:
+            if (branch_taken) {
+                goto rop_BranchTruth_KeepInt_Taken;
+            }
+            goto rop_BranchTruth_KeepInt_Fall;
+            rop_BranchTruth_KeepInt_Taken:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE:
+                    goto rop_BranchTruth_KeepInt_Kept;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepInt_Kept;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepInt_Dropped;
+                default:
+                    goto rop_BranchTruth_KeepInt_Dropped;
+            }
+            rop_BranchTruth_KeepInt_Kept:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepInt_Boxed:
+            exact_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactInt", _PyRop_ExactInt(v));
+            if (Py_UNLIKELY(!(exact_int))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            int_nonzero = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntNonzero", _PyRop_IntNonzero(v));
+            hit = int_nonzero;
+            goto rop_BranchTruth_KeepInt_Test;
+            rop_BranchTruth_KeepInt_branch_taken1_Inverse:
+            branch_taken1_inverse = (hit == false);
+            branch_taken = branch_taken1_inverse;
+            goto rop_BranchTruth_KeepInt_branch_taken1_rest;
+            rop_BranchTruth_KeepInt_Fall:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepInt_Tail0_0);
+            DISPATCH();
+            rop_BranchTruth_KeepInt_Tail0_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_DISPATCH();
+            rop_BranchTruth_KeepInt_Dropped:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepInt_Tail1_0);
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepInt_Tail1_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+        TARGET(BranchTruth_KeepFloat) {
+            // BranchTruth.KeepFloat (inline)
+            int opcode = ROP_HANDLER_BranchTruth_KeepFloat;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_KeepFloat);
+            PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow v;
+            bool inline_float;
+            double d;
+            bool nonzero;
+            bool branch_taken1_inverse;
+            bool branch_taken;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            inline_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(v, v));
+            if (Py_UNLIKELY(!(inline_float))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            d = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(v));
+            nonzero = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.DoubleNonzero", _PyRop_DoubleNonzero(d));
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_IF_TRUE:
+                    goto rop_BranchTruth_KeepFloat_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepFloat_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepFloat_branch_taken1_Inverse;
+                default:
+                    goto rop_BranchTruth_KeepFloat_branch_taken1_Inverse;
+            }
+            rop_BranchTruth_KeepFloat_branch_taken1_Same:
+            branch_taken = nonzero;
+            rop_BranchTruth_KeepFloat_branch_taken1_rest:
+            if (branch_taken) {
+                goto rop_BranchTruth_KeepFloat_Taken;
+            }
+            goto rop_BranchTruth_KeepFloat_Fall;
+            rop_BranchTruth_KeepFloat_Taken:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE:
+                    goto rop_BranchTruth_KeepFloat_Kept;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepFloat_Kept;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepFloat_Dropped;
+                default:
+                    goto rop_BranchTruth_KeepFloat_Dropped;
+            }
+            rop_BranchTruth_KeepFloat_Kept:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepFloat_branch_taken1_Inverse:
+            branch_taken1_inverse = (nonzero == false);
+            branch_taken = branch_taken1_inverse;
+            goto rop_BranchTruth_KeepFloat_branch_taken1_rest;
+            rop_BranchTruth_KeepFloat_Fall:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                IR_HOME_WRITE(home_value, A, 0, PyValue_NULL);
+            }
+            DISPATCH();
+            rop_BranchTruth_KeepFloat_Dropped:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                IR_HOME_WRITE(home_value, A, 0, PyValue_NULL);
+            }
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+        TARGET(BranchTruth_KeepList) {
+            // BranchTruth.KeepList (inline)
+            int opcode = ROP_HANDLER_BranchTruth_KeepList;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_KeepList);
+            PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow v;
+            bool exact_list2_is_object;
+            PyObject * exact_list2_o;
+            PyTypeObject * exact_list2_type;
+            PyTypeObject * exact_list2_of;
+            bool exact_list2_exact;
+            PyListObject * list_nonempty3_l;
+            size_t list_nonempty3_size;
+            bool list_nonempty3_nonempty;
+            bool branch_taken1_inverse;
+            PyValue own_value = PyValue_NULL;
+            bool hit;
+            bool branch_taken;
+            bool exact_list;
+            bool list_nonempty;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            exact_list2_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(v));
+            if (exact_list2_is_object) {
+                goto rop_BranchTruth_KeepList_exact_list2_Object;
+            }
+            goto rop_BranchTruth_KeepList_exact_list2_No;
+            rop_BranchTruth_KeepList_exact_list2_Object:
+            exact_list2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(v));
+            exact_list2_type = ((PyObject *)(exact_list2_o))->ob_type;
+            exact_list2_of = (&PyList_Type);
+            exact_list2_exact = (exact_list2_type == exact_list2_of);
+            exact_list = exact_list2_exact;
+            rop_BranchTruth_KeepList_exact_list2_rest:
+            if (Py_UNLIKELY(!(exact_list))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            list_nonempty3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));
+            list_nonempty3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_nonempty3_l))->ob_base.ob_size);
+            list_nonempty3_nonempty = (list_nonempty3_size != 0);
+            list_nonempty = list_nonempty3_nonempty;
+            hit = list_nonempty;
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_IF_TRUE:
+                    goto rop_BranchTruth_KeepList_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepList_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepList_branch_taken1_Inverse;
+                default:
+                    goto rop_BranchTruth_KeepList_branch_taken1_Inverse;
+            }
+            rop_BranchTruth_KeepList_branch_taken1_Same:
+            branch_taken = hit;
+            rop_BranchTruth_KeepList_branch_taken1_rest:
+            if (branch_taken) {
+                goto rop_BranchTruth_KeepList_Taken;
+            }
+            goto rop_BranchTruth_KeepList_Fall;
+            rop_BranchTruth_KeepList_Taken:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE:
+                    goto rop_BranchTruth_KeepList_Kept;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepList_Kept;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepList_Dropped;
+                default:
+                    goto rop_BranchTruth_KeepList_Dropped;
+            }
+            rop_BranchTruth_KeepList_Kept:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepList_exact_list2_No:
+            exact_list = false;
+            goto rop_BranchTruth_KeepList_exact_list2_rest;
+            rop_BranchTruth_KeepList_branch_taken1_Inverse:
+            branch_taken1_inverse = (hit == false);
+            branch_taken = branch_taken1_inverse;
+            goto rop_BranchTruth_KeepList_branch_taken1_rest;
+            rop_BranchTruth_KeepList_Fall:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepList_Tail0_0);
+            DISPATCH();
+            rop_BranchTruth_KeepList_Tail0_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_DISPATCH();
+            rop_BranchTruth_KeepList_Dropped:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepList_Tail1_0);
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepList_Tail1_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+        TARGET(BranchTruth_KeepNone) {
+            // BranchTruth.KeepNone (inline)
+            int opcode = ROP_HANDLER_BranchTruth_KeepNone;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_KeepNone);
+            PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow v;
+            bool exact_none;
+            bool branch_taken1_inverse;
+            bool hit;
+            bool branch_taken;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            exact_none = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactNone", PyValue_IsNone(v));
+            if (Py_UNLIKELY(!(exact_none))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            hit = false;
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_IF_TRUE:
+                    goto rop_BranchTruth_KeepNone_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepNone_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepNone_branch_taken1_Inverse;
+                default:
+                    goto rop_BranchTruth_KeepNone_branch_taken1_Inverse;
+            }
+            rop_BranchTruth_KeepNone_branch_taken1_Same:
+            branch_taken = hit;
+            rop_BranchTruth_KeepNone_branch_taken1_rest:
+            if (branch_taken) {
+                goto rop_BranchTruth_KeepNone_Taken;
+            }
+            goto rop_BranchTruth_KeepNone_Fall;
+            rop_BranchTruth_KeepNone_Taken:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE:
+                    goto rop_BranchTruth_KeepNone_Kept;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepNone_Kept;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepNone_Dropped;
+                default:
+                    goto rop_BranchTruth_KeepNone_Dropped;
+            }
+            rop_BranchTruth_KeepNone_Kept:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepNone_branch_taken1_Inverse:
+            branch_taken1_inverse = (hit == false);
+            branch_taken = branch_taken1_inverse;
+            goto rop_BranchTruth_KeepNone_branch_taken1_rest;
+            rop_BranchTruth_KeepNone_Fall:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                IR_HOME_WRITE(home_value, A, 0, PyValue_NULL);
+            }
+            DISPATCH();
+            rop_BranchTruth_KeepNone_Dropped:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                IR_HOME_WRITE(home_value, A, 0, PyValue_NULL);
+            }
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+        TARGET(BranchTruth_KeepStr) {
+            // BranchTruth.KeepStr (inline)
+            int opcode = ROP_HANDLER_BranchTruth_KeepStr;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_KeepStr);
+            PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow v;
+            bool exact_str2_is_object;
+            PyObject * exact_str2_o;
+            PyTypeObject * exact_str2_type;
+            PyTypeObject * exact_str2_of;
+            bool exact_str2_exact;
+            bool str_nonempty;
+            bool branch_taken1_inverse;
+            PyValue own_value = PyValue_NULL;
+            bool hit;
+            bool branch_taken;
+            bool exact_str;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            exact_str2_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(v));
+            if (exact_str2_is_object) {
+                goto rop_BranchTruth_KeepStr_exact_str2_Object;
+            }
+            goto rop_BranchTruth_KeepStr_exact_str2_No;
+            rop_BranchTruth_KeepStr_exact_str2_Object:
+            exact_str2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(v));
+            exact_str2_type = ((PyObject *)(exact_str2_o))->ob_type;
+            exact_str2_of = (&PyUnicode_Type);
+            exact_str2_exact = (exact_str2_type == exact_str2_of);
+            exact_str = exact_str2_exact;
+            rop_BranchTruth_KeepStr_exact_str2_rest:
+            if (Py_UNLIKELY(!(exact_str))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            str_nonempty = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.StrNonempty", _PyRop_StrNonempty(v));
+            hit = str_nonempty;
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_IF_TRUE:
+                    goto rop_BranchTruth_KeepStr_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepStr_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepStr_branch_taken1_Inverse;
+                default:
+                    goto rop_BranchTruth_KeepStr_branch_taken1_Inverse;
+            }
+            rop_BranchTruth_KeepStr_branch_taken1_Same:
+            branch_taken = hit;
+            rop_BranchTruth_KeepStr_branch_taken1_rest:
+            if (branch_taken) {
+                goto rop_BranchTruth_KeepStr_Taken;
+            }
+            goto rop_BranchTruth_KeepStr_Fall;
+            rop_BranchTruth_KeepStr_Taken:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE:
+                    goto rop_BranchTruth_KeepStr_Kept;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepStr_Kept;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepStr_Dropped;
+                default:
+                    goto rop_BranchTruth_KeepStr_Dropped;
+            }
+            rop_BranchTruth_KeepStr_Kept:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepStr_exact_str2_No:
+            exact_str = false;
+            goto rop_BranchTruth_KeepStr_exact_str2_rest;
+            rop_BranchTruth_KeepStr_branch_taken1_Inverse:
+            branch_taken1_inverse = (hit == false);
+            branch_taken = branch_taken1_inverse;
+            goto rop_BranchTruth_KeepStr_branch_taken1_rest;
+            rop_BranchTruth_KeepStr_Fall:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepStr_Tail0_0);
+            DISPATCH();
+            rop_BranchTruth_KeepStr_Tail0_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_DISPATCH();
+            rop_BranchTruth_KeepStr_Dropped:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepStr_Tail1_0);
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepStr_Tail1_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+        TARGET(BranchTruth_KeepPlain) {
+            // BranchTruth.KeepPlain (inline)
+            int opcode = ROP_HANDLER_BranchTruth_KeepPlain;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_KeepPlain);
+            PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow v;
+            bool none_or_plain2_none;
+            bool not_none;
+            bool none_or_plain2_is_object;
+            PyObject * none_or_plain2_o;
+            uint32_t has_entry_version3_want;
+            bool has_entry_version3_set;
+            PyTypeObject * has_entry_version3_type;
+            uint32_t has_entry_version3_version;
+            bool has_entry_version3_same;
+            PyTypeObject * none_or_plain2_type;
+            uint64_t none_or_plain2_flags;
+            uint64_t none_or_plain2_heap_type_flag;
+            uint64_t none_or_plain2_heap;
+            bool none_or_plain2_is_heap;
+            bool branch_taken1_inverse;
+            PyValue own_value = PyValue_NULL;
+            bool hit;
+            bool branch_taken;
+            bool none_or_plain;
+            bool none_or_plain2_versioned;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            none_or_plain2_none = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactNone", PyValue_IsNone(v));
+            if (none_or_plain2_none) {
+                goto rop_BranchTruth_KeepPlain_none_or_plain2_Yes;
+            }
+            goto rop_BranchTruth_KeepPlain_none_or_plain2_Other;
+            rop_BranchTruth_KeepPlain_none_or_plain2_Yes:
+            none_or_plain = true;
+            rop_BranchTruth_KeepPlain_none_or_plain2_rest:
+            if (Py_UNLIKELY(!(none_or_plain))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            not_none = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NotNone", _PyRop_NotNone(v));
+            hit = not_none;
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_IF_TRUE:
+                    goto rop_BranchTruth_KeepPlain_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepPlain_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepPlain_branch_taken1_Inverse;
+                default:
+                    goto rop_BranchTruth_KeepPlain_branch_taken1_Inverse;
+            }
+            rop_BranchTruth_KeepPlain_branch_taken1_Same:
+            branch_taken = hit;
+            rop_BranchTruth_KeepPlain_branch_taken1_rest:
+            if (branch_taken) {
+                goto rop_BranchTruth_KeepPlain_Taken;
+            }
+            goto rop_BranchTruth_KeepPlain_Fall;
+            rop_BranchTruth_KeepPlain_Taken:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE:
+                    goto rop_BranchTruth_KeepPlain_Kept;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepPlain_Kept;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepPlain_Dropped;
+                default:
+                    goto rop_BranchTruth_KeepPlain_Dropped;
+            }
+            rop_BranchTruth_KeepPlain_Kept:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepPlain_none_or_plain2_Other:
+            none_or_plain2_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(v));
+            if (none_or_plain2_is_object) {
+                goto rop_BranchTruth_KeepPlain_none_or_plain2_Object;
+            }
+            goto rop_BranchTruth_KeepPlain_none_or_plain2_No;
+            rop_BranchTruth_KeepPlain_none_or_plain2_Object:
+            none_or_plain2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(v));
+            has_entry_version3_want = (((_PyFbUnary *)IR_FB(IR_B(ir_word))))->type_version;
+            has_entry_version3_set = (has_entry_version3_want != 0);
+            if (has_entry_version3_set) {
+                goto rop_BranchTruth_KeepPlain_has_entry_version3_Compare;
+            }
+            goto rop_BranchTruth_KeepPlain_has_entry_version3_No;
+            rop_BranchTruth_KeepPlain_has_entry_version3_Compare:
+            has_entry_version3_type = ((PyObject *)(none_or_plain2_o))->ob_type;
+            has_entry_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(has_entry_version3_type))->tp_version_tag);
+            has_entry_version3_same = (has_entry_version3_version == has_entry_version3_want);
+            none_or_plain2_versioned = has_entry_version3_same;
+            rop_BranchTruth_KeepPlain_has_entry_version3_rest:
+            if (none_or_plain2_versioned) {
+                goto rop_BranchTruth_KeepPlain_none_or_plain2_Flags;
+            }
+            goto rop_BranchTruth_KeepPlain_none_or_plain2_No;
+            rop_BranchTruth_KeepPlain_none_or_plain2_Flags:
+            none_or_plain2_type = ((PyObject *)(none_or_plain2_o))->ob_type;
+            none_or_plain2_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(none_or_plain2_type))->tp_flags);
+            none_or_plain2_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            none_or_plain2_heap = ((uint64_t)(none_or_plain2_flags) & (uint64_t)(none_or_plain2_heap_type_flag));
+            none_or_plain2_is_heap = (none_or_plain2_heap != 0);
+            none_or_plain = none_or_plain2_is_heap;
+            goto rop_BranchTruth_KeepPlain_none_or_plain2_rest;
+            rop_BranchTruth_KeepPlain_has_entry_version3_No:
+            none_or_plain2_versioned = false;
+            goto rop_BranchTruth_KeepPlain_has_entry_version3_rest;
+            rop_BranchTruth_KeepPlain_none_or_plain2_No:
+            none_or_plain = false;
+            goto rop_BranchTruth_KeepPlain_none_or_plain2_rest;
+            rop_BranchTruth_KeepPlain_branch_taken1_Inverse:
+            branch_taken1_inverse = (hit == false);
+            branch_taken = branch_taken1_inverse;
+            goto rop_BranchTruth_KeepPlain_branch_taken1_rest;
+            rop_BranchTruth_KeepPlain_Fall:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepPlain_Tail0_0);
+            DISPATCH();
+            rop_BranchTruth_KeepPlain_Tail0_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_DISPATCH();
+            rop_BranchTruth_KeepPlain_Dropped:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepPlain_Tail1_0);
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepPlain_Tail1_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+        TARGET(BranchTruth_KeepSlot) {
+            // BranchTruth.KeepSlot (shared)
+            int opcode = ROP_HANDLER_BranchTruth_KeepSlot;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_KeepSlot);
+            PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow v;
+            bool is_object;
+            bool slot_applies2_is_object;
+            PyObject * slot_applies2_o;
+            uint32_t has_entry_version4_want;
+            bool has_entry_version4_set;
+            PyTypeObject * has_entry_version4_type;
+            uint32_t has_entry_version4_version;
+            bool has_entry_version4_same;
+            bool slot_applies2_none;
+            int ret1;
+            bool slot_applies2_bool;
+            bool slot_applies2_other;
+            _PyRopSrcs srcs2;
+            bool branch_taken1_inverse;
+            PyValue own_value = PyValue_NULL;
+            bool hit;
+            bool branch_taken;
+            bool slot_applies;
+            bool slot_truth_at_origin3_hit;
+            bool slot_applies2_versioned;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(v));
+            if (Py_UNLIKELY(!(is_object))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            slot_applies2_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(v));
+            if (slot_applies2_is_object) {
+                goto rop_BranchTruth_KeepSlot_slot_applies2_Object;
+            }
+            goto rop_BranchTruth_KeepSlot_slot_applies2_No;
+            rop_BranchTruth_KeepSlot_slot_applies2_Object:
+            slot_applies2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(v));
+            has_entry_version4_want = (((_PyFbUnary *)IR_FB(IR_B(ir_word))))->type_version;
+            has_entry_version4_set = (has_entry_version4_want != 0);
+            if (has_entry_version4_set) {
+                goto rop_BranchTruth_KeepSlot_has_entry_version4_Compare;
+            }
+            goto rop_BranchTruth_KeepSlot_has_entry_version4_No;
+            rop_BranchTruth_KeepSlot_has_entry_version4_Compare:
+            has_entry_version4_type = ((PyObject *)(slot_applies2_o))->ob_type;
+            has_entry_version4_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(has_entry_version4_type))->tp_version_tag);
+            has_entry_version4_same = (has_entry_version4_version == has_entry_version4_want);
+            slot_applies2_versioned = has_entry_version4_same;
+            rop_BranchTruth_KeepSlot_has_entry_version4_rest:
+            if (slot_applies2_versioned) {
+                goto rop_BranchTruth_KeepSlot_slot_applies2_NotNone;
+            }
+            goto rop_BranchTruth_KeepSlot_slot_applies2_No;
+            rop_BranchTruth_KeepSlot_slot_applies2_NotNone:
+            slot_applies2_none = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactNone", PyValue_IsNone(v));
+            if (slot_applies2_none) {
+                goto rop_BranchTruth_KeepSlot_slot_applies2_No;
+            }
+            goto rop_BranchTruth_KeepSlot_slot_applies2_NotBool;
+            rop_BranchTruth_KeepSlot_slot_applies2_No:
+            slot_applies = false;
+            rop_BranchTruth_KeepSlot_slot_applies2_rest:
+            if (Py_UNLIKELY(!(slot_applies))) {
+                JUMP_TO_PREDICTED(BranchTruth_Generic);
+            }
+            IR_PUBLISH_IP();
+            ret1 = _PyRop_Extern(0, "val.SlotTruth", _PyRop_SlotTruth(v));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(ret1 < 0)) {
+                goto rop_BranchTruth_KeepSlot_slot_truth_at_origin3_Failed;
+            }
+            if (ret1 == 0) {
+                IR_LOG_CASE(1);
+                goto rop_BranchTruth_KeepSlot_slot_truth_at_origin3_No;
+            }
+            IR_LOG_CASE(0);
+            slot_truth_at_origin3_hit = true;
+            rop_BranchTruth_KeepSlot_slot_truth_at_origin3_Said:
+            if (slot_truth_at_origin3_hit) {
+                goto rop_BranchTruth_KeepSlot_slot_truth_at_origin3_Is;
+            }
+            goto rop_BranchTruth_KeepSlot_slot_truth_at_origin3_Not;
+            rop_BranchTruth_KeepSlot_slot_truth_at_origin3_Is:
+            hit = true;
+            rop_BranchTruth_KeepSlot_Test:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_IF_TRUE:
+                    goto rop_BranchTruth_KeepSlot_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepSlot_branch_taken1_Same;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepSlot_branch_taken1_Inverse;
+                default:
+                    goto rop_BranchTruth_KeepSlot_branch_taken1_Inverse;
+            }
+            rop_BranchTruth_KeepSlot_branch_taken1_Same:
+            branch_taken = hit;
+            rop_BranchTruth_KeepSlot_branch_taken1_rest:
+            if (branch_taken) {
+                goto rop_BranchTruth_KeepSlot_Taken;
+            }
+            goto rop_BranchTruth_KeepSlot_Fall;
+            rop_BranchTruth_KeepSlot_Taken:
+            switch ((uint32_t)IR_C(ir_word)) {
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE:
+                    goto rop_BranchTruth_KeepSlot_Kept;
+                case ROP_BRANCHMODE_BRANCH_KEEP_IF_TRUE:
+                    goto rop_BranchTruth_KeepSlot_Kept;
+                case ROP_BRANCHMODE_BRANCH_IF_FALSE:
+                    goto rop_BranchTruth_KeepSlot_Dropped;
+                default:
+                    goto rop_BranchTruth_KeepSlot_Dropped;
+            }
+            rop_BranchTruth_KeepSlot_Kept:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepSlot_has_entry_version4_No:
+            slot_applies2_versioned = false;
+            goto rop_BranchTruth_KeepSlot_has_entry_version4_rest;
+            rop_BranchTruth_KeepSlot_slot_applies2_NotBool:
+            slot_applies2_bool = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactBool", PyValue_BoolCheck(v));
+            slot_applies2_other = (slot_applies2_bool == false);
+            slot_applies = slot_applies2_other;
+            goto rop_BranchTruth_KeepSlot_slot_applies2_rest;
+            rop_BranchTruth_KeepSlot_slot_truth_at_origin3_Failed:
+            IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin3_Failed);
+            rop_BranchTruth_KeepSlot_slot_truth_at_origin3_No:
+            slot_truth_at_origin3_hit = false;
+            goto rop_BranchTruth_KeepSlot_slot_truth_at_origin3_Said;
+            rop_BranchTruth_KeepSlot_slot_truth_at_origin3_Not:
+            hit = false;
+            goto rop_BranchTruth_KeepSlot_Test;
+            rop_BranchTruth_KeepSlot_branch_taken1_Inverse:
+            branch_taken1_inverse = (hit == false);
+            branch_taken = branch_taken1_inverse;
+            goto rop_BranchTruth_KeepSlot_branch_taken1_rest;
+            rop_BranchTruth_KeepSlot_Fall:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepSlot_Tail0_0);
+            DISPATCH();
+            rop_BranchTruth_KeepSlot_Tail0_0:
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_DISPATCH();
+            rop_BranchTruth_KeepSlot_Dropped:
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_value = IR_HOME_TAKE(home_value, A, 0);
+            }
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_KeepSlot_Tail1_0);
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_KeepSlot_Tail1_0:
+            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
         TARGET(BranchNone_Test_L) {

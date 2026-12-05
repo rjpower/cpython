@@ -428,15 +428,31 @@ PyObject *(_PyEval_GetAwaitable)(PyValueBorrow iterable_value, int oparg);
 
 /* ---- Shared call-protocol leaf helpers & prototypes ---- */
 
-/* Copy N operands of the call at HEAD, from operand FIRST on, to ARGS. */
+/* Copy N (0..IR_OPERANDS_PER_WORD) operands of the call at HEAD, from
+ * operand FIRST on, to ARGS. */
+static inline Py_ALWAYS_INLINE void
+call_native_gather(const _PyIRWord *head, const PyValue *slots,
+                   int first, int n, PyValue *args)
+{
+    static_assert(IR_OPERANDS_PER_WORD == 4, "unrolled for 4 operands per word");
+    assert(n >= 0 && n <= IR_OPERANDS_PER_WORD);
+    if (n <= 0) {
+        return;
+    }
+    uint64_t fields = head[1] >> (16 + 12 * first);
+    args[0] = slots[fields & IR_FIELD_MAX];
+    if (n > 1) {
+        args[1] = slots[(fields >> 12) & IR_FIELD_MAX];
+        if (n > 2) {
+            args[2] = slots[(fields >> 24) & IR_FIELD_MAX];
+            if (n > 3) {
+                args[3] = slots[(fields >> 36) & IR_FIELD_MAX];
+            }
+        }
+    }
+}
 #define CALL_NATIVE_GATHER(HEAD, SLOTS, FIRST, N, ARGS) \
-    do { \
-        uint64_t fields_ = (HEAD)[1] >> (16 + 12 * (FIRST)); \
-        for (int i_ = 0; i_ < (N); i_++) { \
-            (ARGS)[i_] = (SLOTS)[fields_ & IR_FIELD_MAX]; \
-            fields_ >>= 12; \
-        } \
-    } while (0)
+    call_native_gather((HEAD), (SLOTS), (FIRST), (N), (ARGS))
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -462,8 +478,16 @@ call_builtin_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (Py_UNLIKELY(first + n > IR_OPERANDS_PER_WORD)) {
         return _PyEval_call_vector(tstate, frame, head, callable);
     }
-    PyValue args[IR_OPERANDS_PER_WORD];
-    CALL_NATIVE_GATHER(head, _PyFrame_Slots(frame), first, n, args);
+    PyValue args_buf[IR_OPERANDS_PER_WORD];
+    const PyValue *args = NULL;
+    if (n == 1) {
+        args_buf[0] = _PyFrame_Slots(frame)[(head[1] >> (16 + 12 * first)) & IR_FIELD_MAX];
+        args = args_buf;
+    }
+    else if (n > 1) {
+        CALL_NATIVE_GATHER(head, _PyFrame_Slots(frame), first, n, args_buf);
+        args = args_buf;
+    }
     if (flags & METH_VALUE) {
         _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
                                  func->m_ml->ml_meth;
@@ -485,8 +509,16 @@ call_class_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (Py_UNLIKELY(first + n > IR_OPERANDS_PER_WORD)) {
         return _PyEval_call_vector(tstate, frame, head, callable);
     }
-    PyValue args[IR_OPERANDS_PER_WORD];
-    CALL_NATIVE_GATHER(head, _PyFrame_Slots(frame), first, n, args);
+    PyValue args_buf[IR_OPERANDS_PER_WORD];
+    const PyValue *args = NULL;
+    if (n == 1) {
+        args_buf[0] = _PyFrame_Slots(frame)[(head[1] >> (16 + 12 * first)) & IR_FIELD_MAX];
+        args = args_buf;
+    }
+    else if (n > 1) {
+        CALL_NATIVE_GATHER(head, _PyFrame_Slots(frame), first, n, args_buf);
+        args = args_buf;
+    }
     PyTypeObject *cls = (PyTypeObject *)PyValue_AsKnownObjectBorrow(callable);
     _Py_vectorcallvaluefunc value_call;
     memcpy(&value_call, &cls->tp_value_vectorcall, sizeof(value_call));
@@ -518,6 +550,19 @@ call_descriptor_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return _PyEval_call_vector(tstate, frame, head, callable);
     }
     PyValue args[IR_OPERANDS_PER_WORD];
+    if (n == 1) {
+        PyValue self = slots[(head[1] >> (16 + 12 * first)) & IR_FIELD_MAX];
+        if (flags & METH_VALUE) {
+            _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
+                                     descr->d_method->ml_meth;
+            PyValue result = meth(PyValue_Borrow(self), NULL, 0, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        args[0] = self;
+        return _PyValue_CallAdapter(
+            tstate, (PyObject *)descr, descr->vectorcall, args, 1, NULL);
+    }
     CALL_NATIVE_GATHER(head, slots, first, n, args);
     if (flags & METH_VALUE) {
         _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))

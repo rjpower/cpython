@@ -1210,6 +1210,158 @@ class LongTraceTests(unittest.TestCase):
                 self.assertLessEqual(long[name], 6 * work, (work, long[name]))
 
 
+@unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class Stage3CleanupTests(unittest.TestCase):
+    """Regressions for C10 trace refusal fixes and fast native call gathering"""
+
+    def test_inlined_materialize_kwargs_pending(self):
+        # An inlined Call.Plan callee with **kwargs executes
+        # MaterializeKwargs.Pending, writing the untouched bound **kwargs slot.
+        program = textwrap.dedent("""
+            import _testinternalcapi as t
+
+            def f(x, **kw):
+                return kw.get("a", x)
+
+            def loop_empty(n):
+                s = 0
+                for i in range(n):
+                    s += f(i)
+                return s
+
+            def loop_nonempty(n):
+                s = 0
+                for i in range(n):
+                    s += f(i, a=i + 1)
+                return s
+
+            r1 = loop_empty(5000)
+            c1 = t.trace_compile_last()
+            r2 = loop_nonempty(5000)
+            c2 = t.trace_compile_last()
+            print(repr((r1, c1["why"], [f[0] for f in c1.get("lframes", [])],
+                        r2, c2["why"], [f[0] for f in c2.get("lframes", [])])))
+        """)
+        res = script_helper.assert_python_ok(
+            "-c", program, PYTHON_JIT="always", PYTHON_TRACE="on",
+            __isolated=False)
+        r1, why1, lf1, r2, why2, lf2 = ast.literal_eval(
+            res.out.decode().splitlines()[-1])
+        self.assertEqual(r1, sum(range(5000)))
+        self.assertEqual(why1, "")
+        self.assertEqual(lf1, ["loop_empty", "f"])
+        self.assertEqual(r2, sum(i + 1 for i in range(5000)))
+        self.assertEqual(why2, "")
+        self.assertEqual(lf2, ["loop_nonempty", "f"])
+
+    def test_inlined_bound_param_overwrite_and_delete(self):
+        # Overwriting (HOME_OLD) and deleting (EVICT) bound parameter slots in
+        # an inlined Call.Plan callee preserves reference counts cleanly.
+        program = textwrap.dedent("""
+            import sys
+            import _testinternalcapi as t
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            def g(x, y=None):
+                res = x.v + (0 if y is None else y.v)
+                x = Box(res)
+                del y
+                return x.v
+
+            def loop(n, a, b):
+                s = 0
+                for i in range(n):
+                    s += g(a, b)
+                return s
+
+            a, b = Box(3), Box(4)
+            rc_a = sys.getrefcount(a)
+            rc_b = sys.getrefcount(b)
+            r = loop(5000, a, b)
+            c = t.trace_compile_last()
+            print(repr((r, c["why"], [f[0] for f in c.get("lframes", [])],
+                        sys.getrefcount(a) - rc_a, sys.getrefcount(b) - rc_b)))
+        """)
+        res = script_helper.assert_python_ok(
+            "-c", program, PYTHON_JIT="always", PYTHON_TRACE="on",
+            __isolated=False)
+        r, why, lf, da, db = ast.literal_eval(res.out.decode().splitlines()[-1])
+        self.assertEqual(r, 5000 * 7)
+        self.assertEqual(why, "")
+        self.assertEqual(lf, ["loop", "g", "Box.__init__"])
+        self.assertEqual((da, db), (0, 0))
+
+    def test_binary_int_rest_arm_rejects_unadmitted_ops(self):
+        # Inline-int true divide and power must not select Binary.Int's rest
+        # arm only to refuse on arith.IntAdmits' miss edge.
+        program = textwrap.dedent("""
+            import _testinternalcapi as t
+
+            def div_loop(n):
+                s = 0.0
+                for i in range(1, n):
+                    s += i / 2
+                return s
+
+            def pow_loop(n):
+                s = 0
+                for i in range(n):
+                    s += (i & 3) ** 2
+                return s
+
+            r1 = div_loop(5000)
+            c1 = t.trace_compile_last()
+            r2 = pow_loop(5000)
+            c2 = t.trace_compile_last()
+            print(repr((r1, c1["why"], r2, c2["why"])))
+        """)
+        res = script_helper.assert_python_ok(
+            "-c", program, PYTHON_JIT="always", PYTHON_TRACE="on",
+            __isolated=False)
+        r1, why1, r2, why2 = ast.literal_eval(res.out.decode().splitlines()[-1])
+        self.assertEqual(r1, sum(i / 2 for i in range(1, 5000)))
+        self.assertEqual(why1, "")
+        self.assertEqual(r2, sum((i & 3) ** 2 for i in range(5000)))
+        self.assertEqual(why2, "")
+
+    def test_native_call_fast_gather_arities(self):
+        # Exercise native builtin, class, and descriptor calls across arities
+        # 0, 1, 2, 3, 4, and >4 (METH_NOARGS, METH_O, METH_FASTCALL, METH_VALUE).
+        program = textwrap.dedent("""
+            def exercise(n):
+                d = {"k": 7}
+                s = "AbCdAb"
+                acc = 0
+                for i in range(n):
+                    # Builtins: 0, 1, 2, 3, 5 args
+                    acc += len(s) + abs(-i) + pow(2, 3, 5) + max(1, 2, 3, 4, 5)
+                    # Classes: 0, 1, 2, 3 args
+                    acc += int() + int(i) + len(range(1, 5, 2)) + (slice(1, 4, 1).stop)
+                    # Descriptors: 0-arg (n==1), 1-arg (n==2), 2-arg (n==3), 3-arg (n==4)
+                    acc += len(s.lower()) + d.get("k") + d.get("missing", 2)
+                    acc += len(s.replace("A", "x", 1))
+                    lst = [i]
+                    lst.append(i + 1)
+                    acc += lst.pop()
+                return acc
+
+            print(exercise(2000))
+        """)
+        expected = sum(
+            6 + i + 3 + 5 + 0 + i + 2 + 4 + 6 + 7 + 2 + 6 + (i + 1)
+            for i in range(2000)
+        )
+        for jit, trace in (("off", "off"), ("always", "always")):
+            with self.subTest(jit=jit, trace=trace):
+                res = script_helper.assert_python_ok(
+                    "-c", program, PYTHON_JIT=jit, PYTHON_TRACE=trace,
+                    __isolated=False)
+                self.assertEqual(int(res.out.decode().strip()), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -199,7 +199,46 @@ bound_template(compiler *c, const _PyTraceTpl *t)
         }
         if (_PyTrace_BoundTemplates[i].binding == fb->bound.binding->id) {
             const _PyTraceTpl *v = &_PyTrace_Templates[_PyTrace_BoundTemplates[i].slot];
-            return v->traceable ? v : t;
+            if (!v->traceable || c->w.entry->missed) {
+                return t;
+            }
+            /* Bound isinstance inlines builtins.Isinstance, whose false path
+             * is cold and settles from the logged operand type only when the
+             * class operand is a constant exact type (logged_isinstance_test
+             * in trace_expand.c).  For a non-constant class, tuple, metaclass,
+             * or unlogged subject type, keep Call.Bound2 so the runtime call
+             * computes the bool without guessing True. */
+            if (fb->bound.binding->name != NULL &&
+                strcmp(fb->bound.binding->name, "isinstance") == 0) {
+                int x_slot = _PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + 0);
+                int c_slot = _PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + 1);
+                _PyTraceRef c_ref = _PyTraceState_Home(c, c_slot);
+                if (c_ref == _PyTRACE_NO_REF || !is_const(c, c_ref)) {
+                    return t;
+                }
+                PyValue cv = {(uint64_t)const_value(c, c_ref)};
+                if (!PyValue_IsObject(cv) ||
+                    !PyType_CheckExact(PyValue_AsKnownObjectBorrow(cv))) {
+                    return t;
+                }
+                _PyTraceRef x_ref = _PyTraceState_Home(c, x_slot);
+                int has_x_type = (x_ref != _PyTRACE_NO_REF &&
+                                  is_const(c, x_ref) &&
+                                  c->ir->ins[x_ref].rep == _PyTRACE_REP_WORD &&
+                                  const_value(c, x_ref) != 0);
+                for (int m = 0; !has_x_type && m < c->w.entry->nfacts; m++) {
+                    const _PyTraceFact *f = &c->w.entry->facts[m];
+                    if (f->operand == ROP_LOG_CALL_ELEMENT &&
+                        (f->type != 0 || f->tag == _PyTrace_TAG_INT ||
+                         f->tag == _PyTrace_TAG_FLOAT)) {
+                        has_x_type = 1;
+                    }
+                }
+                if (!has_x_type) {
+                    return t;
+                }
+            }
+            return v;
         }
     }
     return t;

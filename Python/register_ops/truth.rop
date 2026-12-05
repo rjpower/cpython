@@ -408,8 +408,7 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
   adapts(quiet: run)
 {
 ^entry:
-  %branch_keeps = val.BranchKeeps %mode : Bool
-  cf.Branch %branch_keeps -> ^Run, ^Tick
+  cf.Goto ^Tick
 ^Tick:
   fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
@@ -451,29 +450,77 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
   %v_v8 = frame.Use v : B
   fb.ValidateSlot %f, %v_v8 -> hit ^PickSlot, absent ^Backoff
 ^PickBool:
+  %bk_bool = val.BranchKeeps %mode : Bool
+  cf.Branch %bk_bool -> ^PickKeepBool, ^PickDropBool
+^PickDropBool:
   %c_bool = fb.Candidate py.BranchTruth.Bool : Candidate<Truth>
   fb.Install %site, %f, %c_bool -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickKeepBool:
+  %c_keep_bool = fb.Candidate py.BranchTruth.KeepBool : Candidate<Truth>
+  fb.Install %site, %f, %c_keep_bool -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickInt:
+  %bk_int = val.BranchKeeps %mode : Bool
+  cf.Branch %bk_int -> ^PickKeepInt, ^PickDropInt
+^PickDropInt:
   %c_int = fb.Candidate py.BranchTruth.Int : Candidate<Truth>
   fb.Install %site, %f, %c_int -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickKeepInt:
+  %c_keep_int = fb.Candidate py.BranchTruth.KeepInt : Candidate<Truth>
+  fb.Install %site, %f, %c_keep_int -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickFloat:
+  %bk_float = val.BranchKeeps %mode : Bool
+  cf.Branch %bk_float -> ^PickKeepFloat, ^PickDropFloat
+^PickDropFloat:
   %c_float = fb.Candidate py.BranchTruth.Float : Candidate<Truth>
   fb.Install %site, %f, %c_float -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickKeepFloat:
+  %c_keep_float = fb.Candidate py.BranchTruth.KeepFloat : Candidate<Truth>
+  fb.Install %site, %f, %c_keep_float -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickList:
+  %bk_list = val.BranchKeeps %mode : Bool
+  cf.Branch %bk_list -> ^PickKeepList, ^PickDropList
+^PickDropList:
   %c_list = fb.Candidate py.BranchTruth.List : Candidate<Truth>
   fb.Install %site, %f, %c_list -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickKeepList:
+  %c_keep_list = fb.Candidate py.BranchTruth.KeepList : Candidate<Truth>
+  fb.Install %site, %f, %c_keep_list -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickNone:
+  %bk_none = val.BranchKeeps %mode : Bool
+  cf.Branch %bk_none -> ^PickKeepNone, ^PickDropNone
+^PickDropNone:
   %c_none = fb.Candidate py.BranchTruth.None : Candidate<Truth>
   fb.Install %site, %f, %c_none -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickKeepNone:
+  %c_keep_none = fb.Candidate py.BranchTruth.KeepNone : Candidate<Truth>
+  fb.Install %site, %f, %c_keep_none -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickStr:
+  %bk_str = val.BranchKeeps %mode : Bool
+  cf.Branch %bk_str -> ^PickKeepStr, ^PickDropStr
+^PickDropStr:
   %c_str = fb.Candidate py.BranchTruth.Str : Candidate<Truth>
   fb.Install %site, %f, %c_str -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickKeepStr:
+  %c_keep_str = fb.Candidate py.BranchTruth.KeepStr : Candidate<Truth>
+  fb.Install %site, %f, %c_keep_str -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickPlain:
+  %bk_plain = val.BranchKeeps %mode : Bool
+  cf.Branch %bk_plain -> ^PickKeepPlain, ^PickDropPlain
+^PickDropPlain:
   %c_plain = fb.Candidate py.BranchTruth.Plain : Candidate<Truth>
   fb.Install %site, %f, %c_plain -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickKeepPlain:
+  %c_keep_plain = fb.Candidate py.BranchTruth.KeepPlain : Candidate<Truth>
+  fb.Install %site, %f, %c_keep_plain -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSlot:
+  %bk_slot = val.BranchKeeps %mode : Bool
+  cf.Branch %bk_slot -> ^PickKeepSlot, ^PickDropSlot
+^PickDropSlot:
   %c_slot = fb.Candidate py.BranchTruth.Slot : Candidate<Truth>
   fb.Install %site, %f, %c_slot -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickKeepSlot:
+  %c_keep_slot = fb.Candidate py.BranchTruth.KeepSlot : Candidate<Truth>
+  fb.Install %site, %f, %c_keep_slot -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
   fb.Backoff %f : Unit
   cf.Exit run
@@ -851,6 +898,269 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   %branch_taken = arith.BranchTaken %mode, %hit : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = own.RetireFailedCall [value], %e : Err
+  cf.Raise py.BranchTruth.Failed, %saved
+}
+
+// Keep-mode specializations for BRANCH_KEEP_IF_FALSE / BRANCH_KEEP_IF_TRUE
+// (short-circuit `and` / `or` expressions), keeping the value on the jump edge.
+arm py.BranchTruth.KeepBool inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, branch, miss)
+{
+^entry:
+  %v = frame.Use value : B
+  %exact_bool = val.ExactBool %v : Bool
+  cf.Check %exact_bool
+  %bool_is_true = val.BoolIsTrue %v : Bool
+  cf.Goto ^Test(%bool_is_true)
+^Test(%hit: Bool):
+  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  cf.Branch %branch_taken -> ^Taken, ^Fall
+^Taken:
+  cf.Match %mode ->
+      BRANCH_KEEP_IF_FALSE ^Kept,
+      BRANCH_KEEP_IF_TRUE ^Kept,
+      BRANCH_IF_FALSE ^Dropped,
+      BRANCH_IF_TRUE ^Dropped
+^Kept:
+  frame.Publish {} retire [] at py.BranchTruth.Kept
+  cf.Exit branch(%target)
+^Dropped:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
+  cf.Exit next
+}
+
+arm py.BranchTruth.KeepInt inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, branch, miss)
+{
+^entry:
+  %v = frame.Use value : B
+  %inline_int = val.BothInlineInt %v, %v : Bool
+  cf.Branch %inline_int -> ^Inline, ^Boxed
+^Inline:
+  %s = val.IntScaled %v : Scaled51
+  %nonzero = arith.Ne %s, 0 : Bool
+  cf.Goto ^Test(%nonzero)
+^Boxed:
+  %exact_int = val.ExactInt %v : Bool
+  cf.Check %exact_int
+  %int_nonzero = val.IntNonzero %v : Bool
+  cf.Goto ^Test(%int_nonzero)
+^Test(%hit: Bool):
+  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  cf.Branch %branch_taken -> ^Taken, ^Fall
+^Taken:
+  cf.Match %mode ->
+      BRANCH_KEEP_IF_FALSE ^Kept,
+      BRANCH_KEEP_IF_TRUE ^Kept,
+      BRANCH_IF_FALSE ^Dropped,
+      BRANCH_IF_TRUE ^Dropped
+^Kept:
+  frame.Publish {} retire [] at py.BranchTruth.Kept
+  cf.Exit branch(%target)
+^Dropped:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
+  cf.Exit next
+}
+
+arm py.BranchTruth.KeepFloat inline
+  effects(writes(Frame.slots), releases)
+  feedback()
+  exits(next, branch, miss)
+{
+^entry:
+  %v = frame.Use value : B
+  %inline_float = val.BothInlineFloat %v, %v : Bool
+  cf.Check %inline_float
+  %d = val.AsDouble %v : F64
+  %nonzero = arith.DoubleNonzero %d : Bool
+  %branch_taken = arith.BranchTaken %mode, %nonzero : Bool
+  cf.Branch %branch_taken -> ^Taken, ^Fall
+^Taken:
+  cf.Match %mode ->
+      BRANCH_KEEP_IF_FALSE ^Kept,
+      BRANCH_KEEP_IF_TRUE ^Kept,
+      BRANCH_IF_FALSE ^Dropped,
+      BRANCH_IF_TRUE ^Dropped
+^Kept:
+  frame.Publish {} retire [] at py.BranchTruth.Kept
+  cf.Exit branch(%target)
+^Dropped:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
+  cf.Exit next
+}
+
+arm py.BranchTruth.KeepList inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, branch, miss)
+{
+^entry:
+  %v = frame.Use value : B
+  %exact_list = obj.ExactList %v : Bool
+  cf.Check %exact_list
+  %list_nonempty = obj.ListNonempty %v : Bool
+  cf.Goto ^Test(%list_nonempty)
+^Test(%hit: Bool):
+  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  cf.Branch %branch_taken -> ^Taken, ^Fall
+^Taken:
+  cf.Match %mode ->
+      BRANCH_KEEP_IF_FALSE ^Kept,
+      BRANCH_KEEP_IF_TRUE ^Kept,
+      BRANCH_IF_FALSE ^Dropped,
+      BRANCH_IF_TRUE ^Dropped
+^Kept:
+  frame.Publish {} retire [] at py.BranchTruth.Kept
+  cf.Exit branch(%target)
+^Dropped:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
+  cf.Exit next
+}
+
+arm py.BranchTruth.KeepNone inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, branch, miss)
+{
+^entry:
+  %v = frame.Use value : B
+  %exact_none = val.ExactNone %v : Bool
+  cf.Check %exact_none
+  cf.Goto ^Test(false)
+^Test(%hit: Bool):
+  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  cf.Branch %branch_taken -> ^Taken, ^Fall
+^Taken:
+  cf.Match %mode ->
+      BRANCH_KEEP_IF_FALSE ^Kept,
+      BRANCH_KEEP_IF_TRUE ^Kept,
+      BRANCH_IF_FALSE ^Dropped,
+      BRANCH_IF_TRUE ^Dropped
+^Kept:
+  frame.Publish {} retire [] at py.BranchTruth.Kept
+  cf.Exit branch(%target)
+^Dropped:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
+  cf.Exit next
+}
+
+arm py.BranchTruth.KeepStr inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, branch, miss)
+{
+^entry:
+  %v = frame.Use value : B
+  %exact_str = obj.ExactStr %v : Bool
+  cf.Check %exact_str
+  %str_nonempty = val.StrNonempty %v : Bool
+  cf.Goto ^Test(%str_nonempty)
+^Test(%hit: Bool):
+  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  cf.Branch %branch_taken -> ^Taken, ^Fall
+^Taken:
+  cf.Match %mode ->
+      BRANCH_KEEP_IF_FALSE ^Kept,
+      BRANCH_KEEP_IF_TRUE ^Kept,
+      BRANCH_IF_FALSE ^Dropped,
+      BRANCH_IF_TRUE ^Dropped
+^Kept:
+  frame.Publish {} retire [] at py.BranchTruth.Kept
+  cf.Exit branch(%target)
+^Dropped:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
+  cf.Exit next
+}
+
+arm py.BranchTruth.KeepPlain inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback(read(entry.type_version))
+  exits(next, branch, miss)
+{
+^entry:
+  %v = frame.Use value : B
+  %none_or_plain = fb.NoneOrPlain %fb, %v : Bool
+  cf.Check %none_or_plain
+  %not_none = val.NotNone %v : Bool
+  cf.Goto ^Test(%not_none)
+^Test(%hit: Bool):
+  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  cf.Branch %branch_taken -> ^Taken, ^Fall
+^Taken:
+  cf.Match %mode ->
+      BRANCH_KEEP_IF_FALSE ^Kept,
+      BRANCH_KEEP_IF_TRUE ^Kept,
+      BRANCH_IF_FALSE ^Dropped,
+      BRANCH_IF_TRUE ^Dropped
+^Kept:
+  frame.Publish {} retire [] at py.BranchTruth.Kept
+  cf.Exit branch(%target)
+^Dropped:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
+  cf.Exit next
+}
+
+arm py.BranchTruth.KeepSlot shared
+  effects(reads, runs_python, writes, releases, raises)
+  feedback(read(entry.type_version))
+  exits(next, branch, miss, raise)
+{
+^entry:
+  %v = frame.Use value : B
+  %is_object = val.IsObject %v : Bool
+  cf.Check %is_object
+  %slot_applies = fb.SlotApplies %fb, %v : Bool
+  cf.Check %slot_applies
+  frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, cold err ^Failed
+^Yes:
+  cf.Goto ^Test(true)
+^No:
+  cf.Goto ^Test(false)
+^Test(%hit: Bool):
+  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  cf.Branch %branch_taken -> ^Taken, ^Fall
+^Taken:
+  cf.Match %mode ->
+      BRANCH_KEEP_IF_FALSE ^Kept,
+      BRANCH_KEEP_IF_TRUE ^Kept,
+      BRANCH_IF_FALSE ^Dropped,
+      BRANCH_IF_TRUE ^Dropped
+^Kept:
+  frame.Publish {} retire [] at py.BranchTruth.Kept
+  cf.Exit branch(%target)
+^Dropped:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
   cf.Exit branch(%target)
 ^Fall:

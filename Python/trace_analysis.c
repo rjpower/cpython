@@ -21,6 +21,13 @@ is_store(uint16_t op)
     return op == _PyTRACE_OP_obj_StoreField || op == _PyTRACE_OP_obj_InitField;
 }
 
+static int
+is_mem_store(uint16_t op)
+{
+    return op == _PyTRACE_OP_mem_Store8 || op == _PyTRACE_OP_mem_Store16 ||
+           op == _PyTRACE_OP_mem_Store32 || op == _PyTRACE_OP_mem_Store64;
+}
+
 _PyTraceAccess
 _PyTraceIR_Access(const _PyTraceIR *ir, uint32_t k)
 {
@@ -120,6 +127,11 @@ _PyTraceIR_MayWrite(const _PyTraceIR *ir, uint32_t k, const _PyTraceAccess *a)
         _PyTraceAccess w = _PyTraceIR_Access(ir, k);
         return _PyTraceIR_MayAlias(ir, &w, a);
     }
+    if (is_mem_store(ins->op)) {
+        _PyTraceRef base = _PyTraceIR_Operands(ir, ins)[0];
+        _PyTraceRef root = object_root(ir, base);
+        return root >= ir->nins || ir->ins[root].op != _PyTRACE_OP_trace_Slot;
+    }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
     if (!writes_field(info, a->field)) {
         return 0;
@@ -136,7 +148,7 @@ int
 _PyTraceIR_Writes(const _PyTraceIR *ir, uint32_t k)
 {
     const _PyTraceIns *ins = &ir->ins[k];
-    if (is_store(ins->op)) {
+    if (is_store(ins->op) || is_mem_store(ins->op)) {
         return 1;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
@@ -154,6 +166,9 @@ _PyTraceIR_Spends(const _PyTraceIR *ir, uint32_t k, int i)
     const _PyTraceIns *ins = &ir->ins[k];
     if (is_store(ins->op)) {
         return i == ins->nargs - 1 && _PyTrace_Fields[ins->field].owned;
+    }
+    if (ins->op == _PyTRACE_OP_mem_Store64) {
+        return i == 1 && ins->own == _PyTRACE_OWN_OWNED;
     }
     return i < 8 && (_PyTrace_Ops[ins->op].spends >> i) & 1;
 }
@@ -448,6 +463,19 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
             return key_append(w, a.field, KEY_VAR, a.obj, 0, k);
         }
         return key_append(w, a.field, KEY_IMM, a.obj, a.at, k);
+    }
+    if (is_mem_store(ins->op)) {
+        _PyTraceRef base = _PyTraceIR_Operands(w->ir, ins)[0];
+        _PyTraceRef root = object_root(w->ir, base);
+        if (root < w->ir->nins && w->ir->ins[root].op == _PyTRACE_OP_trace_Slot) {
+            return 0;
+        }
+        for (uint16_t f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
+            if (field_append(w, f, k, _PyTRACE_NO_REF) < 0) {
+                return -1;
+            }
+        }
+        return 0;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
     /* A row whose writes are of one operand's object writes any index of

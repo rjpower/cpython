@@ -236,6 +236,8 @@ typedef struct _PyJitCodegen {
     uint64_t *consts;
     int *const_label;
     uint32_t nconsts;
+    /* Lazily-allocated constant-pool label for Py_OWNED_MASK (-1: unused). */
+    int owned_mask_label;
     uint32_t *end;
     uint16_t *uses;
     uint32_t nspills;

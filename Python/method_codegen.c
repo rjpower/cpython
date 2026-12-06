@@ -841,6 +841,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     c.method_jit = 1;
     c.has_facts = 0;
     c.linear_fuse = 1;
+    c.owned_mask_label = -1;
     c.fuse_want = _PyJIT_NO_REF;
     c.fused_value = _PyJIT_NO_REF;
     c.reserved_gprs = (1u << pin_tstate) | (1u << pin_frame);
@@ -1104,7 +1105,6 @@ _PyMethodJit_EmitMethod(MJMethod *m)
         .tramp_raise_word     = _PyJitAsm_Label(&c.a),
         .tramp_drain          = _PyJitAsm_Label(&c.a),
         .tramp_drain_preserve = _PyJitAsm_Label(&c.a),
-        .owned_mask_lbl       = _PyJitAsm_Label(&c.a),
     };
 
     /* ---- Pass 2: emit code ---------------------------------------------- */
@@ -1189,7 +1189,6 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     /* 9. Constant pool */
     if (!c.a.failed) {
         _PyTraceTarget_Constants(&c);
-        _PyMethodTarget_EmitConstants(&c, &tramps);
     }
 
     if (c.a.failed) {

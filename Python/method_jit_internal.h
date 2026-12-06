@@ -1,7 +1,7 @@
 /* Private internal definitions for the direct-lowering flat-CFG SSA
- * method JIT (Python/method_jit.c, Python/method_plan.c,
- * Python/method_expand.c, Python/method_inline.c, Python/method_codegen.c,
- * Python/method_x64.c). */
+ * method JIT (Python/method_jit.c, Python/method_plan.c, Python/method_ebb.c,
+ * Python/method_special.c, Python/method_tpl_analyze.c, Python/method_expand.c,
+ * Python/method_inline.c, Python/method_codegen.c, Python/method_x64.c). */
 
 #ifndef Py_METHOD_JIT_INTERNAL_H
 #define Py_METHOD_JIT_INTERNAL_H
@@ -272,7 +272,8 @@ extern int _PyMethodPlan_Build(MJMethod *m);
 /* Stage 1 (method_expand.c): expand CFG & EBBs */
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);
 
-/* Shared block-emission & EBB helpers (defined in method_expand.c, used by method_inline.c) */
+/* Shared block-emission & EBB helpers (defined in method_ebb.c, used by
+ * method_expand.c, method_special.c, and method_inline.c) */
 extern void _PyMethodJit_EbbInitRef(MJEbbState *ebb, _PyJitRef r);
 extern uint8_t _PyMethodJit_EbbFlags(const MJEbbState *ebb, _PyJitRef r);
 extern void _PyMethodJit_BeInit(MJBlockEmit *be, MJMethod *m, int32_t bid,
@@ -343,7 +344,6 @@ enum {
     MJ_TRAMP_RAISE_WORD     = 1u << 7,
     MJ_TRAMP_DRAIN          = 1u << 8,
     MJ_TRAMP_DRAIN_PRESERVE = 1u << 9,
-    MJ_TRAMP_OWNED_MASK     = 1u << 10,
 };
 
 typedef struct {
@@ -358,7 +358,6 @@ typedef struct {
     int tramp_raise_word;
     int tramp_drain;
     int tramp_drain_preserve;
-    int owned_mask_lbl;
     uint32_t used;
 } MJTrampolines;
 
@@ -401,8 +400,6 @@ extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m
 extern void _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c,
                                             const MJTrampolines *tramps,
                                             uint32_t above);
-extern void _PyMethodTarget_EmitConstants(_PyJitCodegen *c,
-                                          const MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
                                                 const MJMethod *m,
                                                 const MJTrampolines *tramps,

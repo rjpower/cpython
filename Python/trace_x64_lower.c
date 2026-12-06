@@ -774,11 +774,12 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain)
 /* What the lowering of a count of word v tests, by v's facts where it is
  * lowered (jit.md 4.7): nothing to count (uncounted), a bare count (an
  * object word with its tag bits clear), the immortal tag bit (an object),
- * or NULL and every tag bit (unknown) */
+ * Py_OWNED_MASK alone (a non-NULL word), or NULL and every tag bit (unknown) */
 typedef enum {
     COUNT_NONE,
     COUNT_BARE,
     COUNT_TAG,
+    COUNT_PRESENT,
     COUNT_ANY,
 } count_test;
 
@@ -794,6 +795,9 @@ count_test_of(_PyJitCodegen *c, _PyJitRef v)
     if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))) {
         return COUNT_TAG;
     }
+    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_PRESENT))) {
+        return COUNT_PRESENT;
+    }
     return COUNT_ANY;
 }
 
@@ -802,6 +806,7 @@ count_test_of(_PyJitCodegen *c, _PyJitRef v)
 static int
 skip_uncounted_short(_PyJitCodegen *c, count_test t, int r, uint32_t sk[2])
 {
+    int nsk = 0;
     switch (t) {
         case COUNT_NONE:
         case COUNT_BARE:
@@ -811,13 +816,18 @@ skip_uncounted_short(_PyJitCodegen *c, count_test t, int r, uint32_t sk[2])
             x64_test_imm32(&c->a, r, Py_TAG_REFCNT);
             sk[0] = x64_jcc_short_fwd(&c->a, CC_NE);
             return 1;
+        case COUNT_PRESENT:
         case COUNT_ANY:
-            x64_test_rr(&c->a, r, r);
-            sk[0] = x64_jcc_short_fwd(&c->a, CC_E);
-            x64_mov_imm(&c->a, R11, (int64_t)Py_OWNED_MASK);
-            x64_test_rr(&c->a, r, R11);
-            sk[1] = x64_jcc_short_fwd(&c->a, CC_NE);
-            return 2;
+            if (t == COUNT_ANY) {
+                x64_test_rr(&c->a, r, r);
+                sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_E);
+            }
+            if (c->owned_mask_label < 0) {
+                c->owned_mask_label = _PyJitAsm_Label(&c->a);
+            }
+            x64_test_r64_rip_label(&c->a, r, c->owned_mask_label);
+            sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_NE);
+            return nsk;
     }
     Py_UNREACHABLE();
 }

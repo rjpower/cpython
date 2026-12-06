@@ -1,0 +1,210 @@
+/* Private cross-TU definitions for the method-JIT expander subsystem
+ * (Python/method_ebb.c, Python/method_special.c, Python/method_tpl_analyze.c,
+ * Python/method_expand.c). */
+
+#ifndef Py_METHOD_EXPAND_INTERNAL_H
+#define Py_METHOD_EXPAND_INTERNAL_H
+
+#include "pycore_attr_recipe.h"
+#include "pycore_interpframe.h"
+#include "pycore_jit_ir.h"
+#include "pycore_trace.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "trace_template.h"
+#include "method_jit_internal.h"
+
+#define MJ_REF_RECIPE _PyJIT_REF_RECIPE_BASE
+static_assert(MJ_REF_RECIPE >= _PyJIT_MAX_INS,
+              "MJ_REF_RECIPE must not overlap SSA instruction refs");
+static_assert(MJ_REF_RECIPE + MAX_RECIPES <= _PyJIT_REF_VFRAME_BASE,
+              "MJ_REF_RECIPE range must stay disjoint from vframe sentinels");
+
+/* ---- Word-level template expansion state ------------------------------- */
+
+typedef struct {
+    uint16_t field[MAX_RECIPE_FIELDS];
+    int16_t tpl_slot[MAX_RECIPE_FIELDS];  // -1 until lazily flushed cross-block
+    _PyJitRef cur_ref[MAX_RECIPE_FIELDS];
+    int32_t cur_bid;
+    uint8_t flushed;
+    uint8_t rep[MAX_RECIPE_FIELDS];
+    int n;
+} MJRecipe;
+
+typedef struct {
+    MJMethod *m;
+    uint32_t w;
+    uint32_t wlen;
+    const _PyTraceTpl *tpl;
+    int64_t consts[_PyTRACE_TPL_NCONSTS];
+    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
+    uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
+    uint8_t is_return_arm;
+    uint8_t had_effect;
+    uint8_t force_cold;
+    int32_t entry_bid;
+    int32_t raw_miss_bid;  /* >= 0 when expanding a cold generic miss fallback */
+
+    /* Per-template-block state */
+    int32_t tb_block[MJ_MAX_TPL_BLOCKS];
+    uint8_t tb_reach[MJ_MAX_TPL_BLOCKS];
+    uint8_t tb_cold[MJ_MAX_TPL_BLOCKS];
+    uint8_t tb_pure_miss[MJ_MAX_TPL_BLOCKS];
+    uint8_t tb_retired[MJ_MAX_TPL_BLOCKS];
+    uint8_t tb_ip_published[MJ_MAX_TPL_BLOCKS];
+    uint8_t tb_inline[MJ_MAX_TPL_BLOCKS];
+    uint8_t tb_taildup[MJ_MAX_TPL_BLOCKS];
+    uint8_t tb_no_standalone[MJ_MAX_TPL_BLOCKS];
+    uint16_t tb_preds[MJ_MAX_TPL_BLOCKS];
+    int16_t tb_inline_next[MJ_MAX_TPL_BLOCKS];
+    int16_t tb_root[MJ_MAX_TPL_BLOCKS];
+    int8_t tb_branch_const[MJ_MAX_TPL_BLOCKS]; /* -1: dynamic, 0/1: constant taken edge */
+
+    /* Cross-block template value slots: -1 if local to one block, else 0.. */
+    int16_t val_slot[_PyTRACE_TPL_MAX_VALUES];
+    uint8_t val_rep[_PyTRACE_TPL_MAX_VALUES];
+    /* Template-level SCCP constant state: 0=undef, 1=const, 2=varying */
+    uint8_t val_cstate[_PyTRACE_TPL_MAX_VALUES];
+    int64_t val_cval[_PyTRACE_TPL_MAX_VALUES];
+    /* Block-local SSA ref for each template value (reset per template block) */
+    _PyJitRef cur_val[_PyTRACE_TPL_MAX_VALUES];
+    /* Which template value is a compile-time recipe (-1 or 0..nrecipes-1) */
+    int8_t val_recipe[_PyTRACE_TPL_MAX_VALUES];
+
+    MJRecipe recipes[MAX_RECIPES];
+    int nrecipes;
+
+    /* Pending old owners from PUBLISH_ITEMS / TAKE_HOMES for CLOSE_ITEMS */
+    int16_t items_old_slot[MAX_PENDING];
+    int nitems_old;
+
+    uint16_t next_slot;
+
+    /* Defer fb.RecordCallTarget past fb.Tick so a due tick that exits to
+     * _PyEval_JitInterpret / _PyEval_JitMiss does not double-count the call. */
+    uint8_t defer_record_call;
+    uint8_t pending_record_call;
+    int16_t record_fn_slot;
+    int16_t record_fb_slot;
+} WordCtx;
+
+/* ---- Shared inline helpers --------------------------------------------- */
+
+static inline MJBlock *
+be_block(MJBlockEmit *be)
+{
+    return &be->m->blocks[be->bid];
+}
+
+static inline void
+mj_frame_mark_retired(MJBlockEmit *be)
+{
+    assert(be->frame_phase != MJ_FRAME_RETIRED);
+    be->frame_phase = MJ_FRAME_RETIRED;
+}
+
+static inline int16_t
+alloc_tpl_slot(WordCtx *wc)
+{
+    int16_t s = (int16_t)wc->next_slot++;
+    if (wc->next_slot > wc->m->max_tpl_slots) {
+        wc->m->max_tpl_slots = wc->next_slot;
+    }
+    return s;
+}
+
+static inline int
+wc_span_slot(const WordCtx *wc, int i, int j)
+{
+    return tpl_span_slot(wc->tpl, wc->opd, &wc->m->words[wc->w], i, j);
+}
+
+static inline int
+wc_edge_active(const WordCtx *wc, int bi, const _PyTraceTplOp *op, int ei)
+{
+    if (op->code == _PyTRACE_TPL_BRANCH && wc->tb_branch_const[bi] >= 0 &&
+        ei != wc->tb_branch_const[bi]) {
+        return 0;
+    }
+    return 1;
+}
+
+/* Build-mode-specific inline helpers isolated as clean stubs. */
+static inline void
+be_init_debug_frame_fields(MJBlockEmit *be, _PyJitRef child)
+{
+#ifdef Py_DEBUG
+    _PyJitRef args[2] = {child, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0)};
+    (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_mem_Store8, _PyJIT_REP_NONE, 0,
+                                (int64_t)offsetof(_PyInterpreterFrame, lltrace), args, 2);
+#else
+    (void)be;
+    (void)child;
+#endif
+}
+
+static inline void
+be_debug_clear_retired_consts(MJBlockEmit *be, int nlocals, int nconst,
+                              int discard, int skip_discard)
+{
+#ifndef NDEBUG
+    if (nconst > 0) {
+        _PyJitRef zword = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
+        for (int ci = 0; ci < nconst; ci++) {
+            _PyMethodJit_BeStoreHome(be, nlocals + ci, zword);
+        }
+        if (skip_discard) {
+            _PyMethodJit_BeStoreHome(be, discard, zword);
+        }
+    }
+#else
+    (void)be;
+    (void)nlocals;
+    (void)nconst;
+    (void)discard;
+    (void)skip_discard;
+#endif
+}
+
+static inline int
+op_splits_push_head(uint16_t op)
+{
+#ifdef Py_STATS
+    return op == _PyJIT_OP_frame_PushHead;
+#else
+    (void)op;
+    return 0;
+#endif
+}
+
+/* ---- Python/method_ebb.c: MJEbbState CSE/fact engine & block emitter --- */
+extern void _PyMethodJit_EbbClearTpl(MJEbbState *ebb);
+extern void _PyMethodJit_BePublishIp(MJBlockEmit *be);
+extern void _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain);
+extern _PyJitRef _PyMethodJit_BeLoadU32At(MJBlockEmit *be, _PyJitRef base_ptr,
+                                          int64_t byte_off);
+extern _PyJitRef _PyMethodJit_BeLoadU16At(MJBlockEmit *be, _PyJitRef base_ptr,
+                                          int64_t byte_off);
+extern _PyJitRef _PyMethodJit_BeLoadU8At(MJBlockEmit *be, _PyJitRef base_ptr,
+                                         int64_t byte_off);
+extern void _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr,
+                                      int64_t byte_off, _PyJitRef val);
+
+/* ---- Python/method_special.c: hand-lowered MJSpecialHandler arms ------- */
+extern int _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w,
+                                      MJSpecialHandler kind);
+
+/* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
+extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);
+extern int _PyMethodJit_WcIsInlineEdge(const WordCtx *wc, int bi,
+                                       const _PyTraceTplOp *op, int ei);
+extern int _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc);
+
+/* ---- Python/method_expand.c: core template expansion ------------------- */
+extern void _PyMethodJit_WcDecodeOperands(WordCtx *wc);
+extern int _PyMethodJit_NeedsIpBeforeCall(int op);
+
+#endif  /* _PY_JIT_SUPPORTED */
+#endif  /* !Py_METHOD_EXPAND_INTERNAL_H */

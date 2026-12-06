@@ -39,7 +39,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#include "ceval_tail.h"             // _PyEval_JitDispatch(), Py_MUSTTAIL
+#include "ceval_tail.h"             // _PyEval_JitDispatch(), _PyEval_JitInterpret(), Py_MUSTTAIL
 
 static uint64_t
 read_loc(const _PyCompiledTrace *trace, const _PyTraceExitState *state, _PyJitLoc loc)
@@ -101,17 +101,33 @@ materialize(PyThreadState *tstate, _PyInterpreterFrame *prev, PyValue func,
     return frame;
 }
 
+static inline int
+frame_lltraced(const _PyInterpreterFrame *frame)
+{
+#ifdef Py_DEBUG
+    return frame->lltrace >= 5;
+#else
+    (void)frame;
+    return 0;
+#endif
+}
+
 static const void *
 resume_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
           _PyTraceExitState *state)
 {
+    (void)tstate;
     _PyInstr *next = frame->ir_words + word;
     state->out_frame = frame;
     state->out_next = next;
     state->out_word = *next;
-    const void *const *entries = _PyFrame_JitEntries(frame);
-    if (entries != NULL && entries[word] != NULL) {
-        return entries[word];
+    const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
+    const void *const *entries = exec->jit_entries;
+    if (entries != NULL) {
+        if (!frame_lltraced(frame) && _PyJitUnit_CanRejoin(exec->jit_unit, word)) {
+            return entries[word];
+        }
+        return (const void *)_PyEval_JitInterpret;
     }
     return (const void *)_PyEval_JitDispatch;
 }

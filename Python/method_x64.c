@@ -17,7 +17,6 @@
 #include "pycore_trace.h"
 #include "pycore_jit_target.h"
 #include "pycore_jit_views.h"
-#include "pycore_value.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -127,26 +126,6 @@ mov_word_idx(_PyJitAsm *a, int dst, uint32_t w)
     }
 }
 
-/* Intra-unit 5-byte relative call to an assembler label (matches x64_call_abs
- * in Python/jit_x64_asm.h, keeping x64 encoding isolated to method_x64.c). */
-static inline void
-mj_x64_call(_PyJitAsm *a, int label)
-{
-    a->target_cache.has_const_base = 0;
-    _PyJitAsm_Byte(a, 0xE8);
-    x64_rel32_to(a, label, 0);
-}
-
-/* test qword ptr [rip + label], reg (7 bytes, 0 scratch regs clobbered). */
-static inline void
-mj_x64_test_rip_label(_PyJitAsm *a, int reg, int label)
-{
-    x64_enc_rex(a, 1, reg, 0, 0, 0);
-    _PyJitAsm_Byte(a, 0x85);
-    _PyJitAsm_Byte(a, (uint8_t)(((reg & 7) << 3) | 5));
-    x64_rel32_to(a, label, 0);
-}
-
 /* ---- Method prologue, gates, template slot store & drain check --------- */
 
 static void
@@ -244,86 +223,6 @@ _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot, _PyJitLoc src,
     }
 }
 
-#ifndef Py_REF_DEBUG
-#define MJ_REFCNT_OFFSET ((int32_t)offsetof(PyObject, ob_refcnt))
-#define MJ_REFCNT_WIDTH  ((int)sizeof(((PyObject *)0)->ob_refcnt))
-
-/* Compact method-JIT own.Dup / own.Close lowering for unknown or proven-present
- * words: skips the redundant null check when _PyTRACE_FACT_PRESENT holds (e.g.
- * right after val.Present in GlobalRead.Module_T) and tests Py_OWNED_MASK via
- * a 7-byte RIP-relative memory test instead of a 10-byte movabs + 3-byte test.
- * Returns 0 for UNCOUNTED / COUNTED / OBJECT so the shared backend emits its
- * 0B / 2B / 8B fast paths. */
-static int
-mj_lower_ref_op(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins,
-                MJTrampolines *tramps)
-{
-    const _PyJitIR *ir = c->ir;
-    int is_dup = (ins->op == _PyJIT_OP_own_Dup);
-    _PyJitRef v = is_dup
-        ? _PyJitV_own_Dup_of(ir, k).value
-        : _PyJitV_own_Close_of(ir, k).value;
-    if (!is_dup && ins->snap != _PyJIT_NO_SNAP) {
-        return 0;
-    }
-    if (_PyJitCodegen_Uncounted(c, v) ||
-        _PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED)) ||
-        _PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))) {
-        return 0;
-    }
-    int nonnull = _PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_PRESENT));
-    tramps->used |= MJ_TRAMP_OWNED_MASK;
-
-    if (is_dup) {
-        int dst = def_reg(c, k);
-        if (c->cur[v].where == _PyJIT_LOC_GPR) {
-            x64_mov_rr(&c->a, dst, c->cur[v].reg);
-        }
-        else {
-            (void)use_gpr(c, v, dst);
-        }
-        uint32_t sk[2];
-        int nsk = 0;
-        if (!nonnull) {
-            x64_test_rr(&c->a, dst, dst);
-            sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_E);
-        }
-        mj_x64_test_rip_label(&c->a, dst, tramps->owned_mask_lbl);
-        sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_NE);
-        x64_inc_mem(&c->a, dst, MJ_REFCNT_OFFSET, MJ_REFCNT_WIDTH);
-        for (int i = 0; i < nsk; i++) {
-            x64_patch_short_fwd(&c->a, sk[i]);
-        }
-        def_done(c, k, dst);
-        return 1;
-    }
-
-    int r = use_gpr(c, v, R10);
-    int done = _PyJitAsm_Label(&c->a);
-    int cold = _PyJitAsm_Label(&c->a);
-    uint32_t sk[2];
-    int nsk = 0;
-    if (!nonnull) {
-        x64_test_rr(&c->a, r, r);
-        sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_E);
-    }
-    mj_x64_test_rip_label(&c->a, r, tramps->owned_mask_lbl);
-    sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_NE);
-    x64_dec_mem(&c->a, r, MJ_REFCNT_OFFSET, MJ_REFCNT_WIDTH);
-    x64_jcc(&c->a, CC_E, cold);
-    for (int i = 0; i < nsk; i++) {
-        x64_patch_short_fwd(&c->a, sk[i]);
-    }
-    _PyJitAsm_Bind(&c->a, done);
-    uint8_t nodrain = (ins->imm == _PyJIT_CLOSE_NODRAIN) ? 1 : 0;
-    if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
-                       sizeof(_PyJitColdClose)) == 0) {
-        c->colds[c->ncolds++] = (_PyJitColdClose){cold, done, (uint8_t)r, -1, nodrain};
-    }
-    return 1;
-}
-#endif
-
 int
 _PyMethodTarget_LowerOp(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
 {
@@ -333,15 +232,10 @@ _PyMethodTarget_LowerOp(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
         _PyJitLoc loc = c->loc[t];
         if (loc.where == _PyJIT_LOC_GPR && loc.reg == MJ_PIN_TSTATE) {
             tramps->used |= MJ_TRAMP_DRAIN;
-            mj_x64_call(&c->a, tramps->tramp_drain);
+            x64_call_rel32_label(&c->a, tramps->tramp_drain);
             return 1;
         }
     }
-#ifndef Py_REF_DEBUG
-    if (ins->op == _PyJIT_OP_own_Dup || ins->op == _PyJIT_OP_own_Close) {
-        return mj_lower_ref_op(c, k, ins, tramps);
-    }
-#endif
     return 0;
 }
 
@@ -357,11 +251,11 @@ _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c, MJTrampolines *tramps,
     uint32_t skip = x64_jcc_short_fwd(&c->a, CC_E);
     if (preserve_ret) {
         tramps->used |= MJ_TRAMP_DRAIN_PRESERVE;
-        mj_x64_call(&c->a, tramps->tramp_drain_preserve);
+        x64_call_rel32_label(&c->a, tramps->tramp_drain_preserve);
     }
     else {
         tramps->used |= MJ_TRAMP_DRAIN;
-        mj_x64_call(&c->a, tramps->tramp_drain);
+        x64_call_rel32_label(&c->a, tramps->tramp_drain);
     }
     x64_patch_short_fwd(&c->a, skip);
 }
@@ -454,7 +348,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
         if (cc->reg != R10) {
             x64_mov_rr(&c->a, R10, cc->reg);
         }
-        mj_x64_call(&c->a, *target_lbl);
+        x64_call_rel32_label(&c->a, *target_lbl);
         x64_jmp(&c->a, cc->back);
     }
     if (shared_drain >= 0 && !c->a.failed) {
@@ -865,20 +759,6 @@ _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const MJTrampolines *tramps,
     if (tramps->used & MJ_TRAMP_DRAIN_PRESERVE) {
         emit_tramp_drain(c, tramps->tramp_drain_preserve, above, 1);
     }
-}
-
-void
-_PyMethodTarget_EmitConstants(_PyJitCodegen *c, const MJTrampolines *tramps)
-{
-    if (!(tramps->used & MJ_TRAMP_OWNED_MASK)) {
-        return;
-    }
-    while (c->a.len % 8 != 0) {
-        x64_int3(&c->a);
-    }
-    _PyJitAsm_Bind(&c->a, tramps->owned_mask_lbl);
-    uint64_t mask = (uint64_t)Py_OWNED_MASK;
-    _PyJitAsm_Bytes(&c->a, (const uint8_t *)&mask, sizeof(mask));
 }
 
 void

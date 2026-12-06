@@ -124,6 +124,15 @@ _PyTraceTarget_Constants(_PyJitCodegen *c)
         _PyJitAsm_Bind(&c->a, c->const_label[i]);
         _PyJitAsm_Emit64(&c->a, c->consts[i]);
     }
+    if (c->owned_mask_label >= 0) {
+        if (!aligned) {
+            while (c->a.len % 8 != 0) {
+                x64_int3(&c->a);
+            }
+        }
+        _PyJitAsm_Bind(&c->a, c->owned_mask_label);
+        _PyJitAsm_Emit64(&c->a, (uint64_t)Py_OWNED_MASK);
+    }
 }
 
 /* A location in memory: a spill slot, or an outgoing slot of a call */

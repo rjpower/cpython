@@ -1073,6 +1073,7 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
     _PyJitCodegen c = {
         .a = {.zone = ir->zone, .msg = msg, .msg_size = sizeof(msg)},
         .ir = ir, .kernel = ir->kernel, .stress = stress,
+        .owned_mask_label = -1,
         .loop = UINT32_MAX,
         .fused_value = _PyJIT_NO_REF, .fuse_want = _PyJIT_NO_REF,
         .linear_fuse = 1,

@@ -722,6 +722,16 @@ x64_test_mem64_imm32(_PyJitAsm *a, int base, int32_t disp, int32_t imm)
     _PyJitAsm_Emit32(a, (uint32_t)imm);
 }
 
+/* test qword [rip + label], reg (7 bytes, 0 scratch regs clobbered) */
+static inline void
+x64_test_r64_rip_label(_PyJitAsm *a, int reg, int label)
+{
+    x64_enc_rex(a, 1, reg, 0, 0, 0);
+    _PyJitAsm_Byte(a, 0x85);
+    _PyJitAsm_Byte(a, (uint8_t)(((reg & 7) << 3) | 5));
+    x64_rel32_to(a, label, 0);
+}
+
 /* or qword [base + disp], imm8 (used for stack guard-page probing) */
 static inline void
 x64_or_mem64_imm8(_PyJitAsm *a, int base, int32_t disp, int8_t imm)
@@ -906,6 +916,15 @@ x64_patch_short_fwd(_PyJitAsm *a, uint32_t at)
         return;
     }
     a->code[at] = (uint8_t)(int8_t)rel;
+}
+
+/* Intra-unit 5-byte relative call to an assembler label. */
+static inline void
+x64_call_rel32_label(_PyJitAsm *a, int label)
+{
+    a->target_cache.has_const_base = 0;
+    _PyJitAsm_Byte(a, 0xE8);
+    x64_rel32_to(a, label, 0);
 }
 
 static inline void

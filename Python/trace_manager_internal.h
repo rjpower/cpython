@@ -105,6 +105,7 @@ extern int _PyTracePolicy_CheckSideGlobalBudget(PyInterpreterState *interp,
 extern int _PyTracePolicy_CanInstallSide(const _PyTraceManager *mgr,
                                          const _PyTrace *root,
                                          size_t side_bytes);
+extern void _PyTracePolicy_OnSideInstalled(_PyTrace *root);
 
 /* Tree & side-trace metrics (Python/trace_tree.c) */
 extern size_t _PyTrace_OwnCodeBytes(const _PyCompiledTrace *ct);

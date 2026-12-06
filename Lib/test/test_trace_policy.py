@@ -264,6 +264,177 @@ class TracePolicyTests(unittest.TestCase):
         """, jit="always", trace="on")
         self.assertGreaterEqual(got, 1)
 
+    def test_severe_thrash_blacklists_on_first_retirement_default_mode(self):
+        # Under default mode (with heat gating active), a loop that completes
+        # fewer than 4 iterations per unlinked exit blacklists on its first
+        # retirement rather than recompiling a redundant second time.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def short_trip(n):
+                s = 0
+                for i in range(n):
+                    s += i
+                return s
+
+            # Warm past T_LOOP=500 with a long call so the root compiles.
+            assert short_trip(600) == 600 * 599 // 2
+            # Repeatedly run 3-iteration calls (2 steady-state iters/exit < 4).
+            before = t.trace_aborts().get("thrash", 0)
+            for _ in range(400):
+                assert short_trip(3) == 3
+            after = t.trace_aborts().get("thrash", 0)
+            states = [e[1] for e in t.trace_entries(short_trip.__code__)]
+            print((after - before, states))
+        """, jit="always", trace="on")
+        thrash, states = got
+        BLACKLISTED = 3
+        self.assertEqual(thrash, 1)
+        self.assertEqual(states, [BLACKLISTED])
+
+    def test_header_sibling_backedges_share_thrash_blacklist(self):
+        # A loop with multiple `continue` backedges targeting the same header
+        # propagates thrash blacklisting across all siblings for that header
+        # so the loop does not compile and thrash independently per backedge.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def multi_continue(items):
+                s = 0
+                for x in items:
+                    if x == 1:
+                        s += 1
+                        continue
+                    if x == 2:
+                        s += 2
+                        continue
+                    s += x
+                return s
+
+            # Compile on a long run hitting all paths, then thrash on 2-item calls.
+            long_items = [1, 2, 3] * 250
+            assert multi_continue(long_items) == 1500
+            before = t.trace_aborts().get("thrash", 0)
+            for _ in range(1500):
+                assert multi_continue([1, 2]) == 3
+                assert multi_continue([2, 3]) == 5
+                assert multi_continue([3, 1]) == 4
+            after = t.trace_aborts().get("thrash", 0)
+            entries = t.trace_entries(multi_continue.__code__)
+            states = [e[1] for e in entries]
+            print((len(entries), after - before, states))
+        """, jit="always", trace="on")
+        nentries, thrash, states = got
+        BLACKLISTED = 3
+        self.assertGreaterEqual(nentries, 2)
+        self.assertEqual(thrash, 1)
+        self.assertTrue(all(s == BLACKLISTED for s in states))
+
+    def test_megamorphic_call_stays_residual_without_side_explosion(self):
+        # A hot loop with a megamorphic call site (5+ distinct callables,
+        # FB_MEGA) keeps the call residual in default mode rather than
+        # specializing to 1 callee and exploding into side traces.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def f0(x): return x + 1
+            def f1(x): return x + 2
+            def f2(x): return x + 3
+            def f3(x): return x + 4
+            def f4(x): return x + 5
+            def f5(x): return x + 6
+
+            def run_mega(fns, n):
+                s = 0
+                for i in range(n):
+                    s = fns[i % 6](s)
+                return s
+
+            fns = (f0, f1, f2, f3, f4, f5)
+            # Warm the call site to FB_MEGA before the backedge compiles.
+            assert run_mega(fns, 300) == 50 * 21
+            assert run_mega(fns, 3000) == 500 * 21
+            s = t.trace_summary()
+            trees = [t.trace_side_info(run_mega.__code__, e[0])
+                     for e in t.trace_entries(run_mega.__code__)]
+            trees = [tr for tr in trees if tr]
+            print((len(trees), len(trees[0]) if trees else 0,
+                   s["aborts"].get("thrash", 0)))
+        """, jit="always", trace="on")
+        ntrees, tree_len, thrash = got
+        self.assertEqual(ntrees, 1)
+        self.assertEqual(tree_len, 1)  # Root only, no side explosion
+        self.assertEqual(thrash, 0)
+
+    def test_inline_poly_attr_and_method_in_virtual_frame(self):
+        # Polymorphic attribute (GetAttr.PolyShape) and method
+        # (GetMethod.PolyMethod) lookups inside an inlined callee work across
+        # differing shapes/offsets, inherited and overridden methods, and exit
+        # cleanly on an unseen 5th subclass.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            class Base:
+                def common(self):
+                    return self.x
+
+            class A(Base):
+                def __init__(self, x):
+                    self.x = x
+                def val(self):
+                    return self.x + 1
+
+            class B(Base):
+                def __init__(self, x):
+                    self.pad = 0
+                    self.x = x
+                def val(self):
+                    return self.x + 2
+
+            class C(Base):
+                def __init__(self, x):
+                    self.p1 = 0
+                    self.p2 = 0
+                    self.x = x
+                def val(self):
+                    return self.x + 3
+
+            class D(Base):
+                def __init__(self, x):
+                    self.p1 = 0
+                    self.p2 = 0
+                    self.p3 = 0
+                    self.x = x
+                def val(self):
+                    return self.x + 4
+
+            class E(Base):
+                def __init__(self, x):
+                    self.x = x
+                def val(self):
+                    return self.x + 100
+
+            def helper(obj):
+                return obj.common() + obj.val()
+
+            def run_poly(objs):
+                s = 0
+                for o in objs:
+                    s += helper(o)
+                return s
+
+            objs4 = [A(1), B(2), C(3), D(4)] * 300
+            expect4 = ((1 + 2) + (2 + 4) + (3 + 6) + (4 + 8)) * 300
+            for _ in range(4):
+                assert run_poly(objs4) == expect4
+            # Unseen 5th subclass triggers guard exit and still computes exact result.
+            objs5 = [A(1), B(2), C(3), D(4), E(5)] * 20
+            expect5 = ((1 + 2) + (2 + 4) + (3 + 6) + (4 + 8) + (5 + 105)) * 20
+            res5 = run_poly(objs5)
+            print((res5 == expect5,))
+        """, jit="always", trace="on")
+        self.assertEqual(got, (True,))
+
 
 @JIT
 class TraceObservabilityTests(unittest.TestCase):

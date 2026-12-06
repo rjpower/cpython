@@ -273,12 +273,7 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     _PyTrace_NoteCodeBytes(mgr, added);
     mgr->sides_compiled++;
     mgr->sides_installed++;
-    /* Installing a side trace changes the tree's exit profile; reset the
-     * thrash window so warmup exits spent growing a polymorphic tree do not
-     * retire it before its hot arms finish linking. */
-    _PyCompiledTrace *ct_root = (_PyCompiledTrace *)root;
-    ct_root->window_exits = 0;
-    ct_root->seen_iters = _PyTrace_TreeCompletedIterations(root);
+    _PyTracePolicy_OnSideInstalled(root);
     _PyTracePolicy_OnPostInstallBudget(interp, mgr, root);
 }
 

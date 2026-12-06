@@ -9,8 +9,10 @@
 
 #include "Python.h"
 #include "trace_manager_internal.h"
+#include "pycore_feedback.h"        // FB_MEGA, FB_POLY, _PyFbCall, _PyFb_PolyOf()
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "pycore_jit_log.h"         // _PyJitLog_ChannelOn()
+#include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_HANDLER_Call_PolyExact
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -139,6 +141,70 @@ _PyTracePolicy_AllowResidualRetry(PyInterpreterState *interp)
 {
     const _PyTraceManager *mgr = interp->ceval.trace;
     return mgr == NULL || mgr->mode != _PyTRACE_ON;
+}
+
+/* Default mode caps inlining depth and distinct inlined code objects per
+ * recording to bound trace code size, snapshot count, and compile time on
+ * deep/branchy call graphs; test and stress modes keep the full log bounds. */
+#define _PyTRACE_DEFAULT_MAX_INLINE_DEPTH 4
+#define _PyTRACE_DEFAULT_MAX_INLINE_CODES 6
+
+int
+_PyTracePolicy_MaxInlineDepth(PyInterpreterState *interp)
+{
+    const _PyTraceManager *mgr = interp->ceval.trace;
+    return (mgr != NULL && mgr->mode == _PyTRACE_ON)
+           ? _PyTRACE_DEFAULT_MAX_INLINE_DEPTH : _PyTrace_MAX_DEPTH;
+}
+
+int
+_PyTracePolicy_MaxInlineCodes(PyInterpreterState *interp)
+{
+    const _PyTraceManager *mgr = interp->ceval.trace;
+    return (mgr != NULL && mgr->mode == _PyTRACE_ON)
+           ? _PyTRACE_DEFAULT_MAX_INLINE_CODES : _PyTrace_MAX_CODES;
+}
+
+/* Whether the recorder should classify and inline a generic or polymorphic
+ * call word.  In default mode, avoid specializing megamorphic call sites
+ * (FB_MEGA, 5+ observed targets) and saturated nested polymorphic call sites
+ * (depth > 0 with all FB_POLY_SIZE slots occupied), which otherwise guard-exit
+ * inside virtual frames and trigger side-trace explosions. */
+int
+_PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
+                                const _PyIRWord *words, const _PyInstr *word,
+                                int depth)
+{
+    const _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL || mgr->mode != _PyTRACE_ON) {
+        return 1;
+    }
+    if (arm != ROP_HANDLER_Call_Generic && arm != ROP_HANDLER_Call_PolyExact) {
+        return 1;
+    }
+    uint32_t fb_idx = (uint32_t)IR_D(word[0]);
+    const _PyFbHeader *fb = _PyIR_FbEntry(words, fb_idx);
+    if (fb == _PyIR_FbEntry(words, IR_FB_SHARED)) {
+        return 1;
+    }
+    if (fb->state == FB_MEGA) {
+        return 0;
+    }
+    if (arm == ROP_HANDLER_Call_PolyExact && depth > 0 &&
+        fb->state == FB_POLY && fb->poly != 0)
+    {
+        const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(words), fb);
+        int occupied = 0;
+        for (int i = 0; i < FB_POLY_SIZE; i++) {
+            if (poly->handler[i] != 0) {
+                occupied++;
+            }
+        }
+        if (occupied >= FB_POLY_SIZE) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* When a code object is re-specialised and publishes a new method-JIT unit, a
@@ -412,6 +478,30 @@ int
 _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
                             _PyTraceEntry *entry)
 {
+    /* In default mode, deduplicate sibling backedges (e.g. `continue` paths)
+     * that target the same loop header: if a sibling already blacklisted this
+     * header for thrashing, blacklist this backedge too; if a sibling already
+     * holds a live compiled tree for this header, defer rather than compiling
+     * a redundant second tree. */
+    if (mgr->mode == _PyTRACE_ON && entry->header != UINT32_MAX) {
+        _PyTraceEntry *sib;
+        _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
+            if (sib == entry || sib->header != entry->header) {
+                continue;
+            }
+            if (sib->state == _PyTRACE_BLACKLISTED && sib->retired > 0) {
+                entry->state = _PyTRACE_BLACKLISTED;
+                entry->retired = sib->retired;
+                _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                return 0;
+            }
+            if (sib->trace != NULL) {
+                entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+                _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                return 0;
+            }
+        }
+    }
     if (!_PyTracePolicy_GlobalBudgetFull(mgr, 1)) {
         return 1;
     }
@@ -547,7 +637,61 @@ _PyTracePolicy_CanInstallSide(const _PyTraceManager *mgr, const _PyTrace *root,
            !_PyTracePolicy_TreeBudgetFull(mgr, root, 0);
 }
 
+/* Installing a side trace changes a tree's exit profile.  Grant partial
+ * thrash-window grace when the tree is making forward progress (halving
+ * window_exits), but do not reset the window when zero steady-state iterations
+ * have completed so hopeless zero-progress trees retire promptly instead of
+ * stalling thrash detection by compiling side after side. */
+void
+_PyTracePolicy_OnSideInstalled(_PyTrace *root)
+{
+    _PyCompiledTrace *ct_root = (_PyCompiledTrace *)root;
+    uint64_t now = _PyTrace_TreeCompletedIterations(root);
+    if (now > ct_root->seen_iters) {
+        ct_root->window_exits /= 2;
+    }
+}
+
 /* ---- Thrash retirement & unlink accounting ---------------------------- */
+
+/* Propagate thrash retirement or blacklisting to sibling backedges of the
+ * same loop header so multi-backedge loops (`continue` paths) share a single
+ * retirement budget instead of compiling and thrashing independently. */
+static void
+propagate_header_retirement(PyInterpreterState *interp, _PyTraceEntry *entry,
+                            int blacklisted)
+{
+    if (entry->header == UINT32_MAX) {
+        return;
+    }
+    _PyTraceEntry *sib;
+    _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
+        if (sib == entry || sib->header != entry->header) {
+            continue;
+        }
+        if (sib->retired < entry->retired) {
+            sib->retired = entry->retired;
+        }
+        if (blacklisted) {
+            if (sib->trace != NULL) {
+                _PyTrace_Unlink(interp, sib, _PyTRACE_UNLINK_EXITS);
+            }
+            sib->state = _PyTRACE_BLACKLISTED;
+        }
+        else if (sib->state == _PyTRACE_COUNTING &&
+                 sib->threshold < entry->threshold)
+        {
+            sib->threshold = entry->threshold;
+        }
+        _PyTrace_Arm(sib, _PyTrace_ArmedCount(sib));
+    }
+}
+
+/* Under default heat gating, a tree earning fewer than this many completed
+ * iterations per unlinked exit is severely unprofitable (short-trip or heavy
+ * guard-exit thrash) and blacklists on its first retirement rather than
+ * spending a second compile. */
+#define _PyTRACE_SEVERE_THRASH_ITERS 4
 
 int
 _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
@@ -574,11 +718,18 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     _PyTraceEntry *entry = root->base.owner;
     mgr->aborts[_PyTrace_ABORT_THRASH]++;
     _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
-    if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS) {
+    int severe = mgr->use_heat_gate &&
+                 iterations < _PyTRACE_SEVERE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
+    if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS || severe) {
         entry->state = _PyTRACE_BLACKLISTED;
+        propagate_header_retirement(interp, entry, 1);
     }
     else {
         entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+        if (mgr->use_heat_gate) {
+            entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+        }
+        propagate_header_retirement(interp, entry, 0);
     }
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
     return 1;

@@ -355,9 +355,11 @@ extern uint16_t _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, i
                                             _PyTraceRef payload);
 extern int _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap);
 
-/* Span builders and residual-op expansion (trace_expand_spans.c) */
+/* Span builders, inline poly attr/method and residual-op expansion (trace_expand_spans.c) */
 extern int _PyTraceExpand_SpanBuild(compiler *c);
 extern int _PyTraceExpand_ResidualOp(compiler *c);
+extern int _PyTraceExpand_CanPolyAttr(compiler *c);
+extern int _PyTraceExpand_PolyAttr(compiler *c);
 extern int _PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int ncase,
                                     _PyTraceRef payload);
 extern int _PyTraceExpand_Require(compiler *c, int op, const _PyTraceRef *args, int n);

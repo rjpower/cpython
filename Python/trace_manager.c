@@ -196,6 +196,7 @@ entry_create(_PyTraceManager *mgr, _PyCodeExec *exec, uint32_t word)
     }
     e->exec = exec;
     e->word = word;
+    e->header = UINT32_MAX;
     e->state = _PyTRACE_COUNTING;
     e->threshold = mgr->t_loop;
     table_insert_bucket(mgr, e);
@@ -400,6 +401,9 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
          * runs to its end: it counts no more */
         slot->count = INT32_MAX;
         return _PyTRACE_RESUME;
+    }
+    if (entry->header == UINT32_MAX) {
+        entry->header = (uint32_t)(target - frame->ir_words);
     }
     switch ((_PyTraceState)entry->state) {
         case _PyTRACE_COUNTING: {

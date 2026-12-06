@@ -26,6 +26,7 @@
  * dispatched in _PyTraceReduce_Residual() (defined in trace_expand_spans.c). */
 #define SPAN_BUILD_BLOCK (-2)
 #define RESIDUAL_OP_BLOCK (-3)
+#define POLY_ATTR_BLOCK (-4)
 
 static int
 is_span_build_arm(int arm)
@@ -439,6 +440,14 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
             return own;
         }
     }
+    if (r < 0 && _PyTraceExpand_CanPolyAttr(c)) {
+        const _PyTraceTpl *own = template_of(e->arm);
+        if (own != NULL) {
+            c->w.tpl = own;
+            *block = POLY_ATTR_BLOCK;
+            return own;
+        }
+    }
     int residual = 0;
     for (int i = 0; i < c->rd.plan->nresidual; i++) {
         residual |= c->rd.plan->residual[i] == c->w.k;
@@ -548,6 +557,9 @@ _PyTraceReduce_Residual(compiler *c, int block)
     }
     if (block == RESIDUAL_OP_BLOCK) {
         return _PyTraceExpand_ResidualOp(c);
+    }
+    if (block == POLY_ATTR_BLOCK) {
+        return _PyTraceExpand_PolyAttr(c);
     }
     c->w.effect = c->w.python = 0;
     _PyTraceRef ok = emit_node(c, _PyTraceB_trace_CStackOk(), _PyTRACE_REP_BOOL, 0,

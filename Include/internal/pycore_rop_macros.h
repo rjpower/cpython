@@ -124,7 +124,7 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     L_Unicode:
     e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(k)) + (i));
     key = FT_ATOMIC_LOAD_PTR_RELAXED(((PyDictUnicodeEntry *)(e))->me_key);
-    named = ((const void *)(key) == (const void *)(n));
+    named = (key == n);
     if (named) {
         goto L_Named;
     }

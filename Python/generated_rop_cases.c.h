@@ -17903,7 +17903,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Hint_Slow) {
             rop_AttrWrite_Hint_hint_store_ready3_Unicode:
             hint_store_ready3_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(hint_store_ready3_k)) + (hint_store_ready3_i));
             hint_store_ready3_key = FT_ATOMIC_LOAD_PTR_RELAXED(((PyDictUnicodeEntry *)(hint_store_ready3_e))->me_key);
-            hint_store_ready3_named = ((const void *)(hint_store_ready3_key) == (const void *)(_PyRop_NameAt(frame, IR_B(ir_word))));
+            hint_store_ready3_named = (hint_store_ready3_key == _PyRop_NameAt(frame, IR_B(ir_word)));
             if (hint_store_ready3_named) {
                 goto rop_AttrWrite_Hint_hint_store_ready3_Named;
             }
@@ -32987,7 +32987,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             }
             hinted_entry2_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(hinted_entry2_k)) + (hinted_entry2_i));
             hinted_entry2_key = FT_ATOMIC_LOAD_PTR_RELAXED(((PyDictUnicodeEntry *)(hinted_entry2_e))->me_key);
-            hinted_entry2_named = ((const void *)(hinted_entry2_key) == (const void *)(_PyRop_NameAt(frame, IR_C(ir_word))));
+            hinted_entry2_named = (hinted_entry2_key == _PyRop_NameAt(frame, IR_C(ir_word)));
             if (Py_UNLIKELY(!(hinted_entry2_named))) {
                 goto rop_GetAttr_Hint_hinted_entry2_Absent;
             }

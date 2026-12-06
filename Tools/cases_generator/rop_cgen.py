@@ -1430,8 +1430,11 @@ class ArmLowerer:
             return f"(({ctype})({a}) {op} ({ctype})({b}))"
         t0, t1 = self.type_of(e.args[0]), self.type_of(e.args[1])
         ptr_types = (HandleType(Handle.Obj), HandleType(Handle.Name))
-        if ((isinstance(t0, LayoutType) or t0 in ptr_types) and
-                (isinstance(t1, LayoutType) or t1 in ptr_types) and t0 != t1):
+        c0 = (lays.by_name[t0.layout].ctype if isinstance(t0, LayoutType)
+              else ("PyObject" if t0 in ptr_types else None))
+        c1 = (lays.by_name[t1.layout].ctype if isinstance(t1, LayoutType)
+              else ("PyObject" if t1 in ptr_types else None))
+        if c0 is not None and c1 is not None and c0 != c1:
             return f"((const void *)({a}) {'==' if e.callee == 'arith.Eq' else '!='} (const void *)({b}))"
         return f"({a} {'==' if e.callee == 'arith.Eq' else '!='} {b})"
 

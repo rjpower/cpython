@@ -1511,5 +1511,251 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
         self.assertEqual(out, "OK")
 
 
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
+
+    def test_code_size_multi_close_and_drain(self):
+        # A function with many close/drain sites should stay compact thanks to
+        # per-unit shared drain/dealloc trampolines and cold-exit deduplication.
+        script = """
+            import gc, weakref, _testinternalcapi as t
+
+            class Node:
+                def __init__(self, v):
+                    self.v = v
+
+            def many_closes(items, d, cold_flag=False):
+                out = []
+                for x in items:
+                    a = Node(x)
+                    b = Node(x + 1)
+                    c = Node(x + 2)
+                    d["a"] = a
+                    d["b"] = b
+                    d["c"] = c
+                    d["a"] = b
+                    d["b"] = c
+                    d["c"] = a
+                    out.append(a.v + b.v + c.v)
+                    a = None
+                    b = None
+                    c = None
+                if cold_flag:
+                    # Untouched cold generic path during warmup.
+                    return d.get("missing", len(out)) + sum(out)
+                return out
+
+            d = {}
+            for _ in range(1200):
+                res = many_closes((1, 2, 3), d)
+                assert res == [6, 9, 12]
+            d.clear()
+            gc.collect()
+
+            u = t.jit_unit(many_closes.__code__)
+            assert u is not None and u["published"]
+            assert many_closes((2, 3), d, cold_flag=True) == 23
+            d.clear()
+            refs = [weakref.ref(Node(i)) for i in range(4)]
+            gc.collect()
+            assert all(r() is None for r in refs)
+            print("OK")
+        """
+        env = {
+            "PYTHON_JIT": "on",
+            "PYTHON_TRACE": "off",
+            "PYTHON_METHOD_DUMP": "summary",
+            "PYTHON_METHOD_FILTER": "many_closes",
+            "__isolated": False,
+        }
+        res = script_helper.assert_python_ok("-c", textwrap.dedent(script), **env)
+        self.assertEqual(res.out.decode().strip(), "OK")
+        err = res.err.decode()
+        self.assertIn("[method-jit] many_closes ", err)
+        # Parse hot= and cold= bytes from the last summary line and verify
+        # shared trampolines keep total unit size well below pre-diet bloat.
+        line = [l for l in err.splitlines() if "[method-jit] many_closes " in l][-1]
+        parts = dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
+        hot = int(parts["hot"].rstrip("B"))
+        cold = int(parts["cold"].rstrip("B"))
+        self.assertLess(cold, 4500, f"unexpected cold bloat: {line}")
+        self.assertLess(hot + cold, 13000, f"unexpected code bloat: {line}")
+
+    def test_finalizer_unwind_and_exception_in_drain_and_dealloc(self):
+        # Verify stack alignment, DWARF CFI / frame-pointer unwind, traceback,
+        # faulthandler, and unraisable exception handling inside __del__ called
+        # via both tramp_drain_preserve (CASES drain) and cold own.Close.
+        out = run_m8("""
+            import faulthandler, gc, sys, tempfile, traceback, _testinternalcapi as t
+
+            events = []
+            unraisables = []
+            orig_hook = sys.unraisablehook
+
+            def capture_unraisable(args):
+                unraisables.append((type(args.exc_value).__name__, str(args.exc_value)))
+
+            sys.unraisablehook = capture_unraisable
+
+            class FinalizerProbe:
+                def __init__(self, tag, raise_err=False):
+                    self.tag = tag
+                    self.raise_err = raise_err
+
+                def __del__(self):
+                    tb = "".join(traceback.format_stack())
+                    assert "trigger_drain_and_close" in tb, tb
+                    with tempfile.TemporaryFile("w+") as tf:
+                        faulthandler.dump_traceback(file=tf, all_threads=False)
+                        tf.seek(0)
+                        fh = tf.read()
+                    assert "trigger_drain_and_close" in fh, fh
+                    for name in ("manual_frame_pointer_unwind", "gnu_backtrace_unwind"):
+                        fn = getattr(t, name, None)
+                        if fn is None:
+                            continue
+                        try:
+                            stack = fn()
+                        except RuntimeError:
+                            continue
+                        labels = t.classify_stack_addresses(stack)
+                        assert labels.count("python") >= 2, (name, labels)
+                    events.append(self.tag)
+                    if self.raise_err:
+                        raise RuntimeError(f"boom-{self.tag}")
+
+            def trigger_drain_and_close(d, tag, raise_err):
+                # Path 1: dict.pop drops ref inside C call -> triggers drain
+                # while preserving return value across tramp_drain_preserve.
+                d["k"] = FinalizerProbe(f"drain-{tag}", raise_err=raise_err)
+                d["k"] = 123
+                keep = d["k"]
+                # Path 2: local reassignment drops last ref via cold own.Close.
+                local_obj = FinalizerProbe(f"close-{tag}", raise_err=raise_err)
+                local_obj = 456
+                return keep + local_obj
+
+            try:
+                d = {}
+                for i in range(6):
+                    assert trigger_drain_and_close(d, i, raise_err=(i % 2 == 1)) == 579
+                gc.collect()
+            finally:
+                sys.unraisablehook = orig_hook
+
+            u = t.jit_unit(trigger_drain_and_close.__code__)
+            assert u is not None and u["published"]
+            assert len(events) == 12, events
+            assert events[0] == "drain-0" and events[1] == "close-0", events
+            assert len(unraisables) == 6, unraisables
+            assert ("RuntimeError", "boom-drain-1") in unraisables, unraisables
+            assert ("RuntimeError", "boom-close-1") in unraisables, unraisables
+            print("OK")
+        """, jit="always", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_global_read_refcount_mutation_and_delete(self):
+        # Exercise GlobalRead.Module_T with inline ints, inline floats,
+        # immortal singletons, mortal heap objects, mutation, and deletion.
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as t
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            G_INT = 42
+            G_FLOAT = 3.5
+            G_NONE = None
+            G_OBJ = Box(10)
+
+            def read_globals():
+                a = G_INT
+                b = G_FLOAT
+                c = G_NONE
+                d = G_OBJ
+                return (a, b, c, d.v if isinstance(d, Box) else d)
+
+            for _ in range(10):
+                assert read_globals() == (42, 3.5, None, 10)
+
+            u = t.jit_unit(read_globals.__code__)
+            assert u is not None and u["published"]
+
+            # Mutate mortal heap object global and verify previous one is freed.
+            old_ref = weakref.ref(G_OBJ)
+            G_OBJ = Box(99)
+            assert read_globals() == (42, 3.5, None, 99)
+            gc.collect()
+            assert old_ref() is None
+
+            # Mutate global across representations (heap -> inline int -> float).
+            G_OBJ = 7
+            assert read_globals() == (42, 3.5, None, 7)
+            G_INT = 100
+            G_FLOAT = -2.25
+            assert read_globals() == (100, -2.25, None, 7)
+
+            # Delete global -> must raise NameError cleanly.
+            del G_OBJ
+            try:
+                read_globals()
+                assert False, "expected NameError"
+            except NameError:
+                pass
+
+            G_OBJ = Box(5)
+            assert read_globals() == (100, -2.25, None, 5)
+            print("OK")
+        """, jit="always", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_baserow_style_init_const_fold_and_slots(self):
+        # Exercise BaseRow.__init__ pattern: Call.Tuple1, AttrWrite.Slot,
+        # GlobalRead.Builtin_T, BranchTruth, and Const.Pool (immortal & mortal).
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as t
+
+            class Payload:
+                def __init__(self, x):
+                    self.x = x
+
+            class BaseRowLike:
+                __slots__ = ("_parent", "_data", "_key_style", "_extra")
+
+                def __init__(self, parent, processors, key_to_index, data):
+                    self._parent = parent
+                    self._key_style = key_to_index
+                    if processors is not None:
+                        self._data = tuple(
+                            proc(val) if proc is not None else val
+                            for proc, val in zip(processors, data)
+                        )
+                    else:
+                        self._data = tuple(data)
+                    self._extra = ("const_tag", 123456789012345678901234567890)
+
+            refs = []
+            for i in range(20):
+                p = Payload(i)
+                refs.append(weakref.ref(p))
+                row = BaseRowLike("parent", None, {"a": 0}, [p, i + 1])
+                assert row._parent == "parent"
+                assert row._data == (p, i + 1)
+                assert row._extra[0] == "const_tag"
+                assert row._extra[1] == 123456789012345678901234567890
+                row2 = BaseRowLike("parent", [lambda x: x * 2, None], None, [i, 9])
+                assert row2._data == (i * 2, 9)
+                del row, row2, p
+
+            u = t.jit_unit(BaseRowLike.__init__.__code__)
+            assert u is not None and u["published"]
+            gc.collect()
+            assert all(r() is None for r in refs)
+            print("OK")
+        """, jit="always", trace="off")
+        self.assertEqual(out, "OK")
+
+
 if __name__ == "__main__":
     unittest.main()

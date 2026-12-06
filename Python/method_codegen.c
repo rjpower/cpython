@@ -104,6 +104,7 @@ bind_block_emit(_PyJitCodegen *c, const _PyJitIR *ir, const BlockAlloc *ba)
     c->next_hold = 0;
     c->nlive = 0;
     c->slot_next = 0;
+    c->has_facts = 0;
     c->fused_value = _PyJIT_NO_REF;
     c->fuse_want = _PyJIT_NO_REF;
 }
@@ -210,7 +211,7 @@ mj_verify_body_gates(const MJMethod *m, const uint32_t *body_gate_off,
  * _PyJitCodegen_Call / _PyTraceTarget_Test contract as trace_backend.c. */
 static void
 emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
-                      int32_t next_bid)
+                      MJTrampolines *tramps, int32_t next_bid)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[b->call_op];
     const _PyTraceCSig *sig = &info->csig;
@@ -247,6 +248,23 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
     }
     _PyJitCodegen_EmitHonestyLeave(c, info);
 
+    /* Drain pending finalizers ONCE right after the C call when results live
+     * only in integer return registers or stack memory (preserving return
+     * registers in the shared trampoline), instead of duplicating the check
+     * across every case outcome. */
+    int has_fpr_ret = 0;
+    if (!layout.result_in_memory) {
+        for (int r = 0; r < layout.nresult; r++) {
+            if (layout.result[r].at.where == _PyJIT_LOC_FPR) {
+                has_fpr_ret = 1;
+            }
+        }
+    }
+    int drain_once = b->drain_after && !has_fpr_ret;
+    if (drain_once) {
+        _PyMethodTarget_EmitDrainCheck(c, tramps, 1);
+    }
+
     _PyJitLoc parts[_PyTRACE_NPARTS];
     for (int p = 0; p < _PyTRACE_NPARTS; p++) {
         parts[p] = (_PyJitLoc){_PyJIT_LOC_NONE, 0, 0};
@@ -259,15 +277,68 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
     }
     parts[_PyTRACE_PART_SLOT] = slot;
 
+    int need_body[MJ_MAX_CASES];
     int case_lbl[MJ_MAX_CASES];
     for (int ci = 0; ci < b->ncases; ci++) {
-        case_lbl[ci] = _PyJitAsm_Label(&c->a);
+        const _PyTraceCOutcome *o = &info->outcomes[ci];
+        int has_payload = (b->payload_slot[ci] >= 0 && o->payload != _PyTRACE_PART_NONE);
+        int has_second = (b->second_slot[ci] >= 0);
+        int has_drain = (b->drain_after && !drain_once);
+        need_body[ci] = has_payload || has_second || has_drain;
+        case_lbl[ci] = need_body[ci]
+            ? _PyJitAsm_Label(&c->a)
+            : m->blocks[b->succ[ci]].label;
+    }
+
+    /* Fast path for 2-case CASES when case 1 needs no slot-store body (the 95%
+     * common case: case 0 is hot, case 1 is cold err/miss/due): invert case 0's
+     * test to jump directly to succ[1], and fall straight through into case 0's
+     * body and next_bid with zero extra jumps. */
+    if (b->ncases == 2 && !need_body[1] && info->outcomes[0].ntests > 0) {
+        const _PyTraceCOutcome *o0 = &info->outcomes[0];
+        for (int t = 0; t < o0->ntests; t++) {
+            _PyTraceTarget_Test(c, &o0->tests[t], parts[o0->tests[t].part],
+                                0, 0, case_lbl[1]);
+        }
+        if (need_body[0]) {
+            if (b->payload_slot[0] >= 0 && o0->payload != _PyTRACE_PART_NONE) {
+                assert(o0->payload < _PyTRACE_NPARTS);
+                int cls = info->cases[0] == _PyJIT_REP_F64 ? _PyTRACE_FPR : _PyTRACE_GPR;
+                _PyMethodTarget_StoreTplSlot(c, b->payload_slot[0], parts[o0->payload],
+                                             cls, o0->width, o0->is_signed, 0);
+            }
+            if (b->second_slot[0] >= 0) {
+                _PyMethodTarget_StoreTplSlot(c, b->second_slot[0],
+                                             parts[_PyTRACE_PART_SLOT],
+                                             _PyTRACE_GPR, 8, 0, 1);
+            }
+            if (b->drain_after && !drain_once) {
+                _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
+            }
+        }
+        if (b->succ[0] != next_bid) {
+            _PyTraceTarget_Jump(c, m->blocks[b->succ[0]].label);
+        }
+        return;
     }
 
     if (b->ncases > 1) {
         for (int ci = 0; ci < b->ncases; ci++) {
             const _PyTraceCOutcome *o = &info->outcomes[ci];
             if (ci == b->ncases - 1 || o->ntests == 0) {
+                if (!need_body[ci] && b->succ[ci] == next_bid) {
+                    /* Will fall straight through if no body stubs follow. */
+                    int any_body = 0;
+                    for (int k = 0; k < b->ncases; k++) {
+                        if (need_body[k]) {
+                            any_body = 1;
+                            break;
+                        }
+                    }
+                    if (!any_body) {
+                        break;
+                    }
+                }
                 _PyTraceTarget_Jump(c, case_lbl[ci]);
                 break;
             }
@@ -287,8 +358,30 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
         }
     }
 
+    /* Emit only cases that need a body, placing any case whose succ matches
+     * next_bid last so it falls straight through without a jump. */
+    int body_order[MJ_MAX_CASES];
+    int nbodies = 0;
+    int fall_ci = -1;
     for (int ci = 0; ci < b->ncases; ci++) {
-        _PyJitAsm_Bind(&c->a, case_lbl[ci]);
+        if (!need_body[ci]) {
+            continue;
+        }
+        if (fall_ci < 0 && b->succ[ci] == next_bid) {
+            fall_ci = ci;
+        }
+        else {
+            body_order[nbodies++] = ci;
+        }
+    }
+    if (fall_ci >= 0) {
+        body_order[nbodies++] = fall_ci;
+    }
+    for (int bi = 0; bi < nbodies; bi++) {
+        int ci = body_order[bi];
+        if (b->ncases > 1) {
+            _PyJitAsm_Bind(&c->a, case_lbl[ci]);
+        }
         const _PyTraceCOutcome *o = &info->outcomes[ci];
         if (b->payload_slot[ci] >= 0 && o->payload != _PyTRACE_PART_NONE) {
             assert(o->payload < _PyTRACE_NPARTS);
@@ -301,13 +394,16 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
                                          parts[_PyTRACE_PART_SLOT],
                                          _PyTRACE_GPR, 8, 0, 1);
         }
-        if (b->drain_after) {
-            _PyMethodTarget_EmitDrainCheck(c);
+        if (b->drain_after && !drain_once) {
+            _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
         }
         int32_t tgt = b->succ[ci];
-        if (!(ci == b->ncases - 1 && tgt == next_bid)) {
+        if (!(bi == nbodies - 1 && tgt == next_bid)) {
             _PyTraceTarget_Jump(c, m->blocks[tgt].label);
         }
+    }
+    if (b->ncases == 1 && nbodies == 0 && b->succ[0] != next_bid) {
+        _PyTraceTarget_Jump(c, m->blocks[b->succ[0]].label);
     }
 }
 
@@ -329,6 +425,18 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
 
     int first_exit = c->nexits;
     if (ir->nins > 0) {
+        int need_facts = 0;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            uint16_t op = ir->ins[k].op;
+            if (op == _PyJIT_OP_own_Dup || op == _PyJIT_OP_own_Close ||
+                op == _PyJIT_OP_val_AsDouble) {
+                need_facts = 1;
+                break;
+            }
+        }
+        if (need_facts && _PyJitFacts_Build(&c->facts, ir) == 0) {
+            c->has_facts = 1;
+        }
         memcpy(c->cur, c->loc, (size_t)ir->nins * sizeof(_PyJitLoc));
         for (uint32_t k = 0; k < ir->nins && !c->a.failed; k++) {
             c->at = k;
@@ -339,7 +447,9 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
                 (_PyJit_Machine[ir->ins[k].op].flags & _PyJIT_CON_FUSES)) {
                 c->fuse_want = k;
             }
-            _PyJitCodegen_Lower(c, (_PyJitRef)k);
+            if (!_PyMethodTarget_LowerOp(c, (_PyJitRef)k, tramps)) {
+                _PyJitCodegen_Lower(c, (_PyJitRef)k);
+            }
         }
     }
     if (c->a.failed) {
@@ -386,7 +496,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
             break;
         }
         case MJ_TERM_CASES:
-            emit_cases_terminator(c, m, b, next_bid);
+            emit_cases_terminator(c, m, b, tramps, next_bid);
             break;
         default:
             _PyMethodTarget_EmitTerminator(c, m, b, tramps, next_bid,
@@ -530,13 +640,98 @@ mj_fill_unit_tables(uint8_t *base, size_t entries_off, void *ctx)
     return 0;
 }
 
+static void
+mj_dedup_empty_exits(MJMethod *m)
+{
+    uint32_t nb = m->nblocks;
+    int32_t *remap = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
+    if (remap == NULL) {
+        return;
+    }
+    int32_t canon_redirect = -1;
+    int changed = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        remap[bi] = (int32_t)bi;
+        const MJBlock *b = &m->blocks[bi];
+        if (b->ir->nins != 0 || b->has_body_gate) {
+            continue;
+        }
+        if (b->term == MJ_TERM_EXIT_REDIRECT) {
+            if (canon_redirect < 0) {
+                canon_redirect = (int32_t)bi;
+            }
+            else {
+                remap[bi] = canon_redirect;
+                changed = 1;
+            }
+        }
+        else if (b->term == MJ_TERM_EXIT_RAISE ||
+                 b->term == MJ_TERM_EXIT_MISS ||
+                 b->term == MJ_TERM_EXIT_INTERPRET) {
+            for (uint32_t prev = 0; prev < bi; prev++) {
+                if (remap[prev] != (int32_t)prev) {
+                    continue;
+                }
+                const MJBlock *p = &m->blocks[prev];
+                if (p->ir->nins != 0 || p->has_body_gate || p->term != b->term) {
+                    continue;
+                }
+                if (p->exit_word == b->exit_word &&
+                    (b->term != MJ_TERM_EXIT_RAISE ||
+                     (p->raise_entry == b->raise_entry &&
+                      p->raise_use_frame_ip == b->raise_use_frame_ip))) {
+                    remap[bi] = (int32_t)prev;
+                    changed = 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (!changed) {
+        return;
+    }
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].entry_block >= 0) {
+            m->winfo[w].entry_block = remap[m->winfo[w].entry_block];
+        }
+    }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        MJBlock *b = &m->blocks[bi];
+        switch (b->term) {
+            case MJ_TERM_JUMP:
+            case MJ_TERM_JUMP_WARM:
+            case MJ_TERM_TAKE_ARGS:
+            case MJ_TERM_SPEND_ARGS:
+                if (b->succ[0] >= 0) b->succ[0] = remap[b->succ[0]];
+                break;
+            case MJ_TERM_BRANCH:
+                if (b->succ[0] >= 0) b->succ[0] = remap[b->succ[0]];
+                if (b->succ[1] >= 0) b->succ[1] = remap[b->succ[1]];
+                break;
+            case MJ_TERM_CASES:
+                for (int ci = 0; ci < b->ncases; ci++) {
+                    if (b->succ[ci] >= 0) b->succ[ci] = remap[b->succ[ci]];
+                }
+                break;
+            default:
+                break;
+        }
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            if (b->guard_targets[g] >= 0) {
+                b->guard_targets[g] = remap[b->guard_targets[g]];
+            }
+        }
+    }
+}
+
 /* ---- Whole-method emission driver -------------------------------------- */
 
 size_t
 _PyMethodJit_EmitMethod(MJMethod *m)
 {
-    /* Bypass empty fallthrough blocks before reachability and placement */
+    /* Bypass empty fallthrough blocks and merge identical empty cold exits */
     mj_thread_empty_jumps(m);
+    mj_dedup_empty_exits(m);
 
     uint32_t nb = m->nblocks;
     uint8_t *reachable = _PyJitZone_Alloc(&m->zone, (size_t)nb);
@@ -898,14 +1093,18 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     }
 
     MJTrampolines tramps = {
-        .shared_prologue = _PyJitAsm_Label(&c.a),
-        .tramp_interpret = _PyJitAsm_Label(&c.a),
-        .tramp_diverted  = _PyJitAsm_Label(&c.a),
-        .tramp_miss      = _PyJitAsm_Label(&c.a),
-        .tramp_dispatch  = _PyJitAsm_Label(&c.a),
-        .tramp_trace_hot = _PyJitAsm_Label(&c.a),
-        .tramp_redirect  = _PyJitAsm_Label(&c.a),
-        .tramp_raise     = _PyJitAsm_Label(&c.a),
+        .shared_prologue      = _PyJitAsm_Label(&c.a),
+        .tramp_interpret      = _PyJitAsm_Label(&c.a),
+        .tramp_diverted       = _PyJitAsm_Label(&c.a),
+        .tramp_miss           = _PyJitAsm_Label(&c.a),
+        .tramp_dispatch       = _PyJitAsm_Label(&c.a),
+        .tramp_trace_hot      = _PyJitAsm_Label(&c.a),
+        .tramp_redirect       = _PyJitAsm_Label(&c.a),
+        .tramp_raise          = _PyJitAsm_Label(&c.a),
+        .tramp_raise_word     = _PyJitAsm_Label(&c.a),
+        .tramp_drain          = _PyJitAsm_Label(&c.a),
+        .tramp_drain_preserve = _PyJitAsm_Label(&c.a),
+        .owned_mask_lbl       = _PyJitAsm_Label(&c.a),
     };
 
     /* ---- Pass 2: emit code ---------------------------------------------- */
@@ -977,7 +1176,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
 
     /* 7. Shared exit trampolines (emit only those referenced by this unit) */
     if (!c.a.failed) {
-        _PyMethodTarget_EmitTrampolines(&c, &tramps);
+        _PyMethodTarget_EmitTrampolines(&c, &tramps, above);
     }
 
     /* 8. External entry stubs */
@@ -990,6 +1189,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     /* 9. Constant pool */
     if (!c.a.failed) {
         _PyTraceTarget_Constants(&c);
+        _PyMethodTarget_EmitConstants(&c, &tramps);
     }
 
     if (c.a.failed) {

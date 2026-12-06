@@ -100,18 +100,16 @@ emit_dispatch_stats(_PyJitCodegen *c)
 }
 
 static inline void
-emit_dispatch_lltrace_guard(_PyJitCodegen *c, uint32_t *slow_jumps, int *nslow)
+emit_dispatch_lltrace_guard(_PyJitCodegen *c)
 {
 #ifdef Py_DEBUG
     static_assert(sizeof(((_PyInterpreterFrame *)0)->lltrace) == 1,
                   "method-JIT lltrace guard assumes 1-byte lltrace field");
     x64_test_mem8_imm(&c->a, TAIL_ARG(1),
                       (int32_t)offsetof(_PyInterpreterFrame, lltrace), 0xFF);
-    slow_jumps[(*nslow)++] = x64_jcc_short_fwd(&c->a, CC_NE);
+    x64_jcc_abs(&c->a, CC_NE, (const void *)_PyEval_JitDispatch);
 #else
     (void)c;
-    (void)slow_jumps;
-    (void)nslow;
 #endif
 }
 
@@ -380,9 +378,11 @@ emit_tramp_word(_PyJitCodegen *c, int label, const void *target)
 }
 
 static void
-emit_dispatch_body(_PyJitCodegen *c)
+emit_dispatch_body(_PyJitCodegen *c, int entry_zero)
 {
-    /* Precondition: TAIL_ARG(1) = target_frame, TAIL_ARG(2) = target_pc. */
+    /* Precondition: TAIL_ARG(1) = target_frame, TAIL_ARG(2) = target_pc.
+     * When entry_zero is set, target_pc == target_frame->ir_words (word 0 of a
+     * freshly pushed callee frame) and jit_departing is already 0. */
     static_assert(sizeof(_PyIRWord) == sizeof(void *),
                   "method-JIT direct dispatch assumes sizeof(_PyIRWord) == sizeof(void *)");
     static_assert(sizeof(((_PyThreadStateImpl *)0)->jit_departing) == 1,
@@ -397,18 +397,27 @@ emit_dispatch_body(_PyJitCodegen *c)
      * _PyEval_JitDispatch in Python/ceval_evaluator.h).  After epilogue,
      * CFA = rsp + 8, TAIL_ARG(0..3) = (tstate, frame, next_instr, 0), and
      * RAX, R10, R11 are free scratch registers in all Py_IR_TAIL_CC forms. */
-    uint32_t slow_jumps[3];
-    int nslow = 0;
-    emit_dispatch_lltrace_guard(c, slow_jumps, &nslow);
+    emit_dispatch_lltrace_guard(c);
+    int32_t entries_disp =
+        (int32_t)offsetof(_PyCodeExec, jit_entries) - (int32_t)sizeof(_PyCodeExec);
+    if (entry_zero) {
+        /* TAIL_ARG(2) == frame->ir_words == ((_PyCodeExec *)exec + 1).
+         * A compiled _PyCodeExec always has nwords >= 1 and a valid entries[0]. */
+        x64_load(&c->a, R11, TAIL_ARG(2), NO_INDEX, 1, entries_disp, 8, 0);
+        x64_test_rr(&c->a, R11, R11);
+        x64_jcc_abs(&c->a, CC_E, (const void *)_PyEval_JitDispatch);
+        emit_dispatch_stats(c);
+        x64_jmp_mem(&c->a, R11, NO_INDEX, 1, 0);
+        emit_mj_epilogue_cfi_restore(c);
+        return;
+    }
     /* r10 = frame->ir_words */
     x64_load(&c->a, R10, TAIL_ARG(1), NO_INDEX, 1,
              (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
     /* r11 = ((_PyCodeExec *)r10 - 1)->jit_entries */
-    int32_t entries_disp =
-        (int32_t)offsetof(_PyCodeExec, jit_entries) - (int32_t)sizeof(_PyCodeExec);
     x64_load(&c->a, R11, R10, NO_INDEX, 1, entries_disp, 8, 0);
     x64_test_rr(&c->a, R11, R11);
-    slow_jumps[nslow++] = x64_jcc_short_fwd(&c->a, CC_E);
+    x64_jcc_abs(&c->a, CC_E, (const void *)_PyEval_JitDispatch);
     /* rax = (uintptr_t)next_instr - (uintptr_t)ir_words (byte offset) */
     x64_mov_rr(&c->a, RAX, TAIL_ARG(2));
     x64_sub_rr(&c->a, RAX, R10);
@@ -420,19 +429,13 @@ emit_dispatch_body(_PyJitCodegen *c)
     /* Single unsigned compare proves next_instr lies within [ir_words,
      * ir_words + nwords), which also guarantees !IR_IS_STATIC_WORD. */
     x64_cmp_rr(&c->a, RAX, R10);
-    slow_jumps[nslow++] = x64_jcc_short_fwd(&c->a, CC_AE);
+    x64_jcc_abs(&c->a, CC_AE, (const void *)_PyEval_JitDispatch);
     /* IR_JIT_LEAVE(): ((_PyThreadStateImpl *)tstate)->jit_departing = 0 */
     x64_store_imm32(&c->a, 0, TAIL_ARG(0), NO_INDEX, 1,
                     (int32_t)offsetof(_PyThreadStateImpl, jit_departing), 1);
     emit_dispatch_stats(c);
     /* Tail-call ir_entries[next_instr - ir_words] directly */
-    x64_load(&c->a, RAX, R11, RAX, 1, 0, 8, 0);
-    x64_jmp_reg(&c->a, RAX);
-
-    for (int i = 0; i < nslow; i++) {
-        x64_patch_short_fwd(&c->a, slow_jumps[i]);
-    }
-    x64_jmp_abs(&c->a, (const void *)_PyEval_JitDispatch);
+    x64_jmp_mem(&c->a, R11, RAX, 1, 0);
     emit_mj_epilogue_cfi_restore(c);
 }
 
@@ -440,7 +443,7 @@ static void
 emit_tramp_dispatch(_PyJitCodegen *c, int label)
 {
     _PyJitAsm_Bind(&c->a, label);
-    emit_dispatch_body(c);
+    emit_dispatch_body(c, 0);
 }
 
 static void
@@ -658,8 +661,10 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             int t2 = TAIL_ARG(2);
             if (b->disp_pc == _PyJIT_NO_REF) {
                 _PyTraceTarget_Move(c, gpr_loc(t1), c->loc[b->disp_frame], _PyTRACE_GPR);
-                x64_load(&c->a, t2, t1, NO_INDEX, 1,
-                         (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
+                int32_t pc_off = b->disp_entry_zero
+                    ? (int32_t)offsetof(_PyInterpreterFrame, ir_words)
+                    : (int32_t)offsetof(_PyInterpreterFrame, instr_ptr);
+                x64_load(&c->a, t2, t1, NO_INDEX, 1, pc_off, 8, 0);
             }
             else {
                 _PyJitLoc lf = c->loc[b->disp_frame];
@@ -675,7 +680,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                 }
             }
             if (!b->is_cold && inline_hot_dispatch) {
-                emit_dispatch_body(c);
+                emit_dispatch_body(c, b->disp_entry_zero);
             }
             else {
                 tramps->used |= MJ_TRAMP_DISPATCH;

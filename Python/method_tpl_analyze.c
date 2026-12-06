@@ -86,6 +86,39 @@ _PyMethodJit_WcIsInlineEdge(const WordCtx *wc, int bi, const _PyTraceTplOp *op, 
     return 0;
 }
 
+static int
+pure_miss_resolve_const(const _PyTraceTpl *t, const _PyTraceTplBlock *b,
+                        const int64_t *consts, const _PyTraceTplArg *a,
+                        int64_t *out)
+{
+    if (a->kind == _PyTRACE_TPLARG_CONST) {
+        *out = consts[a->index];
+        return 1;
+    }
+    if (a->kind == _PyTRACE_TPLARG_NULL) {
+        *out = 0;
+        return 1;
+    }
+    if (a->kind == _PyTRACE_TPLARG_VALUE) {
+        for (int i = b->nops - 2; i >= 0; i--) {
+            const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+            if (op->code == _PyTRACE_TPL_CONST && op->dst == a->index && op->nargs >= 1) {
+                const _PyTraceTplArg *ca = TPL_ARG(t, op, 0);
+                if (ca->kind == _PyTRACE_TPLARG_CONST) {
+                    *out = consts[ca->index];
+                    return 1;
+                }
+                if (ca->kind == _PyTRACE_TPLARG_NULL) {
+                    *out = 0;
+                    return 1;
+                }
+                return 0;
+            }
+        }
+    }
+    return 0;
+}
+
 /* Compute which template blocks unconditionally reach a miss (and optionally
  * an EXIT_RAISE when treat_raise_as_miss is set, used by method_inline.c so
  * pre-commit raises bail to the un-inlined callee fallback). */
@@ -117,11 +150,22 @@ _PyMethodJit_ComputePureMiss(const _PyTraceTpl *t, const int64_t *consts,
                 continue;
             }
             const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
-            if (b->nops != 1) {
+            if (b->nops == 0) {
                 continue;
             }
-            const _PyTraceTplOp *op0 = TPL_OP(t, b->ops);
+            const _PyTraceTplOp *op0 = TPL_OP(t, b->ops + b->nops - 1);
             if (op0->code != _PyTRACE_TPL_GOTO) {
+                continue;
+            }
+            int pure_prefix = 1;
+            for (int i = 0; i < b->nops - 1; i++) {
+                uint8_t code = TPL_OP(t, b->ops + i)->code;
+                if (code != _PyTRACE_TPL_CONST && code != _PyTRACE_TPL_POINT) {
+                    pure_prefix = 0;
+                    break;
+                }
+            }
+            if (!pure_prefix) {
                 continue;
             }
             const _PyTraceTplEdge *ge = TPL_EDGE(t, op0->aux);
@@ -133,44 +177,125 @@ _PyMethodJit_ComputePureMiss(const _PyTraceTpl *t, const int64_t *consts,
             if (ge->block == bi) {
                 continue;
             }
-            const _PyTraceTplBlock *dst = TPL_BLOCK(t, ge->block);
-            if (dst->nops == 0 || dst->nparams != ge->nargs) {
-                continue;
-            }
-            const _PyTraceTplOp *dop = TPL_OP(t, dst->ops);
-            if ((dop->code == _PyTRACE_TPL_CHECK || dop->code == _PyTRACE_TPL_BRANCH) &&
-                dop->nargs >= 1) {
-                const _PyTraceTplArg *da = TPL_ARG(t, dop, 0);
-                if (da->kind != _PyTRACE_TPLARG_VALUE) {
-                    continue;
+            /* Follow single-op GOTO param-forwarding chains (e.g. ExactList ->
+             * ExactListIter -> cf.Check) to see if cv forces a miss/pure_miss. */
+            const _PyTraceTplBlock *cur_b = b;
+            const _PyTraceTplEdge *cur_ge = ge;
+            int has_cv = 0;
+            int64_t cv = 0;
+            int cur_p = -1;
+            for (int hop = 0; hop < 4; hop++) {
+                const _PyTraceTplBlock *dst = TPL_BLOCK(t, cur_ge->block);
+                if (dst->nops == 0 || dst->nparams != cur_ge->nargs) {
+                    break;
                 }
-                int match_p = -1;
-                for (int p = 0; p < dst->nparams; p++) {
-                    if (TPL_PARAM(t, dst, p) == da->index) {
-                        match_p = p;
+                int di = 0;
+                while (di < dst->nops && TPL_OP(t, dst->ops + di)->code == _PyTRACE_TPL_POINT) {
+                    di++;
+                }
+                if (di >= dst->nops) {
+                    break;
+                }
+                const _PyTraceTplOp *dop = TPL_OP(t, dst->ops + di);
+                if (dop->code == _PyTRACE_TPL_GOTO && di == dst->nops - 1) {
+                    const _PyTraceTplEdge *nge = TPL_EDGE(t, dop->aux);
+                    if (nge->block == _PyTRACE_TPL_NO_BLOCK || tb_pure_miss[nge->block]) {
+                        tb_pure_miss[bi] = 1;
+                        changed = 1;
                         break;
                     }
-                }
-                if (match_p < 0) {
+                    if (nge->block == bi || nge->block == cur_ge->block) {
+                        break;
+                    }
+                    /* Forward either the already-tracked param or a const edge arg */
+                    int next_p = -1;
+                    int64_t next_cv = 0;
+                    if (!has_cv) {
+                        for (int p = 0; p < dst->nparams; p++) {
+                            const _PyTraceTplArg *ea = TPL_EDGE_ARG(t, cur_ge, p);
+                            int64_t v = 0;
+                            if (!pure_miss_resolve_const(t, cur_b, consts, ea, &v)) {
+                                continue;
+                            }
+                            uint16_t pv = TPL_PARAM(t, dst, p);
+                            for (int j = 0; j < nge->nargs; j++) {
+                                const _PyTraceTplArg *na = TPL_EDGE_ARG(t, nge, j);
+                                if (na->kind == _PyTRACE_TPLARG_VALUE && na->index == pv) {
+                                    next_p = j;
+                                    next_cv = v;
+                                    break;
+                                }
+                            }
+                            if (next_p >= 0) {
+                                break;
+                            }
+                        }
+                    }
+                    else if (cur_p >= 0 && cur_p < dst->nparams) {
+                        uint16_t pv = TPL_PARAM(t, dst, cur_p);
+                        for (int j = 0; j < nge->nargs; j++) {
+                            const _PyTraceTplArg *na = TPL_EDGE_ARG(t, nge, j);
+                            if (na->kind == _PyTRACE_TPLARG_VALUE && na->index == pv) {
+                                next_p = j;
+                                next_cv = cv;
+                                break;
+                            }
+                        }
+                    }
+                    if (next_p < 0) {
+                        break;
+                    }
+                    has_cv = 1;
+                    cv = next_cv;
+                    cur_p = next_p;
+                    cur_b = dst;
+                    cur_ge = nge;
                     continue;
                 }
-                const _PyTraceTplArg *ea = TPL_EDGE_ARG(t, ge, match_p);
-                if (ea->kind != _PyTRACE_TPLARG_CONST) {
-                    continue;
-                }
-                int64_t cv = consts[ea->index];
-                if (dop->code == _PyTRACE_TPL_CHECK && cv == 0) {
-                    tb_pure_miss[bi] = 1;
-                    changed = 1;
-                }
-                else if (dop->code == _PyTRACE_TPL_BRANCH) {
-                    const _PyTraceTplEdge *te = TPL_EDGE(t, dop->aux + (cv != 0 ? 0 : 1));
-                    if (te->block == _PyTRACE_TPL_NO_BLOCK ||
-                        tb_pure_miss[te->block]) {
+                if ((dop->code == _PyTRACE_TPL_CHECK || dop->code == _PyTRACE_TPL_BRANCH) &&
+                    dop->nargs >= 1) {
+                    const _PyTraceTplArg *da = TPL_ARG(t, dop, 0);
+                    if (da->kind != _PyTRACE_TPLARG_VALUE) {
+                        break;
+                    }
+                    int match_p = -1;
+                    for (int p = 0; p < dst->nparams; p++) {
+                        if (TPL_PARAM(t, dst, p) == da->index) {
+                            match_p = p;
+                            break;
+                        }
+                    }
+                    if (match_p < 0) {
+                        break;
+                    }
+                    int64_t test_v = 0;
+                    if (has_cv) {
+                        if (match_p != cur_p) {
+                            break;
+                        }
+                        test_v = cv;
+                    }
+                    else {
+                        const _PyTraceTplArg *ea = TPL_EDGE_ARG(t, cur_ge, match_p);
+                        if (!pure_miss_resolve_const(t, cur_b, consts, ea, &test_v)) {
+                            break;
+                        }
+                    }
+                    if (dop->code == _PyTRACE_TPL_CHECK && test_v == 0) {
                         tb_pure_miss[bi] = 1;
                         changed = 1;
                     }
+                    else if (dop->code == _PyTRACE_TPL_BRANCH) {
+                        const _PyTraceTplEdge *te =
+                            TPL_EDGE(t, dop->aux + (test_v != 0 ? 0 : 1));
+                        if (te->block == _PyTRACE_TPL_NO_BLOCK ||
+                            tb_pure_miss[te->block]) {
+                            tb_pure_miss[bi] = 1;
+                            changed = 1;
+                        }
+                    }
                 }
+                break;
             }
         }
         if (!changed || t->nblocks == 1) {

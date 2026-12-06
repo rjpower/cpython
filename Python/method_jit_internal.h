@@ -122,6 +122,7 @@ typedef struct {
     /* MJ_TERM_EXIT_DISPATCH */
     _PyJitRef disp_frame;
     _PyJitRef disp_pc;        // _PyJIT_NO_REF => load disp_frame->instr_ptr
+    uint8_t disp_entry_zero;  // 1 => disp_pc == disp_frame->ir_words (word 0)
 
     /* Codegen fields (populated by method_codegen.c) */
     int label;                  // _PyJitCodegen label for block start

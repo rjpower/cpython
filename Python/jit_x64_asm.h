@@ -969,6 +969,14 @@ x64_jmp_reg(_PyJitAsm *a, int reg)
 }
 
 static inline void
+x64_jmp_mem(_PyJitAsm *a, int base, int index, int scale, int32_t disp)
+{
+    x64_enc_rex(a, 0, 0, index == NO_INDEX ? 0 : index, base, 0);
+    _PyJitAsm_Byte(a, 0xFF);
+    x64_enc_mem(a, 4, base, index, scale, disp);
+}
+
+static inline void
 x64_endbr64(_PyJitAsm *a)
 {
     static const uint8_t seq[4] = {0xF3, 0x0F, 0x1E, 0xFA};

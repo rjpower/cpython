@@ -497,9 +497,11 @@ PYTHON_OBJS=	\
 		Python/index_pool.o \
 		Python/initconfig.o \
 		Python/jit.o \
+		Python/jit_asm.o \
 		Python/jit_config.o \
 		Python/jit_log.o \
 		Python/jit_memory.o \
+		Python/jit_x64_masm.o \
 		Python/method_jit.o \
 		Python/method_plan.o \
 		Python/method_expand.o \
@@ -1519,6 +1521,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_rop_rows.h \
 		$(srcdir)/Include/internal/pycore_iterobject.h \
 		$(srcdir)/Include/internal/pycore_jit.h \
+		$(srcdir)/Include/internal/pycore_jit_asm.h \
 		$(srcdir)/Include/internal/pycore_jit_config.h \
 		$(srcdir)/Include/internal/pycore_jit_log.h \
 		$(srcdir)/Include/internal/pycore_method_jit.h \
@@ -3409,8 +3412,9 @@ Python/ceval_observing.o: Python/ceval_observing.c
 Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h
 Python/trace_fold.o: $(srcdir)/Python/generated_trace_rules.c.h
 Python/trace_backend.o: $(srcdir)/Python/generated_trace_machine.c.h
-Python/trace_x64.o: $(srcdir)/Python/trace_x64_emit.h
-Python/trace_x64_lower.o: $(srcdir)/Python/trace_x64_emit.h $(srcdir)/Python/generated_trace_x64.c.h
+Python/jit_x64_masm.o: $(srcdir)/Python/jit_x64_asm.h $(srcdir)/Python/jit_x64_masm.h
+Python/trace_x64.o: $(srcdir)/Python/jit_x64_asm.h $(srcdir)/Python/jit_x64_masm.h
+Python/trace_x64_lower.o: $(srcdir)/Python/jit_x64_asm.h $(srcdir)/Python/jit_x64_masm.h $(srcdir)/Python/generated_trace_x64.c.h
 
 Python/trace_carry.o Python/trace_expand.o Python/trace_expand_calls.o \
 Python/trace_expand_spans.o Python/trace_loop.o Python/trace_reduce.o \
@@ -3421,7 +3425,7 @@ Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
 Python/method_jit.o Python/method_plan.o Python/method_expand.o Python/method_inline.o Python/method_codegen.o Python/method_x64.o: $(srcdir)/Python/method_jit_internal.h
 Python/method_plan.o Python/method_expand.o Python/method_inline.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
-Python/method_x64.o: $(srcdir)/Python/trace_x64_emit.h
+Python/method_x64.o: $(srcdir)/Python/jit_x64_asm.h $(srcdir)/Python/jit_x64_masm.h
 
 # Run reindent on the library
 .PHONY: reindent

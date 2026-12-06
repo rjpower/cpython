@@ -224,7 +224,7 @@ _PyJitUnwind_End(_PyJitUnwind *u)
 #ifdef _PY_JIT_SUPPORTED
 
 #include "pycore_lock.h"            // PyMutex
-#include "pycore_trace_target.h"    // _PyTraceCodegen, _PyTraceCfiRow
+#include "pycore_jit_asm.h"         // _PyJitAsm, _PyJitCfiRow, _PyJitTarget_DwarfReg
 
 #include <elf.h>
 
@@ -240,33 +240,33 @@ _PyJitUnwind_Terminate(_PyJitUnwind *u)
 }
 
 size_t
-_PyJitUnwind_WriteStandardFrame(const _PyTraceCodegen *c, uint8_t *buffer,
+_PyJitUnwind_WriteStandardFrame(const _PyJitAsm *a, uint8_t *buffer,
                                 size_t buffer_size, size_t code_size)
 {
     _PyJitUnwind u;
     _PyJitUnwind_Begin(&u, buffer, buffer_size, code_size);
     uint32_t at = 0;
-    for (int i = 0; i < c->ncfi; i++) {
-        const _PyTraceCfiRow *row = &c->cfi[i];
+    for (int i = 0; i < a->ncfi; i++) {
+        const _PyJitCfiRow *row = &a->cfi[i];
         assert(row->at >= at);
         _PyJitUnwind_Advance(&u, row->at - at);
         at = row->at;
         switch (row->op) {
-            case _PyTRACE_CFI_OFFSET_CFA:
+            case _PyJIT_CFI_OFFSET_CFA:
                 _PyJitUnwind_DefCfaOffset(&u, row->value);
                 break;
-            case _PyTRACE_CFI_SAVED:
-                _PyJitUnwind_Offset(&u, _PyTraceTarget_Regs[row->cls].dwarf[row->reg],
+            case _PyJIT_CFI_SAVED:
+                _PyJitUnwind_Offset(&u, _PyJitTarget_DwarfReg(row->cls, row->reg),
                                     row->value);
                 break;
-            case _PyTRACE_CFI_REMEMBER:
+            case _PyJIT_CFI_REMEMBER:
                 _PyJitUnwind_RememberState(&u);
                 break;
-            case _PyTRACE_CFI_RESTORE:
+            case _PyJIT_CFI_RESTORE:
                 _PyJitUnwind_RestoreState(&u);
                 break;
-            case _PyTRACE_CFI_DEF_CFA:
-                _PyJitUnwind_DefCfa(&u, _PyTraceTarget_Regs[row->cls].dwarf[row->reg],
+            case _PyJIT_CFI_DEF_CFA:
+                _PyJitUnwind_DefCfa(&u, _PyJitTarget_DwarfReg(row->cls, row->reg),
                                     row->value);
                 break;
         }

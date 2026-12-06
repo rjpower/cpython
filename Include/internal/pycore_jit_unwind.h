@@ -111,11 +111,11 @@ extern size_t _PyJitUnwind_End(_PyJitUnwind *u);
    the end of the frame list: End, then this; returns the size with it. */
 extern size_t _PyJitUnwind_Terminate(_PyJitUnwind *u);
 
-struct _PyTraceCodegen;
+struct _PyJitAsm;
 /* Write a terminated .eh_frame for a compiled unit from its collected CFI
    rows into buffer (of buffer_size bytes); returns the total frame size, or 0
    if the buffer overflowed. */
-extern size_t _PyJitUnwind_WriteStandardFrame(const struct _PyTraceCodegen *c,
+extern size_t _PyJitUnwind_WriteStandardFrame(const struct _PyJitAsm *a,
                                               uint8_t *buffer, size_t buffer_size,
                                               size_t code_size);
 

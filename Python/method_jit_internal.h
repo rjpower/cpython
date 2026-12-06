@@ -367,6 +367,10 @@ extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyTraceCodegen *c,
                                                   int needs_prologue);
 extern void _PyMethodTarget_EmitSharedPrologue(_PyTraceCodegen *c, int label);
 extern void _PyMethodTarget_EmitBodyGate(_PyTraceCodegen *c);
+extern void _PyMethodTarget_StoreTplSlot(_PyTraceCodegen *c, int16_t slot,
+                                         _PyTraceLoc src, int cls, int width,
+                                         int is_signed, int deref);
+extern void _PyMethodTarget_EmitDrainCheck(_PyTraceCodegen *c);
 extern void _PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m,
                                            const MJBlock *b, MJTrampolines *tramps,
                                            int32_t next_bid, int inline_hot_dispatch,

@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 #include "pycore_honesty.h"         // Py_HONESTY_SCOPES
+#include "pycore_jit_asm.h"         // _PyJitAsm, _PyJitFixup, _PyJitCfiRow
 #include "pycore_trace.h"           // _PyTraceLoc, _PyCompiledTrace
 #include "pycore_trace_facts.h"     // _PyTraceFacts
 
@@ -31,6 +32,8 @@ extern "C" {
 /* ---- Register classes, the register file and ABIs ---------------------- */
 
 typedef enum { _PyTRACE_GPR, _PyTRACE_FPR, _PyTRACE_NCLASSES } _PyTraceClass;
+static_assert(_PyTRACE_NCLASSES == _PyJIT_ASM_NCLASSES,
+              "_PyJitAsm register class count must match _PyTRACE_NCLASSES");
 
 #if defined(__x86_64__)
 #  define _PyTRACE_TARGET_NGPR 16
@@ -148,31 +151,6 @@ struct _PyTraceExitState {
 
 /* ---- The neutral half of code generation (Python/trace_backend.c) ------ */
 
-/* A field of the code that holds the distance to a label or an absolute
- * target, resolved at placement (_PyTraceTarget_Patch) */
-typedef struct {
-    uint32_t at;
-    int32_t label;          // >= 0: a label; else the absolute target
-    uintptr_t target;
-} _PyTraceFixup;
-
-/* A row of the unwind frame, at a code offset */
-typedef struct {
-    uint32_t at;
-    uint8_t op;             // _PyTRACE_CFI_*
-    uint8_t cls;            // a SAVED row: the register's class and number,
-    uint8_t reg;            // which write_frame() maps to its DWARF column
-    uint32_t value;
-} _PyTraceCfiRow;
-
-enum {
-    _PyTRACE_CFI_OFFSET_CFA,    // the CFA is the stack pointer + value
-    _PyTRACE_CFI_SAVED,         // reg is saved at CFA - 8 * value
-    _PyTRACE_CFI_REMEMBER,
-    _PyTRACE_CFI_RESTORE,
-    _PyTRACE_CFI_DEF_CFA,       // the CFA is reg + value
-};
-
 /* Deferred cold code: own.Close's zero path */
 typedef struct {
     int label;              // the cold code
@@ -235,32 +213,12 @@ typedef struct {
     uint8_t def;
 } _PyTraceHold;
 
-/* Target-owned per-block constant-base address cache.  Cleared automatically
- * by the target emitter on scratch writes, label binds, calls, and IR
- * switches. */
-typedef struct {
-    uint64_t const_base;
-    const _PyTraceIR *const_ir;
-    uint8_t has_const_base;
-} _PyTraceTargetCache;
-
 typedef struct _PyTraceCodegen {
-    _PyTraceZone *zone;
+    /* Pure assembler state (code buffer, labels, fixups, CFI, errors, cache) */
+    _PyJitAsm a;
     const _PyTraceIR *ir;
     int kernel;
     int stress;
-    char *msg;
-    size_t msg_size;
-    int failed;
-    /* The code */
-    uint8_t *code;
-    uint32_t len, cap;
-    uint32_t *labels;
-    int nlabels, labels_cap;
-    _PyTraceFixup *fixups;
-    int nfixups, fixups_cap;
-    _PyTraceCfiRow *cfi;
-    int ncfi, cfi_cap;
     _PyTraceColdClose *colds;
     int ncolds, colds_cap;
     /* Allocation (Python/trace_alloc.c).  loc is each value's location for
@@ -321,48 +279,10 @@ typedef struct _PyTraceCodegen {
     /* What is known of each value, and the instruction being lowered */
     _PyTraceFacts facts;
     uint32_t at;
-    /* Per-block target constant-base cache (cleared on binds/calls/writes). */
-    _PyTraceTargetCache target_cache;
-    /* The registers the lowering of `at` wrote, by class (a build with
-     * assertions) */
-    uint32_t written[_PyTRACE_NCLASSES];
 } _PyTraceCodegen;
 
-extern void _PyTraceCodegen_Error(_PyTraceCodegen *c, const char *format, ...);
 #define _PyTRACE_FAIL(c, ...) \
-    do { _PyTraceCodegen_Error((c), __VA_ARGS__); return; } while (0)
-/* Grow *items, of *cap items of size bytes, to hold more than len; -1
- * after an error */
-extern int _PyTraceCodegen_Grow(_PyTraceCodegen *c, void **items, int *cap, int len,
-                                size_t size);
-extern void _PyTraceCodegen_GrowCode(_PyTraceCodegen *c);
-
-static inline void
-_PyTraceCodegen_Byte(_PyTraceCodegen *c, uint8_t b)
-{
-    if (c->len == c->cap) {
-        _PyTraceCodegen_GrowCode(c);
-        if (c->len == c->cap) {
-            return;
-        }
-    }
-    c->code[c->len++] = b;
-}
-
-extern int _PyTraceCodegen_NewLabel(_PyTraceCodegen *c);
-
-static inline void
-_PyTraceCodegen_Bind(_PyTraceCodegen *c, int label)
-{
-    c->labels[label] = c->len;
-    c->target_cache.has_const_base = 0;
-}
-
-static inline void
-_PyTraceCodegen_InvalidateTargetCache(_PyTraceCodegen *c)
-{
-    c->target_cache.has_const_base = 0;
-}
+    do { _PyJitAsm_Error(&(c)->a, __VA_ARGS__); return; } while (0)
 
 /* Whether op lowers to a C call in Py_REF_DEBUG builds (own.Dup / own.Close). */
 static inline int
@@ -376,12 +296,6 @@ _PyTrace_OpRefDebugCalls(uint16_t op)
 #endif
 }
 
-/* A fixup of the field that starts here: to label, or if it is negative,
- * to target */
-extern void _PyTraceCodegen_Fixup(_PyTraceCodegen *c, int label, uintptr_t target);
-/* An unwind row here; reg is a hardware number of class cls */
-extern void _PyTraceCodegen_Cfi(_PyTraceCodegen *c, uint8_t op, uint8_t cls, uint8_t reg,
-                                uint32_t value);
 /* A new exit site, at the instruction being lowered, that restores
  * snapshot snap; its number, or 0 after an error */
 extern int _PyTraceCodegen_NewExit(_PyTraceCodegen *c, uint16_t snap);
@@ -660,9 +574,6 @@ extern void _PyTraceTarget_ExitStub(_PyTraceCodegen *c, int exit, int handler);
 extern void _PyTraceTarget_ExitHandler(_PyTraceCodegen *c);
 /* The constants the code reads from memory, after the exits */
 extern void _PyTraceTarget_Constants(_PyTraceCodegen *c);
-/* Write fixup f of the code at code, which is placed, for target; -1 if
- * the field cannot reach it */
-extern int _PyTraceTarget_Patch(uint8_t *code, const _PyTraceFixup *f, uintptr_t target);
 /* Direct side-trace linking: emit a fast-link trampoline for exit of trace
  * jumping directly to target (updating dirty homes inline and bypassing
  * _PyTrace_Exit) and patch exit's stub to jump to it; no-op if ineligible.
@@ -679,8 +590,8 @@ extern void _PyTraceTarget_UnlinkExit(_PyCompiledTrace *trace, uint32_t exit);
 extern int _PyJitTarget_PinnedThreadReg(void);
 extern int _PyJitTarget_PinnedFrameReg(void);
 
-/* Fill n bytes of unused/padding executable code space with trap bytes. */
-extern void _PyJitTarget_FillTrap(uint8_t *buf, size_t n);
+/* Bitmask of allocatable GPRs that entry_abi preserves (pushed by prologue). */
+extern uint32_t _PyJitTarget_SavedRegs(const _PyTraceAbi *entry_abi);
 
 /* External entry and internal gate diversion.  Returns 0 on success, -1 if
  * dest_code is out of reach or memory cannot be patched.  The *Unsealed

@@ -1428,6 +1428,11 @@ class ArmLowerer:
         if e.callee in rop_layouts.ORDERED:
             ctype, op = rop_layouts.ORDERED[e.callee]
             return f"(({ctype})({a}) {op} ({ctype})({b}))"
+        t0, t1 = self.type_of(e.args[0]), self.type_of(e.args[1])
+        ptr_types = (HandleType(Handle.Obj), HandleType(Handle.Name))
+        if ((isinstance(t0, LayoutType) or t0 in ptr_types) and
+                (isinstance(t1, LayoutType) or t1 in ptr_types) and t0 != t1):
+            return f"((const void *)({a}) {'==' if e.callee == 'arith.Eq' else '!='} (const void *)({b}))"
         return f"({a} {'==' if e.callee == 'arith.Eq' else '!='} {b})"
 
     def lower_store_field(self, s: Let) -> None:

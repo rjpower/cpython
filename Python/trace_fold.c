@@ -98,11 +98,18 @@ fold_const(const _PyJitIR *ir, int op, const _PyJitRef *args, int nargs,
         return 0;
     }
     uint64_t v[_PyJIT_MAX_ARGS] = {0};
+    int unwrap_dup = _PyJit_Ops[op].cases[0] != _PyJIT_REP_WORD;
     for (int i = 0; i < nargs; i++) {
-        if (!is_const(ir, args[i])) {
+        _PyJitRef a = args[i];
+        if (unwrap_dup) {
+            while (a < ir->nins && ir->ins[a].op == _PyJIT_OP_own_Dup) {
+                a = _PyJitV_own_Dup_of(ir, a).value;
+            }
+        }
+        if (!is_const(ir, a)) {
             return 0;
         }
-        v[i] = (uint64_t)_PyJitV_trace_Const_of(ir, args[i]).value;
+        v[i] = (uint64_t)_PyJitV_trace_Const_of(ir, a).value;
     }
     *index = 0;
     if (nargs == 2 && _PyTraceFold_Builtin(op, (int64_t)v[0], (int64_t)v[1], value)) {

@@ -23,6 +23,8 @@ layout Type : Object c PyTypeObject exact(type) view(obj.IsType) dealloc custom(
   // The type indexes its instances through it (a subtype inherits it with
   // tp_iter)
   iteritem: Ptr<Raw> mutable c _tp_iteritem;
+  // The type's vectorcall entry, NULL if instances allocate via tp_new/tp_init
+  vectorcall: Ptr<Raw> mutable c tp_vectorcall;
 }
 
 // A type that type_new made: obj.IsHeapType, the heap-type flag, proves it
@@ -164,9 +166,20 @@ layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_
   builtins: Ptr<Object> init c func_builtins;
 }
 
+// A C method definition (PyMethodDef), static and immutable
+layout MethodDef c PyMethodDef {
+  flags: I32 init c ml_flags;
+}
+
 // A builtin function: its method definition, which a binding is keyed by
 layout CFunction : Object c PyCFunctionObject exact(builtin_function) dealloc custom(meth_dealloc) {
-  ml: Ptr<Raw> init c m_ml;
+  ml: Ptr<MethodDef> init c m_ml;
+}
+
+// A C method descriptor: its owning type and method definition
+layout MethodDescr : Object c PyMethodDescrObject exact(method_descriptor) dealloc custom(descr_dealloc) {
+  d_type: Ptr<Type> init c d_common.d_type;
+  method: Ptr<MethodDef> init c d_method;
 }
 
 layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {

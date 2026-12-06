@@ -720,6 +720,8 @@ class Builder:
         if (callee == "own.RetireFailedCall" and isinstance(args[0], SpanLit)
                 and all(self.is_home(a) for a in args[0].items)):
             return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(a.name)) for a in args[0].items])]
+        if callee == "frame.RecursionClear":
+            return [Op(Code.OP, rop_trace_ops.op_id("trace.CStackOk"), dst, [], rep="BOOL")]
         x = self.program.externs.get(callee)
         if x is None:
             return [self.unsupported(f"{callee} has no trace lowering")]

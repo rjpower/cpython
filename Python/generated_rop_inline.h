@@ -22,6 +22,8 @@ static_assert(_Generic(((PyTypeObject *)0)->tp_basicsize, Py_ssize_t: 1, default
               "layout Type.basicsize: PyTypeObject.tp_basicsize is not Py_ssize_t");
 static_assert(sizeof(((PyTypeObject *)0)->_tp_iteritem) == sizeof(void *),
               "layout Type.iteritem: PyTypeObject._tp_iteritem is a pointer");
+static_assert(sizeof(((PyTypeObject *)0)->tp_vectorcall) == sizeof(void *),
+              "layout Type.vectorcall: PyTypeObject.tp_vectorcall is a pointer");
 static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.getitem) == sizeof(PyObject *),
               "layout HeapType.getitem: PyHeapTypeObject._spec_cache.getitem is not the size of PyObject *");
 static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.getitem, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -178,8 +180,22 @@ static_assert(sizeof(((PyFunctionObject *)0)->func_builtins) == sizeof(PyObject 
               "layout Function.builtins: PyFunctionObject.func_builtins is not the size of PyObject *");
 static_assert(_Generic(((PyFunctionObject *)0)->func_builtins, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Function.builtins: PyFunctionObject.func_builtins is not PyObject *");
-static_assert(sizeof(((PyCFunctionObject *)0)->m_ml) == sizeof(void *),
-              "layout CFunction.ml: PyCFunctionObject.m_ml is a pointer");
+static_assert(sizeof(((PyMethodDef *)0)->ml_flags) == sizeof(int32_t),
+              "layout MethodDef.flags: PyMethodDef.ml_flags is not the size of int32_t");
+static_assert(_Generic(((PyMethodDef *)0)->ml_flags, int32_t: 1, default: 0),
+              "layout MethodDef.flags: PyMethodDef.ml_flags is not int32_t");
+static_assert(sizeof(((PyCFunctionObject *)0)->m_ml) == sizeof(PyMethodDef *),
+              "layout CFunction.ml: PyCFunctionObject.m_ml is not the size of PyMethodDef *");
+static_assert(_Generic(((PyCFunctionObject *)0)->m_ml, PyMethodDef *: 1, const PyMethodDef *: 1, default: 0),
+              "layout CFunction.ml: PyCFunctionObject.m_ml is not PyMethodDef *");
+static_assert(sizeof(((PyMethodDescrObject *)0)->d_common.d_type) == sizeof(PyTypeObject *),
+              "layout MethodDescr.d_type: PyMethodDescrObject.d_common.d_type is not the size of PyTypeObject *");
+static_assert(_Generic(((PyMethodDescrObject *)0)->d_common.d_type, PyTypeObject *: 1, const PyTypeObject *: 1, default: 0),
+              "layout MethodDescr.d_type: PyMethodDescrObject.d_common.d_type is not PyTypeObject *");
+static_assert(sizeof(((PyMethodDescrObject *)0)->d_method) == sizeof(PyMethodDef *),
+              "layout MethodDescr.method: PyMethodDescrObject.d_method is not the size of PyMethodDef *");
+static_assert(_Generic(((PyMethodDescrObject *)0)->d_method, PyMethodDef *: 1, const PyMethodDef *: 1, default: 0),
+              "layout MethodDescr.method: PyMethodDescrObject.d_method is not PyMethodDef *");
 static_assert(sizeof(((PyMethodObject *)0)->im_func) == sizeof(PyObject *),
               "layout Method.func: PyMethodObject.im_func is not the size of PyObject *");
 static_assert(_Generic(((PyMethodObject *)0)->im_func, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -656,12 +672,6 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyCallLogged
               "extern call.ClassifyLogged: _PyRop_ClassifyCallLogged has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RecursionClear), bool (*)(PyThreadState *)),
               "extern frame.RecursionClear: _PyRop_RecursionClear has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsType), bool (*)(PyValueBorrow)),
-              "extern call.CalleeIsType: _PyRop_CalleeIsType has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsStr), bool (*)(PyValueBorrow)),
-              "extern call.CalleeIsStr: _PyRop_CalleeIsStr has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsTuple), bool (*)(PyValueBorrow)),
-              "extern call.CalleeIsTuple: _PyRop_CalleeIsTuple has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeBound), bool (*)(PyValueBorrow, const void *)),
               "extern call.CalleeBound: _PyRop_CalleeBound has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeBoundMethod), bool (*)(PyValueBorrow, const void *)),
@@ -672,22 +682,6 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallBound2), int (
               "extern call.Bound2: _PyRop_CallBound2 has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallBound2), int (*)(const _PyRopBinding *, PyValueBorrow, PyValueBorrow, PyValue *)),
               "extern call.BoundMethod2: _PyRop_CallBound2 has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinClass), bool (*)(PyValueBorrow)),
-              "extern call.IsBuiltinClass: _PyRop_BuiltinClass has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinOCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
-              "extern call.IsBuiltinO: _PyRop_BuiltinOCallable has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinFastCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
-              "extern call.IsBuiltinFast: _PyRop_BuiltinFastCallable has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinFastKeywordsCallable), bool (*)(PyValueBorrow)),
-              "extern call.IsBuiltinFastKeywords: _PyRop_BuiltinFastKeywordsCallable has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DescriptorOCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
-              "extern call.IsDescriptorO: _PyRop_DescriptorOCallable has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DescriptorNoargsCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
-              "extern call.IsDescriptorNoargs: _PyRop_DescriptorNoargsCallable has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DescriptorFastCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
-              "extern call.IsDescriptorFast: _PyRop_DescriptorFastCallable has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DescriptorFastKeywordsCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
-              "extern call.IsDescriptorFastKeywords: _PyRop_DescriptorFastKeywordsCallable has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallType1), PyValue (*)(PyValueBorrow)),
               "extern call.Type1: _PyRop_CallType1 has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallStr1), PyValue (*)(PyValueBorrow)),
@@ -1042,6 +1036,10 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallHasSelf), bool
               "extern frame.HasSelf: _PyRop_CallHasSelf has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallSelfOperand), PyValueBorrow (*)(_PyInterpreterFrame *, const _PyIRWord *)),
               "extern frame.SelfOperand: _PyRop_CallSelfOperand has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallOperands), Py_ssize_t (*)(const _PyIRWord *)),
+              "extern frame.CallOperands: _PyRop_CallOperands has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallArg), PyValueBorrow (*)(_PyInterpreterFrame *, const _PyIRWord *, Py_ssize_t)),
+              "extern frame.CallArg: _PyRop_CallArg has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(const PyDictObject *)),
               "extern obj.DictReadableUnlocked: _PyDict_ReadableUnlocked has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_frame_Materialize), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const PyCodeObject *)),

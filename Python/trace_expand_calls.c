@@ -9,7 +9,6 @@
  * (_PyTrace_EvalContinuation()). */
 
 #include "Python.h"
-#include "pycore_call.h"            // _Py_METH_CALL_FLAGS
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_trace.h"           // _Py_TRACE_RECORDING
 
@@ -493,14 +492,9 @@ _PyTraceExpand_Witness(compiler *c, const _PyTraceTplOp *op, _PyJitRef r)
     return 0;
 }
 
-/* ---- Inline SSA lowering of native-call and recursion guards ----------
- *
- * Replace out-of-line C predicate helpers (call.IsDescriptor*, call.IsBuiltin*,
- * call.IsBuiltinClass, call.CalleeIs*, frame.RecursionClear) before a cf.Check
- * with pure SSA IR guards.  This eliminates both the C helper call and the
- * preceding trace.Flush #1, and folds constant descriptor/builtin checks away
- * completely when fn comes from a compile-time constant (e.g. GetMethod.NoDict). */
-
+/* Deduplicate pre-effect trace.CStackOk checks within a single trace: the
+ * trace's C stack pointer stays fixed for the whole trace, so one dominating
+ * trace.CStackOk guard covers every subsequent C-call recursion check. */
 static int
 next_is_check_of(compiler *c, int dst)
 {
@@ -517,570 +511,59 @@ next_is_check_of(compiler *c, int dst)
     return a->kind == _PyTRACE_TPLARG_VALUE && a->index == dst;
 }
 
+/* Inline call-operand slot reads (frame.SelfOperand, frame.CallArg) and
+ * deduplicate pre-effect trace.CStackOk checks within a single trace. */
 static int
-underlying_const_word(compiler *c, _PyJitRef r, uint64_t *bits_out)
+try_expand_call_op(compiler *c, const _PyTraceTplOp *op,
+                   const _PyJitRef *args, int n)
 {
-    while (r < c->ir->nins && c->ir->ins[r].op == _PyJIT_OP_own_Dup) {
-        r = _PyJitV_own_Dup_of(c->ir, r).value;
-    }
-    if (is_const(c, r) && c->ir->ins[r].rep == _PyJIT_REP_WORD) {
-        *bits_out = (uint64_t)const_value(c, r);
-        return 1;
-    }
-    return 0;
-}
-
-static int
-emit_guard_object(compiler *c, _PyJitRef v, _PyJitRef *obj_out)
-{
-    _PyJitRef present = emit_node(c, _PyJitB_val_Present(v), _PyJIT_REP_NONE,
-                                  0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, present, 1, 0) < 0) {
-        return -1;
-    }
-    _PyJitRef is_obj = emit_node(c, _PyJitB_val_IsObject(v), _PyJIT_REP_NONE,
-                                 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, is_obj, 1, 0) < 0) {
-        return -1;
-    }
-    *obj_out = emit_node(c, _PyJitB_val_AsObject(v), _PyJIT_REP_NONE,
-                         0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    return failed(c) ? -1 : 0;
-}
-
-/* Resolve the first argument index (0 or 1) and effective arg count for a
- * Call.* word at head, emitting a self-presence guard only when needed.
- * Returns 1 if resolved, 0 to fall back to the C predicate helper, or -1 on
- * compilation failure. */
-static int
-resolve_call_first(compiler *c, const _PyIRWord *head, int expected_n,
-                   int require_nonzero, int *first_out, int *n_out)
-{
-    int total = (int)IR_C(head[0]);
-    if (!_PyIR_CallHasSelf(head[0])) {
-        if ((expected_n >= 0 && total != expected_n) ||
-            (require_nonzero && total == 0))
-        {
-            return 0;
-        }
-        *first_out = 0;
-        *n_out = total;
-        return 1;
-    }
-    int self_slot = _PyIR_CallOperand(head, 0);
-    _PyJitRef self_ref = _PyTraceState_ReadSlot(c, self_slot, 0);
-    if (failed(c)) {
-        return -1;
-    }
-    int first = -1;
-    int need_guard_present = -1;
-    uint64_t self_bits = 0;
-    if (underlying_const_word(c, self_ref, &self_bits)) {
-        first = (self_bits == 0) ? 1 : 0;
-    }
-    else if (_PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
-                                _PyTRACE_FACT_PRESENT, NULL, self_ref,
-                                c->ir->nins) == 1)
-    {
-        first = 0;
-    }
-    else if (expected_n >= 0) {
-        if (total == expected_n) {
-            first = 0;
-            need_guard_present = 1;
-        }
-        else if (total - 1 == expected_n) {
-            first = 1;
-            need_guard_present = 0;
-        }
-        else {
-            return 0;
-        }
-    }
-    else if (require_nonzero && total == 1) {
-        first = 0;
-        need_guard_present = 1;
-    }
-    else {
+    if (op->dst == _PyTRACE_TPL_NO_VALUE) {
         return 0;
     }
-    int n = total - first;
-    if ((expected_n >= 0 && n != expected_n) ||
-        (require_nonzero && n == 0))
+    if (op->op == _PyJIT_OP_frame_SelfOperand && n == 2 &&
+        args[0] == c->act.frame && is_const(c, args[1]) &&
+        (uintptr_t)const_value(c, args[1]) == (uintptr_t)&c->act.words[c->w.entry->word] &&
+        _PyIR_CallHasSelf(c->act.words[c->w.entry->word]))
     {
-        return 0;
+        int slot = _PyIR_CallOperand(&c->act.words[c->w.entry->word], 0);
+        c->w.val[op->dst] = _PyTraceState_ReadSlot(c, slot, 0);
+        return failed(c) ? -1 : 1;
     }
-    if (need_guard_present >= 0) {
-        _PyJitRef pres = emit_node(c, _PyJitB_val_Present(self_ref),
-                                   _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
-                                   _PyJIT_NO_SNAP);
-        if (failed(c) ||
-            _PyTraceExpand_GuardWith(c, pres, need_guard_present, 0) < 0)
-        {
-            return -1;
-        }
-    }
-    *first_out = first;
-    *n_out = n;
-    return 1;
-}
-
-/* Guard that masked ml_flags satisfies the FASTCALL/VALUE predicate for a
- * builtin (receiver_slot = 0) or descriptor (receiver_slot = 1) with n args. */
-static int
-emit_guard_fast_flags(compiler *c, _PyJitRef flags, int n, int receiver_slot)
-{
-    int arg_n = n - receiver_slot;
-    _PyJitRef is_fc = emit_node(
-        c, _PyJitB_arith_Eq(flags, konst(c, _PyJIT_REP_I64, METH_FASTCALL)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef val_flags = flags;
-    if (arg_n == 0) {
-        val_flags = emit_node(
-            c, _PyJitB_arith_And(flags, konst(c, _PyJIT_REP_I64, ~METH_NOARGS)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    }
-    else if (arg_n == 1) {
-        val_flags = emit_node(
-            c, _PyJitB_arith_And(flags, konst(c, _PyJIT_REP_I64, ~METH_O)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    }
-    _PyJitRef is_val = emit_node(
-        c, _PyJitB_arith_Eq(val_flags, konst(c, _PyJIT_REP_I64, METH_VALUE)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef ok = emit_node(c, _PyJitB_arith_Or(is_fc, is_val),
-                             _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
-        return -1;
-    }
-    return 0;
-}
-
-static int
-emit_guard_fast_kw_flags(compiler *c, _PyJitRef flags)
-{
-    _PyJitRef is_fc = emit_node(
-        c, _PyJitB_arith_Eq(flags, konst(c, _PyJIT_REP_I64,
-                                         METH_FASTCALL | METH_KEYWORDS)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef is_val = emit_node(
-        c, _PyJitB_arith_Eq(flags, konst(c, _PyJIT_REP_I64,
-                                         METH_VALUE | METH_KEYWORDS)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef ok = emit_node(c, _PyJitB_arith_Or(is_fc, is_val),
-                             _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
-        return -1;
-    }
-    return 0;
-}
-
-static int
-descriptor_flags_match(int op_id, int flags, int n)
-{
-    switch (op_id) {
-        case _PyJIT_OP_call_IsDescriptorO:
-            return flags == METH_O && n == 2;
-        case _PyJIT_OP_call_IsDescriptorNoargs:
-            return flags == METH_NOARGS && n == 1;
-        case _PyJIT_OP_call_IsDescriptorFast:
-            return (flags == METH_FASTCALL ||
-                    (flags & ~(METH_NOARGS | METH_O)) == METH_VALUE) &&
-                   n > 0 &&
-                   !((flags & (METH_O | METH_NOARGS)) &&
-                     n != ((flags & METH_O) ? 2 : 1));
-        case _PyJIT_OP_call_IsDescriptorFastKeywords:
-            return (flags == (METH_FASTCALL | METH_KEYWORDS) ||
-                    flags == (METH_VALUE | METH_KEYWORDS)) && n > 0;
-        default:
-            return 0;
-    }
-}
-
-static int
-builtin_flags_match(int op_id, int flags, int n)
-{
-    switch (op_id) {
-        case _PyJIT_OP_call_IsBuiltinO:
-            return flags == METH_O && n == 1;
-        case _PyJIT_OP_call_IsBuiltinFast:
-            return (flags == METH_FASTCALL ||
-                    (flags & ~(METH_NOARGS | METH_O)) == METH_VALUE) &&
-                   !((flags & (METH_O | METH_NOARGS)) &&
-                     n != ((flags & METH_O) ? 1 : 0));
-        case _PyJIT_OP_call_IsBuiltinFastKeywords:
-            return flags == (METH_FASTCALL | METH_KEYWORDS) ||
-                   flags == (METH_VALUE | METH_KEYWORDS);
-        default:
-            return 0;
-    }
-}
-
-static int
-expand_descriptor_guard(compiler *c, int op_id, _PyJitRef fn_ref)
-{
-    const _PyIRWord *head = &c->act.words[c->w.entry->word];
-    int expected_n = op_id == _PyJIT_OP_call_IsDescriptorO ? 2
-                   : op_id == _PyJIT_OP_call_IsDescriptorNoargs ? 1 : -1;
-    int first = 0, n = 0;
-    int resolved = resolve_call_first(c, head, expected_n, 1, &first, &n);
-    if (resolved <= 0) {
-        return resolved;
-    }
-    int recv_slot = _PyIR_CallOperand(head, first);
-    _PyJitRef recv_ref = _PyTraceState_ReadSlot(c, recv_slot, 0);
-    if (failed(c)) {
-        return -1;
-    }
-    uint64_t fn_bits = 0;
-    if (underlying_const_word(c, fn_ref, &fn_bits)) {
-        PyValue fv = {fn_bits};
-        if (!PyValue_IsObject(fv)) {
-            return 0;
-        }
-        PyObject *fo = PyValue_AsKnownObjectBorrow(fv);
-        if (!Py_IS_TYPE(fo, &PyMethodDescr_Type)) {
-            return 0;
-        }
-        PyMethodDescrObject *md = (PyMethodDescrObject *)fo;
-        int flags = md->d_method->ml_flags & _Py_METH_CALL_FLAGS;
-        if (!descriptor_flags_match(op_id, flags, n)) {
-            return 0;
-        }
-        PyTypeObject *d_type = md->d_common.d_type;
-        if (d_type == &PyLong_Type) {
-            return kind_of(c, recv_ref) == _PyTRACE_KIND_INT ? 1 : 0;
-        }
-        if (d_type == &PyFloat_Type) {
-            return kind_of(c, recv_ref) == _PyTRACE_KIND_FLOAT ? 1 : 0;
-        }
-        _PyJitRef recv_obj;
-        if (emit_guard_object(c, recv_ref, &recv_obj) < 0) {
-            return -1;
-        }
-        _PyJitRef recv_tp = emit_node(
-            c, _PyJitB_obj_LoadField(recv_obj, _PyJIT_NO_REF,
-                                     _PyJIT_FIELD_Object_type, -1),
-            _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef same = emit_node(
-            c, _PyJitB_arith_Eq(recv_tp, konst(c, _PyJIT_REP_PTR,
-                                               (int64_t)(uintptr_t)d_type)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (failed(c) || _PyTraceExpand_GuardWith(c, same, 1, 0) < 0) {
-            return -1;
-        }
-        return 1;
-    }
-    /* Dynamic PyMethodDescrObject: fall back if receiver is a known inline
-     * int/float (which cannot be guarded with val.IsObject). */
-    uint8_t rkind = kind_of(c, recv_ref);
-    if (rkind == _PyTRACE_KIND_INT || rkind == _PyTRACE_KIND_FLOAT) {
-        return 0;
-    }
-    _PyJitRef fn_obj;
-    if (emit_guard_object(c, fn_ref, &fn_obj) < 0) {
-        return -1;
-    }
-    _PyJitRef fn_tp = emit_node(
-        c, _PyJitB_obj_LoadField(fn_obj, _PyJIT_NO_REF,
-                                 _PyJIT_FIELD_Object_type, -1),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef is_md = emit_node(
-        c, _PyJitB_arith_Eq(fn_tp, konst(c, _PyJIT_REP_PTR,
-                                         (int64_t)(uintptr_t)&PyMethodDescr_Type)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, is_md, 1, 0) < 0) {
-        return -1;
-    }
-    _PyJitRef ml = emit_node(
-        c, _PyJitB_mem_Load64(fn_obj,
-                              (int64_t)offsetof(PyMethodDescrObject, d_method)),
-        _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef raw_flags = emit_node(
-        c, _PyJitB_mem_Load32(ml, (int64_t)offsetof(PyMethodDef, ml_flags)),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef flags = emit_node(
-        c, _PyJitB_arith_And(raw_flags,
-                             konst(c, _PyJIT_REP_I64, _Py_METH_CALL_FLAGS)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c)) {
-        return -1;
-    }
-    if (op_id == _PyJIT_OP_call_IsDescriptorO ||
-        op_id == _PyJIT_OP_call_IsDescriptorNoargs)
+    if (op->op == _PyJIT_OP_frame_CallArg && n == 3 &&
+        args[0] == c->act.frame && is_const(c, args[1]) &&
+        (uintptr_t)const_value(c, args[1]) == (uintptr_t)&c->act.words[c->w.entry->word] &&
+        is_const(c, args[2]))
     {
-        int want = op_id == _PyJIT_OP_call_IsDescriptorO ? METH_O : METH_NOARGS;
-        _PyJitRef ok = emit_node(
-            c, _PyJitB_arith_Eq(flags, konst(c, _PyJIT_REP_I64, want)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
-            return -1;
-        }
-    }
-    else if (op_id == _PyJIT_OP_call_IsDescriptorFast) {
-        if (emit_guard_fast_flags(c, flags, n, 1) < 0) {
-            return -1;
-        }
-    }
-    else {
-        if (emit_guard_fast_kw_flags(c, flags) < 0) {
-            return -1;
-        }
-    }
-    _PyJitRef d_type = emit_node(
-        c, _PyJitB_mem_Load64(
-               fn_obj, (int64_t)offsetof(PyMethodDescrObject, d_common.d_type)),
-        _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef recv_obj;
-    if (emit_guard_object(c, recv_ref, &recv_obj) < 0) {
-        return -1;
-    }
-    _PyJitRef recv_tp = emit_node(
-        c, _PyJitB_obj_LoadField(recv_obj, _PyJIT_NO_REF,
-                                 _PyJIT_FIELD_Object_type, -1),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef same = emit_node(c, _PyJitB_arith_Eq(recv_tp, d_type),
-                               _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, same, 1, 0) < 0) {
-        return -1;
-    }
-    return 1;
-}
-
-static int
-expand_builtin_guard(compiler *c, int op_id, _PyJitRef fn_ref)
-{
-    int n = 0;
-    if (op_id != _PyJIT_OP_call_IsBuiltinFastKeywords) {
+        int64_t idx = const_value(c, args[2]);
         const _PyIRWord *head = &c->act.words[c->w.entry->word];
-        int expected_n = op_id == _PyJIT_OP_call_IsBuiltinO ? 1 : -1;
-        int first = 0;
-        int resolved = resolve_call_first(c, head, expected_n, 0, &first, &n);
-        if (resolved <= 0) {
-            return resolved;
+        if (idx >= 0 && idx < (int64_t)IR_C(head[0])) {
+            int slot = _PyIR_CallOperand(head, (int)idx);
+            c->w.val[op->dst] = _PyTraceState_ReadSlot(c, slot, 0);
+            return failed(c) ? -1 : 1;
         }
     }
-    uint64_t fn_bits = 0;
-    if (underlying_const_word(c, fn_ref, &fn_bits)) {
-        PyValue fv = {fn_bits};
-        if (!PyValue_IsObject(fv)) {
-            return 0;
-        }
-        PyObject *fo = PyValue_AsKnownObjectBorrow(fv);
-        if (!PyCFunction_CheckExact(fo)) {
-            return 0;
-        }
-        int flags = PyCFunction_GET_FLAGS(fo) & _Py_METH_CALL_FLAGS;
-        return builtin_flags_match(op_id, flags, n) ? 1 : 0;
-    }
-    _PyJitRef fn_obj;
-    if (emit_guard_object(c, fn_ref, &fn_obj) < 0) {
-        return -1;
-    }
-    _PyJitRef fn_tp = emit_node(
-        c, _PyJitB_obj_LoadField(fn_obj, _PyJIT_NO_REF,
-                                 _PyJIT_FIELD_Object_type, -1),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef is_cf = emit_node(
-        c, _PyJitB_arith_Eq(fn_tp, konst(c, _PyJIT_REP_PTR,
-                                         (int64_t)(uintptr_t)&PyCFunction_Type)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, is_cf, 1, 0) < 0) {
-        return -1;
-    }
-    _PyJitRef ml = emit_node(
-        c, _PyJitB_obj_LoadField(fn_obj, _PyJIT_NO_REF,
-                                 _PyJIT_FIELD_CFunction_ml, -1),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef raw_flags = emit_node(
-        c, _PyJitB_mem_Load32(ml, (int64_t)offsetof(PyMethodDef, ml_flags)),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef flags = emit_node(
-        c, _PyJitB_arith_And(raw_flags,
-                             konst(c, _PyJIT_REP_I64, _Py_METH_CALL_FLAGS)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c)) {
-        return -1;
-    }
-    if (op_id == _PyJIT_OP_call_IsBuiltinO) {
-        _PyJitRef ok = emit_node(
-            c, _PyJitB_arith_Eq(flags, konst(c, _PyJIT_REP_I64, METH_O)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
-            return -1;
-        }
-    }
-    else if (op_id == _PyJIT_OP_call_IsBuiltinFast) {
-        if (emit_guard_fast_flags(c, flags, n, 0) < 0) {
-            return -1;
-        }
-    }
-    else {
-        if (emit_guard_fast_kw_flags(c, flags) < 0) {
-            return -1;
-        }
-    }
-    return 1;
-}
-
-static int
-expand_callee_exact_guard(compiler *c, _PyJitRef fn_ref, PyObject *expected)
-{
-    uint64_t fn_bits = 0;
-    if (underlying_const_word(c, fn_ref, &fn_bits)) {
-        return (fn_bits & ~(uint64_t)1) == (uintptr_t)expected ? 1 : 0;
-    }
-    _PyJitRef fn_obj;
-    if (emit_guard_object(c, fn_ref, &fn_obj) < 0) {
-        return -1;
-    }
-    _PyJitRef same = emit_node(
-        c, _PyJitB_arith_Eq(fn_obj, konst(c, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)expected)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, same, 1, 0) < 0) {
-        return -1;
-    }
-    return 1;
-}
-
-static int
-expand_builtin_class_guard(compiler *c, _PyJitRef fn_ref)
-{
-    uint64_t fn_bits = 0;
-    if (underlying_const_word(c, fn_ref, &fn_bits)) {
-        PyValue fv = {fn_bits};
-        if (!PyValue_IsObject(fv)) {
-            return 0;
-        }
-        PyObject *fo = PyValue_AsKnownObjectBorrow(fv);
-        return (PyType_Check(fo) &&
-                ((PyTypeObject *)fo)->tp_vectorcall != NULL) ? 1 : 0;
-    }
-    _PyJitRef fn_obj;
-    if (emit_guard_object(c, fn_ref, &fn_obj) < 0) {
-        return -1;
-    }
-    _PyJitRef tp = emit_node(
-        c, _PyJitB_obj_LoadField(fn_obj, _PyJIT_NO_REF,
-                                 _PyJIT_FIELD_Object_type, -1),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef tflags = emit_node(
-        c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
-                                 _PyJIT_FIELD_Type_flags, -1),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c)) {
-        return -1;
-    }
-    uint8_t frep = c->ir->ins[tflags].rep;
-    _PyJitRef is_tp_bit = emit_node(
-        c, _PyJitB_arith_And(tflags, konst(c, frep, Py_TPFLAGS_TYPE_SUBCLASS)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef is_tp = emit_node(
-        c, _PyJitB_arith_Ne(is_tp_bit, konst(c, frep, 0)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, is_tp, 1, 0) < 0) {
-        return -1;
-    }
-    _PyJitRef vc = emit_node(
-        c, _PyJitB_mem_Load64(fn_obj,
-                              (int64_t)offsetof(PyTypeObject, tp_vectorcall)),
-        _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef has_vc = emit_node(
-        c, _PyJitB_arith_Ne(vc, konst(c, _PyJIT_REP_PTR, 0)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, has_vc, 1, 0) < 0) {
-        return -1;
-    }
-    return 1;
-}
-
-/* Try to expand a pre-effect native-call or recursion guard into inline SSA IR.
- * Returns 1 if handled (with c->w.val[op->dst] set to constant true), 0 to
- * fall back to the default template op expansion, or -1 on error. */
-static int
-try_expand_call_guard(compiler *c, const _PyTraceTplOp *op,
-                      const _PyJitRef *args, int n)
-{
-    if (c->w.effect || op->dst == _PyTRACE_TPL_NO_VALUE ||
+    if (op->op != _PyJIT_OP_trace_CStackOk || c->w.effect ||
         !next_is_check_of(c, op->dst))
     {
         return 0;
     }
-    int handled = 0;
-    switch (op->op) {
-        case _PyJIT_OP_frame_RecursionClear: {
-            if (c->cstack_guard_ins > 0 && c->cstack_guard_ins <= c->ir->nins &&
-                c->ir->ins[c->cstack_guard_ins - 1].op == _PyJIT_OP_trace_CStackOk)
-            {
-                handled = 1;
-                break;
-            }
-            _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(),
-                                     _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF,
-                                     _PyJIT_NO_SNAP);
-            if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
-                return -1;
-            }
-            if (ok < c->ir->nins && c->ir->ins[ok].op == _PyJIT_OP_trace_CStackOk) {
-                c->cstack_guard_ins = (uint32_t)ok + 1;
-            }
-            handled = 1;
-            break;
-        }
-        case _PyJIT_OP_call_IsDescriptorO:
-        case _PyJIT_OP_call_IsDescriptorNoargs:
-        case _PyJIT_OP_call_IsDescriptorFast:
-        case _PyJIT_OP_call_IsDescriptorFastKeywords:
-            if (n >= 2) {
-                handled = expand_descriptor_guard(c, op->op, args[1]);
-            }
-            break;
-        case _PyJIT_OP_call_IsBuiltinO:
-        case _PyJIT_OP_call_IsBuiltinFast:
-            if (n >= 2) {
-                handled = expand_builtin_guard(c, op->op, args[1]);
-            }
-            break;
-        case _PyJIT_OP_call_IsBuiltinFastKeywords:
-            if (n >= 1) {
-                handled = expand_builtin_guard(c, op->op, args[0]);
-            }
-            break;
-        case _PyJIT_OP_call_IsBuiltinClass:
-            if (n >= 1) {
-                handled = expand_builtin_class_guard(c, args[0]);
-            }
-            break;
-        case _PyJIT_OP_call_CalleeIsStr:
-            if (n >= 1) {
-                handled = expand_callee_exact_guard(
-                    c, args[0], (PyObject *)&PyUnicode_Type);
-            }
-            break;
-        case _PyJIT_OP_call_CalleeIsType:
-            if (n >= 1) {
-                handled = expand_callee_exact_guard(
-                    c, args[0], (PyObject *)&PyType_Type);
-            }
-            break;
-        case _PyJIT_OP_call_CalleeIsTuple:
-            if (n >= 1) {
-                handled = expand_callee_exact_guard(
-                    c, args[0], (PyObject *)&PyTuple_Type);
-            }
-            break;
-        default:
-            return 0;
-    }
-    if (handled < 0) {
-        return -1;
-    }
-    if (handled > 0) {
+    if (c->cstack_guard_ins > 0 && c->cstack_guard_ins <= c->ir->nins &&
+        c->ir->ins[c->cstack_guard_ins - 1].op == _PyJIT_OP_trace_CStackOk)
+    {
         c->w.val[op->dst] = konst(c, _PyJIT_REP_BOOL, 1);
         return failed(c) ? -1 : 1;
     }
-    return 0;
+    _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(),
+                             _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF,
+                             _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
+        return -1;
+    }
+    if (ok < c->ir->nins && c->ir->ins[ok].op == _PyJIT_OP_trace_CStackOk) {
+        c->cstack_guard_ins = (uint32_t)ok + 1;
+    }
+    c->w.val[op->dst] = konst(c, _PyJIT_REP_BOOL, 1);
+    return failed(c) ? -1 : 1;
 }
 
 int
@@ -1098,11 +581,11 @@ _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op)
     if (!_PyJitOp_IsFieldOp(op->op) && _PyTraceExpand_Require(c, op->op, args, n) < 0) {
         return -1;
     }
-    int guarded = try_expand_call_guard(c, op, args, n);
-    if (guarded < 0) {
+    int handled = try_expand_call_op(c, op, args, n);
+    if (handled < 0) {
         return -1;
     }
-    if (guarded > 0) {
+    if (handled > 0) {
         return 0;
     }
     _PyJitRef r = _PyJIT_NO_REF;

@@ -2659,75 +2659,6 @@ _PyJitB_frame_RecursionClear(_PyJitRef t)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_RecursionClear, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {t}};
 }
 
-typedef struct { _PyJitRef fn; } _PyJitV_call_CalleeIsType;
-static inline _PyJitV_call_CalleeIsType
-_PyJitV_call_CalleeIsType_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_CalleeIsType, 1, 1);
-    return (_PyJitV_call_CalleeIsType){x[0]};
-}
-static inline _PyJitV_call_CalleeIsType
-_PyJitV_call_CalleeIsType_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_CalleeIsType_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_CalleeIsType
-_PyJitV_call_CalleeIsType_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_CalleeIsType_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_CalleeIsType(_PyJitRef fn)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CalleeIsType, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {fn}};
-}
-
-typedef struct { _PyJitRef fn; } _PyJitV_call_CalleeIsStr;
-static inline _PyJitV_call_CalleeIsStr
-_PyJitV_call_CalleeIsStr_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_CalleeIsStr, 1, 1);
-    return (_PyJitV_call_CalleeIsStr){x[0]};
-}
-static inline _PyJitV_call_CalleeIsStr
-_PyJitV_call_CalleeIsStr_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_CalleeIsStr_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_CalleeIsStr
-_PyJitV_call_CalleeIsStr_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_CalleeIsStr_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_CalleeIsStr(_PyJitRef fn)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CalleeIsStr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {fn}};
-}
-
-typedef struct { _PyJitRef fn; } _PyJitV_call_CalleeIsTuple;
-static inline _PyJitV_call_CalleeIsTuple
-_PyJitV_call_CalleeIsTuple_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_CalleeIsTuple, 1, 1);
-    return (_PyJitV_call_CalleeIsTuple){x[0]};
-}
-static inline _PyJitV_call_CalleeIsTuple
-_PyJitV_call_CalleeIsTuple_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_CalleeIsTuple_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_CalleeIsTuple
-_PyJitV_call_CalleeIsTuple_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_CalleeIsTuple_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_CalleeIsTuple(_PyJitRef fn)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CalleeIsTuple, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {fn}};
-}
-
 typedef struct { _PyJitRef fn; _PyJitRef def; } _PyJitV_call_CalleeBound;
 static inline _PyJitV_call_CalleeBound
 _PyJitV_call_CalleeBound_from(const _PyJitIns *ins, const _PyJitRef *x)
@@ -2841,190 +2772,6 @@ static inline _PyJitNode
 _PyJitB_call_BoundMethod2(_PyJitRef b, _PyJitRef a0, _PyJitRef a1, int64_t ncase)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_BoundMethod2, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 3}, .args = {b, a0, a1}};
-}
-
-typedef struct { _PyJitRef fn; } _PyJitV_call_IsBuiltinClass;
-static inline _PyJitV_call_IsBuiltinClass
-_PyJitV_call_IsBuiltinClass_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_IsBuiltinClass, 1, 1);
-    return (_PyJitV_call_IsBuiltinClass){x[0]};
-}
-static inline _PyJitV_call_IsBuiltinClass
-_PyJitV_call_IsBuiltinClass_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_IsBuiltinClass_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_IsBuiltinClass
-_PyJitV_call_IsBuiltinClass_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_IsBuiltinClass_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_IsBuiltinClass(_PyJitRef fn)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsBuiltinClass, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {fn}};
-}
-
-typedef struct { _PyJitRef f; _PyJitRef fn; _PyJitRef a; } _PyJitV_call_IsBuiltinO;
-static inline _PyJitV_call_IsBuiltinO
-_PyJitV_call_IsBuiltinO_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_IsBuiltinO, 3, 3);
-    return (_PyJitV_call_IsBuiltinO){x[0], x[1], x[2]};
-}
-static inline _PyJitV_call_IsBuiltinO
-_PyJitV_call_IsBuiltinO_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_IsBuiltinO_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_IsBuiltinO
-_PyJitV_call_IsBuiltinO_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_IsBuiltinO_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_IsBuiltinO(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsBuiltinO, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, fn, a}};
-}
-
-typedef struct { _PyJitRef f; _PyJitRef fn; _PyJitRef a; } _PyJitV_call_IsBuiltinFast;
-static inline _PyJitV_call_IsBuiltinFast
-_PyJitV_call_IsBuiltinFast_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_IsBuiltinFast, 3, 3);
-    return (_PyJitV_call_IsBuiltinFast){x[0], x[1], x[2]};
-}
-static inline _PyJitV_call_IsBuiltinFast
-_PyJitV_call_IsBuiltinFast_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_IsBuiltinFast_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_IsBuiltinFast
-_PyJitV_call_IsBuiltinFast_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_IsBuiltinFast_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_IsBuiltinFast(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsBuiltinFast, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, fn, a}};
-}
-
-typedef struct { _PyJitRef fn; } _PyJitV_call_IsBuiltinFastKeywords;
-static inline _PyJitV_call_IsBuiltinFastKeywords
-_PyJitV_call_IsBuiltinFastKeywords_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_IsBuiltinFastKeywords, 1, 1);
-    return (_PyJitV_call_IsBuiltinFastKeywords){x[0]};
-}
-static inline _PyJitV_call_IsBuiltinFastKeywords
-_PyJitV_call_IsBuiltinFastKeywords_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_IsBuiltinFastKeywords_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_IsBuiltinFastKeywords
-_PyJitV_call_IsBuiltinFastKeywords_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_IsBuiltinFastKeywords_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_IsBuiltinFastKeywords(_PyJitRef fn)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsBuiltinFastKeywords, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {fn}};
-}
-
-typedef struct { _PyJitRef f; _PyJitRef fn; _PyJitRef a; } _PyJitV_call_IsDescriptorO;
-static inline _PyJitV_call_IsDescriptorO
-_PyJitV_call_IsDescriptorO_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_IsDescriptorO, 3, 3);
-    return (_PyJitV_call_IsDescriptorO){x[0], x[1], x[2]};
-}
-static inline _PyJitV_call_IsDescriptorO
-_PyJitV_call_IsDescriptorO_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_IsDescriptorO_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_IsDescriptorO
-_PyJitV_call_IsDescriptorO_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_IsDescriptorO_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_IsDescriptorO(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsDescriptorO, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, fn, a}};
-}
-
-typedef struct { _PyJitRef f; _PyJitRef fn; _PyJitRef a; } _PyJitV_call_IsDescriptorNoargs;
-static inline _PyJitV_call_IsDescriptorNoargs
-_PyJitV_call_IsDescriptorNoargs_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_IsDescriptorNoargs, 3, 3);
-    return (_PyJitV_call_IsDescriptorNoargs){x[0], x[1], x[2]};
-}
-static inline _PyJitV_call_IsDescriptorNoargs
-_PyJitV_call_IsDescriptorNoargs_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_IsDescriptorNoargs_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_IsDescriptorNoargs
-_PyJitV_call_IsDescriptorNoargs_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_IsDescriptorNoargs_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_IsDescriptorNoargs(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsDescriptorNoargs, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, fn, a}};
-}
-
-typedef struct { _PyJitRef f; _PyJitRef fn; _PyJitRef a; } _PyJitV_call_IsDescriptorFast;
-static inline _PyJitV_call_IsDescriptorFast
-_PyJitV_call_IsDescriptorFast_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_IsDescriptorFast, 3, 3);
-    return (_PyJitV_call_IsDescriptorFast){x[0], x[1], x[2]};
-}
-static inline _PyJitV_call_IsDescriptorFast
-_PyJitV_call_IsDescriptorFast_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_IsDescriptorFast_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_IsDescriptorFast
-_PyJitV_call_IsDescriptorFast_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_IsDescriptorFast_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_IsDescriptorFast(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsDescriptorFast, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, fn, a}};
-}
-
-typedef struct { _PyJitRef f; _PyJitRef fn; _PyJitRef a; } _PyJitV_call_IsDescriptorFastKeywords;
-static inline _PyJitV_call_IsDescriptorFastKeywords
-_PyJitV_call_IsDescriptorFastKeywords_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_call_IsDescriptorFastKeywords, 3, 3);
-    return (_PyJitV_call_IsDescriptorFastKeywords){x[0], x[1], x[2]};
-}
-static inline _PyJitV_call_IsDescriptorFastKeywords
-_PyJitV_call_IsDescriptorFastKeywords_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_call_IsDescriptorFastKeywords_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_call_IsDescriptorFastKeywords
-_PyJitV_call_IsDescriptorFastKeywords_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_call_IsDescriptorFastKeywords_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_call_IsDescriptorFastKeywords(_PyJitRef f, _PyJitRef fn, _PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_IsDescriptorFastKeywords, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, fn, a}};
 }
 
 typedef struct { _PyJitRef x; } _PyJitV_call_Type1;
@@ -7293,6 +7040,52 @@ static inline _PyJitNode
 _PyJitB_frame_SelfOperand(_PyJitRef f, _PyJitRef a)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_SelfOperand, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {f, a}};
+}
+
+typedef struct { _PyJitRef a; } _PyJitV_frame_CallOperands;
+static inline _PyJitV_frame_CallOperands
+_PyJitV_frame_CallOperands_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_CallOperands, 1, 1);
+    return (_PyJitV_frame_CallOperands){x[0]};
+}
+static inline _PyJitV_frame_CallOperands
+_PyJitV_frame_CallOperands_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_CallOperands_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_frame_CallOperands
+_PyJitV_frame_CallOperands_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_CallOperands_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_frame_CallOperands(_PyJitRef a)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_CallOperands, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {a}};
+}
+
+typedef struct { _PyJitRef f; _PyJitRef a; _PyJitRef k; } _PyJitV_frame_CallArg;
+static inline _PyJitV_frame_CallArg
+_PyJitV_frame_CallArg_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_CallArg, 3, 3);
+    return (_PyJitV_frame_CallArg){x[0], x[1], x[2]};
+}
+static inline _PyJitV_frame_CallArg
+_PyJitV_frame_CallArg_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_CallArg_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_frame_CallArg
+_PyJitV_frame_CallArg_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_CallArg_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_frame_CallArg(_PyJitRef f, _PyJitRef a, _PyJitRef k)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_CallArg, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {f, a, k}};
 }
 
 typedef struct { _PyJitRef d; } _PyJitV_obj_DictReadableUnlocked;

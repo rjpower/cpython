@@ -921,20 +921,38 @@ _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, i
     }
     int field = op->aux;
     _PyJitRef obj = args[0];
-    if (op->op == _PyJIT_OP_obj_LoadField && callee_field(field) && n == 1 &&
-        is_const(c, obj)) {
-        const _PyJitFieldInfo *f = &_PyJit_Fields[field];
-        const char *p = (const char *)(uintptr_t)const_value(c, obj) + f->offset;
-        int64_t v;
-        switch (f->size) {
-            case 1: v = *(const uint8_t *)p; break;
-            case 2: v = *(const uint16_t *)p; break;
-            case 4: v = *(const uint32_t *)p; break;
-            default:
-                return refuse(c, "a feedback field of %u bytes", f->size);
+    if (op->op == _PyJIT_OP_obj_LoadField && n == 1 && is_const(c, obj)) {
+        uintptr_t ptr = (uintptr_t)const_value(c, obj);
+        if (ptr != 0) {
+            const _PyJitFieldInfo *f = &_PyJit_Fields[field];
+            if (callee_field(field) ||
+                (f->is_init && f->shape == _PyJIT_SHAPE_SCALAR &&
+                 !f->owned && f->rep != _PyJIT_REP_WORD))
+            {
+                const char *p = (const char *)ptr + f->offset;
+                int64_t val = 0;
+                switch (f->size) {
+                    case 1: val = f->is_signed ? (int64_t)*(const int8_t *)p
+                                               : (int64_t)*(const uint8_t *)p; break;
+                    case 2: val = f->is_signed ? (int64_t)*(const int16_t *)p
+                                               : (int64_t)*(const uint16_t *)p; break;
+                    case 4: val = f->is_signed ? (int64_t)*(const int32_t *)p
+                                               : (int64_t)*(const uint32_t *)p; break;
+                    case 8: val = *(const int64_t *)p; break;
+                    default:
+                        return refuse(c, "a constant field of %u bytes", f->size);
+                }
+                *r = konst(c, op->rep, val);
+                return failed(c) ? -1 : 1;
+            }
+            if (field == _PyJIT_FIELD_Object_type) {
+                PyTypeObject *tp = Py_TYPE((PyObject *)ptr);
+                if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+                    *r = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)tp);
+                    return failed(c) ? -1 : 1;
+                }
+            }
         }
-        *r = konst(c, op->rep, v);
-        return failed(c) ? -1 : 1;
     }
     if (op->op == _PyJIT_OP_obj_LoadField && field == _PyJIT_FIELD_Frame_previous &&
         c->act.depth > 0 && obj == c->act.frame) {

@@ -774,10 +774,7 @@ def raw_word(t, v):
 # their parameters' types, or state what they require
 CALLED = (
     'arith.BoxFloat', 'arith.BoxI64', 'arith.ConcatText', 'arith.FloatPower',
-    'arith.MultiplyWide', 'call.CalleeIsStr', 'call.CalleeIsTuple', 'call.CalleeIsType',
-    'call.IsBuiltinClass', 'call.IsBuiltinFast', 'call.IsBuiltinFastKeywords',
-    'call.IsBuiltinO', 'call.IsDescriptorFast', 'call.IsDescriptorFastKeywords',
-    'call.IsDescriptorNoargs', 'call.IsDescriptorO', 'call.NotPyCallableEx',
+    'arith.MultiplyWide', 'call.NotPyCallableEx',
     'call.NotPythonCallable', 'call.PyCallableEx', 'frame.GoesBack', 'obj.CompactAsciiStr',
     'obj.DictAssignSlot', 'obj.DictFirstProbe', 'obj.DictSubscriptSlot',
     'obj.ExactAnyDict', 'obj.ExactAnySet',

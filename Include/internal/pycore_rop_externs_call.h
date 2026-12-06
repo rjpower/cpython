@@ -165,6 +165,19 @@ _PyRop_CallSelfOperand(_PyInterpreterFrame *frame, const _PyIRWord *head)
     return PyValue_Borrow(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
 }
 
+static inline Py_ALWAYS_INLINE Py_ssize_t
+_PyRop_CallOperands(const _PyIRWord *head)
+{
+    return (Py_ssize_t)IR_C(head[0]);
+}
+
+static inline Py_ALWAYS_INLINE PyValueBorrow
+_PyRop_CallArg(_PyInterpreterFrame *frame, const _PyIRWord *head, Py_ssize_t k)
+{
+    assert(k >= 0 && k < (Py_ssize_t)IR_C(head[0]));
+    return PyValue_Borrow(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, (int)k)]);
+}
+
 /* The number of arguments the callee receives: the operands, less a self
  * that is NULL at run time */
 static inline int
@@ -673,171 +686,6 @@ static inline bool
 _PyRop_RecursionClear(PyThreadState *tstate)
 {
     return !_Py_ReachedRecursionLimit(tstate);
-}
-
-static inline bool
-_PyRop_CalleeIsType(PyValueBorrow fn)
-{
-    return _PyValue_NamesObject(fn, (PyObject *)&PyType_Type);
-}
-
-static inline bool
-_PyRop_CalleeIsStr(PyValueBorrow fn)
-{
-    return _PyValue_NamesObject(fn, (PyObject *)&PyUnicode_Type);
-}
-
-static inline bool
-_PyRop_CalleeIsTuple(PyValueBorrow fn)
-{
-    return _PyValue_NamesObject(fn, (PyObject *)&PyTuple_Type);
-}
-
-static inline bool
-_PyRop_BuiltinClass(PyValueBorrow fn)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *callable = _PyValue_AsKnownObjectBorrowPointer(fn);
-    return PyType_Check(callable) &&
-        ((PyTypeObject *)callable)->tp_vectorcall != NULL;
-}
-
-static inline bool
-_PyRop_BuiltinOCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
-                        const _PyIRWord *head)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *callable = _PyValue_AsKnownObjectBorrowPointer(fn);
-    return PyCFunction_CheckExact(callable) &&
-        (PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS) == METH_O &&
-        (int)IR_C(head[0]) - rop_call_first(frame, head) == 1;
-}
-
-static inline bool
-_PyRop_BuiltinFastCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
-                           const _PyIRWord *head)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *callable = _PyValue_AsKnownObjectBorrowPointer(fn);
-    if (!PyCFunction_CheckExact(callable)) {
-        return false;
-    }
-    int flags = PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS;
-    if (flags != METH_FASTCALL && (flags & ~(METH_NOARGS | METH_O)) != METH_VALUE) {
-        return false;
-    }
-    int n = (int)IR_C(head[0]) - rop_call_first(frame, head);
-    return !((flags & (METH_O | METH_NOARGS)) && n != ((flags & METH_O) ? 1 : 0));
-}
-
-static inline bool
-_PyRop_BuiltinFastKeywordsCallable(PyValueBorrow fn)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *callable = _PyValue_AsKnownObjectBorrowPointer(fn);
-    if (!PyCFunction_CheckExact(callable)) {
-        return false;
-    }
-    int flags = PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS;
-    return flags == (METH_FASTCALL | METH_KEYWORDS) ||
-           flags == (METH_VALUE | METH_KEYWORDS);
-}
-
-static inline bool
-_PyRop_DescriptorOCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
-                           const _PyIRWord *head)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyMethodDescrObject *method =
-        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    if (!Py_IS_TYPE(method, &PyMethodDescr_Type) ||
-        (method->d_method->ml_flags & _Py_METH_CALL_FLAGS) != METH_O)
-    {
-        return false;
-    }
-    int first = rop_call_first(frame, head);
-    return (int)IR_C(head[0]) - first == 2 &&
-        PyValue_TYPE(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, first)]) ==
-        method->d_common.d_type;
-}
-
-static inline bool
-_PyRop_DescriptorNoargsCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
-                                const _PyIRWord *head)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyMethodDescrObject *method =
-        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    if (!Py_IS_TYPE(method, &PyMethodDescr_Type) ||
-        (method->d_method->ml_flags & _Py_METH_CALL_FLAGS) != METH_NOARGS)
-    {
-        return false;
-    }
-    int first = rop_call_first(frame, head);
-    return (int)IR_C(head[0]) - first == 1 &&
-        PyValue_TYPE(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, first)]) ==
-        method->d_common.d_type;
-}
-
-static inline bool
-_PyRop_DescriptorFastCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
-                              const _PyIRWord *head)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyMethodDescrObject *method =
-        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    if (!Py_IS_TYPE(method, &PyMethodDescr_Type)) {
-        return false;
-    }
-    int flags = method->d_method->ml_flags & _Py_METH_CALL_FLAGS;
-    if (flags != METH_FASTCALL && (flags & ~(METH_NOARGS | METH_O)) != METH_VALUE) {
-        return false;
-    }
-    int first = rop_call_first(frame, head);
-    int n = (int)IR_C(head[0]) - first;
-    if (n == 0 ||
-        ((flags & (METH_O | METH_NOARGS)) && n != ((flags & METH_O) ? 2 : 1))) {
-        return false;
-    }
-    return PyValue_TYPE(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, first)]) ==
-        method->d_common.d_type;
-}
-
-static inline bool
-_PyRop_DescriptorFastKeywordsCallable(_PyInterpreterFrame *frame,
-                                      PyValueBorrow fn, const _PyIRWord *head)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyMethodDescrObject *method =
-        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    if (!Py_IS_TYPE(method, &PyMethodDescr_Type)) {
-        return false;
-    }
-    int flags = method->d_method->ml_flags & _Py_METH_CALL_FLAGS;
-    if (flags != (METH_FASTCALL | METH_KEYWORDS) &&
-        flags != (METH_VALUE | METH_KEYWORDS)) {
-        return false;
-    }
-    int first = rop_call_first(frame, head);
-    return (int)IR_C(head[0]) - first != 0 &&
-        PyValue_TYPE(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, first)]) ==
-        method->d_common.d_type;
 }
 
 static inline Py_ALWAYS_INLINE PyValue

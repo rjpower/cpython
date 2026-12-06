@@ -104,7 +104,7 @@ from typing import TextIO
 
 from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Effect, Handle,
-                         RowKind, Scalar, SchemaCtor, Wrap)
+                         Mutability, RowKind, Scalar, SchemaCtor, Wrap)
 from rop_cgen import (TOKENS, Unsupported, c_type, c_signature, honesty_forbid,
                       scoped_call, value_span)
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
@@ -1966,6 +1966,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
                   f'offsetof({lay.ctype}, {f.member}), {size}, _PyJIT_SHAPE_{shape.name}, '
                   f'_PyJIT_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}, '
+                  f'{int(f.mutability is Mutability.init)}, '
                   f'_PyJIT_DERIVE_{derive}, {via}}},\n')
     out.write("};\n")
     if refused:

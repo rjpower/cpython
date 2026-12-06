@@ -100,6 +100,9 @@ class Code(enum.IntEnum):
     # dst = the frame index of the running code's discard slot
     # (frame.DiscardSlot), a constant of the code
     DISCARD = 31
+    # dst = PTR to a temporary buffer holding the owners taken from span
+    # operand aux (or NULL when empty), for a row taking Span<O>
+    TAKE_SPAN = 32
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -391,6 +394,8 @@ class Builder:
         # arg each cf.Check tests, by flat point (find_witnesses)
         self.witnessed_rows: list[tuple[Op, str, int, object, tuple]] = []
         self.checks: dict[tuple[str, int], tuple[Arg, int]] = {}
+        # Span<O> value name -> value id of its element count (Code.COUNT)
+        self.span_counts: dict[str, int] = {}
 
     # Values and operands
 
@@ -608,7 +613,17 @@ class Builder:
     def lower_let(self, s: Let) -> list[Op]:
         c = s.value
         callee, args = c.callee, c.args
-        if (callee in (rop_check.TAKE, "frame.Use") and isinstance(args[0], Name)
+        if (callee == rop_check.TAKE and isinstance(args[0], Name)
+                and self.low.is_span_operand(args[0].name)):
+            dst = NO_VALUE if s.name == DISCARD else self.value(s.name, s.type)
+            opd_idx = self.operand(args[0].name)
+            cnt = self.temp("SIZE")
+            self.span_counts[s.name] = cnt
+            return [
+                Op(Code.COUNT, dst=cnt, aux=opd_idx, rep="SIZE"),
+                Op(Code.TAKE_SPAN, dst=dst, aux=opd_idx, rep="PTR"),
+            ]
+        if (callee == "frame.Use" and isinstance(args[0], Name)
                 and self.low.is_span_operand(args[0].name)):
             return [self.unsupported("a value span: the compiler does not gather one yet")]
         dst = NO_VALUE if s.name == DISCARD else self.value(s.name, s.type)
@@ -739,6 +754,10 @@ class Builder:
                     # The callable of an extern that spends its home
                     # (rop_catalog.CALLEE_TAKERS, RETIRING_EXTERNS)
                     ops.append((Arg.HOME, self.operand(a.name)))
+                elif (p.type == rop_trace_ops.SPAN_O and isinstance(a, Name)
+                      and a.name in self.span_counts):
+                    ops.append(self.arg(a))
+                    ops.append((Arg.VALUE, self.span_counts[a.name]))
                 else:
                     ops.append(self.arg(a))
         except Untraceable as e:
@@ -1629,6 +1648,8 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
         for op in tpl.blocks[b].ops:
             if op.code is Code.UNSUPPORTED:
                 return strings[op.aux]
+            if op.code is Code.TAKE_SPAN:
+                return "a value span: the compiler does not gather one yet"
             if op.code is Code.EXIT and op.aux == 2:
                 return strings[op.flags]
         term = tpl.blocks[b].ops[-1]
@@ -2195,14 +2216,40 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
 # activation: a residual call (trace_reduce.c) starts there
 RESIDUAL_ROW = "_PyJIT_OP_call_Native"
 
+# Non-traceable arms whose full CFG templates are emitted for the direct
+# method JIT (Python/method_plan.c).  Their `traceable` flag remains 0 so
+# the tracing JIT still treats them as untraceable.  `Binary.Generic` stays
+# excluded so test_jit.py::test_rare_case_rejoins_the_unit exercises rejoin.
+METHOD_JIT_ARMS = frozenset({
+    "GetAttr.Generic",
+    "GetItem.Generic",
+    "CellStore.Set",
+    "CellDelete.Unbind",
+    "CallEx.Py",
+    "CallEx.NonPy",
+    "CallEx.Generic",
+    "Build.List",
+    "Build.Set",
+    "Build.Map",
+    "Function.Make",
+    "BuildSlice.Generic",
+    "BuildText.Join",
+    "Awaitable.Await",
+})
+
 
 def walked_template(t: Template) -> bool:
-    """Whether the compiler walks t: a traceable arm's, or a generic arm's
-    with a residual call's block"""
+    """Whether the compiler walks t: a traceable arm's, a generic arm's
+    with a residual call's block, or a non-traceable arm lowered directly
+    by the method JIT."""
     if t.backedge:
         return False
-    return t.traceable or any(op.code is Code.CASES and op.op == RESIDUAL_ROW
-                              for b in t.blocks for op in b.ops)
+    if t.traceable:
+        return True
+    if t.binding is None and not t.tail and t.arm in METHOD_JIT_ARMS:
+        return True
+    return any(op.code is Code.CASES and op.op == RESIDUAL_ROW
+               for b in t.blocks for op in b.ops)
 
 
 def traceable_table(products) -> list[tuple[str, bool, str]]:

@@ -125,6 +125,9 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
     if (unit->arms[i] == 0) {
         return 0;
     }
+    if (unit->rejoin_bits != NULL) {
+        unit->rejoin_bits[i >> 6] &= ~((uint64_t)1 << (i & 63));
+    }
     uint8_t *start = (uint8_t *)unit->entries[i];
     assert(start >= unit->code.start && start < unit->code.start + unit->code.size);
     if (_PyJitTarget_DivertEntry(start, (const void *)_PyEval_JitDiverted) < 0) {
@@ -133,6 +136,11 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
     const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
     if (meta != NULL && meta->body_gate_off[i] != UINT32_MAX) {
         assert(meta->divert_stub_off[i] != UINT32_MAX);
+        if (unit->rejoin_bits != NULL && meta->gate_word != NULL &&
+            meta->gate_word[i] < unit->nwords) {
+            uint32_t gw = meta->gate_word[i];
+            unit->rejoin_bits[gw >> 6] &= ~((uint64_t)1 << (gw & 63));
+        }
         uint8_t *gate = unit->code.start + meta->body_gate_off[i];
         const void *stub = unit->code.start + meta->divert_stub_off[i];
         if (_PyJitTarget_DivertGate(gate, stub) < 0) {
@@ -146,6 +154,10 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
 void
 _PyMethodJit_DivertAll(_PyJitUnit *unit)
 {
+    if (unit->rejoin_bits != NULL) {
+        memset(unit->rejoin_bits, 0,
+               (((size_t)unit->nwords + 63u) / 64u) * sizeof(uint64_t));
+    }
     if (_PyJitMemory_Unseal(&unit->code) < 0) {
         Py_FatalError("method JIT: superseded unit cannot be unsealed");
     }
@@ -174,10 +186,15 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
 void
 _PyMethodJit_FreeUnit(_PyJitUnit *unit)
 {
+    if (unit->rejoin_bits != NULL && unit->rejoin_bits != &unit->rejoin_inline) {
+        PyMem_RawFree(unit->rejoin_bits);
+    }
+    unit->rejoin_bits = NULL;
     MJUnitMeta *meta = (MJUnitMeta *)unit->method_meta;
     if (meta != NULL) {
         PyMem_RawFree(meta->body_gate_off);
         PyMem_RawFree(meta->divert_stub_off);
+        PyMem_RawFree(meta->gate_word);
         PyMem_RawFree(meta);
         unit->method_meta = NULL;
     }

@@ -200,12 +200,26 @@ _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler)
                     if (op->flags != _PyTRACE_TPL_NO_OPERAND) {
                         const _PyTraceTplArg *af = TPL_ARG(t, op, 2);
                         const _PyTraceTplArg *an = TPL_ARG(t, op, 3);
-                        if ((af->kind != _PyTRACE_TPLARG_CONST &&
-                             af->kind != _PyTRACE_TPLARG_IMM) ||
-                            (an->kind != _PyTRACE_TPLARG_CONST &&
-                             an->kind != _PyTRACE_TPLARG_IMM)) {
+                        if (af->kind != _PyTRACE_TPLARG_CONST &&
+                            af->kind != _PyTRACE_TPLARG_IMM) {
                             return 0;
                         }
+                        if (an->kind == _PyTRACE_TPLARG_VALUE) {
+                            if (op->aux != _PyJIT_FIELD_Tuple_items ||
+                                op->flags >= t->noperands ||
+                                opd[op->flags] > 16) {
+                                return 0;
+                            }
+                        }
+                        else if (an->kind != _PyTRACE_TPLARG_CONST &&
+                                 an->kind != _PyTRACE_TPLARG_IMM) {
+                            return 0;
+                        }
+                    }
+                    break;
+                case _PyTRACE_TPL_TAKE_SPAN:
+                    if (op->aux >= t->noperands || opd[op->aux] > 16) {
+                        return 0;
                     }
                     break;
                 default:
@@ -348,8 +362,9 @@ tpl_can_fallthrough_ebb(const _PyTraceTpl *t)
                     }
                     break;
                 case _PyTRACE_TPL_ARGS_SPEND:
+                case _PyTRACE_TPL_TAKE_SPAN:
                 case _PyTRACE_TPL_TAKE_RANGE:
-                    if (op->code == _PyTRACE_TPL_ARGS_SPEND ||
+                    if (op->code != _PyTRACE_TPL_TAKE_RANGE ||
                         op->flags == _PyTRACE_TPL_NO_OPERAND) {
                         return 0;
                     }

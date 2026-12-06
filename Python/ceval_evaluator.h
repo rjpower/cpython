@@ -45,6 +45,8 @@ IR_TAIL_FN(gen_return);
 IR_TAIL_FN(close_dispatch);
 #if IR_OBSERVING
 IR_TAIL_FN(observe_word);
+#elif defined(_PY_JIT_SUPPORTED)
+IR_TAIL_FN(jit_rejoin);
 #endif
 
 static const _PyIRTailFn ir_tail_table[IR_TARGETS_COUNT] = {
@@ -148,7 +150,7 @@ IR_TAIL_FN(close_dispatch)
      * frame goes back to its unit */
     IR_JIT_SWITCH();
     int opcode;
-    DISPATCH();
+    DISPATCH_NO_REJOIN();
 }
 
 /* The switch word: go on at the word that it stands for, in this
@@ -197,6 +199,26 @@ IR_THIS_EVALUATOR(Py_IR_TAIL_PARAMS)
 #define IR_JIT_LEAVE() (((_PyThreadStateImpl *)tstate)->jit_departing = 0)
 #define IR_JIT_EXIT_COUNT(KIND) (tstate->interp->ceval.jit_exits[(KIND)]++)
 
+/* Rejoin compiled method-JIT code at next_instr when the frame's code has a
+ * live unit and next_instr has a live compiled native entry (never bouncing on
+ * unlowered, EBB-interior, or diverted words). */
+IR_TAIL_FN(jit_rejoin)
+{
+    const _PyCodeExec *ir_exec = (const _PyCodeExec *)frame->ir_words - 1;
+    const void *const *ir_entries = ir_exec->jit_entries;
+    if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) &&
+        !IR_JIT_TRACED()) {
+        uint32_t ir_idx = (uint32_t)(next_instr - frame->ir_words);
+        if (_PyJitUnit_CanRejoin(ir_exec->jit_unit, ir_idx)) {
+            IR_JIT_EXIT_COUNT(_PyJIT_EXIT_REJOIN);
+            Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[ir_idx])(
+                tstate, frame, next_instr, ir_word);
+        }
+    }
+    int opcode;
+    DISPATCH_INTERP();
+}
+
 /* A frame switch, or a jump whose target has no copy: go on at next_instr
  * of frame, in its code's unit if the code has live entries, otherwise in
  * this evaluator.  A return into the completion word (IR_COMPLETE_HEAD) of
@@ -216,12 +238,12 @@ _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
         }
         if (next_instr == IR_COMPLETE_HEAD) {
             int opcode;
-            DISPATCH();
+            DISPATCH_INTERP();
         }
     }
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_SWITCH);
     int opcode;
-    DISPATCH();
+    DISPATCH_INTERP();
 }
 
 /* A redirect, or a word that runs again under the arm that it now names:
@@ -232,7 +254,7 @@ _PyEval_JitInterpret(Py_IR_TAIL_PARAMS)
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_INTERPRET);
     int opcode;
-    DISPATCH();
+    DISPATCH_INTERP();
 }
 
 /* The entry of a word that changed its arm (Python/method_jit.c):
@@ -243,7 +265,7 @@ _PyEval_JitDiverted(Py_IR_TAIL_PARAMS)
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_DIVERTED);
     int opcode;
-    DISPATCH();
+    DISPATCH_INTERP();
 }
 
 /* A guard of the word's arm failed with the word untouched, and the word
@@ -273,6 +295,10 @@ _PyEval_JitProcessError(Py_IR_TAIL_PARAMS)
  * counter's slot, next_instr the backedge's target.  The frame goes on in
  * the trace, in the observing evaluator to record the loop, or as a frame
  * switch to the target does. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-musttail-local-addr"
+#endif
 Py_IR_TAIL_CC PyValue
 _PyEval_JitTraceHot(Py_IR_TAIL_PARAMS)
 {
@@ -289,6 +315,9 @@ _PyEval_JitTraceHot(Py_IR_TAIL_PARAMS)
     }
     Py_MUSTTAIL return _PyEval_JitDispatch(tstate, frame, next_instr, 0);
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 /* The entry of an operand word, which no transfer names */
 Py_IR_TAIL_CC PyValue

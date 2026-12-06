@@ -562,6 +562,32 @@ def cold_heads(program: Program, flat: FlatGraph, cold: set[str]) -> set[str]:
 
 REJOIN_DISPATCH = re.compile(r"(?<![A-Za-z0-9_])(DISPATCH\(\);|IR_BRANCH\()")
 
+# Non-generic arms that may run in the interpreter while their code has a live
+# method-JIT unit (unlowered arms, or span-capped arms such as Build.* with
+# count > 16).  Their interpreter handlers rejoin the unit at the next word
+# without adding any rejoin check to hot specialized interpreter arms.
+REJOIN_NON_GENERIC_ARMS = frozenset({
+    "Build.Tuple",
+    "Build.List",
+    "Build.Set",
+    "Build.Map",
+    "Function.Make",
+    "BuildSlice.Generic",
+    "BuildText.Join",
+    "SuperAttr.Builtin",
+    "SuperMethod.Builtin",
+    "GetAttr.PointerSlot",
+    "GetMethod.LazyDict",
+    "Rotate.Cycle",
+    "Unpack.Tuple",
+    "Unpack.List",
+    "UnpackStar.Iterable",
+    "ExceptMatch.Match",
+    "ExceptGroupMatch.Split",
+    "CleanupThrow.Generic",
+    "EndAsyncFor.Generic",
+})
+
 
 def rejoin(line: str) -> str:
     """An outlined region that goes on at the word's next word
@@ -1631,6 +1657,10 @@ class ArmLowerer:
         self.resolve_publish()
         if self.cold_heads:
             self.lines = self.outline_cold(order, spans)
+        if (isinstance(self.arm, Arm) and not self.arm.observes and
+                (self.generic.get(self.arm.family) == self.arm.name.replace(".", "_")
+                 or self.arm.name in REJOIN_NON_GENERIC_ARMS)):
+            self.lines = [rejoin(line) for line in self.lines]
         for c in self.cold:
             c.body = [line for line in c.body if line != ""]
         body = []

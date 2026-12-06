@@ -1269,6 +1269,247 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
         )
         self.assertEqual(res.out.decode().strip(), "2 5000 2")
 
+    def test_interpreter_rejoin_after_unlowered_words(self):
+        # After an unlowered word (e.g. Build.List with >16 items or
+        # Binary.Generic) runs in the interpreter, execution rejoins the
+        # compiled method-JIT unit at the next compiled word without bouncing
+        # on adjacent unlowered words.
+        out = run_m8("""
+            import sys, _testinternalcapi as t
+
+            def after_unlowered(a, b, c):
+                # 18-element list exceeds the inline span cap (16) -> unlowered.
+                big1 = [a, b, c, a, b, c, a, b, c, a, b, c, a, b, c, a, b, c]
+                # Adjacent unlowered 18-element list -> must not ping-pong.
+                big2 = [c, b, a, c, b, a, c, b, a, c, b, a, c, b, a, c, b, a]
+                active = sys._jit.is_active()
+                return len(big1) + len(big2), active
+
+            # Compile with jit=always
+            assert after_unlowered(1, 2, 3) == (36, True)
+            u = t.jit_unit(after_unlowered.__code__)
+            assert u is not None and u["published"]
+            gap_lists = [w for w, (arm, how) in u["plans"].items()
+                         if arm == "Build.List" and how == "gap"]
+            assert len(gap_lists) == 2, u["plans"]
+
+            s0 = t.jit_stats()["exits"]
+            for _ in range(50):
+                n, active = after_unlowered(1, 2, 3)
+                assert n == 36 and active is True
+            s1 = t.jit_stats()["exits"]
+            rejoins = s1["rejoin"] - s0["rejoin"]
+            interps = s1["interpret"] - s0["interpret"]
+            # Two adjacent unlowered Build.List words cause 2 exits and 1 rejoin
+            # after the second word (no bounce between the first and second).
+            assert rejoins >= 50, (rejoins, interps)
+            assert interps <= 110, (rejoins, interps)
+            print("OK")
+        """, jit="always", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_lowered_trap_ops_and_refcounts(self):
+        # Verify Build.Tuple/List/Set/Map, Function.Make, BuildSlice.Generic,
+        # BuildText.Join, CellStore.Set, CellDelete.Unbind, GetAttr.Generic,
+        # GetItem.Generic, CallEx.*, and Awaitable.Await compile natively and
+        # preserve exceptions, custom dunders, and refcount/GC balance.
+        out = run_m8("""
+            import asyncio, gc, sys, weakref, _testinternalcapi as t
+
+            destroyed = 0
+            class Tracked:
+                def __init__(self, v):
+                    self.v = v
+                def __hash__(self):
+                    return hash(self.v)
+                def __eq__(self, other):
+                    return isinstance(other, Tracked) and self.v == other.v
+                def __del__(self):
+                    global destroyed
+                    destroyed += 1
+
+            class CustomAttrItem:
+                def __getattr__(self, name):
+                    if name == "dyn":
+                        return 42
+                    raise AttributeError(name)
+                def __getitem__(self, key):
+                    if key == "bad":
+                        raise KeyError(key)
+                    return key * 10
+
+            def exercise_containers_and_cells(a, b, fn, args, kw):
+                # Empty and small containers, plus local aliasing
+                e_l = []
+                e_d = {}
+                lst = [a, b]
+                lst = [lst, a]
+                tup = (a, b)
+                tup = (tup, b)
+                st = {a, b}
+                mp = {a: b, b: a}
+                sl = slice(a, b, 1)
+                txt = f"{a}-{b}"
+                cell_val = a
+                def make_inner(d=b):
+                    return cell_val + d
+                cell_val = b
+                got = make_inner()
+                del cell_val
+                called = fn(*args, **kw)
+                return (e_l, e_d, lst, tup, st, mp, sl, txt, got, called)
+
+            def exercise_generic_attr_item(obj, k):
+                return obj.dyn + obj[k]
+
+            async def inner_coro(x):
+                return x + 1
+
+            async def exercise_await(x):
+                return await inner_coro(x)
+
+            def target_py(*args, **kw):
+                return sum(args) + kw.get("k", 0)
+
+            # Check GetAttr.Generic and GetItem.Generic compile on first call
+            # (before specialization) and stay compiled across custom dunders.
+            assert exercise_generic_attr_item(CustomAttrItem(), 3) == 72
+            u_ai = t.jit_unit(exercise_generic_attr_item.__code__)
+            assert u_ai is not None and u_ai["published"]
+            ai_compiled = {arm for arm, how in u_ai["plans"].values() if how == "compiled"}
+            assert "GetAttr.Generic" in ai_compiled, u_ai["plans"]
+            assert "GetItem.Generic" in ai_compiled, u_ai["plans"]
+
+            # Exercise multiple distinct receiver types on GetAttr/GetItem
+            other_types = [
+                type(f"Dyn{i}", (CustomAttrItem,), {}) for i in range(6)
+            ]
+            for _ in range(5):
+                res = exercise_containers_and_cells(1, 2, target_py, (3, 4), {"k": 5})
+                assert res[0] == [] and res[1] == {}
+                assert res[2] == [[1, 2], 1]
+                assert res[3] == ((1, 2), 2)
+                assert res[4] == {1, 2}
+                assert res[5] == {1: 2, 2: 1}
+                assert res[6] == slice(1, 2, 1)
+                assert res[7] == "1-2"
+                assert res[8] == 4
+                assert res[9] == 12
+                # Exercise CallEx.NonPy path with a C builtin
+                res2 = exercise_containers_and_cells(1, 2, max, (3, 9), {})
+                assert res2[9] == 9
+                for cls in other_types:
+                    assert exercise_generic_attr_item(cls(), 3) == 72
+                assert asyncio.run(exercise_await(41)) == 42
+
+            # Verify target ops compiled (no gaps)
+            u = t.jit_unit(exercise_containers_and_cells.__code__)
+            assert u is not None and u["published"]
+            compiled_arms = {arm for arm, how in u["plans"].values() if how == "compiled"}
+            for expected in ("Build.Tuple", "Build.List", "Build.Set", "Build.Map",
+                             "Function.Make", "BuildText.Join",
+                             "CellStore.Set", "CellDelete.Unbind"):
+                assert expected in compiled_arms, (expected, u["plans"])
+            assert any(arm.startswith("CallEx.") for arm in compiled_arms), u["plans"]
+
+            u_aw = t.jit_unit(exercise_await.__code__)
+            assert u_aw is not None and u_aw["published"]
+            aw_compiled = {arm for arm, how in u_aw["plans"].values() if how == "compiled"}
+            assert "Awaitable.Await" in aw_compiled, u_aw["plans"]
+
+            # Exception & refcount balance on Build.Map/Set, GetAttr/GetItem, CallEx
+            refs = []
+            def fail_paths(mode):
+                t1 = Tracked(1)
+                t2 = Tracked(2)
+                refs.append(weakref.ref(t1))
+                refs.append(weakref.ref(t2))
+                if mode == "map":
+                    return {[1]: t1, t2: 2}
+                if mode == "set":
+                    return {t1, [2], t2}
+                if mode == "attr":
+                    return CustomAttrItem().missing
+                if mode == "item":
+                    return CustomAttrItem()["bad"]
+                if mode == "callex":
+                    return target_py(*123)
+                if mode == "cell":
+                    x = t1
+                    def f(): return x
+                    del x
+                    return f()
+
+            for mode, exc in (("map", TypeError), ("set", TypeError),
+                              ("attr", AttributeError), ("item", KeyError),
+                              ("callex", TypeError), ("cell", NameError)):
+                for _ in range(3):
+                    try:
+                        fail_paths(mode)
+                        assert False, mode
+                    except exc:
+                        pass
+
+            gc.collect()
+            alive = sum(1 for r in refs if r() is not None)
+            assert alive == 0, f"leaked {alive} objects"
+            assert destroyed == len(refs), (destroyed, len(refs))
+            print("OK")
+        """, jit="always", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_rejoin_respects_monitoring_and_settrace(self):
+        # Enabling sys.monitoring or sys.settrace must retire the unit and
+        # observe every line after an unlowered op (never rejoining into JIT).
+        out = run_m8("""
+            import sys, _testinternalcapi as t
+
+            def work(a):
+                big = [a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a]
+                active_after = sys._jit.is_active()
+                x = len(big) + 1
+                y = x * 2
+                return y, active_after
+
+            for _ in range(5):
+                assert work(1) == (38, True)
+            assert t.jit_unit(work.__code__) is not None
+
+            seen_lines = []
+            def tracer(frame, event, arg):
+                if frame.f_code is work.__code__ and event == "line":
+                    seen_lines.append(frame.f_lineno)
+                return tracer
+
+            sys.settrace(tracer)
+            try:
+                val, active = work(2)
+                assert val == 38 and active is False
+            finally:
+                sys.settrace(None)
+            assert len(seen_lines) >= 5, seen_lines
+
+            tool_id = sys.monitoring.DEBUGGER_ID
+            mon_lines = []
+            sys.monitoring.use_tool_id(tool_id, "test_rejoin")
+            try:
+                sys.monitoring.register_callback(
+                    tool_id, sys.monitoring.events.LINE,
+                    lambda code, line: mon_lines.append(line)
+                )
+                sys.monitoring.set_local_events(
+                    tool_id, work.__code__, sys.monitoring.events.LINE
+                )
+                val, active = work(3)
+                assert val == 38 and active is False
+            finally:
+                sys.monitoring.set_local_events(tool_id, work.__code__, 0)
+                sys.monitoring.free_tool_id(tool_id)
+            assert len(mon_lines) >= 5, mon_lines
+            print("OK")
+        """, jit="always", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

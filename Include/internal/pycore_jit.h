@@ -158,6 +158,11 @@ typedef struct _PyJitUnit {
     /* An address per word, in the code block: a head word's copy, an
      * operand word's trap */
     const void *const *entries;
+    /* Bitset of words whose entries[w] is a live compiled native entry
+     * (lowered EBB head, not an interpret/diverted stub).  Points to
+     * &rejoin_inline for nwords <= 64, or a heap buffer for larger units. */
+    uint64_t rejoin_inline;
+    uint64_t *rejoin_bits;
     /* A recompile replaced it: it waits on the dead list until no frame
      * of its code runs (Python/jit.c, may_run()) */
     uint8_t superseded;
@@ -165,6 +170,14 @@ typedef struct _PyJitUnit {
     void *method_meta;
     struct _PyJitUnit *older;       // the next unit on the dead list
 } _PyJitUnit;
+
+static inline int
+_PyJitUnit_CanRejoin(const _PyJitUnit *unit, uint32_t idx)
+{
+    assert(unit != NULL && idx < unit->nwords);
+    return unit->rejoin_bits != NULL &&
+           ((unit->rejoin_bits[idx >> 6] >> (idx & 63)) & 1u) != 0;
+}
 
 /* Initialize interp->ceval.jit_config and method-JIT warm-up state from -X
  * options and environment variables (Python/jit_config.c).  An unknown value

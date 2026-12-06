@@ -132,6 +132,7 @@ typedef struct {
     uint32_t nwords;
     uint32_t *body_gate_off;    // UINT32_MAX if none
     uint32_t *divert_stub_off;  // UINT32_MAX if none
+    uint32_t *gate_word;        // owning EBB head word for body_gate, or UINT32_MAX
 } MJUnitMeta;
 
 /* Per-word compilation plan (populated once by Python/method_plan.c) */

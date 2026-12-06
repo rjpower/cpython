@@ -2378,7 +2378,30 @@ wc_analyze_template(WordCtx *wc)
         }
     }
 
-    /* 2. Hot-only BFS from block 0 (skipping freq==2 cold edges), unless forced cold */
+    /* 2. Hot-only BFS from block 0 (skipping freq==2 cold edges and rare
+     * custom-dunder / fallback-kind blocks), unless forced cold */
+    uint8_t tb_force_cold[MJ_MAX_TPL_BLOCKS];
+    memset(tb_force_cold, 0, (size_t)t->nblocks);
+    for (int bi = 1; bi < t->nblocks; bi++) {
+        if (!wc->tb_reach[bi] || wc->tb_pure_miss[bi]) {
+            continue;
+        }
+        const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+        for (int i = 0; i < b->nops; i++) {
+            const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+            if ((op->code == _PyTRACE_TPL_OP &&
+                 (op->op == _PyJIT_OP_frame_PushAttrFrame ||
+                  op->op == _PyJIT_OP_frame_PushGetitem)) ||
+                (op->code == _PyTRACE_TPL_CASES &&
+                 ((t == template_of(ROP_HANDLER_CallEx_Py) &&
+                   op->op == _PyJIT_OP_call_NativeEx) ||
+                  (t == template_of(ROP_HANDLER_CallEx_NonPy) &&
+                   op->op == _PyJIT_OP_call_PushPythonEx)))) {
+                tb_force_cold[bi] = 1;
+                break;
+            }
+        }
+    }
     if (!wc->force_cold) {
         qh = qt = 0;
         tb_hot[0] = 1;
@@ -2393,7 +2416,7 @@ wc_analyze_template(WordCtx *wc)
                 for (int ei = 0; ei < nedges; ei++) {
                     const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
                     if (e->freq == 2 || e->block == _PyTRACE_TPL_NO_BLOCK ||
-                        wc->tb_pure_miss[e->block]) {
+                        wc->tb_pure_miss[e->block] || tb_force_cold[e->block]) {
                         continue;
                     }
                     int dst = e->block;
@@ -2530,6 +2553,7 @@ wc_analyze_template(WordCtx *wc)
                     case _PyTRACE_TPL_RECIPE:
                     case _PyTRACE_TPL_PUBLISH_ITEMS:
                     case _PyTRACE_TPL_TAKE_HOMES:
+                    case _PyTRACE_TPL_TAKE_SPAN:
                     case _PyTRACE_TPL_CLOSE_ITEMS:
                     case _PyTRACE_TPL_CASES:
                         ok = 0;
@@ -2596,6 +2620,7 @@ wc_analyze_template(WordCtx *wc)
                                                  cop->code == _PyTRACE_TPL_RECIPE ||
                                                  cop->code == _PyTRACE_TPL_PUBLISH_ITEMS ||
                                                  cop->code == _PyTRACE_TPL_TAKE_HOMES ||
+                                                 cop->code == _PyTRACE_TPL_TAKE_SPAN ||
                                                  cop->code == _PyTRACE_TPL_CLOSE_ITEMS ||
                                                  (cop->code == _PyTRACE_TPL_TAKE_RANGE &&
                                                   cop->flags == _PyTRACE_TPL_NO_OPERAND) ||
@@ -3527,7 +3552,7 @@ wc_expand_take_range(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
         wc_continue_in_block(wc, be, cont_bid);
         return 0;
     }
-    /* Span TakeRange: constant first and n */
+    /* Span TakeRange: constant first and n (or Tuple_items using span count) */
     const _PyTraceTplArg *ad = TPL_ARG(wc->tpl, op, 1);
     const _PyTraceTplArg *af = TPL_ARG(wc->tpl, op, 2);
     const _PyTraceTplArg *an = TPL_ARG(wc->tpl, op, 3);
@@ -3535,8 +3560,18 @@ wc_expand_take_range(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
                                                   : (int64_t)wc->opd[ad->index];
     int64_t first = af->kind == _PyTRACE_TPLARG_CONST ? wc->consts[af->index]
                                                       : (int64_t)wc->opd[af->index];
-    int64_t n = an->kind == _PyTRACE_TPLARG_CONST ? wc->consts[an->index]
-                                                  : (int64_t)wc->opd[an->index];
+    int64_t n;
+    if (an->kind == _PyTRACE_TPLARG_CONST) {
+        n = wc->consts[an->index];
+    }
+    else if (an->kind == _PyTRACE_TPLARG_IMM) {
+        n = (int64_t)wc->opd[an->index];
+    }
+    else {
+        assert(an->kind == _PyTRACE_TPLARG_VALUE &&
+               op->aux == _PyJIT_FIELD_Tuple_items);
+        n = (int64_t)wc->opd[op->flags];
+    }
     int nfixed = _PyCode_IRFixed(wc->m->code);
     for (int64_t i = 0; i < n; i++) {
         int slot = wc_span_slot(wc, op->flags, (int)(first + i));
@@ -4167,6 +4202,36 @@ _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler, int32_t en
                         return -1;
                     }
                     break;
+                case _PyTRACE_TPL_TAKE_SPAN: {
+                    int n = (int)wc.opd[op->aux];
+                    if (n == 0) {
+                        wc_def_val(&wc, &be, op->dst,
+                                   _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR, 0));
+                    }
+                    else {
+                        _PyJitRef slot_ref = _PyMethodJit_BeEmitOp(
+                            &be, _PyJIT_OP_trace_Slot, _PyJIT_REP_PTR, 0,
+                            (int64_t)((size_t)n * sizeof(PyValue)), NULL, 0);
+                        int nfixed = _PyCode_IRFixed(m->code);
+                        for (int k = 0; k < n; k++) {
+                            int hslot = wc_span_slot(&wc, op->aux, k);
+                            _PyJitRef v = _PyMethodJit_BeLoadHome(&be, hslot);
+                            if (hslot < nfixed) {
+                                v = _PyMethodJit_BeDup(&be, v);
+                            }
+                            else {
+                                _PyMethodJit_BeStoreHome(
+                                    &be, hslot,
+                                    _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0));
+                            }
+                            _PyMethodJit_BeStoreAtOff(
+                                &be, slot_ref,
+                                (int64_t)((size_t)k * sizeof(PyValue)), v);
+                        }
+                        wc_def_val(&wc, &be, op->dst, slot_ref);
+                    }
+                    break;
+                }
                 case _PyTRACE_TPL_PUBLISH_ITEMS: {
                     _PyJitRef items = wc_arg_ref(&wc, &be, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
                     int n = (int)wc.opd[op->aux];

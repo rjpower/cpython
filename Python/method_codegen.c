@@ -812,14 +812,16 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     };
     uint32_t *body_gate_off = PyMem_RawMalloc((size_t)m->nwords * sizeof(uint32_t));
     uint32_t *divert_stub_off = PyMem_RawMalloc((size_t)m->nwords * sizeof(uint32_t));
+    uint32_t *gate_word = PyMem_RawMalloc((size_t)m->nwords * sizeof(uint32_t));
     uint32_t *entry_off = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords * sizeof(uint32_t));
     MJSiteEmit *site_emits = m->nsites
         ? _PyJitZone_Alloc(&m->zone, (size_t)m->nsites * sizeof(MJSiteEmit))
         : NULL;
     if (exit_aliases.items == NULL || body_gate_off == NULL || divert_stub_off == NULL ||
-        entry_off == NULL || (m->nsites && site_emits == NULL)) {
+        gate_word == NULL || entry_off == NULL || (m->nsites && site_emits == NULL)) {
         PyMem_RawFree(body_gate_off);
         PyMem_RawFree(divert_stub_off);
+        PyMem_RawFree(gate_word);
         return 0;
     }
     for (int i = 0; i < exit_aliases.cap; i++) {
@@ -828,6 +830,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     for (uint32_t w = 0; w < m->nwords; w++) {
         body_gate_off[w] = UINT32_MAX;
         divert_stub_off[w] = UINT32_MAX;
+        gate_word[w] = UINT32_MAX;
         entry_off[w] = UINT32_MAX;
     }
 
@@ -837,6 +840,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     if (order == NULL || placed == NULL) {
         PyMem_RawFree(body_gate_off);
         PyMem_RawFree(divert_stub_off);
+        PyMem_RawFree(gate_word);
         return 0;
     }
     memset(placed, 0, (size_t)nb);
@@ -949,6 +953,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
             continue;
         }
         divert_stub_off[w] = _PyMethodTarget_EmitDivertStub(&c, w, &tramps);
+        gate_word[w] = w;
     }
     /* Propagate EBB head body_gate and divert_stub to merged words that need a
      * gate so _PyMethodJit_DivertWord(unit, next_w) diverts the EBB head cleanly
@@ -961,6 +966,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
                    divert_stub_off[gw] != UINT32_MAX);
             body_gate_off[w] = body_gate_off[gw];
             divert_stub_off[w] = divert_stub_off[gw];
+            gate_word[w] = gw;
         }
     }
 
@@ -989,6 +995,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     if (c.a.failed) {
         PyMem_RawFree(body_gate_off);
         PyMem_RawFree(divert_stub_off);
+        PyMem_RawFree(gate_word);
         return 0;
     }
 
@@ -1022,22 +1029,43 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     if (_PyJitAsm_Place(&c.a, &place_opts, &unit->code, &frame_offset) < 0) {
         PyMem_RawFree(body_gate_off);
         PyMem_RawFree(divert_stub_off);
+        PyMem_RawFree(gate_word);
         return 0;
     }
 
-    /* Attach method-JIT metadata for diversion */
+    /* Attach method-JIT metadata for diversion and rejoin bitset */
     MJUnitMeta *meta = PyMem_RawMalloc(sizeof(MJUnitMeta));
-    if (meta == NULL) {
+    uint64_t *rejoin_bits = (m->nwords <= 64)
+        ? &unit->rejoin_inline
+        : PyMem_RawCalloc(((size_t)m->nwords + 63u) / 64u, sizeof(uint64_t));
+    if (meta == NULL || rejoin_bits == NULL) {
         _PyJitMemory_Free(&unit->code);
         PyMem_RawFree(body_gate_off);
         PyMem_RawFree(divert_stub_off);
+        PyMem_RawFree(gate_word);
+        PyMem_RawFree(meta);
+        if (rejoin_bits != NULL && rejoin_bits != &unit->rejoin_inline) {
+            PyMem_RawFree(rejoin_bits);
+        }
         return 0;
+    }
+    if (rejoin_bits == &unit->rejoin_inline) {
+        unit->rejoin_inline = 0;
+    }
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (m->winfo[w].is_head && m->winfo[w].lowered &&
+            m->winfo[w].entry_block >= 0 &&
+            _PyIR_HandlerFamily[m->winfo[w].handler] != IR_FAMILY_Return) {
+            rejoin_bits[w >> 6] |= (uint64_t)1 << (w & 63);
+        }
     }
     meta->nwords = m->nwords;
     meta->body_gate_off = body_gate_off;
     meta->divert_stub_off = divert_stub_off;
+    meta->gate_word = gate_word;
     unit->method_meta = meta;
     unit->entries = fill_ctx.table;
+    unit->rejoin_bits = rejoin_bits;
     unit->hot_bytes = hot_bytes;
     unit->cold_bytes = cold_bytes;
     return frame_offset;

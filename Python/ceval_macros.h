@@ -90,7 +90,7 @@
     do { \
         int opcode; \
         IR_JIT_SWITCH(); \
-        DISPATCH(); \
+        DISPATCH_NO_REJOIN(); \
     } while (0)
 #define GEN_STEP_JUMP(NAME, F, IP, V) \
     IR_STEP_DONE(_PyEval_ir_##NAME(tstate, (F), (IP), _PyValue_ToTransferWord(V)))
@@ -170,6 +170,7 @@
         if (next_instr == NULL) { \
             JUMP_TO_LABEL(process_error); \
         } \
+        IR_JIT_SWITCH(); \
         int opcode; \
         IR_DISPATCH_SWITCHED(); \
     } while (0)
@@ -407,12 +408,24 @@ do { \
 #define LLTRACE_RESUME_FRAME() ((void)0)
 #endif
 
+/* Direct interpreter dispatch without checking for method-JIT rejoin
+ * (used after an explicit JIT exit to the interpreter or after IR_JIT_SWITCH
+ * has already checked the target word). */
+#define DISPATCH_INTERP() \
+    { \
+        NEXTOPARG(); \
+        PRE_DISPATCH_GOTO(); \
+        DISPATCH_GOTO(); \
+    }
+
 /* Dispatch the word at next_instr.  The observing evaluator first tests
  * what monitoring observes at the word and the thread's recording bit
  * (observe_word, Python/ceval_evaluator.h): one load and one OR more than
- * the observed test.  The normal one reads neither.  The switch word and
- * the completion word are no words of the code, and nothing observes or
- * records them. */
+ * the observed test.  The normal one checks whether the current frame's code
+ * has live method-JIT entries and, if so, tail-calls jit_rejoin to re-enter
+ * compiled code when next_instr has a live compiled entry (never bouncing on
+ * unlowered/diverted words).  The switch word and the completion word are no
+ * words of the code, and nothing observes or records them. */
 #if IR_OBSERVING && _Py_TRACE_RECORDING
 #define DISPATCH() \
     { \
@@ -425,6 +438,7 @@ do { \
         } \
         DISPATCH_GOTO(); \
     }
+#define DISPATCH_NO_REJOIN() DISPATCH()
 #elif IR_OBSERVING
 #define DISPATCH() \
     { \
@@ -436,13 +450,10 @@ do { \
         } \
         DISPATCH_GOTO(); \
     }
+#define DISPATCH_NO_REJOIN() DISPATCH()
 #else
-#define DISPATCH() \
-    { \
-        NEXTOPARG(); \
-        PRE_DISPATCH_GOTO(); \
-        DISPATCH_GOTO(); \
-    }
+#define DISPATCH() DISPATCH_INTERP()
+#define DISPATCH_NO_REJOIN() DISPATCH_INTERP()
 #endif
 
 /* A leaf's case edge whose outcome leaves no mark on the next word or the
@@ -940,10 +951,14 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
     } while (0)
 #define IR_JIT_SWITCH() \
     do { \
-        const void *const *ir_entries = _PyFrame_JitEntries(frame); \
+        const _PyCodeExec *ir_exec = (const _PyCodeExec *)frame->ir_words - 1; \
+        const void *const *ir_entries = ir_exec->jit_entries; \
         if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) && \
             !IR_JIT_TRACED()) { \
-            IR_JIT_ENTER(ir_entries, next_instr); \
+            uint32_t ir_idx = (uint32_t)(next_instr - frame->ir_words); \
+            if (_PyJitUnit_CanRejoin(ir_exec->jit_unit, ir_idx)) { \
+                IR_JIT_ENTER(ir_entries, next_instr); \
+            } \
         } \
     } while (0)
 #else
@@ -955,19 +970,15 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 
 /* The end of an outlined region (Tools/cases_generator/rop_cgen.py,
  * rejoin()) that goes on at the word's next word or its target: in the
- * frame's unit if its code has one, otherwise in this evaluator.  A
- * compiled word that went to the region for a rare case so goes back to
- * compiled code at once.  It counts as a rejoin (interp->ceval.jit_exits),
- * not as a hand-off. */
+ * frame's unit if its code has a live compiled entry, otherwise in this
+ * evaluator.  Routes through the shared jit_rejoin tail helper so outlined
+ * regions avoid code duplication and never bounce on unlowered/diverted
+ * words.  It counts as a rejoin (interp->ceval.jit_exits), not a hand-off. */
 #if defined(_PY_JIT_SUPPORTED) && !IR_OBSERVING
 #define IR_JIT_REJOIN() \
     do { \
-        const void *const *ir_entries = _PyFrame_JitEntries(frame); \
-        if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) && \
-            !IR_JIT_TRACED()) { \
-            tstate->interp->ceval.jit_exits[_PyJIT_EXIT_REJOIN]++; \
-            Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[next_instr - frame->ir_words])( \
-                tstate, frame, next_instr, ir_word); \
+        if (Py_UNLIKELY(_PyFrame_JitEntries(frame) != NULL)) { \
+            JUMP_TO_LABEL(jit_rejoin); \
         } \
     } while (0)
 #else
@@ -976,7 +987,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #define IR_OUTLINE_DISPATCH() \
     do { \
         IR_JIT_REJOIN(); \
-        DISPATCH(); \
+        DISPATCH_NO_REJOIN(); \
     } while (0)
 #define IR_OUTLINE_BRANCH(TARGET) \
     do { \
@@ -1011,8 +1022,8 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
  * another frame or one that a callee chose; after a redirect, to the word
  * that a debugger's jump named.  Each evaluator dispatches both through its
  * table. */
-#define IR_DISPATCH_SWITCHED() DISPATCH()
-#define IR_DISPATCH_REDIRECTED() DISPATCH()
+#define IR_DISPATCH_SWITCHED() DISPATCH_NO_REJOIN()
+#define IR_DISPATCH_REDIRECTED() IR_OUTLINE_DISPATCH()
 
 /* An arm's cold region, outlined (Tools/cases_generator/rop_cgen.py,
  * outline_cold()): a region that only declared cold edges enter (rop_cgen.py,

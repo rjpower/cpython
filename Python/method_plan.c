@@ -32,6 +32,7 @@ _PyMethodPlan_SpecialHandler(uint16_t handler)
 {
     switch (handler) {
         case ROP_HANDLER_Jump_Warm:
+        case ROP_HANDLER_Jump_Poll:
             return MJ_SPECIAL_JUMP_WARM;
         case ROP_HANDLER_Start_Frame:
             return MJ_SPECIAL_START_FRAME;

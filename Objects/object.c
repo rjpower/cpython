@@ -1585,12 +1585,23 @@ adapt_getattro(getattrofunc slot, getattrfunc legacy, PyValueBorrow v,
     return _PyValue_FromObjectResult(result);
 }
 
+static PyValue
+generic_getattr_value(PyValueBorrow v, PyObject *name, PyObject *dict,
+                      int suppress);
+
 /* The getattro of tp, the type of v: its value slot, or its object slot or
    tp_getattr through the adapter. */
 static PyValue
 call_getattro(PyTypeObject *tp, PyValueBorrow v, PyObject *name)
 {
     _Py_getattrovaluefunc f = _PyType_VALUE_SLOT(tp, getattro);
+    if (f == _PyObject_GenericGetAttrValue) {
+        return generic_getattr_value(v, name, NULL, 0);
+    }
+    if (f == _Py_type_getattro_value) {
+        return _Py_type_getattro_impl(
+            (PyTypeObject *)PyValue_AsKnownObjectBorrow(v), name, NULL);
+    }
     if (f != NULL) {
         _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_getattro);
         return f(v, name);
@@ -1601,7 +1612,7 @@ call_getattro(PyTypeObject *tp, PyValueBorrow v, PyObject *name)
 PyValue
 (_PyValue_GetAttr)(PyValueBorrow v, PyObject *name)
 {
-    if (_PyObject_CheckAttributeName(name) < 0) {
+    if (!PyUnicode_CheckExact(name) && _PyObject_CheckAttributeName(name) < 0) {
         return PyValue_NULL;
     }
     PyValue result = call_getattro(PyValue_TYPE(v), v, name);
@@ -1785,21 +1796,28 @@ int
     PyTypeObject *tp = PyValue_TYPE(v);
     int err;
 
-    if (_PyObject_CheckAttributeName(name) < 0) {
+    if (!PyUnicode_CheckExact(name) && _PyObject_CheckAttributeName(name) < 0) {
         return -1;
     }
-    Py_INCREF(name);
-
-    _PyUnicode_InternMortal(tstate->interp, &name);
+    int interned_exact = PyUnicode_CheckExact(name) && PyUnicode_CHECK_INTERNED(name);
+    if (!interned_exact) {
+        Py_INCREF(name);
+        _PyUnicode_InternMortal(tstate->interp, &name);
+    }
     _Py_setattrovaluefunc f = _PyType_VALUE_SLOT(tp, setattro);
-    if (f != NULL) {
+    if (f == _PyObject_GenericSetAttrValue) {
+        err = (_PyObject_GenericSetAttrWithDictValue)(v, name, value, NULL);
+    }
+    else if (f != NULL) {
         _PyType_CHECK_VALUE_ROW(tp, _Py_VALUE_SLOT_INDEX_setattro);
         err = f(v, name, value);
-        Py_DECREF(name);
-        return err;
     }
-    err = adapt_setattro(tp->tp_setattro, tp->tp_setattr, v, name, value);
-    Py_DECREF(name);
+    else {
+        err = adapt_setattro(tp->tp_setattro, tp->tp_setattr, v, name, value);
+    }
+    if (!interned_exact) {
+        Py_DECREF(name);
+    }
     return err;
 }
 
@@ -1952,6 +1970,18 @@ pin_class_attr(PyValueBorrow descr_value, PyValue *owner, PyTypeObject *tp,
 /* The cold parts of the generic attribute read and of _PyValue_GetMethod,
    out of line so that a read the type cache answers is one contiguous path. */
 
+/* A Unicode-only dictionary lookup for an exact str cannot execute Python. */
+static inline int
+dict_lookup_is_no_python(PyDictObject *mp, PyObject *name)
+{
+#ifndef Py_GIL_DISABLED
+    return mp->ma_keys->dk_kind != DICT_KEYS_GENERAL && PyUnicode_CheckExact(name);
+#else
+    (void)mp; (void)name;
+    return 0;
+#endif
+}
+
 /* The lookup of name on tp that the type cache did not answer: the type is
    readied if it is not, and the MRO is walked. The caller holds a count on
    tp. Returns -1 with an exception set when the type cannot be readied. */
@@ -1962,7 +1992,7 @@ class_attr_uncached(PyTypeObject *tp, PyObject *name, PyValue *owner,
     if (!_PyType_IsReady(tp) && PyType_Ready(tp) < 0) {
         return -1;
     }
-    (void)_PyType_LookupValueAndVersion(tp, name, owner);
+    (void)_PyType_LookupValueAndVersionUncached(tp, name, owner);
     *descr_value = PyValue_Borrow(*owner);
     return 0;
 }
@@ -2009,11 +2039,30 @@ _PyStatusValue
     PyTypeObject *tp = obj != NULL ? Py_TYPE(obj) : _PyValue_TypeNotPointer(v);
     /* See "Lifetime of a class attribute": descr_value is borrowed from the
        type cache until pinned, then owned by owner, as is tp. */
-    _PyTypeCacheResult cache_hit = {0, PyValue_Borrow(PyValue_NULL)};
+    _PyTypeCacheResult cache_hit = {0, 0, 0, 0, PyValue_Borrow(PyValue_NULL)};
     if (_PyType_VALUE_SLOT(tp, getattro) == _PyObject_GenericGetAttrValue) {
         cache_hit = _PyTypeCache_LookupResult(tp, name);
     }
     PyValueBorrow descr_value = cache_hit.value;
+    uint8_t inst_kind = _Py_TYPECACHE_INST_KIND(cache_hit.inst_kind);
+    uint8_t descr_kind = _Py_TYPECACHE_DESCR_KIND(cache_hit.inst_kind);
+
+    /* Fast path: cached method/function descriptor that cannot be shadowed by
+       an instance attribute (no-dict class or not in ht_cached_keys). */
+    if (descr_kind == _Py_TYPECACHE_DESCR_FUNC ||
+        descr_kind == _Py_TYPECACHE_DESCR_METHOD)
+    {
+        if (inst_kind == _Py_TYPECACHE_INST_NO_DICT) {
+            return (_PyStatusValue){1, PyValue_DUP(descr_value)};
+        }
+        if (inst_kind == _Py_TYPECACHE_INST_NOT_IN_KEYS && obj != NULL) {
+            PyDictValues *values = (PyDictValues *)((char *)obj + cache_hit.inst_basicsize);
+            if (values->valid) {
+                return (_PyStatusValue){1, PyValue_DUP(descr_value)};
+            }
+        }
+    }
+
     PyValue owner = PyValue_NULL;
     int pinned = 0;
     if (cache_hit.version == 0) {
@@ -2031,30 +2080,71 @@ _PyStatusValue
             r.status = PyValue_IsNull(r.value) ? -1 : 0;
             goto done;
         }
-        (void)_PyType_LookupValueAndVersion(tp, name, &owner);
+        (void)_PyType_LookupValueAndVersionUncached(tp, name, &owner);
         descr_value = PyValue_Borrow(owner);
+        inst_kind = _Py_TYPECACHE_INST_UNKNOWN;
+        descr_kind = _Py_TYPECACHE_DESCR_UNKNOWN;
     }
     PyObject *descr = PyValue_ObjectOrNull(descr_value);
-    int has_get = descr != NULL && Py_TYPE(descr)->tp_descr_get != NULL;
-    bool method_descriptor = descr != NULL &&
-        _PyType_HasFeature(Py_TYPE(descr), Py_TPFLAGS_METHOD_DESCRIPTOR);
-    if (has_get && PyDescr_IsData(descr)) {
-        if (!descr_get_leaves_descr_unused(descr)) {
-            pin_class_attr(descr_value, &owner, tp, &pinned);
+    int has_get;
+    bool method_descriptor;
+    if (descr_kind == _Py_TYPECACHE_DESCR_NONE) {
+        has_get = 0;
+        method_descriptor = false;
+    }
+    else if (descr_kind == _Py_TYPECACHE_DESCR_FUNC ||
+             descr_kind == _Py_TYPECACHE_DESCR_METHOD)
+    {
+        has_get = 1;
+        method_descriptor = true;
+    }
+    else {
+        has_get = descr != NULL && Py_TYPE(descr)->tp_descr_get != NULL;
+        method_descriptor = descr != NULL &&
+            _PyType_HasFeature(Py_TYPE(descr), Py_TPFLAGS_METHOD_DESCRIPTOR);
+        if (has_get && PyDescr_IsData(descr)) {
+            if (!descr_get_leaves_descr_unused(descr)) {
+                pin_class_attr(descr_value, &owner, tp, &pinned);
+            }
+            r.value = (_PyValue_DescrGet)(descr, v, tp);
+            r.status = PyValue_IsNull(r.value) ? -1 : 0;
+            goto done;
         }
-        r.value = (_PyValue_DescrGet)(descr, v, tp);
-        r.status = PyValue_IsNull(r.value) ? -1 : 0;
-        goto done;
     }
     PyValue attr = PyValue_NULL;
-    int handled = (obj != NULL && (tp->tp_flags & Py_TPFLAGS_INLINE_VALUES)) ?
-        _PyObject_TryGetInstanceValue(obj, name, &attr) : 0;
-    if (handled < 0) {
-        goto done;
-    }
-    if (!PyValue_IsNull(attr)) {
-        r = (_PyStatusValue){0, attr};
-        goto done;
+    int handled = (inst_kind == _Py_TYPECACHE_INST_NO_DICT);
+    if (!handled && obj != NULL && (tp->tp_flags & Py_TPFLAGS_INLINE_VALUES)) {
+        PyDictValues *values = (inst_kind == _Py_TYPECACHE_INST_INLINE_SLOT ||
+                                inst_kind == _Py_TYPECACHE_INST_NOT_IN_KEYS)
+            ? (PyDictValues *)((char *)obj + cache_hit.inst_basicsize)
+            : _PyObject_InlineValues(obj);
+        if (values->valid) {
+            handled = 1;
+            if (values->size != 0 &&
+                inst_kind != _Py_TYPECACHE_INST_NOT_IN_KEYS)
+            {
+                if (inst_kind == _Py_TYPECACHE_INST_INLINE_SLOT) {
+                    uint8_t ix = cache_hit.inst_ix;
+                    if (ix < values->capacity) {
+                        PyValueBorrow slot = PyValue_Borrow(values->values[ix]);
+                        if (!PyValue_IsNull(slot)) {
+                            r = (_PyStatusValue){0, PyValue_DUP(slot)};
+                            goto done;
+                        }
+                    }
+                }
+                else {
+                    handled = _PyObject_TryGetInstanceValue(obj, name, &attr);
+                    if (handled < 0) {
+                        goto done;
+                    }
+                    if (!PyValue_IsNull(attr)) {
+                        r = (_PyStatusValue){0, attr};
+                        goto done;
+                    }
+                }
+            }
+        }
     }
     PyObject *dict = NULL;
     if (obj != NULL && !handled) {
@@ -2067,11 +2157,18 @@ _PyStatusValue
         }
     }
     if (dict != NULL) {
-        // A dict with general keys runs their __eq__.
-        pin_class_attr(descr_value, &owner, tp, &pinned);
-        Py_INCREF(dict);
-        int found = _PyDict_GetValue((PyDictObject *)dict, PyValue_FromObjectBorrow(name), &attr);
-        Py_DECREF(dict);
+        PyDictObject *mp = (PyDictObject *)dict;
+        int found;
+        if (dict_lookup_is_no_python(mp, name)) {
+            found = _PyDict_GetValue(mp, PyValue_FromObjectBorrow(name), &attr);
+        }
+        else {
+            // A dict with general keys runs their __eq__.
+            pin_class_attr(descr_value, &owner, tp, &pinned);
+            Py_INCREF(dict);
+            found = _PyDict_GetValue(mp, PyValue_FromObjectBorrow(name), &attr);
+            Py_DECREF(dict);
+        }
         if (found < 0) {
             PyValue_XCLOSE(attr);
             goto done;
@@ -2216,6 +2313,56 @@ generic_getattr_value(PyValueBorrow v, PyObject *name, PyObject *dict,
        type cache until pinned, then owned by owner, as is tp. */
     _PyTypeCacheResult cache_hit = _PyTypeCache_LookupResult(tp, name);
     PyValueBorrow descr_value = cache_hit.value;
+    uint8_t inst_kind = _Py_TYPECACHE_INST_KIND(cache_hit.inst_kind);
+    uint8_t descr_kind = _Py_TYPECACHE_DESCR_KIND(cache_hit.inst_kind);
+
+    /* V8-style megamorphic L1 fast paths (no descr->ob_type / dict probe). */
+    if (dict == NULL) {
+        if (inst_kind == _Py_TYPECACHE_INST_NO_DICT &&
+            descr_kind == _Py_TYPECACHE_DESCR_NONE)
+        {
+            if (!PyValue_IsNull(descr_value)) {
+                return PyValue_DUP(descr_value);
+            }
+            if (!suppress) {
+                attribute_missing(tp, v, name);
+            }
+            return PyValue_NULL;
+        }
+        if (inst_kind == _Py_TYPECACHE_INST_INLINE_SLOT &&
+            PyValue_IsNull(descr_value) && obj != NULL)
+        {
+            PyDictValues *values = (PyDictValues *)((char *)obj + cache_hit.inst_basicsize);
+            if (values->valid) {
+                uint8_t ix = cache_hit.inst_ix;
+                if (ix < values->capacity) {
+                    PyValueBorrow slot = PyValue_Borrow(values->values[ix]);
+                    if (!PyValue_IsNull(slot)) {
+                        return PyValue_DUP(slot);
+                    }
+                }
+                if (!suppress) {
+                    attribute_missing(tp, v, name);
+                }
+                return PyValue_NULL;
+            }
+        }
+        if (inst_kind == _Py_TYPECACHE_INST_NOT_IN_KEYS &&
+            descr_kind == _Py_TYPECACHE_DESCR_NONE && obj != NULL)
+        {
+            PyDictValues *values = (PyDictValues *)((char *)obj + cache_hit.inst_basicsize);
+            if (values->valid) {
+                if (!PyValue_IsNull(descr_value)) {
+                    return PyValue_DUP(descr_value);
+                }
+                if (!suppress) {
+                    attribute_missing(tp, v, name);
+                }
+                return PyValue_NULL;
+            }
+        }
+    }
+
     PyValue owner = PyValue_NULL;
     int pinned = 0;
     if (cache_hit.version == 0) {
@@ -2225,12 +2372,23 @@ generic_getattr_value(PyValueBorrow v, PyObject *name, PyObject *dict,
         if (class_attr_uncached(tp, name, &owner, &descr_value) < 0) {
             goto done;
         }
+        inst_kind = _Py_TYPECACHE_INST_UNKNOWN;
+        descr_kind = _Py_TYPECACHE_DESCR_UNKNOWN;
     }
     descr = PyValue_ObjectOrNull(descr_value);
 
-    if (descr != NULL) {
-        has_get = Py_TYPE(descr)->tp_descr_get != NULL;
-        if (has_get && PyDescr_IsData(descr)) {
+    if (descr_kind == _Py_TYPECACHE_DESCR_NONE) {
+        has_get = 0;
+    }
+    else if (descr_kind == _Py_TYPECACHE_DESCR_FUNC ||
+             descr_kind == _Py_TYPECACHE_DESCR_METHOD)
+    {
+        has_get = 1;
+    }
+    else if (descr != NULL) {
+        has_get = (descr_kind == _Py_TYPECACHE_DESCR_DATA) ||
+                  (Py_TYPE(descr)->tp_descr_get != NULL);
+        if (has_get && (descr_kind == _Py_TYPECACHE_DESCR_DATA || PyDescr_IsData(descr))) {
             // gh-157840: We special-case member descriptors here to avoid
             // allocating an extra AttributeError
             if (suppress && obj != NULL && Py_IS_TYPE(descr, &PyMemberDescr_Type)
@@ -2248,18 +2406,51 @@ generic_getattr_value(PyValueBorrow v, PyObject *name, PyObject *dict,
             goto done;
         }
     }
-    if (dict == NULL && obj != NULL) {
+    if (dict == NULL && obj != NULL && inst_kind != _Py_TYPECACHE_INST_NO_DICT) {
         if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES)) {
-            PyValue attr = PyValue_NULL;
-            int handled = PyUnicode_CheckExact(name) ?
-                _PyObject_TryGetInstanceValue(obj, name, &attr) : 0;
-            if (handled < 0) {
-                goto done;
-            }
-            if (handled) {
-                if (!PyValue_IsNull(attr)) {
-                    res = attr;
-                    goto done;
+            if (PyUnicode_CheckExact(name)) {
+                PyDictValues *values = (inst_kind == _Py_TYPECACHE_INST_INLINE_SLOT ||
+                                        inst_kind == _Py_TYPECACHE_INST_NOT_IN_KEYS)
+                    ? (PyDictValues *)((char *)obj + cache_hit.inst_basicsize)
+                    : _PyObject_InlineValues(obj);
+                if (values->valid) {
+                    if (values->size != 0 &&
+                        inst_kind != _Py_TYPECACHE_INST_NOT_IN_KEYS)
+                    {
+                        if (inst_kind == _Py_TYPECACHE_INST_INLINE_SLOT) {
+                            uint8_t ix = cache_hit.inst_ix;
+                            if (ix < values->capacity) {
+                                PyValueBorrow slot = PyValue_Borrow(values->values[ix]);
+                                if (!PyValue_IsNull(slot)) {
+                                    res = PyValue_DUP(slot);
+                                    goto done;
+                                }
+                            }
+                        }
+                        else {
+                            PyValue attr = PyValue_NULL;
+                            int handled = _PyObject_TryGetInstanceValue(obj, name, &attr);
+                            if (handled < 0) {
+                                goto done;
+                            }
+                            if (!handled) {
+                                dict = (PyObject *)_PyObject_MaterializeManagedDict(obj);
+                                if (dict == NULL) {
+                                    goto done;
+                                }
+                            }
+                            else if (!PyValue_IsNull(attr)) {
+                                res = attr;
+                                goto done;
+                            }
+                        }
+                    }
+                }
+                else {
+                    dict = (PyObject *)_PyObject_MaterializeManagedDict(obj);
+                    if (dict == NULL) {
+                        goto done;
+                    }
                 }
             }
             else {
@@ -2284,20 +2475,29 @@ generic_getattr_value(PyValueBorrow v, PyObject *name, PyObject *dict,
         }
     }
     if (dict != NULL) {
-        // A dict with general keys runs their __eq__.
-        pin_class_attr(descr_value, &owner, tp, &pinned);
-        Py_INCREF(dict);
-        int rc = _PyDict_GetValue((PyDictObject *)dict, PyValue_FromObjectBorrow(name), &res);
-        /* Suppress the lookup's AttributeError before retirement, so a
-         * later cleanup failure remains an error. */
-        if (rc < 0 && PyValue_IsNull(res) && suppress &&
-            PyErr_ExceptionMatches(PyExc_AttributeError)) {
-            PyErr_Clear();
-            rc = 0;
+        PyDictObject *mp = (PyDictObject *)dict;
+        if (dict_lookup_is_no_python(mp, name)) {
+            int rc = _PyDict_GetValue(mp, PyValue_FromObjectBorrow(name), &res);
+            if (!PyValue_IsNull(res) || rc < 0) {
+                goto done;
+            }
         }
-        Py_CLEAR(dict);
-        if (!PyValue_IsNull(res) || rc < 0) {
-            goto done;
+        else {
+            // A dict with general keys runs their __eq__.
+            pin_class_attr(descr_value, &owner, tp, &pinned);
+            Py_INCREF(dict);
+            int rc = _PyDict_GetValue(mp, PyValue_FromObjectBorrow(name), &res);
+            /* Suppress the lookup's AttributeError before retirement, so a
+             * later cleanup failure remains an error. */
+            if (rc < 0 && PyValue_IsNull(res) && suppress &&
+                PyErr_ExceptionMatches(PyExc_AttributeError)) {
+                PyErr_Clear();
+                rc = 0;
+            }
+            Py_CLEAR(dict);
+            if (!PyValue_IsNull(res) || rc < 0) {
+                goto done;
+            }
         }
     }
 
@@ -2374,9 +2574,9 @@ int
 (_PyObject_GenericSetAttrWithDictValue)(PyValueBorrow v, PyObject *name,
                                         PyValueBorrow value, PyObject *dict)
 {
-    PyTypeObject *tp = PyValue_TYPE(v);
     // An inline value has no instance dict.
     PyObject *obj = PyValue_ObjectOrNull(v);
+    PyTypeObject *tp = obj != NULL ? Py_TYPE(obj) : _PyValue_TypeNotPointer(v);
     PyObject *owned_dict = NULL;
     PyObject *descr;
     int res = -1;
@@ -2386,22 +2586,30 @@ int
        _PyValue_SetAttr(), which has. */
     assert(PyUnicode_Check(name));
 
-    _Py_INCREF_TYPE(tp);
-    if (!_PyType_IsReady(tp) && PyType_Ready(tp) < 0) {
-        _Py_DECREF_TYPE(tp);
-        return -1;
+    _PyTypeCacheResult cache_hit = _PyTypeCache_LookupResult(tp, name);
+    PyValueBorrow descr_value = cache_hit.value;
+    uint8_t inst_kind = _Py_TYPECACHE_INST_KIND(cache_hit.inst_kind);
+    uint8_t descr_kind = _Py_TYPECACHE_DESCR_KIND(cache_hit.inst_kind);
+    PyValue owner = PyValue_NULL;
+    int pinned = 0;
+    if (cache_hit.version == 0) {
+        Py_INCREF(tp);
+        pinned = 1;
+        if (class_attr_uncached(tp, name, &owner, &descr_value) < 0) {
+            goto done;
+        }
+        inst_kind = _Py_TYPECACHE_INST_UNKNOWN;
+        descr_kind = _Py_TYPECACHE_DESCR_UNKNOWN;
     }
+    descr = PyValue_ObjectOrNull(descr_value);
 
-    Py_INCREF(name);
-
-    PyThreadState *tstate = _PyThreadState_GET();
-    _PyCValue cref;
-    _PyThreadState_PushCValue(tstate, &cref);
-
-    (void)_PyType_LookupValueAndVersion(tp, name, &cref.ref);
-    descr = PyValue_ObjectOrNull(cref.ref);
-
-    if (descr != NULL && Py_TYPE(descr)->tp_descr_set != NULL) {
+    if (descr != NULL &&
+        descr_kind != _Py_TYPECACHE_DESCR_NONE &&
+        descr_kind != _Py_TYPECACHE_DESCR_FUNC &&
+        descr_kind != _Py_TYPECACHE_DESCR_METHOD &&
+        (descr_kind == _Py_TYPECACHE_DESCR_DATA || Py_TYPE(descr)->tp_descr_set != NULL))
+    {
+        pin_class_attr(descr_value, &owner, tp, &pinned);
         res = (_PyValue_DescrSet)(descr, v, value);
         goto done;
     }
@@ -2413,7 +2621,29 @@ int
             dictptr = NULL;
         }
         else if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES)) {
+            /* V8-style direct overwrite of an existing inline slot when no
+               managed dict exists (cannot change shape, size, or watchers). */
+            if (inst_kind == _Py_TYPECACHE_INST_INLINE_SLOT &&
+                !PyValue_IsNull(value) &&
+                _PyObject_GetManagedDict(obj) == NULL)
+            {
+                PyDictValues *values = (PyDictValues *)((char *)obj + cache_hit.inst_basicsize);
+                uint8_t ix = cache_hit.inst_ix;
+                if (values->valid && ix < values->capacity &&
+                    !PyValue_IsNull(PyValue_Borrow(values->values[ix])))
+                {
+                    PyValue old_value = values->values[ix];
+                    values->values[ix] = PyValue_DUP(value);
+                    _PyValue_CheckHome(values->values[ix]);
+                    PyValue_XCLOSE(old_value);
+                    res = 0;
+                    goto done;
+                }
+            }
             res = _PyObject_StoreInstanceValue(obj, name, value);
+            if (res == 0) {
+                goto done;
+            }
             goto error_check;
         }
         else if ((tp->tp_flags & Py_TPFLAGS_MANAGED_DICT)) {
@@ -2424,7 +2654,7 @@ int
             dictptr = _PyObject_ComputedDictPointer(obj);
         }
         if (dictptr == NULL) {
-            if (PyValue_IsNull(cref.ref)) {
+            if (PyValue_IsNull(descr_value)) {
                 if (_PyType_VALUE_SLOT(tp, setattro)
                     == _PyObject_GenericSetAttrValue)
                 {
@@ -2448,10 +2678,18 @@ int
             goto done;
         }
         else {
+            if (!pinned) {
+                Py_INCREF(tp);
+                pinned = 1;
+            }
             res = _PyObjectDict_SetValue(tp, obj, dictptr, name, value);
         }
     }
     else {
+        if (!pinned) {
+            Py_INCREF(tp);
+            pinned = 1;
+        }
         owned_dict = Py_NewRef(dict);
         if (PyValue_IsNull(value))
             res = _PyDict_DelValue((PyDictObject *)dict, PyValue_FromObjectBorrow(name));
@@ -2460,16 +2698,18 @@ int
     }
   error_check:
     if (res < 0 && PyErr_ExceptionMatches(PyExc_KeyError)) {
+        const char *tp_name = (pinned || obj == NULL) ? tp->tp_name : Py_TYPE(obj)->tp_name;
         PyErr_Format(PyExc_AttributeError,
                         "'%.100s' object has no attribute '%U'",
-                        tp->tp_name, name);
+                        tp_name, name);
         value_attribute_error_context(v, name);
     }
   done:
-    _PyThreadState_PopCValue(tstate, &cref);
     Py_CLEAR(owned_dict);
-    Py_CLEAR(name);
-    _Py_DECREF_TYPE(tp);
+    if (pinned) {
+        PyValue_XCLOSE(owner);
+        Py_DECREF(tp);
+    }
     return res;
 }
 

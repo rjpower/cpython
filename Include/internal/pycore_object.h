@@ -941,6 +941,11 @@ PyAPI_FUNC(PyObject *) _PyType_LookupRefAndVersion(PyTypeObject *, PyObject *,
 extern unsigned int
 _PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out);
 
+// Uncached MRO lookup after _PyTypeCache_LookupResult() already missed.
+extern unsigned int
+_PyType_LookupValueAndVersionUncached(PyTypeObject *type, PyObject *name,
+                                      PyValue *out);
+
 // Cache the provided init method in the specialization cache of type if the
 // provided type version matches the current version of the type.
 //

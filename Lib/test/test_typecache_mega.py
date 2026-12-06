@@ -501,5 +501,478 @@ class FastAsciiAndStringEqualTests(unittest.TestCase):
         self.assertTrue("different" == ls)
 
 
+class TestTypeCacheMegamorphic(unittest.TestCase):
+
+    def test_megamorphic_multiclass_getattr_setattr(self):
+        # Create 64 classes with varying attribute orders so the same attr
+        # names land at different ht_cached_keys indices across classes,
+        # exercising 2-way L1 hits, evictions, and direct inline-slot reads.
+        classes = []
+        objs = []
+        for i in range(64):
+            def make_cls(idx):
+                class C:
+                    cls_val = idx * 10
+                    def method(self):
+                        return idx + self.x
+                    @property
+                    def prop(self):
+                        return self.x * 2 + idx
+                C.__name__ = f"MegaC{idx}"
+                return C
+            cls = make_cls(i)
+            classes.append(cls)
+            o = cls()
+            # Vary attribute insertion order so 'x' gets different slot indices
+            for pad in range(i % 6):
+                setattr(o, f"pad_{pad}", pad)
+            o.x = i
+            o.y = i + 100
+            objs.append(o)
+
+        # Warm and exercise megamorphic getattr / method / property / setattr
+        for r in range(5):
+            total = 0
+            for i, o in enumerate(objs):
+                self.assertEqual(o.x, i + r)
+                self.assertEqual(o.y, i + 100)
+                self.assertEqual(o.cls_val, i * 10)
+                self.assertEqual(o.method(), i + (i + r))
+                self.assertEqual(o.prop, (i + r) * 2 + i)
+                self.assertFalse(hasattr(o, "nonexistent_mega_attr"))
+                o.x = i + r + 1
+                total += o.x
+            self.assertEqual(total, sum(i + r + 1 for i in range(64)))
+
+    def test_shadow_method_and_nondata_descriptor_after_l1_population(self):
+        class NonDataDescr:
+            def __get__(self, obj, objtype=None):
+                if obj is None:
+                    return self
+                return ("descr", obj.tag)
+
+        class C:
+            nd = NonDataDescr()
+            cval = "class_val"
+            def m(self):
+                return ("method", self.tag)
+
+        c1 = C()
+        c1.tag = 1
+        c2 = C()
+        c2.tag = 2
+        c_empty = C()
+
+        # Populate L1 with INST_NOT_IN_KEYS for m, nd, cval
+        for _ in range(10):
+            self.assertEqual(c1.m(), ("method", 1))
+            self.assertEqual(c2.m(), ("method", 2))
+            self.assertEqual(c1.nd, ("descr", 1))
+            self.assertEqual(c1.cval, "class_val")
+            self.assertEqual(c_empty.cval, "class_val")
+
+        # Now dynamically shadow m, nd, cval on c1 (mutates ht_cached_keys!)
+        c1.m = lambda: "shadowed_m"
+        c1.nd = "shadowed_nd"
+        c1.cval = "shadowed_cval"
+
+        for _ in range(10):
+            self.assertEqual(c1.m(), "shadowed_m")
+            self.assertEqual(c1.nd, "shadowed_nd")
+            self.assertEqual(c1.cval, "shadowed_cval")
+            # Unshadowed instances must still resolve class attrs/descriptors
+            self.assertEqual(c2.m(), ("method", 2))
+            self.assertEqual(c2.nd, ("descr", 2))
+            self.assertEqual(c2.cval, "class_val")
+            self.assertEqual(c_empty.cval, "class_val")
+
+        # Delete shadowed attrs on c1 -> must revert to class attrs/descriptors
+        del c1.m
+        del c1.nd
+        del c1.cval
+        for _ in range(10):
+            self.assertEqual(c1.m(), ("method", 1))
+            self.assertEqual(c1.nd, ("descr", 1))
+            self.assertEqual(c1.cval, "class_val")
+
+    def test_overflow_shared_keys_and_detach_dict(self):
+        class C:
+            def m(self):
+                return "from_class"
+
+        c_small = C()
+        # Populate L1 with INST_NOT_IN_KEYS for 'm'
+        for _ in range(10):
+            self.assertEqual(c_small.m(), "from_class")
+
+        # Fill ht_cached_keys past SHARED_KEYS_MAX_SIZE (>30) so dict detaches
+        c_big = C()
+        for k in range(40):
+            setattr(c_big, f"k{k}", k)
+
+        # Re-warm L1 on c_small (m is still NOT in ht_cached_keys!)
+        for _ in range(10):
+            self.assertEqual(c_small.m(), "from_class")
+            self.assertEqual(c_big.m(), "from_class")
+
+        # Shadow 'm' on c_big (which has detached dict: values->valid == 0,
+        # so ht_cached_keys & tp_version_tag do NOT change!)
+        c_big.m = lambda: "from_detached"
+        for _ in range(10):
+            self.assertEqual(c_big.m(), "from_detached")
+            self.assertEqual(c_small.m(), "from_class")
+
+    def test_old_instance_smaller_capacity_than_shared_keys(self):
+        class C:
+            pass
+
+        # Create many instances so dk_usable shrinks, then keep an old instance
+        old_instances = [C() for _ in range(32)]
+        c_old = old_instances[-1]
+        c_old.a0 = 0
+
+        # Add more attributes on another instance (grows ht_cached_keys)
+        c_new = C()
+        for k in range(12):
+            setattr(c_new, f"a{k}", k)
+
+        # Warm L1 for a11 on c_new (INST_INLINE_SLOT with ix > c_old capacity)
+        for _ in range(10):
+            self.assertEqual(c_new.a11, 11)
+            self.assertFalse(hasattr(c_old, "a11"))
+            with self.assertRaises(AttributeError):
+                _ = c_old.a11
+
+        # Now set a11 on c_old (must materialize & detach, then read back)
+        c_old.a11 = 999
+        for _ in range(10):
+            self.assertEqual(c_old.a11, 999)
+            self.assertEqual(c_new.a11, 11)
+
+    def test_dict_direct_mutation_and_class_reassignment(self):
+        class A:
+            x = "A.x"
+            def who(self):
+                return "A"
+
+        class B:
+            x = "B.x"
+            def who(self):
+                return "B"
+
+        o = A()
+        o.a = 1
+        # Warm L1
+        for _ in range(10):
+            self.assertEqual(o.a, 1)
+            self.assertEqual(o.x, "A.x")
+            self.assertEqual(o.who(), "A")
+
+        # Mutate via __dict__ (still split dict)
+        o.__dict__["a"] = 2
+        self.assertEqual(o.a, 2)
+        o.__dict__["x"] = "inst.x"
+        self.assertEqual(o.x, "inst.x")
+
+        # Insert non-str key -> converts to DICT_KEYS_GENERAL
+        o.__dict__[123] = "non_str"
+        self.assertEqual(o.a, 2)
+        self.assertEqual(o.x, "inst.x")
+
+        # Clear __dict__
+        o.__dict__.clear()
+        self.assertEqual(o.x, "A.x")
+        self.assertFalse(hasattr(o, "a"))
+
+        # Reassign __class__
+        o2 = A()
+        o2.a = 10
+        self.assertEqual(o2.a, 10)
+        o2.__class__ = B
+        self.assertEqual(o2.a, 10)
+        self.assertEqual(o2.x, "B.x")
+        self.assertEqual(o2.who(), "B")
+
+        # Dynamic class mutation after L1 population
+        A.a = property(lambda self: 777)
+        o3 = A()
+        self.assertEqual(o3.a, 777)
+        del A.a
+        self.assertFalse(hasattr(o3, "a"))
+
+    def test_str_subclass_name_and_general_dict_side_effects(self):
+        eq_calls = []
+
+        class WeirdKey:
+            def __hash__(self):
+                return hash("target")
+            def __eq__(self, other):
+                eq_calls.append(other)
+                return False
+
+        class StrSub(str):
+            def __hash__(self):
+                eq_calls.append("hash")
+                return super().__hash__()
+
+        class C:
+            target = "from_class"
+
+        # Empty instance with str subclass must still invoke custom __hash__
+        c_empty = C()
+        s = StrSub("target")
+        self.assertEqual(getattr(c_empty, s), "from_class")
+        self.assertIn("hash", eq_calls)
+
+        # General-key dict invoking __eq__ that mutates C during getattr
+        eq_calls.clear()
+        c = C()
+        c.__dict__[WeirdKey()] = 1
+        self.assertEqual(c.target, "from_class")
+        self.assertIn("target", eq_calls)
+
+    def test_metaclass_and_class_getattro(self):
+        class MetaDataDescr:
+            def __get__(self, obj, owner=None):
+                return ("meta_data", obj.__name__ if obj else None)
+            def __set__(self, obj, value):
+                pass
+
+        class MetaNonDataDescr:
+            def __get__(self, obj, owner=None):
+                return ("meta_nondata", obj.__name__ if obj else None)
+
+        class CustomDescr:
+            def __get__(self, obj, owner=None):
+                return ("custom", obj, owner.__name__)
+
+        class Meta(type):
+            md = MetaDataDescr()
+            mnd = MetaNonDataDescr()
+            mplain = 42
+
+        class Cls(metaclass=Meta):
+            md = "shadowed_by_meta_data"
+            mnd = "shadows_meta_nondata"
+            cval = 99
+            cd = CustomDescr()
+            def meth(self):
+                return 1
+            @staticmethod
+            def sm():
+                return 2
+            @classmethod
+            def cm(cls):
+                return cls.__name__
+
+        # Exercise both cold miss and hot L1 hit paths
+        for _ in range(10):
+            self.assertEqual(Cls.md, ("meta_data", "Cls"))
+            self.assertEqual(Cls.mnd, "shadows_meta_nondata")
+            self.assertEqual(Cls.mplain, 42)
+            self.assertEqual(Cls.cval, 99)
+            self.assertEqual(Cls.cd, ("custom", None, "Cls"))
+            self.assertTrue(callable(Cls.meth))
+            self.assertEqual(Cls.sm(), 2)
+            self.assertEqual(Cls.cm(), "Cls")
+            self.assertFalse(hasattr(Cls, "no_such_cls_attr"))
+            with self.assertRaises(AttributeError):
+                _ = Cls.no_such_cls_attr
+
+        class Cls2(metaclass=Meta):
+            pass
+
+        for _ in range(10):
+            self.assertEqual(Cls2.mnd, ("meta_nondata", "Cls2"))
+            self.assertEqual(Cls2.mplain, 42)
+
+        with self.assertRaises(TypeError):
+            getattr(Cls, 123)
+
+    def test_setattr_descriptors_slots_and_finalizer_class_change(self):
+        log = []
+
+        class DataDescr:
+            def __get__(self, obj, owner=None):
+                return obj._v
+            def __set__(self, obj, val):
+                log.append(("set", val))
+                obj._v = val
+            def __delete__(self, obj):
+                log.append(("del",))
+                del obj._v
+
+        class ReadOnly:
+            __slots__ = ("a",)
+
+        class WithDescr:
+            val = DataDescr()
+
+        w = WithDescr()
+        for i in range(10):
+            w.val = i
+            self.assertEqual(w.val, i)
+        del w.val
+        self.assertEqual(log[-1], ("del",))
+
+        ro = ReadOnly()
+        ro.a = 5
+        self.assertEqual(ro.a, 5)
+        with self.assertRaises(AttributeError):
+            ro.b = 10
+        with self.assertRaises(AttributeError):
+            del ro.b
+
+        # Finalizer reassigning __class__ during inline-slot overwrite
+        class OldCls:
+            pass
+        class NewCls:
+            pass
+        class Trigger:
+            def __init__(self, target):
+                self.target = target
+            def __del__(self):
+                self.target.__class__ = NewCls
+
+        holder = OldCls()
+        holder.x = Trigger(holder)
+        # Warm L1 for (OldCls, 'x') without retaining an extra reference to Trigger
+        self.assertIs(type(holder.x), Trigger)
+        holder.x = 123
+        self.assertIs(type(holder), NewCls)
+        self.assertEqual(holder.x, 123)
+
+    def test_mutable_descriptor_class_mutation_soundness(self):
+        # A class attribute whose type is mutable (not Py_TPFLAGS_IMMUTABLETYPE)
+        # must NOT have its descriptor status cached stale if __get__/__set__
+        # is dynamically added to the descriptor's class without touching Owner.
+        class DynDescr:
+            pass
+
+        d_inst = DynDescr()
+
+        class OwnerSlots:
+            __slots__ = ("val",)
+            attr = d_inst
+
+        class OwnerDict:
+            attr = d_inst
+
+        os_obj = OwnerSlots()
+        od_obj = OwnerDict()
+
+        # Populate L1 while DynDescr is NOT a descriptor
+        for _ in range(10):
+            self.assertIs(os_obj.attr, d_inst)
+            self.assertIs(od_obj.attr, d_inst)
+            self.assertIs(OwnerSlots.attr, d_inst)
+
+        # Dynamically make DynDescr a non-data descriptor without mutating Owner*
+        DynDescr.__get__ = lambda self, obj, owner=None: ("got", obj is None)
+        for _ in range(10):
+            self.assertEqual(os_obj.attr, ("got", False))
+            self.assertEqual(od_obj.attr, ("got", False))
+            self.assertEqual(OwnerSlots.attr, ("got", True))
+
+        # Shadow on OwnerDict instance while non-data descriptor
+        od_obj.attr = "shadow"
+        self.assertEqual(od_obj.attr, "shadow")
+
+        # Dynamically promote DynDescr to a DATA descriptor without mutating Owner*
+        set_calls = []
+        DynDescr.__set__ = lambda self, obj, val: set_calls.append(val)
+        self.assertEqual(od_obj.attr, ("got", False))
+        od_obj.attr = "via_set"
+        self.assertEqual(set_calls, ["via_set"])
+
+    def test_trace_jit_non16_basicsize_folding(self):
+        # Verify Trace JIT tp_basicsize folding works on:
+        # 1) standard 16-byte objects,
+        # 2) non-16-byte subclasses (list subclass, __slots__ + __dict__),
+        # 3) homogeneous non-16-byte polymorphic sites,
+        # 4) heterogeneous mixed-basicsize polymorphic sites.
+        class PlainA:
+            def __init__(self, v):
+                self.v = v
+            def get(self):
+                return self.v
+
+        class MyListA(list):
+            def __init__(self, v):
+                super().__init__([v])
+                self.v = v
+            def get(self):
+                return self.v + len(self)
+
+        class MyListB(list):
+            def __init__(self, v):
+                super().__init__([v, v])
+                self.v = v
+            def get(self):
+                return self.v + len(self)
+
+        class SlottedDict:
+            __slots__ = ("s1", "s2", "s3", "__dict__")
+            def __init__(self, v):
+                self.s1 = v
+                self.s2 = v + 1
+                self.s3 = v + 2
+                self.v = v * 3
+            def get(self):
+                return self.v + self.s1
+
+        # 1. Monomorphic non-16 basicsize (MyListA and SlottedDict)
+        def sum_mono(items):
+            acc = 0
+            for obj in items:
+                acc += obj.v
+                obj.v = obj.v + 1
+            return acc
+
+        lists = [MyListA(i) for i in range(400)]
+        self.assertEqual(sum_mono(lists), sum(range(400)))
+        self.assertEqual(lists[10].v, 11)
+        self.assertEqual(lists[10][0], 10)
+
+        slotted = [SlottedDict(i) for i in range(400)]
+        self.assertEqual(sum_mono(slotted), sum(i * 3 for i in range(400)))
+        self.assertEqual(slotted[10].v, 31)
+        self.assertEqual(slotted[10].s1, 10)
+        self.assertEqual(slotted[10].s3, 12)
+
+        # 2. Homogeneous non-16 polymorphic site (MyListA + MyListB)
+        def sum_poly_same_bsize(items):
+            acc = 0
+            for obj in items:
+                acc += obj.v + obj.get()
+            return acc
+
+        same_bs = [MyListA(i) if i % 2 == 0 else MyListB(i) for i in range(400)]
+        expected_same = sum(i + (i + (1 if i % 2 == 0 else 2)) for i in range(400))
+        self.assertEqual(sum_poly_same_bsize(same_bs), expected_same)
+
+        # 3. Heterogeneous mixed basicsize polymorphic site (16B vs list vs slotted)
+        def sum_poly_mixed_bsize(items):
+            acc = 0
+            for obj in items:
+                acc += obj.v + obj.get()
+            return acc
+
+        mixed = []
+        expected_mixed = 0
+        for i in range(450):
+            r = i % 3
+            if r == 0:
+                mixed.append(PlainA(i))
+                expected_mixed += i + i
+            elif r == 1:
+                mixed.append(MyListA(i))
+                expected_mixed += i + (i + 1)
+            else:
+                mixed.append(SlottedDict(i))
+                expected_mixed += (i * 3) + (i * 3 + i)
+        self.assertEqual(sum_poly_mixed_bsize(mixed), expected_mixed)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -59,6 +59,8 @@ typedef struct {
     uint8_t truth;                          // a Bool: 0 unknown, 1 false, 2 true
     uint32_t at[_PyTRACE_FACT_COUNT];       // the instruction that establishes fact f
     uint32_t truth_at;
+    uint32_t type_version;                  // Type.version guarded equal to nonzero imm
+    uint32_t type_version_at;
     const void *type;                       // EXACT: the type object
 } _PyTraceFactRoot;
 
@@ -91,6 +93,8 @@ PyAPI_FUNC(int) _PyJitFacts_Uncounted(const _PyJitFacts *f, _PyJitRef v, uint32_
 PyAPI_FUNC(uint32_t) _PyJitFacts_UncountedFrom(const _PyJitFacts *f, _PyJitRef v);
 /* v's exact type at at, or NULL */
 PyAPI_FUNC(const void *) _PyJitFacts_Type(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
+/* v's guarded nonzero Type.version at at, or 0 */
+PyAPI_FUNC(uint32_t) _PyJitFacts_TypeVersion(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* The truth of Bool v at at: 1, 0, or -1 if unknown */
 PyAPI_FUNC(int) _PyJitFacts_Truth(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* The kind (jit.md 4.6) of v at at: a tag class, IMMORTAL, or ANY */

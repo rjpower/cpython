@@ -62,8 +62,14 @@ extern void _PyTypeCache_Insert(PyTypeObject *type, PyObject *name,
    mutated: see "Version tags and the lookup cache" in typeobject.c. */
 typedef struct {
     unsigned int version;
+    uint16_t inst_basicsize;
+    uint8_t inst_kind;
+    uint8_t inst_ix;
     PyValueBorrow value;
 } _PyTypeCacheResult;
+
+static_assert(sizeof(_PyTypeCacheResult) == 16,
+              "_PyTypeCacheResult must stay 16 bytes (2-register ABI return)");
 
 PyAPI_FUNC(unsigned int) _PyTypeCache_Lookup(PyTypeObject *type, PyObject *name,
                                              PyValueBorrow *out);
@@ -71,38 +77,49 @@ PyAPI_FUNC(_PyTypeCacheResult) _PyTypeCache_LookupSlow(PyTypeObject *type,
                                                        PyObject *name);
 
 static inline uint32_t
-_PyTypeCache_L1Index(unsigned int version, PyObject *name)
+_PyTypeCache_L1SetIndex(unsigned int version, PyObject *name)
 {
     uint64_t x = ((uintptr_t)name >> 4)
                ^ ((uint64_t)version << 20)
                ^ (uint64_t)version;
-    return (uint32_t)((x * 11400714819323198485ULL) >> (64 - _Py_TYPECACHE_L1_LOG2));
+    return (uint32_t)((x * 11400714819323198485ULL) >> (64 - _Py_TYPECACHE_L1_SET_LOG2));
 }
 
 #ifndef Py_GIL_DISABLED
 static inline bool
 _PyTypeCache_L1Lookup(PyInterpreterState *interp, unsigned int version,
-                      PyObject *name, PyValueBorrow *out)
+                      PyObject *name, _PyTypeCacheResult *out)
 {
     struct _type_cache_l1_entry *l1 = interp->types.type_cache_l1;
     if (l1 == NULL) {
         return false;
     }
-    const struct _type_cache_l1_entry *entry =
-        &l1[_PyTypeCache_L1Index(version, name)];
-    if (entry->version_tag == version && entry->name == name) {
-        /* Every L1 entry was inserted from a live L2 table at `version`,
-         * which owns a strong reference to an interned exact str `name`. */
-        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-        *out = _PyValueGuarded_Load((_PyValueGuarded){entry->value_bits});
-        return true;
+    const struct _type_cache_l1_entry *set =
+        &l1[_PyTypeCache_L1SetIndex(version, name) * _Py_TYPECACHE_L1_WAYS];
+    const struct _type_cache_l1_entry *entry = set;
+    if (!__builtin_expect(entry->version_tag == version && entry->name == name, 1)) {
+        entry = set + 1;
+        if (!(entry->version_tag == version && entry->name == name)) {
+            return false;
+        }
     }
-    return false;
+    /* Every L1 entry was inserted from a live L2 table at `version`,
+     * which owns a strong reference to an interned exact str `name`. */
+    assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+    *out = (_PyTypeCacheResult){
+        .version = version,
+        .inst_basicsize = entry->inst_basicsize,
+        .inst_kind = entry->inst_kind,
+        .inst_ix = entry->inst_ix,
+        .value = _PyValueGuarded_Load((_PyValueGuarded){entry->value_bits}),
+    };
+    return true;
 }
 
 static inline void
 _PyTypeCache_L1Store(PyInterpreterState *interp, unsigned int version,
-                     PyObject *name, _PyValueGuarded value)
+                     PyObject *name, _PyValueGuarded value,
+                     uint16_t inst_basicsize, uint8_t inst_kind, uint8_t inst_ix)
 {
     struct _type_cache_l1_entry *l1 = interp->types.type_cache_l1;
     if (l1 == NULL) {
@@ -110,16 +127,35 @@ _PyTypeCache_L1Store(PyInterpreterState *interp, unsigned int version,
     }
     assert(version != 0);
     assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-    struct _type_cache_l1_entry *entry =
-        &l1[_PyTypeCache_L1Index(version, name)];
+    struct _type_cache_l1_entry *set =
+        &l1[_PyTypeCache_L1SetIndex(version, name) * _Py_TYPECACHE_L1_WAYS];
+    struct _type_cache_l1_entry *entry;
+    if ((set[0].version_tag == version && set[0].name == name) ||
+        set[0].version_tag == 0)
+    {
+        entry = &set[0];
+    }
+    else if ((set[1].version_tag == version && set[1].name == name) ||
+             set[1].version_tag == 0)
+    {
+        entry = &set[1];
+    }
+    else {
+        /* Both ways occupied: demote way 0 to way 1 and place MRU in way 0. */
+        set[1] = set[0];
+        entry = &set[0];
+    }
     entry->version_tag = version;
+    entry->inst_basicsize = inst_basicsize;
+    entry->inst_kind = inst_kind;
+    entry->inst_ix = inst_ix;
     entry->name = name;
     entry->value_bits = value.bits;
 }
 #else
 static inline bool
 _PyTypeCache_L1Lookup(PyInterpreterState *interp, unsigned int version,
-                      PyObject *name, PyValueBorrow *out)
+                      PyObject *name, _PyTypeCacheResult *out)
 {
     (void)interp; (void)version; (void)name; (void)out;
     return false;
@@ -127,9 +163,11 @@ _PyTypeCache_L1Lookup(PyInterpreterState *interp, unsigned int version,
 
 static inline void
 _PyTypeCache_L1Store(PyInterpreterState *interp, unsigned int version,
-                     PyObject *name, _PyValueGuarded value)
+                     PyObject *name, _PyValueGuarded value,
+                     uint16_t inst_basicsize, uint8_t inst_kind, uint8_t inst_ix)
 {
     (void)interp; (void)version; (void)name; (void)value;
+    (void)inst_basicsize; (void)inst_kind; (void)inst_ix;
 }
 #endif
 
@@ -138,14 +176,14 @@ _PyTypeCache_LookupResult(PyTypeObject *type, PyObject *name)
 {
     unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
     if (version == 0) {
-        return (_PyTypeCacheResult){0, PyValue_Borrow(PyValue_NULL)};
+        return (_PyTypeCacheResult){0, 0, 0, 0, PyValue_Borrow(PyValue_NULL)};
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    PyValueBorrow val;
-    if (_PyTypeCache_L1Lookup(interp, version, name, &val)) {
+    _PyTypeCacheResult res;
+    if (_PyTypeCache_L1Lookup(interp, version, name, &res)) {
         OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
         OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-        return (_PyTypeCacheResult){version, val};
+        return res;
     }
     return _PyTypeCache_LookupSlow(type, name);
 }

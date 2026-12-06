@@ -7212,6 +7212,15 @@ type_lookup_value_uncached(PyTypeObject *type, PyObject *name, PyValue *out,
 }
 
 unsigned int
+_PyType_LookupValueAndVersionUncached(PyTypeObject *type, PyObject *name,
+                                      PyValue *out)
+{
+    *out = PyValue_NULL;
+    return type_lookup_value_uncached(type, name, out,
+                                      _Py_TYPECACHE_CACHEABLE_NAME(name));
+}
+
+unsigned int
 _PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out)
 {
     _PyTypeCacheResult hit = _PyTypeCache_LookupResult(type, name);
@@ -7220,9 +7229,7 @@ _PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out)
         *out = PyValue_XDUP(hit.value);
         return hit.version;
     }
-    *out = PyValue_NULL;
-    return type_lookup_value_uncached(type, name, out,
-                                      _Py_TYPECACHE_CACHEABLE_NAME(name));
+    return _PyType_LookupValueAndVersionUncached(type, name, out);
 }
 
 _PyStatusValue
@@ -7425,77 +7432,138 @@ PyValue
 _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                        int *suppress_missing_attribute)
 {
-    PyObject *metatype_owner = NULL;
-    PyValue result = PyValue_NULL;
-    _PyCValue result_ref, meta_attribute_ref, attribute_ref;
-    PyThreadState *tstate = _PyThreadState_GET();
-    int active = 0, missing = 0;
-    descrgetfunc meta_get = NULL;
-    /* The caller owns type and name. The metatype is read from type, whose
-     * __class__ a descriptor can reassign while it is passed as the owner. */
-    metatype_owner = Py_NewRef((PyObject *)Py_TYPE(type));
-    if (!PyUnicode_Check(name)) {
+    if (__builtin_expect(!PyUnicode_CheckExact(name), 0) && !PyUnicode_Check(name)) {
         PyErr_Format(PyExc_TypeError,
                      "attribute name must be string, not '%.200s'",
                      Py_TYPE(name)->tp_name);
-        goto done;
+        return PyValue_NULL;
     }
-    if (!_PyType_IsReady(type)) {
+    if (__builtin_expect(!_PyType_IsReady(type), 0)) {
         if (PyType_Ready(type) < 0) {
-            goto done;
+            return PyValue_NULL;
         }
     }
-    _PyThreadState_PushCValue(tstate, &result_ref);
-    _PyThreadState_PushCValue(tstate, &meta_attribute_ref);
-    _PyThreadState_PushCValue(tstate, &attribute_ref);
-    active = 1;
-    (void)_PyType_LookupValueAndVersion((PyTypeObject *)metatype_owner, name,
-                                        &meta_attribute_ref.ref);
-    if (PyValue_IsObject(meta_attribute_ref.ref)) {
-        PyObject *meta_obj = PyValue_AsKnownObjectBorrow(meta_attribute_ref.ref);
+
+    /* The caller owns type and name. metatype stays alive via type until
+     * Python code can run; pin it (and borrowed cache results) lazily only
+     * before uncached MRO walks or descriptor __get__ calls. */
+    PyTypeObject *metatype = Py_TYPE(type);
+    PyObject *metatype_owner = NULL;
+    PyValue meta_owner = PyValue_NULL;
+    PyValue attr_owner = PyValue_NULL;
+    PyValue result = PyValue_NULL;
+    int missing = 0;
+    descrgetfunc meta_get = NULL;
+
+    _PyTypeCacheResult meta_hit = _PyTypeCache_LookupResult(metatype, name);
+    PyValueBorrow meta_attr = meta_hit.value;
+    uint8_t meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_hit.inst_kind);
+    if (__builtin_expect(meta_hit.version == 0, 0)) {
+        metatype_owner = Py_NewRef((PyObject *)metatype);
+        (void)_PyType_LookupValueAndVersionUncached(metatype, name, &meta_owner);
+        meta_attr = PyValue_Borrow(meta_owner);
+        meta_dk = _Py_TYPECACHE_DESCR_UNKNOWN;
+    }
+    if (meta_dk != _Py_TYPECACHE_DESCR_NONE && PyValue_IsObject(meta_attr)) {
+        PyObject *meta_obj = PyValue_AsKnownObjectBorrow(meta_attr);
         meta_get = Py_TYPE(meta_obj)->tp_descr_get;
-        if (meta_get != NULL && PyDescr_IsData(meta_obj)) {
-            result_ref.ref = _PyValue_DescrGet(
+        if (meta_get != NULL &&
+            (meta_dk == _Py_TYPECACHE_DESCR_DATA || PyDescr_IsData(meta_obj)))
+        {
+            if (metatype_owner == NULL) {
+                metatype_owner = Py_NewRef((PyObject *)metatype);
+            }
+            if (PyValue_IsNull(meta_owner)) {
+                meta_owner = PyValue_DUP(meta_attr);
+            }
+            result = _PyValue_DescrGet(
                 meta_obj, PyValue_FromObjectBorrow((PyObject *)type),
-                (PyTypeObject *)metatype_owner);
+                metatype);
             goto done;
         }
     }
-    (void)_PyType_LookupValueAndVersion(type, name,
-                                        &attribute_ref.ref);
-    if (!PyValue_IsNull(attribute_ref.ref)) {
-        PyObject *attr_obj = PyValue_IsObject(attribute_ref.ref)
-            ? PyValue_AsKnownObjectBorrow(attribute_ref.ref) : NULL;
+
+    _PyTypeCacheResult attr_hit = _PyTypeCache_LookupResult(type, name);
+    PyValueBorrow attr_val = attr_hit.value;
+    uint8_t attr_dk = _Py_TYPECACHE_DESCR_KIND(attr_hit.inst_kind);
+    if (__builtin_expect(attr_hit.version == 0, 0)) {
+        /* Uncached MRO walk can run Python (__eq__ in a general dict) and
+         * mutate metatype, invalidating a borrowed meta_attr. Pin first. */
+        if (metatype_owner == NULL) {
+            metatype_owner = Py_NewRef((PyObject *)metatype);
+        }
+        if (!PyValue_IsNull(meta_attr) && PyValue_IsNull(meta_owner)) {
+            meta_owner = PyValue_DUP(meta_attr);
+            meta_attr = PyValue_Borrow(meta_owner);
+        }
+        (void)_PyType_LookupValueAndVersionUncached(type, name, &attr_owner);
+        attr_val = PyValue_Borrow(attr_owner);
+        attr_dk = _Py_TYPECACHE_DESCR_UNKNOWN;
+    }
+
+    if (!PyValue_IsNull(attr_val)) {
+        if (attr_dk == _Py_TYPECACHE_DESCR_NONE ||
+            attr_dk == _Py_TYPECACHE_DESCR_FUNC)
+        {
+            /* Immutable non-descriptor or PyFunction (func_descr_get(f, NULL, t)
+             * returns Py_NewRef(f)): skip Py_TYPE(attr_obj)->tp_descr_get. */
+            if (metatype_owner == NULL && PyValue_IsNull(meta_owner) &&
+                PyValue_IsNull(attr_owner))
+            {
+                return PyValue_DUP(attr_val);
+            }
+            result = PyValue_IsNull(attr_owner) ? PyValue_DUP(attr_val) : attr_owner;
+            attr_owner = PyValue_NULL;
+            goto done;
+        }
+        PyObject *attr_obj = PyValue_ObjectOrNull(attr_val);
         descrgetfunc local_get = attr_obj == NULL ? NULL : Py_TYPE(attr_obj)->tp_descr_get;
-        PyValue_CLEAR(meta_attribute_ref.ref);
+        PyValue_CLEAR(meta_owner);
         if (local_get != NULL) {
-            if (Py_TYPE(attr_obj) == &PyStaticMethod_Type) {
+            if (Py_IS_TYPE(attr_obj, &PyStaticMethod_Type)) {
                 PyObject *callable = _PyStaticMethod_GetFunc(attr_obj);
                 if (callable != NULL) {
-                    result_ref.ref = PyValue_DUP(PyValue_FromObjectBorrow(callable));
+                    result = PyValue_DUP(PyValue_FromObjectBorrow(callable));
                     goto done;
                 }
             }
-            result_ref.ref = _PyValue_DescrGet(attr_obj, PyValue_NULL,
-                                               type);
+            if (Py_IS_TYPE(attr_obj, &PyFunction_Type)) {
+                /* func_descr_get(func, NULL, type) returns Py_NewRef(func). */
+                result = PyValue_IsNull(attr_owner) ? PyValue_DUP(attr_val) : attr_owner;
+                attr_owner = PyValue_NULL;
+                goto done;
+            }
+            if (PyValue_IsNull(attr_owner)) {
+                attr_owner = PyValue_DUP(attr_val);
+            }
+            result = _PyValue_DescrGet(attr_obj, PyValue_NULL, type);
             goto done;
         }
-        result_ref.ref = attribute_ref.ref;
-        attribute_ref.ref = PyValue_NULL;
+        result = PyValue_IsNull(attr_owner) ? PyValue_DUP(attr_val) : attr_owner;
+        attr_owner = PyValue_NULL;
         goto done;
     }
+
     if (meta_get != NULL) {
-        PyObject *meta_obj = PyValue_AsKnownObjectBorrow(meta_attribute_ref.ref);
-        result_ref.ref = _PyValue_DescrGet(
+        PyObject *meta_obj = PyValue_AsKnownObjectBorrow(meta_attr);
+        if (metatype_owner == NULL) {
+            metatype_owner = Py_NewRef((PyObject *)metatype);
+        }
+        if (PyValue_IsNull(meta_owner)) {
+            meta_owner = PyValue_DUP(meta_attr);
+        }
+        result = _PyValue_DescrGet(
             meta_obj, PyValue_FromObjectBorrow((PyObject *)type),
-            (PyTypeObject *)metatype_owner);
+            metatype);
         goto done;
     }
-    if (!PyValue_IsNull(meta_attribute_ref.ref)) {
-        result_ref.ref = meta_attribute_ref.ref;
-        meta_attribute_ref.ref = PyValue_NULL;
+
+    if (!PyValue_IsNull(meta_attr)) {
+        result = PyValue_IsNull(meta_owner) ? PyValue_DUP(meta_attr) : meta_owner;
+        meta_owner = PyValue_NULL;
         goto done;
     }
+
     if (suppress_missing_attribute == NULL) {
         PyErr_Format(PyExc_AttributeError,
                      "type object '%.100s' has no attribute '%U'",
@@ -7504,24 +7572,11 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
     else {
         missing = 1;
     }
+
 done:
-    if (active) {
-        {
-            PyValue retired = _PyThreadState_PopCValueSteal(tstate, &attribute_ref);
-            attribute_ref.ref = PyValue_NULL;
-            PyValue_XCLOSE(retired);
-        }
-        {
-            PyValue retired = _PyThreadState_PopCValueSteal(tstate, &meta_attribute_ref);
-            meta_attribute_ref.ref = PyValue_NULL;
-            PyValue_XCLOSE(retired);
-        }
-    }
-    Py_CLEAR(metatype_owner);
-    if (active) {
-        result = _PyThreadState_PopCValueSteal(tstate, &result_ref);
-        result_ref.ref = PyValue_NULL;
-    }
+    PyValue_XCLOSE(attr_owner);
+    PyValue_XCLOSE(meta_owner);
+    Py_XDECREF(metatype_owner);
     if (missing) {
         *suppress_missing_attribute = 1;
     }

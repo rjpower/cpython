@@ -1,0 +1,423 @@
+"""Tests for C-method, builtin, class, and Python call lowering in traces."""
+
+import collections
+import gc
+import math
+import subprocess
+import sys
+import unittest
+import weakref
+
+from test.support import script_helper
+
+
+WARMUP = 2000
+
+
+class TraceCCallTests(unittest.TestCase):
+    """Exercise C-method/builtin/class/Python call fast paths and deopts."""
+
+    def test_meth_noargs_descriptor_and_builtin(self):
+        def run(items):
+            out = []
+            for s in items:
+                out.append(s.upper())
+            return out
+
+        data = ["abc", "def", "ghi"] * 100
+        for _ in range(30):
+            res = run(data)
+        self.assertEqual(res[:3], ["ABC", "DEF", "GHI"])
+        self.assertEqual(len(res), 300)
+
+        # Dynamic METH_NOARGS builtin (bound deque.copy)
+        d = collections.deque([1, 2, 3])
+        copy_fn = d.copy
+        def run_builtin_noargs(fn, n):
+            total = 0
+            for _ in range(n):
+                c = fn()
+                total += len(c)
+            return total
+
+        self.assertEqual(run_builtin_noargs(copy_fn, WARMUP), 3 * WARMUP)
+
+    def test_meth_o_descriptor_and_builtin(self):
+        def run_desc_o(n):
+            d = collections.deque()
+            for i in range(n):
+                d.append(i)
+            return len(d), d[-1]
+
+        self.assertEqual(run_desc_o(WARMUP), (WARMUP, WARMUP - 1))
+
+        # Bound CFunction METH_O / METH_VALUE (like mako's context.write)
+        def run_bound_o(n):
+            d = collections.deque()
+            append = d.append
+            for i in range(n):
+                append("x")
+                append(i)
+            return len(d)
+
+        self.assertEqual(run_bound_o(WARMUP), 2 * WARMUP)
+
+        # Module builtin METH_O (math.fabs / id)
+        def run_mod_o(n):
+            acc = 0.0
+            for i in range(n):
+                acc += math.fabs(-float(i % 7))
+            return acc
+
+        self.assertEqual(run_mod_o(WARMUP), sum(float(i % 7) for i in range(WARMUP)))
+
+    def test_meth_fastcall_and_value_arities(self):
+        # 1, 2, 3, and 4 args (temps and locals) plus >4 args vector fallback
+        def run_descriptor_arities(n):
+            d = {"a": 1, "b": 2}
+            s = "a-b-c-d-e"
+            k = "a"
+            default = 99
+            total = 0
+            for i in range(n):
+                # 1 arg (local), 2 args (local + temp, local + local)
+                total += d.get(k)
+                total += d.get("missing", default)
+                total += d.get(k, 0)
+                # 2 args and 3 args on METH_VALUE|METH_KEYWORDS (str.replace)
+                r1 = s.replace("-", "+")
+                r2 = s.replace("-", "+", 2)
+                total += len(r1) + len(r2)
+            return total
+
+        expected_per = 1 + 99 + 1 + len("a+b+c+d+e") + len("a+b+c-d-e")
+        self.assertEqual(run_descriptor_arities(WARMUP), expected_per * WARMUP)
+
+        # Builtin with >4 args (fallback to _PyEval_call_vector)
+        def run_many_args(n):
+            acc = 0
+            for i in range(n):
+                acc += max(1, 2, 3, 4, 5, i % 10)
+            return acc
+
+        self.assertEqual(
+            run_many_args(WARMUP),
+            sum(max(5, i % 10) for i in range(WARMUP)),
+        )
+
+    def test_meth_value_keywords_chained(self):
+        # Mirrors mako's legacy_html_escape pattern (5x str.replace in inlined callee)
+        def escape(s):
+            return (
+                s.replace("&", "&amp;")
+                .replace(">", "&gt;")
+                .replace("<", "&lt;")
+                .replace("'", "&#39;")
+                .replace('"', "&#34;")
+            )
+
+        def render(n):
+            buf = collections.deque()
+            write = buf.append
+            for i in range(n):
+                write("<td>")
+                write(escape(str(i) + "<&>\"'"))
+                write("</td>")
+            return "".join(buf)
+
+        out = render(WARMUP)
+        self.assertTrue(out.startswith("<td>0&lt;&amp;&gt;&#34;&#39;</td>"))
+        self.assertTrue(out.endswith(f"<td>{WARMUP - 1}&lt;&amp;&gt;&#34;&#39;</td>"))
+
+    def test_builtin_class_and_exact_callees(self):
+        def run_exact_callees(n, fn_str, fn_type, fn_tuple, fn_cls):
+            total = 0
+            for i in range(n):
+                s = fn_str(i)
+                t = fn_type(s)
+                tup = fn_tuple([i, i + 1])
+                b = fn_cls(3)
+                total += len(s) + (t is str) + len(tup) + len(b)
+            return total
+
+        expected = sum(len(str(i)) + 1 + 2 + 3 for i in range(WARMUP))
+        self.assertEqual(run_exact_callees(WARMUP, str, type, tuple, bytearray), expected)
+
+        # Deopt when callable changes away from str / type / tuple / builtin class
+        class CustomCallable:
+            def __call__(self, x):
+                return "custom"
+
+        self.assertEqual(
+            run_exact_callees(5, CustomCallable(), lambda x: str, lambda x: (1, 2), lambda x: b"abc"),
+            5 * (len("custom") + 1 + 2 + 3),
+        )
+
+    def test_descriptor_type_mismatch_deopt(self):
+        class MyStr(str):
+            def replace(self, old, new, count=-1):
+                return "SUB:" + super().replace(old, new, count)
+
+        class Fake:
+            def replace(self, old, new):
+                return f"FAKE:{old}->{new}"
+
+        def call_replace(items):
+            out = []
+            for x in items:
+                out.append(x.replace("a", "b"))
+            return out
+
+        warm = ["aba"] * WARMUP
+        res_warm = call_replace(warm)
+        self.assertEqual(res_warm[-1], "bbb")
+
+        # Subclass and unrelated class after warmup must deopt cleanly
+        mixed = ["aba"] * 200 + [MyStr("aba"), Fake(), "aba"]
+        res = call_replace(mixed)
+        self.assertEqual(res[-3], "SUB:bbb")
+        self.assertEqual(res[-2], "FAKE:a->b")
+        self.assertEqual(res[-1], "bbb")
+
+        # Direct unbound descriptor call with wrong receiver type must raise TypeError
+        def call_unbound_descr(fn, receivers):
+            out = []
+            for r in receivers:
+                out.append(fn(r, "a", "b"))
+            return out
+
+        self.assertEqual(call_unbound_descr(str.replace, ["a"] * WARMUP)[-1], "b")
+        with self.assertRaises(TypeError):
+            call_unbound_descr(str.replace, ["a"] * 100 + [123])
+
+    def test_callable_change_deopt_and_polymorphic_calls(self):
+        def call_fn(fns, x):
+            acc = []
+            for fn in fns:
+                acc.append(fn(x))
+            return acc
+
+        # Warm up on builtin METH_O/METH_VALUE, then switch to Python fn,
+        # bound Python method, descriptor, and another builtin
+        class Adder:
+            def __init__(self, delta):
+                self.delta = delta
+            def add(self, v):
+                return v + self.delta
+
+        adder = Adder(10)
+        py_fn = lambda v: v * 2
+        fns = [abs] * WARMUP + [py_fn, adder.add, str, int, float, abs]
+        res = call_fn(fns, -5)
+        self.assertEqual(res[-6:], [-10, 5, "-5", -5, -5.0, 5])
+
+        # Polymorphic exact & default & kwargs Python calls
+        def f_exact(a, b):
+            return a + b
+
+        def f_default(a, b=10, c=20):
+            return a + b + c
+
+        def f_varargs(a, *args, **kwargs):
+            return a + sum(args) + kwargs.get("k", 0)
+
+        class PolyObj:
+            def m1(self, x):
+                return x + 1
+            def m2(self, x, y=5):
+                return x + y
+
+        po = PolyObj()
+        poly_fns = [f_exact, f_default, po.m2]
+        def run_poly(n):
+            total = 0
+            for i in range(n):
+                fn = poly_fns[i % 3]
+                total += fn(i, 3)
+                total += f_default(i)
+                total += f_default(i, c=4)
+                total += f_varargs(i, 1, 2, k=3)
+                total += po.m1(i)
+            return total
+
+        expected = sum(
+            (i + 3 if i % 3 == 0 else (i + 3 + 20 if i % 3 == 1 else i + 3))
+            + (i + 30)
+            + (i + 14)
+            + (i + 6)
+            + (i + 1)
+            for i in range(WARMUP)
+        )
+        self.assertEqual(run_poly(WARMUP), expected)
+
+    def test_exception_inside_c_method(self):
+        def run_caught(items):
+            ok = 0
+            errs = 0
+            for s in items:
+                try:
+                    ok += s.index("x")
+                except ValueError:
+                    errs += 1
+            return ok, errs
+
+        items = ["ax"] * WARMUP + ["no_match", "bx", "nope"]
+        self.assertEqual(run_caught(items), (WARMUP + 1, 2))
+
+        # Uncaught exception propagates with intact args/refcounts
+        def run_uncaught(items):
+            total = 0
+            for x in items:
+                total += len("a".replace(x, "b"))
+            return total
+
+        self.assertEqual(run_uncaught(["a"] * WARMUP), WARMUP)
+        with self.assertRaises(TypeError):
+            run_uncaught(["a"] * 100 + [42])
+
+    def test_reentrant_c_method_calling_python_and_mutating_local(self):
+        # 1. Re-entrant list.sort with Python key function
+        def run_sort(n):
+            total = 0
+            for i in range(n):
+                lst = [3, 1, 2]
+                lst.sort(key=lambda x: -x)
+                total += lst[0]
+            return total
+
+        self.assertEqual(run_sort(WARMUP), 3 * WARMUP)
+
+        # 2. Re-entrant C method mutating a caller's local variable during call
+        # Ensures local arguments are snapshotted safely and never aliased to
+        # frame->slots when mutated by a Python callback.
+        class Mutator:
+            def __init__(self, new_val):
+                self.new_val = new_val
+            def __index__(self):
+                frame = sys._getframe(1)
+                frame.f_locals["count"] = self.new_val
+                return 1
+
+        def run_local_snapshot(n):
+            s = "a-a-a"
+            old = "-"
+            new = "+"
+            out = None
+            for i in range(n):
+                count = 1
+                if i == n - 1:
+                    m = Mutator(99)
+                    out = s.replace(old, new, m)
+                else:
+                    out = s.replace(old, new, count)
+            return out
+
+        self.assertEqual(run_local_snapshot(WARMUP), "a+a-a")
+
+    def test_recursion_limit_inside_c_method(self):
+        # C method (str.join -> map -> str -> __str__) must honor recursion limit
+        class RecursiveStr:
+            def __str__(self):
+                return "".join(map(str, [self]))
+
+        def trigger_in_trace(n, trigger_at):
+            items = ["a"] * n
+            items[trigger_at] = RecursiveStr()
+            acc = 0
+            for x in items:
+                acc += len(str(x))
+            return acc
+
+        with self.assertRaises(RecursionError):
+            trigger_in_trace(WARMUP + 10, WARMUP + 5)
+
+        # Also test direct C-recursion via functools/map/list.sort
+        def recurse_via_sort(depth):
+            lst = [2, 1]
+            def key(x):
+                return recurse_via_sort(depth + 1)
+            lst.sort(key=key)
+
+        with self.assertRaises(RecursionError):
+            recurse_via_sort(0)
+
+    def test_refcount_balance_across_c_calls_and_exceptions(self):
+        class Tracked:
+            pass
+
+        def run_loop(n):
+            d = collections.deque()
+            append = d.append
+            for i in range(n):
+                obj = Tracked()
+                append(obj)
+                d.pop()
+            return len(d)
+
+        # Warm up and verify all Tracked instances are immediately collected
+        self.assertEqual(run_loop(WARMUP), 0)
+        refs = []
+        def run_tracked(n):
+            d = collections.deque()
+            append = d.append
+            for _ in range(n):
+                t = Tracked()
+                refs.append(weakref.ref(t))
+                append(t)
+                d.pop()
+                try:
+                    "abc".replace(t, "x")
+                except TypeError:
+                    pass
+
+        run_tracked(WARMUP)
+        gc.collect()
+        alive = sum(1 for r in refs if r() is not None)
+        self.assertEqual(alive, 0)
+
+    def test_int_and_float_descriptor_calls(self):
+        # Inline int and inline float method descriptors (d_type == int/float)
+        def run_numeric_methods(n):
+            total = 0
+            for i in range(1, n + 1):
+                total += i.bit_length()
+                f = float(i) + 0.5
+                if not f.is_integer():
+                    total += 1
+            return total
+
+        expected = sum(i.bit_length() + 1 for i in range(1, WARMUP + 1))
+        self.assertEqual(run_numeric_methods(WARMUP), expected)
+
+    def test_trace_ir_eliminates_c_call_guard_wrappers(self):
+        code = """
+import collections
+
+def escape(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;")
+
+def run(n):
+    buf = collections.deque()
+    write = buf.append
+    for i in range(n):
+        write("<td>")
+        write(escape(str(i) + "<&"))
+        write("</td>")
+    return len(buf)
+
+assert run(3000) == 9000
+"""
+        res = script_helper.assert_python_ok(
+            "-X", "trace_dump=basic", "-X", "trace_filter=run", "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="on",
+        )
+        out = (res.out + res.err).decode("utf-8", errors="replace")
+        self.assertIn("pytrace-trace 1", out)
+        self.assertNotIn("call.IsDescriptorFastKeywords", out)
+        self.assertNotIn("call.IsBuiltinFast", out)
+        self.assertNotIn("frame.RecursionClear", out)
+        self.assertIn("trace.CStackOk", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

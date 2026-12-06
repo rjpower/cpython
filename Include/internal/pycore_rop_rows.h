@@ -1099,11 +1099,11 @@ static inline bool
 _PyRop_EqualStrings(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
 {
     assert(relation == ROP_RELATION_EQ || relation == ROP_RELATION_NE);
-    if (((a.bits ^ b.bits) & ~(uintptr_t)Py_TAG_REFCNT) == 0) {
-        return relation == ROP_RELATION_EQ;
-    }
     const PyASCIIObject *s1 = (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(a);
     const PyASCIIObject *s2 = (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(b);
+    if (s1 == s2) {
+        return relation == ROP_RELATION_EQ;
+    }
     Py_ssize_t len = s1->length;
     if (s2->length != len) {
         return relation != ROP_RELATION_EQ;

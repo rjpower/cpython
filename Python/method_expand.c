@@ -4573,7 +4573,11 @@ expand_miss_generic(MJMethod *m, uint32_t w, int generic)
     if (fallback_entry < 0 || raw_miss < 0) {
         return -1;
     }
-    m->blocks[raw_miss].term = MJ_TERM_EXIT_MISS;
+    /* Word w already has its inlined generic fallback in this unit; a cold
+     * exit from inside that generic fallback (e.g. fb.Tick due -> Sample)
+     * should interpret the word once and rejoin, not mark the unit stale
+     * via _PyJit_MissReached() for a miss copy it already possesses. */
+    m->blocks[raw_miss].term = MJ_TERM_EXIT_INTERPRET;
     m->blocks[raw_miss].exit_word = w;
     if (_PyMethodJit_ExpandTemplateWord(m, w, generic, fallback_entry, 1, raw_miss,
                                         NULL, UINT32_MAX, NULL) < 0) {

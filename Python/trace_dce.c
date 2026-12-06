@@ -67,7 +67,11 @@ _PyTracePass_Dce(_PyTracePass *p)
         if (!live[k]) {
             _PyTraceRw_Erase(p, k);
             p->stats->dead++;
-            p->stats->dead_loads += ins->op == _PyTRACE_OP_obj_LoadField;
+            p->stats->dead_loads += ins->op == _PyTRACE_OP_obj_LoadField ||
+                                    ins->op == _PyTRACE_OP_mem_Load8 ||
+                                    ins->op == _PyTRACE_OP_mem_Load16 ||
+                                    ins->op == _PyTRACE_OP_mem_Load32 ||
+                                    ins->op == _PyTRACE_OP_mem_Load64;
             continue;
         }
         _PyTraceUses it;

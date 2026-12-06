@@ -746,6 +746,24 @@ _PyTraceIR_VerifyBlockStruct(const _PyTraceIR *ir, unsigned flags,
                 return fail(msg, size, "%%%u: %s has no machine/call lowering", k, info->name);
             }
         }
+        if (!is_method &&
+            (ins->op == _PyTRACE_OP_trace_TplLoad || ins->op == _PyTRACE_OP_trace_TplStore)) {
+            return fail(msg, size, "%%%u: %s is only allowed in a method-JIT block",
+                        k, info->name);
+        }
+        if ((ins->op == _PyTRACE_OP_trace_TplLoad || ins->op == _PyTRACE_OP_trace_TplStore) &&
+            ins->imm < 0) {
+            return fail(msg, size, "%%%u: %s has negative slot %lld",
+                        k, info->name, (long long)ins->imm);
+        }
+        int raw_mem_op = ins->op == _PyTRACE_OP_mem_Load8 || ins->op == _PyTRACE_OP_mem_Load16 ||
+                         ins->op == _PyTRACE_OP_mem_Load32 || ins->op == _PyTRACE_OP_mem_Load64 ||
+                         ins->op == _PyTRACE_OP_mem_Store8 || ins->op == _PyTRACE_OP_mem_Store16 ||
+                         ins->op == _PyTRACE_OP_mem_Store32 || ins->op == _PyTRACE_OP_mem_Store64;
+        if (raw_mem_op && (ins->imm < INT32_MIN || ins->imm > INT32_MAX)) {
+            return fail(msg, size, "%%%u: %s offset %lld out of 32-bit range",
+                        k, info->name, (long long)ins->imm);
+        }
         int field_op = ins->op == _PyTRACE_OP_obj_LoadField ||
                        ins->op == _PyTRACE_OP_obj_StoreField ||
                        ins->op == _PyTRACE_OP_obj_InitField;
@@ -788,18 +806,17 @@ _PyTraceIR_VerifyBlockStruct(const _PyTraceIR *ir, unsigned flags,
             return fail(msg, size, "%%%u: %s has no case %lld", k, info->name,
                         (long long)_PyTraceIR_Case(ins));
         }
-        /* Its rep is the one its op declares (a constant and a kernel's
-         * argument state their own; a phi's is checked against its
-         * operands above; in method-JIT blocks, raw slot/offset loads through
-         * InlineValues.values[const] may carry any concrete scalar rep). */
-        int method_raw_load = is_method &&
-            ins->op == _PyTRACE_OP_obj_LoadField &&
-            ins->field == _PyTRACE_FIELD_InlineValues_values &&
-            ins->imm >= 0 &&
-            ins->rep != _PyTRACE_REP_NONE && ins->rep != _PyTRACE_REP_ANY;
-        if (ins->op != _PyTRACE_OP_trace_Const && ins->op != _PyTRACE_OP_trace_Arg &&
-            ins->op != _PyTRACE_OP_trace_Phi && !method_raw_load &&
-            !rep_accepts(_PyTraceIR_DeclaredRep(ir, ins, args), ins->rep)) {
+        /* Its rep is the one its op declares (a constant, a kernel's
+         * argument, a template spill load, and a raw 64-bit load state their
+         * own concrete rep; a phi's is checked against its operands above). */
+        if (ins->op == _PyTRACE_OP_trace_TplLoad || ins->op == _PyTRACE_OP_mem_Load64) {
+            if (ins->rep == _PyTRACE_REP_NONE || ins->rep == _PyTRACE_REP_ANY) {
+                return fail(msg, size, "%%%u: %s needs a concrete rep", k, info->name);
+            }
+        }
+        else if (ins->op != _PyTRACE_OP_trace_Const && ins->op != _PyTRACE_OP_trace_Arg &&
+                 ins->op != _PyTRACE_OP_trace_Phi &&
+                 !rep_accepts(_PyTraceIR_DeclaredRep(ir, ins, args), ins->rep)) {
             return fail(msg, size, "%%%u: %s has rep %u, not its declared %u", k, info->name,
                         ins->rep, _PyTraceIR_DeclaredRep(ir, ins, args));
         }

@@ -127,6 +127,190 @@ _PyTraceB_obj_InitField(_PyTraceRef obj, _PyTraceRef index, _PyTraceRef value, u
     return n;
 }
 
+typedef struct { _PyTraceRef base; int64_t offset; } _PyTraceV_mem_Load8;
+static inline _PyTraceV_mem_Load8
+_PyTraceV_mem_Load8_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_mem_Load8, 1, 1);
+    return (_PyTraceV_mem_Load8){x[0], ins->imm};
+}
+static inline _PyTraceV_mem_Load8
+_PyTraceV_mem_Load8_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_mem_Load8_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_mem_Load8
+_PyTraceV_mem_Load8_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_mem_Load8_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_mem_Load8(_PyTraceRef base, int64_t offset)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_mem_Load8, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = offset, .nargs = 1}, .args = {base}};
+}
+
+typedef struct { _PyTraceRef base; int64_t offset; } _PyTraceV_mem_Load16;
+static inline _PyTraceV_mem_Load16
+_PyTraceV_mem_Load16_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_mem_Load16, 1, 1);
+    return (_PyTraceV_mem_Load16){x[0], ins->imm};
+}
+static inline _PyTraceV_mem_Load16
+_PyTraceV_mem_Load16_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_mem_Load16_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_mem_Load16
+_PyTraceV_mem_Load16_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_mem_Load16_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_mem_Load16(_PyTraceRef base, int64_t offset)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_mem_Load16, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = offset, .nargs = 1}, .args = {base}};
+}
+
+typedef struct { _PyTraceRef base; int64_t offset; } _PyTraceV_mem_Load32;
+static inline _PyTraceV_mem_Load32
+_PyTraceV_mem_Load32_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_mem_Load32, 1, 1);
+    return (_PyTraceV_mem_Load32){x[0], ins->imm};
+}
+static inline _PyTraceV_mem_Load32
+_PyTraceV_mem_Load32_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_mem_Load32_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_mem_Load32
+_PyTraceV_mem_Load32_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_mem_Load32_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_mem_Load32(_PyTraceRef base, int64_t offset)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_mem_Load32, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = offset, .nargs = 1}, .args = {base}};
+}
+
+typedef struct { _PyTraceRef base; int64_t offset; } _PyTraceV_mem_Load64;
+static inline _PyTraceV_mem_Load64
+_PyTraceV_mem_Load64_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_mem_Load64, 1, 1);
+    return (_PyTraceV_mem_Load64){x[0], ins->imm};
+}
+static inline _PyTraceV_mem_Load64
+_PyTraceV_mem_Load64_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_mem_Load64_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_mem_Load64
+_PyTraceV_mem_Load64_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_mem_Load64_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_mem_Load64(_PyTraceRef base, int64_t offset)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_mem_Load64, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = offset, .nargs = 1}, .args = {base}};
+}
+
+typedef struct { _PyTraceRef base; _PyTraceRef value; int64_t offset; } _PyTraceV_mem_Store8;
+static inline _PyTraceV_mem_Store8
+_PyTraceV_mem_Store8_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_mem_Store8, 2, 2);
+    return (_PyTraceV_mem_Store8){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_mem_Store8
+_PyTraceV_mem_Store8_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_mem_Store8_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_mem_Store8
+_PyTraceV_mem_Store8_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_mem_Store8_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_mem_Store8(_PyTraceRef base, _PyTraceRef value, int64_t offset)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_mem_Store8, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = offset, .nargs = 2}, .args = {base, value}};
+}
+
+typedef struct { _PyTraceRef base; _PyTraceRef value; int64_t offset; } _PyTraceV_mem_Store16;
+static inline _PyTraceV_mem_Store16
+_PyTraceV_mem_Store16_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_mem_Store16, 2, 2);
+    return (_PyTraceV_mem_Store16){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_mem_Store16
+_PyTraceV_mem_Store16_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_mem_Store16_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_mem_Store16
+_PyTraceV_mem_Store16_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_mem_Store16_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_mem_Store16(_PyTraceRef base, _PyTraceRef value, int64_t offset)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_mem_Store16, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = offset, .nargs = 2}, .args = {base, value}};
+}
+
+typedef struct { _PyTraceRef base; _PyTraceRef value; int64_t offset; } _PyTraceV_mem_Store32;
+static inline _PyTraceV_mem_Store32
+_PyTraceV_mem_Store32_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_mem_Store32, 2, 2);
+    return (_PyTraceV_mem_Store32){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_mem_Store32
+_PyTraceV_mem_Store32_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_mem_Store32_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_mem_Store32
+_PyTraceV_mem_Store32_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_mem_Store32_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_mem_Store32(_PyTraceRef base, _PyTraceRef value, int64_t offset)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_mem_Store32, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = offset, .nargs = 2}, .args = {base, value}};
+}
+
+typedef struct { _PyTraceRef base; _PyTraceRef value; int64_t offset; } _PyTraceV_mem_Store64;
+static inline _PyTraceV_mem_Store64
+_PyTraceV_mem_Store64_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_mem_Store64, 2, 2);
+    return (_PyTraceV_mem_Store64){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_mem_Store64
+_PyTraceV_mem_Store64_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_mem_Store64_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_mem_Store64
+_PyTraceV_mem_Store64_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_mem_Store64_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_mem_Store64(_PyTraceRef base, _PyTraceRef value, int64_t offset)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_mem_Store64, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = offset, .nargs = 2}, .args = {base, value}};
+}
+
 typedef struct { _PyTraceRef obj; _PyTraceRef offset; } _PyTraceV_obj_AddressAt;
 static inline _PyTraceV_obj_AddressAt
 _PyTraceV_obj_AddressAt_from(const _PyTraceIns *ins, const _PyTraceRef *x)
@@ -673,6 +857,52 @@ static inline _PyTraceNode
 _PyTraceB_trace_Slot(int64_t size)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Slot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = size, .nargs = 0}};
+}
+
+typedef struct { int64_t slot; } _PyTraceV_trace_TplLoad;
+static inline _PyTraceV_trace_TplLoad
+_PyTraceV_trace_TplLoad_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_TplLoad, 0, 0);
+    return (_PyTraceV_trace_TplLoad){ins->imm};
+}
+static inline _PyTraceV_trace_TplLoad
+_PyTraceV_trace_TplLoad_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_TplLoad_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_TplLoad
+_PyTraceV_trace_TplLoad_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_TplLoad_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_TplLoad(int64_t slot)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TplLoad, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = slot, .nargs = 0}};
+}
+
+typedef struct { _PyTraceRef value; int64_t slot; } _PyTraceV_trace_TplStore;
+static inline _PyTraceV_trace_TplStore
+_PyTraceV_trace_TplStore_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_TplStore, 1, 1);
+    return (_PyTraceV_trace_TplStore){x[0], ins->imm};
+}
+static inline _PyTraceV_trace_TplStore
+_PyTraceV_trace_TplStore_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_TplStore_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_TplStore
+_PyTraceV_trace_TplStore_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_TplStore_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_TplStore(_PyTraceRef value, int64_t slot)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TplStore, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = slot, .nargs = 1}, .args = {value}};
 }
 
 typedef struct { int64_t index; } _PyTraceV_trace_Arg;

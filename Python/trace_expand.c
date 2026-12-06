@@ -455,9 +455,7 @@ struct_arg(compiler *c, const _PyTraceTplArg *a, uint16_t size)
     return failed(c) ? _PyTRACE_NO_REF : slot;
 }
 
-/* The second payload word of the case an op followed, from its out slot:
- * the word at the slot, InlineValues.values[0] of the struct that starts
- * offsetof(values) before it (the slot views' form) */
+/* The second payload word of the case an op followed, from its out slot */
 static _PyTraceRef
 second_word(compiler *c, uint8_t own)
 {
@@ -465,13 +463,9 @@ second_word(compiler *c, uint8_t own)
         (void)refuse(c, "a second payload word from an op without an out slot");
         return _PyTRACE_NO_REF;
     }
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
-    _PyTraceRef offset = konst(c, _PyTRACE_REP_I64, -(int64_t)f->offset);
-    _PyTraceRef base = emit_node(c, _PyTraceB_obj_AddressAt(c->w.out_slot, offset),
-                                 _PyTRACE_REP_PTR, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef r = emit_node(
-        c, _PyTraceB_obj_LoadField(base, _PyTRACE_NO_REF, _PyTRACE_FIELD_InlineValues_values, 0),
-        _PyTRACE_REP_WORD, own, own == _PyTRACE_OWN_BORROWED ? base : _PyTRACE_NO_REF,
+        c, _PyTraceB_mem_Load64(c->w.out_slot, 0),
+        _PyTRACE_REP_WORD, own, own == _PyTRACE_OWN_BORROWED ? c->w.out_slot : _PyTRACE_NO_REF,
         _PyTRACE_NO_SNAP);
     if (own == _PyTRACE_OWN_OWNED) {
         pending_add(c, r);

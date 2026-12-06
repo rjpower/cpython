@@ -266,58 +266,66 @@ is_field_op(uint16_t op)
            op == _PyTRACE_OP_obj_InitField;
 }
 
-/* True if p is a method-JIT zero-size trace.Slot (tpl_slot base) used solely
- * as the base object of field accesses inside this block. */
 static int
-is_folded_tpl_slot(const _PyTraceCodegen *c, _PyTraceRef p)
+is_mem_load(uint16_t op)
 {
-    const _PyTraceIR *ir = c->ir;
-    if (!c->method_jit || c->uses == NULL || p >= ir->nins ||
-        ir->ins[p].op != _PyTRACE_OP_trace_Slot ||
-        _PyTraceV_trace_Slot_in(ir, &ir->ins[p]).size != 0 ||
-        c->end[p] >= ir->nins) {
-        return 0;
-    }
-    for (uint32_t j = (uint32_t)p + 1; j <= c->end[p]; j++) {
-        const _PyTraceIns *ins = &ir->ins[j];
-        int found = 0;
-        for (uint8_t a = 0; a < ins->nargs; a++) {
-            if (ir->operands[ins->args + a] == p) {
-                found = 1;
-                break;
-            }
-        }
-        if (!found) {
-            continue;
-        }
-        if (!is_field_op(ins->op)) {
-            return 0;
-        }
-        _PyTraceAccess acc = _PyTraceIR_Access(ir, (_PyTraceRef)j);
-        if (acc.obj != p || acc.index == p) {
-            return 0;
-        }
-        if (ins->op != _PyTRACE_OP_obj_LoadField &&
-            _PyTraceIR_StoredValue(ir, (_PyTraceRef)j) == p) {
-            return 0;
-        }
-    }
-    return 1;
+    return op == _PyTRACE_OP_mem_Load8 || op == _PyTRACE_OP_mem_Load16 ||
+           op == _PyTRACE_OP_mem_Load32 || op == _PyTRACE_OP_mem_Load64;
 }
 
 static int
-is_field_consumer_of(const _PyTraceCodegen *c, _PyTraceRef p, uint32_t k,
-                     int64_t extra_disp)
+is_mem_store(uint16_t op)
+{
+    return op == _PyTRACE_OP_mem_Store8 || op == _PyTRACE_OP_mem_Store16 ||
+           op == _PyTRACE_OP_mem_Store32 || op == _PyTRACE_OP_mem_Store64;
+}
+
+static int
+mem_op_width(uint16_t op)
+{
+    switch (op) {
+        case _PyTRACE_OP_mem_Load8:
+        case _PyTRACE_OP_mem_Store8:
+            return 1;
+        case _PyTRACE_OP_mem_Load16:
+        case _PyTRACE_OP_mem_Store16:
+            return 2;
+        case _PyTRACE_OP_mem_Load32:
+        case _PyTRACE_OP_mem_Store32:
+            return 4;
+        default:
+            return 8;
+    }
+}
+
+static int
+is_mem_consumer_of(const _PyTraceCodegen *c, _PyTraceRef p, uint32_t k,
+                   int64_t extra_disp)
 {
     const _PyTraceIR *ir = c->ir;
-    if (k >= ir->nins || !is_field_op(ir->ins[k].op)) {
+    if (k >= ir->nins) {
+        return 0;
+    }
+    uint16_t op = ir->ins[k].op;
+    if (is_mem_load(op) || is_mem_store(op)) {
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, &ir->ins[k]);
+        if (args[0] != p) {
+            return 0;
+        }
+        if (is_mem_store(op) && args[1] == p) {
+            return 0;
+        }
+        int64_t total = ir->ins[k].imm + extra_disp;
+        return total >= INT32_MIN && total <= INT32_MAX;
+    }
+    if (!is_field_op(op)) {
         return 0;
     }
     _PyTraceAccess acc = _PyTraceIR_Access(ir, (_PyTraceRef)k);
     if (acc.obj != p || acc.index != _PyTRACE_NO_REF) {
         return 0;
     }
-    if (ir->ins[k].op != _PyTRACE_OP_obj_LoadField &&
+    if (op != _PyTRACE_OP_obj_LoadField &&
         _PyTraceIR_StoredValue(ir, (_PyTraceRef)k) == p) {
         return 0;
     }
@@ -353,7 +361,7 @@ is_folded_inline_member(const _PyTraceCodegen *c, _PyTraceRef p)
     if (k != c->end[p] || has_hold_between(c, p, k)) {
         return 0;
     }
-    return is_field_consumer_of(c, p, k, (int64_t)f->offset);
+    return is_mem_consumer_of(c, p, k, (int64_t)f->offset);
 }
 
 /* True if p is a single-use arith.Add/Sub(x, imm) whose sole consumer is a
@@ -391,7 +399,7 @@ is_folded_addr_offset_alu(_PyTraceCodegen *c, _PyTraceRef p, int64_t *delta_out)
     if (k != c->end[p2] || has_hold_between(c, p, k)) {
         return 0;
     }
-    if (!is_field_consumer_of(c, (_PyTraceRef)p2, k, delta)) {
+    if (!is_mem_consumer_of(c, (_PyTraceRef)p2, k, delta)) {
         return 0;
     }
     if (delta_out != NULL) {
@@ -426,10 +434,10 @@ is_folded_address_at(_PyTraceCodegen *c, _PyTraceRef p)
     if (k != c->end[p] || has_hold_between(c, p, k)) {
         return 0;
     }
-    if (is_field_consumer_of(c, p, k, extra)) {
+    if (is_mem_consumer_of(c, p, k, extra)) {
         return 1;
     }
-    /* Two-level chain: AddressAt(base, off1) -> AddressAt(prev, imm2) -> Field */
+    /* Two-level chain: AddressAt(base, off1) -> AddressAt(prev, imm2) -> Field/Mem */
     if (k < ir->nins && ir->ins[k].op == _PyTRACE_OP_obj_AddressAt &&
         c->uses[k] == 1 && c->end[k] < ir->nins) {
         _PyTraceV_obj_AddressAt v2 = _PyTraceV_obj_AddressAt_of(ir, (_PyTraceRef)k);
@@ -437,7 +445,7 @@ is_folded_address_at(_PyTraceCodegen *c, _PyTraceRef p)
         if (v2.obj == p && v2.offset != p && const_imm32(c, v2.offset, &imm2)) {
             uint32_t k2 = next_non_const(ir, k);
             if (k2 == c->end[k] && !has_hold_between(c, p, k2) &&
-                is_field_consumer_of(c, (_PyTraceRef)k, k2, extra + (int64_t)imm2)) {
+                is_mem_consumer_of(c, (_PyTraceRef)k, k2, extra + (int64_t)imm2)) {
                 return 1;
             }
         }
@@ -463,6 +471,59 @@ load_const_base_r10(_PyTraceCodegen *c, uint64_t addr, int32_t *disp_io)
     c->a.target_cache.const_ctx = c->ir;
     c->a.target_cache.has_const_base = 1;
     return R10;
+}
+
+/* Fold single-use AddressAt / inline-member LoadField / Add|Sub chains
+ * directly into [base + index*scale + disp]. */
+static void
+fold_addr_base(_PyTraceCodegen *c, _PyTraceRef *base_io, _PyTraceRef *idx_io,
+               int *scale_io, int32_t *disp_io)
+{
+    const _PyTraceIR *ir = c->ir;
+    _PyTraceRef base_ref = *base_io;
+    if (is_folded_inline_member(c, base_ref)) {
+        _PyTraceAccess inner = _PyTraceIR_Access(ir, base_ref);
+        *disp_io += _PyTrace_Fields[inner.field].offset;
+        *base_io = inner.obj;
+    }
+    else if (is_folded_address_at(c, base_ref)) {
+        _PyTraceV_obj_AddressAt v = _PyTraceV_obj_AddressAt_of(ir, base_ref);
+        int32_t imm;
+        if (const_imm32(c, v.offset, &imm)) {
+            *disp_io += imm;
+            base_ref = v.obj;
+            /* Unwrap an inner folded AddressAt if present (2-level chain). */
+            if (is_folded_address_at(c, base_ref)) {
+                _PyTraceV_obj_AddressAt v1 = _PyTraceV_obj_AddressAt_of(ir, base_ref);
+                int32_t imm1;
+                if (const_imm32(c, v1.offset, &imm1)) {
+                    *disp_io += imm1;
+                    base_ref = v1.obj;
+                }
+                else {
+                    base_ref = v1.obj;
+                    *idx_io = v1.offset;
+                    *scale_io = 1;
+                }
+            }
+            *base_io = base_ref;
+        }
+        else {
+            int64_t alu_delta = 0;
+            if (is_folded_addr_offset_alu(c, v.offset, &alu_delta)) {
+                *disp_io += (int32_t)alu_delta;
+                uint16_t aop = ir->ins[v.offset].op;
+                *idx_io = (aop == _PyTRACE_OP_arith_Add)
+                    ? _PyTraceV_arith_Add_of(ir, v.offset).a
+                    : _PyTraceV_arith_Sub_of(ir, v.offset).a;
+            }
+            else {
+                *idx_io = v.offset;
+            }
+            *base_io = v.obj;
+            *scale_io = 1;
+        }
+    }
 }
 
 /* The address of the memory access a; a pointed array's pointer is loaded
@@ -493,60 +554,12 @@ field_address(_PyTraceCodegen *c, const _PyTraceAccess *access, int *member)
     _PyTraceRef idx_ref = indexed ? access->index : _PyTRACE_NO_REF;
     int scale = indexed ? f->size : 1;
 
-    /* Fold single-use AddressAt / inline-member LoadField / Add|Sub chains
-     * directly into [base + index*scale + disp]. */
     if (!indexed && f->shape != _PyTRACE_SHAPE_POINTED) {
-        if (is_folded_inline_member(c, base_ref)) {
-            _PyTraceAccess inner = _PyTraceIR_Access(ir, base_ref);
-            disp += _PyTrace_Fields[inner.field].offset;
-            base_ref = inner.obj;
-        }
-        else if (is_folded_address_at(c, base_ref)) {
-            _PyTraceV_obj_AddressAt v = _PyTraceV_obj_AddressAt_of(ir, base_ref);
-            int32_t imm;
-            if (const_imm32(c, v.offset, &imm)) {
-                disp += imm;
-                base_ref = v.obj;
-                /* Unwrap an inner folded AddressAt if present (2-level chain). */
-                if (is_folded_address_at(c, base_ref)) {
-                    _PyTraceV_obj_AddressAt v1 = _PyTraceV_obj_AddressAt_of(ir, base_ref);
-                    int32_t imm1;
-                    if (const_imm32(c, v1.offset, &imm1)) {
-                        disp += imm1;
-                        base_ref = v1.obj;
-                    }
-                    else {
-                        base_ref = v1.obj;
-                        idx_ref = v1.offset;
-                        scale = 1;
-                    }
-                }
-            }
-            else {
-                int64_t alu_delta = 0;
-                if (is_folded_addr_offset_alu(c, v.offset, &alu_delta)) {
-                    disp += (int32_t)alu_delta;
-                    uint16_t aop = ir->ins[v.offset].op;
-                    idx_ref = (aop == _PyTRACE_OP_arith_Add)
-                        ? _PyTraceV_arith_Add_of(ir, v.offset).a
-                        : _PyTraceV_arith_Sub_of(ir, v.offset).a;
-                }
-                else {
-                    idx_ref = v.offset;
-                }
-                base_ref = v.obj;
-                scale = 1;
-            }
-        }
+        fold_addr_base(c, &base_ref, &idx_ref, &scale, &disp);
     }
 
     int base;
-    if (is_folded_tpl_slot(c, base_ref)) {
-        base = RSP;
-        disp += (int32_t)c->tpl_off -
-            (int32_t)_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values].offset;
-    }
-    else if (is_const(c, base_ref)) {
+    if (is_const(c, base_ref)) {
         uint64_t addr = (uint64_t)_PyTraceV_trace_Const_of(ir, base_ref).value;
         base = load_const_base_r10(c, addr, &disp);
     }
@@ -564,6 +577,91 @@ field_address(_PyTraceCodegen *c, const _PyTraceAccess *access, int *member)
         a.index = use_gpr(c, idx_ref, R11);
     }
     return a;
+}
+
+static address
+raw_mem_address(_PyTraceCodegen *c, _PyTraceRef base_ref, int64_t offset, int width)
+{
+    const _PyTraceIR *ir = c->ir;
+    int32_t disp = (int32_t)offset;
+    _PyTraceRef idx_ref = _PyTRACE_NO_REF;
+    int scale = 1;
+    fold_addr_base(c, &base_ref, &idx_ref, &scale, &disp);
+
+    int base;
+    if (is_const(c, base_ref)) {
+        uint64_t addr = (uint64_t)_PyTraceV_trace_Const_of(ir, base_ref).value;
+        base = load_const_base_r10(c, addr, &disp);
+    }
+    else {
+        base = use_gpr(c, base_ref, R10);
+    }
+    address a = {base, NO_INDEX, scale, disp, width, 0};
+    if (idx_ref != _PyTRACE_NO_REF) {
+        a.index = use_gpr(c, idx_ref, R11);
+    }
+    return a;
+}
+
+static void
+lower_mem_load(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    _PyTraceRef base_ref = _PyTraceIR_Operands(c->ir, ins)[0];
+    int width = mem_op_width(ins->op);
+    address a = raw_mem_address(c, base_ref, ins->imm, width);
+    if (ins->rep == _PyTRACE_REP_F64) {
+        assert(width == 8);
+        int x = def_reg(c, k);
+        if (a.index == NO_INDEX) {
+            x64_movsd_load(&c->a, x, a.base, a.disp);
+        }
+        else {
+            x64_lea(&c->a, R11, a.base, a.index, a.scale, a.disp);
+            x64_movsd_load(&c->a, x, R11, 0);
+        }
+        def_done(c, k, x);
+        return;
+    }
+    int dst = def_reg(c, k);
+    x64_load(&c->a, dst, a.base, a.index, a.scale, a.disp, a.width, 0);
+    def_done(c, k, dst);
+}
+
+static void
+lower_mem_store(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    (void)k;
+    const _PyTraceRef *args = _PyTraceIR_Operands(c->ir, ins);
+    _PyTraceRef base_ref = args[0];
+    _PyTraceRef value = args[1];
+    int width = mem_op_width(ins->op);
+    address a = raw_mem_address(c, base_ref, ins->imm, width);
+    if (c->ir->ins[value].rep == _PyTRACE_REP_F64) {
+        assert(width == 8);
+        int x = use_xmm(c, value, XMM_SCRATCH_A);
+        if (a.index == NO_INDEX) {
+            x64_movsd_store(&c->a, x, a.base, a.disp);
+        }
+        else {
+            x64_lea(&c->a, R10, a.base, a.index, a.scale, a.disp);
+            x64_movsd_store(&c->a, x, R10, 0);
+        }
+        return;
+    }
+    if (a.index == R11) {
+        x64_lea(&c->a, R10, a.base, a.index, a.scale, a.disp);
+        a.base = R10;
+        a.index = NO_INDEX;
+        a.scale = 1;
+        a.disp = 0;
+    }
+    int32_t imm;
+    if (const_imm32(c, value, &imm)) {
+        x64_store_imm32(&c->a, imm, a.base, a.index, a.scale, a.disp, a.width);
+        return;
+    }
+    int rv = use_gpr(c, value, R11);
+    x64_store(&c->a, rv, a.base, a.index, a.scale, a.disp, a.width);
 }
 
 static void
@@ -838,13 +936,13 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
         return;
     }
     int e = -1;
-    if (!c->method_jit) {
+    if (ins->snap != _PyTRACE_NO_SNAP) {
         e = _PyTraceCodegen_NewExit(c, ins->snap);
         if (c->a.failed) {
             return;
         }
     }
-    uint8_t nodrain = (c->method_jit && ins->imm == _PyTRACE_CLOSE_NODRAIN) ? 1 : 0;
+    uint8_t nodrain = (ins->imm == _PyTRACE_CLOSE_NODRAIN) ? 1 : 0;
     lower_ref_dec(c, v, e, nodrain);
 }
 
@@ -958,17 +1056,6 @@ static void
 lower_slot(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
     int64_t size = _PyTraceV_trace_Slot_in(c->ir, ins).size;
-    if (c->method_jit && size == 0) {
-        if (is_folded_tpl_slot(c, k)) {
-            return;
-        }
-        int dst = def_reg(c, k);
-        int32_t base = (int32_t)c->tpl_off -
-            (int32_t)_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values].offset;
-        x64_lea(&c->a, dst, RSP, NO_INDEX, 1, base);
-        def_done(c, k, dst);
-        return;
-    }
     int32_t at = (int32_t)(c->slots_off + c->slot_next);
     c->slot_next += (uint32_t)_Py_SIZE_ROUND_UP(size, 16);
     assert(c->slot_next <= c->slots_size);
@@ -979,6 +1066,40 @@ lower_slot(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     int dst = def_reg(c, k);
     x64_lea(&c->a, dst, RSP, NO_INDEX, 1, at);
     def_done(c, k, dst);
+}
+
+static void
+lower_tpl_load(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    int64_t slot = _PyTraceV_trace_TplLoad_in(c->ir, ins).slot;
+    int32_t disp = (int32_t)(c->tpl_off + 8 * slot);
+    if (ins->rep == _PyTRACE_REP_F64) {
+        int x = def_reg(c, k);
+        x64_movsd_load(&c->a, x, RSP, disp);
+        def_done(c, k, x);
+        return;
+    }
+    int dst = def_reg(c, k);
+    x64_load(&c->a, dst, RSP, NO_INDEX, 1, disp, 8, 0);
+    def_done(c, k, dst);
+}
+
+static void
+lower_tpl_store(_PyTraceCodegen *c, const _PyTraceIns *ins)
+{
+    _PyTraceV_trace_TplStore v = _PyTraceV_trace_TplStore_in(c->ir, ins);
+    int32_t disp = (int32_t)(c->tpl_off + 8 * v.slot);
+    if (c->ir->ins[v.value].rep == _PyTRACE_REP_F64) {
+        int x = use_xmm(c, v.value, XMM_SCRATCH_A);
+        x64_movsd_store(&c->a, x, RSP, disp);
+        return;
+    }
+    int32_t imm;
+    if (const_imm32(c, v.value, &imm)) {
+        x64_store_imm32(&c->a, imm, RSP, NO_INDEX, 1, disp, 8);
+        return;
+    }
+    x64_store(&c->a, use_gpr(c, v.value, R11), RSP, NO_INDEX, 1, disp, 8);
 }
 
 /* Compare whether word v is an inline float without any 64-bit immediate:
@@ -1712,6 +1833,12 @@ lower_trace(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         case _PyTRACE_OP_trace_Slot:
             lower_slot(c, k, ins);
             return;
+        case _PyTRACE_OP_trace_TplLoad:
+            lower_tpl_load(c, k, ins);
+            return;
+        case _PyTRACE_OP_trace_TplStore:
+            lower_tpl_store(c, ins);
+            return;
         case _PyTRACE_OP_trace_Thread:
         case _PyTRACE_OP_trace_Frame: {
             int pinned = ins->op == _PyTRACE_OP_trace_Thread
@@ -1866,6 +1993,18 @@ lower_memory(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         case _PyTRACE_OP_obj_StoreField:
         case _PyTRACE_OP_obj_InitField:
             lower_store_field(c, k, ins);
+            return;
+        case _PyTRACE_OP_mem_Load8:
+        case _PyTRACE_OP_mem_Load16:
+        case _PyTRACE_OP_mem_Load32:
+        case _PyTRACE_OP_mem_Load64:
+            lower_mem_load(c, k, ins);
+            return;
+        case _PyTRACE_OP_mem_Store8:
+        case _PyTRACE_OP_mem_Store16:
+        case _PyTRACE_OP_mem_Store32:
+        case _PyTRACE_OP_mem_Store64:
+            lower_mem_store(c, k, ins);
             return;
         case _PyTRACE_OP_list_PlaceItem: {
             /* The item into the element at i of the list's array, past the

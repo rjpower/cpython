@@ -176,6 +176,19 @@ BUILTIN_OPS = (
             frozenset({Effect.writes}), imm="at"),
     TraceOp(rop_layouts.INIT_FIELD, (Rep.PTR, A), ("obj", "value"), Rep.NONE,
             frozenset({Effect.writes}), imm="at"),
+    # Raw typed memory accesses: base pointer + signed byte offset
+    TraceOp("mem.Load8", (Rep.PTR,), ("base",), Rep.I64, frozenset({Effect.reads}), imm="offset"),
+    TraceOp("mem.Load16", (Rep.PTR,), ("base",), Rep.I64, frozenset({Effect.reads}), imm="offset"),
+    TraceOp("mem.Load32", (Rep.PTR,), ("base",), Rep.I64, frozenset({Effect.reads}), imm="offset"),
+    TraceOp("mem.Load64", (Rep.PTR,), ("base",), A, frozenset({Effect.reads}), imm="offset"),
+    TraceOp("mem.Store8", (Rep.PTR, Rep.I64), ("base", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="offset"),
+    TraceOp("mem.Store16", (Rep.PTR, Rep.I64), ("base", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="offset"),
+    TraceOp("mem.Store32", (Rep.PTR, Rep.I64), ("base", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="offset"),
+    TraceOp("mem.Store64", (Rep.PTR, A), ("base", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="offset"),
     TraceOp("obj.AddressAt", (Rep.PTR, A), ("obj", "offset"), Rep.PTR),
     TraceOp("own.Dup", (Rep.WORD,), ("value",), Rep.WORD),
     TraceOp("own.Close", (Rep.WORD,), ("value",), Rep.NONE, frozenset({Effect.releases})),
@@ -212,6 +225,9 @@ TRACE_OPS = (
     # size bytes of the trace's machine frame, zeroed here: a struct that a
     # row's C function reads or writes (the module docstring)
     TraceOp("trace.Slot", (), (), Rep.PTR, imm="size"),
+    # Method-JIT stack spill slots at [rsp + tpl_off + 8 * slot]
+    TraceOp("trace.TplLoad", (), (), A, frozenset({Effect.reads}), imm="slot"),
+    TraceOp("trace.TplStore", (A,), ("value",), Rep.NONE, frozenset({Effect.writes}), imm="slot"),
     TraceOp("trace.Arg", (), (), A, test_only=True, imm="index"),
     TraceOp("trace.Result", (A,), ("value",), Rep.NONE, test_only=True, imm="index"),
     TraceOp("trace.Return", (), (), Rep.NONE, test_only=True),

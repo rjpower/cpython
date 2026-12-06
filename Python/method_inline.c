@@ -1191,10 +1191,10 @@ inl_emit_inline_shape_guard(MJBlockEmit *be, _PyTraceRef o_ref, _PyTraceRef tp,
 }
 
 /* Shared snapshotted PolyShape probe: matches type_version, selects want_shape
- * and offset (with optional bias), and guards InlineValues.shape == want_shape. */
+ * and byte offset, and guards InlineValues.shape == want_shape. */
 static int
 inl_emit_poly_shape_probe(MJBlockEmit *be, _PyTraceRef o_ref,
-                          const MJPolySnap *ps, int64_t off_bias,
+                          const MJPolySnap *ps,
                           int32_t fallback_bid,
                           _PyTraceRef *out_ver, _PyTraceRef *out_want_shape,
                           _PyTraceRef *out_slot_off)
@@ -1207,7 +1207,7 @@ inl_emit_poly_shape_probe(MJBlockEmit *be, _PyTraceRef o_ref,
     int64_t shapes[FB_POLY_SIZE], offs[FB_POLY_SIZE];
     for (int i = 0; i < ps->count; i++) {
         shapes[i] = (int64_t)ps->shape[i];
-        offs[i] = (int64_t)ps->offset[i] + off_bias;
+        offs[i] = (int64_t)ps->offset[i];
     }
     _PyTraceRef want_shape = inl_emit_poly_select(be, zero, m, ps->count, _PyTRACE_REP_I64, shapes);
     _PyTraceRef slot_off = inl_emit_poly_select(be, zero, m, ps->count, _PyTRACE_REP_I64, offs);
@@ -1245,7 +1245,7 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
 
     if (is_shape) {
         _PyTraceRef ver, want_shape, slot_off;
-        if (inl_emit_poly_shape_probe(be, o_ref, &ps, 0, iwc->ic->fallback_bid,
+        if (inl_emit_poly_shape_probe(be, o_ref, &ps, iwc->ic->fallback_bid,
                                       &ver, &want_shape, &slot_off) < 0) {
             return -1;
         }
@@ -1783,21 +1783,11 @@ inl_emit_attr_shape_guard(MJInlineCtx *ic, MJBlockEmit *be, _PyTraceRef obj_word
         return -1;
     }
 
-    /* afb->offset is a byte offset from obj to the PyValue slot.
-     * Compute slot_base = obj + (offset - offsetof(PyDictValues, values))
-     * so InlineValues.values[0] addresses *(PyValue *)((char *)obj + offset). */
-    int64_t base_off = (int64_t)offset -
-        (int64_t)_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values].offset;
+    /* afb->offset is the byte offset from obj to the PyValue slot. */
     _PyTraceRef slot_base = _PyMethodJit_BeEmitBinop(
         be, _PyTRACE_OP_obj_AddressAt, _PyTRACE_REP_PTR,
-        obj, _PyMethodJit_BeConst(be, _PyTRACE_REP_I64, base_off));
-    _PyTraceRef la[1] = {slot_base};
-    _PyTraceIns li = {
-        .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_WORD, .nargs = 1,
-        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
-        .field = _PyTRACE_FIELD_InlineValues_values, .imm = 0,
-    };
-    _PyTraceRef cur_v = _PyMethodJit_BeEmit(be, &li, la);
+        obj, _PyMethodJit_BeConst(be, _PyTRACE_REP_I64, (int64_t)offset));
+    _PyTraceRef cur_v = _PyMethodJit_BeLoadAtOff(be, slot_base, 0, _PyTRACE_REP_WORD);
     _PyTraceRef pres = _PyMethodJit_BeEmitUnary(be, _PyTRACE_OP_val_Present,
                                                 _PyTRACE_REP_BOOL, cur_v);
     if (_PyMethodJit_BeEmitGuard(be, pres, ic->fallback_bid) < 0) return -1;
@@ -1813,21 +1803,14 @@ inl_emit_attr_polyshape_guard(MJInlineCtx *ic, MJBlockEmit *be, _PyTraceRef obj_
 {
     _PyTraceRef obj;
     if (inl_guard_as_object(be, obj_word, ic->fallback_bid, &obj) < 0) return -1;
-    int64_t iv_vals_off = (int64_t)_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values].offset;
     _PyTraceRef byte_off;
-    if (inl_emit_poly_shape_probe(be, obj, ps, -iv_vals_off, ic->fallback_bid,
+    if (inl_emit_poly_shape_probe(be, obj, ps, ic->fallback_bid,
                                   NULL, NULL, &byte_off) < 0) {
         return -1;
     }
 
     _PyTraceRef slot_base = _PyMethodJit_BeEmitBinop(be, _PyTRACE_OP_obj_AddressAt, _PyTRACE_REP_PTR, obj, byte_off);
-    _PyTraceRef la[1] = {slot_base};
-    _PyTraceIns li = {
-        .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_WORD, .nargs = 1,
-        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
-        .field = _PyTRACE_FIELD_InlineValues_values, .imm = 0,
-    };
-    _PyTraceRef cur_v = _PyMethodJit_BeEmit(be, &li, la);
+    _PyTraceRef cur_v = _PyMethodJit_BeLoadAtOff(be, slot_base, 0, _PyTRACE_REP_WORD);
     _PyTraceRef pres = _PyMethodJit_BeEmitUnary(be, _PyTRACE_OP_val_Present,
                                                 _PyTRACE_REP_BOOL, cur_v);
     if (_PyMethodJit_BeEmitGuard(be, pres, ic->fallback_bid) < 0) return -1;
@@ -2126,23 +2109,11 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
                 _PyTraceRef old_to_close[MJ_INLINE_MAX_WRITES];
                 for (int wi = 0; wi < plan->nwrites; wi++) {
                     _PyTraceRef nv = _PyMethodJit_BeDup(pbe, wr_val[wi]);
-                    _PyTraceRef la[1] = {wr_sbase[wi]};
-                    _PyTraceIns li = {
-                        .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_WORD, .nargs = 1,
-                        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
-                        .field = _PyTRACE_FIELD_InlineValues_values, .imm = 0,
-                    };
-                    old_to_close[wi] = _PyMethodJit_BeEmit(pbe, &li, la);
-                    _PyMethodJit_BeInitField(pbe, wr_sbase[wi], _PyTRACE_FIELD_InlineValues_values, 0, nv);
+                    old_to_close[wi] = _PyMethodJit_BeLoadAtOff(pbe, wr_sbase[wi], 0, _PyTRACE_REP_WORD);
+                    _PyMethodJit_BeStoreAtOff(pbe, wr_sbase[wi], 0, nv);
                 }
                 if (plan->trailing_get_w >= 0) {
-                    _PyTraceRef la[1] = {tg_sbase};
-                    _PyTraceIns li = {
-                        .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_WORD, .nargs = 1,
-                        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
-                        .field = _PyTRACE_FIELD_InlineValues_values, .imm = 0,
-                    };
-                    _PyTraceRef tv = _PyMethodJit_BeEmit(pbe, &li, la);
+                    _PyTraceRef tv = _PyMethodJit_BeLoadAtOff(pbe, tg_sbase, 0, _PyTRACE_REP_WORD);
                     inl_write_vslot(ic, pbe, plan->trailing_dst, tv);
                 }
                 _PyTraceRef ret_v = inl_read_vslot(ic, pbe, plan->commit_ret_slot);

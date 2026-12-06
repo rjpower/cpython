@@ -241,7 +241,6 @@ typedef struct {
     int32_t bid;
     _PyTraceRef thread;
     _PyTraceRef frame;
-    _PyTraceRef tpl_base;
     MJFramePhase frame_phase;
     uint32_t py_word;
     MJEbbState *ebb;
@@ -307,6 +306,8 @@ extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyTraceRef obj, uint16_t 
                                      int64_t imm, _PyTraceRef val);
 extern _PyTraceRef _PyMethodJit_BeLoadAtOff(MJBlockEmit *be, _PyTraceRef base_ptr,
                                             int64_t byte_off, uint8_t rep);
+extern void _PyMethodJit_BeStoreAtOff(MJBlockEmit *be, _PyTraceRef base_ptr,
+                                      int64_t byte_off, _PyTraceRef val);
 extern int32_t _PyMethodJit_TargetWordBlock(MJMethod *m, uint32_t target_w);
 #ifdef Py_TRACE_TEMPLATE_H
 extern void _PyMethodJit_ComputePureMiss(const _PyTraceTpl *t,

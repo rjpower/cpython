@@ -184,9 +184,7 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op)
 
 /* frame.Publish {d[] = %v} of a Span<O>: element by element, as
  * _PyRop_PublishItems, the home's old value is read, then the home is
- * written with item i, a count of its own.  Item i is word i of the items
- * that the span's row returned: InlineValues.values[i] of the struct that
- * starts offsetof(values) before them (the slot views' form). */
+ * written with item i, a count of its own. */
 int
 _PyTraceExpand_PublishItems(compiler *c, const _PyTraceTplOp *op)
 {
@@ -194,10 +192,6 @@ _PyTraceExpand_PublishItems(compiler *c, const _PyTraceTplOp *op)
     if (failed(c)) {
         return -1;
     }
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
-    _PyTraceRef offset = konst(c, _PyTRACE_REP_I64, -(int64_t)f->offset);
-    _PyTraceRef base = emit_node(c, _PyTraceB_obj_AddressAt(items, offset), _PyTRACE_REP_PTR,
-                                 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     int n = (int)c->w.opd[op->aux];
     for (int i = 0; i < n; i++) {
         int slot = span_slot(c, op->aux, i);
@@ -214,9 +208,8 @@ _PyTraceExpand_PublishItems(compiler *c, const _PyTraceTplOp *op)
         c->w.items_old[c->w.nitems_old++] = old;
         pending_add(c, old);
         _PyTraceRef item = emit_node(
-            c, _PyTraceB_obj_LoadField(base, _PyTRACE_NO_REF,
-                                       _PyTRACE_FIELD_InlineValues_values, i),
-            _PyTRACE_REP_WORD, _PyTRACE_OWN_BORROWED, base, _PyTRACE_NO_SNAP);
+            c, _PyTraceB_mem_Load64(items, (int64_t)((size_t)i * sizeof(PyValue))),
+            _PyTRACE_REP_WORD, _PyTRACE_OWN_BORROWED, items, _PyTRACE_NO_SNAP);
         _PyTraceRef dup = emit_node(c, _PyTraceB_own_Dup(item), _PyTRACE_REP_WORD,
                                     _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         if (failed(c)) {
@@ -519,10 +512,6 @@ _PyTraceExpand_SpanBuild(compiler *c)
         vals_ptr = emit_node(c, _PyTraceB_trace_Slot((uint16_t)(n * sizeof(PyValue))),
                              _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
                              _PyTRACE_NO_SNAP);
-        const _PyTraceFieldInfo *f = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
-        _PyTraceRef offset = konst(c, _PyTRACE_REP_I64, -(int64_t)f->offset);
-        _PyTraceRef base = emit_node(c, _PyTraceB_obj_AddressAt(vals_ptr, offset),
-                                     _PyTRACE_REP_PTR, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
@@ -532,9 +521,10 @@ _PyTraceExpand_SpanBuild(compiler *c)
             if (r == _PyTRACE_NO_REF) {
                 return -1;
             }
-            emit_node(c, _PyTraceB_obj_InitField(base, _PyTRACE_NO_REF, r,
-                                                 _PyTRACE_FIELD_InlineValues_values, i),
-                      _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            emit_node(c, _PyTraceB_mem_Store64(vals_ptr, r,
+                                               (int64_t)((size_t)i * sizeof(PyValue))),
+                      _PyTRACE_REP_NONE, _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF,
+                      _PyTRACE_NO_SNAP);
             pending_remove(c, r);
             if (failed(c)) {
                 return -1;

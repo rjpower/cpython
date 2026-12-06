@@ -451,7 +451,9 @@ _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts)
     for (uint32_t k = 0; k < ir->nins; k++) {
         uint16_t op = ir->ins[k].op;
         counts->guards += op == _PyTRACE_OP_trace_Guard || _PyTrace_Ops[op].ncases > 1;
-        counts->loads += op == _PyTRACE_OP_obj_LoadField;
+        counts->loads += op == _PyTRACE_OP_obj_LoadField ||
+                         op == _PyTRACE_OP_mem_Load8 || op == _PyTRACE_OP_mem_Load16 ||
+                         op == _PyTRACE_OP_mem_Load32 || op == _PyTRACE_OP_mem_Load64;
         counts->refcounts += op == _PyTRACE_OP_own_Dup || op == _PyTRACE_OP_own_Close;
     }
 }
@@ -480,6 +482,11 @@ _PyTraceIR_WriteInsEx(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *fact
         }
     }
     if ((ins->op == _PyTRACE_OP_trace_Const || info->ncases > 1 ||
+         ins->op == _PyTRACE_OP_trace_TplLoad || ins->op == _PyTRACE_OP_trace_TplStore ||
+         ins->op == _PyTRACE_OP_mem_Load8 || ins->op == _PyTRACE_OP_mem_Load16 ||
+         ins->op == _PyTRACE_OP_mem_Load32 || ins->op == _PyTRACE_OP_mem_Load64 ||
+         ins->op == _PyTRACE_OP_mem_Store8 || ins->op == _PyTRACE_OP_mem_Store16 ||
+         ins->op == _PyTRACE_OP_mem_Store32 || ins->op == _PyTRACE_OP_mem_Store64 ||
          (ins->imm != 0 && ins->op != _PyTRACE_OP_trace_Guard)) &&
         fprintf(out, " #%lld", (long long)ins->imm) < 0) {
         return -1;

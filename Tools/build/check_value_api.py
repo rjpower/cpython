@@ -228,6 +228,7 @@ ENCODING_FILES = (
     # The tracing JIT's emitter, which emits them as well, and its exits,
     # which box values into homes; and the out-of-line copies of the rows it
     # calls, which return words as integers.
+    "Python/method_x64.c",
     "Python/trace_x64.c",
     "Python/trace_x64_",
     "Python/trace_exit.c",

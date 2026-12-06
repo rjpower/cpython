@@ -8,7 +8,7 @@
 #include "pycore_ir_metadata.h"     // _PyIR_HandlerName, IR_NUM_HANDLERS
 #include "pycore_jit_log.h"
 #include "pycore_pystate.h"         // _PyThreadState_GET()
-#include "pycore_trace_ir.h"        // _PyTRACE_NO_REF
+#include "pycore_jit_ir.h"        // _PyJIT_NO_REF
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -520,7 +520,7 @@ format_to_writer(log_writer *w, const char *fmt, va_list ap)
         }
         if (length == LEN_NONE && conv == 'R') {
             unsigned ref = va_arg(ap, unsigned);
-            if (ref == _PyTRACE_NO_REF) {
+            if (ref == _PyJIT_NO_REF) {
                 log_write_str(w, "none");
             }
             else {

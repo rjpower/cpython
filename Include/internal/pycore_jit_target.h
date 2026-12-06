@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_TRACE_TARGET_H
-#define Py_INTERNAL_TRACE_TARGET_H
+#ifndef Py_INTERNAL_JIT_TARGET_H
+#define Py_INTERNAL_JIT_TARGET_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -10,8 +10,8 @@ extern "C" {
 
 #include "pycore_honesty.h"         // Py_HONESTY_SCOPES
 #include "pycore_jit_asm.h"         // _PyJitAsm, _PyJitFixup, _PyJitCfiRow
-#include "pycore_trace.h"           // _PyTraceLoc, _PyCompiledTrace
-#include "pycore_trace_facts.h"     // _PyTraceFacts
+#include "pycore_trace.h"           // _PyJitLoc, _PyCompiledTrace
+#include "pycore_jit_facts.h"     // _PyJitFacts
 
 /* The trace backend's target interface (pyjit/design/
    externs-and-call-backend.md 2).
@@ -68,17 +68,17 @@ enum {
 };
 
 enum {
-    _PyTRACE_CON_PHIS = 1,  // writes the loop's phis (their registers)
-    _PyTRACE_CON_CALL = 2,  // makes a C call in this build: writes what the C
+    _PyJIT_CON_PHIS = 1,  // writes the loop's phis (their registers)
+    _PyJIT_CON_CALL = 2,  // makes a C call in this build: writes what the C
                             // convention does not preserve
-    _PyTRACE_CON_LEAVES = 4,    // leaves the trace (its epilogue restores the
+    _PyJIT_CON_LEAVES = 4,    // leaves the trace (its epilogue restores the
                                 // registers the entry preserves)
-    _PyTRACE_CON_FUSES = 8, // a flag result may fuse into the guard that
+    _PyJIT_CON_FUSES = 8, // a flag result may fuse into the guard that
                             // follows (test_done)
 };
 
 /* What the lowering of a MACHINE op needs of the allocator, declared for
- * every target (lib/machine.rop; _PyTrace_Machine).  A build with assertions
+ * every target (lib/machine.rop; _PyJit_Machine).  A build with assertions
  * checks every lowering against its row: the registers it writes are its
  * result's, the target's scratch registers and the target row's clobbers. */
 typedef struct {
@@ -87,10 +87,10 @@ typedef struct {
                             // operand 0's interval ends at the op (an op with
                             // no exit, which writes its result after it has
                             // read its operands)
-    uint8_t flags;          // _PyTRACE_CON_*
-} _PyTraceMachineRow;
+    uint8_t flags;          // _PyJIT_CON_*
+} _PyJitMachineRow;
 
-extern const _PyTraceMachineRow _PyTrace_Machine[_PyTRACE_OP_COUNT];
+extern const _PyJitMachineRow _PyJit_Machine[_PyJIT_OP_COUNT];
 
 /* A calling convention */
 typedef struct {
@@ -107,7 +107,7 @@ typedef struct {
  * eightbyte of a struct in registers, or a struct's words in the outgoing
  * area */
 typedef struct {
-    _PyTraceLoc at;         // a register, or _PyTRACE_LOC_ARG: the outgoing
+    _PyJitLoc at;         // a register, or _PyJIT_LOC_ARG: the outgoing
                             // slot at [sp + 8 * at.spill]; a result in
                             // memory: none, word `word` of the result
     uint8_t cls;            // a register's class
@@ -157,8 +157,8 @@ typedef struct {
     int back;               // where it goes back to
     uint8_t reg;            // the object
     int exit;               // the exit taken when the finalizer queue has entries
-    uint8_t nodrain;        // own.Close with _PyTRACE_CLOSE_NODRAIN (method JIT)
-} _PyTraceColdClose;
+    uint8_t nodrain;        // own.Close with _PyJIT_CLOSE_NODRAIN (method JIT)
+} _PyJitColdClose;
 
 /* An exit: one per guard, fused guard, close and trace.Exit, with the
  * instruction that takes it */
@@ -170,12 +170,12 @@ typedef struct {
     /* A call's exit to a continuation that reads what it returned: the op
      * called and where each part it left is (_PyTRACE_PART_*) */
     uint16_t call_op;
-    _PyTraceLoc parts[_PyTRACE_NPARTS];
+    _PyJitLoc parts[_PyTRACE_NPARTS];
 } _PyTraceExitSite;
 
 /* One move of a parallel move, of a value of class cls */
 typedef struct {
-    _PyTraceLoc dst, src;
+    _PyJitLoc dst, src;
     uint8_t cls;
 } _PyTraceMove;
 
@@ -195,7 +195,7 @@ typedef struct {
  *
  * Above it are the registers the entry's convention preserves, which the
  * prologue saves.  The _PyTRACE_FRAME_* offsets are from OUT
- * (_PyTraceCodegen_FrameDisp). */
+ * (_PyJitCodegen_FrameDisp). */
 #define _PyTRACE_FRAME_TSTATE 0
 #define _PyTRACE_FRAME_FRAME 8
 #define _PyTRACE_FRAME_EXIT 16
@@ -207,31 +207,31 @@ typedef struct {
  * lowering at start; a definition's hold is where the value is computed,
  * then stored. */
 typedef struct {
-    _PyTraceRef value;
+    _PyJitRef value;
     uint32_t start, end;
     int8_t reg;             // -1: none (its uses read the slot)
     uint8_t def;
 } _PyTraceHold;
 
-typedef struct _PyTraceCodegen {
+typedef struct _PyJitCodegen {
     /* Pure assembler state (code buffer, labels, fixups, CFI, errors, cache) */
     _PyJitAsm a;
-    const _PyTraceIR *ir;
+    const _PyJitIR *ir;
     int kernel;
     int stress;
-    _PyTraceColdClose *colds;
+    _PyJitColdClose *colds;
     int ncolds, colds_cap;
     /* Allocation (Python/trace_alloc.c).  loc is each value's location for
      * its whole interval, which exits read; cur is where the lowering
      * reads it now: a hold's register inside a hold, else loc. */
-    _PyTraceLoc *loc;
-    _PyTraceLoc *cur;
+    _PyJitLoc *loc;
+    _PyJitLoc *cur;
     _PyTraceHold *holds;
     uint32_t nholds;
     uint32_t next_hold;     // the lowering's next hold by start
     uint32_t *live;         // the lowering's holds with a register
     int nlive;
-    /* The constants (_PyTRACE_LOC_CONST) and the labels of those a lowering
+    /* The constants (_PyJIT_LOC_CONST) and the labels of those a lowering
      * reads from memory (-1: none) */
     uint64_t *consts;
     int *const_label;
@@ -253,7 +253,7 @@ typedef struct _PyTraceCodegen {
     uint32_t slots_off, slots_size, slot_next;
     int frame_too_large;
     /* A compare whose flags the next instruction's guard or CFG branch reads */
-    _PyTraceRef fused_value;
+    _PyJitRef fused_value;
     int fused_cc;
     /* Linear-trace vs CFG lowering controls: has_facts enables queries into
      * c->facts; linear_fuse enables compare+trace.Guard fusion across k and
@@ -262,7 +262,7 @@ typedef struct _PyTraceCodegen {
     uint8_t has_facts;
     uint8_t linear_fuse;
     uint8_t method_jit;
-    _PyTraceRef fuse_want;
+    _PyJitRef fuse_want;
     /* Method-JIT cross-block template value array offset from rsp (adjusted by
      * -offsetof(PyDictValues, values) for InlineValues.values indexing) */
     uint32_t tpl_off;
@@ -277,9 +277,9 @@ typedef struct _PyTraceCodegen {
     char *pool, *pool_end;
     int max_exits;
     /* What is known of each value, and the instruction being lowered */
-    _PyTraceFacts facts;
+    _PyJitFacts facts;
     uint32_t at;
-} _PyTraceCodegen;
+} _PyJitCodegen;
 
 #define _PyTRACE_FAIL(c, ...) \
     do { _PyJitAsm_Error(&(c)->a, __VA_ARGS__); return; } while (0)
@@ -289,7 +289,7 @@ static inline int
 _PyTrace_OpRefDebugCalls(uint16_t op)
 {
 #ifdef Py_REF_DEBUG
-    return op == _PyTRACE_OP_own_Dup || op == _PyTRACE_OP_own_Close;
+    return op == _PyJIT_OP_own_Dup || op == _PyJIT_OP_own_Close;
 #else
     (void)op;
     return 0;
@@ -298,36 +298,36 @@ _PyTrace_OpRefDebugCalls(uint16_t op)
 
 /* A new exit site, at the instruction being lowered, that restores
  * snapshot snap; its number, or 0 after an error */
-extern int _PyTraceCodegen_NewExit(_PyTraceCodegen *c, uint16_t snap);
+extern int _PyJitCodegen_NewExit(_PyJitCodegen *c, uint16_t snap);
 /* Whether snap is a continuation that reads what its call returned */
-extern int _PyTraceCodegen_ReturnedCont(const _PyTraceIR *ir, uint16_t snap);
+extern int _PyJitCodegen_ReturnedCont(const _PyJitIR *ir, uint16_t snap);
 /* The moves into the loop's phis at its entry or its backedge */
-extern void _PyTraceCodegen_MovesToPhis(_PyTraceCodegen *c, int backedge);
+extern void _PyJitCodegen_MovesToPhis(_PyJitCodegen *c, int backedge);
 /* The convention the trace's entry is called in: C for a kernel */
-extern const _PyTraceAbi *_PyTraceCodegen_EntryAbi(const _PyTraceCodegen *c);
+extern const _PyTraceAbi *_PyJitCodegen_EntryAbi(const _PyJitCodegen *c);
 /* Lower one instruction (CALL or MACHINE, with debug write checks) */
-extern void _PyTraceCodegen_Lower(_PyTraceCodegen *c, _PyTraceRef k);
+extern void _PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k);
 
 /* Query linear-trace facts when populated; a CFG driver with has_facts == 0
  * gets conservative answers without dereferencing c->facts. */
 static inline int
-_PyTraceCodegen_FactHas(const _PyTraceCodegen *c, _PyTraceRef v, uint32_t bit)
+_PyJitCodegen_FactHas(const _PyJitCodegen *c, _PyJitRef v, uint32_t bit)
 {
-    return c->has_facts && _PyTraceFacts_Has(&c->facts, v, bit, c->at);
+    return c->has_facts && _PyJitFacts_Has(&c->facts, v, bit, c->at);
 }
 
 static inline int
-_PyTraceCodegen_Uncounted(const _PyTraceCodegen *c, _PyTraceRef v)
+_PyJitCodegen_Uncounted(const _PyJitCodegen *c, _PyJitRef v)
 {
-    return c->has_facts ? _PyTraceFacts_Uncounted(&c->facts, v, c->at)
-                        : (c->ir->ins[v].rep != _PyTRACE_REP_WORD);
+    return c->has_facts ? _PyJitFacts_Uncounted(&c->facts, v, c->at)
+                        : (c->ir->ins[v].rep != _PyJIT_REP_WORD);
 }
 
 /* Whether a flag-producing instruction k may leave its result in CPU flags
  * for the immediately following guard (linear_fuse) or CFG branch
  * (fuse_want == k) instead of materializing a Bool. */
 static inline int
-_PyTraceCodegen_CanFuseCmp(const _PyTraceCodegen *c, uint32_t k)
+_PyJitCodegen_CanFuseCmp(const _PyJitCodegen *c, uint32_t k)
 {
     if (_PyTrace_IsStress(c->stress)) {
         return 0;
@@ -338,20 +338,20 @@ _PyTraceCodegen_CanFuseCmp(const _PyTraceCodegen *c, uint32_t k)
     if (!c->linear_fuse) {
         return 0;
     }
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     return c->uses != NULL && c->uses[k] == 1 && k + 1 < ir->nins &&
-           ir->ins[k + 1].op == _PyTRACE_OP_trace_Guard &&
-           _PyTraceV_trace_Guard_of(ir, k + 1).cond == k;
+           ir->ins[k + 1].op == _PyJIT_OP_trace_Guard &&
+           _PyJitV_trace_Guard_of(ir, k + 1).cond == k;
 }
 
 static inline int
-_PyTraceCodegen_PinnedThread(const _PyTraceCodegen *c)
+_PyJitCodegen_PinnedThread(const _PyJitCodegen *c)
 {
     return (int)c->pinned_thread - 1;
 }
 
 static inline int
-_PyTraceCodegen_PinnedFrame(const _PyTraceCodegen *c)
+_PyJitCodegen_PinnedFrame(const _PyJitCodegen *c)
 {
     return (int)c->pinned_frame - 1;
 }
@@ -359,53 +359,53 @@ _PyTraceCodegen_PinnedFrame(const _PyTraceCodegen *c)
 /* The offset from the stack pointer of the frame's word at offset at
  * (_PyTRACE_FRAME_*) */
 static inline int32_t
-_PyTraceCodegen_FrameDisp(const _PyTraceCodegen *c, int32_t at)
+_PyJitCodegen_FrameDisp(const _PyJitCodegen *c, int32_t at)
 {
     return (int32_t)c->out_bytes + at;
 }
 
 static inline int32_t
-_PyTraceCodegen_SpillDisp(const _PyTraceCodegen *c, uint32_t slot)
+_PyJitCodegen_SpillDisp(const _PyJitCodegen *c, uint32_t slot)
 {
-    return _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_SPILLS + 8 * (int32_t)slot);
+    return _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_SPILLS + 8 * (int32_t)slot);
 }
 
 /* Word `word` of the result area, as a location: a spill location past the
  * spill slots, which an exit reads as it reads a spill */
-static inline _PyTraceLoc
-_PyTraceCodegen_AreaLoc(const _PyTraceCodegen *c, int word)
+static inline _PyJitLoc
+_PyJitCodegen_AreaLoc(const _PyJitCodegen *c, int word)
 {
-    uint32_t base = (c->area_off - (uint32_t)_PyTraceCodegen_SpillDisp(c, 0)) / 8;
-    return (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, (uint16_t)(base + (uint32_t)word)};
+    uint32_t base = (c->area_off - (uint32_t)_PyJitCodegen_SpillDisp(c, 0)) / 8;
+    return (_PyJitLoc){_PyJIT_LOC_SPILL, 0, (uint16_t)(base + (uint32_t)word)};
 }
 
 static inline int
-_PyTraceCodegen_HasResult(const _PyTraceIns *ins)
+_PyJitCodegen_HasResult(const _PyJitIns *ins)
 {
-    return ins->rep != _PyTRACE_REP_NONE;
+    return ins->rep != _PyJIT_REP_NONE;
 }
 
 static inline int
-_PyTraceCodegen_Class(const _PyTraceIR *ir, _PyTraceRef v)
+_PyJitCodegen_Class(const _PyJitIR *ir, _PyJitRef v)
 {
-    return ir->ins[v].rep == _PyTRACE_REP_F64 ? _PyTRACE_FPR : _PyTRACE_GPR;
+    return ir->ins[v].rep == _PyJIT_REP_F64 ? _PyTRACE_FPR : _PyTRACE_GPR;
 }
 
-static inline _PyTraceLoc
-_PyTraceLoc_Reg(int cls, int reg)
+static inline _PyJitLoc
+_PyJitLoc_Reg(int cls, int reg)
 {
-    return (_PyTraceLoc){cls == _PyTRACE_FPR ? _PyTRACE_LOC_FPR : _PyTRACE_LOC_GPR,
+    return (_PyJitLoc){cls == _PyTRACE_FPR ? _PyJIT_LOC_FPR : _PyJIT_LOC_GPR,
                          (uint8_t)reg, 0};
 }
 
 static inline int
-_PyTraceLoc_Equal(_PyTraceLoc a, _PyTraceLoc b)
+_PyJitLoc_Equal(_PyJitLoc a, _PyJitLoc b)
 {
     if (a.where != b.where) {
         return 0;
     }
-    if (a.where == _PyTRACE_LOC_SPILL || a.where == _PyTRACE_LOC_ARG ||
-        a.where == _PyTRACE_LOC_CONST) {
+    if (a.where == _PyJIT_LOC_SPILL || a.where == _PyJIT_LOC_ARG ||
+        a.where == _PyJIT_LOC_CONST) {
         return a.spill == b.spill;
     }
     return a.reg == b.reg;
@@ -423,7 +423,7 @@ typedef enum {
 
 typedef struct {
     uint8_t kind;           // _PyTraceSrc
-    _PyTraceLoc loc;
+    _PyJitLoc loc;
     int64_t imm;
 } _PyTraceCallArg;
 
@@ -432,30 +432,30 @@ typedef struct {
  * register arguments, and call.  A result in memory is written where
  * result points, which the call passes (NULL: no such result).  The caller
  * reads the result from the layout's result parts.  -1 after an error */
-extern int _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig,
+extern int _PyJitCodegen_Call(_PyJitCodegen *c, const void *fn, const _PyTraceCSig *sig,
                                 const _PyTraceCallArg *args, const _PyTraceCallArg *result,
                                 _PyTraceCallLayout *layout);
 /* The bytes of the outgoing area a call of signature sig and its layout
  * needs */
-extern uint32_t _PyTraceCodegen_CallArea(const _PyTraceCSig *sig,
+extern uint32_t _PyJitCodegen_CallArea(const _PyTraceCSig *sig,
                                          const _PyTraceCallLayout *layout);
 
 /* ---- Allocation (Python/trace_alloc.c) --------------------------------- */
 
 /* The intervals of the trace's values (c->end), their uses (c->uses) and
  * its loop (c->loop) */
-extern void _PyTraceAlloc_Intervals(_PyTraceCodegen *c);
+extern void _PyTraceAlloc_Intervals(_PyJitCodegen *c);
 /* Each value's location (c->loc) and the spill slots (c->nspills) */
-extern void _PyTraceAlloc_Allocate(_PyTraceCodegen *c);
+extern void _PyTraceAlloc_Allocate(_PyJitCodegen *c);
 /* Every destination gets its source's value as it was before any of them
  * (moves is clobbered) */
-extern void _PyTraceAlloc_ParallelMove(_PyTraceCodegen *c, _PyTraceMove *moves, int n);
+extern void _PyTraceAlloc_ParallelMove(_PyJitCodegen *c, _PyTraceMove *moves, int n);
 /* Before the lowering at k: end the holds that ended, load those that start
  * (c->cur) */
-extern void _PyTraceAlloc_Enter(_PyTraceCodegen *c, uint32_t k);
+extern void _PyTraceAlloc_Enter(_PyJitCodegen *c, uint32_t k);
 /* After a call wrote value k at c->cur[k]: a split value's definition hold
  * is stored to its slot */
-extern void _PyTraceCodegen_Define(_PyTraceCodegen *c, _PyTraceRef k);
+extern void _PyJitCodegen_Define(_PyJitCodegen *c, _PyJitRef k);
 
 /* ---- The target (Python/trace_x64.c) ----------------------------------- */
 
@@ -464,38 +464,38 @@ extern const _PyTraceRegFile _PyTraceTarget_Regs[_PyTRACE_NCLASSES];
 /* What the target declares of a MACHINE op (lib/x64.rop): the fixed registers
  * its lowering writes beyond its result and the scratch registers, and the
  * function that encodes it, its family's */
-typedef void (*_PyTraceLowerFn)(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins);
+typedef void (*_PyTraceLowerFn)(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins);
 typedef struct {
     uint32_t clobbers[_PyTRACE_NCLASSES];
     _PyTraceLowerFn lower;
 } _PyTraceTargetRow;
 
-extern const _PyTraceTargetRow _PyTraceTarget_Rows[_PyTRACE_OP_COUNT];
+extern const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT];
 PyAPI_DATA(const _PyTraceAbi) _PyTraceTarget_CAbi;    // calls to C
 extern const _PyTraceAbi _PyTraceTarget_TailAbi;   // Py_IR_TAIL_CC in this build's form
 
 /* Move a value of class cls between locations, either of which may be an
  * outgoing slot.  A GPR source of an FPR value is a call's result part: its
  * bits move.  A constant source is loaded. */
-extern void _PyTraceTarget_Move(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src,
+extern void _PyTraceTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src,
                                 int cls);
 /* dst (a GPR or an outgoing slot) = imm */
-extern void _PyTraceTarget_LoadImm(_PyTraceCodegen *c, _PyTraceLoc dst, int64_t imm);
+extern void _PyTraceTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm);
 /* dst (a GPR or an outgoing slot) = the stack pointer's word at disp, or its
  * address */
-extern void _PyTraceTarget_StackWord(_PyTraceCodegen *c, _PyTraceLoc dst, int32_t disp,
+extern void _PyTraceTarget_StackWord(_PyJitCodegen *c, _PyJitLoc dst, int32_t disp,
                                      int address);
 /* Copy nwords words from the address in ptr, from its word `word` on, to
  * the outgoing slots from slot on */
-extern void _PyTraceTarget_CopyWords(_PyTraceCodegen *c, uint32_t slot, _PyTraceLoc ptr,
+extern void _PyTraceTarget_CopyWords(_PyJitCodegen *c, uint32_t slot, _PyJitLoc ptr,
                                      int word, int nwords);
-extern void _PyTraceTarget_Jump(_PyTraceCodegen *c, int label);
+extern void _PyTraceTarget_Jump(_PyJitCodegen *c, int label);
 /* Conditional branch on Bool value cond: jump to label if cond is nonzero
  * (on_true != 0) or zero (on_true == 0).  Reuses CPU flags when
  * c->fused_value == cond. */
-extern void _PyTraceTarget_BranchCond(_PyTraceCodegen *c, _PyTraceRef cond,
+extern void _PyTraceTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond,
                                       int label, int on_true);
-extern void _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn);
+extern void _PyTraceTarget_Call(_PyJitCodegen *c, const void *fn);
 /* The result area's word where an assert build saves the honesty scope that
  * a call's replaces (two words), past the three a call uses. */
 #define _PyTRACE_SCOPE_WORD 3
@@ -504,18 +504,18 @@ extern void _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn);
 /* An extern call's honesty scope (pycore_honesty.h) around it, using only a
  * target scratch register: the scope it replaces is saved at [sp + save],
  * two words */
-extern void _PyTraceTarget_ScopeEnter(_PyTraceCodegen *c, uint8_t forbid, const char *name,
+extern void _PyTraceTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name,
                                       int32_t save);
-extern void _PyTraceTarget_ScopeLeave(_PyTraceCodegen *c, int32_t save);
+extern void _PyTraceTarget_ScopeLeave(_PyJitCodegen *c, int32_t save);
 
 static inline uint32_t
-_PyTraceCodegen_HonestyAreaBytes(const _PyTraceOpInfo *info)
+_PyJitCodegen_HonestyAreaBytes(const _PyJitOpInfo *info)
 {
     return (info->scope & _PyTRACE_SCOPED) ? 8u * (_PyTRACE_SCOPE_WORD + 2) : 0;
 }
 
 static inline void
-_PyTraceCodegen_EmitHonestyEnter(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
+_PyJitCodegen_EmitHonestyEnter(_PyJitCodegen *c, const _PyJitOpInfo *info)
 {
     if (info->scope & _PyTRACE_SCOPED) {
         int32_t save = (int32_t)c->area_off + 8 * _PyTRACE_SCOPE_WORD;
@@ -524,7 +524,7 @@ _PyTraceCodegen_EmitHonestyEnter(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
 }
 
 static inline void
-_PyTraceCodegen_EmitHonestyLeave(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
+_PyJitCodegen_EmitHonestyLeave(_PyJitCodegen *c, const _PyJitOpInfo *info)
 {
     if (info->scope & _PyTRACE_SCOPED) {
         int32_t save = (int32_t)c->area_off + 8 * _PyTRACE_SCOPE_WORD;
@@ -533,21 +533,21 @@ _PyTraceCodegen_EmitHonestyLeave(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
 }
 #else
 static inline uint32_t
-_PyTraceCodegen_HonestyAreaBytes(const _PyTraceOpInfo *info)
+_PyJitCodegen_HonestyAreaBytes(const _PyJitOpInfo *info)
 {
     (void)info;
     return 0;
 }
 
 static inline void
-_PyTraceCodegen_EmitHonestyEnter(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
+_PyJitCodegen_EmitHonestyEnter(_PyJitCodegen *c, const _PyJitOpInfo *info)
 {
     (void)c;
     (void)info;
 }
 
 static inline void
-_PyTraceCodegen_EmitHonestyLeave(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
+_PyJitCodegen_EmitHonestyLeave(_PyJitCodegen *c, const _PyJitOpInfo *info)
 {
     (void)c;
     (void)info;
@@ -556,24 +556,24 @@ _PyTraceCodegen_EmitHonestyLeave(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
 /* After a call of a row: go to label when test t of the part at `at` (a
  * register, or a word of the result area) holds (holds 1) or fails (holds
  * 0); an INDEX test compares with ncase */
-extern void _PyTraceTarget_Test(_PyTraceCodegen *c, const _PyTraceCTest *t, _PyTraceLoc at,
+extern void _PyTraceTarget_Test(_PyJitCodegen *c, const _PyTraceCTest *t, _PyJitLoc at,
                                 int ncase, int holds, int label);
 /* dst = the part at src, of class cls, extended from width bytes */
-extern void _PyTraceTarget_MovePart(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src,
+extern void _PyTraceTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src,
                                     int cls, int width, int is_signed);
 /* The stress modes' test before exit number exit */
-extern void _PyTraceTarget_StressCheck(_PyTraceCodegen *c, int exit);
+extern void _PyTraceTarget_StressCheck(_PyJitCodegen *c, int exit);
 /* A MACHINE op */
-extern void _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k);
+extern void _PyTraceTarget_Lower(_PyJitCodegen *c, _PyJitRef k);
 /* One pass of a root's loop header */
-extern void _PyTraceTarget_CountPass(_PyTraceCodegen *c);
-extern void _PyTraceTarget_Prologue(_PyTraceCodegen *c);
-extern void _PyTraceTarget_ColdClose(_PyTraceCodegen *c, const _PyTraceColdClose *cc);
+extern void _PyTraceTarget_CountPass(_PyJitCodegen *c);
+extern void _PyTraceTarget_Prologue(_PyJitCodegen *c);
+extern void _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc);
 /* An exit's stub: record its number and go to the handler */
-extern void _PyTraceTarget_ExitStub(_PyTraceCodegen *c, int exit, int handler);
-extern void _PyTraceTarget_ExitHandler(_PyTraceCodegen *c);
+extern void _PyTraceTarget_ExitStub(_PyJitCodegen *c, int exit, int handler);
+extern void _PyTraceTarget_ExitHandler(_PyJitCodegen *c);
 /* The constants the code reads from memory, after the exits */
-extern void _PyTraceTarget_Constants(_PyTraceCodegen *c);
+extern void _PyTraceTarget_Constants(_PyJitCodegen *c);
 /* Direct side-trace linking: emit a fast-link trampoline for exit of trace
  * jumping directly to target (updating dirty homes inline and bypassing
  * _PyTrace_Exit) and patch exit's stub to jump to it; no-op if ineligible.
@@ -635,4 +635,4 @@ extern void _PyMethodJit_DrainFinalizers(PyThreadState *tstate);
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_TRACE_TARGET_H */
+#endif /* !Py_INTERNAL_JIT_TARGET_H */

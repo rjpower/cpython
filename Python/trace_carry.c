@@ -39,7 +39,7 @@
 /* A pre-existing frame's home that the walk reads before the trace has a
  * value for it: loaded where it is first read, as an owner (which homes the
  * emission carries as owned is what the analysis finds out) */
-static _PyTraceRef
+static _PyJitRef
 first_read(compiler *c, int lev, int slot, int tag)
 {
     carry_level *cl = &c->lp.carry.lv[lev];
@@ -61,8 +61,8 @@ retire_carry(compiler *c, int lev)
     PyCodeObject *code = _PyTraceState_LevelCode(c, lev);
     for (int slot = 0; slot < cl->nslots; slot++) {
         cl->written[slot] = (uint8_t)_PyTraceState_LevelWritten(c, lev, slot);
-        _PyTraceRef h = _PyTraceState_LevelHome(c, lev, slot);
-        if (!cl->written[slot] || h == _PyTRACE_NO_REF) {
+        _PyJitRef h = _PyTraceState_LevelHome(c, lev, slot);
+        if (!cl->written[slot] || h == _PyJIT_NO_REF) {
             continue;
         }
         cl->cleared[slot] = !cl->read_first[slot] && slot >= _PyCode_IRFixed(code);
@@ -97,7 +97,7 @@ static const walk_rules carry_rules = {
 int
 _PyTraceCarry_Analyze(compiler *c)
 {
-    _PyTraceIR *ir = _PyTraceIR_New(c->zone, 0);
+    _PyJitIR *ir = _PyJitIR_New(c->zone, 0);
     c->em = ir == NULL ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
     if (c->em == NULL) {
         return refuse(c, "no memory");
@@ -105,10 +105,10 @@ _PyTraceCarry_Analyze(compiler *c)
     c->ir = ir;
     c->rules = &carry_rules;
     _PyTraceState_Begin(c);
-    c->thread = emit_node(c, _PyTraceB_trace_Thread(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
-                          _PyTRACE_NO_SNAP);
-    _PyTraceState_SetRootFrame(c, emit_node(c, _PyTraceB_trace_Frame(), _PyTRACE_REP_NONE, 0,
-                                            _PyTRACE_NO_REF, _PyTRACE_NO_SNAP));
+    c->thread = emit_node(c, _PyJitB_trace_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
+                          _PyJIT_NO_SNAP);
+    _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_trace_Frame(), _PyJIT_REP_NONE, 0,
+                                            _PyJIT_NO_REF, _PyJIT_NO_SNAP));
     if (_PyTraceState_EnterSideFrames(c) < 0 || _PyTraceLoop_Walk(c) < 0) {
         return -1;
     }
@@ -119,8 +119,8 @@ _PyTraceCarry_Analyze(compiler *c)
     carry_level *root = &carry->lv[0];
     for (int slot = 0; slot < root->nslots; slot++) {
         root->written[slot] = (uint8_t)_PyTraceState_RootWritten(c, slot);
-        _PyTraceRef h = _PyTraceState_Home(c, slot);
-        if (!root->written[slot] || h == _PyTRACE_NO_REF) {
+        _PyJitRef h = _PyTraceState_Home(c, slot);
+        if (!root->written[slot] || h == _PyJIT_NO_REF) {
             continue;
         }
         /* A loop's temporary that is NULL at the iteration's end is NULL at
@@ -130,7 +130,7 @@ _PyTraceCarry_Analyze(compiler *c)
            it) */
         root->cleared[slot] = c->lp.side
             ? !root->read_first[slot] && slot >= _PyCode_IRFixed(c->act.code)
-            : is_const(c, h) && ir->ins[h].rep == _PyTRACE_REP_WORD && const_value(c, h) == 0;
+            : is_const(c, h) && ir->ins[h].rep == _PyJIT_REP_WORD && const_value(c, h) == 0;
         /* A loop home written before it is read has no logged tag: its entry
            is guarded with the kind of the value the iteration leaves there,
            so that the phi has one kind round the loop.  A side trace has no

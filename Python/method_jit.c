@@ -210,7 +210,7 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
     }
     if (m->nblocks == m->blocks_cap) {
         uint32_t want = m->blocks_cap ? m->blocks_cap * 2 : 32;
-        MJBlock *more = _PyTraceZone_Grow(&m->zone, m->blocks,
+        MJBlock *more = _PyJitZone_Grow(&m->zone, m->blocks,
                                           (size_t)m->blocks_cap * sizeof(MJBlock),
                                           (size_t)want * sizeof(MJBlock));
         if (more == NULL) {
@@ -226,22 +226,22 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
     b->id = id;
     b->py_word = py_word;
     b->is_cold = is_cold;
-    b->cond = _PyTRACE_NO_REF;
-    b->call_out_slot = _PyTRACE_NO_REF;
-    b->helper_child = _PyTRACE_NO_REF;
-    b->helper_dst_off = _PyTRACE_NO_REF;
-    b->helper_first = _PyTRACE_NO_REF;
-    b->helper_count = _PyTRACE_NO_REF;
+    b->cond = _PyJIT_NO_REF;
+    b->call_out_slot = _PyJIT_NO_REF;
+    b->helper_child = _PyJIT_NO_REF;
+    b->helper_dst_off = _PyJIT_NO_REF;
+    b->helper_first = _PyJIT_NO_REF;
+    b->helper_count = _PyJIT_NO_REF;
     b->helper_kept_slot = -1;
-    b->disp_frame = _PyTRACE_NO_REF;
-    b->disp_pc = _PyTRACE_NO_REF;
+    b->disp_frame = _PyJIT_NO_REF;
+    b->disp_pc = _PyJIT_NO_REF;
     b->label = -1;
     for (int i = 0; i < MJ_MAX_CASES; i++) {
         b->succ[i] = -1;
         b->payload_slot[i] = -1;
         b->second_slot[i] = -1;
     }
-    b->ir = _PyTraceIR_New(&m->zone, 0);
+    b->ir = _PyJitIR_New(&m->zone, 0);
     if (b->ir == NULL) {
         m->failed = 1;
         return -1;
@@ -261,7 +261,7 @@ _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block)
     }
     if (b->nguards == b->guards_cap) {
         uint16_t want = b->guards_cap ? (uint16_t)(b->guards_cap * 2) : 8;
-        int32_t *more = _PyTraceZone_Grow(&m->zone, b->guard_targets,
+        int32_t *more = _PyJitZone_Grow(&m->zone, b->guard_targets,
                                           (size_t)b->guards_cap * sizeof(int32_t),
                                           (size_t)want * sizeof(int32_t));
         if (more == NULL) {
@@ -273,9 +273,9 @@ _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block)
     }
     int idx = (int)b->nguards++;
     b->guard_targets[idx] = target_block;
-    uint16_t snap = _PyTraceIR_Snapshot(b->ir, _PyTRACE_SNAP_BEFORE, 0, 0,
+    uint16_t snap = _PyJitIR_Snapshot(b->ir, _PyTRACE_SNAP_BEFORE, 0, 0,
                                         NULL, 0, NULL, 0, NULL, 0);
-    if (snap == _PyTRACE_NO_SNAP || (int)snap != idx) {
+    if (snap == _PyJIT_NO_SNAP || (int)snap != idx) {
         m->failed = 1;
         return -1;
     }
@@ -358,8 +358,8 @@ mj_dump_term(const PyInterpreterState *interp, const MJBlock *b)
                          (unsigned)b->cond, (int)b->succ[0], (int)b->succ[1]);
             break;
         case MJ_TERM_CASES: {
-            const char *opname = b->call_op < _PyTRACE_OP_COUNT
-                ? _PyTrace_Ops[b->call_op].name : "?";
+            const char *opname = b->call_op < _PyJIT_OP_COUNT
+                ? _PyJit_Ops[b->call_op].name : "?";
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "cases(%s", opname);
             for (int i = 0; i < b->call_nargs; i++) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
@@ -418,7 +418,7 @@ mj_dump_term(const PyInterpreterState *interp, const MJBlock *b)
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "exit_redirect()");
             break;
         case MJ_TERM_EXIT_DISPATCH:
-            if (b->disp_pc == _PyTRACE_NO_REF) {
+            if (b->disp_pc == _PyJIT_NO_REF) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                              "exit_dispatch(frame=%R, pc=frame->ip)",
                              (unsigned)b->disp_frame);
@@ -496,9 +496,9 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m)
         if (dump_ir && b->ir != NULL) {
             for (uint32_t k = 0; k < b->ir->nins; k++) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR, "    ");
-                (void)_PyTraceIR_WriteIns(sink, b->ir, NULL, k);
-                const _PyTraceIns *ins = &b->ir->ins[k];
-                if (ins->snap != _PyTRACE_NO_SNAP && ins->snap < b->nguards) {
+                (void)_PyJitIR_WriteIns(sink, b->ir, NULL, k);
+                const _PyJitIns *ins = &b->ir->ins[k];
+                if (ins->snap != _PyJIT_NO_SNAP && ins->snap < b->nguards) {
                     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR, " -> %B",
                                  (int)b->guard_targets[ins->snap]);
                 }
@@ -592,7 +592,7 @@ _PyMethodJit_Verify(const MJMethod *m)
                         bi, (unsigned)b->nguards, b->ir->nsnaps);
 
         char vmsg[256] = "";
-        if (_PyTraceIR_VerifyBlockStruct(b->ir, _PyTRACE_VERIFY_METHOD,
+        if (_PyJitIR_VerifyBlockStruct(b->ir, _PyJIT_VERIFY_METHOD,
                                          vmsg, sizeof(vmsg)) < 0) {
             mj_verify_fail(m->code, "B%u: %s", bi, vmsg);
         }
@@ -619,35 +619,35 @@ _PyMethodJit_Verify(const MJMethod *m)
                 MJ_VERIFY_CHECK(b->cond < nins,
                                 "B%u BRANCH cond=%%%u >= nins=%u",
                                 bi, (unsigned)b->cond, nins);
-                MJ_VERIFY_CHECK(_PyTraceRep_Accepts(_PyTRACE_REP_BOOL, b->ir->ins[b->cond].rep),
+                MJ_VERIFY_CHECK(_PyJitRep_Accepts(_PyJIT_REP_BOOL, b->ir->ins[b->cond].rep),
                                 "B%u BRANCH cond=%%%u has non-bool rep %u",
                                 bi, (unsigned)b->cond, (unsigned)b->ir->ins[b->cond].rep);
                 break;
             case MJ_TERM_CASES: {
                 MJ_VERIFY_CHECK(b->ncases >= 1 && b->ncases <= MJ_MAX_CASES,
                                 "B%u CASES ncases=%u invalid", bi, (unsigned)b->ncases);
-                MJ_VERIFY_CHECK(b->call_op < _PyTRACE_OP_COUNT &&
-                                _PyTrace_Ops[b->call_op].lowering == _PyTRACE_LOWER_CALL,
+                MJ_VERIFY_CHECK(b->call_op < _PyJIT_OP_COUNT &&
+                                _PyJit_Ops[b->call_op].lowering == _PyJIT_LOWER_CALL,
                                 "B%u CASES call_op=%u is not LOWER_CALL",
                                 bi, (unsigned)b->call_op);
-                const _PyTraceOpInfo *cinfo = &_PyTrace_Ops[b->call_op];
-                MJ_VERIFY_CHECK(b->call_nargs <= _PyTRACE_MAX_ARGS + 1,
+                const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->call_op];
+                MJ_VERIFY_CHECK(b->call_nargs <= _PyJIT_MAX_ARGS + 1,
                                 "B%u CASES call_nargs=%u out of range",
                                 bi, (unsigned)b->call_nargs);
                 for (int i = 0; i < b->call_nargs; i++) {
                     MJ_VERIFY_CHECK(b->call_args[i] < nins,
                                     "B%u CASES call_args[%d]=%%%u >= nins=%u",
                                     bi, i, (unsigned)b->call_args[i], nins);
-                    uint8_t want = i < cinfo->nargs ? cinfo->args[i] : _PyTRACE_REP_PTR;
+                    uint8_t want = i < cinfo->nargs ? cinfo->args[i] : _PyJIT_REP_PTR;
                     uint8_t have = b->ir->ins[b->call_args[i]].rep;
-                    MJ_VERIFY_CHECK(_PyTraceRep_Accepts(want, have),
+                    MJ_VERIFY_CHECK(_PyJitRep_Accepts(want, have),
                                     "B%u CASES %s arg[%d]=%%%u has rep %u, not %u",
                                     bi, cinfo->name, i, (unsigned)b->call_args[i],
                                     (unsigned)have, (unsigned)want);
                 }
-                MJ_VERIFY_CHECK(b->call_out_slot == _PyTRACE_NO_REF ||
+                MJ_VERIFY_CHECK(b->call_out_slot == _PyJIT_NO_REF ||
                                 (b->call_out_slot < nins &&
-                                 b->ir->ins[b->call_out_slot].rep == _PyTRACE_REP_PTR),
+                                 b->ir->ins[b->call_out_slot].rep == _PyJIT_REP_PTR),
                                 "B%u CASES call_out_slot=%%%u invalid or non-PTR",
                                 bi, (unsigned)b->call_out_slot);
                 for (int ci = 0; ci < b->ncases; ci++) {
@@ -682,10 +682,10 @@ _PyMethodJit_Verify(const MJMethod *m)
                 MJ_VERIFY_CHECK(b->helper_child < nins && b->helper_dst_off < nins &&
                                 b->helper_first < nins && b->helper_count < nins,
                                 "B%u TAKE_ARGS refs out of range (nins=%u)", bi, nins);
-                MJ_VERIFY_CHECK(b->ir->ins[b->helper_child].rep == _PyTRACE_REP_PTR &&
-                                _PyTraceRep_Accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_dst_off].rep) &&
-                                _PyTraceRep_Accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_first].rep) &&
-                                _PyTraceRep_Accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_count].rep),
+                MJ_VERIFY_CHECK(b->ir->ins[b->helper_child].rep == _PyJIT_REP_PTR &&
+                                _PyJitRep_Accepts(_PyJIT_REP_I64, b->ir->ins[b->helper_dst_off].rep) &&
+                                _PyJitRep_Accepts(_PyJIT_REP_I64, b->ir->ins[b->helper_first].rep) &&
+                                _PyJitRep_Accepts(_PyJIT_REP_I64, b->ir->ins[b->helper_count].rep),
                                 "B%u TAKE_ARGS operand rep mismatch", bi);
                 break;
             case MJ_TERM_SPEND_ARGS:
@@ -707,13 +707,13 @@ _PyMethodJit_Verify(const MJMethod *m)
                 MJ_VERIFY_CHECK(b->disp_frame < nins,
                                 "B%u EXIT_DISPATCH disp_frame=%%%u >= nins=%u",
                                 bi, (unsigned)b->disp_frame, nins);
-                MJ_VERIFY_CHECK(b->ir->ins[b->disp_frame].rep == _PyTRACE_REP_PTR,
+                MJ_VERIFY_CHECK(b->ir->ins[b->disp_frame].rep == _PyJIT_REP_PTR,
                                 "B%u EXIT_DISPATCH disp_frame=%%%u has rep %u, not PTR",
                                 bi, (unsigned)b->disp_frame,
                                 (unsigned)b->ir->ins[b->disp_frame].rep);
-                MJ_VERIFY_CHECK(b->disp_pc == _PyTRACE_NO_REF ||
+                MJ_VERIFY_CHECK(b->disp_pc == _PyJIT_NO_REF ||
                                 (b->disp_pc < nins &&
-                                 b->ir->ins[b->disp_pc].rep == _PyTRACE_REP_PTR),
+                                 b->ir->ins[b->disp_pc].rep == _PyJIT_REP_PTR),
                                 "B%u EXIT_DISPATCH disp_pc=%%%u invalid or non-PTR",
                                 bi, (unsigned)b->disp_pc);
                 break;
@@ -760,7 +760,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     m.unit = unit;
     m.words = exec->words;
     m.nwords = exec->nwords;
-    _PyTraceZone_Init(&m.zone);
+    _PyJitZone_Init(&m.zone);
 
     size_t frame_offset = 0;
     if (_PyMethodPlan_Build(&m) < 0) {
@@ -782,7 +782,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     }
 
 done:
-    _PyTraceZone_Fini(&m.zone);
+    _PyJitZone_Fini(&m.zone);
     if (frame_offset == 0) {
         return _PyMJ_COMPILE_UNCOMPILABLE;
     }

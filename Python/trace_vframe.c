@@ -10,7 +10,7 @@
    with _PyFrame_Materialize (Python/trace_exit.c).
 
    How each field of a virtual frame derives is declared on the Frame
-   layout's fields (`virtual(...)`, lib/layouts.rop), and _PyTrace_Fields
+   layout's fields (`virtual(...)`, lib/layouts.rop), and _PyJit_Fields
    carries it.  The rules here read only that declaration and the rows'
    declared writes:
    - a store of the push or of the enter's links to a field declared
@@ -57,7 +57,7 @@ _PyTraceVFrame_On(void)
 
 /* The level whose marker r is */
 static int
-vframe_level(_PyTraceRef r)
+vframe_level(_PyJitRef r)
 {
     return (int)(r - VFRAME(0));
 }
@@ -81,15 +81,15 @@ _PyTraceVFrame_Materialize(compiler *c)
             return -1;
         }
     }
-    emit_node(c, _PyTraceB_obj_StoreField(c->thread, _PyTRACE_NO_REF, c->act.frame,
-                                          _PyTRACE_FIELD_Thread_current_frame, 0),
-              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    emit_node(c, _PyJitB_obj_StoreField(c->thread, _PyJIT_NO_REF, c->act.frame,
+                                          _PyJIT_FIELD_Thread_current_frame, 0),
+              _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     return failed(c) ? -1 : 0;
 }
 
 /* The materialization, and args name the frames instead of the markers */
 static int
-escape(compiler *c, _PyTraceRef *args, int n)
+escape(compiler *c, _PyJitRef *args, int n)
 {
     if (_PyTraceVFrame_Materialize(c) < 0) {
         return -1;
@@ -108,7 +108,7 @@ escape(compiler *c, _PyTraceRef *args, int n)
 }
 
 static int
-takes_virtual(_PyTraceRef *args, int n)
+takes_virtual(_PyJitRef *args, int n)
 {
     for (int i = 0; i < n; i++) {
         if (is_vframe(args[i])) {
@@ -119,26 +119,26 @@ takes_virtual(_PyTraceRef *args, int n)
 }
 
 int
-_PyTraceVFrame_Escape(compiler *c, int op, _PyTraceRef *args, int n)
+_PyTraceVFrame_Escape(compiler *c, int op, _PyJitRef *args, int n)
 {
     if (!any_virtual(c) && !takes_virtual(args, n)) {
         return 0;
     }
-    int r = _PyTrace_Ops[op].reentry;
-    if (r == _PyTRACE_REENTRY_NONE && !takes_virtual(args, n)) {
+    int r = _PyJit_Ops[op].reentry;
+    if (r == _PyJIT_REENTRY_NONE && !takes_virtual(args, n)) {
         return 0;
     }
     return escape(c, args, n);
 }
 
 int
-_PyTraceVFrame_Cases(compiler *c, int op, _PyTraceRef *args, int n)
+_PyTraceVFrame_Cases(compiler *c, int op, _PyJitRef *args, int n)
 {
     if (!takes_virtual(args, n)) {
         return 0;
     }
-    if (_PyTrace_Ops[op].virtual_case) {
-        return _PyTrace_Ops[op].virtual_case;
+    if (_PyJit_Ops[op].virtual_case) {
+        return _PyJit_Ops[op].virtual_case;
     }
     return escape(c, args, n);
 }
@@ -146,80 +146,80 @@ _PyTraceVFrame_Cases(compiler *c, int op, _PyTraceRef *args, int n)
 static int
 derived(uint8_t derive)
 {
-    return derive != _PyTRACE_DERIVE_NONE && derive != _PyTRACE_DERIVE_ESCAPE;
+    return derive != _PyJIT_DERIVE_NONE && derive != _PyJIT_DERIVE_ESCAPE;
 }
 
 int
 _PyTraceVFrame_Derived(int op, int arg)
 {
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
-    if (info->writes_through != arg || info->reentry != _PyTRACE_REENTRY_NONE ||
-        info->ncases != 1 || info->cases[0] != _PyTRACE_REP_NONE) {
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (info->writes_through != arg || info->reentry != _PyJIT_REENTRY_NONE ||
+        info->ncases != 1 || info->cases[0] != _PyJIT_REP_NONE) {
         return 0;
     }
-    for (int f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
-        if ((info->writes[f / 64] >> (f % 64)) & 1 && !derived(_PyTrace_Fields[f].derive)) {
+    for (int f = 0; f < _PyJIT_FIELD_COUNT; f++) {
+        if ((info->writes[f / 64] >> (f % 64)) & 1 && !derived(_PyJit_Fields[f].derive)) {
             return 0;
         }
     }
     return 1;
 }
 
-static _PyTraceRef
-load(compiler *c, _PyTraceRef obj, int field, uint8_t rep)
+static _PyJitRef
+load(compiler *c, _PyJitRef obj, int field, uint8_t rep)
 {
-    return emit_node(c, _PyTraceB_obj_LoadField(obj, _PyTRACE_NO_REF, field, 0), rep,
-                     _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    return emit_node(c, _PyJitB_obj_LoadField(obj, _PyJIT_NO_REF, field, 0), rep,
+                     _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
 }
 
-_PyTraceRef
+_PyJitRef
 _PyTraceVFrame_Depth(compiler *c, int d)
 {
     int real = d;
     while (_PyTraceState_Virtual(c, real)) {
         real--;
     }
-    _PyTraceRef depth = load(c, _PyTraceState_LevelFrame(c, real), _PyTRACE_FIELD_Frame_depth,
-                             _PyTRACE_REP_I64);
+    _PyJitRef depth = load(c, _PyTraceState_LevelFrame(c, real), _PyJIT_FIELD_Frame_depth,
+                             _PyJIT_REP_I64);
     if (real == d) {
         return depth;
     }
-    return emit_node(c, _PyTraceB_arith_Add(depth, konst(c, _PyTRACE_REP_I64, d - real)),
-                     _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    return emit_node(c, _PyJitB_arith_Add(depth, konst(c, _PyJIT_REP_I64, d - real)),
+                     _PyJIT_REP_I64, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
 }
 
 /* The level's function as its object */
-static _PyTraceRef
+static _PyJitRef
 function_object(compiler *c, int d)
 {
-    return emit_node(c, _PyTraceB_val_AsObject(_PyTraceState_LevelFunction(c, d)),
-                     _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    return emit_node(c, _PyJitB_val_AsObject(_PyTraceState_LevelFunction(c, d)),
+                     _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
 }
 
 /* A load of field from virtual frame args[0], by its derivation: 1 with *r
  * set, 0 after an escape (no derivation) */
 static int
-load_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, _PyTraceRef *r)
+load_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, _PyJitRef *r)
 {
     int d = vframe_level(args[0]);
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[op->aux];
+    const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
     switch (f->derive) {
-        case _PyTRACE_DERIVE_CALLER:
+        case _PyJIT_DERIVE_CALLER:
             *r = _PyTraceState_LevelFrame(c, d - 1);
             break;
-        case _PyTRACE_DERIVE_CODE:
+        case _PyJIT_DERIVE_CODE:
             *r = konst(c, op->rep, (int64_t)(uintptr_t)_PyTraceState_LevelCode(c, d));
             break;
-        case _PyTRACE_DERIVE_ZERO:
+        case _PyJIT_DERIVE_ZERO:
             *r = konst(c, op->rep, 0);
             break;
-        case _PyTRACE_DERIVE_DEPTH:
+        case _PyJIT_DERIVE_DEPTH:
             *r = _PyTraceVFrame_Depth(c, d);
             break;
-        case _PyTRACE_DERIVE_FUNCTION:
+        case _PyJIT_DERIVE_FUNCTION:
             *r = function_object(c, d);
             break;
-        case _PyTRACE_DERIVE_VIA:
+        case _PyJIT_DERIVE_VIA:
             *r = load(c, function_object(c, d), f->derive_via, op->rep);
             break;
         default:
@@ -232,7 +232,7 @@ load_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, _PyTraceRef *
  * materialization would leave, the sum of their frames' sizes higher (a
  * frame takes its slots above the top and its header below the limit) */
 static int
-arena_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, _PyTraceRef *r)
+arena_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, _PyJitRef *r)
 {
     int64_t bytes = 0;
     for (int d = 1; d <= c->act.depth; d++) {
@@ -241,9 +241,9 @@ arena_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, _PyTraceRef 
                                FRAME_SPECIALS_SIZE) * (int64_t)sizeof(PyValue);
         }
     }
-    _PyTraceRef top = load(c, args[0], op->aux, op->rep);
-    *r = emit_node(c, _PyTraceB_arith_Add(top, konst(c, op->rep, bytes)), op->rep,
-                   _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyJitRef top = load(c, args[0], op->aux, op->rep);
+    *r = emit_node(c, _PyJitB_arith_Add(top, konst(c, op->rep, bytes)), op->rep,
+                   _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     return failed(c) ? -1 : 1;
 }
 
@@ -251,17 +251,17 @@ arena_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, _PyTraceRef 
  * derives; a link of a virtual push or of a virtual level (the enter's,
  * frame.Depart's), which the materialization writes */
 static int
-store_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
+store_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, int n)
 {
-    _PyTraceRef obj = args[0], value = args[n - 1];
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[op->aux];
-    _PyTraceRef push = _PyTraceState_PushFrame(c);
+    _PyJitRef obj = args[0], value = args[n - 1];
+    const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
+    _PyJitRef push = _PyTraceState_PushFrame(c);
     if (is_vframe(obj) && obj == push) {
         switch (f->derive) {
-            case _PyTRACE_DERIVE_HOMES:
+            case _PyJIT_DERIVE_HOMES:
                 /* An argument: the frame model's (_PyTraceState_FrameRule) */
                 return 0;
-            case _PyTRACE_DERIVE_FUNCTION:
+            case _PyJIT_DERIVE_FUNCTION:
                 return _PyTraceState_PushFunction(c, value) < 0 ? -1 : 1;
         }
         if (!derived(f->derive)) {
@@ -269,7 +269,7 @@ store_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
         }
         return 1;
     }
-    if (f->derive == _PyTRACE_DERIVE_LINK && (is_vframe(push) || is_vframe(c->act.frame))) {
+    if (f->derive == _PyJIT_DERIVE_LINK && (is_vframe(push) || is_vframe(c->act.frame))) {
         return 1;
     }
     if (!is_vframe(obj) && !is_vframe(value)) {
@@ -279,32 +279,32 @@ store_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
 }
 
 int
-_PyTraceVFrame_Rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n,
-                    int64_t imm, _PyTraceRef *r)
+_PyTraceVFrame_Rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, int n,
+                    int64_t imm, _PyJitRef *r)
 {
     (void)imm;
-    if (op->op == _PyTRACE_OP_frame_Allocate && c->w.inlining) {
+    if (op->op == _PyJIT_OP_frame_Allocate && c->w.inlining) {
         *r = _PyTraceState_VirtualPush(c);
         return 1;
     }
-    if (_PyTraceOp_IsFieldOp(op->op)) {
+    if (_PyJitOp_IsFieldOp(op->op)) {
         if (c->w.returned && args[0] == c->act.frame) {
             /* The deliver's reads of the caller's links and its write of
              * the result's home: the frame model's, virtual caller or not */
             return 0;
         }
-        if (op->op != _PyTRACE_OP_obj_LoadField) {
+        if (op->op != _PyJIT_OP_obj_LoadField) {
             return store_rule(c, op, args, n);
         }
         if (is_vframe(args[0])) {
             return load_rule(c, op, args, r);
         }
-        if (_PyTrace_Fields[op->aux].derive == _PyTRACE_DERIVE_ARENA && any_virtual(c)) {
+        if (_PyJit_Fields[op->aux].derive == _PyJIT_DERIVE_ARENA && any_virtual(c)) {
             return arena_rule(c, op, args, r);
         }
         return 0;
     }
-    int dead = _PyTrace_Ops[op->op].dead_frame;
+    int dead = _PyJit_Ops[op->op].dead_frame;
     if (dead && is_vframe(args[dead - 1])) {
         /* The frame model's virtual retirement (retire_level) */
         return 0;

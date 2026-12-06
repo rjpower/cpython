@@ -12,7 +12,7 @@ Two declarations, in two files so a second target replaces one of them:
   adds: the function that encodes the op and the fixed registers it writes.
 
 This module checks both, and writes `Python/generated_trace_machine.c.h`
-(`_PyTrace_Machine`, included by Python/trace_backend.c) and, for the x86-64
+(`_PyJit_Machine`, included by Python/trace_backend.c) and, for the x86-64
 target, `Python/generated_trace_x64.c.h` (`_PyTraceTarget_Rows`, included by
 Python/trace_x64.c after its family functions).
 """
@@ -160,16 +160,16 @@ def write_machine(out: TextIO, program: Program, sources: list[str]) -> None:
               "(lib/machine.rop),\n * included by Python/trace_backend.c */\n\n")
     rows = {m.op: m for m in machine_rows(program)}
     for cond in CONDITIONS:
-        out.write(f"#ifdef {cond}\n#  define CALLS_{cond} _PyTRACE_CON_CALL\n"
+        out.write(f"#ifdef {cond}\n#  define CALLS_{cond} _PyJIT_CON_CALL\n"
                   f"#else\n#  define CALLS_{cond} 0\n#endif\n")
-    out.write("\nconst _PyTraceMachineRow _PyTrace_Machine[_PyTRACE_OP_COUNT] = {\n")
+    out.write("\nconst _PyJitMachineRow _PyJit_Machine[_PyJIT_OP_COUNT] = {\n")
     for e in rop_trace_ops.table(program)[0]:
         m = rows.get(e.name)
         if m is None:
             continue
-        flags = [flag for flag, on in (("_PyTRACE_CON_FUSES", m.fuses),
-                                       ("_PyTRACE_CON_PHIS", m.phis),
-                                       ("_PyTRACE_CON_LEAVES", m.leaves)) if on]
+        flags = [flag for flag, on in (("_PyJIT_CON_FUSES", m.fuses),
+                                       ("_PyJIT_CON_PHIS", m.phis),
+                                       ("_PyJIT_CON_LEAVES", m.leaves)) if on]
         if m.calls:
             flags.append(f"CALLS_{m.calls}")
         out.write(f"    [{op_id(e.name)}] = {{{READS[m.reads]}, {int(m.reuse)}, "
@@ -192,7 +192,7 @@ def write_x64(out: TextIO, program: Program, sources: list[str]) -> None:
               " * function that lowers it and the fixed registers it writes, included by\n"
               " * Python/trace_x64.c after its family functions */\n\n")
     rows = {lo.op: lo for lo in lower_rows(program) if lo.target == "x64"}
-    out.write("const _PyTraceTargetRow _PyTraceTarget_Rows[_PyTRACE_OP_COUNT] = {\n")
+    out.write("const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {\n")
     for e in rop_trace_ops.table(program)[0]:
         lo = rows.get(e.name)
         if lo is None:

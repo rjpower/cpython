@@ -17,7 +17,7 @@
 #include "pycore_jit.h"
 #include "pycore_method_jit.h"
 #include "pycore_rop_metadata.h"
-#include "pycore_trace_ir.h"
+#include "pycore_jit_ir.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -52,13 +52,13 @@ _PyMethodPlan_SpecialHandler(uint16_t handler)
 int
 _PyMethodPlan_NeedsDrainAfter(int op)
 {
-    if (op == _PyTRACE_OP_frame_DrainFinalizers ||
-        op == _PyTRACE_OP_own_RetireFrame ||
-        op == _PyTRACE_OP_own_RetireFixed) {
+    if (op == _PyJIT_OP_frame_DrainFinalizers ||
+        op == _PyJIT_OP_own_RetireFrame ||
+        op == _PyJIT_OP_own_RetireFixed) {
         return 0;
     }
-    uint8_t re = _PyTrace_Ops[op].reentry;
-    return re == _PyTRACE_REENTRY_DRAINS || re == _PyTRACE_REENTRY_PYTHON;
+    uint8_t re = _PyJit_Ops[op].reentry;
+    return re == _PyJIT_REENTRY_DRAINS || re == _PyJIT_REENTRY_PYTHON;
 }
 
 static int
@@ -132,27 +132,27 @@ _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler)
                 case _PyTRACE_TPL_UNSUPPORTED:
                     return 0;
                 case _PyTRACE_TPL_OP: {
-                    const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
-                    if (info->lowering == _PyTRACE_LOWER_NONE || info->held != 0) {
+                    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+                    if (info->lowering == _PyJIT_LOWER_NONE || info->held != 0) {
                         return 0;
                     }
-                    if (!_PyTraceOp_IsFieldOp(op->op) && info->ncases > 1) {
+                    if (!_PyJitOp_IsFieldOp(op->op) && info->ncases > 1) {
                         return 0;
                     }
                     break;
                 }
                 case _PyTRACE_TPL_CASES: {
-                    const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
-                    if (info->lowering == _PyTRACE_LOWER_NONE || info->held != 0) {
+                    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+                    if (info->lowering == _PyJIT_LOWER_NONE || info->held != 0) {
                         return 0;
                     }
-                    if (info->lowering == _PyTRACE_LOWER_CALL) {
+                    if (info->lowering == _PyJIT_LOWER_CALL) {
                         if (info->ncases == 0 || info->ncases > MJ_MAX_CASES ||
                             op->flags > info->ncases || info->outcomes == NULL) {
                             return 0;
                         }
                     }
-                    else if (info->lowering == _PyTRACE_LOWER_MACHINE) {
+                    else if (info->lowering == _PyJIT_LOWER_MACHINE) {
                         if (info->ncases < 2 || info->ncases > MJ_MAX_CASES) {
                             return 0;
                         }
@@ -341,7 +341,7 @@ tpl_can_fallthrough_ebb(const _PyTraceTpl *t)
             const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
             switch (op->code) {
                 case _PyTRACE_TPL_OP:
-                    if (_PyTrace_Ops[op->op].lowering == _PyTRACE_LOWER_CALL &&
+                    if (_PyJit_Ops[op->op].lowering == _PyJIT_LOWER_CALL &&
                         _PyMethodPlan_NeedsDrainAfter(op->op)) {
                         return 0;
                     }
@@ -354,13 +354,13 @@ tpl_can_fallthrough_ebb(const _PyTraceTpl *t)
                     }
                     break;
                 case _PyTRACE_TPL_CASES: {
-                    const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
+                    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
                     int inlined_case0 = 0;
-                    if (info->lowering == _PyTRACE_LOWER_MACHINE) {
+                    if (info->lowering == _PyJIT_LOWER_MACHINE) {
                         inlined_case0 = 1;
                     }
-                    else if ((op->op == _PyTRACE_OP_frame_Unobserved ||
-                              op->op == _PyTRACE_OP_fb_PolyMethod ||
+                    else if ((op->op == _PyJIT_OP_frame_Unobserved ||
+                              op->op == _PyJIT_OP_fb_PolyMethod ||
                               mj_is_poly_shape_op(op->op)) && op->flags == 2) {
                         const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
                         const _PyTraceTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
@@ -499,7 +499,7 @@ _PyMethodPlan_Build(MJMethod *m)
 {
     uint32_t nwords = m->nwords;
     const _PyIRWord *words = m->words;
-    m->winfo = _PyTraceZone_Alloc(&m->zone, (size_t)nwords * sizeof(MJWordInfo));
+    m->winfo = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(MJWordInfo));
     if (m->winfo == NULL) {
         return -1;
     }

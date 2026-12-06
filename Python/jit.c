@@ -17,7 +17,7 @@
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Resume_Warm, _PyRop_Arms
 #include "pycore_trace.h"           // _PyTrace_UnitTransition()
-#include "pycore_trace_target.h"    // _PyJitTarget_IsEntryDiverted()
+#include "pycore_jit_target.h"    // _PyJitTarget_IsEntryDiverted()
 
 PyStatus
 _PyJit_InitInterpreter(PyInterpreterState *interp)

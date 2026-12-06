@@ -3,30 +3,30 @@
  * the trace's SSA order, and parallel moves.
  *
  * Each value has one location for its whole interval, a register of its
- * class (pycore_trace_target.h) or a spill slot, so an exit reads every
+ * class (pycore_jit_target.h) or a spill slot, so an exit reads every
  * value of its snapshot from a fixed place.  The register file and the C
  * convention's preserved registers are the target's tables
  * (_PyTraceTarget_Regs, _PyTraceTarget_CAbi); this file names no register. */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace_pass.h"      // _PyTrace_Work
-#include "pycore_trace_target.h"
+#include "pycore_jit_pass.h"      // _PyTrace_Work
+#include "pycore_jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
 /* ---- Allocation ------------------------------------------------------- */
 
 static int
-is_call(const _PyTraceIR *ir, const _PyTraceIns *ins)
+is_call(const _PyJitIR *ir, const _PyJitIns *ins)
 {
     (void)ir;
-    return _PyTrace_Ops[ins->op].lowering == _PyTRACE_LOWER_CALL ||
+    return _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL ||
            _PyTrace_OpRefDebugCalls(ins->op);
 }
 
 static void
-use_at(_PyTraceCodegen *c, _PyTraceRef v, uint32_t at)
+use_at(_PyJitCodegen *c, _PyJitRef v, uint32_t at)
 {
     if (c->end[v] < at) {
         c->end[v] = at;
@@ -36,7 +36,7 @@ use_at(_PyTraceCodegen *c, _PyTraceRef v, uint32_t at)
 /* A use of v, in an operand or a snapshot, for test_done: whether the Bool
  * has other readers than the guard that follows it (saturating) */
 static void
-count_use(_PyTraceCodegen *c, _PyTraceRef v)
+count_use(_PyJitCodegen *c, _PyJitRef v)
 {
     if (c->uses[v] != UINT16_MAX) {
         c->uses[v]++;
@@ -47,21 +47,21 @@ count_use(_PyTraceCodegen *c, _PyTraceRef v)
  * reference; a value defined before the loop and used in it, and a phi,
  * live to the backedge (position nins) */
 void
-_PyTraceAlloc_Intervals(_PyTraceCodegen *c)
+_PyTraceAlloc_Intervals(_PyJitCodegen *c)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     uint32_t n = ir->nins;
     for (uint32_t k = 0; k < n; k++) {
         c->end[k] = k;
     }
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        const _PyTraceIns *ins = &ir->ins[k];
-        if (ins->op == _PyTRACE_OP_trace_Loop) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_trace_Loop) {
             c->loop = k;
         }
-        if (ins->op == _PyTRACE_OP_trace_Phi) {
-            use_at(c, (_PyTraceRef)k, n);
+        if (ins->op == _PyJIT_OP_trace_Phi) {
+            use_at(c, (_PyJitRef)k, n);
         }
         /* A call's guard reads its snapshot after the call */
         uint32_t snap_at = is_call(ir, ins) ? k + 1 : k;
@@ -73,7 +73,7 @@ _PyTraceAlloc_Intervals(_PyTraceCodegen *c)
                 case _PyTRACE_USE_ARG:
                     /* A phi's entry value moves at the loop, its backedge
                      * value at the backedge */
-                    use_at(c, u.value, ins->op != _PyTRACE_OP_trace_Phi ? k
+                    use_at(c, u.value, ins->op != _PyJIT_OP_trace_Phi ? k
                                        : u.index == 0 ? c->loop : n);
                     break;
                 case _PyTRACE_USE_KEEPER:
@@ -110,7 +110,7 @@ _PyTraceAlloc_Intervals(_PyTraceCodegen *c)
 /* The registers of class cls in the scan's order: those a C call
  * clobbers, then those it preserves, each by number */
 static int
-scan_order(const _PyTraceCodegen *c, int cls, uint8_t *order)
+scan_order(const _PyJitCodegen *c, int cls, uint8_t *order)
 {
     const _PyTraceRegFile *file = &_PyTraceTarget_Regs[cls];
     uint32_t alloc = file->allocatable;
@@ -131,29 +131,29 @@ scan_order(const _PyTraceCodegen *c, int cls, uint8_t *order)
 }
 
 static int
-pinned_gpr(const _PyTraceCodegen *c, const _PyTraceIns *ins)
+pinned_gpr(const _PyJitCodegen *c, const _PyJitIns *ins)
 {
-    if (!_PyTraceOp_IsPinned(ins->op)) {
+    if (!_PyJitOp_IsPinned(ins->op)) {
         return -1;
     }
-    return ins->op == _PyTRACE_OP_trace_Thread
-        ? _PyTraceCodegen_PinnedThread(c)
-        : _PyTraceCodegen_PinnedFrame(c);
+    return ins->op == _PyJIT_OP_trace_Thread
+        ? _PyJitCodegen_PinnedThread(c)
+        : _PyJitCodegen_PinnedFrame(c);
 }
 
 static int
-is_const(const _PyTraceIR *ir, _PyTraceRef v)
+is_const(const _PyJitIR *ir, _PyJitRef v)
 {
-    return ir->ins[v].op == _PyTRACE_OP_trace_Const;
+    return ir->ins[v].op == _PyJIT_OP_trace_Const;
 }
 
-static const _PyTraceMachineRow *
-constraint_of(const _PyTraceIns *ins)
+static const _PyJitMachineRow *
+constraint_of(const _PyJitIns *ins)
 {
-    if (_PyTrace_Ops[ins->op].lowering != _PyTRACE_LOWER_MACHINE) {
+    if (_PyJit_Ops[ins->op].lowering != _PyJIT_LOWER_MACHINE) {
         return NULL;
     }
-    return &_PyTrace_Machine[ins->op];
+    return &_PyJit_Machine[ins->op];
 }
 
 /* The fixed registers the trace's ops clobber, each with a prefix count of
@@ -163,8 +163,8 @@ constraint_of(const _PyTraceIns *ins)
 /* The scan's state.  An entry of the active set is a value (an id below n)
  * or a hold (n + its index). */
 typedef struct {
-    _PyTraceCodegen *c;
-    const _PyTraceIR *ir;
+    _PyJitCodegen *c;
+    const _PyJitIR *ir;
     uint32_t n;
     uint32_t *calls;            // calls[k]: the calls at positions below k
     int nfixed;
@@ -180,14 +180,14 @@ typedef struct {
 } Scan;
 
 static uint32_t
-last_of(const Scan *s, _PyTraceRef v)
+last_of(const Scan *s, _PyJitRef v)
 {
     return s->c->end[v] < s->n ? s->c->end[v] : s->n;
 }
 
 /* Whether v's interval has a call strictly inside: it lives across it */
 static int
-crosses(const Scan *s, _PyTraceRef v)
+crosses(const Scan *s, _PyJitRef v)
 {
     uint32_t last = last_of(s, v);
     return last > (uint32_t)v + 1 && s->calls[last] - s->calls[v + 1] > 0;
@@ -220,8 +220,8 @@ entry_end(const Scan *s, uint32_t e)
 static int
 entry_class(const Scan *s, uint32_t e)
 {
-    _PyTraceRef v = e < s->n ? (_PyTraceRef)e : s->c->holds[e - s->n].value;
-    return _PyTraceCodegen_Class(s->ir, v);
+    _PyJitRef v = e < s->n ? (_PyJitRef)e : s->c->holds[e - s->n].value;
+    return _PyJitCodegen_Class(s->ir, v);
 }
 
 static int
@@ -269,19 +269,19 @@ deactivate_entry(Scan *s, uint32_t e)
 /* The register of operand 0 of k that k's result may take: operand 0's
  * interval ends at k and k's row allows it.  Its entry in *from. */
 static int
-reusable(Scan *s, _PyTraceRef k, int cls, uint32_t *from)
+reusable(Scan *s, _PyJitRef k, int cls, uint32_t *from)
 {
-    const _PyTraceIns *ins = &s->ir->ins[k];
-    const _PyTraceMachineRow *con = constraint_of(ins);
-    if (con == NULL || !con->reuse || ins->snap != _PyTRACE_NO_SNAP || ins->nargs < 1) {
+    const _PyJitIns *ins = &s->ir->ins[k];
+    const _PyJitMachineRow *con = constraint_of(ins);
+    if (con == NULL || !con->reuse || ins->snap != _PyJIT_NO_SNAP || ins->nargs < 1) {
         return -1;
     }
-    _PyTraceRef v = _PyTraceIR_Operands(s->ir, ins)[0];
-    if (is_const(s->ir, v) || s->c->end[v] != k || _PyTraceCodegen_Class(s->ir, v) != cls) {
+    _PyJitRef v = _PyJitIR_Operands(s->ir, ins)[0];
+    if (is_const(s->ir, v) || s->c->end[v] != k || _PyJitCodegen_Class(s->ir, v) != cls) {
         return -1;
     }
-    _PyTraceLoc l = s->c->loc[v];
-    if ((l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR) &&
+    _PyJitLoc l = s->c->loc[v];
+    if ((l.where == _PyJIT_LOC_GPR || l.where == _PyJIT_LOC_FPR) &&
         s->owner[cls][l.reg] == (int)v) {
         *from = v;
         return l.reg;
@@ -297,7 +297,7 @@ reusable(Scan *s, _PyTraceRef k, int cls, uint32_t *from)
  * call or not: for k's result, operand 0's (reuse); the hint; then the
  * first free in the scan's order; -1 if none is free */
 static int
-pick(Scan *s, _PyTraceRef k, int result, int cls, uint32_t lo, uint32_t hi, int across,
+pick(Scan *s, _PyJitRef k, int result, int cls, uint32_t lo, uint32_t hi, int across,
      int hint)
 {
     uint32_t preserved = _PyTraceTarget_CAbi.preserved[cls];
@@ -326,7 +326,7 @@ pick(Scan *s, _PyTraceRef k, int result, int cls, uint32_t lo, uint32_t hi, int 
  * interval live in [lo, hi]: it gives its register up.  A value is spilled
  * for its whole life; a hold is dropped (its uses read the slot). */
 static int
-evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across, _PyTraceRef *spilled)
+evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across, _PyJitRef *spilled)
 {
     uint32_t preserved = _PyTraceTarget_CAbi.preserved[cls];
     if (across && preserved == 0) {
@@ -355,8 +355,8 @@ evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across, _PyTraceRef *spill
     if (e < s->n) {
         /* A victim has held a register since its definition: its slot is
          * new, no free slot is known free that far back */
-        s->c->loc[e] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, (uint16_t)s->c->nspills++};
-        *spilled = (_PyTraceRef)e;
+        s->c->loc[e] = (_PyJitLoc){_PyJIT_LOC_SPILL, 0, (uint16_t)s->c->nspills++};
+        *spilled = (_PyJitRef)e;
         return reg;
     }
     s->c->holds[e - s->n].reg = -1;
@@ -379,16 +379,16 @@ segment(const Scan *s, uint32_t k, int def)
 static int
 build_holds(Scan *s)
 {
-    _PyTraceCodegen *c = s->c;
-    const _PyTraceIR *ir = s->ir;
+    _PyJitCodegen *c = s->c;
+    const _PyJitIR *ir = s->ir;
     uint32_t n = s->n;
     size_t cap = n;
     for (uint32_t k = 0; k < n; k++) {
         cap += ir->ins[k].nargs;
     }
-    c->holds = _PyTraceZone_Alloc(ir->zone, cap * sizeof(_PyTraceHold));
-    uint32_t *seg = _PyTraceZone_Alloc(ir->zone, cap * sizeof(uint32_t));
-    uint32_t *open = _PyTraceZone_Alloc(ir->zone, (n + 1) * sizeof(uint32_t));
+    c->holds = _PyJitZone_Alloc(ir->zone, cap * sizeof(_PyTraceHold));
+    uint32_t *seg = _PyJitZone_Alloc(ir->zone, cap * sizeof(uint32_t));
+    uint32_t *open = _PyJitZone_Alloc(ir->zone, (n + 1) * sizeof(uint32_t));
     if (c->holds == NULL || seg == NULL || open == NULL) {
         return -1;
     }
@@ -396,13 +396,13 @@ build_holds(Scan *s)
     uint32_t nholds = 0;
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        const _PyTraceIns *ins = &ir->ins[k];
-        const _PyTraceMachineRow *con = constraint_of(ins);
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitMachineRow *con = constraint_of(ins);
         if (con != NULL && con->in == _PyTRACE_IN_REG) {
-            const _PyTraceRef *operands = _PyTraceIR_Operands(ir, ins);
+            const _PyJitRef *operands = _PyJitIR_Operands(ir, ins);
             uint32_t at = segment(s, k, 0);
             for (int i = 0; i < ins->nargs; i++) {
-                _PyTraceRef v = operands[i];
+                _PyJitRef v = operands[i];
                 _PyTrace_Work.queries++;
                 if (is_const(ir, v) || pinned_gpr(c, &ir->ins[v]) >= 0 || !crosses(s, v)) {
                     continue;
@@ -417,11 +417,11 @@ build_holds(Scan *s)
                 open[v] = nholds++;
             }
         }
-        if (_PyTraceCodegen_HasResult(ins) && ins->op != _PyTRACE_OP_trace_Phi &&
-            ins->op != _PyTRACE_OP_trace_Const && pinned_gpr(c, ins) < 0 &&
-            crosses(s, (_PyTraceRef)k)) {
+        if (_PyJitCodegen_HasResult(ins) && ins->op != _PyJIT_OP_trace_Phi &&
+            ins->op != _PyJIT_OP_trace_Const && pinned_gpr(c, ins) < 0 &&
+            crosses(s, (_PyJitRef)k)) {
             seg[nholds] = segment(s, k, 1);
-            c->holds[nholds] = (_PyTraceHold){(_PyTraceRef)k, k, k, -1, 1};
+            c->holds[nholds] = (_PyTraceHold){(_PyJitRef)k, k, k, -1, 1};
             open[k] = nholds++;
         }
     }
@@ -434,12 +434,12 @@ build_holds(Scan *s)
 static void
 hints(Scan *s)
 {
-    const _PyTraceIR *ir = s->ir;
+    const _PyJitIR *ir = s->ir;
     memset(s->hint, 0xFF, s->n);
     for (uint32_t k = 0; k < s->n; k++) {
-        const _PyTraceIns *ins = &ir->ins[k];
-        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-        if (info->lowering != _PyTRACE_LOWER_CALL) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        if (info->lowering != _PyJIT_LOWER_CALL) {
             continue;
         }
         _PyTrace_Work.steps++;
@@ -449,30 +449,30 @@ hints(Scan *s)
             info->csig.nargs != ins->nargs + to_area || info->outcomes == NULL) {
             continue;
         }
-        const _PyTraceRef *operands = _PyTraceIR_Operands(ir, ins);
+        const _PyJitRef *operands = _PyJitIR_Operands(ir, ins);
         for (int i = 0; i < layout.nparts; i++) {
             const _PyTraceCPart *p = &layout.args[i];
             _PyTrace_Work.queries++;
             if (p->arg >= ins->nargs || info->csig.args[p->arg].kind == _PyTRACE_C_AGG ||
-                (p->at.where != _PyTRACE_LOC_GPR && p->at.where != _PyTRACE_LOC_FPR)) {
+                (p->at.where != _PyJIT_LOC_GPR && p->at.where != _PyJIT_LOC_FPR)) {
                 continue;
             }
-            _PyTraceRef v = operands[p->arg];
-            int cls = p->at.where == _PyTRACE_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
-            if (!is_const(ir, v) && s->c->end[v] == k && _PyTraceCodegen_Class(ir, v) == cls) {
+            _PyJitRef v = operands[p->arg];
+            int cls = p->at.where == _PyJIT_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
+            if (!is_const(ir, v) && s->c->end[v] == k && _PyJitCodegen_Class(ir, v) == cls) {
                 s->hint[v] = (int8_t)p->at.reg;
             }
         }
         /* The result: the register of its case's payload part */
-        if (!_PyTraceCodegen_HasResult(ins) || layout.result_in_memory) {
+        if (!_PyJitCodegen_HasResult(ins) || layout.result_in_memory) {
             continue;
         }
-        const _PyTraceCOutcome *o = &info->outcomes[info->ncases > 1 ? _PyTraceIR_Case(ins) : 0];
+        const _PyTraceCOutcome *o = &info->outcomes[info->ncases > 1 ? _PyJitIR_Case(ins) : 0];
         if (o->payload <= _PyTRACE_PART_R1 && o->payload - _PyTRACE_PART_R0 < layout.nresult) {
-            _PyTraceLoc at = layout.result[o->payload - _PyTRACE_PART_R0].at;
-            int cls = at.where == _PyTRACE_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
-            if ((at.where == _PyTRACE_LOC_GPR || at.where == _PyTRACE_LOC_FPR) &&
-                _PyTraceCodegen_Class(ir, (_PyTraceRef)k) == cls) {
+            _PyJitLoc at = layout.result[o->payload - _PyTRACE_PART_R0].at;
+            int cls = at.where == _PyJIT_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
+            if ((at.where == _PyJIT_LOC_GPR || at.where == _PyJIT_LOC_FPR) &&
+                _PyJitCodegen_Class(ir, (_PyJitRef)k) == cls) {
                 s->hint[k] = (int8_t)at.reg;
             }
         }
@@ -495,58 +495,58 @@ hints(Scan *s)
  * Results never share an operand's register but by reuse: intervals end
  * strictly before the position they are freed at. */
 void
-_PyTraceAlloc_Allocate(_PyTraceCodegen *c)
+_PyTraceAlloc_Allocate(_PyJitCodegen *c)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     uint32_t n = ir->nins;
-    _PyTraceZone *zone = ir->zone;
+    _PyJitZone *zone = ir->zone;
     Scan s = {.c = c, .ir = ir, .n = n};
-    s.calls = _PyTraceZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
-    s.hint = _PyTraceZone_Alloc(zone, n + 1);
-    s.held = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint32_t));
+    s.calls = _PyJitZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
+    s.hint = _PyJitZone_Alloc(zone, n + 1);
+    s.held = _PyJitZone_Alloc(zone, (n + 1) * sizeof(uint32_t));
     /* The spilled intervals by the position they end at, each a list
      * through spill_next, and the slots of those that ended: a slot holds
      * one interval at a time (an exit reads a value from its slot while its
      * interval, extended by the snapshots, lasts).  Each spilled interval
      * is expired once, at its end. */
-    _PyTraceRef *spill_head = _PyTraceZone_Alloc(zone, (n + 2) * sizeof(_PyTraceRef));
-    _PyTraceRef *spill_next = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceRef));
-    uint16_t *free_slots = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint16_t));
-    c->cur = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceLoc));
-    c->consts = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint64_t));
-    c->const_label = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(int));
+    _PyJitRef *spill_head = _PyJitZone_Alloc(zone, (n + 2) * sizeof(_PyJitRef));
+    _PyJitRef *spill_next = _PyJitZone_Alloc(zone, (n + 1) * sizeof(_PyJitRef));
+    uint16_t *free_slots = _PyJitZone_Alloc(zone, (n + 1) * sizeof(uint16_t));
+    c->cur = _PyJitZone_Alloc(zone, (n + 1) * sizeof(_PyJitLoc));
+    c->consts = _PyJitZone_Alloc(zone, (n + 1) * sizeof(uint64_t));
+    c->const_label = _PyJitZone_Alloc(zone, (n + 1) * sizeof(int));
     uint32_t nfree = 0;
     if (s.calls == NULL || s.hint == NULL || s.held == NULL || spill_head == NULL ||
         spill_next == NULL || free_slots == NULL || c->cur == NULL || c->consts == NULL ||
         c->const_label == NULL) {
         _PyTRACE_FAIL(c, "out of memory");
     }
-    memset(spill_head, 0xFF, (n + 2) * sizeof(_PyTraceRef));
+    memset(spill_head, 0xFF, (n + 2) * sizeof(_PyJitRef));
     memset(s.held, 0xFF, (n + 1) * sizeof(uint32_t));
     s.calls[0] = 0;
     uint32_t clobbers[_PyTRACE_NCLASSES] = {0};
     for (uint32_t k = 0; k < n; k++) {
-        const _PyTraceIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &ir->ins[k];
         s.calls[k + 1] = s.calls[k] + (uint32_t)is_call(ir, ins);
-        const _PyTraceMachineRow *con = constraint_of(ins);
+        const _PyJitMachineRow *con = constraint_of(ins);
         if (con != NULL) {
             for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
                 clobbers[cls] |= _PyTraceTarget_Rows[ins->op].clobbers[cls] &
                                  _PyTraceTarget_Regs[cls].allocatable;
             }
         }
-        if (ins->op == _PyTRACE_OP_trace_Const) {
+        if (ins->op == _PyJIT_OP_trace_Const) {
             if (c->nconsts > UINT16_MAX) {
                 _PyTRACE_FAIL(c, "too many constants");
             }
-            c->loc[k] = (_PyTraceLoc){_PyTRACE_LOC_CONST, 0, (uint16_t)c->nconsts};
+            c->loc[k] = (_PyJitLoc){_PyJIT_LOC_CONST, 0, (uint16_t)c->nconsts};
             c->const_label[c->nconsts] = -1;
-            c->consts[c->nconsts++] = (uint64_t)_PyTraceV_trace_Const_of(ir, k).value;
+            c->consts[c->nconsts++] = (uint64_t)_PyJitV_trace_Const_of(ir, k).value;
         }
         else {
             int pr = pinned_gpr(c, ins);
             if (pr >= 0) {
-                c->loc[k] = _PyTraceLoc_Reg(_PyTRACE_GPR, pr);
+                c->loc[k] = _PyJitLoc_Reg(_PyTRACE_GPR, pr);
             }
         }
     }
@@ -561,14 +561,14 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
             if (s.nfixed == MAX_FIXED) {
                 _PyTRACE_FAIL(c, "more than %d fixed registers", MAX_FIXED);
             }
-            uint32_t *count = _PyTraceZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
+            uint32_t *count = _PyJitZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
             if (count == NULL) {
                 _PyTRACE_FAIL(c, "out of memory");
             }
             count[0] = 0;
             for (uint32_t k = 0; k < n; k++) {
                 _PyTrace_Work.steps++;
-                const _PyTraceMachineRow *con = constraint_of(&ir->ins[k]);
+                const _PyJitMachineRow *con = constraint_of(&ir->ins[k]);
                 count[k + 1] = count[k] + (con != NULL &&
                                            (_PyTraceTarget_Rows[ir->ins[k].op].clobbers[cls] &
                                             (1u << r)));
@@ -582,8 +582,8 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
     if (build_holds(&s) < 0) {
         _PyTRACE_FAIL(c, "out of memory");
     }
-    s.active = _PyTraceZone_Alloc(zone, (n + c->nholds + 1) * sizeof(uint32_t));
-    c->live = _PyTraceZone_Alloc(zone, (c->nholds + 1) * sizeof(uint32_t));
+    s.active = _PyJitZone_Alloc(zone, (n + c->nholds + 1) * sizeof(uint32_t));
+    c->live = _PyJitZone_Alloc(zone, (c->nholds + 1) * sizeof(uint32_t));
     if (s.active == NULL || c->live == NULL) {
         _PyTRACE_FAIL(c, "out of memory");
     }
@@ -597,7 +597,7 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
 #define SPILL(v) do {                                    \
         uint32_t end_ = c->end[v] < n ? c->end[v] : n;   \
         spill_next[v] = spill_head[end_];                \
-        spill_head[end_] = (_PyTraceRef)(v);             \
+        spill_head[end_] = (_PyJitRef)(v);             \
     } while (0)
     uint32_t next = 0;
     for (uint32_t k = 0; k < n; k++) {
@@ -613,7 +613,7 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
             a++;
         }
         if (k > 0) {
-            for (_PyTraceRef v = spill_head[k - 1]; v != _PyTRACE_NO_REF; v = spill_next[v]) {
+            for (_PyJitRef v = spill_head[k - 1]; v != _PyJIT_NO_REF; v = spill_next[v]) {
                 _PyTrace_Work.queries++;
                 free_slots[nfree++] = c->loc[v].spill;
             }
@@ -623,46 +623,46 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
         for (; next < c->nholds && c->holds[next].start == k && !c->holds[next].def; next++) {
             _PyTraceHold *h = &c->holds[next];
             _PyTrace_Work.queries++;
-            if (c->loc[h->value].where != _PyTRACE_LOC_SPILL) {
+            if (c->loc[h->value].where != _PyJIT_LOC_SPILL) {
                 continue;
             }
-            int cls = _PyTraceCodegen_Class(ir, h->value);
+            int cls = _PyJitCodegen_Class(ir, h->value);
             int reg = pick(&s, k, 0, cls, h->start, h->end, 0, -1);
             if (reg >= 0) {
                 activate(&s, n + next, cls, reg);
             }
         }
-        const _PyTraceIns *ins = &ir->ins[k];
-        if (!_PyTraceCodegen_HasResult(ins) || ins->op == _PyTRACE_OP_trace_Const ||
+        const _PyJitIns *ins = &ir->ins[k];
+        if (!_PyJitCodegen_HasResult(ins) || ins->op == _PyJIT_OP_trace_Const ||
             pinned_gpr(c, ins) >= 0) {
             continue;
         }
-        uint32_t last = last_of(&s, (_PyTraceRef)k);
-        int across = crosses(&s, (_PyTraceRef)k);
-        int cls = _PyTraceCodegen_Class(ir, (_PyTraceRef)k);
-        int reg = pick(&s, (_PyTraceRef)k, 1, cls, k + 1, last, across, s.hint[k]);
+        uint32_t last = last_of(&s, (_PyJitRef)k);
+        int across = crosses(&s, (_PyJitRef)k);
+        int cls = _PyJitCodegen_Class(ir, (_PyJitRef)k);
+        int reg = pick(&s, (_PyJitRef)k, 1, cls, k + 1, last, across, s.hint[k]);
         if (reg < 0) {
-            _PyTraceRef victim = _PyTRACE_NO_REF;
+            _PyJitRef victim = _PyJIT_NO_REF;
             reg = evict(&s, cls, k + 1, last, across, &victim);
-            if (victim != _PyTRACE_NO_REF) {
+            if (victim != _PyJIT_NO_REF) {
                 SPILL(victim);
             }
         }
         if (reg < 0) {
             uint16_t slot = nfree ? free_slots[--nfree] : (uint16_t)c->nspills++;
-            c->loc[k] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, slot};
+            c->loc[k] = (_PyJitLoc){_PyJIT_LOC_SPILL, 0, slot};
             SPILL(k);
         }
         else {
-            c->loc[k] = _PyTraceLoc_Reg(cls, reg);
+            c->loc[k] = _PyJitLoc_Reg(cls, reg);
             activate(&s, k, cls, reg);
         }
         /* Its definition's hold, if it is split and used in its first
          * stretch */
         if (next < c->nholds && c->holds[next].start == k && c->holds[next].def) {
             _PyTraceHold *h = &c->holds[next];
-            if (c->loc[k].where == _PyTRACE_LOC_SPILL && h->end > h->start) {
-                int r = pick(&s, (_PyTraceRef)k, 1, cls, k + 1, h->end, 0, s.hint[k]);
+            if (c->loc[k].where == _PyJIT_LOC_SPILL && h->end > h->start) {
+                int r = pick(&s, (_PyJitRef)k, 1, cls, k + 1, h->end, 0, s.hint[k]);
                 if (r >= 0) {
                     activate(&s, n + next, cls, r);
                 }
@@ -680,9 +680,9 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
 }
 
 void
-_PyTraceAlloc_Enter(_PyTraceCodegen *c, uint32_t k)
+_PyTraceAlloc_Enter(_PyJitCodegen *c, uint32_t k)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     for (int i = 0; i < c->nlive;) {
         _PyTraceHold *h = &c->holds[c->live[i]];
         if (h->end < k) {
@@ -697,8 +697,8 @@ _PyTraceAlloc_Enter(_PyTraceCodegen *c, uint32_t k)
         if (h->reg < 0) {
             continue;
         }
-        int cls = _PyTraceCodegen_Class(ir, h->value);
-        _PyTraceLoc reg = _PyTraceLoc_Reg(cls, h->reg);
+        int cls = _PyJitCodegen_Class(ir, h->value);
+        _PyJitLoc reg = _PyJitLoc_Reg(cls, h->reg);
         if (!h->def) {
             _PyTraceTarget_Move(c, reg, c->loc[h->value], cls);
         }
@@ -708,12 +708,12 @@ _PyTraceAlloc_Enter(_PyTraceCodegen *c, uint32_t k)
 }
 
 void
-_PyTraceCodegen_Define(_PyTraceCodegen *c, _PyTraceRef k)
+_PyJitCodegen_Define(_PyJitCodegen *c, _PyJitRef k)
 {
-    _PyTraceLoc l = c->cur[k];
-    if ((l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR) &&
-        c->loc[k].where == _PyTRACE_LOC_SPILL) {
-        _PyTraceTarget_Move(c, c->loc[k], l, _PyTraceCodegen_Class(c->ir, k));
+    _PyJitLoc l = c->cur[k];
+    if ((l.where == _PyJIT_LOC_GPR || l.where == _PyJIT_LOC_FPR) &&
+        c->loc[k].where == _PyJIT_LOC_SPILL) {
+        _PyTraceTarget_Move(c, c->loc[k], l, _PyJitCodegen_Class(c->ir, k));
     }
 }
 
@@ -721,10 +721,10 @@ _PyTraceCodegen_Define(_PyTraceCodegen *c, _PyTraceRef k)
 
 /* A cycle goes through the class's cycle register */
 void
-_PyTraceAlloc_ParallelMove(_PyTraceCodegen *c, _PyTraceMove *m, int n)
+_PyTraceAlloc_ParallelMove(_PyJitCodegen *c, _PyTraceMove *m, int n)
 {
     for (int i = 0; i < n;) {
-        if (_PyTraceLoc_Equal(m[i].dst, m[i].src)) {
+        if (_PyJitLoc_Equal(m[i].dst, m[i].src)) {
             m[i] = m[--n];
             continue;
         }
@@ -735,7 +735,7 @@ _PyTraceAlloc_ParallelMove(_PyTraceCodegen *c, _PyTraceMove *m, int n)
         for (int i = 0; i < n; i++) {
             int blocked = 0;
             for (int j = 0; j < n; j++) {
-                if (j != i && _PyTraceLoc_Equal(m[j].src, m[i].dst)) {
+                if (j != i && _PyJitLoc_Equal(m[j].src, m[i].dst)) {
                     blocked = 1;
                     break;
                 }
@@ -751,12 +751,12 @@ _PyTraceAlloc_ParallelMove(_PyTraceCodegen *c, _PyTraceMove *m, int n)
             continue;
         }
         /* A cycle: park the first move's destination in scratch */
-        _PyTraceLoc parked = m[0].dst;
+        _PyJitLoc parked = m[0].dst;
         int cls = m[0].cls;
-        _PyTraceLoc scratch = _PyTraceLoc_Reg(cls, _PyTraceTarget_Regs[cls].cycle);
+        _PyJitLoc scratch = _PyJitLoc_Reg(cls, _PyTraceTarget_Regs[cls].cycle);
         _PyTraceTarget_Move(c, scratch, parked, cls);
         for (int j = 0; j < n; j++) {
-            if (_PyTraceLoc_Equal(m[j].src, parked)) {
+            if (_PyJitLoc_Equal(m[j].src, parked)) {
                 m[j].src = scratch;
             }
         }

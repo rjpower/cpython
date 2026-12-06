@@ -1,5 +1,5 @@
 /* The registry of the trace compiler's passes and the driver that runs the
-   whole-trace ones (Include/internal/pycore_trace_pass.h,
+   whole-trace ones (Include/internal/pycore_jit_pass.h,
    InternalDocs/trace_passes.md).
 
    The registry is a static table in pipeline order: the emitter's rule
@@ -16,7 +16,7 @@
 #include "pycore_interp.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
-#include "pycore_trace_pass.h"
+#include "pycore_jit_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -25,7 +25,7 @@
 static int
 pass_verify(_PyTracePass *p)
 {
-    return _PyTraceIR_Verify(p->ir, p->why, p->whysize);
+    return _PyJitIR_Verify(p->ir, p->why, p->whysize);
 }
 
 /* In pipeline order: the emitter's rules (Python/trace_fold.c,
@@ -86,13 +86,13 @@ _PyTraceOpt_SetPasses(unsigned passes)
     }
 }
 
-static int run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
+static int run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
                          _PyTraceOptStats *stats, int *edited, char *why, size_t size);
 
 /* Run one whole-trace pass on *ir and commit it, recording its work in
  * stats: 0, or -1 with why set */
 static int
-run_pass(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
+run_pass(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
          _PyTraceOptStats *stats, int *edited, char *why, size_t size)
 {
     uint64_t before = _PyTraceWork_Total();
@@ -105,7 +105,7 @@ run_pass(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
 }
 
 static int
-run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
+run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
               _PyTraceOptStats *stats, int *edited, char *why, size_t size)
 {
     _PyTracePass p;
@@ -130,7 +130,7 @@ run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
     }
     /* A pass that edited, and the compaction, commit */
     if (p.edited || info->run == NULL) {
-        _PyTraceIR *out = _PyTraceRw_Commit(&p);
+        _PyJitIR *out = _PyTraceRw_Commit(&p);
         if (out == NULL) {
             PyOS_snprintf(why, size, "%s: out of memory", info->name);
             return -1;
@@ -142,11 +142,11 @@ run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
 
 /* The verifier (with pass 7) after a pass, naming it (no-op in release) */
 static inline int
-verify_after(const char *name, const _PyTraceIR *ir, char *why, size_t size)
+verify_after(const char *name, const _PyJitIR *ir, char *why, size_t size)
 {
 #ifndef NDEBUG
     char msg[256];
-    if (_PyTraceIR_Verify(ir, msg, sizeof(msg)) < 0) {
+    if (_PyJitIR_Verify(ir, msg, sizeof(msg)) < 0) {
         PyOS_snprintf(why, size, "after %s: %s", name, msg);
         return -1;
     }
@@ -161,7 +161,7 @@ verify_after(const char *name, const _PyTraceIR *ir, char *why, size_t size)
 
 /* -X trace_dump=passes: the trace after emission and after each pass */
 static void
-dump_after(FILE *dump, const char *name, const _PyTraceIR *ir,
+dump_after(FILE *dump, const char *name, const _PyJitIR *ir,
            int has_prev, uint32_t prev_nins, int edited, uint32_t work)
 {
     if (dump == NULL) {
@@ -178,12 +178,12 @@ dump_after(FILE *dump, const char *name, const _PyTraceIR *ir,
                      name, (unsigned)ir->nins, (unsigned)ir->nsnaps, (unsigned)work);
     }
     if (ok >= 0) {
-        (void)_PyTraceIR_WriteEx(dump, ir, 1);
+        (void)_PyJitIR_WriteEx(dump, ir, 1);
     }
 }
 
 int
-_PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *dump,
+_PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *dump,
                    char *why, size_t size)
 {
     why[0] = '\0';
@@ -213,7 +213,7 @@ _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE
 }
 
 int
-_PyTracePasses_RunOne(_PyTraceIR **ir, const char *name, _PyTraceOptStats *stats)
+_PyTracePasses_RunOne(_PyJitIR **ir, const char *name, _PyTraceOptStats *stats)
 {
     char why[256];
     for (int i = 0; i < _PyTrace_NPasses; i++) {

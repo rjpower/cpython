@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_TRACE_FACTS_H
-#define Py_INTERNAL_TRACE_FACTS_H
+#ifndef Py_INTERNAL_JIT_FACTS_H
+#define Py_INTERNAL_JIT_FACTS_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -8,7 +8,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
-#include "pycore_trace_ir.h"        // _PyTraceIR, _PyTraceRef
+#include "pycore_jit_ir.h"        // _PyJitIR, _PyJitRef
 
 /* The facts of a trace's values (Python/trace_facts.c; jit.md 3.2, 4.6).
 
@@ -62,58 +62,58 @@ typedef struct {
     const void *type;                       // EXACT: the type object
 } _PyTraceFactRoot;
 
-typedef struct _PyTraceFacts {
-    const _PyTraceIR *ir;
+typedef struct _PyJitFacts {
+    const _PyJitIR *ir;
     uint32_t n, cap;            // the instructions added, the capacity
-    _PyTraceRef *root;          // each value's root
+    _PyJitRef *root;          // each value's root
     _PyTraceFactRoot *of;       // by root
     uint32_t loop;              // trace.Loop, or UINT32_MAX
-} _PyTraceFacts;
+} _PyJitFacts;
 
 /* An empty analysis of ir, whose instructions Add() takes in order (the
  * compiler's), or one that has added every instruction (Build).  -1 on no
  * memory. */
-PyAPI_FUNC(int) _PyTraceFacts_Init(_PyTraceFacts *f, const _PyTraceIR *ir);
-PyAPI_FUNC(int) _PyTraceFacts_Build(_PyTraceFacts *f, const _PyTraceIR *ir);
+PyAPI_FUNC(int) _PyJitFacts_Init(_PyJitFacts *f, const _PyJitIR *ir);
+PyAPI_FUNC(int) _PyJitFacts_Build(_PyJitFacts *f, const _PyJitIR *ir);
 /* Apply instruction k, the next one; -1 on no memory */
-PyAPI_FUNC(int) _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k);
+PyAPI_FUNC(int) _PyJitFacts_Add(_PyJitFacts *f, uint32_t k);
 
 /* The root of v (own.Dup chains) */
-PyAPI_FUNC(_PyTraceRef) _PyTraceFacts_Root(const _PyTraceFacts *f, _PyTraceRef v);
+PyAPI_FUNC(_PyJitRef) _PyJitFacts_Root(const _PyJitFacts *f, _PyJitRef v);
 /* Whether every fact of facts holds of v at at */
-PyAPI_FUNC(int) _PyTraceFacts_Has(const _PyTraceFacts *f, _PyTraceRef v, _PyTraceFactSet facts,
+PyAPI_FUNC(int) _PyJitFacts_Has(const _PyJitFacts *f, _PyJitRef v, _PyTraceFactSet facts,
                                   uint32_t at);
 /* Whether v owns no count at at: not a word, or a word of an uncounted fact
  * (_PyTRACE_FACTS_UNCOUNTED) */
-PyAPI_FUNC(int) _PyTraceFacts_Uncounted(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at);
-/* The first position at which _PyTraceFacts_Uncounted(v) holds, or
+PyAPI_FUNC(int) _PyJitFacts_Uncounted(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
+/* The first position at which _PyJitFacts_Uncounted(v) holds, or
  * UINT32_MAX (the verifier's buckets) */
-PyAPI_FUNC(uint32_t) _PyTraceFacts_UncountedFrom(const _PyTraceFacts *f, _PyTraceRef v);
+PyAPI_FUNC(uint32_t) _PyJitFacts_UncountedFrom(const _PyJitFacts *f, _PyJitRef v);
 /* v's exact type at at, or NULL */
-PyAPI_FUNC(const void *) _PyTraceFacts_Type(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at);
+PyAPI_FUNC(const void *) _PyJitFacts_Type(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* The truth of Bool v at at: 1, 0, or -1 if unknown */
-PyAPI_FUNC(int) _PyTraceFacts_Truth(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at);
+PyAPI_FUNC(int) _PyJitFacts_Truth(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* The kind (jit.md 4.6) of v at at: a tag class, IMMORTAL, or ANY */
-PyAPI_FUNC(_PyTraceKind) _PyTraceFacts_Kind(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at);
+PyAPI_FUNC(_PyTraceKind) _PyJitFacts_Kind(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* Whether fact (of type, for EXACT) holds of v at at: 1, 0 when v's facts
  * exclude it (the tag classes are disjoint; an exact type is one type), or
  * -1 if unknown */
-PyAPI_FUNC(int) _PyTraceFacts_Decide(const _PyTraceFacts *f, int fact, const void *type,
-                                     _PyTraceRef v, uint32_t at);
+PyAPI_FUNC(int) _PyJitFacts_Decide(const _PyJitFacts *f, int fact, const void *type,
+                                     _PyJitRef v, uint32_t at);
 /* Whether Bool cond, the result of a row with test facts, is true at at by
  * its operands' facts: 1, 0, or -1 if unknown (the log compiler's fold, an
  * elided guard's proof) */
-PyAPI_FUNC(int) _PyTraceFacts_Test(const _PyTraceFacts *f, _PyTraceRef cond, uint32_t at);
+PyAPI_FUNC(int) _PyJitFacts_Test(const _PyJitFacts *f, _PyJitRef cond, uint32_t at);
 
-/* The verifier's proofs (pycore_trace_ir.h, _PyTraceIR_VerifyPasses):
+/* The verifier's proofs (pycore_jit_ir.h, _PyJitIR_VerifyPasses):
  * every row's required facts hold of its operands (in a frame trace: a
  * kernel's caller supplies its operands), every phi's facts hold of its
  * back value at the backedge, and every double a snapshot stores in a home
  * is not NaN.  Returns 0, or -1 with a message naming the instruction and
  * the fact. */
-PyAPI_FUNC(int) _PyTraceFacts_Verify(const _PyTraceFacts *f, char *msg, size_t size);
+PyAPI_FUNC(int) _PyJitFacts_Verify(const _PyJitFacts *f, char *msg, size_t size);
 
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_TRACE_FACTS_H */
+#endif /* !Py_INTERNAL_JIT_FACTS_H */

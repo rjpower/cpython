@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED, _PyJitCode
-#include "pycore_trace_zone.h"      // _PyTraceZone
+#include "pycore_jit_zone.h"      // _PyJitZone
 
 #include <stddef.h>
 #include <stdint.h>
@@ -58,7 +58,7 @@ typedef struct {
 /* Pure assembler state: emitted bytes, labels, fixups, CFI rows, error state,
  * constant-base cache, and debug register-write tracking. */
 typedef struct _PyJitAsm {
-    _PyTraceZone *zone;
+    _PyJitZone *zone;
     uint8_t *code;
     uint32_t len, cap;
     uint32_t *labels;

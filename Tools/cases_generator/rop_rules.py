@@ -22,7 +22,7 @@ From the declarations, in file order, this module writes
 op the rules that apply to it, in order (`_PyTrace_RuleStart`,
 `_PyTrace_RuleOrder`); and, for the op table, the pattern rules of the form
 `unbox(box(x)) => x` (`_PyTrace_Identities`), which
-`_PyTraceIR_Unboxed` reads.  `check` refuses a declaration with a span.
+`_PyJitIR_Unboxed` reads.  `check` refuses a declaration with a span.
 """
 
 from __future__ import annotations
@@ -349,13 +349,13 @@ class Matcher:
             return
         k = self.nviews
         self.nviews += 1
-        self.emit(f"const _PyTraceIns *p{k} = &ir->ins[{ref}];")
+        self.emit(f"const _PyJitIns *p{k} = &ir->ins[{ref}];")
         self.miss(f"p{k}->op != {op_id(term.op)}")
         case = self.case_of(term)
         if case is not None:
             self.miss(f"p{k}->imm != {case}")
-        self.emit(f"_PyTraceV_{view_name(term.op)} v{k} = "
-                  f"_PyTraceV_{view_name(term.op)}_in(ir, p{k});")
+        self.emit(f"_PyJitV_{view_name(term.op)} v{k} = "
+                  f"_PyJitV_{view_name(term.op)}_in(ir, p{k});")
         self.match_args(term, f"v{k}")
 
     def cond(self, cond) -> None:
@@ -363,7 +363,7 @@ class Matcher:
             f = cond.fact
             ty = f"(const void *)&{f.type_arg.value}" if f.type_arg is not None else "NULL"
             fact = f"_PyTRACE_FACT_{FACTS[f.fact].name}"
-            self.miss(f"_PyTraceFacts_Decide(&em->facts, {fact}, {ty}, "
+            self.miss(f"_PyJitFacts_Decide(&em->facts, {fact}, {ty}, "
                       f"{self.refs[f.subjects[0]]}, ir->nins) != 1")
         elif isinstance(cond, ConstCond):
             r = self.refs[cond.var]
@@ -377,7 +377,7 @@ class Matcher:
 
     def build(self, term: PatternTerm, want: str) -> str:
         """The C expression of a result's value: a reference, which is
-        _PyTRACE_NO_REF after an error (the caller checks `ir->error`)"""
+        _PyJIT_NO_REF after an error (the caller checks `ir->error`)"""
         if isinstance(term, PatternVar):
             return self.refs[term.name]
         if isinstance(term, PatternNum):
@@ -385,33 +385,33 @@ class Matcher:
         e = self.entries[term.op]
         names = []
         for arg, rep in zip(term.args, e.args):
-            want_arg = (f"_PyTRACE_REP_{rep.name}" if rep is not Rep.ANY
-                        else "_PyTRACE_REP_I64")
+            want_arg = (f"_PyJIT_REP_{rep.name}" if rep is not Rep.ANY
+                        else "_PyJIT_REP_I64")
             expr = self.build(arg, want_arg)
             if isinstance(arg, PatternVar):
                 names.append(expr)
                 continue
             t = f"t{self.ntemps}"
             self.ntemps += 1
-            self.emit(f"_PyTraceRef {t} = {expr};")
-            self.emit(f"if ({t} == _PyTRACE_NO_REF) {{")
-            self.emit("    return _PyTRACE_NO_REF;")
+            self.emit(f"_PyJitRef {t} = {expr};")
+            self.emit(f"if ({t} == _PyJIT_NO_REF) {{")
+            self.emit("    return _PyJIT_NO_REF;")
             self.emit("}")
             names.append(t)
         n = f"n{self.ntemps}"
         self.ntemps += 1
-        rep = (f"_PyTRACE_REP_{e.cases[0].name}" if e.cases[0] is not Rep.ANY
+        rep = (f"_PyJIT_REP_{e.cases[0].name}" if e.cases[0] is not Rep.ANY
                else f"em->ir->ins[{names[0]}].rep")
-        self.emit(f"_PyTraceNode {n} = _PyTraceB_{view_name(term.op)}({', '.join(names)});")
+        self.emit(f"_PyJitNode {n} = _PyJitB_{view_name(term.op)}({', '.join(names)});")
         self.emit(f"{n}.ins.rep = {rep};")
-        self.emit(f"{n}.ins.own = _PyTRACE_OWN_NONE;")
+        self.emit(f"{n}.ins.own = _PyJIT_OWN_NONE;")
         return f"_PyTraceEmit(em, &{n}.ins, {n}.args)"
 
     def function(self, name: str) -> str:
         view = view_name(self.pattern.op)
         case = self.case_of(self.pattern)
-        self.emit("const _PyTraceIR *ir = em->ir;")
-        self.emit(f"_PyTraceV_{view} v = _PyTraceV_{view}_from(proto, args);")
+        self.emit("const _PyJitIR *ir = em->ir;")
+        self.emit(f"_PyJitV_{view} v = _PyJitV_{view}_from(proto, args);")
         if case is not None:
             self.miss(f"proto->imm != {case}")
         self.match_args(self.pattern, "v")
@@ -420,8 +420,8 @@ class Matcher:
         self.emit("em->stats.folds++;")
         result = self.build(self.rule.result, "result_rep(ir, proto, args)")
         self.emit(f"return {result};")
-        return ("static _PyTraceRef\n"
-                f"{name}(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)\n{{\n"
+        return ("static _PyJitRef\n"
+                f"{name}(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)\n{{\n"
                 + "\n".join(self.lines) + "\n}\n")
 
 
@@ -447,17 +447,17 @@ HELPERS = {
     "rule_is_const": """\
 /* Whether r is the constant v */
 static int
-rule_is_const(const _PyTraceIR *ir, _PyTraceRef r, int64_t v)
+rule_is_const(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 {
-    return is_const(ir, r) && _PyTraceV_trace_Const_of(ir, r).value == v;
+    return is_const(ir, r) && _PyJitV_trace_Const_of(ir, r).value == v;
 }
 """,
     "rule_is_const_other": """\
 /* Whether r is a constant other than v */
 static int
-rule_is_const_other(const _PyTraceIR *ir, _PyTraceRef r, int64_t v)
+rule_is_const_other(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 {
-    return is_const(ir, r) && _PyTraceV_trace_Const_of(ir, r).value != v;
+    return is_const(ir, r) && _PyJitV_trace_Const_of(ir, r).value != v;
 }
 """,
 }
@@ -498,8 +498,8 @@ def write_rules(out: TextIO, program: Program, sources: list[str]) -> None:
               " * for each op the rules that apply to it */\n\n")
     engines = sorted({f.symbol for f in fns if not f.text})
     for name in engines:
-        out.write(f"extern _PyTraceRef {name}(_PyTraceEmitter *em, _PyTraceIns *proto,\n"
-                  f"{' ' * (len(name) + 24)}_PyTraceRef *args);\n")
+        out.write(f"extern _PyJitRef {name}(_PyTraceEmitter *em, _PyJitIns *proto,\n"
+                  f"{' ' * (len(name) + 24)}_PyJitRef *args);\n")
     out.write("\n")
     text = "".join(f.text for f in fns)
     for helper, body in HELPERS.items():
@@ -526,7 +526,7 @@ def write_rules(out: TextIO, program: Program, sources: list[str]) -> None:
     starts.append(len(order))
     out.write("/* The rules of op i are _PyTrace_RuleOrder[_PyTrace_RuleStart[i] ..\n"
               " * _PyTrace_RuleStart[i + 1]) */\n"
-              f"static const uint16_t _PyTrace_RuleStart[_PyTRACE_OP_COUNT + 1] = {{\n")
+              f"static const uint16_t _PyTrace_RuleStart[_PyJIT_OP_COUNT + 1] = {{\n")
     for i in range(0, len(starts), 16):
         out.write("    " + ", ".join(str(s) for s in starts[i:i + 16]) + ",\n")
     out.write("};\n"
@@ -556,7 +556,7 @@ def identities(program: Program) -> list[tuple[str, str, int | None]]:
 
 def write_identities(out: TextIO, program: Program) -> None:
     """For the op table: the pairs that undo each other, which
-    _PyTraceIR_Unboxed reads (ncase 0xFF: any case of one result)"""
+    _PyJitIR_Unboxed reads (ncase 0xFF: any case of one result)"""
     ids = identities(program)
     out.write("/* The identity rules of rules.rop: op(of(x)) is x */\n"
               f"#define _PyTRACE_NIDENTITIES {len(ids)}\n"

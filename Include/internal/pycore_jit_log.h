@@ -7,7 +7,7 @@
  * Custom domain format specifiers supported by _PyJitLog_Printf / JIT_LOG:
  *   %C  (const PyCodeObject *) -> qualname (fallback co_name or "?"), PyErr-safe
  *   %W  (_PyIRWord)            -> IR handler name (or "?")
- *   %R  (unsigned/_PyTraceRef) -> "%u" (or "none" for _PyTRACE_NO_REF)
+ *   %R  (unsigned/_PyJitRef) -> "%u" (or "none" for _PyJIT_NO_REF)
  *   %B  (int)                  -> "B%d" (or "B?" if < 0)
  * Plus standard printf specifiers (%d, %i, %u, %x, %X, %o, %p, %s, %c, %f,
  * %g, %e, width/precision/flags, length modifiers h/hh/l/ll/z/t/j, %%). */

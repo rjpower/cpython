@@ -13,7 +13,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace_pass.h"
+#include "pycore_jit_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -21,7 +21,7 @@
 static int
 requires_not_nan(int op, int arg)
 {
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
     for (int i = 0; i < info->nrequires; i++) {
         if (info->requires[i].arg == arg && !info->requires[i].home &&
             info->requires[i].fact == _PyTRACE_FACT_NOT_NAN) {
@@ -32,7 +32,7 @@ requires_not_nan(int op, int arg)
 }
 
 static void
-mark(const _PyTracePass *p, uint8_t *word, _PyTraceRef v)
+mark(const _PyTracePass *p, uint8_t *word, _PyJitRef v)
 {
     v = _PyTraceRw_Resolve(p, v);
     if (v < p->n) {
@@ -43,20 +43,20 @@ mark(const _PyTracePass *p, uint8_t *word, _PyTraceRef v)
 int
 _PyTracePass_Nan(_PyTracePass *p)
 {
-    const _PyTraceIR *ir = p->ir;
+    const _PyJitIR *ir = p->ir;
     /* word[v]: the double v needs val.NotNaN; used[v]: something uses v */
-    uint8_t *word = _PyTraceZone_Alloc(ir->zone, p->n + 1);
-    uint8_t *used = _PyTraceZone_Alloc(ir->zone, p->n + 1);
+    uint8_t *word = _PyJitZone_Alloc(ir->zone, p->n + 1);
+    uint8_t *used = _PyJitZone_Alloc(ir->zone, p->n + 1);
     if (word == NULL || used == NULL) {
         return -1;
     }
     _PyTracePass_ForIns(p, k) {
-        const _PyTraceIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &ir->ins[k];
         if (p->erased[k]) {
             continue;
         }
-        if (ins->op == _PyTRACE_OP_trace_Phi && _PyTraceV_trace_Phi_in(ir, ins).not_nan) {
-            _PyTraceV_trace_Phi phi = _PyTraceV_trace_Phi_in(ir, ins);
+        if (ins->op == _PyJIT_OP_trace_Phi && _PyJitV_trace_Phi_in(ir, ins).not_nan) {
+            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_in(ir, ins);
             mark(p, word, phi.entry);
             mark(p, word, phi.back);
         }
@@ -71,12 +71,12 @@ _PyTracePass_Nan(_PyTracePass *p)
         }
     }
     _PyTracePass_ForIns(p, k) {
-        const _PyTraceIns *ins = &ir->ins[k];
-        if (p->erased[k] || ins->op != _PyTRACE_OP_val_FloatWord || used[k] ||
-            _PyTraceIR_Case(ins) != 0) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (p->erased[k] || ins->op != _PyJIT_OP_val_FloatWord || used[k] ||
+            _PyJitIR_Case(ins) != 0) {
             continue;
         }
-        _PyTraceRef z = _PyTraceRw_Resolve(p, _PyTraceV_val_FloatWord_in(ir, ins).z);
+        _PyJitRef z = _PyTraceRw_Resolve(p, _PyJitV_val_FloatWord_in(ir, ins).z);
         if (z < p->n && word[z]) {
             continue;
         }

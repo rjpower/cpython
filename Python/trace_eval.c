@@ -19,8 +19,8 @@
 #include "pycore_rop_bind.h"      // _PyRop_SpendArgs()
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
 #include "pycore_trace.h"
-#include "pycore_trace_ir.h"
-#include "pycore_trace_pass.h"     // _PyTraceFold_Builtin()
+#include "pycore_jit_ir.h"
+#include "pycore_jit_pass.h"     // _PyTraceFold_Builtin()
 #include "pycore_value.h"
 
 #include <stdarg.h>
@@ -39,7 +39,7 @@ typedef struct {
     uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
     uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
     /* The owner of the container that a span of owners holds (a row's
-     * held case, _PyTraceOpInfo.held), closed after its publish */
+     * held case, _PyJitOpInfo.held), closed after its publish */
     uint64_t hold;
     uint64_t val[_PyTRACE_TPL_MAX_VALUES];
     tpl_recipe recipes[MAX_RECIPES];
@@ -120,20 +120,20 @@ store_bytes(char *p, int size, uint64_t v)
 static uint64_t
 eval_field(int op, int field, uint64_t obj, int64_t index, uint64_t value)
 {
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[field];
+    const _PyJitFieldInfo *f = &_PyJit_Fields[field];
     char *base = (char *)(uintptr_t)obj + f->offset;
-    if (f->shape == _PyTRACE_SHAPE_POINTED) {
+    if (f->shape == _PyJIT_SHAPE_POINTED) {
         base = *(char **)base;
     }
-    if (index < 0 && f->shape != _PyTRACE_SHAPE_SCALAR) {
+    if (index < 0 && f->shape != _PyJIT_SHAPE_SCALAR) {
         return (uint64_t)(uintptr_t)base;
     }
     char *at = index < 0 ? base : base + index * f->size;
-    if (op == _PyTRACE_OP_obj_LoadField) {
+    if (op == _PyJIT_OP_obj_LoadField) {
         return load_bytes(at, f->size, f->is_signed);
     }
     uint64_t old = f->owned ? load_bytes(at, 8, 0) : 0;
-    if (f->owned && f->rep == _PyTRACE_REP_PTR) {
+    if (f->owned && f->rep == _PyJIT_REP_PTR) {
         /* An owner word into an Own<Ptr<...>> field: its object */
         value = _PyTrace_OwnedObjectOfWord(value);
     }
@@ -149,7 +149,7 @@ eval_args(evaluator *e, const _PyTraceTplOp *op, uint64_t *args, int64_t *index)
     *index = -1;
     for (int i = 0; i < op->nargs; i++) {
         const _PyTraceTplArg *a = TPL_ARG(e->tpl, op, i);
-        if (_PyTraceOp_IsFieldOp(op->op) && i == 1) {
+        if (_PyJitOp_IsFieldOp(op->op) && i == 1) {
             if (a->kind != _PyTRACE_TPLARG_NOINDEX) {
                 *index = (int64_t)eval_arg(e, a);
             }
@@ -166,7 +166,7 @@ eval_args(evaluator *e, const _PyTraceTplOp *op, uint64_t *args, int64_t *index)
 static void
 eval_held(evaluator *e, int op, int64_t *index, uint64_t *out)
 {
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
     if (info->held == 0 || *index != info->held) {
         return;
     }
@@ -194,19 +194,19 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
 {
     *index = 0;
     switch (op->op) {
-        case _PyTRACE_OP_obj_LoadField:
-        case _PyTRACE_OP_obj_StoreField:
-        case _PyTRACE_OP_obj_InitField:
+        case _PyJIT_OP_obj_LoadField:
+        case _PyJIT_OP_obj_StoreField:
+        case _PyJIT_OP_obj_InitField:
             *out = eval_field(op->op, op->aux, args[0], field_index, n > 1 ? args[1] : 0);
             return 0;
-        case _PyTRACE_OP_obj_AddressAt:
+        case _PyJIT_OP_obj_AddressAt:
             *out = args[0] + args[1];
             return 0;
-        case _PyTRACE_OP_own_Dup:
+        case _PyJIT_OP_own_Dup:
             _PyTrace_RefDup(args[0]);
             *out = args[0];
             return 0;
-        case _PyTRACE_OP_own_Close:
+        case _PyJIT_OP_own_Close:
             eval_close(e, args[0]);
             return 0;
     }
@@ -217,7 +217,7 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
     }
     _PyTraceRet ret;
     if (_PyTraceFold_CallRow(op->op, args, &ret) < 0) {
-        return eval_refuse(e, "%s has no out-of-line copy", _PyTrace_Ops[op->op].name);
+        return eval_refuse(e, "%s has no out-of-line copy", _PyJit_Ops[op->op].name);
     }
     *index = ret.index;
     *out = ret.payload;
@@ -281,7 +281,7 @@ eval_take_range(evaluator *e, const _PyTraceTplOp *op)
         else {
             w = _PyTrace_TakeHomeWord(e->frame, home);
         }
-        (void)eval_field(_PyTRACE_OP_obj_InitField, op->aux, o, d + i, w);
+        (void)eval_field(_PyJIT_OP_obj_InitField, op->aux, o, d + i, w);
     }
     return 0;
 }
@@ -402,7 +402,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
         int to = -1;
         for (int i = first; i < b->nops && to == -1; i++) {
             const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
-            uint64_t args[_PyTRACE_MAX_ARGS + 1] = {0}, out = 0;
+            uint64_t args[_PyJIT_MAX_ARGS + 1] = {0}, out = 0;
             int64_t index, field_index;
             switch (op->code) {
                 case _PyTRACE_TPL_OP: {
@@ -413,9 +413,9 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     eval_held(e, op->op, &index, &out);
                     if (index != 0) {
                         /* A case the body does not name (expand_op) */
-                        _PyTrace_DropPayload(index, out, _PyTrace_Ops[op->op].owned);
+                        _PyTrace_DropPayload(index, out, _PyJit_Ops[op->op].owned);
                         return eval_refuse(e, "%s took case %lld, which traces leave by",
-                                           _PyTrace_Ops[op->op].name, (long long)index);
+                                           _PyJit_Ops[op->op].name, (long long)index);
                     }
                     break;
                 }
@@ -457,8 +457,8 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                 case _PyTRACE_TPL_VIEW: {
                     const _PyTraceTplArg *a = TPL_ARG(t, op, 0);
                     out = eval_arg(e, a);
-                    if (op->rep == _PyTRACE_REP_PTR && a->kind == _PyTRACE_TPLARG_VALUE &&
-                        _PyTRACE_TPLV_REP(TPL_VALUE(t, a->index)) == _PyTRACE_REP_WORD) {
+                    if (op->rep == _PyJIT_REP_PTR && a->kind == _PyTRACE_TPLARG_VALUE &&
+                        _PyTRACE_TPLV_REP(TPL_VALUE(t, a->index)) == _PyJIT_REP_WORD) {
                         /* A layout's view of an object's word is its pointer */
                         out = _PyTrace_ObjectOfWord(out);
                     }
@@ -494,10 +494,10 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                         }
                         break;
                     }
-                    const _PyTraceFieldInfo *f = &_PyTrace_Fields[op->aux];
+                    const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
                     const char *at = (const char *)(uintptr_t)base + f->offset;
                     out = (op->flags & _PyTRACE_TPL_FB_GUARDED) ? load_bytes(at, 8, 0)
-                          : f->shape == _PyTRACE_SHAPE_INLINE ? (uint64_t)(uintptr_t)at
+                          : f->shape == _PyJIT_SHAPE_INLINE ? (uint64_t)(uintptr_t)at
                           : load_bytes(at, f->size, f->is_signed);
                     break;
                 }
@@ -543,8 +543,8 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                                                                       : eval_home(e, op->aux));
                     break;
                 case _PyTRACE_TPL_RETIRE: {
-                    uint32_t slots[_PyTRACE_MAX_ARGS];
-                    uint8_t local[_PyTRACE_MAX_ARGS];
+                    uint32_t slots[_PyJIT_MAX_ARGS];
+                    uint8_t local[_PyJIT_MAX_ARGS];
                     for (int j = 0; j < op->nargs; j++) {
                         int i = TPL_ARG(t, op, j)->index;
                         slots[j] = (uint32_t)e->opd[i];
@@ -570,7 +570,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     }
                     eval_held(e, op->op, &index, &out);
                     if (index < 0 || index >= op->flags) {
-                        return eval_refuse(e, "%s took case %lld", _PyTrace_Ops[op->op].name,
+                        return eval_refuse(e, "%s took case %lld", _PyJit_Ops[op->op].name,
                                            (long long)index);
                     }
                     eval_edge(e, op->aux + (int)index, out, &to);
@@ -668,7 +668,7 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
     eval_held(e, o->op, &taken, &payload);
     index = (uint64_t)taken;
     if ((int64_t)index < 0 || (int64_t)index >= o->flags) {
-        return eval_refuse(e, "%s took case %lld", _PyTrace_Ops[o->op].name, (long long)index);
+        return eval_refuse(e, "%s took case %lld", _PyJit_Ops[o->op].name, (long long)index);
     }
     int to = -1;
     eval_edge(e, o->aux + (int)index, payload, &to);

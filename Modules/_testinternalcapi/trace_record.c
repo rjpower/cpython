@@ -5,7 +5,7 @@
 
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
 #include "pycore_trace.h"
-#include "pycore_trace_zone.h"
+#include "pycore_jit_zone.h"
 
 #if _Py_TRACE_RECORDING
 
@@ -127,7 +127,7 @@ trace_arm_cases(PyObject *module, PyObject *name)
 static PyObject *
 trace_zone_state(PyObject *module, PyObject *Py_UNUSED(ignored))
 {
-    const _PyTraceZone *z = _PyTrace_Zone(PyThreadState_Get());
+    const _PyJitZone *z = _PyTrace_Zone(PyThreadState_Get());
     if (z == NULL) {
         Py_RETURN_NONE;
     }

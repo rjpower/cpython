@@ -1,4 +1,4 @@
-/* The trace backend's ABI classifier (Include/internal/pycore_trace_target.h;
+/* The trace backend's ABI classifier (Include/internal/pycore_jit_target.h;
  * pyjit/design/externs-and-call-backend.md 3): where each argument and
  * result of a C call travels, from the callee's signature (_PyTraceCSig,
  * which the generator writes into the op table) and a convention's tables
@@ -19,7 +19,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace_target.h"
+#include "pycore_jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -49,10 +49,10 @@ add_part(_PyTraceCallLayout *out, _PyTraceCPart part)
     return 0;
 }
 
-static _PyTraceLoc
+static _PyJitLoc
 slot_loc(uint32_t slot)
 {
-    return (_PyTraceLoc){_PyTRACE_LOC_ARG, 0, (uint16_t)slot};
+    return (_PyJitLoc){_PyJIT_LOC_ARG, 0, (uint16_t)slot};
 }
 
 int
@@ -81,13 +81,13 @@ _PyTraceAbi_Classify(const _PyTraceAbi *abi, const _PyTraceCSig *sig, _PyTraceCa
         }
         int cls = scalar_class(s);
         _PyTraceCPart *p = &out->result[i];
-        *p = (_PyTraceCPart){{_PyTRACE_LOC_NONE, 0, 0}, (uint8_t)cls, s->width,
+        *p = (_PyTraceCPart){{_PyJIT_LOC_NONE, 0, 0}, (uint8_t)cls, s->width,
                              s->is_signed, 0, (uint8_t)i, 1};
         if (!out->result_in_memory) {
             if (next_result[cls] == 2) {
                 return -1;
             }
-            p->at = _PyTraceLoc_Reg(cls, abi->results[cls][next_result[cls]++]);
+            p->at = _PyJitLoc_Reg(cls, abi->results[cls][next_result[cls]++]);
         }
     }
     /* The arguments, in order */
@@ -96,7 +96,7 @@ _PyTraceAbi_Classify(const _PyTraceAbi *abi, const _PyTraceCSig *sig, _PyTraceCa
         if (s->kind != _PyTRACE_C_AGG) {
             int cls = scalar_class(s);
             int reg = take_reg(abi, cls, next);
-            _PyTraceLoc at = reg >= 0 ? _PyTraceLoc_Reg(cls, reg) : slot_loc(slots++);
+            _PyJitLoc at = reg >= 0 ? _PyJitLoc_Reg(cls, reg) : slot_loc(slots++);
             if (add_part(out, (_PyTraceCPart){at, (uint8_t)cls, s->width, s->is_signed,
                                               (uint8_t)a, 0, 1}) < 0) {
                 return -1;
@@ -117,7 +117,7 @@ _PyTraceAbi_Classify(const _PyTraceAbi *abi, const _PyTraceCSig *sig, _PyTraceCa
             for (int w = 0; w < words; w++) {
                 int cls = (s->f64_words >> w & 1) ? _PyTRACE_FPR : _PyTRACE_GPR;
                 int reg = take_reg(abi, cls, next);
-                if (add_part(out, (_PyTraceCPart){_PyTraceLoc_Reg(cls, reg), (uint8_t)cls, 8, 0,
+                if (add_part(out, (_PyTraceCPart){_PyJitLoc_Reg(cls, reg), (uint8_t)cls, 8, 0,
                                                   (uint8_t)a, (uint8_t)w, 1}) < 0) {
                     return -1;
                 }

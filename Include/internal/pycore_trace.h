@@ -14,7 +14,7 @@ extern "C" {
 #include "pycore_ir.h"              // _PyCodeExec, _PyIRWord
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED, _PyJitCode
 #include "pycore_jit_unwind.h"      // _PyJitUnwindEntry
-#include "pycore_trace_ir.h"        // _PyTraceIR
+#include "pycore_jit_ir.h"        // _PyJitIR
 
 /* The tracing JIT (jit.md section 6).  Each part of it has a section here.
 
@@ -163,7 +163,7 @@ typedef struct {
 } _PyTraceSlot;
 
 /* Arch-neutral saved bytes of a patched JIT site (used by _PyJitTarget_*
- * patching hooks in pycore_trace_target.h). */
+ * patching hooks in pycore_jit_target.h). */
 typedef struct {
     uint8_t bytes[16];
     uint8_t len;
@@ -619,9 +619,9 @@ extern void _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log);
 PyAPI_FUNC(const _PyTraceLog *) _PyTrace_LastLog(PyThreadState *tstate);
 
 /* The memory of the thread's compilations, which its recorder keeps between
- * them, or NULL (pycore_trace_zone.h) */
-struct _PyTraceZone;
-PyAPI_FUNC(const struct _PyTraceZone *) _PyTrace_Zone(PyThreadState *tstate);
+ * them, or NULL (pycore_jit_zone.h) */
+struct _PyJitZone;
+PyAPI_FUNC(const struct _PyJitZone *) _PyTrace_Zone(PyThreadState *tstate);
 
 /* The name of a status, for dumps and tests */
 PyAPI_FUNC(const char *) _PyTrace_StatusName(int status);
@@ -640,8 +640,8 @@ extern void _PyTrace_ClearThread(PyThreadState *tstate);
  * writes is carried by a phi whose entry value takes the home's count. */
 
 #ifdef _PY_JIT_SUPPORTED
-struct _PyTraceIR;
-struct _PyTraceZone;
+struct _PyJitIR;
+struct _PyJitZone;
 
 /* Why handler's arm is not traceable ("" if it is); *calls is whether it
  * calls a row that runs Python or enters a frame, which the recorder logs as
@@ -652,7 +652,7 @@ PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler, int *calls);
  * trace, or return NULL with the cause in why (no exception is set).  The
  * trace and everything the compilation makes live in zone, until the
  * caller resets it. */
-PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(struct _PyTraceZone *zone,
+PyAPI_FUNC(struct _PyJitIR *) _PyTrace_CompileLog(struct _PyJitZone *zone,
                                                     const _PyTraceLog *log,
                                                     char *why, size_t size);
 
@@ -660,7 +660,7 @@ PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(struct _PyTraceZone *zone,
  * with the instructions it gave, or full, one line per instruction with
  * its macro chain (-X trace_dump, -X trace_dump=full) */
 PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
-                                    const struct _PyTraceIR *ir, int full);
+                                    const struct _PyJitIR *ir, int full);
 
 /* The evaluation mode (Python/trace_eval.c): run the template of the word
  * at index word of frame's words on the frame's homes.  0: the word went on
@@ -675,7 +675,7 @@ PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,
 #define _PyTRACE_MAX_CONT_VALUES 96
 
 /* The evaluation mode from inside a word, for a continuation exit
- * (_PyTraceCont, Include/internal/pycore_trace_ir.h): run the template of
+ * (_PyTraceCont, Include/internal/pycore_jit_ir.h): run the template of
  * handler on the word at index word of frame from op (block, op), started
  * as start (_PyTraceContStart) says with the case index and payload, the
  * template value indices[i] being values[i].  A RETURNED start binds payload2,
@@ -700,7 +700,7 @@ PyAPI_FUNC(int) _PyTrace_IsCallWord(PyCodeObject *code, uint32_t word);
 
 /* The backend (§6.8-6.10, Python/trace_ir.c, Python/trace_backend.c,
  * Python/trace_alloc.c, Python/trace_x64.c, Python/trace_exit.c;
- * pycore_trace_target.h) */
+ * pycore_jit_target.h) */
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -722,17 +722,17 @@ struct _PyJitUnit;
 
 /* Where a value is at an exit */
 typedef struct {
-    uint8_t where;          // _PyTRACE_LOC_*
-    uint8_t reg;            // GPR or FPR number (pycore_trace_target.h)
+    uint8_t where;          // _PyJIT_LOC_*
+    uint8_t reg;            // GPR or FPR number (pycore_jit_target.h)
     uint16_t spill;         // spill slot, outgoing slot or constant
-} _PyTraceLoc;
+} _PyJitLoc;
 
-/* _PyTRACE_LOC_ARG is a call layout's slot of the outgoing area, [sp + 8 *
- * spill] at the call (pycore_trace_target.h); no value or exit has one.
- * _PyTRACE_LOC_CONST is a constant, entry spill of the trace's constants
+/* _PyJIT_LOC_ARG is a call layout's slot of the outgoing area, [sp + 8 *
+ * spill] at the call (pycore_jit_target.h); no value or exit has one.
+ * _PyJIT_LOC_CONST is a constant, entry spill of the trace's constants
  * (_PyCompiledTrace.consts): a trace.Const has no register or slot. */
-enum { _PyTRACE_LOC_NONE, _PyTRACE_LOC_GPR, _PyTRACE_LOC_FPR, _PyTRACE_LOC_SPILL,
-       _PyTRACE_LOC_ARG, _PyTRACE_LOC_CONST };
+enum { _PyJIT_LOC_NONE, _PyJIT_LOC_GPR, _PyJIT_LOC_FPR, _PyJIT_LOC_SPILL,
+       _PyJIT_LOC_ARG, _PyJIT_LOC_CONST };
 
 /* A dirty home an exit writes */
 typedef struct {
@@ -742,7 +742,7 @@ typedef struct {
                             // (_PyTraceRestore; never KEEP)
     uint8_t kind;           // the kind of the word written (_PyTraceKind): a
                             // side trace's entry fact
-    _PyTraceLoc loc;
+    _PyJitLoc loc;
 } _PyTraceExitHome;
 
 /* A continuation exit's start (_PyTraceCont): where its payload and its
@@ -753,25 +753,25 @@ typedef struct {
     uint8_t start;          // _PyTraceContStart
     uint8_t ncase;          // CASE: the case
     uint16_t call_op;       // RETURNED: the op called
-    _PyTraceLoc parts[_PyTRACE_NPARTS];     // RETURNED: where each part is,
-                            // or _PyTRACE_LOC_NONE
-    _PyTraceLoc payload;    // CASE: _PyTRACE_LOC_NONE if it has none
-    _PyTraceLoc out;        // RETURNED: the call's out slot's address, whose
-                            // word is the second payload, or _PyTRACE_LOC_NONE
+    _PyJitLoc parts[_PyTRACE_NPARTS];     // RETURNED: where each part is,
+                            // or _PyJIT_LOC_NONE
+    _PyJitLoc payload;    // CASE: _PyJIT_LOC_NONE if it has none
+    _PyJitLoc out;        // RETURNED: the call's out slot's address, whose
+                            // word is the second payload, or _PyJIT_LOC_NONE
     uint32_t nvalues;
     uint16_t *index;        // the template values
-    _PyTraceLoc *values;    // where each is
+    _PyJitLoc *values;    // where each is
 } _PyTraceExitCont;
 
 /* A frame of an exit's stack.  A real frame's pointer is at frame (the
- * root's is the trace's frame, which the exit has: _PyTRACE_LOC_NONE).  A
+ * root's is the trace's frame, which the exit has: _PyJIT_LOC_NONE).  A
  * virtual frame (exec not NULL) has none: the exit materializes it under its
  * caller from exec and its function (a home of slot _PyTRACE_SLOT_FUNC), and
  * links the caller to it, which waits at call_word, its result going to
  * return_slot and its return head the word ret_word or, for a completing
  * call, the completion word. */
 typedef struct {
-    _PyTraceLoc frame;
+    _PyJitLoc frame;
     const struct _PyCodeExec *exec;
     uint32_t call_word, ret_word;
     uint16_t return_slot;
@@ -790,7 +790,7 @@ typedef struct {
      * materialization */
     _PyTraceExitFrame *frames;
     _PyTraceExitHome *homes;    // the dirty homes: a committed one is not stored
-    _PyTraceLoc *releases;
+    _PyJitLoc *releases;
     _PyTraceExitCont *cont;     // CONT
     uint64_t count;         // the exits taken
     /* Linking (jit.md 6.11): the trace the exit goes on in after it has
@@ -832,7 +832,7 @@ typedef struct _PyCompiledTrace {
     PyCodeObject *root;     // borrowed
     PyCodeObject **inlined; // strong: the codes it inlines (in the block)
     _PyFbCall *callees;     // the entries of its observed callees, which its code reads
-                            // (_PyTraceZone_AllocOwned); the codes in inlined own what
+                            // (_PyJitZone_AllocOwned); the codes in inlined own what
                             // they name.  Freed with the trace.
     uint32_t ninlined;
     uint32_t anchor;        // the word it starts at: a loop's header, a side
@@ -842,7 +842,7 @@ typedef struct _PyCompiledTrace {
     uint32_t code_len;      // exact emitted machine-code bytes (before .eh_frame padding)
     uint32_t nexits;
     _PyTraceExitInfo *exits;
-    uint64_t *consts;       // the bits of its constants (_PyTRACE_LOC_CONST)
+    uint64_t *consts;       // the bits of its constants (_PyJIT_LOC_CONST)
     uint8_t kernel;         // the frameless test form
     /* A root's loop header counts its passes in iterations (a slot inside
      * the JIT's reservation); the manager reads them against the
@@ -860,7 +860,7 @@ typedef struct _PyCompiledTrace {
  * word anchor of it (NULL and 0 for a kernel), under the process's stress
  * mode.  Returns NULL with an exception set if the trace does not verify,
  * holds an op that is not lowered, or does not fit the code memory. */
-PyAPI_FUNC(_PyCompiledTrace *) _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root,
+PyAPI_FUNC(_PyCompiledTrace *) _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root,
                                                 uint32_t anchor);
 /* Unregister and free a trace that no thread runs (base.free) */
 PyAPI_FUNC(void) _PyCompiledTrace_Free(_PyCompiledTrace *trace);
@@ -872,7 +872,7 @@ PyAPI_FUNC(void) _PyCompiledTrace_Free(_PyCompiledTrace *trace);
 extern int _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace);
 
 /* The registers of a trace at an exit, sized by the target
- * (pycore_trace_target.h) */
+ * (pycore_jit_target.h) */
 typedef struct _PyTraceExitState _PyTraceExitState;
 
 /* Exit number exit of trace, from frame (the trace's, the root of the

@@ -9,7 +9,7 @@
 #include "pycore_jit.h"             // _PyJIT_*, _PyJit_IsAvailable()
 #include "pycore_jit_config.h"
 #include "pycore_trace.h"           // _PyTRACE_*
-#include "pycore_trace_pass.h"      // _PyTRACE_PASS_ALL
+#include "pycore_jit_pass.h"      // _PyTRACE_PASS_ALL
 
 #include <ctype.h>
 #include <errno.h>

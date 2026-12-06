@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_TRACE_PASS_H
-#define Py_INTERNAL_TRACE_PASS_H
+#ifndef Py_INTERNAL_JIT_PASS_H
+#define Py_INTERNAL_JIT_PASS_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -8,8 +8,8 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
-#include "pycore_trace_facts.h"     // _PyTraceFacts (FACTS)
-#include "pycore_trace_ir.h"
+#include "pycore_jit_facts.h"     // _PyJitFacts (FACTS)
+#include "pycore_jit_ir.h"
 
 /* The trace compiler's pass framework (InternalDocs/trace_passes.md,
    pyjit/design/jit.md 6.8).
@@ -50,37 +50,37 @@ enum {
  * every instruction added before (a builder's emission); Build() adds the
  * whole trace.  Invalidated by any renumbering (a commit). */
 typedef struct {
-    const _PyTraceIR *ir;
-    _PyTraceRef *word, *object, *source;
+    const _PyJitIR *ir;
+    _PyJitRef *word, *object, *source;
     uint32_t n, cap;
 } _PyTraceRoots;
 
-PyAPI_FUNC(void) _PyTraceRoots_Begin(_PyTraceRoots *r, const _PyTraceIR *ir);
+PyAPI_FUNC(void) _PyTraceRoots_Begin(_PyTraceRoots *r, const _PyJitIR *ir);
 PyAPI_FUNC(int) _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k);
-PyAPI_FUNC(int) _PyTraceRoots_Build(_PyTraceRoots *r, const _PyTraceIR *ir);
+PyAPI_FUNC(int) _PyTraceRoots_Build(_PyTraceRoots *r, const _PyJitIR *ir);
 
-static inline _PyTraceRef
-_PyTraceRoots_Word(const _PyTraceRoots *r, _PyTraceRef v)
+static inline _PyJitRef
+_PyTraceRoots_Word(const _PyTraceRoots *r, _PyJitRef v)
 {
     _PyTrace_Work.queries++;
     return v < r->n ? r->word[v] : v;
 }
 
-static inline _PyTraceRef
-_PyTraceRoots_Object(const _PyTraceRoots *r, _PyTraceRef v)
+static inline _PyJitRef
+_PyTraceRoots_Object(const _PyTraceRoots *r, _PyJitRef v)
 {
     _PyTrace_Work.queries++;
     return v < r->n ? r->object[v] : v;
 }
 
-static inline _PyTraceRef
-_PyTraceRoots_Source(const _PyTraceRoots *r, _PyTraceRef v)
+static inline _PyJitRef
+_PyTraceRoots_Source(const _PyTraceRoots *r, _PyJitRef v)
 {
     _PyTrace_Work.queries++;
     return v < r->n ? r->source[v] : v;
 }
 
-/* FACTS (the KINDS slot): _PyTraceFacts, Include/internal/pycore_trace_facts.h */
+/* FACTS (the KINDS slot): _PyJitFacts, Include/internal/pycore_jit_facts.h */
 
 /* USES: each value's uses, in trace order: the instruction, the use's role
  * (_PyTraceUseRole) and whether it takes the owner.  Built in two walks
@@ -94,13 +94,13 @@ typedef struct {
 } _PyTraceUseOf;
 
 typedef struct {
-    const _PyTraceIR *ir;
+    const _PyJitIR *ir;
     uint32_t n;
     uint32_t *start;        // by value: its first use; start[n] is the end
     _PyTraceUseOf *uses;
 } _PyTraceDefUse;
 
-PyAPI_FUNC(int) _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyTraceIR *ir);
+PyAPI_FUNC(int) _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyJitIR *ir);
 
 /* WRITES: a trace's writes by field, for "the first write after from that
  * may reach access a".  Begin() starts an empty index and Add(k) appends
@@ -133,7 +133,7 @@ typedef struct {
 
 typedef struct {
     _PyTraceWriteList all;  // every write of the field
-    _PyTraceRef *obj;       // by entry of all: its object, or NO_REF (wholesale)
+    _PyJitRef *obj;       // by entry of all: its object, or NO_REF (wholesale)
     uint32_t obj_cap;
     uint32_t *runs;         // the first entry of each run of one object
     uint32_t nruns, runs_cap;
@@ -142,19 +142,19 @@ typedef struct {
 typedef struct _PyTraceWriteKey _PyTraceWriteKey;
 
 typedef struct {
-    const _PyTraceIR *ir;
+    const _PyJitIR *ir;
     const _PyTraceRoots *roots;
     int skip_home_keepers;
-    _PyTraceFieldWrites field[_PyTRACE_FIELD_COUNT];
+    _PyTraceFieldWrites field[_PyJIT_FIELD_COUNT];
     /* Open addressing by (field, object, index key) */
     _PyTraceWriteKey *keys;
     uint32_t nkeys, keys_cap;
 } _PyTraceWrites;
 
-PyAPI_FUNC(void) _PyTraceWrites_Begin(_PyTraceWrites *w, const _PyTraceIR *ir,
+PyAPI_FUNC(void) _PyTraceWrites_Begin(_PyTraceWrites *w, const _PyJitIR *ir,
                                       const _PyTraceRoots *roots, int skip_home_keepers);
 PyAPI_FUNC(int) _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k);
-PyAPI_FUNC(int) _PyTraceWrites_Build(_PyTraceWrites *w, const _PyTraceIR *ir,
+PyAPI_FUNC(int) _PyTraceWrites_Build(_PyTraceWrites *w, const _PyJitIR *ir,
                                      const _PyTraceRoots *roots, int skip_home_keepers);
 PyAPI_FUNC(uint32_t) _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a,
                                             uint32_t from, uint32_t to, uint32_t loop,
@@ -166,19 +166,19 @@ PyAPI_FUNC(uint32_t) _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTr
  * runs; the rewriter's edits, in side tables until the driver commits
  * them; and the analyses, built on first request */
 typedef struct _PyTracePass {
-    const _PyTraceIR *ir;
+    const _PyJitIR *ir;
     uint32_t n;
     uint32_t loop;              // trace.Loop, or UINT32_MAX
     unsigned mask;              // the optional passes that run
     _PyTraceOptStats *stats;
     /* The rewriter (Python/trace_rewrite.c) */
-    _PyTraceRef *subst;         // what each value became (Replace), else itself
+    _PyJitRef *subst;         // what each value became (Replace), else itself
     uint8_t *erased;
     uint16_t *snap_of;          // each instruction's snapshot after ShareSnap
     /* By value: a list of the values whose uses are its own (itself, and
      * those Replace() made it), from members[v] through members_next to
      * members_tail[v] */
-    _PyTraceRef *members, *members_next, *members_tail;
+    _PyJitRef *members, *members_next, *members_tail;
     void *inserts;              // InsertBefore's instructions
     uint32_t ninserts, inserts_cap;
     int edited;
@@ -188,14 +188,14 @@ typedef struct _PyTracePass {
     /* The analyses */
     unsigned built;
     _PyTraceRoots roots;
-    _PyTraceFacts facts;
+    _PyJitFacts facts;
     _PyTraceDefUse uses;
     _PyTraceWrites writes;
 } _PyTracePass;
 
 /* The analyses, built on first request: NULL on memory failure */
 PyAPI_FUNC(const _PyTraceRoots *) _PyTracePass_Roots(_PyTracePass *p);
-PyAPI_FUNC(const _PyTraceFacts *) _PyTracePass_Facts(_PyTracePass *p);
+PyAPI_FUNC(const _PyJitFacts *) _PyTracePass_Facts(_PyTracePass *p);
 PyAPI_FUNC(const _PyTraceWrites *) _PyTracePass_Writes(_PyTracePass *p);
 PyAPI_FUNC(const _PyTraceDefUse *) _PyTracePass_DefUse(_PyTracePass *p);
 
@@ -210,11 +210,11 @@ PyAPI_FUNC(const _PyTraceDefUse *) _PyTracePass_DefUse(_PyTracePass *p);
  * for each, skipping erased instructions (_PyTracePass_DefUse() first) */
 typedef struct {
     const _PyTracePass *p;
-    _PyTraceRef v;          // the value whose own uses are being walked
+    _PyJitRef v;          // the value whose own uses are being walked
     uint32_t i, end;
 } _PyTraceUsesOf;
 
-PyAPI_FUNC(void) _PyTracePass_UsesOf(_PyTracePass *p, _PyTraceUsesOf *it, _PyTraceRef v);
+PyAPI_FUNC(void) _PyTracePass_UsesOf(_PyTracePass *p, _PyTraceUsesOf *it, _PyJitRef v);
 PyAPI_FUNC(int) _PyTracePass_NextUse(_PyTraceUsesOf *it, _PyTraceUseOf *u);
 
 /* The rewriter.  Replace(old, new): every use of old is a use of new (new
@@ -226,15 +226,15 @@ PyAPI_FUNC(int) _PyTracePass_NextUse(_PyTraceUsesOf *it, _PyTraceUseOf *u);
  * limit.  Resolve(v): what v became.  Edits keep USES consistent (an
  * inserted value has no uses until the commit) and invalidate nothing
  * until the commit; passes give WRITES p->erased as its removed marks. */
-PyAPI_FUNC(void) _PyTraceRw_Replace(_PyTracePass *p, _PyTraceRef old, _PyTraceRef new_value);
+PyAPI_FUNC(void) _PyTraceRw_Replace(_PyTracePass *p, _PyJitRef old, _PyJitRef new_value);
 PyAPI_FUNC(void) _PyTraceRw_Erase(_PyTracePass *p, uint32_t k);
 PyAPI_FUNC(void) _PyTraceRw_ShareSnap(_PyTracePass *p, uint32_t k, uint16_t snap);
-PyAPI_FUNC(_PyTraceRef) _PyTraceRw_InsertBefore(_PyTracePass *p, uint32_t k,
-                                                const _PyTraceIns *proto,
-                                                const _PyTraceRef *args);
+PyAPI_FUNC(_PyJitRef) _PyTraceRw_InsertBefore(_PyTracePass *p, uint32_t k,
+                                                const _PyJitIns *proto,
+                                                const _PyJitRef *args);
 
-static inline _PyTraceRef
-_PyTraceRw_Resolve(const _PyTracePass *p, _PyTraceRef v)
+static inline _PyJitRef
+_PyTraceRw_Resolve(const _PyTracePass *p, _PyJitRef v)
 {
     while (v < p->n && p->subst[v] != v) {
         v = p->subst[v];
@@ -249,12 +249,12 @@ _PyTraceRw_Erased(const _PyTracePass *p, uint32_t k)
 }
 
 /* Start a pass over *ir: 0, or -1 on memory failure */
-PyAPI_FUNC(int) _PyTracePass_Begin(_PyTracePass *p, const _PyTraceIR *ir, unsigned mask,
+PyAPI_FUNC(int) _PyTracePass_Begin(_PyTracePass *p, const _PyJitIR *ir, unsigned mask,
                                    _PyTraceOptStats *stats);
 /* The trace with the pass's edits applied: a new trace, or NULL on memory
  * failure.  Removed instructions go, values are replaced, releases of
  * replaced values and unused snapshots go, elided-guard records follow. */
-PyAPI_FUNC(_PyTraceIR *) _PyTraceRw_Commit(_PyTracePass *p);
+PyAPI_FUNC(_PyJitIR *) _PyTraceRw_Commit(_PyTracePass *p);
 
 /* The passes (jit.md 6.8), by mask bit; mandatory steps have none */
 enum {
@@ -321,14 +321,14 @@ typedef struct {
     uint32_t at;            // the obj.InitField
     int64_t offset;         // bytes from the object's start
     uint16_t field;
-    _PyTraceRef value;
+    _PyJitRef value;
 } _PyTraceVirtualStore;
 
 typedef struct {
     uint32_t alloc;         // the allocator's instruction
     uint32_t close;         // the own.Close that spends it
     uint32_t nviews;        // the allocation's word, val.AsObject and obj.AddressAt of it
-    _PyTraceRef view[_PyTRACE_VIRTUAL_MAX_VIEWS];
+    _PyJitRef view[_PyTRACE_VIRTUAL_MAX_VIEWS];
     int64_t view_offset[_PyTRACE_VIRTUAL_MAX_VIEWS];
     uint32_t nstores;
     _PyTraceVirtualStore stores[_PyTRACE_VIRTUAL_MAX_STORES];
@@ -347,12 +347,12 @@ PyAPI_FUNC(int) _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVi
  * obj.LoadField, and own.Dup, stopping at phis and impure/effectful ops
  * whose results are already fixed SSA values. */
 static inline int
-_PyTraceIR_ElidedWalkStop(const _PyTraceIns *ins)
+_PyJitIR_ElidedWalkStop(const _PyJitIns *ins)
 {
-    return ins->op == _PyTRACE_OP_trace_Phi ||
-           (!_PyTraceOp_IsHeapLoad(ins->op) &&
-            ins->op != _PyTRACE_OP_own_Dup &&
-            !_PyTrace_Ops[ins->op].pure);
+    return ins->op == _PyJIT_OP_trace_Phi ||
+           (!_PyJitOp_IsHeapLoad(ins->op) &&
+            ins->op != _PyJIT_OP_own_Dup &&
+            !_PyJit_Ops[ins->op].pure);
 }
 
 /* The passes compilation runs: _PyTRACE_PASS_ALL, or what a test set */
@@ -365,12 +365,12 @@ PyAPI_FUNC(void) _PyTraceOpt_SetPasses(unsigned passes);
  * after each pass.  *ir is replaced by the result and stats counts what
  * went.  Returns 0, or -1 with why set (*ir is then a valid trace or the
  * original). */
-PyAPI_FUNC(int) _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats,
+PyAPI_FUNC(int) _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats,
                                    FILE *dump, char *why, size_t size);
 
 /* The whole-trace pass named name alone on *ir, committed (the scaling
  * test, the template's tests): 0, or -1 on memory failure */
-PyAPI_FUNC(int) _PyTracePasses_RunOne(_PyTraceIR **ir, const char *name,
+PyAPI_FUNC(int) _PyTracePasses_RunOne(_PyJitIR **ir, const char *name,
                                       _PyTraceOptStats *stats);
 
 /* ---- The emitter and its rules (Python/trace_fold.c, Python/trace_mem.c) -- */
@@ -408,9 +408,9 @@ PyAPI_FUNC(int) _PyTracePasses_RunOne(_PyTraceIR **ir, const char *name,
  * loop emits its own instruction.  The loads such answers read are checked
  * against the loop's writes once it is emitted (_PyTraceEmit_Hoisted). */
 
-#define _PyTRACE_DROPPED ((_PyTraceRef)0xFFFE)
-#define _PyTRACE_RULE_NEXT ((_PyTraceRef)0xFFFD)
-#define _PyTRACE_RULE_RETRY ((_PyTraceRef)0xFFFC)
+#define _PyTRACE_DROPPED ((_PyJitRef)0xFFFE)
+#define _PyTRACE_RULE_NEXT ((_PyJitRef)0xFFFD)
+#define _PyTRACE_RULE_RETRY ((_PyJitRef)0xFFFC)
 #define _PyTRACE_RULE_DEPTH 4
 
 /* What a load or a store left in a field: the value and where.  checked
@@ -418,7 +418,7 @@ PyAPI_FUNC(int) _PyTracePasses_RunOne(_PyTraceIR **ir, const char *name,
  * it, and dead says one may. */
 typedef struct {
     _PyTraceAccess access;
-    _PyTraceRef value;
+    _PyJitRef value;
     uint32_t at;
     uint32_t checked;
     uint8_t used, dead;
@@ -430,14 +430,14 @@ typedef struct {
 #define _PyTRACE_INV_READ 2
 
 typedef struct _PyTraceEmitter {
-    _PyTraceIR *ir;
+    _PyJitIR *ir;
     unsigned passes;            // the mask
     uint32_t loop;              // trace.Loop, or UINT32_MAX
     int depth;                  // the rules' nesting (RETRY and helpers)
     _PyTraceRoots roots;
-    _PyTraceFacts facts;
+    _PyJitFacts facts;
     _PyTraceWrites writes;
-    _PyTraceRef *cse;           // open addressing over pure instructions
+    _PyJitRef *cse;           // open addressing over pure instructions
     uint32_t cse_cap, cse_used;
     _PyTraceMemEntry *mem;      // open addressing by access
     uint32_t mem_cap, mem_used;
@@ -448,14 +448,14 @@ typedef struct _PyTraceEmitter {
     uint8_t *inv;
     /* The loads before trace.Loop that values the loop took read, and the
      * walk that finds them */
-    _PyTraceRef *hoisted;
+    _PyJitRef *hoisted;
     uint32_t nhoisted, hoisted_cap;
-    _PyTraceRef *stack;
+    _PyJitRef *stack;
     _PyTraceOptStats stats;
 } _PyTraceEmitter;
 
-typedef _PyTraceRef (*_PyTraceRuleFn)(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                      _PyTraceRef *args);
+typedef _PyJitRef (*_PyTraceRuleFn)(_PyTraceEmitter *em, _PyJitIns *proto,
+                                      _PyJitRef *args);
 
 /* A rule of rules.rop: the table lists them in application order, and
  * _PyTrace_RuleOrder[_PyTrace_RuleStart[op] .. _PyTrace_RuleStart[op + 1])
@@ -475,31 +475,31 @@ typedef struct {
 PyAPI_FUNC(int) _PyTraceEmit_NRules(int op);
 PyAPI_FUNC(const _PyTraceRule *) _PyTraceEmit_Rule(int op, int i);
 
-PyAPI_FUNC(_PyTraceEmitter *) _PyTraceEmit_New(_PyTraceIR *ir, unsigned passes);
+PyAPI_FUNC(_PyTraceEmitter *) _PyTraceEmit_New(_PyJitIR *ir, unsigned passes);
 /* Append proto with args, or what a rule made of it: a value,
  * _PyTRACE_DROPPED, or NO_REF with ir->error set on failure */
-PyAPI_FUNC(_PyTraceRef) _PyTraceEmit(_PyTraceEmitter *em, const _PyTraceIns *proto,
-                                     const _PyTraceRef *args);
+PyAPI_FUNC(_PyJitRef) _PyTraceEmit(_PyTraceEmitter *em, const _PyJitIns *proto,
+                                     const _PyJitRef *args);
 /* The operands-only rules on proto: their answer, or NO_REF */
-PyAPI_FUNC(_PyTraceRef) _PyTraceEmit_Try(_PyTraceEmitter *em, const _PyTraceIns *proto,
-                                         const _PyTraceRef *args);
+PyAPI_FUNC(_PyJitRef) _PyTraceEmit_Try(_PyTraceEmitter *em, const _PyJitIns *proto,
+                                         const _PyJitRef *args);
 /* The peeled iteration starts at the next instruction (see above) */
 PyAPI_FUNC(void) _PyTraceEmit_Peel(_PyTraceEmitter *em);
 /* After the loop: a load before trace.Loop that a value the loop took reads,
  * and that a write of the loop may reach, or NO_REF */
-PyAPI_FUNC(_PyTraceRef) _PyTraceEmit_Hoisted(const _PyTraceEmitter *em);
+PyAPI_FUNC(_PyJitRef) _PyTraceEmit_Hoisted(const _PyTraceEmitter *em);
 /* The constant v of rep */
-PyAPI_FUNC(_PyTraceRef) _PyTraceEmit_Const(_PyTraceEmitter *em, uint8_t rep, int64_t v);
+PyAPI_FUNC(_PyJitRef) _PyTraceEmit_Const(_PyTraceEmitter *em, uint8_t rep, int64_t v);
 /* The truth of Bool cond that the guard rule elides a guard by: 1, 0, or
  * -1 if unknown or the rule is off */
-PyAPI_FUNC(int) _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyTraceRef cond);
+PyAPI_FUNC(int) _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond);
 /* Fold a pure row with cases on constant operands: 1 with the case *index
  * and its payload *value, or 0 (also when the fold rules are off and the
  * row has a lowering) */
 PyAPI_FUNC(int) _PyTraceEmit_FoldCases(const _PyTraceEmitter *em, int op,
-                                       const _PyTraceRef *args, int nargs, int64_t *index,
+                                       const _PyJitRef *args, int nargs, int64_t *index,
                                        int64_t *value);
-static inline const _PyTraceFacts *
+static inline const _PyJitFacts *
 _PyTraceEmit_Facts(const _PyTraceEmitter *em)
 {
     return &em->facts;
@@ -513,18 +513,18 @@ PyAPI_FUNC(int) _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *
 
 /* trace_mem.c: the load rules, and what the emitter notes of each
  * instruction it appends */
-extern _PyTraceRef _PyTraceRule_InitField(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                          _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                        _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                        _PyTraceRef *args);
-extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k);
+extern _PyJitRef _PyTraceRule_InitField(_PyTraceEmitter *em, _PyJitIns *proto,
+                                          _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyJitIns *proto,
+                                        _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto,
+                                        _PyJitRef *args);
+extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyJitRef k);
 /* Before the analyses add store k: its keeper, the borrowed load of the
  * same access that the field still holds, if the trace knows one */
-extern void _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyTraceRef k);
+extern void _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k);
 
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_TRACE_PASS_H */
+#endif /* !Py_INTERNAL_JIT_PASS_H */

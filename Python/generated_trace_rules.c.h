@@ -6,97 +6,97 @@
  * matchers of the pattern rules, the rule table in application order, and
  * for each op the rules that apply to it */
 
-extern _PyTraceRef _PyTraceRule_Cse(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                        _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                             _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                              _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_FoldTest(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                             _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                            _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_Guard(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                          _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_InitField(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                              _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                            _PyTraceRef *args);
-extern _PyTraceRef _PyTraceRule_NoPairRecycling(_PyTraceEmitter *em, _PyTraceIns *proto,
-                                                    _PyTraceRef *args);
+extern _PyJitRef _PyTraceRule_Cse(_PyTraceEmitter *em, _PyJitIns *proto,
+                                        _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyJitIns *proto,
+                                             _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto,
+                                              _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_FoldTest(_PyTraceEmitter *em, _PyJitIns *proto,
+                                             _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyJitIns *proto,
+                                            _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_Guard(_PyTraceEmitter *em, _PyJitIns *proto,
+                                          _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_InitField(_PyTraceEmitter *em, _PyJitIns *proto,
+                                              _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto,
+                                            _PyJitRef *args);
+extern _PyJitRef _PyTraceRule_NoPairRecycling(_PyTraceEmitter *em, _PyJitIns *proto,
+                                                    _PyJitRef *args);
 
-static _PyTraceRef
-_PyTraceRule_unscale_of_scale(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+static _PyJitRef
+_PyTraceRule_unscale_of_scale(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
-    const _PyTraceIR *ir = em->ir;
-    _PyTraceV_val_IntScaled v = _PyTraceV_val_IntScaled_from(proto, args);
-    const _PyTraceIns *p0 = &ir->ins[v.v];
-    if (p0->op != _PyTRACE_OP_val_FromIntScaled) {
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_IntScaled v = _PyJitV_val_IntScaled_from(proto, args);
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyTraceV_val_FromIntScaled v0 = _PyTraceV_val_FromIntScaled_in(ir, p0);
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
     em->stats.folds++;
     return v0.s;
 }
 
-static _PyTraceRef
-_PyTraceRule_double_of_float_word(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+static _PyJitRef
+_PyTraceRule_double_of_float_word(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
-    const _PyTraceIR *ir = em->ir;
-    _PyTraceV_val_AsDouble v = _PyTraceV_val_AsDouble_from(proto, args);
-    const _PyTraceIns *p0 = &ir->ins[v.v];
-    if (p0->op != _PyTRACE_OP_val_FloatWord) {
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_FloatWord) {
         return _PyTRACE_RULE_NEXT;
     }
     if (p0->imm != 0) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyTraceV_val_FloatWord v0 = _PyTraceV_val_FloatWord_in(ir, p0);
+    _PyJitV_val_FloatWord v0 = _PyJitV_val_FloatWord_in(ir, p0);
     em->stats.folds++;
     return v0.z;
 }
 
-static _PyTraceRef
-_PyTraceRule_double_of_double_word(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+static _PyJitRef
+_PyTraceRule_double_of_double_word(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
-    const _PyTraceIR *ir = em->ir;
-    _PyTraceV_val_AsDouble v = _PyTraceV_val_AsDouble_from(proto, args);
-    const _PyTraceIns *p0 = &ir->ins[v.v];
-    if (p0->op != _PyTRACE_OP_val_DoubleWord) {
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_DoubleWord) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyTraceV_val_DoubleWord v0 = _PyTraceV_val_DoubleWord_in(ir, p0);
+    _PyJitV_val_DoubleWord v0 = _PyJitV_val_DoubleWord_in(ir, p0);
     em->stats.folds++;
     return v0.z;
 }
 
-static _PyTraceRef
-_PyTraceRule_double_of_scale(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+static _PyJitRef
+_PyTraceRule_double_of_scale(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
-    const _PyTraceIR *ir = em->ir;
-    _PyTraceV_val_AsDouble v = _PyTraceV_val_AsDouble_from(proto, args);
-    const _PyTraceIns *p0 = &ir->ins[v.v];
-    if (p0->op != _PyTRACE_OP_val_FromIntScaled) {
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_FromIntScaled) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyTraceV_val_FromIntScaled v0 = _PyTraceV_val_FromIntScaled_in(ir, p0);
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
     em->stats.folds++;
-    _PyTraceNode n0 = _PyTraceB_arith_IntToDouble(v0.s);
-    n0.ins.rep = _PyTRACE_REP_F64;
-    n0.ins.own = _PyTRACE_OWN_NONE;
+    _PyJitNode n0 = _PyJitB_arith_IntToDouble(v0.s);
+    n0.ins.rep = _PyJIT_REP_F64;
+    n0.ins.own = _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n0.ins, n0.args);
 }
 
-static _PyTraceRef
-_PyTraceRule_untag_of_tag(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+static _PyJitRef
+_PyTraceRule_untag_of_tag(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
-    const _PyTraceIR *ir = em->ir;
-    _PyTraceV_val_UntagIndex v = _PyTraceV_val_UntagIndex_from(proto, args);
-    const _PyTraceIns *p0 = &ir->ins[v.c];
-    if (p0->op != _PyTRACE_OP_val_TagIndex) {
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_UntagIndex v = _PyJitV_val_UntagIndex_from(proto, args);
+    const _PyJitIns *p0 = &ir->ins[v.c];
+    if (p0->op != _PyJIT_OP_val_TagIndex) {
         return _PyTRACE_RULE_NEXT;
     }
-    _PyTraceV_val_TagIndex v0 = _PyTraceV_val_TagIndex_in(ir, p0);
+    _PyJitV_val_TagIndex v0 = _PyJitV_val_TagIndex_in(ir, p0);
     em->stats.folds++;
     return v0.i;
 }
@@ -122,7 +122,7 @@ static const _PyTraceRule _PyTrace_Rules[_PyTRACE_NRULES] = {
 
 /* The rules of op i are _PyTrace_RuleOrder[_PyTrace_RuleStart[i] ..
  * _PyTrace_RuleStart[i + 1]) */
-static const uint16_t _PyTrace_RuleStart[_PyTRACE_OP_COUNT + 1] = {
+static const uint16_t _PyTrace_RuleStart[_PyJIT_OP_COUNT + 1] = {
     0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20,
     23, 26, 29, 32, 35, 38, 41, 44, 47, 50, 53, 56, 59, 60, 61, 62,
     64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79,

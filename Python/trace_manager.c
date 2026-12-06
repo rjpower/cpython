@@ -12,7 +12,7 @@
 #include "pycore_jit.h"             // _PyJIT_OFF, _PyJit_ThreadsMayRun()
 #include "pycore_jit_log.h"         // _PyJitLog_ChannelOn(), _PyJitLog_Sink()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
-#include "pycore_trace_target.h"    // _PyTraceTarget_UnlinkExit()
+#include "pycore_jit_target.h"    // _PyTraceTarget_UnlinkExit()
 
 #include <stdlib.h>
 #include <string.h>

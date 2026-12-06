@@ -15,8 +15,8 @@
 #include "pycore_interpframe.h"
 #include "pycore_tstate.h"
 #include "pycore_trace.h"
-#include "pycore_trace_target.h"
-#include "pycore_trace_views.h"
+#include "pycore_jit_target.h"
+#include "pycore_jit_views.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -54,7 +54,7 @@ sig_out_bytes(const _PyTraceCSig *sig)
     if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, sig, &layout) < 0) {
         return UINT32_MAX;
     }
-    return _PyTraceCodegen_CallArea(sig, &layout);
+    return _PyJitCodegen_CallArea(sig, &layout);
 }
 
 uint32_t
@@ -70,14 +70,14 @@ _PyMethodTarget_MinHelperOutBytes(void)
 }
 
 int
-_PyMethodTarget_NeedsSharedPrologue(const _PyTraceCodegen *c)
+_PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c)
 {
     return c->frame_size != 0 || c->npushes != 0 ||
            TAIL_ARG(0) != MJ_PIN_TSTATE || TAIL_ARG(1) != MJ_PIN_FRAME;
 }
 
 int
-_PyMethodTarget_CanInlineRestPrologues(const _PyTraceCodegen *c, uint32_t above)
+_PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c, uint32_t above)
 {
     return c->npushes == 0 && above + c->frame_size <= X64_STACK_PROBE_PAGE;
 }
@@ -85,7 +85,7 @@ _PyMethodTarget_CanInlineRestPrologues(const _PyTraceCodegen *c, uint32_t above)
 /* ---- Build-mode helpers (stats, debug lltrace) ------------------------- */
 
 static inline void
-emit_dispatch_stats(_PyTraceCodegen *c)
+emit_dispatch_stats(_PyJitCodegen *c)
 {
 #ifdef Py_STATS
     static_assert(sizeof(((PyInterpreterState *)0)->ceval.jit_switches) == 8,
@@ -100,7 +100,7 @@ emit_dispatch_stats(_PyTraceCodegen *c)
 }
 
 static inline void
-emit_dispatch_lltrace_guard(_PyTraceCodegen *c, uint32_t *slow_jumps, int *nslow)
+emit_dispatch_lltrace_guard(_PyJitCodegen *c, uint32_t *slow_jumps, int *nslow)
 {
 #ifdef Py_DEBUG
     static_assert(sizeof(((_PyInterpreterFrame *)0)->lltrace) == 1,
@@ -129,7 +129,7 @@ mov_word_idx(_PyJitAsm *a, int dst, uint32_t w)
 /* ---- Method prologue, gates, template slot store & drain check --------- */
 
 static void
-emit_prologue_body(_PyTraceCodegen *c)
+emit_prologue_body(_PyJitCodegen *c)
 {
     /* RBP stays reserved to keep the caller's frame-pointer chain intact. */
     assert(!(_PyTraceTarget_Regs[_PyTRACE_GPR].allocatable & BIT(RBP)));
@@ -142,20 +142,20 @@ emit_prologue_body(_PyTraceCodegen *c)
 }
 
 static inline void
-emit_mj_epilogue(_PyTraceCodegen *c)
+emit_mj_epilogue(_PyJitCodegen *c)
 {
     _PyJitX64_EmitEpilogue(&c->a, &_PyTraceTarget_TailAbi, c->frame_size,
                            c->npushes, 0);
 }
 
 static inline void
-emit_mj_epilogue_cfi_restore(_PyTraceCodegen *c)
+emit_mj_epilogue_cfi_restore(_PyJitCodegen *c)
 {
     _PyJitX64_EmitEpilogueCfiRestore(&c->a, c->frame_size, c->npushes, 0);
 }
 
 uint32_t
-_PyMethodTarget_EmitW0InlineEntry(_PyTraceCodegen *c, int needs_prologue)
+_PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, int needs_prologue)
 {
     uint32_t off = c->a.len;
     x64_endbr64(&c->a);
@@ -179,7 +179,7 @@ _PyMethodTarget_EmitW0InlineEntry(_PyTraceCodegen *c, int needs_prologue)
 }
 
 void
-_PyMethodTarget_EmitSharedPrologue(_PyTraceCodegen *c, int label)
+_PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c, int label)
 {
     _PyJitAsm_Bind(&c->a, label);
     emit_prologue_body(c);
@@ -188,13 +188,13 @@ _PyMethodTarget_EmitSharedPrologue(_PyTraceCodegen *c, int label)
 }
 
 void
-_PyMethodTarget_EmitBodyGate(_PyTraceCodegen *c)
+_PyMethodTarget_EmitBodyGate(_PyJitCodegen *c)
 {
     x64_nop5(&c->a);
 }
 
 void
-_PyMethodTarget_StoreTplSlot(_PyTraceCodegen *c, int16_t slot, _PyTraceLoc src,
+_PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot, _PyJitLoc src,
                              int cls, int width, int is_signed, int deref)
 {
     int32_t disp = (int32_t)(c->tpl_off + 8 * (uint32_t)slot);
@@ -205,7 +205,7 @@ _PyMethodTarget_StoreTplSlot(_PyTraceCodegen *c, int16_t slot, _PyTraceLoc src,
         return;
     }
     if (cls == _PyTRACE_FPR) {
-        _PyTraceTarget_MovePart(c, _PyTraceLoc_Reg(_PyTRACE_FPR, XMM_SCRATCH_A),
+        _PyTraceTarget_MovePart(c, _PyJitLoc_Reg(_PyTRACE_FPR, XMM_SCRATCH_A),
                                 src, _PyTRACE_FPR, width, is_signed);
         x64_movsd_store(&c->a, XMM_SCRATCH_A, RSP, disp);
     }
@@ -216,7 +216,7 @@ _PyMethodTarget_StoreTplSlot(_PyTraceCodegen *c, int16_t slot, _PyTraceLoc src,
 }
 
 void
-_PyMethodTarget_EmitDrainCheck(_PyTraceCodegen *c)
+_PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c)
 {
     int skip = _PyJitAsm_Label(&c->a);
     x64_test_mem64_imm32(&c->a, MJ_PIN_TSTATE,
@@ -225,7 +225,7 @@ _PyMethodTarget_EmitDrainCheck(_PyTraceCodegen *c)
     x64_jcc(&c->a, CC_E, skip);
     _PyTraceCallArg arg = value_arg(gpr_loc(MJ_PIN_TSTATE));
     _PyTraceCallLayout layout;
-    (void)_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_DrainFinalizers,
+    (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_DrainFinalizers,
                                &DRAIN_SIG, &arg, NULL, &layout);
     _PyJitAsm_Bind(&c->a, skip);
 }
@@ -233,7 +233,7 @@ _PyMethodTarget_EmitDrainCheck(_PyTraceCodegen *c)
 /* ---- Deferred cold closes ---------------------------------------------- */
 
 static void
-emit_mj_cold_trampoline(_PyTraceCodegen *c, int label, uint32_t above,
+emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
                         uint32_t cold_frame, uint32_t cold_out,
                         uint32_t save_off, const void *helper)
 {
@@ -248,7 +248,7 @@ emit_mj_cold_trampoline(_PyTraceCodegen *c, int label, uint32_t above,
         value_arg(gpr_loc(R10)),
     };
     _PyTraceCallLayout layout;
-    if (_PyTraceCodegen_Call(c, helper, &MJ_DEALLOC_SIG, args, NULL, &layout) < 0) {
+    if (_PyJitCodegen_Call(c, helper, &MJ_DEALLOC_SIG, args, NULL, &layout) < 0) {
         return;
     }
     _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 1);
@@ -259,7 +259,7 @@ emit_mj_cold_trampoline(_PyTraceCodegen *c, int label, uint32_t above,
 }
 
 void
-_PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c)
+_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
 {
     if (c->ncolds == 0) {
         return;
@@ -275,7 +275,7 @@ _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c)
     uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
 
     if (single) {
-        const _PyTraceColdClose *cc = &c->colds[0];
+        const _PyJitColdClose *cc = &c->colds[0];
         const void *helper = cc->nodrain
             ? (const void *)_PyMethodJit_DeallocNoDrain
             : (const void *)_PyMethodJit_DeallocAndDrain;
@@ -290,7 +290,7 @@ _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c)
             value_arg(gpr_loc(cc->reg)),
         };
         _PyTraceCallLayout layout;
-        if (_PyTraceCodegen_Call(c, helper, &MJ_DEALLOC_SIG, args, NULL, &layout) < 0) {
+        if (_PyJitCodegen_Call(c, helper, &MJ_DEALLOC_SIG, args, NULL, &layout) < 0) {
             return;
         }
         _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 1);
@@ -303,7 +303,7 @@ _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c)
     int shared_drain = -1;
     int shared_nodrain = -1;
     for (int i = 0; i < c->ncolds && !c->a.failed; i++) {
-        const _PyTraceColdClose *cc = &c->colds[i];
+        const _PyJitColdClose *cc = &c->colds[i];
         int *target_lbl = cc->nodrain ? &shared_nodrain : &shared_drain;
         if (*target_lbl < 0) {
             *target_lbl = _PyJitAsm_Label(&c->a);
@@ -327,7 +327,7 @@ _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c)
 /* ---- Direct dispatch and shared exit trampolines ----------------------- */
 
 static void
-emit_tramp_word(_PyTraceCodegen *c, int label, const void *target)
+emit_tramp_word(_PyJitCodegen *c, int label, const void *target)
 {
     static_assert(sizeof(_PyIRWord) == 8, "method-JIT tramp_word assumes 8-byte _PyIRWord");
     _PyJitAsm_Bind(&c->a, label);
@@ -343,7 +343,7 @@ emit_tramp_word(_PyTraceCodegen *c, int label, const void *target)
 }
 
 static void
-emit_dispatch_body(_PyTraceCodegen *c)
+emit_dispatch_body(_PyJitCodegen *c)
 {
     /* Precondition: TAIL_ARG(1) = target_frame, TAIL_ARG(2) = target_pc. */
     static_assert(sizeof(_PyIRWord) == sizeof(void *),
@@ -400,14 +400,14 @@ emit_dispatch_body(_PyTraceCodegen *c)
 }
 
 static void
-emit_tramp_dispatch(_PyTraceCodegen *c, int label)
+emit_tramp_dispatch(_PyJitCodegen *c, int label)
 {
     _PyJitAsm_Bind(&c->a, label);
     emit_dispatch_body(c);
 }
 
 static void
-emit_tramp_trace_hot(_PyTraceCodegen *c, int label)
+emit_tramp_trace_hot(_PyJitCodegen *c, int label)
 {
     /* r10 = target word index, r11 = slot_ptr */
     _PyJitAsm_Bind(&c->a, label);
@@ -423,7 +423,7 @@ emit_tramp_trace_hot(_PyTraceCodegen *c, int label)
 }
 
 static void
-emit_tramp_redirect(_PyTraceCodegen *c, int label)
+emit_tramp_redirect(_PyJitCodegen *c, int label)
 {
     _PyJitAsm_Bind(&c->a, label);
     x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
@@ -437,7 +437,7 @@ emit_tramp_redirect(_PyTraceCodegen *c, int label)
 }
 
 static void
-emit_tramp_raise(_PyTraceCodegen *c, int label)
+emit_tramp_raise(_PyJitCodegen *c, int label)
 {
     /* r10 = origin_instr, r11 = exit_entry (uint32_t) */
     static_assert(sizeof(((_PyEvalActivation *)0)->exit_entry) == 4,
@@ -461,7 +461,7 @@ emit_tramp_raise(_PyTraceCodegen *c, int label)
 /* ---- Target-specific block terminators --------------------------------- */
 
 void
-_PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m,
+_PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                const MJBlock *b, MJTrampolines *tramps,
                                int32_t next_bid, int inline_hot_dispatch,
                                MJSiteEmit *site_emits)
@@ -505,7 +505,7 @@ _PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m,
                 {_PyTRACE_SRC_VALUE, c->loc[b->helper_count], 0},
             };
             _PyTraceCallLayout layout;
-            (void)_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_TakeCallArgs,
+            (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_TakeCallArgs,
                                        &TAKE_ARGS_SIG, args, NULL, &layout);
             if (b->succ[0] != next_bid) {
                 x64_jmp(&c->a, m->blocks[b->succ[0]].label);
@@ -519,7 +519,7 @@ _PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m,
                 {_PyTRACE_SRC_IMM, {0}, b->helper_kept_slot},
             };
             _PyTraceCallLayout layout;
-            (void)_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_SpendArgs,
+            (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SpendArgs,
                                        &SPEND_ARGS_SIG, args, NULL, &layout);
             if (b->succ[0] != next_bid) {
                 x64_jmp(&c->a, m->blocks[b->succ[0]].label);
@@ -555,15 +555,15 @@ _PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m,
         case MJ_TERM_EXIT_DISPATCH: {
             int t1 = TAIL_ARG(1);
             int t2 = TAIL_ARG(2);
-            if (b->disp_pc == _PyTRACE_NO_REF) {
+            if (b->disp_pc == _PyJIT_NO_REF) {
                 _PyTraceTarget_Move(c, gpr_loc(t1), c->loc[b->disp_frame], _PyTRACE_GPR);
                 x64_load(&c->a, t2, t1, NO_INDEX, 1,
                          (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
             }
             else {
-                _PyTraceLoc lf = c->loc[b->disp_frame];
-                _PyTraceLoc lp = c->loc[b->disp_pc];
-                if (lp.where == _PyTRACE_LOC_GPR && lp.reg == t1) {
+                _PyJitLoc lf = c->loc[b->disp_frame];
+                _PyJitLoc lp = c->loc[b->disp_pc];
+                if (lp.where == _PyJIT_LOC_GPR && lp.reg == t1) {
                     _PyTraceTarget_Move(c, gpr_loc(R11), lp, _PyTRACE_GPR);
                     _PyTraceTarget_Move(c, gpr_loc(t1), lf, _PyTRACE_GPR);
                     x64_mov_rr(&c->a, t2, R11);
@@ -590,7 +590,7 @@ _PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m,
 /* ---- Divert stubs, OSR site stubs, trampolines, external entries ------- */
 
 uint32_t
-_PyMethodTarget_EmitDivertStub(_PyTraceCodegen *c, uint32_t word,
+_PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, uint32_t word,
                                MJTrampolines *tramps)
 {
     uint32_t off = c->a.len;
@@ -601,7 +601,7 @@ _PyMethodTarget_EmitDivertStub(_PyTraceCodegen *c, uint32_t word,
 }
 
 void
-_PyMethodTarget_EmitOsrSiteStubs(_PyTraceCodegen *c, const MJMethod *m,
+_PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
                                  uint32_t site_idx, MJSiteEmit *se,
                                  MJTrampolines *tramps)
 {
@@ -628,7 +628,7 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyTraceCodegen *c, const MJMethod *m,
 }
 
 void
-_PyMethodTarget_EmitTrampolines(_PyTraceCodegen *c, const MJTrampolines *tramps)
+_PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const MJTrampolines *tramps)
 {
     if (tramps->used & MJ_TRAMP_INTERPRET) {
         emit_tramp_word(c, tramps->tramp_interpret, (const void *)_PyEval_JitInterpret);
@@ -654,7 +654,7 @@ _PyMethodTarget_EmitTrampolines(_PyTraceCodegen *c, const MJTrampolines *tramps)
 }
 
 void
-_PyMethodTarget_EmitExternalEntries(_PyTraceCodegen *c, const MJMethod *m,
+_PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
                                     const MJTrampolines *tramps,
                                     int needs_prologue, int w0_inline,
                                     int inline_rest_prologues, uint32_t above,

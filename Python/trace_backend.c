@@ -1,5 +1,5 @@
 /* The trace backend's target-neutral half (Include/internal/
- * pycore_trace_target.h; pyjit/design/jit.md 6.8 pass 8, 6.10;
+ * pycore_jit_target.h; pyjit/design/jit.md 6.8 pass 8, 6.10;
  * externs-and-call-backend.md 2).
  *
  * A trace is allocated by a forward linear scan over its SSA order
@@ -14,7 +14,7 @@
  * Frame.  The trace is entered by a tail call, with the stack as at a
  * function's entry.  The prologue saves the registers the entry's
  * convention preserves (none in caller-clobbered tail-call ABI forms),
- * then reserves the frame that pycore_trace_target.h lays out, and the
+ * then reserves the frame that pycore_jit_target.h lays out, and the
  * stack pointer stays there until an exit's handler or a kernel's return
  * restores it.  The unwind frame states the saves and the reservation.
  *
@@ -31,9 +31,9 @@
 #include "pycore_jit_unwind.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_trace.h"
-#include "pycore_trace_facts.h"
+#include "pycore_jit_facts.h"
 #include "pycore_honesty.h"
-#include "pycore_trace_target.h"
+#include "pycore_jit_target.h"
 #include "generated_trace_machine.c.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -43,7 +43,7 @@
 #define MAX_FRAME 65536
 
 const _PyTraceAbi *
-_PyTraceCodegen_EntryAbi(const _PyTraceCodegen *c)
+_PyJitCodegen_EntryAbi(const _PyJitCodegen *c)
 {
     return c->kernel ? &_PyTraceTarget_CAbi : &_PyTraceTarget_TailAbi;
 }
@@ -51,7 +51,7 @@ _PyTraceCodegen_EntryAbi(const _PyTraceCodegen *c)
 /* ---- Exits ------------------------------------------------------------ */
 
 int
-_PyTraceCodegen_NewExit(_PyTraceCodegen *c, uint16_t snap)
+_PyJitCodegen_NewExit(_PyJitCodegen *c, uint16_t snap)
 {
     if (_PyJitAsm_Grow(&c->a, (void **)&c->exits, &c->exits_cap, c->nexits,
                        sizeof(_PyTraceExitSite)) < 0) {
@@ -66,28 +66,28 @@ _PyTraceCodegen_NewExit(_PyTraceCodegen *c, uint16_t snap)
 }
 
 int
-_PyTraceCodegen_ReturnedCont(const _PyTraceIR *ir, uint16_t snap)
+_PyJitCodegen_ReturnedCont(const _PyJitIR *ir, uint16_t snap)
 {
     const _PyTraceSnap *s = &ir->snaps[snap];
     return s->kind == _PyTRACE_SNAP_CONT && ir->conts[s->cont].start == _PyTRACE_CONT_RETURNED;
 }
 
 void
-_PyTraceCodegen_MovesToPhis(_PyTraceCodegen *c, int backedge)
+_PyJitCodegen_MovesToPhis(_PyJitCodegen *c, int backedge)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     _PyTraceMove moves[64];
     int n = 0;
     for (uint32_t k = c->loop + 1;
-         k < ir->nins && ir->ins[k].op == _PyTRACE_OP_trace_Phi; k++)
+         k < ir->nins && ir->ins[k].op == _PyJIT_OP_trace_Phi; k++)
     {
         if (n == (int)Py_ARRAY_LENGTH(moves)) {
             _PyTRACE_FAIL(c, "more than 64 phis");
         }
-        _PyTraceV_trace_Phi phi = _PyTraceV_trace_Phi_of(ir, k);
-        _PyTraceRef src = backedge ? phi.back : phi.entry;
+        _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, k);
+        _PyJitRef src = backedge ? phi.back : phi.entry;
         moves[n++] = (_PyTraceMove){c->loc[k], c->loc[src],
-                                    (uint8_t)_PyTraceCodegen_Class(ir, (_PyTraceRef)k)};
+                                    (uint8_t)_PyJitCodegen_Class(ir, (_PyJitRef)k)};
     }
     _PyTraceAlloc_ParallelMove(c, moves, n);
 }
@@ -95,7 +95,7 @@ _PyTraceCodegen_MovesToPhis(_PyTraceCodegen *c, int backedge)
 /* ---- The call sequence ------------------------------------------------- */
 
 uint32_t
-_PyTraceCodegen_CallArea(const _PyTraceCSig *sig, const _PyTraceCallLayout *layout)
+_PyJitCodegen_CallArea(const _PyTraceCSig *sig, const _PyTraceCallLayout *layout)
 {
     /* The stack arguments, then the eightbytes of structs in registers,
      * which are staged there so that no register argument's source is
@@ -103,7 +103,7 @@ _PyTraceCodegen_CallArea(const _PyTraceCSig *sig, const _PyTraceCallLayout *layo
     uint32_t words = layout->nslots;
     for (int i = 0; i < layout->nparts; i++) {
         const _PyTraceCPart *p = &layout->args[i];
-        if (sig->args[p->arg].kind == _PyTRACE_C_AGG && p->at.where != _PyTRACE_LOC_ARG) {
+        if (sig->args[p->arg].kind == _PyTRACE_C_AGG && p->at.where != _PyJIT_LOC_ARG) {
             words++;
         }
     }
@@ -112,7 +112,7 @@ _PyTraceCodegen_CallArea(const _PyTraceCSig *sig, const _PyTraceCallLayout *layo
 
 /* Argument a into dst, of class cls */
 static void
-place_arg(_PyTraceCodegen *c, _PyTraceLoc dst, int cls, const _PyTraceCallArg *a)
+place_arg(_PyJitCodegen *c, _PyJitLoc dst, int cls, const _PyTraceCallArg *a)
 {
     switch (a->kind) {
         case _PyTRACE_SRC_VALUE:
@@ -129,7 +129,7 @@ place_arg(_PyTraceCodegen *c, _PyTraceLoc dst, int cls, const _PyTraceCallArg *a
 }
 
 int
-_PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig,
+_PyJitCodegen_Call(_PyJitCodegen *c, const void *fn, const _PyTraceCSig *sig,
                      const _PyTraceCallArg *args, const _PyTraceCallArg *result,
                      _PyTraceCallLayout *layout)
 {
@@ -141,7 +141,7 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
         _PyJitAsm_Error(&c->a, "a C result in memory, which the call has no place for");
         return -1;
     }
-    uint32_t area = _PyTraceCodegen_CallArea(sig, layout);
+    uint32_t area = _PyJitCodegen_CallArea(sig, layout);
     if (area > c->out_bytes) {
         _PyJitAsm_Error(&c->a, "a call needs %u bytes of the outgoing area, which has %u",
                         area, c->out_bytes);
@@ -149,7 +149,7 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
     }
     /* The outgoing area first: storing it reads the arguments' sources and
      * writes no register but the target's scratch */
-    _PyTraceLoc staged[_PyTRACE_MAX_C_PARTS];
+    _PyJitLoc staged[_PyTRACE_MAX_C_PARTS];
     uint32_t next_stage = layout->nslots;
     for (int i = 0; i < layout->nparts; i++) {
         const _PyTraceCPart *p = &layout->args[i];
@@ -157,11 +157,11 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
         if (sig->args[p->arg].kind == _PyTRACE_C_AGG) {
             /* A struct's words, from its address */
             assert(a->kind == _PyTRACE_SRC_VALUE);
-            uint32_t slot = p->at.where == _PyTRACE_LOC_ARG ? p->at.spill : next_stage++;
+            uint32_t slot = p->at.where == _PyJIT_LOC_ARG ? p->at.spill : next_stage++;
             _PyTraceTarget_CopyWords(c, slot, a->loc, p->word, p->words);
-            staged[i] = (_PyTraceLoc){_PyTRACE_LOC_ARG, 0, (uint16_t)slot};
+            staged[i] = (_PyJitLoc){_PyJIT_LOC_ARG, 0, (uint16_t)slot};
         }
-        else if (p->at.where == _PyTRACE_LOC_ARG) {
+        else if (p->at.where == _PyJIT_LOC_ARG) {
             place_arg(c, p->at, p->cls, a);
         }
     }
@@ -171,7 +171,7 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
     for (int i = 0; i < layout->nparts; i++) {
         const _PyTraceCPart *p = &layout->args[i];
         const _PyTraceCallArg *a = &args[p->arg];
-        if (p->at.where != _PyTRACE_LOC_ARG && sig->args[p->arg].kind != _PyTRACE_C_AGG &&
+        if (p->at.where != _PyJIT_LOC_ARG && sig->args[p->arg].kind != _PyTRACE_C_AGG &&
             a->kind == _PyTRACE_SRC_VALUE) {
             moves[n++] = (_PyTraceMove){p->at, a->loc, p->cls};
         }
@@ -181,13 +181,13 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
      * address, immediates, the frame's words, and the staged eightbytes of
      * structs */
     if (layout->result_in_memory) {
-        place_arg(c, _PyTraceLoc_Reg(_PyTRACE_GPR, _PyTraceTarget_CAbi.args[_PyTRACE_GPR][0]),
+        place_arg(c, _PyJitLoc_Reg(_PyTRACE_GPR, _PyTraceTarget_CAbi.args[_PyTRACE_GPR][0]),
                   _PyTRACE_GPR, result);
     }
     for (int i = 0; i < layout->nparts; i++) {
         const _PyTraceCPart *p = &layout->args[i];
         const _PyTraceCallArg *a = &args[p->arg];
-        if (p->at.where == _PyTRACE_LOC_ARG) {
+        if (p->at.where == _PyJIT_LOC_ARG) {
             continue;
         }
         if (sig->args[p->arg].kind == _PyTRACE_C_AGG) {
@@ -211,7 +211,7 @@ static const _PyTraceCSig DROP_CALL_SIG = {
 
 /* The address of the result area, as an argument */
 static _PyTraceCallArg
-area_arg(_PyTraceCodegen *c)
+area_arg(_PyJitCodegen *c)
 {
     return (_PyTraceCallArg){_PyTRACE_SRC_STACK_ADDR, {0}, (int64_t)c->area_off};
 }
@@ -222,11 +222,11 @@ area_arg(_PyTraceCodegen *c)
  * slot is the last operand); the tests of the case it follows; then its
  * payload, the part that case names */
 static void
-lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+lower_call(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
     /* Every row alike: its operands in order, whatever their names */
-    const _PyTraceRef *operands = _PyTraceIR_Operands(c->ir, ins);
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    const _PyJitRef *operands = _PyJitIR_Operands(c->ir, ins);
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     const _PyTraceCSig *sig = &info->csig;
     int to_area = info->out == _PyTRACE_OUT_AREA;
     if (sig->nargs != ins->nargs + to_area || info->outcomes == NULL) {
@@ -235,7 +235,7 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     }
     _PyTraceCallArg args[_PyTRACE_MAX_C_ARGS];
     for (int i = 0; i < ins->nargs; i++) {
-        int cls = _PyTraceCodegen_Class(c->ir, operands[i]);
+        int cls = _PyJitCodegen_Class(c->ir, operands[i]);
         uint8_t kind = sig->args[i].kind;
         if (cls != (kind == _PyTRACE_C_F64 ? _PyTRACE_FPR : _PyTRACE_GPR)) {
             _PyTRACE_FAIL(c, "%%%u: %s's operand %d is not of its C argument's class", k,
@@ -248,7 +248,7 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     }
     int e = -1;
     if (info->ncases > 1) {
-        e = _PyTraceCodegen_NewExit(c, ins->snap);
+        e = _PyJitCodegen_NewExit(c, ins->snap);
         if (c->a.failed) {
             return;
         }
@@ -258,37 +258,37 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
      * may clobber where the operand dies at it: such an address is kept in
      * the result area's first word, which a row that writes its slot does
      * not otherwise use */
-    _PyTraceLoc slot = {_PyTRACE_LOC_NONE, 0, 0};
+    _PyJitLoc slot = {_PyJIT_LOC_NONE, 0, 0};
     if (info->out == _PyTRACE_OUT_SLOT) {
         slot = c->loc[operands[ins->nargs - 1]];
-        if (slot.where == _PyTRACE_LOC_GPR &&
+        if (slot.where == _PyJIT_LOC_GPR &&
             !(_PyTraceTarget_CAbi.preserved[_PyTRACE_GPR] & (1u << slot.reg))) {
             assert(info->area == 0);
-            _PyTraceLoc kept = _PyTraceCodegen_AreaLoc(c, 0);
+            _PyJitLoc kept = _PyJitCodegen_AreaLoc(c, 0);
             _PyTraceTarget_Move(c, kept, slot, _PyTRACE_GPR);
             slot = kept;
         }
     }
-    _PyTraceCodegen_EmitHonestyEnter(c, info);
+    _PyJitCodegen_EmitHonestyEnter(c, info);
     _PyTraceCallLayout layout;
     _PyTraceCallArg result = area_arg(c);
-    if (_PyTraceCodegen_Call(c, info->call, sig, args, &result, &layout) < 0) {
+    if (_PyJitCodegen_Call(c, info->call, sig, args, &result, &layout) < 0) {
         return;
     }
-    _PyTraceCodegen_EmitHonestyLeave(c, info);
+    _PyJitCodegen_EmitHonestyLeave(c, info);
     /* Where each part the call left is */
-    _PyTraceLoc parts[_PyTRACE_NPARTS];
+    _PyJitLoc parts[_PyTRACE_NPARTS];
     for (int p = 0; p < _PyTRACE_NPARTS; p++) {
-        parts[p] = (_PyTraceLoc){_PyTRACE_LOC_NONE, 0, 0};
+        parts[p] = (_PyJitLoc){_PyJIT_LOC_NONE, 0, 0};
     }
     for (int r = 0; r < 2 && r < layout.nresult && !layout.result_in_memory; r++) {
         parts[_PyTRACE_PART_R0 + r] = layout.result[r].at;
     }
     for (uint32_t w = 0; w < 3 && 8 * w < info->area; w++) {
-        parts[_PyTRACE_PART_M0 + w] = _PyTraceCodegen_AreaLoc(c, (int)w);
+        parts[_PyTRACE_PART_M0 + w] = _PyJitCodegen_AreaLoc(c, (int)w);
     }
     parts[_PyTRACE_PART_SLOT] = slot;
-    int64_t ncase = info->ncases > 1 ? _PyTraceIR_Case(ins) : 0;
+    int64_t ncase = info->ncases > 1 ? _PyJitIR_Case(ins) : 0;
     const _PyTraceCOutcome *o = &info->outcomes[ncase];
     if (e >= 0) {
         int exit = c->exits[e].label;
@@ -296,7 +296,7 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
          * continuation exit decodes the case and payload from the parts
          * itself */
         uint32_t others = info->owned & ~(1u << ncase);
-        if (_PyTraceCodegen_ReturnedCont(c->ir, ins->snap)) {
+        if (_PyJitCodegen_ReturnedCont(c->ir, ins->snap)) {
             others = 0;
             c->exits[e].call_op = ins->op;
             memcpy(c->exits[e].parts, parts, sizeof(parts));
@@ -318,7 +318,7 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                                     last, last ? hit : miss);
             }
             _PyJitAsm_Bind(&c->a, miss);
-            _PyTraceLoc r0 = parts[_PyTRACE_PART_R0], r1 = parts[_PyTRACE_PART_R1];
+            _PyJitLoc r0 = parts[_PyTRACE_PART_R0], r1 = parts[_PyTRACE_PART_R1];
             _PyTraceCallArg drop[5] = {
                 {_PyTRACE_SRC_IMM, {0}, 0},
                 {_PyTRACE_SRC_IMM, {0}, 0},
@@ -326,14 +326,14 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                 {_PyTRACE_SRC_IMM, {0}, (int64_t)ins->op},
                 {_PyTRACE_SRC_IMM, {0}, (int64_t)others},
             };
-            if (r0.where == _PyTRACE_LOC_GPR) {
+            if (r0.where == _PyJIT_LOC_GPR) {
                 drop[0] = (_PyTraceCallArg){_PyTRACE_SRC_VALUE, r0, 0};
             }
-            if (r1.where == _PyTRACE_LOC_GPR) {
+            if (r1.where == _PyJIT_LOC_GPR) {
                 drop[1] = (_PyTraceCallArg){_PyTRACE_SRC_VALUE, r1, 0};
             }
             _PyTraceCallLayout drop_layout;
-            if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_DropCall, &DROP_CALL_SIG,
+            if (_PyJitCodegen_Call(c, (const void *)_PyTrace_DropCall, &DROP_CALL_SIG,
                                      drop, NULL, &drop_layout) < 0) {
                 return;
             }
@@ -341,47 +341,47 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             _PyJitAsm_Bind(&c->a, hit);
         }
     }
-    if (!_PyTraceCodegen_HasResult(ins)) {
+    if (!_PyJitCodegen_HasResult(ins)) {
         return;
     }
-    if (o->payload == _PyTRACE_PART_NONE || parts[o->payload].where == _PyTRACE_LOC_NONE) {
+    if (o->payload == _PyTRACE_PART_NONE || parts[o->payload].where == _PyJIT_LOC_NONE) {
         _PyTRACE_FAIL(c, "%%%u: case %d of %s has no payload part", k, (int)ncase, info->name);
     }
-    _PyTraceTarget_MovePart(c, c->cur[k], parts[o->payload], _PyTraceCodegen_Class(c->ir, k),
+    _PyTraceTarget_MovePart(c, c->cur[k], parts[o->payload], _PyJitCodegen_Class(c->ir, k),
                             o->width, o->is_signed);
-    _PyTraceCodegen_Define(c, k);
+    _PyJitCodegen_Define(c, k);
 }
 
 /* The registers a MACHINE op's lowering wrote are its result's, the
  * target's scratch registers and what its row declares
  * (externs-and-call-backend.md 4.1) */
 static inline void
-check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+check_writes(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
 #ifndef NDEBUG
-    const _PyTraceMachineRow *con = &_PyTrace_Machine[ins->op];
-    if (con->flags & _PyTRACE_CON_LEAVES) {
+    const _PyJitMachineRow *con = &_PyJit_Machine[ins->op];
+    if (con->flags & _PyJIT_CON_LEAVES) {
         return;
     }
     uint32_t allowed[_PyTRACE_NCLASSES];
     for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
         allowed[cls] = _PyTraceTarget_Regs[cls].scratch |
                        _PyTraceTarget_Rows[ins->op].clobbers[cls];
-        if (con->flags & _PyTRACE_CON_CALL) {
+        if (con->flags & _PyJIT_CON_CALL) {
             allowed[cls] |= ~_PyTraceTarget_CAbi.preserved[cls];
         }
     }
-    _PyTraceLoc l = c->cur[k];
-    if (_PyTraceCodegen_HasResult(ins) &&
-        (l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR)) {
-        allowed[_PyTraceCodegen_Class(c->ir, k)] |= 1u << l.reg;
+    _PyJitLoc l = c->cur[k];
+    if (_PyJitCodegen_HasResult(ins) &&
+        (l.where == _PyJIT_LOC_GPR || l.where == _PyJIT_LOC_FPR)) {
+        allowed[_PyJitCodegen_Class(c->ir, k)] |= 1u << l.reg;
     }
-    if (con->flags & _PyTRACE_CON_PHIS) {
-        for (uint32_t p = k + 1; p < c->ir->nins && c->ir->ins[p].op == _PyTRACE_OP_trace_Phi;
+    if (con->flags & _PyJIT_CON_PHIS) {
+        for (uint32_t p = k + 1; p < c->ir->nins && c->ir->ins[p].op == _PyJIT_OP_trace_Phi;
              p++) {
-            _PyTraceLoc pl = c->loc[p];
-            if (pl.where == _PyTRACE_LOC_GPR || pl.where == _PyTRACE_LOC_FPR) {
-                allowed[_PyTraceCodegen_Class(c->ir, (_PyTraceRef)p)] |= 1u << pl.reg;
+            _PyJitLoc pl = c->loc[p];
+            if (pl.where == _PyJIT_LOC_GPR || pl.where == _PyJIT_LOC_FPR) {
+                allowed[_PyJitCodegen_Class(c->ir, (_PyJitRef)p)] |= 1u << pl.reg;
             }
         }
     }
@@ -389,7 +389,7 @@ check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         uint32_t extra = c->a.written[cls] & ~allowed[cls];
         if (extra) {
             _PyTRACE_FAIL(c, "%%%u: %s writes %s register %d, which its row does not declare",
-                          k, _PyTrace_Ops[ins->op].name, cls == _PyTRACE_FPR ? "FPR" : "GPR",
+                          k, _PyJit_Ops[ins->op].name, cls == _PyTRACE_FPR ? "FPR" : "GPR",
                           __builtin_ctz(extra));
         }
     }
@@ -401,12 +401,12 @@ check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 }
 
 static inline int
-verify_before_compile(const _PyTraceIR *ir, char *msg, size_t size)
+verify_before_compile(const _PyJitIR *ir, char *msg, size_t size)
 {
 #ifndef NDEBUG
     /* Release builds trust the verifier the passes ran (assert builds run it
      * after each, trace_pass.c); the backend's tests call it themselves */
-    if (_PyTraceIR_Verify(ir, msg, size) < 0) {
+    if (_PyJitIR_Verify(ir, msg, size) < 0) {
         PyErr_Format(PyExc_ValueError, "trace does not verify: %s", msg);
         return -1;
     }
@@ -419,15 +419,15 @@ verify_before_compile(const _PyTraceIR *ir, char *msg, size_t size)
 }
 
 void
-_PyTraceCodegen_Lower(_PyTraceCodegen *c, _PyTraceRef k)
+_PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k)
 {
-    const _PyTraceIns *ins = &c->ir->ins[k];
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    if (info->lowering == _PyTRACE_LOWER_CALL) {
+    const _PyJitIns *ins = &c->ir->ins[k];
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (info->lowering == _PyJIT_LOWER_CALL) {
         lower_call(c, k, ins);
         return;
     }
-    if (info->lowering != _PyTRACE_LOWER_MACHINE) {
+    if (info->lowering != _PyJIT_LOWER_MACHINE) {
         _PyTRACE_FAIL(c, "%%%u: %s is not lowered", k, info->name);
     }
     _PyJitAsm_ClearWritten(&c->a);
@@ -438,13 +438,13 @@ _PyTraceCodegen_Lower(_PyTraceCodegen *c, _PyTraceRef k)
 /* The outgoing area: the largest that a called row's layout needs.  The
  * backend's own calls take no stack arguments. */
 static uint32_t
-outgoing_area(_PyTraceCodegen *c)
+outgoing_area(_PyJitCodegen *c)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     uint32_t area = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyTraceOpInfo *info = &_PyTrace_Ops[ir->ins[k].op];
-        if (info->lowering != _PyTRACE_LOWER_CALL) {
+        const _PyJitOpInfo *info = &_PyJit_Ops[ir->ins[k].op];
+        if (info->lowering != _PyJIT_LOWER_CALL) {
             continue;
         }
         _PyTraceCallLayout layout;
@@ -453,7 +453,7 @@ outgoing_area(_PyTraceCodegen *c)
                             k, info->name);
             return 0;
         }
-        uint32_t need = _PyTraceCodegen_CallArea(&info->csig, &layout);
+        uint32_t need = _PyJitCodegen_CallArea(&info->csig, &layout);
         area = need > area ? need : area;
     }
     return area;
@@ -461,7 +461,7 @@ outgoing_area(_PyTraceCodegen *c)
 
 /* The exits' stubs, then the handler they go to */
 static void
-emit_exits(_PyTraceCodegen *c)
+emit_exits(_PyJitCodegen *c)
 {
     int handler = _PyJitAsm_Label(&c->a);
     for (int e = 0; e < c->nexits; e++) {
@@ -477,7 +477,7 @@ emit_exits(_PyTraceCodegen *c)
 /* The next n items of size bytes in the trace's block, zeroed, or NULL if
  * the block is full (it holds what trace_block_size() counted) */
 static void *
-take(_PyTraceCodegen *c, size_t n, size_t size, size_t align)
+take(_PyJitCodegen *c, size_t n, size_t size, size_t align)
 {
     uintptr_t at = _Py_SIZE_ROUND_UP((uintptr_t)c->pool, align);
     size_t bytes = n * size;
@@ -495,21 +495,21 @@ take(_PyTraceCodegen *c, size_t n, size_t size, size_t align)
  * an immortal float, so a double that may be NaN gives no kind.  An immortal
  * kind includes NULL. */
 static uint8_t
-written_kind(const _PyTraceCodegen *c, _PyTraceRef v, uint32_t at)
+written_kind(const _PyJitCodegen *c, _PyJitRef v, uint32_t at)
 {
     switch (c->ir->ins[v].rep) {
-        case _PyTRACE_REP_SCALED:
+        case _PyJIT_REP_SCALED:
             return _PyTRACE_KIND_INT;
-        case _PyTRACE_REP_F64:
+        case _PyJIT_REP_F64:
             return (c->has_facts &&
-                    _PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), at))
+                    _PyJitFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), at))
                    ? _PyTRACE_KIND_FLOAT : _PyTRACE_KIND_ANY;
-        case _PyTRACE_REP_SIZE:
+        case _PyJIT_REP_SIZE:
             return _PyTRACE_KIND_INDEX;
-        case _PyTRACE_REP_BOOL:
+        case _PyJIT_REP_BOOL:
             return _PyTRACE_KIND_OBJECT;
-        case _PyTRACE_REP_WORD: {
-            uint8_t kind = c->has_facts ? (uint8_t)_PyTraceFacts_Kind(&c->facts, v, at)
+        case _PyJIT_REP_WORD: {
+            uint8_t kind = c->has_facts ? (uint8_t)_PyJitFacts_Kind(&c->facts, v, at)
                                         : _PyTRACE_KIND_ANY;
             return kind == _PyTRACE_KIND_IMMORTAL ? _PyTRACE_KIND_ANY : kind;
         }
@@ -519,29 +519,29 @@ written_kind(const _PyTraceCodegen *c, _PyTraceRef v, uint32_t at)
 
 /* Whether lowering instruction k can emit an exit site */
 static int
-emits_exit(const _PyTraceCodegen *c, uint32_t k)
+emits_exit(const _PyJitCodegen *c, uint32_t k)
 {
-    const _PyTraceIns *ins = &c->ir->ins[k];
-    if (ins->snap == _PyTRACE_NO_SNAP || ins->op == _PyTRACE_OP_trace_Flush) {
+    const _PyJitIns *ins = &c->ir->ins[k];
+    if (ins->snap == _PyJIT_NO_SNAP || ins->op == _PyJIT_OP_trace_Flush) {
         return 0;
     }
-    if (ins->op == _PyTRACE_OP_own_Close) {
-        _PyTraceRef v = _PyTraceV_own_Close_of(c->ir, k).value;
-        int is_uncounted = c->has_facts ? _PyTraceFacts_Uncounted(&c->facts, v, k)
-                                        : (c->ir->ins[v].rep != _PyTRACE_REP_WORD);
+    if (ins->op == _PyJIT_OP_own_Close) {
+        _PyJitRef v = _PyJitV_own_Close_of(c->ir, k).value;
+        int is_uncounted = c->has_facts ? _PyJitFacts_Uncounted(&c->facts, v, k)
+                                        : (c->ir->ins[v].rep != _PyJIT_REP_WORD);
         if (is_uncounted) {
             return 0;
         }
     }
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    if (info->lowering == _PyTRACE_LOWER_CALL && info->ncases <= 1) {
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (info->lowering == _PyJIT_LOWER_CALL && info->ncases <= 1) {
         return 0;
     }
     return 1;
 }
 
 static uint32_t
-count_dirty_homes(const _PyTraceIR *ir, const _PyTraceSnap *s)
+count_dirty_homes(const _PyJitIR *ir, const _PyTraceSnap *s)
 {
     uint32_t nh = 0;
     for (uint32_t h = 0; h < s->nhomes; h++) {
@@ -554,9 +554,9 @@ count_dirty_homes(const _PyTraceIR *ir, const _PyTraceSnap *s)
 
 /* Fill dst[0..s->nframes-1] with zeroed padding so memcmp is exact */
 static void
-fill_exit_frames(const _PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceExitFrame *dst)
+fill_exit_frames(const _PyJitCodegen *c, const _PyTraceSnap *s, _PyTraceExitFrame *dst)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     memset(dst, 0, (size_t)s->nframes * sizeof(_PyTraceExitFrame));
     /* The root's pointer is the trace's frame, which the exit has; a
      * virtual frame has none, and the exit builds it from its logical
@@ -564,7 +564,7 @@ fill_exit_frames(const _PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceExitFr
     for (uint32_t i = 1; i < s->nframes; i++) {
         const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
         const _PyTraceLFrame *lf = &ir->lframes[f->lframe];
-        if (f->frame != _PyTRACE_NO_REF) {
+        if (f->frame != _PyJIT_NO_REF) {
             dst[i].frame = c->loc[f->frame];
             dst[i].complete = lf->complete;
             continue;
@@ -580,10 +580,10 @@ fill_exit_frames(const _PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceExitFr
 
 /* Fill dst with only the non-KEEP homes of s, zeroing padding bytes */
 static uint32_t
-fill_exit_homes(const _PyTraceCodegen *c, const _PyTraceSnap *s, uint32_t at,
+fill_exit_homes(const _PyJitCodegen *c, const _PyTraceSnap *s, uint32_t at,
                 _PyTraceExitHome *dst)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     uint32_t nh = count_dirty_homes(ir, s);
     if (nh == 0) {
         return 0;
@@ -606,10 +606,10 @@ fill_exit_homes(const _PyTraceCodegen *c, const _PyTraceSnap *s, uint32_t at,
 }
 
 static void
-fill_exit_releases(const _PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceLoc *dst)
+fill_exit_releases(const _PyJitCodegen *c, const _PyTraceSnap *s, _PyJitLoc *dst)
 {
-    static_assert(sizeof(_PyTraceLoc) == 4, "_PyTraceLoc must have no padding");
-    const _PyTraceIR *ir = c->ir;
+    static_assert(sizeof(_PyJitLoc) == 4, "_PyJitLoc must have no padding");
+    const _PyJitIR *ir = c->ir;
     for (uint32_t r = 0; r < s->nreleases; r++) {
         dst[r] = c->loc[ir->releases[s->releases + r]];
     }
@@ -651,7 +651,7 @@ slice_set_find(const exit_slice_set *set, const void *data, size_t bytes, uint64
 }
 
 static int
-slice_set_add(_PyTraceCodegen *c, exit_slice_set *set, const void *data, size_t bytes,
+slice_set_add(_PyJitCodegen *c, exit_slice_set *set, const void *data, size_t bytes,
               uint64_t hash)
 {
     if (_PyJitAsm_Grow(&c->a, (void **)&set->items, &set->cap, set->n,
@@ -663,10 +663,10 @@ slice_set_add(_PyTraceCodegen *c, exit_slice_set *set, const void *data, size_t 
 }
 
 static int
-alloc_exit_scratch(_PyTraceCodegen *c, _PyTraceExitFrame **fbuf, _PyTraceExitHome **hbuf,
-                   _PyTraceLoc **rbuf)
+alloc_exit_scratch(_PyJitCodegen *c, _PyTraceExitFrame **fbuf, _PyTraceExitHome **hbuf,
+                   _PyJitLoc **rbuf)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     uint32_t max_frames = 0, max_homes = 0, max_releases = 0;
     for (uint32_t i = 0; i < ir->nsnaps; i++) {
         const _PyTraceSnap *s = &ir->snaps[i];
@@ -680,11 +680,11 @@ alloc_exit_scratch(_PyTraceCodegen *c, _PyTraceExitFrame **fbuf, _PyTraceExitHom
             max_releases = s->nreleases;
         }
     }
-    *fbuf = max_frames ? _PyTraceZone_Alloc(ir->zone, (size_t)max_frames * sizeof(_PyTraceExitFrame))
+    *fbuf = max_frames ? _PyJitZone_Alloc(ir->zone, (size_t)max_frames * sizeof(_PyTraceExitFrame))
                        : NULL;
-    *hbuf = max_homes ? _PyTraceZone_Alloc(ir->zone, (size_t)max_homes * sizeof(_PyTraceExitHome))
+    *hbuf = max_homes ? _PyJitZone_Alloc(ir->zone, (size_t)max_homes * sizeof(_PyTraceExitHome))
                       : NULL;
-    *rbuf = max_releases ? _PyTraceZone_Alloc(ir->zone, (size_t)max_releases * sizeof(_PyTraceLoc))
+    *rbuf = max_releases ? _PyJitZone_Alloc(ir->zone, (size_t)max_releases * sizeof(_PyJitLoc))
                          : NULL;
     if ((max_frames && *fbuf == NULL) || (max_homes && *hbuf == NULL) ||
         (max_releases && *rbuf == NULL)) {
@@ -699,14 +699,14 @@ alloc_exit_scratch(_PyTraceCodegen *c, _PyTraceExitFrame **fbuf, _PyTraceExitHom
  * releases slices across exits.  Called after register allocation so all
  * locations and c->nconsts are known. */
 static size_t
-exits_size(_PyTraceCodegen *c, int *max_exits)
+exits_size(_PyJitCodegen *c, int *max_exits)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     size_t bytes = 0;
     int n = 0;
     _PyTraceExitFrame *fbuf = NULL;
     _PyTraceExitHome *hbuf = NULL;
-    _PyTraceLoc *rbuf = NULL;
+    _PyJitLoc *rbuf = NULL;
     if (alloc_exit_scratch(c, &fbuf, &hbuf, &rbuf) < 0) {
         *max_exits = 0;
         return 0;
@@ -727,7 +727,7 @@ exits_size(_PyTraceCodegen *c, int *max_exits)
             size_t fb = (size_t)s->nframes * sizeof(_PyTraceExitFrame);
             uint64_t fh = slice_hash(fbuf, fb);
             if (slice_set_find(&frame_set, fbuf, fb, fh) == NULL) {
-                void *copy = _PyTraceZone_Alloc(ir->zone, fb);
+                void *copy = _PyJitZone_Alloc(ir->zone, fb);
                 if (copy == NULL) {
                     _PyJitAsm_Error(&c->a, "out of memory");
                     *max_exits = 0;
@@ -746,7 +746,7 @@ exits_size(_PyTraceCodegen *c, int *max_exits)
             size_t hb = (size_t)nh * sizeof(_PyTraceExitHome);
             uint64_t hh = slice_hash(hbuf, hb);
             if (slice_set_find(&home_set, hbuf, hb, hh) == NULL) {
-                void *copy = _PyTraceZone_Alloc(ir->zone, hb);
+                void *copy = _PyJitZone_Alloc(ir->zone, hb);
                 if (copy == NULL) {
                     _PyJitAsm_Error(&c->a, "out of memory");
                     *max_exits = 0;
@@ -762,10 +762,10 @@ exits_size(_PyTraceCodegen *c, int *max_exits)
         }
         if (s->nreleases != 0) {
             fill_exit_releases(c, s, rbuf);
-            size_t rb = (size_t)s->nreleases * sizeof(_PyTraceLoc);
+            size_t rb = (size_t)s->nreleases * sizeof(_PyJitLoc);
             uint64_t rh = slice_hash(rbuf, rb);
             if (slice_set_find(&rel_set, rbuf, rb, rh) == NULL) {
-                void *copy = _PyTraceZone_Alloc(ir->zone, rb);
+                void *copy = _PyJitZone_Alloc(ir->zone, rb);
                 if (copy == NULL) {
                     _PyJitAsm_Error(&c->a, "out of memory");
                     *max_exits = 0;
@@ -776,14 +776,14 @@ exits_size(_PyTraceCodegen *c, int *max_exits)
                     *max_exits = 0;
                     return 0;
                 }
-                NEED(s->nreleases, _PyTraceLoc);
+                NEED(s->nreleases, _PyJitLoc);
             }
         }
         if (s->kind == _PyTRACE_SNAP_CONT) {
             NEED(1, _PyTraceExitCont);
             uint32_t nv = ir->conts[s->cont].nvalues;
             if (nv != 0) {
-                NEED(nv, _PyTraceLoc);
+                NEED(nv, _PyJitLoc);
                 NEED(nv, uint16_t);
             }
         }
@@ -795,13 +795,13 @@ exits_size(_PyTraceCodegen *c, int *max_exits)
 
 /* A continuation exit's start, with the locations of what it reads */
 static int
-exit_cont(_PyTraceCodegen *c, const _PyTraceExitSite *site, const _PyTraceSnap *s,
+exit_cont(_PyJitCodegen *c, const _PyTraceExitSite *site, const _PyTraceSnap *s,
           _PyTraceExitInfo *x)
 {
     if (s->kind != _PyTRACE_SNAP_CONT) {
         return 0;
     }
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     const _PyTraceCont *cont = &ir->conts[s->cont];
     _PyTraceExitCont *xc = TAKE(c, 1, _PyTraceExitCont);
     if (xc == NULL) {
@@ -809,10 +809,10 @@ exit_cont(_PyTraceCodegen *c, const _PyTraceExitSite *site, const _PyTraceSnap *
     }
     x->cont = xc;
     *xc = (_PyTraceExitCont){cont->handler, cont->block, cont->op, cont->start, cont->ncase};
-    if (cont->payload != _PyTRACE_NO_REF) {
+    if (cont->payload != _PyJIT_NO_REF) {
         xc->payload = c->loc[cont->payload];
     }
-    if (cont->out != _PyTRACE_NO_REF) {
+    if (cont->out != _PyJIT_NO_REF) {
         xc->out = c->loc[cont->out];
     }
     if (cont->start == _PyTRACE_CONT_RETURNED) {
@@ -820,12 +820,12 @@ exit_cont(_PyTraceCodegen *c, const _PyTraceExitSite *site, const _PyTraceSnap *
          * and words of the frame */
         xc->call_op = site->call_op;
         memcpy(xc->parts, site->parts, sizeof(xc->parts));
-        if (xc->out.where != _PyTRACE_LOC_NONE) {
+        if (xc->out.where != _PyJIT_LOC_NONE) {
             xc->parts[_PyTRACE_PART_SLOT] = xc->out;
         }
     }
     if (cont->nvalues != 0) {
-        xc->values = TAKE(c, cont->nvalues, _PyTraceLoc);
+        xc->values = TAKE(c, cont->nvalues, _PyJitLoc);
         xc->index = TAKE(c, cont->nvalues, uint16_t);
         if (xc->index == NULL || xc->values == NULL) {
             return -1;
@@ -844,9 +844,9 @@ exit_cont(_PyTraceCodegen *c, const _PyTraceExitSite *site, const _PyTraceSnap *
  * skipping KEEP homes and deduplicating identical frames, homes and releases
  * arrays across exits in the same trace */
 static int
-exit_infos(_PyTraceCodegen *c)
+exit_infos(_PyJitCodegen *c)
 {
-    const _PyTraceIR *ir = c->ir;
+    const _PyJitIR *ir = c->ir;
     _PyTraceExitInfo *exits = c->trace->exits;
     if (c->nconsts != 0) {
         c->trace->consts = TAKE(c, c->nconsts, uint64_t);
@@ -857,7 +857,7 @@ exit_infos(_PyTraceCodegen *c)
     }
     _PyTraceExitFrame *fbuf = NULL;
     _PyTraceExitHome *hbuf = NULL;
-    _PyTraceLoc *rbuf = NULL;
+    _PyJitLoc *rbuf = NULL;
     if (alloc_exit_scratch(c, &fbuf, &hbuf, &rbuf) < 0) {
         return -1;
     }
@@ -913,14 +913,14 @@ exit_infos(_PyTraceCodegen *c)
         }
         if (s->nreleases != 0) {
             fill_exit_releases(c, s, rbuf);
-            size_t rb = (size_t)s->nreleases * sizeof(_PyTraceLoc);
+            size_t rb = (size_t)s->nreleases * sizeof(_PyJitLoc);
             uint64_t rh = slice_hash(rbuf, rb);
             const void *existing = slice_set_find(&rel_set, rbuf, rb, rh);
             if (existing != NULL) {
-                x->releases = (_PyTraceLoc *)existing;
+                x->releases = (_PyJitLoc *)existing;
             }
             else {
-                x->releases = TAKE(c, s->nreleases, _PyTraceLoc);
+                x->releases = TAKE(c, s->nreleases, _PyJitLoc);
                 if (x->releases == NULL) {
                     return -1;
                 }
@@ -993,7 +993,7 @@ free_base(_PyTrace *base)
 
 /* The trace's name for gdb and the perf map */
 static void
-trace_name(char *name, size_t size, const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
+trace_name(char *name, size_t size, const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
 {
     if (root == NULL) {
         PyOS_snprintf(name, size, "py::trace:kernel");
@@ -1002,11 +1002,11 @@ trace_name(char *name, size_t size, const _PyTraceIR *ir, PyCodeObject *root, ui
     int has_loop = 0, has_link = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         uint16_t op = ir->ins[k].op;
-        if (op == _PyTRACE_OP_trace_Loop) {
+        if (op == _PyJIT_OP_trace_Loop) {
             has_loop = 1;
             break;
         }
-        if (op == _PyTRACE_OP_trace_Link) {
+        if (op == _PyJIT_OP_trace_Link) {
             has_link = 1;
         }
     }
@@ -1018,7 +1018,7 @@ trace_name(char *name, size_t size, const _PyTraceIR *ir, PyCodeObject *root, ui
 
 /* Place the code and its frame in code memory, and resolve the jumps */
 static int
-place(_PyTraceCodegen *c)
+place(_PyJitCodegen *c)
 {
     _PyCompiledTrace *t = c->trace;
     _PyJitPlaceOpts opts = {
@@ -1048,7 +1048,7 @@ place(_PyTraceCodegen *c)
 }
 
 _PyCompiledTrace *
-_PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
+_PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyTraceManager *mgr = (!ir->kernel && interp != NULL) ? interp->ceval.trace : NULL;
@@ -1070,18 +1070,18 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     uint32_t n = ir->nins;
     uint8_t stress = (ir->kernel || interp == NULL)
                      ? _PyTRACE_OFF : (uint8_t)interp->ceval.jit_config.trace_mode;
-    _PyTraceCodegen c = {
+    _PyJitCodegen c = {
         .a = {.zone = ir->zone, .msg = msg, .msg_size = sizeof(msg)},
         .ir = ir, .kernel = ir->kernel, .stress = stress,
         .loop = UINT32_MAX,
-        .fused_value = _PyTRACE_NO_REF, .fuse_want = _PyTRACE_NO_REF,
+        .fused_value = _PyJIT_NO_REF, .fuse_want = _PyJIT_NO_REF,
         .linear_fuse = 1,
     };
-    c.loc = _PyTraceZone_Alloc(ir->zone, n * sizeof(_PyTraceLoc));
-    c.end = _PyTraceZone_Alloc(ir->zone, n * sizeof(uint32_t));
-    c.uses = _PyTraceZone_Alloc(ir->zone, n * sizeof(uint16_t));
+    c.loc = _PyJitZone_Alloc(ir->zone, n * sizeof(_PyJitLoc));
+    c.end = _PyJitZone_Alloc(ir->zone, n * sizeof(uint32_t));
+    c.uses = _PyJitZone_Alloc(ir->zone, n * sizeof(uint16_t));
     if (c.loc == NULL || c.end == NULL || c.uses == NULL ||
-        _PyTraceFacts_Build(&c.facts, ir) < 0) {
+        _PyJitFacts_Build(&c.facts, ir) < 0) {
         _PyJitAsm_Error(&c.a, "out of memory");
     }
     else {
@@ -1093,17 +1093,17 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     }
     if (!c.a.failed) {
         c.out_bytes = outgoing_area(&c);
-        uint32_t fixed = (uint32_t)_PyTraceCodegen_SpillDisp(&c, c.nspills);
+        uint32_t fixed = (uint32_t)_PyJitCodegen_SpillDisp(&c, c.nspills);
         c.area_off = _Py_SIZE_ROUND_UP(fixed, 16);
         for (uint32_t k = 0; k < n; k++) {
-            const _PyTraceOpInfo *info = &_PyTrace_Ops[ir->ins[k].op];
-            if (info->lowering != _PyTRACE_LOWER_CALL) {
+            const _PyJitOpInfo *info = &_PyJit_Ops[ir->ins[k].op];
+            if (info->lowering != _PyJIT_LOWER_CALL) {
                 continue;
             }
             /* A row that writes its out slot may keep the slot's address in
              * the area's first word (lower_call) */
             uint32_t need = info->out == _PyTRACE_OUT_SLOT ? 8 : info->area;
-            uint32_t honesty_need = _PyTraceCodegen_HonestyAreaBytes(info);
+            uint32_t honesty_need = _PyJitCodegen_HonestyAreaBytes(info);
             if (honesty_need > need) {
                 need = honesty_need;
             }
@@ -1114,16 +1114,16 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         c.area_size = _Py_SIZE_ROUND_UP(c.area_size, 16);
         c.slots_off = c.area_off + c.area_size;
         for (uint32_t k = 0; k < n; k++) {
-            if (ir->ins[k].op == _PyTRACE_OP_trace_Slot) {
+            if (ir->ins[k].op == _PyJIT_OP_trace_Slot) {
                 c.slots_size += (uint32_t)_Py_SIZE_ROUND_UP(
-                    _PyTraceV_trace_Slot_of(ir, k).size, 16);
+                    _PyJitV_trace_Slot_of(ir, k).size, 16);
             }
         }
         c.state_off = c.slots_off + c.slots_size;
         uint32_t fsize = c.state_off + (uint32_t)sizeof(_PyTraceExitState);
         /* The registers the entry's convention preserves, which the
          * prologue saves */
-        c.npushes = _Py_popcount32(_PyJitTarget_SavedRegs(_PyTraceCodegen_EntryAbi(&c)));
+        c.npushes = _Py_popcount32(_PyJitTarget_SavedRegs(_PyJitCodegen_EntryAbi(&c)));
         uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)c.npushes;
         /* The stack pointer is aligned for a call after the reservation */
         uint32_t align = _PyTraceTarget_CAbi.stack_align;
@@ -1223,11 +1223,11 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         for (uint32_t k = 0; k < n && !c.a.failed; k++) {
             c.at = k;
             _PyTraceAlloc_Enter(&c, k);
-            _PyTraceCodegen_Lower(&c, (_PyTraceRef)k);
+            _PyJitCodegen_Lower(&c, (_PyJitRef)k);
         }
         c.at = n;
         if (!c.a.failed && c.loop != UINT32_MAX) {
-            _PyTraceCodegen_MovesToPhis(&c, 1);
+            _PyJitCodegen_MovesToPhis(&c, 1);
             _PyTraceTarget_Jump(&c, c.loop_label);
         }
         for (int i = 0; i < c.ncolds && !c.a.failed; i++) {
@@ -1265,7 +1265,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         return NULL;
     }
     if (ir->callees != NULL) {
-        _PyTraceZone_Disown(ir->zone, ir->callees);
+        _PyJitZone_Disown(ir->zone, ir->callees);
         t->callees = ir->callees;
     }
     return t;

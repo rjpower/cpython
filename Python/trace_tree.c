@@ -9,7 +9,7 @@
 #include "pycore_ceval.h"           // IR_COMPLETE_HEAD
 #include "pycore_code.h"            // _PyCode_IsObserved(), _PyCode_GetExec()
 #include "pycore_interpframe.h"     // _PyFrame_Exec(), _PyFrame_GetCode()
-#include "pycore_trace_target.h"    // _PyTraceTarget_LinkExit()
+#include "pycore_jit_target.h"    // _PyTraceTarget_LinkExit()
 
 #ifdef _PY_JIT_SUPPORTED
 

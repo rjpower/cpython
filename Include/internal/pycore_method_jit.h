@@ -16,7 +16,7 @@ extern "C" {
  * Python/method_codegen.c, Python/method_x64.c).
  *
  * Compiles one _PyCodeExec directly from .rop templates (_PyTraceTpl) through
- * _PyTraceIR and the target backend into compact native machine code,
+ * _PyJitIR and the target backend into compact native machine code,
  * reusing _PyJitUnit, jit_memory.c, jit_unwind.c, and _PyTraceSite OSR into
  * hot loop traces. */
 

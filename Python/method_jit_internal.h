@@ -11,9 +11,9 @@
 #include "pycore_jit_log.h"
 #include "pycore_method_jit.h"
 #include "pycore_trace.h"
-#include "pycore_trace_ir.h"
-#include "pycore_trace_target.h"
-#include "pycore_trace_zone.h"
+#include "pycore_jit_ir.h"
+#include "pycore_jit_target.h"
+#include "pycore_jit_zone.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -46,7 +46,7 @@ static inline int
 mj_is_poly_shape_op(uint16_t op)
 {
 #ifdef Py_SHAPES
-    return op == _PyTRACE_OP_fb_PolyShape;
+    return op == _PyJIT_OP_fb_PolyShape;
 #else
     (void)op;
     return 0;
@@ -76,7 +76,7 @@ typedef struct {
     uint8_t has_body_gate;
 
     /* Block-local linear SSA IR (allocated in MJMethod.zone) */
-    _PyTraceIR *ir;
+    _PyJitIR *ir;
 
     /* Side-exit targets for trace.Guard / checked MACHINE ops inside ir,
      * indexed by ins->snap (each entry is a block id in MJMethod.blocks) */
@@ -89,15 +89,15 @@ typedef struct {
     int32_t succ[MJ_MAX_CASES];
 
     /* MJ_TERM_BRANCH */
-    _PyTraceRef cond;
+    _PyJitRef cond;
 
     /* MJ_TERM_CASES */
     uint16_t call_op;
     uint8_t call_nargs;
     uint8_t ncases;
     uint8_t drain_after;
-    _PyTraceRef call_args[_PyTRACE_MAX_ARGS + 1];
-    _PyTraceRef call_out_slot;
+    _PyJitRef call_args[_PyJIT_MAX_ARGS + 1];
+    _PyJitRef call_out_slot;
     int16_t payload_slot[MJ_MAX_CASES];  // >= 0: tpl_slot index, -1: none
     int16_t second_slot[MJ_MAX_CASES];   // >= 0: tpl_slot for 2nd payload word, -1: none
 
@@ -108,10 +108,10 @@ typedef struct {
 
     /* MJ_TERM_TAKE_ARGS / MJ_TERM_SPEND_ARGS */
     uint32_t helper_word;
-    _PyTraceRef helper_child;
-    _PyTraceRef helper_dst_off;
-    _PyTraceRef helper_first;
-    _PyTraceRef helper_count;
+    _PyJitRef helper_child;
+    _PyJitRef helper_dst_off;
+    _PyJitRef helper_first;
+    _PyJitRef helper_count;
     int64_t helper_kept_slot;
 
     /* MJ_TERM_EXIT_INTERPRET / MJ_TERM_EXIT_MISS / MJ_TERM_EXIT_RAISE */
@@ -120,11 +120,11 @@ typedef struct {
     uint8_t raise_use_frame_ip;
 
     /* MJ_TERM_EXIT_DISPATCH */
-    _PyTraceRef disp_frame;
-    _PyTraceRef disp_pc;        // _PyTRACE_NO_REF => load disp_frame->instr_ptr
+    _PyJitRef disp_frame;
+    _PyJitRef disp_pc;        // _PyJIT_NO_REF => load disp_frame->instr_ptr
 
     /* Codegen fields (populated by method_codegen.c) */
-    int label;                  // _PyTraceCodegen label for block start
+    int label;                  // _PyJitCodegen label for block start
 } MJBlock;
 
 /* Attached to unit->method_meta for diversion on word specialization changes */
@@ -160,7 +160,7 @@ typedef struct {
     const _PyIRWord *words;
     uint32_t nwords;
 
-    _PyTraceZone zone;
+    _PyJitZone zone;
     MJWordInfo *winfo;
 
     MJBlock *blocks;
@@ -196,33 +196,33 @@ typedef struct {
 
 typedef struct {
     uint16_t field;
-    _PyTraceRef obj;
+    _PyJitRef obj;
     int64_t obj_const;
     uint8_t obj_is_const;
     int64_t imm;
-    _PyTraceRef val;
+    _PyJitRef val;
 } MJEbbField;
 
 typedef struct {
     uint16_t op;
     uint8_t rep;
-    _PyTraceRef a0;
-    _PyTraceRef a1;
+    _PyJitRef a0;
+    _PyJitRef a1;
     int64_t c0;
     int64_t c1;
     uint8_t has_c0;
     uint8_t has_c1;
-    _PyTraceRef val;
+    _PyJitRef val;
 } MJEbbExpr;
 
 typedef struct {
-    _PyTraceRef slot_val[MJ_EBB_MAX_SLOTS];
-    _PyTraceRef tpl_val[MJ_EBB_MAX_TPL];
+    _PyJitRef slot_val[MJ_EBB_MAX_SLOTS];
+    _PyJitRef tpl_val[MJ_EBB_MAX_TPL];
     uint8_t flags[MJ_EBB_MAX_REFS];
     uint8_t known_true[MJ_EBB_MAX_REFS];
-    _PyTraceRef f64_of[MJ_EBB_MAX_REFS];
-    _PyTraceRef int_of[MJ_EBB_MAX_REFS];
-    _PyTraceRef as_obj[MJ_EBB_MAX_REFS];
+    _PyJitRef f64_of[MJ_EBB_MAX_REFS];
+    _PyJitRef int_of[MJ_EBB_MAX_REFS];
+    _PyJitRef as_obj[MJ_EBB_MAX_REFS];
     uint32_t nrefs;
 
     MJEbbField fields[MJ_EBB_MAX_FIELDS];
@@ -239,8 +239,8 @@ typedef struct {
 typedef struct {
     MJMethod *m;
     int32_t bid;
-    _PyTraceRef thread;
-    _PyTraceRef frame;
+    _PyJitRef thread;
+    _PyJitRef frame;
     MJFramePhase frame_phase;
     uint32_t py_word;
     MJEbbState *ebb;
@@ -269,45 +269,45 @@ extern int _PyMethodPlan_Build(MJMethod *m);
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);
 
 /* Shared block-emission & EBB helpers (defined in method_expand.c, used by method_inline.c) */
-extern void _PyMethodJit_EbbInitRef(MJEbbState *ebb, _PyTraceRef r);
-extern uint8_t _PyMethodJit_EbbFlags(const MJEbbState *ebb, _PyTraceRef r);
+extern void _PyMethodJit_EbbInitRef(MJEbbState *ebb, _PyJitRef r);
+extern uint8_t _PyMethodJit_EbbFlags(const MJEbbState *ebb, _PyJitRef r);
 extern void _PyMethodJit_BeInit(MJBlockEmit *be, MJMethod *m, int32_t bid,
                                 uint32_t py_word, MJFramePhase initial_phase,
                                 MJEbbState *ebb);
-extern _PyTraceRef _PyMethodJit_BeEmit(MJBlockEmit *be, const _PyTraceIns *proto,
-                                       const _PyTraceRef *args);
-extern _PyTraceRef _PyMethodJit_BeEmitOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
+extern _PyJitRef _PyMethodJit_BeEmit(MJBlockEmit *be, const _PyJitIns *proto,
+                                       const _PyJitRef *args);
+extern _PyJitRef _PyMethodJit_BeEmitOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
                                          uint16_t field, int64_t imm,
-                                         const _PyTraceRef *args, int nargs);
-extern _PyTraceRef _PyMethodJit_BeEmitUnary(MJBlockEmit *be, uint16_t op, uint8_t rep,
-                                            _PyTraceRef a);
-extern _PyTraceRef _PyMethodJit_BeConst(MJBlockEmit *be, uint8_t rep, int64_t val);
-extern _PyTraceRef _PyMethodJit_BeThread(MJBlockEmit *be);
-extern _PyTraceRef _PyMethodJit_BeFrame(MJBlockEmit *be);
-extern _PyTraceRef _PyMethodJit_BeLoadTpl(MJBlockEmit *be, uint16_t slot, uint8_t rep);
-extern void _PyMethodJit_BeStoreTpl(MJBlockEmit *be, uint16_t slot, _PyTraceRef val);
-extern _PyTraceRef _PyMethodJit_BeLoadHome(MJBlockEmit *be, int slot);
-extern void _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyTraceRef val);
-extern _PyTraceRef _PyMethodJit_BeDup(MJBlockEmit *be, _PyTraceRef v);
-extern void _PyMethodJit_BeClose(MJBlockEmit *be, _PyTraceRef v);
-extern _PyTraceRef _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                         const _PyJitRef *args, int nargs);
+extern _PyJitRef _PyMethodJit_BeEmitUnary(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                            _PyJitRef a);
+extern _PyJitRef _PyMethodJit_BeConst(MJBlockEmit *be, uint8_t rep, int64_t val);
+extern _PyJitRef _PyMethodJit_BeThread(MJBlockEmit *be);
+extern _PyJitRef _PyMethodJit_BeFrame(MJBlockEmit *be);
+extern _PyJitRef _PyMethodJit_BeLoadTpl(MJBlockEmit *be, uint16_t slot, uint8_t rep);
+extern void _PyMethodJit_BeStoreTpl(MJBlockEmit *be, uint16_t slot, _PyJitRef val);
+extern _PyJitRef _PyMethodJit_BeLoadHome(MJBlockEmit *be, int slot);
+extern void _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyJitRef val);
+extern _PyJitRef _PyMethodJit_BeDup(MJBlockEmit *be, _PyJitRef v);
+extern void _PyMethodJit_BeClose(MJBlockEmit *be, _PyJitRef v);
+extern _PyJitRef _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
                                             uint16_t field, int64_t imm,
-                                            const _PyTraceRef *args, int nargs);
+                                            const _PyJitRef *args, int nargs);
 extern void _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep,
                                           uint16_t field, int64_t imm,
-                                          const _PyTraceRef *args, int nargs,
-                                          _PyTraceRef r);
-extern _PyTraceRef _PyMethodJit_BeEmitBinop(MJBlockEmit *be, uint16_t op, uint8_t rep,
-                                            _PyTraceRef a, _PyTraceRef b);
-extern int _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyTraceRef cond, int32_t target_bid);
-extern _PyTraceRef _PyMethodJit_BeLoadFieldCached(MJBlockEmit *be, _PyTraceRef obj,
+                                          const _PyJitRef *args, int nargs,
+                                          _PyJitRef r);
+extern _PyJitRef _PyMethodJit_BeEmitBinop(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                            _PyJitRef a, _PyJitRef b);
+extern int _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyJitRef cond, int32_t target_bid);
+extern _PyJitRef _PyMethodJit_BeLoadFieldCached(MJBlockEmit *be, _PyJitRef obj,
                                                   uint16_t field, uint8_t rep, int64_t imm);
-extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyTraceRef obj, uint16_t field,
-                                     int64_t imm, _PyTraceRef val);
-extern _PyTraceRef _PyMethodJit_BeLoadAtOff(MJBlockEmit *be, _PyTraceRef base_ptr,
+extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
+                                     int64_t imm, _PyJitRef val);
+extern _PyJitRef _PyMethodJit_BeLoadAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
                                             int64_t byte_off, uint8_t rep);
-extern void _PyMethodJit_BeStoreAtOff(MJBlockEmit *be, _PyTraceRef base_ptr,
-                                      int64_t byte_off, _PyTraceRef val);
+extern void _PyMethodJit_BeStoreAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
+                                      int64_t byte_off, _PyJitRef val);
 extern int32_t _PyMethodJit_TargetWordBlock(MJMethod *m, uint32_t target_w);
 #ifdef Py_TRACE_TEMPLATE_H
 extern void _PyMethodJit_ComputePureMiss(const _PyTraceTpl *t,
@@ -361,30 +361,30 @@ typedef struct {
 } MJSiteEmit;
 
 extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);
-extern int _PyMethodTarget_NeedsSharedPrologue(const _PyTraceCodegen *c);
-extern int _PyMethodTarget_CanInlineRestPrologues(const _PyTraceCodegen *c,
+extern int _PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c);
+extern int _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c,
                                                   uint32_t above);
-extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyTraceCodegen *c,
+extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c,
                                                   int needs_prologue);
-extern void _PyMethodTarget_EmitSharedPrologue(_PyTraceCodegen *c, int label);
-extern void _PyMethodTarget_EmitBodyGate(_PyTraceCodegen *c);
-extern void _PyMethodTarget_StoreTplSlot(_PyTraceCodegen *c, int16_t slot,
-                                         _PyTraceLoc src, int cls, int width,
+extern void _PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c, int label);
+extern void _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c);
+extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
+                                         _PyJitLoc src, int cls, int width,
                                          int is_signed, int deref);
-extern void _PyMethodTarget_EmitDrainCheck(_PyTraceCodegen *c);
-extern void _PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m,
+extern void _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c);
+extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                            const MJBlock *b, MJTrampolines *tramps,
                                            int32_t next_bid, int inline_hot_dispatch,
                                            MJSiteEmit *site_emits);
-extern void _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c);
-extern uint32_t _PyMethodTarget_EmitDivertStub(_PyTraceCodegen *c, uint32_t word,
+extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c);
+extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, uint32_t word,
                                                MJTrampolines *tramps);
-extern void _PyMethodTarget_EmitOsrSiteStubs(_PyTraceCodegen *c, const MJMethod *m,
+extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
                                              uint32_t site_idx, MJSiteEmit *se,
                                              MJTrampolines *tramps);
-extern void _PyMethodTarget_EmitTrampolines(_PyTraceCodegen *c,
+extern void _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c,
                                             const MJTrampolines *tramps);
-extern void _PyMethodTarget_EmitExternalEntries(_PyTraceCodegen *c,
+extern void _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
                                                 const MJMethod *m,
                                                 const MJTrampolines *tramps,
                                                 int needs_prologue, int w0_inline,

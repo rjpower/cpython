@@ -19,14 +19,14 @@
    A frame's logical frame is its code's under the frame before it, which
    waits for it at its word (the root's has none).
    A home's restore action ("keep", "store", "dup", "int", "index", "bool",
-   "double") is its value's (_PyTraceIR_RestoreOf) unless it names one.
+   "double") is its value's (_PyJitIR_RestoreOf) unless it names one.
 
    A snapshot with "cont" is a continuation that runs the named arm's
    template from the start of op of block (_PyTRACE_CONT_AT, no values).
 
    Every key but "op" may be left out.  An entry {"elide": cond, "want": 1}
    in the instructions records a guard that cond is want, removed before
-   the next instruction (_PyTraceIR_Elide).  The optimizer's hooks
+   the next instruction (_PyJitIR_Elide).  The optimizer's hooks
    (_testinternalcapi/trace_opt.c) build traces the same way
    (_PyTestCapi_TraceBuild). */
 
@@ -37,9 +37,9 @@
 #include "pycore_jit_memory.h"
 #include "pycore_rop_metadata.h"    // _PyRop_Arms
 #include "pycore_trace.h"
-#include "pycore_trace_pass.h"      // _PyTraceFold_CallRow()
-#include "pycore_trace_target.h"    // _PyTraceAbi_Classify()
-#include "pycore_trace_zone.h"
+#include "pycore_jit_pass.h"      // _PyTraceFold_CallRow()
+#include "pycore_jit_target.h"    // _PyTraceAbi_Classify()
+#include "pycore_jit_zone.h"
 #include "pycore_value.h"           // PyValue_AsObject()
 
 #ifdef _PY_JIT_SUPPORTED
@@ -124,7 +124,7 @@ dict_name(PyObject *d, const char *key, const char *const *names, int dflt, int 
 
 /* A sequence of ints as refs, at most cap of them */
 static Py_ssize_t
-refs_of(PyObject *seq, _PyTraceRef *refs, Py_ssize_t cap)
+refs_of(PyObject *seq, _PyJitRef *refs, Py_ssize_t cap)
 {
     Py_ssize_t n = PySequence_Size(seq);
     if (n < 0) {
@@ -144,7 +144,7 @@ refs_of(PyObject *seq, _PyTraceRef *refs, Py_ssize_t cap)
         if (v == -1 && PyErr_Occurred()) {
             return -1;
         }
-        refs[i] = (_PyTraceRef)v;
+        refs[i] = (_PyJitRef)v;
     }
     return n;
 }
@@ -153,7 +153,7 @@ refs_of(PyObject *seq, _PyTraceRef *refs, Py_ssize_t cap)
  * which waits for it at call_word: an equal one the trace has, else a new
  * one */
 static int
-lframe_of(_PyTraceIR *ir, uint16_t code, uint16_t caller, uint32_t call_word)
+lframe_of(_PyJitIR *ir, uint16_t code, uint16_t caller, uint32_t call_word)
 {
     for (uint32_t i = 0; i < ir->nlframes; i++) {
         const _PyTraceLFrame *lf = &ir->lframes[i];
@@ -162,14 +162,14 @@ lframe_of(_PyTraceIR *ir, uint16_t code, uint16_t caller, uint32_t call_word)
         }
     }
     int root = caller == _PyTRACE_NO_LFRAME;
-    return _PyTraceIR_LFrame(ir, &(_PyTraceLFrame){
+    return _PyJitIR_LFrame(ir, &(_PyTraceLFrame){
         .code = code, .caller = caller,
         .kind = root ? _PyTRACE_LFRAME_ROOT : _PyTRACE_LFRAME_CALL, .budget = !root,
         .exc = _PyTRACE_EXC_THREAD, .call_word = call_word});
 }
 
 static int
-add_snapshot(_PyTraceIR *ir, PyObject *d)
+add_snapshot(_PyJitIR *ir, PyObject *d)
 {
     int kind;
     long word, raise_entry;
@@ -180,7 +180,7 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
     }
     _PyTraceSnapFrame frames[_PyTrace_MAX_DEPTH + 1];
     _PyTraceHome homes[256];
-    _PyTraceRef releases[256];
+    _PyJitRef releases[256];
     Py_ssize_t nframes = 0, nhomes = 0, nreleases = 0;
     PyObject *v;
     if (PyDict_GetItemStringRef(d, "frames", &v) < 0) {
@@ -212,7 +212,7 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
                 Py_DECREF(v);
                 return -1;
             }
-            frames[i] = (_PyTraceSnapFrame){(_PyTraceRef)pointer, (uint16_t)lframe, fword};
+            frames[i] = (_PyTraceSnapFrame){(_PyJitRef)pointer, (uint16_t)lframe, fword};
         }
         Py_DECREF(v);
     }
@@ -222,7 +222,7 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
         if (lframe < 0) {
             return -1;
         }
-        frames[nframes++] = (_PyTraceSnapFrame){_PyTRACE_NO_REF, (uint16_t)lframe,
+        frames[nframes++] = (_PyTraceSnapFrame){_PyJIT_NO_REF, (uint16_t)lframe,
                                                 (uint32_t)word};
     }
     if (PyDict_GetItemStringRef(d, "homes", &v) < 0) {
@@ -250,7 +250,7 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
             Py_DECREF(pair);
             homes[i] = (_PyTraceHome){.slot = (uint16_t)slot, .frame = (uint8_t)frame,
                                       .restore = (uint8_t)restore,
-                                      .value = (_PyTraceRef)value};
+                                      .value = (_PyJitRef)value};
         }
         Py_DECREF(v);
     }
@@ -264,7 +264,7 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
             return -1;
         }
     }
-    uint16_t snap = _PyTraceIR_Snapshot(ir, (_PyTraceSnapKind)kind, (uint32_t)word,
+    uint16_t snap = _PyJitIR_Snapshot(ir, (_PyTraceSnapKind)kind, (uint32_t)word,
                                         (uint32_t)raise_entry, frames, (uint32_t)nframes,
                                         homes, (uint32_t)nhomes, releases,
                                         (uint32_t)nreleases);
@@ -286,8 +286,8 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
         }
         _PyTraceCont cont = {.handler = (uint16_t)handler, .block = (uint16_t)block,
                              .op = (uint16_t)op, .start = _PyTRACE_CONT_AT,
-                             .payload = _PyTRACE_NO_REF};
-        if (_PyTraceIR_Continue(ir, snap, &cont, NULL, 0) < 0) {
+                             .payload = _PyJIT_NO_REF};
+        if (_PyJitIR_Continue(ir, snap, &cont, NULL, 0) < 0) {
             return -1;
         }
     }
@@ -295,7 +295,7 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
 }
 
 static int
-add_instruction(_PyTraceIR *ir, PyObject *d)
+add_instruction(_PyJitIR *ir, PyObject *d)
 {
     PyObject *v;
     long cond, want;
@@ -303,7 +303,7 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
         return -1;
     }
     if (cond >= 0) {
-        return _PyTraceIR_Elide(ir, (_PyTraceRef)cond, (int)want);
+        return _PyJitIR_Elide(ir, (_PyJitRef)cond, (int)want);
     }
     if (PyDict_GetItemStringRef(d, "op", &v) <= 0) {
         if (!PyErr_Occurred()) {
@@ -321,8 +321,8 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
         return -1;
     }
     Py_DECREF(v);
-    _PyTraceIns ins = {.op = (uint16_t)op, .snap = _PyTRACE_NO_SNAP,
-                       .keeper = _PyTRACE_NO_REF};
+    _PyJitIns ins = {.op = (uint16_t)op, .snap = _PyJIT_NO_SNAP,
+                       .keeper = _PyJIT_NO_REF};
     long snap, keeper;
     int rep, own;
     PyObject *imm;
@@ -355,7 +355,7 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
         ins.snap = (uint16_t)snap;
     }
     if (keeper >= 0) {
-        ins.keeper = (_PyTraceRef)keeper;
+        ins.keeper = (_PyJitRef)keeper;
     }
     ins.rep = (uint8_t)rep;
     ins.own = (uint8_t)own;
@@ -375,7 +375,7 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
         Py_DECREF(v);
         ins.field = (uint16_t)field;
     }
-    _PyTraceRef args[16];
+    _PyJitRef args[16];
     Py_ssize_t nargs = 0;
     if (PyDict_GetItemStringRef(d, "args", &v) < 0) {
         return -1;
@@ -388,15 +388,15 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
         }
     }
     ins.nargs = (uint8_t)nargs;
-    _PyTraceIR_Emit(ir, &ins, args);
+    _PyJitIR_Emit(ir, &ins, args);
     return ir->error ? -1 : 0;
 }
 
-_PyTraceIR *
-_PyTestCapi_TraceBuild(_PyTraceZone *zone, PyObject *instructions, PyObject *snapshots,
+_PyJitIR *
+_PyTestCapi_TraceBuild(_PyJitZone *zone, PyObject *instructions, PyObject *snapshots,
                        int kernel)
 {
-    _PyTraceIR *ir = _PyTraceIR_New(zone, kernel);
+    _PyJitIR *ir = _PyJitIR_New(zone, kernel);
     if (ir == NULL) {
         PyErr_NoMemory();
         return NULL;
@@ -425,16 +425,16 @@ _PyTestCapi_TraceBuild(_PyTraceZone *zone, PyObject *instructions, PyObject *sna
     }
     /* What the snapshots name, now that the instructions are built: the
      * root's pointer, and each home's action */
-    _PyTraceRef root = _PyTRACE_NO_REF;
-    for (uint32_t k = 0; k < ir->nins && root == _PyTRACE_NO_REF; k++) {
-        if (ir->ins[k].op == _PyTRACE_OP_trace_Frame) {
-            root = (_PyTraceRef)k;
+    _PyJitRef root = _PyJIT_NO_REF;
+    for (uint32_t k = 0; k < ir->nins && root == _PyJIT_NO_REF; k++) {
+        if (ir->ins[k].op == _PyJIT_OP_trace_Frame) {
+            root = (_PyJitRef)k;
         }
     }
     for (uint32_t i = 0; i < ir->nsnaps; i++) {
         _PyTraceSnap *s = &ir->snaps[i];
-        if (s->nframes > 0 && ir->frames[s->frames].frame == _PyTRACE_NO_REF) {
-            if (root == _PyTRACE_NO_REF) {
+        if (s->nframes > 0 && ir->frames[s->frames].frame == _PyJIT_NO_REF) {
+            if (root == _PyJIT_NO_REF) {
                 s->nframes = 0;
             }
             else {
@@ -444,7 +444,7 @@ _PyTestCapi_TraceBuild(_PyTraceZone *zone, PyObject *instructions, PyObject *sna
         for (uint32_t h = 0; h < s->nhomes; h++) {
             _PyTraceHome *home = &ir->homes[s->homes + h];
             if (home->restore == RESTORE_OF_VALUE) {
-                home->restore = home->value < ir->nins ? _PyTraceIR_RestoreOf(ir, home->value)
+                home->restore = home->value < ir->nins ? _PyJitIR_RestoreOf(ir, home->value)
                                                        : _PyTRACE_RESTORE_STORE;
             }
         }
@@ -462,13 +462,13 @@ fail:
    caller's sequence holds them while the IR lives, and a compiled trace
    holds the codes it inlines */
 static int
-add_codes(_PyTraceIR *ir, PyObject *seq)
+add_codes(_PyJitIR *ir, PyObject *seq)
 {
     Py_ssize_t n = PySequence_Size(seq);
     for (Py_ssize_t i = 0; i < n; i++) {
         PyObject *c = PySequence_GetItem(seq, i);
         int ok = c != NULL && PyCode_Check(c) &&
-                 _PyCode_GetExec((PyCodeObject *)c) != NULL && _PyTraceIR_Code(ir, c) >= 0;
+                 _PyCode_GetExec((PyCodeObject *)c) != NULL && _PyJitIR_Code(ir, c) >= 0;
         if (!ok && c != NULL && !PyErr_Occurred()) {
             PyErr_SetString(PyExc_TypeError, "expected code objects");
         }
@@ -481,14 +481,14 @@ add_codes(_PyTraceIR *ir, PyObject *seq)
 }
 
 static PyObject *
-trace_verify_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
+trace_verify_in(_PyJitZone *zone, PyObject *module, PyObject *args)
 {
     PyObject *instructions, *snapshots, *codes = NULL;
     int kernel;
     if (!PyArg_ParseTuple(args, "OOp|O", &instructions, &snapshots, &kernel, &codes)) {
         return NULL;
     }
-    _PyTraceIR *ir = _PyTestCapi_TraceBuild(zone, instructions, snapshots, kernel);
+    _PyJitIR *ir = _PyTestCapi_TraceBuild(zone, instructions, snapshots, kernel);
     if (ir == NULL) {
         return NULL;
     }
@@ -496,9 +496,9 @@ trace_verify_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
         return NULL;
     }
     char msg[256];
-    int rc = _PyTraceIR_Verify(ir, msg, sizeof(msg));
+    int rc = _PyJitIR_Verify(ir, msg, sizeof(msg));
     if (rc == 0) {
-        rc = _PyTraceIR_VerifyPasses(ir, msg, sizeof(msg));
+        rc = _PyJitIR_VerifyPasses(ir, msg, sizeof(msg));
     }
     if (rc == 0) {
         Py_RETURN_NONE;
@@ -509,10 +509,10 @@ trace_verify_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 static PyObject *
 trace_verify(PyObject *module, PyObject *args)
 {
-    _PyTraceZone zone;
-    _PyTraceZone_Init(&zone);
+    _PyJitZone zone;
+    _PyJitZone_Init(&zone);
     PyObject *result = trace_verify_in(&zone, module, args);
-    _PyTraceZone_Fini(&zone);
+    _PyJitZone_Fini(&zone);
     return result;
 }
 
@@ -529,7 +529,7 @@ free_capsule(PyObject *capsule)
    inlined lists the codes of its callee frames, which a snapshot's frame
    names as 1, 2, ... (code is 0) */
 static PyObject *
-trace_compile_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
+trace_compile_in(_PyJitZone *zone, PyObject *module, PyObject *args)
 {
     PyObject *instructions, *snapshots, *code = Py_None, *inlined = NULL;
     unsigned int anchor = 0;
@@ -544,11 +544,11 @@ trace_compile_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
     if (code != Py_None && _PyCode_GetExec((PyCodeObject *)code) == NULL) {
         return NULL;
     }
-    _PyTraceIR *ir = _PyTestCapi_TraceBuild(zone, instructions, snapshots, code == Py_None);
+    _PyJitIR *ir = _PyTestCapi_TraceBuild(zone, instructions, snapshots, code == Py_None);
     if (ir == NULL) {
         return NULL;
     }
-    if (code != Py_None && _PyTraceIR_Code(ir, code) < 0) {
+    if (code != Py_None && _PyJitIR_Code(ir, code) < 0) {
         return PyErr_NoMemory();
     }
     if (inlined != NULL && add_codes(ir, inlined) < 0) {
@@ -569,10 +569,10 @@ trace_compile_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 static PyObject *
 trace_compile(PyObject *module, PyObject *args)
 {
-    _PyTraceZone zone;
-    _PyTraceZone_Init(&zone);
+    _PyJitZone zone;
+    _PyJitZone_Init(&zone);
     PyObject *result = trace_compile_in(&zone, module, args);
-    _PyTraceZone_Fini(&zone);
+    _PyJitZone_Fini(&zone);
     return result;
 }
 
@@ -876,7 +876,7 @@ trace_op(PyObject *module, PyObject *arg)
     if (op < 0) {
         Py_RETURN_NONE;
     }
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
     PyObject *reps = PyTuple_New(info->nargs);
     PyObject *cases = PyTuple_New(info->ncases);
     if (reps == NULL || cases == NULL) {
@@ -888,11 +888,11 @@ trace_op(PyObject *module, PyObject *arg)
         PyTuple_SET_ITEM(reps, i, PyUnicode_FromString(REPS[info->args[i]] ? REPS[info->args[i]] : "any"));
     }
     for (int i = 0; i < info->ncases; i++) {
-        PyTuple_SET_ITEM(cases, i, PyUnicode_FromString(info->cases[i] <= _PyTRACE_REP_F64 ? REPS[info->cases[i]] : "any"));
+        PyTuple_SET_ITEM(cases, i, PyUnicode_FromString(info->cases[i] <= _PyJIT_REP_F64 ? REPS[info->cases[i]] : "any"));
     }
     static const char *const LOWERINGS[] = {"none", "machine", "call"};
     int every = 1;
-    for (int f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
+    for (int f = 0; f < _PyJIT_FIELD_COUNT; f++) {
         every &= (int)((info->writes[f / 64] >> (f % 64)) & 1);
     }
     PyObject *writes = every ? Py_NewRef(Py_None) : PyList_New(0);
@@ -904,9 +904,9 @@ trace_op(PyObject *module, PyObject *arg)
         Py_XDECREF(tests);
         return NULL;
     }
-    for (int f = 0; f < _PyTRACE_FIELD_COUNT && !every; f++) {
+    for (int f = 0; f < _PyJIT_FIELD_COUNT && !every; f++) {
         if ((info->writes[f / 64] >> (f % 64)) & 1) {
-            PyObject *name = PyUnicode_FromString(_PyTrace_Fields[f].name);
+            PyObject *name = PyUnicode_FromString(_PyJit_Fields[f].name);
             if (name == NULL || PyList_Append(writes, name) < 0) {
                 Py_XDECREF(name);
                 Py_DECREF(reps);
@@ -962,10 +962,10 @@ trace_field(PyObject *module, PyObject *arg)
     if (field < 0) {
         Py_RETURN_NONE;
     }
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[field];
+    const _PyJitFieldInfo *f = &_PyJit_Fields[field];
     static const char *const SHAPES[] = {"scalar", "inline", "pointed"};
     return Py_BuildValue("(iisNii)", (int)f->offset, (int)f->size, SHAPES[f->shape],
-                         PyUnicode_FromString(f->rep <= _PyTRACE_REP_F64 ? REPS[f->rep] : "any"),
+                         PyUnicode_FromString(f->rep <= _PyJIT_REP_F64 ? REPS[f->rep] : "any"),
                          (int)f->is_signed, (int)f->owned);
 }
 
@@ -1028,12 +1028,12 @@ trace_eval_row(PyObject *module, PyObject *args)
         PyErr_Format(PyExc_ValueError, "unknown row %s", name);
         return NULL;
     }
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
     if (PyTuple_Size(words) != info->nargs) {
         PyErr_Format(PyExc_ValueError, "%s takes %d operands", name, (int)info->nargs);
         return NULL;
     }
-    uint64_t v[_PyTRACE_MAX_ARGS] = {0};
+    uint64_t v[_PyJIT_MAX_ARGS] = {0};
     for (int i = 0; i < info->nargs; i++) {
         PyObject *word = PyTuple_GetItemRef(words, i);
         if (word == NULL) {
@@ -1118,7 +1118,7 @@ static PyObject *
 c_part(const _PyTraceCPart *p)
 {
     static const char *const WHERE[] = {"memory", "gpr", "fpr", "spill", "stack"};
-    int n = p->at.where == _PyTRACE_LOC_ARG ? p->at.spill : p->at.reg;
+    int n = p->at.where == _PyJIT_LOC_ARG ? p->at.spill : p->at.reg;
     return Py_BuildValue("(siiiii)", WHERE[p->at.where], n, (int)p->cls, (int)p->arg,
                          (int)p->word, (int)p->words);
 }
@@ -1141,7 +1141,7 @@ trace_abi_classify(PyObject *module, PyObject *spec)
             PyErr_Format(PyExc_ValueError, "no op %s", name);
             return NULL;
         }
-        sig = _PyTrace_Ops[op].csig;
+        sig = _PyJit_Ops[op].csig;
     }
     else {
         PyObject *args, *result;

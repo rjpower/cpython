@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_TRACE_ZONE_H
-#define Py_INTERNAL_TRACE_ZONE_H
+#ifndef Py_INTERNAL_JIT_ZONE_H
+#define Py_INTERNAL_JIT_ZONE_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -23,9 +23,9 @@ extern "C" {
 
    What outlives the compilation (_PyCompiledTrace and its exit
    information) is not in the zone.  A block that the trace is to keep
-   (the callee records that its code reads, _PyTraceIR.callees) is allocated
-   with _PyTraceZone_AllocOwned(): the zone frees it at Reset or Fini unless
-   the backend has taken it (_PyTraceZone_Disown()), after which the trace's
+   (the callee records that its code reads, _PyJitIR.callees) is allocated
+   with _PyJitZone_AllocOwned(): the zone frees it at Reset or Fini unless
+   the backend has taken it (_PyJitZone_Disown()), after which the trace's
    free releases it (_PyTraceOwned_Free()). */
 
 #define _PyTRACE_ZONE_CHUNK (64 * 1024)
@@ -34,7 +34,7 @@ extern "C" {
 
 typedef struct _PyTraceChunk _PyTraceChunk;
 
-typedef struct _PyTraceZone {
+typedef struct _PyJitZone {
     _PyTraceChunk *first;   // the chain; first is never freed by Reset
     _PyTraceChunk *cur;     // the chunk the bump pointer fills
     void *last;             // the latest allocation, which Grow extends
@@ -43,40 +43,40 @@ typedef struct _PyTraceZone {
     size_t retained;        // the chunks' bytes
     uint32_t nchunks;
     struct _PyTraceOwned *owned;    // the blocks AllocOwned made and no one took
-} _PyTraceZone;
+} _PyJitZone;
 
 /* The zone owns no chunk until its first allocation */
-PyAPI_FUNC(void) _PyTraceZone_Init(_PyTraceZone *z);
+PyAPI_FUNC(void) _PyJitZone_Init(_PyJitZone *z);
 
 /* size bytes of zeroed memory, or NULL */
-PyAPI_FUNC(void *) _PyTraceZone_Alloc(_PyTraceZone *z, size_t size);
+PyAPI_FUNC(void *) _PyJitZone_Alloc(_PyJitZone *z, size_t size);
 
 /* A vector's growth: p, of old bytes, becomes new bytes with the old
  * contents and zeroed tail.  In place when p is the zone's last allocation
  * and fits its chunk, else a copy (the old block stays until Reset).  NULL
  * on failure, with p intact. */
-PyAPI_FUNC(void *) _PyTraceZone_Grow(_PyTraceZone *z, void *p, size_t old, size_t new);
+PyAPI_FUNC(void *) _PyJitZone_Grow(_PyJitZone *z, void *p, size_t old, size_t new);
 
 /* size bytes of zeroed memory outside the chunks, for something that outlives
  * the compilation, or NULL */
-PyAPI_FUNC(void *) _PyTraceZone_AllocOwned(_PyTraceZone *z, size_t size);
+PyAPI_FUNC(void *) _PyJitZone_AllocOwned(_PyJitZone *z, size_t size);
 
 /* The caller takes block, which AllocOwned made: it is no longer the zone's
  * to free, and the caller releases it with _PyTraceOwned_Free() */
-PyAPI_FUNC(void) _PyTraceZone_Disown(_PyTraceZone *z, void *block);
+PyAPI_FUNC(void) _PyJitZone_Disown(_PyJitZone *z, void *block);
 PyAPI_FUNC(void) _PyTraceOwned_Free(void *block);
 
 /* Every allocation goes; the first chunk stays, and so do the others up to
  * _PyTRACE_ZONE_RETAIN bytes */
-PyAPI_FUNC(void) _PyTraceZone_Reset(_PyTraceZone *z);
+PyAPI_FUNC(void) _PyJitZone_Reset(_PyJitZone *z);
 
 /* Free every chunk */
-PyAPI_FUNC(void) _PyTraceZone_Fini(_PyTraceZone *z);
+PyAPI_FUNC(void) _PyJitZone_Fini(_PyJitZone *z);
 
 /* Make room for n more items of size bytes in the vector *items (len used,
  * *cap allocated), doubling from 16; -1 on failure */
 static inline int
-_PyTraceZone_Reserve(_PyTraceZone *z, void **items, uint32_t *cap, uint32_t len,
+_PyJitZone_Reserve(_PyJitZone *z, void **items, uint32_t *cap, uint32_t len,
                      uint32_t n, size_t size)
 {
     if (len + n <= *cap) {
@@ -86,7 +86,7 @@ _PyTraceZone_Reserve(_PyTraceZone *z, void **items, uint32_t *cap, uint32_t len,
     while (want < len + n) {
         want *= 2;
     }
-    void *more = _PyTraceZone_Grow(z, *items, (size_t)*cap * size, (size_t)want * size);
+    void *more = _PyJitZone_Grow(z, *items, (size_t)*cap * size, (size_t)want * size);
     if (more == NULL) {
         return -1;
     }
@@ -98,4 +98,4 @@ _PyTraceZone_Reserve(_PyTraceZone *z, void **items, uint32_t *cap, uint32_t len,
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_TRACE_ZONE_H */
+#endif /* !Py_INTERNAL_JIT_ZONE_H */

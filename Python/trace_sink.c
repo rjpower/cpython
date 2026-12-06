@@ -21,7 +21,7 @@
    Any other use, such as a snapshot that holds the object, a call that
    takes it, a phi or a load that takes an owner, is an escape: the object
    stays.  The stage-4 materialization at exits turns a snapshot's use into
-   a rebuild from stores[] (pycore_trace_pass.h) instead of an escape.
+   a rebuild from stores[] (pycore_jit_pass.h) instead of an escape.
 
    The loads become the stored values.  The close, which ended the owner of
    each item the object held, becomes a close of each item that is not
@@ -35,7 +35,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace_pass.h"
+#include "pycore_jit_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -44,11 +44,11 @@
 static int
 is_link_writer(uint16_t op)
 {
-    return op == _PyTRACE_OP_obj_TupleTrack;
+    return op == _PyJIT_OP_obj_TupleTrack;
 }
 
 static int
-add_view(_PyTraceVirtual *v, _PyTraceRef ref, int64_t offset)
+add_view(_PyTraceVirtual *v, _PyJitRef ref, int64_t offset)
 {
     if (v->nviews == _PyTRACE_VIRTUAL_MAX_VIEWS) {
         return 0;
@@ -61,19 +61,19 @@ add_view(_PyTraceVirtual *v, _PyTraceRef ref, int64_t offset)
 /* The byte offset of the direct member reached by heap access ma relative
  * to an object view at offset: -1 for indexed, pointed, or address-only ops */
 static int64_t
-access_offset(const _PyTraceIns *ins, const _PyTraceMemAccess *ma, int64_t offset)
+access_offset(const _PyJitIns *ins, const _PyJitMemAccess *ma, int64_t offset)
 {
-    if (ma->index != _PyTRACE_NO_REF) {
+    if (ma->index != _PyJIT_NO_REF) {
         return -1;
     }
-    if (ma->kind == _PyTRACE_MEMKIND_RAW) {
+    if (ma->kind == _PyJIT_MEMKIND_RAW) {
         return offset + ma->offset;
     }
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[ma->field];
-    if (f->shape == _PyTRACE_SHAPE_SCALAR && ins->imm == -1) {
+    const _PyJitFieldInfo *f = &_PyJit_Fields[ma->field];
+    if (f->shape == _PyJIT_SHAPE_SCALAR && ins->imm == -1) {
         return offset + ma->offset;
     }
-    if (f->shape == _PyTRACE_SHAPE_INLINE && ins->imm >= 0) {
+    if (f->shape == _PyJIT_SHAPE_INLINE && ins->imm >= 0) {
         return offset + ma->offset;
     }
     return -1;
@@ -83,22 +83,22 @@ access_offset(const _PyTraceIns *ins, const _PyTraceMemAccess *ma, int64_t offse
 static int
 visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *u)
 {
-    const _PyTraceIR *ir = p->ir;
-    const _PyTraceIns *ins = &ir->ins[u->ins];
-    const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
-    _PyTraceRef view = v->view[i];
+    const _PyJitIR *ir = p->ir;
+    const _PyJitIns *ins = &ir->ins[u->ins];
+    const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+    _PyJitRef view = v->view[i];
     if (u->role == _PyTRACE_USE_KEEPER) {
         /* A heap load of the object keeps its word by the object */
-        return _PyTraceOp_IsHeapLoad(ins->op);
+        return _PyJitOp_IsHeapLoad(ins->op);
     }
     if (u->role != _PyTRACE_USE_ARG) {
         return 0;
     }
     int64_t offset = v->view_offset[i];
-    _PyTraceMemAccess ma;
-    if (_PyTraceIR_MemAccess(ir, (_PyTraceRef)u->ins, &ma)) {
-        if (ma.role == _PyTRACE_MEM_INIT) {
-            if (ma.index != _PyTRACE_NO_REF ||
+    _PyJitMemAccess ma;
+    if (_PyJitIR_MemAccess(ir, (_PyJitRef)u->ins, &ma)) {
+        if (ma.role == _PyJIT_MEM_INIT) {
+            if (ma.index != _PyJIT_NO_REF ||
                 _PyTraceRw_Resolve(p, ma.base) != view ||
                 _PyTraceRw_Resolve(p, ma.value) == view ||
                 v->nstores == _PyTRACE_VIRTUAL_MAX_STORES) {
@@ -112,8 +112,8 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *
                 u->ins, at, ma.field, _PyTraceRw_Resolve(p, ma.value)};
             return 1;
         }
-        if (ma.role == _PyTRACE_MEM_LOAD) {
-            if (ma.index != _PyTRACE_NO_REF || ma.owned ||
+        if (ma.role == _PyJIT_MEM_LOAD) {
+            if (ma.index != _PyJIT_NO_REF || ma.owned ||
                 v->nloads == _PyTRACE_VIRTUAL_MAX_LOADS) {
                 return 0;
             }
@@ -124,18 +124,18 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *
         return 0;
     }
     switch (ins->op) {
-        case _PyTRACE_OP_val_AsObject:
-            return add_view(v, (_PyTraceRef)u->ins, offset);
-        case _PyTRACE_OP_obj_AddressAt: {
-            _PyTraceRef at = _PyTraceRw_Resolve(p, args[1]);
+        case _PyJIT_OP_val_AsObject:
+            return add_view(v, (_PyJitRef)u->ins, offset);
+        case _PyJIT_OP_obj_AddressAt: {
+            _PyJitRef at = _PyTraceRw_Resolve(p, args[1]);
             if (_PyTraceRw_Resolve(p, args[0]) != view || at == view ||
-                ir->ins[at].op != _PyTRACE_OP_trace_Const) {
+                ir->ins[at].op != _PyJIT_OP_trace_Const) {
                 return 0;
             }
-            return add_view(v, (_PyTraceRef)u->ins,
-                            offset + _PyTraceV_trace_Const_of(ir, at).value);
+            return add_view(v, (_PyJitRef)u->ins,
+                            offset + _PyJitV_trace_Const_of(ir, at).value);
         }
-        case _PyTRACE_OP_own_Close:
+        case _PyJIT_OP_own_Close:
             if (i != 0 || !u->takes || v->close != UINT32_MAX) {
                 return 0;
             }
@@ -153,39 +153,39 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *
 
 /* The stored value that load k reads, or NO_REF: the one store at its
  * offset before it, or the operand the allocator set the field from */
-static _PyTraceRef
+static _PyJitRef
 loaded_value(const _PyTracePass *p, const _PyTraceVirtual *v, uint32_t n)
 {
-    const _PyTraceIR *ir = p->ir;
-    const _PyTraceIns *ld = &ir->ins[v->loads[n]];
-    const _PyTraceIns *alloc = &ir->ins[v->alloc];
-    _PyTraceMemAccess ma;
-    if (!_PyTraceIR_MemAccess(ir, (_PyTraceRef)v->loads[n], &ma)) {
-        return _PyTRACE_NO_REF;
+    const _PyJitIR *ir = p->ir;
+    const _PyJitIns *ld = &ir->ins[v->loads[n]];
+    const _PyJitIns *alloc = &ir->ins[v->alloc];
+    _PyJitMemAccess ma;
+    if (!_PyJitIR_MemAccess(ir, (_PyJitRef)v->loads[n], &ma)) {
+        return _PyJIT_NO_REF;
     }
-    if (ma.kind == _PyTRACE_MEMKIND_FIELD &&
-        ma.field == _PyTrace_Ops[alloc->op].sets && ld->imm == -1) {
-        return _PyTraceRw_Resolve(p, _PyTraceIR_Operands(ir, alloc)[0]);
+    if (ma.kind == _PyJIT_MEMKIND_FIELD &&
+        ma.field == _PyJit_Ops[alloc->op].sets && ld->imm == -1) {
+        return _PyTraceRw_Resolve(p, _PyJitIR_Operands(ir, alloc)[0]);
     }
     if (v->load_offset[n] < 0) {
-        return _PyTRACE_NO_REF;
+        return _PyJIT_NO_REF;
     }
-    _PyTraceRef found = _PyTRACE_NO_REF;
+    _PyJitRef found = _PyJIT_NO_REF;
     for (uint32_t i = 0; i < v->nstores; i++) {
         const _PyTraceVirtualStore *s = &v->stores[i];
         if (s->offset != v->load_offset[n]) {
             continue;
         }
-        const _PyTraceFieldInfo *sf = &_PyTrace_Fields[s->field];
-        if (found != _PyTRACE_NO_REF || s->at > v->loads[n] ||
+        const _PyJitFieldInfo *sf = &_PyJit_Fields[s->field];
+        if (found != _PyJIT_NO_REF || s->at > v->loads[n] ||
             sf->size != ma.width ||
             (ma.width < 8 && sf->is_signed != ma.is_signed)) {
-            return _PyTRACE_NO_REF;
+            return _PyJIT_NO_REF;
         }
         found = s->value;
     }
-    if (found == _PyTRACE_NO_REF || ir->ins[found].rep != ld->rep) {
-        return _PyTRACE_NO_REF;
+    if (found == _PyJIT_NO_REF || ir->ins[found].rep != ld->rep) {
+        return _PyJIT_NO_REF;
     }
     return found;
 }
@@ -193,13 +193,13 @@ loaded_value(const _PyTracePass *p, const _PyTraceVirtual *v, uint32_t n)
 int
 _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v)
 {
-    const _PyTraceIR *ir = p->ir;
-    const _PyTraceIns *a = &ir->ins[alloc];
-    if (!_PyTrace_Ops[a->op].fresh || a->rep != _PyTRACE_REP_WORD) {
+    const _PyJitIR *ir = p->ir;
+    const _PyJitIns *a = &ir->ins[alloc];
+    if (!_PyJit_Ops[a->op].fresh || a->rep != _PyJIT_REP_WORD) {
         return 0;
     }
     *v = (_PyTraceVirtual){.alloc = alloc, .close = UINT32_MAX};
-    add_view(v, (_PyTraceRef)alloc, 0);
+    add_view(v, (_PyJitRef)alloc, 0);
     for (uint32_t i = 0; i < v->nviews; i++) {
         _PyTraceUsesOf it;
         _PyTraceUseOf u;
@@ -218,7 +218,7 @@ _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v)
         return 0;
     }
     for (uint32_t n = 0; n < v->nloads; n++) {
-        if (v->loads[n] > v->close || loaded_value(p, v, n) == _PyTRACE_NO_REF) {
+        if (v->loads[n] > v->close || loaded_value(p, v, n) == _PyJIT_NO_REF) {
             return 0;
         }
     }
@@ -231,26 +231,26 @@ _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v)
 static int
 sink(_PyTracePass *p, const _PyTraceVirtual *v)
 {
-    const _PyTraceIR *ir = p->ir;
-    const _PyTraceFacts *facts = _PyTracePass_Facts(p);
+    const _PyJitIR *ir = p->ir;
+    const _PyJitFacts *facts = _PyTracePass_Facts(p);
     if (facts == NULL) {
         return -1;
     }
     for (uint32_t n = 0; n < v->nloads; n++) {
-        _PyTraceRw_Replace(p, (_PyTraceRef)v->loads[n], loaded_value(p, v, n));
+        _PyTraceRw_Replace(p, (_PyJitRef)v->loads[n], loaded_value(p, v, n));
         _PyTraceRw_Erase(p, v->loads[n]);
     }
     /* The owners that the object held, each closed where the object was */
-    _PyTraceIns close = ir->ins[v->close];
+    _PyJitIns close = ir->ins[v->close];
     for (uint32_t i = 0; i < v->nstores; i++) {
         const _PyTraceVirtualStore *s = &v->stores[i];
-        const _PyTraceIns *value = &ir->ins[s->value];
-        if (!_PyTrace_Fields[s->field].owned || value->rep != _PyTRACE_REP_WORD ||
-            _PyTraceFacts_Uncounted(facts, s->value, v->close)) {
+        const _PyJitIns *value = &ir->ins[s->value];
+        if (!_PyJit_Fields[s->field].owned || value->rep != _PyJIT_REP_WORD ||
+            _PyJitFacts_Uncounted(facts, s->value, v->close)) {
             continue;
         }
         close.nargs = 1;
-        if (_PyTraceRw_InsertBefore(p, v->close, &close, &s->value) == _PyTRACE_NO_REF) {
+        if (_PyTraceRw_InsertBefore(p, v->close, &close, &s->value) == _PyJIT_NO_REF) {
             return -1;
         }
     }
@@ -271,17 +271,17 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v)
 /* Resolve a test operand through any pending replacements and own.Dup wrappers
  * (which refcount has not removed yet when sink runs), setting *changed if
  * sinking replaced any value along the chain. */
-static _PyTraceRef
-sunk_fact_arg(const _PyTracePass *p, _PyTraceRef a, int *changed)
+static _PyJitRef
+sunk_fact_arg(const _PyTracePass *p, _PyJitRef a, int *changed)
 {
-    const _PyTraceIR *ir = p->ir;
-    _PyTraceRef r = _PyTraceRw_Resolve(p, a);
+    const _PyJitIR *ir = p->ir;
+    _PyJitRef r = _PyTraceRw_Resolve(p, a);
     if (r != a) {
         *changed = 1;
     }
     a = r;
-    for (int depth = 0; depth < 8 && a < p->n && ir->ins[a].op == _PyTRACE_OP_own_Dup; depth++) {
-        _PyTraceRef inner = _PyTraceV_own_Dup_of(ir, a).value;
+    for (int depth = 0; depth < 8 && a < p->n && ir->ins[a].op == _PyJIT_OP_own_Dup; depth++) {
+        _PyJitRef inner = _PyJitV_own_Dup_of(ir, a).value;
         r = _PyTraceRw_Resolve(p, inner);
         if (r != inner) {
             *changed = 1;
@@ -294,16 +294,16 @@ sunk_fact_arg(const _PyTracePass *p, _PyTraceRef a, int *changed)
 /* Check whether pure test instruction `cond` is now proven true at `at` after
  * sinking replaced one or more of its load operands with their stored values. */
 static int
-sunk_test_proven(const _PyTracePass *p, const _PyTraceFacts *facts, _PyTraceRef cond,
+sunk_test_proven(const _PyTracePass *p, const _PyJitFacts *facts, _PyJitRef cond,
                  uint32_t at)
 {
-    const _PyTraceIR *ir = p->ir;
-    const _PyTraceIns *c = &ir->ins[cond];
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[c->op];
+    const _PyJitIR *ir = p->ir;
+    const _PyJitIns *c = &ir->ins[cond];
+    const _PyJitOpInfo *info = &_PyJit_Ops[c->op];
     if (!info->pure || (info->ntests == 0 && info->nsufficient == 0)) {
         return 0;
     }
-    const _PyTraceRef *args = _PyTraceIR_Operands(ir, c);
+    const _PyJitRef *args = _PyJitIR_Operands(ir, c);
     int replaced = 0;
     for (int i = 0; i < c->nargs; i++) {
         (void)sunk_fact_arg(p, args[i], &replaced);
@@ -319,8 +319,8 @@ sunk_test_proven(const _PyTracePass *p, const _PyTraceFacts *facts, _PyTraceRef 
                 break;
             }
             int dummy = 0;
-            _PyTraceRef a = sunk_fact_arg(p, args[info->tests[i].arg], &dummy);
-            all = _PyTraceFacts_Decide(facts, info->tests[i].fact, info->tests[i].type,
+            _PyJitRef a = sunk_fact_arg(p, args[info->tests[i].arg], &dummy);
+            all = _PyJitFacts_Decide(facts, info->tests[i].fact, info->tests[i].type,
                                        a, at) == 1;
         }
         if (all) {
@@ -335,10 +335,10 @@ sunk_test_proven(const _PyTracePass *p, const _PyTraceFacts *facts, _PyTraceRef 
                 continue;
             }
             int dummy = 0;
-            _PyTraceRef a = sunk_fact_arg(p, args[info->sufficient[i].arg], &dummy);
+            _PyJitRef a = sunk_fact_arg(p, args[info->sufficient[i].arg], &dummy);
             for (int b = 0; b < _PyTRACE_FACT_COUNT && holds; b++) {
                 if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
-                    holds = _PyTraceFacts_Decide(facts, b, NULL, a, at) == 1;
+                    holds = _PyJitFacts_Decide(facts, b, NULL, a, at) == 1;
                 }
             }
         }
@@ -355,9 +355,9 @@ sunk_test_proven(const _PyTracePass *p, const _PyTraceFacts *facts, _PyTraceRef 
 static int
 elide_sunk_guards(_PyTracePass *p)
 {
-    const _PyTraceIR *ir = p->ir;
-    const _PyTraceFacts *facts = _PyTracePass_Facts(p);
-    uint8_t *pinned = _PyTraceZone_Alloc(ir->zone, p->n + 1);
+    const _PyJitIR *ir = p->ir;
+    const _PyJitFacts *facts = _PyTracePass_Facts(p);
+    uint8_t *pinned = _PyJitZone_Alloc(ir->zone, p->n + 1);
     if (pinned == NULL) {
         return -1;
     }
@@ -373,10 +373,10 @@ elide_sunk_guards(_PyTracePass *p)
         }
     }
     _PyTracePass_ForIns(p, k) {
-        if (p->erased[k] || ir->ins[k].op != _PyTRACE_OP_trace_Guard) {
+        if (p->erased[k] || ir->ins[k].op != _PyJIT_OP_trace_Guard) {
             continue;
         }
-        _PyTraceRef cond = _PyTraceRw_Resolve(p, _PyTraceV_trace_Guard_of(ir, k).cond);
+        _PyJitRef cond = _PyTraceRw_Resolve(p, _PyJitV_trace_Guard_of(ir, k).cond);
         if (cond < p->n && !p->erased[cond] && !pinned[cond] &&
             sunk_test_proven(p, facts, cond, k)) {
             _PyTraceRw_Erase(p, k);
@@ -389,29 +389,29 @@ elide_sunk_guards(_PyTracePass *p)
 /* Seed reach[] with the operands of elided guard `cond` that are NOT direct
  * operands of `at`, matching trace_verify.c's elided_reads() stopping rule. */
 static void
-mark_elided_roots(const _PyTraceIR *ir, uint8_t *reach, uint32_t at, _PyTraceRef cond, uint32_t n)
+mark_elided_roots(const _PyJitIR *ir, uint8_t *reach, uint32_t at, _PyJitRef cond, uint32_t n)
 {
     if (cond >= n) {
         return;
     }
-    const _PyTraceRef *at_args = at < n ? _PyTraceIR_Operands(ir, &ir->ins[at]) : NULL;
+    const _PyJitRef *at_args = at < n ? _PyJitIR_Operands(ir, &ir->ins[at]) : NULL;
     int at_nargs = at < n ? ir->ins[at].nargs : 0;
     for (int j = 0; j < at_nargs; j++) {
         if (at_args[j] == cond) {
             return;
         }
     }
-    const _PyTraceIns *c = &ir->ins[cond];
-    if (_PyTraceOp_IsHeapLoad(c->op)) {
+    const _PyJitIns *c = &ir->ins[cond];
+    if (_PyJitOp_IsHeapLoad(c->op)) {
         reach[cond] = 1;
         return;
     }
-    if (_PyTraceIR_ElidedWalkStop(c)) {
+    if (_PyJitIR_ElidedWalkStop(c)) {
         return;
     }
-    const _PyTraceRef *c_args = _PyTraceIR_Operands(ir, c);
+    const _PyJitRef *c_args = _PyJitIR_Operands(ir, c);
     for (int i = 0; i < c->nargs; i++) {
-        _PyTraceRef a = c_args[i];
+        _PyJitRef a = c_args[i];
         if (a >= n) {
             continue;
         }
@@ -431,15 +431,15 @@ mark_elided_roots(const _PyTraceIR *ir, uint8_t *reach, uint32_t at, _PyTraceRef
 /* Whether pure condition `cond` in ir->elided has no live uses (dead, as DCE
  * would erase it) and is not a witness in ir->deps. */
 static int
-is_dead_elided_cond(_PyTracePass *p, _PyTraceRef cond, const uint8_t *is_dep)
+is_dead_elided_cond(_PyTracePass *p, _PyJitRef cond, const uint8_t *is_dep)
 {
-    const _PyTraceIR *ir = p->ir;
+    const _PyJitIR *ir = p->ir;
     if (cond >= p->n || p->erased[cond] || is_dep[cond]) {
         return 0;
     }
-    const _PyTraceIns *ins = &ir->ins[cond];
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    if (!info->pure || info->ncases > 1 || ins->snap != _PyTRACE_NO_SNAP) {
+    const _PyJitIns *ins = &ir->ins[cond];
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (!info->pure || info->ncases > 1 || ins->snap != _PyJIT_NO_SNAP) {
         return 0;
     }
     _PyTraceUsesOf it;
@@ -458,7 +458,7 @@ static int
 build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty_load_out,
                     uint8_t **is_dep_out)
 {
-    const _PyTraceIR *ir = p->ir;
+    const _PyJitIR *ir = p->ir;
     *elided_reach_out = NULL;
     *dirty_load_out = NULL;
     *is_dep_out = NULL;
@@ -466,9 +466,9 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
         return 0;
     }
     uint32_t n = p->n;
-    uint8_t *reach = _PyTraceZone_Alloc(ir->zone, n + 1);
-    uint8_t *dirty = _PyTraceZone_Alloc(ir->zone, n + 1);
-    uint8_t *is_dep = _PyTraceZone_Alloc(ir->zone, n + 1);
+    uint8_t *reach = _PyJitZone_Alloc(ir->zone, n + 1);
+    uint8_t *dirty = _PyJitZone_Alloc(ir->zone, n + 1);
+    uint8_t *is_dep = _PyJitZone_Alloc(ir->zone, n + 1);
     if (reach == NULL || dirty == NULL || is_dep == NULL) {
         return -1;
     }
@@ -490,40 +490,40 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
         if (!reach[x]) {
             continue;
         }
-        const _PyTraceIns *ins = &ir->ins[x];
-        if (_PyTraceIR_ElidedWalkStop(ins)) {
+        const _PyJitIns *ins = &ir->ins[x];
+        if (_PyJitIR_ElidedWalkStop(ins)) {
             continue;
         }
-        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (args[i] < x) {
                 reach[args[i]] = 1;
             }
         }
     }
-    uint32_t last_write[_PyTRACE_FIELD_COUNT] = {0};
+    uint32_t last_write[_PyJIT_FIELD_COUNT] = {0};
     uint32_t last_reentry = 0;
     uint32_t last_any = 0;
     for (uint32_t x = 0; x < n; x++) {
-        const _PyTraceIns *ins = &ir->ins[x];
-        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-        _PyTraceMemAccess ma;
-        if (_PyTraceIR_MemAccess(ir, (_PyTraceRef)x, &ma) && ma.role >= _PyTRACE_MEM_STORE) {
-            if (ma.kind == _PyTRACE_MEMKIND_FIELD) {
+        const _PyJitIns *ins = &ir->ins[x];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        _PyJitMemAccess ma;
+        if (_PyJitIR_MemAccess(ir, (_PyJitRef)x, &ma) && ma.role >= _PyJIT_MEM_STORE) {
+            if (ma.kind == _PyJIT_MEMKIND_FIELD) {
                 last_write[ma.field] = x + 1;
                 last_any = x + 1;
             }
-            else if (ma.base >= n || ir->ins[ma.base].op != _PyTRACE_OP_trace_Slot) {
+            else if (ma.base >= n || ir->ins[ma.base].op != _PyJIT_OP_trace_Slot) {
                 last_reentry = x + 1;
                 last_any = x + 1;
             }
         }
-        else if (info->reentry == _PyTRACE_REENTRY_PYTHON) {
+        else if (info->reentry == _PyJIT_REENTRY_PYTHON) {
             last_reentry = x + 1;
             last_any = x + 1;
         }
         else if (info->effects) {
-            for (int f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
+            for (int f = 0; f < _PyJIT_FIELD_COUNT; f++) {
                 if (info->writes[f >> 6] & (UINT64_C(1) << (f & 63))) {
                     last_write[f] = x + 1;
                     last_any = x + 1;
@@ -532,21 +532,21 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
         }
     }
     for (uint32_t x = 0; x < n; x++) {
-        const _PyTraceIns *ins = &ir->ins[x];
-        _PyTraceMemAccess ma;
-        if (_PyTraceIR_MemAccess(ir, (_PyTraceRef)x, &ma) && ma.role == _PyTRACE_MEM_LOAD) {
-            uint32_t lw = ma.kind == _PyTRACE_MEMKIND_FIELD
+        const _PyJitIns *ins = &ir->ins[x];
+        _PyJitMemAccess ma;
+        if (_PyJitIR_MemAccess(ir, (_PyJitRef)x, &ma) && ma.role == _PyJIT_MEM_LOAD) {
+            uint32_t lw = ma.kind == _PyJIT_MEMKIND_FIELD
                 ? (last_write[ma.field] > last_reentry ? last_write[ma.field] : last_reentry)
-                : (ma.base < n && ir->ins[ma.base].op == _PyTRACE_OP_trace_Slot ? 0 : last_any);
+                : (ma.base < n && ir->ins[ma.base].op == _PyJIT_OP_trace_Slot ? 0 : last_any);
             if (lw > x + 1 || (p->loop != UINT32_MAX && x < p->loop && lw > p->loop)) {
                 dirty[x] = 1;
             }
             continue;
         }
-        if (_PyTraceIR_ElidedWalkStop(ins)) {
+        if (_PyJitIR_ElidedWalkStop(ins)) {
             continue;
         }
-        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (args[i] < x && dirty[args[i]]) {
                 dirty[x] = 1;
@@ -572,7 +572,7 @@ sink_breaks_elided(const _PyTracePass *p, const _PyTraceVirtual *v,
         if (ld >= p->n || !elided_reach[ld]) {
             continue;
         }
-        _PyTraceRef val = loaded_value(p, v, i);
+        _PyJitRef val = loaded_value(p, v, i);
         if (val < p->n && dirty_load[val]) {
             return 1;
         }
@@ -583,7 +583,7 @@ sink_breaks_elided(const _PyTracePass *p, const _PyTraceVirtual *v,
 int
 _PyTracePass_Sink(_PyTracePass *p)
 {
-    const _PyTraceIR *ir = p->ir;
+    const _PyJitIR *ir = p->ir;
     if (_PyTracePass_DefUse(p) == NULL || _PyTracePass_Facts(p) == NULL) {
         return -1;
     }
@@ -594,7 +594,7 @@ _PyTracePass_Sink(_PyTracePass *p)
         return -1;
     }
     _PyTracePass_ForIns(p, k) {
-        if (p->erased[k] || !_PyTrace_Ops[ir->ins[k].op].fresh) {
+        if (p->erased[k] || !_PyJit_Ops[ir->ins[k].op].fresh) {
             continue;
         }
         _PyTraceVirtual v;
@@ -608,7 +608,7 @@ _PyTracePass_Sink(_PyTracePass *p)
         /* Drop dead pure elided conditions now so commit drops their stale
          * ir->elided entries before assert-mode post-sink verification. */
         for (uint32_t i = 0; i < ir->nelided; i++) {
-            _PyTraceRef cond = ir->elided[i].cond;
+            _PyJitRef cond = ir->elided[i].cond;
             if (is_dead_elided_cond(p, cond, is_dep)) {
                 _PyTraceRw_Erase(p, cond);
             }

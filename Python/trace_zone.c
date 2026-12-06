@@ -1,8 +1,8 @@
-/* The zone of one trace compilation (Include/internal/pycore_trace_zone.h) */
+/* The zone of one trace compilation (Include/internal/pycore_jit_zone.h) */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace_zone.h"
+#include "pycore_jit_zone.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -37,7 +37,7 @@ struct _PyTraceOwned {
 #define OWNED_HEADER ROUND(sizeof(struct _PyTraceOwned))
 
 void *
-_PyTraceZone_AllocOwned(_PyTraceZone *z, size_t size)
+_PyJitZone_AllocOwned(_PyJitZone *z, size_t size)
 {
     struct _PyTraceOwned *o = calloc(1, OWNED_HEADER + size);
     if (o == NULL) {
@@ -49,7 +49,7 @@ _PyTraceZone_AllocOwned(_PyTraceZone *z, size_t size)
 }
 
 void
-_PyTraceZone_Disown(_PyTraceZone *z, void *block)
+_PyJitZone_Disown(_PyJitZone *z, void *block)
 {
     struct _PyTraceOwned *o = (struct _PyTraceOwned *)((char *)block - OWNED_HEADER);
     for (struct _PyTraceOwned **link = &z->owned; *link != NULL; link = &(*link)->next) {
@@ -70,7 +70,7 @@ _PyTraceOwned_Free(void *block)
 }
 
 static void
-free_owned(_PyTraceZone *z)
+free_owned(_PyJitZone *z)
 {
     while (z->owned != NULL) {
         struct _PyTraceOwned *o = z->owned;
@@ -80,13 +80,13 @@ free_owned(_PyTraceZone *z)
 }
 
 void
-_PyTraceZone_Init(_PyTraceZone *z)
+_PyJitZone_Init(_PyJitZone *z)
 {
     memset(z, 0, sizeof(*z));
 }
 
 static _PyTraceChunk *
-new_chunk(_PyTraceZone *z, size_t size)
+new_chunk(_PyJitZone *z, size_t size)
 {
     _PyTraceChunk *c = malloc(HEADER + size);
     if (c == NULL) {
@@ -101,13 +101,13 @@ new_chunk(_PyTraceZone *z, size_t size)
 }
 
 void *
-_PyTraceZone_Alloc(_PyTraceZone *z, size_t size)
+_PyJitZone_Alloc(_PyJitZone *z, size_t size)
 {
     size = ROUND(size ? size : 1);
     if (size > _PyTRACE_ZONE_CHUNK) {
         /* Its own chunk, behind the current one, which keeps filling; the
            first chunk is a regular one */
-        if (z->cur == NULL && _PyTraceZone_Alloc(z, ALIGN) == NULL) {
+        if (z->cur == NULL && _PyJitZone_Alloc(z, ALIGN) == NULL) {
             return NULL;
         }
         _PyTraceChunk *c = new_chunk(z, size);
@@ -154,10 +154,10 @@ _PyTraceZone_Alloc(_PyTraceZone *z, size_t size)
 }
 
 void *
-_PyTraceZone_Grow(_PyTraceZone *z, void *p, size_t old, size_t new)
+_PyJitZone_Grow(_PyJitZone *z, void *p, size_t old, size_t new)
 {
     if (p == NULL || old == 0) {
-        return _PyTraceZone_Alloc(z, new);
+        return _PyJitZone_Alloc(z, new);
     }
     if (new <= old) {
         return p;
@@ -174,7 +174,7 @@ _PyTraceZone_Grow(_PyTraceZone *z, void *p, size_t old, size_t new)
             return p;
         }
     }
-    void *q = _PyTraceZone_Alloc(z, new);
+    void *q = _PyJitZone_Alloc(z, new);
     if (q == NULL) {
         return NULL;
     }
@@ -182,7 +182,7 @@ _PyTraceZone_Grow(_PyTraceZone *z, void *p, size_t old, size_t new)
 }
 
 void
-_PyTraceZone_Reset(_PyTraceZone *z)
+_PyJitZone_Reset(_PyJitZone *z)
 {
     /* Keep chunks of the regular size up to the bound; free the rest,
        the large ones among them */
@@ -212,7 +212,7 @@ _PyTraceZone_Reset(_PyTraceZone *z)
 }
 
 void
-_PyTraceZone_Fini(_PyTraceZone *z)
+_PyJitZone_Fini(_PyJitZone *z)
 {
     free_owned(z);
     _PyTraceChunk *c = z->first;

@@ -1,4 +1,4 @@
-"""The compile zone (Include/internal/pycore_trace_zone.h): the memory of
+"""The compile zone (Include/internal/pycore_jit_zone.h): the memory of
 one trace compilation, a chain of 64 KiB chunks that Reset gives back at
 once, keeping the first and up to 1 MiB."""
 

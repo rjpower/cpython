@@ -9,7 +9,7 @@
  * The generator computes each extern's mask (rop_cgen.honesty_forbid); the
  * interpreter's arms, the reference evaluator's wrappers and the trace's
  * evaluation adapters call the extern through _PyRop_Extern; a trace's own
- * call sets the scope inline (_PyTraceOpInfo.scope). */
+ * call sets the scope inline (_PyJitOpInfo.scope). */
 
 #ifndef Py_INTERNAL_HONESTY_H
 #define Py_INTERNAL_HONESTY_H

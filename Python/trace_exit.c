@@ -31,8 +31,8 @@
 #include "pycore_pystate.h"         // _PyThreadState_GET()
 #include "pycore_rop_rows.h"        // _PyRop_RetireFailedSrcs()
 #include "pycore_trace.h"
-#include "pycore_trace_ir.h"        // _PyTRACE_CONT_RETURNED
-#include "pycore_trace_target.h"    // _PyTraceExitState
+#include "pycore_jit_ir.h"        // _PyTRACE_CONT_RETURNED
+#include "pycore_jit_target.h"    // _PyTraceExitState
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_value.h"
 
@@ -42,16 +42,16 @@
 #include "ceval_tail.h"             // _PyEval_JitDispatch(), Py_MUSTTAIL
 
 static uint64_t
-read_loc(const _PyCompiledTrace *trace, const _PyTraceExitState *state, _PyTraceLoc loc)
+read_loc(const _PyCompiledTrace *trace, const _PyTraceExitState *state, _PyJitLoc loc)
 {
     switch (loc.where) {
-        case _PyTRACE_LOC_GPR:
+        case _PyJIT_LOC_GPR:
             return state->gpr[loc.reg];
-        case _PyTRACE_LOC_FPR:
+        case _PyJIT_LOC_FPR:
             return state->fpr[loc.reg];
-        case _PyTRACE_LOC_SPILL:
+        case _PyJIT_LOC_SPILL:
             return state->spills[loc.spill];
-        case _PyTRACE_LOC_CONST:
+        case _PyJIT_LOC_CONST:
             return trace->consts[loc.spill];
     }
     Py_UNREACHABLE();
@@ -171,7 +171,7 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
          * trace's frame, which the exit has not left */
         uint64_t parts[_PyTRACE_NPARTS] = {0};
         for (int k = 0; k < _PyTRACE_NPARTS; k++) {
-            if (cont->parts[k].where != _PyTRACE_LOC_NONE) {
+            if (cont->parts[k].where != _PyJIT_LOC_NONE) {
                 parts[k] = read_loc(trace, state, cont->parts[k]);
             }
         }
@@ -179,11 +179,11 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
         (void)_PyTrace_CallOutcome(cont->call_op, parts, &ret);
         index = (uint64_t)ret.index;
         payload = ret.payload;
-        if (cont->out.where != _PyTRACE_LOC_NONE) {
+        if (cont->out.where != _PyJIT_LOC_NONE) {
             payload2 = *(const uint64_t *)(uintptr_t)read_loc(trace, state, cont->out);
         }
     }
-    else if (cont->payload.where != _PyTRACE_LOC_NONE) {
+    else if (cont->payload.where != _PyJIT_LOC_NONE) {
         payload = read_loc(trace, state, cont->payload);
     }
     uint64_t values[_PyTRACE_MAX_CONT_VALUES];

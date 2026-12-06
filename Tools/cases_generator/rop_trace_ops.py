@@ -5,11 +5,11 @@ module states which: the built-in body ops of the language, every
 `extern` row of the `.rop` sources, and the `trace`
 dialect, a closed catalog here.  It writes three products:
 
-- `write_header`: `Include/internal/pycore_trace_ops.h`, the op ids
-  (`_PyTRACE_OP_<dialect>_<Name>`) and the
-  field ids (`_PyTRACE_FIELD_<Layout>_<field>`).
-- `write_views`: `Include/internal/pycore_trace_views.h`, which
-  pycore_trace_ir.h includes after the IR's types: for each op a view (a
+- `write_header`: `Include/internal/pycore_jit_ops.h`, the op ids
+  (`_PyJIT_OP_<dialect>_<Name>`) and the
+  field ids (`_PyJIT_FIELD_<Layout>_<field>`).
+- `write_views`: `Include/internal/pycore_jit_views.h`, which
+  pycore_jit_ir.h includes after the IR's types: for each op a view (a
   struct of its named operands and its named immediate, read from an
   instruction, with an assert-build check of the op) and a builder (the
   instruction and operands of a named emission).  Every op names its
@@ -51,7 +51,7 @@ the adapters.
 
 In an assert build each call runs under its extern's honesty scope
 (pycore_honesty.h): the table names the events the extern's effects forbid
-(`call_scope`, `_PyTraceOpInfo.scope`), the backend sets the scope around
+(`call_scope`, `_PyJitOpInfo.scope`), the backend sets the scope around
 the call, and the adapters call through `_PyRop_Extern`.
 
 What is more than a word:
@@ -83,7 +83,7 @@ What is more than a word:
 The log compiler's fold and evaluation mode never call a C function through
 a function-pointer cast.  Each called row has an evaluation adapter,
 `void _PyTraceEval_N(const uint64_t *args, uint64_t *parts)`, which the op
-table names (`_PyTraceOpInfo.eval`), which converts operand k, a word
+table names (`_PyJitOpInfo.eval`), which converts operand k, a word
 `args[k]`, to the C function's parameter k, calls it under its prototype and
 writes the parts it leaves (adapter_lines).  Its operand k has the rep of
 the table's `args[k]`:
@@ -120,7 +120,7 @@ from rop_facts import (COMPACT_ASCII, EXACT_ANY_DICT, EXACT_ANY_SET, HAS_ITERNEX
 
 
 class Rep(enum.Enum):
-    """The machine form of a value (_PyTraceRep): a word, a pointer, an
+    """The machine form of a value (_PyJitRep): a word, a pointer, an
     integer, a Bool, a Scaled51, a Size and a double.  ANY: a built-in op
     that takes whatever its operands are."""
     NONE = 0
@@ -375,11 +375,11 @@ def type_rep(t: Type, ctype: str | None) -> Rep:
 
 
 def op_id(name: str) -> str:
-    return "_PyTRACE_OP_" + name.replace(".", "_")
+    return "_PyJIT_OP_" + name.replace(".", "_")
 
 
 def field_id(layout: str, field: str) -> str:
-    return f"_PyTRACE_FIELD_{layout}_{field}"
+    return f"_PyJIT_FIELD_{layout}_{field}"
 
 
 @dataclass(frozen=True)
@@ -937,7 +937,7 @@ ALL_FIELDS = None
 
 class Reentry(enum.Enum):
     """What a call may do to a trace's state, from its declared effects
-    (_PyTraceReentry; pyjit/design/externs-and-call-backend.md 5.2), in
+    (_PyJitReentry; pyjit/design/externs-and-call-backend.md 5.2), in
     increasing order: the log compiler materializes by it alone."""
     NONE = 0        # pure, reads, writes, allocates, raises, releases(nodrain)
     FRAME = 1       # reads the call's operands through the frame (an Args)
@@ -1605,7 +1605,7 @@ def allocator_set(program: Program, lay: Layout | None) -> str | None:
 # Fields
 
 class FieldShape(enum.Enum):
-    """How a field is reached (_PyTraceFieldShape)"""
+    """How a field is reached (_PyJitFieldShape)"""
     SCALAR = 0      # a scalar, a word or a pointer in the struct
     INLINE = 1      # Inline<...>: its address, or element i of an inline array
     POINTED = 2     # Ptr<Array<K>>: element i of the array the member points to
@@ -1659,16 +1659,16 @@ def fields(program: Program) -> list[tuple[Layout, LayoutField]]:
 def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
     entries, _, _ = table(program)
-    out.write("#ifndef Py_INTERNAL_TRACE_OPS_H\n#define Py_INTERNAL_TRACE_OPS_H\n\n"
+    out.write("#ifndef Py_INTERNAL_JIT_OPS_H\n#define Py_INTERNAL_JIT_OPS_H\n\n"
               "/* The ops a trace may hold and the fields its field ops name\n"
               " * (Tools/cases_generator/rop_trace_ops.py) */\n\n"
               "typedef enum {\n")
     for e in entries:
         out.write(f"    {op_id(e.name)},\n")
-    out.write("    _PyTRACE_OP_COUNT\n} _PyTraceOpId;\n\ntypedef enum {\n")
+    out.write("    _PyJIT_OP_COUNT\n} _PyJitOpId;\n\ntypedef enum {\n")
     for lay, f in fields(program):
         out.write(f"    {field_id(lay.name, f.name)},\n")
-    out.write("    _PyTRACE_FIELD_COUNT\n} _PyTraceFieldId;\n\n")
+    out.write("    _PyJIT_FIELD_COUNT\n} _PyJitFieldId;\n\n")
     out.write("/* The facts of a value that a trace states (rop_trace_ops.Fact), and\n"
               " * their bits in a fact set; the subject of a case's fact that is its\n"
               " * payload; the facts of a value that owns no count */\n"
@@ -1679,32 +1679,32 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               + f"#define _PyTRACE_FACTS_UNCOUNTED ({facts_mask(uncounted_facts())})\n\n")
     out.write("/* The most operands, cases and test facts of any op, and the words of\n"
               " * a field bitset */\n"
-              f"#define _PyTRACE_MAX_ARGS {max(len(e.args) for e in entries)}\n"
-              f"#define _PyTRACE_MAX_CASES {max(len(e.cases) for e in entries)}\n"
-              f"#define _PyTRACE_MAX_TESTS {max(1, *(len(e.tests) for e in entries))}\n"
-              f"#define _PyTRACE_MAX_REQUIRES "
+              f"#define _PyJIT_MAX_ARGS {max(len(e.args) for e in entries)}\n"
+              f"#define _PyJIT_MAX_CASES {max(len(e.cases) for e in entries)}\n"
+              f"#define _PyJIT_MAX_TESTS {max(1, *(len(e.tests) for e in entries))}\n"
+              f"#define _PyJIT_MAX_REQUIRES "
               f"{max(1, *(len(e.requires) + len(e.home_requires) for e in entries))}\n"
-              f"#define _PyTRACE_MAX_ENSURES {max(1, *(len(e.ensures) for e in entries))}\n"
-              f"#define _PyTRACE_MAX_SUFFICIENT {max(1, *(len(e.sufficient) for e in entries))}\n"
-              f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n"
-              f"#define _PyTRACE_EXACT_TYPES {len(exact_types(program))}\n\n"
-              "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
+              f"#define _PyJIT_MAX_ENSURES {max(1, *(len(e.ensures) for e in entries))}\n"
+              f"#define _PyJIT_MAX_SUFFICIENT {max(1, *(len(e.sufficient) for e in entries))}\n"
+              f"#define _PyJIT_FIELD_WORDS {field_words(program)}\n"
+              f"#define _PyJIT_EXACT_TYPES {len(exact_types(program))}\n\n"
+              "#endif  /* !Py_INTERNAL_JIT_OPS_H */\n")
 
 
 def view_id(name: str) -> str:
-    return "_PyTraceV_" + name.replace(".", "_")
+    return "_PyJitV_" + name.replace(".", "_")
 
 
 def builder_id(name: str) -> str:
-    return "_PyTraceB_" + name.replace(".", "_")
+    return "_PyJitB_" + name.replace(".", "_")
 
 
 def view_members(e: Entry) -> list[tuple[str, str]]:
     """The members of op e's view (C type, name): its operands, a field
     op's index and field, and its immediate"""
-    out = [("_PyTraceRef", n) for n in e.names]
+    out = [("_PyJitRef", n) for n in e.names]
     if e.name in FIELD_OPS:
-        out.insert(1, ("_PyTraceRef", "index"))
+        out.insert(1, ("_PyJitRef", "index"))
         out.append(("uint16_t", "field"))
     if e.imm:
         out.append(("int64_t", e.imm))
@@ -1724,10 +1724,10 @@ def view_lines(e: Entry) -> list[str]:
     is_field = e.name in FIELD_OPS
     lo, hi = (n, n + 1) if is_field else (n, n)
     out = [f"typedef struct {{ {' '.join(f'{t} {m};' for t, m in members)} }} {v};",
-           f"static inline {v}", f"{v}_from(const _PyTraceIns *ins, const _PyTraceRef *x)", "{",
-           f"    _PyTraceView_Check(ins, {op}, {lo}, {hi});"]
+           f"static inline {v}", f"{v}_from(const _PyJitIns *ins, const _PyJitRef *x)", "{",
+           f"    _PyJitView_Check(ins, {op}, {lo}, {hi});"]
     if is_field:
-        out.append(f"    _PyTraceRef index = ins->nargs == {n + 1} ? x[1] : _PyTRACE_NO_REF;")
+        out.append(f"    _PyJitRef index = ins->nargs == {n + 1} ? x[1] : _PyJIT_NO_REF;")
         init = ["x[0]", "index"]
         if e.name != rop_layouts.LOAD_FIELD:
             init.append("x[ins->nargs - 1]")
@@ -1735,9 +1735,9 @@ def view_lines(e: Entry) -> list[str]:
     else:
         init = [f"x[{i}]" for i in range(n)] + (["ins->imm"] if e.imm else [])
     out += [f"    return ({v}){{{', '.join(init)}}};", "}",
-            f"static inline {v}", f"{v}_in(const _PyTraceIR *ir, const _PyTraceIns *ins)", "{",
+            f"static inline {v}", f"{v}_in(const _PyJitIR *ir, const _PyJitIns *ins)", "{",
             f"    return {v}_from(ins, &ir->operands[ins->args]);", "}",
-            f"static inline {v}", f"{v}_of(const _PyTraceIR *ir, uint32_t k)", "{",
+            f"static inline {v}", f"{v}_of(const _PyJitIR *ir, uint32_t k)", "{",
             f"    return {v}_in(ir, &ir->ins[k]);", "}"]
     return out
 
@@ -1747,23 +1747,23 @@ def builder_lines(e: Entry) -> list[str]:
     immediate in; an instruction, with its snapshot and keeper unset, out.
     The caller sets rep, own, snap and keeper in the result's `ins`."""
     b, op = builder_id(e.name), op_id(e.name)
-    params = [f"_PyTraceRef {n}" for n in e.names]
+    params = [f"_PyJitRef {n}" for n in e.names]
     if e.name in FIELD_OPS:
-        params.insert(1, "_PyTraceRef index")
+        params.insert(1, "_PyJitRef index")
         params.append("uint16_t field")
     if e.imm:
         params.append(f"int64_t {e.imm}")
-    out = ["static inline _PyTraceNode", f"{b}({', '.join(params) or 'void'})", "{"]
-    meta = f".op = {op}, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF"
+    out = ["static inline _PyJitNode", f"{b}({', '.join(params) or 'void'})", "{"]
+    meta = f".op = {op}, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF"
     if e.imm:
         meta += f", .imm = {e.imm}"
     if e.name in FIELD_OPS:
         stores = e.name != rop_layouts.LOAD_FIELD
         meta += ", .field = field"
-        out += [f"    _PyTraceNode n = {{.ins = {{{meta}}}}};",
+        out += [f"    _PyJitNode n = {{.ins = {{{meta}}}}};",
                 "    int i = 0;",
                 "    n.args[i++] = obj;",
-                "    if (index != _PyTRACE_NO_REF) {",
+                "    if (index != _PyJIT_NO_REF) {",
                 "        n.args[i++] = index;",
                 "    }"]
         if stores:
@@ -1771,7 +1771,7 @@ def builder_lines(e: Entry) -> list[str]:
         out += ["    n.ins.nargs = (uint8_t)i;", "    return n;", "}"]
         return out
     n = len(e.names)
-    out.append(f"    return (_PyTraceNode){{.ins = {{{meta}, .nargs = {n}}}"
+    out.append(f"    return (_PyJitNode){{.ins = {{{meta}, .nargs = {n}}}"
                + (f", .args = {{{', '.join(e.names)}}}" if n else "") + "};")
     out.append("}")
     return out
@@ -1780,23 +1780,23 @@ def builder_lines(e: Entry) -> list[str]:
 def write_views(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
     entries, _, _ = table(program)
-    out.write("#ifndef Py_INTERNAL_TRACE_VIEWS_H\n#define Py_INTERNAL_TRACE_VIEWS_H\n\n"
-              "/* The views and builders of the trace ops, which pycore_trace_ir.h\n"
+    out.write("#ifndef Py_INTERNAL_JIT_VIEWS_H\n#define Py_INTERNAL_JIT_VIEWS_H\n\n"
+              "/* The views and builders of the trace ops, which pycore_jit_ir.h\n"
               " * includes after the IR's types (rop_trace_ops.write_views).\n"
               " *\n"
-              " * _PyTraceV_<op>_of(ir, k), _in(ir, ins) and _from(ins, operands) read an\n"
+              " * _PyJitV_<op>_of(ir, k), _in(ir, ins) and _from(ins, operands) read an\n"
               " * instruction as that op: its operands and its immediate by name, and\n"
               " * in an assert build a check that the instruction is that op.  An op\n"
-              " * with neither has no view.  A field op's `index` is _PyTRACE_NO_REF\n"
+              " * with neither has no view.  A field op's `index` is _PyJIT_NO_REF\n"
               " * when it has no index operand; its immediate `at` is the constant\n"
               " * index, or -1 for the member itself.\n"
               " *\n"
-              " * _PyTraceB_<op>(operands, [field,] [immediate]) makes the instruction\n"
+              " * _PyJitB_<op>(operands, [field,] [immediate]) makes the instruction\n"
               " * and its operands; the caller sets rep, own, snap and keeper. */\n\n"
-              "typedef struct {\n    _PyTraceIns ins;\n"
-              "    _PyTraceRef args[_PyTRACE_MAX_ARGS + 1];\n} _PyTraceNode;\n\n"
+              "typedef struct {\n    _PyJitIns ins;\n"
+              "    _PyJitRef args[_PyJIT_MAX_ARGS + 1];\n} _PyJitNode;\n\n"
               "static inline void\n"
-              "_PyTraceView_Check(const _PyTraceIns *ins, _PyTraceOpId op, int min_nargs,\n"
+              "_PyJitView_Check(const _PyJitIns *ins, _PyJitOpId op, int min_nargs,\n"
               "                   int max_nargs)\n{\n"
               "    assert(ins->op == op);\n"
               "    assert(ins->nargs >= min_nargs && ins->nargs <= max_nargs);\n"
@@ -1804,7 +1804,7 @@ def write_views(out: TextIO, program: Program, sources: list[str]) -> None:
     for e in entries:
         lines = [*view_lines(e), *builder_lines(e)]
         out.write("\n".join(lines) + "\n\n")
-    out.write("#endif  /* !Py_INTERNAL_TRACE_VIEWS_H */\n")
+    out.write("#endif  /* !Py_INTERNAL_JIT_VIEWS_H */\n")
 
 
 def exact_types(program: Program) -> list[BuiltinType]:
@@ -1827,7 +1827,7 @@ def writes_text(writes: frozenset[int] | None, nwords: int) -> str:
 
 
 def reps_text(reps: tuple[Rep, ...]) -> str:
-    return "{" + ", ".join(f"_PyTRACE_REP_{r.name}" for r in reps) + "}" if reps else "{0}"
+    return "{" + ", ".join(f"_PyJIT_REP_{r.name}" for r in reps) + "}" if reps else "{0}"
 
 
 def facts_mask(facts) -> str:
@@ -1868,12 +1868,12 @@ def sufficient_text(sufficient) -> str:
 
 
 def aspects_text(aspects: Aspect) -> str:
-    bits = [f"_PyTRACE_ASPECT_{a.name}" for a in Aspect if a in aspects]
+    bits = [f"_PyJIT_ASPECT_{a.name}" for a in Aspect if a in aspects]
     return " | ".join(bits) if bits else "0"
 
 
 def effects_text(effects: frozenset[Effect]) -> str:
-    bits = [f"_PyTRACE_EFFECT_{e.name}" for e in Effect if e in effects]
+    bits = [f"_PyJIT_EFFECT_{e.name}" for e in Effect if e in effects]
     return " | ".join(bits) if bits else "0"
 
 
@@ -1883,7 +1883,7 @@ def size_text(ctype: str | None) -> str:
 
 def sets_text(sets: str | None) -> str:
     if sets is None:
-        return "_PyTRACE_FIELD_COUNT"
+        return "_PyJIT_FIELD_COUNT"
     return field_id(*sets.split("."))
 
 
@@ -1903,14 +1903,14 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         if e.outcomes:
             out.write(f"static const _PyTraceCOutcome _PyTraceOutcomes_{e.callee}[] = "
                       f"{outcomes_text(e.outcomes)};\n")
-    out.write("\nconst _PyTraceOpInfo _PyTrace_Ops[_PyTRACE_OP_COUNT] = {\n")
+    out.write("\nconst _PyJitOpInfo _PyJit_Ops[_PyJIT_OP_COUNT] = {\n")
     nwords = field_words(program)
     for e in entries:
         call = (f"(const void *){call_symbol(calls[e.callee])}"
                 if e.lowering is Lowering.CALL else "NULL")
         eval_ = f"_PyTraceEval_{e.callee}" if e.callee is not None else "NULL"
         outcomes = f"_PyTraceOutcomes_{e.callee}" if e.outcomes else "NULL"
-        out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyTRACE_LOWER_{e.lowering.name}, '
+        out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyJIT_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
                   f'{call}, {eval_}, {e.csig}, {outcomes}, _PyTRACE_OUT_{e.out_kind.name}, '
@@ -1926,9 +1926,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
                   f'{e.held[0]}, {e.held[1]}, '
                   f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}, '
-                  f'{int(e.sufficient_decides)}, _PyTRACE_REENTRY_{e.reentry.name}, '
-                  f'{e.virtual_case}, _PyTRACE_MEM_{e.mem_role.name}, '
-                  f'_PyTRACE_MEMKIND_{e.mem_kind.name}, {e.mem_width}, '
+                  f'{int(e.sufficient_decides)}, _PyJIT_REENTRY_{e.reentry.name}, '
+                  f'{e.virtual_case}, _PyJIT_MEM_{e.mem_role.name}, '
+                  f'_PyJIT_MEMKIND_{e.mem_kind.name}, {e.mem_width}, '
                   f'{aspects_text(e.aspects)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
@@ -1943,10 +1943,10 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{decider}}},\n')
     out.write("};\n\n/* What obj.IsExact(v, T) implies of the types where it is more than\n"
               " * an object (rop_trace_ops.exact_implies); every other type: an object */\n"
-              "const _PyTraceExactInfo _PyTrace_ExactTypes[_PyTRACE_EXACT_TYPES] = {\n")
+              "const _PyTraceExactInfo _PyTrace_ExactTypes[_PyJIT_EXACT_TYPES] = {\n")
     for t in exact_types(program):
         out.write(f"    {{(const void *)&{t.value}, {facts_mask(exact_implies(program, t))}}},\n")
-    out.write("};\n\nconst _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {\n")
+    out.write("};\n\nconst _PyJitFieldInfo _PyJit_Fields[_PyJIT_FIELD_COUNT] = {\n")
     for lay, f in fields(program):
         shape = field_shape(f.kind)
         element = element_of(f.kind)
@@ -1964,9 +1964,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         derive = f.derive.name.upper() if f.derive is not None else "NONE"
         via = field_id(*f.derive_via.split(".")) if f.derive_via is not None else "0"
         out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
-                  f'offsetof({lay.ctype}, {f.member}), {size}, _PyTRACE_SHAPE_{shape.name}, '
-                  f'_PyTRACE_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}, '
-                  f'_PyTRACE_DERIVE_{derive}, {via}}},\n')
+                  f'offsetof({lay.ctype}, {f.member}), {size}, _PyJIT_SHAPE_{shape.name}, '
+                  f'_PyJIT_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}, '
+                  f'_PyJIT_DERIVE_{derive}, {via}}},\n')
     out.write("};\n")
     if refused:
         out.write("\n/* Rows with no lowering:\n" + "\n".join(f" * {s}" for s in refused)

@@ -1,6 +1,6 @@
 /* Layer B: Pure typed x86-64 instruction encoder operating on _PyJitAsm *
- * (with small _PyTraceCodegen * location-aware helpers at the bottom when
- * pycore_trace_target.h is included).
+ * (with small _PyJitCodegen * location-aware helpers at the bottom when
+ * pycore_jit_target.h is included).
  *
  * Raw opcode bytes and ModRM digits are encapsulated strictly inside this
  * header; callers (jit_x64_masm.c, trace_x64.c, trace_x64_lower.c,
@@ -1081,37 +1081,37 @@ x64_sd_rip_label(_PyJitAsm *a, X64SdOp op, int dst_xmm, int label)
     x64_enc_sd_rip_label(a, x64_enc_sd_opcode(op), dst_xmm, label);
 }
 
-/* ---- Location-aware _PyTraceCodegen * helpers -------------------------- */
+/* ---- Location-aware _PyJitCodegen * helpers -------------------------- */
 
-#ifdef Py_INTERNAL_TRACE_TARGET_H
+#ifdef Py_INTERNAL_JIT_TARGET_H
 
 static inline _PyTraceCallArg
-value_arg(_PyTraceLoc loc)
+value_arg(_PyJitLoc loc)
 {
     return (_PyTraceCallArg){_PyTRACE_SRC_VALUE, loc, 0};
 }
 
-static inline _PyTraceLoc
+static inline _PyJitLoc
 gpr_loc(int reg)
 {
-    return _PyTraceLoc_Reg(_PyTRACE_GPR, reg);
+    return _PyJitLoc_Reg(_PyTRACE_GPR, reg);
 }
 
 static inline int
-is_const(_PyTraceCodegen *c, _PyTraceRef v)
+is_const(_PyJitCodegen *c, _PyJitRef v)
 {
-    return c->ir->ins[v].op == _PyTRACE_OP_trace_Const;
+    return c->ir->ins[v].op == _PyJIT_OP_trace_Const;
 }
 
 static inline void
-test_part(_PyTraceCodegen *c, const _PyTraceCPart *p)
+test_part(_PyJitCodegen *c, const _PyTraceCPart *p)
 {
-    assert(p->at.where == _PyTRACE_LOC_GPR);
+    assert(p->at.where == _PyJIT_LOC_GPR);
     x64_test_r_width(&c->a, p->at.reg, p->width);
 }
 
 static inline int
-const_pool_label(_PyTraceCodegen *c, uint16_t index)
+const_pool_label(_PyJitCodegen *c, uint16_t index)
 {
     if (c->const_label[index] < 0) {
         c->const_label[index] = _PyJitAsm_Label(&c->a);
@@ -1120,75 +1120,75 @@ const_pool_label(_PyTraceCodegen *c, uint16_t index)
 }
 
 static inline void
-x64_movsd_const(_PyTraceCodegen *c, int dst_xmm, uint16_t index)
+x64_movsd_const(_PyJitCodegen *c, int dst_xmm, uint16_t index)
 {
     x64_movsd_rip_label(&c->a, dst_xmm, const_pool_label(c, index));
 }
 
 static inline void
-x64_sd_const(_PyTraceCodegen *c, X64SdOp op, int dst_xmm, uint16_t index)
+x64_sd_const(_PyJitCodegen *c, X64SdOp op, int dst_xmm, uint16_t index)
 {
     x64_sd_rip_label(&c->a, op, dst_xmm, const_pool_label(c, index));
 }
 
 static inline int
-use_gpr(_PyTraceCodegen *c, _PyTraceRef v, int scratch)
+use_gpr(_PyJitCodegen *c, _PyJitRef v, int scratch)
 {
-    _PyTraceLoc l = c->cur[v];
-    if (l.where == _PyTRACE_LOC_GPR) {
+    _PyJitLoc l = c->cur[v];
+    if (l.where == _PyJIT_LOC_GPR) {
         return l.reg;
     }
-    if (l.where == _PyTRACE_LOC_CONST) {
+    if (l.where == _PyJIT_LOC_CONST) {
         x64_mov_imm(&c->a, scratch, (int64_t)c->consts[l.spill]);
         return scratch;
     }
-    assert(l.where == _PyTRACE_LOC_SPILL);
-    x64_load(&c->a, scratch, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill), 8, 0);
+    assert(l.where == _PyJIT_LOC_SPILL);
+    x64_load(&c->a, scratch, RSP, NO_INDEX, 1, _PyJitCodegen_SpillDisp(c, l.spill), 8, 0);
     return scratch;
 }
 
 static inline int
-use_xmm(_PyTraceCodegen *c, _PyTraceRef v, int scratch)
+use_xmm(_PyJitCodegen *c, _PyJitRef v, int scratch)
 {
-    _PyTraceLoc l = c->cur[v];
-    if (l.where == _PyTRACE_LOC_FPR) {
+    _PyJitLoc l = c->cur[v];
+    if (l.where == _PyJIT_LOC_FPR) {
         return l.reg;
     }
-    if (l.where == _PyTRACE_LOC_CONST) {
+    if (l.where == _PyJIT_LOC_CONST) {
         x64_movsd_const(c, scratch, l.spill);
         return scratch;
     }
-    assert(l.where == _PyTRACE_LOC_SPILL);
-    x64_movsd_load(&c->a, scratch, RSP, _PyTraceCodegen_SpillDisp(c, l.spill));
+    assert(l.where == _PyJIT_LOC_SPILL);
+    x64_movsd_load(&c->a, scratch, RSP, _PyJitCodegen_SpillDisp(c, l.spill));
     return scratch;
 }
 
 static inline int
-def_reg(_PyTraceCodegen *c, _PyTraceRef k)
+def_reg(_PyJitCodegen *c, _PyJitRef k)
 {
-    _PyTraceLoc l = c->cur[k];
-    if (l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR) {
+    _PyJitLoc l = c->cur[k];
+    if (l.where == _PyJIT_LOC_GPR || l.where == _PyJIT_LOC_FPR) {
         return l.reg;
     }
-    return c->ir->ins[k].rep == _PyTRACE_REP_F64 ? XMM_SCRATCH_A : R10;
+    return c->ir->ins[k].rep == _PyJIT_REP_F64 ? XMM_SCRATCH_A : R10;
 }
 
 static inline void
-def_done(_PyTraceCodegen *c, _PyTraceRef k, int reg)
+def_done(_PyJitCodegen *c, _PyJitRef k, int reg)
 {
-    _PyTraceLoc l = c->loc[k];
-    if (l.where != _PyTRACE_LOC_SPILL) {
+    _PyJitLoc l = c->loc[k];
+    if (l.where != _PyJIT_LOC_SPILL) {
         return;
     }
-    if (c->ir->ins[k].rep == _PyTRACE_REP_F64) {
-        x64_movsd_store(&c->a, reg, RSP, _PyTraceCodegen_SpillDisp(c, l.spill));
+    if (c->ir->ins[k].rep == _PyJIT_REP_F64) {
+        x64_movsd_store(&c->a, reg, RSP, _PyJitCodegen_SpillDisp(c, l.spill));
     }
     else {
-        x64_store(&c->a, reg, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill), 8);
+        x64_store(&c->a, reg, RSP, NO_INDEX, 1, _PyJitCodegen_SpillDisp(c, l.spill), 8);
     }
 }
 
-#endif  /* Py_INTERNAL_TRACE_TARGET_H */
+#endif  /* Py_INTERNAL_JIT_TARGET_H */
 
 #endif  /* _PY_JIT_SUPPORTED */
 

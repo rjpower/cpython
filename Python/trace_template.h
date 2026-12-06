@@ -77,7 +77,7 @@ _PyTrace_NameAt(PyCodeObject *code, uint64_t i)
 /* A recipe (fb.MakeRecipe) of a word: its fields' values */
 typedef struct {
     uint16_t field[MAX_RECIPE_FIELDS];
-    _PyTraceRef value[MAX_RECIPE_FIELDS];
+    _PyJitRef value[MAX_RECIPE_FIELDS];
     int n;
 } tpl_recipe;
 

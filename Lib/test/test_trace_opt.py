@@ -1393,7 +1393,7 @@ WITH_ASSERTIONS = ("--with-assertions" in (sysconfig.get_config_var("CONFIG_ARGS
 
 class ViewTests(unittest.TestCase):
     """An instruction read through the view of its op gives its named operands
-    and immediate (pycore_trace_views.h)"""
+    and immediate (pycore_jit_views.h)"""
 
     TRACE = args2() + [
         I("trace.Const", imm=5, rep="i64"),                 # 2

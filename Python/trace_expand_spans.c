@@ -25,7 +25,7 @@ span_slot(compiler *c, int i, int j)
 static int
 span_const(compiler *c, const _PyTraceTplOp *op, int k, int64_t *v)
 {
-    _PyTraceRef r = _PyTraceExpand_ArgRef(c, TPL_ARG(c->w.tpl, op, k), _PyTRACE_REP_SIZE);
+    _PyJitRef r = _PyTraceExpand_ArgRef(c, TPL_ARG(c->w.tpl, op, k), _PyJIT_REP_SIZE);
     if (failed(c)) {
         return -1;
     }
@@ -39,30 +39,30 @@ span_const(compiler *c, const _PyTraceTplOp *op, int k, int64_t *v)
 /* The owner of a span's home, which the word takes: a local keeps its
  * binding and the word takes a count of its own, a temporary gives its own
  * and its home is cleared (_PyEval_rop_take_items) */
-static _PyTraceRef
+static _PyJitRef
 take_slot(compiler *c, int slot)
 {
-    _PyTraceRef r = _PyTraceState_ReadSlot(c, slot, 0);
+    _PyJitRef r = _PyTraceState_ReadSlot(c, slot, 0);
     if (failed(c)) {
-        return _PyTRACE_NO_REF;
+        return _PyJIT_NO_REF;
     }
     if (slot < _PyCode_IRFixed(c->act.code)) {
         if (!uncounted(c, r)) {
-            _PyTraceRef h = r;
-            r = emit_node(c, _PyTraceB_own_Dup(h), _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
-                          _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            _PyJitRef h = r;
+            r = emit_node(c, _PyJitB_own_Dup(h), _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
+                          _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         }
     }
     else {
-        if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+        if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
             (void)refuse(c, "a take of a home the trace does not own");
-            return _PyTRACE_NO_REF;
+            return _PyJIT_NO_REF;
         }
-        _PyTraceState_SetHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
+        _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
     }
     pending_add(c, r);
     c->w.effect = 1;
-    return failed(c) ? _PyTRACE_NO_REF : r;
+    return failed(c) ? _PyJIT_NO_REF : r;
 }
 
 /* A binder (push_plan) moved the call's temporaries into the frame it
@@ -73,12 +73,12 @@ _PyTraceExpand_BinderTookOperands(compiler *c)
 {
     const _PyIRWord *head = &c->act.words[c->w.entry->word];
     if (!(head[0] & IR_F_LOCAL_B)) {
-        _PyTraceState_SetHome(c, (int)IR_B(head[0]), konst(c, _PyTRACE_REP_WORD, 0));
+        _PyTraceState_SetHome(c, (int)IR_B(head[0]), konst(c, _PyJIT_REP_WORD, 0));
     }
     int n = _PyIR_CallSlotOperands(head[0]);
     for (int i = 0; i < n; i++) {
         if (!_PyIR_CallOperandIsLocal(head, i)) {
-            _PyTraceState_SetHome(c, _PyIR_CallOperand(head, i), konst(c, _PyTRACE_REP_WORD, 0));
+            _PyTraceState_SetHome(c, _PyIR_CallOperand(head, i), konst(c, _PyJIT_REP_WORD, 0));
         }
     }
 }
@@ -98,30 +98,30 @@ call_operand_slot(compiler *c, int i, int *local)
 /* The owner of a call operand's home, which the word takes: a local keeps
  * its binding and the word takes a count of its own, a temporary gives its
  * own and its home is cleared (own.Take) */
-static _PyTraceRef
+static _PyJitRef
 take_call_operand(compiler *c, int slot, int local)
 {
-    _PyTraceRef r = _PyTraceState_ReadSlot(c, slot, 0);
+    _PyJitRef r = _PyTraceState_ReadSlot(c, slot, 0);
     if (failed(c)) {
-        return _PyTRACE_NO_REF;
+        return _PyJIT_NO_REF;
     }
     if (local) {
         if (!uncounted(c, r)) {
-            _PyTraceRef h = r;
-            r = emit_node(c, _PyTraceB_own_Dup(h), _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
-                          _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            _PyJitRef h = r;
+            r = emit_node(c, _PyJitB_own_Dup(h), _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
+                          _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         }
     }
     else {
-        if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+        if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
             (void)refuse(c, "a take of a home the trace does not own");
-            return _PyTRACE_NO_REF;
+            return _PyJIT_NO_REF;
         }
-        _PyTraceState_SetHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
+        _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
     }
     pending_add(c, r);
     c->w.effect = 1;
-    return failed(c) ? _PyTRACE_NO_REF : r;
+    return failed(c) ? _PyJIT_NO_REF : r;
 }
 
 /* own.TakeRange %o, L.f[%d], s[%first], %n: the owners of n elements of
@@ -129,7 +129,7 @@ take_call_operand(compiler *c, int slot, int local)
 int
 _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op)
 {
-    _PyTraceRef o = _PyTraceExpand_ArgRef(c, TPL_ARG(c->w.tpl, op, 0), _PyTRACE_REP_PTR);
+    _PyJitRef o = _PyTraceExpand_ArgRef(c, TPL_ARG(c->w.tpl, op, 0), _PyJIT_REP_PTR);
     int64_t d, first, n;
     if (failed(c) || span_const(c, op, 1, &d) < 0 || span_const(c, op, 2, &first) < 0 ||
         span_const(c, op, 3, &n) < 0) {
@@ -145,18 +145,18 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op)
         for (int64_t i = 0; i < n; i++) {
             int local;
             int slot = call_operand_slot(c, (int)(first + i), &local);
-            _PyTraceRef r = take_call_operand(c, slot, local);
-            if (r == _PyTRACE_NO_REF) {
+            _PyJitRef r = take_call_operand(c, slot, local);
+            if (r == _PyJIT_NO_REF) {
                 return -1;
             }
-            if (op->aux == _PyTRACE_FIELD_Frame_slots && o == _PyTraceState_PushFrame(c)) {
+            if (op->aux == _PyJIT_FIELD_Frame_slots && o == _PyTraceState_PushFrame(c)) {
                 /* An argument of the callee: a home write (frame_rule) */
                 _PyTraceState_PushArg(c, o, d + i, r);
             }
             else {
                 pending_remove(c, r);
-                emit_node(c, _PyTraceB_obj_InitField(o, _PyTRACE_NO_REF, r, op->aux, d + i),
-                          _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                emit_node(c, _PyJitB_obj_InitField(o, _PyJIT_NO_REF, r, op->aux, d + i),
+                          _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             }
             if (failed(c)) {
                 return -1;
@@ -169,13 +169,13 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op)
                       (long long)first, (long long)(first + n), (int)c->w.opd[op->flags]);
     }
     for (int64_t i = 0; i < n; i++) {
-        _PyTraceRef r = take_slot(c, span_slot(c, op->flags, (int)(first + i)));
-        if (r == _PyTRACE_NO_REF) {
+        _PyJitRef r = take_slot(c, span_slot(c, op->flags, (int)(first + i)));
+        if (r == _PyJIT_NO_REF) {
             return -1;
         }
-        emit_node(c, _PyTraceB_obj_InitField(o, _PyTRACE_NO_REF, r, op->aux, d + i),
-                  _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-        if (_PyTrace_Fields[op->aux].owned) {
+        emit_node(c, _PyJitB_obj_InitField(o, _PyJIT_NO_REF, r, op->aux, d + i),
+                  _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (_PyJit_Fields[op->aux].owned) {
             pending_remove(c, r);
         }
         if (failed(c)) {
@@ -191,18 +191,18 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op)
 int
 _PyTraceExpand_PublishItems(compiler *c, const _PyTraceTplOp *op)
 {
-    _PyTraceRef items = _PyTraceExpand_ArgRef(c, TPL_ARG(c->w.tpl, op, 0), _PyTRACE_REP_PTR);
+    _PyJitRef items = _PyTraceExpand_ArgRef(c, TPL_ARG(c->w.tpl, op, 0), _PyJIT_REP_PTR);
     if (failed(c)) {
         return -1;
     }
     int n = (int)c->w.opd[op->aux];
     for (int i = 0; i < n; i++) {
         int slot = span_slot(c, op->aux, i);
-        _PyTraceRef old = _PyTraceState_ReadSlot(c, slot, 0);
+        _PyJitRef old = _PyTraceState_ReadSlot(c, slot, 0);
         if (failed(c)) {
             return -1;
         }
-        if (!uncounted(c, old) && c->ir->ins[old].own != _PyTRACE_OWN_OWNED) {
+        if (!uncounted(c, old) && c->ir->ins[old].own != _PyJIT_OWN_OWNED) {
             return refuse(c, "a write of a home the trace does not own");
         }
         if (c->w.nitems_old == MAX_PENDING) {
@@ -210,11 +210,11 @@ _PyTraceExpand_PublishItems(compiler *c, const _PyTraceTplOp *op)
         }
         c->w.items_old[c->w.nitems_old++] = old;
         pending_add(c, old);
-        _PyTraceRef item = emit_node(
-            c, _PyTraceB_mem_Load64(items, (int64_t)((size_t)i * sizeof(PyValue))),
-            _PyTRACE_REP_WORD, _PyTRACE_OWN_BORROWED, items, _PyTRACE_NO_SNAP);
-        _PyTraceRef dup = emit_node(c, _PyTraceB_own_Dup(item), _PyTRACE_REP_WORD,
-                                    _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyJitRef item = emit_node(
+            c, _PyJitB_mem_Load64(items, (int64_t)((size_t)i * sizeof(PyValue))),
+            _PyJIT_REP_WORD, _PyJIT_OWN_BORROWED, items, _PyJIT_NO_SNAP);
+        _PyJitRef dup = emit_node(c, _PyJitB_own_Dup(item), _PyJIT_REP_WORD,
+                                    _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
@@ -235,24 +235,24 @@ _PyTraceExpand_MoveHomes(compiler *c, const _PyTraceTplOp *op, int copy)
     for (int i = 0; i < n; i++) {
         int from = span_slot(c, op->flags, i);
         int to = span_slot(c, op->aux, i);
-        _PyTraceRef r = _PyTraceState_ReadSlot(c, from, 0);
+        _PyJitRef r = _PyTraceState_ReadSlot(c, from, 0);
         if (failed(c)) {
             return -1;
         }
         if (copy) {
             if (!uncounted(c, r)) {
-                r = emit_node(c, _PyTraceB_own_Dup(r), _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
-                              _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                r = emit_node(c, _PyJitB_own_Dup(r), _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
+                              _PyJIT_NO_REF, _PyJIT_NO_SNAP);
                 if (failed(c)) {
                     return -1;
                 }
             }
         }
         else {
-            if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+            if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
                 return refuse(c, "a move of a home the trace does not own");
             }
-            _PyTraceState_SetHome(c, from, konst(c, _PyTRACE_REP_WORD, 0));
+            _PyTraceState_SetHome(c, from, konst(c, _PyJIT_REP_WORD, 0));
         }
         _PyTraceState_SetHome(c, to, r);
         c->w.effect = 1;
@@ -268,11 +268,11 @@ _PyTraceExpand_TakeHomes(compiler *c, const _PyTraceTplOp *op)
     int n = (int)c->w.opd[op->aux];
     for (int i = 0; i < n; i++) {
         int slot = span_slot(c, op->aux, i);
-        _PyTraceRef r = _PyTraceState_ReadSlot(c, slot, 0);
+        _PyJitRef r = _PyTraceState_ReadSlot(c, slot, 0);
         if (failed(c)) {
             return -1;
         }
-        if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+        if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
             return refuse(c, "a take of a home the trace does not own");
         }
         if (c->w.nitems_old == MAX_PENDING) {
@@ -280,7 +280,7 @@ _PyTraceExpand_TakeHomes(compiler *c, const _PyTraceTplOp *op)
         }
         c->w.items_old[c->w.nitems_old++] = r;
         pending_add(c, r);
-        _PyTraceState_SetHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
+        _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
         c->w.effect = 1;
     }
     return 0;
@@ -307,7 +307,7 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyTraceTplOp *op)
     const _PyIRWord *head = &c->act.words[c->w.entry->word];
     int kept = op->aux == _PyTRACE_TPL_NO_VALUE ? -1 : (int)c->w.opd[op->aux];
     int operands = _PyIR_CallSlotOperands(head[0]);
-    _PyTraceRef owners[_PyTRACE_MAX_ARGS * 4];
+    _PyJitRef owners[_PyJIT_MAX_ARGS * 4];
     int taken = 0;
     for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {
         _PyIRWord ops = head[w];
@@ -321,15 +321,15 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyTraceTplOp *op)
             if (taken == (int)Py_ARRAY_LENGTH(owners)) {
                 return refuse(c, "a call of more than %d temporaries", taken);
             }
-            _PyTraceRef r = _PyTraceState_ReadSlot(c, slot, 0);
+            _PyJitRef r = _PyTraceState_ReadSlot(c, slot, 0);
             if (failed(c)) {
                 return -1;
             }
-            if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+            if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
                 return refuse(c, "a take of a home the trace does not own");
             }
             pending_add(c, r);
-            _PyTraceState_SetHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
+            _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
             owners[taken++] = r;
         }
     }
@@ -375,7 +375,7 @@ find_publish_block(const _PyTraceTpl *t, int *param_out)
  * capturing owned result z, and emit the finalizer-queue + disturbed-frame
  * guards required after a Python-running call. */
 static int
-after_python_publish_cont(compiler *c, int cont_handler, _PyTraceRef z)
+after_python_publish_cont(compiler *c, int cont_handler, _PyJitRef z)
 {
     const _PyTraceTpl *ct = template_of(cont_handler);
     int param_v = -1;
@@ -393,11 +393,11 @@ after_python_publish_cont(compiler *c, int cont_handler, _PyTraceRef z)
         .op = 0,
         .start = _PyTRACE_CONT_AT,
         .ncase = 0,
-        .payload = _PyTRACE_NO_REF,
-        .out = _PyTRACE_NO_REF,
+        .payload = _PyJIT_NO_REF,
+        .out = _PyJIT_NO_REF,
     };
     _PyTraceContValue cap = {(uint16_t)param_v, z};
-    if (_PyTraceIR_Continue(c->ir, snap, &cont, &cap, 1) < 0) {
+    if (_PyJitIR_Continue(c->ir, snap, &cont, &cap, 1) < 0) {
         return refuse(c, "no memory");
     }
     if (_PyTraceExpand_GuardFinalizersEmpty(c, snap) < 0) {
@@ -420,40 +420,40 @@ guard_no_pending_finalizers_at_next(compiler *c)
 
 /* Obtain an owned (or uncounted) reference to home `dst`'s current value so
  * the caller can overwrite `dst` and close the previous owner. */
-static _PyTraceRef
+static _PyJitRef
 take_old_home(compiler *c, int dst)
 {
-    _PyTraceRef old_dst = _PyTraceState_ReadSlot(c, dst, 0);
+    _PyJitRef old_dst = _PyTraceState_ReadSlot(c, dst, 0);
     if (failed(c)) {
-        return _PyTRACE_NO_REF;
+        return _PyJIT_NO_REF;
     }
-    _PyTraceRef owned = _PyTraceExpand_PromoteHomeOwner(c, dst, old_dst);
-    if (owned != _PyTRACE_NO_REF) {
+    _PyJitRef owned = _PyTraceExpand_PromoteHomeOwner(c, dst, old_dst);
+    if (owned != _PyJIT_NO_REF) {
         return owned;
     }
     if (!failed(c)) {
         (void)refuse(c, "a write of a home the trace does not own");
     }
-    return _PyTRACE_NO_REF;
+    return _PyJIT_NO_REF;
 }
 
 /* Take a temporary operand home for closing after publish. */
 static int
-take_temp_for_close(compiler *c, int slot, _PyTraceRef *to_close, int *nclose,
+take_temp_for_close(compiler *c, int slot, _PyJitRef *to_close, int *nclose,
                     int max_close)
 {
     if (*nclose >= max_close) {
         return refuse(c, "too many temporaries in residual op");
     }
-    _PyTraceRef r = _PyTraceState_ReadSlot(c, slot, 0);
+    _PyJitRef r = _PyTraceState_ReadSlot(c, slot, 0);
     if (failed(c)) {
         return -1;
     }
-    if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+    if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
         return refuse(c, "a take of a home the trace does not own");
     }
     pending_add(c, r);
-    _PyTraceState_SetHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
+    _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
     to_close[(*nclose)++] = r;
     return failed(c) ? -1 : 0;
 }
@@ -461,10 +461,10 @@ take_temp_for_close(compiler *c, int slot, _PyTraceRef *to_close, int *nclose,
 /* Publish `z` into home `dst` after taking its previous owner via
  * take_old_home(), returning that old owner in *old_out (still pending). */
 static int
-publish_dst_home(compiler *c, int dst, _PyTraceRef z, _PyTraceRef *old_out)
+publish_dst_home(compiler *c, int dst, _PyJitRef z, _PyJitRef *old_out)
 {
-    _PyTraceRef old_dst = take_old_home(c, dst);
-    if (old_dst == _PyTRACE_NO_REF) {
+    _PyJitRef old_dst = take_old_home(c, dst);
+    if (old_dst == _PyJIT_NO_REF) {
         return -1;
     }
     pending_remove(c, z);
@@ -483,19 +483,19 @@ _PyTraceExpand_SpanBuild(compiler *c)
     int row_op;
     switch (arm) {
         case ROP_HANDLER_Build_List:
-            row_op = _PyTRACE_OP_obj_BuildList;
+            row_op = _PyJIT_OP_obj_BuildList;
             break;
         case ROP_HANDLER_Build_Map:
-            row_op = _PyTRACE_OP_obj_BuildMap;
+            row_op = _PyJIT_OP_obj_BuildMap;
             break;
         case ROP_HANDLER_Build_Set:
-            row_op = _PyTRACE_OP_obj_BuildSet;
+            row_op = _PyJIT_OP_obj_BuildSet;
             break;
         case ROP_HANDLER_BuildText_Join:
-            row_op = _PyTRACE_OP_obj_JoinText;
+            row_op = _PyJIT_OP_obj_JoinText;
             break;
         case ROP_HANDLER_BuildSlice_Generic:
-            row_op = _PyTRACE_OP_obj_SliceFromParts;
+            row_op = _PyJIT_OP_obj_SliceFromParts;
             break;
         default:
             return refuse(c, "unsupported span build arm %d", arm);
@@ -507,27 +507,27 @@ _PyTraceExpand_SpanBuild(compiler *c)
         return refuse(c, "a value span of %d items exceeds %d", n, MAX_GATHER_SPAN);
     }
     c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
-    _PyTraceRef vals_ptr;
+    _PyJitRef vals_ptr;
     if (n == 0) {
-        vals_ptr = konst(c, _PyTRACE_REP_PTR, 0);
+        vals_ptr = konst(c, _PyJIT_REP_PTR, 0);
     }
     else {
-        vals_ptr = emit_node(c, _PyTraceB_trace_Slot((uint16_t)(n * sizeof(PyValue))),
-                             _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                             _PyTRACE_NO_SNAP);
+        vals_ptr = emit_node(c, _PyJitB_trace_Slot((uint16_t)(n * sizeof(PyValue))),
+                             _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+                             _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
         for (int i = 0; i < n; i++) {
             int slot = _PyIR_SpanElement(head, arm, i);
-            _PyTraceRef r = take_slot(c, slot);
-            if (r == _PyTRACE_NO_REF) {
+            _PyJitRef r = take_slot(c, slot);
+            if (r == _PyJIT_NO_REF) {
                 return -1;
             }
-            emit_node(c, _PyTraceB_mem_Store64(vals_ptr, r,
+            emit_node(c, _PyJitB_mem_Store64(vals_ptr, r,
                                                (int64_t)((size_t)i * sizeof(PyValue))),
-                      _PyTRACE_REP_NONE, _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF,
-                      _PyTRACE_NO_SNAP);
+                      _PyJIT_REP_NONE, _PyJIT_OWN_OWNED, _PyJIT_NO_REF,
+                      _PyJIT_NO_SNAP);
             pending_remove(c, r);
             if (failed(c)) {
                 return -1;
@@ -540,7 +540,7 @@ _PyTraceExpand_SpanBuild(compiler *c)
     if (failed(c)) {
         return -1;
     }
-    _PyTraceRef args[2] = {vals_ptr, konst(c, _PyTRACE_REP_SIZE, (int64_t)n)};
+    _PyJitRef args[2] = {vals_ptr, konst(c, _PyJIT_REP_SIZE, (int64_t)n)};
     if (failed(c) || _PyTraceState_BeforeCall(c, row_op, args, 2) < 0) {
         return -1;
     }
@@ -548,19 +548,19 @@ _PyTraceExpand_SpanBuild(compiler *c)
     if (failed(c)) {
         return -1;
     }
-    _PyTraceRef z = emit(c, row_op, _PyTRACE_REP_NONE, _PyTRACE_OWN_OWNED,
-                         _PyTRACE_NO_REF, err_snap, 0, 0, args, 2);
+    _PyJitRef z = emit(c, row_op, _PyJIT_REP_NONE, _PyJIT_OWN_OWNED,
+                         _PyJIT_NO_REF, err_snap, 0, 0, args, 2);
     if (failed(c)) {
         return -1;
     }
     pending_add(c, z);
     c->w.effect = 1;
-    if (reentry(row_op) == _PyTRACE_REENTRY_PYTHON) {
+    if (reentry(row_op) == _PyJIT_REENTRY_PYTHON) {
         if (after_python_publish_cont(c, ROP_HANDLER_Build_Tuple, z) < 0) {
             return -1;
         }
     }
-    _PyTraceRef old_dst;
+    _PyJitRef old_dst;
     if (publish_dst_home(c, dst, z, &old_dst) < 0) {
         return -1;
     }
@@ -568,7 +568,7 @@ _PyTraceExpand_SpanBuild(compiler *c)
     if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
         return -1;
     }
-    if (reentry(row_op) == _PyTRACE_REENTRY_DRAINS) {
+    if (reentry(row_op) == _PyJIT_REENTRY_DRAINS) {
         if (guard_no_pending_finalizers_at_next(c) < 0) {
             return -1;
         }
@@ -588,62 +588,62 @@ _PyTraceExpand_ResidualOp(compiler *c)
     c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
 
     /* Guard C stack room before entering a residual call */
-    _PyTraceRef ok = emit_node(c, _PyTraceB_trace_CStackOk(), _PyTRACE_REP_BOOL, 0,
-                               _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(), _PyJIT_REP_BOOL, 0,
+                               _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
         return -1;
     }
 
     int row_op, cont_handler;
-    _PyTraceRef args[5];
+    _PyJitRef args[5];
     int nargs = 0;
     if (family == ROP_FAMILY_CallEx) {
-        row_op = _PyTRACE_OP_call_NativeExDirect;
+        row_op = _PyJIT_OP_call_NativeExDirect;
         cont_handler = ROP_HANDLER_Call_BuiltinO;
-        _PyTraceRef fn_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
+        _PyJitRef fn_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
         if (failed(c)) {
             return -1;
         }
         args[0] = c->thread;
         args[1] = c->act.frame;
         args[2] = fn_v;
-        args[3] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
+        args[3] = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head);
         nargs = 4;
     }
     else if (family == ROP_FAMILY_GetAttr) {
-        row_op = _PyTRACE_OP_call_ResidualGetAttr;
+        row_op = _PyJIT_OP_call_ResidualGetAttr;
         cont_handler = ROP_HANDLER_GetAttr_GetSet;
-        _PyTraceRef obj_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
+        _PyJitRef obj_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
         if (failed(c)) {
             return -1;
         }
         args[0] = c->act.frame;
         args[1] = obj_v;
-        args[2] = konst(c, _PyTRACE_REP_PTR,
+        args[2] = konst(c, _PyJIT_REP_PTR,
                         (int64_t)(uintptr_t)_PyTrace_NameAt(c->act.code, IR_C(w0)));
-        args[3] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
+        args[3] = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head);
         nargs = 4;
     }
     else if (family == ROP_FAMILY_GetItem) {
-        row_op = _PyTRACE_OP_call_ResidualGetItem;
+        row_op = _PyJIT_OP_call_ResidualGetItem;
         cont_handler = ROP_HANDLER_GetItem_ListSlice;
-        _PyTraceRef obj_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
-        _PyTraceRef key_v = _PyTraceState_ReadSlot(c, (int)IR_C(w0), 0);
+        _PyJitRef obj_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
+        _PyJitRef key_v = _PyTraceState_ReadSlot(c, (int)IR_C(w0), 0);
         if (failed(c)) {
             return -1;
         }
         args[0] = c->act.frame;
         args[1] = obj_v;
         args[2] = key_v;
-        args[3] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
+        args[3] = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head);
         nargs = 4;
     }
     else if (family == ROP_FAMILY_Binary || family == ROP_FAMILY_Add) {
-        row_op = _PyTRACE_OP_call_ResidualBinary;
+        row_op = _PyJIT_OP_call_ResidualBinary;
         cont_handler = family == ROP_FAMILY_Add ? ROP_HANDLER_Add_Extended
                                                 : ROP_HANDLER_Binary_Extended;
-        _PyTraceRef lhs_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
-        _PyTraceRef rhs_v = _PyTraceState_ReadSlot(c, (int)IR_C(w0), 0);
+        _PyJitRef lhs_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
+        _PyJitRef rhs_v = _PyTraceState_ReadSlot(c, (int)IR_C(w0), 0);
         if (failed(c)) {
             return -1;
         }
@@ -652,8 +652,8 @@ _PyTraceExpand_ResidualOp(compiler *c)
         args[0] = c->act.frame;
         args[1] = lhs_v;
         args[2] = rhs_v;
-        args[3] = konst(c, _PyTRACE_REP_I64, binop);
-        args[4] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
+        args[3] = konst(c, _PyJIT_REP_I64, binop);
+        args[4] = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head);
         nargs = 5;
     }
     else {
@@ -673,8 +673,8 @@ _PyTraceExpand_ResidualOp(compiler *c)
     if (failed(c)) {
         return -1;
     }
-    _PyTraceRef z = emit(c, row_op, _PyTRACE_REP_NONE, _PyTRACE_OWN_OWNED,
-                         _PyTRACE_NO_REF, err_snap, 0, 0, args, nargs);
+    _PyJitRef z = emit(c, row_op, _PyJIT_REP_NONE, _PyJIT_OWN_OWNED,
+                         _PyJIT_NO_REF, err_snap, 0, 0, args, nargs);
     if (failed(c)) {
         return -1;
     }
@@ -685,10 +685,10 @@ _PyTraceExpand_ResidualOp(compiler *c)
     }
     /* Now undisturbed & no finalizers pending: publish {dst = z} and retire
      * spent temporaries + old dst in trace SSA. */
-    _PyTraceRef to_close[_PyTRACE_MAX_ARGS * 4 + 3];
+    _PyJitRef to_close[_PyJIT_MAX_ARGS * 4 + 3];
     int nclose = 0;
     int max_close = (int)Py_ARRAY_LENGTH(to_close) - 1;
-    _PyTraceRef old_dst;
+    _PyJitRef old_dst;
     if (publish_dst_home(c, dst, z, &old_dst) < 0) {
         return -1;
     }
@@ -886,8 +886,8 @@ _PyTraceExpand_CanPolyAttr(compiler *c)
     return snapshot_poly_attr(c, &snap);
 }
 
-static _PyTraceRef
-emit_poly_select_i64(compiler *c, const _PyTraceRef *match, const int64_t *vals,
+static _PyJitRef
+emit_poly_select_i64(compiler *c, const _PyJitRef *match, const int64_t *vals,
                      int nrows)
 {
     int all_same = 1;
@@ -898,38 +898,38 @@ emit_poly_select_i64(compiler *c, const _PyTraceRef *match, const int64_t *vals,
         }
     }
     if (all_same) {
-        return konst(c, _PyTRACE_REP_I64, vals[0]);
+        return konst(c, _PyJIT_REP_I64, vals[0]);
     }
-    _PyTraceRef zero = konst(c, _PyTRACE_REP_I64, 0);
-    _PyTraceRef acc = _PyTRACE_NO_REF;
+    _PyJitRef zero = konst(c, _PyJIT_REP_I64, 0);
+    _PyJitRef acc = _PyJIT_NO_REF;
     for (int i = 0; i < nrows; i++) {
-        _PyTraceRef mask = emit_node(c, _PyTraceB_arith_Sub(zero, match[i]),
-                                     _PyTRACE_REP_I64, _PyTRACE_OWN_NONE,
-                                     _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-        _PyTraceRef term = emit_node(
-            c, _PyTraceB_arith_And(mask, konst(c, _PyTRACE_REP_I64, vals[i])),
-            _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-            _PyTRACE_NO_SNAP);
+        _PyJitRef mask = emit_node(c, _PyJitB_arith_Sub(zero, match[i]),
+                                     _PyJIT_REP_I64, _PyJIT_OWN_NONE,
+                                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef term = emit_node(
+            c, _PyJitB_arith_And(mask, konst(c, _PyJIT_REP_I64, vals[i])),
+            _PyJIT_REP_I64, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+            _PyJIT_NO_SNAP);
         if (i == 0) {
             acc = term;
         }
         else {
-            acc = emit_node(c, _PyTraceB_arith_Or(acc, term),
-                            _PyTRACE_REP_I64, _PyTRACE_OWN_NONE,
-                            _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            acc = emit_node(c, _PyJitB_arith_Or(acc, term),
+                            _PyJIT_REP_I64, _PyJIT_OWN_NONE,
+                            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         }
     }
     return acc;
 }
 
-static _PyTraceRef
-emit_poly_select_word(compiler *c, const _PyTraceRef *match, _PyTraceRef hit,
-                      const uint64_t *vals, int nrows, _PyTraceRef keeper)
+static _PyJitRef
+emit_poly_select_word(compiler *c, const _PyJitRef *match, _PyJitRef hit,
+                      const uint64_t *vals, int nrows, _PyJitRef keeper)
 {
     /* Use konst(WORD, 0) as the LHS of arith.Sub so every mask/term inherits
-     * _PyTRACE_REP_WORD through _PyTraceIR_DeclaredRep without ever tagging
+     * _PyJIT_REP_WORD through _PyJitIR_DeclaredRep without ever tagging
      * a counted class_value pointer as a WORD constant. */
-    _PyTraceRef zero_w = konst(c, _PyTRACE_REP_WORD, 0);
+    _PyJitRef zero_w = konst(c, _PyJIT_REP_WORD, 0);
     int all_same = 1;
     for (int i = 1; i < nrows; i++) {
         if (vals[i] != vals[0]) {
@@ -938,30 +938,30 @@ emit_poly_select_word(compiler *c, const _PyTraceRef *match, _PyTraceRef hit,
         }
     }
     if (all_same) {
-        _PyTraceRef mask = emit_node(c, _PyTraceB_arith_Sub(zero_w, hit),
-                                     _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED,
-                                     _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyJitRef mask = emit_node(c, _PyJitB_arith_Sub(zero_w, hit),
+                                     _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED,
+                                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         return emit_node(
-            c, _PyTraceB_arith_And(mask, konst(c, _PyTRACE_REP_I64, (int64_t)vals[0])),
-            _PyTRACE_REP_WORD, _PyTRACE_OWN_BORROWED, keeper, _PyTRACE_NO_SNAP);
+            c, _PyJitB_arith_And(mask, konst(c, _PyJIT_REP_I64, (int64_t)vals[0])),
+            _PyJIT_REP_WORD, _PyJIT_OWN_BORROWED, keeper, _PyJIT_NO_SNAP);
     }
-    _PyTraceRef acc = _PyTRACE_NO_REF;
+    _PyJitRef acc = _PyJIT_NO_REF;
     for (int i = 0; i < nrows; i++) {
-        _PyTraceRef mask = emit_node(c, _PyTraceB_arith_Sub(zero_w, match[i]),
-                                     _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED,
-                                     _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-        _PyTraceRef term = emit_node(
-            c, _PyTraceB_arith_And(mask, konst(c, _PyTRACE_REP_I64, (int64_t)vals[i])),
-            _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED, _PyTRACE_NO_REF,
-            _PyTRACE_NO_SNAP);
+        _PyJitRef mask = emit_node(c, _PyJitB_arith_Sub(zero_w, match[i]),
+                                     _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED,
+                                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef term = emit_node(
+            c, _PyJitB_arith_And(mask, konst(c, _PyJIT_REP_I64, (int64_t)vals[i])),
+            _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED, _PyJIT_NO_REF,
+            _PyJIT_NO_SNAP);
         if (i == 0) {
             acc = term;
         }
         else {
-            uint8_t own = (i == nrows - 1) ? _PyTRACE_OWN_BORROWED : _PyTRACE_OWN_UNCOUNTED;
-            _PyTraceRef keep = (i == nrows - 1) ? keeper : _PyTRACE_NO_REF;
-            acc = emit_node(c, _PyTraceB_arith_Or(acc, term),
-                            _PyTRACE_REP_WORD, own, keep, _PyTRACE_NO_SNAP);
+            uint8_t own = (i == nrows - 1) ? _PyJIT_OWN_BORROWED : _PyJIT_OWN_UNCOUNTED;
+            _PyJitRef keep = (i == nrows - 1) ? keeper : _PyJIT_NO_REF;
+            acc = emit_node(c, _PyJitB_arith_Or(acc, term),
+                            _PyJIT_REP_WORD, own, keep, _PyJIT_NO_SNAP);
         }
     }
     return acc;
@@ -983,40 +983,40 @@ _PyTraceExpand_PolyAttr(compiler *c)
 
     c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
 
-    _PyTraceRef obj_v = _PyTraceState_ReadSlot(c, obj_slot, 0);
+    _PyJitRef obj_v = _PyTraceState_ReadSlot(c, obj_slot, 0);
     if (failed(c) ||
         _PyTraceExpand_KindGuard(c, obj_v, _PyTRACE_KIND_OBJECT,
                                  c->w.entry->word) < 0)
     {
         return -1;
     }
-    _PyTraceRef o = emit_node(c, _PyTraceB_val_AsObject(obj_v),
-                              _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE,
-                              _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef tp = emit_node(
-        c, _PyTraceB_obj_LoadField(o, _PyTRACE_NO_REF, _PyTRACE_FIELD_Object_type, -1),
-        _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef ver = emit_node(
-        c, _PyTraceB_obj_LoadField(tp, _PyTRACE_NO_REF, _PyTRACE_FIELD_Type_version, -1),
-        _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyJitRef o = emit_node(c, _PyJitB_val_AsObject(obj_v),
+                              _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
+                              _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef tp = emit_node(
+        c, _PyJitB_obj_LoadField(o, _PyJIT_NO_REF, _PyJIT_FIELD_Object_type, -1),
+        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef ver = emit_node(
+        c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF, _PyJIT_FIELD_Type_version, -1),
+        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c)) {
         return -1;
     }
     uint8_t vrep = c->ir->ins[ver].rep;
-    _PyTraceRef match[FB_POLY_SIZE];
-    _PyTraceRef hit = _PyTRACE_NO_REF;
+    _PyJitRef match[FB_POLY_SIZE];
+    _PyJitRef hit = _PyJIT_NO_REF;
     for (int i = 0; i < snap.nrows; i++) {
         match[i] = emit_node(
-            c, _PyTraceB_arith_Eq(ver, konst(c, vrep, (int64_t)snap.tv[i])),
-            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-            _PyTRACE_NO_SNAP);
+            c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)snap.tv[i])),
+            _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+            _PyJIT_NO_SNAP);
         if (i == 0) {
             hit = match[i];
         }
         else {
-            hit = emit_node(c, _PyTraceB_arith_Or(hit, match[i]),
-                            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE,
-                            _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            hit = emit_node(c, _PyJitB_arith_Or(hit, match[i]),
+                            _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+                            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         }
     }
     if (failed(c) || _PyTraceExpand_GuardWith(c, hit, 1, 0) < 0) {
@@ -1025,49 +1025,49 @@ _PyTraceExpand_PolyAttr(compiler *c)
 
     if (snap.kind == POLY_KIND_METHOD) {
         if (snap.all_values_layout) {
-            _PyTraceRef bsize = emit_node(
-                c, _PyTraceB_obj_LoadField(tp, _PyTRACE_NO_REF,
-                                           _PyTRACE_FIELD_Type_basicsize, -1),
-                _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                _PyTRACE_NO_SNAP);
-            _PyTraceRef iv = emit_node(
-                c, _PyTraceB_obj_AddressAt(o, bsize),
-                _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                _PyTRACE_NO_SNAP);
-            _PyTraceRef valid = emit_node(
-                c, _PyTraceB_obj_LoadField(iv, _PyTRACE_NO_REF,
-                                           _PyTRACE_FIELD_InlineValues_valid, -1),
-                _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                _PyTRACE_NO_SNAP);
+            _PyJitRef bsize = emit_node(
+                c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
+                                           _PyJIT_FIELD_Type_basicsize, -1),
+                _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+                _PyJIT_NO_SNAP);
+            _PyJitRef iv = emit_node(
+                c, _PyJitB_obj_AddressAt(o, bsize),
+                _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+                _PyJIT_NO_SNAP);
+            _PyJitRef valid = emit_node(
+                c, _PyJitB_obj_LoadField(iv, _PyJIT_NO_REF,
+                                           _PyJIT_FIELD_InlineValues_valid, -1),
+                _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+                _PyJIT_NO_SNAP);
             if (failed(c)) {
                 return -1;
             }
-            _PyTraceRef ok = emit_node(
-                c, _PyTraceB_arith_Ne(valid, konst(c, c->ir->ins[valid].rep, 0)),
-                _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                _PyTRACE_NO_SNAP);
+            _PyJitRef ok = emit_node(
+                c, _PyJitB_arith_Ne(valid, konst(c, c->ir->ins[valid].rep, 0)),
+                _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+                _PyJIT_NO_SNAP);
             if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
                 return -1;
             }
         }
-        _PyTraceRef cached = emit_poly_select_word(
+        _PyJitRef cached = emit_poly_select_word(
             c, match, hit, snap.class_value, snap.nrows, obj_v);
-        _PyTraceRef method = emit_node(
-            c, _PyTraceB_own_Dup(cached), _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
-            _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyJitRef method = emit_node(
+            c, _PyJitB_own_Dup(cached), _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
+            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
         pending_add(c, method);
-        _PyTraceRef receiver;
+        _PyJitRef receiver;
         if (obj_is_local) {
             if (uncounted(c, obj_v)) {
                 receiver = obj_v;
             }
             else {
                 receiver = emit_node(
-                    c, _PyTraceB_own_Dup(obj_v), _PyTRACE_REP_WORD,
-                    _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                    c, _PyJitB_own_Dup(obj_v), _PyJIT_REP_WORD,
+                    _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
                 if (failed(c)) {
                     return -1;
                 }
@@ -1075,17 +1075,17 @@ _PyTraceExpand_PolyAttr(compiler *c)
             pending_add(c, receiver);
         }
         else {
-            if (!uncounted(c, obj_v) && c->ir->ins[obj_v].own != _PyTRACE_OWN_OWNED) {
+            if (!uncounted(c, obj_v) && c->ir->ins[obj_v].own != _PyJIT_OWN_OWNED) {
                 return refuse(c, "a take of a home the trace does not own");
             }
             receiver = obj_v;
             pending_add(c, receiver);
-            _PyTraceState_SetHome(c, obj_slot, konst(c, _PyTRACE_REP_WORD, 0));
+            _PyTraceState_SetHome(c, obj_slot, konst(c, _PyJIT_REP_WORD, 0));
         }
         c->w.effect = 1;
         int callable_slot = (int)IR_A(w0);
         int self_dst_slot = (int)IR_B(w0);
-        _PyTraceRef old_callable, old_self_dst;
+        _PyJitRef old_callable, old_self_dst;
         if (publish_dst_home(c, callable_slot, method, &old_callable) < 0 ||
             publish_dst_home(c, self_dst_slot, receiver, &old_self_dst) < 0)
         {
@@ -1101,45 +1101,45 @@ _PyTraceExpand_PolyAttr(compiler *c)
     }
 
     /* GetAttr.PolyShape[_TL] / GetAttr.PolyInstance[_TL] */
-    _PyTraceRef bsize = emit_node(
-        c, _PyTraceB_obj_LoadField(tp, _PyTRACE_NO_REF,
-                                   _PyTRACE_FIELD_Type_basicsize, -1),
-        _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef iv = emit_node(
-        c, _PyTraceB_obj_AddressAt(o, bsize),
-        _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyJitRef bsize = emit_node(
+        c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
+                                   _PyJIT_FIELD_Type_basicsize, -1),
+        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef iv = emit_node(
+        c, _PyJitB_obj_AddressAt(o, bsize),
+        _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (snap.kind == POLY_KIND_SHAPE) {
-        _PyTraceRef shape = emit_node(
-            c, _PyTraceB_obj_LoadField(iv, _PyTRACE_NO_REF,
-                                       _PyTRACE_FIELD_InlineValues_shape, -1),
-            _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-            _PyTRACE_NO_SNAP);
+        _PyJitRef shape = emit_node(
+            c, _PyJitB_obj_LoadField(iv, _PyJIT_NO_REF,
+                                       _PyJIT_FIELD_InlineValues_shape, -1),
+            _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+            _PyJIT_NO_SNAP);
         int64_t aux_vals[FB_POLY_SIZE];
         for (int i = 0; i < snap.nrows; i++) {
             aux_vals[i] = (int64_t)snap.aux[i];
         }
-        _PyTraceRef want_shape = emit_poly_select_i64(c, match, aux_vals, snap.nrows);
-        _PyTraceRef shape_ok = emit_node(
-            c, _PyTraceB_arith_Eq(shape, want_shape),
-            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-            _PyTRACE_NO_SNAP);
+        _PyJitRef want_shape = emit_poly_select_i64(c, match, aux_vals, snap.nrows);
+        _PyJitRef shape_ok = emit_node(
+            c, _PyJitB_arith_Eq(shape, want_shape),
+            _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+            _PyJIT_NO_SNAP);
         if (failed(c) || _PyTraceExpand_GuardWith(c, shape_ok, 1, 0) < 0) {
             return -1;
         }
     }
     else {
-        _PyTraceRef valid = emit_node(
-            c, _PyTraceB_obj_LoadField(iv, _PyTRACE_NO_REF,
-                                       _PyTRACE_FIELD_InlineValues_valid, -1),
-            _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-            _PyTRACE_NO_SNAP);
+        _PyJitRef valid = emit_node(
+            c, _PyJitB_obj_LoadField(iv, _PyJIT_NO_REF,
+                                       _PyJIT_FIELD_InlineValues_valid, -1),
+            _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+            _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
-        _PyTraceRef valid_ok = emit_node(
-            c, _PyTraceB_arith_Ne(valid, konst(c, c->ir->ins[valid].rep, 0)),
-            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-            _PyTRACE_NO_SNAP);
+        _PyJitRef valid_ok = emit_node(
+            c, _PyJitB_arith_Ne(valid, konst(c, c->ir->ins[valid].rep, 0)),
+            _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+            _PyJIT_NO_SNAP);
         if (failed(c) || _PyTraceExpand_GuardWith(c, valid_ok, 1, 0) < 0) {
             return -1;
         }
@@ -1148,37 +1148,37 @@ _PyTraceExpand_PolyAttr(compiler *c)
     for (int i = 0; i < snap.nrows; i++) {
         offs[i] = (int64_t)snap.index[i] - (int64_t)offsetof(PyDictValues, values);
     }
-    _PyTraceRef slot_off = emit_poly_select_i64(c, match, offs, snap.nrows);
-    _PyTraceRef slot_ptr = emit_node(
-        c, _PyTraceB_obj_AddressAt(o, slot_off),
-        _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef val = emit_node(
-        c, _PyTraceB_obj_LoadField(slot_ptr, _PyTRACE_NO_REF,
-                                   _PyTRACE_FIELD_InlineValues_values, 0),
-        _PyTRACE_REP_WORD, _PyTRACE_OWN_BORROWED, obj_v, _PyTRACE_NO_SNAP);
+    _PyJitRef slot_off = emit_poly_select_i64(c, match, offs, snap.nrows);
+    _PyJitRef slot_ptr = emit_node(
+        c, _PyJitB_obj_AddressAt(o, slot_off),
+        _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef val = emit_node(
+        c, _PyJitB_obj_LoadField(slot_ptr, _PyJIT_NO_REF,
+                                   _PyJIT_FIELD_InlineValues_values, 0),
+        _PyJIT_REP_WORD, _PyJIT_OWN_BORROWED, obj_v, _PyJIT_NO_SNAP);
     if (snap.kind == POLY_KIND_INSTANCE) {
-        _PyTraceRef present = emit_node(
-            c, _PyTraceB_val_Present(val),
-            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-            _PyTRACE_NO_SNAP);
+        _PyJitRef present = emit_node(
+            c, _PyJitB_val_Present(val),
+            _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+            _PyJIT_NO_SNAP);
         if (failed(c) || _PyTraceExpand_GuardWith(c, present, 1, 0) < 0) {
             return -1;
         }
     }
-    _PyTraceRef res = emit_node(
-        c, _PyTraceB_own_Dup(val), _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
-        _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyJitRef res = emit_node(
+        c, _PyJitB_own_Dup(val), _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
+        _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c)) {
         return -1;
     }
     pending_add(c, res);
     c->w.effect = 1;
     int dst = (int)IR_A(w0);
-    _PyTraceRef old_dst;
+    _PyJitRef old_dst;
     if (publish_dst_home(c, dst, res, &old_dst) < 0) {
         return -1;
     }
-    _PyTraceRef to_close[1];
+    _PyJitRef to_close[1];
     int nclose = 0;
     if (!obj_is_local && obj_slot != dst &&
         take_temp_for_close(c, obj_slot, to_close, &nclose, 1) < 0)

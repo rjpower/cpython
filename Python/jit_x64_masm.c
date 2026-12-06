@@ -1,6 +1,6 @@
 /* Layer C: Shared x86-64 MacroAssembler & runtime patching hooks
  * (Python/jit_x64_masm.h, Include/internal/pycore_jit_asm.h,
- * Include/internal/pycore_trace_target.h).
+ * Include/internal/pycore_jit_target.h).
  *
  * Tier-agnostic x86-64 code generation primitives (prologue, epilogue,
  * stack probing with lockstep DWARF CFI, caller-saved register spill/restore)
@@ -9,7 +9,7 @@
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
 #include "pycore_jit_memory.h"
-#include "pycore_trace_target.h"
+#include "pycore_jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED
 

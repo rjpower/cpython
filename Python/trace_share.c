@@ -7,14 +7,14 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace_pass.h"
+#include "pycore_jit_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
 /* A release of a value that a pass replaced is a count the trace no longer
  * takes (the commit drops it) */
 static int
-keeps_release(const _PyTracePass *p, _PyTraceRef v)
+keeps_release(const _PyTracePass *p, _PyJitRef v)
 {
     return _PyTraceRw_Resolve(p, v) == v;
 }
@@ -22,7 +22,7 @@ keeps_release(const _PyTracePass *p, _PyTraceRef v)
 static int
 same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
 {
-    const _PyTraceIR *ir = p->ir;
+    const _PyJitIR *ir = p->ir;
     const _PyTraceSnap *s = &ir->snaps[x], *t = &ir->snaps[y];
     if (s->kind != t->kind || s->word != t->word || s->raise_entry != t->raise_entry ||
         s->nhomes != t->nhomes || s->nframes != t->nframes ||
@@ -68,14 +68,14 @@ same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
 int
 _PyTracePass_Share(_PyTracePass *p)
 {
-    const _PyTraceIR *ir = p->ir;
-    uint16_t last = _PyTRACE_NO_SNAP;
+    const _PyJitIR *ir = p->ir;
+    uint16_t last = _PyJIT_NO_SNAP;
     _PyTracePass_ForIns(p, k) {
         uint16_t snap = ir->ins[k].snap;
-        if (p->erased[k] || snap == _PyTRACE_NO_SNAP) {
+        if (p->erased[k] || snap == _PyJIT_NO_SNAP) {
             continue;
         }
-        if (last != _PyTRACE_NO_SNAP && snap != last && same_snapshot(p, last, snap)) {
+        if (last != _PyJIT_NO_SNAP && snap != last && same_snapshot(p, last, snap)) {
             _PyTraceRw_ShareSnap(p, k, last);
             p->stats->snaps_shared++;
             continue;

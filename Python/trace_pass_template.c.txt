@@ -11,7 +11,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace_pass.h"
+#include "pycore_jit_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -24,22 +24,22 @@
 int
 _PyTracePass_NAME(_PyTracePass *p)
 {
-    const _PyTraceIR *ir = p->ir;
+    const _PyJitIR *ir = p->ir;
     /* The analyses the registry row lists in `requires`, built on first
      * request; NULL on memory failure.  They stay valid for the whole pass:
      * the trace does not change until the driver commits. */
-    const _PyTraceFacts *facts = _PyTracePass_Facts(p);
+    const _PyJitFacts *facts = _PyTracePass_Facts(p);
     if (facts == NULL) {
         return -1;
     }
     _PyTracePass_ForIns(p, k) {
-        const _PyTraceIns *ins = &ir->ins[k];
+        const _PyJitIns *ins = &ir->ins[k];
         if (_PyTraceRw_Erased(p, k)) {
             continue;
         }
         /* Decide from the op table's row, not the op's name */
-        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-        if (info->effects & ~_PyTRACE_EFFECT_reads) {
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        if (info->effects & ~_PyJIT_EFFECT_reads) {
             continue;
         }
         /* Every value k holds, its snapshot's included */
@@ -47,11 +47,11 @@ _PyTracePass_NAME(_PyTracePass *p)
         _PyTraceUse u;
         _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
         while (_PyTraceUses_Next(&it, &u)) {
-            _PyTraceRef v = _PyTraceRw_Resolve(p, u.value);
+            _PyJitRef v = _PyTraceRw_Resolve(p, u.value);
             (void)v;
         }
         /* Edits go to side tables and take effect at the commit:
-         *   _PyTraceRw_Replace(p, (_PyTraceRef)k, earlier);
+         *   _PyTraceRw_Replace(p, (_PyJitRef)k, earlier);
          *   _PyTraceRw_Erase(p, k);
          *   _PyTraceRw_InsertBefore(p, k, &proto, args);
          * Count each in the pass's fields of _PyTraceOptStats. */

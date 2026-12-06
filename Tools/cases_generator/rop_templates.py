@@ -733,7 +733,7 @@ class Builder:
                     consume |= 1 << len(ops)
                 if rop_check.is_args(p.type):
                     # The call's head: the row reads the homes it names
-                    # through the frame (_PyTraceOpInfo.frame_args)
+                    # through the frame (_PyJitOpInfo.frame_args)
                     ops.append((Arg.SITE, 0))
                 elif frame_args and self.is_home(a):
                     # The callable of an extern that spends its home
@@ -1591,7 +1591,7 @@ def type_tested(tpl: Template, v: int, defs: dict[int, Op], root: dict[int, int]
         (k0, a), (k1, c) = op.args[0], op.args[1]
         field = defs.get(a) if k0 is Arg.VALUE else None
         const = defs.get(c) if k1 is Arg.VALUE else None
-        if (field is None or field.op != load or field.aux != "_PyTRACE_FIELD_Object_type"
+        if (field is None or field.op != load or field.aux != "_PyJIT_FIELD_Object_type"
                 or const is None or const.code is not Code.CONST
                 or field.args[0][0] is not Arg.VALUE
                 or root.get(field.args[0][1]) not in inp.logged):
@@ -1905,11 +1905,11 @@ TYPES = """\
  * args, edges, blocks, params, values, operands, locs, candidates and
  * admits are relative to the template's first of each. */
 typedef struct {
-    uint16_t op;            // _PyTraceOpId of OP and CASES
+    uint16_t op;            // _PyJitOpId of OP and CASES
     uint8_t code;           // _PyTRACE_TPL_*
     uint8_t nargs;
     uint16_t flags;         // CASES: its edges; EXIT other: the string naming it
-    uint8_t rep;            // _PyTraceRep of dst
+    uint8_t rep;            // _PyJitRep of dst
     uint8_t consume;        // OP, CASES: the operands whose owner the op takes
     uint16_t dst;           // the value defined, or _PyTRACE_TPL_NO_VALUE
     uint16_t args;
@@ -1956,7 +1956,7 @@ typedef struct {
     uint8_t prior;
 } _PyTraceTplOperand;
 
-/* A value of a template (_PyTrace_TplValues): its _PyTraceRep, whether it is an
+/* A value of a template (_PyTrace_TplValues): its _PyJitRep, whether it is an
  * owner, and the _PyTraceKind its row ensures */
 #define _PyTRACE_TPLV_REP(v) ((v) & 15)
 #define _PyTRACE_TPLV_OWNED(v) (((v) >> 4) & 1)
@@ -2051,11 +2051,11 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                 first = len(args) - head["args"]
                 args.extend(op.args)
                 ops.append(f"{{{op.op or 0}, {int(op.code)}, {len(op.args)}, {op.flags}, "
-                           f"_PyTRACE_REP_{op.rep}, {op.consume}, {op.dst}, {first}, "
+                           f"_PyJIT_REP_{op.rep}, {op.consume}, {op.dst}, {first}, "
                            f"{op.aux}, {op.loc}}}")
             blocks.append(f"{{{first_op}, {len(b.ops)}, {first_param}, {len(b.params)}}}")
         for rep, owned, kind in zip(t.reps, t.owned, t.kinds):
-            values.append(f"_PyTRACE_REP_{rep} | {owned << 4} | {kind << 5}")
+            values.append(f"_PyJIT_REP_{rep} | {owned << 4} | {kind << 5}")
         for o in t.operands:
             operands.append(f"{{_PyTRACE_TPLOPD_{o.kind}, {o.position}, {o.offset}, {o.bits}, "
                             f"{o.part}, {o.local}, {o.flag}, {o.nhead}, {o.fixed}, "
@@ -2193,7 +2193,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
 
 # The row of the block that runs a call of any callable as a nested
 # activation: a residual call (trace_reduce.c) starts there
-RESIDUAL_ROW = "_PyTRACE_OP_call_Native"
+RESIDUAL_ROW = "_PyJIT_OP_call_Native"
 
 
 def walked_template(t: Template) -> bool:

@@ -33,7 +33,7 @@ _PyJitAsm_Grow(_PyJitAsm *a, void **items, int *cap, int len, size_t size)
         return 0;
     }
     int want = *cap ? *cap * 2 : 32;
-    void *more = _PyTraceZone_Grow(a->zone, *items, (size_t)*cap * size,
+    void *more = _PyJitZone_Grow(a->zone, *items, (size_t)*cap * size,
                                    (size_t)want * size);
     if (more == NULL) {
         _PyJitAsm_Error(a, "out of memory");
@@ -48,7 +48,7 @@ void
 _PyJitAsm_GrowCode(_PyJitAsm *a)
 {
     uint32_t want = a->cap ? a->cap * 2 : 4096;
-    uint8_t *more = _PyTraceZone_Grow(a->zone, a->code, a->cap, want);
+    uint8_t *more = _PyJitZone_Grow(a->zone, a->code, a->cap, want);
     if (more == NULL) {
         _PyJitAsm_Error(a, "out of memory");
         a->len = 0;

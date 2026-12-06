@@ -29,9 +29,9 @@
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_rop_metadata.h"  // _PyRop_ArmLog
 #include "pycore_trace.h"
-#include "pycore_trace_ir.h"       // _PyTraceIR
-#include "pycore_trace_pass.h"     // _PyTraceFold_CallRow()
-#include "pycore_trace_zone.h"     // _PyTraceZone
+#include "pycore_jit_ir.h"       // _PyJitIR
+#include "pycore_jit_pass.h"     // _PyTraceFold_CallRow()
+#include "pycore_jit_zone.h"     // _PyJitZone
 #include "pycore_tstate.h"        // _PyThreadStateImpl
 #include "pycore_value.h"         // PyValue
 
@@ -66,7 +66,7 @@ typedef struct _PyTraceRecorder {
     /* The memory of the compilation of a closed log, kept between
      * compilations: its first chunk stays, so that a steady state does not
      * call malloc */
-    _PyTraceZone zone;
+    _PyJitZone zone;
     _PyTraceLog log;
 } _PyTraceRecorder;
 
@@ -620,7 +620,7 @@ _PyTrace_LastLog(PyThreadState *tstate)
     return &rec->log;
 }
 
-const _PyTraceZone *
+const _PyJitZone *
 _PyTrace_Zone(PyThreadState *tstate)
 {
     _PyTraceRecorder *rec = ((_PyThreadStateImpl *)tstate)->trace_recorder;
@@ -647,7 +647,7 @@ _PyTrace_ClearThread(PyThreadState *tstate)
     impl->trace_activation = NULL;
     impl->trace_recorder = NULL;
     release_codes(&rec->log);
-    _PyTraceZone_Fini(&rec->zone);
+    _PyJitZone_Fini(&rec->zone);
     PyMem_RawFree(rec);
 }
 
@@ -761,7 +761,7 @@ _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log)
  * to (ir), or why it did not. */
 static void
 write_trace(const PyInterpreterState *interp, const _PyTraceLog *log,
-            const _PyTraceIR *ir, const char *why, int full)
+            const _PyJitIR *ir, const char *why, int full)
 {
     if (log->status != _PyTrace_CLOSED) {
         return;
@@ -778,7 +778,7 @@ write_trace(const PyInterpreterState *interp, const _PyTraceLog *log,
  * PYTHON_TRACE_LOG, which keep any pending exception (a raise ends recording
  * in process_error). */
 static void
-write_outputs(PyThreadState *tstate, const _PyTraceLog *log, const _PyTraceIR *ir,
+write_outputs(PyThreadState *tstate, const _PyTraceLog *log, const _PyJitIR *ir,
               const char *why)
 {
     PyInterpreterState *interp = tstate->interp;
@@ -842,7 +842,7 @@ dominating_callee(const _PyTraceLog *log)
 /* A side log's end: its trace is linked into the parent's tree, or the
  * parent's exit is charged.  Nothing when the tree changed meanwhile. */
 static void
-report_side_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR *ir)
+report_side_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *ir)
 {
     _PyCompiledTrace *parent = _PyTrace_SideParent(interp, log);
     if (parent == NULL) {
@@ -866,7 +866,7 @@ report_side_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTra
 }
 
 static void
-report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR *ir)
+report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *ir)
 {
     if (interp->ceval.trace == NULL) {
         return;
@@ -914,14 +914,14 @@ _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log)
 {
     PyObject *exc = _PyErr_GetRaisedException(tstate);
     char why[256] = "";
-    _PyTraceIR *ir = NULL;
-    _PyTraceZone *zone = &((_PyThreadStateImpl *)tstate)->trace_recorder->zone;
+    _PyJitIR *ir = NULL;
+    _PyJitZone *zone = &((_PyThreadStateImpl *)tstate)->trace_recorder->zone;
     if (log->status == _PyTrace_CLOSED) {
         ir = _PyTrace_CompileLog(zone, log, why, sizeof(why));
     }
     write_outputs(tstate, log, ir, why);
     report_end(tstate->interp, log, ir);
-    _PyTraceZone_Reset(zone);
+    _PyJitZone_Reset(zone);
     _PyErr_SetRaisedException(tstate, exc);
 }
 

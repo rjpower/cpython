@@ -11,7 +11,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#include "pycore_trace_target.h"
+#include "pycore_jit_target.h"
 #include "jit_x64_asm.h"
 
 /* Single source of truth for pinned method-JIT (tstate, frame) GPRs.

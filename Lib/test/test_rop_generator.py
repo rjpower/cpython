@@ -966,12 +966,12 @@ macro frame.Relink(%t: Thread, %f: Frame, %h: Head)
             body = c_definition(text, head)
             # The field accesses and the frame allocation are the primitives
             # the bookkeeping builds from; any other extern named is a row
-            named = set(re.findall(r"_PyTRACE_OP_\w+|_PyTraceB_\w+", body))
+            named = set(re.findall(r"_PyJIT_OP_\w+|_PyJitB_\w+", body))
             with self.subTest(function=head.strip()):
                 self.assertEqual({n for n in named if not n.endswith(
                     ("_LoadField", "_StoreField", "_InitField", "_frame_Allocate"))}, set())
-            for name in ("_PyTRACE_FIELD_Thread_current_frame",
-                         "_PyTRACE_FIELD_Frame_depth"):
+            for name in ("_PyJIT_FIELD_Thread_current_frame",
+                         "_PyJIT_FIELD_Frame_depth"):
                 with self.subTest(function=head.strip(), name=name):
                     self.assertNotIn(name, body)
 
@@ -1088,7 +1088,7 @@ class TraceTemplateTests(unittest.TestCase):
         tpl = self.tpls["AttrWrite.Generic"]
         self.assertTrue(tpl.traceable, tpl.reason)
         ticks = [(b, op) for b in tpl.blocks for op in b.ops
-                 if op.code is rop_templates.Code.CASES and op.op == "_PyTRACE_OP_fb_Tick"]
+                 if op.code is rop_templates.Code.CASES and op.op == "_PyJIT_OP_fb_Tick"]
         self.assertEqual(len(ticks), 1)
         b, op = ticks[0]
         quiet, due = rop_templates.term_edges_of(tpl, op)
@@ -1099,7 +1099,7 @@ class TraceTemplateTests(unittest.TestCase):
         tpl = self.tpls["Add.Int_TLL"]
         fits = next(b for b in tpl.blocks if b.label == "Fits")
         word = fits.ops[0]
-        self.assertEqual(word.op, "_PyTRACE_OP_val_FromIntScaled")
+        self.assertEqual(word.op, "_PyJIT_OP_val_FromIntScaled")
         self.assertEqual(tpl.kinds[word.dst], 1)
 
     def test_generated_file_is_current(self):
@@ -1670,15 +1670,15 @@ class RuleTests(unittest.TestCase):
     def test_a_pattern_rule_is_a_matcher_by_the_rows_view_names(self):
         text = self.generated()
         self.assertEqual(rop_rules.check(self.program()), ())
-        self.assertIn("_PyTraceV_val_Unbox v = _PyTraceV_val_Unbox_from(proto, args);\n"
-                      "    const _PyTraceIns *p0 = &ir->ins[v.v];\n"
-                      "    if (p0->op != _PyTRACE_OP_val_Box) {\n"
+        self.assertIn("_PyJitV_val_Unbox v = _PyJitV_val_Unbox_from(proto, args);\n"
+                      "    const _PyJitIns *p0 = &ir->ins[v.v];\n"
+                      "    if (p0->op != _PyJIT_OP_val_Box) {\n"
                       "        return _PyTRACE_RULE_NEXT;\n    }\n"
-                      "    _PyTraceV_val_Box v0 = _PyTraceV_val_Box_in(ir, p0);\n"
+                      "    _PyJitV_val_Box v0 = _PyJitV_val_Box_in(ir, p0);\n"
                       "    em->stats.folds++;\n    return v0.s;\n", text)
         self.assertIn("if (p0->imm != 0)", text)
-        self.assertIn("_PyTraceNode n0 = _PyTraceB_arith_Widen(v0.s);\n"
-                      "    n0.ins.rep = _PyTRACE_REP_F64;", text)
+        self.assertIn("_PyJitNode n0 = _PyJitB_arith_Widen(v0.s);\n"
+                      "    n0.ins.rep = _PyJIT_REP_F64;", text)
 
     def test_the_table_is_in_declaration_order_with_a_slice_per_op(self):
         text = self.generated()
@@ -1691,7 +1691,7 @@ class RuleTests(unittest.TestCase):
                  "rule pures in cse on pure operands_only c pure_rule;\n"
                  "rule first in mandatory on any c any_rule;\n")
         text = self.generated(rules)
-        self.assertIn("extern _PyTraceRef any_rule(", text)
+        self.assertIn("extern _PyJitRef any_rule(", text)
         self.assertIn("{0, 0, any_rule, \"first\"}", text)
         self.assertIn("{_PyTRACE_PASS_CSE, 1, pure_rule, \"pures\"}", text)
 
@@ -1848,19 +1848,19 @@ class MachineTests(unittest.TestCase):
         rop_machine.write_machine(out, self.program(), ["m.rop"])
         rows = [line for line in out.getvalue().splitlines() if line.startswith("    [")]
         self.assertEqual(sorted(rows), [
-            "    [_PyTRACE_OP_arith_Widen] = {_PyTRACE_IN_ANY, 0, 0},",
-            "    [_PyTRACE_OP_own_Dup] = {_PyTRACE_IN_REG, 0, CALLS_Py_REF_DEBUG},",
-            "    [_PyTRACE_OP_val_Mix] = {_PyTRACE_IN_REG, 1, _PyTRACE_CON_FUSES},"])
+            "    [_PyJIT_OP_arith_Widen] = {_PyTRACE_IN_ANY, 0, 0},",
+            "    [_PyJIT_OP_own_Dup] = {_PyTRACE_IN_REG, 0, CALLS_Py_REF_DEBUG},",
+            "    [_PyJIT_OP_val_Mix] = {_PyTRACE_IN_REG, 1, _PyJIT_CON_FUSES},"])
 
     def test_the_target_rows_are_written(self):
         out = io.StringIO()
         rop_machine.write_x64(out, self.program(), ["m.rop"])
         rows = [line for line in out.getvalue().splitlines() if line.startswith("    [")]
         self.assertEqual(sorted(rows), [
-            "    [_PyTRACE_OP_arith_Widen] = {.clobbers = {[_PyTRACE_GPR] = BIT(RAX), "
+            "    [_PyJIT_OP_arith_Widen] = {.clobbers = {[_PyTRACE_GPR] = BIT(RAX), "
             "[_PyTRACE_FPR] = BIT(3)}, .lower = lower_doubles},",
-            "    [_PyTRACE_OP_own_Dup] = {.clobbers = {}, .lower = lower_count},",
-            "    [_PyTRACE_OP_val_Mix] = {.clobbers = {}, .lower = lower_compare},"])
+            "    [_PyJIT_OP_own_Dup] = {.clobbers = {}, .lower = lower_count},",
+            "    [_PyJIT_OP_val_Mix] = {.clobbers = {}, .lower = lower_compare},"])
 
     def test_the_rows_print_as_parsed(self):
         parsed = rop_syntax.parse(MACHINE_ROWS, "m.rop")
@@ -2633,7 +2633,7 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
                     if edges[0].settle is rop_templates.Settle.FACTS:
                         cond = (defs.get(term.args[0][1])
                                 if term.code is rop_templates.Code.BRANCH else term)
-                        if cond is None or cond.op == "_PyTRACE_OP_arith_Eq":
+                        if cond is None or cond.op == "_PyJIT_OP_arith_Eq":
                             # A type test of a logged operand: an exact-type
                             # test macro's result (rop_templates.type_tested)
                             continue
@@ -2960,38 +2960,38 @@ class TraceOpNamesTests(unittest.TestCase):
 
     def test_row_view(self):
         v = self.view("arith.AddChecked")
-        self.assertIn("_PyTraceRef a; _PyTraceRef b; int64_t ncase;", v)
-        self.assertIn("_PyTraceView_Check(ins, _PyTRACE_OP_arith_AddChecked, 2, 2)", v)
-        self.assertIn("_PyTraceV_arith_AddChecked_of(const _PyTraceIR *ir, uint32_t k)", v)
-        self.assertIn("_PyTraceV_arith_AddChecked_from(const _PyTraceIns *ins", v)
+        self.assertIn("_PyJitRef a; _PyJitRef b; int64_t ncase;", v)
+        self.assertIn("_PyJitView_Check(ins, _PyJIT_OP_arith_AddChecked, 2, 2)", v)
+        self.assertIn("_PyJitV_arith_AddChecked_of(const _PyJitIR *ir, uint32_t k)", v)
+        self.assertIn("_PyJitV_arith_AddChecked_from(const _PyJitIns *ins", v)
 
     def test_primitive_view(self):
         v = self.view("own.Close")
-        self.assertIn("_PyTraceRef value;", v)
+        self.assertIn("_PyJitRef value;", v)
         self.assertNotIn("imm", v)
-        self.assertIn("_PyTraceRef obj; _PyTraceRef offset;", self.view("obj.AddressAt"))
+        self.assertIn("_PyJitRef obj; _PyJitRef offset;", self.view("obj.AddressAt"))
 
     def test_field_view(self):
         v = self.view("obj.StoreField")
-        self.assertIn("_PyTraceRef obj; _PyTraceRef index; _PyTraceRef value; uint16_t field; "
+        self.assertIn("_PyJitRef obj; _PyJitRef index; _PyJitRef value; uint16_t field; "
                       "int64_t at;", v)
-        self.assertIn("ins->nargs == 3 ? x[1] : _PyTRACE_NO_REF", v)
+        self.assertIn("ins->nargs == 3 ? x[1] : _PyJIT_NO_REF", v)
         self.assertIn("int64_t at;", self.view("obj.LoadField"))
         self.assertNotIn("value", self.view("obj.LoadField"))
 
     def test_trace_op_views(self):
         self.assertIn("int64_t value;", self.view("trace.Const"))
-        self.assertIn("_PyTraceRef entry; _PyTraceRef back;", self.view("trace.Phi"))
-        self.assertIn("_PyTraceRef cond;", self.view("trace.Guard"))
-        self.assertIn("_PyTraceRef value; int64_t index;", self.view("trace.Result"))
+        self.assertIn("_PyJitRef entry; _PyJitRef back;", self.view("trace.Phi"))
+        self.assertIn("_PyJitRef cond;", self.view("trace.Guard"))
+        self.assertIn("_PyJitRef value; int64_t index;", self.view("trace.Result"))
         self.assertEqual(self.view("trace.Loop"), "")
 
     def test_builders(self):
-        self.assertIn("_PyTraceB_trace_Phi(_PyTraceRef entry, _PyTraceRef back, int64_t not_nan)",
+        self.assertIn("_PyJitB_trace_Phi(_PyJitRef entry, _PyJitRef back, int64_t not_nan)",
                       self.build("trace.Phi"))
-        self.assertIn("_PyTraceB_obj_LoadField(_PyTraceRef obj, _PyTraceRef index, "
+        self.assertIn("_PyJitB_obj_LoadField(_PyJitRef obj, _PyJitRef index, "
                       "uint16_t field, int64_t at)", self.build("obj.LoadField"))
-        self.assertIn("_PyTraceB_trace_Loop(void)", self.build("trace.Loop"))
+        self.assertIn("_PyJitB_trace_Loop(void)", self.build("trace.Loop"))
 
     def test_call_residual_is_gone(self):
         self.assertNotIn("trace.CallResidual", self.entries)

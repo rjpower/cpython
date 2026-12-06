@@ -254,6 +254,35 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
             }
         }
     }
+    /* arith.Eq(obj.LoadField(tp, Type.version), imm32_tv): tp's unique
+     * PyTypeObject identity is pinned to tv, so immutable init fields like
+     * Type.basicsize can be folded to compile-time immediates. */
+    if (a->op == _PyJIT_OP_obj_LoadField && a->field == _PyJIT_FIELD_Type_version &&
+        a->nargs == 1 && b->op == _PyJIT_OP_trace_Const)
+    {
+        int64_t tv = _PyJitV_trace_Const_in(ir, b).value;
+        if (tv > 0 && tv <= UINT32_MAX) {
+            _PyJitRef tp_ref = _PyJitV_obj_LoadField_of(ir, eq.a).obj;
+            _PyTraceFactRoot *tr = &f->of[f->root[tp_ref]];
+            if (tr->type_version == 0) {
+                tr->type_version = (uint32_t)tv;
+                tr->type_version_at = k;
+            }
+        }
+    }
+    else if (b->op == _PyJIT_OP_obj_LoadField && b->field == _PyJIT_FIELD_Type_version &&
+             b->nargs == 1 && a->op == _PyJIT_OP_trace_Const)
+    {
+        int64_t tv = _PyJitV_trace_Const_in(ir, a).value;
+        if (tv > 0 && tv <= UINT32_MAX) {
+            _PyJitRef tp_ref = _PyJitV_obj_LoadField_of(ir, eq.b).obj;
+            _PyTraceFactRoot *tr = &f->of[f->root[tp_ref]];
+            if (tr->type_version == 0) {
+                tr->type_version = (uint32_t)tv;
+                tr->type_version_at = k;
+            }
+        }
+    }
 }
 
 int
@@ -267,7 +296,7 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
     f->n = k + 1;
     const _PyJitIns *ins = &ir->ins[k];
     _PyTraceFactRoot *r = &f->of[k];
-    *r = (_PyTraceFactRoot){.truth_at = NEVER};
+    *r = (_PyTraceFactRoot){.truth_at = NEVER, .type_version_at = NEVER};
     for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
         r->at[b] = NEVER;
     }
@@ -439,6 +468,17 @@ _PyJitFacts_Type(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
     const _PyTraceFactRoot *r = &f->of[f->root[v]];
     return (r->facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_EXACT)) &&
            r->at[_PyTRACE_FACT_EXACT] < at ? r->type : NULL;
+}
+
+uint32_t
+_PyJitFacts_TypeVersion(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
+{
+    _PyTrace_Work.queries++;
+    if (v >= f->n) {
+        return 0;
+    }
+    const _PyTraceFactRoot *r = &f->of[f->root[v]];
+    return r->type_version != 0 && r->type_version_at < at ? r->type_version : 0;
 }
 
 int

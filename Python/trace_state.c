@@ -21,6 +21,7 @@
 #include "Python.h"
 #include "pycore_ceval.h"         // IR_COMPLETE_HEAD
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
+#include "pycore_typeobject.h"    // _PyType_LookupByVersion()
 
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
@@ -951,6 +952,18 @@ _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, i
                     *r = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)tp);
                     return failed(c) ? -1 : 1;
                 }
+            }
+        }
+    }
+    if (op->op == _PyJIT_OP_obj_LoadField && n == 1 &&
+        field == _PyJIT_FIELD_Type_basicsize)
+    {
+        uint32_t tv = _PyJitFacts_TypeVersion(&c->em->facts, obj, c->ir->nins);
+        if (tv != 0) {
+            PyTypeObject *known_tp = _PyType_LookupByVersion(tv);
+            if (known_tp != NULL && known_tp->tp_basicsize > 0) {
+                *r = konst(c, op->rep, (int64_t)known_tp->tp_basicsize);
+                return failed(c) ? -1 : 1;
             }
         }
     }

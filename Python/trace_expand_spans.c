@@ -9,6 +9,7 @@
 #include "pycore_feedback.h"     // FB_POLY, FB_POLY_SIZE, _PyFbAttr, _PyFbPoly, _PyFb_PolyOf()
 #include "pycore_interpframe.h"  // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
+#include "pycore_typeobject.h"   // _PyType_LookupByVersion()
 
 #if _Py_TRACE_RECORDING
 
@@ -765,6 +766,7 @@ typedef struct {
     poly_attr_kind kind;
     int nrows;
     int all_values_layout;
+    Py_ssize_t common_basicsize;
     uint32_t tv[FB_POLY_SIZE];
     uint32_t aux[FB_POLY_SIZE];
     uint32_t index[FB_POLY_SIZE];
@@ -819,7 +821,11 @@ snapshot_poly_attr(compiler *c, poly_attr_snap *snap)
         return 0;
     }
     const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(c->act.words), fh);
-    *snap = (poly_attr_snap){.kind = kind, .all_values_layout = -1};
+    *snap = (poly_attr_snap){
+        .kind = kind,
+        .all_values_layout = -1,
+        .common_basicsize = -1,
+    };
     for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
         uint32_t tv = poly->type_version[i];
         if (tv == 0) {
@@ -875,6 +881,20 @@ snapshot_poly_attr(compiler *c, poly_attr_snap *snap)
         snap->aux[r] = poly->aux[i];
         snap->index[r] = poly->index[i];
         snap->class_value[r] = poly->payload[i].class_value.bits;
+        if (snap->common_basicsize != 0 &&
+            (kind != POLY_KIND_METHOD || snap->all_values_layout == 1))
+        {
+            PyTypeObject *row_tp = _PyType_LookupByVersion(tv);
+            if (row_tp == NULL || row_tp->tp_basicsize <= 0) {
+                snap->common_basicsize = 0;
+            }
+            else if (snap->common_basicsize < 0) {
+                snap->common_basicsize = row_tp->tp_basicsize;
+            }
+            else if (snap->common_basicsize != row_tp->tp_basicsize) {
+                snap->common_basicsize = 0;
+            }
+        }
     }
     return snap->nrows > 0;
 }
@@ -1025,11 +1045,13 @@ _PyTraceExpand_PolyAttr(compiler *c)
 
     if (snap.kind == POLY_KIND_METHOD) {
         if (snap.all_values_layout) {
-            _PyJitRef bsize = emit_node(
-                c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
-                                           _PyJIT_FIELD_Type_basicsize, -1),
-                _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
-                _PyJIT_NO_SNAP);
+            _PyJitRef bsize = snap.common_basicsize > 0
+                ? konst(c, _PyJIT_REP_SIZE, (int64_t)snap.common_basicsize)
+                : emit_node(
+                    c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
+                                               _PyJIT_FIELD_Type_basicsize, -1),
+                    _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+                    _PyJIT_NO_SNAP);
             _PyJitRef iv = emit_node(
                 c, _PyJitB_obj_AddressAt(o, bsize),
                 _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
@@ -1101,10 +1123,12 @@ _PyTraceExpand_PolyAttr(compiler *c)
     }
 
     /* GetAttr.PolyShape[_TL] / GetAttr.PolyInstance[_TL] */
-    _PyJitRef bsize = emit_node(
-        c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
-                                   _PyJIT_FIELD_Type_basicsize, -1),
-        _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef bsize = snap.common_basicsize > 0
+        ? konst(c, _PyJIT_REP_SIZE, (int64_t)snap.common_basicsize)
+        : emit_node(
+            c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
+                                       _PyJIT_FIELD_Type_basicsize, -1),
+            _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef iv = emit_node(
         c, _PyJitB_obj_AddressAt(o, bsize),
         _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);

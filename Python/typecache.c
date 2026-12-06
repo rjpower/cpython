@@ -3,6 +3,7 @@
 
 #include "Python.h"
 #include "pycore_typecache.h"
+#include "pycore_dict.h"
 #include "pycore_interp.h"
 #include "pycore_pymem.h"
 #include "pycore_pystate.h"
@@ -86,16 +87,103 @@ cache_set(PyTypeObject *type, struct type_cache *cache)
     FT_ATOMIC_STORE_PTR_RELEASE(*cache_slot(type), cache);
 }
 
+#ifndef Py_GIL_DISABLED
+/* Resolve the inline-values slot metadata and immutable descriptor kind for
+ * (type, name, val) at L1 store time.
+ * Soundness:
+ * - ht_cached_keys is append-only for the life of type, and every insertion via
+ *   insert_split_key() calls _PyType_Modified_Unlocked(type) before mutating
+ *   keys, clearing tp_version_tag (which is never reused).
+ * - tp_dictoffset == 0 without INLINE_VALUES/MANAGED_DICT is immutable after
+ *   PyType_Ready.
+ * - DESCR_* flags are only recorded for PyValue_NULL, inline values, or objects
+ *   whose type has Py_TPFLAGS_IMMUTABLETYPE (neither __class__ nor descriptor
+ *   slots can ever change). */
+static inline void
+l1_compute_inst_info(PyTypeObject *type, PyObject *name, PyValueBorrow val,
+                     uint16_t *basicsize_out, uint8_t *kind_out, uint8_t *ix_out)
+{
+    uint8_t dkind = _Py_TYPECACHE_DESCR_UNKNOWN;
+    PyObject *descr = PyValue_ObjectOrNull(val);
+    if (descr == NULL) {
+        dkind = _Py_TYPECACHE_DESCR_NONE;
+    }
+    else {
+        PyTypeObject *dt = Py_TYPE(descr);
+        if (dt == &PyFunction_Type) {
+            dkind = _Py_TYPECACHE_DESCR_FUNC;
+        }
+        else if (dt == &PyMethodDescr_Type) {
+            dkind = _Py_TYPECACHE_DESCR_METHOD;
+        }
+        else if (dt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
+            if (dt->tp_descr_get == NULL && dt->tp_descr_set == NULL) {
+                dkind = _Py_TYPECACHE_DESCR_NONE;
+            }
+            else if (dt->tp_descr_get != NULL && dt->tp_descr_set != NULL) {
+                dkind = _Py_TYPECACHE_DESCR_DATA;
+            }
+        }
+    }
+
+    uint8_t ikind = _Py_TYPECACHE_INST_UNKNOWN;
+    uint16_t bsize = 0;
+    uint8_t ix_u8 = 0;
+    if ((type->tp_flags & Py_TPFLAGS_INLINE_VALUES) &&
+        type->tp_basicsize > 0 && type->tp_basicsize <= UINT16_MAX)
+    {
+        PyDictKeysObject *keys = ((PyHeapTypeObject *)type)->ht_cached_keys;
+        if (keys != NULL) {
+            Py_ssize_t ix = _PyDictKeys_StringLookupSplit(keys, name);
+            bsize = (uint16_t)type->tp_basicsize;
+            if (ix >= 0 && ix <= UINT8_MAX) {
+                ikind = _Py_TYPECACHE_INST_INLINE_SLOT;
+                ix_u8 = (uint8_t)ix;
+            }
+            else if (ix == DKIX_EMPTY) {
+                ikind = _Py_TYPECACHE_INST_NOT_IN_KEYS;
+            }
+            else {
+                bsize = 0;
+            }
+        }
+    }
+    else if (!(type->tp_flags & (Py_TPFLAGS_INLINE_VALUES | Py_TPFLAGS_MANAGED_DICT)) &&
+             type->tp_dictoffset == 0)
+    {
+        ikind = _Py_TYPECACHE_INST_NO_DICT;
+    }
+
+    *basicsize_out = bsize;
+    *kind_out = (uint8_t)(ikind | dkind);
+    *ix_out = ix_u8;
+}
+#else
+static inline void
+l1_compute_inst_info(PyTypeObject *type, PyObject *name, PyValueBorrow val,
+                     uint16_t *basicsize_out, uint8_t *kind_out, uint8_t *ix_out)
+{
+    (void)type; (void)name; (void)val;
+    *basicsize_out = 0;
+    *kind_out = _Py_TYPECACHE_INST_UNKNOWN;
+    *ix_out = 0;
+}
+#endif
+
 int
 _PyTypeCache_InitInterp(PyInterpreterState *interp)
 {
 #ifndef Py_GIL_DISABLED
     if (interp->types.type_cache_l1 == NULL) {
-        interp->types.type_cache_l1 = PyMem_RawCalloc(
-            _Py_TYPECACHE_L1_SIZE, sizeof(struct _type_cache_l1_entry));
-        if (interp->types.type_cache_l1 == NULL) {
+        size_t nbytes = _Py_TYPECACHE_L1_SIZE * sizeof(struct _type_cache_l1_entry);
+        void *raw = PyMem_RawCalloc(1, nbytes + 63u);
+        if (raw == NULL) {
             return -1;
         }
+        interp->types.type_cache_l1_raw = raw;
+        uintptr_t aligned = ((uintptr_t)raw + 63u) & ~(uintptr_t)63u;
+        interp->types.type_cache_l1 = (struct _type_cache_l1_entry *)aligned;
+        assert(((uintptr_t)interp->types.type_cache_l1 & 63u) == 0);
     }
 #else
     (void)interp;
@@ -106,8 +194,9 @@ _PyTypeCache_InitInterp(PyInterpreterState *interp)
 void
 _PyTypeCache_FiniInterp(PyInterpreterState *interp)
 {
-    if (interp->types.type_cache_l1 != NULL) {
-        PyMem_RawFree(interp->types.type_cache_l1);
+    if (interp->types.type_cache_l1_raw != NULL) {
+        PyMem_RawFree(interp->types.type_cache_l1_raw);
+        interp->types.type_cache_l1_raw = NULL;
         interp->types.type_cache_l1 = NULL;
     }
 }
@@ -220,7 +309,12 @@ void
     }
     _PyValueGuarded guarded = _PyValueGuarded_FromBorrow(value);
     cache_insert(cache, name, guarded);
-    _PyTypeCache_L1Store(interp, expected_version, name, guarded);
+    uint16_t inst_basicsize = 0;
+    uint8_t inst_kind = _Py_TYPECACHE_INST_UNKNOWN;
+    uint8_t inst_ix = 0;
+    l1_compute_inst_info(type, name, value, &inst_basicsize, &inst_kind, &inst_ix);
+    _PyTypeCache_L1Store(interp, expected_version, name, guarded,
+                         inst_basicsize, inst_kind, inst_ix);
 }
 
 /* The lookup path reads the version tag and nothing else; it does not ask the
@@ -252,7 +346,7 @@ cache_get_for_lookup(PyTypeObject *type)
 _PyTypeCacheResult
 _PyTypeCache_LookupSlow(PyTypeObject *type, PyObject *name)
 {
-    _PyTypeCacheResult miss = {0, PyValue_Borrow(PyValue_NULL)};
+    _PyTypeCacheResult miss = {0, 0, 0, 0, PyValue_Borrow(PyValue_NULL)};
     if (!_Py_TYPECACHE_CACHEABLE_NAME(name)) {
         return miss;
     }
@@ -272,10 +366,18 @@ _PyTypeCache_LookupSlow(PyTypeObject *type, PyObject *name)
         if (entry_name == name) {
             // Match before touching a potentially dead borrowed value.
             _PyValueGuarded guarded = cache->hashtable[index].value;
-            _PyTypeCache_L1Store(_PyInterpreterState_GET(), version, name, guarded);
+            uint16_t inst_basicsize = 0;
+            uint8_t inst_kind = _Py_TYPECACHE_INST_UNKNOWN;
+            uint8_t inst_ix = 0;
+            PyValueBorrow val = _PyValueGuarded_Load(guarded);
+            l1_compute_inst_info(type, name, val, &inst_basicsize, &inst_kind, &inst_ix);
+            _PyTypeCache_L1Store(_PyInterpreterState_GET(), version, name, guarded,
+                                 inst_basicsize, inst_kind, inst_ix);
             OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
             OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-            return (_PyTypeCacheResult){version, _PyValueGuarded_Load(guarded)};
+            return (_PyTypeCacheResult){
+                version, inst_basicsize, inst_kind, inst_ix, val
+            };
         }
         if (entry_name == NULL) {
             return miss;

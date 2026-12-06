@@ -418,6 +418,42 @@ assert run(3000) == 9000
         self.assertNotIn("frame.RecursionClear", out)
         self.assertIn("trace.CStackOk", out)
 
+    def test_method_ir_inlines_c_call_predicates(self):
+        code = """
+def escape(s):
+    return s.replace("&", "&amp;")
+
+def measure(seq, x):
+    return len(seq), str(x), list(seq), max(1, 2, 3)
+
+class MyStr(str):
+    pass
+
+for i in range(3000):
+    assert escape("a&b") == "a&amp;b"
+    assert measure("ab", i) == (2, str(i), ["a", "b"], 3)
+
+# Subtype receiver must miss the exact d_type fast guard cleanly.
+assert escape(MyStr("x&y")) == "x&amp;y"
+assert (42).bit_length() == 6
+assert (1.5).is_integer() is False
+"""
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=ir", "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+        )
+        out = (res.out + res.err).decode("utf-8", errors="replace")
+        self.assertIn("[method-jit] escape ", out)
+        self.assertIn("[method-jit] measure ", out)
+        self.assertIn("MethodDescr.method", out)
+        self.assertIn("CFunction.ml", out)
+        self.assertIn("Type.vectorcall", out)
+        self.assertIn("trace.CStackOk", out)
+        self.assertNotIn("call.IsDescriptor", out)
+        self.assertNotIn("call.IsBuiltin", out)
+        self.assertNotIn("call.CalleeIs", out)
+        self.assertNotIn("frame.RecursionClear", out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -658,7 +658,8 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         return wc->m->failed ? -1 : 0;
     }
 
-    /* Fold frame.HasSelf(site) and inline frame.SelfOperand(frame, site) */
+    /* Fold frame.HasSelf(site), frame.CallOperands(site), and inline
+     * frame.SelfOperand(frame, site) / frame.CallArg(frame, site, k). */
     if (op->op == _PyJIT_OP_frame_HasSelf && n == 1 &&
         op->dst != _PyTRACE_TPL_NO_VALUE) {
         const _PyJitIR *ir = be_block(be)->ir;
@@ -667,6 +668,17 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             wc_def_val(wc, be, op->dst,
                        _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL,
                                 _PyIR_CallHasSelf(wc->m->words[wc->w])));
+            return wc->m->failed ? -1 : 0;
+        }
+    }
+    if (op->op == _PyJIT_OP_frame_CallOperands && n == 1 &&
+        op->dst != _PyTRACE_TPL_NO_VALUE) {
+        const _PyJitIR *ir = be_block(be)->ir;
+        if (ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
+            (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)&wc->m->words[wc->w]) {
+            wc_def_val(wc, be, op->dst,
+                       _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE,
+                                (int64_t)IR_C(wc->m->words[wc->w])));
             return wc->m->failed ? -1 : 0;
         }
     }
@@ -679,6 +691,20 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             int sslot = _PyIR_CallOperand(&wc->m->words[wc->w], 0);
             wc_def_val(wc, be, op->dst, _PyMethodJit_BeLoadHome(be, sslot));
             return wc->m->failed ? -1 : 0;
+        }
+    }
+    if (op->op == _PyJIT_OP_frame_CallArg && n == 3 &&
+        op->dst != _PyTRACE_TPL_NO_VALUE && args[0] == be->frame) {
+        const _PyJitIR *ir = be_block(be)->ir;
+        if (ir->ins[args[1]].op == _PyJIT_OP_trace_Const &&
+            (uintptr_t)ir->ins[args[1]].imm == (uintptr_t)&wc->m->words[wc->w] &&
+            ir->ins[args[2]].op == _PyJIT_OP_trace_Const) {
+            int64_t idx = ir->ins[args[2]].imm;
+            if (idx >= 0 && idx < (int64_t)IR_C(wc->m->words[wc->w])) {
+                int sslot = _PyIR_CallOperand(&wc->m->words[wc->w], (int)idx);
+                wc_def_val(wc, be, op->dst, _PyMethodJit_BeLoadHome(be, sslot));
+                return wc->m->failed ? -1 : 0;
+            }
         }
     }
 

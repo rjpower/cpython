@@ -527,6 +527,7 @@ typedef struct {
     uint8_t rep;            // _PyJitRep of what a load yields
     uint8_t is_signed;      // a narrow load sign-extends
     uint8_t owned;          // a word that owns: a store yields the old owner
+    uint8_t is_init;        // immutable after publication (layout field `init`)
     uint8_t derive;         // _PyTraceDerive: how it derives for a virtual frame
     uint16_t derive_via;    // _PyJIT_DERIVE_VIA: the function's field
 } _PyJitFieldInfo;

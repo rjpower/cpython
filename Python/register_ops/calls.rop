@@ -627,29 +627,56 @@ extern frame.RecursionClear(%t: Thread)
             "(_CHECK_RECURSION_LIMIT, which exits when _Py_ReachedRecursionLimit).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern call.CalleeIsType(%fn: B)
+macro call.CalleeIsType(%fn: B)
   -> Bool
-  effects(reads)
-  c _PyRop_CalleeIsType as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is the type `type` (_GUARD_CALLABLE_TYPE_1).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  effects()
+  feedback()
+{
+^entry:
+  %is_object = val.IsObject %fn : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %fn : Obj
+  %of = obj.TypeObject type : Obj<Type>
+  %same = arith.Eq %o, %of : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
-extern call.CalleeIsStr(%fn: B)
+macro call.CalleeIsStr(%fn: B)
   -> Bool
-  effects(reads)
-  c _PyRop_CalleeIsStr as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is the type `str` (_GUARD_CALLABLE_STR_1).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  effects()
+  feedback()
+{
+^entry:
+  %is_object = val.IsObject %fn : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %fn : Obj
+  %of = obj.TypeObject str : Obj<Type>
+  %same = arith.Eq %o, %of : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
-extern call.CalleeIsTuple(%fn: B)
+macro call.CalleeIsTuple(%fn: B)
   -> Bool
-  effects(reads)
-  c _PyRop_CalleeIsTuple as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is the type `tuple` (_GUARD_CALLABLE_TUPLE_1).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  effects()
+  feedback()
+{
+^entry:
+  %is_object = val.IsObject %fn : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %fn : Obj
+  %of = obj.TypeObject tuple : Obj<Type>
+  %same = arith.Eq %o, %of : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
 // fn is exactly a builtin function whose method definition is def, the one
 // the site's binding is of (call.Classify writes the two together; an entry
@@ -720,81 +747,433 @@ extern call.BoundMethod2(%b: Obj<Binding>, %a0: B, %a1: B)
               "nothing. value's word is a new owner."
               "Writes: the receiver's items and size, with allocated on a growth (list.Append).");
 
-extern call.IsBuiltinClass(%fn: B)
+macro call.IsBuiltinClass(%fn: B)
   -> Bool
-  effects(reads)
-  c _PyRop_BuiltinClass as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is a type with a vectorcall"
-            "(_GUARD_CALLABLE_BUILTIN_CLASS).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  effects(reads(Object.type, Type.flags, Type.vectorcall))
+  feedback()
+{
+^entry:
+  %is_object = val.IsObject %fn : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %fn : Obj
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Type, ^No
+^Type:
+  %t = obj.As %o, Type : Obj<Type>
+  %vc = obj.LoadField %t, Type.vectorcall : Obj<Raw>
+  %has_vc = arith.Ne %vc, 0 : Bool
+  cf.Exit %has_vc
+^No:
+  cf.Exit false
+}
 
-extern call.IsBuiltinO(%f: Frame, %fn: B, a: Args)
+// Masked PyMethodDef.ml_flags satisfies METH_FASTCALL or METH_VALUE (with
+// optional METH_NOARGS for 0 args or METH_O for 1 arg).  Branchless within
+// each static arg_n case: (flags ^ A) * (val_flags ^ B) == 0 (values fit in
+// 12 bits so the product never overflows).
+macro call.FastFlagsMatch(%flags: I64, %arg_n: Size)
   -> Bool
-  effects(reads)
-  c _PyRop_BuiltinOCallable as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is a builtin METH_O function that the call gives one"
-            "argument (_GUARD_CALLABLE_BUILTIN_O).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  effects()
+  feedback()
+{
+^entry:
+  %is0 = arith.Eq %arg_n, 0 : Bool
+  cf.Branch %is0 -> ^Zero, ^NotZero
+^Zero:
+  %mask0 = call.MethCallFlags : I64
+  %noargs = call.MethNoargs : I64
+  %keep0 = arith.Xor %mask0, %noargs : I64
+  %vf0 = arith.And %flags, %keep0 : I64
+  cf.Goto ^Done(%vf0)
+^NotZero:
+  %is1 = arith.Eq %arg_n, 1 : Bool
+  cf.Branch %is1 -> ^One, ^Many
+^One:
+  %mask1 = call.MethCallFlags : I64
+  %metho = call.MethO : I64
+  %keep1 = arith.Xor %mask1, %metho : I64
+  %vf1 = arith.And %flags, %keep1 : I64
+  cf.Goto ^Done(%vf1)
+^Many:
+  cf.Goto ^Done(%flags)
+^Done(%vf: I64):
+  %fc = call.MethFastcall : I64
+  %mv = call.MethValue : I64
+  %d1 = arith.Xor %flags, %fc : I64
+  %d2 = arith.Xor %vf, %mv : I64
+  %p = arith.Mul %d1, %d2 : I64
+  %ok = arith.Eq %p, 0 : Bool
+  cf.Exit %ok
+}
 
-extern call.IsBuiltinFast(%f: Frame, %fn: B, a: Args)
+// Masked PyMethodDef.ml_flags is METH_FASTCALL|METH_KEYWORDS or METH_VALUE|METH_KEYWORDS
+macro call.FastKeywordsFlagsMatch(%flags: I64)
   -> Bool
-  effects(reads)
-  c _PyRop_BuiltinFastCallable as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is a builtin METH_FASTCALL, or METH_VALUE function,"
-            "whose fixed arity the call fits (_GUARD_CALLABLE_BUILTIN_FAST).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  effects()
+  feedback()
+{
+^entry:
+  %fc = call.MethFastcallKeywords : I64
+  %mv = call.MethValueKeywords : I64
+  %d1 = arith.Xor %flags, %fc : I64
+  %d2 = arith.Xor %flags, %mv : I64
+  %p = arith.Mul %d1, %d2 : I64
+  %ok = arith.Eq %p, 0 : Bool
+  cf.Exit %ok
+}
 
-extern call.IsBuiltinFastKeywords(%fn: B)
+// PyValue_TYPE(recv) == want, handling heap objects on the hot path and
+// inline int/float receivers on the cold path
+macro call.ReceiverIsType(%recv: B, %want: Obj<Type>)
   -> Bool
-  effects(reads)
-  c _PyRop_BuiltinFastKeywordsCallable as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is a builtin METH_FASTCALL | METH_KEYWORDS, or"
-            "METH_VALUE | METH_KEYWORDS function (_GUARD_CALLABLE_BUILTIN_FAST_WITH_KEYWORDS).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  effects(reads(Object.type))
+  feedback()
+{
+^entry:
+  %is_obj = val.IsObject %recv : Bool
+  cf.Branch %is_obj -> ^Obj, cold ^Inline
+^Obj:
+  %ro = val.AsObject %recv : Obj
+  %rtp = obj.LoadField %ro, Object.type : Obj<Type>
+  %same = arith.Eq %rtp, %want : Bool
+  cf.Exit %same
+^Inline:
+  %is_int = val.BothInlineInt %recv, %recv : Bool
+  cf.Branch %is_int -> ^Int, cold ^Float
+^Int:
+  %int_tp = obj.TypeObject int : Obj<Type>
+  %same_int = arith.Eq %int_tp, %want : Bool
+  cf.Exit %same_int
+^Float:
+  %is_flt = val.BothInlineFloat %recv, %recv : Bool
+  cf.Branch %is_flt -> ^FloatHit, ^No
+^FloatHit:
+  %flt_tp = obj.TypeObject float : Obj<Type>
+  %same_flt = arith.Eq %flt_tp, %want : Bool
+  cf.Exit %same_flt
+^No:
+  cf.Exit false
+}
 
-extern call.IsDescriptorO(%f: Frame, %fn: B, a: Args)
+macro call.IsBuiltinO(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
-  c _PyRop_DescriptorOCallable as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is a METH_O method descriptor, the call has its"
-            "receiver and one argument, and the receiver is an exact instance of the descriptor's"
-            "type (_GUARD_CALLABLE_METHOD_DESCRIPTOR_O).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  feedback()
+{
+^entry:
+  %exact_cf = obj.ExactCFunction %fn : Bool
+  cf.Branch %exact_cf -> ^CFunction, ^No
+^CFunction:
+  %cf = obj.As %fn, CFunction : Obj<CFunction>
+  %ml = obj.LoadField %cf, CFunction.ml : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %want = call.MethO : I64
+  %fok = arith.Eq %flags, %want : Bool
+  cf.Branch %fok -> ^Count, ^No
+^Count:
+  %total = frame.CallOperands a : Size
+  %has_self = frame.HasSelf a : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %ok0 = arith.Eq %total, 1 : Bool
+  cf.Exit %ok0
+^HasSelf:
+  %is1 = arith.Eq %total, 1 : Bool
+  cf.Branch %is1 -> ^NeedPresent, ^Check2
+^NeedPresent:
+  %s1 = frame.SelfOperand %f, a : Maybe<B>
+  %p1 = val.Present %s1 : Bool
+  cf.Exit %p1
+^Check2:
+  %is2 = arith.Eq %total, 2 : Bool
+  cf.Branch %is2 -> ^NeedAbsent, ^No
+^NeedAbsent:
+  %s2 = frame.SelfOperand %f, a : Maybe<B>
+  %p2 = val.Present %s2 : Bool
+  cf.Branch %p2 -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
-extern call.IsDescriptorNoargs(%f: Frame, %fn: B, a: Args)
+macro call.IsBuiltinFast(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
-  c _PyRop_DescriptorNoargsCallable as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is a METH_NOARGS method descriptor, the call has only"
-            "its receiver, and the receiver is an exact instance of the descriptor's type"
-            "(_GUARD_CALLABLE_METHOD_DESCRIPTOR_NOARGS).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  feedback()
+{
+^entry:
+  %exact_cf = obj.ExactCFunction %fn : Bool
+  cf.Branch %exact_cf -> ^CFunction, ^No
+^CFunction:
+  %cf = obj.As %fn, CFunction : Obj<CFunction>
+  %ml = obj.LoadField %cf, CFunction.ml : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %total = frame.CallOperands a : Size
+  %has_self = frame.HasSelf a : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  cf.Goto ^Direct(%flags, %total)
+^HasSelf:
+  %nonempty = arith.Ne %total, 0 : Bool
+  cf.Branch %nonempty -> ^SelfCheck, ^No
+^SelfCheck:
+  %self_m = frame.SelfOperand %f, a : Maybe<B>
+  %present = val.Present %self_m : Bool
+  cf.Branch %present -> cold ^SelfPresent, ^SelfAbsent
+^SelfAbsent:
+  %n1 = arith.Sub %total, 1 : Size
+  %ok1 = call.FastFlagsMatch %flags, %n1 : Bool
+  cf.Exit %ok1
+^SelfPresent:
+  cf.Goto ^Direct(%flags, %total)
+^Direct(%flags_d: I64, %tot_d: Size):
+  %ok0 = call.FastFlagsMatch %flags_d, %tot_d : Bool
+  cf.Exit %ok0
+^No:
+  cf.Exit false
+}
 
-extern call.IsDescriptorFast(%f: Frame, %fn: B, a: Args)
+macro call.IsBuiltinFastKeywords(%fn: B)
   -> Bool
-  effects(reads)
-  c _PyRop_DescriptorFastCallable as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is a METH_FASTCALL, or METH_VALUE, method descriptor"
-            "whose fixed arity the call fits, with a receiver of the descriptor's exact type"
-            "(_GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  effects(reads(Object.type, CFunction.ml, MethodDef.flags))
+  feedback()
+{
+^entry:
+  %exact_cf = obj.ExactCFunction %fn : Bool
+  cf.Branch %exact_cf -> ^CFunction, ^No
+^CFunction:
+  %cf = obj.As %fn, CFunction : Obj<CFunction>
+  %ml = obj.LoadField %cf, CFunction.ml : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %ok = call.FastKeywordsFlagsMatch %flags : Bool
+  cf.Exit %ok
+^No:
+  cf.Exit false
+}
 
-extern call.IsDescriptorFastKeywords(%f: Frame, %fn: B, a: Args)
+macro call.IsDescriptorO(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
-  c _PyRop_DescriptorFastKeywordsCallable as bool
-  evidence(
-    review: "Item 4. ceval.c: the callable is a METH_FASTCALL | METH_KEYWORDS, or METH_VALUE |"
-            "METH_KEYWORDS, method descriptor with a receiver of its exact type"
-            "(_GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST_WITH_KEYWORDS).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  feedback()
+{
+^entry:
+  %exact_md = obj.ExactMethodDescr %fn : Bool
+  cf.Branch %exact_md -> ^MethodDescr, ^No
+^MethodDescr:
+  %md = obj.As %fn, MethodDescr : Obj<MethodDescr>
+  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %want = call.MethO : I64
+  %fok = arith.Eq %flags, %want : Bool
+  cf.Branch %fok -> ^Count, ^No
+^Count:
+  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
+  %total = frame.CallOperands a : Size
+  %has_self = frame.HasSelf a : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %is2_ns = arith.Eq %total, 2 : Bool
+  cf.Branch %is2_ns -> ^NoSelfRecv, ^No
+^NoSelfRecv:
+  %r0 = frame.CallArg %f, a, 0 : B
+  cf.Goto ^CheckRecv(%r0, %d_type)
+^HasSelf:
+  %is2 = arith.Eq %total, 2 : Bool
+  cf.Branch %is2 -> ^NeedPresent, ^Check3
+^NeedPresent:
+  %s1 = frame.SelfOperand %f, a : Maybe<B>
+  %p1 = val.Present %s1 : Bool
+  cf.Branch %p1 -> ^PresentRecv, ^No
+^PresentRecv:
+  %r1 = val.Unwrap %s1 : B
+  cf.Goto ^CheckRecv(%r1, %d_type)
+^Check3:
+  %is3 = arith.Eq %total, 3 : Bool
+  cf.Branch %is3 -> ^NeedAbsent, ^No
+^NeedAbsent:
+  %s2 = frame.SelfOperand %f, a : Maybe<B>
+  %p2 = val.Present %s2 : Bool
+  cf.Branch %p2 -> ^No, ^AbsentRecv
+^AbsentRecv:
+  %r2 = frame.CallArg %f, a, 1 : B
+  cf.Goto ^CheckRecv(%r2, %d_type)
+^CheckRecv(%recv: B, %want_tp: Obj<Type>):
+  %rok = call.ReceiverIsType %recv, %want_tp : Bool
+  cf.Exit %rok
+^No:
+  cf.Exit false
+}
+
+macro call.IsDescriptorNoargs(%f: Frame, %fn: B, a: Args)
+  -> Bool
+  effects(reads)
+  feedback()
+{
+^entry:
+  %exact_md = obj.ExactMethodDescr %fn : Bool
+  cf.Branch %exact_md -> ^MethodDescr, ^No
+^MethodDescr:
+  %md = obj.As %fn, MethodDescr : Obj<MethodDescr>
+  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %want = call.MethNoargs : I64
+  %fok = arith.Eq %flags, %want : Bool
+  cf.Branch %fok -> ^Count, ^No
+^Count:
+  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
+  %total = frame.CallOperands a : Size
+  %has_self = frame.HasSelf a : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %is1_ns = arith.Eq %total, 1 : Bool
+  cf.Branch %is1_ns -> ^NoSelfRecv, ^No
+^NoSelfRecv:
+  %r0 = frame.CallArg %f, a, 0 : B
+  cf.Goto ^CheckRecv(%r0, %d_type)
+^HasSelf:
+  %is1 = arith.Eq %total, 1 : Bool
+  cf.Branch %is1 -> ^NeedPresent, ^Check2
+^NeedPresent:
+  %s1 = frame.SelfOperand %f, a : Maybe<B>
+  %p1 = val.Present %s1 : Bool
+  cf.Branch %p1 -> ^PresentRecv, ^No
+^PresentRecv:
+  %r1 = val.Unwrap %s1 : B
+  cf.Goto ^CheckRecv(%r1, %d_type)
+^Check2:
+  %is2 = arith.Eq %total, 2 : Bool
+  cf.Branch %is2 -> ^NeedAbsent, ^No
+^NeedAbsent:
+  %s2 = frame.SelfOperand %f, a : Maybe<B>
+  %p2 = val.Present %s2 : Bool
+  cf.Branch %p2 -> ^No, ^AbsentRecv
+^AbsentRecv:
+  %r2 = frame.CallArg %f, a, 1 : B
+  cf.Goto ^CheckRecv(%r2, %d_type)
+^CheckRecv(%recv: B, %want_tp: Obj<Type>):
+  %rok = call.ReceiverIsType %recv, %want_tp : Bool
+  cf.Exit %rok
+^No:
+  cf.Exit false
+}
+
+macro call.IsDescriptorFast(%f: Frame, %fn: B, a: Args)
+  -> Bool
+  effects(reads)
+  feedback()
+{
+^entry:
+  %exact_md = obj.ExactMethodDescr %fn : Bool
+  cf.Branch %exact_md -> ^MethodDescr, ^No
+^MethodDescr:
+  %md = obj.As %fn, MethodDescr : Obj<MethodDescr>
+  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
+  %total = frame.CallOperands a : Size
+  %nonempty = arith.Ne %total, 0 : Bool
+  cf.Branch %nonempty -> ^NonEmpty, ^No
+^NonEmpty:
+  %has_self = frame.HasSelf a : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %r0 = frame.CallArg %f, a, 0 : B
+  cf.Goto ^Direct(%r0, %flags, %d_type, %total)
+^HasSelf:
+  %self_m = frame.SelfOperand %f, a : Maybe<B>
+  %present = val.Present %self_m : Bool
+  cf.Branch %present -> ^SelfPresent, cold ^SelfAbsent
+^SelfPresent:
+  %r1 = val.Unwrap %self_m : B
+  cf.Goto ^Direct(%r1, %flags, %d_type, %total)
+^Direct(%recv_d: B, %flags_d: I64, %want_d: Obj<Type>, %tot_d: Size):
+  %arg_n_d = arith.Sub %tot_d, 1 : Size
+  %fok_d = call.FastFlagsMatch %flags_d, %arg_n_d : Bool
+  cf.Branch %fok_d -> ^CheckRecv(%recv_d, %want_d), ^No
+^SelfAbsent:
+  %has_recv = arith.LtU 1, %total : Bool
+  cf.Branch %has_recv -> ^SelfAbsentCheck, ^No
+^SelfAbsentCheck:
+  %arg_n_a = arith.Sub %total, 2 : Size
+  %fok_a = call.FastFlagsMatch %flags, %arg_n_a : Bool
+  cf.Branch %fok_a -> ^SelfAbsentRecv, ^No
+^SelfAbsentRecv:
+  %r2 = frame.CallArg %f, a, 1 : B
+  cf.Goto ^CheckRecv(%r2, %d_type)
+^CheckRecv(%recv: B, %want_tp: Obj<Type>):
+  %rok = call.ReceiverIsType %recv, %want_tp : Bool
+  cf.Exit %rok
+^No:
+  cf.Exit false
+}
+
+macro call.IsDescriptorFastKeywords(%f: Frame, %fn: B, a: Args)
+  -> Bool
+  effects(reads)
+  feedback()
+{
+^entry:
+  %exact_md = obj.ExactMethodDescr %fn : Bool
+  cf.Branch %exact_md -> ^MethodDescr, ^No
+^MethodDescr:
+  %md = obj.As %fn, MethodDescr : Obj<MethodDescr>
+  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %fok = call.FastKeywordsFlagsMatch %flags : Bool
+  cf.Branch %fok -> ^Count, ^No
+^Count:
+  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
+  %total = frame.CallOperands a : Size
+  %nonempty = arith.Ne %total, 0 : Bool
+  cf.Branch %nonempty -> ^NonEmpty, ^No
+^NonEmpty:
+  %has_self = frame.HasSelf a : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %r0 = frame.CallArg %f, a, 0 : B
+  cf.Goto ^CheckRecv(%r0, %d_type)
+^HasSelf:
+  %self_m = frame.SelfOperand %f, a : Maybe<B>
+  %present = val.Present %self_m : Bool
+  cf.Branch %present -> ^SelfPresent, cold ^SelfAbsent
+^SelfPresent:
+  %r1 = val.Unwrap %self_m : B
+  cf.Goto ^CheckRecv(%r1, %d_type)
+^SelfAbsent:
+  %has_recv = arith.LtU 1, %total : Bool
+  cf.Branch %has_recv -> ^SelfAbsentRecv, ^No
+^SelfAbsentRecv:
+  %r2 = frame.CallArg %f, a, 1 : B
+  cf.Goto ^CheckRecv(%r2, %d_type)
+^CheckRecv(%recv: B, %want_tp: Obj<Type>):
+  %rok = call.ReceiverIsType %recv, %want_tp : Bool
+  cf.Exit %rok
+^No:
+  cf.Exit false
+}
 
 extern call.Type1(%x: B)
   -> O

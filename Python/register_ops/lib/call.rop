@@ -441,3 +441,32 @@ extern frame.SelfOperand(%f: Frame, a: Args)
   evidence(
     review: "ceval_call.h rop_call_self_state: the home of _PyIR_CallOperand(head, 0).",
     contract: "A read of the home; NULL is a legal value of the type.");
+
+// The total number of operand slots carried by the call word (IR_C(head[0]),
+// including the self slot when frame.HasSelf holds)
+pure extern frame.CallOperands(a: Args)
+  -> Size
+  effects()
+  c _PyRop_CallOperands as scalar
+  evidence(
+    review: "pycore_ir.h: IR_C(head[0]) of the call word.",
+    contract: "A read of the instruction word: no memory, no failure.");
+
+// The home of operand k of the call word (0 <= k < frame.CallOperands(a)):
+// used by C-call descriptor predicates to read the receiver
+extern frame.CallArg(%f: Frame, a: Args, %k: Size)
+  -> B
+  effects(reads)
+  c _PyRop_CallArg as borrow
+  evidence(
+    review: "pycore_rop_externs_call.h: the home of _PyIR_CallOperand(head, k).",
+    contract: "A read of the home; k must be in bounds of the call word's operands.");
+
+// C calling-convention flags on PyMethodDef.ml_flags (Include/internal/pycore_call.h)
+const call.MethCallFlags: I64 c _Py_METH_CALL_FLAGS;
+const call.MethO: I64 c METH_O;
+const call.MethNoargs: I64 c METH_NOARGS;
+const call.MethFastcall: I64 c METH_FASTCALL;
+const call.MethValue: I64 c METH_VALUE;
+const call.MethFastcallKeywords: I64 c _Py_CALL_FASTCALL_KEYWORDS;
+const call.MethValueKeywords: I64 c _Py_CALL_VALUE_KEYWORDS;

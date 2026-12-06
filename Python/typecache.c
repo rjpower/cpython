@@ -86,6 +86,55 @@ cache_set(PyTypeObject *type, struct type_cache *cache)
     FT_ATOMIC_STORE_PTR_RELEASE(*cache_slot(type), cache);
 }
 
+int
+_PyTypeCache_InitInterp(PyInterpreterState *interp)
+{
+#ifndef Py_GIL_DISABLED
+    if (interp->types.type_cache_l1 == NULL) {
+        interp->types.type_cache_l1 = PyMem_RawCalloc(
+            _Py_TYPECACHE_L1_SIZE, sizeof(struct _type_cache_l1_entry));
+        if (interp->types.type_cache_l1 == NULL) {
+            return -1;
+        }
+    }
+#else
+    (void)interp;
+#endif
+    return 0;
+}
+
+void
+_PyTypeCache_FiniInterp(PyInterpreterState *interp)
+{
+    if (interp->types.type_cache_l1 != NULL) {
+        PyMem_RawFree(interp->types.type_cache_l1);
+        interp->types.type_cache_l1 = NULL;
+    }
+}
+
+void
+_PyTypeCache_ClearL1(PyInterpreterState *interp)
+{
+    if (interp->types.type_cache_l1 != NULL) {
+        memset(interp->types.type_cache_l1, 0,
+               _Py_TYPECACHE_L1_SIZE * sizeof(struct _type_cache_l1_entry));
+    }
+}
+
+static void
+l1_purge_version(PyInterpreterState *interp, unsigned int version)
+{
+    struct _type_cache_l1_entry *l1 = interp->types.type_cache_l1;
+    if (l1 == NULL || version == 0) {
+        return;
+    }
+    for (uint32_t i = 0; i < _Py_TYPECACHE_L1_SIZE; i++) {
+        if (l1[i].version_tag == version) {
+            l1[i].version_tag = 0;
+        }
+    }
+}
+
 void
 _PyTypeCache_InitType(PyTypeObject *type)
 {
@@ -169,7 +218,9 @@ void
             return;
         }
     }
-    cache_insert(cache, name, _PyValueGuarded_FromBorrow(value));
+    _PyValueGuarded guarded = _PyValueGuarded_FromBorrow(value);
+    cache_insert(cache, name, guarded);
+    _PyTypeCache_L1Store(interp, expected_version, name, guarded);
 }
 
 /* The lookup path reads the version tag and nothing else; it does not ask the
@@ -198,19 +249,20 @@ cache_get_for_lookup(PyTypeObject *type)
     return (struct type_cache *)FT_ATOMIC_LOAD_PTR_ACQUIRE(type->_tp_cache);
 }
 
-unsigned int
-_PyTypeCache_Lookup(PyTypeObject *type, PyObject *name, PyValueBorrow *out)
+_PyTypeCacheResult
+_PyTypeCache_LookupSlow(PyTypeObject *type, PyObject *name)
 {
+    _PyTypeCacheResult miss = {0, PyValue_Borrow(PyValue_NULL)};
     if (!_Py_TYPECACHE_CACHEABLE_NAME(name)) {
-        return 0;
+        return miss;
     }
     unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
     if (version == 0) {
-        return 0;
+        return miss;
     }
     struct type_cache *cache = cache_get_for_lookup(type);
     if (cache == NULL || cache->version_tag != version) {
-        return 0;
+        return miss;
     }
     Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
     assert(hash != -1);
@@ -219,22 +271,36 @@ _PyTypeCache_Lookup(PyTypeObject *type, PyObject *name, PyValueBorrow *out)
         PyObject *entry_name = cache->hashtable[index].name;
         if (entry_name == name) {
             // Match before touching a potentially dead borrowed value.
-            *out = _PyValueGuarded_Load(cache->hashtable[index].value);
+            _PyValueGuarded guarded = cache->hashtable[index].value;
+            _PyTypeCache_L1Store(_PyInterpreterState_GET(), version, name, guarded);
             OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
             OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-            return version;
+            return (_PyTypeCacheResult){version, _PyValueGuarded_Load(guarded)};
         }
         if (entry_name == NULL) {
-            return 0;
+            return miss;
         }
         index = (index + 1) & cache->mask;
     }
+}
+
+unsigned int
+_PyTypeCache_Lookup(PyTypeObject *type, PyObject *name, PyValueBorrow *out)
+{
+    return _PyTypeCache_LookupFast(type, name, out);
 }
 
 struct type_cache *
 _PyTypeCache_Detach(PyTypeObject *type)
 {
     OBJECT_STAT_INC(type_cache_invalidations);
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+    if (version != 0) {
+        /* Static builtin teardown (final == 0) or direct _PyTypeCache_Invalidate()
+         * leaves tp_version_tag nonzero: purge matching entries from this
+         * interpreter's L1 cache so stale borrows cannot survive. */
+        l1_purge_version(_PyInterpreterState_GET(), version);
+    }
     struct type_cache *cache = cache_get(type);
     cache_set(type, &empty_cache);
     return cache;

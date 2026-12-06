@@ -1119,6 +1119,7 @@ unsigned int
 PyType_ClearCache(void)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
+    _PyTypeCache_ClearL1(interp);
     return NEXT_VERSION_TAG(interp) - 1;
 }
 
@@ -1126,6 +1127,7 @@ PyType_ClearCache(void)
 void
 _PyTypes_Fini(PyInterpreterState *interp)
 {
+    _PyTypeCache_FiniInterp(interp);
     // All the managed static types should have been finalized already.
     assert(interp->types.for_extensions.num_initialized == 0);
     for (size_t i = 0; i < _Py_MAX_MANAGED_STATIC_EXT_TYPES; i++) {
@@ -1239,6 +1241,10 @@ set_version_unlocked(PyTypeObject *tp, unsigned int version)
         _Py_atomic_add_uint16(&tp->tp_versions_used, 1);
     }
 #endif
+    if (version == 0) {
+        FT_ATOMIC_STORE_UINT8_RELEASE(tp->_tp_attr_flags, 0);
+        FT_ATOMIC_STORE_UINT32_RELAXED(tp->_tp_prop_bloom, 0);
+    }
     FT_ATOMIC_STORE_UINT_RELAXED(tp->tp_version_tag, version);
 #ifndef Py_GIL_DISABLED
     if (version != 0) {
@@ -1568,6 +1574,177 @@ next_global_version_tag(void)
     return old + 1;
 }
 
+static uint32_t
+dict_property_bloom(PyObject *dict)
+{
+    if (dict == NULL || !PyDict_CheckExact(dict)) {
+        return UINT32_MAX;
+    }
+    PyDictObject *mp = (PyDictObject *)dict;
+    uint32_t bloom = 0;
+    Py_BEGIN_CRITICAL_SECTION(dict);
+    if (mp->ma_keys->dk_kind == DICT_KEYS_GENERAL) {
+        bloom = UINT32_MAX;
+    }
+    else {
+        Py_ssize_t pos = 0;
+        PyValueBorrow key_v, val_v;
+        while (_PyDict_NextBorrowed(dict, &pos, &key_v, &val_v)) {
+            if (PyValue_IsObject(val_v) &&
+                Py_IS_TYPE(PyValue_AsKnownObjectBorrow(val_v), &PyProperty_Type))
+            {
+                if (!PyValue_IsObject(key_v)) {
+                    bloom = UINT32_MAX;
+                    break;
+                }
+                PyObject *key = PyValue_AsKnownObjectBorrow(key_v);
+                if (!PyUnicode_CheckExact(key)) {
+                    bloom = UINT32_MAX;
+                    break;
+                }
+                Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(key);
+                if (hash == -1) {
+                    bloom = UINT32_MAX;
+                    break;
+                }
+                bloom |= _PyType_PropBloomBit(hash);
+                if (bloom == UINT32_MAX) {
+                    break;
+                }
+            }
+        }
+    }
+    Py_END_CRITICAL_SECTION();
+    return bloom;
+}
+
+static bool
+mro_has_getattr_no_alloc(PyTypeObject *type)
+{
+    PyObject *mro = lookup_tp_mro(type);
+    if (mro == NULL || !PyTuple_CheckExact(mro)) {
+        return false;
+    }
+    PyObject *name = &_Py_ID(__getattr__);
+    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+    assert(hash != -1);
+    Py_ssize_t n = PyTuple_GET_SIZE(mro);
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyValueBorrow base_v = PyTuple_GET_VALUE(mro, i);
+        if (!PyValue_IsObject(base_v)) {
+            return false;
+        }
+        PyObject *base = PyValue_AsKnownObjectBorrow(base_v);
+        if (!PyType_Check(base)) {
+            return false;
+        }
+        PyObject *dict = lookup_tp_dict((PyTypeObject *)base);
+        if (dict == NULL || !PyDict_CheckExact(dict)) {
+            return false;
+        }
+        PyDictObject *mp = (PyDictObject *)dict;
+        int found = 0;
+        bool general = false;
+        Py_BEGIN_CRITICAL_SECTION(dict);
+        if (mp->ma_keys->dk_kind == DICT_KEYS_GENERAL) {
+            general = true;
+        }
+        else {
+            PyValue val = PyValue_NULL;
+            Py_ssize_t ix = _Py_dict_lookup_threadsafe_value(mp, name, hash, &val);
+            if (ix >= 0 && !PyValue_IsNull(val)) {
+                PyValue_CLOSE(val);
+                found = 1;
+            }
+        }
+        Py_END_CRITICAL_SECTION();
+        if (general) {
+            return false;
+        }
+        if (found) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void
+type_compute_attr_flags(PyTypeObject *type)
+{
+    if ((type->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN) &&
+        !(type->tp_flags & Py_TPFLAGS_IMMUTABLETYPE))
+    {
+        return;
+    }
+    uint32_t bloom = 0;
+    PyObject *bases = lookup_tp_bases(type);
+    bool all_bases_valid = (bases != NULL && PyTuple_CheckExact(bases));
+    if (all_bases_valid) {
+        Py_ssize_t n = PyTuple_GET_SIZE(bases);
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyObject *b_obj = _PyTuple_GET_OBJECT(bases, i);
+            PyTypeObject *b = _PyType_CAST(b_obj);
+            if ((FT_ATOMIC_LOAD_UINT8(b->_tp_attr_flags) & _Py_TPATTR_VALID) == 0) {
+                all_bases_valid = false;
+                break;
+            }
+            bloom |= FT_ATOMIC_LOAD_UINT32_RELAXED(b->_tp_prop_bloom);
+        }
+    }
+    if (all_bases_valid) {
+        if (bloom != UINT32_MAX) {
+            bloom |= dict_property_bloom(lookup_tp_dict(type));
+        }
+    }
+    else {
+        bloom = 0;
+        PyObject *mro = lookup_tp_mro(type);
+        if (mro == NULL || !PyTuple_CheckExact(mro)) {
+            bloom = UINT32_MAX;
+        }
+        else {
+            Py_ssize_t n = PyTuple_GET_SIZE(mro);
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyValueBorrow base_v = PyTuple_GET_VALUE(mro, i);
+                if (!PyValue_IsObject(base_v) ||
+                    !PyType_Check(PyValue_AsKnownObjectBorrow(base_v)))
+                {
+                    bloom = UINT32_MAX;
+                    break;
+                }
+                PyTypeObject *b = (PyTypeObject *)PyValue_AsKnownObjectBorrow(base_v);
+                bloom |= dict_property_bloom(lookup_tp_dict(b));
+                if (bloom == UINT32_MAX) {
+                    break;
+                }
+            }
+        }
+    }
+
+    uint8_t flags = _Py_TPATTR_VALID;
+    getattrofunc slot = type->tp_getattro;
+    if (slot == _Py_slot_tp_getattr_hook) {
+        if (mro_has_getattr_no_alloc(type)) {
+            flags |= _Py_TPATTR_NO_FRAME_TARGET;
+        }
+    }
+    else if (slot == _Py_slot_tp_getattro) {
+        /* Custom __getattribute__ may be a frame target for any name. */
+    }
+    else if (_PyType_VALUE_SLOT(type, getattro) != _PyObject_GenericGetAttrValue) {
+        flags |= _Py_TPATTR_NO_FRAME_TARGET;
+    }
+    else if (bloom == 0) {
+        flags |= _Py_TPATTR_NO_FRAME_TARGET;
+    }
+    else if (bloom != UINT32_MAX) {
+        flags |= _Py_TPATTR_PROP_BLOOM;
+    }
+
+    FT_ATOMIC_STORE_UINT32_RELAXED(type->_tp_prop_bloom, bloom);
+    FT_ATOMIC_STORE_UINT8_RELEASE(type->_tp_attr_flags, flags);
+}
+
 static int
 assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
 {
@@ -1581,6 +1758,9 @@ assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
         return 0;
     }
     if (type->tp_version_tag != 0) {
+        if ((FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_attr_flags) & _Py_TPATTR_VALID) == 0) {
+            type_compute_attr_flags(type);
+        }
         return 1;
     }
     if (!_PyType_HasFeature(type, Py_TPFLAGS_READY)) {
@@ -1599,15 +1779,15 @@ assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
             return 0;
         }
     }
+    unsigned int version;
     if (type->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
         /* static types */
-        unsigned int next_version_tag = next_global_version_tag();
-        if (next_version_tag == 0) {
+        version = next_global_version_tag();
+        if (version == 0) {
             /* We have run out of version numbers */
             return 0;
         }
-        set_version_unlocked(type, next_version_tag);
-        assert (type->tp_version_tag <= _Py_MAX_GLOBAL_TYPE_VERSION_TAG);
+        assert(version <= _Py_MAX_GLOBAL_TYPE_VERSION_TAG);
     }
     else {
         /* heap types */
@@ -1615,9 +1795,11 @@ assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
             /* We have run out of version numbers */
             return 0;
         }
-        set_version_unlocked(type, NEXT_VERSION_TAG(interp)++);
-        assert (type->tp_version_tag != 0);
+        version = NEXT_VERSION_TAG(interp)++;
+        assert(version != 0);
     }
+    type_compute_attr_flags(type);
+    set_version_unlocked(type, version);
     return 1;
 }
 
@@ -7032,18 +7214,15 @@ type_lookup_value_uncached(PyTypeObject *type, PyObject *name, PyValue *out,
 unsigned int
 _PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out)
 {
-    *out = PyValue_NULL;
-    int cacheable = _Py_TYPECACHE_CACHEABLE_NAME(name);
-    if (cacheable) {
-        PyValueBorrow hit;
-        unsigned int hit_version = _PyTypeCache_Lookup(type, name, &hit);
-        if (hit_version != 0) {
-            // The borrow is live now: nothing has run since the lookup.
-            *out = PyValue_XDUP(hit);
-            return hit_version;
-        }
+    _PyTypeCacheResult hit = _PyTypeCache_LookupResult(type, name);
+    if (hit.version != 0) {
+        // The borrow is live now: nothing has run since the lookup.
+        *out = PyValue_XDUP(hit.value);
+        return hit.version;
     }
-    return type_lookup_value_uncached(type, name, out, cacheable);
+    *out = PyValue_NULL;
+    return type_lookup_value_uncached(type, name, out,
+                                      _Py_TYPECACHE_CACHEABLE_NAME(name));
 }
 
 _PyStatusValue
@@ -8642,7 +8821,7 @@ _PyType_HasObjectClass(PyTypeObject *tp)
         return 0;
     }
     PyValueBorrow descr;
-    if (_PyTypeCache_Lookup(tp, &_Py_ID(__class__), &descr) == 0
+    if (_PyTypeCache_LookupFast(tp, &_Py_ID(__class__), &descr) == 0
         || !PyValue_IsObject(descr)) {
         return 0;
     }
@@ -8663,7 +8842,7 @@ _PyType_HasPlainInstanceCheck(PyTypeObject *meta)
         return 1;
     }
     PyValueBorrow descr;
-    if (_PyTypeCache_Lookup(meta, &_Py_ID(__instancecheck__), &descr) == 0
+    if (_PyTypeCache_LookupFast(meta, &_Py_ID(__instancecheck__), &descr) == 0
         || !PyValue_IsObject(descr)) {
         return 0;
     }
@@ -10874,6 +11053,13 @@ type_ready(PyTypeObject *type, int initial, int add_subclasses)
     }
 
     stop_readying(type);
+
+    if (initial && add_subclasses &&
+        type->tp_version_tag != 0 &&
+        (type->tp_flags & Py_TPFLAGS_IMMUTABLETYPE))
+    {
+        type_compute_attr_flags(type);
+    }
 
     assert(_PyType_CheckConsistency(type));
     return 0;

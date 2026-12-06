@@ -305,12 +305,20 @@ struct _typeobject {
     /* bitset of which type-watchers care about this type */
     unsigned char tp_watched;
 
+    /* Cached MRO attribute summary flags (pycore_typeobject.h: _Py_TPATTR_*).
+     * Zero means uncomputed/invalidated; valid only while tp_version_tag != 0. */
+    uint8_t _tp_attr_flags;
+
     /* Number of tp_version_tag values used.
      * Set to _Py_ATTR_CACHE_UNUSED if the attribute cache is
      * disabled for this type (e.g. due to custom MRO entries).
      * Otherwise, limited to MAX_VERSIONS_PER_CLASS (defined elsewhere).
      */
     uint16_t tp_versions_used;
+
+    /* 32-bit bloom filter over cached hashes of exact PyProperty_Type
+     * descriptors in this type's MRO (valid when _tp_attr_flags & _Py_TPATTR_VALID). */
+    uint32_t _tp_prop_bloom;
 
      /* Virtual iterator next function.
       * This function must escape to any code that can result in

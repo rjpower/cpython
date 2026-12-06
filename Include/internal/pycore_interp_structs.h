@@ -612,6 +612,20 @@ typedef struct {
 
 #define TYPE_VERSION_CACHE_SIZE (1<<12)  /* Must be a power of 2 */
 
+/* Flat direct-mapped L1 global megamorphic type-attribute cache.
+ * Each entry is 32 bytes (2 entries per 64-byte cache line, zero splits). */
+#define _Py_TYPECACHE_L1_LOG2 12
+#define _Py_TYPECACHE_L1_SIZE (1u << _Py_TYPECACHE_L1_LOG2)
+#define _Py_TYPECACHE_L1_MASK (_Py_TYPECACHE_L1_SIZE - 1u)
+
+struct _type_cache_l1_entry {
+    unsigned int version_tag;  /* Nonzero tp_version_tag; 0 = empty */
+    uint32_t _pad;
+    PyObject *name;            /* Interned exact str (kept alive by L2 while version matches) */
+    uintptr_t value_bits;      /* _PyValueGuarded.bits (0 = PyValue_NULL cached miss) */
+    uintptr_t _pad2;           /* Pad to 32 bytes */
+};
+
 struct types_state {
     /* Cache/guard admission is closed across live mutation. */
     unsigned int mutation_depth;
@@ -674,6 +688,10 @@ struct types_state {
     // once was equal to the index in the table.
     // They are cleared when the type object is deallocated.
     PyTypeObject *type_version_cache[TYPE_VERSION_CACHE_SIZE];
+
+    /* Flat direct-mapped L1 megamorphic attribute lookup cache fronting
+     * per-type L2 caches (Python/typecache.c). Heap-allocated per interpreter. */
+    struct _type_cache_l1_entry *type_cache_l1;
 };
 
 struct _warnings_runtime_state {

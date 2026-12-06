@@ -2009,12 +2009,14 @@ _PyStatusValue
     PyTypeObject *tp = obj != NULL ? Py_TYPE(obj) : _PyValue_TypeNotPointer(v);
     /* See "Lifetime of a class attribute": descr_value is borrowed from the
        type cache until pinned, then owned by owner, as is tp. */
-    PyValueBorrow descr_value;
+    _PyTypeCacheResult cache_hit = {0, PyValue_Borrow(PyValue_NULL)};
+    if (_PyType_VALUE_SLOT(tp, getattro) == _PyObject_GenericGetAttrValue) {
+        cache_hit = _PyTypeCache_LookupResult(tp, name);
+    }
+    PyValueBorrow descr_value = cache_hit.value;
     PyValue owner = PyValue_NULL;
     int pinned = 0;
-    if (_PyType_VALUE_SLOT(tp, getattro) != _PyObject_GenericGetAttrValue
-        || _PyTypeCache_Lookup(tp, name, &descr_value) == 0)
-    {
+    if (cache_hit.version == 0) {
         // Another getattro, an uncacheable name or a miss. A type that is not
         // ready has no table, so only here is it readied.
         Py_INCREF(tp);
@@ -2212,10 +2214,11 @@ generic_getattr_value(PyValueBorrow v, PyObject *name, PyObject *dict,
 
     /* See "Lifetime of a class attribute": descr_value is borrowed from the
        type cache until pinned, then owned by owner, as is tp. */
-    PyValueBorrow descr_value;
+    _PyTypeCacheResult cache_hit = _PyTypeCache_LookupResult(tp, name);
+    PyValueBorrow descr_value = cache_hit.value;
     PyValue owner = PyValue_NULL;
     int pinned = 0;
-    if (_PyTypeCache_Lookup(tp, name, &descr_value) == 0) {
+    if (cache_hit.version == 0) {
         // A type that is not ready has no table, so only a miss is here.
         Py_INCREF(tp);
         pinned = 1;
@@ -3074,6 +3077,9 @@ static PyTypeObject* static_types[_Py_NUM_MANAGED_PREINITIALIZED_TYPES] = {
 PyStatus
 _PyTypes_InitTypes(PyInterpreterState *interp)
 {
+    if (_PyTypeCache_InitInterp(interp) < 0) {
+        return _PyStatus_NO_MEMORY();
+    }
     // All other static types (unless initialized elsewhere)
     for (size_t i=0; i < Py_ARRAY_LENGTH(static_types); i++) {
         PyTypeObject *type = static_types[i];

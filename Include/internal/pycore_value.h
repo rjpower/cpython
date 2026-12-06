@@ -931,6 +931,20 @@ _PyValue_IsNumberType(PyTypeObject *type)
     return type == &PyLong_Type || type == &PyFloat_Type;
 }
 
+/* Borrow a statically known immortal non-number object (e.g. an ASCII
+   character singleton).  Skips the runtime type and immortality checks of
+   PyValue_FromObjectBorrow(). */
+static inline PyValueBorrow
+_PyValue_FromImmortalNonNumberBorrow(PyObject *obj)
+{
+    assert(obj != NULL);
+    assert((uintptr_t)obj < Py_PTR_LIMIT);
+    assert(((uintptr_t)obj & Py_TAG_BITS) == 0);
+    assert(!_PyValue_IsNumberType(Py_TYPE(obj)));
+    assert(_Py_IsImmortal(obj));
+    return (PyValueBorrow){ .bits = ((uintptr_t)obj) | Py_TAG_REFCNT };
+}
+
 /* Borrow a pointer representation only after proving it is canonical:
    either the object is not an exact number, or numeric canonicalization
    has selected its boxed representation. */

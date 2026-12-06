@@ -253,6 +253,29 @@ extern int _PyType_InitSlotDefs(PyInterpreterState *interp);
 PyAPI_FUNC(int)
 _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **result);
 
+/* Cached MRO attribute summary bits in PyTypeObject._tp_attr_flags.
+ * Valid only while tp_version_tag != 0; cleared whenever tp_version_tag is
+ * cleared (set_version_unlocked(tp, 0)).
+ *
+ * _Py_TPATTR_VALID:
+ *   _tp_attr_flags and _tp_prop_bloom have been computed for the current
+ *   type version.
+ * _Py_TPATTR_NO_FRAME_TARGET:
+ *   _PyAttr_FrameTarget(owner, name) is guaranteed NULL for every attribute
+ *   name on instances of this type.
+ * _Py_TPATTR_PROP_BLOOM:
+ *   _PyAttr_FrameTarget(owner, name) can only be non-NULL for an exact str
+ *   whose cached hash hits _tp_prop_bloom. */
+#define _Py_TPATTR_VALID           (1u << 0)
+#define _Py_TPATTR_NO_FRAME_TARGET (1u << 1)
+#define _Py_TPATTR_PROP_BLOOM      (1u << 2)
+
+static inline uint32_t
+_PyType_PropBloomBit(Py_hash_t hash)
+{
+    return 1u << ((uint32_t)hash & 31u);
+}
+
 #ifdef __cplusplus
 }
 #endif

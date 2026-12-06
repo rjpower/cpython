@@ -22,6 +22,7 @@ extern "C" {
 #include "pycore_rop_macros.h"      // _PyRop_RecursionBudget()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_*
 #include "pycore_rop_rows.h"        // _PyRop_IsObject()
+#include "pycore_typeobject.h"      // _Py_TPATTR_*, _PyType_PropBloomBit()
 #include "pycore_value.h"           // PyValue, PyValueBorrow
 
 #include <stdbool.h>
@@ -207,7 +208,23 @@ _PyAttr_FrameClaimable(PyThreadState *tstate, PyValueBorrow owner, PyObject *nam
         return false;
     }
     PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
+    PyTypeObject *type = Py_TYPE(owner_o);
     bool getattribute;
+    uint8_t attr_flags = FT_ATOMIC_LOAD_UINT8(type->_tp_attr_flags);
+    if (attr_flags & _Py_TPATTR_NO_FRAME_TARGET) {
+        assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
+        return false;
+    }
+    if ((attr_flags & _Py_TPATTR_PROP_BLOOM) && PyUnicode_CheckExact(name)) {
+        Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+        if (hash != -1 &&
+            (FT_ATOMIC_LOAD_UINT32_RELAXED(type->_tp_prop_bloom) &
+             _PyType_PropBloomBit(hash)) == 0)
+        {
+            assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
+            return false;
+        }
+    }
     if (!_PyAttr_FrameTargetPossible(owner_o, name)) {
         assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
         return false;

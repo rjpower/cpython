@@ -1659,11 +1659,23 @@ bool
 _PyAttr_FrameTargetPossible(PyObject *owner, PyObject *name)
 {
     PyTypeObject *type = Py_TYPE(owner);
+    uint8_t attr_flags = FT_ATOMIC_LOAD_UINT8(type->_tp_attr_flags);
+    if (attr_flags & _Py_TPATTR_NO_FRAME_TARGET) {
+        return false;
+    }
+    if ((attr_flags & _Py_TPATTR_PROP_BLOOM) && PyUnicode_CheckExact(name)) {
+        Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+        if (hash != -1 &&
+            (FT_ATOMIC_LOAD_UINT32_RELAXED(type->_tp_prop_bloom) &
+             _PyType_PropBloomBit(hash)) == 0)
+        {
+            return false;
+        }
+    }
     getattrofunc slot = type->tp_getattro;
-    PyValueBorrow hit;
     if (slot == _Py_slot_tp_getattr_hook) {
-        return _PyTypeCache_Lookup(type, &_Py_ID(__getattr__), &hit) == 0 ||
-            PyValue_IsNull(hit);
+        _PyTypeCacheResult hit = _PyTypeCache_LookupResult(type, &_Py_ID(__getattr__));
+        return hit.version == 0 || PyValue_IsNull(hit.value);
     }
     if (slot == _Py_slot_tp_getattro) {
         return true;
@@ -1671,11 +1683,12 @@ _PyAttr_FrameTargetPossible(PyObject *owner, PyObject *name)
     if (_PyType_VALUE_SLOT(type, getattro) != _PyObject_GenericGetAttrValue) {
         return false;
     }
-    if (_PyTypeCache_Lookup(type, name, &hit) == 0) {
+    _PyTypeCacheResult hit = _PyTypeCache_LookupResult(type, name);
+    if (hit.version == 0) {
         return true;
     }
-    return PyValue_IsObject(hit) &&
-        Py_IS_TYPE(PyValue_AsKnownObjectBorrow(hit), &PyProperty_Type);
+    return PyValue_IsObject(hit.value) &&
+        Py_IS_TYPE(PyValue_AsKnownObjectBorrow(hit.value), &PyProperty_Type);
 }
 
 /* The function that a load of name from owner runs in a frame of its own:

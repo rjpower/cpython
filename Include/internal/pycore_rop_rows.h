@@ -1099,8 +1099,33 @@ static inline bool
 _PyRop_EqualStrings(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
 {
     assert(relation == ROP_RELATION_EQ || relation == ROP_RELATION_NE);
-    int eq = _PyUnicode_Equal(PyValue_AsKnownObjectBorrow(a),
-                              PyValue_AsKnownObjectBorrow(b));
+    if (((a.bits ^ b.bits) & ~(uintptr_t)Py_TAG_REFCNT) == 0) {
+        return relation == ROP_RELATION_EQ;
+    }
+    const PyASCIIObject *s1 = (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(a);
+    const PyASCIIObject *s2 = (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(b);
+    Py_ssize_t len = s1->length;
+    if (s2->length != len) {
+        return relation != ROP_RELATION_EQ;
+    }
+    if ((s1->state.ascii & s1->state.compact &
+         s2->state.ascii & s2->state.compact) != 0)
+    {
+        if (len == 0) {
+            return relation == ROP_RELATION_EQ;
+        }
+        const uint8_t *d1 = (const uint8_t *)(s1 + 1);
+        const uint8_t *d2 = (const uint8_t *)(s2 + 1);
+        if (d1[0] != d2[0]) {
+            return relation != ROP_RELATION_EQ;
+        }
+        if (len == 1) {
+            return relation == ROP_RELATION_EQ;
+        }
+        int eq = (memcmp(d1 + 1, d2 + 1, (size_t)(len - 1)) == 0);
+        return (relation == ROP_RELATION_EQ) == (eq != 0);
+    }
+    int eq = _PyUnicode_Equal((PyObject *)s1, (PyObject *)s2);
     return (relation == ROP_RELATION_EQ) == (eq != 0);
 }
 

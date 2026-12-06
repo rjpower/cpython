@@ -215,21 +215,31 @@ _PyRop_StrInBounds(PyValueBorrow v, PyValueBorrow k)
 static inline PyValueBorrow
 _PyRop_AsciiChar(PyValueBorrow v, PyValueBorrow k)
 {
-    PyObject *str = PyValue_AsKnownObjectBorrow(v);
+    PyObject *str = _PyValue_AsKnownObjectBorrowPointer(v);
     uint8_t c = PyUnicode_1BYTE_DATA(str)[PyValue_InlineInt64(k)];
     assert(c < 128);
-    return PyValue_FromObjectBorrow((PyObject *)&_Py_SINGLETON(strings).ascii[c]);
+    return _PyValue_FromImmortalNonNumberBorrow(
+        (PyObject *)&_Py_SINGLETON(strings).ascii[c]);
 }
 
 static inline PyValueBorrow
 _PyRop_UnicodeAsciiChar(PyValueBorrow v, PyValueBorrow k)
 {
-    PyObject *str = PyValue_AsKnownObjectBorrow(v);
-    Py_UCS4 c = PyUnicode_READ_CHAR(str, PyValue_InlineInt64(k));
-    if (Py_ARRAY_LENGTH(_Py_SINGLETON(strings).ascii) <= c) {
-        return PyValue_Borrow(PyValue_NULL);
+    PyObject *str = _PyValue_AsKnownObjectBorrowPointer(v);
+    Py_ssize_t idx = PyValue_InlineInt64(k);
+    const PyASCIIObject *ascii = (const PyASCIIObject *)str;
+    Py_UCS4 c;
+    if ((ascii->state.ascii & ascii->state.compact) != 0) {
+        c = ((const uint8_t *)(ascii + 1))[idx];
     }
-    return PyValue_FromObjectBorrow((PyObject *)&_Py_SINGLETON(strings).ascii[c]);
+    else {
+        c = PyUnicode_READ_CHAR(str, idx);
+        if (Py_ARRAY_LENGTH(_Py_SINGLETON(strings).ascii) <= c) {
+            return PyValue_Borrow(PyValue_NULL);
+        }
+    }
+    return _PyValue_FromImmortalNonNumberBorrow(
+        (PyObject *)&_Py_SINGLETON(strings).ascii[c]);
 }
 
 static inline bool

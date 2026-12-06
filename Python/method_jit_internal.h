@@ -177,6 +177,9 @@ typedef struct {
     uint8_t *reachable;
     uint32_t frame_size;
 
+    /* Set by method_plan.c when at least one feedback entry has executed. */
+    uint8_t has_profile;
+
     int failed;
 } MJMethod;
 
@@ -330,13 +333,17 @@ extern size_t _PyMethodJit_EmitMethod(MJMethod *m);
 
 /* Target-specific method-JIT codegen hooks (Python/method_x64.c) */
 enum {
-    MJ_TRAMP_INTERPRET = 1u << 0,
-    MJ_TRAMP_DIVERTED  = 1u << 1,
-    MJ_TRAMP_MISS      = 1u << 2,
-    MJ_TRAMP_DISPATCH  = 1u << 3,
-    MJ_TRAMP_TRACE_HOT = 1u << 4,
-    MJ_TRAMP_REDIRECT  = 1u << 5,
-    MJ_TRAMP_RAISE     = 1u << 6,
+    MJ_TRAMP_INTERPRET      = 1u << 0,
+    MJ_TRAMP_DIVERTED       = 1u << 1,
+    MJ_TRAMP_MISS           = 1u << 2,
+    MJ_TRAMP_DISPATCH       = 1u << 3,
+    MJ_TRAMP_TRACE_HOT      = 1u << 4,
+    MJ_TRAMP_REDIRECT       = 1u << 5,
+    MJ_TRAMP_RAISE          = 1u << 6,
+    MJ_TRAMP_RAISE_WORD     = 1u << 7,
+    MJ_TRAMP_DRAIN          = 1u << 8,
+    MJ_TRAMP_DRAIN_PRESERVE = 1u << 9,
+    MJ_TRAMP_OWNED_MASK     = 1u << 10,
 };
 
 typedef struct {
@@ -348,6 +355,10 @@ typedef struct {
     int tramp_trace_hot;
     int tramp_redirect;
     int tramp_raise;
+    int tramp_raise_word;
+    int tramp_drain;
+    int tramp_drain_preserve;
+    int owned_mask_lbl;
     uint32_t used;
 } MJTrampolines;
 
@@ -372,7 +383,11 @@ extern void _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c);
 extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
                                          _PyJitLoc src, int cls, int width,
                                          int is_signed, int deref);
-extern void _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c);
+extern int _PyMethodTarget_LowerOp(_PyJitCodegen *c, _PyJitRef k,
+                                   MJTrampolines *tramps);
+extern void _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c,
+                                           MJTrampolines *tramps,
+                                           int preserve_ret);
 extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                            const MJBlock *b, MJTrampolines *tramps,
                                            int32_t next_bid, int inline_hot_dispatch,
@@ -384,7 +399,10 @@ extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m
                                              uint32_t site_idx, MJSiteEmit *se,
                                              MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c,
-                                            const MJTrampolines *tramps);
+                                            const MJTrampolines *tramps,
+                                            uint32_t above);
+extern void _PyMethodTarget_EmitConstants(_PyJitCodegen *c,
+                                          const MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
                                                 const MJMethod *m,
                                                 const MJTrampolines *tramps,

@@ -255,8 +255,31 @@ _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
             uint32_t count = IR_A(m->words[w]);
             return wlen > 0 && w + wlen <= m->nwords && count <= _PY_ROP_PARK;
         }
-        case MJ_SPECIAL_NONE:
-            return _PyMethodPlan_CanLowerTemplate(m, w, handler);
+        case MJ_SPECIAL_NONE: {
+            if (!_PyMethodPlan_CanLowerTemplate(m, w, handler)) {
+                return 0;
+            }
+            /* On warmed-up functions (not cold PYTHON_JIT=always compiles or
+             * unprofiled manual _PyJit_Compile calls when JIT is off), skip
+             * lowering specializable generic words whose dedicated feedback
+             * counter is still completely untouched (0 executions during
+             * warmup).  Those words live on untaken branches; if ever reached
+             * later, they run once in the interpreter (ticking their feedback)
+             * and immediately rejoin compiled code via rejoin_bits. */
+            const _PyTraceTpl *t = template_of(handler);
+            if (m->has_profile && t != NULL && t->ncands > 0 && m->exec != NULL) {
+                _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
+                if (h != NULL &&
+                    h != _PyIR_FbEntry(m->words, IR_FB_SHARED) &&
+                    h->state == FB_COLD &&
+                    !h->jit_missed &&
+                    FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) ==
+                        adaptive_counter_warmup().value_and_backoff) {
+                    return 0;
+                }
+            }
+            return 1;
+        }
     }
     Py_UNREACHABLE();
 }
@@ -533,6 +556,31 @@ _PyMethodPlan_Build(MJMethod *m)
         m->winfo[0].is_leader = 1;
     }
     mark_exception_handlers(m);
+
+    /* Determine whether this function was profiled before compilation under an
+     * active warmed-up JIT.  Only then can untouched FB_COLD generic words be
+     * safely pruned in favor of interpreter execution + rejoin_bits. */
+    m->has_profile = 0;
+    if (m->exec != NULL) {
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        if (interp->ceval.jit_config.jit == _PyJIT_ON &&
+            interp->opt_config.specialization_enabled) {
+            uint16_t warmup = adaptive_counter_warmup().value_and_backoff;
+            for (uint32_t w = 0; w < nwords; ) {
+                uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+                _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &words[w]);
+                if (h != NULL &&
+                    h != _PyIR_FbEntry(words, IR_FB_SHARED) &&
+                    (h->state != FB_COLD ||
+                     h->jit_missed ||
+                     FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) != warmup)) {
+                    m->has_profile = 1;
+                    break;
+                }
+                w += len;
+            }
+        }
+    }
 
     uint32_t nlowered = 0;
     for (uint32_t w = 0; w < nwords; ) {

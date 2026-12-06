@@ -851,6 +851,53 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
         return;
     }
     const _PyTraceIR *ir = be_block(be)->ir;
+    if (_PyTraceOp_IsStore(op)) {
+        if (_PyTraceOp_IsTplSlot(op)) {
+            if (nargs == 1 && imm >= 0 && imm < MJ_EBB_MAX_TPL) {
+                ebb_init_tpl(ebb, (uint16_t)imm);
+                ebb->tpl_val[imm] = args[0];
+            }
+            return;
+        }
+        if (_PyTraceOp_IsRawMem(op)) {
+            /* A raw-offset memory store may alias any mutable field. */
+            ebb_invalidate_memory(ebb, 0);
+            return;
+        }
+        if (_PyTraceOp_IsFieldOp(op)) {
+            if (field == _PyTRACE_FIELD_Frame_slots && nargs >= 2 && args[0] == be->frame) {
+                if (nargs == 2 && imm >= 0 && imm < MJ_EBB_MAX_SLOTS) {
+                    ebb_init_slot(ebb, (int)imm);
+                    ebb->slot_val[imm] = args[1];
+                }
+                else {
+                    ebb->nslots_used = 0;
+                }
+            }
+            else if (nargs == 2 && ebb_field_is_cacheable(field) &&
+                     field >= _PyTRACE_FIELD_AttrRecipe_type_version &&
+                     field <= _PyTRACE_FIELD_AttrRecipe_class_value) {
+                /* Forward freshly initialized AttrRecipe fields in the same block,
+                 * invalidating any other cached entries for this field on alias. */
+                ebb_invalidate_field(ebb, field);
+                if (ebb->nfields < MJ_EBB_MAX_FIELDS) {
+                    int oc = ir->ins[args[0]].op == _PyTRACE_OP_trace_Const;
+                    ebb->fields[ebb->nfields++] = (MJEbbField){
+                        .field = field,
+                        .obj = args[0],
+                        .obj_const = oc ? ir->ins[args[0]].imm : 0,
+                        .obj_is_const = (uint8_t)oc,
+                        .imm = imm,
+                        .val = args[1],
+                    };
+                }
+            }
+            else if (ebb_field_is_cacheable(field)) {
+                ebb_invalidate_field(ebb, field);
+            }
+            return;
+        }
+    }
     switch (op) {
         case _PyTRACE_OP_val_AsDouble:
             if (nargs == 1 && args[0] < MJ_EBB_MAX_REFS) {
@@ -903,52 +950,6 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
                     .val = r,
                 };
             }
-            break;
-        case _PyTRACE_OP_obj_StoreField:
-        case _PyTRACE_OP_obj_InitField:
-            if (field == _PyTRACE_FIELD_Frame_slots && nargs >= 2 && args[0] == be->frame) {
-                if (nargs == 2 && imm >= 0 && imm < MJ_EBB_MAX_SLOTS) {
-                    ebb_init_slot(ebb, (int)imm);
-                    ebb->slot_val[imm] = args[1];
-                }
-                else {
-                    ebb->nslots_used = 0;
-                }
-            }
-            else if (nargs == 2 && ebb_field_is_cacheable(field) &&
-                     field >= _PyTRACE_FIELD_AttrRecipe_type_version &&
-                     field <= _PyTRACE_FIELD_AttrRecipe_class_value) {
-                /* Forward freshly initialized AttrRecipe fields in the same block,
-                 * invalidating any other cached entries for this field on alias. */
-                ebb_invalidate_field(ebb, field);
-                if (ebb->nfields < MJ_EBB_MAX_FIELDS) {
-                    int oc = ir->ins[args[0]].op == _PyTRACE_OP_trace_Const;
-                    ebb->fields[ebb->nfields++] = (MJEbbField){
-                        .field = field,
-                        .obj = args[0],
-                        .obj_const = oc ? ir->ins[args[0]].imm : 0,
-                        .obj_is_const = (uint8_t)oc,
-                        .imm = imm,
-                        .val = args[1],
-                    };
-                }
-            }
-            else if (ebb_field_is_cacheable(field)) {
-                ebb_invalidate_field(ebb, field);
-            }
-            break;
-        case _PyTRACE_OP_trace_TplStore:
-            if (nargs == 1 && imm >= 0 && imm < MJ_EBB_MAX_TPL) {
-                ebb_init_tpl(ebb, (uint16_t)imm);
-                ebb->tpl_val[imm] = args[0];
-            }
-            break;
-        case _PyTRACE_OP_mem_Store8:
-        case _PyTRACE_OP_mem_Store16:
-        case _PyTRACE_OP_mem_Store32:
-        case _PyTRACE_OP_mem_Store64:
-            /* A raw-offset memory store may alias any mutable field. */
-            ebb_invalidate_memory(ebb, 0);
             break;
         case _PyTRACE_OP_obj_AddressAt:
         case _PyTRACE_OP_arith_Eq:
@@ -2059,7 +2060,7 @@ wc_op_args(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     *out_slot = _PyTRACE_NO_REF;
     for (int i = 0; i < op->nargs; i++) {
         const _PyTraceTplArg *a = TPL_ARG(wc->tpl, op, i);
-        if (is_field_op(op->op) && i == 1) {
+        if (_PyTraceOp_IsFieldOp(op->op) && i == 1) {
             if (a->kind == _PyTRACE_TPLARG_NOINDEX) {
                 *imm = -1;
                 continue;
@@ -2075,9 +2076,9 @@ wc_op_args(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             args[n++] = wc_arg_ref(wc, be, a, _PyTRACE_REP_SIZE);
             continue;
         }
-        int j = is_field_op(op->op) && i > 1 ? i - 1 : i;
+        int j = _PyTraceOp_IsFieldOp(op->op) && i > 1 ? i - 1 : i;
         uint8_t rep = j < info->nargs ? info->args[j] : _PyTRACE_REP_I64;
-        if (is_field_op(op->op) && i == 2) {
+        if (_PyTraceOp_IsFieldOp(op->op) && i == 2) {
             rep = _PyTrace_Fields[op->aux].rep;
             if (_PyTrace_Fields[op->aux].owned && rep == _PyTRACE_REP_PTR &&
                 a->kind == _PyTRACE_TPLARG_VALUE &&
@@ -2085,13 +2086,13 @@ wc_op_args(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 rep = _PyTRACE_REP_WORD;
             }
         }
-        if (!is_field_op(op->op) && ((info->structs >> j) & 1)) {
+        if (!_PyTraceOp_IsFieldOp(op->op) && ((info->structs >> j) & 1)) {
             args[n++] = wc_struct_arg(wc, be, a, info->struct_size);
             continue;
         }
         args[n++] = wc_arg_ref(wc, be, a, rep);
     }
-    if (!is_field_op(op->op) && info->out_size) {
+    if (!_PyTraceOp_IsFieldOp(op->op) && info->out_size) {
         *out_slot = be_new_slot(be, info->out_size);
         args[n++] = *out_slot;
     }
@@ -3243,7 +3244,7 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     if (op->dst == _PyTRACE_TPL_NO_VALUE) {
         rep = _PyTRACE_REP_NONE;
     }
-    else if (is_field_op(op->op)) {
+    else if (_PyTraceOp_IsFieldOp(op->op)) {
         rep = op->rep;
     }
     else {
@@ -3283,8 +3284,8 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     }
     _PyTraceRef r = _PyMethodJit_BeEmitOp(
         be, emit_op, rep,
-        is_field_op(op->op) ? op->aux : 0,
-        is_field_op(op->op) ? imm : 0,
+        _PyTraceOp_IsFieldOp(op->op) ? op->aux : 0,
+        _PyTraceOp_IsFieldOp(op->op) ? imm : 0,
         args, n);
     if (op->op == _PyTRACE_OP_own_RetireFrame || op->op == _PyTRACE_OP_own_RetireFixed) {
         mj_frame_mark_retired(be);

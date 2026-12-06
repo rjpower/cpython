@@ -38,13 +38,6 @@ field_bits(const _PyIRWord *w, int offset, int bits)
     return bits >= 64 ? x : x & ((UINT64_C(1) << bits) - 1);
 }
 
-static inline int
-is_field_op(int op)
-{
-    return op == _PyTRACE_OP_obj_LoadField || op == _PyTRACE_OP_obj_StoreField ||
-           op == _PyTRACE_OP_obj_InitField;
-}
-
 /* Index of span operand i's first element among the word's spans */
 static inline int
 tpl_span_first(const _PyTraceTpl *t, const uint64_t *opd, int i)

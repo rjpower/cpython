@@ -504,7 +504,7 @@ _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op)
     if (n < 0) {
         return -1;
     }
-    if (!is_field_op(op->op) && _PyTraceExpand_Require(c, op->op, args, n) < 0) {
+    if (!_PyTraceOp_IsFieldOp(op->op) && _PyTraceExpand_Require(c, op->op, args, n) < 0) {
         return -1;
     }
     _PyTraceRef r = _PyTRACE_NO_REF;
@@ -534,7 +534,7 @@ _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op)
         }
     }
     else {
-        if (is_field_op(op->op)) {
+        if (_PyTraceOp_IsFieldOp(op->op)) {
             /* A field op's result has its field's rep (_PyTraceIR_Emit) */
             rep = op->rep;
         }
@@ -547,8 +547,8 @@ _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op)
         _PyTraceIns probe = {
             .op = op->op, .rep = _PyTRACE_REP_NONE, .nargs = (uint8_t)n,
             .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF,
-            .field = is_field_op(op->op) ? op->aux : 0, .imm = imm};
-        if (_PyTrace_Ops[op->op].pure && !is_field_op(op->op)) {
+            .field = _PyTraceOp_IsFieldOp(op->op) ? op->aux : 0, .imm = imm};
+        if (_PyTrace_Ops[op->op].pure && !_PyTraceOp_IsFieldOp(op->op)) {
             _PyTraceRef keeper;
             uint8_t own = _PyTraceExpand_OwnOf(c, op->dst, rep, &keeper);
             if (own == _PyTRACE_OWN_BORROWED && n && c->ir->ins[args[0]].rep == _PyTRACE_REP_PTR) {
@@ -576,7 +576,7 @@ _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op)
                 keeper = n ? args[0] : _PyTraceState_RealFrame(c);
             }
             uint16_t snap = _PyTRACE_NO_SNAP;
-            if (info->ncases > 1 && !is_field_op(op->op)) {
+            if (info->ncases > 1 && !_PyTraceOp_IsFieldOp(op->op)) {
                 /* A row whose copy has cases the body does not name (a span
                  * that holds its container): the trace follows case 0, and
                  * the others exit before the word */
@@ -591,7 +591,7 @@ _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op)
                 imm = 0;
             }
             r = emit(c, op->op, _PyTRACE_REP_NONE, own, keeper,
-                     snap, is_field_op(op->op) ? op->aux : 0, imm, args, n);
+                     snap, _PyTraceOp_IsFieldOp(op->op) ? op->aux : 0, imm, args, n);
             if (_PyTraceExpand_Witness(c, op, r) < 0) {
                 return -1;
             }

@@ -350,7 +350,7 @@ static inline int
 _PyTraceIR_ElidedWalkStop(const _PyTraceIns *ins)
 {
     return ins->op == _PyTRACE_OP_trace_Phi ||
-           (ins->op != _PyTRACE_OP_obj_LoadField &&
+           (!_PyTraceOp_IsHeapLoad(ins->op) &&
             ins->op != _PyTRACE_OP_own_Dup &&
             !_PyTrace_Ops[ins->op].pure);
 }

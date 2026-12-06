@@ -133,13 +133,12 @@ scan_order(const _PyTraceCodegen *c, int cls, uint8_t *order)
 static int
 pinned_gpr(const _PyTraceCodegen *c, const _PyTraceIns *ins)
 {
-    if (ins->op == _PyTRACE_OP_trace_Thread) {
-        return _PyTraceCodegen_PinnedThread(c);
+    if (!_PyTraceOp_IsPinned(ins->op)) {
+        return -1;
     }
-    if (ins->op == _PyTRACE_OP_trace_Frame) {
-        return _PyTraceCodegen_PinnedFrame(c);
-    }
-    return -1;
+    return ins->op == _PyTRACE_OP_trace_Thread
+        ? _PyTraceCodegen_PinnedThread(c)
+        : _PyTraceCodegen_PinnedFrame(c);
 }
 
 static int

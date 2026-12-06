@@ -259,46 +259,6 @@ has_hold_between(const _PyTraceCodegen *c, uint32_t p, uint32_t k)
 }
 
 static int
-is_field_op(uint16_t op)
-{
-    return op == _PyTRACE_OP_obj_LoadField ||
-           op == _PyTRACE_OP_obj_StoreField ||
-           op == _PyTRACE_OP_obj_InitField;
-}
-
-static int
-is_mem_load(uint16_t op)
-{
-    return op == _PyTRACE_OP_mem_Load8 || op == _PyTRACE_OP_mem_Load16 ||
-           op == _PyTRACE_OP_mem_Load32 || op == _PyTRACE_OP_mem_Load64;
-}
-
-static int
-is_mem_store(uint16_t op)
-{
-    return op == _PyTRACE_OP_mem_Store8 || op == _PyTRACE_OP_mem_Store16 ||
-           op == _PyTRACE_OP_mem_Store32 || op == _PyTRACE_OP_mem_Store64;
-}
-
-static int
-mem_op_width(uint16_t op)
-{
-    switch (op) {
-        case _PyTRACE_OP_mem_Load8:
-        case _PyTRACE_OP_mem_Store8:
-            return 1;
-        case _PyTRACE_OP_mem_Load16:
-        case _PyTRACE_OP_mem_Store16:
-            return 2;
-        case _PyTRACE_OP_mem_Load32:
-        case _PyTRACE_OP_mem_Store32:
-            return 4;
-        default:
-            return 8;
-    }
-}
-
-static int
 is_mem_consumer_of(const _PyTraceCodegen *c, _PyTraceRef p, uint32_t k,
                    int64_t extra_disp)
 {
@@ -306,38 +266,18 @@ is_mem_consumer_of(const _PyTraceCodegen *c, _PyTraceRef p, uint32_t k,
     if (k >= ir->nins) {
         return 0;
     }
-    uint16_t op = ir->ins[k].op;
-    if (is_mem_load(op) || is_mem_store(op)) {
-        const _PyTraceRef *args = _PyTraceIR_Operands(ir, &ir->ins[k]);
-        if (args[0] != p) {
-            return 0;
-        }
-        if (is_mem_store(op) && args[1] == p) {
-            return 0;
-        }
-        int64_t total = ir->ins[k].imm + extra_disp;
-        return total >= INT32_MIN && total <= INT32_MAX;
-    }
-    if (!is_field_op(op)) {
+    _PyTraceMemAccess ma;
+    if (!_PyTraceIR_MemAccess(ir, (_PyTraceRef)k, &ma)) {
         return 0;
     }
-    _PyTraceAccess acc = _PyTraceIR_Access(ir, (_PyTraceRef)k);
-    if (acc.obj != p || acc.index != _PyTRACE_NO_REF) {
+    if (ma.base != p || ma.index != _PyTRACE_NO_REF || ma.value == p) {
         return 0;
     }
-    if (op != _PyTRACE_OP_obj_LoadField &&
-        _PyTraceIR_StoredValue(ir, (_PyTraceRef)k) == p) {
+    if (ma.kind == _PyTRACE_MEMKIND_FIELD &&
+        _PyTrace_Fields[ma.field].shape == _PyTRACE_SHAPE_POINTED) {
         return 0;
     }
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[acc.field];
-    if (f->shape == _PyTRACE_SHAPE_POINTED) {
-        return 0;
-    }
-    int64_t base_disp = (int64_t)f->offset;
-    if (f->shape != _PyTRACE_SHAPE_SCALAR && acc.at >= 0) {
-        base_disp += (int64_t)acc.at * f->size;
-    }
-    int64_t total = base_disp + extra_disp;
+    int64_t total = ma.offset + extra_disp;
     return total >= INT32_MIN && total <= INT32_MAX;
 }
 
@@ -607,7 +547,7 @@ static void
 lower_mem_load(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
     _PyTraceRef base_ref = _PyTraceIR_Operands(c->ir, ins)[0];
-    int width = mem_op_width(ins->op);
+    int width = _PyTraceOp_MemWidth(ins->op);
     address a = raw_mem_address(c, base_ref, ins->imm, width);
     if (ins->rep == _PyTRACE_REP_F64) {
         assert(width == 8);
@@ -634,7 +574,7 @@ lower_mem_store(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     const _PyTraceRef *args = _PyTraceIR_Operands(c->ir, ins);
     _PyTraceRef base_ref = args[0];
     _PyTraceRef value = args[1];
-    int width = mem_op_width(ins->op);
+    int width = _PyTraceOp_MemWidth(ins->op);
     address a = raw_mem_address(c, base_ref, ins->imm, width);
     if (c->ir->ins[value].rep == _PyTRACE_REP_F64) {
         assert(width == 8);
@@ -1986,26 +1926,25 @@ static void
 lower_memory(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
     const _PyTraceIR *ir = c->ir;
-    switch (ins->op) {
-        case _PyTRACE_OP_obj_LoadField:
+    if (_PyTraceOp_IsFieldOp(ins->op)) {
+        if (_PyTraceOp_IsLoad(ins->op)) {
             lower_load_field(c, k, ins);
-            return;
-        case _PyTRACE_OP_obj_StoreField:
-        case _PyTRACE_OP_obj_InitField:
+        }
+        else {
             lower_store_field(c, k, ins);
-            return;
-        case _PyTRACE_OP_mem_Load8:
-        case _PyTRACE_OP_mem_Load16:
-        case _PyTRACE_OP_mem_Load32:
-        case _PyTRACE_OP_mem_Load64:
+        }
+        return;
+    }
+    if (_PyTraceOp_IsRawMem(ins->op)) {
+        if (_PyTraceOp_IsLoad(ins->op)) {
             lower_mem_load(c, k, ins);
-            return;
-        case _PyTRACE_OP_mem_Store8:
-        case _PyTRACE_OP_mem_Store16:
-        case _PyTRACE_OP_mem_Store32:
-        case _PyTRACE_OP_mem_Store64:
+        }
+        else {
             lower_mem_store(c, k, ins);
-            return;
+        }
+        return;
+    }
+    switch (ins->op) {
         case _PyTRACE_OP_list_PlaceItem: {
             /* The item into the element at i of the list's array, past the
              * size: it holds no count to release */

@@ -533,19 +533,6 @@ mj_verify_fail(const PyCodeObject *code, const char *fmt, ...)
         }                                                                    \
     } while (0)
 
-static int
-mj_rep_accepts(uint8_t want, uint8_t have)
-{
-    if (want == _PyTRACE_REP_ANY || want == have) {
-        return 1;
-    }
-    int want_int = want == _PyTRACE_REP_I64 || want == _PyTRACE_REP_SIZE ||
-                   want == _PyTRACE_REP_BOOL;
-    int have_int = have == _PyTRACE_REP_I64 || have == _PyTRACE_REP_SIZE ||
-                   have == _PyTRACE_REP_BOOL;
-    return want_int && have_int;
-}
-
 void
 _PyMethodJit_Verify(const MJMethod *m)
 {
@@ -632,7 +619,7 @@ _PyMethodJit_Verify(const MJMethod *m)
                 MJ_VERIFY_CHECK(b->cond < nins,
                                 "B%u BRANCH cond=%%%u >= nins=%u",
                                 bi, (unsigned)b->cond, nins);
-                MJ_VERIFY_CHECK(mj_rep_accepts(_PyTRACE_REP_BOOL, b->ir->ins[b->cond].rep),
+                MJ_VERIFY_CHECK(_PyTraceRep_Accepts(_PyTRACE_REP_BOOL, b->ir->ins[b->cond].rep),
                                 "B%u BRANCH cond=%%%u has non-bool rep %u",
                                 bi, (unsigned)b->cond, (unsigned)b->ir->ins[b->cond].rep);
                 break;
@@ -653,7 +640,7 @@ _PyMethodJit_Verify(const MJMethod *m)
                                     bi, i, (unsigned)b->call_args[i], nins);
                     uint8_t want = i < cinfo->nargs ? cinfo->args[i] : _PyTRACE_REP_PTR;
                     uint8_t have = b->ir->ins[b->call_args[i]].rep;
-                    MJ_VERIFY_CHECK(mj_rep_accepts(want, have),
+                    MJ_VERIFY_CHECK(_PyTraceRep_Accepts(want, have),
                                     "B%u CASES %s arg[%d]=%%%u has rep %u, not %u",
                                     bi, cinfo->name, i, (unsigned)b->call_args[i],
                                     (unsigned)have, (unsigned)want);
@@ -696,9 +683,9 @@ _PyMethodJit_Verify(const MJMethod *m)
                                 b->helper_first < nins && b->helper_count < nins,
                                 "B%u TAKE_ARGS refs out of range (nins=%u)", bi, nins);
                 MJ_VERIFY_CHECK(b->ir->ins[b->helper_child].rep == _PyTRACE_REP_PTR &&
-                                mj_rep_accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_dst_off].rep) &&
-                                mj_rep_accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_first].rep) &&
-                                mj_rep_accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_count].rep),
+                                _PyTraceRep_Accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_dst_off].rep) &&
+                                _PyTraceRep_Accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_first].rep) &&
+                                _PyTraceRep_Accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_count].rep),
                                 "B%u TAKE_ARGS operand rep mismatch", bi);
                 break;
             case MJ_TERM_SPEND_ARGS:

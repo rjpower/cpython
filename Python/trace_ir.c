@@ -450,11 +450,9 @@ _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts)
     counts->snapshots = ir->nsnaps;
     for (uint32_t k = 0; k < ir->nins; k++) {
         uint16_t op = ir->ins[k].op;
-        counts->guards += op == _PyTRACE_OP_trace_Guard || _PyTrace_Ops[op].ncases > 1;
-        counts->loads += op == _PyTRACE_OP_obj_LoadField ||
-                         op == _PyTRACE_OP_mem_Load8 || op == _PyTRACE_OP_mem_Load16 ||
-                         op == _PyTRACE_OP_mem_Load32 || op == _PyTRACE_OP_mem_Load64;
-        counts->refcounts += op == _PyTRACE_OP_own_Dup || op == _PyTRACE_OP_own_Close;
+        counts->guards += _PyTraceOp_IsGuard(op);
+        counts->loads += _PyTraceOp_IsHeapLoad(op);
+        counts->refcounts += _PyTraceOp_IsRc(op);
     }
 }
 
@@ -469,8 +467,7 @@ _PyTraceIR_WriteInsEx(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *fact
     if (fprintf(out, "%%%u = %s", (unsigned)k, info->name) < 0) {
         return -1;
     }
-    if (ins->op == _PyTRACE_OP_obj_LoadField || ins->op == _PyTRACE_OP_obj_StoreField ||
-        ins->op == _PyTRACE_OP_obj_InitField) {
+    if (_PyTraceOp_IsFieldOp(ins->op)) {
         if (fprintf(out, " %s", _PyTrace_Fields[ins->field].name) < 0) {
             return -1;
         }
@@ -481,12 +478,7 @@ _PyTraceIR_WriteInsEx(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *fact
             return -1;
         }
     }
-    if ((ins->op == _PyTRACE_OP_trace_Const || info->ncases > 1 ||
-         ins->op == _PyTRACE_OP_trace_TplLoad || ins->op == _PyTRACE_OP_trace_TplStore ||
-         ins->op == _PyTRACE_OP_mem_Load8 || ins->op == _PyTRACE_OP_mem_Load16 ||
-         ins->op == _PyTRACE_OP_mem_Load32 || ins->op == _PyTRACE_OP_mem_Load64 ||
-         ins->op == _PyTRACE_OP_mem_Store8 || ins->op == _PyTRACE_OP_mem_Store16 ||
-         ins->op == _PyTRACE_OP_mem_Store32 || ins->op == _PyTRACE_OP_mem_Store64 ||
+    if ((_PyTraceOp_HasImm(ins->op) ||
          (ins->imm != 0 && ins->op != _PyTRACE_OP_trace_Guard)) &&
         fprintf(out, " #%lld", (long long)ins->imm) < 0) {
         return -1;

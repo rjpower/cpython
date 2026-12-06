@@ -916,7 +916,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
         c->w.effect = 1;
         return failed(c) ? -1 : 1;
     }
-    if (!is_field_op(op->op)) {
+    if (!_PyTraceOp_IsFieldOp(op->op)) {
         return 0;
     }
     int field = op->aux;

@@ -142,16 +142,9 @@ result_rep(const _PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *ar
 }
 
 static int
-is_int_rep(uint8_t r)
-{
-    return r == _PyTRACE_REP_I64 || r == _PyTRACE_REP_SIZE || r == _PyTRACE_REP_BOOL;
-}
-
-static int
 rep_compatible(uint8_t want, uint8_t have)
 {
-    return want == _PyTRACE_REP_NONE || want == _PyTRACE_REP_ANY || want == have ||
-           (is_int_rep(want) && is_int_rep(have));
+    return want == _PyTRACE_REP_NONE || _PyTraceRep_Accepts(want, have);
 }
 
 /* Algebraic and identity folds for pure binary ops with one constant operand:
@@ -232,13 +225,13 @@ fold_algebraic(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
                 em->stats.folds++;
                 return x;
             }
-            if (cv == 0 && is_int_rep(result_rep(ir, proto, args))) {
+            if (cv == 0 && _PyTraceRep_IsInt(result_rep(ir, proto, args))) {
                 em->stats.folds++;
                 return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
             }
             return _PyTRACE_RULE_NEXT;
         case _PyTRACE_OP_arith_And:
-            if (cv == 0 && is_int_rep(result_rep(ir, proto, args))) {
+            if (cv == 0 && _PyTraceRep_IsInt(result_rep(ir, proto, args))) {
                 em->stats.folds++;
                 return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
             }
@@ -371,9 +364,7 @@ static int
 cseable(const _PyTraceIns *ins)
 {
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    if (ins->op == _PyTRACE_OP_trace_Const ||
-        ins->op == _PyTRACE_OP_trace_Thread ||
-        ins->op == _PyTRACE_OP_trace_Frame) {
+    if (_PyTraceOp_IsConst(ins->op) || _PyTraceOp_IsPinned(ins->op)) {
         return 1;
     }
     if (!info->pure || ins->own == _PyTRACE_OWN_OWNED ||
@@ -547,6 +538,34 @@ _PyTraceRule_Guard(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 
 /* ---- Invariants of a peeled loop -------------------------------------- */
 
+static int
+heap_load_written(const _PyTraceEmitter *em, uint32_t x, uint32_t from, uint32_t to)
+{
+    _PyTraceMemAccess ma;
+    if (!_PyTraceIR_MemAccess(em->ir, (_PyTraceRef)x, &ma) || ma.role != _PyTRACE_MEM_LOAD) {
+        return 0;
+    }
+    if (ma.kind == _PyTRACE_MEMKIND_FIELD) {
+        _PyTraceAccess a = _PyTraceIR_Access(em->ir, x);
+        return _PyTraceWrites_Between(&em->writes, &a, from, to, UINT32_MAX, NULL) != UINT32_MAX;
+    }
+    if (ma.base < em->ir->nins && em->ir->ins[ma.base].op == _PyTRACE_OP_trace_Slot) {
+        return 0;
+    }
+    static const uint16_t item_fields[3] = {
+        _PyTRACE_FIELD_List_items,
+        _PyTRACE_FIELD_Tuple_items,
+        _PyTRACE_FIELD_InlineValues_values,
+    };
+    for (int fi = 0; fi < 3; fi++) {
+        _PyTraceAccess a = {item_fields[fi], ma.base, ma.base, -1};
+        if (_PyTraceWrites_Between(&em->writes, &a, from, to, UINT32_MAX, NULL) != UINT32_MAX) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* At trace.Loop, which instructions before it are invariant: one walk in
  * order, so each operand is decided before its users */
 static int
@@ -563,12 +582,11 @@ loop_invariants(_PyTraceEmitter *em)
     for (uint32_t k = 0; k < loop; k++) {
         _PyTrace_Work.steps++;
         const _PyTraceIns *ins = &ir->ins[k];
-        if (k < em->peel || ins->op == _PyTRACE_OP_trace_Const ||
-            ins->op == _PyTRACE_OP_trace_Thread || ins->op == _PyTRACE_OP_trace_Frame) {
+        if (k < em->peel || _PyTraceOp_IsConst(ins->op) || _PyTraceOp_IsPinned(ins->op)) {
             em->inv[k] = _PyTRACE_INV_YES;
             continue;
         }
-        int load = ins->op == _PyTRACE_OP_obj_LoadField && ins->own != _PyTRACE_OWN_OWNED;
+        int load = _PyTraceOp_IsHeapLoad(ins->op) && ins->own != _PyTRACE_OWN_OWNED;
         if (!load && !_PyTrace_Ops[ins->op].pure) {
             continue;
         }
@@ -579,9 +597,7 @@ loop_invariants(_PyTraceEmitter *em)
         }
         if (inv && load) {
             /* The loop's writes are the peeled iteration's */
-            _PyTraceAccess a = _PyTraceIR_Access(ir, k);
-            inv = _PyTraceWrites_Between(&em->writes, &a, em->peel - 1, loop, UINT32_MAX,
-                                         NULL) == UINT32_MAX;
+            inv = !heap_load_written(em, k, em->peel - 1, loop);
         }
         em->inv[k] = inv ? _PyTRACE_INV_YES : 0;
     }
@@ -608,7 +624,7 @@ loop_takes(_PyTraceEmitter *em, _PyTraceRef r)
         _PyTraceRef x = em->stack[--n];
         const _PyTraceIns *ins = &ir->ins[x];
         _PyTrace_Work.steps++;
-        if (ins->op == _PyTRACE_OP_obj_LoadField) {
+        if (_PyTraceOp_IsHeapLoad(ins->op)) {
             if (_PyTraceZone_Reserve(ir->zone, (void **)&em->hoisted, &em->hoisted_cap,
                                      em->nhoisted, 1, sizeof(_PyTraceRef)) < 0) {
                 return -1;
@@ -640,9 +656,7 @@ _PyTraceEmit_Hoisted(const _PyTraceEmitter *em)
 {
     for (uint32_t i = 0; i < em->nhoisted; i++) {
         _PyTraceRef x = em->hoisted[i];
-        _PyTraceAccess a = _PyTraceIR_Access(em->ir, x);
-        if (_PyTraceWrites_Between(&em->writes, &a, em->loop, UINT32_MAX, UINT32_MAX,
-                                   NULL) != UINT32_MAX) {
+        if (heap_load_written(em, x, em->loop, UINT32_MAX)) {
             return x;
         }
     }

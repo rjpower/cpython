@@ -159,37 +159,40 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
             }
             return 1;
         }
-        if (ins->op == _PyTRACE_OP_mem_Load64) {
-            _PyTraceRef base = _PyTraceIR_Operands(ir, ins)[0];
-            uint32_t start = v < from ? v : from;
+        _PyTraceMemAccess ma;
+        if (!_PyTraceIR_MemAccess(ir, v, &ma) || ma.role != _PyTRACE_MEM_LOAD) {
+            return 0;
+        }
+        uint32_t start = v < from ? v : from;
+        if (ma.kind == _PyTRACE_MEMKIND_RAW) {
+            if (ma.base < ir->nins && ir->ins[ma.base].op == _PyTRACE_OP_trace_Slot) {
+                return 1;
+            }
             static const uint16_t item_fields[3] = {
                 _PyTRACE_FIELD_List_items,
                 _PyTRACE_FIELD_Tuple_items,
                 _PyTRACE_FIELD_InlineValues_values,
             };
             for (int fi = 0; fi < 3; fi++) {
-                _PyTraceAccess a = {item_fields[fi], base, base, -1};
+                _PyTraceAccess a = {item_fields[fi], ma.base, ma.base, -1};
                 if (_PyTraceWrites_Between(writes, &a, start, to, p->loop,
                                            p->erased) != UINT32_MAX) {
                     return 0;
                 }
             }
-            v = base;
+            v = ma.base;
             continue;
-        }
-        if (ins->op != _PyTRACE_OP_obj_LoadField) {
-            return 0;
         }
         _PyTraceAccess a = _PyTraceIR_Access(ir, v);
         if (a.field == _PyTRACE_FIELD_Frame_slots && a.index == _PyTRACE_NO_REF &&
             owned_slot_taken(owned_slots, a.obj, a.at, v, to, p->loop)) {
             return 0;
         }
-        if (_PyTraceWrites_Between(writes, &a, v < from ? v : from, to, p->loop,
+        if (_PyTraceWrites_Between(writes, &a, start, to, p->loop,
                                    p->erased) != UINT32_MAX) {
             return 0;
         }
-        v = a.obj;
+        v = ma.base;
     }
     return 0;
 }
@@ -338,7 +341,7 @@ _PyTracePass_Refcount(_PyTracePass *p)
     }
     _PyTracePass_ForIns(p, k) {
         const _PyTraceIns *ins = &ir->ins[k];
-        if (ins->op != _PyTRACE_OP_own_Close && ins->op != _PyTRACE_OP_own_Dup) {
+        if (!_PyTraceOp_IsRc(ins->op)) {
             continue;
         }
         _PyTraceRef v = _PyTraceRw_Resolve(p, ins->op == _PyTRACE_OP_own_Dup

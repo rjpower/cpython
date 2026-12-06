@@ -486,7 +486,7 @@ _PyTraceExpand_OpArgs(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, i
     for (int i = 0; i < op->nargs; i++) {
         const _PyTraceTplArg *a = TPL_ARG(c->w.tpl, op, i);
         uint8_t rep;
-        if (is_field_op(op->op) && i == 1) {
+        if (_PyTraceOp_IsFieldOp(op->op) && i == 1) {
             /* The index: an element's, the member itself, or a value */
             if (a->kind == _PyTRACE_TPLARG_NOINDEX) {
                 *imm = -1;
@@ -504,19 +504,19 @@ _PyTraceExpand_OpArgs(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, i
             args[n++] = r;
             continue;
         }
-        int j = is_field_op(op->op) && i > 1 ? i - 1 : i;
+        int j = _PyTraceOp_IsFieldOp(op->op) && i > 1 ? i - 1 : i;
         rep = j < info->nargs ? info->args[j] : _PyTRACE_REP_I64;
-        if (is_field_op(op->op) && i == 2) {
+        if (_PyTraceOp_IsFieldOp(op->op) && i == 2) {
             rep = _PyTrace_Fields[op->aux].rep;
         }
-        if (!is_field_op(op->op) && (info->structs >> j) & 1) {
+        if (!_PyTraceOp_IsFieldOp(op->op) && (info->structs >> j) & 1) {
             args[n++] = struct_arg(c, a, info->struct_size);
             continue;
         }
         args[n++] = _PyTraceExpand_ArgRef(c, a, rep);
     }
     c->w.out_slot = _PyTRACE_NO_REF;
-    if (!is_field_op(op->op) && info->out_size) {
+    if (!_PyTraceOp_IsFieldOp(op->op) && info->out_size) {
         /* The out slot, the copy's last operand */
         c->w.out_slot = new_slot(c, info->out_size);
         args[n++] = c->w.out_slot;
@@ -529,7 +529,7 @@ _PyTraceExpand_OpArgs(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, i
 void
 _PyTraceExpand_Consume(compiler *c, const _PyTraceTplOp *op, const _PyTraceRef *args, int nargs)
 {
-    int folded = is_field_op(op->op) && nargs < op->nargs;
+    int folded = _PyTraceOp_IsFieldOp(op->op) && nargs < op->nargs;
     for (int i = 0; i < op->nargs && i < 8; i++) {
         int j = folded && i > 1 ? i - 1 : i;
         if ((op->consume & (1 << i)) && j < nargs) {

@@ -336,10 +336,7 @@ emit_block(_PyTraceCodegen *c, MJMethod *m, const MJBlock *b,
             if (b->term == MJ_TERM_BRANCH && k == ir->nins - 1 &&
                 b->cond == k && c->uses[k] == 1 &&
                 _PyTrace_Ops[ir->ins[k].op].lowering == _PyTRACE_LOWER_MACHINE &&
-                ((_PyTrace_Machine[ir->ins[k].op].flags & _PyTRACE_CON_FUSES) ||
-                 ir->ins[k].op == _PyTRACE_OP_val_FloatOperands ||
-                 ir->ins[k].op == _PyTRACE_OP_val_ExactBool ||
-                 ir->ins[k].op == _PyTRACE_OP_arith_EqDoubles)) {
+                (_PyTrace_Machine[ir->ins[k].op].flags & _PyTRACE_CON_FUSES)) {
                 c->fuse_want = k;
             }
             _PyTraceCodegen_Lower(c, (_PyTraceRef)k);

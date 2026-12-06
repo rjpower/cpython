@@ -140,6 +140,94 @@ class Lowering(enum.Enum):
     CALL = 2        # a call of the row's C function, in the C convention
 
 
+class MemRole(enum.IntEnum):
+    NONE = 0
+    LOAD = 1
+    STORE = 2
+    INIT = 3
+
+
+class MemKind(enum.IntEnum):
+    NONE = 0
+    FIELD = 1       # obj.{Load,Store,Init}Field
+    RAW = 2         # mem.{Load,Store}{8,16,32,64}
+    TPL = 3         # trace.Tpl{Load,Store}
+
+
+class Aspect(enum.IntFlag):
+    GUARD = 1 << 0
+    RC = 1 << 1
+    NEEDS_SNAP = 1 << 2
+    HAS_IMM = 1 << 3
+    CONCRETE_REP = 1 << 4
+    DCE_ROOT = 1 << 5
+    PINNED = 1 << 6
+    METHOD_ONLY = 1 << 7
+    METHOD_FORBIDDEN = 1 << 8
+    KERNEL_FORBIDDEN = 1 << 9
+
+
+MEM_OPS: dict[str, tuple[MemRole, MemKind, int]] = {
+    rop_layouts.LOAD_FIELD: (MemRole.LOAD, MemKind.FIELD, 0),
+    rop_layouts.STORE_FIELD: (MemRole.STORE, MemKind.FIELD, 0),
+    rop_layouts.INIT_FIELD: (MemRole.INIT, MemKind.FIELD, 0),
+    "mem.Load8": (MemRole.LOAD, MemKind.RAW, 1),
+    "mem.Load16": (MemRole.LOAD, MemKind.RAW, 2),
+    "mem.Load32": (MemRole.LOAD, MemKind.RAW, 4),
+    "mem.Load64": (MemRole.LOAD, MemKind.RAW, 8),
+    "mem.Store8": (MemRole.STORE, MemKind.RAW, 1),
+    "mem.Store16": (MemRole.STORE, MemKind.RAW, 2),
+    "mem.Store32": (MemRole.STORE, MemKind.RAW, 4),
+    "mem.Store64": (MemRole.STORE, MemKind.RAW, 8),
+    "trace.TplLoad": (MemRole.LOAD, MemKind.TPL, 8),
+    "trace.TplStore": (MemRole.STORE, MemKind.TPL, 8),
+}
+
+RC_OPS = frozenset(("own.Dup", "own.Close"))
+SNAP_OPS = frozenset(("trace.Guard", "trace.PollGuard", "trace.Flush",
+                      "trace.Exit", "trace.Link"))
+ALWAYS_IMM_OPS = frozenset(("trace.Const", "trace.TplLoad", "trace.TplStore",
+                            "mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64",
+                            "mem.Store8", "mem.Store16", "mem.Store32", "mem.Store64"))
+CONCRETE_REP_OPS = frozenset(("trace.TplLoad", "mem.Load64"))
+DCE_ROOT_OPS = frozenset(("trace.Guard", "trace.Loop", "trace.Phi",
+                          "trace.Thread", "trace.Frame", "own.Dup",
+                          "trace.Exit", "trace.Link"))
+PINNED_OPS = frozenset(("trace.Thread", "trace.Frame"))
+METHOD_ONLY_OPS = frozenset(("trace.TplLoad", "trace.TplStore"))
+METHOD_FORBIDDEN_OPS = frozenset(("trace.Loop", "trace.Phi", "trace.Link",
+                                  "trace.Flush", "trace.Exit", "trace.PollGuard",
+                                  "trace.Arg", "trace.Result", "trace.Return"))
+KERNEL_FORBIDDEN_OPS = frozenset(("trace.Thread", "trace.Frame", "trace.PollGuard"))
+
+
+def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
+               test_only: bool) -> Aspect:
+    bits = Aspect(0)
+    has_cases = len(cases) > 1
+    if name == "trace.Guard" or has_cases:
+        bits |= Aspect.GUARD
+    if name in RC_OPS:
+        bits |= Aspect.RC
+    if name in SNAP_OPS or has_cases:
+        bits |= Aspect.NEEDS_SNAP
+    if name in ALWAYS_IMM_OPS or has_cases:
+        bits |= Aspect.HAS_IMM
+    if name in CONCRETE_REP_OPS:
+        bits |= Aspect.CONCRETE_REP
+    if name in DCE_ROOT_OPS or has_cases or test_only or bool(effects - {Effect.reads}):
+        bits |= Aspect.DCE_ROOT
+    if name in PINNED_OPS:
+        bits |= Aspect.PINNED
+    if name in METHOD_ONLY_OPS:
+        bits |= Aspect.METHOD_ONLY
+    if name in METHOD_FORBIDDEN_OPS:
+        bits |= Aspect.METHOD_FORBIDDEN
+    if name in KERNEL_FORBIDDEN_OPS:
+        bits |= Aspect.KERNEL_FORBIDDEN
+    return bits
+
+
 EFFECT_BITS = {e: 1 << i for i, e in enumerate(Effect)}
 
 
@@ -957,11 +1045,21 @@ class Entry:
     virtual_case: int = 0
     # What a call of it may do to the trace's state: from the effects above
     reentry: Reentry | None = None
+    mem_role: MemRole = MemRole.NONE
+    mem_kind: MemKind = MemKind.NONE
+    mem_width: int = 0
+    aspects: Aspect = Aspect(0)
 
     def __post_init__(self) -> None:
         if self.reentry is None:
             object.__setattr__(self, "reentry",
                                reentry_class(self.effects, self.frame_args, self.nodrain))
+        role, kind, width = MEM_OPS.get(self.name, (MemRole.NONE, MemKind.NONE, 0))
+        object.__setattr__(self, "mem_role", role)
+        object.__setattr__(self, "mem_kind", kind)
+        object.__setattr__(self, "mem_width", width)
+        object.__setattr__(self, "aspects",
+                           op_aspects(self.name, self.cases, self.effects, self.test_only))
 
 
 def field_index(program: Program) -> dict[str, int]:
@@ -1769,6 +1867,11 @@ def sufficient_text(sufficient) -> str:
     return "{" + ", ".join(f"{{{k}, {i}, {facts_mask(fs)}}}" for k, i, fs in sufficient) + "}"
 
 
+def aspects_text(aspects: Aspect) -> str:
+    bits = [f"_PyTRACE_ASPECT_{a.name}" for a in Aspect if a in aspects]
+    return " | ".join(bits) if bits else "0"
+
+
 def effects_text(effects: frozenset[Effect]) -> str:
     bits = [f"_PyTRACE_EFFECT_{e.name}" for e in Effect if e in effects]
     return " | ".join(bits) if bits else "0"
@@ -1824,7 +1927,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.held[0]}, {e.held[1]}, '
                   f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}, '
                   f'{int(e.sufficient_decides)}, _PyTRACE_REENTRY_{e.reentry.name}, '
-                  f'{e.virtual_case}}},\n')
+                  f'{e.virtual_case}, _PyTRACE_MEM_{e.mem_role.name}, '
+                  f'_PyTRACE_MEMKIND_{e.mem_kind.name}, {e.mem_width}, '
+                  f'{aspects_text(e.aspects)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")

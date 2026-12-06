@@ -12,23 +12,6 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-static int
-is_root(const _PyTraceIns *ins)
-{
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    switch (ins->op) {
-        case _PyTRACE_OP_trace_Guard:
-        case _PyTRACE_OP_trace_Loop:
-        case _PyTRACE_OP_trace_Phi:
-        case _PyTRACE_OP_trace_Thread:
-        case _PyTRACE_OP_trace_Frame:
-        case _PyTRACE_OP_own_Dup:
-            return 1;
-    }
-    return info->ncases > 1 || info->test_only || ins->snap != _PyTRACE_NO_SNAP ||
-           (info->effects & ~_PyTRACE_EFFECT_reads) != 0;
-}
-
 static void
 mark(const _PyTracePass *p, uint8_t *live, _PyTraceRef v)
 {
@@ -51,7 +34,7 @@ _PyTracePass_Dce(_PyTracePass *p)
         if (p->erased[k]) {
             continue;
         }
-        if (is_root(ins)) {
+        if (_PyTraceOp_IsDceRoot(ins->op) || ins->snap != _PyTRACE_NO_SNAP) {
             live[k] = 1;
         }
         /* A phi's backedge value is defined after it */
@@ -67,11 +50,7 @@ _PyTracePass_Dce(_PyTracePass *p)
         if (!live[k]) {
             _PyTraceRw_Erase(p, k);
             p->stats->dead++;
-            p->stats->dead_loads += ins->op == _PyTRACE_OP_obj_LoadField ||
-                                    ins->op == _PyTRACE_OP_mem_Load8 ||
-                                    ins->op == _PyTRACE_OP_mem_Load16 ||
-                                    ins->op == _PyTRACE_OP_mem_Load32 ||
-                                    ins->op == _PyTRACE_OP_mem_Load64;
+            p->stats->dead_loads += _PyTraceOp_IsHeapLoad(ins->op);
             continue;
         }
         _PyTraceUses it;

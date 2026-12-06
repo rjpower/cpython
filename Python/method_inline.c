@@ -434,18 +434,18 @@ can_inline_pure_word(const _PyCodeExec *exec, uint32_t cw, int handler)
                 }
                 case _PyTRACE_TPL_OP: {
                     const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
-                    if (op->op == _PyTRACE_OP_own_Dup || op->op == _PyTRACE_OP_own_Close ||
+                    if (_PyTraceOp_IsRc(op->op) ||
                         op->op == _PyTRACE_OP_val_InlineIntKey) {
                         break;
                     }
-                    if (op->op == _PyTRACE_OP_obj_StoreField ||
-                        op->op == _PyTRACE_OP_obj_InitField ||
+                    if (_PyTraceOp_IsHeapStore(op->op) ||
                         op->op == _PyTRACE_OP_frame_Allocate) {
                         return 0;
                     }
-                    if (op->op == _PyTRACE_OP_obj_LoadField) {
+                    if (_PyTraceOp_IsHeapLoad(op->op)) {
                         const _PyTraceTplArg *a0 = TPL_ARG(t, op, 0);
-                        if (a0->kind == _PyTRACE_TPLARG_FRAME &&
+                        if (_PyTraceOp_IsFieldOp(op->op) &&
+                            a0->kind == _PyTRACE_TPLARG_FRAME &&
                             op->aux != _PyTRACE_FIELD_Frame_globals &&
                             op->aux != _PyTRACE_FIELD_Frame_executable &&
                             op->aux != _PyTRACE_FIELD_Frame_funcobj) {
@@ -1552,14 +1552,14 @@ inl_expand_pure_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
                     int64_t imm = 0;
                     for (int ai = 0; ai < op->nargs; ai++) {
                         const _PyTraceTplArg *a = TPL_ARG(t, op, ai);
-                        if (is_field_op(op->op) && ai == 1) {
+                        if (_PyTraceOp_IsFieldOp(op->op) && ai == 1) {
                             if (a->kind == _PyTRACE_TPLARG_NOINDEX) { imm = -1; continue; }
                             if (a->kind == _PyTRACE_TPLARG_CONST) { imm = iwc.consts[a->index]; continue; }
                             if (a->kind == _PyTRACE_TPLARG_IMM) { imm = (int64_t)iwc.opd[a->index]; continue; }
                             args[n++] = iwc_arg_ref(&iwc, be, a, _PyTRACE_REP_SIZE);
                             continue;
                         }
-                        int j = is_field_op(op->op) && ai > 1 ? ai - 1 : ai;
+                        int j = _PyTraceOp_IsFieldOp(op->op) && ai > 1 ? ai - 1 : ai;
                         uint8_t arep = j < info->nargs ? info->args[j] : _PyTRACE_REP_I64;
                         args[n++] = iwc_arg_ref(&iwc, be, a, arep);
                     }
@@ -1569,7 +1569,7 @@ inl_expand_pure_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
                     if (op->dst == _PyTRACE_TPL_NO_VALUE) {
                         rep = _PyTRACE_REP_NONE;
                     }
-                    else if (is_field_op(op->op)) {
+                    else if (_PyTraceOp_IsFieldOp(op->op)) {
                         rep = op->rep;
                     }
                     else {
@@ -1578,8 +1578,8 @@ inl_expand_pure_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
                             rep = n > 0 ? inl_block(be)->ir->ins[args[0]].rep : _PyTRACE_REP_I64;
                         }
                     }
-                    uint16_t fld = is_field_op(op->op) ? op->aux : 0;
-                    int64_t fimm = is_field_op(op->op) ? imm : 0;
+                    uint16_t fld = _PyTraceOp_IsFieldOp(op->op) ? op->aux : 0;
+                    int64_t fimm = _PyTraceOp_IsFieldOp(op->op) ? imm : 0;
                     _PyTraceRef r = _PyMethodJit_BeEmitOp(
                         be, op->op, rep, fld, fimm, args, n);
                     if (op->dst != _PyTRACE_TPL_NO_VALUE) {

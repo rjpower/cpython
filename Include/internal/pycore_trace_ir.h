@@ -137,6 +137,33 @@ typedef enum {
     _PyTRACE_LOWER_CALL,    // a call of the row's C function (_PyTraceOpInfo.call)
 } _PyTraceLowering;
 
+typedef enum {
+    _PyTRACE_MEM_NONE = 0,
+    _PyTRACE_MEM_LOAD = 1,
+    _PyTRACE_MEM_STORE = 2,
+    _PyTRACE_MEM_INIT = 3,
+} _PyTraceMemRole;
+
+typedef enum {
+    _PyTRACE_MEMKIND_NONE = 0,
+    _PyTRACE_MEMKIND_FIELD = 1, // obj.{Load,Store,Init}Field
+    _PyTRACE_MEMKIND_RAW = 2,   // mem.{Load,Store}{8,16,32,64}
+    _PyTRACE_MEMKIND_TPL = 3,   // trace.Tpl{Load,Store}
+} _PyTraceMemKind;
+
+enum {
+    _PyTRACE_ASPECT_GUARD            = 1u << 0,
+    _PyTRACE_ASPECT_RC               = 1u << 1,
+    _PyTRACE_ASPECT_NEEDS_SNAP       = 1u << 2,
+    _PyTRACE_ASPECT_HAS_IMM          = 1u << 3,
+    _PyTRACE_ASPECT_CONCRETE_REP     = 1u << 4,
+    _PyTRACE_ASPECT_DCE_ROOT         = 1u << 5,
+    _PyTRACE_ASPECT_PINNED           = 1u << 6,
+    _PyTRACE_ASPECT_METHOD_ONLY      = 1u << 7,
+    _PyTRACE_ASPECT_METHOD_FORBIDDEN = 1u << 8,
+    _PyTRACE_ASPECT_KERNEL_FORBIDDEN = 1u << 9,
+};
+
 /* The effects of rop_catalog.Effect, in its order */
 enum {
     _PyTRACE_EFFECT_reads = 1 << 0,
@@ -439,6 +466,11 @@ typedef struct {
      * when its frame operand is a trace's virtual frame (Python/
      * trace_vframe.c); 0 if none */
     uint8_t virtual_case;
+    /* Compact table-driven op aspects (Tools/cases_generator/rop_trace_ops.py) */
+    uint8_t mem_role;       // _PyTraceMemRole
+    uint8_t mem_kind;       // _PyTraceMemKind
+    uint8_t mem_width;      // bytes (1/2/4/8), or 0 for field-dependent / non-mem
+    uint16_t aspects;       // _PyTRACE_ASPECT_* bitmask
 } _PyTraceOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
@@ -870,6 +902,141 @@ _PyTraceIR_Case(const _PyTraceIns *ins)
     return _PyTrace_Ops[ins->op].ncases > 1 ? ins->imm : 0;
 }
 
+/* ---- Table-driven op & rep queries ------------------------------------ */
+
+static inline int
+_PyTraceRep_IsInt(uint8_t r)
+{
+    return r == _PyTRACE_REP_I64 || r == _PyTRACE_REP_SIZE || r == _PyTRACE_REP_BOOL;
+}
+
+static inline int
+_PyTraceRep_Accepts(uint8_t want, uint8_t have)
+{
+    return want == _PyTRACE_REP_ANY || want == have ||
+           (_PyTraceRep_IsInt(want) && _PyTraceRep_IsInt(have));
+}
+
+static inline int
+_PyTraceOp_IsLoad(uint16_t op)
+{
+    return _PyTrace_Ops[op].mem_role == _PyTRACE_MEM_LOAD;
+}
+
+static inline int
+_PyTraceOp_IsStore(uint16_t op)
+{
+    return _PyTrace_Ops[op].mem_role >= _PyTRACE_MEM_STORE;
+}
+
+static inline int
+_PyTraceOp_IsMem(uint16_t op)
+{
+    return _PyTrace_Ops[op].mem_role != _PyTRACE_MEM_NONE;
+}
+
+static inline int
+_PyTraceOp_IsFieldOp(uint16_t op)
+{
+    return _PyTrace_Ops[op].mem_kind == _PyTRACE_MEMKIND_FIELD;
+}
+
+static inline int
+_PyTraceOp_IsRawMem(uint16_t op)
+{
+    return _PyTrace_Ops[op].mem_kind == _PyTRACE_MEMKIND_RAW;
+}
+
+static inline int
+_PyTraceOp_IsTplSlot(uint16_t op)
+{
+    return _PyTrace_Ops[op].mem_kind == _PyTRACE_MEMKIND_TPL;
+}
+
+static inline int
+_PyTraceOp_IsHeapLoad(uint16_t op)
+{
+    return _PyTraceOp_IsLoad(op) && !_PyTraceOp_IsTplSlot(op);
+}
+
+static inline int
+_PyTraceOp_IsHeapStore(uint16_t op)
+{
+    return _PyTraceOp_IsStore(op) && !_PyTraceOp_IsTplSlot(op);
+}
+
+static inline uint8_t
+_PyTraceOp_MemWidth(uint16_t op)
+{
+    return _PyTrace_Ops[op].mem_width;
+}
+
+static inline int
+_PyTraceOp_IsRc(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_RC) != 0;
+}
+
+static inline int
+_PyTraceOp_IsGuard(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_GUARD) != 0;
+}
+
+static inline int
+_PyTraceOp_NeedsSnap(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_NEEDS_SNAP) != 0;
+}
+
+static inline int
+_PyTraceOp_HasImm(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_HAS_IMM) != 0;
+}
+
+static inline int
+_PyTraceOp_HasConcreteRep(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_CONCRETE_REP) != 0;
+}
+
+static inline int
+_PyTraceOp_IsConst(uint16_t op)
+{
+    return op == _PyTRACE_OP_trace_Const;
+}
+
+static inline int
+_PyTraceOp_IsDceRoot(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_DCE_ROOT) != 0;
+}
+
+static inline int
+_PyTraceOp_IsPinned(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_PINNED) != 0;
+}
+
+static inline int
+_PyTraceOp_IsMethodOnly(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_METHOD_ONLY) != 0;
+}
+
+static inline int
+_PyTraceOp_IsMethodForbidden(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_METHOD_FORBIDDEN) != 0;
+}
+
+static inline int
+_PyTraceOp_IsKernelForbidden(uint16_t op)
+{
+    return (_PyTrace_Ops[op].aspects & _PyTRACE_ASPECT_KERNEL_FORBIDDEN) != 0;
+}
+
 /* The operands of an instruction, in order, whatever its op: for the walker,
  * the rewriter, compaction, dumps and the out-of-line call, which treat
  * every op alike.  Code that reads an op's operands takes its view
@@ -1109,6 +1276,84 @@ typedef struct {
     _PyTraceRef index;      // _PyTRACE_NO_REF: the constant at
     int64_t at;
 } _PyTraceAccess;
+
+/* Unified heap memory-access descriptor normalizing both typed field ops
+ * (obj.{Load,Store,Init}Field) and raw memory ops (mem.{Load,Store}{8,16,32,64}). */
+typedef struct {
+    uint8_t role;           // _PyTraceMemRole (LOAD, STORE, INIT)
+    uint8_t kind;           // _PyTraceMemKind (FIELD, RAW)
+    uint8_t width;          // bytes: 1/2/4/8, or 0 for inline member address
+    uint8_t is_signed;      // narrow load sign-extends
+    uint8_t owned;          // LOAD: ins->own == OWNED; STORE/INIT: spends value owner
+    uint16_t field;         // FIELD: _PyTraceFieldId; RAW: _PyTRACE_FIELD_COUNT
+    _PyTraceRef base;       // object or base pointer operand
+    _PyTraceRef index;      // variable element index, or _PyTRACE_NO_REF
+    _PyTraceRef value;      // stored value operand, or _PyTRACE_NO_REF for LOAD
+    _PyTraceRef keeper;     // ins->keeper, or _PyTRACE_NO_REF
+    int64_t offset;         // byte offset from base (0 for indexed POINTED)
+} _PyTraceMemAccess;
+
+static inline int
+_PyTraceIR_MemAccess(const _PyTraceIR *ir, _PyTraceRef k, _PyTraceMemAccess *out)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    uint8_t kind = info->mem_kind;
+    if (kind != _PyTRACE_MEMKIND_FIELD && kind != _PyTRACE_MEMKIND_RAW) {
+        return 0;
+    }
+    const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+    out->role = info->mem_role;
+    out->kind = kind;
+    out->keeper = ins->keeper;
+    out->base = args[0];
+    if (kind == _PyTRACE_MEMKIND_RAW) {
+        out->width = info->mem_width;
+        out->is_signed = 0;
+        out->field = _PyTRACE_FIELD_COUNT;
+        out->index = _PyTRACE_NO_REF;
+        out->value = info->mem_role == _PyTRACE_MEM_LOAD ? _PyTRACE_NO_REF : args[1];
+        out->owned = info->mem_role == _PyTRACE_MEM_LOAD
+            ? (ins->own == _PyTRACE_OWN_OWNED)
+            : (ins->op == _PyTRACE_OP_mem_Store64 && ins->own == _PyTRACE_OWN_OWNED);
+        out->offset = ins->imm;
+        return 1;
+    }
+    const _PyTraceFieldInfo *f = &_PyTrace_Fields[ins->field];
+    int indexed = ins->nargs == info->nargs + 1;
+    out->field = ins->field;
+    out->index = indexed ? args[1] : _PyTRACE_NO_REF;
+    out->value = info->mem_role == _PyTRACE_MEM_LOAD
+        ? _PyTRACE_NO_REF : args[ins->nargs - 1];
+    out->is_signed = f->is_signed;
+    out->owned = info->mem_role == _PyTRACE_MEM_LOAD
+        ? (ins->own == _PyTRACE_OWN_OWNED) : f->owned;
+    if (f->shape == _PyTRACE_SHAPE_SCALAR) {
+        out->width = f->size;
+        out->offset = f->offset;
+    }
+    else if (f->shape == _PyTRACE_SHAPE_INLINE) {
+        if (!indexed && ins->imm < 0) {
+            out->width = 0;
+            out->offset = f->offset;
+        }
+        else {
+            out->width = f->size;
+            out->offset = indexed ? f->offset : f->offset + ins->imm * (int64_t)f->size;
+        }
+    }
+    else {
+        if (!indexed && ins->imm < 0) {
+            out->width = 8;
+            out->offset = f->offset;
+        }
+        else {
+            out->width = f->size;
+            out->offset = indexed ? 0 : ins->imm * (int64_t)f->size;
+        }
+    }
+    return 1;
+}
 
 /* The access of field op k (obj.LoadField, obj.StoreField, obj.InitField) */
 PyAPI_FUNC(_PyTraceAccess) _PyTraceIR_Access(const _PyTraceIR *ir, uint32_t k);

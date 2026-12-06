@@ -287,7 +287,7 @@ _PyTraceVFrame_Rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int
         *r = _PyTraceState_VirtualPush(c);
         return 1;
     }
-    if (is_field_op(op->op)) {
+    if (_PyTraceOp_IsFieldOp(op->op)) {
         if (c->w.returned && args[0] == c->act.frame) {
             /* The deliver's reads of the caller's links and its write of
              * the result's home: the frame model's, virtual caller or not */

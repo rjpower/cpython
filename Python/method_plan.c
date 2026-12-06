@@ -136,7 +136,7 @@ _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler)
                     if (info->lowering == _PyTRACE_LOWER_NONE || info->held != 0) {
                         return 0;
                     }
-                    if (!is_field_op(op->op) && info->ncases > 1) {
+                    if (!_PyTraceOp_IsFieldOp(op->op) && info->ncases > 1) {
                         return 0;
                     }
                     break;

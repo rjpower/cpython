@@ -149,7 +149,7 @@ eval_args(evaluator *e, const _PyTraceTplOp *op, uint64_t *args, int64_t *index)
     *index = -1;
     for (int i = 0; i < op->nargs; i++) {
         const _PyTraceTplArg *a = TPL_ARG(e->tpl, op, i);
-        if (is_field_op(op->op) && i == 1) {
+        if (_PyTraceOp_IsFieldOp(op->op) && i == 1) {
             if (a->kind != _PyTRACE_TPLARG_NOINDEX) {
                 *index = (int64_t)eval_arg(e, a);
             }

@@ -180,21 +180,6 @@ field_key(const frame_keys *fk, const _PyTraceIR *ir, uint32_t k)
     return frame_slot_of(ir, k, &obj, &at) ? frame_key(fk, ir, obj, at) : -1;
 }
 
-/* The reps an operand of rep want accepts */
-static int
-rep_accepts(uint8_t want, uint8_t have)
-{
-    if (want == _PyTRACE_REP_ANY || want == have) {
-        return 1;
-    }
-    /* An integer is an integer: a Size or Bool row takes an I64 constant */
-    int want_int = want == _PyTRACE_REP_I64 || want == _PyTRACE_REP_SIZE ||
-                   want == _PyTRACE_REP_BOOL;
-    int have_int = have == _PyTRACE_REP_I64 || have == _PyTRACE_REP_SIZE ||
-                   have == _PyTRACE_REP_BOOL;
-    return want_int && have_int;
-}
-
 /* Whether a home or release of value v in snapshot s, used at position at,
  * can be written at an exit */
 static int
@@ -720,53 +705,46 @@ _PyTraceIR_VerifyBlockStruct(const _PyTraceIR *ir, unsigned flags,
             return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form",
                         k, info->name);
         }
-        if (is_kernel && (ins->op == _PyTRACE_OP_trace_Thread ||
-                          ins->op == _PyTRACE_OP_trace_Frame ||
-                          ins->op == _PyTRACE_OP_trace_PollGuard)) {
+        if (is_kernel && _PyTraceOp_IsKernelForbidden(ins->op)) {
             return fail(msg, size, "%%%u: %s needs a frame, which a kernel has not", k,
                         info->name);
         }
         if (is_method) {
-            switch (ins->op) {
-                case _PyTRACE_OP_trace_Loop:
-                case _PyTRACE_OP_trace_Phi:
-                case _PyTRACE_OP_trace_Link:
-                case _PyTRACE_OP_trace_Flush:
-                case _PyTRACE_OP_trace_Exit:
-                case _PyTRACE_OP_trace_PollGuard:
-                case _PyTRACE_OP_trace_Arg:
-                case _PyTRACE_OP_trace_Result:
-                case _PyTRACE_OP_trace_Return:
-                    return fail(msg, size, "%%%u: %s is not allowed in a method-JIT block",
-                                k, info->name);
-                default:
-                    break;
+            if (_PyTraceOp_IsMethodForbidden(ins->op)) {
+                return fail(msg, size, "%%%u: %s is not allowed in a method-JIT block",
+                            k, info->name);
             }
             if (info->lowering == _PyTRACE_LOWER_NONE) {
                 return fail(msg, size, "%%%u: %s has no machine/call lowering", k, info->name);
             }
         }
-        if (!is_method &&
-            (ins->op == _PyTRACE_OP_trace_TplLoad || ins->op == _PyTRACE_OP_trace_TplStore)) {
+        if (!is_method && _PyTraceOp_IsMethodOnly(ins->op)) {
             return fail(msg, size, "%%%u: %s is only allowed in a method-JIT block",
                         k, info->name);
         }
-        if ((ins->op == _PyTRACE_OP_trace_TplLoad || ins->op == _PyTRACE_OP_trace_TplStore) &&
-            ins->imm < 0) {
+        if (_PyTraceOp_IsTplSlot(ins->op) && ins->imm < 0) {
             return fail(msg, size, "%%%u: %s has negative slot %lld",
                         k, info->name, (long long)ins->imm);
         }
-        int raw_mem_op = ins->op == _PyTRACE_OP_mem_Load8 || ins->op == _PyTRACE_OP_mem_Load16 ||
-                         ins->op == _PyTRACE_OP_mem_Load32 || ins->op == _PyTRACE_OP_mem_Load64 ||
-                         ins->op == _PyTRACE_OP_mem_Store8 || ins->op == _PyTRACE_OP_mem_Store16 ||
-                         ins->op == _PyTRACE_OP_mem_Store32 || ins->op == _PyTRACE_OP_mem_Store64;
-        if (raw_mem_op && (ins->imm < INT32_MIN || ins->imm > INT32_MAX)) {
-            return fail(msg, size, "%%%u: %s offset %lld out of 32-bit range",
-                        k, info->name, (long long)ins->imm);
+        if (_PyTraceOp_IsRawMem(ins->op)) {
+            if (ins->imm < INT32_MIN || ins->imm > INT32_MAX) {
+                return fail(msg, size, "%%%u: %s offset %lld out of 32-bit range",
+                            k, info->name, (long long)ins->imm);
+            }
+            if (_PyTraceOp_IsStore(ins->op)) {
+                if (ins->op == _PyTRACE_OP_mem_Store64) {
+                    if (ins->own != _PyTRACE_OWN_NONE && ins->own != _PyTRACE_OWN_OWNED) {
+                        return fail(msg, size, "%%%u: mem.Store64 has invalid ownership %u",
+                                    k, ins->own);
+                    }
+                }
+                else if (ins->own != _PyTRACE_OWN_NONE) {
+                    return fail(msg, size, "%%%u: %s cannot carry ownership %u",
+                                k, info->name, ins->own);
+                }
+            }
         }
-        int field_op = ins->op == _PyTRACE_OP_obj_LoadField ||
-                       ins->op == _PyTRACE_OP_obj_StoreField ||
-                       ins->op == _PyTRACE_OP_obj_InitField;
+        int field_op = _PyTraceOp_IsFieldOp(ins->op);
         if (field_op && ins->field >= _PyTRACE_FIELD_COUNT) {
             return fail(msg, size, "%%%u: no field %u", k, ins->field);
         }
@@ -792,10 +770,14 @@ _PyTraceIR_VerifyBlockStruct(const _PyTraceIR *ir, unsigned flags,
             if (ins->op == _PyTRACE_OP_trace_Phi) {
                 want = ins->rep;
             }
-            if (!rep_accepts(want, have)) {
+            if (!_PyTraceRep_Accepts(want, have)) {
                 return fail(msg, size, "%%%u: operand %d of %s has rep %u, not %u",
                             k, i, info->name, have, want);
             }
+        }
+        if (ins->op == _PyTRACE_OP_mem_Store64 && ins->own == _PyTRACE_OWN_OWNED &&
+            ir->ins[args[1]].rep != _PyTRACE_REP_WORD) {
+            return fail(msg, size, "%%%u: owned mem.Store64 value is not a word", k);
         }
         if (ins->keeper != _PyTRACE_NO_REF && ins->keeper >= k) {
             return fail(msg, size, "%%%u: keeper %%%u is not defined before it",
@@ -809,14 +791,14 @@ _PyTraceIR_VerifyBlockStruct(const _PyTraceIR *ir, unsigned flags,
         /* Its rep is the one its op declares (a constant, a kernel's
          * argument, a template spill load, and a raw 64-bit load state their
          * own concrete rep; a phi's is checked against its operands above). */
-        if (ins->op == _PyTRACE_OP_trace_TplLoad || ins->op == _PyTRACE_OP_mem_Load64) {
+        if (_PyTraceOp_HasConcreteRep(ins->op)) {
             if (ins->rep == _PyTRACE_REP_NONE || ins->rep == _PyTRACE_REP_ANY) {
                 return fail(msg, size, "%%%u: %s needs a concrete rep", k, info->name);
             }
         }
         else if (ins->op != _PyTRACE_OP_trace_Const && ins->op != _PyTRACE_OP_trace_Arg &&
                  ins->op != _PyTRACE_OP_trace_Phi &&
-                 !rep_accepts(_PyTraceIR_DeclaredRep(ir, ins, args), ins->rep)) {
+                 !_PyTraceRep_Accepts(_PyTraceIR_DeclaredRep(ir, ins, args), ins->rep)) {
             return fail(msg, size, "%%%u: %s has rep %u, not its declared %u", k, info->name,
                         ins->rep, _PyTraceIR_DeclaredRep(ir, ins, args));
         }
@@ -824,12 +806,7 @@ _PyTraceIR_VerifyBlockStruct(const _PyTraceIR *ir, unsigned flags,
             ins->own != _PyTRACE_OWN_NONE) {
             return fail(msg, size, "%%%u: an unboxed phi claims an ownership", k);
         }
-        int guards = ins->op == _PyTRACE_OP_trace_Guard ||
-                     ins->op == _PyTRACE_OP_trace_PollGuard ||
-                     ins->op == _PyTRACE_OP_trace_Flush ||
-                     ins->op == _PyTRACE_OP_trace_Exit ||
-                     ins->op == _PyTRACE_OP_trace_Link || info->ncases > 1;
-        if (guards && ins->snap == _PyTRACE_NO_SNAP) {
+        if (_PyTraceOp_NeedsSnap(ins->op) && ins->snap == _PyTRACE_NO_SNAP) {
             return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
         }
         if (!is_method && ins->snap != _PyTRACE_NO_SNAP && ins->snap >= ir->nsnaps) {
@@ -1069,6 +1046,36 @@ write_between(pass_check *pc, const _PyTraceAccess *a, uint32_t from, uint32_t t
     return _PyTraceWrites_Between(&pc->writes, a, from, to, pc->loop, NULL);
 }
 
+/* The write that may reach heap load x (described by ma) after instruction
+ * from and before to, or UINT32_MAX. */
+static uint32_t
+mem_write_between(pass_check *pc, const _PyTraceMemAccess *ma, uint32_t x,
+                  uint32_t from, uint32_t to, uint32_t loop)
+{
+    if (ma->kind == _PyTRACE_MEMKIND_FIELD) {
+        _PyTraceAccess a = _PyTraceIR_Access(pc->ir, x);
+        return _PyTraceWrites_Between(&pc->writes, &a, from, to, loop, NULL);
+    }
+    if (ma->base < pc->ir->nins &&
+        pc->ir->ins[ma->base].op == _PyTRACE_OP_trace_Slot) {
+        return UINT32_MAX;
+    }
+    static const uint16_t item_fields[3] = {
+        _PyTRACE_FIELD_List_items,
+        _PyTRACE_FIELD_Tuple_items,
+        _PyTRACE_FIELD_InlineValues_values,
+    };
+    uint32_t best = UINT32_MAX;
+    for (int fi = 0; fi < 3; fi++) {
+        _PyTraceAccess a = {item_fields[fi], ma->base, ma->base, -1};
+        uint32_t w = _PyTraceWrites_Between(&pc->writes, &a, from, to, loop, NULL);
+        if (w < best) {
+            best = w;
+        }
+    }
+    return best;
+}
+
 /* A use of v at instruction k: an interior borrow must not have been
  * overwritten */
 static int
@@ -1076,12 +1083,12 @@ check_borrow(pass_check *pc, _PyTraceRef v, uint32_t k)
 {
     v = _PyTraceRoots_Source(&pc->roots, v);
     const _PyTraceIns *ins = &pc->ir->ins[v];
-    if (ins->op != _PyTRACE_OP_obj_LoadField || ins->rep != _PyTRACE_REP_WORD ||
-        ins->own != _PyTRACE_OWN_BORROWED) {
+    _PyTraceMemAccess ma;
+    if (!_PyTraceIR_MemAccess(pc->ir, v, &ma) || ma.role != _PyTRACE_MEM_LOAD ||
+        ins->rep != _PyTRACE_REP_WORD || ins->own != _PyTRACE_OWN_BORROWED) {
         return 0;
     }
-    _PyTraceAccess a = _PyTraceIR_Access(pc->ir, v);
-    uint32_t w = write_between(pc, &a, v, k);
+    uint32_t w = mem_write_between(pc, &ma, v, v, k, pc->loop);
     if (w != UINT32_MAX) {
         /* A borrowed load proven uncounted (None, bool, inline int/float,
          * immortal) before the overwriting write cannot become dangling. */
@@ -1090,9 +1097,11 @@ check_borrow(pass_check *pc, _PyTraceRef v, uint32_t k)
             (pc->loop == UINT32_MAX || v >= pc->loop || k < pc->loop || u <= pc->loop)) {
             return 0;
         }
+        const char *name = ma.kind == _PyTRACE_MEMKIND_FIELD
+            ? _PyTrace_Fields[ma.field].name : _PyTrace_Ops[ins->op].name;
         return fail(pc->msg, pc->size,
                     "%%%u: the borrow %%%u of %s is used after %%%u writes it",
-                    k, v, _PyTrace_Fields[a.field].name, w);
+                    k, v, name, w);
     }
     return 0;
 }
@@ -1306,10 +1315,9 @@ summarize(pass_check *pc, _PyTraceRef cond)
             continue;
         }
         uint32_t pre = UINT32_MAX, post = UINT32_MAX;
-        if (ins->op == _PyTRACE_OP_obj_LoadField) {
-            _PyTraceAccess a = _PyTraceIR_Access(ir, x);
-            uint32_t w = _PyTraceWrites_Between(&pc->writes, &a, x, UINT32_MAX, UINT32_MAX,
-                                                NULL);
+        _PyTraceMemAccess ma;
+        if (_PyTraceIR_MemAccess(ir, x, &ma) && ma.role == _PyTRACE_MEM_LOAD) {
+            uint32_t w = mem_write_between(pc, &ma, x, x, UINT32_MAX, UINT32_MAX);
             if (x < pc->loop) {
                 pre = w;
             }
@@ -1361,13 +1369,14 @@ elided_reads(pass_check *pc, _PyTraceRef cond, uint32_t k)
     while (n > 0) {
         _PyTraceRef x = pc->work[--n];
         const _PyTraceIns *ins = &ir->ins[x];
-        if (ins->op == _PyTRACE_OP_obj_LoadField) {
-            _PyTraceAccess a = _PyTraceIR_Access(ir, x);
-            uint32_t w = write_between(pc, &a, x, k);
+        _PyTraceMemAccess ma;
+        if (_PyTraceIR_MemAccess(ir, x, &ma) && ma.role == _PyTRACE_MEM_LOAD) {
+            uint32_t w = mem_write_between(pc, &ma, x, x, k, pc->loop);
             if (w != UINT32_MAX) {
+                const char *name = ma.kind == _PyTRACE_MEMKIND_FIELD
+                    ? _PyTrace_Fields[ma.field].name : _PyTrace_Ops[ins->op].name;
                 return fail(pc->msg, pc->size, "%%%u: the elided guard on %%%u reads %%%u "
-                            "of %s, which %%%u writes before it", k, cond, x,
-                            _PyTrace_Fields[a.field].name, w);
+                            "of %s, which %%%u writes before it", k, cond, x, name, w);
             }
         }
         if (_PyTraceIR_ElidedWalkStop(ins)) {

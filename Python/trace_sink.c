@@ -58,17 +58,23 @@ add_view(_PyTraceVirtual *v, _PyTraceRef ref, int64_t offset)
     return 1;
 }
 
-/* The byte offset of the member that field op ins reaches in the object at
- * offset: -1 when it reaches no fixed member (an indexed or pointed one) */
+/* The byte offset of the direct member reached by heap access ma relative
+ * to an object view at offset: -1 for indexed, pointed, or address-only ops */
 static int64_t
-member_offset(const _PyTraceIns *ins, int64_t offset)
+access_offset(const _PyTraceIns *ins, const _PyTraceMemAccess *ma, int64_t offset)
 {
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[ins->field];
+    if (ma->index != _PyTRACE_NO_REF) {
+        return -1;
+    }
+    if (ma->kind == _PyTRACE_MEMKIND_RAW) {
+        return offset + ma->offset;
+    }
+    const _PyTraceFieldInfo *f = &_PyTrace_Fields[ma->field];
     if (f->shape == _PyTRACE_SHAPE_SCALAR && ins->imm == -1) {
-        return offset + f->offset;
+        return offset + ma->offset;
     }
     if (f->shape == _PyTRACE_SHAPE_INLINE && ins->imm >= 0) {
-        return offset + f->offset + ins->imm * f->size;
+        return offset + ma->offset;
     }
     return -1;
 }
@@ -82,14 +88,41 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *
     const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
     _PyTraceRef view = v->view[i];
     if (u->role == _PyTRACE_USE_KEEPER) {
-        /* A load of the object's field keeps its word by the object */
-        return ins->op == _PyTRACE_OP_obj_LoadField ||
-               ins->op == _PyTRACE_OP_mem_Load64;
+        /* A heap load of the object keeps its word by the object */
+        return _PyTraceOp_IsHeapLoad(ins->op);
     }
     if (u->role != _PyTRACE_USE_ARG) {
         return 0;
     }
     int64_t offset = v->view_offset[i];
+    _PyTraceMemAccess ma;
+    if (_PyTraceIR_MemAccess(ir, (_PyTraceRef)u->ins, &ma)) {
+        if (ma.role == _PyTRACE_MEM_INIT) {
+            if (ma.index != _PyTRACE_NO_REF ||
+                _PyTraceRw_Resolve(p, ma.base) != view ||
+                _PyTraceRw_Resolve(p, ma.value) == view ||
+                v->nstores == _PyTRACE_VIRTUAL_MAX_STORES) {
+                return 0;
+            }
+            int64_t at = access_offset(ins, &ma, offset);
+            if (at < 0) {
+                return 0;
+            }
+            v->stores[v->nstores++] = (_PyTraceVirtualStore){
+                u->ins, at, ma.field, _PyTraceRw_Resolve(p, ma.value)};
+            return 1;
+        }
+        if (ma.role == _PyTRACE_MEM_LOAD) {
+            if (ma.index != _PyTRACE_NO_REF || ma.owned ||
+                v->nloads == _PyTRACE_VIRTUAL_MAX_LOADS) {
+                return 0;
+            }
+            v->loads[v->nloads] = u->ins;
+            v->load_offset[v->nloads++] = access_offset(ins, &ma, offset);
+            return 1;
+        }
+        return 0;
+    }
     switch (ins->op) {
         case _PyTRACE_OP_val_AsObject:
             return add_view(v, (_PyTraceRef)u->ins, offset);
@@ -101,38 +134,6 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *
             }
             return add_view(v, (_PyTraceRef)u->ins,
                             offset + _PyTraceV_trace_Const_of(ir, at).value);
-        }
-        case _PyTRACE_OP_obj_InitField: {
-            if (ins->nargs != 2 || _PyTraceRw_Resolve(p, args[0]) != view ||
-                _PyTraceRw_Resolve(p, args[1]) == view ||
-                v->nstores == _PyTRACE_VIRTUAL_MAX_STORES) {
-                return 0;
-            }
-            int64_t at = member_offset(ins, offset);
-            if (at < 0) {
-                return 0;
-            }
-            v->stores[v->nstores++] = (_PyTraceVirtualStore){
-                u->ins, at, ins->field, _PyTraceRw_Resolve(p, args[1])};
-            return 1;
-        }
-        case _PyTRACE_OP_obj_LoadField: {
-            if (ins->nargs != 1 || ins->own == _PyTRACE_OWN_OWNED ||
-                v->nloads == _PyTRACE_VIRTUAL_MAX_LOADS) {
-                return 0;
-            }
-            v->loads[v->nloads] = u->ins;
-            v->load_offset[v->nloads++] = member_offset(ins, offset);
-            return 1;
-        }
-        case _PyTRACE_OP_mem_Load64: {
-            if (ins->nargs != 1 || ins->own == _PyTRACE_OWN_OWNED ||
-                v->nloads == _PyTRACE_VIRTUAL_MAX_LOADS) {
-                return 0;
-            }
-            v->loads[v->nloads] = u->ins;
-            v->load_offset[v->nloads++] = offset + ins->imm;
-            return 1;
         }
         case _PyTRACE_OP_own_Close:
             if (i != 0 || !u->takes || v->close != UINT32_MAX) {
@@ -158,23 +159,27 @@ loaded_value(const _PyTracePass *p, const _PyTraceVirtual *v, uint32_t n)
     const _PyTraceIR *ir = p->ir;
     const _PyTraceIns *ld = &ir->ins[v->loads[n]];
     const _PyTraceIns *alloc = &ir->ins[v->alloc];
-    if (ld->op == _PyTRACE_OP_obj_LoadField &&
-        ld->field == _PyTrace_Ops[alloc->op].sets && ld->imm == -1) {
+    _PyTraceMemAccess ma;
+    if (!_PyTraceIR_MemAccess(ir, (_PyTraceRef)v->loads[n], &ma)) {
+        return _PyTRACE_NO_REF;
+    }
+    if (ma.kind == _PyTRACE_MEMKIND_FIELD &&
+        ma.field == _PyTrace_Ops[alloc->op].sets && ld->imm == -1) {
         return _PyTraceRw_Resolve(p, _PyTraceIR_Operands(ir, alloc)[0]);
     }
     if (v->load_offset[n] < 0) {
         return _PyTRACE_NO_REF;
     }
-    size_t ld_size = ld->op == _PyTRACE_OP_mem_Load64
-                     ? 8 : _PyTrace_Fields[ld->field].size;
     _PyTraceRef found = _PyTRACE_NO_REF;
     for (uint32_t i = 0; i < v->nstores; i++) {
         const _PyTraceVirtualStore *s = &v->stores[i];
         if (s->offset != v->load_offset[n]) {
             continue;
         }
+        const _PyTraceFieldInfo *sf = &_PyTrace_Fields[s->field];
         if (found != _PyTRACE_NO_REF || s->at > v->loads[n] ||
-            _PyTrace_Fields[s->field].size != ld_size) {
+            sf->size != ma.width ||
+            (ma.width < 8 && sf->is_signed != ma.is_signed)) {
             return _PyTRACE_NO_REF;
         }
         found = s->value;
@@ -397,7 +402,7 @@ mark_elided_roots(const _PyTraceIR *ir, uint8_t *reach, uint32_t at, _PyTraceRef
         }
     }
     const _PyTraceIns *c = &ir->ins[cond];
-    if (c->op == _PyTRACE_OP_obj_LoadField) {
+    if (_PyTraceOp_IsHeapLoad(c->op)) {
         reach[cond] = 1;
         return;
     }
@@ -498,29 +503,41 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
     }
     uint32_t last_write[_PyTRACE_FIELD_COUNT] = {0};
     uint32_t last_reentry = 0;
+    uint32_t last_any = 0;
     for (uint32_t x = 0; x < n; x++) {
         const _PyTraceIns *ins = &ir->ins[x];
         const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-        if (ins->op == _PyTRACE_OP_obj_StoreField) {
-            last_write[ins->field] = x + 1;
+        _PyTraceMemAccess ma;
+        if (_PyTraceIR_MemAccess(ir, (_PyTraceRef)x, &ma) && ma.role >= _PyTRACE_MEM_STORE) {
+            if (ma.kind == _PyTRACE_MEMKIND_FIELD) {
+                last_write[ma.field] = x + 1;
+                last_any = x + 1;
+            }
+            else if (ma.base >= n || ir->ins[ma.base].op != _PyTRACE_OP_trace_Slot) {
+                last_reentry = x + 1;
+                last_any = x + 1;
+            }
         }
         else if (info->reentry == _PyTRACE_REENTRY_PYTHON) {
             last_reentry = x + 1;
+            last_any = x + 1;
         }
         else if (info->effects) {
             for (int f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
                 if (info->writes[f >> 6] & (UINT64_C(1) << (f & 63))) {
                     last_write[f] = x + 1;
+                    last_any = x + 1;
                 }
             }
         }
     }
     for (uint32_t x = 0; x < n; x++) {
         const _PyTraceIns *ins = &ir->ins[x];
-        if (ins->op == _PyTRACE_OP_obj_LoadField) {
-            uint32_t lw = last_write[ins->field] > last_reentry
-                              ? last_write[ins->field]
-                              : last_reentry;
+        _PyTraceMemAccess ma;
+        if (_PyTraceIR_MemAccess(ir, (_PyTraceRef)x, &ma) && ma.role == _PyTRACE_MEM_LOAD) {
+            uint32_t lw = ma.kind == _PyTRACE_MEMKIND_FIELD
+                ? (last_write[ma.field] > last_reentry ? last_write[ma.field] : last_reentry)
+                : (ma.base < n && ir->ins[ma.base].op == _PyTRACE_OP_trace_Slot ? 0 : last_any);
             if (lw > x + 1 || (p->loop != UINT32_MAX && x < p->loop && lw > p->loop)) {
                 dirty[x] = 1;
             }

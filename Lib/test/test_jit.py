@@ -661,10 +661,9 @@ class TestHandOff(JitTestCase):
         """)
 
     def test_rare_case_rejoins_the_unit(self):
-        # Binary.Generic's slots case is an outlined region; at its end the
-        # frame goes back to its unit at the next word (a rejoin), so the
-        # loop's backward jump hands nothing off.  (A dunder written in
-        # Python runs in a frame of its own and completes in the unit.)
+        # Binary.Generic runs directly in the compiled unit without leaving to
+        # the evaluator: hand-offs stay bounded and no per-iteration rejoins
+        # are needed.
         self.check_hand_off("""
             class V(int):
                 pass
@@ -680,9 +679,12 @@ class TestHandOff(JitTestCase):
             s0 = t.jit_stats()
             print(f([k(3) for k in kinds] * 4))
             s1 = t.jit_stats()
-            rejoins = s1["exits"]["rejoin"] - s0["exits"]["rejoin"]
             handoffs = s1["handoffs"] - s0["handoffs"]
-            print("jit:True,True", rejoins >= 48, handoffs < 60)
+            u = t.jit_unit(f.__code__)
+            in_unit = u is not None and any(
+                arm == "Binary.Generic" and how == "compiled"
+                for arm, how in u["plans"].values())
+            print("jit:True,True", in_unit, handoffs < 60)
         """)
 
     def test_generic_test_rejoins_the_unit(self):
@@ -1807,7 +1809,7 @@ class TestCompilePolicy(JitTestCase):
                          if a.startswith("Unpack.")), u["invalid"])
         """, "jit=on", env={"PYTHON_TRACE": "off"})
         self.assertEqual(out.splitlines()[-1],
-                         str([("Unpack.Generic", "gap")] * 4) + " 0")
+                         str([("Unpack.Generic", "compiled")] * 4) + " 0")
 
     def test_words_going_polymorphic_do_not_use_the_deopts(self):
         # Three attribute reads go from one shape to two, one after

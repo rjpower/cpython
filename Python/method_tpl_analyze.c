@@ -55,6 +55,7 @@ _PyMethodJit_WcIsInlineEdge(const WordCtx *wc, int bi, const _PyTraceTplOp *op, 
         }
         if ((op->op == _PyJIT_OP_frame_Unobserved ||
              op->op == _PyJIT_OP_fb_PolyMethod ||
+             op->op == _PyJIT_OP_fb_PolyInstance ||
              mj_is_poly_shape_op(op->op)) && op->flags == 2) {
             const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
             const _PyTraceTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
@@ -587,6 +588,7 @@ _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc)
                 op->op != _PyJIT_OP_own_RetireFixed &&
                 op->op != _PyJIT_OP_frame_Unobserved &&
                 op->op != _PyJIT_OP_fb_PolyMethod &&
+                op->op != _PyJIT_OP_fb_PolyInstance &&
                 !mj_is_poly_shape_op(op->op)) {
                 tb_publishes_ip[bi] = 1;
                 break;

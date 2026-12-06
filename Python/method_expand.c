@@ -1315,16 +1315,66 @@ be_expand_poly_shape(WordCtx *wc, MJBlockEmit *be, _PyJitRef o_ref,
 }
 
 static int
+be_expand_poly_instance(WordCtx *wc, MJBlockEmit *be,
+                        _PyJitRef ver, _PyJitRef poly_ptr, _PyJitRef idx,
+                        _PyJitRef zero, _PyJitRef one,
+                        int32_t miss_bid, int use_recipe, int ridx,
+                        _PyJitRef out_slot)
+{
+    _PyJitRef off2 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, idx, one);
+    _PyJitRef row2_base = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off2);
+    _PyJitRef h = _PyMethodJit_BeLoadU16At(
+        be, row2_base, (int64_t)offsetof(_PyFbPoly, handler));
+    _PyJitRef is_shape = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        h, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ROP_HANDLER_GetAttr_Shape));
+    _PyJitRef is_inst = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        h, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ROP_HANDLER_GetAttr_Instance));
+    _PyJitRef h_ok_raw = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, is_shape, is_inst);
+    _PyJitRef h_ok = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, h_ok_raw, zero);
+    if (_PyMethodJit_BeEmitGuard(be, h_ok, miss_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef off4 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
+        idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 2));
+    _PyJitRef row4_base = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off4);
+    _PyJitRef slot_off = _PyMethodJit_BeLoadU32At(
+        be, row4_base, (int64_t)offsetof(_PyFbPoly, index));
+    static const uint16_t fids[5] = {
+        _PyJIT_FIELD_AttrRecipe_type_version,
+        _PyJIT_FIELD_AttrRecipe_aux,
+        _PyJIT_FIELD_AttrRecipe_offset,
+        _PyJIT_FIELD_AttrRecipe_read_kind,
+        _PyJIT_FIELD_AttrRecipe_values_layout,
+    };
+    _PyJitRef fvals[5] = {
+        ver, zero, slot_off, zero,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1),
+    };
+    wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fids, fvals, 5);
+    return 0;
+}
+
+static int
 wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 int cur_bi, int *out_inline_next)
 {
     *out_inline_next = -1;
     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
 
-    /* Inline branchless 4-entry probe for fb.PolyShape and fb.PolyMethod.
-     * Handled BEFORE wc_op_args so an inlined hit uses a compile-time MJRecipe
-     * and avoids allocating & zero-initializing a 32-byte stack AttrRecipe slot! */
+    /* Inline branchless 4-entry probe for fb.PolyShape, fb.PolyInstance, and
+     * fb.PolyMethod.  Handled BEFORE wc_op_args so an inlined hit uses a
+     * compile-time MJRecipe and avoids allocating & zero-initializing a
+     * 32-byte stack AttrRecipe slot. */
     if ((op->op == _PyJIT_OP_fb_PolyMethod ||
+         op->op == _PyJIT_OP_fb_PolyInstance ||
          mj_is_poly_shape_op(op->op)) && op->flags == 2 && op->nargs == 3 &&
         word_fb_entry(wc) != NULL) {
         static_assert(FB_POLY_SIZE == 4, "inlined poly probe requires FB_POLY_SIZE == 4");
@@ -1416,12 +1466,6 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             _PyJitRef bit1 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, bit1_raw, one);
             _PyJitRef idx = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, bit0, bit1);
 
-            _PyJitRef off16 = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
-                idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 4));
-            _PyJitRef payload_base = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off16);
-
             int ridx = -1;
             if (use_recipe) {
                 ridx = wc->nrecipes++;
@@ -1430,38 +1474,52 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 rec->cur_bid = be->bid;
                 rec->flushed = 0;
             }
-            if (mj_is_poly_shape_op(op->op)) {
-                if (be_expand_poly_shape(wc, be, o_ref, tp, ver, poly_ptr, idx,
-                                         payload_base, miss_bid, use_recipe, ridx,
-                                         out_slot) < 0) {
+            if (op->op == _PyJIT_OP_fb_PolyInstance) {
+                if (be_expand_poly_instance(wc, be, ver, poly_ptr, idx,
+                                            zero, one, miss_bid, use_recipe,
+                                            ridx, out_slot) < 0) {
                     return -1;
                 }
             }
             else {
-                /* fb.PolyMethod */
-                _PyJitRef off2 = _PyMethodJit_BeEmitBinop(
-                    be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, idx, one);
-                _PyJitRef row2_base = _PyMethodJit_BeEmitBinop(
-                    be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off2);
-                _PyJitRef h = _PyMethodJit_BeLoadU16At(
-                    be, row2_base, (int64_t)offsetof(_PyFbPoly, handler));
-                _PyJitRef vlayout = _PyMethodJit_BeEmitBinop(
-                    be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-                    h, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ROP_HANDLER_GetMethod_MethodValues));
-                _PyJitRef cval = _PyMethodJit_BeLoadAtOff(
-                    be, payload_base,
-                    (int64_t)(offsetof(_PyFbPoly, payload) + offsetof(_PyFbPayload, class_value)),
-                    _PyJIT_REP_WORD);
-                static const uint16_t fids[6] = {
-                    _PyJIT_FIELD_AttrRecipe_type_version,
-                    _PyJIT_FIELD_AttrRecipe_aux,
-                    _PyJIT_FIELD_AttrRecipe_offset,
-                    _PyJIT_FIELD_AttrRecipe_read_kind,
-                    _PyJIT_FIELD_AttrRecipe_values_layout,
-                    _PyJIT_FIELD_AttrRecipe_class_value,
-                };
-                _PyJitRef fvals[6] = {ver, zero, zero, zero, vlayout, cval};
-                wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fids, fvals, 6);
+                _PyJitRef off16 = _PyMethodJit_BeEmitBinop(
+                    be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
+                    idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 4));
+                _PyJitRef payload_base = _PyMethodJit_BeEmitBinop(
+                    be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off16);
+                if (mj_is_poly_shape_op(op->op)) {
+                    if (be_expand_poly_shape(wc, be, o_ref, tp, ver, poly_ptr, idx,
+                                             payload_base, miss_bid, use_recipe, ridx,
+                                             out_slot) < 0) {
+                        return -1;
+                    }
+                }
+                else {
+                    /* fb.PolyMethod */
+                    _PyJitRef off2 = _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, idx, one);
+                    _PyJitRef row2_base = _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off2);
+                    _PyJitRef h = _PyMethodJit_BeLoadU16At(
+                        be, row2_base, (int64_t)offsetof(_PyFbPoly, handler));
+                    _PyJitRef vlayout = _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+                        h, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ROP_HANDLER_GetMethod_MethodValues));
+                    _PyJitRef cval = _PyMethodJit_BeLoadAtOff(
+                        be, payload_base,
+                        (int64_t)(offsetof(_PyFbPoly, payload) + offsetof(_PyFbPayload, class_value)),
+                        _PyJIT_REP_WORD);
+                    static const uint16_t fids[6] = {
+                        _PyJIT_FIELD_AttrRecipe_type_version,
+                        _PyJIT_FIELD_AttrRecipe_aux,
+                        _PyJIT_FIELD_AttrRecipe_offset,
+                        _PyJIT_FIELD_AttrRecipe_read_kind,
+                        _PyJIT_FIELD_AttrRecipe_values_layout,
+                        _PyJIT_FIELD_AttrRecipe_class_value,
+                    };
+                    _PyJitRef fvals[6] = {ver, zero, zero, zero, vlayout, cval};
+                    wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fids, fvals, 6);
+                }
             }
             if (inline_ok) {
                 if (use_recipe) {
@@ -2226,8 +2284,14 @@ expand_miss_generic(MJMethod *m, uint32_t w, int generic)
      * via _PyJit_MissReached() for a miss copy it already possesses. */
     m->blocks[raw_miss].term = MJ_TERM_EXIT_INTERPRET;
     m->blocks[raw_miss].exit_word = w;
-    if (_PyMethodJit_ExpandTemplateWord(m, w, generic, fallback_entry, 1, raw_miss,
-                                        NULL, UINT32_MAX, NULL) < 0) {
+    if (_PyMethodPlan_SpecialHandler((uint16_t)generic) != MJ_SPECIAL_NONE) {
+        if (_PyMethodJit_ExpandGenericFallback(m, w, generic, fallback_entry,
+                                               raw_miss) < 0) {
+            return -1;
+        }
+    }
+    else if (_PyMethodJit_ExpandTemplateWord(m, w, generic, fallback_entry, 1,
+                                             raw_miss, NULL, UINT32_MAX, NULL) < 0) {
         return -1;
     }
     m->winfo[w].miss_block = fallback_entry;

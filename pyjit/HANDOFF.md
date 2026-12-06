@@ -40,7 +40,8 @@ edit the names.
 | `E59/rir90/smoke.sh MODE` | The smoke set, run from a build directory |
 | `E59/rir90/lower_all.py` | Lowers every code object under the verifier |
 | `T/int/run-full.sh LABEL UNIT ROLE:MODE...` | Local full suites, for example `release:on assert:always`. Slow modules go first (`E59/jit88/int/slow-first.txt`). Output is `T/int/full-LABEL/rc.txt`. Prefer `iris-forge` below for large-scale sweeps when the cluster is up |
-| `iris-forge --repo-root WT --workers 32 run ...` | Distributed test, benchmark, and profiling runner (`~/code/cpython-forge`) on Marin's Iris cluster (`cw-rno2a`, S3 source/build/sccache cache). Use aggressively for inner-loop tests AND sweeps: (1) full/targeted tests with `--prebuilt-dir <dir>` or remote `--build-type release|asserts|clang` / `--matrix`, `--configure-flag --with-mimalloc --configure-flag --with-computed-gotos --configure-flag --with-shapes --env PYTHON_JIT=on --test-timeout 1200 --test-arg --ignore --test-arg 'test.test_socket.*' --test-arg --ignore --test-arg 'test.test_gdb.test_pretty_print.PrettyPrintTests.*'` (never pass `--test-arg -x`; run `test_socket`, `test_c_stack_unwind`, and `test.test_multiprocessing_forkserver.test_misc` locally); (2) `--rerun-failed` to loop on failures; (3) parallel sweeps & profiling via `--runner exec|bench|profile` (`--shards N --batch-target-seconds 0 --env FORGE_SHARD_COUNT=N` until batch-1/shard-count defaults land). Note: native `perf` counters still run locally on host CPUs |
+| `pyjit/tools/forge.py` | Default PyJIT wrapper around `iris-forge` (`~/code/cpython-forge`, Marin Iris `cw-rno2a`, S3 source/build/sccache cache) and local builds. Defaults to `--workers 32`, `--repo-root BASE/worktrees/tj95`, `--configure-flag=--with-shapes --configure-flag=--with-mimalloc`, `--no-live-logs`, and omits the 4 container-broken tests (`test_socket`, `test_c_stack_unwind`, `test.test_multiprocessing_forkserver.test_misc`, `test_httplib`) on full `regrtest` suites by passing the filtered `Lib/test` list (never pass `--test-arg -x` or rely on `--ignore`, which breaks batches / exits 4). Supports `--build-type`, `--matrix all` (`release,asserts,clang,clang-asserts`), `--env`, `--rerun-failed`, `--include-container-tests`, `--dry-run`, passthrough subcommands (`status`, `results`, `build-log`), and `--local-build release\|assert\|clang` (use `--local-build release --only-container-excluded` to verify the 4 omitted tests locally in ~35s). For raw `exec`/`bench`/`profile` sweeps, pass `--runner` or use `iris-forge` directly; native `perf` counters still run locally |
+| `pyjit/tools/promote.py` | Default HTTPS push & golden-promotion script (uses `!gh auth git-credential`; replaces all ad-hoc `git push` commands). Golden promote: `python3 pyjit/tools/promote.py <label> -m "<msg>" [--dry-run]`. Branch push only (no golden/tag changes): `python3 pyjit/tools/promote.py --push-only --repo runtime\|docs\|<path> [--branch <name>] [--allow-dirty] [--dry-run]` (`--push` / `push` aliases also supported) |
 | `T/ho/run.py`, `T/ho/time-ho.sh` | Runs the 16 real-world pyperformance apps (now part of the unified 45-benchmark target suite); pass `--only nbody ...` or use the 8-benchmark fast iteration core (`nbody`, `richards`, `deltablue`, `generators`, `mako`, `sqlalchemy_declarative`, `hexiom`, `dulwich_log`) |
 | `T/int/trace-census.py BUILD LABEL` | Which loops compile, which are refused and why |
 | `T/int/instr-loop.sh`, `T/int/join-counts*.sh` | Instruction counts per loop and the join's census |
@@ -85,8 +86,10 @@ timing runs. Do not run more than three smoke runs at once.
 - `PYTHON_FOR_REGEN` in a copied build's Makefile must be
   `uv run --no-project python -B`; `mkbuild.sh` sets it.
 - Do not run the host parser or generator suites under the debug interpreter.
-- Push over HTTPS with gh credentials; the SSH agent stops accepting keys
-  mid-round:
-  `git -c credential.helper='!gh auth git-credential' push https://github.com/rjpower/cpython.git REF`.
+- Push over HTTPS via `pyjit/tools/promote.py` rather than ad-hoc `git push`
+  commands (the SSH agent stops accepting keys mid-round):
+  `python3 pyjit/tools/promote.py --push-only --repo runtime` (for `pyjit/tj95`),
+  `python3 pyjit/tools/promote.py --push-only --repo docs` (for `weaver/python-jit`),
+  or `python3 pyjit/tools/promote.py <label> -m "<msg>"` for golden promotion.
 - Commits go to this checkout from the integrator only; units leave edits in
   place. Never amend or rebase a pushed commit.

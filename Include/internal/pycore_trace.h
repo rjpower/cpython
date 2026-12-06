@@ -833,6 +833,7 @@ typedef struct _PyCompiledTrace {
                             // trace's first word
     uint32_t out_bytes;     // outgoing call area bytes in the trace's frame
     uint32_t frame_size;    // bytes below the entry's stack pointer
+    uint32_t code_len;      // exact emitted machine-code bytes (before .eh_frame padding)
     uint32_t nexits;
     _PyTraceExitInfo *exits;
     uint64_t *consts;       // the bits of its constants (_PyTRACE_LOC_CONST)

@@ -849,10 +849,11 @@ trace_code_info(PyObject *module, PyObject *capsule)
         PyList_SET_ITEM(counts, e, PyLong_FromUnsignedLongLong(trace->exits[e].count));
     }
     return Py_BuildValue(
-        "{s:s,s:K,s:K,s:I,s:N,s:i,s:i}",
+        "{s:s,s:K,s:K,s:I,s:I,s:N,s:i,s:i}",
         "name", trace->name,
         "entry", (unsigned long long)(uintptr_t)trace->base.entry,
         "size", (unsigned long long)trace->code.size,
+        "code_size", trace->code_len,
         "frame_size", trace->frame_size,
         "exits", counts,
         "stress", (int)trace->stress,

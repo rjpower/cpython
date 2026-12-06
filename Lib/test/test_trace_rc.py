@@ -132,8 +132,8 @@ class LoweringTests(unittest.TestCase):
         generic = self.compile(count_kernel([]))
         if not REF_DEBUG:
             self.assertNotIn(OWNED_MASK, code_of(t))
-            self.assertLess(capi.trace_code_info(t)["size"],
-                            capi.trace_code_info(generic)["size"])
+            self.assertLess(capi.trace_code_info(t)["code_size"],
+                            capi.trace_code_info(generic)["code_size"])
         self.run_counts(t, [])
         self.run_counts(t, None)        # an immortal object: its tag skips the count
 
@@ -147,8 +147,8 @@ class LoweringTests(unittest.TestCase):
         tagged = self.compile(count_kernel([], guard=is_object))
         if not REF_DEBUG:
             self.assertNotIn(OWNED_MASK, code_of(bare))
-            self.assertLess(capi.trace_code_info(bare)["size"],
-                            capi.trace_code_info(tagged)["size"])
+            self.assertLess(capi.trace_code_info(bare)["code_size"],
+                            capi.trace_code_info(tagged)["code_size"])
         before = sys.getrefcount(keep)
         for _ in range(3):
             status, _, _ = run_kernel(bare, HARNESS.object_word([]))
@@ -160,8 +160,8 @@ class LoweringTests(unittest.TestCase):
         t = self.compile(count_kernel([], guard=is_int))
         unknown = self.compile(count_kernel([]))
         self.assertNotIn(OWNED_MASK, code_of(t))
-        self.assertLess(capi.trace_code_info(t)["size"],
-                        capi.trace_code_info(unknown)["size"])
+        self.assertLess(capi.trace_code_info(t)["code_size"],
+                        capi.trace_code_info(unknown)["code_size"])
         status, outs, _ = run_kernel(t, HARNESS.int_word(5))
         self.assertEqual((status, outs[0]), (0, 1))
 

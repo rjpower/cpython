@@ -1037,6 +1037,7 @@ place(_PyTraceCodegen *c)
             t->exits[e].stub = base + c->a.labels[c->exits[e].label];
         }
     }
+    t->code_len = c->a.len;
     t->base.entry = base;
     _PyJitUnwind_Register(&t->unwind, &t->code, frame_offset, t->name);
     PyInterpreterState *interp = _PyInterpreterState_GET();

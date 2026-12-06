@@ -1,0 +1,1195 @@
+/* Layer B: Pure typed x86-64 instruction encoder operating on _PyJitAsm *
+ * (with small _PyTraceCodegen * location-aware helpers at the bottom when
+ * pycore_trace_target.h is included).
+ *
+ * Raw opcode bytes and ModRM digits are encapsulated strictly inside this
+ * header; callers (jit_x64_masm.c, trace_x64.c, trace_x64_lower.c,
+ * method_x64.c) use only typed x64_* helpers. */
+
+#ifndef Py_JIT_X64_ASM_H
+#define Py_JIT_X64_ASM_H
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "pycore_jit_asm.h"
+
+/* ---- Registers, condition codes, and typed opcode enums ---------------- */
+
+enum {
+    RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15
+};
+#define XMM_SCRATCH_A 14
+#define XMM_SCRATCH_B 15
+
+#define BIT(r) (1u << (r))
+#define NO_INDEX (-1)
+
+enum {
+    CC_O, CC_NO, CC_B, CC_AE, CC_E, CC_NE, CC_BE, CC_A,
+    CC_S, CC_NS, CC_P, CC_NP, CC_L, CC_GE, CC_LE, CC_G
+};
+
+typedef enum {
+    X64_ALU_ADD,
+    X64_ALU_OR,
+    X64_ALU_AND,
+    X64_ALU_SUB,
+    X64_ALU_XOR,
+    X64_ALU_CMP,
+    X64_ALU_IMUL,
+} X64AluOp;
+
+typedef enum {
+    X64_SHIFT_SHL,
+    X64_SHIFT_SHR,
+    X64_SHIFT_SAR,
+} X64ShiftOp;
+
+typedef enum {
+    X64_SD_ADD,
+    X64_SD_SUB,
+    X64_SD_MUL,
+    X64_SD_DIV,
+} X64SdOp;
+
+static inline int
+x64_negate_cc(int cc)
+{
+    return cc ^ 1;
+}
+
+/* ---- Private low-level encoding primitives (do not call outside file) -- */
+
+/* Record register writes for debug row checking and invalidate the R10
+ * constant-base cache whenever R10 is written. */
+static inline void
+x64_wrote(_PyJitAsm *a, int cls, int r)
+{
+    if (cls == 0 && r == R10) {
+        a->target_cache.has_const_base = 0;
+    }
+    _PyJitAsm_RecordWrite(a, cls, r);
+}
+#define X64_WROTE(a, r)   x64_wrote((a), 0, (r))
+#define X64_WROTE_X(a, x) x64_wrote((a), 1, (x))
+
+static inline void
+x64_rel32_to(_PyJitAsm *a, int label, uintptr_t target)
+{
+    _PyJitAsm_Fixup(a, label, target);
+    _PyJitAsm_Emit32(a, 0);
+}
+
+static inline void
+x64_cfi(_PyJitAsm *a, uint8_t op, uint8_t reg, uint32_t value)
+{
+    _PyJitAsm_Cfi(a, op, 0, reg, value);
+}
+
+/* REX prefix for ModRM reg=r, SIB index=x, r/m base=b.  byte_regs: an 8-bit
+ * register 4..7 requires REX to address spl..dil instead of ah..bh. */
+static inline void
+x64_enc_rex(_PyJitAsm *a, int w, int r, int x, int b, int byte_regs)
+{
+    uint8_t v = 0x40 | (w ? 8 : 0) | ((r & 8) ? 4 : 0) | ((x & 8) ? 2 : 0) | ((b & 8) ? 1 : 0);
+    if (v != 0x40 || byte_regs) {
+        _PyJitAsm_Byte(a, v);
+    }
+}
+
+/* Memory operand [base + index * scale + disp] with ModRM reg field reg. */
+static inline void
+x64_enc_mem(_PyJitAsm *a, int reg, int base, int index, int scale, int32_t disp)
+{
+    int mod = disp == 0 && (base & 7) != RBP ? 0 : disp == (int8_t)disp ? 1 : 2;
+    if (index == NO_INDEX && (base & 7) != RSP) {
+        _PyJitAsm_Byte(a, (uint8_t)((mod << 6) | ((reg & 7) << 3) | (base & 7)));
+    }
+    else {
+        int ss = scale == 8 ? 3 : scale == 4 ? 2 : scale == 2 ? 1 : 0;
+        int idx = index == NO_INDEX ? RSP : index;
+        _PyJitAsm_Byte(a, (uint8_t)((mod << 6) | ((reg & 7) << 3) | 4));
+        _PyJitAsm_Byte(a, (uint8_t)((ss << 6) | ((idx & 7) << 3) | (base & 7)));
+    }
+    if (mod == 1) {
+        _PyJitAsm_Byte(a, (uint8_t)disp);
+    }
+    else if (mod == 2) {
+        _PyJitAsm_Emit32(a, (uint32_t)disp);
+    }
+}
+
+static inline void
+x64_enc_modrm_rr(_PyJitAsm *a, int reg, int rm)
+{
+    _PyJitAsm_Byte(a, (uint8_t)(0xC0 | ((reg & 7) << 3) | (rm & 7)));
+}
+
+/* op r/m64, r64 */
+static inline void
+x64_enc_rr(_PyJitAsm *a, uint8_t opcode, int reg, int rm)
+{
+    if (opcode == 0x87) {
+        X64_WROTE(a, reg);
+    }
+    if (opcode != 0x39 && opcode != 0x85) {
+        X64_WROTE(a, rm);
+    }
+    x64_enc_rex(a, 1, reg, 0, rm, 0);
+    _PyJitAsm_Byte(a, opcode);
+    x64_enc_modrm_rr(a, reg, rm);
+}
+
+/* ALU r/m64, imm: digit 0 add, 1 or, 4 and, 5 sub, 6 xor, 7 cmp */
+static inline void
+x64_enc_alu_imm(_PyJitAsm *a, int digit, int dst, int32_t v)
+{
+    if (digit != 7) {
+        X64_WROTE(a, dst);
+    }
+    x64_enc_rex(a, 1, 0, 0, dst, 0);
+    if (v == (int8_t)v) {
+        _PyJitAsm_Byte(a, 0x83);
+        x64_enc_modrm_rr(a, digit, dst);
+        _PyJitAsm_Byte(a, (uint8_t)v);
+    }
+    else {
+        _PyJitAsm_Byte(a, 0x81);
+        x64_enc_modrm_rr(a, digit, dst);
+        _PyJitAsm_Emit32(a, (uint32_t)v);
+    }
+}
+
+static inline void
+x64_enc_alu_imm32(_PyJitAsm *a, int digit, int dst, int32_t v)
+{
+    if (digit != 7) {
+        X64_WROTE(a, dst);
+    }
+    x64_enc_rex(a, 1, 0, 0, dst, 0);
+    _PyJitAsm_Byte(a, 0x81);
+    x64_enc_modrm_rr(a, digit, dst);
+    _PyJitAsm_Emit32(a, (uint32_t)v);
+}
+
+static inline void
+x64_enc_shift_imm(_PyJitAsm *a, int digit, int dst, int n)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 1, 0, 0, dst, 0);
+    _PyJitAsm_Byte(a, 0xC1);
+    x64_enc_modrm_rr(a, digit, dst);
+    _PyJitAsm_Byte(a, (uint8_t)n);
+}
+
+static inline void
+x64_enc_shift_cl(_PyJitAsm *a, int digit, int dst)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 1, 0, 0, dst, 0);
+    _PyJitAsm_Byte(a, 0xD3);
+    x64_enc_modrm_rr(a, digit, dst);
+}
+
+static inline void
+x64_enc_inc_dec_mem(_PyJitAsm *a, int digit, int base, int32_t disp, int width)
+{
+    assert(width == 4 || width == 8);
+    x64_enc_rex(a, width == 8, 0, 0, base, 0);
+    _PyJitAsm_Byte(a, 0xFF);
+    x64_enc_mem(a, digit, base, NO_INDEX, 1, disp);
+}
+
+static inline void
+x64_enc_sse_rr(_PyJitAsm *a, uint8_t prefix, int w, uint8_t opcode, int reg, int rm)
+{
+    if (opcode == 0x7E) {
+        X64_WROTE(a, rm);
+    }
+    else if (opcode != 0x2E) {
+        X64_WROTE_X(a, reg);
+    }
+    _PyJitAsm_Byte(a, prefix);
+    x64_enc_rex(a, w, reg, 0, rm, 0);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, opcode);
+    x64_enc_modrm_rr(a, reg, rm);
+}
+
+static inline void
+x64_enc_sse_mem(_PyJitAsm *a, uint8_t prefix, uint8_t opcode, int reg, int base, int32_t disp)
+{
+    if (opcode != 0x11) {
+        X64_WROTE_X(a, reg);
+    }
+    _PyJitAsm_Byte(a, prefix);
+    x64_enc_rex(a, 0, reg, 0, base, 0);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, opcode);
+    x64_enc_mem(a, reg, base, NO_INDEX, 1, disp);
+}
+
+static inline void
+x64_enc_sd_rip_label(_PyJitAsm *a, uint8_t opcode, int x, int label)
+{
+    X64_WROTE_X(a, x);
+    _PyJitAsm_Byte(a, 0xF2);
+    x64_enc_rex(a, 0, x, 0, 0, 0);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, opcode);
+    _PyJitAsm_Byte(a, (uint8_t)(((x & 7) << 3) | 5));    // [rip + disp32]
+    x64_rel32_to(a, label, 0);
+}
+
+/* ---- Typed x86-64 Data Movement & Memory ------------------------------- */
+
+static inline void
+x64_mov_rr(_PyJitAsm *a, int dst, int src)
+{
+    if (dst != src) {
+        x64_enc_rr(a, 0x89, src, dst);
+    }
+}
+
+/* mov dst32, src32 (zero-extends to 64-bit dst) */
+static inline void
+x64_mov_rr32(_PyJitAsm *a, int dst, int src)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 0, src, 0, dst, 0);
+    _PyJitAsm_Byte(a, 0x89);
+    x64_enc_modrm_rr(a, src, dst);
+}
+
+/* xor dst32, src32 (zero-extends to 64-bit dst) */
+static inline void
+x64_xor_rr32(_PyJitAsm *a, int dst, int src)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 0, src, 0, dst, 0);
+    _PyJitAsm_Byte(a, 0x31);
+    x64_enc_modrm_rr(a, src, dst);
+}
+
+/* movsxd dst64, src32 */
+static inline void
+x64_movsxd_rr(_PyJitAsm *a, int dst, int src)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 1, dst, 0, src, 0);
+    _PyJitAsm_Byte(a, 0x63);
+    x64_enc_modrm_rr(a, dst, src);
+}
+
+/* movzx / movsx dst, src8/src16 */
+static inline void
+x64_mov_ext_rr(_PyJitAsm *a, int dst, int src, int width, int is_signed)
+{
+    assert(width == 1 || width == 2);
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, is_signed, dst, 0, src, width == 1 && src >= 4);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, (uint8_t)((is_signed ? 0xBE : 0xB6) | (width == 2)));
+    x64_enc_modrm_rr(a, dst, src);
+}
+
+static inline void
+x64_mov_imm(_PyJitAsm *a, int dst, int64_t v)
+{
+    X64_WROTE(a, dst);
+    if (v >= 0 && v <= UINT32_MAX) {
+        x64_enc_rex(a, 0, 0, 0, dst, 0);
+        _PyJitAsm_Byte(a, (uint8_t)(0xB8 | (dst & 7)));
+        _PyJitAsm_Emit32(a, (uint32_t)v);
+    }
+    else if (v == (int32_t)v) {
+        x64_enc_rex(a, 1, 0, 0, dst, 0);
+        _PyJitAsm_Byte(a, 0xC7);
+        x64_enc_modrm_rr(a, 0, dst);
+        _PyJitAsm_Emit32(a, (uint32_t)(int32_t)v);
+    }
+    else {
+        x64_enc_rex(a, 1, 0, 0, dst, 0);
+        _PyJitAsm_Byte(a, (uint8_t)(0xB8 | (dst & 7)));
+        _PyJitAsm_Emit64(a, (uint64_t)v);
+    }
+}
+
+/* Load width bytes (1, 2, 4, 8) from [base + index*scale + disp] into dst. */
+static inline void
+x64_load(_PyJitAsm *a, int dst, int base, int index, int scale, int32_t disp,
+         int width, int is_signed)
+{
+    X64_WROTE(a, dst);
+    int x = index == NO_INDEX ? 0 : index;
+    switch (width) {
+        case 8:
+            x64_enc_rex(a, 1, dst, x, base, 0);
+            _PyJitAsm_Byte(a, 0x8B);
+            break;
+        case 4:
+            if (is_signed) {
+                x64_enc_rex(a, 1, dst, x, base, 0);
+                _PyJitAsm_Byte(a, 0x63);
+            }
+            else {
+                x64_enc_rex(a, 0, dst, x, base, 0);
+                _PyJitAsm_Byte(a, 0x8B);
+            }
+            break;
+        case 2:
+        case 1:
+            x64_enc_rex(a, is_signed, dst, x, base, 0);
+            _PyJitAsm_Byte(a, 0x0F);
+            _PyJitAsm_Byte(a, (uint8_t)((is_signed ? 0xBE : 0xB6) | (width == 2)));
+            break;
+        default:
+            Py_UNREACHABLE();
+    }
+    x64_enc_mem(a, dst, base, index, scale, disp);
+}
+
+/* Store width bytes (1, 2, 4, 8) from src to [base + index*scale + disp]. */
+static inline void
+x64_store(_PyJitAsm *a, int src, int base, int index, int scale, int32_t disp,
+          int width)
+{
+    int x = index == NO_INDEX ? 0 : index;
+    if (width == 2) {
+        _PyJitAsm_Byte(a, 0x66);
+    }
+    x64_enc_rex(a, width == 8, src, x, base, width == 1 && src >= 4);
+    _PyJitAsm_Byte(a, width == 1 ? 0x88 : 0x89);
+    x64_enc_mem(a, src, base, index, scale, disp);
+}
+
+/* mov [base + index*scale + disp], imm (width 1, 2, 4, or 8 sign-extended) */
+static inline void
+x64_store_imm32(_PyJitAsm *a, int32_t imm, int base, int index, int scale,
+                int32_t disp, int width)
+{
+    int x = index == NO_INDEX ? 0 : index;
+    if (width == 2) {
+        _PyJitAsm_Byte(a, 0x66);
+    }
+    x64_enc_rex(a, width == 8, 0, x, base, 0);
+    _PyJitAsm_Byte(a, width == 1 ? 0xC6 : 0xC7);
+    x64_enc_mem(a, 0, base, index, scale, disp);
+    if (width == 1) {
+        _PyJitAsm_Byte(a, (uint8_t)imm);
+    }
+    else if (width == 2) {
+        _PyJitAsm_Byte(a, (uint8_t)imm);
+        _PyJitAsm_Byte(a, (uint8_t)((uint32_t)imm >> 8));
+    }
+    else {
+        _PyJitAsm_Emit32(a, (uint32_t)imm);
+    }
+}
+
+static inline void
+x64_lea(_PyJitAsm *a, int dst, int base, int index, int scale, int32_t disp)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 1, dst, index == NO_INDEX ? 0 : index, base, 0);
+    _PyJitAsm_Byte(a, 0x8D);
+    x64_enc_mem(a, dst, base, index, scale, disp);
+}
+
+/* lea dst, [rip + label] */
+static inline void
+x64_lea_rip_label(_PyJitAsm *a, int dst, int label)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 1, dst, 0, 0, 0);
+    _PyJitAsm_Byte(a, 0x8D);
+    _PyJitAsm_Byte(a, (uint8_t)(((dst & 7) << 3) | 5));
+    x64_rel32_to(a, label, 0);
+}
+
+/* mov dst64, fs:[disp32] */
+static inline void
+x64_mov_fs_load(_PyJitAsm *a, int dst, int32_t disp)
+{
+    X64_WROTE(a, dst);
+    _PyJitAsm_Byte(a, 0x64);
+    x64_enc_rex(a, 1, dst, 0, 0, 0);
+    _PyJitAsm_Byte(a, 0x8B);
+    _PyJitAsm_Byte(a, (uint8_t)(((dst & 7) << 3) | 4));
+    _PyJitAsm_Byte(a, 0x25);
+    _PyJitAsm_Emit32(a, (uint32_t)disp);
+}
+
+/* mov fs:[disp32], src64 */
+static inline void
+x64_mov_fs_store(_PyJitAsm *a, int src, int32_t disp)
+{
+    _PyJitAsm_Byte(a, 0x64);
+    x64_enc_rex(a, 1, src, 0, 0, 0);
+    _PyJitAsm_Byte(a, 0x89);
+    _PyJitAsm_Byte(a, (uint8_t)(((src & 7) << 3) | 4));
+    _PyJitAsm_Byte(a, 0x25);
+    _PyJitAsm_Emit32(a, (uint32_t)disp);
+}
+
+static inline void
+x64_push(_PyJitAsm *a, int r)
+{
+    x64_enc_rex(a, 0, 0, 0, r, 0);
+    _PyJitAsm_Byte(a, (uint8_t)(0x50 | (r & 7)));
+}
+
+static inline void
+x64_pop(_PyJitAsm *a, int r)
+{
+    X64_WROTE(a, r);
+    x64_enc_rex(a, 0, 0, 0, r, 0);
+    _PyJitAsm_Byte(a, (uint8_t)(0x58 | (r & 7)));
+}
+
+/* ---- Typed x86-64 GPR Arithmetic, Logic, Compare & Test ---------------- */
+
+static inline void x64_add_rr(_PyJitAsm *a, int dst, int src)  { x64_enc_rr(a, 0x01, src, dst); }
+static inline void x64_or_rr(_PyJitAsm *a, int dst, int src)   { x64_enc_rr(a, 0x09, src, dst); }
+static inline void x64_and_rr(_PyJitAsm *a, int dst, int src)  { x64_enc_rr(a, 0x21, src, dst); }
+static inline void x64_sub_rr(_PyJitAsm *a, int dst, int src)  { x64_enc_rr(a, 0x29, src, dst); }
+static inline void x64_xor_rr(_PyJitAsm *a, int dst, int src)  { x64_enc_rr(a, 0x31, src, dst); }
+static inline void x64_cmp_rr(_PyJitAsm *a, int lhs, int rhs)  { x64_enc_rr(a, 0x39, rhs, lhs); }
+static inline void x64_test_rr(_PyJitAsm *a, int lhs, int rhs) { x64_enc_rr(a, 0x85, rhs, lhs); }
+
+static inline void x64_add_imm(_PyJitAsm *a, int dst, int32_t v)   { x64_enc_alu_imm(a, 0, dst, v); }
+static inline void x64_or_imm(_PyJitAsm *a, int dst, int32_t v)    { x64_enc_alu_imm(a, 1, dst, v); }
+static inline void x64_and_imm(_PyJitAsm *a, int dst, int32_t v)   { x64_enc_alu_imm(a, 4, dst, v); }
+static inline void x64_sub_imm(_PyJitAsm *a, int dst, int32_t v)   { x64_enc_alu_imm(a, 5, dst, v); }
+static inline void x64_xor_imm(_PyJitAsm *a, int dst, int32_t v)   { x64_enc_alu_imm(a, 6, dst, v); }
+static inline void x64_cmp_imm(_PyJitAsm *a, int dst, int32_t v)   { x64_enc_alu_imm(a, 7, dst, v); }
+
+static inline void x64_add_imm32(_PyJitAsm *a, int dst, int32_t v) { x64_enc_alu_imm32(a, 0, dst, v); }
+static inline void x64_sub_imm32(_PyJitAsm *a, int dst, int32_t v) { x64_enc_alu_imm32(a, 5, dst, v); }
+
+static inline void
+x64_enc_alu_imm64(_PyJitAsm *a, int digit, int dst, uint64_t v)
+{
+    if ((int64_t)v == (int32_t)(int64_t)v) {
+        x64_enc_alu_imm(a, digit, dst, (int32_t)(int64_t)v);
+        return;
+    }
+    static const uint8_t opcode[8] = {0x01, 0x09, 0, 0, 0x21, 0x29, 0x31, 0x39};
+    x64_mov_imm(a, R11, (int64_t)v);
+    x64_enc_rr(a, opcode[digit], R11, dst);
+}
+
+static inline void x64_add_imm64(_PyJitAsm *a, int dst, uint64_t v) { x64_enc_alu_imm64(a, 0, dst, v); }
+static inline void x64_or_imm64(_PyJitAsm *a, int dst, uint64_t v)  { x64_enc_alu_imm64(a, 1, dst, v); }
+static inline void x64_sub_imm64(_PyJitAsm *a, int dst, uint64_t v) { x64_enc_alu_imm64(a, 5, dst, v); }
+
+/* and dst32, imm32 (zero-extends to 64-bit dst for non-negative imm32) */
+static inline void
+x64_and_imm32(_PyJitAsm *a, int dst, int32_t imm)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 0, 0, 0, dst, 0);
+    if (dst == RAX) {
+        _PyJitAsm_Byte(a, 0x25);
+    }
+    else {
+        _PyJitAsm_Byte(a, 0x81);
+        x64_enc_modrm_rr(a, 4, dst);
+    }
+    _PyJitAsm_Emit32(a, (uint32_t)imm);
+}
+
+/* imul dst, src */
+static inline void
+x64_imul_rr(_PyJitAsm *a, int dst, int src)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 1, dst, 0, src, 0);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, 0xAF);
+    x64_enc_modrm_rr(a, dst, src);
+}
+
+/* imul dst64, src64, imm32 */
+static inline void
+x64_imul_rri(_PyJitAsm *a, int dst, int src, int32_t imm)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 1, dst, 0, src, 0);
+    if (imm == (int8_t)imm) {
+        _PyJitAsm_Byte(a, 0x6B);
+        x64_enc_modrm_rr(a, dst, src);
+        _PyJitAsm_Byte(a, (uint8_t)imm);
+    }
+    else {
+        _PyJitAsm_Byte(a, 0x69);
+        x64_enc_modrm_rr(a, dst, src);
+        _PyJitAsm_Emit32(a, (uint32_t)imm);
+    }
+}
+
+/* Parameterized typed ALU operations for instruction selection. */
+static inline void
+x64_alu_rr(_PyJitAsm *a, X64AluOp op, int dst, int src)
+{
+    switch (op) {
+        case X64_ALU_ADD:  x64_add_rr(a, dst, src);  return;
+        case X64_ALU_OR:   x64_or_rr(a, dst, src);   return;
+        case X64_ALU_AND:  x64_and_rr(a, dst, src);  return;
+        case X64_ALU_SUB:  x64_sub_rr(a, dst, src);  return;
+        case X64_ALU_XOR:  x64_xor_rr(a, dst, src);  return;
+        case X64_ALU_CMP:  x64_cmp_rr(a, dst, src);  return;
+        case X64_ALU_IMUL: x64_imul_rr(a, dst, src); return;
+    }
+    Py_UNREACHABLE();
+}
+
+static inline void
+x64_alu_imm_op(_PyJitAsm *a, X64AluOp op, int dst, int32_t imm)
+{
+    switch (op) {
+        case X64_ALU_ADD: x64_add_imm(a, dst, imm); return;
+        case X64_ALU_OR:  x64_or_imm(a, dst, imm);  return;
+        case X64_ALU_AND:
+            if (imm >= 128) {
+                x64_and_imm32(a, dst, imm);
+            }
+            else {
+                x64_and_imm(a, dst, imm);
+            }
+            return;
+        case X64_ALU_SUB: x64_sub_imm(a, dst, imm); return;
+        case X64_ALU_XOR: x64_xor_imm(a, dst, imm); return;
+        case X64_ALU_CMP: x64_cmp_imm(a, dst, imm); return;
+        case X64_ALU_IMUL:
+            Py_UNREACHABLE();
+    }
+    Py_UNREACHABLE();
+}
+
+/* op dst64, [base + disp] */
+static inline void
+x64_alu_rm_mem(_PyJitAsm *a, X64AluOp op, int dst, int base, int32_t disp)
+{
+    uint8_t opcode;
+    switch (op) {
+        case X64_ALU_ADD:  opcode = 0x03; break;
+        case X64_ALU_OR:   opcode = 0x0B; break;
+        case X64_ALU_AND:  opcode = 0x23; break;
+        case X64_ALU_SUB:  opcode = 0x2B; break;
+        case X64_ALU_XOR:  opcode = 0x33; break;
+        case X64_ALU_CMP:  opcode = 0x3B; break;
+        case X64_ALU_IMUL: opcode = 0xAF; break;
+        default:           Py_UNREACHABLE();
+    }
+    if (op != X64_ALU_CMP) {
+        X64_WROTE(a, dst);
+    }
+    x64_enc_rex(a, 1, dst, 0, base, 0);
+    if (op == X64_ALU_IMUL) {
+        _PyJitAsm_Byte(a, 0x0F);
+    }
+    _PyJitAsm_Byte(a, opcode);
+    x64_enc_mem(a, dst, base, NO_INDEX, 1, disp);
+}
+
+/* cmp reg64, [base + disp] */
+static inline void
+x64_cmp_r_mem(_PyJitAsm *a, int reg, int base, int32_t disp)
+{
+    x64_alu_rm_mem(a, X64_ALU_CMP, reg, base, disp);
+}
+
+/* cmp word r, 64-bit constant w (through r11) */
+static inline void
+x64_cmp_word(_PyJitAsm *a, int r, uint64_t w)
+{
+    x64_mov_imm(a, R11, (int64_t)w);
+    x64_cmp_rr(a, r, R11);
+}
+
+/* cmp r32/r64, imm */
+static inline void
+x64_cmp_r_imm(_PyJitAsm *a, int r, int width, int32_t imm)
+{
+    assert(width == 4 || width == 8);
+    x64_enc_rex(a, width == 8, 0, 0, r, 0);
+    if (imm == (int8_t)imm) {
+        _PyJitAsm_Byte(a, 0x83);
+        x64_enc_modrm_rr(a, 7, r);
+        _PyJitAsm_Byte(a, (uint8_t)imm);
+    }
+    else {
+        _PyJitAsm_Byte(a, 0x81);
+        x64_enc_modrm_rr(a, 7, r);
+        _PyJitAsm_Emit32(a, (uint32_t)imm);
+    }
+}
+
+/* cmp byte [base + disp], imm8 */
+static inline void
+x64_cmp_mem8_imm(_PyJitAsm *a, int base, int32_t disp, int8_t imm)
+{
+    x64_enc_rex(a, 0, 0, 0, base, 0);
+    _PyJitAsm_Byte(a, 0x80);
+    x64_enc_mem(a, 7, base, NO_INDEX, 1, disp);
+    _PyJitAsm_Byte(a, (uint8_t)imm);
+}
+
+/* cmp qword [base + disp], imm8 */
+static inline void
+x64_cmp_mem64_imm8(_PyJitAsm *a, int base, int32_t disp, int8_t imm)
+{
+    x64_enc_rex(a, 1, 0, 0, base, 0);
+    _PyJitAsm_Byte(a, 0x83);
+    x64_enc_mem(a, 7, base, NO_INDEX, 1, disp);
+    _PyJitAsm_Byte(a, (uint8_t)imm);
+}
+
+/* test r, imm32 (shortest valid encoding for 8/32/64-bit imm) */
+static inline void
+x64_test_imm32(_PyJitAsm *a, int r, int32_t imm)
+{
+    if (imm >= 0 && imm <= 0xFF) {
+        if (r == RAX) {
+            _PyJitAsm_Byte(a, 0xA8);
+            _PyJitAsm_Byte(a, (uint8_t)imm);
+        }
+        else {
+            x64_enc_rex(a, 0, 0, 0, r, r >= 4);
+            _PyJitAsm_Byte(a, 0xF6);
+            x64_enc_modrm_rr(a, 0, r);
+            _PyJitAsm_Byte(a, (uint8_t)imm);
+        }
+        return;
+    }
+    if (imm >= 0) {
+        x64_enc_rex(a, 0, 0, 0, r, 0);
+        if (r == RAX) {
+            _PyJitAsm_Byte(a, 0xA9);
+        }
+        else {
+            _PyJitAsm_Byte(a, 0xF7);
+            x64_enc_modrm_rr(a, 0, r);
+        }
+        _PyJitAsm_Emit32(a, (uint32_t)imm);
+        return;
+    }
+    x64_enc_rex(a, 1, 0, 0, r, 0);
+    _PyJitAsm_Byte(a, 0xF7);
+    x64_enc_modrm_rr(a, 0, r);
+    _PyJitAsm_Emit32(a, (uint32_t)imm);
+}
+
+/* test r8, r8 */
+static inline void
+x64_test_r8(_PyJitAsm *a, int r)
+{
+    x64_enc_rex(a, 0, r, 0, r, r >= 4);
+    _PyJitAsm_Byte(a, 0x84);
+    x64_enc_modrm_rr(a, r, r);
+}
+
+/* test r, r at width bytes (1, 2, 4, or 8) */
+static inline void
+x64_test_r_width(_PyJitAsm *a, int r, int width)
+{
+    if (width == 2) {
+        _PyJitAsm_Byte(a, 0x66);
+    }
+    x64_enc_rex(a, width == 8, r, 0, r, width == 1 && r >= 4);
+    _PyJitAsm_Byte(a, width == 1 ? 0x84 : 0x85);
+    x64_enc_modrm_rr(a, r, r);
+}
+
+/* test byte [base + disp], imm8 */
+static inline void
+x64_test_mem8_imm(_PyJitAsm *a, int base, int32_t disp, uint8_t mask)
+{
+    x64_enc_rex(a, 0, 0, 0, base, 0);
+    _PyJitAsm_Byte(a, 0xF6);
+    x64_enc_mem(a, 0, base, NO_INDEX, 1, disp);
+    _PyJitAsm_Byte(a, mask);
+}
+
+/* test qword [base + disp], imm32 */
+static inline void
+x64_test_mem64_imm32(_PyJitAsm *a, int base, int32_t disp, int32_t imm)
+{
+    x64_enc_rex(a, 1, 0, 0, base, 0);
+    _PyJitAsm_Byte(a, 0xF7);
+    x64_enc_mem(a, 0, base, NO_INDEX, 1, disp);
+    _PyJitAsm_Emit32(a, (uint32_t)imm);
+}
+
+/* or qword [base + disp], imm8 (used for stack guard-page probing) */
+static inline void
+x64_or_mem64_imm8(_PyJitAsm *a, int base, int32_t disp, int8_t imm)
+{
+    x64_enc_rex(a, 1, 0, 0, base, 0);
+    _PyJitAsm_Byte(a, 0x83);
+    x64_enc_mem(a, 1, base, NO_INDEX, 1, disp);
+    _PyJitAsm_Byte(a, (uint8_t)imm);
+}
+
+/* not r64 */
+static inline void
+x64_not_r(_PyJitAsm *a, int r)
+{
+    X64_WROTE(a, r);
+    x64_enc_rex(a, 1, 0, 0, r, 0);
+    _PyJitAsm_Byte(a, 0xF7);
+    x64_enc_modrm_rr(a, 2, r);
+}
+
+/* neg r64 */
+static inline void
+x64_neg_r(_PyJitAsm *a, int r)
+{
+    X64_WROTE(a, r);
+    x64_enc_rex(a, 1, 0, 0, r, 0);
+    _PyJitAsm_Byte(a, 0xF7);
+    x64_enc_modrm_rr(a, 3, r);
+}
+
+/* cqo (sign-extend rax into rdx:rax) */
+static inline void
+x64_cqo(_PyJitAsm *a)
+{
+    X64_WROTE(a, RDX);
+    _PyJitAsm_Byte(a, 0x48);
+    _PyJitAsm_Byte(a, 0x99);
+}
+
+/* idiv r64 (divides rdx:rax by r -> quotient rax, remainder rdx) */
+static inline void
+x64_idiv_r(_PyJitAsm *a, int r)
+{
+    X64_WROTE(a, RAX);
+    X64_WROTE(a, RDX);
+    x64_enc_rex(a, 1, 0, 0, r, 0);
+    _PyJitAsm_Byte(a, 0xF7);
+    x64_enc_modrm_rr(a, 7, r);
+}
+
+/* ---- Typed x86-64 Shifts & Memory Inc/Dec ------------------------------ */
+
+static inline void x64_shl_imm(_PyJitAsm *a, int dst, int n) { x64_enc_shift_imm(a, 4, dst, n); }
+static inline void x64_shr_imm(_PyJitAsm *a, int dst, int n) { x64_enc_shift_imm(a, 5, dst, n); }
+static inline void x64_sar_imm(_PyJitAsm *a, int dst, int n) { x64_enc_shift_imm(a, 7, dst, n); }
+
+static inline void x64_shl_cl(_PyJitAsm *a, int dst) { x64_enc_shift_cl(a, 4, dst); }
+static inline void x64_shr_cl(_PyJitAsm *a, int dst) { x64_enc_shift_cl(a, 5, dst); }
+static inline void x64_sar_cl(_PyJitAsm *a, int dst) { x64_enc_shift_cl(a, 7, dst); }
+
+static inline void
+x64_shift_imm_op(_PyJitAsm *a, X64ShiftOp op, int dst, int n)
+{
+    switch (op) {
+        case X64_SHIFT_SHL: x64_shl_imm(a, dst, n); return;
+        case X64_SHIFT_SHR: x64_shr_imm(a, dst, n); return;
+        case X64_SHIFT_SAR: x64_sar_imm(a, dst, n); return;
+    }
+    Py_UNREACHABLE();
+}
+
+static inline void
+x64_shift_cl_op(_PyJitAsm *a, X64ShiftOp op, int dst)
+{
+    switch (op) {
+        case X64_SHIFT_SHL: x64_shl_cl(a, dst); return;
+        case X64_SHIFT_SHR: x64_shr_cl(a, dst); return;
+        case X64_SHIFT_SAR: x64_sar_cl(a, dst); return;
+    }
+    Py_UNREACHABLE();
+}
+
+static inline void x64_inc_mem(_PyJitAsm *a, int base, int32_t disp, int width) { x64_enc_inc_dec_mem(a, 0, base, disp, width); }
+static inline void x64_dec_mem(_PyJitAsm *a, int base, int32_t disp, int width) { x64_enc_inc_dec_mem(a, 1, base, disp, width); }
+static inline void x64_inc_mem32(_PyJitAsm *a, int base, int32_t disp) { x64_enc_inc_dec_mem(a, 0, base, disp, 4); }
+static inline void x64_dec_mem32(_PyJitAsm *a, int base, int32_t disp) { x64_enc_inc_dec_mem(a, 1, base, disp, 4); }
+static inline void x64_inc_mem64(_PyJitAsm *a, int base, int32_t disp) { x64_enc_inc_dec_mem(a, 0, base, disp, 8); }
+static inline void x64_dec_mem64(_PyJitAsm *a, int base, int32_t disp) { x64_enc_inc_dec_mem(a, 1, base, disp, 8); }
+
+/* inc dword [rip + target] */
+static inline void
+x64_inc_rip_mem32(_PyJitAsm *a, const void *target)
+{
+    _PyJitAsm_Byte(a, 0xFF);
+    _PyJitAsm_Byte(a, 0x05);
+    x64_rel32_to(a, -1, (uintptr_t)target);
+}
+
+/* ---- Typed x86-64 Conditionals, Branches & Control --------------------- */
+
+static inline void
+x64_cmov(_PyJitAsm *a, int cc, int dst, int src)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 1, dst, 0, src, 0);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, (uint8_t)(0x40 | cc));
+    x64_enc_modrm_rr(a, dst, src);
+}
+
+static inline void
+x64_setcc(_PyJitAsm *a, int cc, int dst)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 0, 0, 0, dst, dst >= 4);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, (uint8_t)(0x90 | cc));
+    x64_enc_modrm_rr(a, 0, dst);
+    /* movzx dst32, dst8 */
+    x64_enc_rex(a, 0, dst, 0, dst, dst >= 4);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, 0xB6);
+    x64_enc_modrm_rr(a, dst, dst);
+}
+
+/* setcc dst8 (low byte only, does not zero-extend) */
+static inline void
+x64_setcc_byte(_PyJitAsm *a, int cc, int dst)
+{
+    X64_WROTE(a, dst);
+    x64_enc_rex(a, 0, 0, 0, dst, dst >= 4);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, (uint8_t)(0x90 | cc));
+    x64_enc_modrm_rr(a, 0, dst);
+}
+
+static inline void
+x64_jcc(_PyJitAsm *a, int cc, int label)
+{
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, (uint8_t)(0x80 | cc));
+    x64_rel32_to(a, label, 0);
+}
+
+static inline void
+x64_jmp(_PyJitAsm *a, int label)
+{
+    _PyJitAsm_Byte(a, 0xE9);
+    x64_rel32_to(a, label, 0);
+}
+
+/* Short forward jumps (rel8) patched in-place before cross-op labels. */
+static inline uint32_t
+x64_jcc_short_fwd(_PyJitAsm *a, int cc)
+{
+    _PyJitAsm_Byte(a, (uint8_t)(0x70 | cc));
+    uint32_t at = a->len;
+    _PyJitAsm_Byte(a, 0);
+    return at;
+}
+
+static inline uint32_t
+x64_jmp_short_fwd(_PyJitAsm *a)
+{
+    _PyJitAsm_Byte(a, 0xEB);
+    uint32_t at = a->len;
+    _PyJitAsm_Byte(a, 0);
+    return at;
+}
+
+static inline void
+x64_patch_short_fwd(_PyJitAsm *a, uint32_t at)
+{
+    if (a->failed) {
+        return;
+    }
+    int64_t rel = (int64_t)a->len - (int64_t)(at + 1);
+    assert(rel >= -128 && rel <= 127);
+    if (rel < -128 || rel > 127) {
+        _PyJitAsm_Error(a, "short forward jump out of rel8 range (%lld)",
+                        (long long)rel);
+        return;
+    }
+    a->code[at] = (uint8_t)(int8_t)rel;
+}
+
+static inline void
+x64_call_abs(_PyJitAsm *a, const void *target)
+{
+    a->target_cache.has_const_base = 0;
+    _PyJitAsm_Byte(a, 0xE8);
+    x64_rel32_to(a, -1, (uintptr_t)target);
+}
+
+static inline void
+x64_jmp_abs(_PyJitAsm *a, const void *target)
+{
+    _PyJitAsm_Byte(a, 0xE9);
+    x64_rel32_to(a, -1, (uintptr_t)target);
+}
+
+/* Emit jmp rel32 to target and return the byte offset of the rel32 field. */
+static inline uint32_t
+x64_jmp_abs_site(_PyJitAsm *a, const void *target)
+{
+    _PyJitAsm_Byte(a, 0xE9);
+    uint32_t off = a->len;
+    x64_rel32_to(a, -1, (uintptr_t)target);
+    return off;
+}
+
+static inline void
+x64_jcc_abs(_PyJitAsm *a, int cc, const void *target)
+{
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, (uint8_t)(0x80 | cc));
+    x64_rel32_to(a, -1, (uintptr_t)target);
+}
+
+static inline void
+x64_jmp_reg(_PyJitAsm *a, int reg)
+{
+    x64_enc_rex(a, 0, 0, 0, reg, 0);
+    _PyJitAsm_Byte(a, 0xFF);
+    x64_enc_modrm_rr(a, 4, reg);
+}
+
+static inline void
+x64_endbr64(_PyJitAsm *a)
+{
+    static const uint8_t seq[4] = {0xF3, 0x0F, 0x1E, 0xFA};
+    _PyJitAsm_Bytes(a, seq, sizeof(seq));
+}
+
+static inline void
+x64_nop1(_PyJitAsm *a)
+{
+    _PyJitAsm_Byte(a, 0x90);
+}
+
+static inline void
+x64_nop5(_PyJitAsm *a)
+{
+    static const uint8_t seq[5] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
+    _PyJitAsm_Bytes(a, seq, sizeof(seq));
+}
+
+static inline void
+x64_int3(_PyJitAsm *a)
+{
+    _PyJitAsm_Byte(a, 0xCC);
+}
+
+static inline void
+x64_ret(_PyJitAsm *a)
+{
+    _PyJitAsm_Byte(a, 0xC3);
+}
+
+/* ---- Typed x86-64 SSE / Double Instructions ---------------------------- */
+
+static inline void
+x64_movsd_load(_PyJitAsm *a, int dst_xmm, int base, int32_t disp)
+{
+    x64_enc_sse_mem(a, 0xF2, 0x10, dst_xmm, base, disp);
+}
+
+static inline void
+x64_movsd_store(_PyJitAsm *a, int src_xmm, int base, int32_t disp)
+{
+    x64_enc_sse_mem(a, 0xF2, 0x11, src_xmm, base, disp);
+}
+
+static inline void
+x64_movsd_rr(_PyJitAsm *a, int dst_xmm, int src_xmm)
+{
+    if (dst_xmm != src_xmm) {
+        x64_enc_sse_rr(a, 0xF2, 0, 0x10, dst_xmm, src_xmm);
+    }
+}
+
+static inline void
+x64_movsd_rip_label(_PyJitAsm *a, int dst_xmm, int label)
+{
+    x64_enc_sd_rip_label(a, 0x10, dst_xmm, label);
+}
+
+/* movq xmm, r64 */
+static inline void
+x64_movq_to_xmm(_PyJitAsm *a, int x, int r)
+{
+    x64_enc_sse_rr(a, 0x66, 1, 0x6E, x, r);
+}
+
+/* movq r64, xmm */
+static inline void
+x64_movq_from_xmm(_PyJitAsm *a, int r, int x)
+{
+    x64_enc_sse_rr(a, 0x66, 1, 0x7E, x, r);
+}
+
+/* cvtsi2sd xmm, r64 */
+static inline void
+x64_cvtsi2sd_rr(_PyJitAsm *a, int dst_xmm, int src_gpr)
+{
+    x64_enc_sse_rr(a, 0xF2, 1, 0x2A, dst_xmm, src_gpr);
+}
+
+/* ucomisd lhs_xmm, rhs_xmm */
+static inline void
+x64_ucomisd_rr(_PyJitAsm *a, int lhs_xmm, int rhs_xmm)
+{
+    x64_enc_sse_rr(a, 0x66, 0, 0x2E, lhs_xmm, rhs_xmm);
+}
+
+/* xorpd dst_xmm, src_xmm */
+static inline void
+x64_xorpd_rr(_PyJitAsm *a, int dst_xmm, int src_xmm)
+{
+    x64_enc_sse_rr(a, 0x66, 0, 0x57, dst_xmm, src_xmm);
+}
+
+/* sqrtsd dst_xmm, src_xmm */
+static inline void
+x64_sqrtsd_rr(_PyJitAsm *a, int dst_xmm, int src_xmm)
+{
+    x64_enc_sse_rr(a, 0xF2, 0, 0x51, dst_xmm, src_xmm);
+}
+
+static inline uint8_t
+x64_enc_sd_opcode(X64SdOp op)
+{
+    switch (op) {
+        case X64_SD_ADD: return 0x58;
+        case X64_SD_MUL: return 0x59;
+        case X64_SD_SUB: return 0x5C;
+        case X64_SD_DIV: return 0x5E;
+    }
+    Py_UNREACHABLE();
+}
+
+static inline void
+x64_sd_rr(_PyJitAsm *a, X64SdOp op, int dst_xmm, int src_xmm)
+{
+    x64_enc_sse_rr(a, 0xF2, 0, x64_enc_sd_opcode(op), dst_xmm, src_xmm);
+}
+
+static inline void
+x64_sd_mem(_PyJitAsm *a, X64SdOp op, int dst_xmm, int base, int32_t disp)
+{
+    x64_enc_sse_mem(a, 0xF2, x64_enc_sd_opcode(op), dst_xmm, base, disp);
+}
+
+static inline void
+x64_sd_rip_label(_PyJitAsm *a, X64SdOp op, int dst_xmm, int label)
+{
+    x64_enc_sd_rip_label(a, x64_enc_sd_opcode(op), dst_xmm, label);
+}
+
+/* ---- Location-aware _PyTraceCodegen * helpers -------------------------- */
+
+#ifdef Py_INTERNAL_TRACE_TARGET_H
+
+static inline _PyTraceCallArg
+value_arg(_PyTraceLoc loc)
+{
+    return (_PyTraceCallArg){_PyTRACE_SRC_VALUE, loc, 0};
+}
+
+static inline _PyTraceLoc
+gpr_loc(int reg)
+{
+    return _PyTraceLoc_Reg(_PyTRACE_GPR, reg);
+}
+
+static inline int
+is_const(_PyTraceCodegen *c, _PyTraceRef v)
+{
+    return c->ir->ins[v].op == _PyTRACE_OP_trace_Const;
+}
+
+static inline void
+test_part(_PyTraceCodegen *c, const _PyTraceCPart *p)
+{
+    assert(p->at.where == _PyTRACE_LOC_GPR);
+    x64_test_r_width(&c->a, p->at.reg, p->width);
+}
+
+static inline int
+const_pool_label(_PyTraceCodegen *c, uint16_t index)
+{
+    if (c->const_label[index] < 0) {
+        c->const_label[index] = _PyJitAsm_Label(&c->a);
+    }
+    return c->const_label[index];
+}
+
+static inline void
+x64_movsd_const(_PyTraceCodegen *c, int dst_xmm, uint16_t index)
+{
+    x64_movsd_rip_label(&c->a, dst_xmm, const_pool_label(c, index));
+}
+
+static inline void
+x64_sd_const(_PyTraceCodegen *c, X64SdOp op, int dst_xmm, uint16_t index)
+{
+    x64_sd_rip_label(&c->a, op, dst_xmm, const_pool_label(c, index));
+}
+
+static inline int
+use_gpr(_PyTraceCodegen *c, _PyTraceRef v, int scratch)
+{
+    _PyTraceLoc l = c->cur[v];
+    if (l.where == _PyTRACE_LOC_GPR) {
+        return l.reg;
+    }
+    if (l.where == _PyTRACE_LOC_CONST) {
+        x64_mov_imm(&c->a, scratch, (int64_t)c->consts[l.spill]);
+        return scratch;
+    }
+    assert(l.where == _PyTRACE_LOC_SPILL);
+    x64_load(&c->a, scratch, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill), 8, 0);
+    return scratch;
+}
+
+static inline int
+use_xmm(_PyTraceCodegen *c, _PyTraceRef v, int scratch)
+{
+    _PyTraceLoc l = c->cur[v];
+    if (l.where == _PyTRACE_LOC_FPR) {
+        return l.reg;
+    }
+    if (l.where == _PyTRACE_LOC_CONST) {
+        x64_movsd_const(c, scratch, l.spill);
+        return scratch;
+    }
+    assert(l.where == _PyTRACE_LOC_SPILL);
+    x64_movsd_load(&c->a, scratch, RSP, _PyTraceCodegen_SpillDisp(c, l.spill));
+    return scratch;
+}
+
+static inline int
+def_reg(_PyTraceCodegen *c, _PyTraceRef k)
+{
+    _PyTraceLoc l = c->cur[k];
+    if (l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR) {
+        return l.reg;
+    }
+    return c->ir->ins[k].rep == _PyTRACE_REP_F64 ? XMM_SCRATCH_A : R10;
+}
+
+static inline void
+def_done(_PyTraceCodegen *c, _PyTraceRef k, int reg)
+{
+    _PyTraceLoc l = c->loc[k];
+    if (l.where != _PyTRACE_LOC_SPILL) {
+        return;
+    }
+    if (c->ir->ins[k].rep == _PyTRACE_REP_F64) {
+        x64_movsd_store(&c->a, reg, RSP, _PyTraceCodegen_SpillDisp(c, l.spill));
+    }
+    else {
+        x64_store(&c->a, reg, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill), 8);
+    }
+}
+
+#endif  /* Py_INTERNAL_TRACE_TARGET_H */
+
+#endif  /* _PY_JIT_SUPPORTED */
+
+#endif  /* !Py_JIT_X64_ASM_H */

@@ -38,88 +38,9 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#include <stdarg.h>
-
 /* Maximum trace stack frame (saved registers included).  Frames above a
  * 4 KiB page are probed page-by-page in _PyTraceTarget_Prologue(). */
 #define MAX_FRAME 65536
-
-/* ---- The buffer, its labels and unwind rows ------------------------------ */
-
-void
-_PyTraceCodegen_Error(_PyTraceCodegen *c, const char *format, ...)
-{
-    if (c->failed) {
-        return;
-    }
-    c->failed = 1;
-    va_list va;
-    va_start(va, format);
-    PyOS_vsnprintf(c->msg, c->msg_size, format, va);
-    va_end(va);
-}
-
-int
-_PyTraceCodegen_Grow(_PyTraceCodegen *c, void **items, int *cap, int len, size_t size)
-{
-    if (len < *cap) {
-        return 0;
-    }
-    int want = *cap ? *cap * 2 : 32;
-    void *more = _PyTraceZone_Grow(c->zone, *items, (size_t)*cap * size,
-                                   (size_t)want * size);
-    if (more == NULL) {
-        _PyTraceCodegen_Error(c, "out of memory");
-        return -1;
-    }
-    *items = more;
-    *cap = want;
-    return 0;
-}
-
-/* The code is full: double it, or fail and start the code again */
-void
-_PyTraceCodegen_GrowCode(_PyTraceCodegen *c)
-{
-    uint32_t want = c->cap ? c->cap * 2 : 4096;
-    uint8_t *more = _PyTraceZone_Grow(c->zone, c->code, c->cap, want);
-    if (more == NULL) {
-        _PyTraceCodegen_Error(c, "out of memory");
-        c->len = 0;
-        return;
-    }
-    c->code = more;
-    c->cap = want;
-}
-
-int
-_PyTraceCodegen_NewLabel(_PyTraceCodegen *c)
-{
-    if (_PyTraceCodegen_Grow(c, (void **)&c->labels, &c->labels_cap, c->nlabels,
-                             sizeof(uint32_t)) < 0) {
-        return 0;
-    }
-    c->labels[c->nlabels] = UINT32_MAX;
-    return c->nlabels++;
-}
-
-void
-_PyTraceCodegen_Fixup(_PyTraceCodegen *c, int label, uintptr_t target)
-{
-    if (_PyTraceCodegen_Grow(c, (void **)&c->fixups, &c->fixups_cap, c->nfixups,
-                             sizeof(_PyTraceFixup)) == 0) {
-        c->fixups[c->nfixups++] = (_PyTraceFixup){c->len, label, target};
-    }
-}
-
-void
-_PyTraceCodegen_Cfi(_PyTraceCodegen *c, uint8_t op, uint8_t cls, uint8_t reg, uint32_t value)
-{
-    if (_PyTraceCodegen_Grow(c, (void **)&c->cfi, &c->cfi_cap, c->ncfi,
-                             sizeof(_PyTraceCfiRow)) == 0) {
-        c->cfi[c->ncfi++] = (_PyTraceCfiRow){c->len, op, cls, reg, value};
-    }
-}
 
 const _PyTraceAbi *
 _PyTraceCodegen_EntryAbi(const _PyTraceCodegen *c)
@@ -132,15 +53,15 @@ _PyTraceCodegen_EntryAbi(const _PyTraceCodegen *c)
 int
 _PyTraceCodegen_NewExit(_PyTraceCodegen *c, uint16_t snap)
 {
-    if (_PyTraceCodegen_Grow(c, (void **)&c->exits, &c->exits_cap, c->nexits,
-                             sizeof(_PyTraceExitSite)) < 0) {
+    if (_PyJitAsm_Grow(&c->a, (void **)&c->exits, &c->exits_cap, c->nexits,
+                       sizeof(_PyTraceExitSite)) < 0) {
         return 0;
     }
     if (c->nexits >= c->max_exits) {
-        _PyTraceCodegen_Error(c, "more exits than the snapshots of its instructions");
+        _PyJitAsm_Error(&c->a, "more exits than the snapshots of its instructions");
         return 0;
     }
-    c->exits[c->nexits] = (_PyTraceExitSite){_PyTraceCodegen_NewLabel(c), snap, 0, c->at};
+    c->exits[c->nexits] = (_PyTraceExitSite){_PyJitAsm_Label(&c->a), snap, 0, c->at};
     return c->nexits++;
 }
 
@@ -213,17 +134,17 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
                      _PyTraceCallLayout *layout)
 {
     if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, sig, layout) < 0) {
-        _PyTraceCodegen_Error(c, "a C signature the convention cannot pass");
+        _PyJitAsm_Error(&c->a, "a C signature the convention cannot pass");
         return -1;
     }
     if (layout->result_in_memory && result == NULL) {
-        _PyTraceCodegen_Error(c, "a C result in memory, which the call has no place for");
+        _PyJitAsm_Error(&c->a, "a C result in memory, which the call has no place for");
         return -1;
     }
     uint32_t area = _PyTraceCodegen_CallArea(sig, layout);
     if (area > c->out_bytes) {
-        _PyTraceCodegen_Error(c, "a call needs %u bytes of the outgoing area, which has %u",
-                              area, c->out_bytes);
+        _PyJitAsm_Error(&c->a, "a call needs %u bytes of the outgoing area, which has %u",
+                        area, c->out_bytes);
         return -1;
     }
     /* The outgoing area first: storing it reads the arguments' sources and
@@ -277,8 +198,8 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
         }
     }
     _PyTraceTarget_Call(c, fn);
-    _PyTraceCodegen_InvalidateTargetCache(c);
-    return c->failed ? -1 : 0;
+    _PyJitAsm_InvalidateCache(&c->a);
+    return c->a.failed ? -1 : 0;
 }
 
 /* void _PyTrace_DropCall(uint64_t r0, uint64_t r1, const uint64_t *area,
@@ -328,7 +249,7 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     int e = -1;
     if (info->ncases > 1) {
         e = _PyTraceCodegen_NewExit(c, ins->snap);
-        if (c->failed) {
+        if (c->a.failed) {
             return;
         }
         _PyTraceTarget_StressCheck(c, e);
@@ -389,14 +310,14 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         else {
             /* The tests but the last go to the drop when they fail, the
              * last over it when it holds */
-            int hit = _PyTraceCodegen_NewLabel(c);
-            int miss = _PyTraceCodegen_NewLabel(c);
+            int hit = _PyJitAsm_Label(&c->a);
+            int miss = _PyJitAsm_Label(&c->a);
             for (int t = 0; t < o->ntests; t++) {
                 int last = t == o->ntests - 1;
                 _PyTraceTarget_Test(c, &o->tests[t], parts[o->tests[t].part], (int)ncase,
                                     last, last ? hit : miss);
             }
-            _PyTraceCodegen_Bind(c, miss);
+            _PyJitAsm_Bind(&c->a, miss);
             _PyTraceLoc r0 = parts[_PyTRACE_PART_R0], r1 = parts[_PyTRACE_PART_R1];
             _PyTraceCallArg drop[5] = {
                 {_PyTRACE_SRC_IMM, {0}, 0},
@@ -417,7 +338,7 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                 return;
             }
             _PyTraceTarget_Jump(c, exit);
-            _PyTraceCodegen_Bind(c, hit);
+            _PyJitAsm_Bind(&c->a, hit);
         }
     }
     if (!_PyTraceCodegen_HasResult(ins)) {
@@ -465,7 +386,7 @@ check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         }
     }
     for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
-        uint32_t extra = c->written[cls] & ~allowed[cls];
+        uint32_t extra = c->a.written[cls] & ~allowed[cls];
         if (extra) {
             _PyTRACE_FAIL(c, "%%%u: %s writes %s register %d, which its row does not declare",
                           k, _PyTrace_Ops[ins->op].name, cls == _PyTRACE_FPR ? "FPR" : "GPR",
@@ -509,7 +430,7 @@ _PyTraceCodegen_Lower(_PyTraceCodegen *c, _PyTraceRef k)
     if (info->lowering != _PyTRACE_LOWER_MACHINE) {
         _PyTRACE_FAIL(c, "%%%u: %s is not lowered", k, info->name);
     }
-    memset(c->written, 0, sizeof(c->written));
+    _PyJitAsm_ClearWritten(&c->a);
     _PyTraceTarget_Lower(c, k);
     check_writes(c, k, ins);
 }
@@ -528,8 +449,8 @@ outgoing_area(_PyTraceCodegen *c)
         }
         _PyTraceCallLayout layout;
         if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &info->csig, &layout) < 0) {
-            _PyTraceCodegen_Error(c, "%%%u: %s has a C signature the convention cannot pass",
-                                  k, info->name);
+            _PyJitAsm_Error(&c->a, "%%%u: %s has a C signature the convention cannot pass",
+                            k, info->name);
             return 0;
         }
         uint32_t need = _PyTraceCodegen_CallArea(&info->csig, &layout);
@@ -542,12 +463,12 @@ outgoing_area(_PyTraceCodegen *c)
 static void
 emit_exits(_PyTraceCodegen *c)
 {
-    int handler = _PyTraceCodegen_NewLabel(c);
+    int handler = _PyJitAsm_Label(&c->a);
     for (int e = 0; e < c->nexits; e++) {
-        _PyTraceCodegen_Bind(c, c->exits[e].label);
+        _PyJitAsm_Bind(&c->a, c->exits[e].label);
         _PyTraceTarget_ExitStub(c, e, handler);
     }
-    _PyTraceCodegen_Bind(c, handler);
+    _PyJitAsm_Bind(&c->a, handler);
     _PyTraceTarget_ExitHandler(c);
 }
 
@@ -733,8 +654,8 @@ static int
 slice_set_add(_PyTraceCodegen *c, exit_slice_set *set, const void *data, size_t bytes,
               uint64_t hash)
 {
-    if (_PyTraceCodegen_Grow(c, (void **)&set->items, &set->cap, set->n,
-                             sizeof(exit_slice)) < 0) {
+    if (_PyJitAsm_Grow(&c->a, (void **)&set->items, &set->cap, set->n,
+                       sizeof(exit_slice)) < 0) {
         return -1;
     }
     set->items[set->n++] = (exit_slice){data, bytes, hash};
@@ -767,7 +688,7 @@ alloc_exit_scratch(_PyTraceCodegen *c, _PyTraceExitFrame **fbuf, _PyTraceExitHom
                          : NULL;
     if ((max_frames && *fbuf == NULL) || (max_homes && *hbuf == NULL) ||
         (max_releases && *rbuf == NULL)) {
-        _PyTraceCodegen_Error(c, "out of memory");
+        _PyJitAsm_Error(&c->a, "out of memory");
         return -1;
     }
     return 0;
@@ -808,7 +729,7 @@ exits_size(_PyTraceCodegen *c, int *max_exits)
             if (slice_set_find(&frame_set, fbuf, fb, fh) == NULL) {
                 void *copy = _PyTraceZone_Alloc(ir->zone, fb);
                 if (copy == NULL) {
-                    _PyTraceCodegen_Error(c, "out of memory");
+                    _PyJitAsm_Error(&c->a, "out of memory");
                     *max_exits = 0;
                     return 0;
                 }
@@ -827,7 +748,7 @@ exits_size(_PyTraceCodegen *c, int *max_exits)
             if (slice_set_find(&home_set, hbuf, hb, hh) == NULL) {
                 void *copy = _PyTraceZone_Alloc(ir->zone, hb);
                 if (copy == NULL) {
-                    _PyTraceCodegen_Error(c, "out of memory");
+                    _PyJitAsm_Error(&c->a, "out of memory");
                     *max_exits = 0;
                     return 0;
                 }
@@ -846,7 +767,7 @@ exits_size(_PyTraceCodegen *c, int *max_exits)
             if (slice_set_find(&rel_set, rbuf, rb, rh) == NULL) {
                 void *copy = _PyTraceZone_Alloc(ir->zone, rb);
                 if (copy == NULL) {
-                    _PyTraceCodegen_Error(c, "out of memory");
+                    _PyJitAsm_Error(&c->a, "out of memory");
                     *max_exits = 0;
                     return 0;
                 }
@@ -1100,50 +1021,20 @@ static int
 place(_PyTraceCodegen *c)
 {
     _PyCompiledTrace *t = c->trace;
-    size_t frame_offset = _Py_SIZE_ROUND_UP(c->len, 8);
-    size_t bound = 128 + (size_t)c->ncfi * 16;
-    uint8_t *frame = _PyTraceZone_Alloc(c->zone, bound);
-    if (frame == NULL) {
-        _PyTraceCodegen_Error(c, "out of memory");
-        return -1;
-    }
-    size_t frame_size = _PyJitUnwind_WriteStandardFrame(c, frame, bound, c->len);
-    if (frame_size == 0) {
-        assert(0 && "unwind frame buffer overflow");
-        _PyTraceCodegen_Error(c, "unwind frame buffer overflow");
-        return -1;
-    }
-    assert(frame_size <= bound);
-    if (_PyJitMemory_Alloc(frame_offset + frame_size, &t->code) < 0) {
-        _PyTraceCodegen_Error(c, "no code memory for the trace");
+    _PyJitPlaceOpts opts = {
+        .extra_bytes = 0,
+        .with_unwind = 1,
+        .before_seal = NULL,
+        .ctx = NULL,
+    };
+    size_t frame_offset = 0;
+    if (_PyJitAsm_Place(&c->a, &opts, &t->code, &frame_offset) < 0) {
         return -1;
     }
     uint8_t *base = t->code.start;
-    memcpy(base, c->code, c->len);
-    _PyJitTarget_FillTrap(base + c->len, frame_offset - c->len);
-    memcpy(base + frame_offset, frame, frame_size);
-    for (int i = 0; i < c->nfixups; i++) {
-        _PyTraceFixup *f = &c->fixups[i];
-        if (f->label >= 0 && (f->label >= c->nlabels || c->labels[f->label] == UINT32_MAX)) {
-            assert(0 && "unbound label in trace fixup");
-            _PyTraceCodegen_Error(c, "unbound label in trace fixup");
-            return -1;
-        }
-        uintptr_t target = f->label >= 0 ? (uintptr_t)(base + c->labels[f->label]) : f->target;
-        if (_PyTraceTarget_Patch(base, f, target) < 0) {
-            /* Code memory is placed within reach of libpython's text, where
-             * every target of a trace is */
-            _PyTraceCodegen_Error(c, "a call does not reach its target");
-            return -1;
-        }
-    }
-    if (_PyJitMemory_Seal(&t->code) < 0) {
-        _PyTraceCodegen_Error(c, "the trace's code memory cannot be sealed");
-        return -1;
-    }
     if (!c->kernel) {
         for (int e = 0; e < c->nexits; e++) {
-            t->exits[e].stub = base + c->labels[c->exits[e].label];
+            t->exits[e].stub = base + c->a.labels[c->exits[e].label];
         }
     }
     t->base.entry = base;
@@ -1178,25 +1069,28 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     uint32_t n = ir->nins;
     uint8_t stress = (ir->kernel || interp == NULL)
                      ? _PyTRACE_OFF : (uint8_t)interp->ceval.jit_config.trace_mode;
-    _PyTraceCodegen c = {.zone = ir->zone, .ir = ir, .kernel = ir->kernel, .stress = stress,
-                         .msg = msg, .msg_size = sizeof(msg), .loop = UINT32_MAX,
-                         .fused_value = _PyTRACE_NO_REF, .fuse_want = _PyTRACE_NO_REF,
-                         .linear_fuse = 1};
+    _PyTraceCodegen c = {
+        .a = {.zone = ir->zone, .msg = msg, .msg_size = sizeof(msg)},
+        .ir = ir, .kernel = ir->kernel, .stress = stress,
+        .loop = UINT32_MAX,
+        .fused_value = _PyTRACE_NO_REF, .fuse_want = _PyTRACE_NO_REF,
+        .linear_fuse = 1,
+    };
     c.loc = _PyTraceZone_Alloc(ir->zone, n * sizeof(_PyTraceLoc));
     c.end = _PyTraceZone_Alloc(ir->zone, n * sizeof(uint32_t));
     c.uses = _PyTraceZone_Alloc(ir->zone, n * sizeof(uint16_t));
     if (c.loc == NULL || c.end == NULL || c.uses == NULL ||
         _PyTraceFacts_Build(&c.facts, ir) < 0) {
-        _PyTraceCodegen_Error(&c, "out of memory");
+        _PyJitAsm_Error(&c.a, "out of memory");
     }
     else {
         c.has_facts = 1;
     }
-    if (!c.failed) {
+    if (!c.a.failed) {
         _PyTraceAlloc_Intervals(&c);
         _PyTraceAlloc_Allocate(&c);
     }
-    if (!c.failed) {
+    if (!c.a.failed) {
         c.out_bytes = outgoing_area(&c);
         uint32_t fixed = (uint32_t)_PyTraceCodegen_SpillDisp(&c, c.nspills);
         c.area_off = _Py_SIZE_ROUND_UP(fixed, 16);
@@ -1228,8 +1122,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         uint32_t fsize = c.state_off + (uint32_t)sizeof(_PyTraceExitState);
         /* The registers the entry's convention preserves, which the
          * prologue saves */
-        c.npushes = _Py_popcount32(_PyTraceCodegen_EntryAbi(&c)->preserved[_PyTRACE_GPR] &
-                                   _PyTraceTarget_Regs[_PyTRACE_GPR].allocatable);
+        c.npushes = _Py_popcount32(_PyJitTarget_SavedRegs(_PyTraceCodegen_EntryAbi(&c)));
         uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)c.npushes;
         /* The stack pointer is aligned for a call after the reservation */
         uint32_t align = _PyTraceTarget_CAbi.stack_align;
@@ -1237,17 +1130,17 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         c.frame_size = fsize;
         if (above + fsize > MAX_FRAME) {
             c.frame_too_large = 1;
-            _PyTraceCodegen_Error(&c, "the frame is %u bytes, over %d", above + fsize,
-                                  MAX_FRAME);
+            _PyJitAsm_Error(&c.a, "the frame is %u bytes, over %d", above + fsize,
+                            MAX_FRAME);
         }
-        c.loop_label = _PyTraceCodegen_NewLabel(&c);
+        c.loop_label = _PyJitAsm_Label(&c.a);
     }
     int max_exits = 0;
     size_t exits_bytes = 0;
-    if (!c.failed) {
+    if (!c.a.failed) {
         exits_bytes = exits_size(&c, &max_exits);
     }
-    if (c.failed) {
+    if (c.a.failed) {
         if (mgr != NULL) {
             PyTime_t compile_t1 = 0;
             if (PyTime_MonotonicRaw(&compile_t1) == 0 && compile_t1 > compile_t0) {
@@ -1318,41 +1211,41 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     if (c.loop != UINT32_MAX && !ir->kernel) {
         t->iterations = _PyTrace_SlotAlloc(_PyInterpreterState_GET());
         if (t->iterations == NULL) {
-            _PyTraceCodegen_Error(&c, "no counter slot for the trace");
+            _PyJitAsm_Error(&c.a, "no counter slot for the trace");
         }
         else {
             t->iterations->count = 0;
         }
     }
-    if (!c.failed) {
+    if (!c.a.failed) {
         _PyTraceTarget_Prologue(&c);
-        for (uint32_t k = 0; k < n && !c.failed; k++) {
+        for (uint32_t k = 0; k < n && !c.a.failed; k++) {
             c.at = k;
             _PyTraceAlloc_Enter(&c, k);
             _PyTraceCodegen_Lower(&c, (_PyTraceRef)k);
         }
         c.at = n;
-        if (!c.failed && c.loop != UINT32_MAX) {
+        if (!c.a.failed && c.loop != UINT32_MAX) {
             _PyTraceCodegen_MovesToPhis(&c, 1);
             _PyTraceTarget_Jump(&c, c.loop_label);
         }
-        for (int i = 0; i < c.ncolds && !c.failed; i++) {
+        for (int i = 0; i < c.ncolds && !c.a.failed; i++) {
             _PyTraceTarget_ColdClose(&c, &c.colds[i]);
         }
-        if (!c.failed) {
+        if (!c.a.failed) {
             emit_exits(&c);
             _PyTraceTarget_Constants(&c);
         }
     }
-    if (!c.failed) {
+    if (!c.a.failed) {
         if (exit_infos(&c) < 0) {
-            _PyTraceCodegen_Error(&c, "the exits do not fit the trace's block");
+            _PyJitAsm_Error(&c.a, "the exits do not fit the trace's block");
         }
         else {
             t->nexits = (uint32_t)c.nexits;
         }
     }
-    if (!c.failed) {
+    if (!c.a.failed) {
         t->out_bytes = c.out_bytes;
         t->frame_size = c.frame_size;
         place(&c);
@@ -1363,7 +1256,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
             mgr->compile_ns += (uint64_t)(compile_t1 - compile_t0);
         }
     }
-    if (c.failed) {
+    if (c.a.failed) {
         _PyCompiledTrace_Free(t);
         /* The one refusal the recorder counts apart (_PyTrace_ABORT_FRAME) */
         PyErr_Format(c.frame_too_large ? PyExc_OverflowError : PyExc_ValueError,

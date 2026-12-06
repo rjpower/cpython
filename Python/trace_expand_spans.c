@@ -5,6 +5,9 @@
  * a span's ops once per element, with the homes the word names. */
 
 #include "Python.h"
+#include "pycore_dict.h"         // PyDictValues, _Py_SHAPE_NONE
+#include "pycore_feedback.h"     // FB_POLY, FB_POLY_SIZE, _PyFbAttr, _PyFbPoly, _PyFb_PolyOf()
+#include "pycore_interpframe.h"  // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
 #if _Py_TRACE_RECORDING
@@ -730,6 +733,457 @@ _PyTraceExpand_ResidualOp(compiler *c)
             take_temp_for_close(c, c_slot, to_close, &nclose, max_close) < 0) {
             return -1;
         }
+    }
+    c->w.published = 1;
+    while (nclose > 0) {
+        if (_PyTraceExpand_CloseOwner(c, to_close[--nclose]) < 0) {
+            return -1;
+        }
+    }
+    if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
+        return -1;
+    }
+    return failed(c) ? -1 : 0;
+}
+
+/* ---- Inline polymorphic attribute & method expansion ------------------
+ *
+ * Expand GetAttr.PolyShape[_TL], GetAttr.PolyInstance[_TL], and
+ * GetMethod.PolyMethod[_TTL] directly into branchless polymorphic trace IR
+ * from a compile-time snapshot of the site's poly table.  This avoids both
+ * the out-of-line C helper call and the false virtual-frame escape caused by
+ * passing %frame solely to locate frame->ir_words. */
+
+typedef enum {
+    POLY_KIND_NONE = 0,
+    POLY_KIND_SHAPE,
+    POLY_KIND_INSTANCE,
+    POLY_KIND_METHOD,
+} poly_attr_kind;
+
+typedef struct {
+    poly_attr_kind kind;
+    int nrows;
+    int all_values_layout;
+    uint32_t tv[FB_POLY_SIZE];
+    uint32_t aux[FB_POLY_SIZE];
+    uint32_t index[FB_POLY_SIZE];
+    uint64_t class_value[FB_POLY_SIZE];
+} poly_attr_snap;
+
+static poly_attr_kind
+poly_kind_of_arm(int arm)
+{
+    switch (arm) {
+        case ROP_HANDLER_GetAttr_PolyShape:
+        case ROP_HANDLER_GetAttr_PolyShape_TL:
+            return POLY_KIND_SHAPE;
+        case ROP_HANDLER_GetAttr_PolyInstance:
+        case ROP_HANDLER_GetAttr_PolyInstance_TL:
+            return POLY_KIND_INSTANCE;
+        case ROP_HANDLER_GetMethod_PolyMethod:
+        case ROP_HANDLER_GetMethod_PolyMethod_TTL:
+            return POLY_KIND_METHOD;
+        default:
+            return POLY_KIND_NONE;
+    }
+}
+
+static int
+snapshot_poly_attr(compiler *c, poly_attr_snap *snap)
+{
+    const _PyTraceLogEntry *e = c->w.entry;
+    poly_attr_kind kind = poly_kind_of_arm(e->arm);
+    if (kind == POLY_KIND_NONE || e->missed) {
+        return 0;
+    }
+    const _PyIRWord *head = &c->act.words[e->word];
+    if ((int)IR_HANDLER(head[0]) != e->arm) {
+        return 0;
+    }
+    if (kind == POLY_KIND_METHOD) {
+        int callable_slot = (int)IR_A(head[0]);
+        int self_dst_slot = (int)IR_B(head[0]);
+        int nslots = _PyFrame_NumSlotsForCodeObject(c->act.code);
+        if (self_dst_slot >= nslots || callable_slot == self_dst_slot) {
+            return 0;
+        }
+    }
+    uint32_t fb_idx = kind == POLY_KIND_METHOD
+                      ? (uint32_t)(head[1] & 0xffffu)
+                      : (uint32_t)IR_D(head[0]);
+    const _PyFbHeader *fh = _PyIR_FbEntry(c->act.words, fb_idx);
+    if (fh == _PyIR_FbEntry(c->act.words, IR_FB_SHARED) ||
+        fh->state != FB_POLY || fh->poly == 0)
+    {
+        return 0;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(c->act.words), fh);
+    *snap = (poly_attr_snap){.kind = kind, .all_values_layout = -1};
+    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
+        uint32_t tv = poly->type_version[i];
+        if (tv == 0) {
+            continue;
+        }
+        /* Distinct type versions guarantee our branchless match mask is
+         * strictly one-hot. */
+        for (int j = 0; j < snap->nrows; j++) {
+            if (snap->tv[j] == tv) {
+                return 0;
+            }
+        }
+        if (kind == POLY_KIND_SHAPE) {
+            if (poly->payload[i].read_kind != _Py_FB_READ_SHAPE ||
+                poly->aux[i] == _Py_SHAPE_NONE ||
+                poly->index[i] < offsetof(PyDictValues, values))
+            {
+                continue;
+            }
+        }
+        else if (kind == POLY_KIND_INSTANCE) {
+            if ((poly->handler[i] != ROP_HANDLER_GetAttr_Shape &&
+                 poly->handler[i] != ROP_HANDLER_GetAttr_Instance) ||
+                poly->index[i] < offsetof(PyDictValues, values))
+            {
+                continue;
+            }
+        }
+        else {
+            int vl;
+            if (poly->handler[i] == ROP_HANDLER_GetMethod_MethodValues) {
+                vl = 1;
+            }
+            else if (poly->handler[i] == ROP_HANDLER_GetMethod_NoDict) {
+                vl = 0;
+            }
+            else {
+                continue;
+            }
+            if (poly->payload[i].class_value.bits == 0) {
+                return 0;
+            }
+            if (snap->all_values_layout < 0) {
+                snap->all_values_layout = vl;
+            }
+            else if (snap->all_values_layout != vl) {
+                /* Mixed values_layout/NoDict receivers: fall back to template. */
+                return 0;
+            }
+        }
+        int r = snap->nrows++;
+        snap->tv[r] = tv;
+        snap->aux[r] = poly->aux[i];
+        snap->index[r] = poly->index[i];
+        snap->class_value[r] = poly->payload[i].class_value.bits;
+    }
+    return snap->nrows > 0;
+}
+
+int
+_PyTraceExpand_CanPolyAttr(compiler *c)
+{
+    poly_attr_snap snap;
+    return snapshot_poly_attr(c, &snap);
+}
+
+static _PyTraceRef
+emit_poly_select_i64(compiler *c, const _PyTraceRef *match, const int64_t *vals,
+                     int nrows)
+{
+    int all_same = 1;
+    for (int i = 1; i < nrows; i++) {
+        if (vals[i] != vals[0]) {
+            all_same = 0;
+            break;
+        }
+    }
+    if (all_same) {
+        return konst(c, _PyTRACE_REP_I64, vals[0]);
+    }
+    _PyTraceRef zero = konst(c, _PyTRACE_REP_I64, 0);
+    _PyTraceRef acc = _PyTRACE_NO_REF;
+    for (int i = 0; i < nrows; i++) {
+        _PyTraceRef mask = emit_node(c, _PyTraceB_arith_Sub(zero, match[i]),
+                                     _PyTRACE_REP_I64, _PyTRACE_OWN_NONE,
+                                     _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyTraceRef term = emit_node(
+            c, _PyTraceB_arith_And(mask, konst(c, _PyTRACE_REP_I64, vals[i])),
+            _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+            _PyTRACE_NO_SNAP);
+        if (i == 0) {
+            acc = term;
+        }
+        else {
+            acc = emit_node(c, _PyTraceB_arith_Or(acc, term),
+                            _PyTRACE_REP_I64, _PyTRACE_OWN_NONE,
+                            _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        }
+    }
+    return acc;
+}
+
+static _PyTraceRef
+emit_poly_select_word(compiler *c, const _PyTraceRef *match, _PyTraceRef hit,
+                      const uint64_t *vals, int nrows, _PyTraceRef keeper)
+{
+    /* Use konst(WORD, 0) as the LHS of arith.Sub so every mask/term inherits
+     * _PyTRACE_REP_WORD through _PyTraceIR_DeclaredRep without ever tagging
+     * a counted class_value pointer as a WORD constant. */
+    _PyTraceRef zero_w = konst(c, _PyTRACE_REP_WORD, 0);
+    int all_same = 1;
+    for (int i = 1; i < nrows; i++) {
+        if (vals[i] != vals[0]) {
+            all_same = 0;
+            break;
+        }
+    }
+    if (all_same) {
+        _PyTraceRef mask = emit_node(c, _PyTraceB_arith_Sub(zero_w, hit),
+                                     _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED,
+                                     _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        return emit_node(
+            c, _PyTraceB_arith_And(mask, konst(c, _PyTRACE_REP_I64, (int64_t)vals[0])),
+            _PyTRACE_REP_WORD, _PyTRACE_OWN_BORROWED, keeper, _PyTRACE_NO_SNAP);
+    }
+    _PyTraceRef acc = _PyTRACE_NO_REF;
+    for (int i = 0; i < nrows; i++) {
+        _PyTraceRef mask = emit_node(c, _PyTraceB_arith_Sub(zero_w, match[i]),
+                                     _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED,
+                                     _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyTraceRef term = emit_node(
+            c, _PyTraceB_arith_And(mask, konst(c, _PyTRACE_REP_I64, (int64_t)vals[i])),
+            _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED, _PyTRACE_NO_REF,
+            _PyTRACE_NO_SNAP);
+        if (i == 0) {
+            acc = term;
+        }
+        else {
+            uint8_t own = (i == nrows - 1) ? _PyTRACE_OWN_BORROWED : _PyTRACE_OWN_UNCOUNTED;
+            _PyTraceRef keep = (i == nrows - 1) ? keeper : _PyTRACE_NO_REF;
+            acc = emit_node(c, _PyTraceB_arith_Or(acc, term),
+                            _PyTRACE_REP_WORD, own, keep, _PyTRACE_NO_SNAP);
+        }
+    }
+    return acc;
+}
+
+int
+_PyTraceExpand_PolyAttr(compiler *c)
+{
+    poly_attr_snap snap;
+    if (!snapshot_poly_attr(c, &snap)) {
+        return refuse(c, "poly attr feedback changed before expansion");
+    }
+    const _PyIRWord *head = &c->act.words[c->w.entry->word];
+    _PyIRWord w0 = head[0];
+    int obj_slot = snap.kind == POLY_KIND_METHOD ? (int)IR_C(w0) : (int)IR_B(w0);
+    int obj_is_local = snap.kind == POLY_KIND_METHOD
+                       ? ((w0 & IR_F_LOCAL_C) != 0)
+                       : ((w0 & IR_F_LOCAL_B) != 0);
+
+    c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
+
+    _PyTraceRef obj_v = _PyTraceState_ReadSlot(c, obj_slot, 0);
+    if (failed(c) ||
+        _PyTraceExpand_KindGuard(c, obj_v, _PyTRACE_KIND_OBJECT,
+                                 c->w.entry->word) < 0)
+    {
+        return -1;
+    }
+    _PyTraceRef o = emit_node(c, _PyTraceB_val_AsObject(obj_v),
+                              _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE,
+                              _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyTraceRef tp = emit_node(
+        c, _PyTraceB_obj_LoadField(o, _PyTRACE_NO_REF, _PyTRACE_FIELD_Object_type, -1),
+        _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyTraceRef ver = emit_node(
+        c, _PyTraceB_obj_LoadField(tp, _PyTRACE_NO_REF, _PyTRACE_FIELD_Type_version, -1),
+        _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    uint8_t vrep = c->ir->ins[ver].rep;
+    _PyTraceRef match[FB_POLY_SIZE];
+    _PyTraceRef hit = _PyTRACE_NO_REF;
+    for (int i = 0; i < snap.nrows; i++) {
+        match[i] = emit_node(
+            c, _PyTraceB_arith_Eq(ver, konst(c, vrep, (int64_t)snap.tv[i])),
+            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+            _PyTRACE_NO_SNAP);
+        if (i == 0) {
+            hit = match[i];
+        }
+        else {
+            hit = emit_node(c, _PyTraceB_arith_Or(hit, match[i]),
+                            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE,
+                            _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        }
+    }
+    if (failed(c) || _PyTraceExpand_GuardWith(c, hit, 1, 0) < 0) {
+        return -1;
+    }
+
+    if (snap.kind == POLY_KIND_METHOD) {
+        if (snap.all_values_layout) {
+            _PyTraceRef bsize = emit_node(
+                c, _PyTraceB_obj_LoadField(tp, _PyTRACE_NO_REF,
+                                           _PyTRACE_FIELD_Type_basicsize, -1),
+                _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                _PyTRACE_NO_SNAP);
+            _PyTraceRef iv = emit_node(
+                c, _PyTraceB_obj_AddressAt(o, bsize),
+                _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                _PyTRACE_NO_SNAP);
+            _PyTraceRef valid = emit_node(
+                c, _PyTraceB_obj_LoadField(iv, _PyTRACE_NO_REF,
+                                           _PyTRACE_FIELD_InlineValues_valid, -1),
+                _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                _PyTRACE_NO_SNAP);
+            if (failed(c)) {
+                return -1;
+            }
+            _PyTraceRef ok = emit_node(
+                c, _PyTraceB_arith_Ne(valid, konst(c, c->ir->ins[valid].rep, 0)),
+                _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                _PyTRACE_NO_SNAP);
+            if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
+                return -1;
+            }
+        }
+        _PyTraceRef cached = emit_poly_select_word(
+            c, match, hit, snap.class_value, snap.nrows, obj_v);
+        _PyTraceRef method = emit_node(
+            c, _PyTraceB_own_Dup(cached), _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
+            _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+        pending_add(c, method);
+        _PyTraceRef receiver;
+        if (obj_is_local) {
+            if (uncounted(c, obj_v)) {
+                receiver = obj_v;
+            }
+            else {
+                receiver = emit_node(
+                    c, _PyTraceB_own_Dup(obj_v), _PyTRACE_REP_WORD,
+                    _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                if (failed(c)) {
+                    return -1;
+                }
+            }
+            pending_add(c, receiver);
+        }
+        else {
+            if (!uncounted(c, obj_v) && c->ir->ins[obj_v].own != _PyTRACE_OWN_OWNED) {
+                return refuse(c, "a take of a home the trace does not own");
+            }
+            receiver = obj_v;
+            pending_add(c, receiver);
+            _PyTraceState_SetHome(c, obj_slot, konst(c, _PyTRACE_REP_WORD, 0));
+        }
+        c->w.effect = 1;
+        int callable_slot = (int)IR_A(w0);
+        int self_dst_slot = (int)IR_B(w0);
+        _PyTraceRef old_callable, old_self_dst;
+        if (publish_dst_home(c, callable_slot, method, &old_callable) < 0 ||
+            publish_dst_home(c, self_dst_slot, receiver, &old_self_dst) < 0)
+        {
+            return -1;
+        }
+        c->w.published = 1;
+        if (_PyTraceExpand_CloseOwner(c, old_callable) < 0 ||
+            _PyTraceExpand_CloseOwner(c, old_self_dst) < 0)
+        {
+            return -1;
+        }
+        return failed(c) ? -1 : 0;
+    }
+
+    /* GetAttr.PolyShape[_TL] / GetAttr.PolyInstance[_TL] */
+    _PyTraceRef bsize = emit_node(
+        c, _PyTraceB_obj_LoadField(tp, _PyTRACE_NO_REF,
+                                   _PyTRACE_FIELD_Type_basicsize, -1),
+        _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyTraceRef iv = emit_node(
+        c, _PyTraceB_obj_AddressAt(o, bsize),
+        _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    if (snap.kind == POLY_KIND_SHAPE) {
+        _PyTraceRef shape = emit_node(
+            c, _PyTraceB_obj_LoadField(iv, _PyTRACE_NO_REF,
+                                       _PyTRACE_FIELD_InlineValues_shape, -1),
+            _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+            _PyTRACE_NO_SNAP);
+        int64_t aux_vals[FB_POLY_SIZE];
+        for (int i = 0; i < snap.nrows; i++) {
+            aux_vals[i] = (int64_t)snap.aux[i];
+        }
+        _PyTraceRef want_shape = emit_poly_select_i64(c, match, aux_vals, snap.nrows);
+        _PyTraceRef shape_ok = emit_node(
+            c, _PyTraceB_arith_Eq(shape, want_shape),
+            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+            _PyTRACE_NO_SNAP);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, shape_ok, 1, 0) < 0) {
+            return -1;
+        }
+    }
+    else {
+        _PyTraceRef valid = emit_node(
+            c, _PyTraceB_obj_LoadField(iv, _PyTRACE_NO_REF,
+                                       _PyTRACE_FIELD_InlineValues_valid, -1),
+            _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+            _PyTRACE_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+        _PyTraceRef valid_ok = emit_node(
+            c, _PyTraceB_arith_Ne(valid, konst(c, c->ir->ins[valid].rep, 0)),
+            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+            _PyTRACE_NO_SNAP);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, valid_ok, 1, 0) < 0) {
+            return -1;
+        }
+    }
+    int64_t offs[FB_POLY_SIZE];
+    for (int i = 0; i < snap.nrows; i++) {
+        offs[i] = (int64_t)snap.index[i] - (int64_t)offsetof(PyDictValues, values);
+    }
+    _PyTraceRef slot_off = emit_poly_select_i64(c, match, offs, snap.nrows);
+    _PyTraceRef slot_ptr = emit_node(
+        c, _PyTraceB_obj_AddressAt(o, slot_off),
+        _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyTraceRef val = emit_node(
+        c, _PyTraceB_obj_LoadField(slot_ptr, _PyTRACE_NO_REF,
+                                   _PyTRACE_FIELD_InlineValues_values, 0),
+        _PyTRACE_REP_WORD, _PyTRACE_OWN_BORROWED, obj_v, _PyTRACE_NO_SNAP);
+    if (snap.kind == POLY_KIND_INSTANCE) {
+        _PyTraceRef present = emit_node(
+            c, _PyTraceB_val_Present(val),
+            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+            _PyTRACE_NO_SNAP);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, present, 1, 0) < 0) {
+            return -1;
+        }
+    }
+    _PyTraceRef res = emit_node(
+        c, _PyTraceB_own_Dup(val), _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
+        _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    pending_add(c, res);
+    c->w.effect = 1;
+    int dst = (int)IR_A(w0);
+    _PyTraceRef old_dst;
+    if (publish_dst_home(c, dst, res, &old_dst) < 0) {
+        return -1;
+    }
+    _PyTraceRef to_close[1];
+    int nclose = 0;
+    if (!obj_is_local && obj_slot != dst &&
+        take_temp_for_close(c, obj_slot, to_close, &nclose, 1) < 0)
+    {
+        return -1;
     }
     c->w.published = 1;
     while (nclose > 0) {

@@ -86,11 +86,11 @@ typedef enum {
 /* Exits of a tree to the interpreter/method unit between two looks at its
  * iterations, and the passes of the root's header that each such exit must
  * have earned over the window: a tree below that ratio costs more in exits
- * than its trace saves, and is retired (default mode).  Linked exits that
- * stay in compiled code (into a side trace or back to the root) do not
- * count toward thrash. */
-#define _PyTRACE_THRASH_WINDOW  1024
-#define _PyTRACE_THRASH_ITERS   8
+ * than its trace saves over the method JIT, and is retired (default mode).
+ * Linked exits that stay in compiled code (into a side trace or back to the
+ * root) do not count toward thrash. */
+#define _PyTRACE_THRASH_WINDOW  256
+#define _PyTRACE_THRASH_ITERS   12
 /* A retired loop counts again from a threshold twice its last one (the
  * method JIT's warm-up before the next recording), so a loop whose behaviour
  * changed returns to a trace, and one that thrashes costs its recordings
@@ -217,6 +217,7 @@ typedef struct _PyTraceEntry {
     struct _PyTraceEntry *code_next;
     _PyCodeExec *exec;
     uint32_t word;                  // the backedge word
+    uint32_t header;                // target loop-header word, or UINT32_MAX until hot
     uint8_t state;                  // _PyTraceState
     uint8_t aborts;
     uint8_t return_aborts;          // the aborts in a row at a return
@@ -364,6 +365,11 @@ extern int _PyTracePolicy_CalleeMarkedResidual(PyInterpreterState *interp,
                                                const _PyCodeExec *exec);
 extern int _PyTracePolicy_KeepOpaqueUninlinable(PyInterpreterState *interp);
 extern int _PyTracePolicy_AllowResidualRetry(PyInterpreterState *interp);
+extern int _PyTracePolicy_MaxInlineDepth(PyInterpreterState *interp);
+extern int _PyTracePolicy_MaxInlineCodes(PyInterpreterState *interp);
+extern int _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
+                                           const _PyIRWord *words,
+                                           const _PyInstr *word, int depth);
 
 PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,
                                       _PyCodeExec *exec, uint32_t word);

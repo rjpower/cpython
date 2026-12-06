@@ -415,11 +415,21 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
             recursive = 1;
         }
     }
-    /* Policy decides whether a callee marked residual stays opaque and
-     * whether non-inlinable callees are skipped during recording. */
+    /* Policy decides whether a callee marked residual stays opaque, whether
+     * non-inlinable callees are skipped during recording, and the inline
+     * depth / distinct-code bounds for the current mode. */
     _PyCodeExec *exec = _PyCode_GetExec(callee);
     int marked = _PyTracePolicy_CalleeMarkedResidual(tstate->interp, exec);
     int keep_opaque = _PyTracePolicy_KeepOpaqueUninlinable(tstate->interp);
+    int max_depth = _PyTracePolicy_MaxInlineDepth(tstate->interp);
+    int max_codes = _PyTracePolicy_MaxInlineCodes(tstate->interp);
+    int seen_code = 0;
+    for (int i = 0; i < rec->log.ncodes; i++) {
+        if (rec->log.codes[i].code == callee) {
+            seen_code = 1;
+            break;
+        }
+    }
     /* A generic call word enters the callee that its classification found
      * (_PyTrace_ClassifyLogged): the log then holds the word as the exact
      * arm's, with the entry that describes the callee, and the callee is
@@ -429,11 +439,12 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
                  rec->log.ncallees < _PyTrace_MAX_CALLEES;
     /* A call that the log compiler inlines: one level entered from a word
      * whose arm declares `inlines`, or a generic word with a callee record,
-     * within the depth, not recursive, not marked. */
+     * within the depth and code caps, not recursive, not marked. */
     int inlinable = levels == 1 && rec->log.nentries > 0 &&
                     (logged || _PyRop_Arms[rec->log.entries[rec->log.nentries - 1].arm -
                                            ROP_FIRST_HANDLER].inlines) &&
-                    !recursive && !marked && d + levels <= _PyTrace_MAX_DEPTH;
+                    !recursive && !marked && d + levels <= max_depth &&
+                    (seen_code || rec->log.ncodes < max_codes);
     /* A callee whose code the table has no room for is opaque too, and
      * its entry names no code */
     int k = code_index(&rec->log, callee, frame_func_version(frame));
@@ -515,7 +526,11 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
     e->missed = 0;
     e->callee = 0;
     log_facts(e, frame, next_instr);
-    rec->callee_arm = _PyTrace_ClassifyLogged(e->arm, frame, next_instr, &rec->callee);
+    rec->callee_arm = _PyTracePolicy_ShouldInlineCall(
+                          tstate->interp, e->arm, frame->ir_words,
+                          next_instr, rec->depth)
+                      ? _PyTrace_ClassifyLogged(e->arm, frame, next_instr, &rec->callee)
+                      : 0;
     rec->logging = 1;
     return 0;
 }
@@ -553,7 +568,10 @@ _PyTrace_RecordMiss(PyThreadState *tstate, _PyInterpreterFrame *frame, const _Py
     e->ncases = 0;
     e->missed = 1;
     log_facts(e, frame, word);
-    rec->callee_arm = _PyTrace_ClassifyLogged(arm, frame, word, &rec->callee);
+    rec->callee_arm = _PyTracePolicy_ShouldInlineCall(
+                          tstate->interp, arm, frame->ir_words, word, rec->depth)
+                      ? _PyTrace_ClassifyLogged(arm, frame, word, &rec->callee)
+                      : 0;
 }
 
 void

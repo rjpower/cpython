@@ -1238,15 +1238,18 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
 
     def test_code_budget_recovers_after_reclaim(self):
         # Verify jit_code_budget tracks live compiled bytes and lowers warmup
-        # back to base once dead units are reclaimed.
+        # back to base once dead units are reclaimed.  Keep the budget well
+        # above the driver <module> unit (~16 KB) so reclaiming the generated
+        # f{i} units deterministically drops live bytes back under budget
+        # regardless of per-compiler code-size differences.
         res = script_helper.assert_python_ok(
             "-S", "-c", textwrap.dedent("""
                 import _testinternalcapi as t
+                body = "\\n".join(f"        s += j + {k}" for k in range(12))
                 t.set_jit_warmup(2)
                 w_start = t.jit_stats()["warmup"]
                 nss = []
-                body = "\\n".join(f"        s += j + {k}" for k in range(12))
-                for i in range(20):
+                for i in range(40):
                     ns = {}
                     exec(f"def f{i}(n):\\n    s = {i}\\n    for j in range(n):\\n{body}\\n    return s\\n", ns)
                     fn = ns[f"f{i}"]
@@ -1265,7 +1268,7 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
             """),
             PYTHON_JIT="on", PYTHON_TRACE="off",
             PYTHON_JIT_WARMUP="10000", PYTHON_JIT_WARMUP_OVER="5000",
-            PYTHON_JIT_CODE_BUDGET="10000", __isolated=False,
+            PYTHON_JIT_CODE_BUDGET="65536", __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "2 5000 2")
 

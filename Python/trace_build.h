@@ -217,6 +217,7 @@ struct compiler {
     char *why;
     size_t whysize;
     const walk_rules *rules;
+    uint32_t cstack_guard_ins;  // 1 + IR index of dominating trace.CStackOk, or 0
     word_state w;
     activation act;
     struct frame_state *fs;

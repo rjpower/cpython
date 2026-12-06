@@ -3,10 +3,16 @@
 
 #include "ceval_shared.h"
 
+#if defined(__has_attribute) && __has_attribute(no_stack_protector)
+#  define CALL_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
+#else
+#  define CALL_NO_STACK_PROTECTOR
+#endif
+
 
 /* The pass for a call of at most IR_OPERANDS_PER_WORD operands, whose owners
  * are in a fixed array: no variable-length array, so no stack check. */
-static Py_NO_INLINE void
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR void
 call_release_small(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
                    int operands, uint32_t dst)
 {
@@ -1406,7 +1412,7 @@ _PyEval_call_publish_object(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * names its keywords), and the items of the tuple of a CALL_FUNCTION_EX.  A
  * simple plan binds in the straight line of a function of its own, which
  * calls nothing. */
-static Py_NO_INLINE _PyCallResult
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
 call_bind_general(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                   const _PyBindPlan *plan)
@@ -1414,12 +1420,87 @@ call_bind_general(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return call_bind_core(tstate, frame, head, callable, receiver, plan, NULL, NULL, 0);
 }
 
-static Py_NO_INLINE _PyCallResult
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
 call_bind_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                  const _PyBindPlan *plan)
 {
-    return call_bind_core(tstate, frame, head, callable, receiver, plan, NULL, NULL, 1);
+#ifdef Py_GIL_DISABLED
+    return (_PyCallResult){1, NULL};
+#else
+    int bits = plan->flags;
+    if (Py_UNLIKELY(!(bits & _Py_CALL_BIND_VALID))) {
+        return (_PyCallResult){1, NULL};
+    }
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
+    PyValue *slots = _PyFrame_Slots(frame);
+    int skip = call_skipped_operands(slots, head, word);
+    if (Py_UNLIKELY(skip != ((bits & _Py_CALL_BIND_SKIP) != 0))) {
+        return (_PyCallResult){1, NULL};
+    }
+    PyFunctionObject *func =
+        (PyFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(callable);
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    if (Py_UNLIKELY(!_PyThreadState_HasStackSpace(tstate, code->co_framesize))) {
+        return (_PyCallResult){1, NULL};
+    }
+    int need = plan->need;
+    assert((need == 0) == (plan->default_mask == 0));
+    PyObject *defaults = NULL;
+    int first_default = 0;
+    if (need != 0) {
+        defaults = func->func_defaults;
+        Py_ssize_t ndefaults = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
+        int argcount = code->co_argcount;
+        if (Py_UNLIKELY((size_t)(ndefaults - need) > (size_t)(argcount - need))) {
+            return (_PyCallResult){1, NULL};
+        }
+        first_default = argcount - (int)ndefaults;
+    }
+    int lead = !PyValue_IsNull(receiver);
+    int filled = plan->filled;
+    PyValue function;
+    if (lead || (word & IR_F_LOCAL_B)) {
+        function = PyValue_DUP(callable);
+    }
+    else {
+        function = slots[IR_B(word)];
+        slots[IR_B(word)] = PyValue_NULL;
+    }
+    _PyInterpreterFrame *target = _PyFrame_PushUncheckedFrom(
+        tstate, function, frame, filled);
+    PyValue *base = target->slots;
+    if (lead) {
+        base[0] = PyValue_DUP(receiver);
+        call_take_operands(slots, head, skip, filled - 1, base + 1);
+    }
+    else {
+        call_take_operands(slots, head, skip, filled, base);
+    }
+    int kwcount = plan->keywords;
+    if (Py_UNLIKELY(kwcount != 0)) {
+        _PyEval_call_bind_take_rest(slots, head, skip, lead, filled, 0,
+                                    plan->positional, kwcount,
+                                    plan->keyword_dest, base);
+        CALL_STAT_INC(keyword_plan_hits);
+    }
+    if (need != 0) {
+        const PyValue *def_items = _PyTuple_ITEMS(defaults);
+        for (unsigned int mask = plan->default_mask; mask; mask &= mask - 1) {
+            int slot = __builtin_ctz(mask);
+            base[slot] = PyValue_DUP(def_items[slot - first_default]);
+        }
+    }
+    if (Py_UNLIKELY(bits & _Py_CALL_BIND_VIRTUAL_KWARGS)) {
+        assert(!(bits & _Py_CALL_BIND_VARARGS));
+        target->pending_kwargs = (uint16_t)(code->co_argcount + code->co_kwonlyargcount);
+    }
+    call_commit(tstate, frame, head, target);
+    if (lead) {
+        call_release_callable(frame, word);
+    }
+    return (_PyCallResult){0, target};
+#endif
 }
 
 /* Both bindings are tail calls from here: with call_bind_core inlined into
@@ -1436,7 +1517,7 @@ _PyEval_call_bind_positional(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return call_bind_simple(tstate, frame, head, callable, receiver, plan);
 }
 
-static Py_NO_INLINE _PyCallResult
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
 call_bind_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                 PyObject *tuple, const _CallDict *items,
@@ -1522,7 +1603,7 @@ _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return (_PyCallResult){0, child};
 }
 
-Py_NO_INLINE PyAPI_FUNC(PyValue)
+Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyAPI_FUNC(PyValue)
 _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValueBorrow fn, const _PyIRWord *head)
 {
@@ -1533,7 +1614,7 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             rop_call_keywords(head));
 }
 
-Py_NO_INLINE _PyInterpreterFrame *
+Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyInterpreterFrame *
 _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue *fn, const _PyIRWord *head_ro)
 {
@@ -1755,7 +1836,7 @@ _PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return result;
 }
 
-static _PyInterpreterFrame *
+static CALL_NO_STACK_PROTECTOR _PyInterpreterFrame *
 rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    PyValueBorrow callable, PyValue ko, PyValue tup, _PyInstr *head,
                    const _PyFbCall *fb)

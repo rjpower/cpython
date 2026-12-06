@@ -71,123 +71,35 @@ call_native_gather(const _PyIRWord *head, const PyValue *slots,
 #define CALL_NATIVE_GATHER(HEAD, SLOTS, FIRST, N, ARGS) \
     call_native_gather((HEAD), (SLOTS), (FIRST), (N), (ARGS))
 
+#if defined(__has_attribute) && __has_attribute(no_stack_protector)
+#  define _Py_ROP_CALL_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
+#else
+#  define _Py_ROP_CALL_NO_STACK_PROTECTOR
+#endif
+
+static inline Py_ALWAYS_INLINE void
+call_gather_fields(const PyValue *slots, uint64_t fields, int n,
+                   PyValue *restrict args)
+{
+    assert(n > 0 && n <= IR_OPERANDS_PER_WORD);
+    args[0] = slots[fields & IR_FIELD_MAX];
+    if (n > 1) {
+        args[1] = slots[(fields >> 12) & IR_FIELD_MAX];
+        if (n > 2) {
+            args[2] = slots[(fields >> 24) & IR_FIELD_MAX];
+            if (n > 3) {
+                args[3] = slots[(fields >> 36) & IR_FIELD_MAX];
+            }
+        }
+    }
+}
+
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     const _PyIRWord *head, PyValueBorrow callable);
 
 Py_NO_INLINE PyAPI_FUNC(void)
 _PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *head);
-
-
-static inline Py_ALWAYS_INLINE PyValue
-call_builtin_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    const _PyIRWord *head, _PyIRWord word,
-                    PyValueBorrow callable, int first)
-{
-    PyCFunctionObject *func =
-        (PyCFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
-    int flags = func->m_ml->ml_flags;
-    int n = (int)IR_C(word) - first;
-    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 1 : 0));
-    if (Py_UNLIKELY(first + n > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, callable);
-    }
-    PyValue args_buf[IR_OPERANDS_PER_WORD];
-    const PyValue *args = NULL;
-    if (n == 1) {
-        args_buf[0] = _PyFrame_Slots(frame)[(head[1] >> (16 + 12 * first)) & IR_FIELD_MAX];
-        args = args_buf;
-    }
-    else if (n > 1) {
-        CALL_NATIVE_GATHER(head, _PyFrame_Slots(frame), first, n, args_buf);
-        args = args_buf;
-    }
-    if (flags & METH_VALUE) {
-        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
-                                 func->m_ml->ml_meth;
-        PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
-                              args, n, NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    return _PyValue_CallAdapter(
-        tstate, (PyObject *)func, func->vectorcall, args, (size_t)n, NULL);
-}
-
-static inline Py_ALWAYS_INLINE PyValue
-call_class_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  const _PyIRWord *head, _PyIRWord word, PyValueBorrow callable,
-                  int first)
-{
-    int n = (int)IR_C(word) - first;
-    if (Py_UNLIKELY(first + n > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, callable);
-    }
-    PyValue args_buf[IR_OPERANDS_PER_WORD];
-    const PyValue *args = NULL;
-    if (n == 1) {
-        args_buf[0] = _PyFrame_Slots(frame)[(head[1] >> (16 + 12 * first)) & IR_FIELD_MAX];
-        args = args_buf;
-    }
-    else if (n > 1) {
-        CALL_NATIVE_GATHER(head, _PyFrame_Slots(frame), first, n, args_buf);
-        args = args_buf;
-    }
-    PyTypeObject *cls = (PyTypeObject *)PyValue_AsKnownObjectBorrow(callable);
-    _Py_vectorcallvaluefunc value_call;
-    memcpy(&value_call, &cls->tp_value_vectorcall, sizeof(value_call));
-    if (value_call != NULL) {
-        PyValue result = value_call(tstate, (PyObject *)cls, args, (size_t)n,
-                                    NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    return _PyValue_CallAdapter(tstate, (PyObject *)cls, cls->tp_vectorcall,
-                                args, (size_t)n, NULL);
-}
-
-static inline Py_ALWAYS_INLINE PyValue
-call_descriptor_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       const _PyIRWord *head, _PyIRWord word,
-                       PyValueBorrow callable, int first)
-{
-    PyMethodDescrObject *descr =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(callable);
-    int flags = descr->d_method->ml_flags;
-    int n = (int)IR_C(word) - first;
-    assert(n > 0);
-    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 2 : 1));
-    PyValue *slots = _PyFrame_Slots(frame);
-    assert(PyValue_TYPE(slots[_PyIR_CallOperand(head, first)]) ==
-           descr->d_common.d_type);
-    if (Py_UNLIKELY(first + n > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, callable);
-    }
-    PyValue args[IR_OPERANDS_PER_WORD];
-    if (n == 1) {
-        PyValue self = slots[(head[1] >> (16 + 12 * first)) & IR_FIELD_MAX];
-        if (flags & METH_VALUE) {
-            _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
-                                     descr->d_method->ml_meth;
-            PyValue result = meth(PyValue_Borrow(self), NULL, 0, NULL);
-            _PyValue_ASSERT_RESULT(tstate, result);
-            return result;
-        }
-        args[0] = self;
-        return _PyValue_CallAdapter(
-            tstate, (PyObject *)descr, descr->vectorcall, args, 1, NULL);
-    }
-    CALL_NATIVE_GATHER(head, slots, first, n, args);
-    if (flags & METH_VALUE) {
-        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
-                                 descr->d_method->ml_meth;
-        PyValue result = meth(PyValue_Borrow(args[0]), args + 1, n - 1, NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    return _PyValue_CallAdapter(
-        tstate, (PyObject *)descr, descr->vectorcall, args, (size_t)n, NULL);
-}
 
 /* Release the callable operand of a call, a temporary that the call owns. */
 static inline void
@@ -436,7 +348,7 @@ _PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * a local is counted, a temporary moves out of its home. */
 static inline Py_ALWAYS_INLINE void
 call_take_fields(PyValue *slots, uint64_t fields, unsigned int locals,
-                 int count, PyValue *dest)
+                 int count, PyValue *restrict dest)
 {
 #define CALL_TAKE(K) \
     if (count > (K)) { \
@@ -463,9 +375,12 @@ _PyEval_call_take_loop(PyValue *slots, const _PyIRWord *head, int first, int cou
 
 static inline Py_ALWAYS_INLINE void
 call_take_operands(PyValue *slots, const _PyIRWord *head, int first, int count,
-                   PyValue *dest)
+                   PyValue *restrict dest)
 {
     if (!Py_UNLIKELY(first + count > IR_OPERANDS_PER_WORD)) {
+        if (count <= 0) {
+            return;
+        }
         _PyIRWord ops = head[1];
         call_take_fields(slots, ops >> (16 + 12 * first),
                          (unsigned int)(ops >> (9 + first)), count, dest);
@@ -476,7 +391,7 @@ call_take_operands(PyValue *slots, const _PyIRWord *head, int first, int count,
 
 static inline Py_ALWAYS_INLINE void
 _PyRop_TakeRange(_PyInterpreterFrame *frame, const _PyIRWord *head, int first, int count,
-                 PyValue *dest)
+                 PyValue *restrict dest)
 {
     call_take_operands(_PyFrame_Slots(frame), head, first, count, dest);
 }
@@ -486,15 +401,23 @@ _PyRop_PushPolyExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      PyValue func, const _PyIRWord *head,
                      const _PyFbCallee *ce)
 {
+    int nslots = (int)ce->nslots;
+    int operands = (int)ce->operands;
+    int first = (int)ce->first;
+    const _PyCodeExec *exec = ce->exec;
     _PyInterpreterFrame *c = _PyThreadState_PushFrameUncheckedFrom(
-        tstate, (int)ce->nslots, (int)ce->operands);
+        tstate, nslots, operands);
     c->previous = frame;
     c->depth = frame->depth + 1;
-    c->f_funcobj = (PyFunctionObject *)_PyValue_ObjectOwnerSteal(func);
+    PyFunctionObject *fobj = (PyFunctionObject *)_PyValue_ObjectOwnerSteal(func);
+    c->f_funcobj = fobj;
     c->f_locals = NULL;
     c->frame_obj = NULL;
-    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->slots[0]);
-    _PyRop_PushHead(c, ce);
+    call_take_operands(_PyFrame_Slots(frame), head, first, operands, &c->slots[0]);
+    CALL_STAT_INC(frames_pushed);
+    assert(exec == ((PyCodeObject *)fobj->func_code)->_co_exec);
+    assert(nslots == _PyFrame_NumSlotsForCodeObject(exec->code));
+    _PyFrame_InitPushHead(c, fobj, exec);
     return c;
 }
 
@@ -503,21 +426,29 @@ _PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           PyValue fn, const _PyIRWord *head,
                           const _PyFbCallee *ce)
 {
-    PyMethodObject *m = (PyMethodObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(fn));
+    int nslots = (int)ce->nslots;
+    int operands = (int)ce->operands;
+    int first = (int)ce->first;
+    const _PyCodeExec *exec = ce->exec;
+    PyMethodObject *m = (PyMethodObject *)_PyValue_AsKnownObjectBorrowPointer(PyValue_Borrow(fn));
     PyValue func = PyValue_DUP(PyValue_FromObjectBorrow(m->im_func));
     PyValue receiver = PyValue_DUP(PyValue_Borrow(m->im_self));
     _PyInterpreterFrame *c = _PyThreadState_PushFrameUncheckedFrom(
-        tstate, (int)ce->nslots, 1 + (int)ce->operands);
+        tstate, nslots, 1 + operands);
     c->previous = frame;
     c->depth = frame->depth + 1;
-    c->f_funcobj = (PyFunctionObject *)PyValue_AsKnownObjectSteal(func);
+    PyFunctionObject *fobj = (PyFunctionObject *)PyValue_AsKnownObjectSteal(func);
+    c->f_funcobj = fobj;
     c->f_locals = NULL;
     c->frame_obj = NULL;
     c->slots[0] = receiver;
     _PyValue_CheckHome(c->slots[0]);
-    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->slots[1]);
+    call_take_operands(_PyFrame_Slots(frame), head, first, operands, &c->slots[1]);
     PyValue_CLOSE(fn);
-    _PyRop_PushHead(c, ce);
+    CALL_STAT_INC(frames_pushed);
+    assert(exec == ((PyCodeObject *)fobj->func_code)->_co_exec);
+    assert(nslots == _PyFrame_NumSlotsForCodeObject(exec->code));
+    _PyFrame_InitPushHead(c, fobj, exec);
     return c;
 }
 
@@ -768,7 +699,7 @@ _PyRop_BuiltinClass(PyValueBorrow fn)
     if (!_PyRop_IsObject(fn)) {
         return false;
     }
-    PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
+    PyObject *callable = _PyValue_AsKnownObjectBorrowPointer(fn);
     return PyType_Check(callable) &&
         ((PyTypeObject *)callable)->tp_vectorcall != NULL;
 }
@@ -780,10 +711,10 @@ _PyRop_BuiltinOCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
     if (!_PyRop_IsObject(fn)) {
         return false;
     }
-    PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
+    PyObject *callable = _PyValue_AsKnownObjectBorrowPointer(fn);
     return PyCFunction_CheckExact(callable) &&
         (PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS) == METH_O &&
-        rop_call_argcount(frame, head) == 1;
+        (int)IR_C(head[0]) - rop_call_first(frame, head) == 1;
 }
 
 static inline bool
@@ -793,7 +724,7 @@ _PyRop_BuiltinFastCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
     if (!_PyRop_IsObject(fn)) {
         return false;
     }
-    PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
+    PyObject *callable = _PyValue_AsKnownObjectBorrowPointer(fn);
     if (!PyCFunction_CheckExact(callable)) {
         return false;
     }
@@ -811,20 +742,13 @@ _PyRop_BuiltinFastKeywordsCallable(PyValueBorrow fn)
     if (!_PyRop_IsObject(fn)) {
         return false;
     }
-    PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
+    PyObject *callable = _PyValue_AsKnownObjectBorrowPointer(fn);
     if (!PyCFunction_CheckExact(callable)) {
         return false;
     }
     int flags = PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS;
     return flags == (METH_FASTCALL | METH_KEYWORDS) ||
            flags == (METH_VALUE | METH_KEYWORDS);
-}
-
-static inline bool
-rop_descriptor_receiver(_PyInterpreterFrame *frame, const _PyIRWord *head,
-                        PyMethodDescrObject *method)
-{
-    return PyValue_TYPE(rop_call_arg(frame, head, 0)) == method->d_common.d_type;
 }
 
 static inline bool
@@ -835,11 +759,16 @@ _PyRop_DescriptorOCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
         return false;
     }
     PyMethodDescrObject *method =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(fn);
-    return Py_IS_TYPE(method, &PyMethodDescr_Type) &&
-        (method->d_method->ml_flags & _Py_METH_CALL_FLAGS) == METH_O &&
-        rop_call_argcount(frame, head) == 2 &&
-        rop_descriptor_receiver(frame, head, method);
+        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    if (!Py_IS_TYPE(method, &PyMethodDescr_Type) ||
+        (method->d_method->ml_flags & _Py_METH_CALL_FLAGS) != METH_O)
+    {
+        return false;
+    }
+    int first = rop_call_first(frame, head);
+    return (int)IR_C(head[0]) - first == 2 &&
+        PyValue_TYPE(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, first)]) ==
+        method->d_common.d_type;
 }
 
 static inline bool
@@ -850,11 +779,16 @@ _PyRop_DescriptorNoargsCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
         return false;
     }
     PyMethodDescrObject *method =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(fn);
-    return Py_IS_TYPE(method, &PyMethodDescr_Type) &&
-        (method->d_method->ml_flags & _Py_METH_CALL_FLAGS) == METH_NOARGS &&
-        rop_call_argcount(frame, head) == 1 &&
-        rop_descriptor_receiver(frame, head, method);
+        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    if (!Py_IS_TYPE(method, &PyMethodDescr_Type) ||
+        (method->d_method->ml_flags & _Py_METH_CALL_FLAGS) != METH_NOARGS)
+    {
+        return false;
+    }
+    int first = rop_call_first(frame, head);
+    return (int)IR_C(head[0]) - first == 1 &&
+        PyValue_TYPE(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, first)]) ==
+        method->d_common.d_type;
 }
 
 static inline bool
@@ -865,7 +799,7 @@ _PyRop_DescriptorFastCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
         return false;
     }
     PyMethodDescrObject *method =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(fn);
+        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
     if (!Py_IS_TYPE(method, &PyMethodDescr_Type)) {
         return false;
     }
@@ -873,12 +807,14 @@ _PyRop_DescriptorFastCallable(_PyInterpreterFrame *frame, PyValueBorrow fn,
     if (flags != METH_FASTCALL && (flags & ~(METH_NOARGS | METH_O)) != METH_VALUE) {
         return false;
     }
-    int n = (int)IR_C(head[0]) - rop_call_first(frame, head);
+    int first = rop_call_first(frame, head);
+    int n = (int)IR_C(head[0]) - first;
     if (n == 0 ||
         ((flags & (METH_O | METH_NOARGS)) && n != ((flags & METH_O) ? 2 : 1))) {
         return false;
     }
-    return rop_descriptor_receiver(frame, head, method);
+    return PyValue_TYPE(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, first)]) ==
+        method->d_common.d_type;
 }
 
 static inline bool
@@ -889,7 +825,7 @@ _PyRop_DescriptorFastKeywordsCallable(_PyInterpreterFrame *frame,
         return false;
     }
     PyMethodDescrObject *method =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(fn);
+        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
     if (!Py_IS_TYPE(method, &PyMethodDescr_Type)) {
         return false;
     }
@@ -898,8 +834,10 @@ _PyRop_DescriptorFastKeywordsCallable(_PyInterpreterFrame *frame,
         flags != (METH_VALUE | METH_KEYWORDS)) {
         return false;
     }
-    return (int)IR_C(head[0]) - rop_call_first(frame, head) != 0 &&
-        rop_descriptor_receiver(frame, head, method);
+    int first = rop_call_first(frame, head);
+    return (int)IR_C(head[0]) - first != 0 &&
+        PyValue_TYPE(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, first)]) ==
+        method->d_common.d_type;
 }
 
 static inline Py_ALWAYS_INLINE PyValue
@@ -922,28 +860,194 @@ _PyRop_CallTuple1(PyValueBorrow arg)
     return result == NULL ? PyValue_NULL : PyValue_FromObjectSteal(result);
 }
 
-static inline PyValue
+static inline _Py_ROP_CALL_NO_STACK_PROTECTOR PyValue
 _PyRop_CallBuiltinValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
                          PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_builtin_values(tstate, frame, head, head[0], fn,
-                               rop_call_first(frame, head));
+    assert(PyValue_IsObject(fn));
+    _PyIRWord word = head[0];
+    assert(!IR_IS_EX_WORD(word));
+    int total = (int)IR_C(word);
+    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
+        return _PyEval_call_vector(tstate, frame, head, fn);
+    }
+    PyCFunctionObject *func =
+        (PyCFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    int flags = func->m_ml->ml_flags;
+    const PyValue *slots = _PyFrame_Slots(frame);
+    int first = 0;
+    uint64_t fields = 0;
+    _PyIRWord ops = 0;
+    if (total > 0) {
+        ops = head[1];
+        fields = ops >> 16;
+        if (!(word & IR_F_NO_SELF) &&
+            PyValue_IsNull(slots[fields & IR_FIELD_MAX]))
+        {
+            first = 1;
+            fields >>= 12;
+        }
+    }
+    int n = total - first;
+    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 1 : 0));
+    if (flags & METH_VALUE) {
+        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
+                                 func->m_ml->ml_meth;
+        if (n == 0) {
+            PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
+                                  NULL, 0, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        if (n == 1 && !((ops >> (9 + first)) & 1u)) {
+            PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
+                                  &slots[fields & IR_FIELD_MAX], 1, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        PyValue args_buf[IR_OPERANDS_PER_WORD];
+        call_gather_fields(slots, fields, n, args_buf);
+        PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
+                              args_buf, n, NULL);
+        _PyValue_ASSERT_RESULT(tstate, result);
+        return result;
+    }
+    PyValue args_buf[IR_OPERANDS_PER_WORD];
+    const PyValue *args = NULL;
+    if (n > 0) {
+        call_gather_fields(slots, fields, n, args_buf);
+        args = args_buf;
+    }
+    return _PyValue_CallAdapter(
+        tstate, (PyObject *)func, func->vectorcall, args, (size_t)n, NULL);
 }
 
-static inline PyValue
+static inline _Py_ROP_CALL_NO_STACK_PROTECTOR PyValue
 _PyRop_CallClassValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_class_values(tstate, frame, head, head[0], fn,
-                             rop_call_first(frame, head));
+    assert(PyValue_IsObject(fn));
+    _PyIRWord word = head[0];
+    assert(!IR_IS_EX_WORD(word));
+    int total = (int)IR_C(word);
+    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
+        return _PyEval_call_vector(tstate, frame, head, fn);
+    }
+    PyTypeObject *cls = (PyTypeObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    const PyValue *slots = _PyFrame_Slots(frame);
+    int first = 0;
+    uint64_t fields = 0;
+    _PyIRWord ops = 0;
+    if (total > 0) {
+        ops = head[1];
+        fields = ops >> 16;
+        if (!(word & IR_F_NO_SELF) &&
+            PyValue_IsNull(slots[fields & IR_FIELD_MAX]))
+        {
+            first = 1;
+            fields >>= 12;
+        }
+    }
+    int n = total - first;
+    _Py_vectorcallvaluefunc value_call;
+    memcpy(&value_call, &cls->tp_value_vectorcall, sizeof(value_call));
+    if (value_call != NULL) {
+        if (n == 0) {
+            PyValue result = value_call(tstate, (PyObject *)cls, NULL, 0, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        if (n == 1 && !((ops >> (9 + first)) & 1u)) {
+            PyValue result = value_call(tstate, (PyObject *)cls,
+                                        &slots[fields & IR_FIELD_MAX], 1, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        PyValue args_buf[IR_OPERANDS_PER_WORD];
+        call_gather_fields(slots, fields, n, args_buf);
+        PyValue result = value_call(tstate, (PyObject *)cls, args_buf,
+                                    (size_t)n, NULL);
+        _PyValue_ASSERT_RESULT(tstate, result);
+        return result;
+    }
+    PyValue args_buf[IR_OPERANDS_PER_WORD];
+    const PyValue *args = NULL;
+    if (n > 0) {
+        call_gather_fields(slots, fields, n, args_buf);
+        args = args_buf;
+    }
+    return _PyValue_CallAdapter(tstate, (PyObject *)cls, cls->tp_vectorcall,
+                                args, (size_t)n, NULL);
 }
 
-static inline PyValue
+static inline _Py_ROP_CALL_NO_STACK_PROTECTOR PyValue
 _PyRop_CallDescriptorValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_descriptor_values(tstate, frame, head, head[0], fn,
-                                  rop_call_first(frame, head));
+    assert(PyValue_IsObject(fn));
+    _PyIRWord word = head[0];
+    assert(!IR_IS_EX_WORD(word));
+    int total = (int)IR_C(word);
+    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
+        return _PyEval_call_vector(tstate, frame, head, fn);
+    }
+    assert(total > 0);
+    const PyValue *slots = _PyFrame_Slots(frame);
+    _PyIRWord ops = head[1];
+    uint64_t fields = ops >> 16;
+    PyValue self = slots[fields & IR_FIELD_MAX];
+    int first = 0;
+    if (!(word & IR_F_NO_SELF) && PyValue_IsNull(self)) {
+        first = 1;
+        fields >>= 12;
+        self = slots[fields & IR_FIELD_MAX];
+    }
+    int n = total - first;
+    PyMethodDescrObject *descr =
+        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    int flags = descr->d_method->ml_flags;
+    assert(n > 0);
+    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 2 : 1));
+    assert(PyValue_TYPE(self) == descr->d_common.d_type);
+    if (flags & METH_VALUE) {
+        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
+                                 descr->d_method->ml_meth;
+        if (n == 1) {
+            PyValue result = meth(PyValue_Borrow(self), NULL, 0, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        if (n == 2 && !((ops >> (9 + first)) & 2u)) {
+            PyValue result = meth(PyValue_Borrow(self),
+                                  &slots[(fields >> 12) & IR_FIELD_MAX], 1, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        PyValue args[IR_OPERANDS_PER_WORD - 1];
+        args[0] = slots[(fields >> 12) & IR_FIELD_MAX];
+        if (n > 2) {
+            args[1] = slots[(fields >> 24) & IR_FIELD_MAX];
+            if (n > 3) {
+                args[2] = slots[(fields >> 36) & IR_FIELD_MAX];
+            }
+        }
+        PyValue result = meth(PyValue_Borrow(self), args, n - 1, NULL);
+        _PyValue_ASSERT_RESULT(tstate, result);
+        return result;
+    }
+    PyValue args[IR_OPERANDS_PER_WORD];
+    args[0] = self;
+    if (n > 1) {
+        args[1] = slots[(fields >> 12) & IR_FIELD_MAX];
+        if (n > 2) {
+            args[2] = slots[(fields >> 24) & IR_FIELD_MAX];
+            if (n > 3) {
+                args[3] = slots[(fields >> 36) & IR_FIELD_MAX];
+            }
+        }
+    }
+    return _PyValue_CallAdapter(
+        tstate, (PyObject *)descr, descr->vectorcall, args, (size_t)n, NULL);
 }
 
 static inline PyValue
@@ -951,10 +1055,17 @@ _PyRop_CallDescriptorO(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        PyValueBorrow fn, const _PyIRWord *head)
 {
     PyMethodDescrObject *method =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(fn);
+        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    const PyValue *slots = _PyFrame_Slots(frame);
+    uint64_t fields = head[1] >> 16;
+    PyValue self = slots[fields & IR_FIELD_MAX];
+    if (!(head[0] & IR_F_NO_SELF) && PyValue_IsNull(self)) {
+        fields >>= 12;
+        self = slots[fields & IR_FIELD_MAX];
+    }
     return _PyEval_CallMethodDescriptorO(
-        tstate, method->d_method->ml_meth, rop_call_arg(frame, head, 0),
-        rop_call_arg(frame, head, 1));
+        tstate, method->d_method->ml_meth, self,
+        slots[(fields >> 12) & IR_FIELD_MAX]);
 }
 
 static inline PyValue
@@ -962,9 +1073,16 @@ _PyRop_CallDescriptorNoargs(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             PyValueBorrow fn, const _PyIRWord *head)
 {
     PyMethodDescrObject *method =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(fn);
+        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    const PyValue *slots = _PyFrame_Slots(frame);
+    uint64_t fields = head[1] >> 16;
+    PyValue self = slots[fields & IR_FIELD_MAX];
+    if (!(head[0] & IR_F_NO_SELF) && PyValue_IsNull(self)) {
+        fields >>= 12;
+        self = slots[fields & IR_FIELD_MAX];
+    }
     return _PyEval_CallMethodDescriptorNoArgs(
-        tstate, method->d_method->ml_meth, rop_call_arg(frame, head, 0));
+        tstate, method->d_method->ml_meth, self);
 }
 
 #ifdef __cplusplus

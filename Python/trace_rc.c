@@ -159,6 +159,24 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
             }
             return 1;
         }
+        if (ins->op == _PyTRACE_OP_mem_Load64) {
+            _PyTraceRef base = _PyTraceIR_Operands(ir, ins)[0];
+            uint32_t start = v < from ? v : from;
+            static const uint16_t item_fields[3] = {
+                _PyTRACE_FIELD_List_items,
+                _PyTRACE_FIELD_Tuple_items,
+                _PyTRACE_FIELD_InlineValues_values,
+            };
+            for (int fi = 0; fi < 3; fi++) {
+                _PyTraceAccess a = {item_fields[fi], base, base, -1};
+                if (_PyTraceWrites_Between(writes, &a, start, to, p->loop,
+                                           p->erased) != UINT32_MAX) {
+                    return 0;
+                }
+            }
+            v = base;
+            continue;
+        }
         if (ins->op != _PyTRACE_OP_obj_LoadField) {
             return 0;
         }

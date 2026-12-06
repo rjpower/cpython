@@ -83,7 +83,8 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *
     _PyTraceRef view = v->view[i];
     if (u->role == _PyTRACE_USE_KEEPER) {
         /* A load of the object's field keeps its word by the object */
-        return ins->op == _PyTRACE_OP_obj_LoadField;
+        return ins->op == _PyTRACE_OP_obj_LoadField ||
+               ins->op == _PyTRACE_OP_mem_Load64;
     }
     if (u->role != _PyTRACE_USE_ARG) {
         return 0;
@@ -124,6 +125,15 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *
             v->load_offset[v->nloads++] = member_offset(ins, offset);
             return 1;
         }
+        case _PyTRACE_OP_mem_Load64: {
+            if (ins->nargs != 1 || ins->own == _PyTRACE_OWN_OWNED ||
+                v->nloads == _PyTRACE_VIRTUAL_MAX_LOADS) {
+                return 0;
+            }
+            v->loads[v->nloads] = u->ins;
+            v->load_offset[v->nloads++] = offset + ins->imm;
+            return 1;
+        }
         case _PyTRACE_OP_own_Close:
             if (i != 0 || !u->takes || v->close != UINT32_MAX) {
                 return 0;
@@ -148,12 +158,15 @@ loaded_value(const _PyTracePass *p, const _PyTraceVirtual *v, uint32_t n)
     const _PyTraceIR *ir = p->ir;
     const _PyTraceIns *ld = &ir->ins[v->loads[n]];
     const _PyTraceIns *alloc = &ir->ins[v->alloc];
-    if (ld->field == _PyTrace_Ops[alloc->op].sets && ld->imm == -1) {
+    if (ld->op == _PyTRACE_OP_obj_LoadField &&
+        ld->field == _PyTrace_Ops[alloc->op].sets && ld->imm == -1) {
         return _PyTraceRw_Resolve(p, _PyTraceIR_Operands(ir, alloc)[0]);
     }
     if (v->load_offset[n] < 0) {
         return _PyTRACE_NO_REF;
     }
+    size_t ld_size = ld->op == _PyTRACE_OP_mem_Load64
+                     ? 8 : _PyTrace_Fields[ld->field].size;
     _PyTraceRef found = _PyTRACE_NO_REF;
     for (uint32_t i = 0; i < v->nstores; i++) {
         const _PyTraceVirtualStore *s = &v->stores[i];
@@ -161,7 +174,7 @@ loaded_value(const _PyTracePass *p, const _PyTraceVirtual *v, uint32_t n)
             continue;
         }
         if (found != _PyTRACE_NO_REF || s->at > v->loads[n] ||
-            _PyTrace_Fields[s->field].size != _PyTrace_Fields[ld->field].size) {
+            _PyTrace_Fields[s->field].size != ld_size) {
             return _PyTRACE_NO_REF;
         }
         found = s->value;

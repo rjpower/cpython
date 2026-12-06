@@ -45,6 +45,14 @@ _PyMethodPlan_SpecialHandler(uint16_t handler)
             return MJ_SPECIAL_UNPACK_TUPLE;
         case ROP_HANDLER_Unpack_List:
             return MJ_SPECIAL_UNPACK_LIST;
+        case ROP_HANDLER_Unpack_Generic:
+            return MJ_SPECIAL_UNPACK_GENERIC;
+        case ROP_HANDLER_Binary_Generic:
+            return MJ_SPECIAL_BINARY_GENERIC;
+        case ROP_HANDLER_Add_Generic:
+            return MJ_SPECIAL_ADD_GENERIC;
+        case ROP_HANDLER_GetAttr_PointerSlot:
+            return MJ_SPECIAL_GETATTR_POINTER_SLOT;
         default:
             return MJ_SPECIAL_NONE;
     }
@@ -230,6 +238,54 @@ _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler)
     return 1;
 }
 
+/* On warmed-up functions (not cold PYTHON_JIT=always compiles or unprofiled
+ * manual _PyJit_Compile calls when JIT is off), skip lowering specializable
+ * generic words whose dedicated feedback counter is still completely untouched
+ * (0 executions during warmup).  Those words live on untaken branches; if ever
+ * reached later, they run once in the interpreter (ticking their feedback) and
+ * immediately rejoin compiled code via rejoin_bits. */
+static int
+word_is_untouched_cold_generic(const MJMethod *m, uint32_t w, int handler)
+{
+    const _PyTraceTpl *t = template_of(handler);
+    if (!m->has_profile || t == NULL || t->ncands == 0 || m->exec == NULL) {
+        return 0;
+    }
+    _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
+    if (h != NULL &&
+        h != _PyIR_FbEntry(m->words, IR_FB_SHARED) &&
+        h->state == FB_COLD &&
+        !h->jit_missed &&
+        FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) ==
+            adaptive_counter_warmup().value_and_backoff) {
+        return 1;
+    }
+    return 0;
+}
+
+/* Whether generic handler can be lowered for word w (either via its template
+ * or via a hand-lowered special generic fallback in method_special.c). */
+static int
+can_lower_generic_handler(const MJMethod *m, uint32_t w, int generic)
+{
+    uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+    if (wlen == 0 || w + wlen > m->nwords) {
+        return 0;
+    }
+    switch (_PyMethodPlan_SpecialHandler((uint16_t)generic)) {
+        case MJ_SPECIAL_BINARY_GENERIC:
+            return wlen >= 2;
+        case MJ_SPECIAL_ADD_GENERIC:
+            return wlen >= 1;
+        case MJ_SPECIAL_UNPACK_GENERIC: {
+            uint32_t count = IR_A(m->words[w]);
+            return count <= _PY_ROP_PARK;
+        }
+        default:
+            return _PyMethodPlan_CanLowerTemplate(m, w, generic);
+    }
+}
+
 int
 _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
 {
@@ -245,7 +301,8 @@ _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
         }
         case MJ_SPECIAL_RESUME_POLL:
             return w + 1 < m->nwords;
-        case MJ_SPECIAL_CALL_POLY_EXACT: {
+        case MJ_SPECIAL_CALL_POLY_EXACT:
+        case MJ_SPECIAL_GETATTR_POINTER_SLOT: {
             uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
             return wlen > 0 && w + wlen <= m->nwords;
         }
@@ -255,37 +312,24 @@ _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
             uint32_t count = IR_A(m->words[w]);
             return wlen > 0 && w + wlen <= m->nwords && count <= _PY_ROP_PARK;
         }
-        case MJ_SPECIAL_NONE: {
+        case MJ_SPECIAL_UNPACK_GENERIC:
+        case MJ_SPECIAL_BINARY_GENERIC:
+        case MJ_SPECIAL_ADD_GENERIC:
+            if (!can_lower_generic_handler(m, w, handler)) {
+                return 0;
+            }
+            return !word_is_untouched_cold_generic(m, w, handler);
+        case MJ_SPECIAL_NONE:
             if (!_PyMethodPlan_CanLowerTemplate(m, w, handler)) {
                 return 0;
             }
-            /* On warmed-up functions (not cold PYTHON_JIT=always compiles or
-             * unprofiled manual _PyJit_Compile calls when JIT is off), skip
-             * lowering specializable generic words whose dedicated feedback
-             * counter is still completely untouched (0 executions during
-             * warmup).  Those words live on untaken branches; if ever reached
-             * later, they run once in the interpreter (ticking their feedback)
-             * and immediately rejoin compiled code via rejoin_bits. */
-            const _PyTraceTpl *t = template_of(handler);
-            if (m->has_profile && t != NULL && t->ncands > 0 && m->exec != NULL) {
-                _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
-                if (h != NULL &&
-                    h != _PyIR_FbEntry(m->words, IR_FB_SHARED) &&
-                    h->state == FB_COLD &&
-                    !h->jit_missed &&
-                    FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) ==
-                        adaptive_counter_warmup().value_and_backoff) {
-                    return 0;
-                }
-            }
-            return 1;
-        }
+            return !word_is_untouched_cold_generic(m, w, handler);
     }
     Py_UNREACHABLE();
 }
 
 /* Returns the family's generic handler if word w is a specialized arm whose
- * feedback shows misses since specialization (and whose generic template is
+ * feedback shows misses since specialization (and whose generic arm is
  * lowerable), else 0. */
 static uint16_t
 plan_word_miss_generic(const MJMethod *m, uint32_t w)
@@ -302,7 +346,7 @@ plan_word_miss_generic(const MJMethod *m, uint32_t w)
     if (!_PySpec_FbHasMissed(h)) {
         return 0;
     }
-    return _PyMethodPlan_CanLowerTemplate(m, w, generic) ? (uint16_t)generic : 0;
+    return can_lower_generic_handler(m, w, generic) ? (uint16_t)generic : 0;
 }
 
 /* Decode the IR exception table via _PyIR_ExceptionNext() to mark every
@@ -400,6 +444,7 @@ tpl_can_fallthrough_ebb(const _PyTraceTpl *t)
                     }
                     else if ((op->op == _PyJIT_OP_frame_Unobserved ||
                               op->op == _PyJIT_OP_fb_PolyMethod ||
+                              op->op == _PyJIT_OP_fb_PolyInstance ||
                               mj_is_poly_shape_op(op->op)) && op->flags == 2) {
                         const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
                         const _PyTraceTplEdge *e1 = TPL_EDGE(t, op->aux + 1);

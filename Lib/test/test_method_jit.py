@@ -1759,6 +1759,364 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="always", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_getattr_poly_instance_inlined(self):
+        # Verify GetAttr.PolyInstance is inlined into the EBB without calling
+        # fb.PolyInstance or allocating a stack AttrRecipe slot, and handles
+        # multi-class + multi-shape hits, detached dicts, missing attrs, and
+        # refcounts cleanly.
+        script = """
+            import gc, weakref, _testinternalcapi as t
+
+            class Val:
+                def __init__(self, n):
+                    self.n = n
+
+            class A:
+                def __init__(self, x, extra=False):
+                    self.x = x
+                    if extra:
+                        self.a1 = 1
+
+            class B:
+                def __init__(self, x, extra=False):
+                    self.pad = 0
+                    self.x = x
+                    if extra:
+                        self.b1 = 2
+
+            class C:
+                def __init__(self, x):
+                    self.p1 = 1
+                    self.p2 = 2
+                    self.x = x
+
+            class Fallback:
+                @property
+                def x(self):
+                    return 999
+
+            def read_x(o):
+                return o.x
+
+            # Warm A across two distinct shapes at the same slot offset first so
+            # the site records an Instance row, then mix in B (different offset)
+            # so _PyAttr_PolyInstanceReady selects GetAttr.PolyInstance.
+            t.set_jit_warmup(128)
+            a1, a2 = A(1, False), A(2, True)
+            b1, b2 = B(3, False), B(4, True)
+            c1 = C(5)
+            for _ in range(40):
+                assert read_x(a1) == 1
+                assert read_x(a2) == 2
+            for _ in range(40):
+                assert read_x(b1) == 3
+                assert read_x(b2) == 4
+            for _ in range(40):
+                for o in (a1, a2, b1, b2, c1):
+                    assert read_x(o) is o.x
+
+            u = t.jit_unit(read_x.__code__)
+            assert u is not None and u["published"]
+            poly_arms = [
+                (arm, how) for arm, how in u["plans"].values()
+                if arm.startswith("GetAttr.PolyInstance")
+            ]
+            assert poly_arms and all(how == "compiled" for _, how in poly_arms), u["plans"]
+
+            # Exercise live multi-class + multi-shape reads with mortal values.
+            refs = []
+            for i in range(10):
+                v1, v2, v3 = Val(i), Val(i + 10), Val(i + 20)
+                refs.extend([weakref.ref(v1), weakref.ref(v2), weakref.ref(v3)])
+                o1, o2, o3 = A(v1, i % 2 == 0), B(v2, i % 2 == 1), C(v3)
+                assert read_x(o1).n == i
+                assert read_x(o2).n == i + 10
+                assert read_x(o3).n == i + 20
+                del o1, o2, o3, v1, v2, v3
+
+            # Detached __dict__ miss fallback + uncached property type fallback.
+            d_obj = A(77, False)
+            _ = d_obj.__dict__
+            d_obj.__dict__["x"] = 88
+            assert read_x(d_obj) == 88
+            assert read_x(Fallback()) == 999
+
+            # Deleted attribute -> AttributeError.
+            del_obj = A(1, False)
+            del del_obj.x
+            try:
+                read_x(del_obj)
+                assert False, "expected AttributeError"
+            except AttributeError:
+                pass
+
+            gc.collect()
+            assert all(r() is None for r in refs)
+            print("OK")
+        """
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=ir", "-c", script,
+            PYTHON_JIT="on", PYTHON_TRACE="off", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        dump = res.err.decode()
+        # Extract read_x IR section and verify fb.PolyInstance is inlined.
+        idx = dump.rfind("[method-jit] read_x")
+        self.assertGreaterEqual(idx, 0, dump)
+        next_idx = dump.find("[method-jit]", idx + 1)
+        section = dump[idx:next_idx] if next_idx > 0 else dump[idx:]
+        self.assertNotIn("fb.PolyInstance", section)
+        self.assertNotIn("trace.Slot", section)
+
+    def test_binary_and_add_generic_and_miss_copy(self):
+        # Verify Binary.Generic and Add.Generic lower directly in Method JIT
+        # (including int51/float polymorphic fast paths, C-slot fallback,
+        # exceptions, refcounts) and that Binary.PyMethod gets a miss_copy so
+        # polymorphic misses do not trap to _PyEval_JitMiss forever.
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as t
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            class CustomA:
+                def __init__(self, v):
+                    self.v = v
+                def __mul__(self, other):
+                    return Box(self.v * other)
+
+            class CustomB:
+                def __init__(self, v):
+                    self.v = v
+                def __mul__(self, other):
+                    return Box(self.v * other + 1)
+
+            t.set_jit_warmup(128)
+            def poly_ops(a, b):
+                r1 = a + b
+                r2 = a - b
+                r3 = a * b
+                return (r1, r2, r3)
+
+            def poly_more(a, b):
+                return (a // b, a % b, a << b, a >> b, a & b, a | b, a ^ b, a / b)
+
+            # Drive poly_ops to Binary.Generic / Add.Generic during interpreter
+            # warmup before JIT compilation triggers.
+            for _ in range(100):
+                assert poly_ops(3, 4) == (7, -1, 12)
+                assert poly_ops(1.5, 2.0) == (3.5, -0.5, 3.0)
+                assert poly_ops(True, False) == (1, 1, 0)
+                assert poly_ops(2, 1.5) == (3.5, 0.5, 3.0)
+
+            u = t.jit_unit(poly_ops.__code__)
+            assert u is not None and u["published"]
+            arms = {arm: how for arm, how in u["plans"].values()}
+            assert arms.get("Binary.Generic") == "compiled", u["plans"]
+            assert arms.get("Add.Generic") == "compiled", u["plans"]
+
+            # Exercise bitwise, shift, floordiv, mod, truediv, overflow, and errors.
+            for _ in range(180):
+                assert poly_more(17, 3) == (5, 2, 136, 2, 1, 19, 18, 17 / 3)
+            # Int51 overflow and ZeroDivisionError / TypeError paths.
+            big = (1 << 52)
+            assert poly_ops(big, big) == (big + big, 0, big * big)
+            try:
+                poly_more(5, 0)
+                assert False, "expected ZeroDivisionError"
+            except ZeroDivisionError:
+                pass
+            try:
+                poly_ops("abc", 1)
+                assert False, "expected TypeError"
+            except TypeError:
+                pass
+
+            # Binary.PyMethod miss_copy recovery: specialize on CustomA, then
+            # pass CustomB repeatedly and verify miss exits stay bounded (~0-2).
+            t.set_jit_warmup(32)
+            def mul_one(x, k):
+                return x * k
+
+            a = CustomA(10)
+            b = CustomB(10)
+            for _ in range(100):
+                assert mul_one(a, 3).v == 30
+            u1 = t.jit_unit(mul_one.__code__)
+            assert u1 is not None
+            # Trigger miss on CustomB so the site gets a miss_copy on recompile.
+            refs = []
+            for _ in range(40):
+                r = mul_one(b, 3)
+                assert r.v == 31
+                refs.append(weakref.ref(r))
+                del r
+            # Steady state on CustomB must not keep trapping to _PyEval_JitMiss.
+            s0 = t.jit_stats()
+            for _ in range(300):
+                r = mul_one(b, 4)
+                assert r.v == 41
+                del r
+            s1 = t.jit_stats()
+            misses = s1["exits"]["miss"] - s0["exits"]["miss"]
+            assert misses <= 2, f"Binary.PyMethod miss loop not recovered: {misses}"
+
+            gc.collect()
+            assert all(r() is None for r in refs)
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_unpack_generic_lowered(self):
+        # Verify Unpack.Generic lowers directly in Method JIT for tuples,
+        # lists, generators, custom iterables, aliasing (a, b = a), empty
+        # unpack, ValueError/TypeError, and refcounts.
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as t
+
+            class Item:
+                def __init__(self, v):
+                    self.v = v
+
+            class CustomIter:
+                def __init__(self, xs):
+                    self.xs = xs
+                def __iter__(self):
+                    for x in self.xs:
+                        yield x
+
+            t.set_jit_warmup(128)
+            def unpack2(src):
+                a, b = src
+                return a, b
+
+            def unpack_alias(a):
+                a, b = a
+                return a, b
+
+            def unpack0(src):
+                () = src
+                return 1
+
+            # Alternate iterables during interpreter warmup so unpack2 settles
+            # on Unpack.Generic before JIT compilation triggers.
+            for _ in range(100):
+                assert unpack2((1, 2)) == (1, 2)
+                assert unpack2([3, 4]) == (3, 4)
+                assert unpack2(i for i in (5, 6)) == (5, 6)
+                assert unpack2(CustomIter([7, 8])) == (7, 8)
+                assert unpack_alias((9, 10)) == (9, 10)
+                assert unpack_alias([11, 12]) == (11, 12)
+                assert unpack0(()) == 1
+                assert unpack0(x for x in ()) == 1
+
+            u = t.jit_unit(unpack2.__code__)
+            assert u is not None and u["published"]
+            unpack_arms = [
+                (arm, how) for arm, how in u["plans"].values()
+                if arm == "Unpack.Generic"
+            ]
+            assert unpack_arms and all(how == "compiled" for _, how in unpack_arms), u["plans"]
+
+            # Steady-state calls on all iterable kinds should not rejoin.
+            s0 = t.jit_stats()
+            for _ in range(50):
+                assert unpack2((1, 2)) == (1, 2)
+                assert unpack2([3, 4]) == (3, 4)
+                assert unpack2(i for i in (5, 6)) == (5, 6)
+                assert unpack2(CustomIter([7, 8])) == (7, 8)
+            s1 = t.jit_stats()
+            assert s1["exits"]["rejoin"] - s0["exits"]["rejoin"] == 0, s1["exits"]
+
+            # Wrong length -> ValueError; non-iterable -> TypeError.
+            for bad in ((1,), (1, 2, 3), [1], [1, 2, 3], (i for i in range(1)), (i for i in range(3))):
+                try:
+                    unpack2(bad)
+                    assert False, f"expected ValueError for {bad!r}"
+                except ValueError:
+                    pass
+            try:
+                unpack2(42)
+                assert False, "expected TypeError"
+            except TypeError:
+                pass
+            try:
+                unpack0(x for x in (1,))
+                assert False, "expected ValueError"
+            except ValueError:
+                pass
+
+            # Refcounts across tuple, list, and generator unpacks.
+            refs = []
+            for i in range(15):
+                x, y = Item(i), Item(i + 1)
+                refs.extend([weakref.ref(x), weakref.ref(y)])
+                a, b = unpack2((x, y))
+                assert a.v == i and b.v == i + 1
+                c, d = unpack2([x, y])
+                assert c.v == i and d.v == i + 1
+                e, f = unpack2(CustomIter([x, y]))
+                assert e.v == i and f.v == i + 1
+                del a, b, c, d, e, f, x, y
+
+            gc.collect()
+            assert all(r() is None for r in refs)
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_getattr_pointer_slot_lowered(self):
+        # Verify GetAttr.PointerSlot (e.g. obj.__class__) is compiled in Method
+        # JIT with zero rejoins on steady-state hits and proper miss fallback.
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as t
+
+            class K1:
+                pass
+
+            class K2:
+                pass
+
+            def get_cls(o):
+                return o.__class__
+
+            t.set_jit_warmup(32)
+            k1 = K1()
+            for _ in range(80):
+                assert get_cls(k1) is K1
+
+            u = t.jit_unit(get_cls.__code__)
+            assert u is not None and u["published"]
+            ps_arms = [
+                (arm, how) for arm, how in u["plans"].values()
+                if arm == "GetAttr.PointerSlot"
+            ]
+            assert ps_arms and all(how == "compiled" for _, how in ps_arms), u["plans"]
+
+            s0 = t.jit_stats()
+            for _ in range(200):
+                assert get_cls(k1) is K1
+            s1 = t.jit_stats()
+            assert s1["exits"]["rejoin"] - s0["exits"]["rejoin"] == 0
+
+            # Miss fallback on another type and inline int.
+            assert get_cls(K2()) is K2
+            assert get_cls(42) is int
+
+            # Refcount check with temporary receiver.
+            refs = []
+            for _ in range(10):
+                obj = K1()
+                refs.append(weakref.ref(obj))
+                assert get_cls(obj) is K1
+                del obj
+            gc.collect()
+            assert all(r() is None for r in refs)
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

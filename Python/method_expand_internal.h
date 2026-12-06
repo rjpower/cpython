@@ -195,6 +195,9 @@ extern void _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr,
 /* ---- Python/method_special.c: hand-lowered MJSpecialHandler arms ------- */
 extern int _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w,
                                       MJSpecialHandler kind);
+extern int _PyMethodJit_ExpandGenericFallback(MJMethod *m, uint32_t w,
+                                              int generic, int32_t entry_bid,
+                                              int32_t raw_miss_bid);
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);

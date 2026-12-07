@@ -3982,6 +3982,38 @@ next" object in the chain to 0.  This can easily lead to stack overflows.
 To avoid that, if the C stack is nearing its limit, instead of calling
 dealloc on the object, it is added to a queue to be freed later when the
 stack is shallower */
+static Py_NO_INLINE void _Py_COLD_FUNCTION
+py_dealloc_trashcan_deposit(PyThreadState *tstate, PyObject *op)
+{
+    _PyTrash_thread_deposit_object(tstate, op);
+}
+
+static Py_NO_INLINE void _Py_COLD_FUNCTION
+py_dealloc_trashcan_destroy(PyThreadState *tstate)
+{
+    if (_Py_RecursionLimit_GetMargin(tstate) >= 4) {
+        _PyTrash_thread_destroy_chain(tstate);
+    }
+}
+
+#if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS)
+/* Fast path for GC-capable objects when reftracer is inactive and debug checks
+ * are disabled: type and GC flag were already checked by _Py_Dealloc(). */
+static Py_NO_INLINE void
+py_dealloc_gc(PyObject *op, PyTypeObject *type)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2)) {
+        py_dealloc_trashcan_deposit(tstate, op);
+        return;
+    }
+    type->tp_dealloc(op);
+    if (Py_UNLIKELY(tstate->delete_later != NULL)) {
+        py_dealloc_trashcan_destroy(tstate);
+    }
+}
+#endif
+
 static Py_NO_INLINE void
 py_dealloc(PyObject *op)
 {
@@ -3989,12 +4021,10 @@ py_dealloc(PyObject *op)
     unsigned long gc_flag = type->tp_flags & Py_TPFLAGS_HAVE_GC;
     destructor dealloc = type->tp_dealloc;
     PyThreadState *tstate = NULL;
-    intptr_t margin = 0;
-    if (gc_flag) {
+    if (gc_flag && !_PyObject_HasNoCountedRefs(op)) {
         tstate = _PyThreadState_GET();
-        margin = _Py_RecursionLimit_GetMargin(tstate);
-        if (margin < 2) {
-            _PyTrash_thread_deposit_object(tstate, (PyObject *)op);
+        if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2)) {
+            py_dealloc_trashcan_deposit(tstate, op);
             return;
         }
     }
@@ -4038,30 +4068,33 @@ py_dealloc(PyObject *op)
     Py_XDECREF(old_exc);
     Py_DECREF(type);
 #endif
-    if (gc_flag && tstate->delete_later && margin >= 4) {
-        _PyTrash_thread_destroy_chain(tstate);
+    if (gc_flag && tstate != NULL && Py_UNLIKELY(tstate->delete_later != NULL)) {
+        py_dealloc_trashcan_destroy(tstate);
     }
 }
 
 /*
- * gh-130706: Keep the GC/reftracer path in the non-inlined py_dealloc().
+ * gh-130706: Keep the GC/reftracer path in non-inlined helpers.
  * Inlining it makes the compiler save callee-saved registers at entry,
- * so the non-GC objects path would have unnecessary register spills.
+ * so the non-GC / leaf-container path would have unnecessary register spills.
  */
 void
 _Py_Dealloc(PyObject *op)
 {
 #if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS)
-    // gh-130706: Avoid unnecessary register spills for non-GC objects.
     PyTypeObject *type = Py_TYPE(op);
-    if (_PyRuntime.ref_tracer.tracer_func == NULL
-        && !(type->tp_flags & Py_TPFLAGS_HAVE_GC))
-    {
-        type->tp_dealloc(op);
+    if (!Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
+        if (_PyObject_HasNoCountedRefs(op) ||
+            !(type->tp_flags & Py_TPFLAGS_HAVE_GC))
+        {
+            type->tp_dealloc(op);
+            return;
+        }
+        py_dealloc_gc(op, type);
         return;
     }
 #endif
-    // GC objects (trashcan), reftracer set, or debug builds.
+    // Reftracer set or debug builds.
     py_dealloc(op);
 }
 

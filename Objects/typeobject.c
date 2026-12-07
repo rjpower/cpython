@@ -3235,6 +3235,110 @@ queue_legacy_del(PyObject *self)
     return 1;
 }
 
+static void subtype_dealloc(PyObject *self);
+
+/* Fast leaf deallocator for plain inline-values heap types whose C base is
+ * object, with no __slots__, no tp_finalize/tp_del, and standard PyObject_GC_Del
+ * tp_free.  Skips the 2x MRO walks, redundant type INCREF/DECREF, and
+ * out-of-line ClearWeakRefs/ClearManagedDict calls on the common path. */
+static void
+subtype_inline_leaf_dealloc(PyObject *self)
+{
+    PyTypeObject *type = Py_TYPE(self);
+    assert(type->tp_flags & Py_TPFLAGS_HEAPTYPE);
+    assert(type->tp_flags & Py_TPFLAGS_HAVE_GC);
+    assert(type->tp_flags & Py_TPFLAGS_INLINE_VALUES);
+    assert(type->tp_flags & Py_TPFLAGS_MANAGED_DICT);
+    assert(type->tp_finalize == NULL);
+    assert(type->tp_free == PyObject_GC_Del);
+    assert(Py_SIZE(type) == 0);
+
+    /* Legacy C extensions (e.g. _testcapi.with_tp_del) may assign tp_del
+     * directly on a ready heap type without invoking slot updates. */
+    if (Py_UNLIKELY(type->tp_del != NULL)) {
+        subtype_dealloc(self);
+        return;
+    }
+
+    _PyObject_GC_UnTrackIfTracked(self);
+
+    if (type->tp_weaklistoffset != 0) {
+        PyWeakReference **list = _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET(self);
+        if (Py_UNLIKELY(*list != NULL)) {
+            PyObject_ClearWeakRefs(self);
+        }
+    }
+
+    PyDictObject *dict = _PyObject_GetManagedDict(self);
+    if (!Py_UNLIKELY(dict != NULL)) {
+        PyDictValues *values = _PyObject_InlineValues(self);
+        if (values->valid) {
+            Py_ssize_t capacity = values->capacity;
+            PyValue *items = values->values;
+            for (Py_ssize_t i = 0; i < capacity; i++) {
+                PyValue_XCLOSE(items[i]);
+            }
+        }
+    }
+    else {
+        PyObject_ClearManagedDict(self);
+    }
+
+    PyObject_GC_Del(self);
+    _Py_DECREF_TYPE(type);
+}
+
+static inline bool
+is_subtype_dealloc(destructor dealloc)
+{
+    return dealloc == subtype_dealloc || dealloc == subtype_inline_leaf_dealloc;
+}
+
+static bool
+type_can_use_inline_leaf_dealloc(PyTypeObject *type)
+{
+#ifdef Py_GIL_DISABLED
+    (void)type;
+    return false;
+#else
+    const unsigned long req_flags = (
+        Py_TPFLAGS_HEAPTYPE |
+        Py_TPFLAGS_HAVE_GC |
+        Py_TPFLAGS_INLINE_VALUES |
+        Py_TPFLAGS_MANAGED_DICT
+    );
+    if ((type->tp_flags & req_flags) != req_flags) {
+        return false;
+    }
+    if (!is_subtype_dealloc(type->tp_dealloc)) {
+        return false;
+    }
+    if (type->tp_finalize != NULL || type->tp_del != NULL) {
+        return false;
+    }
+    if (type->tp_free != PyObject_GC_Del) {
+        return false;
+    }
+    for (PyTypeObject *base = type; base != &PyBaseObject_Type; base = base->tp_base) {
+        if (base == NULL || !is_subtype_dealloc(base->tp_dealloc) || Py_SIZE(base) != 0) {
+            return false;
+        }
+    }
+    return true;
+#endif
+}
+
+static void
+type_update_inline_leaf_dealloc(PyTypeObject *type)
+{
+    if (!is_subtype_dealloc(type->tp_dealloc)) {
+        return;
+    }
+    type->tp_dealloc = type_can_use_inline_leaf_dealloc(type)
+        ? subtype_inline_leaf_dealloc
+        : subtype_dealloc;
+}
+
 static void
 subtype_dealloc(PyObject *self)
 {
@@ -3273,7 +3377,7 @@ subtype_dealloc(PyObject *self)
 
         /* Find the nearest base with a different tp_dealloc */
         base = type;
-        while ((basedealloc = base->tp_dealloc) == subtype_dealloc) {
+        while (is_subtype_dealloc(basedealloc = base->tp_dealloc)) {
             base = base->tp_base;
             assert(base);
         }
@@ -3312,7 +3416,7 @@ subtype_dealloc(PyObject *self)
 
     /* Find the nearest base with a different tp_dealloc */
     base = type;
-    while ((/*basedealloc =*/ base->tp_dealloc) == subtype_dealloc) {
+    while (is_subtype_dealloc(/*basedealloc =*/ base->tp_dealloc)) {
         base = base->tp_base;
         assert(base);
     }
@@ -3371,7 +3475,7 @@ subtype_dealloc(PyObject *self)
     Py_INCREF(slot_type);
     type = slot_type;
     base = type;
-    while ((basedealloc = base->tp_dealloc) == subtype_dealloc) {
+    while (is_subtype_dealloc(basedealloc = base->tp_dealloc)) {
         if (Py_SIZE(base)) {
             clear_slots(base, self);
         }
@@ -8574,7 +8678,7 @@ compatible_with_tp_base(PyTypeObject *child)
     return (parent != NULL &&
             child->tp_basicsize == parent->tp_basicsize &&
             child->tp_itemsize == parent->tp_itemsize &&
-            (child->tp_dealloc == subtype_dealloc ||
+            (is_subtype_dealloc(child->tp_dealloc) ||
              child->tp_dealloc == parent->tp_dealloc));
 }
 
@@ -11093,6 +11197,7 @@ type_ready(PyTypeObject *type, int initial, int add_subclasses)
         if (type_ready_post_checks(type) < 0) {
             goto error;
         }
+        type_update_inline_leaf_dealloc(type);
 #ifdef Py_DEBUG
         check_value_invariant(type, own_value_slots);
 #endif
@@ -15167,6 +15272,9 @@ update_one_slot(PyTypeObject *type, pytype_slotdef *p, pytype_slotdef **next_p,
     *ptr = slot_value;
     if (value_ptr != NULL) {
         *value_ptr = value_side;
+    }
+    if (ptr == (void **)&type->tp_finalize) {
+        type_update_inline_leaf_dealloc(type);
     }
 #ifdef Py_DEBUG
     if (changed && row >= 0) {

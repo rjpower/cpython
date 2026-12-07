@@ -1144,7 +1144,10 @@ class PyFramePtr:
 
         obj_ptr_ptr = gdb.lookup_type("PyObject").pointer().pointer()
 
-        slots = self._gdbval["base"]
+        if any(f.name == 'slots' for f in self._gdbval.type.target().fields()):
+            slots = self._gdbval["slots"]
+        else:
+            slots = self._gdbval["base"]
 
         for i in safe_range(self.co_nlocals):
             pyop_value = PyObjectPtr.from_pyobject_ptr(slots[i])
@@ -1518,16 +1521,26 @@ class PyUnicodeObjectPtr(PyObjectPtr):
     def get_code_points(self):
         compact = self.field('_base')
         ascii = compact['_base']
-        state = ascii['state']
-        is_compact_ascii = (int(state['ascii']) and int(state['compact']))
+        if any(f.name == 'state' for f in ascii.type.fields()):
+            state = ascii['state']
+            repr_kind = int(state['kind'])
+            is_compact = int(state['compact'])
+            is_ascii = int(state['ascii'])
+        else:
+            # Under 32B _Py_COMPACT_ASCII_OBJECT, state bits are packed in ob_flags
+            # (Include/cpython/unicodeobject.h).
+            flags = int(ascii['ob_base']['ob_flags'])
+            repr_kind = (flags >> 10) & 0x7
+            is_compact = (flags >> 13) & 0x1
+            is_ascii = (flags >> 14) & 0x1
+        is_compact_ascii = (is_ascii and is_compact)
         field_length = int(ascii['length'])
         if is_compact_ascii:
             field_str = ascii.address + 1
-        elif int(state['compact']):
+        elif is_compact:
             field_str = compact.address + 1
         else:
             field_str = self.field('data')['any']
-        repr_kind = int(state['kind'])
         if repr_kind == 1:
             field_str = field_str.cast(_type_unsigned_char_ptr())
         elif repr_kind == 2:

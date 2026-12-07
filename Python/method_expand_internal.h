@@ -223,6 +223,16 @@ be_pow2_mask_slot(MJBlockEmit *be, _PyJitRef log2, _PyJitRef hash,
     return be_arith_i64(be, _PyJIT_OP_arith_And, hash, mask);
 }
 
+static inline int
+mj_has_compact_ascii_layout(void)
+{
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 /* Canonical AttrRecipe field order shared by method_expand.c and method_inline.c
  * (first 5 fields for shape/instance probes, all 6 for poly-method probes). */
 static const uint16_t _PyMethodJit_AttrRecipeFields[6] = {
@@ -263,6 +273,43 @@ extern void _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr,
                                       int64_t byte_off, _PyJitRef val);
 extern int _PyMethodJit_BeEmitFinalizerDrainCheck(MJBlockEmit *be, uint32_t ret_w);
 
+/* Isolate _Py_COMPACT_ASCII_OBJECT layout check behind inline helpers. */
+static inline int
+be_guard_compact_ascii(MJBlockEmit *be, _PyJitRef str_obj, int32_t fail_bid)
+{
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    _PyJitRef flags = _PyMethodJit_BeLoadU16At(
+        be, str_obj, (int64_t)offsetof(PyASCIIObject, ob_base.ob_flags));
+    _PyJitRef want = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_I64, (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+    _PyJitRef masked = be_arith_i64(be, _PyJIT_OP_arith_And, flags, want);
+    return be_guard_cmp(be, _PyJIT_OP_arith_Eq, masked, want, fail_bid);
+#else
+    (void)be; (void)str_obj; (void)fail_bid;
+    return -1;
+#endif
+}
+
+static inline int
+be_guard_both_compact_ascii(MJBlockEmit *be, _PyJitRef s1, _PyJitRef s2,
+                            int32_t fail_bid)
+{
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    _PyJitRef f1 = _PyMethodJit_BeLoadU16At(
+        be, s1, (int64_t)offsetof(PyASCIIObject, ob_base.ob_flags));
+    _PyJitRef f2 = _PyMethodJit_BeLoadU16At(
+        be, s2, (int64_t)offsetof(PyASCIIObject, ob_base.ob_flags));
+    _PyJitRef both = be_arith_i64(be, _PyJIT_OP_arith_And, f1, f2);
+    _PyJitRef want = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_I64, (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+    _PyJitRef masked = be_arith_i64(be, _PyJIT_OP_arith_And, both, want);
+    return be_guard_cmp(be, _PyJIT_OP_arith_Eq, masked, want, fail_bid);
+#else
+    (void)be; (void)s1; (void)s2; (void)fail_bid;
+    return -1;
+#endif
+}
+
 /* ---- Python/method_special.c: hand-lowered MJSpecialHandler arms ------- */
 extern int _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w,
                                       MJSpecialHandler kind);
@@ -299,6 +346,19 @@ extern int _PyMethodJit_TryInlineCheckPredicate(MJMethod *m, uint32_t w,
                                                 MJBlockEmit *be, uint16_t op,
                                                 const _PyJitRef *args,
                                                 int nargs);
+extern _PyJitRef _PyMethodJit_EmitInlineAsciiChar(MJBlockEmit *be,
+                                                  _PyJitRef str_v,
+                                                  _PyJitRef idx_v);
+extern int _PyMethodJit_EmitInlineUnicodeAsciiChar(MJMethod *m, uint32_t w,
+                                                   MJBlockEmit *be,
+                                                   const _PyJitRef *args,
+                                                   int16_t res_slot,
+                                                   int32_t cont_bid);
+extern int _PyMethodJit_EmitInlineEqualStrings(MJMethod *m, uint32_t w,
+                                               MJBlockEmit *be,
+                                               const _PyJitRef *args,
+                                               int is_eq, int16_t res_slot,
+                                               int32_t cont_bid);
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);

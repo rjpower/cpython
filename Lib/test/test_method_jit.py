@@ -3520,6 +3520,91 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_str_equal_and_getitem_inlined(self):
+        # Verify inline short ASCII EqualStrings (Compare.Str + TestBranch.Str)
+        # and inline 1-char ASCII GetItem.Str (GetItem.Ascii + UnicodeAsciiChar)
+        # across 1-char, empty, constant, dynamic, hashed/unhashed, non-ASCII,
+        # negative/out-of-bounds indices, and str subclasses.
+        out = run_m8("""
+            import _testinternalcapi as capi
+
+            class SubStr(str):
+                pass
+
+            def eq_const(s):
+                a = (s == "x")
+                b = (s != "x")
+                c = 1 if s == "SELECT" else 0
+                d = 1 if s != "" else 0
+                return (a, b, c, d)
+
+            def eq_dyn(a, b):
+                r1 = (a == b)
+                r2 = (a != b)
+                r3 = 1 if a == b else 0
+                r4 = 1 if a != b else 0
+                return (r1, r2, r3, r4)
+
+            def char_at(s, i):
+                return s[i]
+
+            capi.set_jit_warmup(16)
+            for _ in range(40):
+                assert eq_const("x") == (True, False, 0, 1)
+                assert eq_const("y") == (False, True, 0, 1)
+                assert eq_const("SELECT") == (False, True, 1, 1)
+                assert eq_const("") == (False, True, 0, 0)
+                assert eq_dyn("abc", "abc") == (True, False, 1, 0)
+                assert eq_dyn("abc", "abd") == (False, True, 0, 1)
+                assert char_at("abcdef", 0) == "a"
+                assert char_at("abcdef", 5) == "f"
+
+            for fn in (eq_const, eq_dyn, char_at):
+                assert capi.jit_unit(fn.__code__) is not None
+
+            # Dynamic non-interned strings (same & different, hashed & unhashed)
+            s_sel = "".join(["SEL", "ECT"])
+            s_sel2 = "".join(["SEL", "ECX"])
+            assert eq_const(s_sel) == (False, True, 1, 1)
+            assert eq_const(s_sel2) == (False, True, 0, 1)
+            assert eq_dyn(s_sel, "SELECT") == (True, False, 1, 0)
+            assert eq_dyn(s_sel, s_sel2) == (False, True, 0, 1)
+            # Hash both and compare again (exercises cached-hash mismatch path)
+            hash(s_sel)
+            hash(s_sel2)
+            assert eq_dyn(s_sel, s_sel2) == (False, True, 0, 1)
+            assert eq_const(s_sel2) == (False, True, 0, 1)
+            assert eq_dyn("", "") == (True, False, 1, 0)
+            assert eq_dyn("a", "a") == (True, False, 1, 0)
+            assert eq_dyn("a", "b") == (False, True, 0, 1)
+
+            # Non-ASCII strings (Latin-1 / UCS-2 / UCS-4)
+            u1 = "caf\u00e9"
+            u2 = "".join(["caf", "\u00e9"])
+            u3 = "caf\u00e8"
+            assert eq_dyn(u1, u2) == (True, False, 1, 0)
+            assert eq_dyn(u1, u3) == (False, True, 0, 1)
+            assert eq_const("\u00e9") == (False, True, 0, 1)
+            assert char_at(u1, 0) == "c"
+            assert char_at(u1, 3) == "\u00e9"
+            assert char_at("\U0001f600a", 1) == "a"
+            assert char_at("\U0001f600a", 0) == "\U0001f600"
+
+            # Negative index, out-of-bounds IndexError, and str subclass
+            assert char_at("hello", -1) == "o"
+            assert char_at("hello", -5) == "h"
+            assert char_at(SubStr("xyz"), 1) == "y"
+            assert eq_dyn(SubStr("abc"), "abc") == (True, False, 1, 0)
+            for bad_idx in (5, -6, 100):
+                try:
+                    char_at("hello", bad_idx)
+                    assert False, f"expected IndexError for {bad_idx}"
+                except IndexError:
+                    pass
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

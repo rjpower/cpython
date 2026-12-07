@@ -300,11 +300,13 @@ wc_split_block(WordCtx *wc, MJBlockEmit *be)
 static void
 wc_continue_in_block(WordCtx *wc, MJBlockEmit *be, int32_t cont_bid)
 {
-    if (be->ebb != NULL) {
-        be->ebb->had_effect = 1;
-    }
+    MJEbbState *ebb = be->ebb;
     MJFramePhase phase = be->frame_phase;
-    _PyMethodJit_BeInit(be, wc->m, cont_bid, wc->w, phase, NULL);
+    assert(ebb == NULL || ebb->baked_cold_bid < 0);
+    _PyMethodJit_BeInit(be, wc->m, cont_bid, wc->w, phase, ebb);
+    if (ebb != NULL) {
+        ebb->had_effect = 1;
+    }
     for (int v = 0; v < wc->tpl->nvalues; v++) {
         wc->cur_val[v] = _PyJIT_NO_REF;
     }
@@ -907,6 +909,67 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
 }
 
 static int
+wc_try_inline_str_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
+                     const _PyJitRef *args, int n)
+{
+    if (wc->force_cold || !mj_has_compact_ascii_layout() ||
+        op->dst == _PyTRACE_TPL_NO_VALUE) {
+        return 0;
+    }
+    if (op->op == _PyJIT_OP_obj_AsciiChar && n == 2) {
+        _PyJitRef res = _PyMethodJit_EmitInlineAsciiChar(be, args[0], args[1]);
+        wc_def_val(wc, be, op->dst, res);
+        return wc->m->failed ? -1 : 1;
+    }
+    if (be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+        return 0;
+    }
+    if (op->op == _PyJIT_OP_obj_UnicodeAsciiChar && n == 2) {
+        int16_t res_slot = wc->val_slot[op->dst] >= 0
+            ? wc->val_slot[op->dst] : alloc_tpl_slot(wc);
+        int32_t cont_bid = wc_split_block(wc, be);
+        if (cont_bid < 0) {
+            return -1;
+        }
+        int rc = _PyMethodJit_EmitInlineUnicodeAsciiChar(
+            wc->m, wc->w, be, args, res_slot, cont_bid);
+        if (rc <= 0) {
+            return rc;
+        }
+        wc_continue_in_block(wc, be, cont_bid);
+        wc_def_val(wc, be, op->dst,
+                   _PyMethodJit_BeLoadTpl(be, (uint16_t)res_slot, _PyJIT_REP_WORD));
+        return wc->m->failed ? -1 : 1;
+    }
+    if (op->op == _PyJIT_OP_obj_EqualStrings && n == 3) {
+        const _PyJitIR *ir = be_block(be)->ir;
+        if (args[0] >= ir->nins || ir->ins[args[0]].op != _PyJIT_OP_trace_Const) {
+            return 0;
+        }
+        int64_t rel = ir->ins[args[0]].imm;
+        if (rel != ROP_RELATION_EQ && rel != ROP_RELATION_NE) {
+            return 0;
+        }
+        int16_t res_slot = wc->val_slot[op->dst] >= 0
+            ? wc->val_slot[op->dst] : alloc_tpl_slot(wc);
+        int32_t cont_bid = wc_split_block(wc, be);
+        if (cont_bid < 0) {
+            return -1;
+        }
+        int rc = _PyMethodJit_EmitInlineEqualStrings(
+            wc->m, wc->w, be, args, rel == ROP_RELATION_EQ, res_slot, cont_bid);
+        if (rc <= 0) {
+            return rc;
+        }
+        wc_continue_in_block(wc, be, cont_bid);
+        wc_def_val(wc, be, op->dst,
+                   _PyMethodJit_BeLoadTpl(be, (uint16_t)res_slot, _PyJIT_REP_BOOL));
+        return wc->m->failed ? -1 : 1;
+    }
+    return 0;
+}
+
+static int
 wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
              const _PyTraceTplOp *next_op)
 {
@@ -1041,6 +1104,10 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             wc_def_val(wc, be, op->dst, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1));
             return wc->m->failed ? -1 : 1;  /* consumed following CHECK */
         }
+    }
+    int str_rc = wc_try_inline_str_op(wc, be, op, args, n);
+    if (str_rc != 0) {
+        return str_rc < 0 ? -1 : 0;
     }
 
     uint8_t rep;
@@ -2604,9 +2671,10 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         case 0: {
             uint32_t next_w = w + wc->wlen;
             if (bi == 0 && ebb_be != NULL && ebb_next_w != UINT32_MAX &&
-                next_w == ebb_next_w && be->bid == ebb_be->bid) {
-                /* Straight-line EBB continuation: leave ebb_bid open for the
-                 * next planned word (zero clobber). */
+                next_w == ebb_next_w && !be_block(be)->is_cold) {
+                /* Straight-line EBB continuation: leave be->bid open for the
+                 * next planned word (even if wc_continue_in_block advanced
+                 * be->bid to a fresh hot continuation block). */
                 *ebb_continued = 1;
                 return 0;
             }

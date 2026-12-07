@@ -14,8 +14,10 @@ last round's directory.
 | --- | --- |
 | Docs checkout (this one) | `/home/power/code/cpython/.worktrees/python-jit`, branch `weaver/python-jit`, directory `pyjit/` |
 | Runtime source, integration | `BASE/worktrees/tj95`, branch `pyjit/tj95`, at the golden `b4b765622bc` |
-| Golden branch | `pyjit/golden`; tags `pyjit-golden-*`, latest `pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene` (promoted via standalone `pyjit/tools/promote.py`) |
+| Golden branch | `pyjit/golden`; tags `pyjit-golden-*`, latest `pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`. **Autonomous grind policy: local-only** (`git branch -f pyjit/golden HEAD` + local `git tag`; do **not** run `promote.py` or `git push` until re-enabled) |
 | Coding & architectural rubric | [design/coding-guide.md](design/coding-guide.md) (mandatory rules for target isolation, single-owner config/logging/policy/planner, `#ifdef` boundaries, pit-of-success builders) |
+| Lint catalog & static checker | [lint/catalog.yaml](lint/catalog.yaml) (14 `pj-*` rules across `interfaces`/`meta`/`complexity`) and [tools/lint_static.py](tools/lint_static.py) (`<2s` deterministic checks against `BASE/worktrees/tj95`) |
+| Stage 6 16-app baseline archive | [results/stage6_16app_baseline/](results/stage6_16app_baseline/cross_app_2x_amdahl_report.md) (`cross_app_2x_amdahl_report.md` + compact JSON profiles) |
 | Builds of the integration | `BASE/tj95-{release,assert,clang}` |
 | Frozen golden builds | `BASE/tj95f96g-release` (`62833e39b71`), `BASE/tj95s96g-release` (`412063ffe16`), `BASE/tj95hoist95g-release` (`1de3e678f2c`), `BASE/tj95see95g-release` (`40a050776ab`), `BASE/tj94-{release,assert,clang}` (`da295629781`; `mkbuild.sh` copies its builds from these) |
 | Timing control | `BASE/golden87-{release,assert,debug}` at `684a98eb30e`; never rebuild |
@@ -41,7 +43,8 @@ edit the names.
 | `E59/rir90/lower_all.py` | Lowers every code object under the verifier |
 | `T/int/run-full.sh LABEL UNIT ROLE:MODE...` | Local full suites, for example `release:on assert:always`. Slow modules go first (`E59/jit88/int/slow-first.txt`). Output is `T/int/full-LABEL/rc.txt`. Prefer `iris-forge` below for large-scale sweeps when the cluster is up |
 | `pyjit/tools/forge.py` | Default PyJIT wrapper around `iris-forge` (`~/code/cpython-forge`, Marin Iris `cw-rno2a`, S3 source/build/sccache cache) and local builds. Defaults to `--workers 32`, `--repo-root BASE/worktrees/tj95`, `--configure-flag=--with-shapes --configure-flag=--with-mimalloc`, `--no-live-logs`, and omits the 4 container-broken tests (`test_socket`, `test_c_stack_unwind`, `test.test_multiprocessing_forkserver.test_misc`, `test_httplib`) on full `regrtest` suites by passing the filtered `Lib/test` list (never pass `--test-arg -x` or rely on `--ignore`, which breaks batches / exits 4). Supports `--build-type`, `--matrix all` (`release,asserts,clang,clang-asserts`), `--env`, `--rerun-failed`, `--include-container-tests`, `--dry-run`, passthrough subcommands (`status`, `results`, `build-log`), and `--local-build release\|assert\|clang` (use `--local-build release --only-container-excluded` to verify the 4 omitted tests locally in ~35s). For raw `exec`/`bench`/`profile` sweeps, pass `--runner` or use `iris-forge` directly; native `perf` counters still run locally |
-| `pyjit/tools/promote.py` | Default HTTPS push & golden-promotion script (uses `!gh auth git-credential`; replaces all ad-hoc `git push` commands). Golden promote: `python3 pyjit/tools/promote.py <label> -m "<msg>" [--dry-run]`. Branch push only (no golden/tag changes): `python3 pyjit/tools/promote.py --push-only --repo runtime\|docs\|<path> [--branch <name>] [--allow-dirty] [--dry-run]` (`--push` / `push` aliases also supported) |
+| `pyjit/tools/lint_static.py` | Fast (`<2s`) mechanical static lint checks (`--repo`, `--json`, `--strict`) paired with [lint/catalog.yaml](lint/catalog.yaml). Run in Phase 1 (`reflect & analyze`) and Phase 2 (`cleanup`) of the 4-phase loop |
+| `pyjit/tools/promote.py` | HTTPS push & golden-promotion script (**DISABLED during the autonomous Stage 7+ grind — do not run `promote.py` or `git push` until re-enabled**; use local `git branch -f pyjit/golden HEAD` + local `git tag pyjit-golden-DATE-NAME` instead) |
 | `T/ho/run.py`, `T/ho/time-ho.sh` | Runs the 16 real-world pyperformance apps (now part of the unified 45-benchmark target suite); pass `--only nbody ...` or use the 8-benchmark fast iteration core (`nbody`, `richards`, `deltablue`, `generators`, `mako`, `sqlalchemy_declarative`, `hexiom`, `dulwich_log`) |
 | `T/int/trace-census.py BUILD LABEL` | Which loops compile, which are refused and why |
 | `T/int/instr-loop.sh`, `T/int/join-counts*.sh` | Instruction counts per loop and the join's census |
@@ -86,10 +89,9 @@ timing runs. Do not run more than three smoke runs at once.
 - `PYTHON_FOR_REGEN` in a copied build's Makefile must be
   `uv run --no-project python -B`; `mkbuild.sh` sets it.
 - Do not run the host parser or generator suites under the debug interpreter.
-- Push over HTTPS via `pyjit/tools/promote.py` rather than ad-hoc `git push`
-  commands (the SSH agent stops accepting keys mid-round):
-  `python3 pyjit/tools/promote.py --push-only --repo runtime` (for `pyjit/tj95`),
-  `python3 pyjit/tools/promote.py --push-only --repo docs` (for `weaver/python-jit`),
-  or `python3 pyjit/tools/promote.py <label> -m "<msg>"` for golden promotion.
+- **Local-only golden tagging during the autonomous grind**: keep all commits,
+  `pyjit/golden` fast-forwards (`git branch -f pyjit/golden HEAD`), and
+  `pyjit-golden-*` tags strictly local. Do **not** run `pyjit/tools/promote.py`
+  or `git push` until remote promotion is explicitly re-enabled.
 - Commits go to this checkout from the integrator only; units leave edits in
   place. Never amend or rebase a pushed commit.

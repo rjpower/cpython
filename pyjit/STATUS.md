@@ -9,9 +9,10 @@ per-site Method-JIT dispatch & cross-block register carry, lowered
 `Binary/Add/Unpack.Generic` + `PolyInstance`/`PointerSlot`, 2-way 64B L1
 megamorphic attr-handler cache, Trace extern return facts + read-only RC
 cancellation + `raytrace` cure + direct Trace→Method exit stubs; **`0.818×`
-(−18.2% / 1.22×)** on real-world apps & **`0.525×` (1.90× faster; `0.623×` /
-1.61× excl. `unpack_sequence`)** on 29 kernels vs upstream CPython; **3,004/3,004**
-forge green).
+(−18.2% / 1.22×)** on the 8 core apps, **`0.906×` (−9.4% / 1.10×; `0.895×` vs
+`golden87`)** across the full 14/16-app real-world suite, & **`0.525×` (1.90×
+faster; `0.623×` / 1.61× excl. `unpack_sequence`)** on 29 kernels vs upstream
+CPython; **3,004/3,004** forge green).
 It fast-forwards from stage6-1-2-method-jit-mega-attr (`528c3282a03`, tag
 `pyjit-golden-20261206-stage6-1-2-method-jit-mega-attr`),
 stage6-0-hygiene-rop-predicates (`6c32aea0e25`, tag
@@ -45,6 +46,7 @@ tags (`pyjit-golden-*`).
   - **Stage 6.3 (`b4b765622bc`)**: Canonical `.rop` direct `METH_VALUE` C-calls (`call.CValue0..4` → 5-byte `call rel32` / `call rax` via shared `_PyJitCodegen_CallCValue`) + immutable `init`-field hoisting (`mako` wrappers `4.65% → 0.00%`); extern return facts (`tomli` `parse_basic_str:10` −20.3% code, `tomli` +10.5%), read-only `own.Dup`+`Close` cancellation (`deltablue` −26.9% trace code), single-owner peel/profitability gates curing `raytrace` (`190 KB → 7.6 KB`, `on/off` `1.070× → 0.973×`), and direct Trace→Method loop-exit stubs (`_PyTraceTarget_LinkMethodExit`).
   - **Stage 6 Final Benchmarks (CPU 15, `tj95-release`, interleaved rounds)**:
     - **8 Real-World Apps**: **`0.818×` (−18.2% / 1.22×)** vs upstream CPython (7 apps: `tomli_loads` 0.605×, `mako` 0.637×, `hexiom` 0.734×, `html5lib` 0.867×, `django_template` 0.930×), **`0.853×` (−14.7%)** vs `golden87-release` (beats `golden87` on 7/8 apps), **`0.946×` (−5.4%)** vs Stage 5 (all 8/8 apps faster), **`0.822×` (−17.8%)** vs Track 0; Method JIT alone (`TRACE=off`) is **`0.840×` (−16.0%)** vs upstream CPython.
+    - **Full 16 Real-World Apps Baseline** ([results/stage6_16app_baseline/cross_app_2x_amdahl_report.md](results/stage6_16app_baseline/cross_app_2x_amdahl_report.md)): **`0.906×` (1.10× faster)** across all 14 upstream-comparable real-world apps (`0.818×` on 8 core apps, `1.003×` on the other 8 apps), **`0.895×`** vs `golden87` across all 16 apps, and **`0.993×`** Trace `on/off`. Across 10 diverse apps (`perf record`), Method JIT is **19.6%** of cycles vs Trace JIT **3.2%**, and the irreducible C-kernel floor is only **9.9%** (`90.1%` addressable).
     - **29 Canonical Kernels**: **`0.525×` (1.90× faster; `0.623×` / 1.61× excl. `unpack_sequence`)** vs upstream CPython, **`0.597×` (`0.712×` excl. `unpack_sequence`)** vs `golden87`, **`0.938×` (−6.2%)** vs Stage 5 (28 kernels; `raytrace` −13.4%, `deltablue` −12.6%, `richards` −10.8%, `go` −10.3%).
     - **Post-Stage-6 `perf record` (6 real apps)**: All 5 targeted C-call wrapper/predicate symbols eliminated to `0.00%–0.01%`; `Calls` dropped `16.1% → 14.0%` (`mako` `12.4% → 7.0%`); `_PyType_LookupValueAndVersion` −33%, `unicodekeys_lookup_unicode` −12%, `ir_tail_*` −9.5%.
   - **Qualification (`b4b765622bc`)**: **0 JIT warnings**; `forge.py --matrix all` **3,004/3,004 (`751/751` × 4 builds: `release`, `asserts`, `clang`, `clang-asserts`, 0 failures)**.
@@ -314,11 +316,11 @@ placement (relink with padding) before blaming code.
 
 ## Known gaps
 
-- **Loopless / flat OOP code (`1.066x` on vs `golden87` across the 16 apps)**:
-  copy-and-patch stencils average 239–281 B/word and degrade iTLB/L1i/branches
-  on flat OOP apps (`dulwich_log`, `argparse_many_optionals`, `html5lib`,
-  `sympy_expand`, `sqlalchemy_declarative`, `docutils`), while loop-only
-  tracing misses acyclic ORM/parser call trees.
+- **Broad 16-app gap vs 2× target (`0.906×` vs upstream; 6/14 apps still slower than upstream CPython)**:
+  - **99.1% of Python calls are not inlined** (`23 / 2,644` sites across 6 apps) because `method_inline.c` cannot lazily materialize virtual callee frames on side effects/exceptions, paying scalar zeroing loops (`PushFrameUnchecked`) and NULL-scanning loops (`RetireFixed`).
+  - **No Tier-2 CFG optimizer in Method JIT**: `GlobalRead` emits ~35 insns / ~150 B of dict-version pointer chasing, `24.8%` of JIT-M cycles shuffle frame slots/spills (with hundreds of duplicate zero stores), `8.4%` is unelided inline RC, eager `instr_ptr` stores bloat hot code to `35–65 KB`/fn (`docutils` 4.5 MB), causing 4×–22× worse iTLB MPKI and lower IPC on 7/7 apps.
+  - **Object alloc/dealloc/GC churn (`15.5%`)**, **avoidable container/VM helpers (`17.6%`)**, and **megamorphic attr (`7.0%`)** (`generic_getattr_value` is #1 non-JIT symbol and still carries a stack canary).
+- **Stage 6 static lint baseline (`python3 pyjit/tools/lint_static.py`)**: 61 mechanical hits (`pj-raw-x64-outside-asm=0`, `pj-target-leak=0`, `pj-consumer-policy-in-shared=11`, `pj-missing-fast-path-debug-parity=2`, `pj-rop-init-drift=7`, `pj-overloaded-function=12`, `pj-shotgun-op-enum=29`). Tracked for Phase 2 cleanup passes against [lint/catalog.yaml](lint/catalog.yaml).
 - **Minor trace-linking follow-ups**: `trace.Link` still jumps to peeled
   `root->entry` instead of a steady-state post-peel entry, and virtual-frame
   side exits (`info->frames[i].exec != NULL`) don't fast-link yet.
@@ -335,34 +337,55 @@ placement (relink with padding) before blaming code.
 
 ## Next steps
 
-Stage 6 (Phases 6.0, 6.1, 6.2, and 6.3) is complete and promoted to
-`pyjit/golden` (`b4b765622bc`, tag
-`pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`). Post-Stage-6
-`perf record` attribution exposes the next tier of levers (**Stage 6.4 / Stage 7**):
+Stage 6 (`b4b765622bc`, `3,004/3,004` forge green) is complete. **Stage 7+
+targets `0.50×` (`2.00×` faster than upstream CPython) across the full 16-app
+real-world suite** (from `0.906×` / 14 comparable apps; irreducible C-kernel
+floor `9.9%`, `90.1%` addressable — full Amdahl breakdown archived in
+[results/stage6_16app_baseline/cross_app_2x_amdahl_report.md](results/stage6_16app_baseline/cross_app_2x_amdahl_report.md)).
 
-1. **Object Alloc / Dealloc / GC Churn (`6.35%` across all 6 apps)**:
-   `mi_free_ex` (1.11%), `_PyObject_MiMalloc` (1.02%), `mi_heap_malloc` (0.94%),
-   `tuple_dealloc` (0.90%), `py_dealloc` (0.89%), `_Py_Dealloc` (0.87%),
-   `PyObject_GC_UnTrack` (0.62%) — fast-path `py_dealloc`/`tuple_dealloc`
-   (skipping C-stack margin & GC untrack for small non-cyclic tuples) and
-   return-tuple sinking across inlined callees.
-2. **Inline Megamorphic Attr Probe & Zero-RC Numeric Fields (`3.26%`)**:
-   `generic_getattr_value` (1.57%) + `unicodekeys_lookup_unicode` (1.18%) +
-   `_PyType_LookupValueAndVersion` (0.51%) — inline the L1 megamorphic probe in
-   JIT IR (no C call, no trace vframe materialization) and add
-   `_PyShape.uncounted_mask` to elide refcounts on numeric fields.
-3. **Remaining C-Call / Frame / Generator Bridge (`2.47%` + `3.82%` `ir_tail_*`)**:
-   `_PyRop_CallNative` (0.68%), `_PyRop_RetireFixed` (0.66%), `call_bind_simple`
-   (0.58%), `_PyEval_VectorValue` (0.55%), generator yield/return lowering, and
-   revisiting `sympy`'s `Basic.compare` `_PyJIT_MAX_MISS_RECOMPILES` cap.
-4. **Hot Container & String Primitives (`tomli_loads`)**: `set_lookkey` (5.51%
-   in `tomli`) + `_PyValue_Hash` (2.84% in `tomli`) — constant 1-char ASCII
-   `frozenset` 128-bit bitmap and UCS-4 `_PyRop_UnicodeAsciiChar` fast path.
-5. **Large-App L1-icache (`8.45–8.94` MPKI on `sqlalchemy`, `dulwich`)**:
-   cross-block Method-JIT regalloc and cold-path arena separation.
+### The 6 General Levers (Stage 7+)
 
-Deferred by decision: `F8B` forced contiguous call windows in `regcfg` (register
-IR already reads locals directly from frame homes into `callee->slots[]` without
-double-copying; `C10`'s unrolled native call fast path captures the clean win),
-F7 step 7 (`frame->resume` live code addresses), extension ports (until the API
-settles), and interpreter placement-driven timing outliers.
+1. **Optimizing Tier-2 Method JIT (CFG SSA + Code Size, `−9.5%`)**:
+   dict-watchpoint baked `GlobalRead` (35 insns → 1 `movabs`), baked `_PyFb*`
+   immediates with deopt, cross-block regalloc & borrowed-RC elision, cold
+   PC→word side-table `instr_ptr`, dead zero-store DCE, and hot/cold arena
+   splitting to recover L1i/iTLB IPC.
+2. **Real Method-JIT Inlining & Zero-Overhead Call/Frame ABI (`−8.8%`)**:
+   side-effect-capable inliner with lazy `vframe` materialization (`0.9%` →
+   `40%+` of PyCalls, including `PolyExact`/`Call.Init`/defaults), live-slot /
+   SIMD frame init & retire killing scalar zero/NULL loops, and native
+   generator yield/resume lowering (`ir_tail_*` `4.76%` → `<1%`).
+3. **Inline Containers, Dict/Set, Strings & O(1) `isinstance` (`−7.6%`)**:
+   inline exact-`str`/`int` dict probe, HotSpot/V8 primary-supers O(1)
+   `isinstance` display, inline ASCII str / 128-bit bitmap-set / list / deque
+   ops, and shape-typed container specialization.
+4. **Allocation Sinking, Lazy GC-Track & Fast Alloc/Dealloc (`−6.4%`)**:
+   escape analysis + scalar replacement for short-lived tuples/iters/methods/
+   lists (unlocked by Lever 2 inlining), skip GC-track/untrack on atomic-element
+   tuples/lists (`−1.11%` + fewer GC cycles), inline bump/freelist fast path,
+   and leaf `py_dealloc` skipping C-stack margin/trashcan checks.
+5. **Inline Megamorphic Attr + Shape/Property Specialization (`−4.2%`)**:
+   inline L1 megamorphic cache probe in JIT IR (no C call, no stack canary, no
+   vframe flush), shape-based inline instance storage + `_PyShape.uncounted_mask`
+   zero-RC numeric fields, and inline `type_getattro` / `@property`.
+6. **Two-Tier Compilation Hygiene (`−3.2%`)**:
+   compact Tier-1 baseline + profile-guided Tier-2 CFG optimizer only on top hot
+   call trees (eliminating multi-MB bloat and Trace-JIT thrash on `docutils` /
+   `argparse`).
+
+### Execution Cadence & Policies
+
+- **Recurring 4-phase improvement loop**: `reflect & analyze → cleanup →
+  speedup → commit`, using [lint/catalog.yaml](lint/catalog.yaml) and
+  [tools/lint_static.py](tools/lint_static.py) on every cycle.
+- **Explicitly skipped right now**: introducing a separate **LIR** tier and
+  **inline short strings** (stay focused on the 6 general levers above).
+- **Local-only golden tagging**: during the autonomous grind, advance
+  `pyjit/golden` locally only (`git branch -f pyjit/golden HEAD` + local
+  `git tag pyjit-golden-DATE-NAME`); do **not** run `promote.py` or `git push`
+  until re-enabled.
+
+Deferred by decision: separate LIR tier, inline short strings, `F8B` forced
+contiguous call windows in `regcfg`, F7 step 7 (`frame->resume` live code
+addresses), extension ports (until the API settles), and interpreter
+placement-driven timing outliers.

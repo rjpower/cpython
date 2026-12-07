@@ -13,6 +13,27 @@ errors. Hard crashes from ordinary code, even only under out-of-memory, are
 recorded and scheduled for a fix. Crashes reachable only from hand-crafted code
 objects or `.pyc` files are not must-fix.
 
+## The recurring 4-phase improvement loop (Stage 7+)
+
+Stage 7+ advances toward `0.50×` across the 16-app real-world suite in
+repeating 4-phase iterations:
+
+1. **Reflect & analyze.** Profile the 16-app suite (`perf record`/`perf stat`,
+   live JIT assembly, DWARF callgraphs, archived baselines under
+   [results/stage6_16app_baseline/](results/stage6_16app_baseline/cross_app_2x_amdahl_report.md))
+   and run `python3 pyjit/tools/lint_static.py` plus review lanes from
+   [lint/catalog.yaml](lint/catalog.yaml) (`interfaces`, `meta`, `complexity`,
+   `confidence_floor: 0.75`).
+2. **Cleanup.** Pay down high-signal architectural/lint findings (following
+   [design/coding-guide.md](design/coding-guide.md)) and prune stale merged
+   worktrees/scratch builds before stacking new compiler complexity.
+3. **Speedup.** Land focused units across the 6 general levers (skipping LIR and
+   inline short strings for now), iterating on the 8-benchmark core and
+   verifying on the full 16-app + 29-kernel suites.
+4. **Commit.** Run full 4-build qualification (`forge.py --matrix all` + local
+   container-excluded checks), update [STATUS](STATUS.md) and archived results,
+   and tag the golden **locally only** during the autonomous grind.
+
 ## A round
 
 A round has a plan with stages. Each stage is a set of units, ordered so that
@@ -50,8 +71,11 @@ goes to the user for review before work starts.
    `run-full.sh` on split CPUs if the cluster is unavailable. Every run passes
    `--timeout` / `--test-timeout` (release/assert 1200 s, debug 3600 s). Debug
    builds serve diagnosis and refleak runs.
-6. **Promotion.** The user selects the golden. `pyjit/golden` moves by
-   fast-forward and a tag `pyjit-golden-DATE-NAME`.
+6. **Promotion.** During the autonomous Stage 7+ grind, golden promotion is
+   **local-only**: fast-forward `pyjit/golden` (`git branch -f pyjit/golden
+   HEAD`) and create a local tag `pyjit-golden-DATE-NAME`. Do **not** run
+   `pyjit/tools/promote.py` or `git push` until remote promotion is explicitly
+   re-enabled.
 7. **Readout.** Each stage ends with a one-page readout (what landed, numbers,
    correctness, assessment, process, next). Whole-project reviews run in the
    background and feed the plan.
@@ -67,8 +91,9 @@ goes to the user for review before work starts.
   deltas.
 - Give each declared handler, stub and extern an explicit contract that the
   generator verifies and never infers.
-- Do not amend or rebase pushed commits; the integrator pushes on a schedule.
-  Fixes are new commits. No co-author trailers.
+- Do not amend or rebase pushed commits. During the autonomous grind keep all
+  commits and golden tags strictly local (no `promote.py`, no `git push`). Fixes
+  are new commits. No co-author trailers.
 - Test hangs are bounded: every regrtest run passes `--timeout`.
 - Assert-build sweeps use release with `-O3 -g --with-assertions`.
 - If a review tool fails, run one review by another reviewer; do not reword the

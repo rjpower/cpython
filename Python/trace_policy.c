@@ -241,15 +241,19 @@ _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
 /* Single-root L1i / spill / unelided-frame profitability gate (default mode
  * only): reject a compiled root trace when:
  *   1. its machine code alone exceeds 36 KiB (past L1i),
- *   2. its loop body materializes >= 4 real frames (Push + Flush + RetireFixed)
+ *   2. its loop body materializes >= 3 real frames (Push + Flush + RetireFixed)
  *      with > 16 KiB of code (paying full frame push/retire + L1i pressure
- *      instead of Method JIT's compact shared code), or
- *   3. its spill frame is heavy (>= 48 spill slots = 384 B) inside a loop that
+ *      instead of Method JIT's compact shared code),
+ *   3. its loop body contains opaque residual Python calls with > 20 KiB of
+ *      code (oversized residual-call root paying L1i pressure without
+ *      pure-loop benefit), or
+ *   4. its spill frame is heavy (>= 48 spill slots = 384 B) inside a loop that
  *      also pays opaque Python calls or >= 2 materialized real frames. */
 #define _PyTRACE_MAX_ROOT_CODE_LEN 36864u
 #define _PyTRACE_HEAVY_SPILLS 48u
 #define _PyTRACE_MAX_REAL_FRAMES 3u
 #define _PyTRACE_REAL_FRAME_CODE_LEN 16384u
+#define _PyTRACE_RESIDUAL_CALL_CODE_LEN 20480u
 
 int
 _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
@@ -286,6 +290,10 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
         }
         if (real_frames >= _PyTRACE_MAX_REAL_FRAMES &&
             trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN) {
+            return 0;
+        }
+        if (python_calls > 0 &&
+            trace->code_len > _PyTRACE_RESIDUAL_CALL_CODE_LEN) {
             return 0;
         }
         if (trace->nspills >= _PyTRACE_HEAVY_SPILLS &&

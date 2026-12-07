@@ -359,6 +359,15 @@ extern int _PyMethodJit_EmitInlineEqualStrings(MJMethod *m, uint32_t w,
                                                const _PyJitRef *args,
                                                int is_eq, int16_t res_slot,
                                                int32_t cont_bid);
+extern int _PyMethodJit_TryInlineGetMethodL1(MJMethod *m, uint32_t w,
+                                             uint16_t *next_slot,
+                                             MJBlockEmit *be,
+                                             const _PyJitRef *args,
+                                             const _PyFbHeader *fh,
+                                             int32_t ok_bid, int16_t ok_pslot,
+                                             int16_t ok_sslot, int32_t err_bid,
+                                             int16_t err_pslot,
+                                             int16_t err_sslot);
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);

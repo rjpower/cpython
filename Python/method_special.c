@@ -2972,6 +2972,108 @@ _PyMethodJit_EmitInlineEqualStrings(MJMethod *m, uint32_t w, MJBlockEmit *be,
     return m->failed ? -1 : 1;
 }
 
+static int
+type_name_has_no_meta_data_descr(PyObject *name)
+{
+    PyObject *meta_attr = _PyType_LookupRef(&PyType_Type, name);
+    if (meta_attr == NULL) {
+        return 1;
+    }
+    PyTypeObject *mtp = Py_TYPE(meta_attr);
+    int ok = (mtp->tp_descr_get == NULL || mtp->tp_descr_set == NULL);
+    Py_DECREF(meta_attr);
+    return ok;
+}
+
+static int32_t
+emit_type_getattr_l1_block(MJMethod *m, uint32_t w, MJFramePhase phase,
+                           int obj_slot, PyObject *name, int32_t ok_bid,
+                           int16_t ok_pslot, int32_t fallback_bid)
+{
+    static_assert(_Py_TYPECACHE_DESCR_NONE == 4 &&
+                  _Py_TYPECACHE_DESCR_FUNC == 8 &&
+                  _Py_TYPECACHE_DESCR_METHOD == 12 &&
+                  _Py_TYPECACHE_DESCR_DATA == 16 &&
+                  _Py_TYPECACHE_DESCR_MASK == 0x1Cu,
+                  "Type L1 descr_kind range check assumes contiguous DESCR_* bits");
+    int32_t type_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t wrap_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (type_bid < 0 || wrap_bid < 0) {
+        return -1;
+    }
+    MJBlockEmit tbe;
+    _PyMethodJit_BeInit(&tbe, m, type_bid, w, phase, NULL);
+    _PyJitRef tv = _PyMethodJit_BeLoadHome(&tbe, obj_slot);
+    _PyJitRef to = _PyMethodJit_BeEmitUnary(
+        &tbe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, tv);
+    _PyJitRef ttp = _PyMethodJit_BeLoadFieldCached(
+        &tbe, to, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    if (be_guard_cmp(&tbe, _PyJIT_OP_arith_Eq, ttp,
+                     _PyMethodJit_BeConst(&tbe, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)&PyType_Type),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef entry = be_emit_l1_probe(&tbe, to, name, fallback_bid);
+    if (entry == _PyJIT_NO_REF) {
+        return -1;
+    }
+    _PyJitRef val = _PyMethodJit_BeLoadAtOff(
+        &tbe, entry, (int64_t)offsetof(struct _type_cache_l1_entry, value_bits),
+        _PyJIT_REP_WORD);
+    if (be_guard_cmp(&tbe, _PyJIT_OP_arith_Ne, val,
+                     _PyMethodJit_BeConst(&tbe, _PyJIT_REP_WORD, 0),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    /* Stage borrowed val in ok_pslot for wrap_bid (fallback_bid overwrites it). */
+    _PyMethodJit_BeStoreTpl(&tbe, (uint16_t)ok_pslot, val);
+    _PyJitRef kind = _PyMethodJit_BeLoadU8At(
+        &tbe, entry, (int64_t)offsetof(struct _type_cache_l1_entry, inst_kind));
+    _PyJitRef dk = be_arith_i64(
+        &tbe, _PyJIT_OP_arith_And, kind,
+        _PyMethodJit_BeConst(&tbe, _PyJIT_REP_I64, (int64_t)_Py_TYPECACHE_DESCR_MASK));
+    _PyJitRef dk_off = be_arith_i64(
+        &tbe, _PyJIT_OP_arith_Sub, dk,
+        _PyMethodJit_BeConst(&tbe, _PyJIT_REP_I64, (int64_t)_Py_TYPECACHE_DESCR_NONE));
+    if (be_guard_cmp(&tbe, _PyJIT_OP_arith_LtU, dk_off,
+                     _PyMethodJit_BeConst(&tbe, _PyJIT_REP_I64,
+                                          (int64_t)(_Py_TYPECACHE_DESCR_DATA -
+                                                    _Py_TYPECACHE_DESCR_NONE)),
+                     wrap_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef res = _PyMethodJit_BeDup(&tbe, val);
+    _PyMethodJit_BeStoreTpl(&tbe, (uint16_t)ok_pslot, res);
+    be_block(&tbe)->term = MJ_TERM_JUMP;
+    be_block(&tbe)->succ[0] = ok_bid;
+
+    /* Secondary check for PyWrapperDescr_Type (e.g., dict.__repr__, list.__repr__). */
+    MJBlockEmit wbe;
+    _PyMethodJit_BeInit(&wbe, m, wrap_bid, w, phase, NULL);
+    _PyJitRef wval = _PyMethodJit_BeLoadTpl(&wbe, (uint16_t)ok_pslot, _PyJIT_REP_WORD);
+    _PyJitRef w_is_obj = _PyMethodJit_BeEmitUnary(
+        &wbe, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, wval);
+    if (_PyMethodJit_BeEmitGuard(&wbe, w_is_obj, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef wo = _PyMethodJit_BeEmitUnary(
+        &wbe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, wval);
+    _PyJitRef wtp = _PyMethodJit_BeLoadFieldCached(
+        &wbe, wo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    if (be_guard_cmp(&wbe, _PyJIT_OP_arith_Eq, wtp,
+                     _PyMethodJit_BeConst(&wbe, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)&PyWrapperDescr_Type),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef wres = _PyMethodJit_BeDup(&wbe, wval);
+    _PyMethodJit_BeStoreTpl(&wbe, (uint16_t)ok_pslot, wres);
+    be_block(&wbe)->term = MJ_TERM_JUMP;
+    be_block(&wbe)->succ[0] = ok_bid;
+    return type_bid;
+}
+
 int
 _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w, MJBlockEmit *be,
                                 const _PyJitRef *args, const _PyFbHeader *fh,
@@ -2983,7 +3085,8 @@ _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w, MJBlockEmit *be,
                   "L1 inline probe assumes 64-byte 2-way L1 sets");
     /* Only emit the inline L1 megamorphic probe on sites that actually went
      * megamorphic (FB_MEGA), avoiding hot-code bloat on cold/unwarmed sites. */
-    if (ok_pslot < 0 || fh == NULL || fh->kind != FB_ATTR || fh->state != FB_MEGA) {
+    if (ok_pslot < 0 || fh == NULL || fh->kind != FB_ATTR || fh->state != FB_MEGA ||
+        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
@@ -3024,6 +3127,16 @@ _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w, MJBlockEmit *be,
     fb_blk->u.cases.second_slot[0] = -1;
     fb_blk->u.cases.second_slot[1] = err_sslot;
 
+    int32_t non_generic_bid = fallback_bid;
+    if (type_name_has_no_meta_data_descr(name)) {
+        non_generic_bid = emit_type_getattr_l1_block(
+            m, w, be->frame_phase, obj_slot, name, ok_bid, ok_pslot,
+            fallback_bid);
+        if (non_generic_bid < 0) {
+            return -1;
+        }
+    }
+
     /* Fast Way-0 L1 megamorphic probe for INST_INLINE_SLOT | DESCR_NONE */
     _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_IsObject,
                                                 _PyJIT_REP_BOOL, v);
@@ -3041,7 +3154,7 @@ _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w, MJBlockEmit *be,
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, getattro,
         _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                              (int64_t)(uintptr_t)_PyObject_GenericGetAttrValue));
-    if (_PyMethodJit_BeEmitGuard(be, is_generic, fallback_bid) < 0) {
+    if (_PyMethodJit_BeEmitGuard(be, is_generic, non_generic_bid) < 0) {
         return -1;
     }
     _PyJitRef entry = be_emit_l1_probe(be, tp, name, fallback_bid);
@@ -3092,6 +3205,171 @@ _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w, MJBlockEmit *be,
     _PyMethodJit_BeStoreTpl(be, (uint16_t)ok_pslot, res);
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = ok_bid;
+    return m->failed ? -1 : 1;
+}
+
+/* Inline Way-0 L1 megamorphic probe for GetMethod.Generic (obj.ValueGetmethod):
+ * handles DESCR_FUNC / DESCR_METHOD with INST_NO_DICT or valid INST_NOT_IN_KEYS. */
+int
+_PyMethodJit_TryInlineGetMethodL1(MJMethod *m, uint32_t w, uint16_t *next_slot,
+                                  MJBlockEmit *be, const _PyJitRef *args,
+                                  const _PyFbHeader *fh,
+                                  int32_t ok_bid, int16_t ok_pslot,
+                                  int16_t ok_sslot, int32_t err_bid,
+                                  int16_t err_pslot, int16_t err_sslot)
+{
+    static_assert(_Py_TYPECACHE_DESCR_FUNC == 0x08u &&
+                  _Py_TYPECACHE_DESCR_METHOD == 0x0Cu &&
+                  _Py_TYPECACHE_DESCR_MASK == 0x1Cu,
+                  "GetMethod L1 assumes DESCR_FUNC=0x08, DESCR_METHOD=0x0C");
+    static_assert(_Py_TYPECACHE_INST_NOT_IN_KEYS == 2u &&
+                  _Py_TYPECACHE_INST_NO_DICT == 3u &&
+                  _Py_TYPECACHE_INST_MASK == 3u,
+                  "GetMethod L1 assumes INST_NOT_IN_KEYS=2, INST_NO_DICT=3");
+    if (ok_pslot < 0 || ok_sslot < 0 || fh == NULL ||
+        fh->kind != FB_ATTR || fh->state != FB_MEGA ||
+        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+        return 0;
+    }
+    const _PyJitIR *ir = be_block(be)->ir;
+    _PyJitRef v = args[0];
+    _PyJitRef name_ref = args[1];
+    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
+    if (name == NULL || !_Py_TYPECACHE_CACHEABLE_NAME(name)) {
+        return 0;
+    }
+    int obj_slot = ir_find_src_slot(m, w, 0);
+    if (obj_slot < 0) {
+        return 0;
+    }
+
+    int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t valid_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t hit_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    if (fallback_bid < 0 || valid_bid < 0 || hit_bid < 0) {
+        return -1;
+    }
+    MJBlockEmit fbe;
+    _PyMethodJit_BeInit(&fbe, m, fallback_bid, w, be->frame_phase, NULL);
+    _PyJitIns fb_slot_ins = {
+        .op = _PyJIT_OP_trace_Slot,
+        .rep = _PyJIT_REP_PTR,
+        .nargs = 0,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP,
+        .imm = _PyJit_Ops[_PyJIT_OP_obj_ValueGetmethod].out_size,
+    };
+    _PyJitRef fb_out = _PyMethodJit_BeEmit(&fbe, &fb_slot_ins, NULL);
+    MJBlock *fb_blk = be_block(&fbe);
+    fb_blk->term = MJ_TERM_CASES;
+    fb_blk->u.cases.call_op = _PyJIT_OP_obj_ValueGetmethod;
+    fb_blk->u.cases.call_nargs = 3;
+    fb_blk->u.cases.ncases = 2;
+    fb_blk->u.cases.drain_after = (uint8_t)_PyMethodPlan_NeedsDrainAfter(_PyJIT_OP_obj_ValueGetmethod);
+    fb_blk->u.cases.call_out_slot = fb_out;
+    fb_blk->u.cases.call_args[0] = _PyMethodJit_BeLoadHome(&fbe, obj_slot);
+    fb_blk->u.cases.call_args[1] = _PyMethodJit_BeConst(
+        &fbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)name);
+    fb_blk->u.cases.call_args[2] = fb_out;
+    fb_blk->succ[0] = ok_bid;
+    fb_blk->succ[1] = err_bid;
+    fb_blk->u.cases.payload_slot[0] = ok_pslot;
+    fb_blk->u.cases.payload_slot[1] = err_pslot;
+    fb_blk->u.cases.second_slot[0] = ok_sslot;
+    fb_blk->u.cases.second_slot[1] = err_sslot;
+
+    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
+    if (_PyMethodJit_BeEmitGuard(be, is_obj, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef obj = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, v);
+    _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
+        be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    _PyJitRef getattro = _PyMethodJit_BeLoadAtOff(
+        be, tp, (int64_t)offsetof(PyTypeObject, tp_value.getattro), _PyJIT_REP_PTR);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, getattro,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)_PyObject_GenericGetAttrValue),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef entry = be_emit_l1_probe(be, tp, name, fallback_bid);
+    if (entry == _PyJIT_NO_REF) {
+        return -1;
+    }
+    _PyJitRef kind = _PyMethodJit_BeLoadU8At(
+        be, entry, (int64_t)offsetof(struct _type_cache_l1_entry, inst_kind));
+    /* (kind & 0x18) == 0x08 iff descr_kind is DESCR_FUNC or DESCR_METHOD. */
+    _PyJitRef dk_hi = be_arith_i64(
+        be, _PyJIT_OP_arith_And, kind,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0x18));
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, dk_hi,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0x08),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    /* (kind & 0x02) != 0 iff inst_kind is INST_NOT_IN_KEYS (2) or INST_NO_DICT (3). */
+    _PyJitRef ik_ok = be_arith_i64(
+        be, _PyJIT_OP_arith_And, kind,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0x02));
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, ik_ok,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    int16_t entry_slot = special_alloc_tpl(m, next_slot);
+    _PyMethodJit_BeStoreTpl(be, (uint16_t)entry_slot, entry);
+    _PyJitRef is_nodict_bit = be_arith_i64(
+        be, _PyJIT_OP_arith_And, kind,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0x01));
+    _PyJitRef is_nodict = be_cmp_bool(
+        be, _PyJIT_OP_arith_Ne, is_nodict_bit,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    be_block(be)->term = MJ_TERM_BRANCH;
+    be_block(be)->u.branch.cond = is_nodict;
+    be_block(be)->succ[0] = hit_bid;
+    be_block(be)->succ[1] = valid_bid;
+
+    /* INST_NOT_IN_KEYS: verify inline values->valid != 0 before returning method. */
+    MJBlockEmit vbe;
+    _PyMethodJit_BeInit(&vbe, m, valid_bid, w, be->frame_phase, NULL);
+    _PyJitRef v_entry = _PyMethodJit_BeLoadTpl(&vbe, (uint16_t)entry_slot, _PyJIT_REP_PTR);
+    _PyJitRef v_obj = _PyMethodJit_BeEmitUnary(
+        &vbe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
+        _PyMethodJit_BeLoadHome(&vbe, obj_slot));
+    _PyJitRef bsize = _PyMethodJit_BeLoadU16At(
+        &vbe, v_entry, (int64_t)offsetof(struct _type_cache_l1_entry, inst_basicsize));
+    _PyJitRef values = _PyMethodJit_BeEmitBinop(
+        &vbe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, v_obj, bsize);
+    _PyJitRef valid = _PyMethodJit_BeLoadU8At(
+        &vbe, values, (int64_t)offsetof(PyDictValues, valid));
+    if (be_guard_cmp(&vbe, _PyJIT_OP_arith_Ne, valid,
+                     _PyMethodJit_BeConst(&vbe, _PyJIT_REP_I64, 0),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    be_block(&vbe)->term = MJ_TERM_JUMP;
+    be_block(&vbe)->succ[0] = hit_bid;
+
+    /* Shared hit epilogue: duplicate cached descriptor and receiver. */
+    MJBlockEmit hbe;
+    _PyMethodJit_BeInit(&hbe, m, hit_bid, w, be->frame_phase, NULL);
+    _PyJitRef h_entry = _PyMethodJit_BeLoadTpl(&hbe, (uint16_t)entry_slot, _PyJIT_REP_PTR);
+    _PyJitRef descr_val = _PyMethodJit_BeLoadAtOff(
+        &hbe, h_entry, (int64_t)offsetof(struct _type_cache_l1_entry, value_bits),
+        _PyJIT_REP_WORD);
+    _PyJitRef m_dup = _PyMethodJit_BeDup(&hbe, descr_val);
+    _PyJitRef s_dup = _PyMethodJit_BeDup(&hbe, _PyMethodJit_BeLoadHome(&hbe, obj_slot));
+    _PyMethodJit_BeStoreTpl(&hbe, (uint16_t)ok_pslot, m_dup);
+    _PyMethodJit_BeStoreTpl(&hbe, (uint16_t)ok_sslot, s_dup);
+    be_block(&hbe)->term = MJ_TERM_JUMP;
+    be_block(&hbe)->succ[0] = ok_bid;
     return m->failed ? -1 : 1;
 }
 

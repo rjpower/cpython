@@ -3605,6 +3605,150 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_getmethod_and_type_getattr_l1_inlined(self):
+        # Verify megamorphic (FB_MEGA) GetMethod.Generic L1 probe (DESCR_FUNC,
+        # DESCR_METHOD, INST_NO_DICT, INST_NOT_IN_KEYS, instance shadowing,
+        # detached dicts, descriptors, class mutation) and Type-object
+        # GetAttr.Generic L1 probe (DESCR_NONE/FUNC/METHOD + PyWrapperDescr_Type
+        # as in pprint's type(obj).__repr__, plus metaclass data descriptors).
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as capi
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            # 6 distinct classes to force FB_MEGA (>4 poly slots)
+            class M1:
+                tag = 1
+                def compute(self, x): return x + 1
+            class M2:
+                tag = 2
+                def compute(self, x): return x + 2
+            class M3:
+                tag = 3
+                def compute(self, x): return x + 3
+            class M4:
+                tag = 4
+                def compute(self, x): return x + 4
+            class M5:
+                __slots__ = ("v",)
+                tag = 5
+                def __init__(self, v=0): self.v = v
+                def compute(self, x): return x + 5 + self.v
+            class M6:
+                tag = Box(6)
+                def compute(self, x): return x + 6
+
+            class MetaOverride(type):
+                @property
+                def tag(cls):
+                    return "meta-prop"
+
+            class WithMeta(metaclass=MetaOverride):
+                tag = "class-attr"
+
+            class WithCM:
+                @classmethod
+                def compute(cls, x):
+                    return ("cm", x)
+
+            class WithSM:
+                @staticmethod
+                def compute(x):
+                    return ("sm", x)
+
+            def call_compute(obj, x):
+                return obj.compute(x)
+
+            def call_copy(obj):
+                return obj.copy()
+
+            def read_repr(tp):
+                return tp.__repr__
+
+            def read_tag(tp):
+                return tp.tag
+
+            objs = [M1(), M2(), M3(), M4(), M5(10), M6()]
+            builtins_copy = [{1: 2}, [1, 2], {1, 2}, bytearray(b"a"), M1(), M2()]
+            M1.copy = lambda self: "m1"
+            M2.copy = lambda self: "m2"
+            types_repr = [dict, list, tuple, set, int, str, M1]
+            types_tag = [M1, M2, M3, M4, M5, M6]
+
+            capi.set_jit_warmup(64)
+            for _ in range(30):
+                for o in objs:
+                    assert call_compute(o, 10) > 10
+                for b in builtins_copy[:4]:
+                    assert call_copy(b) == b
+                assert call_copy(builtins_copy[4]) == "m1"
+                assert call_copy(builtins_copy[5]) == "m2"
+                for tp in types_repr:
+                    assert read_repr(tp) is tp.__repr__
+                for tp in types_tag:
+                    assert read_tag(tp) is tp.tag
+
+            for fn in (call_compute, call_copy, read_repr, read_tag):
+                assert capi.jit_unit(fn.__code__) is not None
+
+            # Instance shadowing + detached dict on INST_NOT_IN_KEYS
+            m1_shadow = M1()
+            m1_shadow.compute = lambda x: x * 100
+            assert call_compute(m1_shadow, 3) == 300
+            m2_det = M2()
+            d = m2_det.__dict__
+            d["compute"] = lambda x: x * 200
+            assert call_compute(m2_det, 4) == 800
+
+            # classmethod / staticmethod / missing method fallback
+            assert call_compute(WithCM(), 7) == ("cm", 7)
+            assert call_compute(WithSM(), 7) == ("sm", 7)
+            try:
+                call_compute(object(), 1)
+                assert False, "expected AttributeError"
+            except AttributeError:
+                pass
+
+            # Type getattr edge cases: metaclass data descriptor, classmethod,
+            # missing attr, and dynamic class mutation invalidating L1 version.
+            assert read_tag(WithMeta) == "meta-prop"
+            class CustomRepr:
+                def __repr__(self): return "custom"
+            assert read_repr(CustomRepr) is CustomRepr.__repr__
+            M3.tag = 333
+            assert read_tag(M3) == 333
+            M3.compute = lambda self, x: x + 300
+            assert call_compute(M3(), 5) == 305
+            try:
+                read_tag(object)
+                assert False, "expected AttributeError"
+            except AttributeError:
+                pass
+
+            # Exact refcount balance on both GetMethod and Type GetAttr
+            b = Box(99)
+            ref = weakref.ref(b)
+            M6.tag = b
+            del b
+            got = read_tag(M6)
+            assert got.v == 99
+            del got
+            M6.tag = 0
+            gc.collect()
+            assert ref() is None
+
+            inst = M1()
+            iref = weakref.ref(inst)
+            assert call_compute(inst, 1) == 2
+            del inst
+            gc.collect()
+            assert iref() is None
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

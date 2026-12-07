@@ -2083,6 +2083,11 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 wc->m, wc->w, be, args, word_fb_entry(wc), succ[0], pslot[0],
                 succ[1], pslot[1], sslot[1]);
         }
+        else if (op->op == _PyJIT_OP_obj_ValueGetmethod && ncases == 2 && n == 3) {
+            handled = _PyMethodJit_TryInlineGetMethodL1(
+                wc->m, wc->w, &wc->next_slot, be, args, word_fb_entry(wc),
+                succ[0], pslot[0], sslot[0], succ[1], pslot[1], sslot[1]);
+        }
         if (handled != 0) {
             return handled < 0 ? -1 : 0;
         }

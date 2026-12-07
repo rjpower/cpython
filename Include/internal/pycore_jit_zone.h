@@ -51,6 +51,9 @@ PyAPI_FUNC(void) _PyJitZone_Init(_PyJitZone *z);
 /* size bytes of zeroed memory, or NULL */
 PyAPI_FUNC(void *) _PyJitZone_Alloc(_PyJitZone *z, size_t size);
 
+/* size bytes of uninitialized 16-byte aligned memory, or NULL */
+PyAPI_FUNC(void *) _PyJitZone_AllocRaw(_PyJitZone *z, size_t size);
+
 /* A vector's growth: p, of old bytes, becomes new bytes with the old
  * contents and zeroed tail.  In place when p is the zone's last allocation
  * and fits its chunk, else a copy (the old block stays until Reset).  NULL

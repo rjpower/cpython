@@ -101,13 +101,13 @@ new_chunk(_PyJitZone *z, size_t size)
 }
 
 void *
-_PyJitZone_Alloc(_PyJitZone *z, size_t size)
+_PyJitZone_AllocRaw(_PyJitZone *z, size_t size)
 {
     size = ROUND(size ? size : 1);
     if (size > _PyTRACE_ZONE_CHUNK) {
         /* Its own chunk, behind the current one, which keeps filling; the
            first chunk is a regular one */
-        if (z->cur == NULL && _PyJitZone_Alloc(z, ALIGN) == NULL) {
+        if (z->cur == NULL && _PyJitZone_AllocRaw(z, ALIGN) == NULL) {
             return NULL;
         }
         _PyTraceChunk *c = new_chunk(z, size);
@@ -119,7 +119,7 @@ _PyJitZone_Alloc(_PyJitZone *z, size_t size)
         c->used = size;
         z->used += size;
         z->last = NULL;
-        return memset(chunk_data(c), 0, size);
+        return chunk_data(c);
     }
     _PyTraceChunk *c = z->cur;
     if (c == NULL || c->size - c->used < size) {
@@ -150,7 +150,18 @@ _PyJitZone_Alloc(_PyJitZone *z, size_t size)
     z->used += size;
     z->last = p;
     z->last_size = size;
-    return memset(p, 0, size);
+    return p;
+}
+
+void *
+_PyJitZone_Alloc(_PyJitZone *z, size_t size)
+{
+    size_t rounded = ROUND(size ? size : 1);
+    void *p = _PyJitZone_AllocRaw(z, rounded);
+    if (p == NULL) {
+        return NULL;
+    }
+    return memset(p, 0, rounded);
 }
 
 void *

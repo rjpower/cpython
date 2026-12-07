@@ -482,7 +482,7 @@ dictkeys_get_index(const PyDictKeysObject *keys, Py_ssize_t i)
     int log2size = DK_LOG_SIZE(keys);
     Py_ssize_t ix;
 
-    if (log2size < 8) {
+    if (!Py_UNLIKELY(log2size >= 8)) {
         ix = LOAD_INDEX(keys, 8, i);
     }
     else if (log2size < 16) {
@@ -935,7 +935,7 @@ static PyObject*
 new_dict(PyDictKeysObject *keys, PyDictValues *values,
          Py_ssize_t used, int free_values_on_failure)
 {
-    PyDictObject *mp = _Py_FREELIST_POP(PyDictObject, dicts);
+    PyDictObject *mp = _Py_FREELIST_POP_KNOWN_GC(PyDictObject, dicts, true);
     if (mp == NULL) {
         mp = PyObject_GC_New(PyDictObject, &PyDict_Type);
     }
@@ -949,7 +949,7 @@ static PyObject*
 new_dict_untracked(PyDictKeysObject *keys, PyDictValues *values,
                    Py_ssize_t used, int free_values_on_failure)
 {
-    PyDictObject *mp = _Py_FREELIST_POP(PyDictObject, dicts);
+    PyDictObject *mp = _Py_FREELIST_POP_KNOWN_GC(PyDictObject, dicts, true);
     if (mp == NULL) {
         mp = PyObject_GC_New(PyDictObject, &PyDict_Type);
     }
@@ -1161,6 +1161,29 @@ unicodekeys_lookup_unicode(PyDictKeysObject* dk, PyObject *key, Py_hash_t hash)
 {
     assert(PyUnicode_CheckExact(key));
     return do_lookup(NULL, dk, key, hash, compare_unicode_unicode);
+}
+
+/* Inline 1-probe fast path for exact str in a Unicode/split dict keys table:
+ * resolves first-probe empty misses and pointer-identical hits without a call
+ * or stack frame, falling back to unicodekeys_lookup_unicode() on collision or
+ * non-identical equal strings. */
+static inline Py_ALWAYS_INLINE Py_ssize_t
+unicodekeys_lookup_unicode_fast(PyDictKeysObject *dk, PyObject *key,
+                                Py_hash_t hash)
+{
+    assert(PyUnicode_CheckExact(key));
+    size_t i = (size_t)hash & DK_MASK(dk);
+    Py_ssize_t ix = dictkeys_get_index(dk, i);
+    if (ix == DKIX_EMPTY) {
+        return DKIX_EMPTY;
+    }
+    if (ix >= 0) {
+        PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(dk)[ix];
+        if (FT_ATOMIC_LOAD_PTR_CONSUME(ep->me_key) == key) {
+            return ix;
+        }
+    }
+    return unicodekeys_lookup_unicode(dk, key, hash);
 }
 
 #ifndef Py_GIL_DISABLED
@@ -1503,12 +1526,12 @@ dict_lookup_inline(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(mp);
     PyDictKeysObject *dk = mp->ma_keys;
     DictKeysKind kind = dk->dk_kind;
-    if (kind == DICT_KEYS_GENERAL || !value_is_exact_unicode(key)) {
+    if (Py_UNLIKELY(kind == DICT_KEYS_GENERAL || !value_is_exact_unicode(key))) {
         return dict_lookup_general(mp, key, hash, value_addr);
     }
     /* An exact str in a table of str keys: no comparison can run Python. */
-    Py_ssize_t ix = unicodekeys_lookup_unicode(
-        dk, PyValue_AsKnownObjectBorrow(key), hash);
+    Py_ssize_t ix = unicodekeys_lookup_unicode_fast(
+        dk, _PyValue_AsKnownObjectBorrowPointer(key), hash);
     if (ix < 0) {
         *value_addr = PyValue_Borrow(PyValue_NULL);
     }
@@ -1536,7 +1559,7 @@ dict_lookup_value(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
 {
     *result = PyValue_NULL;
     PyValueBorrow value = PyValue_Borrow(PyValue_NULL);
-    Py_ssize_t ix = _Py_dict_lookup(mp, key, hash, &value);
+    Py_ssize_t ix = dict_lookup_inline(mp, key, hash, &value);
     if (ix == DKIX_ERROR) {
         return -1;
     }
@@ -1563,7 +1586,7 @@ _PyDict_GetUnicodeValue(PyDictObject *mp, PyObject *key, PyValue *result)
     assert(PyUnicode_CheckExact(key));
     Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(key);
     assert(hash != -1);
-    Py_ssize_t ix = unicodekeys_lookup_unicode(dk, key, hash);
+    Py_ssize_t ix = unicodekeys_lookup_unicode_fast(dk, key, hash);
     if (ix < 0) {
         *result = PyValue_NULL;
         return 0;
@@ -1571,6 +1594,10 @@ _PyDict_GetUnicodeValue(PyDictObject *mp, PyObject *key, PyValue *result)
     PyValue value = dk->dk_kind == DICT_KEYS_SPLIT
         ? mp->ma_values->values[ix]
         : DK_UNICODE_ENTRIES(dk)[ix].me_value;
+    if (PyValue_IsNull(value)) {
+        *result = PyValue_NULL;
+        return 0;
+    }
     _PyValue_RecheckHome(value);
     *result = PyValue_DUP(value);
     return 1;
@@ -1590,7 +1617,7 @@ _PyDict_GetStrValue(PyDictObject *mp, PyObject *key, PyValue *result)
 #ifndef Py_GIL_DISABLED
     PyDictKeysObject *dk = mp->ma_keys;
     if (dk->dk_kind != DICT_KEYS_GENERAL) {
-        Py_ssize_t ix = unicodekeys_lookup_unicode(dk, key, hash);
+        Py_ssize_t ix = unicodekeys_lookup_unicode_fast(dk, key, hash);
         if (ix < 0) {
             *result = PyValue_NULL;
             return 0;
@@ -1598,6 +1625,10 @@ _PyDict_GetStrValue(PyDictObject *mp, PyObject *key, PyValue *result)
         PyValue value = dk->dk_kind == DICT_KEYS_SPLIT
             ? mp->ma_values->values[ix]
             : DK_UNICODE_ENTRIES(dk)[ix].me_value;
+        if (PyValue_IsNull(value)) {
+            *result = PyValue_NULL;
+            return 0;
+        }
         _PyValue_RecheckHome(value);
         *result = PyValue_DUP(value);
         return 1;
@@ -2461,10 +2492,9 @@ can_use_cached_str_lookup(PyDictObject *mp, Py_hash_t cached)
 #endif
 }
 
-static int
-dict_get_value(PyDictObject *mp, PyValueBorrow key, PyValue *result)
+static Py_NO_INLINE _PyStatusValue
+dict_get_value_slow(PyDictObject *mp, PyValueBorrow key)
 {
-    *result = PyValue_NULL;
     /* The caller owns the dictionary and the key for the whole call, so
      * hashing and equality need no pins here. */
     Py_hash_t hash = cached_str_hash(key);
@@ -2472,12 +2502,52 @@ dict_get_value(PyDictObject *mp, PyValueBorrow key, PyValue *result)
         hash = _PyValue_Hash(key);
     }
     if (hash != -1) {
-        return dict_lookup_value(mp, key, hash, result);
+        PyValue result = PyValue_NULL;
+        int status = dict_lookup_value(mp, key, hash, &result);
+        return (_PyStatusValue){status, result};
     }
     if (PyValue_IsObject(key)) {
         dict_unhashable_type((PyObject *)mp, PyValue_AsKnownObjectBorrow(key));
     }
-    return -1;
+    return (_PyStatusValue){-1, PyValue_NULL};
+}
+
+static inline _PyStatusValue
+dict_get_value_status(PyDictObject *mp, PyValueBorrow key)
+{
+    assert(!PyValue_IsNull(key));
+#ifndef Py_GIL_DISABLED
+    PyDictKeysObject *dk = mp->ma_keys;
+    if (!Py_UNLIKELY(dk->dk_kind == DICT_KEYS_GENERAL || !PyValue_IsPointerSpace(key))) {
+        PyObject *key_obj = _PyValue_AsKnownObjectBorrowPointer(key);
+        if (!Py_UNLIKELY(!PyUnicode_CheckExact(key_obj))) {
+            Py_hash_t hash = unicode_get_hash(key_obj);
+            if (!Py_UNLIKELY(hash == -1)) {
+                Py_ssize_t ix = unicodekeys_lookup_unicode_fast(dk, key_obj, hash);
+                if (ix < 0) {
+                    return (_PyStatusValue){0, PyValue_NULL};
+                }
+                PyValue val = dk->dk_kind == DICT_KEYS_SPLIT
+                    ? mp->ma_values->values[ix]
+                    : DK_UNICODE_ENTRIES(dk)[ix].me_value;
+                if (PyValue_IsNull(val)) {
+                    return (_PyStatusValue){0, PyValue_NULL};
+                }
+                _PyValue_RecheckHome(val);
+                return (_PyStatusValue){1, PyValue_DUP(val)};
+            }
+        }
+    }
+#endif
+    return dict_get_value_slow(mp, key);
+}
+
+static inline int
+dict_get_value(PyDictObject *mp, PyValueBorrow key, PyValue *result)
+{
+    _PyStatusValue sv = dict_get_value_status(mp, key);
+    *result = sv.value;
+    return sv.status;
 }
 
 int
@@ -2527,8 +2597,8 @@ int
          * callbacks; the value is only tested for presence (a split
          * table keeps the key of a deleted entry). */
         PyDictKeysObject *dk = mp->ma_keys;
-        Py_ssize_t ix = unicodekeys_lookup_unicode(
-            dk, PyValue_AsKnownObjectBorrow(key), cached);
+        Py_ssize_t ix = unicodekeys_lookup_unicode_fast(
+            dk, _PyValue_AsKnownObjectBorrowPointer(key), cached);
         if (ix < 0) {
             return 0;
         }
@@ -2584,8 +2654,11 @@ _PyDict_LookupIndexAndOwnedValue(PyDictObject *mp, PyObject *name, PyValue *out)
      * returned index remains usable only with the same current keys/layout. */
     PyValueBorrow query = PyValue_FromObjectBorrow(name);
     PyValueBorrow value = PyValue_Borrow(PyValue_NULL);
-    Py_hash_t hash = _PyValue_Hash(query);
-    Py_ssize_t index = hash == -1 ? DKIX_ERROR : _Py_dict_lookup(mp, query, hash, &value);
+    Py_hash_t hash = unicode_get_hash(name);
+    if (hash == -1) {
+        hash = _PyValue_Hash(query);
+    }
+    Py_ssize_t index = hash == -1 ? DKIX_ERROR : dict_lookup_inline(mp, query, hash, &value);
     if (index >= 0 && !PyValue_IsNull(value)) {
         *out = PyValue_DUP(value);
     }
@@ -2600,12 +2673,15 @@ _PyDict_LookupIndex(PyDictObject *mp, PyObject *key)
     assert(PyUnicode_CheckExact(key));
     /* The caller roots the exact metadata name and dictionary. No owned
      * value is released after selecting the returned index. */
-    Py_hash_t hash = _PyObject_HashDictKey(key);
+    Py_hash_t hash = unicode_get_hash(key);
     if (hash == -1) {
-        return DKIX_ERROR;
+        hash = _PyObject_HashDictKey(key);
+        if (hash == -1) {
+            return DKIX_ERROR;
+        }
     }
     PyValueBorrow value = PyValue_Borrow(PyValue_NULL);
-    return _Py_dict_lookup(mp, PyValue_FromObjectBorrow(key), hash, &value);
+    return dict_lookup_inline(mp, PyValue_FromObjectBorrow(key), hash, &value);
 }
 
 
@@ -2620,13 +2696,18 @@ dict_getitemref_owned(PyObject *op, PyObject *key, Py_hash_t hash,
     PyObject *object = NULL;
     int status = -1;
     if (hash == -1) {
-        hash = _PyValue_Hash(query);
+        if (PyUnicode_CheckExact(key)) {
+            hash = unicode_get_hash(key);
+        }
         if (hash == -1) {
-            dict_unhashable_type(op, key);
-            goto done;
+            hash = _PyValue_Hash(query);
+            if (hash == -1) {
+                dict_unhashable_type(op, key);
+                goto done;
+            }
         }
     }
-    status = _PyDict_GetValue_KnownHash((PyDictObject *)op, query, hash, &value);
+    status = dict_lookup_value((PyDictObject *)op, query, hash, &value);
     if (status == 1) {
         object = _PyValue_AsObjectFor(value, at);
         if (object == NULL) {
@@ -4183,10 +4264,11 @@ frozendict_length(PyObject *self)
 static PyValue
 dict_subscript_value(PyObject *self, PyValueBorrow key)
 {
-    PyValue value;
-    int status = PyDict_GetValue(self, key, &value);
-    if (status != 0) {
-        return status > 0 ? value : PyValue_NULL;
+    assert(PyAnyDict_Check(self));
+    assert(PyValue_IsLanguageValue(key));
+    _PyStatusValue sv = dict_get_value_status((PyDictObject *)self, key);
+    if (sv.status != 0) {
+        return sv.status > 0 ? sv.value : PyValue_NULL;
     }
     if (!PyAnyDict_CheckExact(self)) {
         PyObject *missing = _PyObject_LookupSpecial(self, &_Py_ID(__missing__));
@@ -5078,13 +5160,12 @@ dict_get_impl(PyDictObject *self, PyValueBorrow key,
               PyValueBorrow default_value)
 /*[clinic end generated code: output=9d509cf2f3d049dd input=279ddb5790b6b107]*/
 {
-    PyValue v;
-    int status = dict_get_value(self, key, &v);
-    if (status < 0) {
+    _PyStatusValue sv = dict_get_value_status(self, key);
+    if (sv.status < 0) {
         return PyValue_NULL;
     }
-    if (status > 0) {
-        return v;
+    if (sv.status > 0) {
+        return sv.value;
     }
     return PyValue_DUP(default_value);
 }

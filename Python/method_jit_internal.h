@@ -66,6 +66,26 @@ _PyJitOp_PolyKind(uint16_t op)
     }
 }
 
+/* Whether method-JIT template expansion may inline/fold this _PyJIT_LOWER_CALL
+ * op instead of emitting an unconditional C call (so intra-word IP-publish
+ * analysis must not assume it unconditionally publishes frame->instr_ptr). */
+static inline int
+_PyMethodJit_OpInlinesCall(uint16_t op)
+{
+    switch (op) {
+        case _PyJIT_OP_frame_PushHead:
+        case _PyJIT_OP_own_RetireFixed:
+        case _PyJIT_OP_frame_HasSelf:
+        case _PyJIT_OP_frame_CallOperands:
+        case _PyJIT_OP_frame_SelfOperand:
+        case _PyJIT_OP_frame_CallArg:
+        case _PyJIT_OP_fb_RecordCallTarget:
+            return 1;
+        default:
+            return _PyJitOp_IsInlineCases(op);
+    }
+}
+
 typedef enum {
     MJ_TERM_NONE = 0,
     MJ_TERM_JUMP,            // unconditional jump to succ[0]
@@ -296,6 +316,7 @@ typedef struct {
     uint8_t builtins_checked;
     uint8_t globals_valid_ok;
     uint8_t builtins_valid_ok;
+    int32_t baked_cold_bid;
 } MJEbbState;
 
 typedef struct {
@@ -456,8 +477,8 @@ extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                            const MJBlock *b, MJTrampolines *tramps,
                                            int32_t next_bid, int inline_hot_dispatch,
                                            MJSiteEmit *site_emits);
-extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c,
-                                           const int32_t *cold_ip_words);
+extern void _PyMethodTarget_FiniSharedDealloc(void);
+extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c);
 extern void _PyMethodTarget_EmitDispatchTrampoline(_PyJitCodegen *c,
                                                    const MJTrampolines *tramps);
 extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, uint32_t word,

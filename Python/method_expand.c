@@ -651,17 +651,6 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         return -1;
     }
 
-    if (op->op == _PyJIT_OP_fb_RecordCallTarget && wc->defer_record_call && n == 2) {
-        int16_t s_fn = alloc_tpl_slot(wc);
-        int16_t s_fb = alloc_tpl_slot(wc);
-        _PyMethodJit_BeStoreTpl(be, (uint16_t)s_fn, args[0]);
-        _PyMethodJit_BeStoreTpl(be, (uint16_t)s_fb, args[1]);
-        wc->pending_record_call = 1;
-        wc->record_fn_slot = s_fn;
-        wc->record_fb_slot = s_fb;
-        return wc->m->failed ? -1 : 0;
-    }
-
     /* Elide val.NullBorrow / val.MaybeBorrow identity conversions */
     if (op->op == _PyJIT_OP_val_NullBorrow && n == 0 &&
         op->dst != _PyTRACE_TPL_NO_VALUE) {
@@ -674,59 +663,71 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         return wc->m->failed ? -1 : 0;
     }
 
-    /* Fold frame.HasSelf(site), frame.CallOperands(site), and inline
-     * frame.SelfOperand(frame, site) / frame.CallArg(frame, site, k). */
-    if (op->op == _PyJIT_OP_frame_HasSelf && n == 1 &&
-        op->dst != _PyTRACE_TPL_NO_VALUE) {
-        const _PyJitIR *ir = be_block(be)->ir;
-        if (ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
-            (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)&wc->m->words[wc->w]) {
-            wc_def_val(wc, be, op->dst,
-                       _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL,
-                                _PyIR_CallHasSelf(wc->m->words[wc->w])));
+    if (_PyMethodJit_OpInlinesCall(op->op)) {
+        if (op->op == _PyJIT_OP_fb_RecordCallTarget && wc->defer_record_call && n == 2) {
+            int16_t s_fn = alloc_tpl_slot(wc);
+            int16_t s_fb = alloc_tpl_slot(wc);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)s_fn, args[0]);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)s_fb, args[1]);
+            wc->pending_record_call = 1;
+            wc->record_fn_slot = s_fn;
+            wc->record_fb_slot = s_fb;
             return wc->m->failed ? -1 : 0;
         }
-    }
-    if (op->op == _PyJIT_OP_frame_CallOperands && n == 1 &&
-        op->dst != _PyTRACE_TPL_NO_VALUE) {
-        const _PyJitIR *ir = be_block(be)->ir;
-        if (ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
-            (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)&wc->m->words[wc->w]) {
-            wc_def_val(wc, be, op->dst,
-                       _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE,
-                                (int64_t)IR_C(wc->m->words[wc->w])));
-            return wc->m->failed ? -1 : 0;
+
+        /* Fold frame.HasSelf(site), frame.CallOperands(site), and inline
+         * frame.SelfOperand(frame, site) / frame.CallArg(frame, site, k). */
+        if (op->op == _PyJIT_OP_frame_HasSelf && n == 1 &&
+            op->dst != _PyTRACE_TPL_NO_VALUE) {
+            const _PyJitIR *ir = be_block(be)->ir;
+            if (ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
+                (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)&wc->m->words[wc->w]) {
+                wc_def_val(wc, be, op->dst,
+                           _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL,
+                                    _PyIR_CallHasSelf(wc->m->words[wc->w])));
+                return wc->m->failed ? -1 : 0;
+            }
         }
-    }
-    if (op->op == _PyJIT_OP_frame_SelfOperand && n == 2 &&
-        op->dst != _PyTRACE_TPL_NO_VALUE && args[0] == be->frame) {
-        const _PyJitIR *ir = be_block(be)->ir;
-        if (ir->ins[args[1]].op == _PyJIT_OP_trace_Const &&
-            (uintptr_t)ir->ins[args[1]].imm == (uintptr_t)&wc->m->words[wc->w] &&
-            _PyIR_CallHasSelf(wc->m->words[wc->w])) {
-            int sslot = _PyIR_CallOperand(&wc->m->words[wc->w], 0);
-            wc_def_val(wc, be, op->dst, _PyMethodJit_BeLoadHome(be, sslot));
-            return wc->m->failed ? -1 : 0;
+        if (op->op == _PyJIT_OP_frame_CallOperands && n == 1 &&
+            op->dst != _PyTRACE_TPL_NO_VALUE) {
+            const _PyJitIR *ir = be_block(be)->ir;
+            if (ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
+                (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)&wc->m->words[wc->w]) {
+                wc_def_val(wc, be, op->dst,
+                           _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE,
+                                    (int64_t)IR_C(wc->m->words[wc->w])));
+                return wc->m->failed ? -1 : 0;
+            }
         }
-    }
-    if (op->op == _PyJIT_OP_frame_CallArg && n == 3 &&
-        op->dst != _PyTRACE_TPL_NO_VALUE && args[0] == be->frame) {
-        const _PyJitIR *ir = be_block(be)->ir;
-        if (ir->ins[args[1]].op == _PyJIT_OP_trace_Const &&
-            (uintptr_t)ir->ins[args[1]].imm == (uintptr_t)&wc->m->words[wc->w] &&
-            ir->ins[args[2]].op == _PyJIT_OP_trace_Const) {
-            int64_t idx = ir->ins[args[2]].imm;
-            if (idx >= 0 && idx < (int64_t)IR_C(wc->m->words[wc->w])) {
-                int sslot = _PyIR_CallOperand(&wc->m->words[wc->w], (int)idx);
+        if (op->op == _PyJIT_OP_frame_SelfOperand && n == 2 &&
+            op->dst != _PyTRACE_TPL_NO_VALUE && args[0] == be->frame) {
+            const _PyJitIR *ir = be_block(be)->ir;
+            if (ir->ins[args[1]].op == _PyJIT_OP_trace_Const &&
+                (uintptr_t)ir->ins[args[1]].imm == (uintptr_t)&wc->m->words[wc->w] &&
+                _PyIR_CallHasSelf(wc->m->words[wc->w])) {
+                int sslot = _PyIR_CallOperand(&wc->m->words[wc->w], 0);
                 wc_def_val(wc, be, op->dst, _PyMethodJit_BeLoadHome(be, sslot));
                 return wc->m->failed ? -1 : 0;
             }
         }
-    }
+        if (op->op == _PyJIT_OP_frame_CallArg && n == 3 &&
+            op->dst != _PyTRACE_TPL_NO_VALUE && args[0] == be->frame) {
+            const _PyJitIR *ir = be_block(be)->ir;
+            if (ir->ins[args[1]].op == _PyJIT_OP_trace_Const &&
+                (uintptr_t)ir->ins[args[1]].imm == (uintptr_t)&wc->m->words[wc->w] &&
+                ir->ins[args[2]].op == _PyJIT_OP_trace_Const) {
+                int64_t idx = ir->ins[args[2]].imm;
+                if (idx >= 0 && idx < (int64_t)IR_C(wc->m->words[wc->w])) {
+                    int sslot = _PyIR_CallOperand(&wc->m->words[wc->w], (int)idx);
+                    wc_def_val(wc, be, op->dst, _PyMethodJit_BeLoadHome(be, sslot));
+                    return wc->m->failed ? -1 : 0;
+                }
+            }
+        }
 
-    /* Inline frame.PushHead(child, ce) (_PyRop_PushHead -> _PyFrame_InitPushHead):
-     * 7 fixed-offset stores into child, avoiding a C call on every exact call. */
-    if (op->op == _PyJIT_OP_frame_PushHead && n == 2 && !be_block(be)->is_cold) {
+        /* Inline frame.PushHead(child, ce) (_PyRop_PushHead -> _PyFrame_InitPushHead):
+         * 7 fixed-offset stores into child, avoiding a C call on every exact call. */
+        if (op->op == _PyJIT_OP_frame_PushHead && n == 2 && !be_block(be)->is_cold) {
         static_assert(offsetof(_PyInterpreterFrame, owner) ==
                       offsetof(_PyInterpreterFrame, pending_kwargs) + 2,
                       "PushHead inline requires owner immediately after pending_kwargs");
@@ -919,6 +920,7 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 }
             }
         }
+    }
     }
 
     uint8_t rep;
@@ -1757,7 +1759,7 @@ resolve_baked_global(MJMethod *m, uint32_t w, int is_builtin,
     if (name == NULL || !PyUnicode_CheckExact(name)) {
         return 0;
     }
-    Py_hash_t hash = ((PyASCIIObject *)name)->hash;
+    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
     if (hash == -1) {
         return 0;
     }
@@ -1842,6 +1844,25 @@ is_baked_global_handler(int handler)
            handler == ROP_HANDLER_GlobalRead_Builtin;
 }
 
+static int
+flush_baked_cold(MJMethod *m, MJBlockEmit *ebb_be, uint32_t w)
+{
+    if (ebb_be == NULL || ebb_be->ebb == NULL || ebb_be->ebb->baked_cold_bid < 0) {
+        return 0;
+    }
+    int32_t cold_bid = ebb_be->ebb->baked_cold_bid;
+    ebb_be->ebb->baked_cold_bid = -1;
+    int32_t join_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    if (join_bid < 0) {
+        return -1;
+    }
+    m->blocks[cold_bid].term = MJ_TERM_JUMP;
+    m->blocks[cold_bid].succ[0] = join_bid;
+    wc_term_word_exit(ebb_be, join_bid);
+    _PyMethodJit_BeInit(ebb_be, m, join_bid, w, MJ_FRAME_LIVE, ebb_be->ebb);
+    return 0;
+}
+
 /* Emit a PyDict_Watch-guarded baked global/builtin read directly into the
  * current EBB, coalescing f_globals/f_builtins identity and 1-byte validity
  * checks across the EBB.  On guard failure (e.g. a mutable global changed its
@@ -1906,21 +1927,38 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     int can_continue = (ebb_next_w != UINT32_MAX && next_w == ebb_next_w);
     int need_guard = (ebb == NULL || !ebb->globals_checked || !ebb->globals_valid_ok ||
                       (is_builtin && (!ebb->builtins_checked || !ebb->builtins_valid_ok)));
+    int32_t prev_cold = (ebb != NULL) ? ebb->baked_cold_bid : -1;
+    if (ebb != NULL) {
+        ebb->baked_cold_bid = -1;
+    }
     int32_t join_bid = -1;
     int32_t fallback_bid = -1;
-    if (need_guard) {
-        if (can_continue && !is_baked_global_handler(m->winfo[next_w].handler)) {
+    int32_t next_cold_bid = -1;
+    if (need_guard || prev_cold >= 0) {
+        int next_is_baked =
+            can_continue && ebb != NULL &&
+            is_baked_global_handler(m->winfo[next_w].handler) &&
+            be_block(&be)->ir->nins < 520 &&
+            be_block(&be)->nguards < MJ_MAX_BLOCK_GUARDS - 24;
+        if (next_is_baked) {
+            next_cold_bid = _PyMethodJit_NewBlock(m, -1, 1);
+            if (next_cold_bid < 0) {
+                return -1;
+            }
+        }
+        else if (can_continue) {
             join_bid = _PyMethodJit_NewBlock(m, -1, 0);
             if (join_bid < 0) {
                 return -1;
             }
         }
-        fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        fallback_bid = (prev_cold >= 0) ? prev_cold : _PyMethodJit_NewBlock(m, -1, 1);
         if (fallback_bid < 0) {
             return -1;
         }
+        int32_t cold_next = (next_cold_bid >= 0) ? next_cold_bid : join_bid;
         if (expand_template_word_ex(m, w, handler, fallback_bid, 1, -1,
-                                    NULL, UINT32_MAX, NULL, join_bid) < 0) {
+                                    NULL, UINT32_MAX, NULL, cold_next) < 0) {
             return -1;
         }
     }
@@ -1976,7 +2014,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     }
 
     int dst_slot = (int)IR_A(m->words[w]);
-    _PyJitRef val = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)baked.bits);
+    _PyJitRef val = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(baked));
     _PyJitRef res = _PyMethodJit_BeDup(&be, val);
     if (is_temp) {
         _PyMethodJit_BeStoreHome(&be, dst_slot, res);
@@ -1987,7 +2025,13 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
         _PyMethodJit_BeClose(&be, old);
     }
 
-    if (join_bid >= 0) {
+    if (next_cold_bid >= 0) {
+        ebb->baked_cold_bid = next_cold_bid;
+        if (out_ebb_continued != NULL) {
+            *out_ebb_continued = 1;
+        }
+    }
+    else if (join_bid >= 0) {
         wc_term_word_exit(&be, join_bid);
         _PyMethodJit_BeInit(&be, m, join_bid, next_w, MJ_FRAME_LIVE, ebb);
         if (out_ebb_continued != NULL) {
@@ -2025,6 +2069,10 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         if (baked != 0) {
             return baked < 0 ? -1 : 0;
         }
+        if (flush_baked_cold(m, ebb_be, w) < 0) {
+            return -1;
+        }
+        entry_bid = ebb_be->bid;
     }
     WordCtx wc;
     wc.m = m;
@@ -2667,6 +2715,7 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
                         return -1;
                     }
                     if (!ebb_continued || next_w == UINT32_MAX) {
+                        assert(ebb->baked_cold_bid < 0);
                         break;
                     }
                     if (m->winfo[next_w].miss_generic != 0) {
@@ -2679,6 +2728,7 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
                     ebb_bid = ebb_be.bid;
                     if (m->blocks[ebb_bid].ir->nins >= 560 ||
                         m->blocks[ebb_bid].nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+                        assert(ebb->baked_cold_bid < 0);
                         int32_t next_bid = _PyMethodJit_NewBlock(m, -1, 0);
                         if (next_bid < 0) {
                             return -1;

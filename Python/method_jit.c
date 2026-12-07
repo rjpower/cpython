@@ -222,9 +222,12 @@ mj_globals_dict_watcher(PyDict_WatchEvent event, PyObject *dict,
     {
         if (PyValue_IsObject(key)) {
             PyObject *kobj = PyValue_AsKnownObjectBorrow(key);
-            if (PyUnicode_CheckExact(kobj) && ((PyASCIIObject *)kobj)->hash != -1) {
-                khash = ((PyASCIIObject *)kobj)->hash;
-                match_all = 0;
+            if (PyUnicode_CheckExact(kobj)) {
+                Py_hash_t h = PyUnstable_Unicode_GET_CACHED_HASH(kobj);
+                if (h != -1) {
+                    khash = h;
+                    match_all = 0;
+                }
             }
         }
     }
@@ -336,28 +339,30 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
             interp->dict_state.watchers[GLOBALS_WATCHER_ID], NULL);
     }
     struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
-    if (ws == NULL) {
-        return;
-    }
-    interp->ceval.mj_globals = NULL;
-    for (size_t i = 0; i < MJ_GLOBAL_WATCH_BUCKETS; i++) {
-        MJWatchedDict *wd = ws->buckets[i];
-        while (wd != NULL) {
-            MJWatchedDict *next_wd = wd->next;
-            MJDictCell *cell = wd->cells;
-            while (cell != NULL) {
-                MJDictCell *next_cell = cell->next;
-                FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
-                cell->watched = NULL;
-                cell->prev = NULL;
-                cell->next = NULL;
-                cell = next_cell;
+    if (ws != NULL) {
+        interp->ceval.mj_globals = NULL;
+        for (size_t i = 0; i < MJ_GLOBAL_WATCH_BUCKETS; i++) {
+            MJWatchedDict *wd = ws->buckets[i];
+            while (wd != NULL) {
+                MJWatchedDict *next_wd = wd->next;
+                MJDictCell *cell = wd->cells;
+                while (cell != NULL) {
+                    MJDictCell *next_cell = cell->next;
+                    FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
+                    cell->watched = NULL;
+                    cell->prev = NULL;
+                    cell->next = NULL;
+                    cell = next_cell;
+                }
+                PyMem_RawFree(wd);
+                wd = next_wd;
             }
-            PyMem_RawFree(wd);
-            wd = next_wd;
         }
+        PyMem_RawFree(ws);
     }
-    PyMem_RawFree(ws);
+    if (_Py_IsMainInterpreter(interp)) {
+        _PyMethodTarget_FiniSharedDealloc();
+    }
 }
 
 /* ---- Diversion and metadata lifecycle ---------------------------------- */

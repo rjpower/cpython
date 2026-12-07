@@ -238,6 +238,27 @@ _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler)
     return 1;
 }
 
+/* Classify word w's dedicated (non-shared) feedback entry:
+ *  0 = no dedicated feedback entry (NULL or IR_FB_SHARED)
+ *  1 = untouched (FB_COLD, !jit_missed, counter == warmup)
+ *  2 = touched (state != FB_COLD || jit_missed || counter != warmup) */
+static int
+word_fb_status(const MJMethod *m, uint32_t w, uint16_t warmup)
+{
+    if (m->exec == NULL) {
+        return 0;
+    }
+    _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
+    if (h == NULL || h == _PyIR_FbEntry(m->words, IR_FB_SHARED)) {
+        return 0;
+    }
+    if (h->state == FB_COLD && !h->jit_missed &&
+        FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) == warmup) {
+        return 1;
+    }
+    return 2;
+}
+
 /* On warmed-up functions (not cold PYTHON_JIT=always compiles or unprofiled
  * manual _PyJit_Compile calls when JIT is off), skip lowering specializable
  * generic words whose dedicated feedback counter is still completely untouched
@@ -248,19 +269,10 @@ static int
 word_is_untouched_cold_generic(const MJMethod *m, uint32_t w, int handler)
 {
     const _PyTraceTpl *t = template_of(handler);
-    if (!m->has_profile || t == NULL || t->ncands == 0 || m->exec == NULL) {
+    if (!m->has_profile || t == NULL || t->ncands == 0) {
         return 0;
     }
-    _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
-    if (h != NULL &&
-        h != _PyIR_FbEntry(m->words, IR_FB_SHARED) &&
-        h->state == FB_COLD &&
-        !h->jit_missed &&
-        FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) ==
-            adaptive_counter_warmup().value_and_backoff) {
-        return 1;
-    }
-    return 0;
+    return word_fb_status(m, w, adaptive_counter_warmup().value_and_backoff) == 1;
 }
 
 /* Whether generic handler can be lowered for word w (either via its template
@@ -579,12 +591,7 @@ plan_ebb_groups(MJMethod *m)
 static int
 word_has_touched_fb(const MJMethod *m, uint32_t w, uint16_t warmup)
 {
-    _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
-    if (h == NULL || h == _PyIR_FbEntry(m->words, IR_FB_SHARED)) {
-        return 0;
-    }
-    return h->state != FB_COLD || h->jit_missed ||
-           FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) != warmup;
+    return word_fb_status(m, w, warmup) == 2;
 }
 
 static int
@@ -602,12 +609,14 @@ family_falls_through(int fam)
 static void
 plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
 {
+    assert(m->has_profile);
     uint32_t nwords = m->nwords;
     const _PyIRWord *words = m->words;
     uint32_t *bb_start = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(uint32_t));
     uint32_t *bb_end = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(uint32_t));
+    uint32_t *bb_last_w = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(uint32_t));
     int32_t *word_bb = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(int32_t));
-    if (bb_start == NULL || bb_end == NULL || word_bb == NULL) {
+    if (bb_start == NULL || bb_end == NULL || bb_last_w == NULL || word_bb == NULL) {
         return;
     }
     for (uint32_t i = 0; i < nwords; i++) {
@@ -621,12 +630,15 @@ plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
         }
         uint32_t cur_bb = nbb++;
         bb_start[cur_bb] = w;
+        uint32_t last_w = w;
         do {
             uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
             word_bb[w] = (int32_t)cur_bb;
+            last_w = w;
             w += len;
         } while (w < nwords && (!m->winfo[w].is_head || !m->winfo[w].is_leader));
         bb_end[cur_bb] = w;
+        bb_last_w[cur_bb] = last_w;
     }
     if (nbb <= 1) {
         return;
@@ -651,7 +663,6 @@ plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
     uint16_t warmup = adaptive_counter_warmup().value_and_backoff;
     for (uint32_t b = 0; b < nbb; b++) {
         uint8_t untouched_fb = 0;
-        uint32_t last_w = bb_start[b];
         for (uint32_t w = bb_start[b]; w < bb_end[b]; ) {
             uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
             int h = m->winfo[w].handler;
@@ -659,15 +670,19 @@ plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
             if (fam == IR_FAMILY_Start || fam == IR_FAMILY_Resume) {
                 bb_start_res[b] = 1;
             }
-            if (word_has_touched_fb(m, w, warmup)) {
+            int fb_st = word_fb_status(m, w, warmup);
+            if (fb_st == 2) {
                 bb_hot_fb[b] = 1;
             }
-            else if (word_is_untouched_cold_generic(m, w, h)) {
-                untouched_fb = 1;
+            else if (fb_st == 1) {
+                const _PyTraceTpl *t = template_of(h);
+                if (t != NULL && t->ncands > 0) {
+                    untouched_fb = 1;
+                }
             }
-            last_w = w;
             w += len;
         }
+        uint32_t last_w = bb_last_w[b];
         int last_fam = _PyIR_HandlerFamily[m->winfo[last_w].handler];
         int tgt = _PyMethodJit_StaticTarget(words, last_w);
         if (tgt >= 0 && (uint32_t)tgt < nwords && word_bb[tgt] >= 0) {
@@ -707,11 +722,7 @@ plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
     }
     while (qh < qt) {
         uint32_t b = bfs_q[qh++];
-        uint32_t last_w = bb_start[b];
-        for (uint32_t w = bb_start[b]; w < bb_end[b]; ) {
-            last_w = w;
-            w += (uint32_t)_PyIR_WordLength(words[w]);
-        }
+        uint32_t last_w = bb_last_w[b];
         int last_fam = _PyIR_HandlerFamily[m->winfo[last_w].handler];
         int tgt = _PyMethodJit_StaticTarget(words, last_w);
         if (tgt >= 0 && (uint32_t)tgt < nwords) {

@@ -290,6 +290,56 @@ static _PyJitUnwindEntry mj_shared_dealloc_unwind;
 static const void *mj_shared_dealloc_fn[2][2][2];  /* [nodrain][rem8][with_ip] */
 static int mj_shared_dealloc_state;                /* 0=uninit, 1=ready, -1=failed */
 
+static void
+emit_dealloc_trampoline_body(_PyJitAsm *a, uint32_t cfa_on_call,
+                             int emit_entry_cfa, uint32_t cold_frame,
+                             uint32_t save_off, const void *helper,
+                             int with_ip)
+{
+    assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][0] == RDI);
+    assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][1] == RSI);
+    x64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
+    if (emit_entry_cfa) {
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
+    }
+    x64_sub_imm(a, RSP, (int32_t)cold_frame);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + cold_frame);
+    _PyJitX64_SaveCallerSavedAt(a, (int32_t)save_off, 0);
+    if (with_ip) {
+        static_assert(sizeof(_PyIRWord) == 8,
+                      "cold close IP publish assumes 8-byte _PyIRWord");
+        /* R11 holds the 0-based word index; RAX is now safely saved. */
+        x64_load(a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+                 (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+        x64_lea(a, RAX, RAX, R11, 8, 0);
+        x64_store(a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+                  (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+    }
+    x64_mov_rr(a, RDI, MJ_PIN_TSTATE);
+    x64_mov_rr(a, RSI, R10);
+    x64_call_abs(a, helper);
+    _PyJitX64_SaveCallerSavedAt(a, (int32_t)save_off, 1);
+    x64_add_imm(a, RSP, (int32_t)cold_frame);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
+    x64_ret(a);
+    x64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
+}
+
+void
+_PyMethodTarget_FiniSharedDealloc(void)
+{
+    PyMutex_Lock(&mj_shared_dealloc_lock);
+    int state = _Py_atomic_load_int_relaxed(&mj_shared_dealloc_state);
+    if (state == 1) {
+        _PyJitUnwind_Deregister(&mj_shared_dealloc_unwind);
+        _PyJitMemory_Free(&mj_shared_dealloc_code);
+        mj_shared_dealloc_code = (_PyJitCode){0};
+        memset(mj_shared_dealloc_fn, 0, sizeof(mj_shared_dealloc_fn));
+    }
+    _Py_atomic_store_int_release(&mj_shared_dealloc_state, 0);
+    PyMutex_Unlock(&mj_shared_dealloc_lock);
+}
+
 static const void *
 mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
 {
@@ -306,8 +356,6 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
     if (state == 0) {
         uint32_t cold_out = _PyJitCodegen_SigOutBytes(&MJ_DEALLOC_SIG);
         assert(cold_out == 0);
-        assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][0] == RDI);
-        assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][1] == RSI);
         uint32_t save_off = cold_out;
         uint32_t cold_raw = save_off + _PyJitX64_CallerSavedBytes();
 
@@ -325,28 +373,8 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
                 for (int wip = 0; wip < 2 && !a.failed; wip++) {
                     offs[nd][r8][wip] = a.len;
                     /* Entered via `call rel32`, so RSP is at return addr (CFA = rsp + 8). */
-                    x64_cfi(&a, _PyJIT_CFI_REMEMBER, 0, 0);
-                    x64_sub_imm(&a, RSP, (int32_t)cold_frame);
-                    x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8u + cold_frame);
-                    _PyJitX64_SaveCallerSavedAt(&a, (int32_t)save_off, 0);
-                    if (wip) {
-                        static_assert(sizeof(_PyIRWord) == 8,
-                                      "cold close IP publish assumes 8-byte _PyIRWord");
-                        /* R11 holds the 0-based word index; RAX is now safely saved. */
-                        x64_load(&a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
-                                 (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
-                        x64_lea(&a, RAX, RAX, R11, 8, 0);
-                        x64_store(&a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
-                                  (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
-                    }
-                    x64_mov_rr(&a, RDI, MJ_PIN_TSTATE);
-                    x64_mov_rr(&a, RSI, R10);
-                    x64_call_abs(&a, helper);
-                    _PyJitX64_SaveCallerSavedAt(&a, (int32_t)save_off, 1);
-                    x64_add_imm(&a, RSP, (int32_t)cold_frame);
-                    x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8u);
-                    x64_ret(&a);
-                    x64_cfi(&a, _PyJIT_CFI_RESTORE, 0, 0);
+                    emit_dealloc_trampoline_body(&a, 8u, 0, cold_frame,
+                                                 save_off, helper, wip);
                 }
             }
         }
@@ -389,38 +417,12 @@ emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
     /* Entered via intra-unit `call`, so RSP is 8 bytes lower than body frame. */
     uint32_t cfa_on_call = above + c->frame_size + 8;
     _PyJitAsm_Bind(&c->a, label);
-    x64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
-    x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
-    x64_sub_imm(&c->a, RSP, (int32_t)cold_frame);
-    x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + cold_frame);
-    _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
-    if (with_ip) {
-        static_assert(sizeof(_PyIRWord) == 8,
-                      "cold close IP publish assumes 8-byte _PyIRWord");
-        /* R11 holds the 0-based word index; RAX is now safely saved. */
-        x64_load(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
-                 (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
-        x64_lea(&c->a, RAX, RAX, R11, 8, 0);
-        x64_store(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
-                  (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
-    }
-    _PyTraceCallArg args[2] = {
-        value_arg(gpr_loc(MJ_PIN_TSTATE)),
-        value_arg(gpr_loc(R10)),
-    };
-    _PyTraceCallLayout layout;
-    if (_PyJitCodegen_Call(c, helper, &MJ_DEALLOC_SIG, args, NULL, &layout) < 0) {
-        return;
-    }
-    _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 1);
-    x64_add_imm(&c->a, RSP, (int32_t)cold_frame);
-    x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
-    x64_ret(&c->a);
-    x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+    emit_dealloc_trampoline_body(&c->a, cfa_on_call, 1, cold_frame,
+                                 save_off, helper, with_ip);
 }
 
 void
-_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const int32_t *cold_ip_words)
+_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
 {
     if (c->ncolds == 0) {
         return;
@@ -436,7 +438,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const int32_t *cold_ip_words)
     if (global_fn[0][0] != NULL) {
         for (int i = 0; i < c->ncolds && !c->a.failed; i++) {
             const _PyJitColdClose *cc = &c->colds[i];
-            int32_t pw = cold_ip_words != NULL ? cold_ip_words[i] : -1;
+            int32_t pw = cc->ip_word;
             assert(cc->exit < 0);
             _PyJitAsm_Bind(&c->a, cc->label);
             if (cc->reg != R10) {
@@ -453,7 +455,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const int32_t *cold_ip_words)
 
     /* Fallback if global shared stub allocation failed: emit local trampolines */
     uint32_t cold_out = _PyJitCodegen_SigOutBytes(&MJ_DEALLOC_SIG);
-    assert(cold_out != UINT32_MAX);
+    assert(cold_out == 0);
     uint32_t save_off = cold_out;
     uint32_t cold_raw = save_off + _PyJitX64_CallerSavedBytes();
     uint32_t rem = cfa_on_call & 15u;
@@ -465,7 +467,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const int32_t *cold_ip_words)
     int shared_nodrain_ip = -1;
     for (int i = 0; i < c->ncolds && !c->a.failed; i++) {
         const _PyJitColdClose *cc = &c->colds[i];
-        int32_t pw = cold_ip_words != NULL ? cold_ip_words[i] : -1;
+        int32_t pw = cc->ip_word;
         int *target_lbl;
         if (cc->nodrain) {
             target_lbl = pw >= 0 ? &shared_nodrain_ip : &shared_nodrain;

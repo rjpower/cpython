@@ -691,9 +691,7 @@ _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc)
             if ((op->code == _PyTRACE_TPL_OP || op->code == _PyTRACE_TPL_CASES) &&
                 _PyJit_Ops[op->op].lowering == _PyJIT_LOWER_CALL &&
                 _PyMethodJit_NeedsIpBeforeCall(op->op) &&
-                op->op != _PyJIT_OP_frame_PushHead &&
-                op->op != _PyJIT_OP_own_RetireFixed &&
-                !_PyJitOp_IsInlineCases(op->op)) {
+                !_PyMethodJit_OpInlinesCall(op->op)) {
                 tb_publishes_ip[bi] = 1;
                 break;
             }

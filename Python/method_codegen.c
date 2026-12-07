@@ -64,42 +64,6 @@ typedef struct {
     int cap;
 } ExitAliases;
 
-/* Parallel array to c->colds[] recording optional lazy instr_ptr word index
- * (-1 when already published or frame retired). */
-typedef struct {
-    int32_t *words;
-    int count;
-    int cap;
-} ColdIpWords;
-
-static void
-record_cold_ip_word(_PyJitCodegen *c, _PyJitZone *zone, ColdIpWords *ciw,
-                    int idx, int32_t py_word)
-{
-    if (idx >= ciw->cap) {
-        int want = ciw->cap ? ciw->cap * 2 : 32;
-        while (want <= idx) {
-            want *= 2;
-        }
-        int32_t *more = _PyJitZone_Grow(zone, ciw->words,
-                                        (size_t)ciw->cap * sizeof(int32_t),
-                                        (size_t)want * sizeof(int32_t));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return;
-        }
-        for (int i = ciw->cap; i < want; i++) {
-            more[i] = -1;
-        }
-        ciw->words = more;
-        ciw->cap = want;
-    }
-    ciw->words[idx] = py_word;
-    if (idx + 1 > ciw->count) {
-        ciw->count = idx + 1;
-    }
-}
-
 static int32_t
 block_close_ip_word(const MJBlock *b, uint32_t ins_idx)
 {
@@ -562,7 +526,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
            const BlockAlloc *ballocs, const MJCarry *carries,
            MJTrampolines *tramps, int32_t next_bid, int inline_hot_dispatch,
            uint32_t *body_gate_off, MJSiteEmit *site_emits,
-           ExitAliases *exit_aliases, ColdIpWords *cold_ips)
+           ExitAliases *exit_aliases)
 {
     const BlockAlloc *ba = &ballocs[b->id];
     _PyJitAsm_Bind(&c->a, b->label);
@@ -608,7 +572,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
                 _PyJitCodegen_Lower(c, (_PyJitRef)k);
             }
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
-                record_cold_ip_word(c, &m->zone, cold_ips, ci, close_ip);
+                c->colds[ci].ip_word = close_ip;
             }
         }
     }
@@ -2179,15 +2143,13 @@ _PyMethodJit_EmitMethod(MJMethod *m)
         shared_prologue_emitted = 1;
     }
 
-    ColdIpWords cold_ips = {0};
-
     /* 2. Hot blocks */
     for (uint32_t oi = 0; oi < nhot && !c.a.failed; oi++) {
         uint32_t bi = order[oi];
         int32_t next_bid = (oi + 1 < nhot) ? (int32_t)order[oi + 1] : -1;
         emit_block(&c, m, &m->blocks[bi], ballocs, carries, &tramps, next_bid,
                    inline_hot_dispatch, body_gate_off, site_emits,
-                   &exit_aliases, &cold_ips);
+                   &exit_aliases);
     }
 
     /* 2b. Hot shared dispatch trampoline (when !inline_hot_dispatch and used
@@ -2253,14 +2215,14 @@ _PyMethodJit_EmitMethod(MJMethod *m)
         uint32_t bi = order[oi];
         int32_t next_bid = (oi + 1 < norder) ? (int32_t)order[oi + 1] : -1;
         emit_block(&c, m, &m->blocks[bi], ballocs, carries, &tramps, next_bid,
-                   0, body_gate_off, site_emits, &exit_aliases, &cold_ips);
+                   0, body_gate_off, site_emits, &exit_aliases);
     }
 
     /* 4. Deferred cold closes (compact bridges calling the shared Hot dealloc
      * trampoline) */
     bind_block_emit(&c, NULL, NULL);
     if (!c.a.failed && c.ncolds > 0) {
-        _PyMethodTarget_EmitColdCloses(&c, cold_ips.words);
+        _PyMethodTarget_EmitColdCloses(&c);
     }
 
     /* 5. Per-word cold divert stubs (for words owning an internal body_gate) */

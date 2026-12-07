@@ -2542,7 +2542,7 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         /* Do not rollback if cls has a newer version of MRO.  */
         if (lookup_tp_mro(cls) == new_mro) {
             set_tp_mro(cls, Py_XNewRef(old_mro), 0);
-            type_clear_primary_supers(cls);
+            type_update_primary_supers(cls, old_mro);
             Py_DECREF(new_mro);
         }
     }

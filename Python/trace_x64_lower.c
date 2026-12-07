@@ -863,7 +863,7 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain)
     _PyJitAsm_Bind(&c->a, done);
     if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
                        sizeof(_PyJitColdClose)) == 0) {
-        c->colds[c->ncolds++] = (_PyJitColdClose){cold, done, (uint8_t)r, exit, nodrain};
+        c->colds[c->ncolds++] = (_PyJitColdClose){cold, done, (uint8_t)r, exit, nodrain, -1};
     }
 }
 #endif

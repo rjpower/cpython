@@ -217,8 +217,10 @@ _PyJitAsm_PlaceSplit(_PyJitAsm *a, const _PyJitPlaceOpts *opts,
                      _PyJitCode *out_hot, _PyJitCode *out_cold,
                      _PyJitUnwindEntry *out_unwind)
 {
+    _PyJitMemPool pool = opts != NULL ? opts->pool : _PyJIT_MEM_HOT;
+    assert(pool == _PyJIT_MEM_HOT);
     int with_unwind = opts != NULL ? opts->with_unwind : 0;
-    return place_impl(a, _PyJIT_MEM_HOT, with_unwind, out_hot, out_cold,
+    return place_impl(a, pool, with_unwind, out_hot, out_cold,
                       out_unwind);
 }
 

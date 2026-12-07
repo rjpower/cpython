@@ -158,6 +158,7 @@ typedef struct {
     uint8_t reg;            // the object
     int exit;               // the exit taken when the finalizer queue has entries
     uint8_t nodrain;        // own.Close with _PyJIT_CLOSE_NODRAIN (method JIT)
+    int32_t ip_word;        // lazy instr_ptr word index for cold close, or -1
 } _PyJitColdClose;
 
 /* An exit: one per guard, fused guard, close and trace.Exit, with the

@@ -54,6 +54,7 @@ ebb_reset(MJEbbState *ebb)
     ebb->builtins_checked = 0;
     ebb->globals_valid_ok = 0;
     ebb->builtins_valid_ok = 0;
+    ebb->baked_cold_bid = -1;
 }
 
 void

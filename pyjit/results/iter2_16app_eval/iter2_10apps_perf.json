@@ -1,0 +1,7116 @@
+{
+  "commit": "737b5c82e7d",
+  "apps10": [
+    "sqlalchemy_declarative",
+    "mako",
+    "django_template",
+    "dulwich_log",
+    "tomli_loads",
+    "sympy_expand",
+    "docutils",
+    "sqlglot_optimize",
+    "argparse_many_optionals",
+    "pprint_pformat"
+  ],
+  "mean_buckets_10apps": {
+    "jit_method": 19.94399999999999,
+    "jit_trace": 2.1089999999999995,
+    "attr_lookup": 6.759999999999998,
+    "calls_frames": 14.138000000000002,
+    "containers_ops": 28.196000000000037,
+    "alloc_rc_gc": 15.613999999999999,
+    "jit_compile": 4.7479999999999976,
+    "other": 8.706999999999987
+  },
+  "mean_ir_tail_10apps": 4.956999999999996,
+  "iter1_mean_buckets_10apps": {
+    "jit_method": 18.565999999999995,
+    "jit_trace": 3.1260000000000003,
+    "attr_lookup": 6.875999999999998,
+    "calls_frames": 15.294,
+    "containers_ops": 28.52400000000003,
+    "alloc_rc_gc": 15.473000000000003,
+    "jit_compile": 4.012999999999997,
+    "other": 8.322999999999983
+  },
+  "iter1_mean_ir_tail_10apps": 4.821999999999997,
+  "stage6_mean_buckets_10apps": {
+    "jit_method": 19.58199999999999,
+    "jit_trace": 3.181,
+    "attr_lookup": 6.995999999999998,
+    "calls_frames": 14.547999999999998,
+    "containers_ops": 28.30000000000002,
+    "alloc_rc_gc": 15.538999999999996,
+    "jit_compile": 4.280999999999997,
+    "other": 7.7119999999999775
+  },
+  "stage6_mean_ir_tail_10apps": 4.760999999999997,
+  "jit_code_and_thp": {
+    "sqlalchemy_declarative": {
+      "hot_kb": 1686.3,
+      "cold_kb": 1129.3,
+      "total_kb": 2815.6,
+      "codes": 270,
+      "compiles": 292,
+      "words": 23051,
+      "rx_anon_vma_count": 12,
+      "rx_anon_size_kb": 519676,
+      "rx_anon_rss_kb": 136,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd",
+        "rd wr mr mw me nr sd"
+      ],
+      "trace_roots_compiled": 28,
+      "trace_active_trees": 7,
+      "trace_code_bytes": 46562,
+      "trace_aborts": {
+        "return": 45,
+        "generator": 24,
+        "leaves": 16,
+        "declined": 2,
+        "refused": 2,
+        "thrash": 21
+      },
+      "exits": {
+        "miss": 7189,
+        "diverted": 0,
+        "switch": 1570650,
+        "error": 8872,
+        "interpret": 117355,
+        "rejoin": 60461
+      }
+    },
+    "mako": {
+      "hot_kb": 483.8,
+      "cold_kb": 319.6,
+      "total_kb": 803.4,
+      "codes": 34,
+      "compiles": 42,
+      "words": 7117,
+      "rx_anon_vma_count": 8,
+      "rx_anon_size_kb": 521988,
+      "rx_anon_rss_kb": 20,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd"
+      ],
+      "trace_roots_compiled": 5,
+      "trace_active_trees": 5,
+      "trace_code_bytes": 48810,
+      "trace_aborts": {
+        "length": 1,
+        "declined": 3
+      },
+      "exits": {
+        "miss": 44,
+        "diverted": 0,
+        "switch": 39291,
+        "error": 190,
+        "interpret": 1424,
+        "rejoin": 720
+      }
+    },
+    "django_template": {
+      "hot_kb": 585.9,
+      "cold_kb": 392.9,
+      "total_kb": 978.8,
+      "codes": 72,
+      "compiles": 80,
+      "words": 8842,
+      "rx_anon_vma_count": 7,
+      "rx_anon_size_kb": 519968,
+      "rx_anon_rss_kb": 16,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd",
+        "rd wr mr mw me nr sd"
+      ],
+      "trace_roots_compiled": 9,
+      "trace_active_trees": 7,
+      "trace_code_bytes": 37731,
+      "trace_aborts": {
+        "return": 3,
+        "generator": 4,
+        "declined": 1,
+        "refused": 2,
+        "thrash": 2
+      },
+      "exits": {
+        "miss": 108,
+        "diverted": 0,
+        "switch": 743499,
+        "error": 519,
+        "interpret": 14161,
+        "rejoin": 13182
+      }
+    },
+    "dulwich_log": {
+      "hot_kb": 346.6,
+      "cold_kb": 214.8,
+      "total_kb": 561.3,
+      "codes": 63,
+      "compiles": 67,
+      "words": 5058,
+      "rx_anon_vma_count": 5,
+      "rx_anon_size_kb": 520108,
+      "rx_anon_rss_kb": 28,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd",
+        "rd wr mr mw me nr sd"
+      ],
+      "trace_roots_compiled": 6,
+      "trace_active_trees": 4,
+      "trace_code_bytes": 12181,
+      "trace_aborts": {
+        "return": 2,
+        "generator": 6,
+        "thrash": 2
+      },
+      "exits": {
+        "miss": 10,
+        "diverted": 0,
+        "switch": 341849,
+        "error": 159227,
+        "interpret": 759718,
+        "rejoin": 432421
+      }
+    },
+    "tomli_loads": {
+      "hot_kb": 283.0,
+      "cold_kb": 181.3,
+      "total_kb": 464.3,
+      "codes": 31,
+      "compiles": 39,
+      "words": 4622,
+      "rx_anon_vma_count": 4,
+      "rx_anon_size_kb": 520140,
+      "rx_anon_rss_kb": 24,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd",
+        "rd wr mr mw me nr sd"
+      ],
+      "trace_roots_compiled": 6,
+      "trace_active_trees": 2,
+      "trace_code_bytes": 7283,
+      "trace_aborts": {
+        "return": 3,
+        "generator": 1,
+        "declined": 1,
+        "refused": 4,
+        "thrash": 4
+      },
+      "exits": {
+        "miss": 12,
+        "diverted": 0,
+        "switch": 39816,
+        "error": 67,
+        "interpret": 56382,
+        "rejoin": 53904
+      }
+    },
+    "sympy_expand": {
+      "hot_kb": 1057.8,
+      "cold_kb": 768.1,
+      "total_kb": 1825.8,
+      "codes": 133,
+      "compiles": 159,
+      "words": 17437,
+      "rx_anon_vma_count": 13,
+      "rx_anon_size_kb": 519696,
+      "rx_anon_rss_kb": 32,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd",
+        "rd wr mr mw me nr sd"
+      ],
+      "trace_roots_compiled": 36,
+      "trace_active_trees": 17,
+      "trace_code_bytes": 169009,
+      "trace_aborts": {
+        "return": 9,
+        "generator": 13,
+        "leaves": 12,
+        "declined": 6,
+        "refused": 2,
+        "thrash": 19
+      },
+      "exits": {
+        "miss": 72275,
+        "diverted": 0,
+        "switch": 4764533,
+        "error": 3279,
+        "interpret": 194991,
+        "rejoin": 231512
+      }
+    },
+    "docutils": {
+      "hot_kb": 2389.3,
+      "cold_kb": 1802.4,
+      "total_kb": 4191.7,
+      "codes": 249,
+      "compiles": 378,
+      "words": 26009,
+      "rx_anon_vma_count": 25,
+      "rx_anon_size_kb": 519336,
+      "rx_anon_rss_kb": 20,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd",
+        "rd wr mr mw me nr sd"
+      ],
+      "trace_roots_compiled": 68,
+      "trace_active_trees": 23,
+      "trace_code_bytes": 199256,
+      "trace_aborts": {
+        "return": 49,
+        "raise": 2,
+        "generator": 16,
+        "declined": 5,
+        "thrash": 45
+      },
+      "exits": {
+        "miss": 11148,
+        "diverted": 0,
+        "switch": 5128578,
+        "error": 351636,
+        "interpret": 8823167,
+        "rejoin": 626009
+      }
+    },
+    "sqlglot_optimize": {
+      "hot_kb": 1044.9,
+      "cold_kb": 718.6,
+      "total_kb": 1763.5,
+      "codes": 164,
+      "compiles": 203,
+      "words": 10800,
+      "rx_anon_vma_count": 10,
+      "rx_anon_size_kb": 519800,
+      "rx_anon_rss_kb": 24,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd",
+        "rd wr mr mw me nr sd"
+      ],
+      "trace_roots_compiled": 37,
+      "trace_active_trees": 14,
+      "trace_code_bytes": 108117,
+      "trace_aborts": {
+        "return": 13,
+        "raise": 1,
+        "generator": 29,
+        "leaves": 2,
+        "declined": 1,
+        "refused": 1,
+        "thrash": 23
+      },
+      "exits": {
+        "miss": 3335,
+        "diverted": 0,
+        "switch": 1607536,
+        "error": 15115,
+        "interpret": 336180,
+        "rejoin": 125053
+      }
+    },
+    "argparse_many_optionals": {
+      "hot_kb": 487.4,
+      "cold_kb": 345.7,
+      "total_kb": 833.1,
+      "codes": 95,
+      "compiles": 100,
+      "words": 6606,
+      "rx_anon_vma_count": 6,
+      "rx_anon_size_kb": 519952,
+      "rx_anon_rss_kb": 24,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd",
+        "rd wr mr mw me nr sd"
+      ],
+      "trace_roots_compiled": 14,
+      "trace_active_trees": 3,
+      "trace_code_bytes": 10398,
+      "trace_aborts": {
+        "return": 8,
+        "thrash": 11
+      },
+      "exits": {
+        "miss": 4981,
+        "diverted": 0,
+        "switch": 374807,
+        "error": 46951,
+        "interpret": 267507,
+        "rejoin": 95822
+      }
+    },
+    "pprint_pformat": {
+      "hot_kb": 220.4,
+      "cold_kb": 154.2,
+      "total_kb": 374.6,
+      "codes": 15,
+      "compiles": 20,
+      "words": 3919,
+      "rx_anon_vma_count": 6,
+      "rx_anon_size_kb": 522168,
+      "rx_anon_rss_kb": 20,
+      "rx_anon_huge_kb": 0,
+      "rx_anon_vmflags": [
+        "mr mw me nr sd",
+        "rd mr mw me sd"
+      ],
+      "trace_roots_compiled": 5,
+      "trace_active_trees": 2,
+      "trace_code_bytes": 6807,
+      "trace_aborts": {
+        "thrash": 3
+      },
+      "exits": {
+        "miss": 7,
+        "diverted": 0,
+        "switch": 4505622,
+        "error": 5,
+        "interpret": 17998721,
+        "rejoin": 399808
+      }
+    }
+  },
+  "per_app": {
+    "sqlalchemy_declarative": {
+      "samples": "3K",
+      "event_count": 15802624680,
+      "buckets": {
+        "jit_method": 15.799999999999953,
+        "jit_trace": 0.8900000000000002,
+        "attr_lookup": 10.619999999999996,
+        "calls_frames": 17.900000000000073,
+        "containers_ops": 23.280000000000186,
+        "alloc_rc_gc": 15.499999999999993,
+        "jit_compile": 7.070000000000004,
+        "other": 9.659999999999968
+      },
+      "jit_total": 16.68999999999995,
+      "ir_tail_total": 8.789999999999985,
+      "top_non_jit": [
+        [
+          "generic_getattr_value",
+          1.97
+        ],
+        [
+          "tuple_dealloc",
+          1.52
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          1.52
+        ],
+        [
+          "mi_heap_malloc",
+          1.5
+        ],
+        [
+          "mi_free_ex",
+          1.14
+        ],
+        [
+          "ir_tail_Return_Empty",
+          1.08
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          1.07
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.93
+        ],
+        [
+          "_PyRop_CallNative",
+          0.88
+        ],
+        [
+          "tuple_alloc",
+          0.85
+        ],
+        [
+          "_Py_NewReference",
+          0.83
+        ],
+        [
+          "call_bind_simple",
+          0.8
+        ],
+        [
+          "generic_getattr_value_slow",
+          0.77
+        ],
+        [
+          "dict_lookup_general",
+          0.67
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.64
+        ],
+        [
+          "_PyValue_GetMethod",
+          0.64
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.63
+        ],
+        [
+          "_PyIR_Assemble",
+          0.61
+        ],
+        [
+          "_PyType_AllocNoTrack",
+          0.59
+        ],
+        [
+          "initialize_locals",
+          0.56
+        ],
+        [
+          "_PyRop_RetireFixed",
+          0.53
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.51
+        ],
+        [
+          "_PyRop_PythonTarget",
+          0.51
+        ],
+        [
+          "_PyObject_GenericSetAttrWithDictValue",
+          0.51
+        ],
+        [
+          "ir_tail_GlobalRead_Module_T",
+          0.51
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.49
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.48
+        ],
+        [
+          "py_dealloc_gc",
+          0.46
+        ],
+        [
+          "take_gil",
+          0.46
+        ],
+        [
+          "_PyValue_Hash",
+          0.46
+        ],
+        [
+          "_PyGC_TraceCaptureThread",
+          0.46
+        ],
+        [
+          "sqlite3VdbeExec [libsqlite3.so.0.8.6]",
+          0.43
+        ],
+        [
+          "set_add_entry_takeref",
+          0.43
+        ],
+        [
+          "subtype_dealloc",
+          0.43
+        ],
+        [
+          "_Py_Dealloc",
+          0.43
+        ],
+        [
+          "_PyTuple_FromValueArray.part.0",
+          0.43
+        ],
+        [
+          "_Py_dict_lookup",
+          0.42
+        ],
+        [
+          "_PyValue_IsTrueSlow",
+          0.4
+        ],
+        [
+          "ir_tail_Call_Exact",
+          0.4
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.4
+        ],
+        [
+          "ir_tail_start_frame",
+          0.38
+        ],
+        [
+          "_PyObject_GC_New",
+          0.38
+        ],
+        [
+          "ir_tail_GetAttr_Generic",
+          0.38
+        ],
+        [
+          "set_dealloc",
+          0.37
+        ],
+        [
+          "PyObject_GC_UnTrack",
+          0.37
+        ],
+        [
+          "type_call_value",
+          0.35
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.35
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.35
+        ],
+        [
+          "list_dealloc",
+          0.35
+        ],
+        [
+          "pthread_mutex_unlock [libc.so.6]",
+          0.34
+        ]
+      ]
+    },
+    "mako": {
+      "samples": "2K",
+      "event_count": 10362760764,
+      "buckets": {
+        "jit_method": 12.609999999999996,
+        "jit_trace": 11.489999999999998,
+        "attr_lookup": 0.23,
+        "calls_frames": 4.32,
+        "containers_ops": 50.67999999999998,
+        "alloc_rc_gc": 9.72999999999999,
+        "jit_compile": 5.980000000000005,
+        "other": 4.970000000000002
+      },
+      "jit_total": 24.099999999999994,
+      "ir_tail_total": 0.66,
+      "top_non_jit": [
+        [
+          "replace",
+          9.89
+        ],
+        [
+          "unicode_replace",
+          8.46
+        ],
+        [
+          "PyUnicode_Join",
+          4.85
+        ],
+        [
+          "_PyUnicode_JoinArray.part.0",
+          4.33
+        ],
+        [
+          "deque_append",
+          3.59
+        ],
+        [
+          "_PyValue_Str",
+          2.86
+        ],
+        [
+          "_PyLong_ValueRepr",
+          2.46
+        ],
+        [
+          "dequeiter_next_value",
+          2.22
+        ],
+        [
+          "_PyObject_MiMalloc",
+          2.08
+        ],
+        [
+          "_Py_NewReference",
+          1.36
+        ],
+        [
+          "_PyValue_IterNext",
+          1.17
+        ],
+        [
+          "unicode_dealloc",
+          1.17
+        ],
+        [
+          "mi_free_ex",
+          1.09
+        ],
+        [
+          "PyUnicode_New.part.0",
+          1.09
+        ],
+        [
+          "PyErr_CheckSignals",
+          1.05
+        ],
+        [
+          "_PyTraceExpand_ContSnapshot",
+          0.93
+        ],
+        [
+          "PyList_GetValue",
+          0.89
+        ],
+        [
+          "list_extend_iter_lock_held",
+          0.89
+        ],
+        [
+          "_PyObject_ValueStr",
+          0.85
+        ],
+        [
+          "list_dealloc",
+          0.85
+        ],
+        [
+          "_PyUnicode_FromASCII",
+          0.73
+        ],
+        [
+          "PyThread_get_thread_ident",
+          0.73
+        ],
+        [
+          "deque_clear.part.0",
+          0.65
+        ],
+        [
+          "sre_search",
+          0.57
+        ],
+        [
+          "_PyRop_CallStr1",
+          0.57
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.53
+        ],
+        [
+          "0x0000000000197aa6 [libc.so.6]",
+          0.52
+        ],
+        [
+          "_PyRunRemoteDebugger",
+          0.49
+        ],
+        [
+          "0x0000000000197a86 [libc.so.6]",
+          0.44
+        ],
+        [
+          "0x0000000000197a8d [libc.so.6]",
+          0.41
+        ],
+        [
+          "0x0000000000197a99 [libc.so.6]",
+          0.4
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.37
+        ],
+        [
+          "0x0000000000197a7d [libc.so.6]",
+          0.32
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.29
+        ],
+        [
+          "_PyJitIR_Emit",
+          0.29
+        ],
+        [
+          "0x0000000000197ab0 [libc.so.6]",
+          0.29
+        ],
+        [
+          "0x0000000000197a9f [libc.so.6]",
+          0.28
+        ],
+        [
+          "_PyCfg_LowerCode",
+          0.28
+        ],
+        [
+          "_PyThreadState_PushFrameUnchecked",
+          0.28
+        ],
+        [
+          "is_folded_addr_offset_alu",
+          0.28
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          0.26
+        ],
+        [
+          "0x00000000001979bb [libc.so.6]",
+          0.24
+        ],
+        [
+          "_Py_IsMainThread",
+          0.24
+        ],
+        [
+          "dict_lookup_general",
+          0.24
+        ],
+        [
+          "0x0000000000197a94 [libc.so.6]",
+          0.24
+        ],
+        [
+          "PyObject_Malloc",
+          0.24
+        ],
+        [
+          "PyObject_Free",
+          0.24
+        ],
+        [
+          "0xfffffffface3574e [[unknown]]",
+          0.24
+        ],
+        [
+          "_PyTraceEmit",
+          0.23
+        ],
+        [
+          "_PyRop_ExactRangeIter",
+          0.2
+        ]
+      ]
+    },
+    "django_template": {
+      "samples": "3K",
+      "event_count": 14045212116,
+      "buckets": {
+        "jit_method": 26.100000000000016,
+        "jit_trace": 0.05,
+        "attr_lookup": 5.080000000000001,
+        "calls_frames": 18.070000000000004,
+        "containers_ops": 18.69000000000004,
+        "alloc_rc_gc": 17.32000000000001,
+        "jit_compile": 4.309999999999994,
+        "other": 10.23999999999999
+      },
+      "jit_total": 26.150000000000016,
+      "ir_tail_total": 0.9900000000000002,
+      "top_non_jit": [
+        [
+          "mi_free_ex",
+          2.13
+        ],
+        [
+          "call_bind_simple",
+          1.81
+        ],
+        [
+          "generic_getattr_value",
+          1.76
+        ],
+        [
+          "call_bind_tuple",
+          1.71
+        ],
+        [
+          "mi_heap_malloc",
+          1.6
+        ],
+        [
+          "insertdict",
+          1.35
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          1.18
+        ],
+        [
+          "tuple_alloc",
+          1.05
+        ],
+        [
+          "setitem_take2_lock_held",
+          1.02
+        ],
+        [
+          "replace",
+          1.02
+        ],
+        [
+          "generic_getattr_value_slow",
+          0.98
+        ],
+        [
+          "tuple_dealloc",
+          0.94
+        ],
+        [
+          "_PyRop_DictAssignSlot",
+          0.93
+        ],
+        [
+          "call_bind_general",
+          0.93
+        ],
+        [
+          "_PyObject_GC_New",
+          0.92
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          0.9
+        ],
+        [
+          "_PyRop_CallNative",
+          0.86
+        ],
+        [
+          "py_dealloc_gc",
+          0.86
+        ],
+        [
+          "rop_push_python_ex",
+          0.84
+        ],
+        [
+          "unicode_replace",
+          0.81
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.75
+        ],
+        [
+          "_PyMethodJit_GenReturn",
+          0.75
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.7
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.69
+        ],
+        [
+          "_PyRop_PushPolyExact",
+          0.66
+        ],
+        [
+          "dict_dealloc",
+          0.66
+        ],
+        [
+          "_Py_NewReference",
+          0.6
+        ],
+        [
+          "enum_next_value",
+          0.57
+        ],
+        [
+          "_PyValue_GetOptionalAttr",
+          0.57
+        ],
+        [
+          "_PyRop_frame_InitImage",
+          0.54
+        ],
+        [
+          "_PyRop_IterByIndex",
+          0.51
+        ],
+        [
+          "_PyRop_PolyProbe",
+          0.51
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.48
+        ],
+        [
+          "_PyRop_PythonTargetHeld",
+          0.48
+        ],
+        [
+          "call_release_small",
+          0.48
+        ],
+        [
+          "type_call_value",
+          0.47
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.45
+        ],
+        [
+          "dict_merge",
+          0.45
+        ],
+        [
+          "_PyRop_HoldKwargs",
+          0.45
+        ],
+        [
+          "_Py_Dealloc",
+          0.45
+        ],
+        [
+          "PyType_IsSubtype",
+          0.45
+        ],
+        [
+          "PyFunction_NewWithQualName",
+          0.45
+        ],
+        [
+          "list_dealloc",
+          0.42
+        ],
+        [
+          "method_dealloc",
+          0.42
+        ],
+        [
+          "chain_next_lock_held",
+          0.42
+        ],
+        [
+          "new_dict.constprop.0",
+          0.42
+        ],
+        [
+          "_PyRop_Bind_list_append",
+          0.42
+        ],
+        [
+          "PyObject_GC_UnTrack",
+          0.42
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.41
+        ],
+        [
+          "_PyEval_call_bind_take_rest",
+          0.39
+        ]
+      ]
+    },
+    "dulwich_log": {
+      "samples": "2K",
+      "event_count": 9407058761,
+      "buckets": {
+        "jit_method": 23.479999999999954,
+        "jit_trace": 0.32999999999999996,
+        "attr_lookup": 3.4300000000000006,
+        "calls_frames": 11.349999999999975,
+        "containers_ops": 31.269999999999783,
+        "alloc_rc_gc": 17.399999999999967,
+        "jit_compile": 3.170000000000001,
+        "other": 8.839999999999987
+      },
+      "jit_total": 23.809999999999953,
+      "ir_tail_total": 5.380000000000003,
+      "top_non_jit": [
+        [
+          "inflate [libz.so.1.3.1]",
+          2.35
+        ],
+        [
+          "_PyObject_MiMalloc",
+          1.93
+        ],
+        [
+          "mi_free_ex",
+          1.6
+        ],
+        [
+          "mi_heap_malloc",
+          1.03
+        ],
+        [
+          "0x00000000000035ec [libz.so.1.3.1]",
+          0.87
+        ],
+        [
+          "tuple_dealloc",
+          0.82
+        ],
+        [
+          "_Py_NewReference",
+          0.82
+        ],
+        [
+          "_io_open",
+          0.78
+        ],
+        [
+          "generic_getattr_value",
+          0.74
+        ],
+        [
+          "0x0000000000004a2d [libz.so.1.3.1]",
+          0.7
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.7
+        ],
+        [
+          "py_dealloc_gc",
+          0.58
+        ],
+        [
+          "_PyValue_RichCompare",
+          0.54
+        ],
+        [
+          "list_dealloc",
+          0.53
+        ],
+        [
+          "PyLong_FromString",
+          0.52
+        ],
+        [
+          "PyList_New",
+          0.5
+        ],
+        [
+          "clear_slots",
+          0.49
+        ],
+        [
+          "bytes_subscript_value",
+          0.49
+        ],
+        [
+          "_PyRop_PushInit",
+          0.49
+        ],
+        [
+          "_PyGC_VisitDecref",
+          0.47
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.46
+        ],
+        [
+          "ir_tail_ExceptMatch_Match",
+          0.45
+        ],
+        [
+          "_Py_type_getattro_impl",
+          0.44
+        ],
+        [
+          "PyBytes_FromStringAndSize",
+          0.41
+        ],
+        [
+          "_mi_malloc_generic",
+          0.41
+        ],
+        [
+          "ir_tail_GlobalRead_Builtin_T",
+          0.41
+        ],
+        [
+          "adler32_z [libz.so.1.3.1]",
+          0.41
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          0.41
+        ],
+        [
+          "PyUnicode_Decode",
+          0.41
+        ],
+        [
+          "_PyIR_Assemble",
+          0.39
+        ],
+        [
+          "_PyAttr_FrameReady",
+          0.37
+        ],
+        [
+          "_mi_heap_realloc_zero.constprop.0",
+          0.37
+        ],
+        [
+          "call_bind_simple",
+          0.37
+        ],
+        [
+          "unicode_dealloc",
+          0.37
+        ],
+        [
+          "unicode_from_format",
+          0.37
+        ],
+        [
+          "0x00000000001979e2 [libc.so.6]",
+          0.37
+        ],
+        [
+          "_PyObject_GC_New",
+          0.33
+        ],
+        [
+          "PyObject_GC_UnTrack",
+          0.33
+        ],
+        [
+          "_PyValue_GetItem",
+          0.33
+        ],
+        [
+          "_Py_Dealloc",
+          0.33
+        ],
+        [
+          "PyType_IsSubtype",
+          0.33
+        ],
+        [
+          "_PySlice_FromValues",
+          0.33
+        ],
+        [
+          "0x0000000000005076 [libz.so.1.3.1]",
+          0.33
+        ],
+        [
+          "PySlice_Unpack",
+          0.33
+        ],
+        [
+          "ir_tail_Call_Exact",
+          0.33
+        ],
+        [
+          "PyObject_GC_Del",
+          0.33
+        ],
+        [
+          "mi_find_page",
+          0.33
+        ],
+        [
+          "_PyTraceAlloc_Allocate",
+          0.31
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.29
+        ],
+        [
+          "_PyType_AllocNoTrack",
+          0.29
+        ]
+      ]
+    },
+    "tomli_loads": {
+      "samples": "4K",
+      "event_count": 19590373730,
+      "buckets": {
+        "jit_method": 27.209999999999965,
+        "jit_trace": 4.189999999999999,
+        "attr_lookup": 2.19,
+        "calls_frames": 8.099999999999993,
+        "containers_ops": 36.43000000000019,
+        "alloc_rc_gc": 12.949999999999992,
+        "jit_compile": 2.4000000000000004,
+        "other": 6.389999999999984
+      },
+      "jit_total": 31.399999999999963,
+      "ir_tail_total": 0.40000000000000013,
+      "top_non_jit": [
+        [
+          "_PySet_Contains",
+          5.29
+        ],
+        [
+          "_PyRop_UnicodeAsciiChar",
+          3.56
+        ],
+        [
+          "_PyRop_EqualStrings",
+          3.01
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          2.71
+        ],
+        [
+          "_PyDict_TryGetFastBorrow",
+          1.71
+        ],
+        [
+          "tuple_dealloc",
+          1.49
+        ],
+        [
+          "_PyUnicode_FromUCS4.part.0",
+          1.3
+        ],
+        [
+          "_PyDict_ContainsValue",
+          1.19
+        ],
+        [
+          "generic_getattr_value",
+          1.13
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          1.12
+        ],
+        [
+          "call_bind_general",
+          1.12
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          1.1
+        ],
+        [
+          "mi_free_ex",
+          1.02
+        ],
+        [
+          "_PyRop_BinarySlice",
+          1.0
+        ],
+        [
+          "sre_ucs4_match",
+          0.97
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.87
+        ],
+        [
+          "_PyThreadState_PushFrameUnchecked",
+          0.85
+        ],
+        [
+          "_PyRop_StrInBounds",
+          0.82
+        ],
+        [
+          "_PyRop_TupleTrack",
+          0.78
+        ],
+        [
+          "siphash13",
+          0.78
+        ],
+        [
+          "mi_heap_malloc",
+          0.76
+        ],
+        [
+          "_PyRop_DictSubscriptSlot",
+          0.74
+        ],
+        [
+          "_PyRop_ExactAnySet",
+          0.74
+        ],
+        [
+          "replace",
+          0.72
+        ],
+        [
+          "_PyEval_value_subscript",
+          0.67
+        ],
+        [
+          "_Py_NewReference",
+          0.67
+        ],
+        [
+          "_PyRop_SetContains",
+          0.64
+        ],
+        [
+          "py_dealloc_gc",
+          0.61
+        ],
+        [
+          "insertdict",
+          0.61
+        ],
+        [
+          "_PyMethodJit_GenReturn",
+          0.59
+        ],
+        [
+          "0x00000000001975f3 [libc.so.6]",
+          0.55
+        ],
+        [
+          "PyFunction_NewWithQualName",
+          0.53
+        ],
+        [
+          "dictkeys_decref.part.0.constprop.0",
+          0.49
+        ],
+        [
+          "call_bind_simple",
+          0.47
+        ],
+        [
+          "0xfffffffface3574e [[unknown]]",
+          0.46
+        ],
+        [
+          "_PyRop_NewGenerator",
+          0.44
+        ],
+        [
+          "PySlice_AdjustIndices",
+          0.44
+        ],
+        [
+          "func_clear",
+          0.43
+        ],
+        [
+          "_PyObject_GC_New",
+          0.42
+        ],
+        [
+          "_PyValue_Index",
+          0.4
+        ],
+        [
+          "_PyGen_NewCall",
+          0.4
+        ],
+        [
+          "_Py_Dealloc",
+          0.4
+        ],
+        [
+          "generic_getattr_value_slow",
+          0.38
+        ],
+        [
+          "_PyFrame_ClearGenerator",
+          0.38
+        ],
+        [
+          "_PyRop_ExtensionApplies",
+          0.38
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.38
+        ],
+        [
+          "_PyEval_call_bind_kwdefaults",
+          0.36
+        ],
+        [
+          "cell_dealloc",
+          0.36
+        ],
+        [
+          "mi_find_page",
+          0.34
+        ],
+        [
+          "compute_range_length",
+          0.32
+        ]
+      ]
+    },
+    "sympy_expand": {
+      "samples": "4K",
+      "event_count": 19808401664,
+      "buckets": {
+        "jit_method": 17.549999999999972,
+        "jit_trace": 0.9100000000000001,
+        "attr_lookup": 11.639999999999986,
+        "calls_frames": 16.749999999999996,
+        "containers_ops": 22.52999999999991,
+        "alloc_rc_gc": 15.039999999999992,
+        "jit_compile": 5.199999999999986,
+        "other": 10.119999999999944
+      },
+      "jit_total": 18.459999999999972,
+      "ir_tail_total": 3.0300000000000007,
+      "top_non_jit": [
+        [
+          "generic_getattr_value",
+          2.89
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          2.2
+        ],
+        [
+          "_PyEval_VectorValue",
+          1.92
+        ],
+        [
+          "tuple_dealloc",
+          1.92
+        ],
+        [
+          "_Py_type_getattro_impl",
+          1.63
+        ],
+        [
+          "ir_tail_start_frame",
+          1.41
+        ],
+        [
+          "_Py_dict_lookup",
+          1.28
+        ],
+        [
+          "insertdict",
+          1.26
+        ],
+        [
+          "call_bind_dict_destinations",
+          1.22
+        ],
+        [
+          "generic_getattr_value_slow",
+          1.06
+        ],
+        [
+          "mi_free_ex",
+          1.02
+        ],
+        [
+          "mi_heap_malloc",
+          1.0
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.97
+        ],
+        [
+          "dict_lookup_general",
+          0.93
+        ],
+        [
+          "_PyAttr_FrameTargetPossible",
+          0.81
+        ],
+        [
+          "_PyType_TryLookupValueNoAlloc",
+          0.81
+        ],
+        [
+          "_PyRop_CallNative",
+          0.78
+        ],
+        [
+          "_Py_NewReference",
+          0.78
+        ],
+        [
+          "_PyDict_FromValueItems",
+          0.75
+        ],
+        [
+          "dict_dealloc",
+          0.75
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.73
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.7
+        ],
+        [
+          "_PyValue_Hash",
+          0.7
+        ],
+        [
+          "_PyEval_EvalFrameLoop",
+          0.7
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.66
+        ],
+        [
+          "dict_merge",
+          0.66
+        ],
+        [
+          "tuple_alloc",
+          0.64
+        ],
+        [
+          "_PyDict_NextBorrowed",
+          0.62
+        ],
+        [
+          "eval_frame_push_and_init_code",
+          0.61
+        ],
+        [
+          "dictkeys_decref.part.0.constprop.0",
+          0.6
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.59
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          0.58
+        ],
+        [
+          "call_bind_tuple",
+          0.56
+        ],
+        [
+          "py_dealloc_gc",
+          0.55
+        ],
+        [
+          "find_name_in_mro",
+          0.54
+        ],
+        [
+          "list_dealloc",
+          0.5
+        ],
+        [
+          "PyList_New",
+          0.49
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.48
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.47
+        ],
+        [
+          "_Py_Dealloc",
+          0.46
+        ],
+        [
+          "new_dict.constprop.0",
+          0.45
+        ],
+        [
+          "PyType_IsSubtype",
+          0.44
+        ],
+        [
+          "rop_push_python_ex",
+          0.42
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          0.42
+        ],
+        [
+          "type_call_value",
+          0.42
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.41
+        ],
+        [
+          "_PyRop_TupleTrack",
+          0.4
+        ],
+        [
+          "_PyBindPlan_Init",
+          0.39
+        ],
+        [
+          "lru_cache_make_key",
+          0.38
+        ],
+        [
+          "_PyRop_Bind_list_append",
+          0.38
+        ]
+      ]
+    },
+    "docutils": {
+      "samples": "11K",
+      "event_count": 45660464709,
+      "buckets": {
+        "jit_method": 11.66999999999996,
+        "jit_trace": 0.8200000000000002,
+        "attr_lookup": 12.799999999999995,
+        "calls_frames": 15.919999999999964,
+        "containers_ops": 30.090000000000213,
+        "alloc_rc_gc": 19.420000000000027,
+        "jit_compile": 4.189999999999991,
+        "other": 6.459999999999956
+      },
+      "jit_total": 12.489999999999961,
+      "ir_tail_total": 9.059999999999977,
+      "top_non_jit": [
+        [
+          "sre_ucs1_match",
+          7.32
+        ],
+        [
+          "generic_getattr_value",
+          3.71
+        ],
+        [
+          "gc_collect_main",
+          2.9
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          1.51
+        ],
+        [
+          "_PyGC_VisitDecref",
+          1.42
+        ],
+        [
+          "_PyValue_GetMethod",
+          1.22
+        ],
+        [
+          "_PyObject_GenericSetAttrWithDictValue",
+          1.22
+        ],
+        [
+          "mi_heap_malloc",
+          1.19
+        ],
+        [
+          "list_dealloc",
+          1.18
+        ],
+        [
+          "mi_free_ex",
+          0.97
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.94
+        ],
+        [
+          "tuple_dealloc",
+          0.89
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.88
+        ],
+        [
+          "0x0000000000197af5 [libc.so.6]",
+          0.86
+        ],
+        [
+          "ir_tail_Return_Empty",
+          0.83
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.83
+        ],
+        [
+          "visit_reachable",
+          0.81
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.77
+        ],
+        [
+          "ir_tail_Call_Exact",
+          0.73
+        ],
+        [
+          "_Py_type_getattro_impl",
+          0.7
+        ],
+        [
+          "call_bind_simple",
+          0.69
+        ],
+        [
+          "ir_tail_ForIter_Generic",
+          0.67
+        ],
+        [
+          "gc_collect_main.cold",
+          0.65
+        ],
+        [
+          "_Py_dict_lookup",
+          0.62
+        ],
+        [
+          "_PyUnicode_FormatValue",
+          0.59
+        ],
+        [
+          "call_bind_general",
+          0.57
+        ],
+        [
+          "_PyUnicode_JoinArray.part.0",
+          0.55
+        ],
+        [
+          "_Py_NewReference",
+          0.55
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.51
+        ],
+        [
+          "_PyRop_CallNative",
+          0.5
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.49
+        ],
+        [
+          "list_traverse",
+          0.45
+        ],
+        [
+          "PyList_AsTuple",
+          0.44
+        ],
+        [
+          "dict_traverse",
+          0.43
+        ],
+        [
+          "list_slice_lock_held",
+          0.43
+        ],
+        [
+          "insertdict",
+          0.42
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.42
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.42
+        ],
+        [
+          "_PyDict_GetValue",
+          0.41
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          0.41
+        ],
+        [
+          "_PyType_TryLookupValueNoAlloc",
+          0.41
+        ],
+        [
+          "sre_search",
+          0.41
+        ],
+        [
+          "dict_lookup_general",
+          0.38
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.38
+        ],
+        [
+          "store_instance_attr_lock_held",
+          0.38
+        ],
+        [
+          "PyList_New",
+          0.38
+        ],
+        [
+          "sre_ucs1_count",
+          0.36
+        ],
+        [
+          "_PyDict_TryGetFastBorrow",
+          0.36
+        ],
+        [
+          "mi_find_page",
+          0.36
+        ],
+        [
+          "_PyEval_ProcessError",
+          0.34
+        ]
+      ]
+    },
+    "sqlglot_optimize": {
+      "samples": "2K",
+      "event_count": 8494874411,
+      "buckets": {
+        "jit_method": 19.800000000000043,
+        "jit_trace": 1.9300000000000002,
+        "attr_lookup": 7.489999999999997,
+        "calls_frames": 15.260000000000007,
+        "containers_ops": 17.31,
+        "alloc_rc_gc": 19.72,
+        "jit_compile": 7.819999999999996,
+        "other": 10.940000000000017
+      },
+      "jit_total": 21.730000000000043,
+      "ir_tail_total": 4.809999999999998,
+      "top_non_jit": [
+        [
+          "mi_free_ex",
+          2.64
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          2.6
+        ],
+        [
+          "generic_getattr_value",
+          2.4
+        ],
+        [
+          "mi_heap_malloc",
+          1.96
+        ],
+        [
+          "_PyRop_DictItemsStep",
+          1.95
+        ],
+        [
+          "tuple_dealloc",
+          1.54
+        ],
+        [
+          "_PyEval_VectorValue",
+          1.22
+        ],
+        [
+          "_Py_NewReference",
+          1.19
+        ],
+        [
+          "_PyType_HasPlainInstanceCheck",
+          1.17
+        ],
+        [
+          "_PyObject_MiMalloc",
+          1.02
+        ],
+        [
+          "PyList_New",
+          0.98
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          0.91
+        ],
+        [
+          "_PyObject_GC_New",
+          0.9
+        ],
+        [
+          "ir_tail_Return_Empty",
+          0.81
+        ],
+        [
+          "tuple_hash",
+          0.79
+        ],
+        [
+          "_PyEval_EvalFrameLoop",
+          0.78
+        ],
+        [
+          "_PyRop_EnterForGenerator",
+          0.74
+        ],
+        [
+          "ir_tail_start_frame",
+          0.74
+        ],
+        [
+          "_PyObject_ValueIdentity",
+          0.74
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.73
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.66
+        ],
+        [
+          "py_dealloc_gc",
+          0.64
+        ],
+        [
+          "_PyMethodJit_GenReturn",
+          0.64
+        ],
+        [
+          "list_dealloc",
+          0.6
+        ],
+        [
+          "call_bind_general",
+          0.59
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          0.59
+        ],
+        [
+          "siphash13",
+          0.59
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.59
+        ],
+        [
+          "PyFunction_NewWithQualName",
+          0.59
+        ],
+        [
+          "_PyValue_GetMethod",
+          0.58
+        ],
+        [
+          "ir_tail_Call_Exact",
+          0.57
+        ],
+        [
+          "_PyRop_TupleTrack",
+          0.54
+        ],
+        [
+          "tuple_alloc",
+          0.54
+        ],
+        [
+          "_PyDict_LoadBuiltinsFromGlobals",
+          0.53
+        ],
+        [
+          "_PyObject_GenericSetAttrWithDictValue",
+          0.53
+        ],
+        [
+          "_Py_dict_lookup",
+          0.52
+        ],
+        [
+          "_PyValue_Hash",
+          0.49
+        ],
+        [
+          "new_dict.constprop.0",
+          0.49
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.47
+        ],
+        [
+          "_PyEval_GetIter",
+          0.45
+        ],
+        [
+          "dictkeys_decref.part.0.constprop.0",
+          0.44
+        ],
+        [
+          "PyType_IsSubtype",
+          0.44
+        ],
+        [
+          "_Py_Dealloc",
+          0.43
+        ],
+        [
+          "dictiter_pair",
+          0.43
+        ],
+        [
+          "_PyMem_MiCalloc",
+          0.42
+        ],
+        [
+          "PyMem_Calloc",
+          0.4
+        ],
+        [
+          "insertdict",
+          0.39
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.39
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.39
+        ],
+        [
+          "_PyValue_IntAsSsize_t",
+          0.39
+        ]
+      ]
+    },
+    "argparse_many_optionals": {
+      "samples": "1K",
+      "event_count": 6101002370,
+      "buckets": {
+        "jit_method": 18.740000000000006,
+        "jit_trace": 0.48000000000000004,
+        "attr_lookup": 6.910000000000001,
+        "calls_frames": 18.030000000000012,
+        "containers_ops": 25.63,
+        "alloc_rc_gc": 13.860000000000012,
+        "jit_compile": 6.499999999999997,
+        "other": 10.540000000000024
+      },
+      "jit_total": 19.220000000000006,
+      "ir_tail_total": 9.290000000000006,
+      "top_non_jit": [
+        [
+          "unicodekeys_lookup_unicode",
+          1.89
+        ],
+        [
+          "generic_getattr_value",
+          1.39
+        ],
+        [
+          "mi_heap_malloc",
+          1.15
+        ],
+        [
+          "_PyObject_GenericSetAttrWithDictValue",
+          1.14
+        ],
+        [
+          "_Py_dict_lookup",
+          1.07
+        ],
+        [
+          "call_bind_simple",
+          0.93
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.84
+        ],
+        [
+          "mi_free_ex",
+          0.78
+        ],
+        [
+          "_PyUnicode_FormatValue",
+          0.74
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.73
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.7
+        ],
+        [
+          "_PyRop_CallNative",
+          0.68
+        ],
+        [
+          "initialize_locals",
+          0.67
+        ],
+        [
+          "ir_tail_Call_Exact",
+          0.66
+        ],
+        [
+          "ir_tail_GetAttr_PolyShape_TL",
+          0.66
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.61
+        ],
+        [
+          "gc_collect_main",
+          0.57
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.55
+        ],
+        [
+          "list_dealloc",
+          0.54
+        ],
+        [
+          "ir_tail_Return_Empty",
+          0.53
+        ],
+        [
+          "new_dict.constprop.0",
+          0.47
+        ],
+        [
+          "dict_dealloc",
+          0.47
+        ],
+        [
+          "siphash13",
+          0.47
+        ],
+        [
+          "subtype_inline_leaf_dealloc",
+          0.47
+        ],
+        [
+          "store_instance_attr_lock_held",
+          0.47
+        ],
+        [
+          "ir_tail_Call_DescriptorFast_LT",
+          0.47
+        ],
+        [
+          "insertdict_general",
+          0.46
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.41
+        ],
+        [
+          "py_dealloc_gc",
+          0.41
+        ],
+        [
+          "dict_lookup_general",
+          0.41
+        ],
+        [
+          "_copy_characters.constprop.0.isra.0",
+          0.41
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.41
+        ],
+        [
+          "_PyEval_rop_take_items",
+          0.4
+        ],
+        [
+          "PyObject_GC_UnTrack",
+          0.4
+        ],
+        [
+          "_PyType_AllocNoTrack",
+          0.4
+        ],
+        [
+          "replace",
+          0.4
+        ],
+        [
+          "ir_tail_Call_Generic",
+          0.4
+        ],
+        [
+          "dictkeys_decref.part.0.constprop.0",
+          0.4
+        ],
+        [
+          "call_bind_general",
+          0.4
+        ],
+        [
+          "_Py_NewReference",
+          0.4
+        ],
+        [
+          "find_name_in_mro",
+          0.4
+        ],
+        [
+          "_PyDict_GetValue",
+          0.4
+        ],
+        [
+          "_Py_slot_tp_init_value",
+          0.39
+        ],
+        [
+          "ir_tail_GetAttr_Shape_TL",
+          0.39
+        ],
+        [
+          "insertdict",
+          0.39
+        ],
+        [
+          "_PyTraceAlloc_Allocate",
+          0.39
+        ],
+        [
+          "PyUnstable_InterpreterFrame_GetLasti",
+          0.34
+        ],
+        [
+          "_PyEval_ProcessError",
+          0.34
+        ],
+        [
+          "_Py_Dealloc",
+          0.34
+        ],
+        [
+          "PyType_IsSubtype",
+          0.34
+        ]
+      ]
+    },
+    "pprint_pformat": {
+      "samples": "12K",
+      "event_count": 53668590211,
+      "buckets": {
+        "jit_method": 26.480000000000015,
+        "jit_trace": 0.0,
+        "attr_lookup": 7.21,
+        "calls_frames": 15.679999999999994,
+        "containers_ops": 26.050000000000068,
+        "alloc_rc_gc": 15.2,
+        "jit_compile": 0.8400000000000002,
+        "other": 8.909999999999993
+      },
+      "jit_total": 26.480000000000015,
+      "ir_tail_total": 7.159999999999997,
+      "top_non_jit": [
+        [
+          "_Py_type_getattro_impl",
+          2.85
+        ],
+        [
+          "_PyUnicode_FormatValue",
+          1.89
+        ],
+        [
+          "_PyRop_RetireFixed",
+          1.64
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          1.62
+        ],
+        [
+          "_PyRop_TupleTrack",
+          1.6
+        ],
+        [
+          "mi_free_ex",
+          1.5
+        ],
+        [
+          "_PyUnicode_JoinArray.part.0",
+          1.46
+        ],
+        [
+          "ir_tail_Call_Exact",
+          1.34
+        ],
+        [
+          "dict_lookup_general",
+          1.28
+        ],
+        [
+          "_PyObject_MiMalloc",
+          1.19
+        ],
+        [
+          "tuple_dealloc",
+          1.19
+        ],
+        [
+          "ir_tail_ForIter_Generic",
+          1.17
+        ],
+        [
+          "_PyEval_call_take_loop",
+          1.14
+        ],
+        [
+          "builtin_issubclass",
+          1.12
+        ],
+        [
+          "object_issubclass",
+          1.09
+        ],
+        [
+          "set_lookkey",
+          1.09
+        ],
+        [
+          "_copy_characters.constprop.0.isra.0",
+          1.07
+        ],
+        [
+          "generic_getattr_value",
+          1.03
+        ],
+        [
+          "_Py_NewReference",
+          0.98
+        ],
+        [
+          "_PyThreadState_PushFrameUnchecked",
+          0.9
+        ],
+        [
+          "_PyValue_Repr",
+          0.83
+        ],
+        [
+          "_PyValue_GetOptionalAttr",
+          0.74
+        ],
+        [
+          "insertdict_general",
+          0.73
+        ],
+        [
+          "ir_tail_LocalRead_Bound_TL",
+          0.72
+        ],
+        [
+          "list_dealloc",
+          0.72
+        ],
+        [
+          "_mi_heap_realloc_zero.constprop.0",
+          0.69
+        ],
+        [
+          "list_sort_impl",
+          0.69
+        ],
+        [
+          "_PyUnicode_ResizeCompact",
+          0.68
+        ],
+        [
+          "ir_tail_Call_DescriptorFast_TT",
+          0.67
+        ],
+        [
+          "subtype_dealloc",
+          0.67
+        ],
+        [
+          "list_append",
+          0.67
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.67
+        ],
+        [
+          "_PyTuple_IterValue",
+          0.64
+        ],
+        [
+          "py_dealloc_gc",
+          0.6
+        ],
+        [
+          "ir_tail_GetMethod_MethodValues_TTL",
+          0.6
+        ],
+        [
+          "PyUnicode_Join",
+          0.6
+        ],
+        [
+          "PyList_New",
+          0.57
+        ],
+        [
+          "_PyRop_PushInit",
+          0.55
+        ],
+        [
+          "ir_tail_close_dispatch",
+          0.55
+        ],
+        [
+          "list_iteritem",
+          0.54
+        ],
+        [
+          "PyThread_get_thread_ident",
+          0.53
+        ],
+        [
+          "ir_tail_Cold_Binary_Generic_Slots",
+          0.5
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.48
+        ],
+        [
+          "PyErr_CheckSignals",
+          0.48
+        ],
+        [
+          "recursive_issubclass",
+          0.47
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.47
+        ],
+        [
+          "_PyRop_ForIterStep",
+          0.47
+        ],
+        [
+          "_Py_dict_lookup",
+          0.47
+        ],
+        [
+          "_PyUnicodeWriter_WriteSubstring",
+          0.46
+        ],
+        [
+          "binary_op1.isra.0",
+          0.45
+        ]
+      ]
+    }
+  },
+  "top_non_jit_10apps": [
+    {
+      "symbol": "generic_getattr_value",
+      "iter2_mean_pct": 1.702,
+      "iter1_mean_pct": 1.125,
+      "stage6_mean_pct": 1.883,
+      "delta_vs_i1_pp": 0.577,
+      "delta_vs_s6_pp": -0.181,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.97,
+        "mako": 0.0,
+        "django_template": 1.76,
+        "dulwich_log": 0.74,
+        "tomli_loads": 1.13,
+        "sympy_expand": 2.89,
+        "docutils": 3.71,
+        "sqlglot_optimize": 2.4,
+        "argparse_many_optionals": 1.39,
+        "pprint_pformat": 1.03
+      }
+    },
+    {
+      "symbol": "mi_free_ex",
+      "iter2_mean_pct": 1.389,
+      "iter1_mean_pct": 1.315,
+      "stage6_mean_pct": 1.221,
+      "delta_vs_i1_pp": 0.074,
+      "delta_vs_s6_pp": 0.168,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 1.14,
+        "mako": 1.09,
+        "django_template": 2.13,
+        "dulwich_log": 1.6,
+        "tomli_loads": 1.02,
+        "sympy_expand": 1.02,
+        "docutils": 0.97,
+        "sqlglot_optimize": 2.64,
+        "argparse_many_optionals": 0.78,
+        "pprint_pformat": 1.5
+      }
+    },
+    {
+      "symbol": "unicodekeys_lookup_unicode",
+      "iter2_mean_pct": 1.244,
+      "iter1_mean_pct": 1.17,
+      "stage6_mean_pct": 1.123,
+      "delta_vs_i1_pp": 0.074,
+      "delta_vs_s6_pp": 0.121,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.52,
+        "mako": 0.26,
+        "django_template": 1.18,
+        "dulwich_log": 0.25,
+        "tomli_loads": 2.71,
+        "sympy_expand": 2.2,
+        "docutils": 1.51,
+        "sqlglot_optimize": 0.91,
+        "argparse_many_optionals": 1.89,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "replace",
+      "iter2_mean_pct": 1.204,
+      "iter1_mean_pct": 1.222,
+      "stage6_mean_pct": 1.152,
+      "delta_vs_i1_pp": -0.018,
+      "delta_vs_s6_pp": 0.052,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 9.89,
+        "django_template": 1.02,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.72,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "mi_heap_malloc",
+      "iter2_mean_pct": 1.066,
+      "iter1_mean_pct": 1.127,
+      "stage6_mean_pct": 0.97,
+      "delta_vs_i1_pp": -0.061,
+      "delta_vs_s6_pp": 0.096,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.5,
+        "mako": 0.04,
+        "django_template": 1.6,
+        "dulwich_log": 1.03,
+        "tomli_loads": 0.76,
+        "sympy_expand": 1.0,
+        "docutils": 1.19,
+        "sqlglot_optimize": 1.96,
+        "argparse_many_optionals": 1.15,
+        "pprint_pformat": 0.43
+      }
+    },
+    {
+      "symbol": "tuple_dealloc",
+      "iter2_mean_pct": 1.064,
+      "iter1_mean_pct": 1.007,
+      "stage6_mean_pct": 1.004,
+      "delta_vs_i1_pp": 0.057,
+      "delta_vs_s6_pp": 0.06,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.52,
+        "mako": 0.0,
+        "django_template": 0.94,
+        "dulwich_log": 0.82,
+        "tomli_loads": 1.49,
+        "sympy_expand": 1.92,
+        "docutils": 0.89,
+        "sqlglot_optimize": 1.54,
+        "argparse_many_optionals": 0.33,
+        "pprint_pformat": 1.19
+      }
+    },
+    {
+      "symbol": "_PyObject_MiMalloc",
+      "iter2_mean_pct": 1.002,
+      "iter1_mean_pct": 1.037,
+      "stage6_mean_pct": 1.077,
+      "delta_vs_i1_pp": -0.035,
+      "delta_vs_s6_pp": -0.075,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 0.35,
+        "mako": 2.08,
+        "django_template": 0.7,
+        "dulwich_log": 1.93,
+        "tomli_loads": 0.87,
+        "sympy_expand": 0.32,
+        "docutils": 0.83,
+        "sqlglot_optimize": 1.02,
+        "argparse_many_optionals": 0.73,
+        "pprint_pformat": 1.19
+      }
+    },
+    {
+      "symbol": "unicode_replace",
+      "iter2_mean_pct": 0.955,
+      "iter1_mean_pct": 0.999,
+      "stage6_mean_pct": 1.076,
+      "delta_vs_i1_pp": -0.044,
+      "delta_vs_s6_pp": -0.121,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 8.46,
+        "django_template": 0.81,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_Py_NewReference",
+      "iter2_mean_pct": 0.818,
+      "iter1_mean_pct": 0.19,
+      "stage6_mean_pct": 0.181,
+      "delta_vs_i1_pp": 0.628,
+      "delta_vs_s6_pp": 0.637,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 0.83,
+        "mako": 1.36,
+        "django_template": 0.6,
+        "dulwich_log": 0.82,
+        "tomli_loads": 0.67,
+        "sympy_expand": 0.78,
+        "docutils": 0.55,
+        "sqlglot_optimize": 1.19,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.98
+      }
+    },
+    {
+      "symbol": "sre_ucs1_match",
+      "iter2_mean_pct": 0.739,
+      "iter1_mean_pct": 0.726,
+      "stage6_mean_pct": 0.695,
+      "delta_vs_i1_pp": 0.013,
+      "delta_vs_s6_pp": 0.044,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 7.32,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyUnicode_JoinArray.part.0",
+      "iter2_mean_pct": 0.7,
+      "iter1_mean_pct": 0.753,
+      "stage6_mean_pct": 0.72,
+      "delta_vs_i1_pp": -0.053,
+      "delta_vs_s6_pp": -0.02,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 4.33,
+        "django_template": 0.12,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.55,
+        "sqlglot_optimize": 0.34,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 1.46
+      }
+    },
+    {
+      "symbol": "_Py_type_getattro_impl",
+      "iter2_mean_pct": 0.627,
+      "iter1_mean_pct": 0.621,
+      "stage6_mean_pct": 0.621,
+      "delta_vs_i1_pp": 0.006,
+      "delta_vs_s6_pp": 0.006,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.27,
+        "mako": 0.0,
+        "django_template": 0.38,
+        "dulwich_log": 0.44,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.63,
+        "docutils": 0.7,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 2.85
+      }
+    },
+    {
+      "symbol": "_PyEval_VectorValue",
+      "iter2_mean_pct": 0.613,
+      "iter1_mean_pct": 0.499,
+      "stage6_mean_pct": 0.508,
+      "delta_vs_i1_pp": 0.114,
+      "delta_vs_s6_pp": 0.105,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.93,
+        "mako": 0.08,
+        "django_template": 0.45,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.92,
+        "docutils": 0.42,
+        "sqlglot_optimize": 1.22,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.48
+      }
+    },
+    {
+      "symbol": "_PyRop_Bind_builtins_isinstance",
+      "iter2_mean_pct": 0.603,
+      "iter1_mean_pct": 0.536,
+      "stage6_mean_pct": 0.411,
+      "delta_vs_i1_pp": 0.067,
+      "delta_vs_s6_pp": 0.192,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.9,
+        "dulwich_log": 0.04,
+        "tomli_loads": 1.12,
+        "sympy_expand": 0.58,
+        "docutils": 0.41,
+        "sqlglot_optimize": 2.6,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyUnicode_Join",
+      "iter2_mean_pct": 0.598,
+      "iter1_mean_pct": 0.62,
+      "stage6_mean_pct": 0.571,
+      "delta_vs_i1_pp": -0.022,
+      "delta_vs_s6_pp": 0.027,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 4.85,
+        "django_template": 0.18,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.02,
+        "docutils": 0.19,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.6
+      }
+    },
+    {
+      "symbol": "_PySet_Contains",
+      "iter2_mean_pct": 0.588,
+      "iter1_mean_pct": 0.334,
+      "stage6_mean_pct": 0.29,
+      "delta_vs_i1_pp": 0.254,
+      "delta_vs_s6_pp": 0.298,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.08,
+        "tomli_loads": 5.29,
+        "sympy_expand": 0.02,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.36
+      }
+    },
+    {
+      "symbol": "call_bind_simple",
+      "iter2_mean_pct": 0.572,
+      "iter1_mean_pct": 0.505,
+      "stage6_mean_pct": 0.525,
+      "delta_vs_i1_pp": 0.067,
+      "delta_vs_s6_pp": 0.047,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.8,
+        "mako": 0.08,
+        "django_template": 1.81,
+        "dulwich_log": 0.37,
+        "tomli_loads": 0.47,
+        "sympy_expand": 0.27,
+        "docutils": 0.69,
+        "sqlglot_optimize": 0.29,
+        "argparse_many_optionals": 0.93,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "list_dealloc",
+      "iter2_mean_pct": 0.571,
+      "iter1_mean_pct": 0.539,
+      "stage6_mean_pct": 0.508,
+      "delta_vs_i1_pp": 0.032,
+      "delta_vs_s6_pp": 0.063,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.35,
+        "mako": 0.85,
+        "django_template": 0.42,
+        "dulwich_log": 0.53,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.5,
+        "docutils": 1.18,
+        "sqlglot_optimize": 0.6,
+        "argparse_many_optionals": 0.54,
+        "pprint_pformat": 0.72
+      }
+    },
+    {
+      "symbol": "_Py_dict_lookup",
+      "iter2_mean_pct": 0.503,
+      "iter1_mean_pct": 0.59,
+      "stage6_mean_pct": 0.536,
+      "delta_vs_i1_pp": -0.087,
+      "delta_vs_s6_pp": -0.033,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.42,
+        "mako": 0.0,
+        "django_template": 0.28,
+        "dulwich_log": 0.2,
+        "tomli_loads": 0.17,
+        "sympy_expand": 1.28,
+        "docutils": 0.62,
+        "sqlglot_optimize": 0.52,
+        "argparse_many_optionals": 1.07,
+        "pprint_pformat": 0.47
+      }
+    },
+    {
+      "symbol": "py_dealloc_gc",
+      "iter2_mean_pct": 0.5,
+      "iter1_mean_pct": 0.576,
+      "stage6_mean_pct": 0.0,
+      "delta_vs_i1_pp": -0.076,
+      "delta_vs_s6_pp": 0.5,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.46,
+        "mako": 0.04,
+        "django_template": 0.86,
+        "dulwich_log": 0.58,
+        "tomli_loads": 0.61,
+        "sympy_expand": 0.55,
+        "docutils": 0.25,
+        "sqlglot_optimize": 0.64,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 0.6
+      }
+    },
+    {
+      "symbol": "_PyRop_TupleAlloc",
+      "iter2_mean_pct": 0.5,
+      "iter1_mean_pct": 0.43,
+      "stage6_mean_pct": 0.43,
+      "delta_vs_i1_pp": 0.07,
+      "delta_vs_s6_pp": 0.07,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.27,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.41,
+        "tomli_loads": 1.1,
+        "sympy_expand": 0.42,
+        "docutils": 0.23,
+        "sqlglot_optimize": 0.59,
+        "argparse_many_optionals": 0.33,
+        "pprint_pformat": 1.62
+      }
+    },
+    {
+      "symbol": "insertdict",
+      "iter2_mean_pct": 0.485,
+      "iter1_mean_pct": 0.428,
+      "stage6_mean_pct": 0.501,
+      "delta_vs_i1_pp": 0.057,
+      "delta_vs_s6_pp": -0.016,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.04,
+        "django_template": 1.35,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.61,
+        "sympy_expand": 1.26,
+        "docutils": 0.42,
+        "sqlglot_optimize": 0.39,
+        "argparse_many_optionals": 0.39,
+        "pprint_pformat": 0.19
+      }
+    },
+    {
+      "symbol": "gc_collect_main",
+      "iter2_mean_pct": 0.463,
+      "iter1_mean_pct": 0.5,
+      "stage6_mean_pct": 0.415,
+      "delta_vs_i1_pp": -0.037,
+      "delta_vs_s6_pp": 0.048,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.3,
+        "mako": 0.14,
+        "django_template": 0.17,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.26,
+        "docutils": 2.9,
+        "sqlglot_optimize": 0.18,
+        "argparse_many_optionals": 0.57,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyRegCfg_Compact",
+      "iter2_mean_pct": 0.453,
+      "iter1_mean_pct": 0.467,
+      "stage6_mean_pct": 0.461,
+      "delta_vs_i1_pp": -0.014,
+      "delta_vs_s6_pp": -0.008,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.49,
+        "mako": 0.53,
+        "django_template": 0.69,
+        "dulwich_log": 0.28,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.66,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.66,
+        "argparse_many_optionals": 0.84,
+        "pprint_pformat": 0.09
+      }
+    },
+    {
+      "symbol": "_PyRop_CallNative",
+      "iter2_mean_pct": 0.451,
+      "iter1_mean_pct": 0.506,
+      "stage6_mean_pct": 0.526,
+      "delta_vs_i1_pp": -0.055,
+      "delta_vs_s6_pp": -0.075,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.88,
+        "mako": 0.04,
+        "django_template": 0.86,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.08,
+        "sympy_expand": 0.78,
+        "docutils": 0.5,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.68,
+        "pprint_pformat": 0.25
+      }
+    },
+    {
+      "symbol": "_PyMethodJit_WcAnalyzeTemplate",
+      "iter2_mean_pct": 0.435,
+      "iter1_mean_pct": 0.563,
+      "stage6_mean_pct": 0.501,
+      "delta_vs_i1_pp": -0.128,
+      "delta_vs_s6_pp": -0.066,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.07,
+        "mako": 0.29,
+        "django_template": 0.32,
+        "dulwich_log": 0.11,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.47,
+        "docutils": 0.49,
+        "sqlglot_optimize": 0.73,
+        "argparse_many_optionals": 0.7,
+        "pprint_pformat": 0.04
+      }
+    },
+    {
+      "symbol": "dict_lookup_general",
+      "iter2_mean_pct": 0.426,
+      "iter1_mean_pct": 0.411,
+      "stage6_mean_pct": 0.383,
+      "delta_vs_i1_pp": 0.015,
+      "delta_vs_s6_pp": 0.043,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.67,
+        "mako": 0.24,
+        "django_template": 0.0,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.93,
+        "docutils": 0.38,
+        "sqlglot_optimize": 0.1,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 1.28
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_Exact",
+      "iter2_mean_pct": 0.415,
+      "iter1_mean_pct": 0.36,
+      "stage6_mean_pct": 0.338,
+      "delta_vs_i1_pp": 0.055,
+      "delta_vs_s6_pp": 0.077,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.4,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.06,
+        "sympy_expand": 0.06,
+        "docutils": 0.73,
+        "sqlglot_optimize": 0.57,
+        "argparse_many_optionals": 0.66,
+        "pprint_pformat": 1.34
+      }
+    },
+    {
+      "symbol": "_PyType_LookupValueAndVersion",
+      "iter2_mean_pct": 0.414,
+      "iter1_mean_pct": 0.459,
+      "stage6_mean_pct": 0.477,
+      "delta_vs_i1_pp": -0.045,
+      "delta_vs_s6_pp": -0.063,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.64,
+        "mako": 0.08,
+        "django_template": 0.75,
+        "dulwich_log": 0.17,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.97,
+        "docutils": 0.38,
+        "sqlglot_optimize": 0.59,
+        "argparse_many_optionals": 0.26,
+        "pprint_pformat": 0.3
+      }
+    },
+    {
+      "symbol": "tuple_alloc",
+      "iter2_mean_pct": 0.412,
+      "iter1_mean_pct": 0.333,
+      "stage6_mean_pct": 0.398,
+      "delta_vs_i1_pp": 0.079,
+      "delta_vs_s6_pp": 0.014,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.85,
+        "mako": 0.08,
+        "django_template": 1.05,
+        "dulwich_log": 0.17,
+        "tomli_loads": 0.25,
+        "sympy_expand": 0.64,
+        "docutils": 0.27,
+        "sqlglot_optimize": 0.54,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.13
+      }
+    },
+    {
+      "symbol": "_PyRop_TupleTrack",
+      "iter2_mean_pct": 0.412,
+      "iter1_mean_pct": 0.455,
+      "stage6_mean_pct": 0.418,
+      "delta_vs_i1_pp": -0.043,
+      "delta_vs_s6_pp": -0.006,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.27,
+        "mako": 0.04,
+        "django_template": 0.0,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.78,
+        "sympy_expand": 0.4,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.54,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 1.6
+      }
+    },
+    {
+      "symbol": "call_bind_general",
+      "iter2_mean_pct": 0.407,
+      "iter1_mean_pct": 0.339,
+      "stage6_mean_pct": 0.388,
+      "delta_vs_i1_pp": 0.068,
+      "delta_vs_s6_pp": 0.019,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.19,
+        "mako": 0.0,
+        "django_template": 0.93,
+        "dulwich_log": 0.12,
+        "tomli_loads": 1.12,
+        "sympy_expand": 0.15,
+        "docutils": 0.57,
+        "sqlglot_optimize": 0.59,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyMem_MiMalloc",
+      "iter2_mean_pct": 0.394,
+      "iter1_mean_pct": 0.487,
+      "stage6_mean_pct": 0.358,
+      "delta_vs_i1_pp": -0.093,
+      "delta_vs_s6_pp": 0.036,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 0.4,
+        "mako": 0.12,
+        "django_template": 0.41,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.21,
+        "sympy_expand": 0.48,
+        "docutils": 0.77,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.61,
+        "pprint_pformat": 0.67
+      }
+    },
+    {
+      "symbol": "generic_getattr_value_slow",
+      "iter2_mean_pct": 0.393,
+      "iter1_mean_pct": 0.837,
+      "stage6_mean_pct": 0.0,
+      "delta_vs_i1_pp": -0.444,
+      "delta_vs_s6_pp": 0.393,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.77,
+        "mako": 0.0,
+        "django_template": 0.98,
+        "dulwich_log": 0.17,
+        "tomli_loads": 0.38,
+        "sympy_expand": 1.06,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.26,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRegCfg_ArmFormat",
+      "iter2_mean_pct": 0.384,
+      "iter1_mean_pct": 0.308,
+      "stage6_mean_pct": 0.372,
+      "delta_vs_i1_pp": 0.076,
+      "delta_vs_s6_pp": 0.012,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.63,
+        "mako": 0.37,
+        "django_template": 0.48,
+        "dulwich_log": 0.46,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.59,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.47,
+        "argparse_many_optionals": 0.55,
+        "pprint_pformat": 0.03
+      }
+    },
+    {
+      "symbol": "ir_tail_start_frame",
+      "iter2_mean_pct": 0.379,
+      "iter1_mean_pct": 0.291,
+      "stage6_mean_pct": 0.301,
+      "delta_vs_i1_pp": 0.088,
+      "delta_vs_s6_pp": 0.078,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.38,
+        "mako": 0.0,
+        "django_template": 0.21,
+        "dulwich_log": 0.2,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.41,
+        "docutils": 0.32,
+        "sqlglot_optimize": 0.74,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.19
+      }
+    },
+    {
+      "symbol": "ir_tail_Return_Empty",
+      "iter2_mean_pct": 0.377,
+      "iter1_mean_pct": 0.253,
+      "stage6_mean_pct": 0.233,
+      "delta_vs_i1_pp": 0.124,
+      "delta_vs_s6_pp": 0.144,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 1.08,
+        "mako": 0.04,
+        "django_template": 0.08,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.04,
+        "sympy_expand": 0.09,
+        "docutils": 0.83,
+        "sqlglot_optimize": 0.81,
+        "argparse_many_optionals": 0.53,
+        "pprint_pformat": 0.02
+      }
+    },
+    {
+      "symbol": "deque_append",
+      "iter2_mean_pct": 0.367,
+      "iter1_mean_pct": 0.293,
+      "stage6_mean_pct": 0.328,
+      "delta_vs_i1_pp": 0.074,
+      "delta_vs_s6_pp": 0.039,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 3.59,
+        "django_template": 0.0,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyGC_VisitDecref",
+      "iter2_mean_pct": 0.362,
+      "iter1_mean_pct": 0.314,
+      "stage6_mean_pct": 0.316,
+      "delta_vs_i1_pp": 0.048,
+      "delta_vs_s6_pp": 0.046,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.2,
+        "mako": 0.15,
+        "django_template": 0.31,
+        "dulwich_log": 0.47,
+        "tomli_loads": 0.29,
+        "sympy_expand": 0.22,
+        "docutils": 1.42,
+        "sqlglot_optimize": 0.23,
+        "argparse_many_optionals": 0.32,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "PyList_New",
+      "iter2_mean_pct": 0.361,
+      "iter1_mean_pct": 0.314,
+      "stage6_mean_pct": 0.337,
+      "delta_vs_i1_pp": 0.047,
+      "delta_vs_s6_pp": 0.024,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.04,
+        "django_template": 0.18,
+        "dulwich_log": 0.5,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.49,
+        "docutils": 0.38,
+        "sqlglot_optimize": 0.98,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.57
+      }
+    },
+    {
+      "symbol": "_PyValue_Str",
+      "iter2_mean_pct": 0.36,
+      "iter1_mean_pct": 0.397,
+      "stage6_mean_pct": 0.356,
+      "delta_vs_i1_pp": -0.037,
+      "delta_vs_s6_pp": 0.004,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 2.86,
+        "django_template": 0.33,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.15,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.26
+      }
+    },
+    {
+      "symbol": "_PyObject_GC_New",
+      "iter2_mean_pct": 0.358,
+      "iter1_mean_pct": 0.413,
+      "stage6_mean_pct": 0.327,
+      "delta_vs_i1_pp": -0.055,
+      "delta_vs_s6_pp": 0.031,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.38,
+        "mako": 0.0,
+        "django_template": 0.92,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.42,
+        "sympy_expand": 0.21,
+        "docutils": 0.18,
+        "sqlglot_optimize": 0.9,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.17
+      }
+    },
+    {
+      "symbol": "_PyRop_UnicodeAsciiChar",
+      "iter2_mean_pct": 0.357,
+      "iter1_mean_pct": 0.304,
+      "stage6_mean_pct": 0.295,
+      "delta_vs_i1_pp": 0.053,
+      "delta_vs_s6_pp": 0.062,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 3.56,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_Py_Dealloc",
+      "iter2_mean_pct": 0.356,
+      "iter1_mean_pct": 0.893,
+      "stage6_mean_pct": 0.823,
+      "delta_vs_i1_pp": -0.537,
+      "delta_vs_s6_pp": -0.467,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 0.43,
+        "mako": 0.16,
+        "django_template": 0.45,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.4,
+        "sympy_expand": 0.46,
+        "docutils": 0.21,
+        "sqlglot_optimize": 0.43,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.35
+      }
+    },
+    {
+      "symbol": "_PyObject_GenericSetAttrWithDictValue",
+      "iter2_mean_pct": 0.348,
+      "iter1_mean_pct": 0.331,
+      "stage6_mean_pct": 0.269,
+      "delta_vs_i1_pp": 0.017,
+      "delta_vs_s6_pp": 0.079,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.51,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.03,
+        "docutils": 1.22,
+        "sqlglot_optimize": 0.53,
+        "argparse_many_optionals": 1.14,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyAttr_FrameClaimable",
+      "iter2_mean_pct": 0.331,
+      "iter1_mean_pct": 0.37,
+      "stage6_mean_pct": 0.366,
+      "delta_vs_i1_pp": -0.039,
+      "delta_vs_s6_pp": -0.035,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.51,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.32,
+        "sympy_expand": 0.7,
+        "docutils": 0.88,
+        "sqlglot_optimize": 0.39,
+        "argparse_many_optionals": 0.19,
+        "pprint_pformat": 0.2
+      }
+    },
+    {
+      "symbol": "_PyValue_GetAttr",
+      "iter2_mean_pct": 0.329,
+      "iter1_mean_pct": 0.394,
+      "stage6_mean_pct": 0.354,
+      "delta_vs_i1_pp": -0.065,
+      "delta_vs_s6_pp": -0.025,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.48,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.19,
+        "sympy_expand": 0.73,
+        "docutils": 0.94,
+        "sqlglot_optimize": 0.29,
+        "argparse_many_optionals": 0.13,
+        "pprint_pformat": 0.37
+      }
+    },
+    {
+      "symbol": "_PyUnicode_FormatValue",
+      "iter2_mean_pct": 0.327,
+      "iter1_mean_pct": 0.313,
+      "stage6_mean_pct": 0.302,
+      "delta_vs_i1_pp": 0.014,
+      "delta_vs_s6_pp": 0.025,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.02,
+        "docutils": 0.59,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.74,
+        "pprint_pformat": 1.89
+      }
+    },
+    {
+      "symbol": "_mi_page_malloc_zero",
+      "iter2_mean_pct": 0.322,
+      "iter1_mean_pct": 0.371,
+      "stage6_mean_pct": 0.306,
+      "delta_vs_i1_pp": -0.049,
+      "delta_vs_s6_pp": 0.016,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.23,
+        "mako": 0.04,
+        "django_template": 0.25,
+        "dulwich_log": 0.7,
+        "tomli_loads": 0.06,
+        "sympy_expand": 0.31,
+        "docutils": 0.51,
+        "sqlglot_optimize": 0.24,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 0.47
+      }
+    },
+    {
+      "symbol": "_PyValue_GetMethod",
+      "iter2_mean_pct": 0.316,
+      "iter1_mean_pct": 0.292,
+      "stage6_mean_pct": 0.336,
+      "delta_vs_i1_pp": 0.024,
+      "delta_vs_s6_pp": -0.02,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.64,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.14,
+        "docutils": 1.22,
+        "sqlglot_optimize": 0.58,
+        "argparse_many_optionals": 0.33,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_EqualStrings",
+      "iter2_mean_pct": 0.307,
+      "iter1_mean_pct": 0.275,
+      "stage6_mean_pct": 0.329,
+      "delta_vs_i1_pp": 0.032,
+      "delta_vs_s6_pp": -0.022,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 3.01,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "call_bind_tuple",
+      "iter2_mean_pct": 0.304,
+      "iter1_mean_pct": 0.331,
+      "stage6_mean_pct": 0.293,
+      "delta_vs_i1_pp": -0.027,
+      "delta_vs_s6_pp": 0.011,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 1.71,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.56,
+        "docutils": 0.25,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyLong_ValueRepr",
+      "iter2_mean_pct": 0.304,
+      "iter1_mean_pct": 0.343,
+      "stage6_mean_pct": 0.347,
+      "delta_vs_i1_pp": -0.039,
+      "delta_vs_s6_pp": -0.043,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 2.46,
+        "django_template": 0.15,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.43
+      }
+    },
+    {
+      "symbol": "_PyThreadState_PushFrameUnchecked",
+      "iter2_mean_pct": 0.3,
+      "iter1_mean_pct": 0.346,
+      "stage6_mean_pct": 0.431,
+      "delta_vs_i1_pp": -0.046,
+      "delta_vs_s6_pp": -0.131,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.28,
+        "django_template": 0.3,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.85,
+        "sympy_expand": 0.06,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.2,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.9
+      }
+    },
+    {
+      "symbol": "unicode_dealloc",
+      "iter2_mean_pct": 0.29,
+      "iter1_mean_pct": 0.33,
+      "stage6_mean_pct": 0.242,
+      "delta_vs_i1_pp": -0.04,
+      "delta_vs_s6_pp": 0.048,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 1.17,
+        "django_template": 0.18,
+        "dulwich_log": 0.37,
+        "tomli_loads": 0.19,
+        "sympy_expand": 0.04,
+        "docutils": 0.24,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.35
+      }
+    },
+    {
+      "symbol": "_PyValue_Hash",
+      "iter2_mean_pct": 0.284,
+      "iter1_mean_pct": 0.454,
+      "stage6_mean_pct": 0.512,
+      "delta_vs_i1_pp": -0.17,
+      "delta_vs_s6_pp": -0.228,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.46,
+        "mako": 0.07,
+        "django_template": 0.0,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.17,
+        "sympy_expand": 0.7,
+        "docutils": 0.14,
+        "sqlglot_optimize": 0.49,
+        "argparse_many_optionals": 0.26,
+        "pprint_pformat": 0.43
+      }
+    },
+    {
+      "symbol": "_PyFb_TickQuiet",
+      "iter2_mean_pct": 0.281,
+      "iter1_mean_pct": 0.254,
+      "stage6_mean_pct": 0.228,
+      "delta_vs_i1_pp": 0.027,
+      "delta_vs_s6_pp": 0.053,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.35,
+        "mako": 0.04,
+        "django_template": 0.06,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.38,
+        "sympy_expand": 0.41,
+        "docutils": 0.42,
+        "sqlglot_optimize": 0.39,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 0.23
+      }
+    },
+    {
+      "symbol": "dict_dealloc",
+      "iter2_mean_pct": 0.281,
+      "iter1_mean_pct": 0.23,
+      "stage6_mean_pct": 0.269,
+      "delta_vs_i1_pp": 0.051,
+      "delta_vs_s6_pp": 0.012,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.3,
+        "mako": 0.0,
+        "django_template": 0.66,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.06,
+        "sympy_expand": 0.75,
+        "docutils": 0.22,
+        "sqlglot_optimize": 0.25,
+        "argparse_many_optionals": 0.47,
+        "pprint_pformat": 0.02
+      }
+    },
+    {
+      "symbol": "PyType_IsSubtype",
+      "iter2_mean_pct": 0.267,
+      "iter1_mean_pct": 0.229,
+      "stage6_mean_pct": 0.539,
+      "delta_vs_i1_pp": 0.038,
+      "delta_vs_s6_pp": -0.272,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.19,
+        "mako": 0.04,
+        "django_template": 0.45,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.09,
+        "sympy_expand": 0.44,
+        "docutils": 0.3,
+        "sqlglot_optimize": 0.44,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.05
+      }
+    },
+    {
+      "symbol": "siphash13",
+      "iter2_mean_pct": 0.265,
+      "iter1_mean_pct": 0.211,
+      "stage6_mean_pct": 0.184,
+      "delta_vs_i1_pp": 0.054,
+      "delta_vs_s6_pp": 0.081,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.1,
+        "mako": 0.07,
+        "django_template": 0.08,
+        "dulwich_log": 0.2,
+        "tomli_loads": 0.78,
+        "sympy_expand": 0.14,
+        "docutils": 0.22,
+        "sqlglot_optimize": 0.59,
+        "argparse_many_optionals": 0.47,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyDict_TryGetFastBorrow",
+      "iter2_mean_pct": 0.264,
+      "iter1_mean_pct": 0.24,
+      "stage6_mean_pct": 0.214,
+      "delta_vs_i1_pp": 0.024,
+      "delta_vs_s6_pp": 0.05,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.0,
+        "django_template": 0.05,
+        "dulwich_log": 0.04,
+        "tomli_loads": 1.71,
+        "sympy_expand": 0.02,
+        "docutils": 0.36,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyIR_Assemble",
+      "iter2_mean_pct": 0.26,
+      "iter1_mean_pct": 0.28,
+      "stage6_mean_pct": 0.252,
+      "delta_vs_i1_pp": -0.02,
+      "delta_vs_s6_pp": 0.008,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.61,
+        "mako": 0.13,
+        "django_template": 0.24,
+        "dulwich_log": 0.39,
+        "tomli_loads": 0.09,
+        "sympy_expand": 0.35,
+        "docutils": 0.12,
+        "sqlglot_optimize": 0.31,
+        "argparse_many_optionals": 0.31,
+        "pprint_pformat": 0.05
+      }
+    },
+    {
+      "symbol": "_PyEval_EvalFrameLoop",
+      "iter2_mean_pct": 0.257,
+      "iter1_mean_pct": 0.249,
+      "stage6_mean_pct": 0.192,
+      "delta_vs_i1_pp": 0.008,
+      "delta_vs_s6_pp": 0.065,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.24,
+        "mako": 0.04,
+        "django_template": 0.06,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.7,
+        "docutils": 0.23,
+        "sqlglot_optimize": 0.78,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.29
+      }
+    },
+    {
+      "symbol": "new_dict.constprop.0",
+      "iter2_mean_pct": 0.25,
+      "iter1_mean_pct": 0.185,
+      "stage6_mean_pct": 0.194,
+      "delta_vs_i1_pp": 0.065,
+      "delta_vs_s6_pp": 0.056,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.42,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.45,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.49,
+        "argparse_many_optionals": 0.47,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyObject_GC_UnTrack",
+      "iter2_mean_pct": 0.246,
+      "iter1_mean_pct": 0.182,
+      "stage6_mean_pct": 0.686,
+      "delta_vs_i1_pp": 0.064,
+      "delta_vs_s6_pp": -0.44,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.37,
+        "mako": 0.0,
+        "django_template": 0.42,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.06,
+        "sympy_expand": 0.32,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.24,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.23
+      }
+    },
+    {
+      "symbol": "dictkeys_decref.part.0.constprop.0",
+      "iter2_mean_pct": 0.244,
+      "iter1_mean_pct": 0.271,
+      "stage6_mean_pct": 0.238,
+      "delta_vs_i1_pp": -0.027,
+      "delta_vs_s6_pp": 0.006,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.49,
+        "sympy_expand": 0.6,
+        "docutils": 0.28,
+        "sqlglot_optimize": 0.44,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.03
+      }
+    },
+    {
+      "symbol": "_PyRop_RetireFixed",
+      "iter2_mean_pct": 0.239,
+      "iter1_mean_pct": 0.842,
+      "stage6_mean_pct": 0.862,
+      "delta_vs_i1_pp": -0.603,
+      "delta_vs_s6_pp": -0.623,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.53,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.15,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 1.64
+      }
+    },
+    {
+      "symbol": "inflate [libz.so.1.3.1]",
+      "iter2_mean_pct": 0.235,
+      "iter1_mean_pct": 0.193,
+      "stage6_mean_pct": 0.176,
+      "delta_vs_i1_pp": 0.042,
+      "delta_vs_s6_pp": 0.059,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 2.35,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyFunction_NewWithQualName",
+      "iter2_mean_pct": 0.233,
+      "iter1_mean_pct": 0.183,
+      "stage6_mean_pct": 0.22,
+      "delta_vs_i1_pp": 0.05,
+      "delta_vs_s6_pp": 0.013,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 0.04,
+        "django_template": 0.45,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.53,
+        "sympy_expand": 0.21,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.59,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "setitem_take2_lock_held",
+      "iter2_mean_pct": 0.232,
+      "iter1_mean_pct": 0.143,
+      "stage6_mean_pct": 0.185,
+      "delta_vs_i1_pp": 0.089,
+      "delta_vs_s6_pp": 0.047,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.0,
+        "django_template": 1.02,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.0,
+        "docutils": 0.12,
+        "sqlglot_optimize": 0.14,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.28
+      }
+    },
+    {
+      "symbol": "_PyDict_ContainsValue",
+      "iter2_mean_pct": 0.23,
+      "iter1_mean_pct": 0.215,
+      "stage6_mean_pct": 0.188,
+      "delta_vs_i1_pp": 0.015,
+      "delta_vs_s6_pp": 0.042,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.27,
+        "mako": 0.0,
+        "django_template": 0.05,
+        "dulwich_log": 0.0,
+        "tomli_loads": 1.19,
+        "sympy_expand": 0.0,
+        "docutils": 0.2,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.39
+      }
+    },
+    {
+      "symbol": "_PyType_AllocNoTrack",
+      "iter2_mean_pct": 0.229,
+      "iter1_mean_pct": 0.244,
+      "stage6_mean_pct": 0.212,
+      "delta_vs_i1_pp": -0.015,
+      "delta_vs_s6_pp": 0.017,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.59,
+        "mako": 0.0,
+        "django_template": 0.18,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.04,
+        "sympy_expand": 0.19,
+        "docutils": 0.22,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.33
+      }
+    },
+    {
+      "symbol": "_PyMethodJit_GenReturn",
+      "iter2_mean_pct": 0.228,
+      "iter1_mean_pct": 0.0,
+      "stage6_mean_pct": 0.0,
+      "delta_vs_i1_pp": 0.228,
+      "delta_vs_s6_pp": 0.228,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.75,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.59,
+        "sympy_expand": 0.09,
+        "docutils": 0.02,
+        "sqlglot_optimize": 0.64,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_DictItemsStep",
+      "iter2_mean_pct": 0.224,
+      "iter1_mean_pct": 0.18,
+      "stage6_mean_pct": 0.224,
+      "delta_vs_i1_pp": 0.044,
+      "delta_vs_s6_pp": 0.0,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.17,
+        "docutils": 0.07,
+        "sqlglot_optimize": 1.95,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "dequeiter_next_value",
+      "iter2_mean_pct": 0.222,
+      "iter1_mean_pct": 0.292,
+      "stage6_mean_pct": 0.321,
+      "delta_vs_i1_pp": -0.07,
+      "delta_vs_s6_pp": -0.099,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 2.22,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyUnicode_New.part.0",
+      "iter2_mean_pct": 0.216,
+      "iter1_mean_pct": 0.216,
+      "stage6_mean_pct": 0.224,
+      "delta_vs_i1_pp": 0.0,
+      "delta_vs_s6_pp": -0.008,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 1.09,
+        "django_template": 0.08,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.19,
+        "sympy_expand": 0.04,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.28,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.17
+      }
+    },
+    {
+      "symbol": "set_lookkey",
+      "iter2_mean_pct": 0.213,
+      "iter1_mean_pct": 0.731,
+      "stage6_mean_pct": 0.708,
+      "delta_vs_i1_pp": -0.518,
+      "delta_vs_s6_pp": -0.495,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.32,
+        "sympy_expand": 0.02,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 1.09
+      }
+    },
+    {
+      "symbol": "PyThread_get_thread_ident",
+      "iter2_mean_pct": 0.209,
+      "iter1_mean_pct": 0.216,
+      "stage6_mean_pct": 0.165,
+      "delta_vs_i1_pp": -0.007,
+      "delta_vs_s6_pp": 0.044,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.32,
+        "mako": 0.73,
+        "django_template": 0.39,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.12,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.53
+      }
+    },
+    {
+      "symbol": "PyObject_GC_Del",
+      "iter2_mean_pct": 0.207,
+      "iter1_mean_pct": 0.252,
+      "stage6_mean_pct": 0.21,
+      "delta_vs_i1_pp": -0.045,
+      "delta_vs_s6_pp": -0.003,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.3,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.25,
+        "sympy_expand": 0.23,
+        "docutils": 0.21,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.09
+      }
+    },
+    {
+      "symbol": "mi_find_page",
+      "iter2_mean_pct": 0.206,
+      "iter1_mean_pct": 0.211,
+      "stage6_mean_pct": 0.212,
+      "delta_vs_i1_pp": -0.005,
+      "delta_vs_s6_pp": -0.006,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.08,
+        "django_template": 0.3,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.34,
+        "sympy_expand": 0.12,
+        "docutils": 0.36,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.1
+      }
+    },
+    {
+      "symbol": "_PyTraceAlloc_Allocate",
+      "iter2_mean_pct": 0.203,
+      "iter1_mean_pct": 0.228,
+      "stage6_mean_pct": 0.196,
+      "delta_vs_i1_pp": -0.025,
+      "delta_vs_s6_pp": 0.007,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.31,
+        "mako": 0.14,
+        "django_template": 0.09,
+        "dulwich_log": 0.31,
+        "tomli_loads": 0.04,
+        "sympy_expand": 0.19,
+        "docutils": 0.17,
+        "sqlglot_optimize": 0.37,
+        "argparse_many_optionals": 0.39,
+        "pprint_pformat": 0.02
+      }
+    },
+    {
+      "symbol": "_copy_characters.constprop.0.isra.0",
+      "iter2_mean_pct": 0.199,
+      "iter1_mean_pct": 0.173,
+      "stage6_mean_pct": 0.102,
+      "delta_vs_i1_pp": 0.026,
+      "delta_vs_s6_pp": 0.097,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.15,
+        "docutils": 0.3,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 1.07
+      }
+    },
+    {
+      "symbol": "ir_tail_ForIter_Generic",
+      "iter2_mean_pct": 0.197,
+      "iter1_mean_pct": 0.227,
+      "stage6_mean_pct": 0.176,
+      "delta_vs_i1_pp": -0.03,
+      "delta_vs_s6_pp": 0.021,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.67,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 1.17
+      }
+    },
+    {
+      "symbol": "type_call_value",
+      "iter2_mean_pct": 0.195,
+      "iter1_mean_pct": 0.22,
+      "stage6_mean_pct": 0.171,
+      "delta_vs_i1_pp": -0.025,
+      "delta_vs_s6_pp": 0.024,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.35,
+        "mako": 0.0,
+        "django_template": 0.47,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.42,
+        "docutils": 0.08,
+        "sqlglot_optimize": 0.14,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_mi_heap_realloc_zero.constprop.0",
+      "iter2_mean_pct": 0.194,
+      "iter1_mean_pct": 0.16,
+      "stage6_mean_pct": 0.158,
+      "delta_vs_i1_pp": 0.034,
+      "delta_vs_s6_pp": 0.036,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.24,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.37,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.15,
+        "docutils": 0.18,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.69
+      }
+    },
+    {
+      "symbol": "PyErr_CheckSignals",
+      "iter2_mean_pct": 0.19,
+      "iter1_mean_pct": 0.224,
+      "stage6_mean_pct": 0.202,
+      "delta_vs_i1_pp": -0.034,
+      "delta_vs_s6_pp": -0.012,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 1.05,
+        "django_template": 0.18,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.13,
+        "pprint_pformat": 0.48
+      }
+    },
+    {
+      "symbol": "initialize_locals",
+      "iter2_mean_pct": 0.187,
+      "iter1_mean_pct": 0.138,
+      "stage6_mean_pct": 0.193,
+      "delta_vs_i1_pp": 0.049,
+      "delta_vs_s6_pp": -0.006,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.56,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.28,
+        "docutils": 0.19,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.67,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "find_name_in_mro",
+      "iter2_mean_pct": 0.183,
+      "iter1_mean_pct": 0.144,
+      "stage6_mean_pct": 0.136,
+      "delta_vs_i1_pp": 0.039,
+      "delta_vs_s6_pp": 0.047,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.05,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.54,
+        "docutils": 0.24,
+        "sqlglot_optimize": 0.29,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyValue_GetOptionalAttr",
+      "iter2_mean_pct": 0.182,
+      "iter1_mean_pct": 0.203,
+      "stage6_mean_pct": 0.183,
+      "delta_vs_i1_pp": -0.021,
+      "delta_vs_s6_pp": -0.001,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.57,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.28,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.74
+      }
+    },
+    {
+      "symbol": "_PyDict_GetValue",
+      "iter2_mean_pct": 0.18,
+      "iter1_mean_pct": 0.251,
+      "stage6_mean_pct": 0.211,
+      "delta_vs_i1_pp": -0.071,
+      "delta_vs_s6_pp": -0.031,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.24,
+        "mako": 0.0,
+        "django_template": 0.18,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.36,
+        "docutils": 0.41,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_PythonTarget",
+      "iter2_mean_pct": 0.179,
+      "iter1_mean_pct": 0.15,
+      "stage6_mean_pct": 0.132,
+      "delta_vs_i1_pp": 0.029,
+      "delta_vs_s6_pp": 0.047,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.51,
+        "mako": 0.0,
+        "django_template": 0.21,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.27,
+        "docutils": 0.21,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_IterByIndex",
+      "iter2_mean_pct": 0.176,
+      "iter1_mean_pct": 0.154,
+      "stage6_mean_pct": 0.128,
+      "delta_vs_i1_pp": 0.022,
+      "delta_vs_s6_pp": 0.048,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.51,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.15,
+        "sympy_expand": 0.11,
+        "docutils": 0.14,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.31
+      }
+    },
+    {
+      "symbol": "subtype_dealloc",
+      "iter2_mean_pct": 0.173,
+      "iter1_mean_pct": 0.129,
+      "stage6_mean_pct": 0.132,
+      "delta_vs_i1_pp": 0.044,
+      "delta_vs_s6_pp": 0.041,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.43,
+        "mako": 0.0,
+        "django_template": 0.15,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.11,
+        "docutils": 0.03,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.67
+      }
+    },
+    {
+      "symbol": "_PyType_TryLookupValueNoAlloc",
+      "iter2_mean_pct": 0.172,
+      "iter1_mean_pct": 0.189,
+      "stage6_mean_pct": 0.117,
+      "delta_vs_i1_pp": -0.017,
+      "delta_vs_s6_pp": 0.055,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.81,
+        "docutils": 0.41,
+        "sqlglot_optimize": 0.39,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "dict_merge",
+      "iter2_mean_pct": 0.171,
+      "iter1_mean_pct": 0.156,
+      "stage6_mean_pct": 0.156,
+      "delta_vs_i1_pp": 0.015,
+      "delta_vs_s6_pp": 0.015,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.45,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.66,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyMethodJit_EmitMethod",
+      "iter2_mean_pct": 0.171,
+      "iter1_mean_pct": 0.205,
+      "stage6_mean_pct": 0.114,
+      "delta_vs_i1_pp": -0.034,
+      "delta_vs_s6_pp": 0.057,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.33,
+        "mako": 0.14,
+        "django_template": 0.08,
+        "dulwich_log": 0.23,
+        "tomli_loads": 0.08,
+        "sympy_expand": 0.15,
+        "docutils": 0.1,
+        "sqlglot_optimize": 0.27,
+        "argparse_many_optionals": 0.32,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "call_bind_dict_destinations",
+      "iter2_mean_pct": 0.17,
+      "iter1_mean_pct": 0.154,
+      "stage6_mean_pct": 0.193,
+      "delta_vs_i1_pp": 0.016,
+      "delta_vs_s6_pp": -0.023,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.22,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyValue_IterNext",
+      "iter2_mean_pct": 0.17,
+      "iter1_mean_pct": 0.209,
+      "stage6_mean_pct": 0.182,
+      "delta_vs_i1_pp": -0.039,
+      "delta_vs_s6_pp": -0.012,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 1.17,
+        "django_template": 0.27,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.03,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.1
+      }
+    },
+    {
+      "symbol": "rop_push_python_ex",
+      "iter2_mean_pct": 0.169,
+      "iter1_mean_pct": 0.199,
+      "stage6_mean_pct": 0.185,
+      "delta_vs_i1_pp": -0.03,
+      "delta_vs_s6_pp": -0.016,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.84,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.42,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "visit_reachable",
+      "iter2_mean_pct": 0.162,
+      "iter1_mean_pct": 0.201,
+      "stage6_mean_pct": 0.191,
+      "delta_vs_i1_pp": -0.039,
+      "delta_vs_s6_pp": -0.029,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.08,
+        "django_template": 0.14,
+        "dulwich_log": 0.07,
+        "tomli_loads": 0.19,
+        "sympy_expand": 0.18,
+        "docutils": 0.81,
+        "sqlglot_optimize": 0.08,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.02
+      }
+    },
+    {
+      "symbol": "_PyRop_frame_InitImage",
+      "iter2_mean_pct": 0.16,
+      "iter1_mean_pct": 0.233,
+      "stage6_mean_pct": 0.216,
+      "delta_vs_i1_pp": -0.073,
+      "delta_vs_s6_pp": -0.056,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.24,
+        "mako": 0.0,
+        "django_template": 0.54,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.18,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyGen_NewCall",
+      "iter2_mean_pct": 0.158,
+      "iter1_mean_pct": 0.16,
+      "stage6_mean_pct": 0.15,
+      "delta_vs_i1_pp": -0.002,
+      "delta_vs_s6_pp": 0.008,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.39,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.4,
+        "sympy_expand": 0.09,
+        "docutils": 0.15,
+        "sqlglot_optimize": 0.34,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyDict_LoadBuiltinsFromGlobals",
+      "iter2_mean_pct": 0.158,
+      "iter1_mean_pct": 0.143,
+      "stage6_mean_pct": 0.057,
+      "delta_vs_i1_pp": 0.015,
+      "delta_vs_s6_pp": 0.101,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.3,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.32,
+        "sympy_expand": 0.06,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.53,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_GlobalRead_Module_T",
+      "iter2_mean_pct": 0.157,
+      "iter1_mean_pct": 0.104,
+      "stage6_mean_pct": 0.116,
+      "delta_vs_i1_pp": 0.053,
+      "delta_vs_s6_pp": 0.041,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.51,
+        "mako": 0.07,
+        "django_template": 0.03,
+        "dulwich_log": 0.28,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.1,
+        "docutils": 0.17,
+        "sqlglot_optimize": 0.14,
+        "argparse_many_optionals": 0.26,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "insertdict_general",
+      "iter2_mean_pct": 0.154,
+      "iter1_mean_pct": 0.146,
+      "stage6_mean_pct": 0.19,
+      "delta_vs_i1_pp": 0.008,
+      "delta_vs_s6_pp": -0.036,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.08,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.1,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.46,
+        "pprint_pformat": 0.73
+      }
+    },
+    {
+      "symbol": "_PyFrame_ClearGenerator",
+      "iter2_mean_pct": 0.149,
+      "iter1_mean_pct": 0.149,
+      "stage6_mean_pct": 0.154,
+      "delta_vs_i1_pp": 0.0,
+      "delta_vs_s6_pp": -0.005,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.24,
+        "mako": 0.04,
+        "django_template": 0.3,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.38,
+        "sympy_expand": 0.02,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.34,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_DictAssignSlot",
+      "iter2_mean_pct": 0.148,
+      "iter1_mean_pct": 0.181,
+      "stage6_mean_pct": 0.17,
+      "delta_vs_i1_pp": -0.033,
+      "delta_vs_s6_pp": -0.022,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.93,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.17,
+        "sympy_expand": 0.0,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.26
+      }
+    },
+    {
+      "symbol": "_PyAttr_FrameTargetPossible",
+      "iter2_mean_pct": 0.146,
+      "iter1_mean_pct": 0.116,
+      "stage6_mean_pct": 0.126,
+      "delta_vs_i1_pp": 0.03,
+      "delta_vs_s6_pp": 0.02,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.3,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.81,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.3,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyType_HasPlainInstanceCheck",
+      "iter2_mean_pct": 0.146,
+      "iter1_mean_pct": 0.186,
+      "stage6_mean_pct": 0.174,
+      "delta_vs_i1_pp": -0.04,
+      "delta_vs_s6_pp": -0.028,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.04,
+        "docutils": 0.0,
+        "sqlglot_optimize": 1.17,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_NewGenerator",
+      "iter2_mean_pct": 0.141,
+      "iter1_mean_pct": 0.1,
+      "stage6_mean_pct": 0.098,
+      "delta_vs_i1_pp": 0.041,
+      "delta_vs_s6_pp": 0.043,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.27,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.44,
+        "sympy_expand": 0.02,
+        "docutils": 0.3,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "func_clear",
+      "iter2_mean_pct": 0.139,
+      "iter1_mean_pct": 0.132,
+      "stage6_mean_pct": 0.173,
+      "delta_vs_i1_pp": 0.007,
+      "delta_vs_s6_pp": -0.034,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.19,
+        "mako": 0.04,
+        "django_template": 0.36,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.43,
+        "sympy_expand": 0.06,
+        "docutils": 0.02,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyRop_EnterForGenerator",
+      "iter2_mean_pct": 0.139,
+      "iter1_mean_pct": 0.0,
+      "stage6_mean_pct": 0.0,
+      "delta_vs_i1_pp": 0.139,
+      "delta_vs_s6_pp": 0.139,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.33,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.09,
+        "sympy_expand": 0.06,
+        "docutils": 0.02,
+        "sqlglot_optimize": 0.74,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_GlobalRead_Builtin_T",
+      "iter2_mean_pct": 0.138,
+      "iter1_mean_pct": 0.088,
+      "stage6_mean_pct": 0.099,
+      "delta_vs_i1_pp": 0.05,
+      "delta_vs_s6_pp": 0.039,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 0.03,
+        "django_template": 0.03,
+        "dulwich_log": 0.41,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.07,
+        "docutils": 0.31,
+        "sqlglot_optimize": 0.04,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyDict_FromValueItems",
+      "iter2_mean_pct": 0.138,
+      "iter1_mean_pct": 0.111,
+      "stage6_mean_pct": 0.142,
+      "delta_vs_i1_pp": 0.027,
+      "delta_vs_s6_pp": -0.004,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.12,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.75,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.1,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_DescriptorFast_TT",
+      "iter2_mean_pct": 0.137,
+      "iter1_mean_pct": 0.117,
+      "stage6_mean_pct": 0.084,
+      "delta_vs_i1_pp": 0.02,
+      "delta_vs_s6_pp": 0.053,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.04,
+        "django_template": 0.0,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.33,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.67
+      }
+    },
+    {
+      "symbol": "binary_op1.isra.0",
+      "iter2_mean_pct": 0.136,
+      "iter1_mean_pct": 0.127,
+      "stage6_mean_pct": 0.088,
+      "delta_vs_i1_pp": 0.009,
+      "delta_vs_s6_pp": 0.048,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.06,
+        "sympy_expand": 0.3,
+        "docutils": 0.15,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.13,
+        "pprint_pformat": 0.45
+      }
+    },
+    {
+      "symbol": "_PyRop_Bind_list_append",
+      "iter2_mean_pct": 0.136,
+      "iter1_mean_pct": 0.106,
+      "stage6_mean_pct": 0.096,
+      "delta_vs_i1_pp": 0.03,
+      "delta_vs_s6_pp": 0.04,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.42,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.38,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyEval_call_take_loop",
+      "iter2_mean_pct": 0.136,
+      "iter1_mean_pct": 0.238,
+      "stage6_mean_pct": 0.128,
+      "delta_vs_i1_pp": -0.102,
+      "delta_vs_s6_pp": 0.008,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.02,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 1.14
+      }
+    },
+    {
+      "symbol": "_PyJit_DeallocAndDrain",
+      "iter2_mean_pct": 0.135,
+      "iter1_mean_pct": 0.171,
+      "stage6_mean_pct": 0.0,
+      "delta_vs_i1_pp": -0.036,
+      "delta_vs_s6_pp": 0.135,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.24,
+        "mako": 0.04,
+        "django_template": 0.09,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.23,
+        "sympy_expand": 0.19,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.13
+      }
+    },
+    {
+      "symbol": "_mi_malloc_generic",
+      "iter2_mean_pct": 0.135,
+      "iter1_mean_pct": 0.148,
+      "stage6_mean_pct": 0.104,
+      "delta_vs_i1_pp": -0.013,
+      "delta_vs_s6_pp": 0.031,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.16,
+        "dulwich_log": 0.41,
+        "tomli_loads": 0.21,
+        "sympy_expand": 0.04,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.07,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.13
+      }
+    },
+    {
+      "symbol": "ir_tail_LocalRead_Bound_TL",
+      "iter2_mean_pct": 0.135,
+      "iter1_mean_pct": 0.154,
+      "stage6_mean_pct": 0.103,
+      "delta_vs_i1_pp": -0.019,
+      "delta_vs_s6_pp": 0.032,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.04,
+        "django_template": 0.0,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.02,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.72
+      }
+    },
+    {
+      "symbol": "_PyTuple_FromValueArray.part.0",
+      "iter2_mean_pct": 0.134,
+      "iter1_mean_pct": 0.203,
+      "stage6_mean_pct": 0.165,
+      "delta_vs_i1_pp": -0.069,
+      "delta_vs_s6_pp": -0.031,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.43,
+        "mako": 0.0,
+        "django_template": 0.18,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.15,
+        "sympy_expand": 0.25,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyTraceExpand_ContSnapshot",
+      "iter2_mean_pct": 0.134,
+      "iter1_mean_pct": 0.029,
+      "stage6_mean_pct": 0.062,
+      "delta_vs_i1_pp": 0.105,
+      "delta_vs_s6_pp": 0.072,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.93,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.06,
+        "docutils": 0.08,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.13,
+        "pprint_pformat": 0.04
+      }
+    },
+    {
+      "symbol": "_PyRop_BinarySlice",
+      "iter2_mean_pct": 0.133,
+      "iter1_mean_pct": 0.101,
+      "stage6_mean_pct": 0.127,
+      "delta_vs_i1_pp": 0.032,
+      "delta_vs_s6_pp": 0.006,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.29,
+        "tomli_loads": 1.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "dict_traverse",
+      "iter2_mean_pct": 0.133,
+      "iter1_mean_pct": 0.128,
+      "stage6_mean_pct": 0.116,
+      "delta_vs_i1_pp": 0.005,
+      "delta_vs_s6_pp": 0.017,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.1,
+        "mako": 0.04,
+        "django_template": 0.22,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.15,
+        "sympy_expand": 0.06,
+        "docutils": 0.43,
+        "sqlglot_optimize": 0.23,
+        "argparse_many_optionals": 0.05,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyRop_CellGet",
+      "iter2_mean_pct": 0.13,
+      "iter1_mean_pct": 0.167,
+      "stage6_mean_pct": 0.185,
+      "delta_vs_i1_pp": -0.037,
+      "delta_vs_s6_pp": -0.055,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 0.0,
+        "django_template": 0.24,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.15,
+        "sympy_expand": 0.19,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.24,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "eval_frame_push_and_init_code",
+      "iter2_mean_pct": 0.13,
+      "iter1_mean_pct": 0.124,
+      "stage6_mean_pct": 0.126,
+      "delta_vs_i1_pp": 0.006,
+      "delta_vs_s6_pp": 0.004,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.22,
+        "mako": 0.0,
+        "django_template": 0.06,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.61,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyUnicode_FromUCS4.part.0",
+      "iter2_mean_pct": 0.13,
+      "iter1_mean_pct": 0.112,
+      "stage6_mean_pct": 0.116,
+      "delta_vs_i1_pp": 0.018,
+      "delta_vs_s6_pp": 0.014,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 1.3,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyEval_value_subscript",
+      "iter2_mean_pct": 0.129,
+      "iter1_mean_pct": 0.1,
+      "stage6_mean_pct": 0.089,
+      "delta_vs_i1_pp": 0.029,
+      "delta_vs_s6_pp": 0.04,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.12,
+        "dulwich_log": 0.24,
+        "tomli_loads": 0.67,
+        "sympy_expand": 0.0,
+        "docutils": 0.03,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyJitIR_Emit",
+      "iter2_mean_pct": 0.126,
+      "iter1_mean_pct": 0.08,
+      "stage6_mean_pct": 0.094,
+      "delta_vs_i1_pp": 0.046,
+      "delta_vs_s6_pp": 0.032,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.07,
+        "mako": 0.29,
+        "django_template": 0.1,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.06,
+        "sympy_expand": 0.08,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.24,
+        "argparse_many_optionals": 0.25,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "list_iteritem",
+      "iter2_mean_pct": 0.124,
+      "iter1_mean_pct": 0.144,
+      "stage6_mean_pct": 0.132,
+      "delta_vs_i1_pp": -0.02,
+      "delta_vs_s6_pp": -0.008,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.39,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.31,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.54
+      }
+    },
+    {
+      "symbol": "_PyRop_DictSubscriptSlot",
+      "iter2_mean_pct": 0.124,
+      "iter1_mean_pct": 0.109,
+      "stage6_mean_pct": 0.116,
+      "delta_vs_i1_pp": 0.015,
+      "delta_vs_s6_pp": 0.008,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.12,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.74,
+        "sympy_expand": 0.06,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.04,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "tuple_hash",
+      "iter2_mean_pct": 0.123,
+      "iter1_mean_pct": 0.09,
+      "stage6_mean_pct": 0.101,
+      "delta_vs_i1_pp": 0.033,
+      "delta_vs_s6_pp": 0.022,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.26,
+        "docutils": 0.02,
+        "sqlglot_optimize": 0.79,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_evaluate",
+      "iter2_mean_pct": 0.122,
+      "iter1_mean_pct": 0.111,
+      "stage6_mean_pct": 0.067,
+      "delta_vs_i1_pp": 0.011,
+      "delta_vs_s6_pp": 0.055,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 0.08,
+        "django_template": 0.06,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.28,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.2,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.13
+      }
+    },
+    {
+      "symbol": "object_issubclass",
+      "iter2_mean_pct": 0.121,
+      "iter1_mean_pct": 0.121,
+      "stage6_mean_pct": 0.098,
+      "delta_vs_i1_pp": 0.0,
+      "delta_vs_s6_pp": 0.023,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.12,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 1.09
+      }
+    },
+    {
+      "symbol": "list_extend_iter_lock_held",
+      "iter2_mean_pct": 0.119,
+      "iter1_mean_pct": 0.174,
+      "stage6_mean_pct": 0.209,
+      "delta_vs_i1_pp": -0.055,
+      "delta_vs_s6_pp": -0.09,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.89,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.04,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.1,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.11
+      }
+    },
+    {
+      "symbol": "builtin_issubclass",
+      "iter2_mean_pct": 0.118,
+      "iter1_mean_pct": 0.107,
+      "stage6_mean_pct": 0.125,
+      "delta_vs_i1_pp": 0.011,
+      "delta_vs_s6_pp": -0.007,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.06,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 1.12
+      }
+    },
+    {
+      "symbol": "PyList_GetValue",
+      "iter2_mean_pct": 0.118,
+      "iter1_mean_pct": 0.101,
+      "stage6_mean_pct": 0.088,
+      "delta_vs_i1_pp": 0.017,
+      "delta_vs_s6_pp": 0.03,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.89,
+        "django_template": 0.11,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.13
+      }
+    },
+    {
+      "symbol": "_PyObject_ValueIdentity",
+      "iter2_mean_pct": 0.117,
+      "iter1_mean_pct": 0.097,
+      "stage6_mean_pct": 0.078,
+      "delta_vs_i1_pp": 0.02,
+      "delta_vs_s6_pp": 0.039,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.08,
+        "docutils": 0.18,
+        "sqlglot_optimize": 0.74,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.14
+      }
+    },
+    {
+      "symbol": "clear_slots",
+      "iter2_mean_pct": 0.116,
+      "iter1_mean_pct": 0.07,
+      "stage6_mean_pct": 0.085,
+      "delta_vs_i1_pp": 0.046,
+      "delta_vs_s6_pp": 0.031,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.19,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.49,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.08,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.35
+      }
+    },
+    {
+      "symbol": "_PyRop_PushPolyExact",
+      "iter2_mean_pct": 0.115,
+      "iter1_mean_pct": 0.156,
+      "stage6_mean_pct": 0.102,
+      "delta_vs_i1_pp": -0.041,
+      "delta_vs_s6_pp": 0.013,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.66,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.21,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyValue_RichCompareBool",
+      "iter2_mean_pct": 0.115,
+      "iter1_mean_pct": 0.099,
+      "stage6_mean_pct": 0.107,
+      "delta_vs_i1_pp": 0.016,
+      "delta_vs_s6_pp": 0.008,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.04,
+        "django_template": 0.0,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.28,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.09
+      }
+    },
+    {
+      "symbol": "_PyValue_IsTrueSlow",
+      "iter2_mean_pct": 0.114,
+      "iter1_mean_pct": 0.141,
+      "stage6_mean_pct": 0.177,
+      "delta_vs_i1_pp": -0.027,
+      "delta_vs_s6_pp": -0.063,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.4,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.04,
+        "sympy_expand": 0.15,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.13
+      }
+    },
+    {
+      "symbol": "store_instance_attr_lock_held",
+      "iter2_mean_pct": 0.114,
+      "iter1_mean_pct": 0.114,
+      "stage6_mean_pct": 0.147,
+      "delta_vs_i1_pp": 0.0,
+      "delta_vs_s6_pp": -0.033,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.04,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.38,
+        "sqlglot_optimize": 0.04,
+        "argparse_many_optionals": 0.47,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyObject_GC_NewVar",
+      "iter2_mean_pct": 0.114,
+      "iter1_mean_pct": 0.098,
+      "stage6_mean_pct": 0.108,
+      "delta_vs_i1_pp": 0.016,
+      "delta_vs_s6_pp": 0.006,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.27,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.19,
+        "sympy_expand": 0.0,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.2,
+        "argparse_many_optionals": 0.13,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "maybe_call_special_value",
+      "iter2_mean_pct": 0.114,
+      "iter1_mean_pct": 0.159,
+      "stage6_mean_pct": 0.104,
+      "delta_vs_i1_pp": -0.045,
+      "delta_vs_s6_pp": 0.01,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.12,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.34,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.3,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.34
+      }
+    },
+    {
+      "symbol": "method_dealloc",
+      "iter2_mean_pct": 0.114,
+      "iter1_mean_pct": 0.054,
+      "stage6_mean_pct": 0.063,
+      "delta_vs_i1_pp": 0.06,
+      "delta_vs_s6_pp": 0.051,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.42,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.09,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "mj_dedup_empty_exits",
+      "iter2_mean_pct": 0.112,
+      "iter1_mean_pct": 0.1,
+      "stage6_mean_pct": 0.173,
+      "delta_vs_i1_pp": 0.012,
+      "delta_vs_s6_pp": -0.061,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.28,
+        "mako": 0.11,
+        "django_template": 0.1,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.05,
+        "sympy_expand": 0.16,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.17,
+        "argparse_many_optionals": 0.06,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyValue_GetIter",
+      "iter2_mean_pct": 0.112,
+      "iter1_mean_pct": 0.096,
+      "stage6_mean_pct": 0.178,
+      "delta_vs_i1_pp": 0.016,
+      "delta_vs_s6_pp": -0.066,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.19,
+        "mako": 0.04,
+        "django_template": 0.21,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.11,
+        "sympy_expand": 0.23,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.2,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.06
+      }
+    },
+    {
+      "symbol": "PyTuple_New",
+      "iter2_mean_pct": 0.112,
+      "iter1_mean_pct": 0.134,
+      "stage6_mean_pct": 0.078,
+      "delta_vs_i1_pp": -0.022,
+      "delta_vs_s6_pp": 0.034,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.19,
+        "mako": 0.08,
+        "django_template": 0.0,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.13,
+        "docutils": 0.03,
+        "sqlglot_optimize": 0.29,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.15
+      }
+    },
+    {
+      "symbol": "_PyUnicode_FromASCII",
+      "iter2_mean_pct": 0.111,
+      "iter1_mean_pct": 0.199,
+      "stage6_mean_pct": 0.151,
+      "delta_vs_i1_pp": -0.088,
+      "delta_vs_s6_pp": -0.04,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.73,
+        "django_template": 0.06,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.02,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.23
+      }
+    },
+    {
+      "symbol": "_PyCfg_LowerCode",
+      "iter2_mean_pct": 0.111,
+      "iter1_mean_pct": 0.135,
+      "stage6_mean_pct": 0.128,
+      "delta_vs_i1_pp": -0.024,
+      "delta_vs_s6_pp": -0.017,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.17,
+        "mako": 0.28,
+        "django_template": 0.13,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.09,
+        "sympy_expand": 0.1,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.13,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.02
+      }
+    },
+    {
+      "symbol": "list_sort_impl",
+      "iter2_mean_pct": 0.111,
+      "iter1_mean_pct": 0.123,
+      "stage6_mean_pct": 0.138,
+      "delta_vs_i1_pp": -0.012,
+      "delta_vs_s6_pp": -0.027,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.23,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.69
+      }
+    },
+    {
+      "symbol": "0x00000000001975f3 [libc.so.6]",
+      "iter2_mean_pct": 0.11,
+      "iter1_mean_pct": 0.095,
+      "stage6_mean_pct": 0.061,
+      "delta_vs_i1_pp": 0.015,
+      "delta_vs_s6_pp": 0.049,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.27,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.55,
+        "sympy_expand": 0.05,
+        "docutils": 0.03,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_PushInit",
+      "iter2_mean_pct": 0.11,
+      "iter1_mean_pct": 0.099,
+      "stage6_mean_pct": 0.086,
+      "delta_vs_i1_pp": 0.011,
+      "delta_vs_s6_pp": 0.024,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.49,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.55
+      }
+    },
+    {
+      "symbol": "do_richcompare",
+      "iter2_mean_pct": 0.11,
+      "iter1_mean_pct": 0.077,
+      "stage6_mean_pct": 0.109,
+      "delta_vs_i1_pp": 0.033,
+      "delta_vs_s6_pp": 0.001,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.21,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.1,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.27
+      }
+    },
+    {
+      "symbol": "_PyDict_NextBorrowed",
+      "iter2_mean_pct": 0.109,
+      "iter1_mean_pct": 0.097,
+      "stage6_mean_pct": 0.096,
+      "delta_vs_i1_pp": 0.012,
+      "delta_vs_s6_pp": 0.013,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.62,
+        "docutils": 0.02,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.33,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "0xfffffffface3574e [[unknown]]",
+      "iter2_mean_pct": 0.109,
+      "iter1_mean_pct": 0.097,
+      "stage6_mean_pct": 0.094,
+      "delta_vs_i1_pp": 0.012,
+      "delta_vs_s6_pp": 0.015,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.24,
+        "django_template": 0.07,
+        "dulwich_log": 0.07,
+        "tomli_loads": 0.46,
+        "sympy_expand": 0.07,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.07
+      }
+    },
+    {
+      "symbol": "ir_tail_Const_Pool_T",
+      "iter2_mean_pct": 0.109,
+      "iter1_mean_pct": 0.055,
+      "stage6_mean_pct": 0.095,
+      "delta_vs_i1_pp": 0.054,
+      "delta_vs_s6_pp": 0.014,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.06,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.14,
+        "argparse_many_optionals": 0.32,
+        "pprint_pformat": 0.35
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_Generic",
+      "iter2_mean_pct": 0.108,
+      "iter1_mean_pct": 0.037,
+      "stage6_mean_pct": 0.074,
+      "delta_vs_i1_pp": 0.071,
+      "delta_vs_s6_pp": 0.034,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.23,
+        "mako": 0.04,
+        "django_template": 0.07,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.08,
+        "docutils": 0.21,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyValue_RichCompare",
+      "iter2_mean_pct": 0.108,
+      "iter1_mean_pct": 0.086,
+      "stage6_mean_pct": 0.085,
+      "delta_vs_i1_pp": 0.022,
+      "delta_vs_s6_pp": 0.023,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.54,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.36,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_OpenIter",
+      "iter2_mean_pct": 0.108,
+      "iter1_mean_pct": 0.257,
+      "stage6_mean_pct": 0.119,
+      "delta_vs_i1_pp": -0.149,
+      "delta_vs_s6_pp": -0.011,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.0,
+        "django_template": 0.06,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.21,
+        "sympy_expand": 0.13,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.34,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyCFunction_NewValue",
+      "iter2_mean_pct": 0.107,
+      "iter1_mean_pct": 0.181,
+      "stage6_mean_pct": 0.195,
+      "delta_vs_i1_pp": -0.074,
+      "delta_vs_s6_pp": -0.088,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.27,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.0,
+        "docutils": 0.17,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.44
+      }
+    },
+    {
+      "symbol": "set_add_entry_takeref",
+      "iter2_mean_pct": 0.106,
+      "iter1_mean_pct": 0.066,
+      "stage6_mean_pct": 0.052,
+      "delta_vs_i1_pp": 0.04,
+      "delta_vs_s6_pp": 0.054,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.43,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.02,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyEval_call_bind_take_rest",
+      "iter2_mean_pct": 0.106,
+      "iter1_mean_pct": 0.086,
+      "stage6_mean_pct": 0.093,
+      "delta_vs_i1_pp": 0.02,
+      "delta_vs_s6_pp": 0.013,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 0.04,
+        "django_template": 0.39,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.11,
+        "sympy_expand": 0.08,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.1,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyObject_Malloc",
+      "iter2_mean_pct": 0.105,
+      "iter1_mean_pct": 0.069,
+      "stage6_mean_pct": 0.12,
+      "delta_vs_i1_pp": 0.036,
+      "delta_vs_s6_pp": -0.015,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.24,
+        "django_template": 0.12,
+        "dulwich_log": 0.2,
+        "tomli_loads": 0.09,
+        "sympy_expand": 0.0,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.1,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.17
+      }
+    },
+    {
+      "symbol": "ir_tail_GetMethod_MethodValues_TTL",
+      "iter2_mean_pct": 0.104,
+      "iter1_mean_pct": 0.08,
+      "stage6_mean_pct": 0.105,
+      "delta_vs_i1_pp": 0.024,
+      "delta_vs_s6_pp": -0.001,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.02,
+        "docutils": 0.19,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.6
+      }
+    },
+    {
+      "symbol": "0x0000000000197af5 [libc.so.6]",
+      "iter2_mean_pct": 0.104,
+      "iter1_mean_pct": 0.101,
+      "stage6_mean_pct": 0.085,
+      "delta_vs_i1_pp": 0.003,
+      "delta_vs_s6_pp": 0.019,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.86,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.08
+      }
+    },
+    {
+      "symbol": "_PyRop_PythonTargetHeld",
+      "iter2_mean_pct": 0.103,
+      "iter1_mean_pct": 0.114,
+      "stage6_mean_pct": 0.099,
+      "delta_vs_i1_pp": -0.011,
+      "delta_vs_s6_pp": 0.004,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.48,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.3,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_Py_dict_lookup_threadsafe_value",
+      "iter2_mean_pct": 0.103,
+      "iter1_mean_pct": 0.111,
+      "stage6_mean_pct": 0.103,
+      "delta_vs_i1_pp": -0.008,
+      "delta_vs_s6_pp": 0.0,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.05,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.21,
+        "docutils": 0.2,
+        "sqlglot_optimize": 0.1,
+        "argparse_many_optionals": 0.26,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRunRemoteDebugger",
+      "iter2_mean_pct": 0.103,
+      "iter1_mean_pct": 0.192,
+      "stage6_mean_pct": 0.094,
+      "delta_vs_i1_pp": -0.089,
+      "delta_vs_s6_pp": 0.009,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.49,
+        "django_template": 0.12,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.32
+      }
+    },
+    {
+      "symbol": "ir_tail_close_dispatch",
+      "iter2_mean_pct": 0.102,
+      "iter1_mean_pct": 0.09,
+      "stage6_mean_pct": 0.149,
+      "delta_vs_i1_pp": 0.012,
+      "delta_vs_s6_pp": -0.047,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.17,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.13,
+        "pprint_pformat": 0.55
+      }
+    },
+    {
+      "symbol": "_PyRegCfg_Translate",
+      "iter2_mean_pct": 0.101,
+      "iter1_mean_pct": 0.085,
+      "stage6_mean_pct": 0.089,
+      "delta_vs_i1_pp": 0.016,
+      "delta_vs_s6_pp": 0.012,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.15,
+        "mako": 0.18,
+        "django_template": 0.09,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.08,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.13,
+        "argparse_many_optionals": 0.18,
+        "pprint_pformat": 0.02
+      }
+    },
+    {
+      "symbol": "ir_tail_Return_External",
+      "iter2_mean_pct": 0.098,
+      "iter1_mean_pct": 0.078,
+      "stage6_mean_pct": 0.096,
+      "delta_vs_i1_pp": 0.02,
+      "delta_vs_s6_pp": 0.002,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.24,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.25,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.2,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.09
+      }
+    },
+    {
+      "symbol": "func_dealloc",
+      "iter2_mean_pct": 0.098,
+      "iter1_mean_pct": 0.134,
+      "stage6_mean_pct": 0.12,
+      "delta_vs_i1_pp": -0.036,
+      "delta_vs_s6_pp": -0.022,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.27,
+        "sympy_expand": 0.15,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.29,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "dict_get",
+      "iter2_mean_pct": 0.098,
+      "iter1_mean_pct": 0.063,
+      "stage6_mean_pct": 0.068,
+      "delta_vs_i1_pp": 0.035,
+      "delta_vs_s6_pp": 0.03,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.15,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.34,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "sre_search",
+      "iter2_mean_pct": 0.098,
+      "iter1_mean_pct": 0.089,
+      "stage6_mean_pct": 0.093,
+      "delta_vs_i1_pp": 0.009,
+      "delta_vs_s6_pp": 0.005,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.57,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.41,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyMethodPlan_CanLowerTemplate",
+      "iter2_mean_pct": 0.097,
+      "iter1_mean_pct": 0.033,
+      "stage6_mean_pct": 0.077,
+      "delta_vs_i1_pp": 0.064,
+      "delta_vs_s6_pp": 0.02,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.08,
+        "django_template": 0.05,
+        "dulwich_log": 0.07,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.1,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.28,
+        "argparse_many_optionals": 0.19,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyEval_JitDispatch",
+      "iter2_mean_pct": 0.097,
+      "iter1_mean_pct": 0.073,
+      "stage6_mean_pct": 0.05,
+      "delta_vs_i1_pp": 0.024,
+      "delta_vs_s6_pp": 0.047,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.06,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.21,
+        "docutils": 0.2,
+        "sqlglot_optimize": 0.14,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.07
+      }
+    },
+    {
+      "symbol": "_PyEval_GetIter",
+      "iter2_mean_pct": 0.097,
+      "iter1_mean_pct": 0.073,
+      "stage6_mean_pct": 0.07,
+      "delta_vs_i1_pp": 0.024,
+      "delta_vs_s6_pp": 0.027,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 0.0,
+        "django_template": 0.12,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.11,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.45,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    }
+  ],
+  "targeted_symbols": [
+    {
+      "symbol": "generic_getattr_value",
+      "stage6_mean_pct": 1.883,
+      "iter1_mean_pct": 1.125,
+      "iter2_mean_pct": 1.702,
+      "delta_i2_vs_i1_pp": 0.577,
+      "delta_i2_vs_s6_pp": -0.181,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 1.97,
+        "mako": 0.0,
+        "django_template": 1.76,
+        "dulwich_log": 0.74,
+        "tomli_loads": 1.13,
+        "sympy_expand": 2.89,
+        "docutils": 3.71,
+        "sqlglot_optimize": 2.4,
+        "argparse_many_optionals": 1.39,
+        "pprint_pformat": 1.03
+      }
+    },
+    {
+      "symbol": "generic_getattr_value_slow",
+      "stage6_mean_pct": 0.0,
+      "iter1_mean_pct": 0.837,
+      "iter2_mean_pct": 0.393,
+      "delta_i2_vs_i1_pp": -0.444,
+      "delta_i2_vs_s6_pp": 0.393,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.77,
+        "mako": 0.0,
+        "django_template": 0.98,
+        "dulwich_log": 0.17,
+        "tomli_loads": 0.38,
+        "sympy_expand": 1.06,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.26,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_Py_type_getattro_impl",
+      "stage6_mean_pct": 0.621,
+      "iter1_mean_pct": 0.621,
+      "iter2_mean_pct": 0.627,
+      "delta_i2_vs_i1_pp": 0.006,
+      "delta_i2_vs_s6_pp": 0.006,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.27,
+        "mako": 0.0,
+        "django_template": 0.38,
+        "dulwich_log": 0.44,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.63,
+        "docutils": 0.7,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 2.85
+      }
+    },
+    {
+      "symbol": "_PyType_LookupValueAndVersion",
+      "stage6_mean_pct": 0.477,
+      "iter1_mean_pct": 0.459,
+      "iter2_mean_pct": 0.414,
+      "delta_i2_vs_i1_pp": -0.045,
+      "delta_i2_vs_s6_pp": -0.063,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.64,
+        "mako": 0.08,
+        "django_template": 0.75,
+        "dulwich_log": 0.17,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.97,
+        "docutils": 0.38,
+        "sqlglot_optimize": 0.59,
+        "argparse_many_optionals": 0.26,
+        "pprint_pformat": 0.3
+      }
+    },
+    {
+      "symbol": "py_dealloc_gc",
+      "stage6_mean_pct": 0.0,
+      "iter1_mean_pct": 0.576,
+      "iter2_mean_pct": 0.5,
+      "delta_i2_vs_i1_pp": -0.076,
+      "delta_i2_vs_s6_pp": 0.5,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.46,
+        "mako": 0.04,
+        "django_template": 0.86,
+        "dulwich_log": 0.58,
+        "tomli_loads": 0.61,
+        "sympy_expand": 0.55,
+        "docutils": 0.25,
+        "sqlglot_optimize": 0.64,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 0.6
+      }
+    },
+    {
+      "symbol": "_Py_Dealloc",
+      "stage6_mean_pct": 0.823,
+      "iter1_mean_pct": 0.893,
+      "iter2_mean_pct": 0.356,
+      "delta_i2_vs_i1_pp": -0.537,
+      "delta_i2_vs_s6_pp": -0.467,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.43,
+        "mako": 0.16,
+        "django_template": 0.45,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.4,
+        "sympy_expand": 0.46,
+        "docutils": 0.21,
+        "sqlglot_optimize": 0.43,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.35
+      }
+    },
+    {
+      "symbol": "tuple_dealloc",
+      "stage6_mean_pct": 1.004,
+      "iter1_mean_pct": 1.007,
+      "iter2_mean_pct": 1.064,
+      "delta_i2_vs_i1_pp": 0.057,
+      "delta_i2_vs_s6_pp": 0.06,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 1.52,
+        "mako": 0.0,
+        "django_template": 0.94,
+        "dulwich_log": 0.82,
+        "tomli_loads": 1.49,
+        "sympy_expand": 1.92,
+        "docutils": 0.89,
+        "sqlglot_optimize": 1.54,
+        "argparse_many_optionals": 0.33,
+        "pprint_pformat": 1.19
+      }
+    },
+    {
+      "symbol": "list_dealloc",
+      "stage6_mean_pct": 0.508,
+      "iter1_mean_pct": 0.539,
+      "iter2_mean_pct": 0.571,
+      "delta_i2_vs_i1_pp": 0.032,
+      "delta_i2_vs_s6_pp": 0.063,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.35,
+        "mako": 0.85,
+        "django_template": 0.42,
+        "dulwich_log": 0.53,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.5,
+        "docutils": 1.18,
+        "sqlglot_optimize": 0.6,
+        "argparse_many_optionals": 0.54,
+        "pprint_pformat": 0.72
+      }
+    },
+    {
+      "symbol": "mi_free_ex",
+      "stage6_mean_pct": 1.221,
+      "iter1_mean_pct": 1.315,
+      "iter2_mean_pct": 1.389,
+      "delta_i2_vs_i1_pp": 0.074,
+      "delta_i2_vs_s6_pp": 0.168,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 1.14,
+        "mako": 1.09,
+        "django_template": 2.13,
+        "dulwich_log": 1.6,
+        "tomli_loads": 1.02,
+        "sympy_expand": 1.02,
+        "docutils": 0.97,
+        "sqlglot_optimize": 2.64,
+        "argparse_many_optionals": 0.78,
+        "pprint_pformat": 1.5
+      }
+    },
+    {
+      "symbol": "mi_heap_malloc",
+      "stage6_mean_pct": 0.97,
+      "iter1_mean_pct": 1.127,
+      "iter2_mean_pct": 1.066,
+      "delta_i2_vs_i1_pp": -0.061,
+      "delta_i2_vs_s6_pp": 0.096,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 1.5,
+        "mako": 0.04,
+        "django_template": 1.6,
+        "dulwich_log": 1.03,
+        "tomli_loads": 0.76,
+        "sympy_expand": 1.0,
+        "docutils": 1.19,
+        "sqlglot_optimize": 1.96,
+        "argparse_many_optionals": 1.15,
+        "pprint_pformat": 0.43
+      }
+    },
+    {
+      "symbol": "_PyObject_MiMalloc",
+      "stage6_mean_pct": 1.077,
+      "iter1_mean_pct": 1.037,
+      "iter2_mean_pct": 1.002,
+      "delta_i2_vs_i1_pp": -0.035,
+      "delta_i2_vs_s6_pp": -0.075,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.35,
+        "mako": 2.08,
+        "django_template": 0.7,
+        "dulwich_log": 1.93,
+        "tomli_loads": 0.87,
+        "sympy_expand": 0.32,
+        "docutils": 0.83,
+        "sqlglot_optimize": 1.02,
+        "argparse_many_optionals": 0.73,
+        "pprint_pformat": 1.19
+      }
+    },
+    {
+      "symbol": "_PyRop_TupleTrack",
+      "stage6_mean_pct": 0.418,
+      "iter1_mean_pct": 0.455,
+      "iter2_mean_pct": 0.412,
+      "delta_i2_vs_i1_pp": -0.043,
+      "delta_i2_vs_s6_pp": -0.006,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.27,
+        "mako": 0.04,
+        "django_template": 0.0,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.78,
+        "sympy_expand": 0.4,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.54,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 1.6
+      }
+    },
+    {
+      "symbol": "_PyRop_TupleAlloc",
+      "stage6_mean_pct": 0.43,
+      "iter1_mean_pct": 0.43,
+      "iter2_mean_pct": 0.5,
+      "delta_i2_vs_i1_pp": 0.07,
+      "delta_i2_vs_s6_pp": 0.07,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.27,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.41,
+        "tomli_loads": 1.1,
+        "sympy_expand": 0.42,
+        "docutils": 0.23,
+        "sqlglot_optimize": 0.59,
+        "argparse_many_optionals": 0.33,
+        "pprint_pformat": 1.62
+      }
+    },
+    {
+      "symbol": "gc_collect_main",
+      "stage6_mean_pct": 0.415,
+      "iter1_mean_pct": 0.5,
+      "iter2_mean_pct": 0.463,
+      "delta_i2_vs_i1_pp": -0.037,
+      "delta_i2_vs_s6_pp": 0.048,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.3,
+        "mako": 0.14,
+        "django_template": 0.17,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.26,
+        "docutils": 2.9,
+        "sqlglot_optimize": 0.18,
+        "argparse_many_optionals": 0.57,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyRop_RetireFixed",
+      "stage6_mean_pct": 0.862,
+      "iter1_mean_pct": 0.842,
+      "iter2_mean_pct": 0.239,
+      "delta_i2_vs_i1_pp": -0.603,
+      "delta_i2_vs_s6_pp": -0.623,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.53,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.15,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 1.64
+      }
+    },
+    {
+      "symbol": "_PyRop_CallNative",
+      "stage6_mean_pct": 0.526,
+      "iter1_mean_pct": 0.506,
+      "iter2_mean_pct": 0.451,
+      "delta_i2_vs_i1_pp": -0.055,
+      "delta_i2_vs_s6_pp": -0.075,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.88,
+        "mako": 0.04,
+        "django_template": 0.86,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.08,
+        "sympy_expand": 0.78,
+        "docutils": 0.5,
+        "sqlglot_optimize": 0.15,
+        "argparse_many_optionals": 0.68,
+        "pprint_pformat": 0.25
+      }
+    },
+    {
+      "symbol": "call_bind_simple",
+      "stage6_mean_pct": 0.525,
+      "iter1_mean_pct": 0.505,
+      "iter2_mean_pct": 0.572,
+      "delta_i2_vs_i1_pp": 0.067,
+      "delta_i2_vs_s6_pp": 0.047,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.8,
+        "mako": 0.08,
+        "django_template": 1.81,
+        "dulwich_log": 0.37,
+        "tomli_loads": 0.47,
+        "sympy_expand": 0.27,
+        "docutils": 0.69,
+        "sqlglot_optimize": 0.29,
+        "argparse_many_optionals": 0.93,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyEval_VectorValue",
+      "stage6_mean_pct": 0.508,
+      "iter1_mean_pct": 0.499,
+      "iter2_mean_pct": 0.613,
+      "delta_i2_vs_i1_pp": 0.114,
+      "delta_i2_vs_s6_pp": 0.105,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.93,
+        "mako": 0.08,
+        "django_template": 0.45,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.92,
+        "docutils": 0.42,
+        "sqlglot_optimize": 1.22,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.48
+      }
+    },
+    {
+      "symbol": "_PyThreadState_PushFrameUnchecked",
+      "stage6_mean_pct": 0.431,
+      "iter1_mean_pct": 0.346,
+      "iter2_mean_pct": 0.3,
+      "delta_i2_vs_i1_pp": -0.046,
+      "delta_i2_vs_s6_pp": -0.131,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.28,
+        "django_template": 0.3,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.85,
+        "sympy_expand": 0.06,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.2,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.9
+      }
+    },
+    {
+      "symbol": "_PyRop_Bind_builtins_isinstance",
+      "stage6_mean_pct": 0.411,
+      "iter1_mean_pct": 0.536,
+      "iter2_mean_pct": 0.603,
+      "delta_i2_vs_i1_pp": 0.067,
+      "delta_i2_vs_s6_pp": 0.192,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.9,
+        "dulwich_log": 0.04,
+        "tomli_loads": 1.12,
+        "sympy_expand": 0.58,
+        "docutils": 0.41,
+        "sqlglot_optimize": 2.6,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyType_IsSubtype",
+      "stage6_mean_pct": 0.539,
+      "iter1_mean_pct": 0.229,
+      "iter2_mean_pct": 0.267,
+      "delta_i2_vs_i1_pp": 0.038,
+      "delta_i2_vs_s6_pp": -0.272,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.19,
+        "mako": 0.04,
+        "django_template": 0.45,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.09,
+        "sympy_expand": 0.44,
+        "docutils": 0.3,
+        "sqlglot_optimize": 0.44,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.05
+      }
+    },
+    {
+      "symbol": "set_lookkey",
+      "stage6_mean_pct": 0.708,
+      "iter1_mean_pct": 0.731,
+      "iter2_mean_pct": 0.213,
+      "delta_i2_vs_i1_pp": -0.518,
+      "delta_i2_vs_s6_pp": -0.495,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.32,
+        "sympy_expand": 0.02,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 1.09
+      }
+    },
+    {
+      "symbol": "_PyValue_Hash",
+      "stage6_mean_pct": 0.512,
+      "iter1_mean_pct": 0.454,
+      "iter2_mean_pct": 0.284,
+      "delta_i2_vs_i1_pp": -0.17,
+      "delta_i2_vs_s6_pp": -0.228,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.46,
+        "mako": 0.07,
+        "django_template": 0.0,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.17,
+        "sympy_expand": 0.7,
+        "docutils": 0.14,
+        "sqlglot_optimize": 0.49,
+        "argparse_many_optionals": 0.26,
+        "pprint_pformat": 0.43
+      }
+    },
+    {
+      "symbol": "unicodekeys_lookup_unicode",
+      "stage6_mean_pct": 1.123,
+      "iter1_mean_pct": 1.17,
+      "iter2_mean_pct": 1.244,
+      "delta_i2_vs_i1_pp": 0.074,
+      "delta_i2_vs_s6_pp": 0.121,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 1.52,
+        "mako": 0.26,
+        "django_template": 1.18,
+        "dulwich_log": 0.25,
+        "tomli_loads": 2.71,
+        "sympy_expand": 2.2,
+        "docutils": 1.51,
+        "sqlglot_optimize": 0.91,
+        "argparse_many_optionals": 1.89,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_Py_dict_lookup",
+      "stage6_mean_pct": 0.536,
+      "iter1_mean_pct": 0.59,
+      "iter2_mean_pct": 0.503,
+      "delta_i2_vs_i1_pp": -0.087,
+      "delta_i2_vs_s6_pp": -0.033,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.42,
+        "mako": 0.0,
+        "django_template": 0.28,
+        "dulwich_log": 0.2,
+        "tomli_loads": 0.17,
+        "sympy_expand": 1.28,
+        "docutils": 0.62,
+        "sqlglot_optimize": 0.52,
+        "argparse_many_optionals": 1.07,
+        "pprint_pformat": 0.47
+      }
+    },
+    {
+      "symbol": "insertdict",
+      "stage6_mean_pct": 0.501,
+      "iter1_mean_pct": 0.428,
+      "iter2_mean_pct": 0.485,
+      "delta_i2_vs_i1_pp": 0.057,
+      "delta_i2_vs_s6_pp": -0.016,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.04,
+        "django_template": 1.35,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.61,
+        "sympy_expand": 1.26,
+        "docutils": 0.42,
+        "sqlglot_optimize": 0.39,
+        "argparse_many_optionals": 0.39,
+        "pprint_pformat": 0.19
+      }
+    },
+    {
+      "symbol": "dict_lookup_general",
+      "stage6_mean_pct": 0.383,
+      "iter1_mean_pct": 0.411,
+      "iter2_mean_pct": 0.426,
+      "delta_i2_vs_i1_pp": 0.015,
+      "delta_i2_vs_s6_pp": 0.043,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.67,
+        "mako": 0.24,
+        "django_template": 0.0,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.93,
+        "docutils": 0.38,
+        "sqlglot_optimize": 0.1,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 1.28
+      }
+    },
+    {
+      "symbol": "ir_tail_Out_ForIter_Gen_entry",
+      "stage6_mean_pct": 0.247,
+      "iter1_mean_pct": 0.32,
+      "iter2_mean_pct": 0.019,
+      "delta_i2_vs_i1_pp": -0.301,
+      "delta_i2_vs_s6_pp": -0.228,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.15,
+        "sqlglot_optimize": 0.04,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_Out_Yield_Ordinary_entry",
+      "stage6_mean_pct": 0.135,
+      "iter1_mean_pct": 0.153,
+      "iter2_mean_pct": 0.002,
+      "delta_i2_vs_i1_pp": -0.151,
+      "delta_i2_vs_s6_pp": -0.133,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.02,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_gen_return",
+      "stage6_mean_pct": 0.162,
+      "iter1_mean_pct": 0.207,
+      "iter2_mean_pct": 0.03,
+      "delta_i2_vs_i1_pp": -0.177,
+      "delta_i2_vs_s6_pp": -0.132,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.3,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_Exact",
+      "stage6_mean_pct": 0.338,
+      "iter1_mean_pct": 0.36,
+      "iter2_mean_pct": 0.415,
+      "delta_i2_vs_i1_pp": 0.055,
+      "delta_i2_vs_s6_pp": 0.077,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.4,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.06,
+        "sympy_expand": 0.06,
+        "docutils": 0.73,
+        "sqlglot_optimize": 0.57,
+        "argparse_many_optionals": 0.66,
+        "pprint_pformat": 1.34
+      }
+    },
+    {
+      "symbol": "ir_tail_start_frame",
+      "stage6_mean_pct": 0.301,
+      "iter1_mean_pct": 0.291,
+      "iter2_mean_pct": 0.379,
+      "delta_i2_vs_i1_pp": 0.088,
+      "delta_i2_vs_s6_pp": 0.078,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.38,
+        "mako": 0.0,
+        "django_template": 0.21,
+        "dulwich_log": 0.2,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.41,
+        "docutils": 0.32,
+        "sqlglot_optimize": 0.74,
+        "argparse_many_optionals": 0.34,
+        "pprint_pformat": 0.19
+      }
+    },
+    {
+      "symbol": "ir_tail_Return_Empty",
+      "stage6_mean_pct": 0.233,
+      "iter1_mean_pct": 0.253,
+      "iter2_mean_pct": 0.377,
+      "delta_i2_vs_i1_pp": 0.124,
+      "delta_i2_vs_s6_pp": 0.144,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 1.08,
+        "mako": 0.04,
+        "django_template": 0.08,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.04,
+        "sympy_expand": 0.09,
+        "docutils": 0.83,
+        "sqlglot_optimize": 0.81,
+        "argparse_many_optionals": 0.53,
+        "pprint_pformat": 0.02
+      }
+    },
+    {
+      "symbol": "ir_tail_ForIter_Generic",
+      "stage6_mean_pct": 0.176,
+      "iter1_mean_pct": 0.227,
+      "iter2_mean_pct": 0.197,
+      "delta_i2_vs_i1_pp": -0.03,
+      "delta_i2_vs_s6_pp": 0.021,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.67,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 1.17
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_PyGeneral",
+      "stage6_mean_pct": 0.024,
+      "iter1_mean_pct": 0.03,
+      "iter2_mean_pct": 0.033,
+      "delta_i2_vs_i1_pp": 0.003,
+      "delta_i2_vs_s6_pp": 0.009,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.24,
+        "sqlglot_optimize": 0.04,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_Generic",
+      "stage6_mean_pct": 0.074,
+      "iter1_mean_pct": 0.037,
+      "iter2_mean_pct": 0.108,
+      "delta_i2_vs_i1_pp": 0.071,
+      "delta_i2_vs_s6_pp": 0.034,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.23,
+        "mako": 0.04,
+        "django_template": 0.07,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.08,
+        "docutils": 0.21,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.4,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_BoundExact",
+      "stage6_mean_pct": 0.005,
+      "iter1_mean_pct": 0.013,
+      "iter2_mean_pct": 0.009,
+      "delta_i2_vs_i1_pp": -0.004,
+      "delta_i2_vs_s6_pp": 0.004,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_PolyExact",
+      "stage6_mean_pct": 0.011,
+      "iter1_mean_pct": 0.003,
+      "iter2_mean_pct": 0.017,
+      "delta_i2_vs_i1_pp": 0.014,
+      "delta_i2_vs_s6_pp": 0.006,
+      "per_app_i2": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    }
+  ]
+}

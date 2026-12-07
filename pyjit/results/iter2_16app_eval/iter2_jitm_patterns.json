@@ -1,0 +1,866 @@
+{
+  "apps8_for_mean": [
+    "django_template",
+    "dulwich_log",
+    "sqlalchemy_declarative",
+    "sympy_expand",
+    "docutils",
+    "sqlglot_optimize",
+    "argparse_many_optionals",
+    "pprint_pformat"
+  ],
+  "mean_share_of_jitm_8apps": {
+    "c_helper_call": 1.25,
+    "call_dispatch_tstate": 2.94,
+    "fb_or_const_load": 7.51,
+    "frame_header_rw": 1.46,
+    "frame_slot_rw": 16.28,
+    "guard_branch_alu": 21.07,
+    "obj_heap_mem": 8.08,
+    "rc_own_dup_close": 13.14,
+    "reg_alu_mov": 23.2,
+    "stack_spill_tpl": 5.07
+  },
+  "mean_pct_of_total_8apps": {
+    "c_helper_call": 0.211,
+    "call_dispatch_tstate": 0.479,
+    "fb_or_const_load": 1.258,
+    "frame_header_rw": 0.251,
+    "frame_slot_rw": 2.726,
+    "guard_branch_alu": 3.557,
+    "obj_heap_mem": 1.336,
+    "rc_own_dup_close": 2.2,
+    "reg_alu_mov": 3.844,
+    "stack_spill_tpl": 0.81
+  },
+  "per_app": {
+    "django_template": {
+      "jitm_pct_total": 26.13,
+      "coverage_pct": 97.2,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 25.26,
+        "guard_branch_alu": 23.12,
+        "frame_slot_rw": 18.45,
+        "rc_own_dup_close": 12.91,
+        "obj_heap_mem": 7.59,
+        "fb_or_const_load": 5.46,
+        "stack_spill_tpl": 3.2,
+        "c_helper_call": 1.66,
+        "call_dispatch_tstate": 1.28,
+        "frame_header_rw": 1.07
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 6.417,
+        "guard_branch_alu": 5.874,
+        "frame_slot_rw": 4.688,
+        "rc_own_dup_close": 3.28,
+        "obj_heap_mem": 1.927,
+        "fb_or_const_load": 1.386,
+        "stack_spill_tpl": 0.814,
+        "c_helper_call": 0.422,
+        "call_dispatch_tstate": 0.326,
+        "frame_header_rw": 0.271
+      },
+      "ip_stores_top40": 228,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:ForNode.render:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaulttags.py",
+          "size": 13241,
+          "pct_total": 4.487,
+          "pct_jitm": 17.18
+        },
+        {
+          "name": "py::jit:FilterExpression.resolve:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "size": 6464,
+          "pct_total": 2.501,
+          "pct_jitm": 9.57
+        },
+        {
+          "name": "py::jit:escape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/html/__init__.py",
+          "size": 3792,
+          "pct_total": 2.109,
+          "pct_jitm": 8.07
+        },
+        {
+          "name": "py::jit:conditional_escape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/html.py",
+          "size": 2788,
+          "pct_total": 1.957,
+          "pct_jitm": 7.49
+        },
+        {
+          "name": "py::jit:keep_lazy.<locals>.decorator.<locals>.wrapper:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/functional.py",
+          "size": 4362,
+          "pct_total": 1.898,
+          "pct_jitm": 7.26
+        },
+        {
+          "name": "py::jit:escape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/html.py",
+          "size": 1719,
+          "pct_total": 1.777,
+          "pct_jitm": 6.8
+        },
+        {
+          "name": "py::jit:Variable._resolve_lookup:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "size": 2963,
+          "pct_total": 1.715,
+          "pct_jitm": 6.57
+        },
+        {
+          "name": "py::jit:render_value_in_context:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "size": 2934,
+          "pct_total": 1.175,
+          "pct_jitm": 4.5
+        },
+        {
+          "name": "py::jit:BaseContext.__getitem__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/context.py",
+          "size": 2513,
+          "pct_total": 0.994,
+          "pct_jitm": 3.8
+        },
+        {
+          "name": "py::jit:stringfilter.<locals>._dec:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaultfilters.py",
+          "size": 2521,
+          "pct_total": 0.934,
+          "pct_jitm": 3.57
+        }
+      ]
+    },
+    "dulwich_log": {
+      "jitm_pct_total": 23.56,
+      "coverage_pct": 90.4,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 24.96,
+        "guard_branch_alu": 22.8,
+        "frame_slot_rw": 14.89,
+        "rc_own_dup_close": 11.62,
+        "obj_heap_mem": 7.34,
+        "fb_or_const_load": 6.58,
+        "stack_spill_tpl": 5.42,
+        "frame_header_rw": 2.71,
+        "call_dispatch_tstate": 2.71,
+        "c_helper_call": 0.97
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 5.315,
+        "guard_branch_alu": 4.855,
+        "frame_slot_rw": 3.171,
+        "rc_own_dup_close": 2.474,
+        "obj_heap_mem": 1.562,
+        "fb_or_const_load": 1.401,
+        "stack_spill_tpl": 1.154,
+        "frame_header_rw": 0.577,
+        "call_dispatch_tstate": 0.577,
+        "c_helper_call": 0.206
+      },
+      "ip_stores_top40": 211,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:_CommitTimeQueue.next:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          "size": 11392,
+          "pct_total": 1.482,
+          "pct_jitm": 6.29
+        },
+        {
+          "name": "py::jit:parse_commit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 7446,
+          "pct_total": 1.434,
+          "pct_jitm": 6.09
+        },
+        {
+          "name": "py::jit:_parse_message:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 6119,
+          "pct_total": 1.319,
+          "pct_jitm": 5.6
+        },
+        {
+          "name": "py::jit:_CommitTimeQueue._push:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          "size": 8886,
+          "pct_total": 1.154,
+          "pct_jitm": 4.9
+        },
+        {
+          "name": "py::jit:ShaFile.id:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 2508,
+          "pct_total": 0.948,
+          "pct_jitm": 4.02
+        },
+        {
+          "name": "py::jit:parse_timezone:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 5826,
+          "pct_total": 0.902,
+          "pct_jitm": 3.83
+        },
+        {
+          "name": "py::jit:Pack.get_raw:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          "size": 4987,
+          "pct_total": 0.824,
+          "pct_jitm": 3.5
+        },
+        {
+          "name": "py::jit:PackData.get_object_at:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          "size": 4335,
+          "pct_total": 0.784,
+          "pct_jitm": 3.33
+        },
+        {
+          "name": "py::jit:read_zlib_chunks:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          "size": 6027,
+          "pct_total": 0.783,
+          "pct_jitm": 3.32
+        },
+        {
+          "name": "py::jit:Walker._next:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          "size": 5741,
+          "pct_total": 0.661,
+          "pct_jitm": 2.8
+        }
+      ]
+    },
+    "sqlalchemy_declarative": {
+      "jitm_pct_total": 15.68,
+      "coverage_pct": 54.6,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 23.53,
+        "guard_branch_alu": 18.15,
+        "frame_slot_rw": 16.93,
+        "rc_own_dup_close": 15.06,
+        "fb_or_const_load": 7.52,
+        "obj_heap_mem": 7.51,
+        "stack_spill_tpl": 6.59,
+        "call_dispatch_tstate": 2.2,
+        "frame_header_rw": 1.57,
+        "c_helper_call": 0.94
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 2.013,
+        "guard_branch_alu": 1.553,
+        "frame_slot_rw": 1.448,
+        "rc_own_dup_close": 1.288,
+        "fb_or_const_load": 0.643,
+        "obj_heap_mem": 0.643,
+        "stack_spill_tpl": 0.563,
+        "call_dispatch_tstate": 0.188,
+        "frame_header_rw": 0.134,
+        "c_helper_call": 0.081
+      },
+      "ip_stores_top40": 682,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:_instance_processor.<locals>._instance:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py",
+          "size": 19143,
+          "pct_total": 0.724,
+          "pct_jitm": 4.61
+        },
+        {
+          "name": "py::jit:InstanceState.unloaded:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/state.py",
+          "size": 2815,
+          "pct_total": 0.536,
+          "pct_jitm": 3.42
+        },
+        {
+          "name": "py::jit:InstanceState.dict:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/state.py",
+          "size": 2354,
+          "pct_total": 0.456,
+          "pct_jitm": 2.91
+        },
+        {
+          "name": "py::jit:BaseRow.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/row.py",
+          "size": 4407,
+          "pct_total": 0.456,
+          "pct_jitm": 2.91
+        },
+        {
+          "name": "py::jit:_row_as_tuple.<locals>.<lambda>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/result.py",
+          "size": 2102,
+          "pct_total": 0.455,
+          "pct_jitm": 2.9
+        },
+        {
+          "name": "py::jit:instances.<locals>.chunks:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py",
+          "size": 4818,
+          "pct_total": 0.295,
+          "pct_jitm": 1.88
+        },
+        {
+          "name": "py::jit:SessionTransaction._connection_for_bind:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/session.py",
+          "size": 12750,
+          "pct_total": 0.293,
+          "pct_jitm": 1.87
+        },
+        {
+          "name": "py::jit:HasCacheKey._gen_cache_key:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/sql/traversals.py",
+          "size": 19221,
+          "pct_total": 0.268,
+          "pct_jitm": 1.71
+        },
+        {
+          "name": "py::jit:SessionTransaction.connection:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/session.py",
+          "size": 4758,
+          "pct_total": 0.242,
+          "pct_jitm": 1.54
+        },
+        {
+          "name": "py::jit:DefaultExecutionContext._init_compiled:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/default.py",
+          "size": 23459,
+          "pct_total": 0.242,
+          "pct_jitm": 1.54
+        }
+      ]
+    },
+    "sympy_expand": {
+      "jitm_pct_total": 17.65,
+      "coverage_pct": 83.3,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 22.64,
+        "guard_branch_alu": 19.1,
+        "frame_slot_rw": 16.96,
+        "rc_own_dup_close": 16.37,
+        "fb_or_const_load": 7.26,
+        "obj_heap_mem": 7.08,
+        "stack_spill_tpl": 4.65,
+        "frame_header_rw": 2.45,
+        "c_helper_call": 2.03,
+        "call_dispatch_tstate": 1.45
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 3.332,
+        "guard_branch_alu": 2.811,
+        "frame_slot_rw": 2.496,
+        "rc_own_dup_close": 2.408,
+        "fb_or_const_load": 1.069,
+        "obj_heap_mem": 1.042,
+        "stack_spill_tpl": 0.684,
+        "frame_header_rw": 0.361,
+        "c_helper_call": 0.299,
+        "call_dispatch_tstate": 0.213
+      },
+      "ip_stores_top40": 582,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:Expr._expand_hint:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/expr.py",
+          "size": 7839,
+          "pct_total": 2.177,
+          "pct_jitm": 12.33
+        },
+        {
+          "name": "py::jit:Basic.compare:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          "size": 11201,
+          "pct_total": 1.662,
+          "pct_jitm": 9.41
+        },
+        {
+          "name": "py::jit:Mul.flatten.<locals>._gather:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py",
+          "size": 12761,
+          "pct_total": 1.56,
+          "pct_jitm": 8.84
+        },
+        {
+          "name": "py::jit:AssocOp.__new__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/operations.py",
+          "size": 13038,
+          "pct_total": 0.872,
+          "pct_jitm": 4.94
+        },
+        {
+          "name": "py::jit:Mul.flatten:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py",
+          "size": 43336,
+          "pct_total": 0.812,
+          "pct_jitm": 4.6
+        },
+        {
+          "name": "py::jit:_dump_jit_memory:<string>",
+          "size": 24918,
+          "pct_total": 0.641,
+          "pct_jitm": 3.63
+        },
+        {
+          "name": "py::jit:__cacheit.<locals>.func_wrapper.<locals>.wrapper:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/cache.py",
+          "size": 1442,
+          "pct_total": 0.599,
+          "pct_jitm": 3.39
+        },
+        {
+          "name": "py::jit:sympify:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/sympify.py",
+          "size": 10960,
+          "pct_total": 0.573,
+          "pct_jitm": 3.25
+        },
+        {
+          "name": "py::jit:fraction:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/simplify/radsimp.py",
+          "size": 8963,
+          "pct_total": 0.427,
+          "pct_jitm": 2.42
+        },
+        {
+          "name": "py::jit:Basic._exec_constructor_postprocessors:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          "size": 5685,
+          "pct_total": 0.406,
+          "pct_jitm": 2.3
+        }
+      ]
+    },
+    "docutils": {
+      "jitm_pct_total": 11.44,
+      "coverage_pct": 63.2,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 25.73,
+        "guard_branch_alu": 22.6,
+        "frame_slot_rw": 16.41,
+        "obj_heap_mem": 8.96,
+        "rc_own_dup_close": 8.85,
+        "fb_or_const_load": 8.47,
+        "stack_spill_tpl": 3.91,
+        "call_dispatch_tstate": 3.17,
+        "frame_header_rw": 1.14,
+        "c_helper_call": 0.76
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 1.861,
+        "guard_branch_alu": 1.635,
+        "frame_slot_rw": 1.187,
+        "obj_heap_mem": 0.648,
+        "rc_own_dup_close": 0.64,
+        "fb_or_const_load": 0.613,
+        "stack_spill_tpl": 0.283,
+        "call_dispatch_tstate": 0.229,
+        "frame_header_rw": 0.082,
+        "c_helper_call": 0.055
+      },
+      "ip_stores_top40": 420,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:StateMachine.check_line:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "size": 4671,
+          "pct_total": 0.575,
+          "pct_jitm": 5.03
+        },
+        {
+          "name": "py::jit:NodeVisitor.dispatch_visit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 3959,
+          "pct_total": 0.505,
+          "pct_jitm": 4.42
+        },
+        {
+          "name": "py::jit:State.make_transition:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "size": 3618,
+          "pct_total": 0.49,
+          "pct_jitm": 4.28
+        },
+        {
+          "name": "py::jit:Element.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 8343,
+          "pct_total": 0.372,
+          "pct_jitm": 3.25
+        },
+        {
+          "name": "py::jit:Node.walkabout:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 8053,
+          "pct_total": 0.341,
+          "pct_jitm": 2.98
+        },
+        {
+          "name": "py::jit:HTMLTranslator.starttag:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/writers/_html_base.py",
+          "size": 27612,
+          "pct_total": 0.313,
+          "pct_jitm": 2.74
+        },
+        {
+          "name": "py::jit:Node.setup_child:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 5406,
+          "pct_total": 0.265,
+          "pct_jitm": 2.31
+        },
+        {
+          "name": "py::jit:RSTState.runtime_init:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/states.py",
+          "size": 5607,
+          "pct_total": 0.256,
+          "pct_jitm": 2.24
+        },
+        {
+          "name": "py::jit:NodeVisitor.dispatch_departure:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 3959,
+          "pct_total": 0.248,
+          "pct_jitm": 2.17
+        },
+        {
+          "name": "py::jit:RSTState.paragraph:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/states.py",
+          "size": 10407,
+          "pct_total": 0.218,
+          "pct_jitm": 1.91
+        }
+      ]
+    },
+    "sqlglot_optimize": {
+      "jitm_pct_total": 19.74,
+      "coverage_pct": 82.5,
+      "cat_share_of_jitm": {
+        "guard_branch_alu": 19.87,
+        "reg_alu_mov": 16.87,
+        "rc_own_dup_close": 15.7,
+        "frame_slot_rw": 14.84,
+        "stack_spill_tpl": 9.67,
+        "fb_or_const_load": 8.11,
+        "obj_heap_mem": 7.98,
+        "call_dispatch_tstate": 4.24,
+        "c_helper_call": 2.1,
+        "frame_header_rw": 0.61
+      },
+      "cat_pct_of_total": {
+        "guard_branch_alu": 3.236,
+        "reg_alu_mov": 2.747,
+        "rc_own_dup_close": 2.558,
+        "frame_slot_rw": 2.417,
+        "stack_spill_tpl": 1.575,
+        "fb_or_const_load": 1.321,
+        "obj_heap_mem": 1.3,
+        "call_dispatch_tstate": 0.691,
+        "c_helper_call": 0.341,
+        "frame_header_rw": 0.099
+      },
+      "ip_stores_top40": 275,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:_norm_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 6356,
+          "pct_total": 2.302,
+          "pct_jitm": 11.66
+        },
+        {
+          "name": "py::jit:Expression.bfs:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 8750,
+          "pct_total": 2.115,
+          "pct_jitm": 10.71
+        },
+        {
+          "name": "py::jit:replace_children:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 8726,
+          "pct_total": 1.571,
+          "pct_jitm": 7.96
+        },
+        {
+          "name": "py::jit:Expression.dfs:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 7639,
+          "pct_total": 1.383,
+          "pct_jitm": 7.0
+        },
+        {
+          "name": "py::jit:Expression.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 3594,
+          "pct_total": 1.276,
+          "pct_jitm": 6.46
+        },
+        {
+          "name": "py::jit:Expression.__hash__.<locals>.<genexpr>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 2191,
+          "pct_total": 0.989,
+          "pct_jitm": 5.01
+        },
+        {
+          "name": "py::jit:Generator.sql:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/generator.py",
+          "size": 8231,
+          "pct_total": 0.638,
+          "pct_jitm": 3.23
+        },
+        {
+          "name": "py::jit:Identifier.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 2317,
+          "pct_total": 0.637,
+          "pct_jitm": 3.23
+        },
+        {
+          "name": "py::jit:Expression.flatten:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 4700,
+          "pct_total": 0.595,
+          "pct_jitm": 3.01
+        },
+        {
+          "name": "py::jit:Expression.flatten.<locals>.<lambda>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 1509,
+          "pct_total": 0.541,
+          "pct_jitm": 2.74
+        }
+      ]
+    },
+    "argparse_many_optionals": {
+      "jitm_pct_total": 18.75,
+      "coverage_pct": 77.8,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 25.42,
+        "guard_branch_alu": 22.07,
+        "frame_slot_rw": 15.23,
+        "rc_own_dup_close": 11.95,
+        "obj_heap_mem": 9.64,
+        "fb_or_const_load": 5.56,
+        "call_dispatch_tstate": 5.06,
+        "stack_spill_tpl": 3.67,
+        "c_helper_call": 0.93,
+        "frame_header_rw": 0.47
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 3.707,
+        "guard_branch_alu": 3.218,
+        "frame_slot_rw": 2.221,
+        "rc_own_dup_close": 1.742,
+        "obj_heap_mem": 1.406,
+        "fb_or_const_load": 0.81,
+        "call_dispatch_tstate": 0.738,
+        "stack_spill_tpl": 0.536,
+        "c_helper_call": 0.135,
+        "frame_header_rw": 0.068
+      },
+      "ip_stores_top40": 394,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:_ActionsContainer.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 18451,
+          "pct_total": 1.881,
+          "pct_jitm": 10.03
+        },
+        {
+          "name": "py::jit:_ActionsContainer.register:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 1826,
+          "pct_total": 0.941,
+          "pct_jitm": 5.02
+        },
+        {
+          "name": "py::jit:normalize:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/locale.py",
+          "size": 8119,
+          "pct_total": 0.805,
+          "pct_jitm": 4.3
+        },
+        {
+          "name": "py::jit:join:<frozen posixpath>",
+          "size": 5448,
+          "pct_total": 0.67,
+          "pct_jitm": 3.58
+        },
+        {
+          "name": "py::jit:find:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/gettext.py",
+          "size": 9792,
+          "pct_total": 0.662,
+          "pct_jitm": 3.53
+        },
+        {
+          "name": "py::jit:_ActionsContainer.add_argument:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 15021,
+          "pct_total": 0.607,
+          "pct_jitm": 3.24
+        },
+        {
+          "name": "py::jit:_SubParsersAction.__call__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 6577,
+          "pct_total": 0.473,
+          "pct_jitm": 2.52
+        },
+        {
+          "name": "py::jit:_expand_lang:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/gettext.py",
+          "size": 8483,
+          "pct_total": 0.468,
+          "pct_jitm": 2.5
+        },
+        {
+          "name": "py::jit:ArgumentParser._match_arguments_partial:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 11928,
+          "pct_total": 0.406,
+          "pct_jitm": 2.16
+        },
+        {
+          "name": "py::jit:get_terminal_size:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/shutil.py",
+          "size": 7978,
+          "pct_total": 0.4,
+          "pct_jitm": 2.13
+        }
+      ]
+    },
+    "pprint_pformat": {
+      "jitm_pct_total": 26.44,
+      "coverage_pct": 95.7,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 21.17,
+        "guard_branch_alu": 20.85,
+        "frame_slot_rw": 16.5,
+        "rc_own_dup_close": 12.69,
+        "fb_or_const_load": 11.14,
+        "obj_heap_mem": 8.53,
+        "stack_spill_tpl": 3.45,
+        "call_dispatch_tstate": 3.43,
+        "frame_header_rw": 1.64,
+        "c_helper_call": 0.59
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 5.358,
+        "guard_branch_alu": 5.277,
+        "frame_slot_rw": 4.177,
+        "rc_own_dup_close": 3.211,
+        "fb_or_const_load": 2.819,
+        "obj_heap_mem": 2.16,
+        "stack_spill_tpl": 0.873,
+        "call_dispatch_tstate": 0.867,
+        "frame_header_rw": 0.416,
+        "c_helper_call": 0.15
+      },
+      "ip_stores_top40": 118,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 28186,
+          "pct_total": 18.325,
+          "pct_jitm": 69.31
+        },
+        {
+          "name": "py::jit:PrettyPrinter.format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 1271,
+          "pct_total": 4.761,
+          "pct_jitm": 18.01
+        },
+        {
+          "name": "py::jit:_safe_tuple:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 1705,
+          "pct_total": 0.723,
+          "pct_jitm": 2.73
+        },
+        {
+          "name": "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py.cold",
+          "size": 21136,
+          "pct_total": 0.574,
+          "pct_jitm": 2.17
+        },
+        {
+          "name": "py::jit:_safe_key.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 624,
+          "pct_total": 0.297,
+          "pct_jitm": 1.12
+        },
+        {
+          "name": "py::jit:PrettyPrinter._format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 6918,
+          "pct_total": 0.22,
+          "pct_jitm": 0.83
+        },
+        {
+          "name": "py::jit:PrettyPrinter._repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 2493,
+          "pct_total": 0.149,
+          "pct_jitm": 0.56
+        },
+        {
+          "name": "py::jit:PrettyPrinter._format_items:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 7186,
+          "pct_total": 0.109,
+          "pct_jitm": 0.41
+        },
+        {
+          "name": "py::jit:PrettyPrinter._format_items:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 7642,
+          "pct_total": 0.094,
+          "pct_jitm": 0.35
+        },
+        {
+          "name": "py::jit:_safe_key.__lt__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 795,
+          "pct_total": 0.039,
+          "pct_jitm": 0.15
+        }
+      ]
+    },
+    "tomli_loads": {
+      "jitm_pct_total": 27.25,
+      "coverage_pct": 90.5,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 26.47,
+        "guard_branch_alu": 19.17,
+        "frame_slot_rw": 17.09,
+        "rc_own_dup_close": 13.32,
+        "obj_heap_mem": 9.35,
+        "fb_or_const_load": 6.33,
+        "call_dispatch_tstate": 3.46,
+        "stack_spill_tpl": 1.81,
+        "c_helper_call": 1.8,
+        "frame_header_rw": 1.21
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 6.53,
+        "guard_branch_alu": 4.729,
+        "frame_slot_rw": 4.216,
+        "rc_own_dup_close": 3.285,
+        "obj_heap_mem": 2.308,
+        "fb_or_const_load": 1.562,
+        "call_dispatch_tstate": 0.853,
+        "stack_spill_tpl": 0.446,
+        "c_helper_call": 0.444,
+        "frame_header_rw": 0.297
+      },
+      "ip_stores_top40": 272,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:key_value_rule:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 8279,
+          "pct_total": 4.0,
+          "pct_jitm": 14.68
+        },
+        {
+          "name": "py::jit:NestedDict.get_or_create_nest:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 3323,
+          "pct_total": 2.607,
+          "pct_jitm": 9.57
+        },
+        {
+          "name": "py::jit:Flags.is_:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 6426,
+          "pct_total": 2.606,
+          "pct_jitm": 9.56
+        },
+        {
+          "name": "py::jit:parse_key_value_pair:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 3234,
+          "pct_total": 2.118,
+          "pct_jitm": 7.77
+        },
+        {
+          "name": "py::jit:skip_chars:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 1958,
+          "pct_total": 1.895,
+          "pct_jitm": 6.95
+        },
+        {
+          "name": "py::jit:parse_key:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 4811,
+          "pct_total": 1.806,
+          "pct_jitm": 6.63
+        },
+        {
+          "name": "py::jit:loads:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 11632,
+          "pct_total": 1.504,
+          "pct_jitm": 5.52
+        },
+        {
+          "name": "py::jit:parse_value:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 11586,
+          "pct_total": 1.502,
+          "pct_jitm": 5.51
+        },
+        {
+          "name": "py::jit:skip_chars:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 2042,
+          "pct_total": 1.32,
+          "pct_jitm": 4.84
+        },
+        {
+          "name": "py::jit:skip_chars:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 1084,
+          "pct_total": 0.964,
+          "pct_jitm": 3.54
+        }
+      ]
+    }
+  }
+}

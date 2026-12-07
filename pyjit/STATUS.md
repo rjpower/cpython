@@ -2,21 +2,26 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `7ccbe7f3868`, 2026-12-06** (local tag
-`pyjit-golden-20261206-iter1-hygiene-codesize-runtime`; **Iteration 1
-Complete** — Hydrogen H1–H3 cleanups & `_PyFbPoly` unification, Hot/Cold RX
-arena split + heap `entries[]`/`.eh_frame` + shared dealloc trampoline,
-duplicate/dead zero-store DCE, deferred cold `instr_ptr`, key-filtered
-`PyDict_Watch` baked `GlobalRead`, cold-block stubbing, SSE frame zeroing /
-unrolled `RetireFixed`, `_Py_OBJ_NO_COUNTED_REFS` + inline GC untrack in
-`tuple_dealloc`, 32B compact `PyASCIIObject`, leaf `subtype_inline_leaf_dealloc`,
-O(1) `tp_primary_supers`, and stack-canary removal on hot attr helpers;
-**`0.785×` (−21.5% / 1.27×)** on the 8 core apps, **`0.864×` (−13.6% / 1.16×;
-`0.864×` vs `golden87`, beating G87 on 15/16 apps)** across the full 14/16-app
-real-world suite, & **`0.511×` (1.96× faster; `0.606×` / 1.65× excl.
-`unpack_sequence`)** on 29 kernels vs upstream CPython; **3,004/3,004** forge
-green + **4/4** local container-excluded tests; `lint_static.py` `61 → 36`).
-It fast-forwards from stage6-3-direct-ccalls-trace-hygiene (`b4b765622bc`, tag
+**Selected: `pyjit/golden` at `737b5c82e7d`, 2026-12-07** (local tag
+`pyjit-golden-20261207-iter2-thp-trace-inline-gen`; **Iteration 2 Complete** —
+Hydrogen C1/C3–C6 cleanups & god-function decomposition (`lint_static.py`
+`61 → 36 → 11`), 2 MiB THP RX arenas (iTLB MPKI −23% to −58% on 6/8 apps, L1i
+MPKI down 10/10), lazy-`vframe` Mode-1 side-effect-capable Method-JIT inlining
+(10.7× jump `0.9% → 9.2%` of all PyCalls, `21.7%` in `sqlglot`, +0.1% hot code),
+native Method-JIT generator enter/yield/return (−93% generator `ir_tail_*`),
+live-mask inline `RetireFixed` (−71%), Trace-JIT residual retry / reactive
+poly-call demotion / `ForIter.Indexed` fix / `SuperMethod`/`CellStore`/`GetItem`,
+`ob_flags` GC bit (−60% `_Py_Dealloc`), inline `generic_getattr_value`
+descriptor/dict fast paths (−53% `_slow`), exact-str `_PyValue_Hash` (−38%),
+and 128-bit ASCII set bitmap (−71% `set_lookkey`); **`0.764×` (−23.6% / 1.31×;
+`tomli_loads` `0.491×` = 2.04×, `sympy_expand` `0.993×`)** on the 8 core apps,
+**`0.834×` (−16.6% / 1.20×; `0.831×` vs `golden87`, beating G87 on 15/16 apps,
+only 2/14 slower than CPython)** across the full 14/16-app real-world suite, &
+**`0.516×` (`0.612×` excl. `unpack_sequence`; `TRACE=off` `0.691×` −3.5%)** on
+29 kernels vs upstream CPython; **3,004/3,004** forge green + **4/4** local
+container-excluded tests).
+It fast-forwards from iter1-hygiene-codesize-runtime (`7ccbe7f3868`, local tag
+`pyjit-golden-20261206-iter1-hygiene-codesize-runtime`), stage6-3-direct-ccalls-trace-hygiene (`b4b765622bc`, tag
 `pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`),
 stage6-1-2-method-jit-mega-attr (`528c3282a03`, tag
 `pyjit-golden-20261206-stage6-1-2-method-jit-mega-attr`),

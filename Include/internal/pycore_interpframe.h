@@ -894,6 +894,11 @@ _PyThreadState_HasStackSpace(PyThreadState *tstate, int size)
         (uintptr_t)tstate->datastack_limit - (uintptr_t)tstate->datastack_top;
 }
 
+#if (defined(__GNUC__) || defined(__clang__)) && SIZEOF_VOID_P == 8
+typedef uint64_t _PyFrameZeroVec16
+    __attribute__((__vector_size__(16), __aligned__(8), __may_alias__));
+#endif
+
 /* Zero slots[first..nslots-1] of a newly pushed frame.  Because frames share a
  * single-ended stack, a popped child's header words may sit where the next
  * frame's slots[] land; zeroing on push guarantees every slot that the caller
@@ -903,14 +908,43 @@ static inline Py_ALWAYS_INLINE void
 _PyFrame_ZeroSlotsFrom(PyValue *slots, int first, int nslots)
 {
     assert(first >= 0 && first <= nslots);
-    for (int i = first; i < nslots; i++) {
-        slots[i] = PyValue_NULL;
-#if defined(__GNUC__) || defined(__clang__)
-        /* Prevent GCC/Clang from turning the loop into a call to memset()
-         * inside preserve_none tail-call handlers and JIT stencils. */
-        __asm__ volatile("" : "+m"(slots[i]));
-#endif
+    static_assert(sizeof(PyValue) == sizeof(uint64_t) && PyValue_NULL_BITS == 0,
+                  "_PyFrame_ZeroSlotsFrom assumes 8-byte zero PyValue_NULL");
+    int n = nslots - first;
+    if (n <= 0) {
+        return;
     }
+    PyValue *p = slots + first;
+#if (defined(__GNUC__) || defined(__clang__)) && SIZEOF_VOID_P == 8
+    const _PyFrameZeroVec16 zero = {0, 0};
+    PyValue *end = slots + nslots;
+    if (n >= 4) {
+        PyValue *limit = end - 4;
+        while (p < limit) {
+            *(_PyFrameZeroVec16 *)p = zero;
+            *(_PyFrameZeroVec16 *)(p + 2) = zero;
+            /* Prevent GCC/Clang from turning the loop into a call to memset()
+             * inside preserve_none tail-call handlers and JIT stencils,
+             * without clobbering unrelated memory. */
+            __asm__ volatile("" : "+m"(*(_PyFrameZeroVec16 *)p),
+                                  "+m"(*(_PyFrameZeroVec16 *)(p + 2)));
+            p += 4;
+        }
+        *(_PyFrameZeroVec16 *)(end - 4) = zero;
+        *(_PyFrameZeroVec16 *)(end - 2) = zero;
+        return;
+    }
+    if (n >= 2) {
+        *(_PyFrameZeroVec16 *)p = zero;
+        *(_PyFrameZeroVec16 *)(end - 2) = zero;
+        return;
+    }
+    p[0] = PyValue_NULL;
+#else
+    for (int i = 0; i < n; i++) {
+        p[i] = PyValue_NULL;
+    }
+#endif
 }
 
 /* Zero all nslots words of a newly pushed frame's slots[]. */
@@ -1071,8 +1105,13 @@ _PyFrame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev,
                      PyValue func, const _PyCodeExec *exec)
 {
     CALL_STAT_INC(frames_pushed);
-    _PyInterpreterFrame *frame = _PyThreadState_PushFrameUnchecked(
-        tstate, _PyFrame_NumSlotsForCodeObject(exec->code));
+    int nslots = _PyFrame_NumSlotsForCodeObject(exec->code);
+    int first = (exec->const_first == 0 && exec->nconst > 0)
+        ? ((int)exec->nconst + 1) & ~1
+        : 0;
+    assert(first <= nslots);
+    _PyInterpreterFrame *frame = _PyThreadState_PushFrameUncheckedFrom(
+        tstate, nslots, first);
     _PyFrame_InitPushed(frame, prev, func, exec);
     _PyRop_frame_InitImage(frame);
     return frame;

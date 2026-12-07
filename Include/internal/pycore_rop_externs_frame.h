@@ -348,6 +348,25 @@ _PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
 }
 
 static inline Py_ALWAYS_INLINE void
+_PyRop_ClearRetiringSlotForAssert(PyValue *p)
+{
+#ifndef NDEBUG
+    *p = PyValue_NULL;
+#else
+    (void)p;
+#endif
+}
+
+static inline Py_ALWAYS_INLINE void
+_PyRop_CloseRetiringValue(PyValue *p, PyValue v)
+{
+    if (!PyValue_IsNull(v)) {
+        _PyRop_ClearRetiringSlotForAssert(p);
+        PyValue_CLOSE(v);
+    }
+}
+
+static inline Py_ALWAYS_INLINE void
 _PyRop_CloseSlot(PyValue *p)
 {
     PyValue v = *p;
@@ -376,14 +395,26 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     assert(nconst == _PyFrame_Exec(dying)->nconst);
     assert(discard + 1 == locals + _PyFrame_Exec(dying)->nfixed);
     // The zeroing writes the discard slot for an odd count: close it first
-    _PyRop_CloseSlot(discard);
+    _PyRop_CloseRetiringValue(discard, *discard);
 #ifndef NDEBUG
     if (nconst) {
         _PyFrame_ZeroConstSlots(consts, nconst);
     }
 #endif
-    for (PyValue *p = locals; p < consts; p++) {
-        _PyRop_CloseSlot(p);
+    PyValue *p = locals;
+    while (p + 4 <= consts) {
+        PyValue v0 = p[0], v1 = p[1], v2 = p[2], v3 = p[3];
+        if ((v0.bits | v1.bits | v2.bits | v3.bits) != 0) {
+            _PyRop_CloseRetiringValue(p, v0);
+            _PyRop_CloseRetiringValue(p + 1, v1);
+            _PyRop_CloseRetiringValue(p + 2, v2);
+            _PyRop_CloseRetiringValue(p + 3, v3);
+        }
+        p += 4;
+    }
+    while (p < consts) {
+        _PyRop_CloseRetiringValue(p, *p);
+        p++;
     }
     Py_DECREF((PyObject *)dying->f_funcobj);
     _PyThreadState_PopFrame(tstate, dying);

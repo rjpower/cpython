@@ -867,14 +867,19 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
         /* Nothing here runs Python, so func's code cannot change before
          * the frame holds a count of it. */
         CALL_STAT_INC(frames_pushed);
-        if (_PyCode_GetExec(code) == NULL) {
+        const _PyCodeExec *exec = _PyCode_GetExec(code);
+        if (exec == NULL) {
             Py_XDECREF(locals);
             return PyValue_NULL;
         }
         int nslots = _PyFrame_NumSlotsForCodeObject(code);
         if (_PyThreadState_HasFrameSpace(tstate, nslots)) {
-            frame = _PyThreadState_PushFrameUncheckedFrom(tstate, nslots,
-                                                          (int)nargs);
+            int first = (int)nargs;
+            if (first == exec->const_first && exec->nconst > 0) {
+                first += ((int)exec->nconst + 1) & ~1;
+            }
+            assert(first <= nslots);
+            frame = _PyThreadState_PushFrameUncheckedFrom(tstate, nslots, first);
         }
         else {
             frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
@@ -888,8 +893,7 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
             frame->slots[i] = PyValue_DUP(vector_arg(args, i, objects));
         }
         _PyFrame_InitEntry(frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(func)),
-                           locals,
-                           (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
+                           locals, exec);
     }
     else {
         _PyBound bound = _PyEval_vector_bind(tstate, func, locals, args, objects,

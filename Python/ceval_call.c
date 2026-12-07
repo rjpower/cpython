@@ -1467,8 +1467,12 @@ call_bind_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
         function = slots[IR_B(word)];
         slots[IR_B(word)] = PyValue_NULL;
     }
+    int kwcount = plan->keywords;
+    int zero_from = kwcount == 0 ? filled + need : filled;
+    assert(kwcount != 0 || need == 0 ||
+           plan->default_mask == (uint16_t)(((1u << (filled + need)) - (1u << filled))));
     _PyInterpreterFrame *target = _PyFrame_PushUncheckedFrom(
-        tstate, function, frame, filled);
+        tstate, function, frame, zero_from);
     PyValue *base = target->slots;
     if (lead) {
         base[0] = PyValue_DUP(receiver);
@@ -1477,7 +1481,6 @@ call_bind_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
     else {
         call_take_operands(slots, head, skip, filled, base);
     }
-    int kwcount = plan->keywords;
     if (Py_UNLIKELY(kwcount != 0)) {
         _PyEval_call_bind_take_rest(slots, head, skip, lead, filled, 0,
                                     plan->positional, kwcount,

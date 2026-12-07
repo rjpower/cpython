@@ -89,10 +89,17 @@ set_key_active(PyValue key)
  *   MASK128: set or frozenset with table != smalltable and all elements
  *            1-char ASCII < 128; 128-bit bitmap stored in so->smalltable[0]
  */
-#define SET_ASCII_UNKNOWN ((uint16_t)(0u << _Py_SET_ASCII_STATE_SHIFT))
-#define SET_ASCII_NONE    ((uint16_t)(1u << _Py_SET_ASCII_STATE_SHIFT))
-#define SET_ASCII_MASK64  ((uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT))
-#define SET_ASCII_MASK128 ((uint16_t)(3u << _Py_SET_ASCII_STATE_SHIFT))
+#define SET_ASCII_UNKNOWN   ((uint16_t)(0u << _Py_SET_ASCII_STATE_SHIFT))
+#define SET_ASCII_NONE      ((uint16_t)(1u << _Py_SET_ASCII_STATE_SHIFT))
+#define SET_ASCII_MASK64    ((uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT))
+#define SET_ASCII_MASK128   ((uint16_t)(3u << _Py_SET_ASCII_STATE_SHIFT))
+#define SET_ASCII_READY_BIT ((uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT))
+
+static_assert((SET_ASCII_UNKNOWN & SET_ASCII_READY_BIT) == 0 &&
+              (SET_ASCII_NONE & SET_ASCII_READY_BIT) == 0 &&
+              (SET_ASCII_MASK64 & SET_ASCII_READY_BIT) != 0 &&
+              (SET_ASCII_MASK128 & SET_ASCII_READY_BIT) != 0,
+              "SET_ASCII_READY_BIT must distinguish MASK64/MASK128");
 
 static inline void
 set_ascii_set_state(PySetObject *so, uint16_t state)
@@ -107,7 +114,7 @@ set_ascii_invalidate(PySetObject *so)
     ((PyObject *)so)->ob_flags &= (uint16_t)~_Py_SET_ASCII_STATE_MASK;
 }
 
-static Py_NO_INLINE uint16_t
+static Py_NO_INLINE _Py_COLD_FUNCTION uint16_t
 set_ascii_try_build(PySetObject *so)
 {
     if (so->used <= 0 || so->used > 128) {
@@ -161,37 +168,67 @@ set_ascii_try_build(PySetObject *so)
 }
 
 static inline int
-set_contains_ascii_fast(PySetObject *so, PyValueBorrow key)
+set_contains_ascii_lookup(PySetObject *so, PyObject *ko, uint16_t state)
 {
-    if (!PyValue_IsPointerSpace(key)) {
-        return -1;
+    if (PyUnicode_GET_LENGTH(ko) != 1 || !PyUnicode_IS_COMPACT_ASCII(ko)) {
+        return 0;
     }
-    PyObject *ko = PyValue_AsKnownObjectBorrow(key);
-    if (!PyUnicode_CheckExact(ko)) {
-        return -1;
+    unsigned int ch = PyUnicode_1BYTE_DATA(ko)[0];
+    if (!Py_UNLIKELY(state != SET_ASCII_MASK128)) {
+        /* Branchless indexed load of the low/high 64-bit word directly from
+         * so->smalltable[0] (avoiding both 128-bit stack spill and a
+         * data-dependent branch on ch < 64 in mixed-ASCII parsers). */
+        assert(ch < 128);
+        uint64_t word;
+        memcpy(&word,
+               (const char *)&so->smalltable[0] + ((size_t)(ch >> 6) << 3),
+               sizeof(word));
+        return (int)((word >> (ch & 63)) & 1u);
     }
+    assert(state == SET_ASCII_MASK64);
+    if (ch >= 64) {
+        return 0;
+    }
+    return (int)(((uint64_t)so->finger >> ch) & 1u);
+}
+
+/* Leaf fast path: checks an already-built ASCII bitmap without any calls or
+ * stack frame. Returns 0/1 on hit, -1 to fall through to the slow path. */
+static inline int
+set_contains_ascii_hit(PySetObject *so, PyValueBorrow key)
+{
+    uint16_t state = ((PyObject *)so)->ob_flags & _Py_SET_ASCII_STATE_MASK;
+    if (!Py_UNLIKELY((state & SET_ASCII_READY_BIT) == 0)) {
+        if (!PyValue_IsPointerSpace(key)) {
+            return -1;
+        }
+        PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(key);
+        if (!PyUnicode_CheckExact(ko)) {
+            return -1;
+        }
+        return set_contains_ascii_lookup(so, ko, state);
+    }
+    return -1;
+}
+
+/* Slow-path lazy build: builds the ASCII bitmap once on the first exact-str
+ * lookup of an UNKNOWN set. */
+static inline int
+set_contains_ascii_try_build_and_hit(PySetObject *so, PyValueBorrow key)
+{
     uint16_t state = ((PyObject *)so)->ob_flags & _Py_SET_ASCII_STATE_MASK;
     if (Py_UNLIKELY(state == SET_ASCII_UNKNOWN)) {
+        if (!PyValue_IsPointerSpace(key)) {
+            return -1;
+        }
+        PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(key);
+        if (!PyUnicode_CheckExact(ko)) {
+            return -1;
+        }
         state = set_ascii_try_build(so);
-    }
-    if (state == SET_ASCII_MASK128) {
-        if (PyUnicode_GET_LENGTH(ko) != 1 || !PyUnicode_IS_COMPACT_ASCII(ko)) {
-            return 0;
+        if (state & SET_ASCII_READY_BIT) {
+            return set_contains_ascii_lookup(so, ko, state);
         }
-        unsigned int c = PyUnicode_1BYTE_DATA(ko)[0];
-        uint64_t mask[2];
-        memcpy(mask, &so->smalltable[0], sizeof(mask));
-        return (int)((mask[c >> 6] >> (c & 63)) & 1u);
-    }
-    if (state == SET_ASCII_MASK64) {
-        if (PyUnicode_GET_LENGTH(ko) != 1 || !PyUnicode_IS_COMPACT_ASCII(ko)) {
-            return 0;
-        }
-        unsigned int c = PyUnicode_1BYTE_DATA(ko)[0];
-        if (c >= 64) {
-            return 0;
-        }
-        return (int)(((uint64_t)so->finger >> c) & 1u);
     }
     return -1;
 }
@@ -202,7 +239,14 @@ set_ascii_invalidate(PySetObject *Py_UNUSED(so))
 }
 
 static inline int
-set_contains_ascii_fast(PySetObject *Py_UNUSED(so), PyValueBorrow Py_UNUSED(key))
+set_contains_ascii_hit(PySetObject *Py_UNUSED(so), PyValueBorrow Py_UNUSED(key))
+{
+    return -1;
+}
+
+static inline int
+set_contains_ascii_try_build_and_hit(PySetObject *Py_UNUSED(so),
+                                     PyValueBorrow Py_UNUSED(key))
 {
     return -1;
 }
@@ -801,7 +845,11 @@ set_add_key(PySetObject *so, PyObject *key)
 static int
 (set_contains_value)(PySetObject *so, PyValueBorrow key)
 {
-    int ascii_rv = set_contains_ascii_fast(so, key);
+    int ascii_rv = set_contains_ascii_hit(so, key);
+    if (ascii_rv >= 0) {
+        return ascii_rv;
+    }
+    ascii_rv = set_contains_ascii_try_build_and_hit(so, key);
     if (ascii_rv >= 0) {
         return ascii_rv;
     }
@@ -2965,22 +3013,20 @@ set_add_impl(PySetObject *so, PyValueBorrow key)
     return PyValue_None;
 }
 
-static int
-(set_contains_borrowed)(PySetObject *so, PyValueBorrow key)
+static Py_NO_INLINE int
+(set_contains_borrowed_slow)(PySetObject *so, PyValueBorrow key)
 {
-    assert(so);
-
-    int ascii_rv = set_contains_ascii_fast(so, key);
+    int ascii_rv = set_contains_ascii_try_build_and_hit(so, key);
     if (ascii_rv >= 0) {
         return ascii_rv;
     }
 
     Py_hash_t hash = -1;
     if (PyValue_IsPointerSpace(key)
-        && PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(key)))
+        && PyUnicode_CheckExact(_PyValue_AsKnownObjectBorrowPointer(key)))
     {
         hash = PyUnstable_Unicode_GET_CACHED_HASH(
-            PyValue_AsKnownObjectBorrow(key));
+            _PyValue_AsKnownObjectBorrowPointer(key));
     }
     if (hash == -1) {
         hash = _PyValue_Hash(key);
@@ -3001,6 +3047,17 @@ static int
         Py_END_CRITICAL_SECTION();
     }
     return set_contains_entry(so, key, hash);
+}
+
+static inline int
+(set_contains_borrowed)(PySetObject *so, PyValueBorrow key)
+{
+    assert(so);
+    int ascii_rv = set_contains_ascii_hit(so, key);
+    if (ascii_rv >= 0) {
+        return ascii_rv;
+    }
+    return (set_contains_borrowed_slow)(so, key);
 }
 #define set_contains_borrowed(S, K) \
     (set_contains_borrowed)(S, PyValue_Borrow(K))
@@ -3051,11 +3108,23 @@ frozenset.__contains__
 x.__contains__(y) <==> y in x.
 [clinic start generated code]*/
 
-static PyValue
-frozenset___contains___impl(PySetObject *so, PyValueBorrow key)
-/*[clinic end generated code: output=2b5d48a41122b67a input=2f04922a98d8bab7]*/
+static Py_NO_INLINE PyValue
+frozenset_contains_slow(PySetObject *so, PyValueBorrow key)
 {
-    Py_hash_t hash = _PyValue_Hash(key);
+    int ascii_rv = set_contains_ascii_try_build_and_hit(so, key);
+    if (ascii_rv >= 0) {
+        return PyValue_FromBool(ascii_rv);
+    }
+    Py_hash_t hash = -1;
+    if (PyValue_IsPointerSpace(key)
+        && PyUnicode_CheckExact(_PyValue_AsKnownObjectBorrowPointer(key)))
+    {
+        hash = PyUnstable_Unicode_GET_CACHED_HASH(
+            _PyValue_AsKnownObjectBorrowPointer(key));
+    }
+    if (hash == -1) {
+        hash = _PyValue_Hash(key);
+    }
     if (hash == -1) {
         if (!(PyValue_IsObject(key) && PySet_Check(PyValue_AsKnownObjectBorrow(key))) || !PyErr_ExceptionMatches(PyExc_TypeError)) {
             set_unhashable_type(key);
@@ -3074,6 +3143,17 @@ frozenset___contains___impl(PySetObject *so, PyValueBorrow key)
     if (status < 0)
         return PyValue_NULL;
     return PyValue_FromBool(status);
+}
+
+static PyValue
+frozenset___contains___impl(PySetObject *so, PyValueBorrow key)
+/*[clinic end generated code: output=2b5d48a41122b67a input=2f04922a98d8bab7]*/
+{
+    int ascii_rv = set_contains_ascii_hit(so, key);
+    if (ascii_rv >= 0) {
+        return PyValue_FromBool(ascii_rv);
+    }
+    return frozenset_contains_slow(so, key);
 }
 
 /*[clinic input]

@@ -11,6 +11,7 @@ extern "C" {
 #  define PyTuple_MAXSAVESIZE 20     // Largest tuple to save on freelist
 #  define Py_tuple_MAXFREELIST 2000  // Maximum number of tuples of each size to save
 #  define Py_lists_MAXFREELIST 80
+#  define Py_embedded_lists_MAXFREELIST 80
 #  define Py_list_iters_MAXFREELIST 10
 #  define Py_tuple_iters_MAXFREELIST 10
 #  define Py_dicts_MAXFREELIST 80
@@ -51,6 +52,7 @@ struct _Py_freelists {
     struct _Py_freelist ints;
     struct _Py_freelist tuples[PyTuple_MAXSAVESIZE];
     struct _Py_freelist lists;
+    struct _Py_freelist embedded_lists;
     struct _Py_freelist list_iters;
     struct _Py_freelist tuple_iters;
     struct _Py_freelist dicts;

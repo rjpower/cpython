@@ -11,6 +11,7 @@
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
 #include "pycore_modsupport.h"    // _PyArg_NoKwnames()
 #include "pycore_object.h"        // _PyObject_GC_TRACK(), _PyDebugAllocatorStats()
+#include "pycore_object_alloc.h"  // _PyObject_MallocWithType()
 #include "pycore_pyatomic_ft_wrappers.h"
 #include "pycore_pystate.h"        // _PyThreadState_GET()
 #include "pycore_rop_bind.h"      // _PyRop_RegisterBindings()
@@ -57,6 +58,83 @@ ensure_shared_on_resize(PyListObject *self)
 }
 
 #define LIST_SMALL_ALLOCATED 32
+
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+#define LIST_EMBEDDED_CAPACITY 4
+
+typedef struct {
+    PyListObject base;
+    PyValue inline_items[LIST_EMBEDDED_CAPACITY];
+} _PyEmbeddedListObject;
+
+static inline bool
+list_is_embedded(const PyListObject *op)
+{
+    return (((const PyObject *)op)->ob_flags & _Py_OBJ_LIST_EMBEDDED) != 0;
+}
+
+static inline PyValue *
+list_inline_items(PyListObject *op)
+{
+    return ((_PyEmbeddedListObject *)op)->inline_items;
+}
+
+static inline bool
+list_items_are_inline(PyListObject *op, const PyValue *items)
+{
+    return list_is_embedded(op) && items == list_inline_items(op);
+}
+
+static inline PyListObject *
+list_new_embedded(Py_ssize_t size, bool zero_items)
+{
+    assert(0 <= size && size <= LIST_EMBEDDED_CAPACITY);
+    _PyEmbeddedListObject *emb = _Py_FREELIST_POP_KNOWN_GC(
+        _PyEmbeddedListObject, embedded_lists, true);
+    if (emb == NULL) {
+        size_t presize = sizeof(PyGC_Head);
+        char *mem = _PyObject_MallocWithType(&PyList_Type,
+                                             presize + sizeof(_PyEmbeddedListObject));
+        if (mem == NULL) {
+            return (PyListObject *)PyErr_NoMemory();
+        }
+        ((PyObject **)mem)[0] = NULL;
+        ((PyObject **)mem)[1] = NULL;
+        emb = (_PyEmbeddedListObject *)(mem + presize);
+        _PyObject_GC_Link((PyObject *)emb);
+        _PyObject_InitKnownGC((PyObject *)emb, &PyList_Type, true);
+    }
+    ((PyObject *)emb)->ob_flags |= _Py_OBJ_LIST_EMBEDDED;
+    PyListObject *op = &emb->base;
+    op->ob_item = emb->inline_items;
+    op->allocated = LIST_EMBEDDED_CAPACITY;
+    Py_SET_SIZE(op, size);
+    if (zero_items) {
+        for (Py_ssize_t i = 0; i < size; i++) {
+            emb->inline_items[i] = PyValue_NULL;
+        }
+    }
+    _PyObject_GC_TRACK(op);
+    return op;
+}
+#else
+#define LIST_EMBEDDED_CAPACITY 0
+
+static inline bool
+list_is_embedded(const PyListObject *op)
+{
+    (void)op;
+    return false;
+}
+
+static inline bool
+list_items_are_inline(PyListObject *op, const PyValue *items)
+{
+    (void)op;
+    (void)items;
+    return false;
+}
+#endif
 
 static int py_list_resize(PyListObject *self, Py_ssize_t newsize);
 
@@ -127,7 +205,20 @@ py_list_resize(PyListObject *self, Py_ssize_t newsize)
     PyValue *items;
     if (new_allocated <= (size_t)PY_SSIZE_T_MAX / sizeof(PyValue)) {
         target_bytes = new_allocated * sizeof(PyValue);
-        items = (PyValue *)PyMem_Realloc(self->ob_item, target_bytes);
+        if (list_items_are_inline(self, self->ob_item)) {
+            assert(newsize > LIST_EMBEDDED_CAPACITY);
+            items = (PyValue *)PyMem_Malloc(target_bytes);
+            if (items != NULL) {
+                Py_ssize_t old_size = Py_SIZE(self);
+                assert(old_size <= LIST_EMBEDDED_CAPACITY);
+                if (old_size > 0) {
+                    memcpy(items, self->ob_item, (size_t)old_size * sizeof(PyValue));
+                }
+            }
+        }
+        else {
+            items = (PyValue *)PyMem_Realloc(self->ob_item, target_bytes);
+        }
     }
     else {
         // integer overflow
@@ -179,6 +270,12 @@ _PyList_DebugMallocStats(FILE *out)
                            "free PyListObject",
                             _Py_FREELIST_SIZE(lists),
                            _PyType_PreHeaderSize(&PyList_Type) + sizeof(PyListObject));
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    _PyDebugAllocatorStats(out,
+                           "free _PyEmbeddedListObject",
+                            _Py_FREELIST_SIZE(embedded_lists),
+                           _PyType_PreHeaderSize(&PyList_Type) + sizeof(_PyEmbeddedListObject));
+#endif
 }
 
 PyObject *
@@ -188,6 +285,12 @@ PyList_New(Py_ssize_t size)
         PyErr_BadInternalCall();
         return NULL;
     }
+
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    if (size <= LIST_EMBEDDED_CAPACITY) {
+        return (PyObject *)list_new_embedded(size, true);
+    }
+#endif
 
     PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
     if (op == NULL) {
@@ -217,17 +320,29 @@ static PyObject *
 list_new_prealloc(Py_ssize_t size)
 {
     assert(size > 0);
-    PyListObject *op = (PyListObject *) PyList_New(0);
-    if (op == NULL) {
-        return NULL;
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    if (size <= LIST_EMBEDDED_CAPACITY) {
+        return (PyObject *)list_new_embedded(0, false);
     }
-    assert(op->ob_item == NULL);
+#endif
+    PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
+    if (op == NULL) {
+        op = PyObject_GC_New(PyListObject, &PyList_Type);
+        if (op == NULL) {
+            return NULL;
+        }
+    }
     op->ob_item = PyMem_New(PyValue, size);
     if (op->ob_item == NULL) {
+        Py_SET_SIZE(op, 0);
+        op->allocated = 0;
+        _PyObject_GC_TRACK(op);
         Py_DECREF(op);
         return PyErr_NoMemory();
     }
+    Py_SET_SIZE(op, 0);
     op->allocated = size;
+    _PyObject_GC_TRACK(op);
     return (PyObject *) op;
 }
 
@@ -502,10 +617,16 @@ list_dealloc(PyObject *self)
         while (--i >= 0) {
             PyValue_XCLOSE(op->ob_item[i]);
         }
-        free_list_items(op->ob_item, false);
+        if (!list_items_are_inline(op, op->ob_item)) {
+            free_list_items(op->ob_item, false);
+        }
         op->ob_item = NULL;
     }
-    if (PyList_CheckExact(op)) {
+    if (list_is_embedded(op)) {
+        assert(PyList_CheckExact(op));
+        _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+    }
+    else if (PyList_CheckExact(op)) {
         _Py_FREELIST_FREE(lists, op, PyObject_GC_Del);
     }
     else {
@@ -752,9 +873,24 @@ list_clear_impl(PyListObject *a, bool is_resize)
         return;
     }
 
+    Py_ssize_t i = Py_SIZE(a);
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    if (list_items_are_inline(a, items)) {
+        assert(i <= LIST_EMBEDDED_CAPACITY);
+        PyValue saved[LIST_EMBEDDED_CAPACITY];
+        for (Py_ssize_t k = 0; k < i; k++) {
+            saved[k] = items[k];
+        }
+        Py_SET_SIZE(a, 0);
+        while (--i >= 0) {
+            PyValue_XCLOSE(saved[i]);
+        }
+        return;
+    }
+#endif
+
     /* Because XDECREF can recursively invoke operations on
        this list, we make it empty first. */
-    Py_ssize_t i = Py_SIZE(a);
     Py_SET_SIZE(a, 0);
     FT_ATOMIC_STORE_PTR_RELEASE(a->ob_item, NULL);
     a->allocated = 0;
@@ -2935,6 +3071,7 @@ keyfunc_fail:
         while (--i >= 0) {
             PyValue_XCLOSE(final_ob_item[i]);
         }
+        assert(!list_items_are_inline(self, final_ob_item));
         bool use_qsbr = false;
         free_list_items(final_ob_item, use_qsbr);
     }
@@ -3013,6 +3150,21 @@ _PyList_AsTupleAndClear(PyListObject *self)
     assert(self != NULL);
     PyValue *items = self->ob_item;
     Py_ssize_t size = Py_SIZE(self);
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    if (list_items_are_inline(self, items)) {
+        assert(size <= LIST_EMBEDDED_CAPACITY);
+        PyValue saved[LIST_EMBEDDED_CAPACITY];
+        for (Py_ssize_t i = 0; i < size; i++) {
+            saved[i] = items[i];
+        }
+        Py_SET_SIZE(self, 0);
+        PyObject *result = _PyTuple_FromValueStealOnSuccess(saved, size);
+        if (result == NULL) {
+            for (Py_ssize_t i = size; i-- > 0;) PyValue_CLOSE(saved[i]);
+        }
+        return result;
+    }
+#endif
     /* Detach the buffer first, as upstream does: releasing the items when
        the tuple cannot be created can run __del__, which must not find
        them in self. */
@@ -3030,7 +3182,16 @@ _PyList_AsTupleAndClear(PyListObject *self)
 PyObject *
 _PyList_FromValueStealOnSuccess(const PyValue *src, Py_ssize_t n)
 {
-    PyListObject *result = (PyListObject *)PyList_New(n);
+    PyListObject *result;
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    if (n >= 0 && n <= LIST_EMBEDDED_CAPACITY) {
+        result = list_new_embedded(n, false);
+    }
+    else
+#endif
+    {
+        result = (PyListObject *)PyList_New(n);
+    }
     if (result == NULL) return NULL;
     for (Py_ssize_t i = 0; i < n; i++) {
         assert(PyValue_IsLanguageValue(src[i]));
@@ -3263,6 +3424,10 @@ list_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
         return PyValue_NULL;
     }
 
+    if (nargs == 0 && (PyTypeObject *)type == &PyList_Type) {
+        PyObject *list = PyList_New(0);
+        return list == NULL ? PyValue_NULL : PyValue_FromObjectSteal(list);
+    }
     PyObject *list = PyType_GenericAlloc(_PyType_CAST(type), 0);
     if (list == NULL) {
         return PyValue_NULL;
@@ -3289,7 +3454,15 @@ list___sizeof___impl(PyListObject *self)
 /*[clinic end generated code: output=8283025cbdb32d2d input=b8030a5d5ce8a187]*/
 {
     size_t res = _PyObject_SIZE(Py_TYPE(self));
-    res += (size_t)self->allocated * sizeof(PyValue);
+    if (list_is_embedded(self)) {
+        res += LIST_EMBEDDED_CAPACITY * sizeof(PyValue);
+        if (!list_items_are_inline(self, self->ob_item)) {
+            res += (size_t)self->allocated * sizeof(PyValue);
+        }
+    }
+    else {
+        res += (size_t)self->allocated * sizeof(PyValue);
+    }
     return PyValue_FromInt64((int64_t)res);
 }
 

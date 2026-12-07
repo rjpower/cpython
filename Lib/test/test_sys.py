@@ -1717,8 +1717,9 @@ class SizeofTest(unittest.TestCase):
         gc_header_size = self.gc_headsize
         # bool objects are not gc tracked
         self.assertEqual(sys.getsizeof(True), vsize('') + self.longdigit)
-        # but lists are
-        self.assertEqual(sys.getsizeof([]), vsize('Pn') + gc_header_size)
+        # but lists are (empty list literals embed 4 inline slots on 64-bit GIL builds)
+        embedded_extra = 4 * self.P if (self.P > 4 and not support.Py_GIL_DISABLED) else 0
+        self.assertEqual(sys.getsizeof([]), vsize('Pn') + embedded_extra + gc_header_size)
 
     def test_errors(self):
         class BadSizeof:
@@ -2074,7 +2075,7 @@ class SizeofTest(unittest.TestCase):
         check(D(x=[]), {'x': []}, '3P')
         class L(list):
             __slots__ = 'a', 'b', 'c'
-        check(L(), [], '3P')
+        check(L(), list([]), '3P')
         class S(set):
             __slots__ = 'a', 'b', 'c'
         check(S(), set(), '3P')

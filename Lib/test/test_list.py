@@ -406,11 +406,11 @@ class ListTest(list_tests.CommonTest):
         code = textwrap.dedent("""
         from test import support
         import sys
-        # Prime the freelist
-        l = [None]
+        # Prime the freelist (use >4 elements so ob_item allocates separately)
+        l = [None, None, None, None, None]
         del l
         support.inject_memory_error()
-        l = [None]
+        l = [None, None, None, None, None]
         """)
         rc, _, _ = assert_python_failure("-c", code)
         if support.MS_WINDOWS:
@@ -511,6 +511,36 @@ class UniversalValueListTest(unittest.TestCase):
         items.extend(items)
         self.assertEqual(items, [1, 4.5, 3, 5] * 2)
         self.assertEqual(list(reversed(items)), [5, 3, 4.5, 1] * 2)
+
+    def test_embedded_small_list_lifecycle(self):
+        import gc
+
+        # Exercise 0..4 embedded creation, growth past 4, clear+reuse,
+        # sort with mutation, and freelist churn + GC clearing.
+        for _ in range(100):
+            xs = []
+            for v in range(4):
+                xs.append(v)
+            self.assertEqual(xs, [0, 1, 2, 3])
+            xs.append(4)
+            self.assertEqual(xs, [0, 1, 2, 3, 4])
+
+        # Clear embedded list and reuse inline slots
+        ys = [1, 2, 3]
+        ys.clear()
+        self.assertEqual(ys, [])
+        ys.extend([10, 20, 30, 40])
+        self.assertEqual(ys, [10, 20, 30, 40])
+
+        # Mutating an embedded list during sort must raise ValueError cleanly
+        zs = [3, 1, 2]
+        def bad_key(x):
+            zs.append(x)
+            return x
+        with self.assertRaises(ValueError):
+            zs.sort(key=bad_key)
+        self.assertEqual(zs, [1, 2, 3])
+        gc.collect()
 
 
 if __name__ == "__main__":

@@ -614,6 +614,11 @@ given type object has a specified feature.
  * (stored in smalltable[0] when table != smalltable, or finger on frozenset). */
 #  define _Py_SET_ASCII_STATE_SHIFT 6
 #  define _Py_SET_ASCII_STATE_MASK  ((uint16_t)(0x3u << 6))
+/* Set on exact PyListObject instances allocated as _PyEmbeddedListObject with
+ * 4 inline item slots immediately following the PyListObject header.
+ * Note: bit 15 of ob_flags is the sign bit of int64_t ob_refcnt_full (used by
+ * Py_REF_DEBUG freed-object checks) and must remain 0 on live objects. */
+#  define _Py_OBJ_LIST_EMBEDDED ((uint16_t)(1u << 8))
 #endif
 
 #define Py_CONSTANT_NONE 0

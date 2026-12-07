@@ -1685,6 +1685,13 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
             u = t.jit_unit(read_globals.__code__)
             assert u is not None and u["published"]
 
+            # Mutating an unrelated module global must not invalidate baked globals.
+            before_misses = t.jit_stats()["exits"]["miss"]
+            for idx in range(5):
+                UNRELATED = idx
+                assert read_globals() == (42, 3.5, None, 10)
+            assert t.jit_stats()["exits"]["miss"] == before_misses
+
             # Mutate mortal heap object global and verify previous one is freed.
             old_ref = weakref.ref(G_OBJ)
             G_OBJ = Box(99)

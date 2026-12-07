@@ -1734,9 +1734,11 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
 
 /* Resolve a compile-time snapshot for GlobalRead.Module(_T) or
  * GlobalRead.Builtin(_T) from the triggering frame's watched dicts.
- * Returns 1 and writes *out_val on success, 0 to fall back to generic template. */
+ * Returns 1 and writes *out_val and *out_hash on success, 0 to fall back to
+ * generic template. */
 static int
-resolve_baked_global(MJMethod *m, uint32_t w, int is_builtin, PyValue *out_val)
+resolve_baked_global(MJMethod *m, uint32_t w, int is_builtin,
+                     PyValue *out_val, Py_hash_t *out_hash)
 {
     if (m->compile_globals == NULL || !PyDict_CheckExact(m->compile_globals)) {
         return 0;
@@ -1753,6 +1755,10 @@ resolve_baked_global(MJMethod *m, uint32_t w, int is_builtin, PyValue *out_val)
     }
     PyObject *name = _PyTrace_NameAt(m->code, name_idx);
     if (name == NULL || !PyUnicode_CheckExact(name)) {
+        return 0;
+    }
+    Py_hash_t hash = ((PyASCIIObject *)name)->hash;
+    if (hash == -1) {
         return 0;
     }
     _PyFbHeader *fh = _PyIR_FbEntry(m->words, IR_C(word));
@@ -1780,10 +1786,6 @@ resolve_baked_global(MJMethod *m, uint32_t w, int is_builtin, PyValue *out_val)
             bk->dk_version != fb->builtins_version) {
             return 0;
         }
-        Py_hash_t hash = ((PyASCIIObject *)name)->hash;
-        if (hash == -1) {
-            return 0;
-        }
         int in_globals = _PyDict_Contains_KnownHash(m->compile_globals, name, hash);
         if (in_globals != 0) {
             if (in_globals < 0) {
@@ -1809,6 +1811,7 @@ resolve_baked_global(MJMethod *m, uint32_t w, int is_builtin, PyValue *out_val)
         return 0;
     }
     *out_val = val;
+    *out_hash = hash;
     return 1;
 }
 
@@ -1847,7 +1850,8 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
             return 0;
     }
     PyValue baked = PyValue_NULL;
-    if (!resolve_baked_global(m, w, is_builtin, &baked)) {
+    Py_hash_t name_hash = -1;
+    if (!resolve_baked_global(m, w, is_builtin, &baked, &name_hash)) {
         return 0;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
@@ -1857,9 +1861,17 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
             return 0;
         }
     }
-    if (is_builtin && m->builtins_cell == NULL) {
-        m->builtins_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_builtins);
+    if (_PyMethodJit_DictCellAddKey(m->globals_cell, name_hash) < 0) {
+        return 0;
+    }
+    if (is_builtin) {
         if (m->builtins_cell == NULL) {
+            m->builtins_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_builtins);
+            if (m->builtins_cell == NULL) {
+                return 0;
+            }
+        }
+        if (_PyMethodJit_DictCellAddKey(m->builtins_cell, name_hash) < 0) {
             return 0;
         }
     }

@@ -85,8 +85,15 @@ _PyMethodJit_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
 
 #define MJ_GLOBAL_WATCH_BUCKETS 256
 
+typedef struct MJWatchedDict {
+    PyObject *dict;                     /* borrowed while watched */
+    struct _PyMJGlobalWatchState *ws;
+    struct MJWatchedDict *next;         /* hash bucket chain */
+    MJDictCell *cells;                  /* doubly-linked list of live cells */
+} MJWatchedDict;
+
 struct _PyMJGlobalWatchState {
-    MJDictCell *buckets[MJ_GLOBAL_WATCH_BUCKETS];
+    MJWatchedDict *buckets[MJ_GLOBAL_WATCH_BUCKETS];
 };
 
 static inline size_t
@@ -96,17 +103,101 @@ mj_dict_bucket(const PyObject *dict)
     return (size_t)(((u >> 4) ^ (u >> 13)) & (MJ_GLOBAL_WATCH_BUCKETS - 1));
 }
 
+static void
+mj_remove_watched_dict(MJWatchedDict *wd, int unwatch)
+{
+    struct _PyMJGlobalWatchState *ws = wd->ws;
+    size_t h = mj_dict_bucket(wd->dict);
+    MJWatchedDict **link = &ws->buckets[h];
+    while (*link != NULL) {
+        if (*link == wd) {
+            *link = wd->next;
+            break;
+        }
+        link = &(*link)->next;
+    }
+    if (unwatch) {
+        (void)PyDict_Unwatch(GLOBALS_WATCHER_ID, wd->dict);
+    }
+    PyMem_RawFree(wd);
+}
+
+static void
+mj_unlink_cell(MJDictCell *cell, int unwatch_if_empty)
+{
+    MJWatchedDict *wd = cell->watched;
+    if (wd == NULL) {
+        return;
+    }
+    if (cell->prev != NULL) {
+        cell->prev->next = cell->next;
+    }
+    else {
+        wd->cells = cell->next;
+    }
+    if (cell->next != NULL) {
+        cell->next->prev = cell->prev;
+    }
+    cell->watched = NULL;
+    cell->prev = NULL;
+    cell->next = NULL;
+    if (unwatch_if_empty && wd->cells == NULL) {
+        mj_remove_watched_dict(wd, 1);
+    }
+}
+
+static inline int
+mj_cell_matches_hash(const MJDictCell *cell, Py_hash_t hash)
+{
+    for (uint32_t i = 0; i < cell->nhashes; i++) {
+        if (cell->hashes[i] == hash) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int
+_PyMethodJit_DictCellAddKey(MJDictCell *cell, Py_hash_t hash)
+{
+    for (uint32_t i = 0; i < cell->nhashes; i++) {
+        if (cell->hashes[i] == hash) {
+            return 0;
+        }
+    }
+    if (cell->nhashes == cell->cap) {
+        uint32_t new_cap = cell->cap * 2;
+        Py_hash_t *buf = PyMem_RawMalloc((size_t)new_cap * sizeof(Py_hash_t));
+        if (buf == NULL) {
+            return -1;
+        }
+        memcpy(buf, cell->hashes, (size_t)cell->nhashes * sizeof(Py_hash_t));
+        if (cell->hashes != cell->inline_hashes) {
+            PyMem_RawFree(cell->hashes);
+        }
+        cell->hashes = buf;
+        cell->cap = new_cap;
+    }
+    cell->hashes[cell->nhashes++] = hash;
+    return 0;
+}
+
 void
 _PyMethodJit_ReleaseDictCell(MJDictCell *cell)
 {
-    if (cell != NULL && --cell->refcount == 0) {
-        PyMem_RawFree(cell);
+    if (cell == NULL) {
+        return;
     }
+    mj_unlink_cell(cell, 1);
+    if (cell->hashes != NULL && cell->hashes != cell->inline_hashes) {
+        PyMem_RawFree(cell->hashes);
+    }
+    PyMem_RawFree(cell);
 }
 
 static int
 mj_globals_dict_watcher(PyDict_WatchEvent event, PyObject *dict,
-                        PyValueBorrow Py_UNUSED(key),
+                        PyValueBorrow key,
                         PyValueBorrow Py_UNUSED(new_value))
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
@@ -115,21 +206,55 @@ mj_globals_dict_watcher(PyDict_WatchEvent event, PyObject *dict,
         return 0;
     }
     size_t h = mj_dict_bucket(dict);
-    MJDictCell **link = &ws->buckets[h];
-    while (*link != NULL) {
-        MJDictCell *cell = *link;
-        if (cell->dict == dict) {
-            *link = cell->next;
-            cell->next = NULL;
-            FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
-            cell->dict = NULL;
-            if (event != PyDict_EVENT_DEALLOCATED) {
-                (void)PyDict_Unwatch(GLOBALS_WATCHER_ID, dict);
+    MJWatchedDict *wd = ws->buckets[h];
+    while (wd != NULL && wd->dict != dict) {
+        wd = wd->next;
+    }
+    if (wd == NULL) {
+        return 0;
+    }
+
+    int match_all = 1;
+    Py_hash_t khash = -1;
+    if (event == PyDict_EVENT_ADDED ||
+        event == PyDict_EVENT_MODIFIED ||
+        event == PyDict_EVENT_DELETED)
+    {
+        if (PyValue_IsObject(key)) {
+            PyObject *kobj = PyValue_AsKnownObjectBorrow(key);
+            if (PyUnicode_CheckExact(kobj) && ((PyASCIIObject *)kobj)->hash != -1) {
+                khash = ((PyASCIIObject *)kobj)->hash;
+                match_all = 0;
             }
-            _PyMethodJit_ReleaseDictCell(cell);
-            return 0;
         }
-        link = &cell->next;
+    }
+
+    if (match_all) {
+        MJDictCell *cell = wd->cells;
+        wd->cells = NULL;
+        while (cell != NULL) {
+            MJDictCell *next = cell->next;
+            FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
+            cell->watched = NULL;
+            cell->prev = NULL;
+            cell->next = NULL;
+            cell = next;
+        }
+        mj_remove_watched_dict(wd, event != PyDict_EVENT_DEALLOCATED);
+        return 0;
+    }
+
+    MJDictCell *cell = wd->cells;
+    while (cell != NULL) {
+        MJDictCell *next = cell->next;
+        if (mj_cell_matches_hash(cell, khash)) {
+            FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
+            mj_unlink_cell(cell, 0);
+        }
+        cell = next;
+    }
+    if (wd->cells == NULL) {
+        mj_remove_watched_dict(wd, 1);
     }
     return 0;
 }
@@ -159,28 +284,47 @@ _PyMethodJit_AcquireDictCell(PyInterpreterState *interp, PyObject *dict)
         interp->ceval.mj_globals = ws;
     }
     size_t h = mj_dict_bucket(dict);
-    for (MJDictCell *c = ws->buckets[h]; c != NULL; c = c->next) {
-        if (c->dict == dict) {
-            assert(c->valid == 1);
-            c->refcount++;
-            return c;
+    MJWatchedDict *wd = ws->buckets[h];
+    while (wd != NULL && wd->dict != dict) {
+        wd = wd->next;
+    }
+    int created_wd = 0;
+    if (wd == NULL) {
+        wd = PyMem_RawMalloc(sizeof(*wd));
+        if (wd == NULL) {
+            return NULL;
         }
+        wd->dict = dict;
+        wd->ws = ws;
+        wd->cells = NULL;
+        wd->next = ws->buckets[h];
+        ws->buckets[h] = wd;
+        if (PyDict_Watch(GLOBALS_WATCHER_ID, dict) < 0) {
+            PyErr_Clear();
+            ws->buckets[h] = wd->next;
+            PyMem_RawFree(wd);
+            return NULL;
+        }
+        created_wd = 1;
     }
     MJDictCell *cell = PyMem_RawMalloc(sizeof(*cell));
     if (cell == NULL) {
+        if (created_wd) {
+            mj_remove_watched_dict(wd, 1);
+        }
         return NULL;
     }
-    cell->dict = dict;
     cell->valid = 1;
-    cell->refcount = 2;  /* 1 for watch table + 1 for caller */
-    cell->next = ws->buckets[h];
-    ws->buckets[h] = cell;
-    if (PyDict_Watch(GLOBALS_WATCHER_ID, dict) < 0) {
-        PyErr_Clear();
-        ws->buckets[h] = cell->next;
-        PyMem_RawFree(cell);
-        return NULL;
+    cell->nhashes = 0;
+    cell->cap = MJ_DICT_CELL_INLINE_HASHES;
+    cell->hashes = cell->inline_hashes;
+    cell->watched = wd;
+    cell->prev = NULL;
+    cell->next = wd->cells;
+    if (wd->cells != NULL) {
+        wd->cells->prev = cell;
     }
+    wd->cells = cell;
     return cell;
 }
 
@@ -197,14 +341,20 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
     }
     interp->ceval.mj_globals = NULL;
     for (size_t i = 0; i < MJ_GLOBAL_WATCH_BUCKETS; i++) {
-        MJDictCell *cell = ws->buckets[i];
-        while (cell != NULL) {
-            MJDictCell *next = cell->next;
-            cell->next = NULL;
-            FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
-            cell->dict = NULL;
-            _PyMethodJit_ReleaseDictCell(cell);
-            cell = next;
+        MJWatchedDict *wd = ws->buckets[i];
+        while (wd != NULL) {
+            MJWatchedDict *next_wd = wd->next;
+            MJDictCell *cell = wd->cells;
+            while (cell != NULL) {
+                MJDictCell *next_cell = cell->next;
+                FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
+                cell->watched = NULL;
+                cell->prev = NULL;
+                cell->next = NULL;
+                cell = next_cell;
+            }
+            PyMem_RawFree(wd);
+            wd = next_wd;
         }
     }
     PyMem_RawFree(ws);

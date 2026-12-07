@@ -152,13 +152,23 @@ typedef struct {
     int label;                  // _PyJitCodegen label for block start
 } MJBlock;
 
-/* Per-watched-dict invalidation flag cell for baked globals/builtins
- * (owned by per-interpreter _PyMJGlobalWatchState and MJUnitMeta). */
+#define MJ_DICT_CELL_INLINE_HASHES 4
+
+struct MJWatchedDict;
+
+/* Per-unit watched-dict invalidation flag cell for baked globals/builtins
+ * (linked into per-interpreter _PyMJGlobalWatchState while live; owned by
+ * MJUnitMeta).  Tracks the 64-bit hashes of exact-str keys baked from the
+ * watched dict so mutating unrelated globals does not invalidate this unit. */
 typedef struct MJDictCell {
-    PyObject *dict;             /* borrowed key while live in table, else NULL */
-    uint8_t valid;              /* 1 while unchanged; 0 on any dict event */
-    uint32_t refcount;          /* unit refs + 1 while linked in watch table */
-    struct MJDictCell *next;    /* hash bucket chain */
+    uint8_t valid;                      /* 1 while no watched key changed */
+    uint32_t nhashes;
+    uint32_t cap;
+    Py_hash_t *hashes;                  /* inline_hashes or raw-malloc'd */
+    Py_hash_t inline_hashes[MJ_DICT_CELL_INLINE_HASHES];
+    struct MJWatchedDict *watched;      /* owning watched dict, or NULL */
+    struct MJDictCell *prev;
+    struct MJDictCell *next;
 } MJDictCell;
 
 /* Attached to unit->method_meta for diversion on word specialization changes */
@@ -301,6 +311,7 @@ typedef struct {
 /* Shared helpers in method_jit.c */
 extern MJDictCell *_PyMethodJit_AcquireDictCell(PyInterpreterState *interp,
                                                 PyObject *dict);
+extern int _PyMethodJit_DictCellAddKey(MJDictCell *cell, Py_hash_t hash);
 extern void _PyMethodJit_ReleaseDictCell(MJDictCell *cell);
 extern int32_t _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold);
 extern int _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block);

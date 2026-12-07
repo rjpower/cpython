@@ -817,9 +817,8 @@ _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *wor
 
 /* ---- The residual retry ----------------------------------------------- */
 
-/* A refusal inside an inlined callee: the call runs residually instead,
- * except in the default mode, which traces no loop that calls Python
- * residually */
+/* A refusal inside an inlined callee: retry with that call running residually
+ * up to the policy's bounded retry budget. */
 void
 _PyTraceReduce_PlanInit(residual_plan *plan)
 {
@@ -832,8 +831,15 @@ _PyTraceReduce_PlanInit(residual_plan *plan)
 int
 _PyTraceReduce_Retry(residual_plan *plan, int refused_call)
 {
-    if (!plan->retry || refused_call < 0 || plan->nresidual == MAX_RESIDUAL_RETRIES) {
+    int limit = plan->retry < MAX_RESIDUAL_RETRIES
+                ? plan->retry : MAX_RESIDUAL_RETRIES;
+    if (limit <= 0 || refused_call < 0 || plan->nresidual >= limit) {
         return 0;
+    }
+    for (int i = 0; i < plan->nresidual; i++) {
+        if (plan->residual[i] == refused_call) {
+            return 0;
+        }
     }
     plan->residual[plan->nresidual++] = refused_call;
     return 1;

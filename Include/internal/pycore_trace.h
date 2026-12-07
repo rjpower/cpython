@@ -211,6 +211,9 @@ typedef struct _PyTrace {
     uint64_t evict_epoch;           // eviction: compile/activity epoch
 } _PyTrace;
 
+/* Maximum root-local call sites demoted to residual on thrash per loop entry. */
+#define _PyTRACE_MAX_RESIDUAL_SITES 4
+
 typedef struct _PyTraceEntry {
     struct _PyTraceEntry *next;     // the table's chain
     struct _PyTraceEntry *code_prev; // per-_PyCodeExec intrusive doubly-linked chain
@@ -223,6 +226,8 @@ typedef struct _PyTraceEntry {
     uint8_t return_aborts;          // the aborts in a row at a return
     uint8_t retired;                // the times the thrash rule has unlinked its tree
     uint8_t linked;                 // the copy's jump goes to trace
+    uint8_t nresidual_words;        // root call words demoted to residual on thrash
+    uint32_t residual_words[_PyTRACE_MAX_RESIDUAL_SITES];
     int32_t threshold;              // what the slot is armed with
     _PyTrace *trace;
     _PyTraceSite site;              // the current unit's OSR site, or NULL

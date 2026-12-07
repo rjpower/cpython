@@ -435,6 +435,86 @@ class TracePolicyTests(unittest.TestCase):
         """, jit="always", trace="on")
         self.assertEqual(got, (True,))
 
+    def test_residual_retry_on_nested_loop_callee_default_mode(self):
+        # Default mode allows bounded residual retries so an outer loop calling
+        # a callee with an inner Jump.Warm loop compiles with that callee
+        # running residually instead of permanently blacklisting the outer loop.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def inner_loop(k):
+                acc = 0
+                for j in range(k):
+                    acc += j
+                return acc
+
+            def outer_loop(n):
+                total = 0
+                for i in range(n):
+                    total += inner_loop(3) + i
+                return total
+
+            expect = sum(3 + i for i in range(800))
+            assert outer_loop(800) == expect
+            assert outer_loop(800) == expect
+            entries = t.trace_entries(outer_loop.__code__)
+            COMPILED = 2
+            print((
+                any(e[1] == COMPILED and e[5] for e in entries),
+                t.trace_aborts().get("refused", 0),
+            ))
+        """, jit="always", trace="on")
+        compiled, refused = got
+        self.assertTrue(compiled)
+        self.assertEqual(refused, 0)
+
+    def test_depth0_poly_call_stays_residual_and_reactive_demotion_retains_loop(self):
+        # (1) Depth-0 Call.PolyExact with >= 2 observed targets stays residual
+        #     without thrashing in default mode.
+        # (2) A monomorphic Call.Exact that later turns polymorphic demotes its
+        #     call site to residual on thrash and retains the compiled loop.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def f0(x): return x + 1
+            def f1(x): return x + 2
+            def f2(x): return x + 3
+
+            def poly_loop(fns, n):
+                s = 0
+                for i in range(n):
+                    s = fns[i & 1](s)
+                return s
+
+            # Warm Call.PolyExact to 2 targets before compiling.
+            assert poly_loop((f0, f1), 300) == 150 * 3
+            assert poly_loop((f0, f1), 2000) == 1000 * 3
+            COMPILED = 2
+            poly_entries = t.trace_entries(poly_loop.__code__)
+            poly_compiled = any(e[1] == COMPILED and e[5] for e in poly_entries)
+            poly_thrash = t.trace_aborts().get("thrash", 0)
+
+            def shift_loop(fns, n):
+                s = 0
+                for i in range(n):
+                    s = fns[i % len(fns)](s)
+                return s
+
+            # Compile monomorphically on f0, then switch to 3 alternating callees
+            # (with side traces disabled so the call guard forces thrash -> reactive demotion).
+            t.trace_configure(50, 0)
+            assert shift_loop((f0,), 200) == 200
+            for _ in range(15):
+                assert shift_loop((f0, f1, f2), 300) == 100 * 6
+            shift_entries = t.trace_entries(shift_loop.__code__)
+            shift_compiled = any(e[1] == COMPILED and e[5] for e in shift_entries)
+            print((poly_compiled, poly_thrash, shift_compiled))
+        """, jit="always", trace="on")
+        poly_compiled, poly_thrash, shift_compiled = got
+        self.assertTrue(poly_compiled)
+        self.assertEqual(poly_thrash, 0)
+        self.assertTrue(shift_compiled)
+
 
 @JIT
 class TraceObservabilityTests(unittest.TestCase):

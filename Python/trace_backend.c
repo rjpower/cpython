@@ -660,6 +660,7 @@ fill_exit_frames(const _PyJitCodegen *c, const _PyTraceSnap *s, _PyTraceExitFram
         const _PyTraceLFrame *lf = &ir->lframes[f->lframe];
         if (f->frame != _PyJIT_NO_REF) {
             dst[i].frame = c->loc[f->frame];
+            dst[i].call_word = lf->call_word;
             dst[i].complete = lf->complete;
             continue;
         }

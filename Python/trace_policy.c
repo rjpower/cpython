@@ -135,13 +135,20 @@ _PyTracePolicy_KeepOpaqueUninlinable(PyInterpreterState *interp)
     return mgr != NULL && mgr->mode == _PyTRACE_ON;
 }
 
-/* Default mode refuses loops that require retrying an inlined callee as a
- * residual Python call; test modes retry with the call marked residual. */
+/* Default mode allows bounded residual retries so loops calling an inlined
+ * callee that hits a refusal (such as an inner Jump.Warm loop) retry with that
+ * call site running residually instead of permanently blacklisting the outer
+ * loop.  Test modes keep the full retry cap. */
+#define _PyTRACE_DEFAULT_RESIDUAL_RETRIES 3
+
 int
 _PyTracePolicy_AllowResidualRetry(PyInterpreterState *interp)
 {
     const _PyTraceManager *mgr = interp->ceval.trace;
-    return mgr == NULL || mgr->mode != _PyTRACE_ON;
+    if (mgr == NULL || mgr->mode != _PyTRACE_ON) {
+        return 4;
+    }
+    return _PyTRACE_DEFAULT_RESIDUAL_RETRIES;
 }
 
 /* Default mode caps inlining depth and distinct inlined code objects per
@@ -168,14 +175,15 @@ _PyTracePolicy_MaxInlineCodes(PyInterpreterState *interp)
 
 /* Whether the recorder should classify and inline a generic or polymorphic
  * call word.  In default mode, avoid specializing megamorphic call sites
- * (FB_MEGA, 5+ observed targets) and saturated nested polymorphic call sites
- * (depth > 0 with all FB_POLY_SIZE slots occupied), which otherwise guard-exit
- * inside virtual frames and trigger side-trace explosions. */
+ * (FB_MEGA, 5+ observed targets) and polymorphic call sites that have already
+ * observed 2+ distinct targets (FB_POLY with occupied >= 2), which otherwise
+ * hard-guard one exact callee and guard-exit-thrash. */
 int
 _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
                                 const _PyIRWord *words, const _PyInstr *word,
                                 int depth)
 {
+    (void)depth;
     const _PyTraceManager *mgr = interp->ceval.trace;
     if (mgr == NULL || mgr->mode != _PyTRACE_ON) {
         return 1;
@@ -191,9 +199,7 @@ _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
     if (fb->state == FB_MEGA) {
         return 0;
     }
-    if (arm == ROP_HANDLER_Call_PolyExact && depth > 0 &&
-        fb->state == FB_POLY && fb->poly != 0)
-    {
+    if (fb->state == FB_POLY && fb->poly != 0) {
         const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(words), fb);
         int occupied = 0;
         for (int i = 0; i < FB_POLY_SIZE; i++) {
@@ -201,7 +207,7 @@ _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
                 occupied++;
             }
         }
-        if (occupied >= FB_POLY_SIZE) {
+        if (occupied >= 2) {
             return 0;
         }
     }
@@ -701,9 +707,17 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
     }
     /* When heat gating is enabled, require at least a 0.25% exit rate (2% for
      * peeled-prefix duplicates) relative to the tree's completed iterations
-     * and progressively more hits as the tree grows. */
+     * and progressively more hits as the tree grows.  Also block giant
+     * inlined-frame side traces on a large root that has completed zero
+     * steady-state iterations so polymorphic callees demote on thrash instead
+     * of multiplying code size. */
     if (mgr->use_heat_gate) {
         uint64_t iters = _PyTrace_TreeCompletedIterations(root);
+        if (info->nframes > 1 && iters == 0 && root->tree_code_bytes >= 16384u) {
+            info->side_state = _PyTRACE_SIDE_INELIGIBLE;
+            info->side_count = 0;
+            return 0;
+        }
         uint64_t need = (uint64_t)info->side_threshold *
                         (1u + (uint64_t)(root->nsides / 4));
         uint64_t ratio_mul = info->peeled_dup ? 50u : 400u;
@@ -798,6 +812,111 @@ propagate_header_retirement(PyInterpreterState *interp, _PyTraceEntry *entry,
     }
 }
 
+#define _PyTRACE_DEMOTE_MAX_SITES 16
+
+static int
+is_residualizable_call_word(const _PyCodeExec *exec, uint32_t word)
+{
+    if (exec == NULL || exec->words == NULL || word >= exec->nwords) {
+        return 0;
+    }
+    int handler = (int)IR_HANDLER(exec->words[word]);
+    if (handler < ROP_FIRST_HANDLER ||
+        handler >= ROP_FIRST_HANDLER + ROP_NUM_HANDLERS) {
+        return 0;
+    }
+    int family = _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
+    return family == ROP_FAMILY_Call || family == ROP_FAMILY_CallKw;
+}
+
+static int
+entry_has_residual_word(const _PyTraceEntry *entry, uint32_t word)
+{
+    for (uint8_t i = 0; i < entry->nresidual_words; i++) {
+        if (entry->residual_words[i] == word) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Identify a dominant offending root call word when a compiled tree thrashes:
+ * either an inlined-callee exit (nframes > 1, attributed to frames[1].call_word)
+ * or a depth-0 call-site guard exit (nframes == 1 at a residualizable call
+ * word).  Returns 1 with *out_word set if a new call word accounts for >= 25%
+ * of the tree's unlinked exits and can be demoted to residual. */
+static int
+find_thrashing_call_word(const _PyCompiledTrace *root,
+                         const _PyTraceEntry *entry,
+                         uint32_t *out_word)
+{
+    if (entry->nresidual_words >= _PyTRACE_MAX_RESIDUAL_SITES) {
+        return 0;
+    }
+    uint32_t site_words[_PyTRACE_DEMOTE_MAX_SITES];
+    uint64_t site_counts[_PyTRACE_DEMOTE_MAX_SITES];
+    int nsites = 0;
+    uint64_t total_unlinked = 0;
+
+    for (const _PyTrace *t = &root->base; t != NULL;
+         t = (t == &root->base) ? root->base.sides : t->next_side)
+    {
+        const _PyCompiledTrace *ct = (const _PyCompiledTrace *)t;
+        for (uint32_t e = 0; e < ct->nexits; e++) {
+            const _PyTraceExitInfo *info = &ct->exits[e];
+            if (info->link != NULL || info->count == 0) {
+                continue;
+            }
+            total_unlinked += info->count;
+            uint32_t call_word = UINT32_MAX;
+            if (info->nframes > 1) {
+                call_word = info->frames[1].call_word;
+            }
+            else if (info->kind == _PyTRACE_SNAP_BEFORE &&
+                     is_residualizable_call_word(entry->exec, info->word)) {
+                call_word = info->word;
+            }
+            if (call_word == UINT32_MAX) {
+                continue;
+            }
+            int found = -1;
+            for (int i = 0; i < nsites; i++) {
+                if (site_words[i] == call_word) {
+                    found = i;
+                    break;
+                }
+            }
+            if (found >= 0) {
+                site_counts[found] += info->count;
+            }
+            else if (nsites < _PyTRACE_DEMOTE_MAX_SITES) {
+                site_words[nsites] = call_word;
+                site_counts[nsites] = info->count;
+                nsites++;
+            }
+        }
+    }
+    if (total_unlinked == 0 || nsites == 0) {
+        return 0;
+    }
+    uint32_t best_word = UINT32_MAX;
+    uint64_t best_count = 0;
+    for (int i = 0; i < nsites; i++) {
+        if (site_counts[i] > best_count &&
+            is_residualizable_call_word(entry->exec, site_words[i]) &&
+            !entry_has_residual_word(entry, site_words[i]))
+        {
+            best_count = site_counts[i];
+            best_word = site_words[i];
+        }
+    }
+    if (best_word == UINT32_MAX || best_count * 4 < total_unlinked) {
+        return 0;
+    }
+    *out_word = best_word;
+    return 1;
+}
+
 /* Under default heat gating, a tree earning fewer than this many completed
  * iterations per unlinked exit is severely unprofitable (short-trip or heavy
  * guard-exit thrash) and blacklists on its first retirement rather than
@@ -827,8 +946,19 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         return 0;
     }
     _PyTraceEntry *entry = root->base.owner;
+    uint32_t demote_word = UINT32_MAX;
+    int demoted = find_thrashing_call_word(root, entry, &demote_word);
     mgr->aborts[_PyTrace_ABORT_THRASH]++;
     _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
+    if (demoted) {
+        /* Reactive polymorphic call/callee demotion: mark the offending root
+         * call word residual on this loop entry and retrace promptly instead
+         * of permanently blacklisting the loop. */
+        entry->residual_words[entry->nresidual_words++] = demote_word;
+        entry->state = _PyTRACE_COUNTING;
+        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        return 1;
+    }
     int severe = mgr->use_heat_gate &&
                  iterations < _PyTRACE_SEVERE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
     if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS || severe) {

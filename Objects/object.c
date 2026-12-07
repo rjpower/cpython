@@ -1025,6 +1025,9 @@ _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization)
     clear_freelist(&freelists->pycfunctionobject, is_finalization, PyObject_GC_Del);
     clear_freelist(&freelists->pycmethodobject, is_finalization, PyObject_GC_Del);
     clear_freelist(&freelists->pymethodobjects, is_finalization, free_object);
+    for (Py_ssize_t i = 0; i < _PY_INLINE_INST_NUM_BUCKETS; i++) {
+        clear_freelist(&freelists->inline_instances[i], is_finalization, PyObject_Free);
+    }
 }
 
 /*

@@ -621,11 +621,100 @@ static PyDictKeysObject empty_keys_struct = {
 #  define ASSERT_CONSISTENT(op) assert(_PyDict_CheckConsistency((PyObject *)(op), 0))
 #endif
 
+#ifdef Py_SHAPES
+static inline int
+reconstruct_embedded_order(PyDictKeysObject *keys, const PyDictValues *values,
+                           uint8_t *out)
+{
+    assert(values->embedded);
+    _PyTypeShapes *shapes = _PyDictKeys_AsSharedKeys(keys)->dsk_shapes;
+    assert(shapes != NULL);
+    uint8_t s = values->order_shape;
+    assert(s != _Py_SHAPE_NONE && s < shapes->nshapes);
+    uint8_t tmp[SHARED_KEYS_MAX_SIZE];
+    int len = 0;
+    while (s != _Py_SHAPE_ROOT) {
+        assert(s < shapes->nshapes);
+        assert(len < SHARED_KEYS_MAX_SIZE);
+        uint8_t slot = shapes->shapes[s].slot;
+        if (!values->order_has_holes || !PyValue_IsNull(values->values[slot])) {
+            tmp[len++] = slot;
+        }
+        s = shapes->shapes[s].parent;
+    }
+    assert(len == values->size);
+    for (int i = 0; i < len; i++) {
+        out[i] = tmp[len - 1 - i];
+    }
+    return len;
+}
+
+static inline bool
+prepare_embedded_split_add(PyDictObject *mp, Py_ssize_t ix,
+                           uint8_t *next_shape_out)
+{
+    PyDictValues *values = mp->ma_values;
+    if (!values->embedded) {
+        *next_shape_out = _Py_SHAPE_NONE;
+        return true;
+    }
+    if (values->order_has_holes || values->order_shape == _Py_SHAPE_NONE) {
+        return false;
+    }
+    struct _instancekeysobject *shared = _PyDictKeys_AsSharedKeys(mp->ma_keys);
+    PyTypeObject *tp = shared->dsk_owning_type;
+    if (tp == NULL || shared->dsk_shapes == NULL) {
+        return false;
+    }
+    uint8_t next = _PyShape_Add(tp, values->order_shape, ix);
+    if (next == _Py_SHAPE_NONE) {
+        return false;
+    }
+    *next_shape_out = next;
+    return true;
+}
+
+static inline void
+commit_embedded_split_add(PyDictValues *values, uint8_t next_shape)
+{
+    if (values->embedded) {
+        assert(next_shape != _Py_SHAPE_NONE);
+        values->order_shape = next_shape;
+    }
+}
+#else
+static inline bool
+prepare_embedded_split_add(PyDictObject *mp, Py_ssize_t ix,
+                           uint8_t *next_shape_out)
+{
+    (void)mp;
+    (void)ix;
+    *next_shape_out = _Py_SHAPE_NONE;
+    return true;
+}
+
+static inline void
+commit_embedded_split_add(PyDictValues *values, uint8_t next_shape)
+{
+    (void)values;
+    (void)next_shape;
+}
+#endif
+
 static inline int
 get_index_from_order(PyDictObject *mp, Py_ssize_t i)
 {
     assert(mp->ma_used <= SHARED_KEYS_MAX_SIZE);
     assert(i < mp->ma_values->size);
+#ifdef Py_SHAPES
+    if (mp->ma_values->embedded) {
+        uint8_t order[SHARED_KEYS_MAX_SIZE];
+        int len = reconstruct_embedded_order(mp->ma_keys, mp->ma_values, order);
+        assert(i < len);
+        (void)len;
+        return order[i];
+    }
+#endif
     uint8_t *array = get_insertion_order_array(mp->ma_values);
     return array[i];
 }
@@ -888,6 +977,11 @@ new_values(size_t size)
     res->embedded = 0;
     res->size = 0;
     _PyDictValues_SetShape(res, _Py_SHAPE_NONE);
+#ifdef Py_SHAPES
+    res->order_shape = _Py_SHAPE_NONE;
+    res->order_has_holes = 0;
+#endif
+    res->alloc_bucket = 0;
     assert(size < 256);
     res->capacity = (uint8_t)size;
     res->valid = 1;
@@ -1870,13 +1964,15 @@ replace_value(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
 /* Fill the empty slot IX of a split table, which has its key already.
    Steals the value reference. */
 static inline void
-fill_split_value(PyDictObject *mp, Py_ssize_t ix, PyValue value)
+fill_split_value(PyDictObject *mp, Py_ssize_t ix, PyValue value,
+                 uint8_t next_shape)
 {
     assert(_PyDict_HasSplitTable(mp));
     assert(PyValue_IsNull(mp->ma_values->values[ix]));
     _PyValue_CheckHome(value);
     STORE_SPLIT_VALUE(mp, ix, value);
     _PyDictValues_AddToInsertionOrder(mp->ma_values, ix);
+    commit_embedded_split_add(mp->ma_values, next_shape);
     STORE_USED(mp, mp->ma_used + 1);
 }
 
@@ -1984,7 +2080,11 @@ insertdict_split_key(PyDictObject *mp, PyValue key, Py_hash_t hash,
     }
     PyValue *slot = &mp->ma_values->values[ix];
     if (PyValue_IsNull(*slot)) {
-        fill_split_value(mp, ix, value);
+        uint8_t next_shape = _Py_SHAPE_NONE;
+        if (!prepare_embedded_split_add(mp, ix, &next_shape)) {
+            return 0;
+        }
+        fill_split_value(mp, ix, value, next_shape);
     }
     else {
         replace_value(mp, PyValue_Borrow(key), ix, PyValue_Borrow(*slot), value);
@@ -2008,6 +2108,7 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
     PyDict_WatchEvent event = PyDict_EVENT_ADDED;
     int status = -1;
     for (;;) {
+        uint8_t next_shape = _Py_SHAPE_NONE;
         PyValueBorrow old_value = PyValue_Borrow(PyValue_NULL);
         Py_ssize_t ix = dict_lookup_inline(mp, PyValue_Borrow(key), hash, &old_value);
         if (ix == DKIX_ERROR) {
@@ -2038,6 +2139,11 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
                         break;
                     }
                     continue;
+                }
+                if (!prepare_embedded_split_add(mp, ix, &next_shape)) {
+                    if (insertion_resize(mp, 1) < 0) {
+                        break;
+                    }
                 }
             }
             else if (_PyDict_HasSplitTable(mp) ||
@@ -2072,7 +2178,7 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
         }
         else if (_PyDict_HasSplitTable(mp)) {
             assert(ix >= 0);
-            fill_split_value(mp, ix, value);
+            fill_split_value(mp, ix, value, next_shape);
             value = PyValue_NULL;
         }
         else {
@@ -2233,10 +2339,24 @@ dictresize(PyDictObject *mp, uint8_t log2_newsize, int unicode)
 
     if (oldvalues != NULL) {
         PyDictUnicodeEntry *oldentries = DK_UNICODE_ENTRIES(oldkeys);
+        uint8_t order_buf[SHARED_KEYS_MAX_SIZE];
+        const uint8_t *order = NULL;
+#ifdef Py_SHAPES
+        if (embedded) {
+            reconstruct_embedded_order(oldkeys, oldvalues, order_buf);
+            order = order_buf;
+        }
+        else {
+            order = get_insertion_order_array(oldvalues);
+        }
+#else
+        (void)order_buf;
+        order = get_insertion_order_array(oldvalues);
+#endif
         if (newkeys->dk_kind == DICT_KEYS_GENERAL) {
             PyDictKeyEntry *entries = DK_ENTRIES(newkeys);
             for (Py_ssize_t i = 0; i < numentries; i++) {
-                int index = get_index_from_order(mp, i);
+                int index = order[i];
                 PyObject *key = oldentries[index].me_key;
                 entries[i].me_key = PyValue_DUP(PyValue_FromObjectBorrow(key));
                 entries[i].me_hash = unicode_get_hash(key);
@@ -2248,7 +2368,7 @@ dictresize(PyDictObject *mp, uint8_t log2_newsize, int unicode)
         else {
             PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(newkeys);
             for (Py_ssize_t i = 0; i < numentries; i++) {
-                int index = get_index_from_order(mp, i);
+                int index = order[i];
                 entries[i].me_key = Py_NewRef(oldentries[index].me_key);
                 entries[i].me_value = oldvalues->values[index];
                 oldvalues->values[index] = PyValue_NULL;
@@ -3041,7 +3161,25 @@ delitem_common(PyDictObject *mp, Py_hash_t hash, Py_ssize_t ix,
     if (_PyDict_HasSplitTable(mp)) {
         old_value = mp->ma_values->values[ix];
         STORE_SPLIT_VALUE(mp, ix, PyValue_NULL);
+#ifdef Py_SHAPES
+        if (mp->ma_values->embedded) {
+            PyDictValues *values = mp->ma_values;
+            uint8_t new_size = values->size - 1;
+            FT_ATOMIC_STORE_UINT8_RELEASE(values->size, new_size);
+            if (new_size == 0) {
+                values->order_shape = _Py_SHAPE_ROOT;
+                values->order_has_holes = 0;
+            }
+            else {
+                values->order_has_holes = 1;
+            }
+        }
+        else {
+            delete_index_from_values(mp->ma_values, ix);
+        }
+#else
         delete_index_from_values(mp->ma_values, ix);
+#endif
     }
     else {
         Py_ssize_t hashpos = lookdict_index(mp->ma_keys, hash, ix);
@@ -3366,6 +3504,10 @@ clear_embedded_values(PyDictValues *values, Py_ssize_t nentries)
         FT_ATOMIC_STORE_PTR_RELEASE(values->values[i], PyValue_NULL);
     }
     FT_ATOMIC_STORE_UINT8_RELEASE(values->size, 0);
+#ifdef Py_SHAPES
+    values->order_shape = _Py_SHAPE_ROOT;
+    values->order_has_holes = 0;
+#endif
     for (Py_ssize_t i = 0; i < nentries; i++) {
         PyValue_XCLOSE(refs[i]);
     }
@@ -4927,15 +5069,28 @@ dict_copy_impl(PyDictObject *self)
 
 /* Duplicate a stable source into already allocated detached storage. */
 static void
-copy_values(PyDictValues *destination, const PyDictValues *source)
+copy_values(PyDictValues *destination, PyDictKeysObject *keys,
+            const PyDictValues *source)
 {
     /* Both arrays are stable here: this pure copy allocates and closes nothing.
      * Every destination value acquires its own canonical strong owner. */
     assert(destination->capacity >= source->capacity);
     destination->size = source->size;
     _PyDictValues_SetShape(destination, _Py_SHAPE_NONE);
+#ifdef Py_SHAPES
+    if (source->embedded) {
+        reconstruct_embedded_order(keys, source,
+                                   get_insertion_order_array(destination));
+    }
+    else {
+        memcpy(get_insertion_order_array(destination),
+               get_insertion_order_array((PyDictValues *)source), source->size);
+    }
+#else
+    (void)keys;
     memcpy(get_insertion_order_array(destination),
            get_insertion_order_array((PyDictValues *)source), source->size);
+#endif
     for (size_t i = 0; i < source->capacity; i++) {
         PyValueBorrow value = PyValue_Borrow(source->values[i]);
         destination->values[i] = PyValue_IsNull(value) ? PyValue_NULL :
@@ -4966,7 +5121,7 @@ copy_lock_held_untracked(PyObject *o, int as_frozendict)
             return NULL;
         }
         dictkeys_incref(mp->ma_keys);
-        copy_values(values, mp->ma_values);
+        copy_values(values, mp->ma_keys, mp->ma_values);
         result->ma_keys = mp->ma_keys;
         result->ma_values = values;
         result->ma_used = mp->ma_used;
@@ -5184,6 +5339,7 @@ static int
     PyValue output = PyValue_NULL;
     int notified = 0, status = -1;
     for (;;) {
+        uint8_t next_shape = _Py_SHAPE_NONE;
         PyValueBorrow found = PyValue_Borrow(PyValue_NULL);
         Py_ssize_t ix = _Py_dict_lookup(mp, key, hash, &found);
         if (ix == DKIX_ERROR) {
@@ -5213,6 +5369,11 @@ static int
                 }
                 continue;
             }
+            if (!prepare_embedded_split_add(mp, ix, &next_shape)) {
+                if (insertion_resize(mp, 1) < 0) {
+                    break;
+                }
+            }
         }
         else if (_PyDict_HasSplitTable(mp) || mp->ma_keys->dk_usable <= 0 ||
                  (DK_IS_UNICODE(mp->ma_keys) && !value_is_exact_unicode(key))) {
@@ -5234,6 +5395,7 @@ static int
             _PyValue_CheckHome(value);
             STORE_SPLIT_VALUE(mp, ix, PyValue_DUP(value));
             _PyDictValues_AddToInsertionOrder(mp->ma_values, ix);
+            commit_embedded_split_add(mp->ma_values, next_shape);
             STORE_USED(mp, mp->ma_used + 1);
         }
         else {
@@ -7499,6 +7661,9 @@ shape_matches_order(PyTypeObject *tp, PyDictValues *values)
     if (values->shape == _Py_SHAPE_NONE) {
         return 1;
     }
+    if (values->embedded) {
+        return values->shape == values->order_shape && !values->order_has_holes;
+    }
     _PyTypeShapes *shapes = _PyType_Shapes(tp);
     uint8_t *order = get_insertion_order_array(values);
     uint8_t shape = values->shape;
@@ -7513,19 +7678,35 @@ shape_matches_order(PyTypeObject *tp, PyDictValues *values)
 #endif
 
 static void
-shape_after_delete(PyTypeObject *tp, PyDictValues *values)
+shape_after_delete_from_order(PyTypeObject *tp, PyDictValues *values,
+                              const uint8_t *order, int old_len,
+                              Py_ssize_t deleted_ix)
 {
-    if (values->shape == _Py_SHAPE_NONE) {
+    if (values->size == 0) {
+        values->shape = _Py_SHAPE_ROOT;
+        values->order_shape = _Py_SHAPE_ROOT;
+        values->order_has_holes = 0;
         return;
     }
-    // The attributes left, in their insertion order, are the path of the
-    // new shape from the root.
-    uint8_t shape = _Py_SHAPE_ROOT;
-    uint8_t *order = get_insertion_order_array(values);
-    for (int i = 0; i < values->size && shape != _Py_SHAPE_NONE; i++) {
-        shape = _PyShape_Add(tp, shape, order[i]);
+    if (values->shape == _Py_SHAPE_NONE) {
+        values->order_has_holes = 1;
+        return;
     }
-    values->shape = shape;
+    uint8_t shape = _Py_SHAPE_ROOT;
+    for (int i = 0; i < old_len && shape != _Py_SHAPE_NONE; i++) {
+        if (order[i] != deleted_ix) {
+            shape = _PyShape_Add(tp, shape, order[i]);
+        }
+    }
+    if (shape != _Py_SHAPE_NONE) {
+        values->shape = shape;
+        values->order_shape = shape;
+        values->order_has_holes = 0;
+    }
+    else {
+        values->shape = _Py_SHAPE_NONE;
+        values->order_has_holes = 1;
+    }
     assert(shape_matches_order(tp, values));
 }
 
@@ -7553,6 +7734,7 @@ _PyDict_NewKeysForClass(PyHeapTypeObject *cls)
         goto done;
     }
     shared->dsk_owning_type = (PyTypeObject *)cls;
+    shared->dsk_slack_countdown = 512;
 #ifdef Py_SHAPES
     shared->dsk_shapes = NULL;
     if (cls->ht_type.tp_itemsize == 0) {
@@ -7661,6 +7843,15 @@ _PyObject_InitInlineValues(PyObject *obj, PyTypeObject *tp)
     if (keys->dk_usable > 1) {
         keys->dk_usable--;
     }
+    else if (keys->dk_usable == 1 && keys->dk_nentries > 0) {
+        struct _instancekeysobject *shared = _PyDictKeys_AsSharedKeys(keys);
+        if (shared->dsk_slack_countdown > 0) {
+            shared->dsk_slack_countdown--;
+        }
+        else {
+            keys->dk_usable = 0;
+        }
+    }
     size_t size = shared_keys_usable_size(keys);
     PyDictValues *values = _PyObject_InlineValues(obj);
     assert(size < 256);
@@ -7669,6 +7860,10 @@ _PyObject_InitInlineValues(PyObject *obj, PyTypeObject *tp)
     values->embedded = 1;
     values->valid = 1;
     _PyDictValues_SetShape(values, _Py_SHAPE_ROOT);
+#ifdef Py_SHAPES
+    values->order_has_holes = 0;
+#endif
+    values->alloc_bucket = 0;
     for (size_t i = 0; i < size; i++) {
         values->values[i] = PyValue_NULL;
     }
@@ -7839,15 +8034,46 @@ store_instance_attr_lock_held(PyObject *obj, PyObject *name, PyValueBorrow value
             (void)_PyObject_SetAttributeErrorContext(obj, name);
             return -1;
         }
-        values->values[ix] = PyValue_XDUP(value);
-        _PyValue_CheckHome(values->values[ix]);
         if (PyValue_IsNull(old_value)) {
+#ifdef Py_SHAPES
+            uint8_t next_shape = _Py_SHAPE_NONE;
+            if (values->shape != _Py_SHAPE_NONE) {
+                next_shape = _PyShape_Add(Py_TYPE(obj), values->shape, ix);
+            }
+            if (next_shape == _Py_SHAPE_NONE) {
+                if (_PyObject_MaterializeManagedDict_LockHeld(obj) == NULL) {
+                    return -1;
+                }
+                continue;
+            }
+            values->values[ix] = PyValue_XDUP(value);
+            _PyValue_CheckHome(values->values[ix]);
+            _PyDictValues_AddToInsertionOrder(values, ix);
+            _PyDictValues_SetShape(values, next_shape);
+#else
+            values->values[ix] = PyValue_XDUP(value);
+            _PyValue_CheckHome(values->values[ix]);
             _PyDictValues_AddToInsertionOrder(values, ix);
             _PyDictValues_ShapeAfterAdd(Py_TYPE(obj), values, ix);
+#endif
         }
         else if (PyValue_IsNull(value)) {
+#ifdef Py_SHAPES
+            uint8_t order[SHARED_KEYS_MAX_SIZE];
+            int old_len = reconstruct_embedded_order(CACHED_KEYS(Py_TYPE(obj)),
+                                                     values, order);
+            values->values[ix] = PyValue_NULL;
+            FT_ATOMIC_STORE_UINT8_RELEASE(values->size, values->size - 1);
+            shape_after_delete_from_order(Py_TYPE(obj), values, order, old_len, ix);
+#else
+            values->values[ix] = PyValue_NULL;
             delete_index_from_values(values, ix);
             shape_after_delete(Py_TYPE(obj), values);
+#endif
+        }
+        else {
+            values->values[ix] = PyValue_XDUP(value);
+            _PyValue_CheckHome(values->values[ix]);
         }
         PyValue_XCLOSE(old_value);
         return 0;
@@ -8072,8 +8298,13 @@ detach_dict_from_object(PyDictObject *mp, PyObject *obj)
         return -1;
     }
     values->size = inline_values->size;
+#ifdef Py_SHAPES
+    reconstruct_embedded_order(mp->ma_keys, inline_values,
+                               get_insertion_order_array(values));
+#else
     memcpy(get_insertion_order_array(values),
            get_insertion_order_array(inline_values), inline_values->size);
+#endif
     for (size_t i = 0; i < inline_values->capacity; i++) {
         values->values[i] = inline_values->values[i];
         inline_values->values[i] = PyValue_NULL;

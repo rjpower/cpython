@@ -6513,6 +6513,49 @@ class TestGenericDescriptors(unittest.TestCase):
         with self.assertRaises(AttributeError):
             weakref_descriptor.__get__(IntSubclass(), IntSubclass)
 
+    def test_shaped_inline_order_and_freelist_lifecycle(self):
+        import gc
+
+        class Point:
+            def __init__(self, a, b, c):
+                self.a = a
+                self.b = b
+                self.c = c
+
+        # Warm up past slack-slot countdown and exercise the 3-bucket freelist
+        for i in range(600):
+            p = Point(i, i + 1, i + 2)
+            del p
+
+        # Deletion + re-insertion preserves exact insertion order
+        p = Point(1, 2, 3)
+        del p.b
+        p.b = 20
+        self.assertEqual(list(p.__dict__.items()), [('a', 1), ('c', 3), ('b', 20)])
+        d_copy = p.__dict__.copy()
+        self.assertEqual(list(d_copy.items()), [('a', 1), ('c', 3), ('b', 20)])
+
+        # Materialized dict deletion -> holes -> re-insert preserves order
+        q = Point(10, 20, 30)
+        qd = q.__dict__
+        del qd['a']
+        self.assertEqual(list(qd.items()), [('b', 20), ('c', 30)])
+        qd['a'] = 100
+        self.assertEqual(list(qd.items()), [('b', 20), ('c', 30), ('a', 100)])
+        qd.clear()
+        self.assertEqual(list(qd.items()), [])
+        qd['c'] = 7
+        qd['a'] = 8
+        self.assertEqual(list(qd.items()), [('c', 7), ('a', 8)])
+
+        # Detached escaped dict after owner dies preserves insertion order
+        r = Point(4, 5, 6)
+        del r.a
+        rd = r.__dict__
+        del r
+        self.assertEqual(list(rd.items()), [('b', 5), ('c', 6)])
+        gc.collect()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@
 #include "pycore_code.h"          // CO_FAST_FREE
 #include "pycore_descrobject.h"   // _PyMember_GetOffset()
 #include "pycore_dict.h"          // _PyDict_KeysSize()
+#include "pycore_freelist.h"      // _PyFreeList_Free(), _Py_FREELIST_POP_MEM()
 #include "pycore_function.h"      // _PyFunction_GetVersionForCurrentState()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_genobject.h"      // _PyGen_SetStopIterationValue()
@@ -3086,6 +3087,8 @@ _PyType_NewManagedObject(PyTypeObject *type)
     return obj;
 }
 
+static void subtype_inline_leaf_dealloc(PyObject *self);
+
 PyObject *
 _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
 {
@@ -3099,13 +3102,32 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
     size_t size = _PyObject_VAR_SIZE(type, nitems+1);
 
     const size_t presize = _PyType_PreHeaderSize(type);
+    uint8_t alloc_bucket = 0;
+    char *alloc = NULL;
     if (type->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
         assert(type->tp_itemsize == 0);
         size += _PyInlineValuesSize(type);
+#ifndef Py_GIL_DISABLED
+        size_t total = size + presize;
+        if (type->tp_dealloc == subtype_inline_leaf_dealloc && total <= 96) {
+            int bucket = (total <= 64) ? 0 : (total <= 80) ? 1 : 2;
+            size_t bucket_bytes = 64 + (size_t)bucket * 16;
+            alloc_bucket = (uint8_t)(bucket + 1);
+            alloc = _Py_FREELIST_POP_MEM(inline_instances[bucket]);
+            if (alloc == NULL) {
+                alloc = _PyObject_MallocWithType(type, bucket_bytes);
+                if (alloc == NULL) {
+                    return PyErr_NoMemory();
+                }
+            }
+        }
+#endif
     }
-    char *alloc = _PyObject_MallocWithType(type, size + presize);
-    if (alloc  == NULL) {
-        return PyErr_NoMemory();
+    if (alloc == NULL) {
+        alloc = _PyObject_MallocWithType(type, size + presize);
+        if (alloc == NULL) {
+            return PyErr_NoMemory();
+        }
     }
     obj = (PyObject *)(alloc + presize);
     if (presize) {
@@ -3115,6 +3137,21 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
     bool is_gc = PyType_IS_GC(type) != 0;
     if (is_gc) {
         _PyObject_GC_Link(obj);
+    }
+    if (type->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
+        // Inline values are initialized directly by _PyObject_InitInlineValues;
+        // only zero the type's own fields between PyObject and tp_basicsize.
+        if ((size_t)type->tp_basicsize > sizeof(PyObject)) {
+            memset((char *)obj + sizeof(PyObject), 0,
+                   (size_t)type->tp_basicsize - sizeof(PyObject));
+        }
+        Py_SET_TYPE(obj, type);
+        _PyObject_InitInlineValues(obj, type);
+        if (alloc_bucket != 0) {
+            _PyObject_InlineValues(obj)->alloc_bucket = alloc_bucket;
+        }
+        _PyObject_InitKnownGC(obj, type, is_gc);
+        return obj;
     }
     // Zero out the object after the PyObject header. The header fields are
     // initialized by _PyObject_Init[Var](). Zero-filled value fields, items
@@ -3128,9 +3165,6 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
         /* The CREATE tracer runs inside _PyObject_InitVar, before its final
            size write. Its after-items member reads need the actual size. */
         Py_SET_SIZE((PyVarObject *)obj, nitems);
-    }
-    if (type->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
-        _PyObject_InitInlineValues(obj, type);
     }
     if (type->tp_itemsize == 0) {
         _PyObject_InitKnownGC(obj, type, is_gc);
@@ -3399,9 +3433,10 @@ subtype_inline_leaf_dealloc(PyObject *self)
         }
     }
 
+    PyDictValues *values = _PyObject_InlineValues(self);
+    uint8_t alloc_bucket = values->alloc_bucket;
     PyDictObject *dict = _PyObject_GetManagedDict(self);
     if (!Py_UNLIKELY(dict != NULL)) {
-        PyDictValues *values = _PyObject_InlineValues(self);
         if (values->valid) {
             Py_ssize_t capacity = values->capacity;
             PyValue *items = values->values;
@@ -3414,7 +3449,19 @@ subtype_inline_leaf_dealloc(PyObject *self)
         PyObject_ClearManagedDict(self);
     }
 
-    PyObject_GC_Del(self);
+#ifndef Py_GIL_DISABLED
+    if (alloc_bucket != 0) {
+        assert(alloc_bucket <= _PY_INLINE_INST_NUM_BUCKETS);
+        assert(_PyType_PreHeaderSize(type) == sizeof(PyGC_Head) + 2 * sizeof(PyObject *));
+        char *alloc = (char *)self - (sizeof(PyGC_Head) + 2 * sizeof(PyObject *));
+        _PyFreeList_Free(&_Py_freelists_GET()->inline_instances[alloc_bucket - 1],
+                         alloc, Py_inline_instances_MAXFREELIST, PyObject_Free);
+    }
+    else
+#endif
+    {
+        PyObject_GC_Del(self);
+    }
     _Py_DECREF_TYPE(type);
 }
 

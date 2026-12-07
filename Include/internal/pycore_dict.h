@@ -393,6 +393,8 @@ struct _instancekeysobject {
 #ifdef Py_SHAPES
     _PyTypeShapes *dsk_shapes;  // NULL for types without inline values
 #endif
+    // Remaining steady-state instances before dk_usable drops from 1 to 0.
+    uint16_t dsk_slack_countdown;
     struct _dictkeysobject dsk_keys;
 };
 
@@ -421,6 +423,18 @@ struct _dictvalues {
     // it (it sits in the padding before values); only a shapes build sets
     // anything but _Py_SHAPE_NONE.
     uint8_t shape;
+#ifdef Py_SHAPES
+    // Order-tracking shape for embedded inline values (which omit the trailing
+    // insertion_order[] byte array).  Preserved even when shape becomes
+    // _Py_SHAPE_NONE upon __dict__ materialization.
+    uint8_t order_shape;
+    // Non-zero when embedded inline values had an entry deleted without
+    // creating a new shape; reconstruct_embedded_order() skips NULL slots.
+    uint8_t order_has_holes;
+#endif
+    // 1-based freelist size-class bucket (0 = not bucketed, 1 = 64B, 2 = 80B,
+    // 3 = 96B) for inline-values leaf instances.
+    uint8_t alloc_bucket;
     PyValue values[1];
 };
 
@@ -511,10 +525,17 @@ _PyDictValues_AddToInsertionOrder(PyDictValues *values, Py_ssize_t ix)
 {
     assert(ix < SHARED_KEYS_MAX_SIZE);
     int size = values->size;
-    uint8_t *array = get_insertion_order_array(values);
     assert(size < values->capacity);
     assert(((uint8_t)ix) == ix);
+#ifdef Py_SHAPES
+    if (!values->embedded) {
+        uint8_t *array = get_insertion_order_array(values);
+        FT_ATOMIC_STORE_UINT8_RELAXED(array[size], (uint8_t)ix);
+    }
+#else
+    uint8_t *array = get_insertion_order_array(values);
     FT_ATOMIC_STORE_UINT8_RELAXED(array[size], (uint8_t)ix);
+#endif
     FT_ATOMIC_STORE_UINT8_RELEASE(values->size, size+1);
 }
 
@@ -523,6 +544,9 @@ _PyDictValues_SetShape(PyDictValues *values, uint8_t shape)
 {
 #ifdef Py_SHAPES
     values->shape = shape;
+    if (shape != _Py_SHAPE_NONE) {
+        values->order_shape = shape;
+    }
 #else
     (void)shape;
     values->shape = _Py_SHAPE_NONE;
@@ -605,9 +629,8 @@ _PyShape_FindTransition(PyTypeObject *tp, uint8_t from, Py_ssize_t slot)
 static inline bool
 _PyShape_TransitionMissing(PyTypeObject *tp, uint8_t from, Py_ssize_t slot)
 {
-    return from != _Py_SHAPE_NONE &&
-        _PyShape_FindTransition(tp, from, slot) == _Py_SHAPE_NONE &&
-        _PyType_Shapes(tp)->nshapes < _Py_SHAPE_MAX_PER_TYPE;
+    return from == _Py_SHAPE_NONE ||
+        _PyShape_FindTransition(tp, from, slot) == _Py_SHAPE_NONE;
 }
 #endif
 
@@ -652,9 +675,13 @@ _PyInlineValuesSize(PyTypeObject *tp)
     PyDictKeysObject *keys = ((PyHeapTypeObject*)tp)->ht_cached_keys;
     assert(keys != NULL);
     size_t size = shared_keys_usable_size(keys);
+#ifdef Py_SHAPES
+    return offsetof(PyDictValues, values) + size * sizeof(PyValue);
+#else
     size_t prefix_size = _Py_SIZE_ROUND_UP(size, sizeof(PyValue));
     assert(prefix_size < 256);
     return prefix_size + offsetof(PyDictValues, values) + size * sizeof(PyValue);
+#endif
 }
 
 int

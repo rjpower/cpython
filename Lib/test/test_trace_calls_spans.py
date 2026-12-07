@@ -598,6 +598,126 @@ class TraceSpanBuildTests(unittest.TestCase):
         """)
         self.assertEqual(data, (sum(i + 1 for i in range(40)), 1, 30))
 
+    def test_foriter_generic_c_iterator_and_indexed_guard(self):
+        data = run_trace_child("""
+            import itertools
+
+            def perm_loop():
+                s = 0
+                for p in itertools.permutations(range(6), 4):
+                    s += p[0] + p[3]
+                return s
+
+            def str_loop(text):
+                s = 0
+                for ch in text:
+                    s += ord(ch)
+                return s
+
+            rp = probe(perm_loop)
+            assert rp["result"] == 1800
+            assert perm_loop() == 1800
+
+            text = "abcdefgh" * 20
+            rs = probe(str_loop, text)
+            assert rs["result"] == sum(ord(c) for c in text)
+            assert str_loop(text) == sum(ord(c) for c in text)
+            print(repr((rp["why"], rs["why"])))
+        """)
+        self.assertEqual(data, ("", ""))
+
+    def test_super_method_builtin_in_trace_and_error_continuation(self):
+        data = run_trace_child("""
+            class Base(dict):
+                pass
+
+            class Scope(Base):
+                def lookup(self, key, default=None):
+                    return super().get(key, default)
+
+            def run_super(sc, keys):
+                tot = 0
+                for k in keys:
+                    tot += sc.lookup(k, 1)
+                return tot
+
+            sc = Scope(a=10, b=20)
+            keys = ["a", "b", "c"] * 30
+            rs = probe(run_super, sc, keys)
+            assert rs["result"] == 30 * 31
+            assert run_super(sc, keys) == 30 * 31
+
+            class Base2:
+                def f(self, x):
+                    return x + 1
+
+            class Sub2(Base2):
+                def g(self, x):
+                    res = super().f(x)
+                    return res + (0 if self is not None else 1)
+
+            def run_raise(obj, n):
+                tot = 0
+                for i in range(n):
+                    tot += obj.g(i)
+                return tot
+
+            sub = Sub2()
+            rr = probe(run_raise, sub, 50)
+            assert rr["result"] == sum(range(1, 51))
+            assert run_raise(sub, 50) == sum(range(1, 51))
+
+            del Base2.f
+            caught = False
+            try:
+                run_raise(sub, 5)
+            except AttributeError:
+                caught = True
+            print(repr((rs["why"], rr["why"], caught)))
+        """)
+        self.assertEqual(data, ("", "", True))
+
+    def test_cell_store_set_in_trace_and_refcounts(self):
+        data = run_trace_child("""
+            freed = 0
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+                def __del__(self):
+                    global freed
+                    freed += 1
+
+            def cell_loop(n):
+                def reader():
+                    return x.v
+                for i in range(n):
+                    x = Box(i)
+                return reader()
+
+            rc = probe(cell_loop, 40)
+            assert rc["result"] == 39
+            assert cell_loop(40) == 39
+            gc.collect()
+            print(repr((rc["why"], freed)))
+        """)
+        self.assertEqual(data, ("", 80))
+
+    def test_getitem_generic_bytes_slice_in_trace(self):
+        data = run_trace_child("""
+            def slice_bytes(b, n):
+                tot = 0
+                sl = slice(1, 5)
+                for _ in range(n):
+                    tot += len(b[sl])
+                return tot
+
+            rb = probe(slice_bytes, b"abcdefgh", 40)
+            assert rb["result"] == 160
+            assert slice_bytes(b"abcdefgh", 40) == 160
+            print(repr(rb["why"]))
+        """)
+        self.assertEqual(data, "")
+
 
 if __name__ == "__main__":
     unittest.main()

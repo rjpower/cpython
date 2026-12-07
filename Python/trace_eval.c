@@ -652,6 +652,54 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
                           const uint64_t *values, uint32_t nvalues, uint32_t *next,
                           uint32_t *entry, char *why, size_t size)
 {
+    if (handler == ROP_HANDLER_SuperMethod_Builtin ||
+        handler == ROP_HANDLER_SuperMethodExplicit_Builtin)
+    {
+        const _PyIRWord *w = &frame->ir_words[word];
+        int nlocals = _PyCode_IRFixed(_PyFrame_GetCode(frame));
+        uint32_t part_slots[3];
+        uint8_t part_local[3];
+        for (int i = 0; i < 3; i++) {
+            part_slots[i] = (uint32_t)_PyIR_SpanElementAt(w, 0, 1, i);
+            part_local[i] = part_slots[i] < (uint32_t)nlocals;
+        }
+        if (start == _PyTRACE_CONT_RETURNED && index != 0) {
+            _PyTrace_RetireFailed(frame, part_slots, part_local, 3);
+            *entry = handler == ROP_HANDLER_SuperMethodExplicit_Builtin
+                     ? ROP_POINT_SuperMethodExplicit_Failed
+                     : ROP_POINT_SuperMethod_Failed;
+            *next = word;
+            return 2;
+        }
+        uint64_t f_word = payload;
+        uint64_t s_word = (start == _PyTRACE_CONT_CASE && nvalues > 0)
+                          ? values[0] : payload2;
+        uint64_t taken[3] = {0, 0, 0};
+        for (int i = 0; i < 3; i++) {
+            if (!part_local[i]) {
+                taken[i] = _PyTrace_TakeHomeWord(frame, &frame->slots[part_slots[i]]);
+            }
+        }
+        PyValue *home_callable = &frame->slots[IR_A(w[0])];
+        PyValue *home_self_dst = &frame->slots[IR_B(w[0])];
+        uint64_t old_callable = _PyTrace_HomeWord(home_callable);
+        uint64_t old_self_dst = _PyTrace_HomeWord(home_self_dst);
+        _PyTrace_WriteHomeWord(frame, home_callable, f_word);
+        _PyTrace_WriteHomeWord(frame, home_self_dst, s_word);
+        for (int i = 0; i < 3; i++) {
+            if (taken[i] != 0 && _PyTrace_RefClose(taken[i])) {
+                _PyFinalizerQueue_DrainPending(tstate);
+            }
+        }
+        if (old_callable != 0 && _PyTrace_RefClose(old_callable)) {
+            _PyFinalizerQueue_DrainPending(tstate);
+        }
+        if (old_self_dst != 0 && _PyTrace_RefClose(old_self_dst)) {
+            _PyFinalizerQueue_DrainPending(tstate);
+        }
+        *next = word + (uint32_t)_PyIR_WordLength(w[0]);
+        return 0;
+    }
     const _PyTraceTpl *t = template_of(handler);
     if (t == NULL) {
         PyOS_snprintf(why, size, "handler %d has no template", handler);

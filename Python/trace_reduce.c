@@ -27,6 +27,15 @@
 #define SPAN_BUILD_BLOCK (-2)
 #define RESIDUAL_OP_BLOCK (-3)
 #define POLY_ATTR_BLOCK (-4)
+#define SUPER_METHOD_BLOCK (-5)
+#define RESIDUAL_FORITER_BLOCK (-6)
+
+static int
+is_super_method_builtin_arm(int arm)
+{
+    return arm == ROP_HANDLER_SuperMethod_Builtin ||
+           arm == ROP_HANDLER_SuperMethodExplicit_Builtin;
+}
 
 static int
 is_span_build_arm(int arm)
@@ -379,6 +388,40 @@ generic_tried_adapting(compiler *c, const _PyTraceTpl *own)
     return 1;
 }
 
+/* Whether a generic ForIter step on a non-generator, non-indexed object
+ * (such as a C iterator without tp_iternext_value like itertools.permutations)
+ * can expand residually via obj.SlotStep. */
+static int
+can_residual_foriter(compiler *c)
+{
+    const _PyTraceLogEntry *e = c->w.entry;
+    if (e->arm != ROP_HANDLER_ForIter_Generic) {
+        return 0;
+    }
+    if (!e->missed &&
+        (int)IR_HANDLER(c->act.words[e->word]) != e->arm) {
+        return 0;
+    }
+    uint32_t next_word = e->word + (uint32_t)_PyIR_WordLength(c->act.words[e->word]);
+    if (c->w.next != next_word) {
+        return 0;
+    }
+    for (int m = 0; m < e->nfacts; m++) {
+        const _PyTraceFact *f = &e->facts[m];
+        if (f->tag != _PyTrace_TAG_OBJECT && f->tag != _PyTrace_TAG_IMMORTAL) {
+            return 0;
+        }
+        if (f->type == (uintptr_t)&PyGen_Type) {
+            return 0;
+        }
+        if (fact_holds(f, _PyTRACE_FACT_ITER_BY_INDEX, 0) == 1) {
+            return 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 /* The template of entry k and the block it starts at; for a residual call,
    c->w.knext and c->w.next become the caller's word after it */
 const _PyTraceTpl *
@@ -406,6 +449,14 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
         if (own != NULL) {
             c->w.tpl = own;
             *block = SPAN_BUILD_BLOCK;
+            return own;
+        }
+    }
+    if (r < 0 && is_super_method_builtin_arm(e->arm)) {
+        const _PyTraceTpl *own = template_of(e->arm);
+        if (own != NULL) {
+            c->w.tpl = own;
+            *block = SUPER_METHOD_BLOCK;
             return own;
         }
     }
@@ -453,7 +504,8 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
             own != NULL &&
             (e->arm == ROP_HANDLER_Binary_Generic ||
              e->arm == ROP_HANDLER_Add_Generic ||
-             (e->arm == ROP_HANDLER_GetAttr_Generic &&
+             ((e->arm == ROP_HANDLER_GetAttr_Generic ||
+               e->arm == ROP_HANDLER_GetItem_Generic) &&
               (c->act.depth == 0 || !c->rd.plan->retry))) &&
             generic_tried_adapting(c, own);
         int missed_fallback =
@@ -494,6 +546,11 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
                 return own;
             }
         }
+        if (r < 0 && own != NULL && can_residual_foriter(c)) {
+            c->w.tpl = own;
+            *block = RESIDUAL_FORITER_BLOCK;
+            return own;
+        }
         if (r >= 0) {
             (void)refuse(c, "a callee entered from py.%s, which has no residual form",
                          _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].name);
@@ -529,6 +586,12 @@ _PyTraceReduce_Residual(compiler *c, int block)
     }
     if (block == POLY_ATTR_BLOCK) {
         return _PyTraceExpand_PolyAttr(c);
+    }
+    if (block == SUPER_METHOD_BLOCK) {
+        return _PyTraceExpand_SuperMethod(c);
+    }
+    if (block == RESIDUAL_FORITER_BLOCK) {
+        return _PyTraceExpand_ResidualForIter(c);
     }
     c->w.effect = c->w.python = 0;
     _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(), _PyJIT_REP_BOOL, 0,

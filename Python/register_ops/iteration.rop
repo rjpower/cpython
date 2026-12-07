@@ -939,10 +939,14 @@ arm py.ForIter.Indexed split
   exits(next, branch, miss, raise)
 {
 ^entry:
+  %a0 = frame.Use pair.receiver : B
+  %is_object = val.IsObject %a0 : Bool
+  cf.Check %is_object
+  %iter_by_index = obj.IterByIndex %a0 : Bool
+  cf.Check %iter_by_index
   %pair_cursor_v = frame.Use pair.cursor : B
   %is_tagged_index = val.IsTaggedIndex %pair_cursor_v : Bool
   cf.Check %is_tagged_index
-  %a0 = frame.Use pair.receiver : B
   %a1 = frame.Use pair.cursor : B
   obj.IndexedStep %a0, %a1 -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O, %nc: O):

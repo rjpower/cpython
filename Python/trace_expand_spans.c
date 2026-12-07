@@ -1117,4 +1117,303 @@ _PyTraceExpand_PolyAttr(compiler *c)
     return failed(c) ? -1 : 0;
 }
 
+/* Expand SuperMethod.Builtin / SuperMethodExplicit.Builtin directly in trace
+ * IR: guard obj.SuperBuiltinReady, call obj.SuperLookupBuiltinMethod with a
+ * stack out_slot for the second return word, guard finalizers/frame, retire
+ * only temporary span sources (preserving local `self`), and publish callable
+ * and self_dst. */
+int
+_PyTraceExpand_SuperMethod(compiler *c)
+{
+    int arm = c->w.entry->arm;
+    const _PyIRWord *head = &c->act.words[c->w.entry->word];
+    _PyIRWord w0 = head[0];
+    if ((int)IR_C(w0) != 3) {
+        return refuse(c, "SuperMethod.Builtin span count %d != 3", (int)IR_C(w0));
+    }
+    int callable_slot = (int)IR_A(w0);
+    int self_dst_slot = (int)IR_B(w0);
+    int nslots = _PyFrame_NumSlotsForCodeObject(c->act.code);
+    if (callable_slot >= nslots || self_dst_slot >= nslots ||
+        callable_slot == self_dst_slot)
+    {
+        return refuse(c, "SuperMethod.Builtin invalid destination slots");
+    }
+    int part_slots[3] = {
+        _PyIR_SpanElementAt(head, 0, 1, 0),
+        _PyIR_SpanElementAt(head, 0, 1, 1),
+        _PyIR_SpanElementAt(head, 0, 1, 2),
+    };
+    c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
+
+    _PyJitRef gv = _PyTraceState_ReadSlot(c, part_slots[0], 0);
+    _PyJitRef cv = _PyTraceState_ReadSlot(c, part_slots[1], 0);
+    _PyJitRef sv = _PyTraceState_ReadSlot(c, part_slots[2], 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyJitRef ready_args[2] = {gv, cv};
+    _PyJitRef ready = emit(c, _PyJIT_OP_obj_SuperBuiltinReady, _PyJIT_REP_NONE,
+                           _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP,
+                           0, 0, ready_args, 2);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, ready, 1, 0) < 0) {
+        return -1;
+    }
+    /* Prime destination slots before BeforeCall so carry analysis records root
+     * reads before the call's snapshot. */
+    (void)_PyTraceState_ReadSlot(c, callable_slot, 0);
+    (void)_PyTraceState_ReadSlot(c, self_dst_slot, 0);
+    if (failed(c)) {
+        return -1;
+    }
+
+    _PyJitRef out_slot = emit_node(c, _PyJitB_trace_Slot(sizeof(PyValue)),
+                                   _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
+                                   _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef name_ref = konst(
+        c, _PyJIT_REP_PTR,
+        (int64_t)(uintptr_t)_PyTrace_NameAt(c->act.code, IR_D(w0)));
+    if (failed(c)) {
+        return -1;
+    }
+    _PyJitRef args[5] = {gv, cv, sv, name_ref, out_slot};
+    if (_PyTraceState_BeforeCall(c, _PyJIT_OP_obj_SuperLookupBuiltinMethod,
+                                 args, 5) < 0)
+    {
+        return -1;
+    }
+    uint16_t ret_snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_AT,
+                                                 c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceCont ret_cont = {
+        .handler = (uint16_t)arm,
+        .block = 0,
+        .op = 0,
+        .start = _PyTRACE_CONT_RETURNED,
+        .ncase = 0,
+        .payload = _PyJIT_NO_REF,
+        .out = out_slot,
+    };
+    if (_PyJitIR_Continue(c->ir, ret_snap, &ret_cont, NULL, 0) < 0) {
+        return refuse(c, "no memory");
+    }
+    _PyJitRef f = emit(c, _PyJIT_OP_obj_SuperLookupBuiltinMethod,
+                       _PyJIT_REP_NONE, _PyJIT_OWN_OWNED, _PyJIT_NO_REF,
+                       ret_snap, 0, 0, args, 5);
+    if (failed(c)) {
+        return -1;
+    }
+    pending_add(c, f);
+    _PyJitRef s = emit_node(c, _PyJitB_mem_Load64(out_slot, 0),
+                            _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
+                            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    pending_add(c, s);
+    c->w.effect = 1;
+
+    uint16_t case_snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_AT,
+                                                  c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceCont case_cont = {
+        .handler = (uint16_t)arm,
+        .block = 0,
+        .op = 0,
+        .start = _PyTRACE_CONT_CASE,
+        .ncase = 0,
+        .payload = f,
+        .out = _PyJIT_NO_REF,
+    };
+    _PyTraceContValue cap = {0, s};
+    if (_PyJitIR_Continue(c->ir, case_snap, &case_cont, &cap, 1) < 0) {
+        return refuse(c, "no memory");
+    }
+    if (_PyTraceExpand_GuardFinalizersEmpty(c, case_snap) < 0) {
+        return -1;
+    }
+    c->w.python = 1;
+    if (_PyTraceState_AfterPython(c, case_snap) < 0) {
+        return -1;
+    }
+
+    int nlocals = _PyCode_IRFixed(c->act.code);
+    _PyJitRef to_close[3];
+    int nclose = 0;
+    for (int i = 0; i < 3; i++) {
+        if (part_slots[i] >= nlocals) {
+            if (take_temp_for_close(c, part_slots[i], to_close, &nclose, 3) < 0) {
+                return -1;
+            }
+        }
+    }
+    _PyJitRef old_callable, old_self_dst;
+    if (publish_dst_home(c, callable_slot, f, &old_callable) < 0 ||
+        publish_dst_home(c, self_dst_slot, s, &old_self_dst) < 0)
+    {
+        return -1;
+    }
+    c->w.published = 1;
+    for (int i = 0; i < nclose; i++) {
+        if (_PyTraceExpand_CloseOwner(c, to_close[i]) < 0) {
+            return -1;
+        }
+    }
+    if (_PyTraceExpand_CloseOwner(c, old_callable) < 0 ||
+        _PyTraceExpand_CloseOwner(c, old_self_dst) < 0)
+    {
+        return -1;
+    }
+    return failed(c) ? -1 : 0;
+}
+
+/* Locate the obj.SlotStep CASES op inside ForIter.Slot's template so residual
+ * ForIter.Generic shares its exhaustion/error continuation edges. */
+static int
+find_slot_step_op(const _PyTraceTpl *t, int *block_out, int *op_out)
+{
+    if (t == NULL || !t->traceable) {
+        return -1;
+    }
+    for (int bi = 0; bi < t->nblocks; bi++) {
+        const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+        for (int oi = 0; oi < b->nops; oi++) {
+            const _PyTraceTplOp *op = TPL_OP(t, b->ops + oi);
+            if (op->code == _PyTRACE_TPL_CASES &&
+                op->op == _PyJIT_OP_obj_SlotStep)
+            {
+                *block_out = bi;
+                *op_out = oi;
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
+/* Expand a generic ForIter step on a non-generator, non-indexed object (e.g.
+ * C iterators like itertools.permutations that lack tp_iternext_value) using
+ * obj.SlotStep, sharing ForIter.Slot's ^Item/^Exhausted/^Failed continuations. */
+int
+_PyTraceExpand_ResidualForIter(compiler *c)
+{
+    const _PyTraceTpl *slot_tpl = template_of(ROP_HANDLER_ForIter_Slot);
+    int slot_block = -1, slot_op = -1;
+    if (find_slot_step_op(slot_tpl, &slot_block, &slot_op) < 0) {
+        return refuse(c, "ForIter.Slot has no obj.SlotStep op");
+    }
+    const _PyIRWord *head = &c->act.words[c->w.entry->word];
+    _PyIRWord w0 = head[0];
+    int item_slot = (int)IR_A(w0);
+    int recv_slot = (int)IR_B(w0);
+    int cur_slot = recv_slot + 1;
+    c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
+
+    _PyJitRef cur_v = _PyTraceState_ReadSlot(c, cur_slot, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyJitRef cur_vacant = emit_node(c, _PyJitB_val_CursorIsVacant(cur_v),
+                                     _PyJIT_REP_BOOL, 0,
+                                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, cur_vacant, 1, 0) < 0) {
+        return -1;
+    }
+    _PyJitRef recv_v = _PyTraceState_ReadSlot(c, recv_slot, 0);
+    if (failed(c) ||
+        _PyTraceExpand_KindGuard(c, recv_v, _PyTRACE_KIND_OBJECT,
+                                 c->w.entry->word) < 0)
+    {
+        return -1;
+    }
+    _PyJitRef gen_args[1] = {recv_v};
+    _PyJitRef is_gen = emit(c, _PyJIT_OP_obj_ExactGeneratorIter,
+                            _PyJIT_REP_NONE, _PyJIT_OWN_NONE,
+                            _PyJIT_NO_REF, _PyJIT_NO_SNAP, 0, 0, gen_args, 1);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, is_gen, 0, 0) < 0) {
+        return -1;
+    }
+    _PyJitRef cstack_ok = emit_node(c, _PyJitB_trace_CStackOk(),
+                                    _PyJIT_REP_BOOL, 0,
+                                    _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, cstack_ok, 1, 0) < 0) {
+        return -1;
+    }
+    (void)_PyTraceState_ReadSlot(c, item_slot, 0);
+    if (failed(c)) {
+        return -1;
+    }
+
+    _PyJitRef args[3] = {c->thread, c->act.frame, recv_v};
+    if (_PyTraceState_BeforeCall(c, _PyJIT_OP_obj_SlotStep, args, 3) < 0) {
+        return -1;
+    }
+    args[1] = c->act.frame;
+
+    uint16_t ret_snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_AT,
+                                                 c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceCont ret_cont = {
+        .handler = (uint16_t)ROP_HANDLER_ForIter_Slot,
+        .block = (uint16_t)slot_block,
+        .op = (uint16_t)slot_op,
+        .start = _PyTRACE_CONT_RETURNED,
+        .ncase = 0,
+        .payload = _PyJIT_NO_REF,
+        .out = _PyJIT_NO_REF,
+    };
+    if (_PyJitIR_Continue(c->ir, ret_snap, &ret_cont, NULL, 0) < 0) {
+        return refuse(c, "no memory");
+    }
+    _PyJitRef iv = emit(c, _PyJIT_OP_obj_SlotStep, _PyJIT_REP_NONE,
+                        _PyJIT_OWN_OWNED, _PyJIT_NO_REF, ret_snap, 0, 0,
+                        args, 3);
+    if (failed(c)) {
+        return -1;
+    }
+    pending_add(c, iv);
+    c->w.effect = 1;
+
+    uint16_t case_snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_AT,
+                                                  c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceCont case_cont = {
+        .handler = (uint16_t)ROP_HANDLER_ForIter_Slot,
+        .block = (uint16_t)slot_block,
+        .op = (uint16_t)slot_op,
+        .start = _PyTRACE_CONT_CASE,
+        .ncase = 0,
+        .payload = iv,
+        .out = _PyJIT_NO_REF,
+    };
+    if (_PyJitIR_Continue(c->ir, case_snap, &case_cont, NULL, 0) < 0) {
+        return refuse(c, "no memory");
+    }
+    if (_PyTraceExpand_GuardFinalizersEmpty(c, case_snap) < 0) {
+        return -1;
+    }
+    c->w.python = 1;
+    if (_PyTraceState_AfterPython(c, case_snap) < 0) {
+        return -1;
+    }
+
+    _PyJitRef old_item;
+    if (publish_dst_home(c, item_slot, iv, &old_item) < 0) {
+        return -1;
+    }
+    c->w.published = 1;
+    if (_PyTraceExpand_CloseOwner(c, old_item) < 0) {
+        return -1;
+    }
+    return failed(c) ? -1 : 0;
+}
+
 #endif

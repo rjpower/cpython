@@ -1328,7 +1328,8 @@ class SelectionTests(unittest.TestCase):
         arms, trace, why = got
         self.assertEqual(arms, ["GetItem.Generic"])
         self.assertNotIn("GetItem.Getitem", trace + why)
-        self.assertIn("no candidate of the generic arm admits", why)
+        self.assertIn("call.ResidualGetItem", trace)
+        self.assertEqual(why, "")
 
 
 @JIT

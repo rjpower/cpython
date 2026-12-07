@@ -391,6 +391,45 @@ _PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int
  * which the open's guarantee makes a tagged index, has no logged tag); a
  * fact the trace knows to be false refuses */
 int
+_PyTraceExpand_GuardExactType(compiler *c, _PyJitRef v, const PyTypeObject *type)
+{
+    int known = _PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
+                                   _PyTRACE_FACT_EXACT, type, v, c->ir->nins);
+    if (known == 1) {
+        return 0;
+    }
+    if (known == 0) {
+        return refuse(c, "operand fails required exact type %s", type->tp_name);
+    }
+    if (c->w.effect || c->ir->ins[v].rep != _PyJIT_REP_WORD ||
+        (type->tp_flags & Py_TPFLAGS_HEAPTYPE))
+    {
+        return 0;
+    }
+    if (_PyTraceExpand_KindGuard(c, v, _PyTRACE_KIND_OBJECT,
+                                 c->w.entry->word) < 0)
+    {
+        return -1;
+    }
+    _PyJitRef obj = emit_node(c, _PyJitB_val_AsObject(v),
+                              _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
+                              _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef tp = emit_node(
+        c, _PyJitB_obj_LoadField(obj, _PyJIT_NO_REF,
+                                   _PyJIT_FIELD_Object_type, -1),
+        _PyJIT_REP_NONE, _PyJIT_OWN_NONE,
+        _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef want = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)type);
+    _PyJitRef eq = emit_node(c, _PyJitB_arith_Eq(tp, want),
+                             _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+                             _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, eq, 1, 0) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int
 _PyTraceExpand_Require(compiler *c, int op, const _PyJitRef *args, int n)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
@@ -407,6 +446,14 @@ _PyTraceExpand_Require(compiler *c, int op, const _PyJitRef *args, int n)
         }
         if (known == 0) {
             return refuse(c, "%s's operand fails a fact it requires", info->name);
+        }
+        if (fact == _PyTRACE_FACT_EXACT && info->requires[i].type != NULL) {
+            if (_PyTraceExpand_GuardExactType(
+                    c, v, (const PyTypeObject *)info->requires[i].type) < 0)
+            {
+                return -1;
+            }
+            continue;
         }
         int kind = fact == _PyTRACE_FACT_INLINE_INT ? _PyTRACE_KIND_INT
                    : fact == _PyTRACE_FACT_INLINE_FLOAT ? _PyTRACE_KIND_FLOAT

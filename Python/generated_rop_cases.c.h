@@ -36317,30 +36317,17 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed) {
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValue v;
             PyValue *const home_cell = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow cell_exchange1_h;
-            PyValue cell_exchange1_old;
-            bool cell_exchange1_owner_present;
-            PyValue cell_exchange1_previous;
+            PyValueBorrow h;
             PyValue old;
             v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_value, B, 0)) : IR_HOME_TAKE(home_value, B, 0));
-            cell_exchange1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, A, 0));
-            cell_exchange1_old = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellSwap", _PyRop_CellSwap(cell_exchange1_h, v));
-            cell_exchange1_owner_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.OwnerPresent", _PyRop_OwnerPresent(cell_exchange1_old));
-            if (cell_exchange1_owner_present) {
-                goto rop_CellStore_Set_cell_exchange1_Replaced;
-            }
-            goto rop_CellStore_Set_cell_exchange1_Filled;
-            rop_CellStore_Set_cell_exchange1_Replaced:
-            cell_exchange1_previous = cell_exchange1_old;
-            old = cell_exchange1_previous;
+            h = PyValue_Borrow(IR_HOME_LOAD(home_cell, A, 0));
+            old = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellSwap", _PyRop_CellSwap(h, v));
             ROP_TAIL_CLOSE(old, rop_CellStore_Set_Tail0_0);
             DISPATCH();
             rop_CellStore_Set_Tail0_0:
             IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old);
             ROP_TAIL_DISPATCH();
-            rop_CellStore_Set_cell_exchange1_Filled:
-            DISPATCH();
         }
 
 IR_OUTLINED_FN(Cold_CellDelete_Unbind_cell_take1_Empty);
@@ -45305,11 +45292,13 @@ IR_OUTLINED_FN(Cold_ForIter_Range_range_step1_Box) {
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Indexed);
+            PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a0;
+            bool is_object;
+            bool iter_by_index;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
             PyValueBorrow pair_cursor_v;
             bool is_tagged_index;
-            PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a0;
             PyValueBorrow a1;
             PyValue out1;
             _PyStatusValue ret2;
@@ -45323,12 +45312,20 @@ IR_OUTLINED_FN(Cold_ForIter_Range_range_step1_Box) {
             PyValue iv;
             PyValue nc;
             PyValue ev;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
+            if (Py_UNLIKELY(!(is_object))) {
+                JUMP_TO_PREDICTED(ForIter_Generic);
+            }
+            iter_by_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IterByIndex", _PyRop_IterByIndex(a0));
+            if (Py_UNLIKELY(!(iter_by_index))) {
+                JUMP_TO_PREDICTED(ForIter_Generic);
+            }
             pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             is_tagged_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsTaggedIndex", _PyRop_CursorIsIndex(pair_cursor_v));
             if (Py_UNLIKELY(!(is_tagged_index))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             IR_PUBLISH_IP();
             ret2 = _PyRop_Extern(0, "obj.IndexedStep", _PyRop_IndexedStep(a0, a1, &out1));

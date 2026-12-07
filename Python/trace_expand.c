@@ -1212,6 +1212,18 @@ _PyTraceExpand_From(compiler *c, int block)
     c->w.effect = c->w.published = c->w.ncases = c->w.python = c->w.returned = 0;
     _PyTraceState_ClearPush(c);
     _PyTraceExpand_DecodeOperands(c);
+    if (block == 0 && !c->w.completing &&
+        c->w.entry->arm == ROP_HANDLER_CellStore_Set)
+    {
+        /* Guard exact PyCell_Type on `cell` (IR_A) before own.Take clears a
+         * temporary `value` home (c->w.effect == 0), so obj.CellSwap's
+         * exact-type requirement is already proved. */
+        int cell_slot = (int)IR_A(c->act.words[c->w.entry->word]);
+        _PyJitRef cell_v = _PyTraceState_ReadSlot(c, cell_slot, 0);
+        if (failed(c) || _PyTraceExpand_GuardExactType(c, cell_v, &PyCell_Type) < 0) {
+            return -1;
+        }
+    }
     if (c->w.completing && TPL_BLOCK(t, block)->nparams > 0) {
         /* A completion's first block takes the callee's result, which is
          * the word's pending owner until it moves */

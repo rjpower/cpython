@@ -1,0 +1,887 @@
+#!/usr/bin/env python3
+"""Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
+
+Implements the 7 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+  1. pj-raw-x64-outside-asm
+  2. pj-consumer-policy-in-shared
+  3. pj-target-leak
+  4. pj-missing-fast-path-debug-parity
+  5. pj-shotgun-op-enum
+  6. pj-overloaded-function
+  7. pj-rop-init-drift
+
+Usage:
+    python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+import time
+from collections import defaultdict
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+DEFAULT_REPO = (
+    "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95"
+)
+
+ALL_RULES = (
+    "pj-raw-x64-outside-asm",
+    "pj-consumer-policy-in-shared",
+    "pj-target-leak",
+    "pj-missing-fast-path-debug-parity",
+    "pj-shotgun-op-enum",
+    "pj-overloaded-function",
+    "pj-rop-init-drift",
+)
+
+GENERIC_COMPILER_GLOBS = (
+    "Python/method_jit.c",
+    "Python/method_plan.c",
+    "Python/method_ebb.c",
+    "Python/method_special.c",
+    "Python/method_tpl_analyze.c",
+    "Python/method_expand.c",
+    "Python/method_inline.c",
+    "Python/method_codegen.c",
+    "Python/trace_expand*.c",
+    "Python/trace_facts.c",
+    "Python/trace_fold.c",
+    "Python/trace_rc.c",
+    "Python/trace_sink.c",
+    "Python/trace_mem.c",
+    "Python/trace_reduce.c",
+    "Python/trace_vframe.c",
+    "Python/trace_alloc.c",
+    "Python/trace_backend.c",
+    "Python/trace_loop.c",
+    "Python/trace_state.c",
+    "Python/trace_verify.c",
+)
+
+EXCLUDED_PYTHON_C = frozenset({"Python/traceback.c", "Python/tracemalloc.c"})
+
+
+@dataclass(frozen=True)
+class Finding:
+    path: str
+    line: int
+    rule: str
+    confidence: float
+    message: str
+
+
+_NOQA_RE = re.compile(r"(?://|/\*)\s*noqa:\s*([a-z0-9_,\-\s]+)")
+
+
+def extract_noqa(raw_lines: list[str]) -> dict[int, set[str]]:
+    """Return 1-indexed line -> set of suppressed rule codes."""
+    suppressed: dict[int, set[str]] = {}
+    for idx, line in enumerate(raw_lines, 1):
+        m = _NOQA_RE.search(line)
+        if m:
+            codes = {c.strip() for c in re.split(r"[,\s]+", m.group(1)) if c.strip()}
+            if codes:
+                suppressed[idx] = codes
+    return suppressed
+
+
+def is_suppressed(noqa: dict[int, set[str]], line: int, rule: str) -> bool:
+    codes = noqa.get(line)
+    return bool(codes and (rule in codes or "all" in codes))
+
+
+_C_TOKEN_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*[\s\S]*?\*/"
+    r"|\"(?:\\.|[^\"\\\n])*\""
+    r"|'(?:\\.|[^'\\\n])*'"
+)
+
+
+def strip_c_comments_and_strings(text: str, keep_strings: bool = False) -> str:
+    """Replace C comments (and optionally strings/chars) with spaces, preserving newlines."""
+
+    def _repl(match: re.Match[str]) -> str:
+        s = match.group(0)
+        if keep_strings and s[0] in ("'", '"'):
+            return s
+        return re.sub(r"[^\n]", " ", s)
+
+    return _C_TOKEN_RE.sub(_repl, text)
+
+
+def expand_globs(repo: Path, patterns: tuple[str, ...]) -> list[str]:
+    found: set[str] = set()
+    for pat in patterns:
+        for abs_p in glob.glob(str(repo / pat)):
+            p = Path(abs_p)
+            if p.is_file():
+                rel = p.relative_to(repo).as_posix()
+                if rel not in EXCLUDED_PYTHON_C:
+                    found.add(rel)
+    return sorted(found)
+
+
+class FileCache:
+    """Read and pre-strip each file at most once."""
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+        self._raw: dict[str, str] = {}
+        self._raw_lines: dict[str, list[str]] = {}
+        self._noqa: dict[str, dict[int, set[str]]] = {}
+        self._code: dict[str, str] = {}
+        self._code_lines: dict[str, list[str]] = {}
+
+    def raw(self, rel: str) -> str:
+        if rel not in self._raw:
+            text = (self.repo / rel).read_text(encoding="utf-8", errors="replace")
+            self._raw[rel] = text
+            lines = text.splitlines()
+            self._raw_lines[rel] = lines
+            self._noqa[rel] = extract_noqa(lines)
+        return self._raw[rel]
+
+    def raw_lines(self, rel: str) -> list[str]:
+        self.raw(rel)
+        return self._raw_lines[rel]
+
+    def noqa(self, rel: str) -> dict[int, set[str]]:
+        self.raw(rel)
+        return self._noqa[rel]
+
+    def code(self, rel: str) -> str:
+        if rel not in self._code:
+            stripped = strip_c_comments_and_strings(self.raw(rel))
+            self._code[rel] = stripped
+            self._code_lines[rel] = stripped.splitlines()
+        return self._code[rel]
+
+    def code_lines(self, rel: str) -> list[str]:
+        self.code(rel)
+        return self._code_lines[rel]
+
+
+# ---------------------------------------------------------------------------
+# Check 1: pj-raw-x64-outside-asm
+# ---------------------------------------------------------------------------
+_ASM_BYTE_RE = re.compile(r"\b_PyJitAsm_Byte\s*\(")
+_ASM_ALLOWED = frozenset(
+    {
+        "Python/jit_x64_asm.h",
+        "Python/jit_asm.c",
+        "Include/internal/pycore_jit_asm.h",
+    }
+)
+
+
+def is_generated_file(rel: str, cache: FileCache) -> bool:
+    if os.path.basename(rel).startswith("generated_"):
+        return True
+    head = "\n".join(cache.raw_lines(rel)[:3])
+    return "This file is generated" in head or "Do not edit!" in head
+
+
+def check_raw_x64_outside_asm(repo: Path, cache: FileCache) -> list[Finding]:
+    rule = "pj-raw-x64-outside-asm"
+    files = expand_globs(
+        repo,
+        (
+            "Python/*.c",
+            "Python/*.h",
+            "Include/internal/pycore_jit*.h",
+            "Include/internal/pycore_method_jit*.h",
+            "Include/internal/pycore_trace*.h",
+        ),
+    )
+    findings: list[Finding] = []
+    for rel in files:
+        if rel in _ASM_ALLOWED or is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if _ASM_BYTE_RE.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message="_PyJitAsm_Byte() call outside Python/jit_x64_asm.h or Python/jit_asm.c",
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 2: pj-consumer-policy-in-shared
+# ---------------------------------------------------------------------------
+_CONSUMER_LEAK_RE = re.compile(r"_PyMethodJit_\w*|->method_jit\b|\btpl_off\b")
+
+
+def check_consumer_policy_in_shared(repo: Path, cache: FileCache) -> list[Finding]:
+    rule = "pj-consumer-policy-in-shared"
+    files = expand_globs(
+        repo,
+        (
+            "Python/trace_*.c",
+            "Python/jit_*.c",
+            "Include/internal/pycore_jit_target.h",
+        ),
+    )
+    findings: list[Finding] = []
+    for rel in files:
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            m = _CONSUMER_LEAK_RE.search(line)
+            if m and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.95,
+                        message=f"Method-JIT consumer reference `{m.group(0)}` in shared layer",
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 3: pj-target-leak
+# ---------------------------------------------------------------------------
+_TARGET_LEAK_RE = re.compile(
+    r"(?:\b(?:RAX|RBX|RCX|RDX|RSI|RDI|RSP|RBP|R8|R9|R10|R11|R12|R13|R14|R15|__x86_64__)\b|\bx64_\w*)"
+)
+
+
+def check_target_leak(repo: Path, cache: FileCache) -> list[Finding]:
+    rule = "pj-target-leak"
+    files = expand_globs(repo, GENERIC_COMPILER_GLOBS)
+    findings: list[Finding] = []
+    for rel in files:
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            m = _TARGET_LEAK_RE.search(line)
+            if m and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.95,
+                        message=f"target-specific token `{m.group(0)}` in generic compiler module",
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 4: pj-missing-fast-path-debug-parity
+# ---------------------------------------------------------------------------
+_PP_IF_DEBUG_RE = re.compile(
+    r"^\s*#\s*(?:ifdef\s+Py_(?:REF_)?DEBUG\b|if\b.*\bdefined\s*\(\s*Py_(?:REF_)?DEBUG\s*\))"
+)
+_PP_IF_ANY_RE = re.compile(r"^\s*#\s*if(?:def|ndef)?\b")
+_PP_ELSE_RE = re.compile(r"^\s*#\s*(?:else|elif)\b")
+_PP_ENDIF_RE = re.compile(r"^\s*#\s*endif\b")
+_DEBUG_BAIL_RE = re.compile(r"\breturn\s+0\s*;|\bPy_UNREACHABLE\s*\(")
+
+
+def check_missing_fast_path_debug_parity(repo: Path, cache: FileCache) -> list[Finding]:
+    rule = "pj-missing-fast-path-debug-parity"
+    files = expand_globs(
+        repo,
+        (
+            "Python/method_*.c",
+            "Python/trace_*.c",
+            "Python/jit_*.c",
+            "Python/jit.c",
+        ),
+    )
+    findings: list[Finding] = []
+    for rel in files:
+        noqa = cache.noqa(rel)
+        lines = cache.code_lines(rel)
+        # Stack of (is_debug_if_branch, start_line)
+        stack: list[tuple[bool, int]] = []
+        for lineno, line in enumerate(lines, 1):
+            if _PP_IF_DEBUG_RE.match(line):
+                stack.append((True, lineno))
+                continue
+            if _PP_IF_ANY_RE.match(line):
+                stack.append((False, lineno))
+                continue
+            if _PP_ELSE_RE.match(line):
+                if stack:
+                    _, start = stack[-1]
+                    # Only track the #ifdef Py_(REF_)?DEBUG true branch
+                    stack[-1] = (False, start)
+                continue
+            if _PP_ENDIF_RE.match(line):
+                if stack:
+                    stack.pop()
+                continue
+            if stack and any(is_dbg for is_dbg, _ in stack):
+                m = _DEBUG_BAIL_RE.search(line)
+                if m and not is_suppressed(noqa, lineno, rule):
+                    dbg_start = next(st for is_dbg, st in reversed(stack) if is_dbg)
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.90,
+                            message=(
+                                f"`{m.group(0).strip()}` inside #ifdef Py_(REF_)?DEBUG "
+                                f"(line {dbg_start}) may bypass production fast path in debug builds"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 5: pj-shotgun-op-enum
+# ---------------------------------------------------------------------------
+_JIT_ENUM_RE = re.compile(r"\b(_PyJIT_(?:OP|FIELD)_[A-Za-z0-9_]+)\b")
+_SHOTGUN_WINDOW = 8
+_SHOTGUN_MIN_SYMBOLS = 3
+
+
+def _collect_clusters(lines: list[str], prefix: str) -> list[tuple[int, int, frozenset[str]]]:
+    """Find merged line-span clusters with >=3 distinct symbols within 8-line windows."""
+    # Record (line, sym) occurrences
+    occ: list[tuple[int, str]] = []
+    for lineno, line in enumerate(lines, 1):
+        for m in _JIT_ENUM_RE.finditer(line):
+            sym = m.group(1)
+            if sym.startswith(prefix):
+                occ.append((lineno, sym))
+    if len(occ) < _SHOTGUN_MIN_SYMBOLS:
+        return []
+
+    # Sliding window of <= _SHOTGUN_WINDOW lines; merge overlapping dense spans
+    raw_spans: list[tuple[int, int, set[str]]] = []
+    n = len(occ)
+    j = 0
+    for i in range(n):
+        start_line = occ[i][0]
+        while j < n and occ[j][0] - start_line < _SHOTGUN_WINDOW:
+            j += 1
+        syms = {occ[k][1] for k in range(i, j)}
+        if len(syms) >= _SHOTGUN_MIN_SYMBOLS:
+            end_line = occ[j - 1][0]
+            if raw_spans and start_line <= raw_spans[-1][1] + 1:
+                prev_s, prev_e, prev_syms = raw_spans[-1]
+                raw_spans[-1] = (prev_s, max(prev_e, end_line), prev_syms | syms)
+            else:
+                raw_spans.append((start_line, end_line, syms))
+    return [(s, e, frozenset(syms)) for s, e, syms in raw_spans]
+
+
+def check_shotgun_op_enum(repo: Path, cache: FileCache) -> list[Finding]:
+    rule = "pj-shotgun-op-enum"
+    files = expand_globs(
+        repo,
+        (
+            "Python/method_*.c",
+            "Python/trace_*.c",
+            "Python/jit*.c",
+            "Python/specialize*.c",
+            "Include/internal/pycore_jit*.h",
+            "Include/internal/pycore_method_jit*.h",
+            "Include/internal/pycore_trace*.h",
+        ),
+    )
+    findings: list[Finding] = []
+    for prefix in ("_PyJIT_OP_", "_PyJIT_FIELD_"):
+        # file -> list of (start_line, end_line, syms)
+        per_file: dict[str, list[tuple[int, int, frozenset[str]]]] = {}
+        # symbol -> list of (rel, cluster_idx)
+        sym_index: dict[str, list[tuple[str, int]]] = defaultdict(list)
+
+        for rel in files:
+            if is_generated_file(rel, cache):
+                continue
+            clusters = _collect_clusters(cache.code_lines(rel), prefix)
+            if clusters:
+                per_file[rel] = clusters
+                for ci, (_, _, syms) in enumerate(clusters):
+                    for s in syms:
+                        sym_index[s].append((rel, ci))
+
+        # Find pairs of clusters in distinct files sharing >= 3 distinct symbols
+        # Group by canonical shared symbol set so we emit once per shared cluster
+        reported_keys: set[tuple[str, int]] = set()
+        cluster_peers: dict[tuple[str, int], dict[tuple[str, int], frozenset[str]]] = defaultdict(dict)
+
+        for rel, clusters in per_file.items():
+            for ci, (_, _, syms) in enumerate(clusters):
+                # Count shared symbols against candidate clusters in other files
+                overlap: dict[tuple[str, int], int] = defaultdict(int)
+                for s in syms:
+                    for orel, oci in sym_index[s]:
+                        if orel != rel:
+                            overlap[(orel, oci)] += 1
+                for (orel, oci), cnt in overlap.items():
+                    if cnt >= _SHOTGUN_MIN_SYMBOLS:
+                        shared = syms & per_file[orel][oci][2]
+                        if len(shared) >= _SHOTGUN_MIN_SYMBOLS:
+                            cluster_peers[(rel, ci)][(orel, oci)] = shared
+
+        # Emit one finding per participating cluster (ordered deterministically)
+        for (rel, ci) in sorted(cluster_peers.keys()):
+            start_line, end_line, _ = per_file[rel][ci]
+            noqa = cache.noqa(rel)
+            if any(is_suppressed(noqa, ln, rule) for ln in range(start_line, end_line + 1)):
+                continue
+            if (rel, ci) in reported_keys:
+                continue
+            reported_keys.add((rel, ci))
+            peers = cluster_peers[(rel, ci)]
+            # Pick peer with largest overlap for concise summary
+            best_peer, best_shared = max(
+                peers.items(), key=lambda kv: (len(kv[1]), kv[0])
+            )
+            peer_desc = ", ".join(
+                f"{orel}:{per_file[orel][oci][0]}"
+                for orel, oci in sorted(peers.keys())[:3]
+            )
+            if len(peers) > 3:
+                peer_desc += f" (+{len(peers) - 3} more)"
+            sample = ", ".join(sorted(best_shared)[:3])
+            if len(best_shared) > 3:
+                sample += f", +{len(best_shared) - 3}"
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=start_line,
+                    rule=rule,
+                    confidence=0.80,
+                    message=(
+                        f"{len(best_shared)} shared {prefix}* literals ({sample}) "
+                        f"in L{start_line}-L{end_line} also clustered in {peer_desc}"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 6: pj-overloaded-function
+# ---------------------------------------------------------------------------
+_OVERLOAD_MAX_LOC = 250
+_OVERLOAD_MAX_DEPTH = 6
+_SWITCH_EXEMPT_RATIO = 0.70
+
+_FUNC_NAME_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*$")
+_NON_FUNC_PREFIXES = frozenset(
+    {"if", "for", "while", "switch", "else", "do", "struct", "union", "enum", "typedef", "return"}
+)
+
+
+def _extract_func_name(lines: list[str], brace_line_idx: int) -> str | None:
+    """Heuristically extract C function name for a top-level `{` at 0-based brace_line_idx."""
+    # Look back up to 8 non-empty lines for the signature ending with `)`
+    chunk: list[str] = []
+    for k in range(brace_line_idx, max(-1, brace_line_idx - 10), -1):
+        s = lines[k].strip()
+        if not s:
+            if chunk:
+                break
+            continue
+        if s.startswith("#"):
+            break
+        chunk.append(s)
+        if k < brace_line_idx and (s.endswith(";") or s.endswith("}") or s.endswith("{")):
+            chunk.pop()
+            break
+    header = " ".join(reversed(chunk))
+    # Strip trailing `{`
+    if header.endswith("{"):
+        header = header[:-1].rstrip()
+    # Reject struct/enum/union/array initializers (`= {`) or macro definitions
+    if "=" in header or not header.endswith(")"):
+        return None
+    # Walk backwards over balanced (...) to find identifier before `(`
+    depth = 0
+    paren_start = -1
+    for idx in range(len(header) - 1, -1, -1):
+        ch = header[idx]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            depth -= 1
+            if depth == 0:
+                paren_start = idx
+                break
+    if paren_start <= 0:
+        return None
+    prefix = header[:paren_start].rstrip()
+    m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", prefix)
+    if not m:
+        return None
+    name = m.group(1)
+    if name in _NON_FUNC_PREFIXES:
+        return None
+    return name
+
+
+def _analyze_c_functions(code_lines: list[str]) -> list[dict[str, object]]:
+    """Parse top-level C function spans, max brace depth, and top-level switch coverage."""
+    results: list[dict[str, object]] = []
+    n = len(code_lines)
+    depth = 0
+    in_func = False
+    func_name = ""
+    func_start = 0
+    max_depth = 0
+    max_depth_line = 0
+    # Track top-level `switch (...) { ... }` inside function (opened at depth 1 -> 2)
+    pending_switch = False
+    switch_start: int | None = None
+    max_switch_lines = 0
+
+    for idx, line in enumerate(code_lines):
+        lineno = idx + 1
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if in_func and depth == 1 and switch_start is None and re.search(r"\bswitch\s*\(", stripped):
+            pending_switch = True
+
+        for ch in line:
+            if ch == "{":
+                if depth == 0:
+                    name = _extract_func_name(code_lines, idx)
+                    if name is not None:
+                        in_func = True
+                        func_name = name
+                        func_start = lineno
+                        max_depth = 1
+                        max_depth_line = lineno
+                        pending_switch = False
+                        switch_start = None
+                        max_switch_lines = 0
+                elif in_func and depth == 1 and pending_switch:
+                    switch_start = lineno
+                    pending_switch = False
+                depth += 1
+                if in_func and depth > max_depth:
+                    max_depth = depth
+                    max_depth_line = lineno
+            elif ch == "}":
+                if depth > 0:
+                    depth -= 1
+                if in_func and depth == 1 and switch_start is not None:
+                    sw_len = lineno - switch_start + 1
+                    if sw_len > max_switch_lines:
+                        max_switch_lines = sw_len
+                    switch_start = None
+                if in_func and depth == 0:
+                    loc = lineno - func_start + 1
+                    # Inner nesting depth relative to function body (function `{` is depth 1)
+                    body_depth = max_depth - 1
+                    results.append(
+                        {
+                            "name": func_name,
+                            "start": func_start,
+                            "end": lineno,
+                            "loc": loc,
+                            "max_depth": body_depth,
+                            "max_depth_line": max_depth_line,
+                            "switch_ratio": (max_switch_lines / loc) if loc > 0 else 0.0,
+                        }
+                    )
+                    in_func = False
+        # Clear pending_switch if a `;` ended a non-switch statement on same line
+        if in_func and depth == 1 and switch_start is None and ";" in stripped:
+            pending_switch = False
+
+    return results
+
+
+def check_overloaded_function(repo: Path, cache: FileCache) -> list[Finding]:
+    rule = "pj-overloaded-function"
+    files = expand_globs(
+        repo,
+        (
+            "Python/method_*.c",
+            "Python/trace_*.c",
+            "Python/jit*.c",
+            "Python/specialize*.c",
+        ),
+    )
+    findings: list[Finding] = []
+    for rel in files:
+        noqa = cache.noqa(rel)
+        funcs = _analyze_c_functions(cache.code_lines(rel))
+        for fn in funcs:
+            start = int(fn["start"])
+            loc = int(fn["loc"])
+            body_depth = int(fn["max_depth"])
+            depth_line = int(fn["max_depth_line"])
+            sw_ratio = float(fn["switch_ratio"])
+            name = str(fn["name"])
+
+            if is_suppressed(noqa, start, rule) or is_suppressed(noqa, max(1, start - 1), rule):
+                continue
+
+            too_long = loc > _OVERLOAD_MAX_LOC and sw_ratio <= _SWITCH_EXEMPT_RATIO
+            too_deep = body_depth > _OVERLOAD_MAX_DEPTH
+            if not (too_long or too_deep):
+                continue
+
+            reasons: list[str] = []
+            if too_long:
+                reasons.append(f"{loc} LOC (>{_OVERLOAD_MAX_LOC}, switch={sw_ratio:.0%})")
+            if too_deep:
+                reasons.append(f"brace depth {body_depth} (>{_OVERLOAD_MAX_DEPTH} at L{depth_line})")
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=start,
+                    rule=rule,
+                    confidence=0.78,
+                    message=f"`{name}`: {', '.join(reasons)} — apply intent test",
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 7: pj-rop-init-drift
+# ---------------------------------------------------------------------------
+_LAYOUT_HDR_RE = re.compile(r"^\s*layout\s+([A-Za-z_][A-Za-z0-9_]*)\b[^{]*\{")
+_FIELD_DECL_RE = re.compile(
+    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z0-9_<>,\s]+?)\s+(init|mutable|atomic|acquire|shared)\s+c\b"
+)
+_IS_IMMUTABLE_FN_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*_is_immutable)\s*\(")
+_CASE_FIELD_RE = re.compile(r"\bcase\s+(_PyJIT_FIELD_([A-Za-z0-9_]+))\s*:")
+
+
+def _is_scalar_non_owned_non_word_type(type_expr: str) -> bool:
+    """Match _PyJitField_IsImmutable(): is_init && SCALAR && !owned && rep != WORD."""
+    t = type_expr.strip()
+    if t.startswith("Own<") or t.startswith("Inline<") or t.startswith("Array<"):
+        return False
+    if t in ("V", "G", "Maybe<V>"):
+        return False
+    return True
+
+
+def parse_rop_init_immutable_fields(repo: Path, cache: FileCache) -> set[str]:
+    """Return `_PyJIT_FIELD_<Layout>_<field>` names that are init scalar non-owned non-WORD."""
+    rel = "Python/register_ops/lib/layouts.rop"
+    if not (repo / rel).is_file():
+        return set()
+    immutable: set[str] = set()
+    cur_layout: str | None = None
+    brace_depth = 0
+    for line in cache.code_lines(rel):
+        if cur_layout is None:
+            m = _LAYOUT_HDR_RE.match(line)
+            if m:
+                cur_layout = m.group(1)
+                brace_depth = line.count("{") - line.count("}")
+                if brace_depth <= 0:
+                    cur_layout = None
+            continue
+        m = _FIELD_DECL_RE.match(line)
+        if m:
+            fname, ftype, mut = m.group(1), m.group(2), m.group(3)
+            if mut == "init" and _is_scalar_non_owned_non_word_type(ftype):
+                immutable.add(f"_PyJIT_FIELD_{cur_layout}_{fname}")
+        brace_depth += line.count("{") - line.count("}")
+        if brace_depth <= 0:
+            cur_layout = None
+    return immutable
+
+
+def check_rop_init_drift(repo: Path, cache: FileCache) -> list[Finding]:
+    rule = "pj-rop-init-drift"
+    rop_immutable = parse_rop_init_immutable_fields(repo, cache)
+    if not rop_immutable:
+        return []
+
+    files = expand_globs(
+        repo,
+        (
+            "Python/method_*.c",
+            "Python/trace_*.c",
+            "Python/jit*.c",
+            "Python/specialize*.c",
+            "Include/internal/pycore_jit*.h",
+            "Include/internal/pycore_method_jit*.h",
+            "Include/internal/pycore_trace*.h",
+        ),
+    )
+    findings: list[Finding] = []
+    for rel in files:
+        if is_generated_file(rel, cache):
+            continue
+        code_lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        n = len(code_lines)
+        i = 0
+        while i < n:
+            m_fn = _IS_IMMUTABLE_FN_RE.search(code_lines[i])
+            if not m_fn:
+                i += 1
+                continue
+            fn_name = m_fn.group(1)
+            # Find opening `{` of this function (skip declarations ending with `;`)
+            j = i
+            found_body = False
+            while j < min(n, i + 6):
+                if ";" in code_lines[j] and "{" not in code_lines[j]:
+                    break
+                if "{" in code_lines[j]:
+                    found_body = True
+                    break
+                j += 1
+            if not found_body:
+                i += 1
+                continue
+            # Scan function body tracking brace depth
+            depth = 0
+            in_switch = False
+            switch_depth = 0
+            k = j
+            while k < n:
+                line = code_lines[k]
+                if not in_switch and re.search(r"\bswitch\s*\(", line):
+                    in_switch = True
+                    switch_depth = depth
+                for ch in line:
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                if in_switch:
+                    for cm in _CASE_FIELD_RE.finditer(line):
+                        field_sym = cm.group(1)
+                        lineno = k + 1
+                        if field_sym in rop_immutable and not is_suppressed(noqa, lineno, rule):
+                            findings.append(
+                                Finding(
+                                    path=rel,
+                                    line=lineno,
+                                    rule=rule,
+                                    confidence=0.95,
+                                    message=(
+                                        f"`{field_sym}` manually listed in `{fn_name}` switch, "
+                                        f"but already `init` scalar non-owned in layouts.rop "
+                                        f"(_PyJitField_IsImmutable)"
+                                    ),
+                                )
+                            )
+                    if depth <= switch_depth and "}" in line:
+                        in_switch = False
+                k += 1
+                if depth <= 0:
+                    break
+            i = k
+    return findings
+
+
+CHECK_DISPATCH = {
+    "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
+    "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
+    "pj-target-leak": check_target_leak,
+    "pj-missing-fast-path-debug-parity": check_missing_fast_path_debug_parity,
+    "pj-shotgun-op-enum": check_shotgun_op_enum,
+    "pj-overloaded-function": check_overloaded_function,
+    "pj-rop-init-drift": check_rop_init_drift,
+}
+
+
+def run_checks(repo: Path, selected_rules: list[str] | None = None) -> tuple[list[Finding], float]:
+    t0 = time.perf_counter()
+    cache = FileCache(repo)
+    rules = selected_rules if selected_rules else list(ALL_RULES)
+    findings: list[Finding] = []
+    for r in rules:
+        findings.extend(CHECK_DISPATCH[r](repo, cache))
+    findings.sort(key=lambda f: (f.rule, f.path, f.line))
+    elapsed = time.perf_counter() - t0
+    return findings, elapsed
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Fast (<2s) mechanical static lint checks for PyJIT runtime trees."
+    )
+    parser.add_argument(
+        "--repo",
+        default=DEFAULT_REPO,
+        help=f"Path to runtime worktree (default: {DEFAULT_REPO})",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with status 1 if any findings are reported",
+    )
+    parser.add_argument(
+        "--rules",
+        help="Comma-separated subset of rules to run",
+    )
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    if not (repo / "Python").is_dir():
+        print(f"error: runtime repo does not look valid (no Python/ dir): {repo}", file=sys.stderr)
+        return 2
+
+    selected: list[str] | None = None
+    if args.rules:
+        selected = [r.strip() for r in args.rules.split(",") if r.strip()]
+        unknown = [r for r in selected if r not in CHECK_DISPATCH]
+        if unknown:
+            print(f"error: unknown rule(s): {', '.join(unknown)}", file=sys.stderr)
+            return 2
+
+    findings, elapsed = run_checks(repo, selected)
+    by_rule: dict[str, int] = {r: 0 for r in (selected or ALL_RULES)}
+    for f in findings:
+        by_rule[f.rule] = by_rule.get(f.rule, 0) + 1
+
+    if args.json:
+        payload = {
+            "repo": str(repo),
+            "elapsed_ms": round(elapsed * 1000.0, 2),
+            "total": len(findings),
+            "by_rule": by_rule,
+            "findings": [asdict(f) for f in findings],
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        for f in findings:
+            print(f"{f.path}:{f.line}: {f.rule} ({f.confidence:.2f}) {f.message}")
+        summary = ", ".join(f"{k}={v}" for k, v in by_rule.items())
+        print(
+            f"# lint_static: {len(findings)} findings in {elapsed * 1000:.1f} ms "
+            f"[{summary}]",
+            file=sys.stderr,
+        )
+
+    if args.strict and findings:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

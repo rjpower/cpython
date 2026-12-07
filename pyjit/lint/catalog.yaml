@@ -1,0 +1,444 @@
+schema_version: 1
+confidence_floor: 0.75
+shared_prompt: |-
+  # PyJIT lint rules
+
+  Catalog of recurring architectural, cross-tier, and complexity smells in the
+  PyJIT compiler, trace runtime, and backend (`Python/method_*.{c,h}`,
+  `Python/trace_*.{c,h}`, `Python/jit*.{c,h}`, `Python/specialize*.c`,
+  `Python/regcfg*.c`, `Python/register_ops/**/*.rop`,
+  `Include/internal/pycore_{jit,method_jit,trace,rop,ir}*.h`).
+
+  Each rule has a short code (`pj-...`), the condition, why it matters under
+  `pyjit/design/coding-guide.md`, when an exception is acceptable, and a
+  concrete PyJIT bad-pattern example. Rules are *advisory* by default — surface
+  high-signal findings to the author and never invent noise.
+
+  ## Audience
+
+  - **Reviewer / agent**: scan a diff (or a scheduled cleanup audit) and emit
+    findings in the Output Format below. Always run `pyjit/tools/lint_static.py`
+    first so mechanical findings are captured deterministically in <2s.
+  - **Author**: look up the `pj-...` code here (and the corresponding rule in
+    `pyjit/design/coding-guide.md`) to see why the pattern hurts maintainability
+    or performance and when a `/* noqa: pj-... */` exception is appropriate.
+
+  This is not a C syntax/UB checker (use `-Werror` GCC + Clang + asserts CI), a
+  value-API encoding audit (`check_value_api.py`), or a formatter.
+
+  ---
+
+  ## Detector usage
+
+  ### Lanes & composition
+
+  PyJIT runs 3 focused review lanes over non-trivial diffs and during Phase 1
+  ("reflect & analyze") of the recurring 4-phase improvement loop:
+
+  - **`interfaces`** — layer isolation, target neutrality, `#ifdef` hygiene, and
+    typed sentinel/handle boundaries (hunk-scoped + enclosing function/header).
+  - **`meta`** — holistic, whole-diff cross-tier duplication, shotgun op/field
+    enumeration, helper reinvention, asymmetric pairs, and structural redesign
+    opportunities (wide diff scope; runs on diffs > 100 changed lines or full
+    module audits).
+  - **`complexity`** — overloaded functions, duplicated logic blocks, dead or
+    vestigial code, and debug/release fast-path parity (hunk-scoped, guided by
+    `lint_static.py` complexity leads).
+
+  **Intent test over raw thresholds:** Static metrics (LOC, brace depth) are
+  leads, never mechanical verdicts. A cohesive single-purpose dispatch `switch`
+  (e.g., an IR op lowering or verifier switch where >70% of the body is one
+  top-level `switch` with uniform cases) is **exempt** from
+  `pj-overloaded-function`. Conversely, a 180-line function that mixes policy,
+  mutation, and emission is overloaded.
+
+  ### Suppression markers
+
+  A finding on a specific line is suppressed by a trailing comment naming the
+  rule: `/* noqa: pj-<code> */` or `// noqa: pj-<code>`. Only suppress genuine,
+  documented exceptions — never blanket-suppress a file.
+
+  ### Confidence
+
+  Every finding carries a confidence in `[0.00, 1.00]`:
+
+  - `>= 0.90` — exact match to a coding-guide invariant or mechanical detector.
+  - `0.75–0.89` — clear match to the rule's intent with verified surrounding context.
+  - `< 0.75` — **do not emit** (`confidence_floor: 0.75`).
+
+  **Precision over recall.** One false positive erodes trust faster than three
+  missed nits. Empty output is the right output for clean code.
+
+  ### Overlap precedence
+
+  - Raw `_PyJitAsm_Byte(` outside assembler → `pj-raw-x64-outside-asm` (not
+    `pj-target-leak`).
+  - Method-JIT-specific policy/field leaking into `trace_*` / `jit_*` →
+    `pj-consumer-policy-in-shared` (not `pj-target-leak`).
+  - `#ifdef Py_DEBUG` / `Py_REF_DEBUG` skipping a production fast path →
+    `pj-missing-fast-path-debug-parity` (not `pj-ifdef-inline-leak`).
+  - Repeated cluster of `_PyJIT_OP_*` / `_PyJIT_FIELD_*` across >=2 files →
+    `pj-shotgun-op-enum` (not `pj-duplicate-logic-block`).
+  - Identical optimization/lowering re-implemented in both `method_*` and
+    `trace_*` instead of sharing `_PyJit*` → `pj-echo-across-tiers` (not
+    `pj-duplicate-logic-block`).
+
+  ### Output format
+
+  One finding per line:
+
+  ```
+  <path>:<line>: <code> (<confidence>) <message>
+  ```
+
+  - `<path>` — repo-relative, forward slashes.
+  - `<line>` — 1-indexed line number post-change.
+  - `<code>` — `pj-...` code from this catalog.
+  - `<confidence>` — two decimals (`>= 0.75`).
+  - `<message>` — <=200 chars, concrete, states the concern directly.
+
+lanes:
+- name: interfaces
+  prompt: |-
+    # PyJIT lint rules — Interfaces lane
+
+    Target isolation, shared-layer neutrality, raw assembler encapsulation,
+    `#ifdef` boundary hygiene, and typed sentinel/handle safety. Anchored in
+    Rules 1, 4, 6, and 7 of `pyjit/design/coding-guide.md`.
+  include_complexity_leads: false
+  min_diff_lines: 0
+  rules:
+  - pj-target-leak
+  - pj-consumer-policy-in-shared
+  - pj-raw-x64-outside-asm
+  - pj-ifdef-inline-leak
+  - pj-sentinel-overload
+
+- name: meta
+  prompt: |-
+    # PyJIT lint rules — Meta lane
+
+    Holistic, cross-file and cross-tier architectural review. Inspect beyond
+    changed hunks (sibling tier modules, `.rop` definitions, `pycore_jit_*.h`,
+    existing helpers) to catch duplicated tier logic, shotgun op/field switches,
+    reinvented helpers, asymmetric pairs, and places where a cleaner table-driven
+    or `.rop`-generated design replaces hand-written glue.
+  include_complexity_leads: false
+  min_diff_lines: 100
+  rules:
+  - pj-echo-across-tiers
+  - pj-shotgun-op-enum
+  - pj-reinvents-helper
+  - pj-asymmetric-pair
+  - pj-there-must-be-a-better-way
+
+- name: complexity
+  prompt: |-
+    # PyJIT lint rules — Complexity lane
+
+    Function cohesion, duplicated logic blocks, dead/vestigial code, and
+    debug/release fast-path parity. Advisory complexity leads from
+    `pyjit/tools/lint_static.py` point the eye, but always apply the intent test:
+    exempt cohesive single-purpose dispatch `switch` functions (>70% body in one
+    top-level `switch`) and flag genuinely tangled or duplicated logic.
+  include_complexity_leads: true
+  min_diff_lines: 0
+  rules:
+  - pj-overloaded-function
+  - pj-duplicate-logic-block
+  - pj-dead-or-vestigial
+  - pj-missing-fast-path-debug-parity
+
+rules:
+  # ---- Lane: interfaces -----------------------------------------------------
+  pj-target-leak:
+    lane: interfaces
+    static_check: true
+    title: Target-specific register, ABI, or arch assumption in generic compiler file
+    condition: >-
+      Generic compiler or IR module (`Python/method_{jit,plan,ebb,special,
+      tpl_analyze,expand,inline,codegen}.c`, `Python/trace_{expand*,facts,fold,
+      rc,sink,mem,reduce,vframe,alloc,backend,loop,state,verify}.c`, or generic
+      headers) names hardware registers (`RAX`..`R15`), `x64_*` symbols,
+      `__x86_64__`, `endbr64`, `NOP5`, `preserve_none`/`SysV`, or hardcoded
+      machine patch-slide byte widths.
+    why_bad: >-
+      Breaks the 3-layer hardware-agnostic IR/backend contract (Coding Guide
+      Rule 1), coupling generic optimization and allocation passes to x86-64
+      encodings and ABI details.
+    acceptable_when: >-
+      Code lives inside an explicitly target-named file (`*_x64*.{c,h}`,
+      `jit_unwind.c`, `jit_asm.c`) or queries target traits through
+      `_PyJitTarget_*` / `_PyTraceTarget_*` in `pycore_jit_target.h`.
+    bad_example: |-
+      // Python/method_codegen.c (generic driver)
+      if (reg == R12 || reg == R13) { /* pinned tstate/frame */ }
+
+  pj-consumer-policy-in-shared:
+    lane: interfaces
+    static_check: true
+    title: Method-JIT consumer policy or state leaked into shared trace/jit layer
+    condition: >-
+      Shared runtime/IR/backend files (`Python/trace_*.c`, `Python/jit_*.c`,
+      `Include/internal/pycore_jit_target.h`) reference Method-JIT-only types,
+      flags, or fields (`_PyMethodJit_*`, `->method_jit`, `tpl_off`) instead of
+      parameterizing via clean backend traits or callbacks.
+    why_bad: >-
+      Inverts the dependency graph between the shared `_PyJitIR`/`_PyJitAsm`
+      layer and its Method-JIT consumer, causing cross-tier coupling and
+      unintended behavior changes in Trace-JIT paths (Coding Guide Rule 7).
+    acceptable_when: >-
+      Top-level tier coordinator `Python/jit.c` orchestrates transitions between
+      interpreter, Method JIT, and Trace JIT, or an arch-specific Method-JIT
+      file (`Python/method_x64.c`) calls shared `_PyJitAsm` helpers.
+    bad_example: |-
+      // Python/trace_x64_lower.c (shared lowering)
+      if (c->method_jit) { emit_mj_special_path(c, ins->tpl_off); }
+
+  pj-raw-x64-outside-asm:
+    lane: interfaces
+    static_check: true
+    title: Raw x86-64 opcode byte emission outside the assembler layer
+    condition: >-
+      Calls to `_PyJitAsm_Byte(` (or raw machine opcode hex sequences like
+      `0xE9`, `0xF7`, `0x48`) appear outside `Python/jit_x64_asm.h` and
+      `Python/jit_asm.c`.
+    why_bad: >-
+      Bypasses typed assembler helpers that maintain `written_gpr`, scratch
+      cache invalidation, and lockstep DWARF CFI tracking (Coding Guide Rule 1).
+    acceptable_when: >-
+      Inside `Python/jit_x64_asm.h` or `Python/jit_asm.c`, which own raw
+      instruction encoding.
+    bad_example: |-
+      // Python/method_x64.c
+      _PyJitAsm_Byte(a, 0xE9);  // bypasses x64_jmp_rel32()
+
+  pj-ifdef-inline-leak:
+    lane: interfaces
+    static_check: false
+    title: Inline #ifdef sprinkled inside algorithmic function body
+    condition: >-
+      Algorithmic compiler/runtime logic embeds `#ifdef Py_HONESTY_SCOPES`,
+      `#ifdef Py_STATS`, `#ifdef Py_DEBUG`, `#ifndef NDEBUG`, or dead platform
+      guards (`!defined(Py_GIL_DISABLED)`, `SIZEOF_VOID_P == 8`,
+      `PY_LITTLE_ENDIAN`) inline instead of isolating them behind header-level
+      `static inline` no-op stubs or top-of-TU feature gates.
+    why_bad: >-
+      Fragments control flow, creates build-matrix-only warnings/bugs, and
+      obscures the hot algorithmic path (Coding Guide Rule 4).
+    acceptable_when: >-
+      Top-of-TU `#ifdef _PY_JIT_SUPPORTED` guards, genuinely hot codegen/ABI
+      layout choices that cannot constant-fold, or debug-only `assert()` /
+      invariant verification helpers wrapped in a single macro/stub.
+    bad_example: |-
+      #ifdef Py_HONESTY_SCOPES
+          if (honesty_enabled) { record_scope(tstate, code); }
+      #endif
+
+  pj-sentinel-overload:
+    lane: interfaces
+    static_check: false
+    title: Overloaded integer/ref sentinel namespace or magic threshold literal
+    condition: >-
+      A bare integer (`uint16_t _PyJitRef`, `int`, `uint32_t`) is overloaded
+      with ad-hoc magic sentinel values (`0xF000`, `-2`, `t_side == 40`, `0`
+      meaning both "slot 0" and "absent") without a named enum/constant,
+      disjoint `static_assert`, or typed wrapper struct.
+    why_bad: >-
+      Allows silent cross-namespace corruption (e.g., passing a virtual-frame
+      marker or recipe sentinel where a real SSA ref is expected) instead of
+      failing at compile time or immediately on assertion (Coding Guide Rules 5 & 6).
+    acceptable_when: >-
+      Named sentinel ranges with explicit `static_assert` disjointness checks
+      (e.g., `_PyJIT_REF_RECIPE_BASE` / `_PyJIT_REF_VFRAME_BASE` in
+      `pycore_jit_ir.h`) and dedicated discriminator helpers.
+    bad_example: |-
+      if (ref >= 0xFF00) { ... }  // conflates recipe, vframe, and NO_REF
+
+  # ---- Lane: meta -----------------------------------------------------------
+  pj-echo-across-tiers:
+    lane: meta
+    static_check: false
+    title: Same optimization, predicate, or lowering echoed across Method and Trace tiers
+    condition: >-
+      A diff implements substantially identical IR folding, fact derivation,
+      immortality/immutability predicate, or lowering logic separately in
+      `Python/method_*.c` and `Python/trace_*.c` instead of sharing one
+      `_PyJit*` / `.rop`-generated helper.
+    why_bad: >-
+      Creates silent tier divergence where fixes or new ops land in one JIT
+      tier and rot in the other; doubles maintenance surface across Stages 7+.
+    acceptable_when: >-
+      Semantics genuinely differ between linear traces and flat-CFG methods
+      (e.g., trace loop-peel invariance vs CFG multi-predecessor EBB state) and
+      the shared core is already factored out.
+    bad_example: |-
+      // Duplicating _PyJitField_IsImmutable() or type-fact checks separately
+      // in method_ebb.c and trace_mem.c instead of sharing pycore_jit_ir.h.
+
+  pj-shotgun-op-enum:
+    lane: meta
+    static_check: true
+    title: Shotgun _PyJIT_OP_* / _PyJIT_FIELD_* switch clusters repeated across files
+    condition: >-
+      The same cluster of >=3 distinct `_PyJIT_OP_*` or `_PyJIT_FIELD_*`
+      literals appears within an 8-line window across >=2 files, or a C
+      `*_is_immutable` switch manually enumerates `init` scalar non-owned
+      fields already declared in `Python/register_ops/lib/layouts.rop`
+      (mechanical companion `pj-rop-init-drift`).
+    why_bad: >-
+      Every new IR op or layout field requires shotgun edits across multiple C
+      files instead of reading one generated aspect table (`_PyJit_Ops[op]`,
+      `_PyJit_Fields[field]`, `_PyJitOp_*`, `_PyJitField_IsImmutable`).
+    acceptable_when: >-
+      Distinct semantic dispatch tables that truly map each op to different
+      behavior (e.g., machine lowering in `trace_x64_lower.c` vs IR printer in
+      `trace_ir.c`) where an aspect bit would not collapse the logic.
+    bad_example: |-
+      // Hand-listing Frame_globals, Frame_executable, Type_basicsize, Tuple_size
+      // in ebb_field_is_immutable() even though _PyJitField_IsImmutable() covers them.
+
+  pj-reinvents-helper:
+    lane: meta
+    static_check: false
+    title: Reinventing an existing PyJIT IR, memory, config, log, or layout helper
+    condition: >-
+      New code manually writes env/xoption parsing (`getenv`/`_Py_get_xoption`),
+      ad-hoc `fprintf(stderr, ...)` + `char buf[256]` formatting, manual
+      `PyTypeObject` / `_PyInterpreterFrame` offset arithmetic, or bespoke
+      bit-set/zone/mem-access checks that already exist in `jit_config.c`,
+      `jit_log.c` (`JIT_LOG`), `pycore_jit_ir.h` (`_PyJitIR_MemAccess`), or
+      `pycore_jit_ops.h`.
+    why_bad: >-
+      Fragmented helpers miss subinterpreter safety, `PyErr` preservation,
+      generated layout checks, and alias-class updates (Coding Guide Rules 2, 3, 6).
+    acceptable_when: >-
+      The existing helper cannot meet a verified hot-path constraint (documented
+      with a brief comment explaining why).
+    bad_example: |-
+      const char *v = getenv("PYTHON_MY_FLAG");
+      if (v) fprintf(stderr, "compiling %s\n", PyUnicode_AsUTF8(code->co_qualname));
+
+  pj-asymmetric-pair:
+    lane: meta
+    static_check: false
+    title: Asymmetric update across coupled compiler/runtime pairs
+    condition: >-
+      A change updates one half of an invariant pair without its counterpart:
+      e.g., adding an IR op without updating verifier/effects/lowerer, patching
+      a jump/gate without its unpatch path, pushing stack without matching CFI
+      row, updating `own.Dup` elision without checking exit/materialization
+      ownership, or changing opcode numbering without `PYC_MAGIC_NUMBER`.
+    why_bad: >-
+      Asymmetric pairs pass shallow smoke tests and blow up only on cold exits,
+      stack unwinding, refcount audits (`asserts`/`debug`), or invalidation.
+    acceptable_when: >-
+      The counterpart is provably unaffected (e.g., read-only query path) and
+      covered by an assertion or test.
+    bad_example: |-
+      // Adding a new direct exit patch site in method_x64.c without registering
+      // its unpatch / unit-reclaim handler on invalidation.
+
+  pj-there-must-be-a-better-way:
+    lane: meta
+    static_check: false
+    title: Structural complexity signaling a missing abstraction or .rop declaration
+    condition: >-
+      A large diff (>=100 lines) piles on special-case flags, multi-file plumb-
+      through parameters, or hand-coded C glue for something that belongs in a
+      `.rop` declaration, an IR op aspect, a single-owner policy struct, or a
+      first-class IR instruction.
+    why_bad: >-
+      Accretes accidental complexity across stages; the right representation
+      eliminates whole classes of bugs and codegen overhead at once.
+    acceptable_when: >-
+      A bounded, well-scoped tactical fix where a broader refactor is tracked
+      explicitly for the next cleanup pass. Phrase findings as a concise design
+      question when confidence is 0.75–0.85.
+    bad_example: |-
+      // Threading 4 boolean flags across method_expand -> method_inline ->
+      // method_codegen to special-case one C-call shape instead of declaring
+      // a canonical .rop extern or IR op aspect.
+
+  # ---- Lane: complexity -----------------------------------------------------
+  pj-overloaded-function:
+    lane: complexity
+    static_check: true
+    title: Overloaded C function mixing multiple responsibilities or excessive nesting
+    condition: >-
+      A C function exceeds 250 LOC (excluding functions whose body is >70% a
+      single cohesive top-level `switch` dispatch) OR has brace nesting depth
+      >6, AND mixes distinct phases/responsibilities (e.g., policy selection +
+      IR rewriting + code emission) rather than executing one cohesive dispatch.
+    why_bad: >-
+      Deeply nested multi-responsibility functions hide ownership/exit edge
+      cases, make diffs hard to audit, and resist targeted unit testing.
+    acceptable_when: >-
+      Cohesive single-purpose dispatch `switch` functions (>70% of body in one
+      top-level `switch`), generated `generated_*.h` files, or a straight-line
+      state machine whose phases are cleanly factored into static helpers.
+    bad_example: |-
+      // A 400-line function combining eligibility checks, inline-frame layout,
+      // recipe flushing, and fallback emission at brace depth 8.
+
+  pj-duplicate-logic-block:
+    lane: complexity
+    static_check: false
+    title: Copy-pasted multi-line logic block within a file or sibling module
+    condition: >-
+      Two or more non-trivial code blocks (>=10 lines of logic, e.g., guard
+      emission, slot-liveness scan, exit-home packing, or feedback validation)
+      are duplicated with minor variable renames instead of extracting a small
+      shared static or `*_internal.h` helper.
+    why_bad: >-
+      Bug fixes applied to one copy silently miss the twin; bloats compiler
+      code and obscures subtle intentional differences.
+    acceptable_when: >-
+      Short (<10-line) straight-line boilerplate where extracting a helper
+      would add more indirection than clarity, or hot-path template macros
+      intentionally specialized for compile-time constants.
+    bad_example: |-
+      // Copying the 25-line Call.Exact frame-binding sequence into Call.PolyExact
+      // with only the target function pointer expression changed.
+
+  pj-dead-or-vestigial:
+    lane: complexity
+    static_check: false
+    title: Dead code, vestigial milestone tags, forwarding stubs, or raw .c externs
+    condition: >-
+      Unreachable branches, unused parameters/helpers/fields left behind after
+      a refactor, milestone codes in identifiers (`M8`, `P8A`, `tj95`),
+      fake-public forwarding wrappers (`_PyMethodJit_Be*`), `#define` alias
+      tables across internal TUs, or raw `extern` function declarations inside
+      `.c` files instead of private headers.
+    why_bad: >-
+      Confuses readers about active contracts, bloats headers/symbol tables,
+      and violates Coding Guide Rule 7.
+    acceptable_when: >-
+      Historical comments in docs/commit logs (never production identifiers) or
+      C standard/platform symbols mandated outside headers.
+    bad_example: |-
+      // Python/method_codegen.c
+      extern int _PyMethodJit_OldM8Fallback(MJState *s);  // raw extern + M8 tag
+
+  pj-missing-fast-path-debug-parity:
+    lane: complexity
+    static_check: true
+    title: Production JIT fast path disabled or bypassed under Py_DEBUG / Py_REF_DEBUG
+    condition: >-
+      A `#ifdef Py_DEBUG` or `#ifdef Py_REF_DEBUG` block inside
+      `Python/{method,trace,jit}_*.c` contains `return 0;` or `Py_UNREACHABLE`,
+      disabling a production JIT fast path or optimization under debug/assert
+      builds instead of executing the same codegen with extra debug checks.
+    why_bad: >-
+      Hides real bugs in hot production codegen from `asserts` and `debug` CI
+      (Coding Guide Rule 4). Debug/assert builds must exercise the exact same
+      fast paths as release builds.
+    acceptable_when: >-
+      A debug-only diagnostic helper or refcount-invariant check that returns
+      early only inside a debug-only verification function (suppress with
+      `/* noqa: pj-missing-fast-path-debug-parity */`).
+    bad_example: |-
+      #ifdef Py_DEBUG
+          return 0;  /* skip direct dispatch in debug builds */
+      #endif

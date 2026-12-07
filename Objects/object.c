@@ -1029,6 +1029,8 @@ _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization)
     for (Py_ssize_t i = 0; i < _PY_INLINE_INST_NUM_BUCKETS; i++) {
         clear_freelist(&freelists->inline_instances[i], is_finalization, PyObject_Free);
     }
+    clear_freelist(&freelists->ascii_48, is_finalization, PyObject_Free);
+    clear_freelist(&freelists->ascii_64, is_finalization, PyObject_Free);
 }
 
 /*

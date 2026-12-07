@@ -2829,6 +2829,23 @@ class StringModuleTest(unittest.TestCase):
         o.name2 = 4
         self.assertEqual(list(o.__dict__), [name, name2])
 
+    def test_short_ascii_freelist_lifecycle(self):
+        import gc
+
+        # Churn both 48B (len 1..15) and 64B (len 16..31) compact ASCII buckets
+        for length in (2, 7, 15, 16, 24, 31, 32):
+            prefix = "a" * (length - 1)
+            for i in range(100):
+                s = prefix + chr(ord("a") + (i % 26))
+                self.assertEqual(len(s), length)
+                self.assertTrue(s.isascii())
+                self.assertEqual(s[-1], chr(ord("a") + (i % 26)))
+        # Ensure formatted/joined/resized short strings work across GC clear
+        gc.collect()
+        for n in range(1, 35):
+            s = f"{'x' * n}"
+            self.assertEqual(len(s), n)
+
 
 if __name__ == "__main__":
     unittest.main()

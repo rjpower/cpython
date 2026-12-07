@@ -52,6 +52,7 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 #include "pycore_critical_section.h" // Py_*_CRITICAL_SECTION_SEQUENCE_FAST
 #include "pycore_dict.h"          // _PyDict_NextBorrowed()
 #include "pycore_format.h"        // F_LJUST
+#include "pycore_freelist.h"      // _PyFreeList_PopMem(), _PyFreeList_Free()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_interp.h"        // PyInterpreterState.fs_codec
 #include "pycore_long.h"          // _PyLong_FormatWriter()
@@ -170,6 +171,19 @@ static inline void PyUnicode_SET_UTF8_LENGTH(PyObject *op, Py_ssize_t length)
     (_PyASCIIObject_CAST(op)->hash)
 
 #ifdef _Py_COMPACT_ASCII_OBJECT
+#ifndef Py_GIL_DISABLED
+/* 2-bit allocation size class stored in ob_flags bits 6..7 (unused on str)
+ * for short compact ASCII strings allocated as fixed 48B (len 1..15) or
+ * 64B (len 16..31) blocks and recycled via interpreter freelists. */
+#define _Py_UNICODE_FL_MASK ((uint16_t)(0x3u << 6))
+#define _Py_UNICODE_FL_48   ((uint16_t)(1u << 6))
+#define _Py_UNICODE_FL_64   ((uint16_t)(2u << 6))
+static_assert(sizeof(PyASCIIObject) + 15 + 1 <= 48,
+              "PyASCIIObject + 15 chars + NUL must fit in 48B freelist");
+static_assert(sizeof(PyASCIIObject) + 31 + 1 <= 64,
+              "PyASCIIObject + 31 chars + NUL must fit in 64B freelist");
+#endif
+
 static inline void
 unicode_init_state(PyObject *op, unsigned int kind, unsigned int compact,
                    unsigned int ascii)
@@ -1211,7 +1225,11 @@ _PyUnicode_ResizeCompact(PyObject *unicode, Py_ssize_t length)
     }
     unicode = new_unicode;
     _Py_NewReferenceNoTotal(unicode);
-#ifdef _Py_COMPACT_ASCII_OBJECT
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
+    /* PyObject_Realloc changed the allocation to exact new_size; clear any
+     * fixed-size freelist tag so unicode_dealloc frees it directly. */
+    unicode->ob_flags = (uint16_t)(saved_flags & ~_Py_UNICODE_FL_MASK);
+#elif defined(_Py_COMPACT_ASCII_OBJECT)
     unicode->ob_flags = saved_flags;
 #endif
 
@@ -1374,6 +1392,45 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
     if (size == 0) {
         return _PyUnicode_GetEmpty();
     }
+
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
+    if (maxchar < 128 && (size_t)(size - 1) < 31) {
+        struct _Py_freelists *freelists = _Py_freelists_GET();
+        uint16_t fl_tag;
+        PyObject *short_obj;
+        if (size <= 15) {
+            fl_tag = _Py_UNICODE_FL_48;
+            short_obj = (PyObject *)_PyFreeList_PopMem(&freelists->ascii_48);
+            if (short_obj == NULL) {
+                short_obj = (PyObject *)PyObject_Malloc(48);
+                if (short_obj == NULL) {
+                    return PyErr_NoMemory();
+                }
+            }
+        }
+        else {
+            fl_tag = _Py_UNICODE_FL_64;
+            short_obj = (PyObject *)_PyFreeList_PopMem(&freelists->ascii_64);
+            if (short_obj == NULL) {
+                short_obj = (PyObject *)PyObject_Malloc(64);
+                if (short_obj == NULL) {
+                    return PyErr_NoMemory();
+                }
+            }
+        }
+        _PyObject_InitKnownGC(short_obj, &PyUnicode_Type, false);
+        _PyUnicode_LENGTH(short_obj) = size;
+        _PyUnicode_HASH(short_obj) = -1;
+        unicode_init_state(short_obj, PyUnicode_1BYTE_KIND, 1, 1);
+        short_obj->ob_flags |= fl_tag;
+        ((char *)(((PyASCIIObject *)short_obj) + 1))[size] = 0;
+#ifdef Py_DEBUG
+        unicode_fill_invalid(short_obj, 0);
+#endif
+        assert(_PyUnicode_CheckConsistency(short_obj, 0));
+        return short_obj;
+    }
+#endif
 
     PyObject *obj;
     PyCompactUnicodeObject *unicode;
@@ -1814,6 +1871,19 @@ unicode_dealloc(PyObject *unicode)
         PyMem_Free(_PyUnicode_DATA_ANY(unicode));
     }
 
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
+    uint16_t fl_tag = unicode->ob_flags & _Py_UNICODE_FL_MASK;
+    if (fl_tag != 0 && PyUnicode_CheckExact(unicode)) {
+        assert(PyUnicode_IS_COMPACT_ASCII(unicode));
+        assert(Py_TYPE(unicode)->tp_free == PyObject_Free);
+        struct _Py_freelists *freelists = _Py_freelists_GET();
+        struct _Py_freelist *fl = (fl_tag == _Py_UNICODE_FL_48)
+            ? &freelists->ascii_48
+            : &freelists->ascii_64;
+        _PyFreeList_Free(fl, unicode, Py_ascii_short_MAXFREELIST, PyObject_Free);
+        return;
+    }
+#endif
     Py_TYPE(unicode)->tp_free(unicode);
 }
 

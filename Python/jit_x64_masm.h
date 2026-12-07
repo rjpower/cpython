@@ -42,6 +42,14 @@ extern void _PyJitX64_EmitPrologue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
                                    uint32_t frame_size, int npushes,
                                    int remember_entry_cfi, int force_imm32);
 
+/* Establish body-frame DWARF CFI at offset 0 of a split cold FDE (no machine
+ * bytes emitted): optional CFI_REMEMBER of CIE initial rule, saved GPR
+ * offsets, and CFA = rsp + above + frame_size. */
+extern void _PyJitX64_EmitBodyFrameCfi(_PyJitAsm *a,
+                                       const _PyTraceAbi *entry_abi,
+                                       uint32_t frame_size, int npushes,
+                                       int remember_entry_cfi);
+
 /* Unified epilogue: CFI_REMEMBER, frame pop, and callee-saved GPR pops with
  * lockstep CFI.  Pair with _PyJitX64_EmitEpilogueCfiRestore() after the
  * terminating ret/jmp when more code on the full frame follows. */

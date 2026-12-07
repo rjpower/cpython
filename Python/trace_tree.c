@@ -16,7 +16,7 @@
 size_t
 _PyTrace_OwnCodeBytes(const _PyCompiledTrace *ct)
 {
-    size_t bytes = ct->code.size;
+    size_t bytes = ct->code.size + ct->cold_code.size;
     for (uint32_t e = 0; e < ct->nexits; e++) {
         bytes += ct->exits[e].fast_link.size;
     }

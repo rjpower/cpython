@@ -2688,63 +2688,63 @@ class TestUnwind(unittest.TestCase):
         # The unit lives as long as the function's code, which the caller keeps
         return function, _testinternalcapi.jit_unit(function.__code__)
 
-    def parse_frame(self, frame, frame_offset):
+    def parse_frame(self, frame, code_start, code_size):
         """Check the CIE and the FDE's header; returns the FDE's CFI program"""
         def u32(offset):
             return int.from_bytes(frame[offset:offset + 4], "little")
+        def u64(offset):
+            return int.from_bytes(frame[offset:offset + 8], "little")
         cie_size = u32(0)
         cie = frame[4:4 + cie_size]
         self.assertEqual(cie[:4], bytes(4))                  # a CIE
         # version 1, "zR"; code alignment 1, data alignment -8, return
-        # address column 16, one byte of augmentation data (pc-relative,
-        # signed 32 bits); at entry CFA = rsp + 8 and the return address is
-        # at CFA - 8
+        # address column 16, one byte of augmentation data (DW_EH_PE_absptr = 0,
+        # absolute 64-bit pointers for heap-resident .eh_frame); at entry
+        # CFA = rsp + 8 and the return address is at CFA - 8
         self.assertEqual(cie[4:17], b"\x01zR\x00" + bytes(
-            [1, 0x78, self.RIP, 1, 0x1B, 0x0C, self.RSP, 8, 0x80 | self.RIP]))
+            [1, 0x78, self.RIP, 1, 0x00, 0x0C, self.RSP, 8, 0x80 | self.RIP]))
         self.assertEqual(cie[17], 1)
         fde_start = 4 + cie_size
         fde_size = u32(fde_start)
         # The CIE pointer counts back from its own field to the CIE
         self.assertEqual(u32(fde_start + 4), fde_start + 4)
-        # The pc is relative to its own field: the code is frame_offset
-        # bytes before the frame's start
         pc_field = fde_start + 8
-        pc = int.from_bytes(frame[pc_field:pc_field + 4], "little", signed=True)
-        self.assertEqual(pc_field + pc, -frame_offset)
-        self.assertEqual(u32(pc_field + 4), frame_offset)    # the code's range
-        self.assertEqual(frame[pc_field + 8], 0)             # no augmentation data
+        self.assertEqual(u64(pc_field), code_start)          # absolute start
+        self.assertEqual(u64(pc_field + 8), code_size)       # code's range
+        self.assertEqual(frame[pc_field + 16], 0)            # no augmentation data
         self.assertEqual(frame[fde_start + 4 + fde_size:], bytes(4))   # the end
-        return frame[pc_field + 9:fde_start + 4 + fde_size]
+        return frame[pc_field + 17:fde_start + 4 + fde_size]
 
     def test_rows_follow_the_copies(self):
-        """A unit has no frame of its own: its rows are its copies' own,
-        each starting from the CIE's rule, which is the rule at every head
-        word's entry."""
+        """A unit has separate hot and cold FDEs in heap .eh_frame whose CFI
+        rows start from the CIE's rule at every head word's entry."""
         function, unit = self.unit_of("""
             def f(n, total=0):
                 for i in range(n):
                     total += i
                 return total
         """)
-        start, size = unit["ranges"][0]
-        program = self.parse_frame(unit["eh_frame"], size)
+        hot_start, hot_size = unit["ranges"][0]
+        cold_start, cold_size = unit["ranges"][1]
         entry = (self.RSP, 8, {self.RIP: -8})
-        rows = cfi_rows(program, entry)
+        hot_rows = cfi_rows(self.parse_frame(unit["eh_frame"], hot_start, hot_size), entry)
+        cold_rows = cfi_rows(self.parse_frame(unit["eh_frame_cold"], cold_start, cold_size), entry)
 
-        def rule_at(pc):
+        def rule_at(rows, pc):
             return [rule for at, rule in rows if at <= pc][-1]
 
         self.assertTrue(unit["entries"])
         for index, offset in unit["entries"].items():
-            self.assertEqual(rule_at(offset), entry, index)
-        # The copies run on the driver's frame, as the arms do: the CFA is
-        # the stack pointer's, the return address the driver's, and the
-        # stack adjustments of the copies are stated
-        for at, (reg, offset, saved) in rows:
-            self.assertEqual(reg, self.RSP, at)
-            self.assertGreaterEqual(offset, 8, at)
-            self.assertEqual(saved.get(self.RIP), -8, at)
-        self.assertTrue(any(offset > 8 for _, (_, offset, _) in rows))
+            if offset < unit["hot_bytes"]:
+                self.assertEqual(rule_at(hot_rows, offset), entry, index)
+            else:
+                self.assertEqual(rule_at(cold_rows, offset - unit["hot_bytes"]), entry, index)
+        for rows in (hot_rows, cold_rows):
+            for at, (reg, offset, saved) in rows:
+                self.assertEqual(reg, self.RSP, at)
+                self.assertGreaterEqual(offset, 8, at)
+                self.assertEqual(saved.get(self.RIP), -8, at)
+        self.assertTrue(any(offset > 8 for _, (_, offset, _) in hot_rows))
 
     def test_backtrace_walks_through_units(self):
         """backtrace(), which has no frame pointers to follow, finds the

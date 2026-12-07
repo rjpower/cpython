@@ -40,6 +40,19 @@ put_u32(_PyJitUnwind *u, uint32_t x)
     u->p += sizeof(x);
 }
 
+#ifdef _PY_JIT_SUPPORTED
+static void
+put_u64(_PyJitUnwind *u, uint64_t x)
+{
+    if (u->overflow || (u->end != NULL && (size_t)(u->end - u->p) < sizeof(x))) {
+        u->overflow = 1;
+        return;
+    }
+    memcpy(u->p, &x, sizeof(x));
+    u->p += sizeof(x);
+}
+#endif
+
 /* ULEB128: seven bits at a time, low first, with the continuation bit set
  * on all but the last byte. */
 static void
@@ -239,15 +252,71 @@ _PyJitUnwind_Terminate(_PyJitUnwind *u)
     return u->overflow ? 0 : (size_t)(u->p - u->start);
 }
 
-size_t
-_PyJitUnwind_WriteStandardFrame(const _PyJitAsm *a, uint8_t *buffer,
-                                size_t buffer_size, size_t code_size)
+/* Begin a CIE+FDE using DW_EH_PE_absptr so the .eh_frame can live in heap
+ * memory arbitrarily far from the JIT code reservation. */
+static void
+unwind_begin_abs(_PyJitUnwind *u, uint8_t *buffer, size_t buffer_size,
+                 const uint8_t *code_start, size_t code_size)
+{
+    u->start = u->p = buffer;
+    u->end = buffer + buffer_size;
+    u->fde = NULL;
+    u->overflow = 0;
+
+    /* The CIE */
+    uint8_t *cie = u->p;
+    put_u32(u, 0);                          // length, set below
+    put_u32(u, 0);                          // CIE id
+    put_u8(u, 1);                           // version
+    put_u8(u, 'z');                         // augmentation "zR": data follows
+    put_u8(u, 'R');                         // and holds the FDE pointer encoding
+    put_u8(u, 0);
+#ifdef __x86_64__
+    put_uleb128(u, 1);                      // code alignment factor
+#else
+    put_uleb128(u, 4);                      // one instruction
+#endif
+    put_sleb128(u, -(int32_t)sizeof(uintptr_t));    // data alignment factor
+    put_u8(u, DWRF_REG_RA);                 // return address column
+    put_uleb128(u, 1);                      // augmentation data length
+    put_u8(u, DWRF_EH_PE_absptr);           // absolute pointer encoding (8B)
+    /* The rules at a function's first instruction */
+    put_u8(u, DWRF_CFA_def_cfa);
+    put_uleb128(u, DWRF_REG_SP);
+#ifdef __x86_64__
+    put_uleb128(u, sizeof(uintptr_t));      // CFA = rsp + 8, over the return address
+    put_u8(u, DWRF_CFA_offset | DWRF_REG_RA);
+    put_uleb128(u, 1);                      // at CFA - 8
+#else
+    put_uleb128(u, 0);                      // the return address is in the link register
+#endif
+    pad(u);
+    close_entry(u, cie);
+
+    /* The FDE */
+    u->fde = u->p;
+    put_u32(u, 0);                          // length, set by End
+    put_u32(u, (uint32_t)(u->p - cie));     // back to the CIE
+    put_u64(u, (uint64_t)(uintptr_t)code_start);
+    put_u64(u, (uint64_t)code_size);
+    put_uleb128(u, 0);                      // augmentation data length
+}
+
+/* Write an unteminated CIE+FDE (multiple of 8 bytes) for one section (hot or
+ * cold).  Returns bytes written (excluding any terminator), or 0 on overflow. */
+static size_t
+write_section_frame(const _PyJitAsm *a, int is_cold,
+                    const uint8_t *code_start, size_t code_size,
+                    uint8_t *buffer, size_t buffer_size)
 {
     _PyJitUnwind u;
-    _PyJitUnwind_Begin(&u, buffer, buffer_size, code_size);
+    unwind_begin_abs(&u, buffer, buffer_size, code_start, code_size);
     uint32_t at = 0;
     for (int i = 0; i < a->ncfi; i++) {
         const _PyJitCfiRow *row = &a->cfi[i];
+        if (row->is_cold != is_cold) {
+            continue;
+        }
         assert(row->at >= at);
         _PyJitUnwind_Advance(&u, row->at - at);
         at = row->at;
@@ -271,8 +340,84 @@ _PyJitUnwind_WriteStandardFrame(const _PyJitAsm *a, uint8_t *buffer,
                 break;
         }
     }
-    _PyJitUnwind_End(&u);
-    return _PyJitUnwind_Terminate(&u);
+    return _PyJitUnwind_End(&u);
+}
+
+int
+_PyJitUnwind_Build(const _PyJitAsm *a, const _PyJitCode *hot_code,
+                   const _PyJitCode *cold_code, _PyJitUnwindEntry *entry)
+{
+    *entry = (_PyJitUnwindEntry){0};
+    int has_hot = hot_code != NULL && hot_code->start != NULL && hot_code->size > 0;
+    int has_cold = cold_code != NULL && cold_code->start != NULL && cold_code->size > 0;
+    if (!has_hot && !has_cold) {
+        return 0;
+    }
+
+    size_t eh_bound = 512 + (size_t)a->ncfi * 16;
+    uint8_t *buf = PyMem_RawMalloc(eh_bound);
+    if (buf == NULL) {
+        return -1;
+    }
+
+    size_t pos = 0;
+    size_t hot_off = 0, hot_sz = 0;
+    size_t cold_off = 0, cold_sz = 0;
+
+    if (has_hot) {
+        hot_off = pos;
+        hot_sz = write_section_frame(a, 0, hot_code->start, hot_code->size,
+                                     buf + pos, eh_bound - pos);
+        if (hot_sz == 0 || pos + hot_sz + 8 > eh_bound) {
+            assert(0 && "JIT hot unwind frame buffer overflow");
+            PyMem_RawFree(buf);
+            return -1;
+        }
+        pos += hot_sz;
+        /* 4-byte zero terminator for libgcc; if cold follows, pad 8 bytes so
+         * the cold CIE starts 8-byte aligned. */
+        size_t term_pad = has_cold ? 8 : 4;
+        memset(buf + pos, 0, term_pad);
+        pos += term_pad;
+    }
+
+    if (has_cold) {
+        cold_off = pos;
+        cold_sz = write_section_frame(a, 1, cold_code->start, cold_code->size,
+                                      buf + pos, eh_bound - pos);
+        if (cold_sz == 0 || pos + cold_sz + 4 > eh_bound) {
+            assert(0 && "JIT cold unwind frame buffer overflow");
+            PyMem_RawFree(buf);
+            return -1;
+        }
+        pos += cold_sz;
+        memset(buf + pos, 0, 4);
+        pos += 4;
+    }
+
+    uint8_t *shrunk = PyMem_RawRealloc(buf, pos);
+    if (shrunk != NULL) {
+        buf = shrunk;
+    }
+    entry->eh_frame = buf;
+    if (has_hot) {
+        entry->eh_frame_hot = buf + hot_off;
+        entry->eh_frame_hot_size = hot_sz;
+    }
+    if (has_cold) {
+        entry->eh_frame_cold = buf + cold_off;
+        entry->eh_frame_cold_size = cold_sz;
+    }
+    return 0;
+}
+
+void
+_PyJitUnwind_FreeBuf(_PyJitUnwindEntry *entry)
+{
+    if (entry != NULL) {
+        PyMem_RawFree(entry->eh_frame);
+        *entry = (_PyJitUnwindEntry){0};
+    }
 }
 
 /* gdb's JIT interface: gdb sets a breakpoint in __jit_debug_register_code()
@@ -322,25 +467,51 @@ gdb_announce(struct jit_code_entry *entry, uint32_t action)
     __jit_debug_descriptor.relevant_entry = NULL;
 }
 
-/* An ELF image for gdb of one unit: .text, which is the code in this
- * process's memory (no bytes in the image), one function symbol, and the
- * unit's .eh_frame, which gdb unwinds with.  The FDE addresses the code
- * pc-relative, so .eh_frame is declared at the address it has in the code
- * block.  Returns the entry, or NULL if there is no memory. */
+/* An ELF image for gdb of one unit: .text (and optional .text.cold), which
+ * describe the code in this process's memory (SHT_NOBITS), function symbols,
+ * and the unit's .eh_frame (using DW_EH_PE_absptr so FDE addresses are
+ * position-independent).  Returns the entry, or NULL if there is no memory. */
 static struct jit_code_entry *
-gdb_register(const uint8_t *code, size_t frame_offset, size_t frame_size,
-             const char *name)
+gdb_register(const _PyJitCode *hot_code, const _PyJitCode *cold_code,
+             const _PyJitUnwindEntry *unwind, const char *name)
 {
-    enum {SH_NULL, SH_TEXT, SH_EH_FRAME, SH_SHSTRTAB, SH_STRTAB, SH_SYMTAB, SH_NUM};
+    int has_hot = hot_code != NULL && hot_code->start != NULL && hot_code->size > 0;
+    int has_cold = cold_code != NULL && cold_code->start != NULL && cold_code->size > 0;
+    if (!has_hot && !has_cold) {
+        return NULL;
+    }
+
+    int split = has_hot && has_cold;
+    const _PyJitCode *primary = has_hot ? hot_code : cold_code;
+
+    enum {
+        SH_NULL = 0,
+        SH_TEXT = 1,
+        SH_TEXT_COLD = 2,
+        SH_EH_FRAME = 3,
+        SH_SHSTRTAB = 4,
+        SH_STRTAB = 5,
+        SH_SYMTAB = 6,
+        SH_NUM = 7,
+    };
     static const char shstrtab[] =
-        "\0.text\0.eh_frame\0.shstrtab\0.strtab\0.symtab";
+        "\0.text\0.text.cold\0.eh_frame\0.shstrtab\0.strtab\0.symtab";
     const size_t sh_text = 1;
-    const size_t sh_eh_frame = sh_text + sizeof(".text");
+    const size_t sh_text_cold = sh_text + sizeof(".text");
+    const size_t sh_eh_frame = sh_text_cold + sizeof(".text.cold");
     const size_t sh_shstrtab = sh_eh_frame + sizeof(".eh_frame");
     const size_t sh_strtab = sh_shstrtab + sizeof(".shstrtab");
     const size_t sh_symtab = sh_strtab + sizeof(".strtab");
-    const size_t strtab_size = 1 + strlen(name) + 1;
-    const size_t symtab_size = 3 * sizeof(Elf64_Sym);
+
+    size_t name_len = strlen(name);
+    size_t cold_name_off = 1 + name_len + 1;
+    size_t strtab_size = split
+        ? (cold_name_off + name_len + sizeof(".cold"))
+        : (1 + name_len + 1);
+    size_t nsyms = split ? 5 : 3;
+    size_t symtab_size = nsyms * sizeof(Elf64_Sym);
+
+    size_t frame_size = unwind->eh_frame_hot_size + unwind->eh_frame_cold_size + 4;
 
     size_t eh_off = _Py_SIZE_ROUND_UP(sizeof(Elf64_Ehdr), 16);
     size_t shstr_off = eh_off + frame_size;
@@ -376,29 +547,70 @@ gdb_register(const uint8_t *code, size_t frame_offset, size_t frame_size,
     ehdr->e_shnum = SH_NUM;
     ehdr->e_shstrndx = SH_SHSTRTAB;
 
-    memcpy(buf + eh_off, code + frame_offset, frame_size);
+    uint8_t *eh_dst = buf + eh_off;
+    if (unwind->eh_frame_hot != NULL && unwind->eh_frame_hot_size > 0) {
+        memcpy(eh_dst, unwind->eh_frame_hot, unwind->eh_frame_hot_size);
+        eh_dst += unwind->eh_frame_hot_size;
+    }
+    if (unwind->eh_frame_cold != NULL && unwind->eh_frame_cold_size > 0) {
+        memcpy(eh_dst, unwind->eh_frame_cold, unwind->eh_frame_cold_size);
+        eh_dst += unwind->eh_frame_cold_size;
+    }
+    /* Trailing 4 zero bytes already zeroed by PyMem_RawCalloc. */
+
     memcpy(buf + shstr_off, shstrtab, sizeof(shstrtab));
-    memcpy(buf + str_off + 1, name, strlen(name));
+    memcpy(buf + str_off + 1, name, name_len);
+    if (split) {
+        memcpy(buf + str_off + cold_name_off, name, name_len);
+        memcpy(buf + str_off + cold_name_off + name_len, ".cold", sizeof(".cold"));
+    }
 
     Elf64_Sym *syms = (Elf64_Sym *)(buf + sym_off);
     syms[1].st_info = ELF64_ST_INFO(STB_LOCAL, STT_SECTION);
     syms[1].st_shndx = SH_TEXT;
-    syms[2].st_name = 1;
-    syms[2].st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
-    syms[2].st_other = STV_DEFAULT;
-    syms[2].st_shndx = SH_TEXT;
-    syms[2].st_value = (Elf64_Addr)(uintptr_t)code;     // absolute, as in ET_DYN
-    syms[2].st_size = frame_offset;
+    if (split) {
+        syms[2].st_info = ELF64_ST_INFO(STB_LOCAL, STT_SECTION);
+        syms[2].st_shndx = SH_TEXT_COLD;
+        syms[3].st_name = 1;
+        syms[3].st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
+        syms[3].st_other = STV_DEFAULT;
+        syms[3].st_shndx = SH_TEXT;
+        syms[3].st_value = (Elf64_Addr)(uintptr_t)hot_code->start;
+        syms[3].st_size = hot_code->size;
+        syms[4].st_name = (Elf64_Word)cold_name_off;
+        syms[4].st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
+        syms[4].st_other = STV_DEFAULT;
+        syms[4].st_shndx = SH_TEXT_COLD;
+        syms[4].st_value = (Elf64_Addr)(uintptr_t)cold_code->start;
+        syms[4].st_size = cold_code->size;
+    }
+    else {
+        syms[2].st_name = 1;
+        syms[2].st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
+        syms[2].st_other = STV_DEFAULT;
+        syms[2].st_shndx = SH_TEXT;
+        syms[2].st_value = (Elf64_Addr)(uintptr_t)primary->start;
+        syms[2].st_size = primary->size;
+    }
 
     Elf64_Shdr *shdrs = (Elf64_Shdr *)(buf + sh_off);
     shdrs[SH_TEXT] = (Elf64_Shdr){
         .sh_name = sh_text, .sh_type = SHT_NOBITS,
         .sh_flags = SHF_ALLOC | SHF_EXECINSTR,
-        .sh_addr = (Elf64_Addr)(uintptr_t)code, .sh_size = frame_offset,
+        .sh_addr = (Elf64_Addr)(uintptr_t)primary->start,
+        .sh_size = primary->size,
         .sh_addralign = 16};
+    if (split) {
+        shdrs[SH_TEXT_COLD] = (Elf64_Shdr){
+            .sh_name = sh_text_cold, .sh_type = SHT_NOBITS,
+            .sh_flags = SHF_ALLOC | SHF_EXECINSTR,
+            .sh_addr = (Elf64_Addr)(uintptr_t)cold_code->start,
+            .sh_size = cold_code->size,
+            .sh_addralign = 16};
+    }
     shdrs[SH_EH_FRAME] = (Elf64_Shdr){
         .sh_name = sh_eh_frame, .sh_type = SHT_PROGBITS, .sh_flags = SHF_ALLOC,
-        .sh_addr = (Elf64_Addr)(uintptr_t)(code + frame_offset),
+        .sh_addr = (Elf64_Addr)(uintptr_t)(buf + eh_off),
         .sh_offset = eh_off, .sh_size = frame_size, .sh_addralign = 8};
     shdrs[SH_SHSTRTAB] = (Elf64_Shdr){
         .sh_name = sh_shstrtab, .sh_type = SHT_STRTAB,
@@ -409,7 +621,7 @@ gdb_register(const uint8_t *code, size_t frame_offset, size_t frame_size,
     shdrs[SH_SYMTAB] = (Elf64_Shdr){
         .sh_name = sh_symtab, .sh_type = SHT_SYMTAB,
         .sh_offset = sym_off, .sh_size = symtab_size,
-        .sh_link = SH_STRTAB, .sh_info = 2,         // the first global symbol
+        .sh_link = SH_STRTAB, .sh_info = split ? 3 : 2,
         .sh_addralign = 8, .sh_entsize = sizeof(Elf64_Sym)};
 
     entry->symfile_addr = (const char *)buf;
@@ -444,13 +656,16 @@ gdb_deregister(struct jit_code_entry *entry)
 }
 
 void
-_PyJitUnwind_Register(_PyJitUnwindEntry *entry, const _PyJitCode *code,
-                      size_t frame_offset, const char *name)
+_PyJitUnwind_Register(_PyJitUnwindEntry *entry, const _PyJitCode *hot_code,
+                      const _PyJitCode *cold_code, const char *name)
 {
-    entry->eh_frame = code->start + frame_offset;
-    __register_frame(entry->eh_frame);
-    entry->gdb = gdb_register(code->start, frame_offset,
-                              code->size - frame_offset, name);
+    if (entry->eh_frame_hot != NULL) {
+        __register_frame(entry->eh_frame_hot);
+    }
+    if (entry->eh_frame_cold != NULL) {
+        __register_frame(entry->eh_frame_cold);
+    }
+    entry->gdb = gdb_register(hot_code, cold_code, entry, name);
 }
 
 void
@@ -459,7 +674,14 @@ _PyJitUnwind_Deregister(_PyJitUnwindEntry *entry)
     if (entry->gdb != NULL) {
         gdb_deregister(entry->gdb);
     }
-    __deregister_frame(entry->eh_frame);
+    if (entry->eh_frame_cold != NULL) {
+        __deregister_frame(entry->eh_frame_cold);
+    }
+    if (entry->eh_frame_hot != NULL) {
+        __deregister_frame(entry->eh_frame_hot);
+    }
+    PyMem_RawFree(entry->eh_frame);
+    *entry = (_PyJitUnwindEntry){0};
 }
 
 void

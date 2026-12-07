@@ -83,12 +83,6 @@ _PyJitTarget_SavedRegs(const _PyTraceAbi *entry_abi)
            _PyTraceTarget_Regs[_PyTRACE_GPR].allocatable;
 }
 
-void
-_PyJitTarget_FillTrap(uint8_t *buf, size_t n)
-{
-    memset(buf, 0xCC, n);
-}
-
 int
 _PyJitTarget_PatchFixup(uint8_t *code, const _PyJitFixup *f, uintptr_t target)
 {
@@ -190,6 +184,29 @@ _PyJitX64_EmitPrologue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
     }
     uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)npushes;
     _PyJitX64_EmitStackAlloc(a, frame_size, above, force_imm32, entry_abi);
+}
+
+void
+_PyJitX64_EmitBodyFrameCfi(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
+                           uint32_t frame_size, int npushes,
+                           int remember_entry_cfi)
+{
+    if (remember_entry_cfi) {
+        x64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
+    }
+    uint32_t saved = _PyJitX64_SavedRegs(entry_abi);
+    assert(npushes == _Py_popcount32(saved));
+    int i = 0;
+    for (int r = 0; r < _PyTRACE_TARGET_NGPR; r++) {
+        if (saved & BIT(r)) {
+            i++;
+            x64_cfi(a, _PyJIT_CFI_SAVED, (uint8_t)r, (uint32_t)(i + 1));
+        }
+    }
+    uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)npushes;
+    if (npushes > 0 || frame_size > 0) {
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, above + frame_size);
+    }
 }
 
 void

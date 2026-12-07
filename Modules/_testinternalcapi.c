@@ -5751,10 +5751,9 @@ jit_unit(PyObject *self, PyObject *code_object)
     for (uint32_t i = 0; i < unit->nwords; i += _PyIR_WordLength(unit->words[i])) {
         heads++;
     }
-    /* The code of every unit in the chain, newest first, as (address, size);
-     * a unit's unwind info lies after its code in its block.  "chain": each
-     * unit's hot and cold bytes and plans, newest first. */
-    size_t frame_offset = (size_t)(unit->unwind.eh_frame - unit->code.start);
+    /* The code of every unit in the chain, newest first, as (address, size)
+     * covering both hot and cold ranges.  "chain": each unit's hot and cold
+     * bytes and plans, newest first. */
     PyObject *ranges = PyList_New(0);
     if (ranges == NULL) {
         return NULL;
@@ -5765,26 +5764,45 @@ jit_unit(PyObject *self, PyObject *code_object)
         return NULL;
     }
     for (_PyJitUnit *u = unit; u != NULL; u = u->older) {
-        PyObject *range = Py_BuildValue("(Kn)",
-            (unsigned long long)(uintptr_t)u->code.start,
-            (Py_ssize_t)(u->unwind.eh_frame - u->code.start));
-        PyObject *u_plans = range == NULL ? NULL : unit_plans(code, u);
+        if (u->code.start != NULL && u->code.size > 0) {
+            PyObject *hrange = Py_BuildValue("(Kn)",
+                (unsigned long long)(uintptr_t)u->code.start,
+                (Py_ssize_t)u->code.size);
+            if (hrange == NULL || PyList_Append(ranges, hrange) < 0) {
+                Py_XDECREF(hrange);
+                Py_DECREF(ranges);
+                Py_DECREF(chain);
+                return NULL;
+            }
+            Py_DECREF(hrange);
+        }
+        if (u->cold_code.start != NULL && u->cold_code.size > 0) {
+            PyObject *crange = Py_BuildValue("(Kn)",
+                (unsigned long long)(uintptr_t)u->cold_code.start,
+                (Py_ssize_t)u->cold_code.size);
+            if (crange == NULL || PyList_Append(ranges, crange) < 0) {
+                Py_XDECREF(crange);
+                Py_DECREF(ranges);
+                Py_DECREF(chain);
+                return NULL;
+            }
+            Py_DECREF(crange);
+        }
+        PyObject *u_plans = unit_plans(code, u);
         PyObject *link = u_plans == NULL ? NULL : Py_BuildValue(
-            "{sKsIsIsisN}",
+            "{sKsKsIsIsisN}",
             "start", (unsigned long long)(uintptr_t)u->code.start,
+            "cold_start", (unsigned long long)(uintptr_t)u->cold_code.start,
             "hot_bytes", u->hot_bytes,
             "cold_bytes", u->cold_bytes,
             "invalid", (int)u->invalid,
             "plans", u_plans);
-        if (link == NULL || PyList_Append(ranges, range) < 0 ||
-            PyList_Append(chain, link) < 0) {
-            Py_XDECREF(range);
+        if (link == NULL || PyList_Append(chain, link) < 0) {
             Py_XDECREF(link);
             Py_DECREF(ranges);
             Py_DECREF(chain);
             return NULL;
         }
-        Py_DECREF(range);
         Py_DECREF(link);
     }
     PyObject *plans = unit_plans(code, unit);
@@ -5793,14 +5811,28 @@ jit_unit(PyObject *self, PyObject *code_object)
         Py_DECREF(chain);
         return NULL;
     }
-    /* Each head word's entry, as an offset in the unit's block */
+    /* Each head word's entry, as a logical offset (hot [0, hot_bytes),
+     * cold [hot_bytes, hot_bytes + cold_bytes)) */
     PyObject *entries = PyDict_New();
     for (uint32_t i = 0; entries != NULL && i < unit->nwords;
          i += _PyIR_WordLength(unit->words[i]))
     {
+        const uint8_t *ep = (const uint8_t *)unit->entries[i];
+        Py_ssize_t off;
+        if (unit->code.start != NULL &&
+            ep >= unit->code.start && ep < unit->code.start + unit->code.size) {
+            off = ep - unit->code.start;
+        }
+        else if (unit->cold_code.start != NULL &&
+                 ep >= unit->cold_code.start &&
+                 ep < unit->cold_code.start + unit->cold_code.size) {
+            off = (Py_ssize_t)unit->hot_bytes + (ep - unit->cold_code.start);
+        }
+        else {
+            off = ep - unit->code.start;
+        }
         PyObject *key = PyLong_FromUnsignedLong(i);
-        PyObject *value = PyLong_FromSsize_t(
-            (const uint8_t *)unit->entries[i] - unit->code.start);
+        PyObject *value = PyLong_FromSsize_t(off);
         if (key == NULL || value == NULL || PyDict_SetItem(entries, key, value) < 0) {
             Py_CLEAR(entries);
         }
@@ -5813,11 +5845,27 @@ jit_unit(PyObject *self, PyObject *code_object)
         Py_DECREF(chain);
         return NULL;
     }
-    PyObject *result = Py_BuildValue("{sIsisnsnsIsIsIsisIsIsIsisisNsNsy#sNsNsN}",
+    const uint8_t *eh_ptr = unit->unwind.eh_frame_hot != NULL
+        ? unit->unwind.eh_frame_hot
+        : unit->unwind.eh_frame_cold;
+    Py_ssize_t eh_len = unit->unwind.eh_frame_hot != NULL
+        ? (Py_ssize_t)(unit->unwind.eh_frame_hot_size + 4)
+        : (unit->unwind.eh_frame_cold != NULL
+           ? (Py_ssize_t)(unit->unwind.eh_frame_cold_size + 4) : 0);
+    const uint8_t *eh_cold_ptr = unit->unwind.eh_frame_cold != NULL
+        ? unit->unwind.eh_frame_cold : (const uint8_t *)"";
+    Py_ssize_t eh_cold_len = unit->unwind.eh_frame_cold != NULL
+        ? (Py_ssize_t)(unit->unwind.eh_frame_cold_size + 4) : 0;
+    size_t total_code = unit->code.size + unit->cold_code.size;
+    Py_ssize_t total_pages =
+        (Py_ssize_t)((unit->code.size + 4095) / 4096) +
+        (Py_ssize_t)((unit->cold_code.size + 4095) / 4096);
+    PyObject *result = Py_BuildValue(
+        "{sIsisnsnsIsIsIsisIsIsIsisisNsNsy#sy#sKsKsNsNsN}",
         "nwords", unit->nwords,
         "heads", heads,
-        "code_bytes", (Py_ssize_t)unit->code.size,
-        "pages", (Py_ssize_t)((unit->code.size + 4095) / 4096),
+        "code_bytes", (Py_ssize_t)total_code,
+        "pages", total_pages,
         "hot_bytes", unit->hot_bytes,
         "cold_bytes", unit->cold_bytes,
         "miss_copies", unit->miss_copies,
@@ -5829,8 +5877,10 @@ jit_unit(PyObject *self, PyObject *code_object)
         "diverted", diverted,
         "ranges", ranges,
         "published", PyBool_FromLong(exec->jit_entries == unit->entries),
-        "eh_frame", (const char *)unit->unwind.eh_frame,
-        (Py_ssize_t)(unit->code.size - frame_offset),
+        "eh_frame", (const char *)eh_ptr, eh_len,
+        "eh_frame_cold", (const char *)eh_cold_ptr, eh_cold_len,
+        "eh_frame_addr", (unsigned long long)(uintptr_t)unit->unwind.eh_frame,
+        "entries_addr", (unsigned long long)(uintptr_t)unit->entries,
         "plans", plans,
         "entries", entries,
         "chain", chain);

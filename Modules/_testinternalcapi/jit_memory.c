@@ -18,30 +18,46 @@ jit_memory_info(PyObject *module, PyObject *Py_UNUSED(ignored))
     _PyJitMemoryStats s;
     _PyJitMemory_GetStats(&s);
     return Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K}",
+        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K}",
         "reservation", (unsigned long long)s.reservation,
         "reservation_size", (unsigned long long)s.reservation_size,
         "text_low", (unsigned long long)s.text_low,
         "text_high", (unsigned long long)s.text_high,
         "pages_in_use", (unsigned long long)s.pages_in_use,
         "bytes_in_use", (unsigned long long)s.bytes_in_use,
+        "hot_pages_in_use", (unsigned long long)s.hot_pages_in_use,
+        "cold_pages_in_use", (unsigned long long)s.cold_pages_in_use,
+        "hot_bytes_in_use", (unsigned long long)s.hot_bytes_in_use,
+        "cold_bytes_in_use", (unsigned long long)s.cold_bytes_in_use,
         "page_size", (unsigned long long)s.page_size);
 }
 
-/* jit_memory_alloc(size) -> address, or None if there is no room.  The
-   pages are writable and untouched. */
 static PyObject *
-jit_memory_alloc(PyObject *module, PyObject *size)
+jit_memory_alloc_pool(PyObject *size, _PyJitMemPool pool)
 {
     size_t n = PyLong_AsSize_t(size);
     if (n == (size_t)-1 && PyErr_Occurred()) {
         return NULL;
     }
     _PyJitCode code;
-    if (_PyJitMemory_Alloc(n, &code) < 0) {
+    if (_PyJitMemory_Alloc(n, pool, &code) < 0) {
         Py_RETURN_NONE;
     }
     return PyLong_FromUnsignedLongLong((uintptr_t)code.start);
+}
+
+/* jit_memory_alloc(size) -> address, or None if there is no room.  The
+   pages are writable and untouched (hot pool). */
+static PyObject *
+jit_memory_alloc(PyObject *module, PyObject *size)
+{
+    return jit_memory_alloc_pool(size, _PyJIT_MEM_HOT);
+}
+
+static PyObject *
+jit_memory_alloc_cold(PyObject *module, PyObject *size)
+{
+    return jit_memory_alloc_pool(size, _PyJIT_MEM_COLD);
 }
 
 static PyObject *
@@ -57,18 +73,15 @@ jit_memory_free(PyObject *module, PyObject *args)
     Py_RETURN_NONE;
 }
 
-/* jit_memory_place(code) -> (address, size), or None if placement fails: the
-   bytes are copied into code memory, which is then sealed.  The code stays
-   placed until jit_memory_free(). */
 static PyObject *
-jit_memory_place(PyObject *module, PyObject *bytes)
+jit_memory_place_pool(PyObject *bytes, _PyJitMemPool pool)
 {
     Py_buffer view;
     if (PyObject_GetBuffer(bytes, &view, PyBUF_SIMPLE) < 0) {
         return NULL;
     }
     _PyJitCode code;
-    if (view.len == 0 || _PyJitMemory_Alloc((size_t)view.len, &code) < 0) {
+    if (view.len == 0 || _PyJitMemory_Alloc((size_t)view.len, pool, &code) < 0) {
         PyBuffer_Release(&view);
         Py_RETURN_NONE;
     }
@@ -80,6 +93,21 @@ jit_memory_place(PyObject *module, PyObject *bytes)
     }
     return Py_BuildValue("(KK)", (unsigned long long)(uintptr_t)code.start,
                          (unsigned long long)code.size);
+}
+
+/* jit_memory_place(code) -> (address, size), or None if placement fails: the
+   bytes are copied into hot code memory, which is then sealed.  The code stays
+   placed until jit_memory_free(). */
+static PyObject *
+jit_memory_place(PyObject *module, PyObject *bytes)
+{
+    return jit_memory_place_pool(bytes, _PyJIT_MEM_HOT);
+}
+
+static PyObject *
+jit_memory_place_cold(PyObject *module, PyObject *bytes)
+{
+    return jit_memory_place_pool(bytes, _PyJIT_MEM_COLD);
 }
 
 /* jit_memory_call(address) -> int: calls placed code as int64_t f(void). */
@@ -105,8 +133,10 @@ jit_memory_text_address(PyObject *module, PyObject *Py_UNUSED(ignored))
 static PyMethodDef test_methods[] = {
     {"jit_memory_info", jit_memory_info, METH_NOARGS},
     {"jit_memory_alloc", jit_memory_alloc, METH_O},
+    {"jit_memory_alloc_cold", jit_memory_alloc_cold, METH_O},
     {"jit_memory_free", jit_memory_free, METH_VARARGS},
     {"jit_memory_place", jit_memory_place, METH_O},
+    {"jit_memory_place_cold", jit_memory_place_cold, METH_O},
     {"jit_memory_call", jit_memory_call, METH_O},
     {"jit_memory_text_address", jit_memory_text_address, METH_NOARGS},
     {NULL},

@@ -30,17 +30,17 @@ typedef enum {
 
 struct _PyInterpreterFrame;
 
-/* Compile exec (the executing copy of code) into unit.  Populates unit->code,
- * unit->entries, unit->arms, unit->sites/nsites, unit->hot_bytes/cold_bytes,
- * and unit->method_meta.  evaluating is the triggering frame (for snapshotting
- * globals/builtins dicts for watched global baking), or NULL.
- * On _PyMJ_COMPILE_OK, writes the .eh_frame offset in unit->code (> 0) to
- * *frame_offset_out.  Returns _PyMJ_COMPILE_DEFER when compilation was skipped
- * temporarily (e.g. tight C stack headroom) and _PyMJ_COMPILE_UNCOMPILABLE if
- * the code cannot be compiled. */
+/* Compile exec (the executing copy of code) into unit.  Populates unit->code
+ * (hot RX), unit->cold_code (cold RX), unit->unwind (built, not yet
+ * registered), unit->entries (heap), unit->arms, unit->sites/nsites,
+ * unit->hot_bytes/cold_bytes, and unit->method_meta.  evaluating is the
+ * triggering frame (for snapshotting globals/builtins dicts for watched global
+ * baking), or NULL.  Returns _PyMJ_COMPILE_OK on success, _PyMJ_COMPILE_DEFER
+ * when compilation was skipped temporarily (e.g. tight C stack headroom), and
+ * _PyMJ_COMPILE_UNCOMPILABLE if the code cannot be compiled. */
 extern _PyMethodJitCompileStatus _PyMethodJit_Compile(
     PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
-    struct _PyInterpreterFrame *evaluating, size_t *frame_offset_out);
+    struct _PyInterpreterFrame *evaluating);
 
 /* Divert word i in a method-JIT unit so both external entries and any
  * internal body gate transfer to _PyEval_JitDiverted().  Returns 1 if word i

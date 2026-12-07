@@ -17,7 +17,8 @@ if not hasattr(_testinternalcapi, "jit_memory_place"):
     raise unittest.SkipTest("the JIT code memory is not supported on this build")
 
 from _testinternalcapi import (
-    jit_memory_info, jit_memory_alloc, jit_memory_free, jit_memory_place,
+    jit_memory_info, jit_memory_alloc, jit_memory_alloc_cold,
+    jit_memory_free, jit_memory_place, jit_memory_place_cold,
     jit_memory_call, jit_memory_text_address)
 
 
@@ -277,6 +278,52 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNone(jit_memory_alloc(0))
         self.assertIsNone(place(b""))
         self.assertEqual(jit_memory_info()["pages_in_use"], self.before)
+
+    def test_hot_cold_page_isolation(self):
+        page_size = self.info["page_size"]
+        res_start = self.info["reservation"]
+        res_end = res_start + self.info["reservation_size"]
+        hot_before = self.info["hot_pages_in_use"]
+        cold_before = self.info["cold_pages_in_use"]
+        hot_blocks = [place(returns(i, pad_to=64)) for i in range(4)]
+        cold_blocks = [jit_memory_place_cold(returns(100 + i, pad_to=64))
+                       for i in range(4)]
+        cold_whole = jit_memory_alloc_cold(page_size)
+        try:
+            hot_pages = {a // page_size for a, _ in hot_blocks}
+            cold_pages = {a // page_size for a, _ in cold_blocks}
+            self.assertEqual(len(hot_pages), 1)
+            self.assertEqual(len(cold_pages), 1)
+            self.assertTrue(hot_pages.isdisjoint(cold_pages))
+            self.assertNotIn(cold_whole // page_size, hot_pages)
+            # Hot allocates near the low end and cold near the high end,
+            # both within the single 512 MiB reservation.
+            for a, sz in hot_blocks + cold_blocks:
+                self.assertTrue(res_start <= a and a + sz <= res_end)
+            self.assertLess(max(a for a, _ in hot_blocks),
+                            min(a for a, _ in cold_blocks))
+            self.assertEqual(maps_entry(hot_blocks[0][0])[:3], "r-x")
+            self.assertEqual(maps_entry(cold_blocks[0][0])[:3], "r-x")
+            self.assertEqual(maps_entry(cold_whole)[:3], "rw-")
+            for i, (a, _) in enumerate(hot_blocks):
+                self.assertEqual(jit_memory_call(a), i)
+            for i, (a, _) in enumerate(cold_blocks):
+                self.assertEqual(jit_memory_call(a), 100 + i)
+            info = jit_memory_info()
+            self.assertEqual(info["hot_pages_in_use"], hot_before + 1)
+            self.assertEqual(info["cold_pages_in_use"], cold_before + 2)
+            self.assertEqual(info["pages_in_use"], self.before + 3)
+        finally:
+            jit_memory_free(cold_whole, page_size)
+            for a, sz in cold_blocks:
+                jit_memory_free(a, sz)
+            for a, sz in hot_blocks:
+                jit_memory_free(a, sz)
+        info = jit_memory_info()
+        self.assertEqual(info["hot_pages_in_use"], hot_before)
+        self.assertEqual(info["cold_pages_in_use"], cold_before)
+        self.assertEqual(info["pages_in_use"], self.before)
+        self.assertEqual(info["bytes_in_use"], self.bytes_before)
 
     @support.requires_fork()
     @warnings_helper.ignore_fork_in_thread_deprecation_warnings()

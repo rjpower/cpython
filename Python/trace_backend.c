@@ -1064,10 +1064,11 @@ _PyCompiledTrace_Free(_PyCompiledTrace *trace)
             }
         }
     }
-    if (trace->code.start != NULL) {
+    if (trace->code.start != NULL || trace->cold_code.start != NULL) {
         /* The unwinder reads the frame to forget it: deregister first */
         _PyJitUnwind_Deregister(&trace->unwind);
         _PyJitMemory_Free(&trace->code);
+        _PyJitMemory_Free(&trace->cold_code);
     }
     if (trace->iterations != NULL) {
         _PyTrace_SlotFree(_PyInterpreterState_GET(), trace->iterations);
@@ -1110,33 +1111,43 @@ trace_name(char *name, size_t size, const _PyJitIR *ir, PyCodeObject *root, uint
     _PyJitLog_FormatCodeSymbol(name, size, prefix, root, 1, anchor);
 }
 
-/* Place the code and its frame in code memory, and resolve the jumps */
+/* Place the hot and cold code into separate pools, resolve jumps, and
+ * register heap .eh_frame unwind metadata */
 static int
 place(_PyJitCodegen *c)
 {
     _PyCompiledTrace *t = c->trace;
     _PyJitPlaceOpts opts = {
-        .extra_bytes = 0,
+        .pool = _PyJIT_MEM_HOT,
         .with_unwind = 1,
-        .before_seal = NULL,
-        .ctx = NULL,
     };
-    size_t frame_offset = 0;
-    if (_PyJitAsm_Place(&c->a, &opts, &t->code, &frame_offset) < 0) {
+    if (_PyJitAsm_PlaceSplit(&c->a, &opts, &t->code, &t->cold_code,
+                             &t->unwind) < 0) {
         return -1;
     }
     uint8_t *base = t->code.start;
     if (!c->kernel) {
         for (int e = 0; e < c->nexits; e++) {
-            t->exits[e].stub = base + c->a.labels[c->exits[e].label];
+            t->exits[e].stub = _PyJitAsm_LabelAddr(
+                &c->a, c->exits[e].label, t->code.start, t->cold_code.start);
         }
     }
     t->code_len = c->a.len;
     t->base.entry = base;
-    _PyJitUnwind_Register(&t->unwind, &t->code, frame_offset, t->name);
+    _PyJitUnwind_Register(&t->unwind, &t->code, &t->cold_code, t->name);
     PyInterpreterState *interp = _PyInterpreterState_GET();
     if (_PyJit_PerfMapEnabled(interp)) {
-        PyUnstable_WritePerfMapEntry(base, (unsigned int)frame_offset, t->name);
+        if (t->code.start != NULL && t->code.size > 0) {
+            PyUnstable_WritePerfMapEntry(t->code.start,
+                                         (unsigned int)t->code.size, t->name);
+        }
+        if (t->cold_code.start != NULL && t->cold_code.size > 0) {
+            char cold_name[520];
+            PyOS_snprintf(cold_name, sizeof(cold_name), "%s.cold", t->name);
+            PyUnstable_WritePerfMapEntry(t->cold_code.start,
+                                         (unsigned int)t->cold_code.size,
+                                         cold_name);
+        }
     }
     return 0;
 }
@@ -1325,6 +1336,8 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
             _PyJitCodegen_MovesToPhis(&c, 1);
             _PyTraceTarget_Jump(&c, c.loop_label);
         }
+        _PyJitAsm_BeginCold(&c.a);
+        _PyTraceTarget_BeginCold(&c);
         for (int i = 0; i < c.ncolds && !c.a.failed; i++) {
             _PyTraceTarget_ColdClose(&c, &c.colds[i]);
         }

@@ -24,12 +24,32 @@
 #define SLAB_INLINE_FREE 8
 #define SLAB_NUM_BUCKETS 8
 #define SLAB_BUCKET_SCAN_LIMIT 32
+#define JIT_MEM_NPOOLS 2
 
 enum {
     PAGE_FREE = 0,
     PAGE_WHOLE = 1,
     PAGE_SLAB = 2,
+    PAGE_COLD_BIT = 4,
 };
+
+static inline uint8_t
+page_kind(uint8_t tag)
+{
+    return (uint8_t)(tag & ~PAGE_COLD_BIT);
+}
+
+static inline _PyJitMemPool
+page_pool(uint8_t tag)
+{
+    return (tag & PAGE_COLD_BIT) ? _PyJIT_MEM_COLD : _PyJIT_MEM_HOT;
+}
+
+static inline uint8_t
+make_page_tag(uint8_t kind, _PyJitMemPool pool)
+{
+    return (uint8_t)(kind | (pool == _PyJIT_MEM_COLD ? PAGE_COLD_BIT : 0));
+}
 
 typedef struct {
     uint32_t offset;
@@ -47,8 +67,9 @@ typedef struct JitSlab {
     uint32_t rw_count;            // number of currently unsealed (RW) blocks
     uint16_t nfree;               // entries in free_list
     uint16_t capfree;             // capacity of free_list
-    uint8_t bucket;               // current bucket index in memory.buckets
+    uint8_t bucket;               // current bucket index in memory.buckets[pool]
     uint8_t is_rx;                // 1 if OS page is currently PROT_READ|PROT_EXEC
+    uint8_t pool;                 // _PyJIT_MEM_HOT or _PyJIT_MEM_COLD
     JitSlabFree *free_list;       // inline_free or heap-grown array
     JitSlabFree inline_free[SLAB_INLINE_FREE];
     uint64_t unsealed_bits[];     // 1 bit per SUBPAGE_ALIGN granule
@@ -60,16 +81,19 @@ static struct {
     uint8_t *base;
     size_t page_size;
     size_t npages;
-    uint8_t *used;                // one byte per page: PAGE_FREE/WHOLE/SLAB
-    size_t next;                  // the search for free pages starts here
+    uint8_t *used;                // one byte per page: PAGE_FREE/(WHOLE|SLAB)[|COLD]
+    size_t next_hot;              // upward search cursor for hot pages [0, npages]
+    size_t next_cold;             // downward exclusive cursor for cold pages [0, npages]
     uintptr_t text_low;
     uintptr_t text_high;
-    size_t pages_in_use;
-    size_t bytes_in_use;
+    size_t hot_pages_in_use;
+    size_t cold_pages_in_use;
+    size_t hot_bytes_in_use;
+    size_t cold_bytes_in_use;
     JitSlab **slab_table;         // open-addressed hash table keyed by page_idx
     size_t slab_table_cap;        // power of 2, or 0
     size_t nslabs;
-    JitSlab *buckets[SLAB_NUM_BUCKETS];
+    JitSlab *buckets[JIT_MEM_NPOOLS][SLAB_NUM_BUCKETS];
 } memory;
 
 typedef struct {
@@ -177,6 +201,8 @@ init_locked(void)
     memory.page_size = (size_t)page_size;
     memory.npages = npages;
     memory.used = used;
+    memory.next_hot = 0;
+    memory.next_cold = npages;
     memory.text_low = search.low;
     memory.text_high = search.high;
     memory.state = 1;
@@ -192,21 +218,47 @@ _PyJitMemory_Init(void)
     return state > 0 ? 0 : -1;
 }
 
-/* The first run of `count` free pages at or after memory.next, wrapping once;
-   returns npages if there is none. */
+/* The first run of `count` free pages in `pool`'s search direction (upward
+   from memory.next_hot for hot, downward from memory.next_cold for cold),
+   wrapping once; returns npages if there is none. */
 static size_t
-find_run(size_t count)
+find_run(size_t count, _PyJitMemPool pool)
 {
     size_t npages = memory.npages;
-    size_t start = memory.next;
+    if (count == 0 || count > npages) {
+        return npages;
+    }
+    if (pool == _PyJIT_MEM_HOT) {
+        size_t start = memory.next_hot;
+        if (start > npages) {
+            start = 0;
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            size_t end = pass == 0 ? npages : Py_MIN(start + count, npages);
+            size_t i = pass == 0 ? start : 0;
+            size_t run = 0;
+            for (; i < end; i++) {
+                run = memory.used[i] ? 0 : run + 1;
+                if (run == count) {
+                    return i + 1 - count;
+                }
+            }
+        }
+        return npages;
+    }
+    size_t start = memory.next_cold;
+    if (start > npages) {
+        start = npages;
+    }
     for (int pass = 0; pass < 2; pass++) {
-        size_t end = pass == 0 ? npages : Py_MIN(start + count, npages);
-        size_t i = pass == 0 ? start : 0;
+        size_t hi = pass == 0 ? start : npages;
+        size_t floor = pass == 0 ? 0 : (start >= count ? start - count : 0);
         size_t run = 0;
-        for (; i < end; i++) {
-            run = memory.used[i] ? 0 : run + 1;
+        for (size_t i = hi; i > floor; i--) {
+            size_t p = i - 1;
+            run = memory.used[p] ? 0 : run + 1;
             if (run == count) {
-                return i + 1 - count;
+                return p;
             }
         }
     }
@@ -271,23 +323,25 @@ slab_bucket_for(size_t n)
 static void
 slab_bucket_link(JitSlab *slab, uint8_t b)
 {
+    uint8_t p = slab->pool;
     slab->bucket = b;
     slab->prev = NULL;
-    slab->next = memory.buckets[b];
-    if (memory.buckets[b] != NULL) {
-        memory.buckets[b]->prev = slab;
+    slab->next = memory.buckets[p][b];
+    if (memory.buckets[p][b] != NULL) {
+        memory.buckets[p][b]->prev = slab;
     }
-    memory.buckets[b] = slab;
+    memory.buckets[p][b] = slab;
 }
 
 static void
 slab_bucket_unlink(JitSlab *slab)
 {
+    uint8_t p = slab->pool;
     if (slab->prev != NULL) {
         slab->prev->next = slab->next;
     }
     else {
-        memory.buckets[slab->bucket] = slab->next;
+        memory.buckets[p][slab->bucket] = slab->next;
     }
     if (slab->next != NULL) {
         slab->next->prev = slab->prev;
@@ -425,12 +479,12 @@ slab_destroy(JitSlab *slab)
 }
 
 static JitSlab *
-slab_create_locked(void)
+slab_create_locked(_PyJitMemPool pool)
 {
     if (slab_table_ensure_capacity() < 0) {
         return NULL;
     }
-    size_t first = find_run(1);
+    size_t first = find_run(1, pool);
     if (first >= memory.npages) {
         return NULL;
     }
@@ -444,9 +498,15 @@ slab_create_locked(void)
         PyMem_RawFree(slab);
         return NULL;
     }
-    memory.used[first] = PAGE_SLAB;
-    memory.next = first + 1;
-    memory.pages_in_use += 1;
+    memory.used[first] = make_page_tag(PAGE_SLAB, pool);
+    if (pool == _PyJIT_MEM_HOT) {
+        memory.next_hot = first + 1;
+        memory.hot_pages_in_use += 1;
+    }
+    else {
+        memory.next_cold = first;
+        memory.cold_pages_in_use += 1;
+    }
 
     slab->page_start = page_start;
     slab->page_idx = first;
@@ -455,6 +515,7 @@ slab_create_locked(void)
     slab->capfree = SLAB_INLINE_FREE;
     slab->free_list = slab->inline_free;
     slab->is_rx = 0;
+    slab->pool = (uint8_t)pool;
 
     slab_table_insert(slab);
     slab_bucket_link(slab, slab_bucket_for(slab->max_free));
@@ -462,11 +523,11 @@ slab_create_locked(void)
 }
 
 static JitSlab *
-slab_find_with_space(size_t aligned)
+slab_find_with_space(size_t aligned, _PyJitMemPool pool)
 {
     uint8_t min_b = slab_bucket_for(aligned);
     size_t scanned = 0;
-    for (JitSlab *s = memory.buckets[min_b];
+    for (JitSlab *s = memory.buckets[pool][min_b];
          s != NULL && scanned < SLAB_BUCKET_SCAN_LIMIT;
          s = s->next, scanned++)
     {
@@ -475,9 +536,9 @@ slab_find_with_space(size_t aligned)
         }
     }
     for (uint8_t b = min_b + 1; b < SLAB_NUM_BUCKETS; b++) {
-        if (memory.buckets[b] != NULL) {
-            assert(memory.buckets[b]->max_free >= aligned);
-            return memory.buckets[b];
+        if (memory.buckets[pool][b] != NULL) {
+            assert(memory.buckets[pool][b]->max_free >= aligned);
+            return memory.buckets[pool][b];
         }
     }
     return NULL;
@@ -607,11 +668,11 @@ slab_free_space(JitSlab *slab, uint32_t offset, uint32_t aligned)
 }
 
 static int
-slab_alloc_locked(size_t size, size_t aligned, _PyJitCode *code)
+slab_alloc_locked(size_t size, size_t aligned, _PyJitMemPool pool, _PyJitCode *code)
 {
-    JitSlab *slab = slab_find_with_space(aligned);
+    JitSlab *slab = slab_find_with_space(aligned, pool);
     if (slab == NULL) {
-        slab = slab_create_locked();
+        slab = slab_create_locked(pool);
         if (slab == NULL) {
             return -1;
         }
@@ -632,38 +693,52 @@ slab_alloc_locked(size_t size, size_t aligned, _PyJitCode *code)
     slab->live_count++;
     slab->rw_count++;
     slab_rebin(slab);
-    memory.bytes_in_use += size;
+    if (pool == _PyJIT_MEM_HOT) {
+        memory.hot_bytes_in_use += size;
+    }
+    else {
+        memory.cold_bytes_in_use += size;
+    }
     code->start = slab->page_start + offset;
     code->size = size;
     return 0;
 }
 
 int
-_PyJitMemory_Alloc(size_t size, _PyJitCode *code)
+_PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
 {
     if (_PyJitMemory_Init() < 0 || size == 0) {
         return -1;
     }
+    assert(pool == _PyJIT_MEM_HOT || pool == _PyJIT_MEM_COLD);
     PyMutex_Lock(&memory.lock);
     size_t page_size = memory.page_size;
     int result = -1;
     if (size <= RESERVATION_SIZE) {
         size_t aligned = (size + SUBPAGE_ALIGN - 1) & ~(size_t)(SUBPAGE_ALIGN - 1);
         if (aligned < page_size) {
-            result = slab_alloc_locked(size, aligned, code);
+            result = slab_alloc_locked(size, aligned, pool, code);
         }
         else {
             size_t count = (size + page_size - 1) / page_size;
-            size_t first = find_run(count);
+            size_t first = find_run(count, pool);
             if (first < memory.npages) {
                 uint8_t *start = memory.base + first * page_size;
                 if (mprotect(start, count * page_size,
                              PROT_READ | PROT_WRITE) == 0)
                 {
-                    memset(memory.used + first, PAGE_WHOLE, count);
-                    memory.next = first + count;
-                    memory.pages_in_use += count;
-                    memory.bytes_in_use += size;
+                    memset(memory.used + first,
+                           make_page_tag(PAGE_WHOLE, pool), count);
+                    if (pool == _PyJIT_MEM_HOT) {
+                        memory.next_hot = first + count;
+                        memory.hot_pages_in_use += count;
+                        memory.hot_bytes_in_use += size;
+                    }
+                    else {
+                        memory.next_cold = first;
+                        memory.cold_pages_in_use += count;
+                        memory.cold_bytes_in_use += size;
+                    }
                     code->start = start;
                     code->size = size;
                     result = 0;
@@ -683,7 +758,8 @@ _PyJitMemory_Seal(const _PyJitCode *code)
     size_t first = (size_t)(code->start - memory.base) / page_size;
     assert(first < memory.npages);
     int rc;
-    if (memory.used[first] == PAGE_SLAB) {
+    uint8_t kind = page_kind(memory.used[first]);
+    if (kind == PAGE_SLAB) {
         JitSlab *slab = slab_table_find(first);
         assert(slab != NULL);
         size_t offset = (size_t)(code->start - slab->page_start);
@@ -706,7 +782,7 @@ _PyJitMemory_Seal(const _PyJitCode *code)
         }
     }
     else {
-        assert(memory.used[first] == PAGE_WHOLE);
+        assert(kind == PAGE_WHOLE);
         size_t length = (code->size + page_size - 1) & ~(page_size - 1);
         rc = mprotect(code->start, length, PROT_READ | PROT_EXEC);
     }
@@ -722,7 +798,8 @@ _PyJitMemory_Unseal(const _PyJitCode *code)
     size_t first = (size_t)(code->start - memory.base) / page_size;
     assert(first < memory.npages);
     int rc;
-    if (memory.used[first] == PAGE_SLAB) {
+    uint8_t kind = page_kind(memory.used[first]);
+    if (kind == PAGE_SLAB) {
         JitSlab *slab = slab_table_find(first);
         assert(slab != NULL);
         size_t offset = (size_t)(code->start - slab->page_start);
@@ -745,7 +822,7 @@ _PyJitMemory_Unseal(const _PyJitCode *code)
         }
     }
     else {
-        assert(memory.used[first] == PAGE_WHOLE);
+        assert(kind == PAGE_WHOLE);
         size_t length = (code->size + page_size - 1) & ~(page_size - 1);
         rc = mprotect(code->start, length, PROT_READ | PROT_WRITE);
     }
@@ -792,10 +869,11 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
     size_t first = (size_t)(at - memory.base) / page_size;
     jit_memory_assert_range(at, n, first);
     int rc;
-    if (memory.used[first] == PAGE_FREE) {
+    uint8_t kind = page_kind(memory.used[first]);
+    if (kind == PAGE_FREE) {
         rc = -1;
     }
-    else if (memory.used[first] == PAGE_SLAB) {
+    else if (kind == PAGE_SLAB) {
         jit_memory_assert_single_page(at, n, first);
         JitSlab *slab = slab_table_find(first);
         assert(slab != NULL);
@@ -817,7 +895,7 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
         }
     }
     else {
-        assert(memory.used[first] == PAGE_WHOLE);
+        assert(kind == PAGE_WHOLE);
         uintptr_t mask = ~(uintptr_t)(page_size - 1);
         uint8_t *start = (uint8_t *)((uintptr_t)at & mask);
         size_t length = (((uintptr_t)at + n + page_size - 1) & mask) -
@@ -837,13 +915,24 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
 void
 _PyJitMemory_Free(_PyJitCode *code)
 {
+    if (code == NULL || code->start == NULL || code->size == 0) {
+        if (code != NULL) {
+            code->start = NULL;
+            code->size = 0;
+        }
+        return;
+    }
     PyMutex_Lock(&memory.lock);
     size_t page_size = memory.page_size;
     size_t first = (size_t)(code->start - memory.base) / page_size;
     assert(first < memory.npages);
-    if (memory.used[first] == PAGE_SLAB) {
+    uint8_t tag = memory.used[first];
+    uint8_t kind = page_kind(tag);
+    _PyJitMemPool pool = page_pool(tag);
+    if (kind == PAGE_SLAB) {
         JitSlab *slab = slab_table_find(first);
         assert(slab != NULL);
+        assert(slab->pool == (uint8_t)pool);
         size_t offset = (size_t)(code->start - slab->page_start);
         size_t aligned = (code->size + SUBPAGE_ALIGN - 1) & ~(size_t)(SUBPAGE_ALIGN - 1);
         size_t slot = offset / SUBPAGE_ALIGN;
@@ -857,7 +946,12 @@ _PyJitMemory_Free(_PyJitCode *code)
             slab->rw_count--;
         }
         slab->live_count--;
-        memory.bytes_in_use -= code->size;
+        if (pool == _PyJIT_MEM_HOT) {
+            memory.hot_bytes_in_use -= code->size;
+        }
+        else {
+            memory.cold_bytes_in_use -= code->size;
+        }
         if (slab->live_count == 0) {
             uint8_t *page_start = slab->page_start;
             slab_bucket_unlink(slab);
@@ -870,11 +964,17 @@ _PyJitMemory_Free(_PyJitCode *code)
             assert(dropped);
             if (dropped) {
                 memory.used[first] = PAGE_FREE;
-                memory.next = Py_MIN(memory.next, first);
-                memory.pages_in_use -= 1;
+                if (pool == _PyJIT_MEM_HOT) {
+                    memory.next_hot = Py_MIN(memory.next_hot, first);
+                    memory.hot_pages_in_use -= 1;
+                }
+                else {
+                    memory.next_cold = Py_MAX(memory.next_cold, first + 1);
+                    memory.cold_pages_in_use -= 1;
+                }
             }
             else {
-                memory.used[first] = PAGE_WHOLE;
+                memory.used[first] = make_page_tag(PAGE_WHOLE, pool);
             }
         }
         else {
@@ -891,7 +991,7 @@ _PyJitMemory_Free(_PyJitCode *code)
         }
     }
     else {
-        assert(memory.used[first] == PAGE_WHOLE);
+        assert(kind == PAGE_WHOLE);
         size_t count = (code->size + page_size - 1) / page_size;
         assert(first + count <= memory.npages);
         // Drop the contents, then the access.  The pages stay marked as used if
@@ -901,10 +1001,21 @@ _PyJitMemory_Free(_PyJitCode *code)
         assert(dropped);
         if (dropped) {
             memset(memory.used + first, PAGE_FREE, count);
-            memory.next = Py_MIN(memory.next, first);
-            memory.pages_in_use -= count;
+            if (pool == _PyJIT_MEM_HOT) {
+                memory.next_hot = Py_MIN(memory.next_hot, first);
+                memory.hot_pages_in_use -= count;
+            }
+            else {
+                memory.next_cold = Py_MAX(memory.next_cold, first + count);
+                memory.cold_pages_in_use -= count;
+            }
         }
-        memory.bytes_in_use -= code->size;
+        if (pool == _PyJIT_MEM_HOT) {
+            memory.hot_bytes_in_use -= code->size;
+        }
+        else {
+            memory.cold_bytes_in_use -= code->size;
+        }
     }
     PyMutex_Unlock(&memory.lock);
     code->start = NULL;
@@ -920,8 +1031,12 @@ _PyJitMemory_GetStats(_PyJitMemoryStats *stats)
         .reservation_size = memory.base != NULL ? RESERVATION_SIZE : 0,
         .text_low = memory.text_low,
         .text_high = memory.text_high,
-        .pages_in_use = memory.pages_in_use,
-        .bytes_in_use = memory.bytes_in_use,
+        .pages_in_use = memory.hot_pages_in_use + memory.cold_pages_in_use,
+        .bytes_in_use = memory.hot_bytes_in_use + memory.cold_bytes_in_use,
+        .hot_pages_in_use = memory.hot_pages_in_use,
+        .cold_pages_in_use = memory.cold_pages_in_use,
+        .hot_bytes_in_use = memory.hot_bytes_in_use,
+        .cold_bytes_in_use = memory.cold_bytes_in_use,
         .page_size = memory.page_size,
     };
     PyMutex_Unlock(&memory.lock);

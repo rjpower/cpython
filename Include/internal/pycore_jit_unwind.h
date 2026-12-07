@@ -62,6 +62,7 @@ enum {
 
 /* Pointer encodings of the FDE and of perf's .eh_frame_hdr */
 enum {
+    DWRF_EH_PE_absptr = 0x00,
     DWRF_EH_PE_udata4 = 0x03,
     DWRF_EH_PE_sdata4 = 0x0b,
     DWRF_EH_PE_pcrel = 0x10,
@@ -112,27 +113,40 @@ extern size_t _PyJitUnwind_End(_PyJitUnwind *u);
 extern size_t _PyJitUnwind_Terminate(_PyJitUnwind *u);
 
 struct _PyJitAsm;
-/* Write a terminated .eh_frame for a compiled unit from its collected CFI
-   rows into buffer (of buffer_size bytes); returns the total frame size, or 0
-   if the buffer overflowed. */
-extern size_t _PyJitUnwind_WriteStandardFrame(const struct _PyJitAsm *a,
-                                              uint8_t *buffer, size_t buffer_size,
-                                              size_t code_size);
 
-/* A unit's unwind info, registered with the two unwinders of a process.
-   The code block holds the code, then at frame_offset (a multiple of 8) the
-   frame that Begin to Terminate wrote.  libgcc's unwinder (backtrace(),
-   _Unwind_Backtrace, C++ exceptions, faulthandler's C stack) reads the frame
-   in the block until the unit is deregistered, which must come before the
-   block is freed.  gdb gets the unit as a symbol of `name` through its JIT
-   interface; that part is skipped if there is no memory for it. */
+/* A unit's unwind info, stored in non-RX heap memory and registered with
+   libgcc's unwinder and gdb's JIT interface.  Hot and cold code ranges each
+   get their own zero-terminated CIE+FDE pair using absolute (DW_EH_PE_absptr)
+   PC pointers, so libgcc registers two disjoint B-tree intervals without
+   polluting executable code pages.  Deregistration must precede freeing the
+   code blocks. */
 typedef struct {
-    const uint8_t *eh_frame;
+    uint8_t *eh_frame;          // heap-allocated .eh_frame buffer (owned)
+    uint8_t *eh_frame_hot;      // terminated CIE+FDE for hot range, or NULL
+    size_t eh_frame_hot_size;   // hot CIE+FDE bytes (excluding 4-byte terminator)
+    uint8_t *eh_frame_cold;     // terminated CIE+FDE for cold range, or NULL
+    size_t eh_frame_cold_size;  // cold CIE+FDE bytes (excluding 4-byte terminator)
     void *gdb;
 } _PyJitUnwindEntry;
 
-extern void _PyJitUnwind_Register(_PyJitUnwindEntry *entry, const _PyJitCode *code,
-                                  size_t frame_offset, const char *name);
+/* Build heap-resident .eh_frame data for a unit's hot and/or cold code ranges
+   from a's collected CFI rows without registering yet.  Returns 0 on success,
+   -1 on allocation or buffer error. */
+extern int _PyJitUnwind_Build(const struct _PyJitAsm *a,
+                              const _PyJitCode *hot_code,
+                              const _PyJitCode *cold_code,
+                              _PyJitUnwindEntry *entry);
+
+/* Release a built but unregistered _PyJitUnwindEntry buffer. */
+extern void _PyJitUnwind_FreeBuf(_PyJitUnwindEntry *entry);
+
+/* Register a built _PyJitUnwindEntry with libgcc and gdb. */
+extern void _PyJitUnwind_Register(_PyJitUnwindEntry *entry,
+                                  const _PyJitCode *hot_code,
+                                  const _PyJitCode *cold_code,
+                                  const char *name);
+
+/* Deregister from libgcc and gdb, and free the heap .eh_frame buffer. */
 extern void _PyJitUnwind_Deregister(_PyJitUnwindEntry *entry);
 
 /* In the child of a fork: the interface's lock may be held by a thread that

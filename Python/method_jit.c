@@ -223,7 +223,11 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
         unit->rejoin_bits[i >> 6] &= ~((uint64_t)1 << (i & 63));
     }
     uint8_t *start = (uint8_t *)unit->entries[i];
-    assert(start >= unit->code.start && start < unit->code.start + unit->code.size);
+    assert((unit->code.start != NULL &&
+            start >= unit->code.start && start < unit->code.start + unit->code.size) ||
+           (unit->cold_code.start != NULL &&
+            start >= unit->cold_code.start &&
+            start < unit->cold_code.start + unit->cold_code.size));
     if (_PyJitTarget_DivertEntry(start, (const void *)_PyEval_JitDiverted) < 0) {
         Py_FatalError("method JIT: external entry cannot be diverted");
     }
@@ -235,8 +239,12 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
             uint32_t gw = meta->gate_word[i];
             unit->rejoin_bits[gw >> 6] &= ~((uint64_t)1 << (gw & 63));
         }
-        uint8_t *gate = unit->code.start + meta->body_gate_off[i];
-        const void *stub = unit->code.start + meta->divert_stub_off[i];
+        uint8_t *gate = _PyJitAsm_ResolveOffset(
+            meta->body_gate_off[i], unit->hot_bytes,
+            unit->code.start, unit->cold_code.start);
+        const void *stub = _PyJitAsm_ResolveOffset(
+            meta->divert_stub_off[i], unit->hot_bytes,
+            unit->code.start, unit->cold_code.start);
         if (_PyJitTarget_DivertGate(gate, stub) < 0) {
             Py_FatalError("method JIT: internal body gate cannot be diverted");
         }
@@ -252,7 +260,10 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
         memset(unit->rejoin_bits, 0,
                (((size_t)unit->nwords + 63u) / 64u) * sizeof(uint64_t));
     }
-    if (_PyJitMemory_Unseal(&unit->code) < 0) {
+    if (unit->code.start != NULL && _PyJitMemory_Unseal(&unit->code) < 0) {
+        Py_FatalError("method JIT: superseded unit cannot be unsealed");
+    }
+    if (unit->cold_code.start != NULL && _PyJitMemory_Unseal(&unit->cold_code) < 0) {
         Py_FatalError("method JIT: superseded unit cannot be unsealed");
     }
     const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
@@ -265,14 +276,21 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
             Py_FatalError("method JIT: external entry cannot be diverted");
         }
         if (meta != NULL && meta->body_gate_off[i] != UINT32_MAX) {
-            uint8_t *gate = unit->code.start + meta->body_gate_off[i];
-            const void *stub = unit->code.start + meta->divert_stub_off[i];
+            uint8_t *gate = _PyJitAsm_ResolveOffset(
+                meta->body_gate_off[i], unit->hot_bytes,
+                unit->code.start, unit->cold_code.start);
+            const void *stub = _PyJitAsm_ResolveOffset(
+                meta->divert_stub_off[i], unit->hot_bytes,
+                unit->code.start, unit->cold_code.start);
             if (_PyJitTarget_DivertGateUnsealed(gate, stub) < 0) {
                 Py_FatalError("method JIT: internal body gate cannot be diverted");
             }
         }
     }
-    if (_PyJitMemory_Seal(&unit->code) < 0) {
+    if (unit->cold_code.start != NULL && _PyJitMemory_Seal(&unit->cold_code) < 0) {
+        Py_FatalError("method JIT: superseded unit cannot be sealed");
+    }
+    if (unit->code.start != NULL && _PyJitMemory_Seal(&unit->code) < 0) {
         Py_FatalError("method JIT: superseded unit cannot be sealed");
     }
 }
@@ -579,9 +597,11 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m)
                  m->unit->hot_bytes, m->unit->cold_bytes, m->unit->miss_copies, m->nsites);
 
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_ALL,
-                 "  code=[%p, %p) frame_size=%u max_tpl_slots=%u\n",
+                 "  code=[%p, %p) cold=[%p, %p) frame_size=%u max_tpl_slots=%u\n",
                  (const void *)m->unit->code.start,
                  (const void *)(m->unit->code.start + m->unit->code.size),
+                 (const void *)m->unit->cold_code.start,
+                 (const void *)(m->unit->cold_code.start + m->unit->cold_code.size),
                  m->frame_size, m->max_tpl_slots);
     if (!_PyJitLog_ChannelOn(interp, _PyJIT_LOG_METHOD_CFG)) {
         return;
@@ -852,9 +872,8 @@ _PyMethodJit_Verify(const MJMethod *m)
 
 _PyMethodJitCompileStatus
 _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
-                     _PyInterpreterFrame *evaluating, size_t *frame_offset_out)
+                     _PyInterpreterFrame *evaluating)
 {
-    *frame_offset_out = 0;
     /* Defer compilation when the C stack is already near its soft limit
      * (e.g. deep C recursion) so compiler frames never touch the guard page. */
     PyThreadState *tstate = _PyThreadState_GET();
@@ -886,7 +905,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     }
     _PyJitZone_Init(&m.zone);
 
-    size_t frame_offset = 0;
+    int rc = -1;
     if (_PyMethodPlan_Build(&m) < 0) {
         goto done;
     }
@@ -897,8 +916,8 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         goto done;
     }
     _PyMethodJit_Verify(&m);
-    frame_offset = _PyMethodJit_EmitMethod(&m);
-    if (frame_offset != 0) {
+    rc = _PyMethodJit_EmitMethod(&m);
+    if (rc == 0) {
         PyInterpreterState *interp = _PyInterpreterState_GET();
         if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
             mj_dump_method(interp, &m);
@@ -909,11 +928,7 @@ done:
     _PyMethodJit_ReleaseDictCell(m.globals_cell);
     _PyMethodJit_ReleaseDictCell(m.builtins_cell);
     _PyJitZone_Fini(&m.zone);
-    if (frame_offset == 0) {
-        return _PyMJ_COMPILE_UNCOMPILABLE;
-    }
-    *frame_offset_out = frame_offset;
-    return _PyMJ_COMPILE_OK;
+    return rc == 0 ? _PyMJ_COMPILE_OK : _PyMJ_COMPILE_UNCOMPILABLE;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -8,8 +8,9 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
-#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED, _PyJitCode
-#include "pycore_jit_zone.h"      // _PyJitZone
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED, _PyJitCode, _PyJitMemPool
+#include "pycore_jit_unwind.h"      // _PyJitUnwindEntry
+#include "pycore_jit_zone.h"        // _PyJitZone
 
 #include <stddef.h>
 #include <stdint.h>
@@ -22,20 +23,28 @@ extern "C" {
 
 #define _PyJIT_ASM_NCLASSES 2
 
+/* A bound label offset within either the hot or cold code section. */
+typedef struct {
+    uint32_t off;           // section-relative offset, or UINT32_MAX if unbound
+    uint8_t is_cold;        // 0 = hot section, 1 = cold section
+} _PyJitLabel;
+
 /* A field of emitted code holding a displacement to a label or an absolute
  * target, resolved at placement (_PyJitTarget_PatchFixup). */
 typedef struct {
-    uint32_t at;
+    uint32_t at;            // section-relative offset of the rel32 field
     int32_t label;          // >= 0: a label index; < 0: absolute target
     uintptr_t target;
+    uint8_t is_cold;        // 0 = hot section, 1 = cold section
 } _PyJitFixup;
 
-/* A row of the DWARF unwind program at a code offset. */
+/* A row of the DWARF unwind program at a section-relative code offset. */
 typedef struct {
     uint32_t at;
     uint8_t op;             // _PyJIT_CFI_*
     uint8_t cls;            // SAVED / DEF_CFA: register class and number
     uint8_t reg;            // mapped to DWARF column via _PyJitTarget_DwarfReg
+    uint8_t is_cold;        // 0 = hot FDE, 1 = cold FDE
     uint32_t value;
 } _PyJitCfiRow;
 
@@ -55,13 +64,16 @@ typedef struct {
     uint8_t has_const_base;
 } _PyJitTargetCache;
 
-/* Pure assembler state: emitted bytes, labels, fixups, CFI rows, error state,
+/* Pure assembler state: emitted bytes (hot prefix followed by optional cold
+ * suffix after _PyJitAsm_BeginCold), labels, fixups, CFI rows, error state,
  * constant-base cache, and debug register-write tracking. */
 typedef struct _PyJitAsm {
     _PyJitZone *zone;
     uint8_t *code;
     uint32_t len, cap;
-    uint32_t *labels;
+    uint32_t hot_len;
+    uint8_t in_cold;
+    _PyJitLabel *labels;
     int nlabels, labels_cap;
     _PyJitFixup *fixups;
     int nfixups, fixups_cap;
@@ -76,30 +88,58 @@ typedef struct _PyJitAsm {
 #endif
 } _PyJitAsm;
 
-/* Options for _PyJitAsm_Place().  NULL means raw code only (no extra tail
- * bytes, no .eh_frame, no pre-seal callback). */
+/* Options for _PyJitAsm_Place() / _PyJitAsm_PlaceSplit().  NULL means hot
+ * pool with no unwind metadata. */
 typedef struct {
-    size_t extra_bytes;
+    _PyJitMemPool pool;     // single-stream target pool (default _PyJIT_MEM_HOT)
     int with_unwind;
-    int (*before_seal)(uint8_t *base, size_t extra_off, void *ctx);
-    void *ctx;
 } _PyJitPlaceOpts;
 
 extern void _PyJitAsm_Error(_PyJitAsm *a, const char *format, ...);
 extern int _PyJitAsm_Grow(_PyJitAsm *a, void **items, int *cap, int len,
                           size_t size);
 extern void _PyJitAsm_GrowCode(_PyJitAsm *a);
+extern void _PyJitAsm_BeginCold(_PyJitAsm *a);
 extern int _PyJitAsm_Label(_PyJitAsm *a);
 extern void _PyJitAsm_Fixup(_PyJitAsm *a, int label, uintptr_t target);
 extern void _PyJitAsm_Cfi(_PyJitAsm *a, uint8_t op, uint8_t cls, uint8_t reg,
                           uint32_t value);
 
-/* Copy emitted bytes into W^X JIT memory, pad with traps, resolve fixups
- * (rejecting unbound labels in all builds), run optional before_seal hook,
- * append .eh_frame if requested, and seal RX.  Returns 0 on success, -1 on
- * failure (freeing out_code and recording an error on a). */
+/* Single-stream placement: copy emitted bytes into W^X JIT memory in
+ * opts->pool (default _PyJIT_MEM_HOT), resolve fixups, optionally build a
+ * heap .eh_frame into *out_unwind, and seal RX. */
 extern int _PyJitAsm_Place(_PyJitAsm *a, const _PyJitPlaceOpts *opts,
-                           _PyJitCode *out_code, size_t *out_frame_offset);
+                           _PyJitCode *out_code,
+                           _PyJitUnwindEntry *out_unwind);
+
+/* Dual-stream hot/cold placement: copy hot bytes [0, hot_len) into
+ * _PyJIT_MEM_HOT and cold bytes [hot_len, len) into _PyJIT_MEM_COLD, resolve
+ * all intra- and cross-section fixups, optionally build heap .eh_frame entries
+ * covering both ranges into *out_unwind, and seal both RX. */
+extern int _PyJitAsm_PlaceSplit(_PyJitAsm *a, const _PyJitPlaceOpts *opts,
+                                _PyJitCode *out_hot, _PyJitCode *out_cold,
+                                _PyJitUnwindEntry *out_unwind);
+
+static inline uint32_t
+_PyJitAsm_SectionLen(const _PyJitAsm *a)
+{
+    return a->in_cold ? (a->len - a->hot_len) : a->len;
+}
+
+static inline uint8_t *
+_PyJitAsm_ResolveOffset(uint32_t off, uint32_t hot_len,
+                        uint8_t *hot_base, uint8_t *cold_base)
+{
+    return off < hot_len ? (hot_base + off) : (cold_base + (off - hot_len));
+}
+
+static inline uint8_t *
+_PyJitAsm_LabelAddr(const _PyJitAsm *a, int label,
+                    uint8_t *hot_base, uint8_t *cold_base)
+{
+    const _PyJitLabel *lbl = &a->labels[label];
+    return (lbl->is_cold ? cold_base : hot_base) + lbl->off;
+}
 
 static inline void
 _PyJitAsm_Byte(_PyJitAsm *a, uint8_t b)
@@ -140,7 +180,7 @@ _PyJitAsm_Emit64(_PyJitAsm *a, uint64_t v)
 static inline void
 _PyJitAsm_Bind(_PyJitAsm *a, int label)
 {
-    a->labels[label] = a->len;
+    a->labels[label] = (_PyJitLabel){_PyJitAsm_SectionLen(a), a->in_cold};
     a->target_cache.has_const_base = 0;
 }
 
@@ -175,7 +215,6 @@ _PyJitAsm_RecordWrite(_PyJitAsm *a, int cls, int reg)
 
 /* Target-supplied low-level hooks used by jit_asm.c and jit_unwind.c
  * (implemented by the arch MacroAssembler, e.g. Python/jit_x64_masm.c). */
-extern void _PyJitTarget_FillTrap(uint8_t *buf, size_t n);
 extern int _PyJitTarget_PatchFixup(uint8_t *code, const _PyJitFixup *f,
                                    uintptr_t target);
 extern uint8_t _PyJitTarget_DwarfReg(uint8_t cls, uint8_t reg);

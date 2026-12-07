@@ -176,6 +176,15 @@ _PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c, int label)
 }
 
 void
+_PyMethodTarget_BeginCold(_PyJitCodegen *c, int needs_prologue)
+{
+    if (needs_prologue) {
+        _PyJitX64_EmitBodyFrameCfi(&c->a, &_PyTraceTarget_TailAbi,
+                                   c->frame_size, c->npushes, 1);
+    }
+}
+
+void
 _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c)
 {
     x64_nop5(&c->a);
@@ -271,6 +280,107 @@ _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c, MJTrampolines *tramps,
 
 /* ---- Deferred cold closes ---------------------------------------------- */
 
+/* Process-wide shared dealloc trampolines (one Hot RX allocation for all
+ * method-JIT units).  Eliminates ~300-600 B of duplicate caller-saved spill
+ * code per unit and keeps hot temporary object deallocations on a single
+ * resident Hot page instead of touching per-unit cold pages. */
+static PyMutex mj_shared_dealloc_lock = {0};
+static _PyJitCode mj_shared_dealloc_code;
+static _PyJitUnwindEntry mj_shared_dealloc_unwind;
+static const void *mj_shared_dealloc_fn[2][2][2];  /* [nodrain][rem8][with_ip] */
+static int mj_shared_dealloc_state;                /* 0=uninit, 1=ready, -1=failed */
+
+static const void *
+mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
+{
+    int state = _Py_atomic_load_int_acquire(&mj_shared_dealloc_state);
+    if (state == 1) {
+        return mj_shared_dealloc_fn[nodrain != 0][rem8 != 0][with_ip != 0];
+    }
+    if (state < 0) {
+        return NULL;
+    }
+
+    PyMutex_Lock(&mj_shared_dealloc_lock);
+    state = _Py_atomic_load_int_relaxed(&mj_shared_dealloc_state);
+    if (state == 0) {
+        uint32_t cold_out = _PyJitCodegen_SigOutBytes(&MJ_DEALLOC_SIG);
+        assert(cold_out == 0);
+        assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][0] == RDI);
+        assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][1] == RSI);
+        uint32_t save_off = cold_out;
+        uint32_t cold_raw = save_off + _PyJitX64_CallerSavedBytes();
+
+        _PyJitZone zone = {0};
+        _PyJitAsm a = {.zone = &zone};
+        uint32_t offs[2][2][2] = {{{0}}};
+        for (int nd = 0; nd < 2 && !a.failed; nd++) {
+            const void *helper = nd
+                ? (const void *)_PyJit_DeallocNoDrain
+                : (const void *)_PyJit_DeallocAndDrain;
+            for (int r8 = 0; r8 < 2 && !a.failed; r8++) {
+                uint32_t rem = r8 ? 8u : 0u;
+                uint32_t cold_frame =
+                    (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
+                for (int wip = 0; wip < 2 && !a.failed; wip++) {
+                    offs[nd][r8][wip] = a.len;
+                    /* Entered via `call rel32`, so RSP is at return addr (CFA = rsp + 8). */
+                    x64_cfi(&a, _PyJIT_CFI_REMEMBER, 0, 0);
+                    x64_sub_imm(&a, RSP, (int32_t)cold_frame);
+                    x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8u + cold_frame);
+                    _PyJitX64_SaveCallerSavedAt(&a, (int32_t)save_off, 0);
+                    if (wip) {
+                        static_assert(sizeof(_PyIRWord) == 8,
+                                      "cold close IP publish assumes 8-byte _PyIRWord");
+                        /* R11 holds the 0-based word index; RAX is now safely saved. */
+                        x64_load(&a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+                                 (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+                        x64_lea(&a, RAX, RAX, R11, 8, 0);
+                        x64_store(&a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+                                  (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+                    }
+                    x64_mov_rr(&a, RDI, MJ_PIN_TSTATE);
+                    x64_mov_rr(&a, RSI, R10);
+                    x64_call_abs(&a, helper);
+                    _PyJitX64_SaveCallerSavedAt(&a, (int32_t)save_off, 1);
+                    x64_add_imm(&a, RSP, (int32_t)cold_frame);
+                    x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8u);
+                    x64_ret(&a);
+                    x64_cfi(&a, _PyJIT_CFI_RESTORE, 0, 0);
+                }
+            }
+        }
+
+        _PyJitPlaceOpts opts = {
+            .pool = _PyJIT_MEM_HOT,
+            .with_unwind = 1,
+        };
+        if (!a.failed &&
+            _PyJitAsm_Place(&a, &opts, &mj_shared_dealloc_code,
+                            &mj_shared_dealloc_unwind) == 0) {
+            _PyJitUnwind_Register(&mj_shared_dealloc_unwind,
+                                  &mj_shared_dealloc_code, NULL,
+                                  "py::jit:__mj_dealloc_trampoline");
+            for (int nd = 0; nd < 2; nd++) {
+                for (int r8 = 0; r8 < 2; r8++) {
+                    for (int wip = 0; wip < 2; wip++) {
+                        mj_shared_dealloc_fn[nd][r8][wip] =
+                            mj_shared_dealloc_code.start + offs[nd][r8][wip];
+                    }
+                }
+            }
+            state = 1;
+        }
+        else {
+            state = -1;
+        }
+        _PyJitZone_Fini(&zone);
+        _Py_atomic_store_int_release(&mj_shared_dealloc_state, state);
+    }
+    PyMutex_Unlock(&mj_shared_dealloc_lock);
+    return state == 1 ? mj_shared_dealloc_fn[nodrain != 0][rem8 != 0][with_ip != 0] : NULL;
+}
+
 static void
 emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
                         uint32_t cold_frame, uint32_t save_off,
@@ -310,55 +420,42 @@ emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
 }
 
 void
-_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
-                               const int32_t *cold_ip_words)
+_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const int32_t *cold_ip_words)
 {
     if (c->ncolds == 0) {
         return;
     }
-    uint32_t cold_out = _PyJitCodegen_SigOutBytes(&MJ_DEALLOC_SIG);
-    assert(cold_out != UINT32_MAX);
-    int single = (c->ncolds == 1);
-    uint32_t save_off = cold_out;
-    uint32_t cold_raw = save_off + _PyJitX64_CallerSavedBytes();
     uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)c->npushes;
+    uint32_t cfa_on_call = above + c->frame_size + 8;
+    int rem8 = ((cfa_on_call & 15u) != 0);
 
-    if (single) {
-        uint32_t rem = (above + c->frame_size) & 15u;
-        uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
-        const _PyJitColdClose *cc = &c->colds[0];
-        const void *helper = cc->nodrain
-            ? (const void *)_PyJit_DeallocNoDrain
-            : (const void *)_PyJit_DeallocAndDrain;
-        assert(cc->exit < 0);
-        _PyJitAsm_Bind(&c->a, cc->label);
-        x64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
-        x64_sub_imm(&c->a, RSP, (int32_t)cold_frame);
-        x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, above + c->frame_size + cold_frame);
-        _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
-        int32_t pw = cold_ip_words != NULL ? cold_ip_words[0] : -1;
-        if (pw >= 0) {
-            assert(cc->reg != R11);
-            x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)&m->words[pw]);
-            x64_store(&c->a, R11, MJ_PIN_FRAME, NO_INDEX, 1,
-                      (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+    const void *global_fn[2][2] = {
+        { mj_get_shared_dealloc(0, rem8, 0), mj_get_shared_dealloc(0, rem8, 1) },
+        { mj_get_shared_dealloc(1, rem8, 0), mj_get_shared_dealloc(1, rem8, 1) },
+    };
+    if (global_fn[0][0] != NULL) {
+        for (int i = 0; i < c->ncolds && !c->a.failed; i++) {
+            const _PyJitColdClose *cc = &c->colds[i];
+            int32_t pw = cold_ip_words != NULL ? cold_ip_words[i] : -1;
+            assert(cc->exit < 0);
+            _PyJitAsm_Bind(&c->a, cc->label);
+            if (cc->reg != R10) {
+                x64_mov_rr(&c->a, R10, cc->reg);
+            }
+            if (pw >= 0) {
+                mov_word_idx(&c->a, R11, (uint32_t)pw);
+            }
+            x64_call_abs(&c->a, global_fn[cc->nodrain != 0][pw >= 0]);
+            x64_jmp(&c->a, cc->back);
         }
-        _PyTraceCallArg args[2] = {
-            value_arg(gpr_loc(MJ_PIN_TSTATE)),
-            value_arg(gpr_loc(cc->reg)),
-        };
-        _PyTraceCallLayout layout;
-        if (_PyJitCodegen_Call(c, helper, &MJ_DEALLOC_SIG, args, NULL, &layout) < 0) {
-            return;
-        }
-        _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 1);
-        x64_add_imm(&c->a, RSP, (int32_t)cold_frame);
-        x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
-        x64_jmp(&c->a, cc->back);
         return;
     }
 
-    uint32_t cfa_on_call = above + c->frame_size + 8;
+    /* Fallback if global shared stub allocation failed: emit local trampolines */
+    uint32_t cold_out = _PyJitCodegen_SigOutBytes(&MJ_DEALLOC_SIG);
+    assert(cold_out != UINT32_MAX);
+    uint32_t save_off = cold_out;
+    uint32_t cold_raw = save_off + _PyJitX64_CallerSavedBytes();
     uint32_t rem = cfa_on_call & 15u;
     uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
 
@@ -783,8 +880,15 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
 }
 
 void
+_PyMethodTarget_EmitDispatchTrampoline(_PyJitCodegen *c,
+                                       const MJTrampolines *tramps)
+{
+    emit_tramp_dispatch(c, tramps->tramp_dispatch);
+}
+
+void
 _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const MJTrampolines *tramps,
-                                uint32_t above)
+                                uint32_t above, int emit_dispatch)
 {
     if (tramps->used & MJ_TRAMP_INTERPRET) {
         emit_tramp_word(c, tramps->tramp_interpret, (const void *)_PyEval_JitInterpret);
@@ -795,7 +899,7 @@ _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const MJTrampolines *tramps,
     if (tramps->used & MJ_TRAMP_MISS) {
         emit_tramp_word(c, tramps->tramp_miss, (const void *)_PyEval_JitMiss);
     }
-    if (tramps->used & MJ_TRAMP_DISPATCH) {
+    if (emit_dispatch && (tramps->used & MJ_TRAMP_DISPATCH)) {
         emit_tramp_dispatch(c, tramps->tramp_dispatch);
     }
     if (tramps->used & MJ_TRAMP_TRACE_HOT) {
@@ -820,19 +924,41 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
                                     const MJTrampolines *tramps,
                                     int needs_prologue, int w0_inline,
                                     int inline_rest_prologues, uint32_t above,
+                                    const uint8_t *hot_entry, int hot_pass,
+                                    int *shared_prologue_emitted,
                                     uint32_t *entry_off)
 {
     /* Restore CIE initial rule: CFA = rsp + 8, rip at CFA - 8, no saved regs. */
     if (needs_prologue) {
         x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
-        if (w0_inline && !inline_rest_prologues) {
-            _PyMethodTarget_EmitSharedPrologue(c, tramps->shared_prologue);
-            x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+        if (!*shared_prologue_emitted && !inline_rest_prologues) {
+            int need_sp = 0;
+            for (uint32_t w = 0; w < m->nwords; w++) {
+                if (w == 0 && w0_inline) {
+                    continue;
+                }
+                if ((hot_entry != NULL && hot_entry[w] != 0) != (hot_pass != 0)) {
+                    continue;
+                }
+                if (m->winfo[w].is_head && m->winfo[w].lowered &&
+                    m->winfo[w].entry_block >= 0) {
+                    need_sp = 1;
+                    break;
+                }
+            }
+            if (need_sp) {
+                _PyMethodTarget_EmitSharedPrologue(c, tramps->shared_prologue);
+                x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+                *shared_prologue_emitted = 1;
+            }
         }
     }
     uint32_t interpret_stub_off = UINT32_MAX;
     for (uint32_t w = 0; w < m->nwords && !c->a.failed; w++) {
         if (w == 0 && w0_inline) {
+            continue;
+        }
+        if ((hot_entry != NULL && hot_entry[w] != 0) != (hot_pass != 0)) {
             continue;
         }
         if (!m->winfo[w].is_head) {

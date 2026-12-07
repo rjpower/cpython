@@ -58,14 +58,23 @@ _PyJitAsm_GrowCode(_PyJitAsm *a)
     a->cap = want;
 }
 
+void
+_PyJitAsm_BeginCold(_PyJitAsm *a)
+{
+    assert(!a->in_cold);
+    a->hot_len = a->len;
+    a->in_cold = 1;
+    a->target_cache.has_const_base = 0;
+}
+
 int
 _PyJitAsm_Label(_PyJitAsm *a)
 {
     if (_PyJitAsm_Grow(a, (void **)&a->labels, &a->labels_cap, a->nlabels,
-                       sizeof(uint32_t)) < 0) {
+                       sizeof(_PyJitLabel)) < 0) {
         return 0;
     }
-    a->labels[a->nlabels] = UINT32_MAX;
+    a->labels[a->nlabels] = (_PyJitLabel){UINT32_MAX, 0};
     return a->nlabels++;
 }
 
@@ -74,7 +83,9 @@ _PyJitAsm_Fixup(_PyJitAsm *a, int label, uintptr_t target)
 {
     if (_PyJitAsm_Grow(a, (void **)&a->fixups, &a->fixups_cap, a->nfixups,
                        sizeof(_PyJitFixup)) == 0) {
-        a->fixups[a->nfixups++] = (_PyJitFixup){a->len, label, target};
+        a->fixups[a->nfixups++] = (_PyJitFixup){
+            _PyJitAsm_SectionLen(a), label, target, a->in_cold
+        };
     }
 }
 
@@ -83,100 +94,132 @@ _PyJitAsm_Cfi(_PyJitAsm *a, uint8_t op, uint8_t cls, uint8_t reg, uint32_t value
 {
     if (_PyJitAsm_Grow(a, (void **)&a->cfi, &a->cfi_cap, a->ncfi,
                        sizeof(_PyJitCfiRow)) == 0) {
-        a->cfi[a->ncfi++] = (_PyJitCfiRow){a->len, op, cls, reg, value};
+        a->cfi[a->ncfi++] = (_PyJitCfiRow){
+            _PyJitAsm_SectionLen(a), op, cls, reg, a->in_cold, value
+        };
     }
 }
 
-int
-_PyJitAsm_Place(_PyJitAsm *a, const _PyJitPlaceOpts *opts,
-                _PyJitCode *out_code, size_t *out_frame_offset)
+static int
+place_impl(_PyJitAsm *a, _PyJitMemPool hot_pool, int with_unwind,
+           _PyJitCode *out_hot, _PyJitCode *out_cold,
+           _PyJitUnwindEntry *out_unwind)
 {
     if (a->failed || a->len == 0) {
         return -1;
     }
-    size_t extra_bytes = opts != NULL ? opts->extra_bytes : 0;
-    int with_unwind = opts != NULL ? opts->with_unwind : 0;
+    if (out_hot != NULL) {
+        *out_hot = (_PyJitCode){0};
+    }
+    if (out_cold != NULL) {
+        *out_cold = (_PyJitCode){0};
+    }
+    if (out_unwind != NULL) {
+        *out_unwind = (_PyJitUnwindEntry){0};
+    }
 
-    size_t extra_off = _Py_SIZE_ROUND_UP(a->len, 8);
-    size_t code_span = extra_bytes ? extra_off + extra_bytes : a->len;
-    size_t frame_offset = with_unwind ? _Py_SIZE_ROUND_UP(code_span, 8) : code_span;
+    uint32_t hot_len = a->in_cold ? a->hot_len : a->len;
+    uint32_t cold_len = a->in_cold ? (a->len - a->hot_len) : 0;
+    assert(out_cold != NULL || cold_len == 0);
 
-    uint8_t *eh_buf = NULL;
-    size_t eh_size = 0;
-    if (with_unwind) {
-        size_t eh_bound = 256 + (size_t)a->ncfi * 16;
-        eh_buf = PyMem_RawMalloc(eh_bound);
-        if (eh_buf == NULL) {
-            _PyJitAsm_Error(a, "out of memory");
+    _PyJitCode hot = {0};
+    _PyJitCode cold = {0};
+    _PyJitUnwindEntry unwind = {0};
+
+    if (hot_len > 0) {
+        if (_PyJitMemory_Alloc(hot_len, hot_pool, &hot) < 0) {
+            _PyJitAsm_Error(a, "no code memory");
             return -1;
         }
-        eh_size = _PyJitUnwind_WriteStandardFrame(a, eh_buf, eh_bound, code_span);
-        if (eh_size == 0) {
-            assert(0 && "JIT unwind frame buffer overflow");
-            PyMem_RawFree(eh_buf);
-            _PyJitAsm_Error(a, "unwind frame buffer overflow");
-            return -1;
+        memcpy(hot.start, a->code, hot_len);
+    }
+    if (cold_len > 0) {
+        if (_PyJitMemory_Alloc(cold_len, _PyJIT_MEM_COLD, &cold) < 0) {
+            _PyJitAsm_Error(a, "no code memory");
+            goto fail;
         }
-        assert(eh_size <= eh_bound);
+        memcpy(cold.start, a->code + hot_len, cold_len);
     }
-
-    size_t total_size = frame_offset + eh_size;
-    if (_PyJitMemory_Alloc(total_size, out_code) < 0) {
-        PyMem_RawFree(eh_buf);
-        _PyJitAsm_Error(a, "no code memory");
-        return -1;
-    }
-
-    uint8_t *base = out_code->start;
-    if (frame_offset > a->len) {
-        _PyJitTarget_FillTrap(base + a->len, frame_offset - a->len);
-    }
-    memcpy(base, a->code, a->len);
 
     for (int i = 0; i < a->nfixups; i++) {
         const _PyJitFixup *f = &a->fixups[i];
         if (f->label >= 0 &&
-            (f->label >= a->nlabels || a->labels[f->label] == UINT32_MAX)) {
+            (f->label >= a->nlabels || a->labels[f->label].off == UINT32_MAX)) {
             assert(0 && "unbound label in JIT fixup");
             _PyJitAsm_Error(a, "unbound label in JIT fixup");
             goto fail;
         }
-        uintptr_t target = f->label >= 0
-            ? (uintptr_t)(base + a->labels[f->label])
-            : f->target;
-        if (_PyJitTarget_PatchFixup(base, f, target) < 0) {
+        uint8_t *src_base = f->is_cold ? cold.start : hot.start;
+        assert(src_base != NULL);
+        uintptr_t target;
+        if (f->label >= 0) {
+            const _PyJitLabel *lbl = &a->labels[f->label];
+            uint8_t *dst_base = lbl->is_cold ? cold.start : hot.start;
+            assert(dst_base != NULL);
+            target = (uintptr_t)(dst_base + lbl->off);
+        }
+        else {
+            target = f->target;
+        }
+        if (_PyJitTarget_PatchFixup(src_base, f, target) < 0) {
             _PyJitAsm_Error(a, "a branch or call does not reach its target");
             goto fail;
         }
     }
 
-    if (opts != NULL && opts->before_seal != NULL) {
-        if (opts->before_seal(base, extra_off, opts->ctx) < 0) {
+    if (with_unwind) {
+        assert(out_unwind != NULL);
+        if (_PyJitUnwind_Build(a, &hot, &cold, &unwind) < 0) {
+            _PyJitAsm_Error(a, "out of memory for unwind frame");
             goto fail;
         }
     }
 
-    if (eh_size > 0) {
-        memcpy(base + frame_offset, eh_buf, eh_size);
+    if (hot.start != NULL && _PyJitMemory_Seal(&hot) < 0) {
+        _PyJitAsm_Error(a, "code memory cannot be sealed");
+        goto fail;
     }
-    PyMem_RawFree(eh_buf);
-    eh_buf = NULL;
-
-    if (_PyJitMemory_Seal(out_code) < 0) {
+    if (cold.start != NULL && _PyJitMemory_Seal(&cold) < 0) {
         _PyJitAsm_Error(a, "code memory cannot be sealed");
         goto fail;
     }
 
-    if (out_frame_offset != NULL) {
-        *out_frame_offset = frame_offset;
+    if (out_hot != NULL) {
+        *out_hot = hot;
+    }
+    if (out_cold != NULL) {
+        *out_cold = cold;
+    }
+    if (out_unwind != NULL) {
+        *out_unwind = unwind;
     }
     return 0;
 
 fail:
-    PyMem_RawFree(eh_buf);
-    _PyJitMemory_Free(out_code);
-    *out_code = (_PyJitCode){0};
+    _PyJitUnwind_FreeBuf(&unwind);
+    _PyJitMemory_Free(&cold);
+    _PyJitMemory_Free(&hot);
     return -1;
+}
+
+int
+_PyJitAsm_Place(_PyJitAsm *a, const _PyJitPlaceOpts *opts,
+                _PyJitCode *out_code, _PyJitUnwindEntry *out_unwind)
+{
+    assert(!a->in_cold);
+    _PyJitMemPool pool = opts != NULL ? opts->pool : _PyJIT_MEM_HOT;
+    int with_unwind = opts != NULL ? opts->with_unwind : 0;
+    return place_impl(a, pool, with_unwind, out_code, NULL, out_unwind);
+}
+
+int
+_PyJitAsm_PlaceSplit(_PyJitAsm *a, const _PyJitPlaceOpts *opts,
+                     _PyJitCode *out_hot, _PyJitCode *out_cold,
+                     _PyJitUnwindEntry *out_unwind)
+{
+    int with_unwind = opts != NULL ? opts->with_unwind : 0;
+    return place_impl(a, _PyJIT_MEM_HOT, with_unwind, out_hot, out_cold,
+                      out_unwind);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

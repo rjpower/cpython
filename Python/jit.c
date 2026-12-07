@@ -277,6 +277,7 @@ free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
     /* The unwinder reads the frame to forget it: deregister before freeing */
     _PyJitUnwind_Deregister(&unit->unwind);
     _PyJitMemory_Free(&unit->code);
+    _PyJitMemory_Free(&unit->cold_code);
     if (interp != NULL) {
         uint64_t bytes = (uint64_t)unit->hot_bytes + unit->cold_bytes;
         assert(interp->ceval.jit_live_bytes >= bytes);
@@ -289,6 +290,7 @@ free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
         PyMem_RawFree(unit->sites);
     }
     _PyMethodJit_FreeUnit(unit);
+    PyMem_RawFree((void *)unit->entries);
     PyMem_RawFree(unit->arms);
     PyMem_RawFree(unit);
 }
@@ -339,9 +341,8 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     unpublish(exec);
     unit->warm_heads = rewrite_heads(exec, ROP_HANDLER_Resume_Warm,
                                      ROP_HANDLER_Resume_Poll) > 0;
-    size_t frame_offset = 0;
     _PyMethodJitCompileStatus status =
-        _PyMethodJit_Compile(code, exec, unit, evaluating, &frame_offset);
+        _PyMethodJit_Compile(code, exec, unit, evaluating);
     if (status != _PyMJ_COMPILE_OK) {
         if (status == _PyMJ_COMPILE_UNCOMPILABLE) {
             /* Out of code memory or uncompilable: do not try this code again
@@ -360,6 +361,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         }
         release_sites(interp, unit);
         _PyMethodJit_FreeUnit(unit);
+        PyMem_RawFree((void *)unit->entries);
         PyMem_RawFree(unit->arms);
         PyMem_RawFree(unit);
         return NULL;
@@ -381,10 +383,19 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     /* The unit's name for gdb and for the perf map */
     char name[512];
     _PyJitLog_FormatCodeSymbol(name, sizeof(name), "py::jit", code, 0, 0);
-    _PyJitUnwind_Register(&unit->unwind, &unit->code, frame_offset, name);
+    _PyJitUnwind_Register(&unit->unwind, &unit->code, &unit->cold_code, name);
     if (_PyJit_PerfMapEnabled(interp)) {
-        PyUnstable_WritePerfMapEntry(unit->code.start,
-                                     (unsigned int)frame_offset, name);
+        if (unit->code.start != NULL && unit->code.size > 0) {
+            PyUnstable_WritePerfMapEntry(unit->code.start,
+                                         (unsigned int)unit->code.size, name);
+        }
+        if (unit->cold_code.start != NULL && unit->cold_code.size > 0) {
+            char cold_name[520];
+            PyOS_snprintf(cold_name, sizeof(cold_name), "%s.cold", name);
+            PyUnstable_WritePerfMapEntry(unit->cold_code.start,
+                                         (unsigned int)unit->cold_code.size,
+                                         cold_name);
+        }
     }
     if (old != NULL) {
         supersede(interp, old, evaluating);

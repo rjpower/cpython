@@ -831,7 +831,8 @@ typedef struct {
  * the stress state.  _PyCompiledTrace_Free() frees it with its code. */
 typedef struct _PyCompiledTrace {
     _PyTrace base;          // entry, free, the words of its codes
-    _PyJitCode code;        // the block: code, then the unwind frame
+    _PyJitCode code;        // hot trace body (in hot RX pool)
+    _PyJitCode cold_code;   // cold closes, exit stubs/handler, constants (in cold RX pool)
     _PyJitUnwindEntry unwind;
     PyCodeObject *root;     // borrowed
     PyCodeObject **inlined; // strong: the codes it inlines (in the block)

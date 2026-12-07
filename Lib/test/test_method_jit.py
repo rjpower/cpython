@@ -2198,6 +2198,50 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_hot_cold_split_and_data_separation(self):
+        out = run_m8("""
+            import _testinternalcapi as t
+
+            def work(n, scale=1.5):
+                total = 0.0
+                for i in range(n):
+                    if i == -1:
+                        raise ValueError("cold")
+                    total += i * scale
+                return total
+
+            for _ in range(1200):
+                work(5)
+
+            info = t.jit_memory_info()
+            res_lo = info["reservation"]
+            res_hi = res_lo + info["reservation_size"]
+            page_size = info["page_size"]
+
+            u = t.jit_unit(work.__code__)
+            assert u is not None
+            assert u["hot_bytes"] > 0 and u["cold_bytes"] > 0
+            assert len(u["ranges"]) == 2
+            (hot_addr, hot_sz), (cold_addr, cold_sz) = u["ranges"]
+            assert hot_sz == u["hot_bytes"]
+            assert cold_sz == u["cold_bytes"]
+            assert res_lo <= hot_addr and hot_addr + hot_sz <= res_hi
+            assert res_lo <= cold_addr and cold_addr + cold_sz <= res_hi
+            # Hot and cold code must live on disjoint 4 KiB pages.
+            hot_pages = set(range(hot_addr // page_size,
+                                  (hot_addr + hot_sz - 1) // page_size + 1))
+            cold_pages = set(range(cold_addr // page_size,
+                                   (cold_addr + cold_sz - 1) // page_size + 1))
+            assert hot_pages.isdisjoint(cold_pages)
+            # unit->entries[] and .eh_frame must live outside the RX reservation.
+            assert not (res_lo <= u["entries_addr"] < res_hi)
+            assert not (res_lo <= u["eh_frame_addr"] < res_hi)
+            assert info["hot_pages_in_use"] > 0
+            assert info["cold_pages_in_use"] > 0
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -380,8 +380,9 @@ extern int _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler,
 extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
 
-/* Stage 2 (method_codegen.c): allocate, lower, place, and seal into unit */
-extern size_t _PyMethodJit_EmitMethod(MJMethod *m);
+/* Stage 2 (method_codegen.c): allocate, lower, place, and seal into unit.
+ * Returns 0 on success, -1 on failure. */
+extern int _PyMethodJit_EmitMethod(MJMethod *m);
 
 /* Target-specific method-JIT codegen hooks (Python/method_x64.c) */
 enum {
@@ -429,6 +430,7 @@ extern int _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c,
 extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c,
                                                   int needs_prologue);
 extern void _PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c, int label);
+extern void _PyMethodTarget_BeginCold(_PyJitCodegen *c, int needs_prologue);
 extern void _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c);
 extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
                                          _PyJitLoc src, int cls, int width,
@@ -443,8 +445,10 @@ extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                            const MJBlock *b, MJTrampolines *tramps,
                                            int32_t next_bid, int inline_hot_dispatch,
                                            MJSiteEmit *site_emits);
-extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
+extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c,
                                            const int32_t *cold_ip_words);
+extern void _PyMethodTarget_EmitDispatchTrampoline(_PyJitCodegen *c,
+                                                   const MJTrampolines *tramps);
 extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, uint32_t word,
                                                MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
@@ -452,13 +456,16 @@ extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m
                                              MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c,
                                             const MJTrampolines *tramps,
-                                            uint32_t above);
+                                            uint32_t above, int emit_dispatch);
 extern void _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
                                                 const MJMethod *m,
                                                 const MJTrampolines *tramps,
                                                 int needs_prologue, int w0_inline,
                                                 int inline_rest_prologues,
                                                 uint32_t above,
+                                                const uint8_t *hot_entry,
+                                                int hot_pass,
+                                                int *shared_prologue_emitted,
                                                 uint32_t *entry_off);
 
 #endif  /* _PY_JIT_SUPPORTED */

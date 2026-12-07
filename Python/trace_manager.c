@@ -74,7 +74,7 @@ _PyTrace_SlotAlloc(PyInterpreterState *interp)
         }
         _PyJitMemoryStats stats;
         _PyJitMemory_GetStats(&stats);
-        if (_PyJitMemory_Alloc(stats.page_size, &slab->page) < 0) {
+        if (_PyJitMemory_Alloc(stats.page_size, _PyJIT_MEM_COLD, &slab->page) < 0) {
             PyMem_RawFree(slab);
             return NULL;
         }
@@ -447,10 +447,21 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
     if (mgr == NULL) {
         return;
     }
-    /* 1. Detach any previous unit's OSR sites from exec's trace entries. */
+    /* 1. Detach any previous unit's OSR sites from exec's trace entries and
+     *    unlink any fast-link exits targeting the superseded unit's entries. */
     _PyTraceEntry *e;
     _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
         assert(e->exec == exec);
+        for (_PyTrace *tr = e->trace; tr != NULL;
+             tr = (tr == e->trace) ? tr->sides : tr->next_side) {
+            _PyCompiledTrace *ct = (_PyCompiledTrace *)tr;
+            for (uint32_t ex = 0; ex < ct->nexits; ex++) {
+                if (ct->exits[ex].link == NULL &&
+                    ct->exits[ex].fast_link.start != NULL) {
+                    _PyTraceTarget_UnlinkExit(ct, ex);
+                }
+            }
+        }
         e->site.slot = NULL;
         e->site.jump = NULL;
         e->site.gate = NULL;

@@ -594,6 +594,7 @@ extern void _PyTraceTarget_Lower(_PyJitCodegen *c, _PyJitRef k);
 /* One pass of a root's loop header */
 extern void _PyTraceTarget_CountPass(_PyJitCodegen *c);
 extern void _PyTraceTarget_Prologue(_PyJitCodegen *c);
+extern void _PyTraceTarget_BeginCold(_PyJitCodegen *c);
 extern void _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc);
 /* An exit's stub: record its number and go to the handler */
 extern void _PyTraceTarget_ExitStub(_PyJitCodegen *c, int exit, int handler);

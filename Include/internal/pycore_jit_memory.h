@@ -45,6 +45,16 @@ typedef struct {
     size_t size;
 } _PyJitCode;
 
+/* Executable page pool selector inside the 512 MiB JIT VA reservation.
+   Hot and cold allocations never share a 4 KiB page: hot pages grow upward
+   from the base of the reservation and cold pages grow downward from the top,
+   so hot-code iTLB/L1i density is isolated from cold stubs and every hot<->cold
+   jump stays within +-512 MiB (single rel32). */
+typedef enum {
+    _PyJIT_MEM_HOT = 0,
+    _PyJIT_MEM_COLD = 1,
+} _PyJitMemPool;
+
 typedef struct {
     uintptr_t reservation;      // first byte of the reservation
     size_t reservation_size;
@@ -52,6 +62,10 @@ typedef struct {
     uintptr_t text_high;
     size_t pages_in_use;
     size_t bytes_in_use;        // sum of the sizes of the live blocks
+    size_t hot_pages_in_use;
+    size_t cold_pages_in_use;
+    size_t hot_bytes_in_use;
+    size_t cold_bytes_in_use;
     size_t page_size;
 } _PyJitMemoryStats;
 
@@ -60,10 +74,12 @@ typedef struct {
    because generated code has no other way to call C. */
 PyAPI_FUNC(int) _PyJitMemory_Init(void);
 
-/* Allocate `size` bytes of read-write memory (16-byte aligned; whole pages
-   when the aligned size is at least one page) and set *code.  Returns -1,
-   with no exception set, if the reservation is exhausted or unavailable. */
-PyAPI_FUNC(int) _PyJitMemory_Alloc(size_t size, _PyJitCode *code);
+/* Allocate `size` bytes of read-write memory from `pool` (16-byte aligned;
+   whole pages when the aligned size is at least one page) and set *code.
+   Returns -1, with no exception set, if the reservation is exhausted or
+   unavailable. */
+PyAPI_FUNC(int) _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool,
+                                   _PyJitCode *code);
 
 /* Make an allocated block read-execute.  Returns -1 if the system refuses. */
 PyAPI_FUNC(int) _PyJitMemory_Seal(const _PyJitCode *code);

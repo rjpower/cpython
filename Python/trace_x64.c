@@ -116,7 +116,7 @@ _PyTraceTarget_Constants(_PyJitCodegen *c)
             continue;
         }
         if (!aligned) {
-            while (c->a.len % 8 != 0) {
+            while (_PyJitAsm_SectionLen(&c->a) % 8 != 0) {
                 x64_int3(&c->a);
             }
             aligned = 1;
@@ -126,7 +126,7 @@ _PyTraceTarget_Constants(_PyJitCodegen *c)
     }
     if (c->owned_mask_label >= 0) {
         if (!aligned) {
-            while (c->a.len % 8 != 0) {
+            while (_PyJitAsm_SectionLen(&c->a) % 8 != 0) {
                 x64_int3(&c->a);
             }
         }
@@ -425,6 +425,13 @@ _PyTraceTarget_Prologue(_PyJitCodegen *c)
     const uint8_t *args = entry_abi->args[_PyTRACE_GPR];
     x64_store(&c->a, args[0], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
     x64_store(&c->a, args[1], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8);
+}
+
+void
+_PyTraceTarget_BeginCold(_PyJitCodegen *c)
+{
+    const _PyTraceAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
+    _PyJitX64_EmitBodyFrameCfi(&c->a, entry_abi, c->frame_size, c->npushes, 0);
 }
 
 void
@@ -839,7 +846,8 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
     x64_jmp_abs(&a, target);
 
     _PyJitCode block = {0};
-    if (_PyJitAsm_Place(&a, NULL, &block, NULL) < 0) {
+    _PyJitPlaceOpts opts = {.pool = _PyJIT_MEM_COLD, .with_unwind = 0};
+    if (_PyJitAsm_Place(&a, &opts, &block, NULL) < 0) {
         _PyJitZone_Fini(&zone);
         return;
     }
@@ -885,10 +893,17 @@ _PyTraceTarget_LinkMethodExit(_PyTraceManager *mgr, _PyCompiledTrace *trace,
     _PyCompiledTrace *root = (_PyCompiledTrace *)trace->base.tree;
     int check_thrash = mgr->mode == _PyTRACE_ON && root != NULL;
 
-    /* 1. Verify the method-JIT entry table is still current (unit not retired
-     *    or republished) before touching any frame state. */
-    x64_mov_imm(&a, R10, (int64_t)(uintptr_t)&exec->jit_entries);
-    x64_load(&a, R10, R10, NO_INDEX, 1, 0, 8, 0);
+    /* 1. Verify the method-JIT compile generation and entry table are still
+     *    current (unit not retired, republished, or reallocated at the same
+     *    heap address) before touching any frame state. */
+    static_assert(sizeof(exec->jit_compiles) == 1,
+                  "fast-link compile generation guard assumes 1-byte jit_compiles");
+    x64_mov_imm(&a, R10, (int64_t)(uintptr_t)exec);
+    x64_cmp_mem8_imm(&a, R10, (int32_t)offsetof(_PyCodeExec, jit_compiles),
+                     (int8_t)exec->jit_compiles);
+    x64_jcc_abs(&a, CC_NE, slow_stub);
+    x64_load(&a, R10, R10, NO_INDEX, 1,
+             (int32_t)offsetof(_PyCodeExec, jit_entries), 8, 0);
     x64_mov_imm(&a, R11, (int64_t)(uintptr_t)expected_entries);
     x64_cmp_rr(&a, R10, R11);
     x64_jcc_abs(&a, CC_NE, slow_stub);
@@ -941,7 +956,8 @@ _PyTraceTarget_LinkMethodExit(_PyTraceManager *mgr, _PyCompiledTrace *trace,
     x64_jmp_abs(&a, target);
 
     _PyJitCode block = {0};
-    if (_PyJitAsm_Place(&a, NULL, &block, NULL) < 0) {
+    _PyJitPlaceOpts opts = {.pool = _PyJIT_MEM_COLD, .with_unwind = 0};
+    if (_PyJitAsm_Place(&a, &opts, &block, NULL) < 0) {
         _PyJitZone_Fini(&zone);
         return;
     }

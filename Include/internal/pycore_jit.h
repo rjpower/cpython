@@ -144,10 +144,10 @@ typedef struct _PyJitUnit {
     /* The arm that each head word's copy is a copy of, by word index */
     uint16_t *arms;
 #ifdef _PY_JIT_SUPPORTED
-    _PyJitCode code;                // the copies, the entries, the unwind info
-    /* The unit's .eh_frame, in the code block after the code: DWARF CFI
-     * rows emitted by Python/method_codegen.c so backtrace() and gdb walk
-     * through the unit. */
+    _PyJitCode code;                // hot executable code (in hot RX pool)
+    _PyJitCode cold_code;           // cold stubs/trampolines/consts (in cold RX pool)
+    /* The unit's heap-allocated .eh_frame covering hot and cold ranges so
+     * backtrace() and gdb walk through the unit without polluting RX pages. */
     _PyJitUnwindEntry unwind;
 #endif
     /* The backedge copies (Jump.Warm) and their counters, which the trace
@@ -155,8 +155,8 @@ typedef struct _PyJitUnit {
      * interpreter's, returned when the unit is freed */
     _PyTraceSite *sites;
     uint32_t nsites;
-    /* An address per word, in the code block: a head word's copy, an
-     * operand word's trap */
+    /* Heap-allocated dispatch pointer table (one address per word): a head
+     * word's entry (in hot or cold RX code), or _PyEval_JitBadEntry. */
     const void *const *entries;
     /* Bitset of words whose entries[w] is a live compiled native entry
      * (lowered EBB head, not an interpret/diverted stub).  Points to

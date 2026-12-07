@@ -1811,7 +1811,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
             for _ in range(40):
                 assert read_x(b1) == 3
                 assert read_x(b2) == 4
-            for _ in range(40):
+            for _ in range(140):
                 for o in (a1, a2, b1, b2, c1):
                     assert read_x(o) is o.x
 
@@ -1867,6 +1867,87 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         section = dump[idx:next_idx] if next_idx > 0 else dump[idx:]
         self.assertNotIn("fb.PolyInstance", section)
         self.assertNotIn("trace.Slot", section)
+
+    def test_inline_callee_poly_instance(self):
+        # Verify the method-JIT inliner handles fb.PolyInstance inside a small
+        # callee symmetrically with fb.PolyShape and fb.PolyMethod.
+        script = """
+            import _testinternalcapi as t
+
+            class A:
+                def __init__(self, x, extra=False):
+                    self.x = x
+                    if extra:
+                        self.a1 = 1
+
+            class B:
+                def __init__(self, x, extra=False):
+                    self.pad = 0
+                    self.x = x
+                    if extra:
+                        self.b1 = 2
+
+            class Fallback:
+                @property
+                def x(self):
+                    return 777
+
+            def leaf_read_x(o):
+                return o.x
+
+            def caller_read_x(objs):
+                total = 0
+                for o in objs:
+                    total += leaf_read_x(o)
+                return total
+
+            t.set_jit_warmup(128)
+            a1, a2 = A(1, False), A(2, True)
+            b1, b2 = B(3, False), B(4, True)
+            for _ in range(40):
+                assert leaf_read_x(a1) == 1
+                assert leaf_read_x(a2) == 2
+            for _ in range(40):
+                assert leaf_read_x(b1) == 3
+                assert leaf_read_x(b2) == 4
+            for _ in range(140):
+                for o in (a1, a2, b1, b2):
+                    assert leaf_read_x(o) is o.x
+
+            u = t.jit_unit(leaf_read_x.__code__)
+            assert u is not None and u["published"]
+            assert any(
+                arm.startswith("GetAttr.PolyInstance")
+                for arm, _ in u["plans"].values()
+            ), u["plans"]
+
+            for _ in range(60):
+                assert caller_read_x((a1, a2, b1, b2)) == 10
+
+            # Multi-class + multi-shape hits through inlined callee
+            assert caller_read_x((a1, a2, b1, b2)) == 10
+            # Detached __dict__ and uncached type fallbacks
+            d_obj = A(50, False)
+            _ = d_obj.__dict__
+            d_obj.__dict__["x"] = 60
+            assert caller_read_x((d_obj, Fallback())) == 60 + 777
+            # Deleted attribute raises AttributeError
+            del_obj = A(1, False)
+            del del_obj.x
+            try:
+                caller_read_x((del_obj,))
+                assert False, "expected AttributeError"
+            except AttributeError:
+                pass
+            print("OK")
+        """
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=inline", "-c", script,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_METHOD_FILTER="caller_read_x", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        self.assertIn("[method-jit:inline] caller_read_x", res.err.decode())
 
     def test_binary_and_add_generic_and_miss_copy(self):
         # Verify Binary.Generic and Add.Generic lower directly in Method JIT

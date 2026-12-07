@@ -6,6 +6,7 @@
 #ifndef Py_METHOD_JIT_INTERNAL_H
 #define Py_METHOD_JIT_INTERNAL_H
 
+#include "pycore_fb_poly.h"
 #include "pycore_ir.h"
 #include "pycore_jit.h"
 #include "pycore_jit_log.h"
@@ -46,15 +47,23 @@ typedef enum {
     MJ_FRAME_RETIRED,           // frame popped/retired; must not write instr_ptr
 } MJFramePhase;
 
-static inline int
-mj_is_poly_shape_op(uint16_t op)
+static inline _PyFbPolyKind
+_PyJitOp_PolyKind(uint16_t op)
 {
+    switch (op) {
+        case _PyJIT_OP_fb_PolyShape:
 #ifdef Py_SHAPES
-    return op == _PyJIT_OP_fb_PolyShape;
+            return _PyFB_POLY_SHAPE;
 #else
-    (void)op;
-    return 0;
+            return _PyFB_POLY_NONE;
 #endif
+        case _PyJIT_OP_fb_PolyInstance:
+            return _PyFB_POLY_INSTANCE;
+        case _PyJIT_OP_fb_PolyMethod:
+            return _PyFB_POLY_METHOD;
+        default:
+            return _PyFB_POLY_NONE;
+    }
 }
 
 typedef enum {

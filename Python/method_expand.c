@@ -1385,8 +1385,9 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
      * fb.PolyMethod.  Handled BEFORE wc_op_args so an inlined hit uses a
      * compile-time MJRecipe and avoids allocating & zero-initializing a
      * 32-byte stack AttrRecipe slot. */
+    _PyFbPolyKind pkind = _PyJitOp_PolyKind(op->op);
     if (_PyJitOp_IsInlineCases(op->op) &&
-        op->op != _PyJIT_OP_frame_Unobserved && op->flags == 2 && op->nargs == 3 &&
+        pkind != _PyFB_POLY_NONE && op->flags == 2 && op->nargs == 3 &&
         word_fb_entry(wc) != NULL) {
         static_assert(FB_POLY_SIZE == 4, "inlined poly probe requires FB_POLY_SIZE == 4");
         static_assert(sizeof(_PyValueGuarded) == 8, "inlined poly probe requires 8-byte _PyValueGuarded");
@@ -1485,7 +1486,7 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 rec->cur_bid = be->bid;
                 rec->flushed = 0;
             }
-            if (op->op == _PyJIT_OP_fb_PolyInstance) {
+            if (pkind == _PyFB_POLY_INSTANCE) {
                 if (be_expand_poly_instance(wc, be, ver, poly_ptr, idx,
                                             zero, one, miss_bid, use_recipe,
                                             ridx, out_slot) < 0) {
@@ -1498,7 +1499,7 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                     idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 4));
                 _PyJitRef payload_base = _PyMethodJit_BeEmitBinop(
                     be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off16);
-                if (mj_is_poly_shape_op(op->op)) {
+                if (pkind == _PyFB_POLY_SHAPE) {
                     if (be_expand_poly_shape(wc, be, o_ref, tp, ver, poly_ptr, idx,
                                              payload_base, miss_bid, use_recipe, ridx,
                                              out_slot) < 0) {

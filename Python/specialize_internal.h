@@ -14,6 +14,7 @@
 #include "pycore_critical_section.h"
 #include "pycore_descrobject.h"   // _PyMethodWrapper_Type
 #include "pycore_dict.h"          // DICT_KEYS_UNICODE
+#include "pycore_fb_poly.h"       // _PyFbPoly_Snapshot()
 #include "pycore_function.h"      // _PyFunction_GetVersionForCurrentState()
 #include "pycore_global_recipe.h" // _PyGlobalRecipe
 #include "pycore_interpframe.h"   // FRAME_SPECIALS_SIZE

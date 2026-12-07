@@ -254,6 +254,182 @@ _PySpec_FbRecord(_PyInstr *instr, _PyFbHeader *h, int opcode)
     h->state = poly->handler[1] != 0 ? FB_POLY : FB_MONO;
 }
 
+int
+_PyFbPoly_Snapshot(const _PyFbPoly *poly, const _PyFbHeader *h,
+                   _PyFbPolyKind kind, unsigned flags,
+                   uint32_t keep_version, _PyFbPolySnap *out)
+{
+    *out = (_PyFbPolySnap){
+        .kind = kind,
+        .all_values_layout = -1,
+    };
+    if (poly == NULL || h == NULL || h->state != FB_POLY || h->poly == 0) {
+        return 0;
+    }
+#ifndef Py_SHAPES
+    if (kind == _PyFB_POLY_SHAPE) {
+        return 0;
+    }
+#endif
+    int strict = (flags & _PyFB_POLY_SNAP_STRICT) != 0;
+    int live_only = (flags & _PyFB_POLY_SNAP_LIVE_ONLY) != 0;
+    int distinct_tv = (flags & _PyFB_POLY_SNAP_DISTINCT_TV) != 0;
+    int check_payload = (flags & _PyFB_POLY_SNAP_CHECK_PAYLOAD) != 0;
+    int want_bsize = (flags & _PyFB_POLY_SNAP_BASIS_SIZE) != 0;
+    Py_ssize_t common_bsize = -1;
+
+    for (int i = 0; i < FB_POLY_SIZE; i++) {
+        uint16_t op = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
+        if (op == 0) {
+            break;
+        }
+        uint32_t tv = poly->type_version[i];
+        uint32_t aux = 0;
+        uint32_t offset = 0;
+        uint8_t vl = 1;
+        uint64_t cval = 0;
+
+        int row_ok = (tv != 0);
+        switch (kind) {
+            case _PyFB_POLY_SHAPE:
+#ifdef Py_SHAPES
+                if (strict && op != ROP_HANDLER_GetAttr_Shape) {
+                    row_ok = 0;
+                }
+                if (poly->payload[i].read_kind != _Py_FB_READ_SHAPE ||
+                    poly->aux[i] == _Py_SHAPE_NONE) {
+                    row_ok = 0;
+                }
+                if (check_payload &&
+                    poly->index[i] < offsetof(PyDictValues, values)) {
+                    row_ok = 0;
+                }
+                aux = poly->aux[i];
+                offset = poly->index[i];
+                vl = 1;
+#else
+                row_ok = 0;
+#endif
+                break;
+            case _PyFB_POLY_INSTANCE:
+                if (op != ROP_HANDLER_GetAttr_Shape &&
+                    op != ROP_HANDLER_GetAttr_Instance) {
+                    row_ok = 0;
+                }
+                if (check_payload &&
+                    poly->index[i] < offsetof(PyDictValues, values)) {
+                    row_ok = 0;
+                }
+                offset = poly->index[i];
+                vl = 1;
+                break;
+            case _PyFB_POLY_METHOD:
+                if (op == ROP_HANDLER_GetMethod_MethodValues ||
+                    op == ROP_HANDLER_GetMethod_MethodValues_TTL) {
+                    vl = 1;
+                }
+                else if (op == ROP_HANDLER_GetMethod_NoDict ||
+                         op == ROP_HANDLER_GetMethod_NoDict_TTL) {
+                    vl = 0;
+                }
+                else {
+                    row_ok = 0;
+                }
+                cval = _PyValue_Word(_PyValueGuarded_Load(poly->payload[i].class_value));
+                if (check_payload && cval == 0) {
+                    return 0;
+                }
+                break;
+            default:
+                return 0;
+        }
+        if (!row_ok) {
+            if (strict) {
+                return 0;
+            }
+            continue;
+        }
+
+        if (live_only && !_PySpec_FbTypeVersionLive(tv, keep_version)) {
+            continue;
+        }
+
+        /* Keep type_version entries strictly unique so branchless JIT probes
+         * remain one-hot. For INSTANCE, two shapes of the same type at the
+         * same inline-values offset coalesce into one entry; conflicting
+         * offsets for the same type fail. */
+        int dup_idx = -1;
+        for (int j = 0; j < out->count; j++) {
+            if (out->type_version[j] == tv) {
+                dup_idx = j;
+                break;
+            }
+        }
+        if (dup_idx >= 0) {
+            if (kind == _PyFB_POLY_INSTANCE && !distinct_tv &&
+                out->offset[dup_idx] == offset) {
+                continue;
+            }
+            return 0;
+        }
+
+        int r = out->count++;
+        out->type_version[r] = tv;
+        out->aux[r] = aux;
+        out->offset[r] = offset;
+        out->values_layout[r] = vl;
+        out->class_value[r] = cval;
+
+        if (kind == _PyFB_POLY_METHOD) {
+            if (r == 0) {
+                out->all_values_layout = vl;
+            }
+            else if (out->all_values_layout != (int)vl) {
+                out->all_values_layout = -1;
+            }
+        }
+        else {
+            out->all_values_layout = 1;
+        }
+
+        if (want_bsize && common_bsize != 0 &&
+            (kind != _PyFB_POLY_METHOD || out->all_values_layout == 1))
+        {
+            PyTypeObject *row_tp = _PyType_LookupByVersion(tv);
+            if (row_tp == NULL || row_tp->tp_basicsize <= 0) {
+                common_bsize = 0;
+            }
+            else if (common_bsize < 0) {
+                common_bsize = row_tp->tp_basicsize;
+            }
+            else if (common_bsize != row_tp->tp_basicsize) {
+                common_bsize = 0;
+            }
+        }
+    }
+
+    out->common_basicsize = common_bsize > 0 ? common_bsize : 0;
+    return strict ? (out->count >= 2) : (out->count > 0);
+}
+
+int
+_PyFbPoly_SnapshotFromWords(const _PyIRWord *words, const _PyFbHeader *h,
+                            _PyFbPolyKind kind, unsigned flags,
+                            _PyFbPolySnap *out)
+{
+    if (words == NULL || h == NULL || h->poly == 0) {
+        *out = (_PyFbPolySnap){.kind = kind, .all_values_layout = -1};
+        return 0;
+    }
+    _PyFbBlock *fb_block = _PyIR_FbBlock((_PyIRWord *)words);
+    if (fb_block == NULL || fb_block->poly == NULL) {
+        *out = (_PyFbPolySnap){.kind = kind, .all_values_layout = -1};
+        return 0;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(fb_block, h);
+    return _PyFbPoly_Snapshot(poly, h, kind, flags, 0, out);
+}
+
 /* Nomination has already proved each offset against its exact type/name and
  * filled shape. Execution still checks the current type version and shape. */
 int
@@ -265,22 +441,10 @@ _PySpec_FbShapeReadSet(_PyInstr *instr, _PyFbHeader *h)
     }
     _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(instr), h);
     (void)_PySpec_FbPolyPruneDeadTypes(poly, 0);
-    int count = 0;
-    for (; count < FB_POLY_SIZE && poly->handler[count] != 0; count++) {
-        if (poly->handler[count] != ROP_HANDLER_GetAttr_Shape ||
-            poly->payload[count].read_kind != _Py_FB_READ_SHAPE ||
-            poly->type_version[count] == 0 ||
-            poly->aux[count] == _Py_SHAPE_NONE)
-        {
-            return 0;
-        }
-        for (int earlier = 0; earlier < count; earlier++) {
-            if (poly->type_version[earlier] == poly->type_version[count]) {
-                return 0;
-            }
-        }
-    }
-    return count >= 2;
+    _PyFbPolySnap snap;
+    return _PyFbPoly_Snapshot(poly, h, _PyFB_POLY_SHAPE,
+                              _PyFB_POLY_SNAP_STRICT | _PyFB_POLY_SNAP_DISTINCT_TV,
+                              0, &snap);
 #else
     (void)instr;
     (void)h;
@@ -300,21 +464,10 @@ _PySpec_FbMethodPolySet(_PyInstr *instr, _PyFbHeader *h)
     }
     _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(instr), h);
     (void)_PySpec_FbPolyPruneDeadTypes(poly, 0);
-    int count = 0;
-    for (; count < FB_POLY_SIZE && poly->handler[count] != 0; count++) {
-        if ((poly->handler[count] != ROP_HANDLER_GetMethod_MethodValues &&
-             poly->handler[count] != ROP_HANDLER_GetMethod_NoDict) ||
-            poly->type_version[count] == 0)
-        {
-            return 0;
-        }
-        for (int earlier = 0; earlier < count; earlier++) {
-            if (poly->type_version[earlier] == poly->type_version[count]) {
-                return 0;
-            }
-        }
-    }
-    return count >= 2;
+    _PyFbPolySnap snap;
+    return _PyFbPoly_Snapshot(poly, h, _PyFB_POLY_METHOD,
+                              _PyFB_POLY_SNAP_STRICT | _PyFB_POLY_SNAP_DISTINCT_TV,
+                              0, &snap);
 }
 
 /* Feedback only moves toward generic (V8's monomorphic, polymorphic,

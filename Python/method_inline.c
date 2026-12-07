@@ -88,8 +88,7 @@ is_getattr_shape_handler(int h)
 static int
 is_getattr_polyshape_handler(int h)
 {
-    return h == ROP_HANDLER_GetAttr_PolyShape ||
-           h == ROP_HANDLER_GetAttr_PolyShape_TL;
+    return _PyFbPoly_KindOfArm(h) == _PyFB_POLY_SHAPE;
 }
 
 /* Map a Binary.Generic word on float-friendly arithmetic ops to the
@@ -194,62 +193,6 @@ snapshot_fb_field(const _PyFbHeader *fb, uint16_t field, int64_t *out_val)
         default:
             return 0;
     }
-}
-
-typedef struct {
-    int count;
-    uint32_t tv[FB_POLY_SIZE];
-    uint32_t shape[FB_POLY_SIZE];
-    uint32_t offset[FB_POLY_SIZE];
-    uint8_t vlayout[FB_POLY_SIZE];
-    int64_t cval[FB_POLY_SIZE];
-} MJPolySnap;
-
-static int
-snapshot_poly_entries(const _PyCodeExec *exec, const _PyFbHeader *fb,
-                      int is_shape, MJPolySnap *out)
-{
-    out->count = 0;
-    if (fb == NULL || fb->poly == 0) {
-        return 0;
-    }
-    _PyFbBlock *fb_block = _PyIR_FbBlock(exec->words);
-    if (fb_block == NULL || fb_block->poly == NULL) {
-        return 0;
-    }
-    const _PyFbPoly *poly = _PyFb_PolyOf(fb_block, fb);
-    for (int i = 0; i < FB_POLY_SIZE; i++) {
-        uint16_t h = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
-        if (h == 0) {
-            break;
-        }
-        uint32_t tv = poly->type_version[i];
-        if (tv == 0) {
-            continue;
-        }
-        if (is_shape) {
-            if (poly->payload[i].read_kind != _Py_FB_READ_SHAPE) {
-                continue;
-            }
-            int k = out->count++;
-            out->tv[k] = tv;
-            out->shape[k] = poly->aux[i];
-            out->offset[k] = poly->index[i];
-            out->vlayout[k] = 1;
-            out->cval[k] = 0;
-        }
-        else {
-            int k = out->count++;
-            out->tv[k] = tv;
-            out->shape[k] = 0;
-            out->offset[k] = 0;
-            out->vlayout[k] = (h == ROP_HANDLER_GetMethod_MethodValues ||
-                               h == ROP_HANDLER_GetMethod_MethodValues_TTL) ? 1 : 0;
-            out->cval[k] = (int64_t)_PyValue_Word(
-                _PyValueGuarded_Load(poly->payload[i].class_value));
-        }
-    }
-    return out->count > 0;
 }
 
 static int
@@ -461,12 +404,13 @@ can_inline_pure_word(const _PyCodeExec *exec, uint32_t cw, int handler)
                 }
                 case _PyTRACE_TPL_CASES: {
                     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
-                    if (op->op == _PyJIT_OP_fb_PolyMethod ||
-                        mj_is_poly_shape_op(op->op)) {
-                        MJPolySnap ps;
+                    _PyFbPolyKind pkind = _PyJitOp_PolyKind(op->op);
+                    if (pkind != _PyFB_POLY_NONE) {
+                        _PyFbPolySnap ps;
                         if (op->flags != 2 ||
-                            !snapshot_poly_entries(exec, fb,
-                                mj_is_poly_shape_op(op->op), &ps)) {
+                            !_PyFbPoly_SnapshotFromWords(
+                                exec->words, fb, pkind,
+                                _PyFB_POLY_SNAP_CHECK_PAYLOAD, &ps)) {
                             return 0;
                         }
                         const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
@@ -566,7 +510,7 @@ typedef struct {
     uint32_t trailing_tv;
     uint32_t trailing_shape;
     uint32_t trailing_offset;
-    MJPolySnap trailing_poly;
+    _PyFbPolySnap trailing_poly;
     uint16_t commit_ret_slot;
 } MJInlinePlan;
 
@@ -804,7 +748,10 @@ analyze_callee(const _PyIRWord *caller_words, uint32_t call_w, int call_handler,
                         return 0;
                     }
                     if (is_getattr_polyshape_handler(th)) {
-                        if (!snapshot_poly_entries(exec, afh, 1, &plan->trailing_poly)) {
+                        if (!_PyFbPoly_SnapshotFromWords(
+                                exec->words, afh, _PyFB_POLY_SHAPE,
+                                _PyFB_POLY_SNAP_CHECK_PAYLOAD,
+                                &plan->trailing_poly)) {
                             return 0;
                         }
                         plan->trailing_is_poly = 1;
@@ -1112,7 +1059,7 @@ iwc_bind_edge(InlWordCtx *iwc, MJBlockEmit *be, int edge_idx, _PyJitRef payload_
  * Populates tp, ver, zero, and per-entry boolean match refs m[0..ps->count-1]. */
 static int
 inl_emit_poly_type_match(MJBlockEmit *be, _PyJitRef o_ref,
-                         const MJPolySnap *ps, int32_t fallback_bid,
+                         const _PyFbPolySnap *ps, int32_t fallback_bid,
                          _PyJitRef *out_tp, _PyJitRef *out_ver,
                          _PyJitRef *out_zero, _PyJitRef m[FB_POLY_SIZE])
 {
@@ -1126,7 +1073,7 @@ inl_emit_poly_type_match(MJBlockEmit *be, _PyJitRef o_ref,
     for (int i = 0; i < ps->count; i++) {
         m[i] = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-            ver, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)ps->tv[i]));
+            ver, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)ps->type_version[i]));
         any = (i == 0)
             ? m[i]
             : _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, any, m[i]);
@@ -1194,7 +1141,7 @@ inl_emit_inline_shape_guard(MJBlockEmit *be, _PyJitRef o_ref, _PyJitRef tp,
  * and byte offset, and guards InlineValues.shape == want_shape. */
 static int
 inl_emit_poly_shape_probe(MJBlockEmit *be, _PyJitRef o_ref,
-                          const MJPolySnap *ps,
+                          const _PyFbPolySnap *ps,
                           int32_t fallback_bid,
                           _PyJitRef *out_ver, _PyJitRef *out_want_shape,
                           _PyJitRef *out_slot_off)
@@ -1206,7 +1153,7 @@ inl_emit_poly_shape_probe(MJBlockEmit *be, _PyJitRef o_ref,
     }
     int64_t shapes[FB_POLY_SIZE], offs[FB_POLY_SIZE];
     for (int i = 0; i < ps->count; i++) {
-        shapes[i] = (int64_t)ps->shape[i];
+        shapes[i] = (int64_t)ps->aux[i];
         offs[i] = (int64_t)ps->offset[i];
     }
     _PyJitRef want_shape = inl_emit_poly_select(be, zero, m, ps->count, _PyJIT_REP_I64, shapes);
@@ -1220,15 +1167,18 @@ inl_emit_poly_shape_probe(MJBlockEmit *be, _PyJitRef o_ref,
     return 0;
 }
 
-/* Inline snapshotted 1..4-entry poly probe for fb.PolyShape / fb.PolyMethod
- * inside an inlined callee (zero runtime reads from callee's _PyFbPoly table!). */
+/* Inline snapshotted 1..4-entry poly probe for fb.PolyShape / fb.PolyInstance /
+ * fb.PolyMethod inside an inlined callee (zero runtime reads from callee's
+ * _PyFbPoly table!). */
 static int
 iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 int *out_next_bi)
 {
-    MJPolySnap ps;
-    int is_shape = mj_is_poly_shape_op(op->op);
-    if (!snapshot_poly_entries(iwc->ic->plan->exec, iwc->fb, is_shape, &ps) ||
+    _PyFbPolySnap ps;
+    _PyFbPolyKind pkind = _PyJitOp_PolyKind(op->op);
+    if (pkind == _PyFB_POLY_NONE ||
+        !_PyFbPoly_SnapshotFromWords(iwc->ic->plan->exec->words, iwc->fb, pkind,
+                                     _PyFB_POLY_SNAP_CHECK_PAYLOAD, &ps) ||
         iwc->nrecipes >= MAX_RECIPES) {
         iwc->ic->m->failed = 1;
         return -1;
@@ -1243,7 +1193,7 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
     InlRecipe *rec = &iwc->recipes[ridx];
     rec->n = 0;
 
-    if (is_shape) {
+    if (pkind == _PyFB_POLY_SHAPE) {
         _PyJitRef ver, want_shape, slot_off;
         if (inl_emit_poly_shape_probe(be, o_ref, &ps, iwc->ic->fallback_bid,
                                       &ver, &want_shape, &slot_off) < 0) {
@@ -1268,6 +1218,35 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         }
         rec->n = 5;
     }
+    else if (pkind == _PyFB_POLY_INSTANCE) {
+        _PyJitRef tp, ver, zero, m[FB_POLY_SIZE];
+        if (inl_emit_poly_type_match(be, o_ref, &ps, iwc->ic->fallback_bid,
+                                     &tp, &ver, &zero, m) < 0) {
+            return -1;
+        }
+        int64_t offs[FB_POLY_SIZE];
+        for (int i = 0; i < ps.count; i++) {
+            offs[i] = (int64_t)ps.offset[i];
+        }
+        _PyJitRef slot_off = inl_emit_poly_select(be, zero, m, ps.count, _PyJIT_REP_I64, offs);
+        uint16_t fids[5] = {
+            _PyJIT_FIELD_AttrRecipe_type_version,
+            _PyJIT_FIELD_AttrRecipe_aux,
+            _PyJIT_FIELD_AttrRecipe_offset,
+            _PyJIT_FIELD_AttrRecipe_read_kind,
+            _PyJIT_FIELD_AttrRecipe_values_layout,
+        };
+        _PyJitRef fvals[5] = {
+            ver, zero, slot_off, zero,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1),
+        };
+        for (int fi = 0; fi < 5; fi++) {
+            rec->field[fi] = fids[fi];
+            rec->ref[fi] = fvals[fi];
+            rec->rep[fi] = _PyJit_Fields[fids[fi]].rep;
+        }
+        rec->n = 5;
+    }
     else {
         /* fb.PolyMethod */
         _PyJitRef tp, ver, zero, m[FB_POLY_SIZE];
@@ -1275,24 +1254,24 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
                                      &tp, &ver, &zero, m) < 0) {
             return -1;
         }
-        int same_vl = 1;
-        for (int i = 1; i < ps.count; i++) {
-            if (ps.vlayout[i] != ps.vlayout[0]) same_vl = 0;
-        }
         _PyJitRef vlayout;
-        if (same_vl) {
-            vlayout = _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, ps.vlayout[0]);
+        if (ps.all_values_layout >= 0) {
+            vlayout = _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, ps.all_values_layout);
         }
         else {
             vlayout = zero;
             for (int i = 0; i < ps.count; i++) {
-                if (!ps.vlayout[i]) continue;
+                if (!ps.values_layout[i]) continue;
                 vlayout = (vlayout == zero) ? m[i]
                     : _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, vlayout, m[i]);
             }
             vlayout = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, vlayout, zero);
         }
-        _PyJitRef cval = inl_emit_poly_select(be, zero, m, ps.count, _PyJIT_REP_WORD, ps.cval);
+        int64_t cvals[FB_POLY_SIZE];
+        for (int i = 0; i < ps.count; i++) {
+            cvals[i] = (int64_t)ps.class_value[i];
+        }
+        _PyJitRef cval = inl_emit_poly_select(be, zero, m, ps.count, _PyJIT_REP_WORD, cvals);
         uint16_t fids[6] = {
             _PyJIT_FIELD_AttrRecipe_type_version,
             _PyJIT_FIELD_AttrRecipe_aux,
@@ -1596,8 +1575,7 @@ inl_expand_pure_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
                     break;
                 }
                 case _PyTRACE_TPL_CASES: {
-                    if (op->op == _PyJIT_OP_fb_PolyMethod ||
-                        mj_is_poly_shape_op(op->op)) {
+                    if (_PyJitOp_PolyKind(op->op) != _PyFB_POLY_NONE) {
                         if (iwc_expand_poly(&iwc, be, op, &next_bi) < 0) {
                             return -2;
                         }
@@ -1799,7 +1777,7 @@ inl_emit_attr_shape_guard(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef obj_word,
 
 static int
 inl_emit_attr_polyshape_guard(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef obj_word,
-                              const MJPolySnap *ps, _PyJitRef *out_slot_base)
+                              const _PyFbPolySnap *ps, _PyJitRef *out_slot_base)
 {
     _PyJitRef obj;
     if (inl_guard_as_object(be, obj_word, ic->fallback_bid, &obj) < 0) return -1;

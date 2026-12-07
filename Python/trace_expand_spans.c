@@ -5,11 +5,10 @@
  * a span's ops once per element, with the homes the word names. */
 
 #include "Python.h"
-#include "pycore_dict.h"         // PyDictValues, _Py_SHAPE_NONE
-#include "pycore_feedback.h"     // FB_POLY, FB_POLY_SIZE, _PyFbAttr, _PyFbPoly, _PyFb_PolyOf()
+#include "pycore_dict.h"         // PyDictValues
+#include "pycore_fb_poly.h"      // _PyFbPolyKind, _PyFbPolySnap, _PyFbPoly_SnapshotFromWords()
 #include "pycore_interpframe.h"  // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
-#include "pycore_typeobject.h"   // _PyType_LookupByVersion()
 
 #if _Py_TRACE_RECORDING
 
@@ -755,55 +754,19 @@ _PyTraceExpand_ResidualOp(compiler *c)
  * the out-of-line C helper call and the false virtual-frame escape caused by
  * passing %frame solely to locate frame->ir_words. */
 
-typedef enum {
-    POLY_KIND_NONE = 0,
-    POLY_KIND_SHAPE,
-    POLY_KIND_INSTANCE,
-    POLY_KIND_METHOD,
-} poly_attr_kind;
-
-typedef struct {
-    poly_attr_kind kind;
-    int nrows;
-    int all_values_layout;
-    Py_ssize_t common_basicsize;
-    uint32_t tv[FB_POLY_SIZE];
-    uint32_t aux[FB_POLY_SIZE];
-    uint32_t index[FB_POLY_SIZE];
-    uint64_t class_value[FB_POLY_SIZE];
-} poly_attr_snap;
-
-static poly_attr_kind
-poly_kind_of_arm(int arm)
-{
-    switch (arm) {
-        case ROP_HANDLER_GetAttr_PolyShape:
-        case ROP_HANDLER_GetAttr_PolyShape_TL:
-            return POLY_KIND_SHAPE;
-        case ROP_HANDLER_GetAttr_PolyInstance:
-        case ROP_HANDLER_GetAttr_PolyInstance_TL:
-            return POLY_KIND_INSTANCE;
-        case ROP_HANDLER_GetMethod_PolyMethod:
-        case ROP_HANDLER_GetMethod_PolyMethod_TTL:
-            return POLY_KIND_METHOD;
-        default:
-            return POLY_KIND_NONE;
-    }
-}
-
 static int
-snapshot_poly_attr(compiler *c, poly_attr_snap *snap)
+snapshot_poly_attr(compiler *c, _PyFbPolySnap *snap)
 {
     const _PyTraceLogEntry *e = c->w.entry;
-    poly_attr_kind kind = poly_kind_of_arm(e->arm);
-    if (kind == POLY_KIND_NONE || e->missed) {
+    _PyFbPolyKind kind = _PyFbPoly_KindOfArm(e->arm);
+    if (kind == _PyFB_POLY_NONE || e->missed) {
         return 0;
     }
     const _PyIRWord *head = &c->act.words[e->word];
     if ((int)IR_HANDLER(head[0]) != e->arm) {
         return 0;
     }
-    if (kind == POLY_KIND_METHOD) {
+    if (kind == _PyFB_POLY_METHOD) {
         int callable_slot = (int)IR_A(head[0]);
         int self_dst_slot = (int)IR_B(head[0]);
         int nslots = _PyFrame_NumSlotsForCodeObject(c->act.code);
@@ -811,98 +774,31 @@ snapshot_poly_attr(compiler *c, poly_attr_snap *snap)
             return 0;
         }
     }
-    uint32_t fb_idx = kind == POLY_KIND_METHOD
+    uint32_t fb_idx = kind == _PyFB_POLY_METHOD
                       ? (uint32_t)(head[1] & 0xffffu)
                       : (uint32_t)IR_D(head[0]);
     const _PyFbHeader *fh = _PyIR_FbEntry(c->act.words, fb_idx);
-    if (fh == _PyIR_FbEntry(c->act.words, IR_FB_SHARED) ||
-        fh->state != FB_POLY || fh->poly == 0)
+    if (fh == _PyIR_FbEntry(c->act.words, IR_FB_SHARED)) {
+        return 0;
+    }
+    if (!_PyFbPoly_SnapshotFromWords(
+            c->act.words, fh, kind,
+            _PyFB_POLY_SNAP_CHECK_PAYLOAD | _PyFB_POLY_SNAP_BASIS_SIZE,
+            snap))
     {
         return 0;
     }
-    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(c->act.words), fh);
-    *snap = (poly_attr_snap){
-        .kind = kind,
-        .all_values_layout = -1,
-        .common_basicsize = -1,
-    };
-    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
-        uint32_t tv = poly->type_version[i];
-        if (tv == 0) {
-            continue;
-        }
-        /* Distinct type versions guarantee our branchless match mask is
-         * strictly one-hot. */
-        for (int j = 0; j < snap->nrows; j++) {
-            if (snap->tv[j] == tv) {
-                return 0;
-            }
-        }
-        if (kind == POLY_KIND_SHAPE) {
-            if (poly->payload[i].read_kind != _Py_FB_READ_SHAPE ||
-                poly->aux[i] == _Py_SHAPE_NONE ||
-                poly->index[i] < offsetof(PyDictValues, values))
-            {
-                continue;
-            }
-        }
-        else if (kind == POLY_KIND_INSTANCE) {
-            if ((poly->handler[i] != ROP_HANDLER_GetAttr_Shape &&
-                 poly->handler[i] != ROP_HANDLER_GetAttr_Instance) ||
-                poly->index[i] < offsetof(PyDictValues, values))
-            {
-                continue;
-            }
-        }
-        else {
-            int vl;
-            if (poly->handler[i] == ROP_HANDLER_GetMethod_MethodValues) {
-                vl = 1;
-            }
-            else if (poly->handler[i] == ROP_HANDLER_GetMethod_NoDict) {
-                vl = 0;
-            }
-            else {
-                continue;
-            }
-            if (poly->payload[i].class_value.bits == 0) {
-                return 0;
-            }
-            if (snap->all_values_layout < 0) {
-                snap->all_values_layout = vl;
-            }
-            else if (snap->all_values_layout != vl) {
-                /* Mixed values_layout/NoDict receivers: fall back to template. */
-                return 0;
-            }
-        }
-        int r = snap->nrows++;
-        snap->tv[r] = tv;
-        snap->aux[r] = poly->aux[i];
-        snap->index[r] = poly->index[i];
-        snap->class_value[r] = poly->payload[i].class_value.bits;
-        if (snap->common_basicsize != 0 &&
-            (kind != POLY_KIND_METHOD || snap->all_values_layout == 1))
-        {
-            PyTypeObject *row_tp = _PyType_LookupByVersion(tv);
-            if (row_tp == NULL || row_tp->tp_basicsize <= 0) {
-                snap->common_basicsize = 0;
-            }
-            else if (snap->common_basicsize < 0) {
-                snap->common_basicsize = row_tp->tp_basicsize;
-            }
-            else if (snap->common_basicsize != row_tp->tp_basicsize) {
-                snap->common_basicsize = 0;
-            }
-        }
+    if (kind == _PyFB_POLY_METHOD && snap->all_values_layout < 0) {
+        /* Mixed values_layout/NoDict receivers: fall back to template. */
+        return 0;
     }
-    return snap->nrows > 0;
+    return 1;
 }
 
 int
 _PyTraceExpand_CanPolyAttr(compiler *c)
 {
-    poly_attr_snap snap;
+    _PyFbPolySnap snap;
     return snapshot_poly_attr(c, &snap);
 }
 
@@ -990,14 +886,14 @@ emit_poly_select_word(compiler *c, const _PyJitRef *match, _PyJitRef hit,
 int
 _PyTraceExpand_PolyAttr(compiler *c)
 {
-    poly_attr_snap snap;
+    _PyFbPolySnap snap;
     if (!snapshot_poly_attr(c, &snap)) {
         return refuse(c, "poly attr feedback changed before expansion");
     }
     const _PyIRWord *head = &c->act.words[c->w.entry->word];
     _PyIRWord w0 = head[0];
-    int obj_slot = snap.kind == POLY_KIND_METHOD ? (int)IR_C(w0) : (int)IR_B(w0);
-    int obj_is_local = snap.kind == POLY_KIND_METHOD
+    int obj_slot = snap.kind == _PyFB_POLY_METHOD ? (int)IR_C(w0) : (int)IR_B(w0);
+    int obj_is_local = snap.kind == _PyFB_POLY_METHOD
                        ? ((w0 & IR_F_LOCAL_C) != 0)
                        : ((w0 & IR_F_LOCAL_B) != 0);
 
@@ -1025,9 +921,9 @@ _PyTraceExpand_PolyAttr(compiler *c)
     uint8_t vrep = c->ir->ins[ver].rep;
     _PyJitRef match[FB_POLY_SIZE];
     _PyJitRef hit = _PyJIT_NO_REF;
-    for (int i = 0; i < snap.nrows; i++) {
+    for (int i = 0; i < snap.count; i++) {
         match[i] = emit_node(
-            c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)snap.tv[i])),
+            c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)snap.type_version[i])),
             _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
             _PyJIT_NO_SNAP);
         if (i == 0) {
@@ -1043,7 +939,7 @@ _PyTraceExpand_PolyAttr(compiler *c)
         return -1;
     }
 
-    if (snap.kind == POLY_KIND_METHOD) {
+    if (snap.kind == _PyFB_POLY_METHOD) {
         if (snap.all_values_layout) {
             _PyJitRef bsize = snap.common_basicsize > 0
                 ? konst(c, _PyJIT_REP_SIZE, (int64_t)snap.common_basicsize)
@@ -1073,7 +969,7 @@ _PyTraceExpand_PolyAttr(compiler *c)
             }
         }
         _PyJitRef cached = emit_poly_select_word(
-            c, match, hit, snap.class_value, snap.nrows, obj_v);
+            c, match, hit, snap.class_value, snap.count, obj_v);
         _PyJitRef method = emit_node(
             c, _PyJitB_own_Dup(cached), _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
             _PyJIT_NO_REF, _PyJIT_NO_SNAP);
@@ -1132,17 +1028,17 @@ _PyTraceExpand_PolyAttr(compiler *c)
     _PyJitRef iv = emit_node(
         c, _PyJitB_obj_AddressAt(o, bsize),
         _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (snap.kind == POLY_KIND_SHAPE) {
+    if (snap.kind == _PyFB_POLY_SHAPE) {
         _PyJitRef shape = emit_node(
             c, _PyJitB_obj_LoadField(iv, _PyJIT_NO_REF,
                                        _PyJIT_FIELD_InlineValues_shape, -1),
             _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
             _PyJIT_NO_SNAP);
         int64_t aux_vals[FB_POLY_SIZE];
-        for (int i = 0; i < snap.nrows; i++) {
+        for (int i = 0; i < snap.count; i++) {
             aux_vals[i] = (int64_t)snap.aux[i];
         }
-        _PyJitRef want_shape = emit_poly_select_i64(c, match, aux_vals, snap.nrows);
+        _PyJitRef want_shape = emit_poly_select_i64(c, match, aux_vals, snap.count);
         _PyJitRef shape_ok = emit_node(
             c, _PyJitB_arith_Eq(shape, want_shape),
             _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
@@ -1169,10 +1065,10 @@ _PyTraceExpand_PolyAttr(compiler *c)
         }
     }
     int64_t offs[FB_POLY_SIZE];
-    for (int i = 0; i < snap.nrows; i++) {
-        offs[i] = (int64_t)snap.index[i] - (int64_t)offsetof(PyDictValues, values);
+    for (int i = 0; i < snap.count; i++) {
+        offs[i] = (int64_t)snap.offset[i] - (int64_t)offsetof(PyDictValues, values);
     }
-    _PyJitRef slot_off = emit_poly_select_i64(c, match, offs, snap.nrows);
+    _PyJitRef slot_off = emit_poly_select_i64(c, match, offs, snap.count);
     _PyJitRef slot_ptr = emit_node(
         c, _PyJitB_obj_AddressAt(o, slot_off),
         _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
@@ -1180,7 +1076,7 @@ _PyTraceExpand_PolyAttr(compiler *c)
         c, _PyJitB_obj_LoadField(slot_ptr, _PyJIT_NO_REF,
                                    _PyJIT_FIELD_InlineValues_values, 0),
         _PyJIT_REP_WORD, _PyJIT_OWN_BORROWED, obj_v, _PyJIT_NO_SNAP);
-    if (snap.kind == POLY_KIND_INSTANCE) {
+    if (snap.kind == _PyFB_POLY_INSTANCE) {
         _PyJitRef present = emit_node(
             c, _PyJitB_val_Present(val),
             _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,

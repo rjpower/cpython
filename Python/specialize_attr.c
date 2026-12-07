@@ -1224,39 +1224,10 @@ _PyAttr_PolyInstanceReady(_PyInstr *site, const _PyFbAttr *fb)
         return false;
     }
     const _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(site), h);
-    uint32_t seen[FB_POLY_SIZE];
-    uint32_t seen_index[FB_POLY_SIZE];
-    int distinct = 0;
-    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
-        int op = poly->handler[i];
-        if ((op != ROP_HANDLER_GetAttr_Shape &&
-             op != ROP_HANDLER_GetAttr_Instance) ||
-            poly->type_version[i] == 0)
-        {
-            return false;
-        }
-        if (!_PySpec_FbTypeVersionLive(poly->type_version[i], fb->type_version)) {
-            continue;
-        }
-        int found = -1;
-        for (int j = 0; j < distinct; j++) {
-            if (seen[j] == poly->type_version[i]) {
-                found = j;
-                break;
-            }
-        }
-        if (found >= 0) {
-            if (seen_index[found] != poly->index[i]) {
-                return false;
-            }
-        }
-        else {
-            seen[distinct] = poly->type_version[i];
-            seen_index[distinct] = poly->index[i];
-            distinct++;
-        }
-    }
-    return distinct >= 2;
+    _PyFbPolySnap snap;
+    return _PyFbPoly_Snapshot(poly, h, _PyFB_POLY_INSTANCE,
+                              _PyFB_POLY_SNAP_STRICT | _PyFB_POLY_SNAP_LIVE_ONLY,
+                              fb->type_version, &snap) != 0;
 }
 
 bool

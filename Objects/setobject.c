@@ -79,6 +79,135 @@ set_key_active(PyValue key)
     return !PyValue_IsNull(key) && !_PyValue_IsSameWord(key, dummy);
 }
 
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+/* 2-bit ASCII single-character bitmap cache state in PyObject.ob_flags:
+ *   UNKNOWN: not yet scanned (initial state and after any mutation)
+ *   NONE:    not eligible (empty, >128 items, non-(1-char ASCII) element, or
+ *            no free inline storage available)
+ *   MASK64:  exact frozenset with all elements 1-char ASCII < 64; 64-bit
+ *            bitmap stored in so->finger (unused by frozenset)
+ *   MASK128: set or frozenset with table != smalltable and all elements
+ *            1-char ASCII < 128; 128-bit bitmap stored in so->smalltable[0]
+ */
+#define SET_ASCII_UNKNOWN ((uint16_t)(0u << _Py_SET_ASCII_STATE_SHIFT))
+#define SET_ASCII_NONE    ((uint16_t)(1u << _Py_SET_ASCII_STATE_SHIFT))
+#define SET_ASCII_MASK64  ((uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT))
+#define SET_ASCII_MASK128 ((uint16_t)(3u << _Py_SET_ASCII_STATE_SHIFT))
+
+static inline void
+set_ascii_set_state(PySetObject *so, uint16_t state)
+{
+    PyObject *op = (PyObject *)so;
+    op->ob_flags = (uint16_t)((op->ob_flags & ~_Py_SET_ASCII_STATE_MASK) | state);
+}
+
+static inline void
+set_ascii_invalidate(PySetObject *so)
+{
+    ((PyObject *)so)->ob_flags &= (uint16_t)~_Py_SET_ASCII_STATE_MASK;
+}
+
+static Py_NO_INLINE uint16_t
+set_ascii_try_build(PySetObject *so)
+{
+    if (so->used <= 0 || so->used > 128) {
+        set_ascii_set_state(so, SET_ASCII_NONE);
+        return SET_ASCII_NONE;
+    }
+    int can_mask128 = (so->table != so->smalltable);
+    int can_mask64 = PyFrozenSet_CheckExact(so);
+    if (!can_mask128 && !can_mask64) {
+        set_ascii_set_state(so, SET_ASCII_NONE);
+        return SET_ASCII_NONE;
+    }
+    uint64_t mask[2] = {0, 0};
+    setentry *entry = so->table;
+    setentry *limit = entry + so->mask;
+    for (; entry <= limit; entry++) {
+        PyValue key = entry->key;
+        if (!set_key_active(key)) {
+            continue;
+        }
+        if (!PyValue_IsPointerSpace(key)) {
+            set_ascii_set_state(so, SET_ASCII_NONE);
+            return SET_ASCII_NONE;
+        }
+        PyObject *o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(key));
+        if (!PyUnicode_CheckExact(o) ||
+            PyUnicode_GET_LENGTH(o) != 1 ||
+            !PyUnicode_IS_COMPACT_ASCII(o))
+        {
+            set_ascii_set_state(so, SET_ASCII_NONE);
+            return SET_ASCII_NONE;
+        }
+        unsigned int c = PyUnicode_1BYTE_DATA(o)[0];
+        assert(c < 128);
+        mask[c >> 6] |= (uint64_t)1u << (c & 63);
+    }
+    if (can_mask128) {
+        static_assert(sizeof(so->smalltable) >= sizeof(mask),
+                      "smalltable must fit 128-bit ASCII bitmap");
+        memcpy(&so->smalltable[0], mask, sizeof(mask));
+        set_ascii_set_state(so, SET_ASCII_MASK128);
+        return SET_ASCII_MASK128;
+    }
+    if (can_mask64 && mask[1] == 0) {
+        so->finger = (Py_ssize_t)mask[0];
+        set_ascii_set_state(so, SET_ASCII_MASK64);
+        return SET_ASCII_MASK64;
+    }
+    set_ascii_set_state(so, SET_ASCII_NONE);
+    return SET_ASCII_NONE;
+}
+
+static inline int
+set_contains_ascii_fast(PySetObject *so, PyValueBorrow key)
+{
+    if (!PyValue_IsPointerSpace(key)) {
+        return -1;
+    }
+    PyObject *ko = PyValue_AsKnownObjectBorrow(key);
+    if (!PyUnicode_CheckExact(ko)) {
+        return -1;
+    }
+    uint16_t state = ((PyObject *)so)->ob_flags & _Py_SET_ASCII_STATE_MASK;
+    if (Py_UNLIKELY(state == SET_ASCII_UNKNOWN)) {
+        state = set_ascii_try_build(so);
+    }
+    if (state == SET_ASCII_MASK128) {
+        if (PyUnicode_GET_LENGTH(ko) != 1 || !PyUnicode_IS_COMPACT_ASCII(ko)) {
+            return 0;
+        }
+        unsigned int c = PyUnicode_1BYTE_DATA(ko)[0];
+        uint64_t mask[2];
+        memcpy(mask, &so->smalltable[0], sizeof(mask));
+        return (int)((mask[c >> 6] >> (c & 63)) & 1u);
+    }
+    if (state == SET_ASCII_MASK64) {
+        if (PyUnicode_GET_LENGTH(ko) != 1 || !PyUnicode_IS_COMPACT_ASCII(ko)) {
+            return 0;
+        }
+        unsigned int c = PyUnicode_1BYTE_DATA(ko)[0];
+        if (c >= 64) {
+            return 0;
+        }
+        return (int)(((uint64_t)so->finger >> c) & 1u);
+    }
+    return -1;
+}
+#else
+static inline void
+set_ascii_invalidate(PySetObject *Py_UNUSED(so))
+{
+}
+
+static inline int
+set_contains_ascii_fast(PySetObject *Py_UNUSED(so), PyValueBorrow Py_UNUSED(key))
+{
+    return -1;
+}
+#endif
+
 static inline int
 (set_unicode_eq)(PyValueBorrow left, PyValueBorrow right)
 {
@@ -356,6 +485,7 @@ set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
     FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, so->used + 1);
     FT_ATOMIC_STORE_SSIZE_RELAXED(freeslot->hash, hash);
     FT_ATOMIC_STORE_PTR_RELEASE(freeslot->key, key);
+    set_ascii_invalidate(so);
     return 0;
 
   found_unused:
@@ -363,6 +493,7 @@ set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
     FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, so->used + 1);
     FT_ATOMIC_STORE_SSIZE_RELAXED(entry->hash, hash);
     FT_ATOMIC_STORE_PTR_RELEASE(entry->key, key);
+    set_ascii_invalidate(so);
     if ((size_t)so->fill*5 < mask*3)
         return 0;
     return set_table_resize(so, so->used>50000 ? so->used*2 : so->used*4);
@@ -587,6 +718,7 @@ set_table_resize(PySetObject *so, Py_ssize_t minused)
 
     /* Make the set empty, using the new table. */
     assert(newtable != oldtable);
+    set_ascii_invalidate(so);
     if (newtable == so->smalltable) {
         set_zero_table(newtable, newsize);
     }
@@ -652,6 +784,7 @@ static int
     FT_ATOMIC_STORE_SSIZE_RELAXED(entry->hash, -1);
     FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, so->used - 1);
     FT_ATOMIC_STORE_PTR_RELEASE(entry->key, dummy);
+    set_ascii_invalidate(so);
     PyValue_XCLOSE(old_key);
     return DISCARD_FOUND;
 }
@@ -668,6 +801,10 @@ set_add_key(PySetObject *so, PyObject *key)
 static int
 (set_contains_value)(PySetObject *so, PyValueBorrow key)
 {
+    int ascii_rv = set_contains_ascii_fast(so, key);
+    if (ascii_rv >= 0) {
+        return ascii_rv;
+    }
     /* The caller owns key for the whole call, as upstream. An exact str
        with its hash cached, the common key, needs no dispatch. */
     Py_hash_t hash = -1;
@@ -716,6 +853,7 @@ set_discard_key(PySetObject *so, PyObject *key)
 static void
 set_empty_to_minsize(PySetObject *so)
 {
+    set_ascii_invalidate(so);
     FT_ATOMIC_STORE_PTR_RELEASE(so->table, NULL);
     set_zero_table(so->smalltable, PySet_MINSIZE);
     so->fill = 0;
@@ -946,6 +1084,7 @@ set_merge_lock_held(PySetObject *so, PyObject *otherset)
         }
         so->fill = other->fill;
         FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, other->used);
+        set_ascii_invalidate(so);
         return 0;
     }
 
@@ -955,6 +1094,7 @@ set_merge_lock_held(PySetObject *so, PyObject *otherset)
         size_t newmask = (size_t)so->mask;
         so->fill = other->used;
         FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, other->used);
+        set_ascii_invalidate(so);
         for (i = other->mask + 1; i > 0 ; i--, other_entry++) {
             key = other_entry->key;
             if (set_key_active(key)) {
@@ -1018,6 +1158,7 @@ set_pop_impl(PySetObject *so)
     FT_ATOMIC_STORE_SSIZE_RELAXED(entry->hash, -1);
     FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, so->used - 1);
     FT_ATOMIC_STORE_PTR_RELEASE(entry->key, dummy);
+    set_ascii_invalidate(so);
     so->finger = entry - so->table + 1;   /* next place to start */
     PyValue_CLOSE(stored);
     return _PyValue_FromObjectResult(key);
@@ -1044,6 +1185,7 @@ set_pop_value(PySetObject *so)
     FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, so->used - 1);
     key = entry->key;
     FT_ATOMIC_STORE_PTR_RELEASE(entry->key, dummy);
+    set_ascii_invalidate(so);
     so->finger = entry - so->table + 1;   /* next place to start */
     return key;
 }
@@ -1664,6 +1806,8 @@ set_swap_bodies(PySetObject *a, PySetObject *b)
 
     setentry *a_table = a->table;
     setentry *b_table = b->table;
+    set_ascii_invalidate(a);
+    set_ascii_invalidate(b);
     FT_ATOMIC_STORE_PTR_RELEASE(a->table, NULL);
     FT_ATOMIC_STORE_PTR_RELEASE(b->table, NULL);
 
@@ -2826,7 +2970,21 @@ static int
 {
     assert(so);
 
-    Py_hash_t hash = _PyValue_Hash(key);
+    int ascii_rv = set_contains_ascii_fast(so, key);
+    if (ascii_rv >= 0) {
+        return ascii_rv;
+    }
+
+    Py_hash_t hash = -1;
+    if (PyValue_IsPointerSpace(key)
+        && PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(key)))
+    {
+        hash = PyUnstable_Unicode_GET_CACHED_HASH(
+            PyValue_AsKnownObjectBorrow(key));
+    }
+    if (hash == -1) {
+        hash = _PyValue_Hash(key);
+    }
     if (hash == -1) {
         if (!(PyValue_IsObject(key) && PySet_Check(PyValue_AsKnownObjectBorrow(key)))
             || !PyErr_ExceptionMatches(PyExc_TypeError)) {

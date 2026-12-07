@@ -1012,7 +1012,8 @@ _PyRop_ListPlaceItem(PyListObject *list, Py_ssize_t i, PyValue item)
 static inline bool
 _PyRop_IsInstanceOfType(PyValueBorrow x, const PyTypeObject *t)
 {
-    return _PyType_IsSubtypeFast(PyValue_TYPE(x), (PyTypeObject *)t) != 0;
+    PyTypeObject *type = PyValue_TYPE(x);
+    return type == t || _PyType_IsSubtypeFast(type, (PyTypeObject *)t) != 0;
 }
 
 /* isinstance's false case: no instance of the value's type has another
@@ -1035,7 +1036,8 @@ _PyRop_IsTypeOf(PyValueBorrow x, PyValueBorrow c)
 static inline bool
 _PyRop_PlainMetaclass(const PyTypeObject *meta)
 {
-    return _PyType_HasPlainInstanceCheck((PyTypeObject *)meta);
+    return meta == &PyType_Type
+           || _PyType_HasPlainInstanceCheck((PyTypeObject *)meta);
 }
 
 static inline bool
@@ -1045,14 +1047,25 @@ _PyRop_PlainClass(PyValueBorrow c)
         return false;
     }
     PyObject *o = PyValue_AsKnownObjectBorrow(c);
-    return PyType_Check(o) && _PyType_HasPlainInstanceCheck(Py_TYPE(o));
+    PyTypeObject *meta = Py_TYPE(o);
+    if (meta == &PyType_Type) {
+        return true;
+    }
+    return PyType_FastSubclass(meta, Py_TPFLAGS_TYPE_SUBCLASS)
+           && _PyType_HasPlainInstanceCheck(meta);
 }
 
 static inline bool
 _PyRop_PlainClasses(const PyTupleObject *t)
 {
-    for (Py_ssize_t i = 0; i < Py_SIZE(t); i++) {
-        if (!_PyRop_PlainClass(PyValue_Borrow(_PyTuple_ITEMS(t)[i]))) {
+    Py_ssize_t n = Py_SIZE(t);
+    const PyValue *items = _PyTuple_ITEMS(t);
+    if (n == 2) {
+        return _PyRop_PlainClass(PyValue_Borrow(items[0]))
+               && _PyRop_PlainClass(PyValue_Borrow(items[1]));
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        if (!_PyRop_PlainClass(PyValue_Borrow(items[i]))) {
             return false;
         }
     }
@@ -1063,10 +1076,22 @@ static inline bool
 _PyRop_IsInstanceOfAny(PyValueBorrow x, const PyTupleObject *t)
 {
     PyTypeObject *type = PyValue_TYPE(x);
-    for (Py_ssize_t i = 0; i < Py_SIZE(t); i++) {
+    Py_ssize_t n = Py_SIZE(t);
+    const PyValue *items = _PyTuple_ITEMS(t);
+    if (n == 2) {
+        PyTypeObject *c0 = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
+            PyValue_Borrow(items[0]));
+        if (type == c0 || _PyType_IsSubtypeFast(type, c0)) {
+            return true;
+        }
+        PyTypeObject *c1 = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
+            PyValue_Borrow(items[1]));
+        return type == c1 || _PyType_IsSubtypeFast(type, c1) != 0;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
         PyTypeObject *cls = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
-            PyValue_Borrow(_PyTuple_ITEMS(t)[i]));
-        if (_PyType_IsSubtypeFast(type, cls)) {
+            PyValue_Borrow(items[i]));
+        if (type == cls || _PyType_IsSubtypeFast(type, cls)) {
             return true;
         }
     }

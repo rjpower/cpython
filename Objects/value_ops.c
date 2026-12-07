@@ -68,7 +68,15 @@ Py_hash_t
 {
     if (PyValue_IsPointerSpace(value)) {
         PyObject *op = BITS_TO_PTR_MASKED(value);
-        if (Py_TYPE(op)->tp_hash == PyObject_GenericHash) {
+        PyTypeObject *tp = Py_TYPE(op);
+        if (tp == &PyUnicode_Type) {
+            Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(op);
+            if (hash != -1) {
+                return hash;
+            }
+            return PyUnicode_Type.tp_hash(op);
+        }
+        if (tp->tp_hash == PyObject_GenericHash) {
             /* The default hash, of a class instance, a type or a function,
                is the hash of the address: the dispatch below would reach
                _PyValue_GenericHash() and PyObject_GenericHash() for it. An
@@ -76,7 +84,7 @@ Py_hash_t
                identity. */
             return _Py_HashPointerInline(op);
         }
-        if (Py_TYPE(op)->tp_hash == PyLong_Type.tp_hash) {
+        if (tp->tp_hash == PyLong_Type.tp_hash) {
             /* An int, or a subclass that keeps int's hash (re's
                _NamedIntConstant): hashed from its digits, as an int. */
             return _PyLong_ValueHash(value);

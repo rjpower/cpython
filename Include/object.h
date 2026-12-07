@@ -610,6 +610,10 @@ given type object has a specified feature.
  * initialized objects, letting _Py_Dealloc and tuple tracking avoid chasing
  * op->ob_type->tp_flags. */
 #  define _Py_OBJ_HAVE_GC (1 << 5)
+/* Two-bit state on PySetObject/frozenset for its 1-char ASCII bitmap cache
+ * (stored in smalltable[0] when table != smalltable, or finger on frozenset). */
+#  define _Py_SET_ASCII_STATE_SHIFT 6
+#  define _Py_SET_ASCII_STATE_MASK  ((uint16_t)(0x3u << 6))
 #endif
 
 #define Py_CONSTANT_NONE 0

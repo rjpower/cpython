@@ -146,7 +146,7 @@ bytes_alloc(Py_ssize_t size)
         return PyErr_NoMemory();
     }
 
-    _PyObject_InitVar(_PyVarObject_CAST(op), &PyBytes_Type, size);
+    _PyObject_InitVarKnownGC(_PyVarObject_CAST(op), &PyBytes_Type, size, false);
     set_ob_shash_unsafe(op, -1);
     op->ob_sval[size] = '\0';
     return (PyObject *) op;
@@ -175,7 +175,7 @@ _PyBytes_FromSizeZero(Py_ssize_t size)
     if (op == NULL) {
         return PyErr_NoMemory();
     }
-    _PyObject_InitVar((PyVarObject*)op, &PyBytes_Type, size);
+    _PyObject_InitVarKnownGC((PyVarObject*)op, &PyBytes_Type, size, false);
     set_ob_shash_unsafe(op, -1);
     // op->ob_sval[size] is equal to '\0'
     return (PyObject *) op;

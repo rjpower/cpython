@@ -207,7 +207,7 @@ long_alloc(Py_ssize_t size)
     Py_ssize_t ndigits = size ? size : 1;
 
     if (ndigits == 1) {
-        result = (PyLongObject *)_Py_FREELIST_POP(PyLongObject, ints);
+        result = _Py_FREELIST_POP_KNOWN_GC(PyLongObject, ints, false);
     }
     if (result == NULL) {
         /* Number of bytes needed is: offsetof(PyLongObject, ob_digit) +
@@ -221,7 +221,7 @@ long_alloc(Py_ssize_t size)
             PyErr_NoMemory();
             return NULL;
         }
-        _PyObject_Init((PyObject*)result, &PyLong_Type);
+        _PyObject_InitKnownGC((PyObject*)result, &PyLong_Type, false);
         _PyLong_InitTag(result);
     }
     _PyLong_SetSignAndDigitCount(result, size != 0, size);
@@ -290,14 +290,14 @@ _PyLong_FromMedium(sdigit x)
     assert(!IS_SMALL_INT(x));
     assert(is_medium_int(x));
 
-    PyLongObject *v = (PyLongObject *)_Py_FREELIST_POP(PyLongObject, ints);
+    PyLongObject *v = _Py_FREELIST_POP_KNOWN_GC(PyLongObject, ints, false);
     if (v == NULL) {
         v = PyObject_Malloc(sizeof(PyLongObject));
         if (v == NULL) {
             PyErr_NoMemory();
             return NULL;
         }
-        _PyObject_Init((PyObject*)v, &PyLong_Type);
+        _PyObject_InitKnownGC((PyObject*)v, &PyLong_Type, false);
         _PyLong_InitTag(v);
     }
     digit abs_x = x < 0 ? -x : x;

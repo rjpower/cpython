@@ -1541,6 +1541,7 @@ init_threadstate(_PyThreadStateImpl *_tstate,
     _PyBorrowStack_Init(&_tstate->borrow);
 
     tstate->delete_later = NULL;
+    tstate->gc_dealloc_depth = 0;
 
     llist_init(&_tstate->mem_free_queue);
     llist_init(&_tstate->asyncio_tasks_head);

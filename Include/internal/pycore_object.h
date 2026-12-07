@@ -10,6 +10,7 @@ extern "C" {
 
 #include "pycore_wasm_trampoline.h" // _PyCFunction_TrampolineCall()
 #include "pycore_gc.h"            // _PyObject_GC_TRACK()
+#include "pycore_honesty.h"       // _PyHonesty_CHECK()
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_PTR_ACQUIRE()
 #include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "pycore_runtime.h"       // _PyRuntime
@@ -544,13 +545,56 @@ static inline void Py_DECREF_MORTAL_SPECIALIZED(PyObject *op, destructor destruc
 # define Py_DECREF_MORTAL_SPECIALIZED(op, destruct) Py_DECREF(op)
 #endif
 
+/* Cold helper for _Py_NewReferenceKnownGC() when a ref tracer is active. */
+PyAPI_FUNC(void) _Py_NewReference_ReftracerSlow(PyObject *op);
+
+/* Inline _Py_NewReference() when the caller knows whether Py_TYPE(op) has
+ * Py_TPFLAGS_HAVE_GC. Avoids both the out-of-line _Py_NewReference call and
+ * chasing op->ob_type->tp_flags. */
+static inline void
+_Py_NewReferenceKnownGC(PyObject *op, bool is_gc)
+{
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4 && !defined(Py_TRACE_REFS)
+    _PyHonesty_CHECK(_PyHonesty_ALLOC, "the object allocator");
+#ifdef Py_REF_DEBUG
+    _Py_IncRefTotal(_PyThreadState_GET());
+#endif
+    assert(Py_TYPE(op) != NULL);
+    assert(((Py_TYPE(op)->tp_flags & Py_TPFLAGS_HAVE_GC) != 0) == is_gc);
+    op->ob_refcnt_full = is_gc
+        ? ((int64_t)1 | ((int64_t)_Py_OBJ_HAVE_GC << 48))
+        : (int64_t)1;
+    assert(op->ob_refcnt == 1);
+    assert(op->ob_overflow == 0);
+    assert(op->ob_flags == (is_gc ? _Py_OBJ_HAVE_GC : 0));
+    if (Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
+        _Py_NewReference_ReftracerSlow(op);
+    }
+#else
+    (void)is_gc;
+    _Py_NewReference(op);
+#endif
+}
+
+static inline PyObject *
+_PyFreeList_PopKnownGC(void *mem, bool is_gc)
+{
+    if (mem != NULL) {
+        _Py_NewReferenceKnownGC((PyObject *)mem, is_gc);
+    }
+    return (PyObject *)mem;
+}
+
+#define _Py_FREELIST_POP_KNOWN_GC(TYPE, NAME, IS_GC) \
+    _Py_CAST(TYPE *, _PyFreeList_PopKnownGC(_Py_FREELIST_POP_MEM(NAME), (IS_GC)))
+
 /* Inline functions trading binary compatibility for speed:
    _PyObject_Init() is the fast version of PyObject_Init(), and
    _PyObject_InitVar() is the fast version of PyObject_InitVar().
 
    These inline functions must not be called with op=NULL. */
 static inline void
-_PyObject_Init(PyObject *op, PyTypeObject *typeobj)
+_PyObject_InitKnownGC(PyObject *op, PyTypeObject *typeobj, bool is_gc)
 {
     assert(op != NULL);
 #if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
@@ -560,7 +604,24 @@ _PyObject_Init(PyObject *op, PyTypeObject *typeobj)
     Py_SET_TYPE(op, typeobj);
     assert(_PyType_HasFeature(typeobj, Py_TPFLAGS_HEAPTYPE) || _Py_IsImmortal(typeobj));
     _Py_INCREF_TYPE(typeobj);
-    _Py_NewReference(op);
+    _Py_NewReferenceKnownGC(op, is_gc);
+}
+
+static inline void
+_PyObject_Init(PyObject *op, PyTypeObject *typeobj)
+{
+    _PyObject_InitKnownGC(op, typeobj,
+                          (typeobj->tp_flags & Py_TPFLAGS_HAVE_GC) != 0);
+}
+
+static inline void
+_PyObject_InitVarKnownGC(PyVarObject *op, PyTypeObject *typeobj,
+                         Py_ssize_t size, bool is_gc)
+{
+    assert(op != NULL);
+    assert(typeobj != &PyLong_Type);
+    _PyObject_InitKnownGC((PyObject *)op, typeobj, is_gc);
+    Py_SET_SIZE(op, size);
 }
 
 static inline void

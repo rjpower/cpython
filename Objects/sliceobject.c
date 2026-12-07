@@ -128,7 +128,7 @@ PyObject _Py_EllipsisObject = _PyObject_HEAD_INIT(&PyEllipsis_Type);
 static PyObject *
 slice_from_owned(PyValue start, PyValue stop, PyValue step)
 {
-    PySliceObject *obj = _Py_FREELIST_POP(PySliceObject, slices);
+    PySliceObject *obj = _Py_FREELIST_POP_KNOWN_GC(PySliceObject, slices, true);
     if (obj == NULL) {
         obj = PyObject_GC_New(PySliceObject, &PySlice_Type);
         if (obj == NULL) {

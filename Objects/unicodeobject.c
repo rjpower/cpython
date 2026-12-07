@@ -1426,7 +1426,7 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
     if (obj == NULL) {
         return PyErr_NoMemory();
     }
-    _PyObject_Init(obj, &PyUnicode_Type);
+    _PyObject_InitKnownGC(obj, &PyUnicode_Type, false);
 
     unicode = (PyCompactUnicodeObject *)obj;
     if (is_ascii)

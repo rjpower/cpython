@@ -433,7 +433,7 @@ complex_subtype_from_c_complex(PyTypeObject *type, Py_complex cval)
 PyObject *
 PyComplex_FromCComplex(Py_complex cval)
 {
-    PyComplexObject *op = _Py_FREELIST_POP(PyComplexObject, complexes);
+    PyComplexObject *op = _Py_FREELIST_POP_KNOWN_GC(PyComplexObject, complexes, false);
 
     if (op == NULL) {
         /* Inline PyObject_New */
@@ -441,7 +441,7 @@ PyComplex_FromCComplex(Py_complex cval)
         if (op == NULL) {
             return PyErr_NoMemory();
         }
-        _PyObject_Init((PyObject*)op, &PyComplex_Type);
+        _PyObject_InitKnownGC((PyObject*)op, &PyComplex_Type, false);
     }
     op->cval = cval;
     return (PyObject *) op;

@@ -146,13 +146,13 @@ PyFloatObject _PyFloat_NaN[2] = {
 PyObject *
 PyFloat_FromDouble(double fval)
 {
-    PyFloatObject *op = _Py_FREELIST_POP(PyFloatObject, floats);
+    PyFloatObject *op = _Py_FREELIST_POP_KNOWN_GC(PyFloatObject, floats, false);
     if (op == NULL) {
         op = PyObject_Malloc(sizeof(PyFloatObject));
         if (!op) {
             return PyErr_NoMemory();
         }
-        _PyObject_Init((PyObject*)op, &PyFloat_Type);
+        _PyObject_InitKnownGC((PyObject*)op, &PyFloat_Type, false);
     }
     op->ob_fval = fval;
     return (PyObject *) op;

@@ -136,7 +136,7 @@ PyObject *
                             "flag but no class");
             return NULL;
         }
-        PyCMethodObject *om = _Py_FREELIST_POP(PyCMethodObject, pycmethodobject);
+        PyCMethodObject *om = _Py_FREELIST_POP_KNOWN_GC(PyCMethodObject, pycmethodobject, true);
         if (om == NULL) {
             om = PyObject_GC_New(PyCMethodObject, &PyCMethod_Type);
             if (om == NULL) {
@@ -152,7 +152,7 @@ PyObject *
                             "but no METH_METHOD flag");
             return NULL;
         }
-        op = _Py_FREELIST_POP(PyCFunctionObject, pycfunctionobject);
+        op = _Py_FREELIST_POP_KNOWN_GC(PyCFunctionObject, pycfunctionobject, true);
         if (op == NULL) {
             op = PyObject_GC_New(PyCFunctionObject, &PyCFunction_Type);
             if (op == NULL) {

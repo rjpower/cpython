@@ -189,7 +189,7 @@ PyList_New(Py_ssize_t size)
         return NULL;
     }
 
-    PyListObject *op = _Py_FREELIST_POP(PyListObject, lists);
+    PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
     if (op == NULL) {
         op = PyObject_GC_New(PyListObject, &PyList_Type);
         if (op == NULL) {
@@ -3856,7 +3856,7 @@ list_iter(PyObject *seq)
         PyErr_BadInternalCall();
         return NULL;
     }
-    _PyListIterObject *it = _Py_FREELIST_POP(_PyListIterObject, list_iters);
+    _PyListIterObject *it = _Py_FREELIST_POP_KNOWN_GC(_PyListIterObject, list_iters, true);
     if (it == NULL) {
         it = PyObject_GC_New(_PyListIterObject, &PyListIter_Type);
         if (it == NULL) {

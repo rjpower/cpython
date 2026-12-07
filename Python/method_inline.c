@@ -1127,6 +1127,22 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
 
         /* Nested pure Call.Exact / Call.BoundExact (supported in both Mode 0 & Mode 1!) */
         if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact) {
+            /* Do not inline a callee whose body calls back into itself or an
+             * ancestor (direct/mutual recursion): marking a recursive call
+             * mat_only turns zero-handoff JIT-to-JIT calls into per-step
+             * frame materializations and interpreter handoffs. */
+            uint32_t cfb_idx = IR_D(exec->words[cw]);
+            if (cfb_idx != IR_FB_SHARED) {
+                const _PyFbHeader *cfh = _PyIR_FbEntry(exec->words, cfb_idx);
+                if (cfh != NULL && cfh->kind == FB_CALL) {
+                    const _PyFbCall *cfb = (const _PyFbCall *)cfh;
+                    for (int ai = 0; ai <= depth + 1; ai++) {
+                        if (cfb->callee.exec == next_ancestors[ai]) {
+                            return 0;
+                        }
+                    }
+                }
+            }
             MJInlinePlan nested;
             if (analyze_callee(exec->words, cw, h, depth + 1, next_ancestors, &nested) &&
                 !nested.use_owned && nested.nwrites == 0) {

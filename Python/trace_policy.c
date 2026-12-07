@@ -11,6 +11,7 @@
 #include "trace_manager_internal.h"
 #include "pycore_code.h"            // _PyCode_GetExec()
 #include "pycore_feedback.h"        // FB_MEGA, FB_POLY, _PyFbCall, _PyFb_PolyOf()
+#include "pycore_honesty.h"         // Py_HONESTY_SCOPES
 #include "pycore_interpframe.h"     // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "pycore_jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
@@ -249,11 +250,19 @@ _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
  *      pure-loop benefit), or
  *   4. its spill frame is heavy (>= 48 spill slots = 384 B) inside a loop that
  *      also pays opaque Python calls or >= 2 materialized real frames. */
-#define _PyTRACE_MAX_ROOT_CODE_LEN 36864u
-#define _PyTRACE_HEAVY_SPILLS 48u
-#define _PyTRACE_MAX_REAL_FRAMES 3u
-#define _PyTRACE_REAL_FRAME_CODE_LEN 16384u
-#define _PyTRACE_RESIDUAL_CALL_CODE_LEN 20480u
+/* Honesty-scope instrumentation in assertion builds emits ~95 bytes of
+ * enter/leave code per C helper call; scale code-size gates accordingly so
+ * release-sized roots (e.g. json.dumps) are not falsely declined in asserts. */
+#ifdef Py_HONESTY_SCOPES
+#  define _PyTRACE_CODE_LEN_SCALE 2u
+#else
+#  define _PyTRACE_CODE_LEN_SCALE 1u
+#endif
+#define _PyTRACE_MAX_ROOT_CODE_LEN      (36864u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_HEAVY_SPILLS           48u
+#define _PyTRACE_MAX_REAL_FRAMES        3u
+#define _PyTRACE_REAL_FRAME_CODE_LEN    (16384u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_RESIDUAL_CALL_CODE_LEN (20480u * _PyTRACE_CODE_LEN_SCALE)
 
 int
 _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,

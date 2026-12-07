@@ -75,7 +75,7 @@ incref.argtypes = [ctypes.c_void_p]
 
 
 def refcount(obj_id: int) -> int:
-    return ctypes.c_int64.from_address(obj_id).value
+    return ctypes.c_uint32.from_address(obj_id).value
 
 
 def dealloc(obj_id: int) -> None:

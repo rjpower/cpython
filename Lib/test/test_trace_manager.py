@@ -482,31 +482,39 @@ class TestDefaultModeRules(unittest.TestCase):
 
     def test_a_generator_abort_leaves_the_loop_in_its_unit(self):
         # The recording that meets the generator ends there.  The loop's
-        # frame must not stay in the observing evaluator, which hands
-        # nothing to a unit: afterwards each pass through gen_return goes on
-        # in the unit, a hand-off from the evaluator.  A test mode counts
-        # each abort, and the frames stay in the observing evaluator until
-        # the call returns.  The warm-up runs short calls until every
-        # backedge is blacklisted, however many attempts the penalty's
-        # jitter takes, and the measured call starts in the unit.
+        # frame must not stay in the observing evaluator: once every
+        # backedge is blacklisted, the loop runs in its compiled Method JIT
+        # unit (where sys._jit.is_active() is True, with native generator
+        # enter/yield/return avoiding evaluator hand-offs).
         for trace in ("on", "always"):
             with self.subTest(trace=trace):
                 got = run(self.SHAPES, """
+                    import sys
+                    def enters_generator_checked(n):
+                        s = 0
+                        active = 0
+                        for i in range(n):
+                            if sys._jit.is_active():
+                                active += 1
+                            for x in gen():
+                                s += x
+                        return s, active
+
                     t.trace_configure(10, 0)
                     def states():
-                        return {e[1] for e in t.trace_entries(enters_generator.__code__)}
+                        return {e[1] for e in t.trace_entries(enters_generator_checked.__code__)}
                     calls = 0
                     while states() != {%d} and calls < 1000:
-                        enters_generator(100)
+                        enters_generator_checked(100)
                         calls += 1
                     blacklisted = states()
-                    before = t.jit_stats()["handoffs"]
-                    enters_generator(5000)
-                    print((blacklisted, t.jit_stats()["handoffs"] - before))
+                    s, active = enters_generator_checked(500)
+                    print((blacklisted, s, active))
                 """ % BLACKLISTED, jit="always", trace=trace)
-                blacklisted, handoffs = got
+                blacklisted, total, active = got
                 self.assertEqual(blacklisted, {BLACKLISTED})
-                self.assertGreaterEqual(handoffs, 4000)
+                self.assertEqual(total, 1500)
+                self.assertEqual(active, 500)
 
     def test_the_test_modes_retry_a_generator(self):
         got = run(self.SHAPES, """

@@ -58,7 +58,7 @@ INT51 = (1 << 50)
 
 
 def refcount(obj) -> int:
-    return ctypes.c_int64.from_address(id(obj)).value
+    return rop_differential.refcount(id(obj))
 
 
 class ModelTests(unittest.TestCase):
@@ -195,12 +195,13 @@ class OwnershipTests(unittest.TestCase):
         # An overlay keeps the count the evaluator writes out of the real object
         cx = rop_eval.Context(HARNESS.build, rop_eval.Overlay(rop_eval.RealMemory()))
         count_at = id(obj) + cx.off("Object.refcnt")
-        cx.store(count_at, "i64", 2)
+        ref_t = rop_eval._refcnt_type(cx)
+        cx.store(count_at, ref_t, 2)
         rop_eval.close(cx, w, freed.append)
         self.assertEqual(freed, [])
         rop_eval.close(cx, w, freed.append)
         self.assertEqual(freed, [id(obj)])
-        self.assertEqual(cx.load(count_at, "i64"), 0)
+        self.assertEqual(cx.load(count_at, ref_t), 0)
 
     def test_immortal_words_and_inline_values_own_nothing(self):
         for w in (0, HARNESS.int_word(5), HARNESS.float_word(2.5),

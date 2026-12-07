@@ -491,9 +491,9 @@ _PyJit_Compile(PyCodeObject *code)
 void
 _PyJit_Retire(_PyCodeExec *exec)
 {
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (interp != NULL) {
-        _PyMethodJit_UntrackLiveExec(interp, exec);
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL && tstate->interp != NULL) {
+        _PyMethodJit_UntrackLiveExec(tstate->interp, exec);
     }
     if (exec->jit_unit != NULL) {
         exec->jit_unit->invalid |= _PyJIT_RETIRED;
@@ -639,10 +639,13 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
     /* The words go with the exec: no head to give back */
     exec->jit_entries = NULL;
     exec->jit_unit = NULL;
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL && tstate->interp != NULL) {
+        _PyMethodJit_UntrackLiveExec(tstate->interp, exec);
+    }
     if (unit == NULL) {
         return;
     }
-    PyThreadState *tstate = _PyThreadState_GET();
     if (tstate == NULL) {
         /* No thread runs Python */
         free_chain(NULL, unit);

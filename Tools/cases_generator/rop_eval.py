@@ -213,10 +213,15 @@ def owns_count(cx, w):
     return w != 0 and (u64(w) & cx.k("Py_OWNED_MASK")) == 0
 
 
+def _refcnt_type(cx) -> str:
+    return "u32" if cx.build.sizes.get("Object.refcnt", 8) == 4 else "i64"
+
+
 def dup(cx, w):
     if owns_count(cx, w):
         addr = u64(w) + cx.off("Object.refcnt")
-        cx.store(addr, "i64", cx.load(addr, "i64") + 1)
+        t = _refcnt_type(cx)
+        cx.store(addr, t, cx.load(addr, t) + 1)
     return w
 
 
@@ -225,8 +230,9 @@ def close(cx, w, dealloc: Callable[[int], None]) -> None:
     if not owns_count(cx, w):
         return
     addr = u64(w) + cx.off("Object.refcnt")
-    count = cx.load(addr, "i64") - 1
-    cx.store(addr, "i64", count)
+    t = _refcnt_type(cx)
+    count = cx.load(addr, t) - 1
+    cx.store(addr, t, count)
     if count == 0:
         dealloc(u64(w))
 

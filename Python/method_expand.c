@@ -1962,6 +1962,29 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             return -1;
         }
     }
+    if (!wc->force_cold) {
+        int handled = 0;
+        if (op->op == _PyJIT_OP_call_Bound2 && ncases == 2 && n == 3) {
+            handled = _PyMethodJit_TryInlineIsinstance(
+                wc->m, wc->w, &wc->next_slot, be, args, word_fb_entry(wc),
+                succ[0], pslot[0], succ[1]);
+        }
+        else if ((op->op == _PyJIT_OP_obj_SetContains ||
+                  op->op == _PyJIT_OP_obj_ValueContains) &&
+                 ncases == 3 && n == 2) {
+            handled = _PyMethodJit_TryInlineFrozenSetContains(
+                wc->m, wc->w, &wc->next_slot, be, op->op, args,
+                succ[0], succ[1], succ[2]);
+        }
+        else if (op->op == _PyJIT_OP_obj_ValueGetattr && ncases == 2 && n == 2) {
+            handled = _PyMethodJit_TryInlineGetAttrL1(
+                wc->m, wc->w, be, args, word_fb_entry(wc), succ[0], pslot[0],
+                succ[1], pslot[1], sslot[1]);
+        }
+        if (handled != 0) {
+            return handled < 0 ? -1 : 0;
+        }
+    }
     if (op->op == _PyJIT_OP_fb_Tick && wc->pending_record_call) {
         wc->pending_record_call = 0;
         int32_t rec_bid = _PyMethodJit_NewBlock(wc->m, -1, be_block(be)->is_cold);
@@ -2230,6 +2253,25 @@ is_baked_global_handler(int handler)
            handler == ROP_HANDLER_GlobalRead_Builtin;
 }
 
+static void
+be_init_keep_baked_hints(MJBlockEmit *be, MJMethod *m, int32_t bid,
+                         uint32_t w, MJEbbState *ebb)
+{
+    uint64_t mask = ebb != NULL ? ebb->baked_hint_mask : 0;
+    int64_t vals[MJ_EBB_MAX_SLOTS];
+    uint8_t builtins[MJ_EBB_MAX_SLOTS];
+    if (mask != 0) {
+        memcpy(vals, ebb->baked_hint_val, sizeof(vals));
+        memcpy(builtins, ebb->baked_hint_builtin, sizeof(builtins));
+    }
+    _PyMethodJit_BeInit(be, m, bid, w, MJ_FRAME_LIVE, ebb);
+    if (mask != 0) {
+        ebb->baked_hint_mask = mask;
+        memcpy(ebb->baked_hint_val, vals, sizeof(vals));
+        memcpy(ebb->baked_hint_builtin, builtins, sizeof(builtins));
+    }
+}
+
 static int
 flush_baked_cold(MJMethod *m, MJBlockEmit *ebb_be, uint32_t w)
 {
@@ -2245,7 +2287,7 @@ flush_baked_cold(MJMethod *m, MJBlockEmit *ebb_be, uint32_t w)
     m->blocks[cold_bid].term = MJ_TERM_JUMP;
     m->blocks[cold_bid].succ[0] = join_bid;
     wc_term_word_exit(ebb_be, join_bid);
-    _PyMethodJit_BeInit(ebb_be, m, join_bid, w, MJ_FRAME_LIVE, ebb_be->ebb);
+    be_init_keep_baked_hints(ebb_be, m, join_bid, w, ebb_be->ebb);
     return 0;
 }
 
@@ -2333,6 +2375,12 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
         _PyMethodJit_BeClose(&be, old);
     }
 
+    if (ebb != NULL && dst_slot >= 0 && dst_slot < MJ_EBB_MAX_SLOTS) {
+        ebb->baked_hint_mask |= (UINT64_C(1) << dst_slot);
+        ebb->baked_hint_val[dst_slot] = (int64_t)_PyValue_Word(baked);
+        ebb->baked_hint_builtin[dst_slot] = (uint8_t)is_builtin;
+    }
+
     if (next_cold_bid >= 0) {
         ebb->baked_cold_bid = next_cold_bid;
         if (out_ebb_continued != NULL) {
@@ -2341,7 +2389,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     }
     else if (join_bid >= 0) {
         wc_term_word_exit(&be, join_bid);
-        _PyMethodJit_BeInit(&be, m, join_bid, next_w, MJ_FRAME_LIVE, ebb);
+        be_init_keep_baked_hints(&be, m, join_bid, next_w, ebb);
         if (out_ebb_continued != NULL) {
             *out_ebb_continued = 1;
         }

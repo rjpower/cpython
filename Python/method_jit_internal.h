@@ -412,6 +412,9 @@ typedef struct {
     uint8_t globals_valid_ok;
     uint8_t builtins_valid_ok;
     int32_t baked_cold_bid;
+    uint64_t baked_hint_mask;
+    int64_t baked_hint_val[MJ_EBB_MAX_SLOTS];
+    uint8_t baked_hint_builtin[MJ_EBB_MAX_SLOTS];
 } MJEbbState;
 
 typedef struct {
@@ -450,6 +453,26 @@ extern int _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m);
 
 /* Stage 1 (method_expand.c): expand CFG & EBBs */
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);
+extern int _PyMethodJit_TryInlineIsinstance(MJMethod *m, uint32_t w,
+                                            uint16_t *next_slot, MJBlockEmit *be,
+                                            const _PyJitRef *args,
+                                            const _PyFbHeader *fh,
+                                            int32_t ok_bid, int16_t ok_pslot,
+                                            int32_t miss_bid);
+extern int _PyMethodJit_TryInlineFrozenSetContains(MJMethod *m, uint32_t w,
+                                                   uint16_t *next_slot,
+                                                   MJBlockEmit *be,
+                                                   uint16_t call_op,
+                                                   const _PyJitRef *args,
+                                                   int32_t yes_bid, int32_t no_bid,
+                                                   int32_t err_bid);
+extern int _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w,
+                                           MJBlockEmit *be,
+                                           const _PyJitRef *args,
+                                           const _PyFbHeader *fh,
+                                           int32_t ok_bid, int16_t ok_pslot,
+                                           int32_t err_bid, int16_t err_pslot,
+                                           int16_t err_sslot);
 
 /* Shared block-emission & EBB helpers (defined in method_ebb.c, used by
  * method_expand.c, method_special.c, and method_inline.c) */

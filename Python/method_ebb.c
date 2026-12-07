@@ -56,6 +56,7 @@ ebb_reset(MJEbbState *ebb)
     ebb->globals_valid_ok = 0;
     ebb->builtins_valid_ok = 0;
     ebb->baked_cold_bid = -1;
+    ebb->baked_hint_mask = 0;
 }
 
 void
@@ -484,6 +485,7 @@ _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyJitRef val)
     if (be->ebb != NULL && slot >= 0 && slot < MJ_EBB_MAX_SLOTS) {
         ebb_init_slot(be->ebb, slot);
         be->ebb->slot_val[slot] = val;
+        be->ebb->baked_hint_mask &= ~(UINT64_C(1) << slot);
     }
 }
 

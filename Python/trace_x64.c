@@ -654,6 +654,130 @@ fast_ensure_frame(_PyJitAsm *a, const _PyTraceExitInfo *info, uint32_t out_bytes
     *loaded_frame = (int)frame_idx;
 }
 
+static inline void
+fast_emit_lltrace_guard(_PyJitAsm *a, uint32_t out_bytes, uint8_t *slow_stub)
+{
+#ifdef Py_DEBUG
+    x64_load(a, R11, RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_FRAME), 8, 0);
+    x64_cmp_mem8_imm(a, R11, (int32_t)offsetof(_PyInterpreterFrame, lltrace), 5);
+    x64_jcc_abs(a, CC_GE, slow_stub);
+#else
+    (void)a;
+    (void)out_bytes;
+    (void)slow_stub;
+#endif
+}
+
+static void
+fast_emit_nan_checks(_PyJitAsm *a, const _PyTraceExitInfo *info,
+                     uint32_t out_bytes, uint8_t *slow_stub)
+{
+    for (uint32_t h = 0; h < info->nhomes; h++) {
+        const _PyTraceExitHome *home = &info->homes[h];
+        if (home->restore != _PyTRACE_RESTORE_DOUBLE || home->loc.where == _PyJIT_LOC_CONST) {
+            continue;
+        }
+        int x = home->loc.where == _PyJIT_LOC_FPR ? home->loc.reg : XMM_SCRATCH_A;
+        if (home->loc.where == _PyJIT_LOC_SPILL) {
+            x64_movsd_load(a, XMM_SCRATCH_A, RSP, fast_spill_disp(out_bytes, home->loc.spill));
+        }
+        x64_ucomisd_rr(a, x, x);
+        x64_jcc_abs(a, CC_P, slow_stub);
+    }
+}
+
+static void
+fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
+                      const _PyTraceExitInfo *info, uint32_t out_bytes)
+{
+    int loaded_frame = -1;
+    for (uint32_t h = 0; h < info->nhomes && !a->failed; h++) {
+        const _PyTraceExitHome *home = &info->homes[h];
+        int val_reg = R10;
+        if (home->loc.where == _PyJIT_LOC_CONST && home->restore != _PyTRACE_RESTORE_DUP) {
+            uint64_t bits = trace->consts[home->loc.spill];
+            PyValue w;
+            switch (home->restore) {
+                case _PyTRACE_RESTORE_STORE:
+                    w = (PyValue){bits};
+                    break;
+                case _PyTRACE_RESTORE_INT:
+                    w = _PyValue_FromIntScaled((int64_t)bits);
+                    break;
+                case _PyTRACE_RESTORE_INDEX:
+                    w = PyValue_TagIndex((intptr_t)bits);
+                    break;
+                case _PyTRACE_RESTORE_BOOL:
+                    w = PyValue_FromBool(bits != 0);
+                    break;
+                case _PyTRACE_RESTORE_DOUBLE: {
+                    double d;
+                    memcpy(&d, &bits, sizeof(d));
+                    w = PyValue_FromDouble(d);
+                    break;
+                }
+                default:
+                    Py_UNREACHABLE();
+            }
+            x64_mov_imm(a, R10, (int64_t)w.bits);
+        }
+        else {
+            switch (home->restore) {
+                case _PyTRACE_RESTORE_STORE:
+                    if (home->loc.where == _PyJIT_LOC_GPR) {
+                        val_reg = home->loc.reg;
+                    }
+                    else {
+                        fast_load_r10(a, trace, out_bytes, home->loc);
+                    }
+                    break;
+                case _PyTRACE_RESTORE_INT:
+                    fast_load_r10(a, trace, out_bytes, home->loc);
+                    x64_shr_imm(a, R10, Py_INT_SHIFT);
+                    x64_or_imm64(a, R10, Py_INT_BASE);
+                    loaded_frame = -1;
+                    break;
+                case _PyTRACE_RESTORE_INDEX:
+                    fast_load_r10(a, trace, out_bytes, home->loc);
+                    x64_shl_imm(a, R10, 16);
+                    x64_shr_imm(a, R10, 16);
+                    x64_or_imm64(a, R10, Py_INDEX_BASE);
+                    loaded_frame = -1;
+                    break;
+                case _PyTRACE_RESTORE_BOOL:
+                    fast_load_r10(a, trace, out_bytes, home->loc);
+                    x64_test_rr(a, R10, R10);
+                    x64_mov_imm(a, R10, (int64_t)PyValue_False.bits);
+                    x64_mov_imm(a, R11, (int64_t)PyValue_True.bits);
+                    x64_cmov(a, CC_NE, R10, R11);
+                    loaded_frame = -1;
+                    break;
+                case _PyTRACE_RESTORE_DOUBLE:
+                    if (home->loc.where == _PyJIT_LOC_FPR) {
+                        x64_movq_from_xmm(a, R10, home->loc.reg);
+                    }
+                    else {
+                        x64_load(a, R10, RSP, NO_INDEX, 1,
+                                 fast_spill_disp(out_bytes, home->loc.spill), 8, 0);
+                    }
+                    x64_add_imm64(a, R10, Py_DOUBLE_OFFSET);
+                    loaded_frame = -1;
+                    break;
+                case _PyTRACE_RESTORE_DUP:
+                    fast_load_r10(a, trace, out_bytes, home->loc);
+                    fast_link_emit_dup(a);
+                    loaded_frame = -1;
+                    break;
+                default:
+                    Py_UNREACHABLE();
+            }
+        }
+        fast_ensure_frame(a, info, out_bytes, home->frame, &loaded_frame);
+        x64_store(a, val_reg, R11, NO_INDEX, 1,
+                  (int32_t)(offsetof(_PyInterpreterFrame, slots) + sizeof(PyValue) * home->slot), 8);
+    }
+}
+
 void
 _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t exit,
                         const void *target)
@@ -685,106 +809,10 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
     x64_jcc_abs(&a, CC_NE, slow_stub);
 
     /* 2. Check non-const DOUBLE homes for NaN before modifying any slot */
-    for (uint32_t h = 0; h < info->nhomes; h++) {
-        const _PyTraceExitHome *home = &info->homes[h];
-        if (home->restore != _PyTRACE_RESTORE_DOUBLE || home->loc.where == _PyJIT_LOC_CONST) {
-            continue;
-        }
-        int x = home->loc.where == _PyJIT_LOC_FPR ? home->loc.reg : XMM_SCRATCH_A;
-        if (home->loc.where == _PyJIT_LOC_SPILL) {
-            x64_movsd_load(&a, XMM_SCRATCH_A, RSP, fast_spill_disp(out_bytes, home->loc.spill));
-        }
-        x64_ucomisd_rr(&a, x, x);
-        x64_jcc_abs(&a, CC_P, slow_stub);
-    }
+    fast_emit_nan_checks(&a, info, out_bytes, slow_stub);
 
     /* 3. Store each dirty home inline into frames[home->frame]->slots[slot] */
-    int loaded_frame = -1;
-    for (uint32_t h = 0; h < info->nhomes && !a.failed; h++) {
-        const _PyTraceExitHome *home = &info->homes[h];
-        int val_reg = R10;
-        if (home->loc.where == _PyJIT_LOC_CONST && home->restore != _PyTRACE_RESTORE_DUP) {
-            uint64_t bits = trace->consts[home->loc.spill];
-            PyValue w;
-            switch (home->restore) {
-                case _PyTRACE_RESTORE_STORE:
-                    w = (PyValue){bits};
-                    break;
-                case _PyTRACE_RESTORE_INT:
-                    w = _PyValue_FromIntScaled((int64_t)bits);
-                    break;
-                case _PyTRACE_RESTORE_INDEX:
-                    w = PyValue_TagIndex((intptr_t)bits);
-                    break;
-                case _PyTRACE_RESTORE_BOOL:
-                    w = PyValue_FromBool(bits != 0);
-                    break;
-                case _PyTRACE_RESTORE_DOUBLE: {
-                    double d;
-                    memcpy(&d, &bits, sizeof(d));
-                    w = PyValue_FromDouble(d);
-                    break;
-                }
-                default:
-                    Py_UNREACHABLE();
-            }
-            x64_mov_imm(&a, R10, (int64_t)w.bits);
-        }
-        else {
-            switch (home->restore) {
-                case _PyTRACE_RESTORE_STORE:
-                    if (home->loc.where == _PyJIT_LOC_GPR) {
-                        val_reg = home->loc.reg;
-                    }
-                    else {
-                        fast_load_r10(&a, trace, out_bytes, home->loc);
-                    }
-                    break;
-                case _PyTRACE_RESTORE_INT:
-                    fast_load_r10(&a, trace, out_bytes, home->loc);
-                    x64_shr_imm(&a, R10, Py_INT_SHIFT);
-                    x64_or_imm64(&a, R10, Py_INT_BASE);
-                    loaded_frame = -1;
-                    break;
-                case _PyTRACE_RESTORE_INDEX:
-                    fast_load_r10(&a, trace, out_bytes, home->loc);
-                    x64_shl_imm(&a, R10, 16);
-                    x64_shr_imm(&a, R10, 16);
-                    x64_or_imm64(&a, R10, Py_INDEX_BASE);
-                    loaded_frame = -1;
-                    break;
-                case _PyTRACE_RESTORE_BOOL:
-                    fast_load_r10(&a, trace, out_bytes, home->loc);
-                    x64_test_rr(&a, R10, R10);
-                    x64_mov_imm(&a, R10, (int64_t)PyValue_False.bits);
-                    x64_mov_imm(&a, R11, (int64_t)PyValue_True.bits);
-                    x64_cmov(&a, CC_NE, R10, R11);
-                    loaded_frame = -1;
-                    break;
-                case _PyTRACE_RESTORE_DOUBLE:
-                    if (home->loc.where == _PyJIT_LOC_FPR) {
-                        x64_movq_from_xmm(&a, R10, home->loc.reg);
-                    }
-                    else {
-                        x64_load(&a, R10, RSP, NO_INDEX, 1,
-                                 fast_spill_disp(out_bytes, home->loc.spill), 8, 0);
-                    }
-                    x64_add_imm64(&a, R10, Py_DOUBLE_OFFSET);
-                    loaded_frame = -1;
-                    break;
-                case _PyTRACE_RESTORE_DUP:
-                    fast_load_r10(&a, trace, out_bytes, home->loc);
-                    fast_link_emit_dup(&a);
-                    loaded_frame = -1;
-                    break;
-                default:
-                    Py_UNREACHABLE();
-            }
-        }
-        fast_ensure_frame(&a, info, out_bytes, home->frame, &loaded_frame);
-        x64_store(&a, val_reg, R11, NO_INDEX, 1,
-                  (int32_t)(offsetof(_PyInterpreterFrame, slots) + sizeof(PyValue) * home->slot), 8);
-    }
+    fast_emit_store_homes(&a, trace, info, out_bytes);
 
     /* 4. For multi-frame real exits, ensure tstate->current_frame points to
      *    the innermost frame */
@@ -807,6 +835,108 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
     /* 6. Pass (tstate, frames[0]) in Py_IR_TAIL_CC, tear down frame, jmp target */
     x64_load(&a, TAIL_ARG(0), RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_TSTATE), 8, 0);
     x64_load(&a, TAIL_ARG(1), RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_FRAME), 8, 0);
+    _PyJitX64_EmitEpilogue(&a, &_PyTraceTarget_TailAbi, trace->frame_size, npushes, 1);
+    x64_jmp_abs(&a, target);
+
+    _PyJitCode block = {0};
+    if (_PyJitAsm_Place(&a, NULL, &block, NULL) < 0) {
+        _PyJitZone_Fini(&zone);
+        return;
+    }
+    if (_PyJitX64_PatchJmp5(info->stub, block.start) < 0) {
+        _PyJitMemory_Free(&block);
+        _PyJitZone_Fini(&zone);
+        return;
+    }
+    info->fast_link = block;
+    _PyJitZone_Fini(&zone);
+}
+
+void
+_PyTraceTarget_LinkMethodExit(_PyTraceManager *mgr, _PyCompiledTrace *trace,
+                              uint32_t exit, _PyCodeExec *exec,
+                              const void *target)
+{
+    assert(exit < trace->nexits);
+    _PyTraceExitInfo *info = &trace->exits[exit];
+    if (info->nframes != 1 || info->link != NULL ||
+        exec == NULL || exec->jit_entries == NULL ||
+        exec->jit_entries[info->word] != target ||
+        !fast_link_eligible(trace, info)) {
+        return;
+    }
+    static_assert(sizeof(((_PyThreadStateImpl *)0)->finalizers.count) == 8,
+                  "finalizers.count must be 8 bytes");
+    static_assert(sizeof(((_PyCompiledTrace *)0)->window_exits) == 4,
+                  "window_exits must be 4 bytes");
+    _PyJitZone zone;
+    _PyJitZone_Init(&zone);
+    char msg[128] = "";
+    _PyJitAsm a = {
+        .zone = &zone,
+        .msg = msg,
+        .msg_size = sizeof(msg),
+    };
+    uint32_t out_bytes = trace->out_bytes;
+    int npushes = _Py_popcount32(_PyJitX64_SavedRegs(&_PyTraceTarget_TailAbi));
+    uint8_t *slow_stub = info->stub + X64_NOP5_SIZE;
+    const void *const *expected_entries = exec->jit_entries;
+    _PyInstr *next_instr = exec->words + info->word;
+    _PyCompiledTrace *root = (_PyCompiledTrace *)trace->base.tree;
+    int check_thrash = mgr->mode == _PyTRACE_ON && root != NULL;
+
+    /* 1. Verify the method-JIT entry table is still current (unit not retired
+     *    or republished) before touching any frame state. */
+    x64_mov_imm(&a, R10, (int64_t)(uintptr_t)&exec->jit_entries);
+    x64_load(&a, R10, R10, NO_INDEX, 1, 0, 8, 0);
+    x64_mov_imm(&a, R11, (int64_t)(uintptr_t)expected_entries);
+    x64_cmp_rr(&a, R10, R11);
+    x64_jcc_abs(&a, CC_NE, slow_stub);
+
+    /* 2. Debug lltrace guard (no-op in non-Py_DEBUG builds). */
+    fast_emit_lltrace_guard(&a, out_bytes, slow_stub);
+
+    /* 3. Bail to slow_stub if finalizers are pending. */
+    x64_load(&a, R11, RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_TSTATE), 8, 0);
+    x64_cmp_mem64_imm8(&a, R11, (int32_t)offsetof(_PyThreadStateImpl, finalizers.count), 0);
+    x64_jcc_abs(&a, CC_NE, slow_stub);
+
+    /* 4. Preserve exact _PyTrace_TreeExit thrash accounting: bail to slow_stub
+     *    on every _PyTRACE_THRASH_WINDOW-th exit before mutating any state. */
+    if (check_thrash) {
+        x64_mov_imm(&a, R10, (int64_t)(uintptr_t)&root->window_exits);
+        x64_load(&a, R11, R10, NO_INDEX, 1, 0, 4, 0);
+        x64_cmp_r_imm(&a, R11, 4, _PyTRACE_THRASH_WINDOW - 1);
+        x64_jcc_abs(&a, CC_AE, slow_stub);
+    }
+
+    /* 5. Check non-const DOUBLE homes for NaN before modifying any slot. */
+    fast_emit_nan_checks(&a, info, out_bytes, slow_stub);
+
+    /* 6. Store dirty homes inline into frames[0]->slots[slot]. */
+    fast_emit_store_homes(&a, trace, info, out_bytes);
+
+    /* 7. Update frame->instr_ptr = next_instr. */
+    x64_load(&a, R11, RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_FRAME), 8, 0);
+    x64_mov_imm(&a, R10, (int64_t)(uintptr_t)next_instr);
+    x64_store(&a, R10, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+
+    /* 8. Maintain info->count, mgr->exits_to_copy, and root->window_exits. */
+    x64_mov_imm(&a, R10, (int64_t)(uintptr_t)&info->count);
+    x64_inc_mem64(&a, R10, 0);
+    x64_mov_imm(&a, R10, (int64_t)(uintptr_t)&mgr->exits_to_copy);
+    x64_inc_mem64(&a, R10, 0);
+    if (check_thrash) {
+        x64_mov_imm(&a, R10, (int64_t)(uintptr_t)&root->window_exits);
+        x64_inc_mem32(&a, R10, 0);
+    }
+
+    /* 9. Pass (tstate, frame, next_instr, *next_instr) in Py_IR_TAIL_CC,
+     *    tear down the trace frame, and tail-jump directly to entries[word]. */
+    x64_load(&a, TAIL_ARG(0), RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_TSTATE), 8, 0);
+    x64_load(&a, TAIL_ARG(1), RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_FRAME), 8, 0);
+    x64_mov_imm(&a, TAIL_ARG(2), (int64_t)(uintptr_t)next_instr);
+    x64_load(&a, TAIL_ARG(3), TAIL_ARG(2), NO_INDEX, 1, 0, 8, 0);
     _PyJitX64_EmitEpilogue(&a, &_PyTraceTarget_TailAbi, trace->frame_size, npushes, 1);
     x64_jmp_abs(&a, target);
 

@@ -219,9 +219,21 @@ load_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, _PyJitRef *r)
         case _PyJIT_DERIVE_FUNCTION:
             *r = function_object(c, d);
             break;
-        case _PyJIT_DERIVE_VIA:
-            *r = load(c, function_object(c, d), f->derive_via, op->rep);
+        case _PyJIT_DERIVE_VIA: {
+            _PyJitRef fn = function_object(c, d);
+            if (!failed(c) && is_const(c, fn)) {
+                uintptr_t ptr = (uintptr_t)const_value(c, fn);
+                const _PyJitFieldInfo *via = &_PyJit_Fields[f->derive_via];
+                if (ptr != 0 && via->is_init && via->shape == _PyJIT_SHAPE_SCALAR &&
+                    !via->owned && via->rep != _PyJIT_REP_WORD && via->size == 8) {
+                    int64_t val = *(const int64_t *)((const char *)ptr + via->offset);
+                    *r = konst(c, op->rep, val);
+                    break;
+                }
+            }
+            *r = load(c, fn, f->derive_via, op->rep);
             break;
+        }
         default:
             return escape(c, args, 1);
     }

@@ -193,6 +193,15 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
             establish(f, args[info->tests[i].arg], info->tests[i].fact, info->tests[i].type, k);
         }
     }
+    /* val.Present(obj.UnicodeAsciiChar(...)): non-NULL result is always an
+     * exact immortal compact-ASCII PyUnicode singleton */
+    if (c->op == _PyJIT_OP_val_Present) {
+        _PyJitRef v = _PyJitV_val_Present_in(ir, c).m;
+        if (ir->ins[f->root[v]].op == _PyJIT_OP_obj_UnicodeAsciiChar) {
+            establish(f, v, _PyTRACE_FACT_COMPACT_ASCII, NULL, k);
+        }
+        return;
+    }
     /* arith.SameBool(const 1, x) or (x, const 1) guarded true proves x true */
     if (c->op == _PyJIT_OP_arith_SameBool) {
         _PyJitV_arith_SameBool sb = _PyJitV_arith_SameBool_in(ir, c);
@@ -285,6 +294,60 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
     }
 }
 
+/* Return facts for common externs whose C contracts guarantee an exact
+ * static type or an immortal/uncounted word (not yet declared via .rop
+ * ensures). */
+static void
+establish_extern_return_facts(_PyJitFacts *f, const _PyJitIns *ins,
+                              const _PyJitRef *args, uint32_t k, int ncase)
+{
+    switch (ins->op) {
+        case _PyJIT_OP_obj_AsciiChar:
+            /* _PyRop_AsciiChar always returns an immortal ASCII singleton */
+            establish(f, (_PyJitRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
+            establish(f, (_PyJitRef)k, _PyTRACE_FACT_COMPACT_ASCII, NULL, k);
+            break;
+        case _PyJIT_OP_obj_UnicodeAsciiChar:
+            /* _PyRop_UnicodeAsciiChar returns PyValue_NULL or an immortal
+             * ASCII singleton; both are uncounted. */
+            establish(f, (_PyJitRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
+            break;
+        case _PyJIT_OP_call_Tuple1:
+            if (ncase == 0) {
+                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyTuple_Type, k);
+            }
+            break;
+        case _PyJIT_OP_obj_FunctionMake:
+            if (ncase == 0) {
+                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyFunction_Type, k);
+            }
+            break;
+        case _PyJIT_OP_obj_SliceFromParts:
+            if (ncase == 0) {
+                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PySlice_Type, k);
+            }
+            break;
+        case _PyJIT_OP_obj_ListSlice:
+            if (ncase == 0) {
+                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyList_Type, k);
+            }
+            break;
+        case _PyJIT_OP_call_Str1:
+            if (ncase == 0 && ins->nargs >= 1) {
+                _PyJitRef arg = args[0];
+                _PyTraceFactSet af = f->of[f->root[arg]].facts;
+                const void *atp = f->of[f->root[arg]].type;
+                if ((af & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |
+                           _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT))) ||
+                    atp == &PyLong_Type || atp == &PyFloat_Type ||
+                    atp == &PyUnicode_Type || atp == &PyBool_Type) {
+                    establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyUnicode_Type, k);
+                }
+            }
+            break;
+    }
+}
+
 int
 _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
 {
@@ -349,6 +412,10 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             if (phi.not_nan) {
                 entry |= _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN);
             }
+            if (ins->own == _PyJIT_OWN_UNCOUNTED &&
+                (f->of[f->root[phi.entry]].facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL))) {
+                entry |= _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL);
+            }
             for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
                 if (entry & _PyTRACE_FACT_BIT(b)) {
                     establish(f, (_PyJitRef)k, b, NULL, k);
@@ -394,6 +461,7 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             establish(f, args[subject], info->ensures[i].fact, info->ensures[i].type, k);
         }
     }
+    establish_extern_return_facts(f, ins, args, k, ncase);
     return 0;
 }
 

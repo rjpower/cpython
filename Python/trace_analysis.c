@@ -109,6 +109,18 @@ writes_field(const _PyJitOpInfo *info, uint16_t field)
     return (info->writes[field / 64] >> (field % 64)) & 1;
 }
 
+/* Scalar fields marked `init` in layouts.rop are immutable after object
+ * publication, so wholesale runs_python calls (which conservatively set all
+ * write bits) cannot mutate them on any already-live object. */
+static inline int
+skips_init_field(const _PyJitOpInfo *info, int f)
+{
+    return info->writes_through == 0 &&
+           (info->effects & _PyJIT_EFFECT_runs_python) != 0 &&
+           _PyJit_Fields[f].is_init &&
+           _PyJit_Fields[f].shape == _PyJIT_SHAPE_SCALAR;
+}
+
 int
 _PyJitIR_MayWrite(const _PyJitIR *ir, uint32_t k, const _PyTraceAccess *a)
 {
@@ -123,7 +135,7 @@ _PyJitIR_MayWrite(const _PyJitIR *ir, uint32_t k, const _PyTraceAccess *a)
         return root >= ir->nins || ir->ins[root].op != _PyJIT_OP_trace_Slot;
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    if (!writes_field(info, a->field)) {
+    if (!writes_field(info, a->field) || skips_init_field(info, a->field)) {
         return 0;
     }
     if (info->writes_through) {
@@ -479,6 +491,7 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
             int f = i * 64 + __builtin_ctzll(bits);
             if (f >= _PyJIT_FIELD_COUNT ||
                 _PyJitField_IsImmutable((uint16_t)f) ||
+                skips_init_field(info, f) ||
                 (w->skip_home_keepers && f == _PyJIT_FIELD_Frame_slots && keeps_homes(ins))) {
                 continue;
             }

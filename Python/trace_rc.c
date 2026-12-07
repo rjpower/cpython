@@ -109,6 +109,37 @@ owned_slot_taken(const owned_slot_map *m, _PyJitRef frame, int64_t slot,
     return 0;
 }
 
+/* Whether instruction ins can release an object or trigger GC/Python that
+ * could free an object borrowed via a feedback/constant pointer. */
+static inline int
+may_release(const _PyJitIns *ins)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    return ins->op == _PyJIT_OP_own_Close ||
+           info->dead_frame != 0 ||
+           (info->effects & (_PyJIT_EFFECT_releases | _PyJIT_EFFECT_runs_python |
+                             _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_polls)) != 0;
+}
+
+/* Whether a live trace.Const (pointer or borrowed word) stays alive across
+ * (from, to): no non-erased instruction strictly between from and to can
+ * release any object or run Python/GC. */
+static int
+const_holds(const _PyTracePass *p, uint32_t from, uint32_t to)
+{
+    const _PyJitIR *ir = p->ir;
+    uint32_t end = to;
+    if (p->loop != UINT32_MAX && from < p->loop && to >= p->loop) {
+        end = ir->nins;
+    }
+    for (uint32_t j = from + 1; j < end; j++) {
+        if (!p->erased[j] && may_release(&ir->ins[j])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* Whether the borrow v stays alive and unwritten from its definition to
  * instruction to: each link of its keeper chain is a load of a field that
  * nothing may write in between, and the chain ends at the root frame, an
@@ -125,6 +156,13 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
             case _PyJIT_OP_trace_Frame:
             case _PyJIT_OP_trace_Arg:
                 return 1;
+            case _PyJIT_OP_trace_Const:
+                if (ins->rep == _PyJIT_REP_WORD &&
+                    (ins->own == _PyJIT_OWN_UNCOUNTED ||
+                     _PyJitFacts_Uncounted(_PyTracePass_Facts(p), v, from))) {
+                    return 1;
+                }
+                return const_holds(p, from, to);
             case _PyJIT_OP_val_AsObject:
                 v = _PyJitV_val_AsObject_in(ir, ins).v;
                 continue;
@@ -341,6 +379,14 @@ _PyTracePass_Refcount(_PyTracePass *p)
     }
     _PyTracePass_ForIns(p, k) {
         const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_trace_Phi && ins->rep == _PyJIT_REP_WORD) {
+            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_in(ir, ins);
+            if (phi.entry == phi.back && _PyJitFacts_Uncounted(facts, phi.entry, k)) {
+                _PyTraceRw_Erase(p, k);
+                _PyTraceRw_Replace(p, (_PyJitRef)k, phi.entry);
+            }
+            continue;
+        }
         if (!_PyJitOp_IsRc(ins->op)) {
             continue;
         }
@@ -379,15 +425,26 @@ _PyTracePass_Refcount(_PyTracePass *p)
             }
         }
     }
-    _PyTracePass_ForIns(p, k) {
-        if (p->erased[k] || ir->ins[k].op != _PyJIT_OP_own_Dup) {
-            continue;
+    /* Walk forward so chained own.Dup(own.Dup(x)) cancels outside-in; repeat
+     * once if any pair cancelled so newly erased own.Close instructions can
+     * unblock enclosing trace.Const-keeper pairs. */
+    for (int pass = 0; pass < 2; pass++) {
+        uint32_t before_pairs = p->stats->pairs;
+        uint32_t before_dups = p->stats->dups;
+        _PyTracePass_ForIns(p, k) {
+            if (p->erased[k] || ir->ins[k].op != _PyJIT_OP_own_Dup) {
+                continue;
+            }
+            if (cancel_pair(p, &writes_rc, moves, retired_at, &owned_slots, k)) {
+                p->stats->pairs++;
+            }
+            else if (cancel_uncounted_dup(p, facts, &writes_rc, moves, retired_at,
+                                          &owned_slots, k)) {
+                p->stats->dups++;
+            }
         }
-        if (cancel_pair(p, &writes_rc, moves, retired_at, &owned_slots, k)) {
-            p->stats->pairs++;
-        }
-        else if (cancel_uncounted_dup(p, facts, &writes_rc, moves, retired_at, &owned_slots, k)) {
-            p->stats->dups++;
+        if (p->stats->pairs == before_pairs && p->stats->dups == before_dups) {
+            break;
         }
     }
     return 0;

@@ -23,6 +23,16 @@ _PyTrace_OwnCodeBytes(const _PyCompiledTrace *ct)
     return bytes;
 }
 
+void
+_PyTrace_AccountExitCode(_PyTraceManager *mgr, _PyCompiledTrace *trace, size_t added)
+{
+    if (added == 0 || mgr == NULL || trace->base.tree == NULL) {
+        return;
+    }
+    trace->base.tree->tree_code_bytes += added;
+    _PyTrace_NoteCodeBytes(mgr, added);
+}
+
 /* Completed compiled iterations of a tree: steady-state passes of the root's
  * trace.Loop plus completed side-trace iterations (trace.Link end exits).
  * Peeled-prefix exits that bail out before trace.Loop credit zero iterations. */

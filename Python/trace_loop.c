@@ -57,13 +57,8 @@
 
 #include "trace_build.h"
 
-/* The longest iteration, in the carry analysis's instructions, that a loop
- * peels.  Peeling doubles a root trace's code (1.8x over the 29 kernels'
- * roots); the loop's own copy does not grow.  The largest root, nbody's
- * advance loop (3013 instructions after the passes unpeeled, 51 KB of code),
- * peels to 97 KB; the cap admits it and bounds the prefix that runs once per
- * entry at about twice that */
-#define _PyTRACE_PEEL_MAX_INS 4000
+/* Peeling eligibility and length caps are owned by Python/trace_policy.c
+ * (_PyTracePolicy_ShouldPeel). */
 
 /* Whether a loop-carried home's phi is of an unboxed rep: its word is of
  * that rep's kind at the entry and the iteration leaves a value of that rep
@@ -121,6 +116,20 @@ carry_entries(compiler *c)
             return refuse(c, "slot %d carries a borrow into the loop", slot);
         }
         c->lp.phi[slot] = v;
+    }
+    return 0;
+}
+
+static int
+phi_in_releases(const _PyJitIR *ir, _PyJitRef phi)
+{
+    for (uint32_t s = 0; s < ir->nsnaps; s++) {
+        const _PyTraceSnap *snap = &ir->snaps[s];
+        for (uint32_t r = 0; r < snap->nreleases; r++) {
+            if (ir->releases[snap->releases + r] == phi) {
+                return 1;
+            }
+        }
     }
     return 0;
 }
@@ -198,6 +207,19 @@ expand_backedge(compiler *c, int last)
             return refuse(c, "slot %d carries a borrow round the loop", slot);
         }
         _PyJitIR_SetPhiBack(c->ir, phi, back);
+        /* If both the entry and backedge values of an owned word phi are
+         * proven immortal (e.g. ASCII char singletons), mark the phi
+         * uncounted so trace_rc can eliminate its own.Close inside the loop. */
+        if (phi_own == _PyJIT_OWN_OWNED) {
+            _PyJitRef entry = _PyJitV_trace_Phi_of(c->ir, phi).entry;
+            const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
+            _PyTraceFactSet imm = _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL);
+            if (_PyJitFacts_Has(facts, entry, imm, phi) &&
+                _PyJitFacts_Has(facts, back, imm, c->ir->nins) &&
+                !phi_in_releases(c->ir, phi)) {
+                c->ir->ins[phi].own = _PyJIT_OWN_UNCOUNTED;
+            }
+        }
     }
     uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
     emit_node(c, _PyJitB_trace_PollGuard(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
@@ -605,7 +627,8 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size,
         goto fail;
     }
     int peel = !c.lp.side && (_PyTraceOpt_Passes() & _PyTRACE_PASS_PEEL) &&
-               c.lp.carry.length <= _PyTRACE_PEEL_MAX_INS;
+               _PyTracePolicy_ShouldPeel(_PyInterpreterState_GET(),
+                                         c.lp.carry.length, c.lp.carry.flushes);
 
     _PyJitIR *ir = _PyJitIR_New(zone, 0);
     c.em = ir == NULL ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());

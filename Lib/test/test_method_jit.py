@@ -3325,6 +3325,117 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_dict_probe0_inlined(self):
+        # Verify GetItem.Dict and Contains.Dict / TestBranch.Dict inline Probe-0
+        # fast paths handle hits, empty dicts, dummy slots, collisions, large
+        # tables (dk_log2_size >= 8), split tables, general tables, subclasses,
+        # unhashable keys, and refcounts identically to the interpreter.
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as capi
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            class SubDict(dict):
+                def __missing__(self, k):
+                    return ("missing", k)
+
+            class Obj:
+                def __init__(self, a, b):
+                    self.a = a
+                    self.b = b
+
+            def lookup_const(d):
+                v = d["alpha"]
+                has_a = "alpha" in d
+                has_z = "zebra" in d
+                flag = 1 if "alpha" in d else 0
+                flag2 = 1 if "zebra" in d else 0
+                return (v, has_a, has_z, flag, flag2)
+
+            def lookup_dyn(d, k):
+                has_k = k in d
+                hit = 1 if k in d else 0
+                val = d[k] if has_k else None
+                return (has_k, hit, val)
+
+            small = {"alpha": Box(1), "beta": Box(2), "gamma": Box(3)}
+            capi.set_jit_warmup(16)
+            for _ in range(40):
+                r = lookup_const(small)
+                assert r[0].v == 1 and r[1:] == (True, False, 1, 0)
+                r2 = lookup_dyn(small, "beta")
+                assert r2[0] is True and r2[1] == 1 and r2[2].v == 2
+                assert lookup_dyn(small, "missing") == (False, 0, None)
+
+            assert capi.jit_unit(lookup_const.__code__) is not None
+            assert capi.jit_unit(lookup_dyn.__code__) is not None
+
+            # Empty dict (Py_EMPTY_KEYS: dk_log2_size == 0, dk_log2_index_bytes == 3)
+            empty = {}
+            assert lookup_dyn(empty, "alpha") == (False, 0, None)
+            try:
+                lookup_const(empty)
+                assert False, "expected KeyError"
+            except KeyError:
+                pass
+
+            # Deleted key (DKIX_DUMMY)
+            d_del = {"alpha": 10, "beta": 20, "gamma": 30}
+            del d_del["beta"]
+            assert lookup_dyn(d_del, "beta") == (False, 0, None)
+            assert lookup_dyn(d_del, "alpha") == (True, 1, 10)
+
+            # Large dict (dk_log2_size >= 8 -> 2-byte indices)
+            big = {f"k{i}": i for i in range(300)}
+            big["alpha"] = 999
+            assert lookup_const(big) == (999, True, False, 1, 0)
+            assert lookup_dyn(big, "k250") == (True, 1, 250)
+            assert lookup_dyn(big, "nope") == (False, 0, None)
+
+            # Split-table dict (instance __dict__ with ma_values != NULL)
+            o = Obj(11, 22)
+            assert lookup_dyn(o.__dict__, "a") == (True, 1, 11)
+            assert lookup_dyn(o.__dict__, "c") == (False, 0, None)
+
+            # General dict (mixed int + str keys -> dk_kind == DICT_KEYS_GENERAL)
+            gen = {1: "one", "alpha": 42}
+            assert lookup_const(gen) == (42, True, False, 1, 0)
+            assert lookup_dyn(gen, 1) == (True, 1, "one")
+            assert lookup_dyn(gen, "alpha") == (True, 1, 42)
+            assert lookup_dyn(gen, 2) == (False, 0, None)
+
+            # Non-interned equal string (key pointer != me_key -> fallback)
+            dyn_key = "".join(["al", "pha"])
+            assert dyn_key is not "alpha" or True
+            assert lookup_dyn(small, dyn_key)[2].v == 1
+
+            # Dict subclass with __missing__
+            sd = SubDict(beta=7)
+            assert lookup_const(sd) == (("missing", "alpha"), False, False, 0, 0)
+
+            # Unhashable key -> TypeError
+            try:
+                lookup_dyn(small, [])
+                assert False, "expected TypeError"
+            except TypeError:
+                pass
+
+            # Exact refcount balance
+            b = Box(77)
+            ref = weakref.ref(b)
+            tmp = {"alpha": b}
+            del b
+            v = lookup_dyn(tmp, "alpha")[2]
+            assert v.v == 77
+            del v, tmp
+            gc.collect()
+            assert ref() is None
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

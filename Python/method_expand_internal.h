@@ -190,6 +190,39 @@ op_splits_push_head(uint16_t op)
 #endif
 }
 
+/* Compact typed IR-builder helpers shared by method_expand.c and
+ * method_special.c to keep inline fast paths concise and readable. */
+static inline _PyJitRef
+be_arith_i64(MJBlockEmit *be, uint16_t op, _PyJitRef a, _PyJitRef b)
+{
+    return _PyMethodJit_BeEmitBinop(be, op, _PyJIT_REP_I64, a, b);
+}
+
+static inline _PyJitRef
+be_cmp_bool(MJBlockEmit *be, uint16_t op, _PyJitRef a, _PyJitRef b)
+{
+    return _PyMethodJit_BeEmitBinop(be, op, _PyJIT_REP_BOOL, a, b);
+}
+
+static inline int
+be_guard_cmp(MJBlockEmit *be, uint16_t op, _PyJitRef a, _PyJitRef b,
+             int32_t fail_bid)
+{
+    _PyJitRef cond = be_cmp_bool(be, op, a, b);
+    return _PyMethodJit_BeEmitGuard(be, cond, fail_bid);
+}
+
+static inline _PyJitRef
+be_pow2_mask_slot(MJBlockEmit *be, _PyJitRef log2, _PyJitRef hash,
+                  _PyJitRef *out_size)
+{
+    _PyJitRef one = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1);
+    _PyJitRef size = be_arith_i64(be, _PyJIT_OP_arith_Shl, one, log2);
+    _PyJitRef mask = be_arith_i64(be, _PyJIT_OP_arith_Sub, size, one);
+    *out_size = size;
+    return be_arith_i64(be, _PyJIT_OP_arith_And, hash, mask);
+}
+
 /* Canonical AttrRecipe field order shared by method_expand.c and method_inline.c
  * (first 5 fields for shape/instance probes, all 6 for poly-method probes). */
 static const uint16_t _PyMethodJit_AttrRecipeFields[6] = {
@@ -239,6 +272,17 @@ extern int _PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w,
 extern int _PyMethodJit_ExpandGenericFallback(MJMethod *m, uint32_t w,
                                               int generic, int32_t entry_bid,
                                               int32_t raw_miss_bid);
+extern int _PyMethodJit_TryInlineDictFirstProbe(MJMethod *m, uint32_t w,
+                                                MJBlockEmit *be,
+                                                const _PyJitRef *args,
+                                                int32_t hit_bid,
+                                                int16_t hit_pslot,
+                                                int32_t absent_bid);
+extern int _PyMethodJit_TryInlineDictContains(MJMethod *m, uint32_t w,
+                                              MJBlockEmit *be,
+                                              const _PyJitRef *args,
+                                              int32_t yes_bid, int32_t no_bid,
+                                              int32_t err_bid);
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);

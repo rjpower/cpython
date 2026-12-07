@@ -384,9 +384,24 @@ extern int _PyTraceExpand_SpendArgs(compiler *c, const _PyTraceTplOp *op);
 
 /* ---- The reducer (trace_reduce.c) ------------------------------------- */
 
-extern const _PyTraceTpl *_PyTraceReduce_EntryTemplate(compiler *c, int *block);
+typedef enum {
+    _PyTRACE_REDUCE_BLOCK = 0,
+    _PyTRACE_REDUCE_SPAN_BUILD,
+    _PyTRACE_REDUCE_RESIDUAL_OP,
+    _PyTRACE_REDUCE_POLY_ATTR,
+    _PyTRACE_REDUCE_SUPER_METHOD,
+    _PyTRACE_REDUCE_RESIDUAL_FORITER,
+} _PyTraceReduceKind;
+
+typedef struct {
+    _PyTraceReduceKind kind;
+    int block;
+} _PyTraceReduceTarget;
+
+extern const _PyTraceTpl *_PyTraceReduce_EntryTemplate(compiler *c,
+                                                       _PyTraceReduceTarget *target);
 extern int _PyTraceReduce_PrepareWord(compiler *c);
-extern int _PyTraceReduce_Residual(compiler *c, int block);
+extern int _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target);
 extern int _PyTraceReduce_CalleeStart(compiler *c);
 extern void _PyTraceReduce_PlanInit(residual_plan *plan);
 extern int _PyTraceReduce_Retry(residual_plan *plan, int refused_call);

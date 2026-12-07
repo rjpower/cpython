@@ -22,14 +22,6 @@
 
 #include "trace_build.h"
 
-/* Special block sentinels returned by _PyTraceReduce_EntryTemplate() and
- * dispatched in _PyTraceReduce_Residual() (defined in trace_expand_spans.c). */
-#define SPAN_BUILD_BLOCK (-2)
-#define RESIDUAL_OP_BLOCK (-3)
-#define POLY_ATTR_BLOCK (-4)
-#define SUPER_METHOD_BLOCK (-5)
-#define RESIDUAL_FORITER_BLOCK (-6)
-
 static int
 is_super_method_builtin_arm(int arm)
 {
@@ -422,10 +414,10 @@ can_residual_foriter(compiler *c)
     return 0;
 }
 
-/* The template of entry k and the block it starts at; for a residual call,
-   c->w.knext and c->w.next become the caller's word after it */
+/* The template of entry k and the dispatch target it starts at; for a residual
+   call, c->w.knext and c->w.next become the caller's word after it */
 const _PyTraceTpl *
-_PyTraceReduce_EntryTemplate(compiler *c, int *block)
+_PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
 {
     const _PyTraceLog *log = c->log;
     const _PyTraceLogEntry *e = c->w.entry;
@@ -443,12 +435,12 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
     else if (after != NULL && after->event == _PyTrace_EVENT_RESIDUAL) {
         r = c->w.k + 1;
     }
-    *block = 0;
+    *target = (_PyTraceReduceTarget){_PyTRACE_REDUCE_BLOCK, 0};
     if (r < 0 && is_span_build_arm(e->arm)) {
         const _PyTraceTpl *own = template_of(e->arm);
         if (own != NULL) {
             c->w.tpl = own;
-            *block = SPAN_BUILD_BLOCK;
+            target->kind = _PyTRACE_REDUCE_SPAN_BUILD;
             return own;
         }
     }
@@ -456,7 +448,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
         const _PyTraceTpl *own = template_of(e->arm);
         if (own != NULL) {
             c->w.tpl = own;
-            *block = SUPER_METHOD_BLOCK;
+            target->kind = _PyTRACE_REDUCE_SUPER_METHOD;
             return own;
         }
     }
@@ -464,7 +456,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
         const _PyTraceTpl *own = template_of(e->arm);
         if (own != NULL) {
             c->w.tpl = own;
-            *block = POLY_ATTR_BLOCK;
+            target->kind = _PyTRACE_REDUCE_POLY_ATTR;
             return own;
         }
     }
@@ -496,7 +488,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
             return own;
         }
     }
-    *block = native;
+    target->block = native;
     if (t == NULL) {
         int family = _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family;
         const _PyTraceTpl *own = template_of(e->arm);
@@ -542,13 +534,13 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
                     c->w.knext = r;
                     c->w.next = next;
                 }
-                *block = RESIDUAL_OP_BLOCK;
+                target->kind = _PyTRACE_REDUCE_RESIDUAL_OP;
                 return own;
             }
         }
         if (r < 0 && own != NULL && can_residual_foriter(c)) {
             c->w.tpl = own;
-            *block = RESIDUAL_FORITER_BLOCK;
+            target->kind = _PyTRACE_REDUCE_RESIDUAL_FORITER;
             return own;
         }
         if (r >= 0) {
@@ -574,24 +566,23 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
     return t;
 }
 
-/* The C stack guard, then the generic arm's template from block */
+/* The C stack guard, then the generic arm's template from target */
 int
-_PyTraceReduce_Residual(compiler *c, int block)
+_PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
 {
-    if (block == SPAN_BUILD_BLOCK) {
-        return _PyTraceExpand_SpanBuild(c);
-    }
-    if (block == RESIDUAL_OP_BLOCK) {
-        return _PyTraceExpand_ResidualOp(c);
-    }
-    if (block == POLY_ATTR_BLOCK) {
-        return _PyTraceExpand_PolyAttr(c);
-    }
-    if (block == SUPER_METHOD_BLOCK) {
-        return _PyTraceExpand_SuperMethod(c);
-    }
-    if (block == RESIDUAL_FORITER_BLOCK) {
-        return _PyTraceExpand_ResidualForIter(c);
+    switch (target.kind) {
+        case _PyTRACE_REDUCE_SPAN_BUILD:
+            return _PyTraceExpand_SpanBuild(c);
+        case _PyTRACE_REDUCE_RESIDUAL_OP:
+            return _PyTraceExpand_ResidualOp(c);
+        case _PyTRACE_REDUCE_POLY_ATTR:
+            return _PyTraceExpand_PolyAttr(c);
+        case _PyTRACE_REDUCE_SUPER_METHOD:
+            return _PyTraceExpand_SuperMethod(c);
+        case _PyTRACE_REDUCE_RESIDUAL_FORITER:
+            return _PyTraceExpand_ResidualForIter(c);
+        case _PyTRACE_REDUCE_BLOCK:
+            break;
     }
     c->w.effect = c->w.python = 0;
     _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(), _PyJIT_REP_BOOL, 0,
@@ -599,7 +590,7 @@ _PyTraceReduce_Residual(compiler *c, int block)
     if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
         return -1;
     }
-    return _PyTraceExpand_From(c, block);
+    return _PyTraceExpand_From(c, target.block);
 }
 
 /* The guards an inlined call's words need before them: the callee's depth

@@ -188,6 +188,44 @@ eval_close(evaluator *e, uint64_t word)
     }
 }
 
+/* Whether the evaluation mode runs row op: a builtin it computes, or a row
+   with an evaluation adapter that _PyTraceFold_CallRow() calls */
+int
+_PyTraceEval_CanRunRow(const _PyTraceTplOp *op)
+{
+    int64_t out;
+    switch (op->op) {
+        case _PyJIT_OP_obj_LoadField:
+        case _PyJIT_OP_obj_StoreField:
+        case _PyJIT_OP_obj_InitField:
+        case _PyJIT_OP_obj_AddressAt:
+        case _PyJIT_OP_own_Dup:
+        case _PyJIT_OP_own_Close:
+            return 1;
+    }
+    if (op->nargs == 2 && _PyTraceFold_Builtin(op->op, 0, 0, &out)) {
+        return 1;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+    if (info->eval == NULL || info->structs || info->out_size) {
+        /* A struct or an out slot: the evaluation mode has no slots */
+        return 0;
+    }
+    /* The evaluation mode has never run a row of more than six integer or
+       eight double operands (the super lookups, push_python_ex); they stay
+       refused until the mode is shown to run them */
+    int ng = 0, nx = 0;
+    for (int i = 0; i < op->nargs && i < info->nargs; i++) {
+        if (info->args[i] == _PyJIT_REP_F64) {
+            nx++;
+        }
+        else {
+            ng++;
+        }
+    }
+    return ng <= 6 && nx <= 8;
+}
+
 static int
 eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int64_t field_index,
          int64_t *index, uint64_t *out)

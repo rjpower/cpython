@@ -82,4 +82,7 @@ typedef struct {
     int n;
 } tpl_recipe;
 
+/* Whether evaluation mode (Python/trace_eval.c) can execute template op. */
+extern int _PyTraceEval_CanRunRow(const _PyTraceTplOp *op);
+
 #endif /* !Py_TRACE_TEMPLATE_H */

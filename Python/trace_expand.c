@@ -1200,6 +1200,248 @@ expand_completion(compiler *c, const _PyTraceLFrame *lf)
     return status;
 }
 
+static int
+expand_exit_op(compiler *c, const _PyTraceTplOp *op)
+{
+    const _PyTraceTpl *t = c->w.tpl;
+    uint32_t to;
+    if (op->aux == _PyTRACE_TPL_EXIT_ENTER) {
+        _PyJitRef f = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
+        /* The result goes to the home that the resume point defines, or for
+         * a completing call to the discard slot of the caller's code */
+        int dst = t->completion
+            ? (int)_PyFrame_DiscardSlotForCodeObject(c->act.code)
+            : (int)c->w.opd[TPL_ARG(t, op, 1)->index];
+        return failed(c) ? -1 : _PyTraceState_EnterCallee(c, f, dst, t->completion);
+    }
+    if (op->aux == _PyTRACE_TPL_EXIT_RETURN) {
+        _PyJitRef to_frame = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
+        _PyJitRef head = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 1), _PyJIT_REP_PTR);
+        if (failed(c)) {
+            return -1;
+        }
+        if (!c->w.returned || to_frame != c->act.frame || !is_const(c, head)) {
+            return refuse(c, "a return the trace did not inline");
+        }
+        const _PyTraceLFrame *lf = _PyTraceState_ReturnedLFrame(c);
+        if (lf->complete) {
+            if ((const _PyInstr *)(uintptr_t)const_value(c, head) != IR_COMPLETE_HEAD) {
+                return refuse(c, "a completing call returns to a word");
+            }
+            if (c->w.npending) {
+                return refuse(c, "%d owners left at the word's end", c->w.npending);
+            }
+            return expand_completion(c, lf);
+        }
+        to = (uint32_t)((const _PyIRWord *)(uintptr_t)const_value(c, head) - c->act.words);
+    }
+    else if (op->aux == 0) {
+        to = c->w.entry->word + _PyTraceExpand_WordLength(c);
+    }
+    else if (op->aux == 1) {
+        to = (uint32_t)c->w.opd[TPL_ARG(t, op, 0)->index];
+    }
+    else if (op->aux == _PyTRACE_TPL_EXIT_RAISE) {
+        return refuse(c, "the logged path raises");
+    }
+    else if (op->aux == _PyTRACE_TPL_EXIT_REDIRECT) {
+        return refuse(c, "the logged path redirects the frame");
+    }
+    else {
+        return refuse(c, "%s", _PyTrace_TplStrings[op->flags]);
+    }
+    if (to != c->w.next) {
+        return refuse(c, "the template leaves at w%u, the log at w%u",
+                      (unsigned)to, (unsigned)c->w.next);
+    }
+    if (c->w.npending) {
+        return refuse(c, "%d owners left at the word's end", c->w.npending);
+    }
+    return check_destinations(c);
+}
+
+static int
+expand_block_op(compiler *c, const _PyTraceTplOp *op, int *next, int *exited)
+{
+    const _PyTraceTpl *t = c->w.tpl;
+    switch (op->code) {
+        case _PyTRACE_TPL_OP:
+            return _PyTraceExpand_Op(c, op);
+        case _PyTRACE_TPL_CONST:
+            c->w.val[op->dst] = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), op->rep);
+            return 0;
+        case _PyTRACE_TPL_VIEW:
+            return _PyTraceExpand_View(c, op);
+        case _PyTRACE_TPL_USE: {
+            _PyJitRef r = read_home(c, op->aux);
+            c->w.val[op->dst] = r;
+            _PyTraceExpand_AddRoot(c, r, TPL_OPERAND(t, op->aux)->position);
+            return 0;
+        }
+        case _PyTRACE_TPL_TAKE: {
+            _PyJitRef r = read_home(c, op->aux);
+            if (failed(c)) {
+                return -1;
+            }
+            if (c->w.opd_local[op->aux]) {
+                /* A local keeps its binding: the word takes a count of its own */
+                if (!uncounted(c, r)) {
+                    _PyJitRef h = r;
+                    r = emit_node(c, _PyJitB_own_Dup(h), _PyJIT_REP_WORD,
+                                  _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+                    pending_add(c, r);
+                }
+            }
+            else {
+                /* A temporary gives its own */
+                if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+                    return refuse(c, "a take of a home the trace does not own");
+                }
+                pending_add(c, r);
+                _PyTraceState_SetHome(c, (int)c->w.opd[op->aux], konst(c, _PyJIT_REP_WORD, 0));
+                c->w.effect = 1;
+            }
+            c->w.val[op->dst] = r;
+            return 0;
+        }
+        case _PyTRACE_TPL_EVICT: {
+            /* The owner of a local, which the word leaves vacant */
+            _PyJitRef r = read_home(c, op->aux);
+            if (failed(c)) {
+                return -1;
+            }
+            r = _PyTraceExpand_PromoteHomeOwner(c, (int)c->w.opd[op->aux], r);
+            if (r == _PyJIT_NO_REF) {
+                return failed(c) ? -1
+                                 : refuse(c, "a take of a home the trace does not own");
+            }
+            pending_add(c, r);
+            _PyTraceState_SetHome(c, (int)c->w.opd[op->aux], konst(c, _PyJIT_REP_WORD, 0));
+            c->w.val[op->dst] = r;
+            c->w.effect = 1;
+            return 0;
+        }
+        case _PyTRACE_TPL_FB_LOAD:
+            return _PyTraceExpand_FbLoad(c, op);
+        case _PyTRACE_TPL_RECIPE:
+            return _PyTraceExpand_Recipe(c, op);
+        case _PyTRACE_TPL_HOME_WRITE: {
+            _PyJitRef r = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
+            if (failed(c)) {
+                return -1;
+            }
+            /* An inline number holds no count: a borrow of it is its value,
+             * which own.Dup of it returns as it is */
+            if (c->ir->ins[r].rep != _PyJIT_REP_WORD ||
+                (c->ir->ins[r].own == _PyJIT_OWN_BORROWED && !uncounted(c, r))) {
+                return refuse(c, "a home written with a borrow");
+            }
+            pending_remove(c, r);
+            _PyTraceState_SetHome(c, (int)c->w.opd[op->aux], r);
+            c->w.effect = 1;
+            return 0;
+        }
+        case _PyTRACE_TPL_HOME_TAKE: {
+            int slot = publish_slot(c, op->aux);
+            if (slot < 0) {
+                return 0;
+            }
+            _PyJitRef r = read_home(c, op->aux);
+            if (failed(c)) {
+                return -1;
+            }
+            if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+                return refuse(c, "a take of a home the trace does not own");
+            }
+            pending_add(c, r);
+            _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
+            c->w.val[op->dst] = r;
+            c->w.effect = 1;
+            return 0;
+        }
+        case _PyTRACE_TPL_HOME_CLEAR: {
+            int slot = publish_slot(c, op->aux);
+            if (slot >= 0) {
+                _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
+                c->w.effect = 1;
+            }
+            return 0;
+        }
+        case _PyTRACE_TPL_HOME_OLD: {
+            _PyJitRef r = read_home(c, op->aux);
+            if (failed(c)) {
+                return -1;
+            }
+            r = _PyTraceExpand_PromoteHomeOwner(c, (int)c->w.opd[op->aux], r);
+            if (r == _PyJIT_NO_REF) {
+                return failed(c) ? -1
+                                 : refuse(c, "a write of a home the trace does not own");
+            }
+            pending_add(c, r);
+            c->w.val[op->dst] = r;
+            return 0;
+        }
+        case _PyTRACE_TPL_POINT:
+            c->w.published = 1;
+            c->w.effect = 1;
+            return 0;
+        case _PyTRACE_TPL_CLOSE: {
+            const _PyTraceTplArg *a = TPL_ARG(t, op, 0);
+            if (a->kind == _PyTRACE_TPLARG_VALUE &&
+                c->w.val[a->index] == _PyJIT_NO_REF) {
+                return 0;  // a local's home, which the publish did not take
+            }
+            _PyJitRef r = _PyTraceExpand_ArgRef(c, a, _PyJIT_REP_WORD);
+            return failed(c) ? -1 : _PyTraceExpand_CloseOwner(c, r);
+        }
+        case _PyTRACE_TPL_ARGS_SPEND:
+            return _PyTraceExpand_SpendArgs(c, op);
+        case _PyTRACE_TPL_RETIRE:
+            return refuse(c, "the logged path retires a failed call's sources");
+        case _PyTRACE_TPL_COUNT:
+            c->w.val[op->dst] = konst(c, _PyJIT_REP_SIZE, (int64_t)c->w.opd[op->aux]);
+            return 0;
+        case _PyTRACE_TPL_SLOT:
+            c->w.val[op->dst] = konst(c, _PyJIT_REP_I64, (int64_t)c->w.opd[op->aux]);
+            return 0;
+        case _PyTRACE_TPL_DISCARD:
+            c->w.val[op->dst] = konst(c, _PyJIT_REP_I64,
+                                      (int64_t)_PyFrame_DiscardSlotForCodeObject(c->act.code));
+            return 0;
+        case _PyTRACE_TPL_TAKE_RANGE:
+            return _PyTraceExpand_TakeRange(c, op);
+        case _PyTRACE_TPL_PUBLISH_ITEMS:
+            return _PyTraceExpand_PublishItems(c, op);
+        case _PyTRACE_TPL_MOVE_HOMES:
+            return _PyTraceExpand_MoveHomes(c, op, 0);
+        case _PyTRACE_TPL_COPY_HOMES:
+            return _PyTraceExpand_MoveHomes(c, op, 1);
+        case _PyTRACE_TPL_TAKE_HOMES:
+            return _PyTraceExpand_TakeHomes(c, op);
+        case _PyTRACE_TPL_CLOSE_ITEMS:
+            return _PyTraceExpand_CloseItems(c);
+        case _PyTRACE_TPL_UNSUPPORTED:
+            return refuse(c, "%s", _PyTrace_TplStrings[op->aux]);
+        case _PyTRACE_TPL_CHECK: {
+            _PyJitRef cond = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
+            return failed(c) ? -1 : guard(c, cond, 1);
+        }
+        case _PyTRACE_TPL_BRANCH:
+            return expand_branch(c, op, next);
+        case _PyTRACE_TPL_CASES:
+            return expand_cases(c, op, next);
+        case _PyTRACE_TPL_GOTO:
+            return take_edge(c, op->aux, _PyJIT_NO_REF, next);
+        case _PyTRACE_TPL_EXIT:
+            *exited = 1;
+            return expand_exit_op(c, op);
+        case _PyTRACE_TPL_MISS:
+            return refuse(c, "the logged path misses to the generic arm");
+        default:
+            return refuse(c, "template op %u", op->code);
+    }
+}
+
 /* Expand the word's template from block on */
 int
 _PyTraceExpand_From(compiler *c, int block)
@@ -1238,266 +1480,10 @@ _PyTraceExpand_From(compiler *c, int block)
             c->ir->loc = LOC(c->w.k, c->w.tpl, op->loc);
             c->w.cur_block = block;
             c->w.cur_op = i;
-            int status = 0;
-            switch (op->code) {
-                case _PyTRACE_TPL_OP:
-                    status = _PyTraceExpand_Op(c, op);
-                    break;
-                case _PyTRACE_TPL_CONST:
-                    c->w.val[op->dst] = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), op->rep);
-                    break;
-                case _PyTRACE_TPL_VIEW:
-                    status = _PyTraceExpand_View(c, op);
-                    break;
-                case _PyTRACE_TPL_USE: {
-                    _PyJitRef r = read_home(c, op->aux);
-                    c->w.val[op->dst] = r;
-                    _PyTraceExpand_AddRoot(c, r, TPL_OPERAND(t, op->aux)->position);
-                    break;
-                }
-                case _PyTRACE_TPL_TAKE: {
-                    _PyJitRef r = read_home(c, op->aux);
-                    if (failed(c)) {
-                        return -1;
-                    }
-                    if (c->w.opd_local[op->aux]) {
-                        /* A local keeps its binding: the word takes a count
-                         * of its own */
-                        if (!uncounted(c, r)) {
-                            _PyJitRef h = r;
-                            r = emit_node(c, _PyJitB_own_Dup(h), _PyJIT_REP_WORD,
-                                          _PyJIT_OWN_OWNED, _PyJIT_NO_REF,
-                                          _PyJIT_NO_SNAP);
-                            pending_add(c, r);
-                        }
-                    }
-                    else {
-                        /* A temporary gives its own */
-                        if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
-                            status = refuse(c, "a take of a home the trace does not own");
-                            break;
-                        }
-                        pending_add(c, r);
-                        _PyTraceState_SetHome(c, (int)c->w.opd[op->aux], konst(c, _PyJIT_REP_WORD, 0));
-                        c->w.effect = 1;
-                    }
-                    c->w.val[op->dst] = r;
-                    break;
-                }
-                case _PyTRACE_TPL_EVICT: {
-                    /* The owner of a local, which the word leaves vacant */
-                    _PyJitRef r = read_home(c, op->aux);
-                    if (failed(c)) {
-                        return -1;
-                    }
-                    r = _PyTraceExpand_PromoteHomeOwner(c, (int)c->w.opd[op->aux], r);
-                    if (r == _PyJIT_NO_REF) {
-                        status = failed(c) ? -1
-                                           : refuse(c, "a take of a home the trace does not own");
-                        break;
-                    }
-                    pending_add(c, r);
-                    _PyTraceState_SetHome(c, (int)c->w.opd[op->aux], konst(c, _PyJIT_REP_WORD, 0));
-                    c->w.val[op->dst] = r;
-                    c->w.effect = 1;
-                    break;
-                }
-                case _PyTRACE_TPL_FB_LOAD:
-                    status = _PyTraceExpand_FbLoad(c, op);
-                    break;
-                case _PyTRACE_TPL_RECIPE:
-                    status = _PyTraceExpand_Recipe(c, op);
-                    break;
-                case _PyTRACE_TPL_HOME_WRITE: {
-                    const _PyTraceTplArg *a = TPL_ARG(t, op, 0);
-                    _PyJitRef r = _PyTraceExpand_ArgRef(c, a, _PyJIT_REP_WORD);
-                    if (failed(c)) {
-                        return -1;
-                    }
-                    /* An inline number holds no count: a borrow of it is its
-                     * value, which own.Dup of it returns as it is */
-                    if (c->ir->ins[r].rep != _PyJIT_REP_WORD ||
-                        (c->ir->ins[r].own == _PyJIT_OWN_BORROWED && !uncounted(c, r))) {
-                        status = refuse(c, "a home written with a borrow");
-                        break;
-                    }
-                    pending_remove(c, r);
-                    _PyTraceState_SetHome(c, (int)c->w.opd[op->aux], r);
-                    c->w.effect = 1;
-                    break;
-                }
-                case _PyTRACE_TPL_HOME_TAKE: {
-                    int slot = publish_slot(c, op->aux);
-                    if (slot < 0) {
-                        break;
-                    }
-                    _PyJitRef r = read_home(c, op->aux);
-                    if (failed(c)) {
-                        return -1;
-                    }
-                    if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
-                        status = refuse(c, "a take of a home the trace does not own");
-                        break;
-                    }
-                    pending_add(c, r);
-                    _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
-                    c->w.val[op->dst] = r;
-                    c->w.effect = 1;
-                    break;
-                }
-                case _PyTRACE_TPL_HOME_CLEAR: {
-                    int slot = publish_slot(c, op->aux);
-                    if (slot >= 0) {
-                        _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
-                        c->w.effect = 1;
-                    }
-                    break;
-                }
-                case _PyTRACE_TPL_HOME_OLD: {
-                    _PyJitRef r = read_home(c, op->aux);
-                    if (failed(c)) {
-                        return -1;
-                    }
-                    r = _PyTraceExpand_PromoteHomeOwner(c, (int)c->w.opd[op->aux], r);
-                    if (r == _PyJIT_NO_REF) {
-                        status = failed(c) ? -1
-                                           : refuse(c, "a write of a home the trace does not own");
-                        break;
-                    }
-                    pending_add(c, r);
-                    c->w.val[op->dst] = r;
-                    break;
-                }
-                case _PyTRACE_TPL_POINT:
-                    c->w.published = 1;
-                    c->w.effect = 1;
-                    break;
-                case _PyTRACE_TPL_CLOSE: {
-                    const _PyTraceTplArg *a = TPL_ARG(t, op, 0);
-                    if (a->kind == _PyTRACE_TPLARG_VALUE &&
-                        c->w.val[a->index] == _PyJIT_NO_REF) {
-                        break;      // a local's home, which the publish did not take
-                    }
-                    _PyJitRef r = _PyTraceExpand_ArgRef(c, a, _PyJIT_REP_WORD);
-                    status = failed(c) ? -1 : _PyTraceExpand_CloseOwner(c, r);
-                    break;
-                }
-                case _PyTRACE_TPL_ARGS_SPEND:
-                    status = _PyTraceExpand_SpendArgs(c, op);
-                    break;
-                case _PyTRACE_TPL_RETIRE:
-                    status = refuse(c, "the logged path retires a failed call's sources");
-                    break;
-                case _PyTRACE_TPL_COUNT:
-                    c->w.val[op->dst] = konst(c, _PyJIT_REP_SIZE, (int64_t)c->w.opd[op->aux]);
-                    break;
-                case _PyTRACE_TPL_SLOT:
-                    c->w.val[op->dst] = konst(c, _PyJIT_REP_I64, (int64_t)c->w.opd[op->aux]);
-                    break;
-                case _PyTRACE_TPL_DISCARD:
-                    c->w.val[op->dst] = konst(c, _PyJIT_REP_I64,
-                                              (int64_t)_PyFrame_DiscardSlotForCodeObject(c->act.code));
-                    break;
-                case _PyTRACE_TPL_TAKE_RANGE:
-                    status = _PyTraceExpand_TakeRange(c, op);
-                    break;
-                case _PyTRACE_TPL_PUBLISH_ITEMS:
-                    status = _PyTraceExpand_PublishItems(c, op);
-                    break;
-                case _PyTRACE_TPL_MOVE_HOMES:
-                    status = _PyTraceExpand_MoveHomes(c, op, 0);
-                    break;
-                case _PyTRACE_TPL_COPY_HOMES:
-                    status = _PyTraceExpand_MoveHomes(c, op, 1);
-                    break;
-                case _PyTRACE_TPL_TAKE_HOMES:
-                    status = _PyTraceExpand_TakeHomes(c, op);
-                    break;
-                case _PyTRACE_TPL_CLOSE_ITEMS:
-                    status = _PyTraceExpand_CloseItems(c);
-                    break;
-                case _PyTRACE_TPL_UNSUPPORTED:
-                    status = refuse(c, "%s", _PyTrace_TplStrings[op->aux]);
-                    break;
-                case _PyTRACE_TPL_CHECK: {
-                    _PyJitRef cond = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
-                    status = failed(c) ? -1 : guard(c, cond, 1);
-                    break;
-                }
-                case _PyTRACE_TPL_BRANCH:
-                    status = expand_branch(c, op, &next);
-                    break;
-                case _PyTRACE_TPL_CASES:
-                    status = expand_cases(c, op, &next);
-                    break;
-                case _PyTRACE_TPL_GOTO:
-                    status = take_edge(c, op->aux, _PyJIT_NO_REF, &next);
-                    break;
-                case _PyTRACE_TPL_EXIT: {
-                    uint32_t to;
-                    if (op->aux == _PyTRACE_TPL_EXIT_ENTER) {
-                        _PyJitRef f = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
-                        /* The result goes to the home that the resume point
-                         * defines, or for a completing call to the discard
-                         * slot of the caller's code */
-                        int dst = t->completion
-                            ? (int)_PyFrame_DiscardSlotForCodeObject(c->act.code)
-                            : (int)c->w.opd[TPL_ARG(t, op, 1)->index];
-                        return failed(c) ? -1 : _PyTraceState_EnterCallee(
-                            c, f, dst, t->completion);
-                    }
-                    if (op->aux == _PyTRACE_TPL_EXIT_RETURN) {
-                        _PyJitRef to_frame = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
-                        _PyJitRef head = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 1), _PyJIT_REP_PTR);
-                        if (failed(c)) {
-                            return -1;
-                        }
-                        if (!c->w.returned || to_frame != c->act.frame || !is_const(c, head)) {
-                            return refuse(c, "a return the trace did not inline");
-                        }
-                        const _PyTraceLFrame *lf = _PyTraceState_ReturnedLFrame(c);
-                        if (lf->complete) {
-                            if ((const _PyInstr *)(uintptr_t)const_value(c, head) !=
-                                IR_COMPLETE_HEAD) {
-                                return refuse(c, "a completing call returns to a word");
-                            }
-                            if (c->w.npending) {
-                                return refuse(c, "%d owners left at the word's end",
-                                              c->w.npending);
-                            }
-                            return expand_completion(c, lf);
-                        }
-                        to = (uint32_t)((const _PyIRWord *)(uintptr_t)const_value(c, head)
-                                        - c->act.words);
-                    }
-                    else if (op->aux == 0) {
-                        to = c->w.entry->word + _PyTraceExpand_WordLength(c);
-                    }
-                    else if (op->aux == 1) {
-                        to = (uint32_t)c->w.opd[TPL_ARG(t, op, 0)->index];
-                    }
-                    else if (op->aux == _PyTRACE_TPL_EXIT_RAISE) {
-                        return refuse(c, "the logged path raises");
-                    }
-                    else if (op->aux == _PyTRACE_TPL_EXIT_REDIRECT) {
-                        return refuse(c, "the logged path redirects the frame");
-                    }
-                    else {
-                        return refuse(c, "%s", _PyTrace_TplStrings[op->flags]);
-                    }
-                    if (to != c->w.next) {
-                        return refuse(c, "the template leaves at w%u, the log at w%u",
-                                      (unsigned)to, (unsigned)c->w.next);
-                    }
-                    if (c->w.npending) {
-                        return refuse(c, "%d owners left at the word's end", c->w.npending);
-                    }
-                    return check_destinations(c);
-                }
-                case _PyTRACE_TPL_MISS:
-                    return refuse(c, "the logged path misses to the generic arm");
-                default:
-                    return refuse(c, "template op %u", op->code);
+            int exited = 0;
+            int status = expand_block_op(c, op, &next, &exited);
+            if (exited) {
+                return status;
             }
             if (status < 0 || failed(c)) {
                 return -1;

@@ -270,18 +270,11 @@ _PyMethodJit_IsLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
     return 0;
 }
 
-static inline size_t
-mj_dict_bucket(const PyObject *dict)
-{
-    uintptr_t u = (uintptr_t)dict;
-    return (size_t)(((u >> 4) ^ (u >> 13)) & (MJ_GLOBAL_WATCH_BUCKETS - 1));
-}
-
 static void
 mj_remove_watched_dict(MJWatchedDict *wd, int unwatch)
 {
     struct _PyMJGlobalWatchState *ws = wd->ws;
-    size_t h = mj_dict_bucket(wd->dict);
+    size_t h = mj_ptr_bucket(wd->dict);
     MJWatchedDict **link = &ws->buckets[h];
     while (*link != NULL) {
         if (*link == wd) {
@@ -379,7 +372,7 @@ mj_globals_dict_watcher(PyDict_WatchEvent event, PyObject *dict,
     if (ws == NULL) {
         return 0;
     }
-    size_t h = mj_dict_bucket(dict);
+    size_t h = mj_ptr_bucket(dict);
     MJWatchedDict *wd = ws->buckets[h];
     while (wd != NULL && wd->dict != dict) {
         wd = wd->next;
@@ -455,7 +448,7 @@ _PyMethodJit_AcquireDictCell(PyInterpreterState *interp, PyObject *dict)
              mj_globals_dict_watcher) {
         return NULL;
     }
-    size_t h = mj_dict_bucket(dict);
+    size_t h = mj_ptr_bucket(dict);
     MJWatchedDict *wd = ws->buckets[h];
     while (wd != NULL && wd->dict != dict) {
         wd = wd->next;

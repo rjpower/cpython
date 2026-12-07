@@ -246,7 +246,7 @@ _PyTraceLoop_Walk(compiler *c)
             return refuse(c, "a word of depth %d at the trace's level %d",
                           (int)c->w.entry->depth, c->act.depth);
         }
-        int block;
+        _PyTraceReduceTarget target;
         c->w.inlining = 0;
         int family = _PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family;
         int started = c->w.started;
@@ -266,7 +266,7 @@ _PyTraceLoop_Walk(compiler *c)
             c->w.started = family == ROP_FAMILY_Start;
             continue;
         }
-        c->w.tpl = _PyTraceReduce_EntryTemplate(c, &block);
+        c->w.tpl = _PyTraceReduce_EntryTemplate(c, &target);
         if (c->w.tpl == NULL) {
             return -1;
         }
@@ -275,8 +275,10 @@ _PyTraceLoop_Walk(compiler *c)
             return -1;
         }
         int status = c->w.tpl->backedge ? c->rules->backedge(c, c->w.k == log->nentries - 1)
-                   : c->w.tpl->traceable && block == 0 ? _PyTraceExpand_From(c, 0)
-                   : _PyTraceReduce_Residual(c, block);
+                   : (c->w.tpl->traceable &&
+                      target.kind == _PyTRACE_REDUCE_BLOCK &&
+                      target.block == 0) ? _PyTraceExpand_From(c, 0)
+                   : _PyTraceReduce_Residual(c, target);
         if (status < 0) {
             return -1;
         }

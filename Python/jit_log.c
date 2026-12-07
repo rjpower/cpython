@@ -403,9 +403,147 @@ build_spec(char *spec, size_t cap, int flags_minus, int flags_plus,
         }                                                                    \
     } while (0)
 
+static int
+format_custom_spec(log_writer *w, char conv, va_list *ap)
+{
+    switch (conv) {
+        case 'C': {
+            const PyCodeObject *code = va_arg(*ap, const PyCodeObject *);
+            write_code_name_to(w, code);
+            return 1;
+        }
+        case 'W': {
+            _PyIRWord word = va_arg(*ap, _PyIRWord);
+            int handler = IR_HANDLER(word);
+            const char *name = (handler >= 0 && handler < IR_NUM_HANDLERS)
+                               ? _PyIR_HandlerName(handler) : "?";
+            log_write_str(w, name);
+            return 1;
+        }
+        case 'R': {
+            unsigned ref = va_arg(*ap, unsigned);
+            if (ref == _PyJIT_NO_REF) {
+                log_write_str(w, "none");
+            }
+            else {
+                char tmp[24];
+                int n = snprintf(tmp, sizeof(tmp), "%%%u", ref);
+                if (n > 0) {
+                    log_write_bytes(w, tmp, (size_t)n);
+                }
+            }
+            return 1;
+        }
+        case 'B': {
+            int bid = va_arg(*ap, int);
+            if (bid < 0) {
+                log_write_str(w, "B?");
+            }
+            else {
+                char tmp[24];
+                int n = snprintf(tmp, sizeof(tmp), "B%d", bid);
+                if (n > 0) {
+                    log_write_bytes(w, tmp, (size_t)n);
+                }
+            }
+            return 1;
+        }
+        default:
+            return 0;
+    }
+}
+
+static int
+format_numeric_spec(log_writer *w, const char *spec, int length,
+                    char conv, va_list *ap)
+{
+    if (conv == 'd' || conv == 'i') {
+        switch (length) {
+            case LEN_L: {
+                long v = va_arg(*ap, long);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            case LEN_LL: {
+                long long v = va_arg(*ap, long long);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            case LEN_Z: {
+                Py_ssize_t v = va_arg(*ap, Py_ssize_t);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            case LEN_T: {
+                ptrdiff_t v = va_arg(*ap, ptrdiff_t);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            case LEN_J: {
+                intmax_t v = va_arg(*ap, intmax_t);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            default: {
+                int v = va_arg(*ap, int);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+        }
+    }
+    if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
+        switch (length) {
+            case LEN_L: {
+                unsigned long v = va_arg(*ap, unsigned long);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            case LEN_LL: {
+                unsigned long long v = va_arg(*ap, unsigned long long);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            case LEN_Z: {
+                size_t v = va_arg(*ap, size_t);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            case LEN_T: {
+                ptrdiff_t v = va_arg(*ap, ptrdiff_t);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            case LEN_J: {
+                uintmax_t v = va_arg(*ap, uintmax_t);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+            default: {
+                unsigned int v = va_arg(*ap, unsigned int);
+                LOG_EMIT_SNPRINTF(w, spec, v);
+                return 1;
+            }
+        }
+    }
+    if (conv == 'p') {
+        const void *v = va_arg(*ap, const void *);
+        LOG_EMIT_SNPRINTF(w, spec, v);
+        return 1;
+    }
+    if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' ||
+        conv == 'g' || conv == 'G') {
+        double v = va_arg(*ap, double);
+        LOG_EMIT_SNPRINTF(w, spec, v);
+        return 1;
+    }
+    return 0;
+}
+
 static void
 format_to_writer(log_writer *w, const char *fmt, va_list ap)
 {
+    va_list args;
+    va_copy(args, ap);
     const char *p = fmt;
     while (*p != '\0') {
         const char *lit = p;
@@ -442,7 +580,7 @@ format_to_writer(log_writer *w, const char *fmt, va_list ap)
         int has_width = 0, width = 0;
         if (*p == '*') {
             has_width = 1;
-            width = va_arg(ap, int);
+            width = va_arg(args, int);
             if (width < 0) {
                 f_minus = 1;
                 width = width == INT_MIN ? INT_MAX : -width;
@@ -464,7 +602,7 @@ format_to_writer(log_writer *w, const char *fmt, va_list ap)
         if (*p == '.') {
             p++;
             if (*p == '*') {
-                prec = va_arg(ap, int);
+                prec = va_arg(args, int);
                 if (prec >= 0) {
                     has_prec = 1;
                 }
@@ -505,51 +643,13 @@ format_to_writer(log_writer *w, const char *fmt, va_list ap)
         p++;
 
         /* Custom PyJIT domain specifiers */
-        if (length == LEN_NONE && conv == 'C') {
-            const PyCodeObject *code = va_arg(ap, const PyCodeObject *);
-            write_code_name_to(w, code);
-            continue;
-        }
-        if (length == LEN_NONE && conv == 'W') {
-            _PyIRWord word = va_arg(ap, _PyIRWord);
-            int handler = IR_HANDLER(word);
-            const char *name = (handler >= 0 && handler < IR_NUM_HANDLERS)
-                               ? _PyIR_HandlerName(handler) : "?";
-            log_write_str(w, name);
-            continue;
-        }
-        if (length == LEN_NONE && conv == 'R') {
-            unsigned ref = va_arg(ap, unsigned);
-            if (ref == _PyJIT_NO_REF) {
-                log_write_str(w, "none");
-            }
-            else {
-                char tmp[24];
-                int n = snprintf(tmp, sizeof(tmp), "%%%u", ref);
-                if (n > 0) {
-                    log_write_bytes(w, tmp, (size_t)n);
-                }
-            }
-            continue;
-        }
-        if (length == LEN_NONE && conv == 'B') {
-            int bid = va_arg(ap, int);
-            if (bid < 0) {
-                log_write_str(w, "B?");
-            }
-            else {
-                char tmp[24];
-                int n = snprintf(tmp, sizeof(tmp), "B%d", bid);
-                if (n > 0) {
-                    log_write_bytes(w, tmp, (size_t)n);
-                }
-            }
+        if (length == LEN_NONE && format_custom_spec(w, conv, &args)) {
             continue;
         }
 
         /* Standard string & char specifiers (unbounded, zero truncation) */
         if (conv == 's') {
-            const char *s = va_arg(ap, const char *);
+            const char *s = va_arg(args, const char *);
             if (s == NULL) {
                 s = "(null)";
             }
@@ -565,7 +665,7 @@ format_to_writer(log_writer *w, const char *fmt, va_list ap)
             continue;
         }
         if (conv == 'c') {
-            char ch = (char)va_arg(ap, int);
+            char ch = (char)va_arg(args, int);
             int pad = (has_width && width > 1) ? width - 1 : 0;
             if (!f_minus && pad > 0) {
                 log_write_pad(w, ' ', pad);
@@ -581,92 +681,14 @@ format_to_writer(log_writer *w, const char *fmt, va_list ap)
         char spec[64];
         build_spec(spec, sizeof(spec), f_minus, f_plus, f_space, f_hash, f_zero,
                    has_width, width, has_prec, prec, length, conv);
-
-        if (conv == 'd' || conv == 'i') {
-            switch (length) {
-                case LEN_L: {
-                    long v = va_arg(ap, long);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                case LEN_LL: {
-                    long long v = va_arg(ap, long long);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                case LEN_Z: {
-                    Py_ssize_t v = va_arg(ap, Py_ssize_t);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                case LEN_T: {
-                    ptrdiff_t v = va_arg(ap, ptrdiff_t);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                case LEN_J: {
-                    intmax_t v = va_arg(ap, intmax_t);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                default: {
-                    int v = va_arg(ap, int);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-            }
-            continue;
-        }
-        if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
-            switch (length) {
-                case LEN_L: {
-                    unsigned long v = va_arg(ap, unsigned long);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                case LEN_LL: {
-                    unsigned long long v = va_arg(ap, unsigned long long);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                case LEN_Z: {
-                    size_t v = va_arg(ap, size_t);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                case LEN_T: {
-                    ptrdiff_t v = va_arg(ap, ptrdiff_t);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                case LEN_J: {
-                    uintmax_t v = va_arg(ap, uintmax_t);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-                default: {
-                    unsigned int v = va_arg(ap, unsigned int);
-                    LOG_EMIT_SNPRINTF(w, spec, v);
-                    break;
-                }
-            }
-            continue;
-        }
-        if (conv == 'p') {
-            const void *v = va_arg(ap, const void *);
-            LOG_EMIT_SNPRINTF(w, spec, v);
-            continue;
-        }
-        if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' ||
-            conv == 'g' || conv == 'G') {
-            double v = va_arg(ap, double);
-            LOG_EMIT_SNPRINTF(w, spec, v);
+        if (format_numeric_spec(w, spec, length, conv, &args)) {
             continue;
         }
 
         /* Unknown specifier: emit literally */
         log_write_bytes(w, start, (size_t)(p - start));
     }
+    va_end(args);
 }
 
 void

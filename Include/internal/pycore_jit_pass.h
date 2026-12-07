@@ -521,6 +521,15 @@ PyAPI_FUNC(int) _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *
  * returns 1 and writes *out, or 0 if not foldable. */
 PyAPI_FUNC(int) _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args,
                                       int nargs, int64_t *out);
+/* Algebraic and identity folds for pure binary ops: returns 0 (no fold),
+ * 1 (folded to existing *out_ref), or 2 (folded to constant *out_const_val
+ * of rep *out_const_rep). */
+PyAPI_FUNC(int) _PyJitFold_Algebraic(const _PyJitIR *ir, uint16_t op, uint8_t rep,
+                                     const _PyJitRef *args, int nargs, int exact_rep,
+                                     _PyJitRef *out_ref, uint8_t *out_const_rep,
+                                     int64_t *out_const_val);
+/* Whether op is a signed integer/pointer comparison eligible for EBB CSE. */
+PyAPI_FUNC(int) _PyJitFold_IsCompareOp(uint16_t op);
 
 /* trace_mem.c: the load rules, and what the emitter notes of each
  * instruction it appends */

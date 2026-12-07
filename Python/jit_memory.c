@@ -23,7 +23,7 @@
 // Transparent huge page granularity (2 MiB) and minimum live pages in a 2 MiB
 // chunk before promoting it to a unified 2 MiB THP mapping.
 #define THP_CHUNK_SIZE ((size_t)2 << 20)
-#define THP_MIN_PAGES 16
+#define THP_MIN_PAGES 4
 
 #define SUBPAGE_ALIGN 16
 #define SLAB_INLINE_FREE 8
@@ -341,30 +341,41 @@ chunk_ensure_rx(size_t c)
     return 0;
 }
 
+typedef enum {
+    COLD_FILTER_ANY = 0,
+    COLD_FILTER_NO_WHOLE = 1,       // prefer chunks with no PAGE_WHOLE pages
+    COLD_FILTER_NO_SLAB_OR_THP = 2, // prefer chunks with no PAGE_SLAB and not THP
+    COLD_FILTER_NO_THP = 3,         // hard safety floor: never enter an is_thp chunk
+} ColdChunkFilter;
+
 static int
-chunk_page_allowed_for_cold(size_t page_idx, int avoid_kind)
+chunk_page_allowed_for_cold(size_t page_idx, ColdChunkFilter filter)
 {
-    if (avoid_kind == 0 || memory.chunks == NULL) {
+    if (filter == COLD_FILTER_ANY || memory.chunks == NULL) {
         return 1;
     }
     const JitChunk *chunk = &memory.chunks[chunk_index(page_idx)];
-    if (avoid_kind == PAGE_WHOLE) {
+    switch (filter) {
+    case COLD_FILTER_NO_WHOLE:
         return chunk->whole_pages == 0;
-    }
-    if (avoid_kind == PAGE_SLAB) {
+    case COLD_FILTER_NO_SLAB_OR_THP:
         return chunk->slab_pages == 0 && !chunk->is_thp;
+    case COLD_FILTER_NO_THP:
+        return !chunk->is_thp;
+    case COLD_FILTER_ANY:
+        return 1;
     }
-    return 1;
+    Py_UNREACHABLE();
 }
 
 /* The first run of `count` free pages in `pool`'s search direction (upward
    from memory.next_hot for hot, downward from cursor for cold),
    wrapping once; returns npages if there is none.  For cold allocations,
-   `avoid_kind` prefers chunks free of the opposite page kind so permanently-RW
-   whole pages (e.g. trace slot tables) do not block THP on cold RX slabs. */
+   `filter` isolates permanently-RW whole pages (e.g. trace slot tables) from
+   THP-promoted cold RX slabs. */
 static size_t
 find_run_with_filter(size_t count, _PyJitMemPool pool, size_t start_cursor,
-                     int avoid_kind)
+                     ColdChunkFilter filter)
 {
     size_t npages = memory.npages;
     if (count == 0 || count > npages) {
@@ -392,7 +403,7 @@ find_run_with_filter(size_t count, _PyJitMemPool pool, size_t start_cursor,
         size_t run = 0;
         for (size_t i = hi; i > floor; i--) {
             size_t p = i - 1;
-            if (memory.used[p] || !chunk_page_allowed_for_cold(p, avoid_kind)) {
+            if (memory.used[p] || !chunk_page_allowed_for_cold(p, filter)) {
                 run = 0;
             }
             else {
@@ -410,15 +421,23 @@ static size_t
 find_run(size_t count, _PyJitMemPool pool, uint8_t kind)
 {
     if (pool == _PyJIT_MEM_HOT) {
-        return find_run_with_filter(count, pool, memory.next_hot, 0);
+        return find_run_with_filter(count, pool, memory.next_hot, COLD_FILTER_ANY);
     }
     size_t cursor = kind == PAGE_WHOLE ? memory.next_cold_whole : memory.next_cold;
-    int avoid = kind == PAGE_WHOLE ? PAGE_SLAB : PAGE_WHOLE;
-    size_t first = find_run_with_filter(count, pool, cursor, avoid);
+    ColdChunkFilter primary = kind == PAGE_WHOLE
+        ? COLD_FILTER_NO_SLAB_OR_THP
+        : COLD_FILTER_NO_WHOLE;
+    size_t first = find_run_with_filter(count, pool, cursor, primary);
     if (first < memory.npages) {
         return first;
     }
-    return find_run_with_filter(count, pool, cursor, 0);
+    /* Cold whole pages (e.g. permanently-RW _PyTrace_SlotAlloc pages) must
+       never fall back into an active 2 MiB THP chunk, or whole_range_make_rw()
+       would strip PROT_EXEC from live cold RX code in that chunk. */
+    ColdChunkFilter fallback = kind == PAGE_WHOLE
+        ? COLD_FILTER_NO_THP
+        : COLD_FILTER_ANY;
+    return find_run_with_filter(count, pool, cursor, fallback);
 }
 
 static size_t
@@ -885,6 +904,34 @@ slab_alloc_locked(size_t size, size_t aligned, _PyJitMemPool pool, _PyJitCode *c
     return 0;
 }
 
+static void
+whole_range_rollback_rw(size_t first, size_t end, size_t c_first, size_t c_fail)
+{
+    size_t page_size = memory.page_size;
+    size_t ppc = memory.pages_per_chunk;
+    for (size_t r = c_first; r < c_fail; r++) {
+        JitChunk *chunk = &memory.chunks[r];
+        if (chunk->is_thp) {
+            if (chunk->rw_pages == 0 && !chunk->thp_is_rx) {
+                (void)chunk_ensure_rx(r);
+            }
+            continue;
+        }
+        size_t p0 = Py_MAX(first, r * ppc);
+        size_t p1 = Py_MIN(end, (r + 1) * ppc);
+        for (size_t p = p0; p < p1; p++) {
+            uint8_t tag = memory.used[p];
+            if (page_kind(tag) == PAGE_FREE) {
+                (void)mprotect(memory.base + p * page_size, page_size, PROT_NONE);
+            }
+            else if (tag & PAGE_RX_BIT) {
+                (void)mprotect(memory.base + p * page_size, page_size,
+                               PROT_READ | PROT_EXEC);
+            }
+        }
+    }
+}
+
 static int
 whole_range_make_rw(size_t first, size_t count)
 {
@@ -902,6 +949,7 @@ whole_range_make_rw(size_t first, size_t count)
         size_t p1 = Py_MIN(end, (c + 1) * ppc);
         if (memory.chunks[c].is_thp) {
             if (chunk_ensure_rw(c) < 0) {
+                whole_range_rollback_rw(first, end, c_first, c);
                 return -1;
             }
         }
@@ -909,11 +957,43 @@ whole_range_make_rw(size_t first, size_t count)
             if (mprotect(memory.base + p0 * page_size,
                          (p1 - p0) * page_size, PROT_READ | PROT_WRITE) < 0)
             {
+                whole_range_rollback_rw(first, end, c_first, c);
                 return -1;
             }
         }
     }
     return 0;
+}
+
+static int
+whole_range_restore_rx_pages(size_t p0, size_t p1)
+{
+    size_t page_size = memory.page_size;
+    int rc = 0;
+    size_t p = p0;
+    while (p < p1) {
+        if (!(memory.used[p] & PAGE_RX_BIT)) {
+            p++;
+            continue;
+        }
+        size_t run_start = p;
+        while (p < p1 && (memory.used[p] & PAGE_RX_BIT)) {
+            p++;
+        }
+        if (mprotect(memory.base + run_start * page_size,
+                     (p - run_start) * page_size,
+                     PROT_READ | PROT_EXEC) < 0)
+        {
+            for (size_t q = run_start; q < p; q++) {
+                memory.used[q] &= (uint8_t)~PAGE_RX_BIT;
+                if (memory.chunks != NULL) {
+                    memory.chunks[chunk_index(q)].rw_pages++;
+                }
+            }
+            rc = -1;
+        }
+    }
+    return rc;
 }
 
 static int
@@ -991,6 +1071,24 @@ whole_range_unseal(size_t first, size_t count)
     return 0;
 }
 
+#ifndef NDEBUG
+static inline void
+jit_memory_assert_no_thp(size_t first, size_t count)
+{
+    if (memory.chunks == NULL) {
+        return;
+    }
+    for (size_t p = first; p < first + count; p++) {
+        assert(!memory.chunks[chunk_index(p)].is_thp);
+    }
+}
+#else
+static inline void
+jit_memory_assert_no_thp(size_t Py_UNUSED(first), size_t Py_UNUSED(count))
+{
+}
+#endif
+
 int
 _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
 {
@@ -1010,6 +1108,9 @@ _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
             size_t count = (size + page_size - 1) / page_size;
             size_t first = find_run(count, pool, PAGE_WHOLE);
             if (first < memory.npages) {
+                if (pool == _PyJIT_MEM_COLD) {
+                    jit_memory_assert_no_thp(first, count);
+                }
                 uint8_t *start = memory.base + first * page_size;
                 if (whole_range_make_rw(first, count) == 0) {
                     memset(memory.used + first,
@@ -1255,8 +1356,7 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
             memcpy(at, bytes, n);
             rc = 0;
             if (memory.chunks == NULL) {
-                rc = mprotect(memory.base + first * page_size,
-                              count * page_size, PROT_READ | PROT_EXEC);
+                rc = whole_range_restore_rx_pages(first, first + count);
             }
             else {
                 size_t ppc = memory.pages_per_chunk;
@@ -1273,10 +1373,7 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
                     else {
                         size_t p0 = Py_MAX(first, c * ppc);
                         size_t p1 = Py_MIN(end, (c + 1) * ppc);
-                        if (mprotect(memory.base + p0 * page_size,
-                                     (p1 - p0) * page_size,
-                                     PROT_READ | PROT_EXEC) < 0)
-                        {
+                        if (whole_range_restore_rx_pages(p0, p1) < 0) {
                             rc = -1;
                         }
                     }
@@ -1346,9 +1443,13 @@ slab_free_empty_page(size_t first, uint8_t *page_start, int was_slab_rw,
             free_pool_pages_update(pool, PAGE_SLAB, first, 1);
         }
         else {
-            memory.used[first] = make_page_tag(PAGE_WHOLE, pool);
+            memory.used[first] = make_page_tag(PAGE_WHOLE, pool)
+                | (was_slab_rw ? 0 : PAGE_RX_BIT);
             chunk->live_pages++;
             chunk->whole_pages++;
+            if (was_slab_rw) {
+                chunk->rw_pages++;
+            }
         }
         return;
     }
@@ -1374,7 +1475,8 @@ slab_free_empty_page(size_t first, uint8_t *page_start, int was_slab_rw,
         free_pool_pages_update(pool, PAGE_SLAB, first, 1);
     }
     else {
-        memory.used[first] = make_page_tag(PAGE_WHOLE, pool);
+        memory.used[first] = make_page_tag(PAGE_WHOLE, pool)
+            | (was_slab_rw ? 0 : PAGE_RX_BIT);
         if (chunk != NULL) {
             chunk->slab_pages--;
             chunk->whole_pages++;
@@ -1470,6 +1572,7 @@ whole_free_chunk_slice(size_t c, size_t p0, size_t p1, _PyJitMemPool pool)
         else {
             chunk->live_pages += (uint16_t)n;
             chunk->whole_pages += (uint16_t)n;
+            chunk->rw_pages += (uint16_t)nrw;
         }
         return;
     }

@@ -325,6 +325,69 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(info["pages_in_use"], self.before)
         self.assertEqual(info["bytes_in_use"], self.bytes_before)
 
+    def test_cold_thp_isolated_from_permanently_rw_whole_pages(self):
+        page_size = self.info["page_size"]
+        thp_chunk = 2 << 20
+        cold_before = self.info["cold_pages_in_use"]
+        # Fill >= THP_MIN_PAGES sealed cold slab pages so the top cold 2 MiB
+        # chunk promotes to a unified RX THP mapping while still having free
+        # pages inside that chunk.
+        half_page = page_size // 2
+        cold_blocks = [
+            jit_memory_place_cold(returns(200 + i, pad_to=half_page))
+            for i in range(40)
+        ]
+        rw_whole_pages = []
+        hot_fillers = []
+        try:
+            cold_chunks = {a // thp_chunk for a, _ in cold_blocks}
+            self.assertEqual(len(cold_chunks), 1)
+            thp_chunk_id = next(iter(cold_chunks))
+            for i, (addr, _) in enumerate(cold_blocks):
+                self.assertEqual(maps_entry(addr)[:3], "r-x")
+                self.assertEqual(jit_memory_call(addr), 200 + i)
+
+            # Permanently-RW cold whole pages (matching _PyTrace_SlotAlloc)
+            # must never land in the cold RX THP chunk.
+            for _ in range(8):
+                addr = jit_memory_alloc_cold(page_size)
+                self.assertIsNotNone(addr)
+                rw_whole_pages.append(addr)
+                self.assertNotEqual(addr // thp_chunk, thp_chunk_id)
+                self.assertEqual(maps_entry(addr)[:3], "rw-")
+
+            for i, (addr, _) in enumerate(cold_blocks):
+                self.assertEqual(maps_entry(addr)[:3], "r-x")
+                self.assertEqual(jit_memory_call(addr), 200 + i)
+
+            # Exhaust all remaining non-THP chunks in the 512 MiB reservation.
+            # Even when the ONLY free pages left live inside the promoted cold
+            # THP chunk, a cold whole-page allocation must refuse rather than
+            # stripping PROT_EXEC from live cold RX code.
+            for chunk_size in (64 << 20, thp_chunk, page_size):
+                while (addr := jit_memory_alloc(chunk_size)) is not None:
+                    # Stop if the hot allocator reached the cold THP chunk.
+                    if addr // thp_chunk == thp_chunk_id:
+                        jit_memory_free(addr, chunk_size)
+                        break
+                    hot_fillers.append((addr, chunk_size))
+
+            self.assertIsNone(jit_memory_alloc_cold(page_size))
+            for i, (addr, _) in enumerate(cold_blocks):
+                self.assertEqual(maps_entry(addr)[:3], "r-x")
+                self.assertEqual(jit_memory_call(addr), 200 + i)
+        finally:
+            for addr, size in hot_fillers:
+                jit_memory_free(addr, size)
+            for addr in rw_whole_pages:
+                jit_memory_free(addr, page_size)
+            for addr, size in cold_blocks:
+                jit_memory_free(addr, size)
+        info = jit_memory_info()
+        self.assertEqual(info["cold_pages_in_use"], cold_before)
+        self.assertEqual(info["pages_in_use"], self.before)
+        self.assertEqual(info["bytes_in_use"], self.bytes_before)
+
     @support.requires_fork()
     @warnings_helper.ignore_fork_in_thread_deprecation_warnings()
     def test_fork_keeps_placed_code_and_places_its_own(self):

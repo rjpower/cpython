@@ -50,6 +50,10 @@ ebb_reset(MJEbbState *ebb)
     ebb->nfields = 0;
     ebb->nexprs = 0;
     ebb->had_effect = 0;
+    ebb->globals_checked = 0;
+    ebb->builtins_checked = 0;
+    ebb->globals_valid_ok = 0;
+    ebb->builtins_valid_ok = 0;
 }
 
 void
@@ -148,6 +152,8 @@ ebb_invalidate_memory(MJEbbState *ebb, int clear_slots)
     if (clear_slots) {
         ebb->nslots_used = 0;
     }
+    ebb->globals_valid_ok = 0;
+    ebb->builtins_valid_ok = 0;
     uint16_t out = 0;
     for (uint16_t i = 0; i < ebb->nfields; i++) {
         if (ebb_field_is_immutable(ebb->fields[i].field)) {
@@ -613,6 +619,15 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
         int64_t bits = (int64_t)PyValue_FromInlineInt(ir->ins[args[0]].imm).bits;
         return _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, bits);
     }
+    if (op == _PyJIT_OP_val_AsObject && nargs == 1 &&
+        args[0] < ir->nins && ir->ins[args[0]].op == _PyJIT_OP_trace_Const) {
+        PyValue cv = {.bits = (uint64_t)ir->ins[args[0]].imm};
+        if (PyValue_IsObject(cv)) {
+            return _PyMethodJit_BeConst(
+                be, _PyJIT_REP_PTR,
+                (int64_t)(uintptr_t)PyValue_AsKnownObjectBorrow(cv));
+        }
+    }
 
     /* Fold any pure single-case op (e.g. val.BranchKeeps, arith.Polls, integer
      * comparisons/arithmetic) on compile-time constant operands even when ebb==NULL. */
@@ -1031,6 +1046,8 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
                         }
                     }
                     ebb->nfields = out;
+                    ebb->globals_valid_ok = 0;
+                    ebb->builtins_valid_ok = 0;
                     ebb->had_effect = 1;
                 }
             }

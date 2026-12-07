@@ -2325,6 +2325,10 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     meta->body_gate_off = body_gate_off;
     meta->divert_stub_off = divert_stub_off;
     meta->gate_word = gate_word;
+    meta->globals_cell = m->globals_cell;
+    meta->builtins_cell = m->builtins_cell;
+    m->globals_cell = NULL;
+    m->builtins_cell = NULL;
     unit->method_meta = meta;
     unit->entries = fill_ctx.table;
     unit->rejoin_bits = rejoin_bits;

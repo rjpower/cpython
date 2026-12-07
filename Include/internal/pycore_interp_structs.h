@@ -154,6 +154,9 @@ struct _ceval_state {
     /* The tracing JIT's manager (Python/trace_manager.c), allocated at
        interpreter initialisation */
     struct _PyTraceManager *trace;
+    /* Method-JIT watched globals/builtins dict invalidation registry
+       (Python/method_jit.c), lazily allocated on first baked global */
+    struct _PyMJGlobalWatchState *mj_globals;
 };
 
 

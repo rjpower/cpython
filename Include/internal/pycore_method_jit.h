@@ -28,15 +28,19 @@ typedef enum {
     _PyMJ_COMPILE_UNCOMPILABLE = 2,
 } _PyMethodJitCompileStatus;
 
+struct _PyInterpreterFrame;
+
 /* Compile exec (the executing copy of code) into unit.  Populates unit->code,
  * unit->entries, unit->arms, unit->sites/nsites, unit->hot_bytes/cold_bytes,
- * and unit->method_meta.  On _PyMJ_COMPILE_OK, writes the .eh_frame offset in
- * unit->code (> 0) to *frame_offset_out.  Returns _PyMJ_COMPILE_DEFER when
- * compilation was skipped temporarily (e.g. tight C stack headroom) and
- * _PyMJ_COMPILE_UNCOMPILABLE if the code cannot be compiled. */
+ * and unit->method_meta.  evaluating is the triggering frame (for snapshotting
+ * globals/builtins dicts for watched global baking), or NULL.
+ * On _PyMJ_COMPILE_OK, writes the .eh_frame offset in unit->code (> 0) to
+ * *frame_offset_out.  Returns _PyMJ_COMPILE_DEFER when compilation was skipped
+ * temporarily (e.g. tight C stack headroom) and _PyMJ_COMPILE_UNCOMPILABLE if
+ * the code cannot be compiled. */
 extern _PyMethodJitCompileStatus _PyMethodJit_Compile(
     PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
-    size_t *frame_offset_out);
+    struct _PyInterpreterFrame *evaluating, size_t *frame_offset_out);
 
 /* Divert word i in a method-JIT unit so both external entries and any
  * internal body gate transfer to _PyEval_JitDiverted().  Returns 1 if word i
@@ -49,6 +53,9 @@ extern void _PyMethodJit_DivertAll(_PyJitUnit *unit);
 
 /* Release private method-JIT metadata attached to unit. */
 extern void _PyMethodJit_FreeUnit(_PyJitUnit *unit);
+
+/* Release per-interpreter method-JIT global watch state during shutdown. */
+extern void _PyMethodJit_FiniInterpreter(PyInterpreterState *interp);
 
 /* Runtime argument helpers called from method-JIT generated code */
 extern void _PyMethodJit_TakeCallArgs(struct _PyInterpreterFrame *caller,

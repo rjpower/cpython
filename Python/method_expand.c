@@ -26,6 +26,7 @@
 #include "pycore_frame.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
+#include "pycore_lazyimportobject.h"
 #include "pycore_object.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_trace.h"
@@ -1731,6 +1732,228 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     return wc->m->failed ? -1 : 0;
 }
 
+/* Resolve a compile-time snapshot for GlobalRead.Module(_T) or
+ * GlobalRead.Builtin(_T) from the triggering frame's watched dicts.
+ * Returns 1 and writes *out_val on success, 0 to fall back to generic template. */
+static int
+resolve_baked_global(MJMethod *m, uint32_t w, int is_builtin, PyValue *out_val)
+{
+    if (m->compile_globals == NULL || !PyDict_CheckExact(m->compile_globals)) {
+        return 0;
+    }
+    if (is_builtin &&
+        (m->compile_builtins == NULL || !PyDict_CheckExact(m->compile_builtins))) {
+        return 0;
+    }
+    _PyIRWord word = m->words[w];
+    uint32_t name_idx = IR_B(word);
+    if (m->code->co_names == NULL || !PyTuple_Check(m->code->co_names) ||
+        name_idx >= (uint32_t)PyTuple_GET_SIZE(m->code->co_names)) {
+        return 0;
+    }
+    PyObject *name = _PyTrace_NameAt(m->code, name_idx);
+    if (name == NULL || !PyUnicode_CheckExact(name)) {
+        return 0;
+    }
+    _PyFbHeader *fh = _PyIR_FbEntry(m->words, IR_C(word));
+    if (fh == NULL || fh->kind != FB_GLOBAL) {
+        return 0;
+    }
+    const _PyFbGlobal *fb = (const _PyFbGlobal *)fh;
+    if (fb->globals_version == 0) {
+        return 0;
+    }
+    PyDictObject *gd = (PyDictObject *)m->compile_globals;
+    PyDictKeysObject *gk = gd->ma_keys;
+    if (gd->ma_values != NULL || gk->dk_kind != DICT_KEYS_UNICODE ||
+        gk->dk_version != fb->globals_version) {
+        return 0;
+    }
+    PyDictKeysObject *target_keys = gk;
+    if (is_builtin) {
+        if (fb->builtins_version == 0) {
+            return 0;
+        }
+        PyDictObject *bd = (PyDictObject *)m->compile_builtins;
+        PyDictKeysObject *bk = bd->ma_keys;
+        if (bd->ma_values != NULL || bk->dk_kind != DICT_KEYS_UNICODE ||
+            bk->dk_version != fb->builtins_version) {
+            return 0;
+        }
+        Py_hash_t hash = ((PyASCIIObject *)name)->hash;
+        if (hash == -1) {
+            return 0;
+        }
+        int in_globals = _PyDict_Contains_KnownHash(m->compile_globals, name, hash);
+        if (in_globals != 0) {
+            if (in_globals < 0) {
+                PyErr_Clear();
+            }
+            return 0;
+        }
+        target_keys = bk;
+    }
+    if (fb->index >= (uint32_t)target_keys->dk_nentries) {
+        return 0;
+    }
+    const PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(target_keys)[fb->index];
+    if (ep->me_key != name) {
+        return 0;
+    }
+    PyValue val = ep->me_value;
+    if (PyValue_IsNull(val)) {
+        return 0;
+    }
+    if (PyValue_IsObject(val) &&
+        PyLazyImport_CheckExact(PyValue_AsKnownObjectBorrow(val))) {
+        return 0;
+    }
+    *out_val = val;
+    return 1;
+}
+
+static int
+emit_dict_valid_guard(MJBlockEmit *be, const uint8_t *valid_ptr, int32_t miss_bid)
+{
+    _PyJitRef vptr = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)valid_ptr);
+    _PyJitRef vbyte = _PyMethodJit_BeLoadU8At(be, vptr, 0);
+    _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
+        vbyte, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    return _PyMethodJit_BeEmitGuard(be, ok, miss_bid);
+}
+
+/* Emit a PyDict_Watch-guarded baked global/builtin read directly into the
+ * current EBB, coalescing f_globals/f_builtins identity and 1-byte validity
+ * checks across the EBB.  Returns 1 if handled, 0 to use generic template,
+ * -1 on error. */
+static int
+try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
+                        MJBlockEmit *ebb_be, uint32_t ebb_next_w,
+                        int *out_ebb_continued)
+{
+    int is_builtin, is_temp;
+    switch (handler) {
+        case ROP_HANDLER_GlobalRead_Module_T:
+            is_builtin = 0; is_temp = 1; break;
+        case ROP_HANDLER_GlobalRead_Module:
+            is_builtin = 0; is_temp = 0; break;
+        case ROP_HANDLER_GlobalRead_Builtin_T:
+            is_builtin = 1; is_temp = 1; break;
+        case ROP_HANDLER_GlobalRead_Builtin:
+            is_builtin = 1; is_temp = 0; break;
+        default:
+            return 0;
+    }
+    PyValue baked = PyValue_NULL;
+    if (!resolve_baked_global(m, w, is_builtin, &baked)) {
+        return 0;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (m->globals_cell == NULL) {
+        m->globals_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_globals);
+        if (m->globals_cell == NULL) {
+            return 0;
+        }
+    }
+    if (is_builtin && m->builtins_cell == NULL) {
+        m->builtins_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_builtins);
+        if (m->builtins_cell == NULL) {
+            return 0;
+        }
+    }
+    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
+    if (miss_bid < 0) {
+        return -1;
+    }
+
+    MJBlockEmit be = *ebb_be;
+    be.py_word = w;
+    be.frame_phase = MJ_FRAME_LIVE;
+    MJEbbState *ebb = be.ebb;
+    if (ebb != NULL) {
+        _PyMethodJit_EbbClearTpl(ebb);
+    }
+    _PyJitRef frame = _PyMethodJit_BeFrame(&be);
+    if (ebb == NULL || !ebb->globals_checked) {
+        _PyJitRef fg = _PyMethodJit_BeLoadFieldCached(
+            &be, frame, _PyJIT_FIELD_Frame_globals, _PyJIT_REP_PTR, -1);
+        _PyJitRef eq = _PyMethodJit_BeEmitBinop(
+            &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+            fg, _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
+                                     (int64_t)(uintptr_t)m->compile_globals));
+        if (_PyMethodJit_BeEmitGuard(&be, eq, miss_bid) < 0) {
+            return -1;
+        }
+        if (ebb != NULL) {
+            ebb->globals_checked = 1;
+        }
+    }
+    if (ebb == NULL || !ebb->globals_valid_ok) {
+        if (emit_dict_valid_guard(&be, &m->globals_cell->valid, miss_bid) < 0) {
+            return -1;
+        }
+        if (ebb != NULL) {
+            ebb->globals_valid_ok = 1;
+        }
+    }
+    if (is_builtin) {
+        if (ebb == NULL || !ebb->builtins_checked) {
+            _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
+                &be, frame, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
+            _PyJitRef fb_dict = _PyMethodJit_BeLoadFieldCached(
+                &be, fn, _PyJIT_FIELD_Function_builtins, _PyJIT_REP_PTR, -1);
+            _PyJitRef beq = _PyMethodJit_BeEmitBinop(
+                &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+                fb_dict, _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
+                                              (int64_t)(uintptr_t)m->compile_builtins));
+            if (_PyMethodJit_BeEmitGuard(&be, beq, miss_bid) < 0) {
+                return -1;
+            }
+            if (ebb != NULL) {
+                ebb->builtins_checked = 1;
+            }
+        }
+        if (ebb == NULL || !ebb->builtins_valid_ok) {
+            if (emit_dict_valid_guard(&be, &m->builtins_cell->valid, miss_bid) < 0) {
+                return -1;
+            }
+            if (ebb != NULL) {
+                ebb->builtins_valid_ok = 1;
+            }
+        }
+    }
+
+    int dst_slot = (int)IR_A(m->words[w]);
+    _PyJitRef val = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)baked.bits);
+    _PyJitRef res = _PyMethodJit_BeDup(&be, val);
+    if (is_temp) {
+        _PyMethodJit_BeStoreHome(&be, dst_slot, res);
+    }
+    else {
+        _PyJitRef old = _PyMethodJit_BeLoadHome(&be, dst_slot);
+        _PyMethodJit_BeStoreHome(&be, dst_slot, res);
+        _PyMethodJit_BeClose(&be, old);
+    }
+
+    uint32_t next_w = w + (uint32_t)_PyIR_WordLength(m->words[w]);
+    if (ebb_next_w != UINT32_MAX && next_w == ebb_next_w && be.bid == ebb_be->bid) {
+        if (out_ebb_continued != NULL) {
+            *out_ebb_continued = 1;
+        }
+    }
+    else {
+        int32_t next_bid = _PyMethodJit_TargetWordBlock(m, next_w);
+        if (next_bid < 0) {
+            return -1;
+        }
+        wc_term_word_exit(&be, next_bid);
+    }
+    *ebb_be = be;
+    return m->failed ? -1 : 1;
+}
+
 int
 _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
                                 uint8_t force_cold, int32_t raw_miss_bid,
@@ -1739,6 +1962,13 @@ _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler, int32_t en
 {
     if (out_ebb_continued != NULL) {
         *out_ebb_continued = 0;
+    }
+    if (!force_cold && raw_miss_bid < 0 && ebb_be != NULL) {
+        int baked = try_expand_baked_global(m, w, handler, ebb_be, ebb_next_w,
+                                            out_ebb_continued);
+        if (baked != 0) {
+            return baked < 0 ? -1 : 0;
+        }
     }
     WordCtx wc;
     wc.m = m;

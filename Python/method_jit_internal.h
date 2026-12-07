@@ -152,12 +152,23 @@ typedef struct {
     int label;                  // _PyJitCodegen label for block start
 } MJBlock;
 
+/* Per-watched-dict invalidation flag cell for baked globals/builtins
+ * (owned by per-interpreter _PyMJGlobalWatchState and MJUnitMeta). */
+typedef struct MJDictCell {
+    PyObject *dict;             /* borrowed key while live in table, else NULL */
+    uint8_t valid;              /* 1 while unchanged; 0 on any dict event */
+    uint32_t refcount;          /* unit refs + 1 while linked in watch table */
+    struct MJDictCell *next;    /* hash bucket chain */
+} MJDictCell;
+
 /* Attached to unit->method_meta for diversion on word specialization changes */
 typedef struct {
     uint32_t nwords;
     uint32_t *body_gate_off;    // UINT32_MAX if none
     uint32_t *divert_stub_off;  // UINT32_MAX if none
     uint32_t *gate_word;        // owning EBB head word for body_gate, or UINT32_MAX
+    MJDictCell *globals_cell;   // watched f_globals cell (or NULL)
+    MJDictCell *builtins_cell;  // watched f_builtins cell (or NULL)
 } MJUnitMeta;
 
 /* Per-word compilation plan (populated once by Python/method_plan.c) */
@@ -204,6 +215,13 @@ typedef struct {
 
     /* Set by method_plan.c when at least one feedback entry has executed. */
     uint8_t has_profile;
+
+    /* Compile-time globals/builtins dict snapshot from triggering frame
+     * (borrowed for compile duration) and acquired watch cells. */
+    PyObject *compile_globals;
+    PyObject *compile_builtins;
+    MJDictCell *globals_cell;
+    MJDictCell *builtins_cell;
 
     int failed;
 } MJMethod;
@@ -263,6 +281,10 @@ typedef struct {
     uint8_t had_effect;
     uint8_t nslots_used;
     uint8_t ntpl_used;
+    uint8_t globals_checked;
+    uint8_t builtins_checked;
+    uint8_t globals_valid_ok;
+    uint8_t builtins_valid_ok;
 } MJEbbState;
 
 typedef struct {
@@ -276,6 +298,9 @@ typedef struct {
 } MJBlockEmit;
 
 /* Shared helpers in method_jit.c */
+extern MJDictCell *_PyMethodJit_AcquireDictCell(PyInterpreterState *interp,
+                                                PyObject *dict);
+extern void _PyMethodJit_ReleaseDictCell(MJDictCell *cell);
 extern int32_t _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold);
 extern int _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block);
 extern int32_t _PyMethodJit_GetMissBlock(MJMethod *m, uint32_t w);

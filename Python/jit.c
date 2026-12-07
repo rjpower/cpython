@@ -341,7 +341,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
                                      ROP_HANDLER_Resume_Poll) > 0;
     size_t frame_offset = 0;
     _PyMethodJitCompileStatus status =
-        _PyMethodJit_Compile(code, exec, unit, &frame_offset);
+        _PyMethodJit_Compile(code, exec, unit, evaluating, &frame_offset);
     if (status != _PyMJ_COMPILE_OK) {
         if (status == _PyMJ_COMPILE_UNCOMPILABLE) {
             /* Out of code memory or uncompilable: do not try this code again
@@ -633,6 +633,7 @@ _PyJit_FiniInterpreter(PyInterpreterState *interp)
 {
     free_chain(interp, interp->ceval.jit_dead);
     interp->ceval.jit_dead = NULL;
+    _PyMethodJit_FiniInterpreter(interp);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

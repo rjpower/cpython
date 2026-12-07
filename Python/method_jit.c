@@ -8,6 +8,7 @@
 #include "Python.h"
 #include "pycore_ceval.h"
 #include "pycore_code.h"
+#include "pycore_dict.h"
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyValue_XCloseDraining()
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
@@ -78,6 +79,135 @@ _PyMethodJit_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
     while (taken > 0) {
         _PyValue_XCloseDraining(owners[--taken]);
     }
+}
+
+/* ---- Per-interpreter watched-dict invalidation registry ---------------- */
+
+#define MJ_GLOBAL_WATCH_BUCKETS 256
+
+struct _PyMJGlobalWatchState {
+    MJDictCell *buckets[MJ_GLOBAL_WATCH_BUCKETS];
+};
+
+static inline size_t
+mj_dict_bucket(const PyObject *dict)
+{
+    uintptr_t u = (uintptr_t)dict;
+    return (size_t)(((u >> 4) ^ (u >> 13)) & (MJ_GLOBAL_WATCH_BUCKETS - 1));
+}
+
+void
+_PyMethodJit_ReleaseDictCell(MJDictCell *cell)
+{
+    if (cell != NULL && --cell->refcount == 0) {
+        PyMem_RawFree(cell);
+    }
+}
+
+static int
+mj_globals_dict_watcher(PyDict_WatchEvent event, PyObject *dict,
+                        PyValueBorrow Py_UNUSED(key),
+                        PyValueBorrow Py_UNUSED(new_value))
+{
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
+    if (ws == NULL) {
+        return 0;
+    }
+    size_t h = mj_dict_bucket(dict);
+    MJDictCell **link = &ws->buckets[h];
+    while (*link != NULL) {
+        MJDictCell *cell = *link;
+        if (cell->dict == dict) {
+            *link = cell->next;
+            cell->next = NULL;
+            FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
+            cell->dict = NULL;
+            if (event != PyDict_EVENT_DEALLOCATED) {
+                (void)PyDict_Unwatch(GLOBALS_WATCHER_ID, dict);
+            }
+            _PyMethodJit_ReleaseDictCell(cell);
+            return 0;
+        }
+        link = &cell->next;
+    }
+    return 0;
+}
+
+MJDictCell *
+_PyMethodJit_AcquireDictCell(PyInterpreterState *interp, PyObject *dict)
+{
+    if (dict == NULL || !PyDict_CheckExact(dict)) {
+        return NULL;
+    }
+    struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
+    if (ws == NULL) {
+        ws = PyMem_RawCalloc(1, sizeof(*ws));
+        if (ws == NULL) {
+            return NULL;
+        }
+        if (interp->dict_state.watchers[GLOBALS_WATCHER_ID] == NULL) {
+            FT_ATOMIC_STORE_PTR_RELEASE(
+                interp->dict_state.watchers[GLOBALS_WATCHER_ID],
+                mj_globals_dict_watcher);
+        }
+        else if (interp->dict_state.watchers[GLOBALS_WATCHER_ID] !=
+                 mj_globals_dict_watcher) {
+            PyMem_RawFree(ws);
+            return NULL;
+        }
+        interp->ceval.mj_globals = ws;
+    }
+    size_t h = mj_dict_bucket(dict);
+    for (MJDictCell *c = ws->buckets[h]; c != NULL; c = c->next) {
+        if (c->dict == dict) {
+            assert(c->valid == 1);
+            c->refcount++;
+            return c;
+        }
+    }
+    MJDictCell *cell = PyMem_RawMalloc(sizeof(*cell));
+    if (cell == NULL) {
+        return NULL;
+    }
+    cell->dict = dict;
+    cell->valid = 1;
+    cell->refcount = 2;  /* 1 for watch table + 1 for caller */
+    cell->next = ws->buckets[h];
+    ws->buckets[h] = cell;
+    if (PyDict_Watch(GLOBALS_WATCHER_ID, dict) < 0) {
+        PyErr_Clear();
+        ws->buckets[h] = cell->next;
+        PyMem_RawFree(cell);
+        return NULL;
+    }
+    return cell;
+}
+
+void
+_PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
+{
+    if (interp->dict_state.watchers[GLOBALS_WATCHER_ID] == mj_globals_dict_watcher) {
+        FT_ATOMIC_STORE_PTR_RELEASE(
+            interp->dict_state.watchers[GLOBALS_WATCHER_ID], NULL);
+    }
+    struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
+    if (ws == NULL) {
+        return;
+    }
+    interp->ceval.mj_globals = NULL;
+    for (size_t i = 0; i < MJ_GLOBAL_WATCH_BUCKETS; i++) {
+        MJDictCell *cell = ws->buckets[i];
+        while (cell != NULL) {
+            MJDictCell *next = cell->next;
+            cell->next = NULL;
+            FT_ATOMIC_STORE_UINT8_RELAXED(cell->valid, 0);
+            cell->dict = NULL;
+            _PyMethodJit_ReleaseDictCell(cell);
+            cell = next;
+        }
+    }
+    PyMem_RawFree(ws);
 }
 
 /* ---- Diversion and metadata lifecycle ---------------------------------- */
@@ -156,6 +286,8 @@ _PyMethodJit_FreeUnit(_PyJitUnit *unit)
     unit->rejoin_bits = NULL;
     MJUnitMeta *meta = (MJUnitMeta *)unit->method_meta;
     if (meta != NULL) {
+        _PyMethodJit_ReleaseDictCell(meta->globals_cell);
+        _PyMethodJit_ReleaseDictCell(meta->builtins_cell);
         PyMem_RawFree(meta->body_gate_off);
         PyMem_RawFree(meta->divert_stub_off);
         PyMem_RawFree(meta->gate_word);
@@ -720,7 +852,7 @@ _PyMethodJit_Verify(const MJMethod *m)
 
 _PyMethodJitCompileStatus
 _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
-                     size_t *frame_offset_out)
+                     _PyInterpreterFrame *evaluating, size_t *frame_offset_out)
 {
     *frame_offset_out = 0;
     /* Defer compilation when the C stack is already near its soft limit
@@ -741,6 +873,17 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     m.unit = unit;
     m.words = exec->words;
     m.nwords = exec->nwords;
+    if (evaluating != NULL && evaluating->f_globals != NULL &&
+        PyDict_CheckExact(evaluating->f_globals)) {
+        m.compile_globals = evaluating->f_globals;
+        if (evaluating->f_funcobj != NULL &&
+            PyFunction_Check(evaluating->f_funcobj)) {
+            PyObject *b = ((PyFunctionObject *)evaluating->f_funcobj)->func_builtins;
+            if (b != NULL && PyDict_CheckExact(b)) {
+                m.compile_builtins = b;
+            }
+        }
+    }
     _PyJitZone_Init(&m.zone);
 
     size_t frame_offset = 0;
@@ -763,6 +906,8 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     }
 
 done:
+    _PyMethodJit_ReleaseDictCell(m.globals_cell);
+    _PyMethodJit_ReleaseDictCell(m.builtins_cell);
     _PyJitZone_Fini(&m.zone);
     if (frame_offset == 0) {
         return _PyMJ_COMPILE_UNCOMPILABLE;

@@ -330,8 +330,20 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (info->nframes > 1) {
         mgr->side_inlined++;
     }
-    (void)_PyTrace_TreeExit(tstate->interp, trace);
-    return resume_at(tstate, frame, info->word, state);
+    int unlinked = _PyTrace_TreeExit(tstate->interp, trace);
+    const void *dest = resume_at(tstate, frame, info->word, state);
+    if (!unlinked &&
+        dest != (const void *)_PyEval_JitInterpret &&
+        dest != (const void *)_PyEval_JitDispatch &&
+        _PyTracePolicy_CanLinkMethodExit(mgr, trace, info))
+    {
+        _PyCodeExec *exec = (_PyCodeExec *)frame->ir_words - 1;
+        _PyTraceTarget_LinkMethodExit(mgr, trace, exit, exec, dest);
+        if (info->fast_link.size > 0) {
+            _PyTrace_AccountExitCode(mgr, trace, info->fast_link.size);
+        }
+    }
+    return dest;
 }
 
 int

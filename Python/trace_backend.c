@@ -1250,6 +1250,7 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
     if (!c.a.failed) {
         t->out_bytes = c.out_bytes;
         t->frame_size = c.frame_size;
+        t->nspills = c.nspills;
         place(&c);
     }
     if (mgr != NULL) {

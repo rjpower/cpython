@@ -11,6 +11,7 @@
 #include "trace_manager_internal.h"
 #include "pycore_feedback.h"        // FB_MEGA, FB_POLY, _PyFbCall, _PyFb_PolyOf()
 #include "pycore_jit.h"             // _PyJIT_OFF
+#include "pycore_jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
 #include "pycore_jit_log.h"         // _PyJitLog_ChannelOn()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_HANDLER_Call_PolyExact
 
@@ -203,6 +204,116 @@ _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
         if (occupied >= FB_POLY_SIZE) {
             return 0;
         }
+    }
+    return 1;
+}
+
+/* Peeling caps: pure/flush-free loops peel up to 4000 IR ops (admitting large
+ * numeric kernels like nbody), whereas default-mode loops containing flushes /
+ * Python calls cap peeling at 900 ops so peeling does not double a huge
+ * call-heavy body past L1i (e.g. raytrace Scene.render at ~1550 ops -> 52 KB)
+ * when runs_python kills mutable loads anyway. */
+#define _PyTRACE_PEEL_MAX_INS 4000u
+#define _PyTRACE_PEEL_FLUSH_MAX_INS 900u
+
+int
+_PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
+                          uint32_t carry_length, int carry_flushes)
+{
+    const _PyTraceManager *mgr = interp != NULL ? interp->ceval.trace : NULL;
+    if (mgr != NULL && mgr->mode == _PyTRACE_ON && carry_flushes &&
+        carry_length > _PyTRACE_PEEL_FLUSH_MAX_INS) {
+        return 0;
+    }
+    return carry_length <= _PyTRACE_PEEL_MAX_INS;
+}
+
+/* Single-root L1i / spill / unelided-frame profitability gate (default mode
+ * only): reject a compiled root trace when:
+ *   1. its machine code alone exceeds 36 KiB (past L1i),
+ *   2. its loop body materializes >= 4 real frames (Push + Flush + RetireFixed)
+ *      with > 16 KiB of code (paying full frame push/retire + L1i pressure
+ *      instead of Method JIT's compact shared code), or
+ *   3. its spill frame is heavy (>= 48 spill slots = 384 B) inside a loop that
+ *      also pays opaque Python calls or >= 2 materialized real frames. */
+#define _PyTRACE_MAX_ROOT_CODE_LEN 36864u
+#define _PyTRACE_HEAVY_SPILLS 48u
+#define _PyTRACE_MAX_REAL_FRAMES 4u
+#define _PyTRACE_REAL_FRAME_CODE_LEN 16384u
+
+int
+_PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
+                                  const _PyCompiledTrace *trace,
+                                  const _PyJitIR *ir)
+{
+    const _PyTraceManager *mgr = interp != NULL ? interp->ceval.trace : NULL;
+    if (mgr == NULL || mgr->mode != _PyTRACE_ON) {
+        return 1;
+    }
+    if (trace->code_len > _PyTRACE_MAX_ROOT_CODE_LEN) {
+        return 0;
+    }
+    if (ir != NULL &&
+        (trace->nspills >= _PyTRACE_HEAVY_SPILLS ||
+         trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN)) {
+        uint32_t start = 0;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            if (ir->ins[k].op == _PyJIT_OP_trace_Loop) {
+                start = k + 1;
+                break;
+            }
+        }
+        uint32_t python_calls = 0, real_frames = 0;
+        for (uint32_t k = start; k < ir->nins; k++) {
+            const _PyJitOpInfo *info = &_PyJit_Ops[ir->ins[k].op];
+            if (info->lowering == _PyJIT_LOWER_CALL &&
+                info->reentry == _PyJIT_REENTRY_PYTHON) {
+                python_calls++;
+            }
+            if (info->dead_frame != 0) {
+                real_frames++;
+            }
+        }
+        if (real_frames >= _PyTRACE_MAX_REAL_FRAMES &&
+            trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN) {
+            return 0;
+        }
+        if (trace->nspills >= _PyTRACE_HEAVY_SPILLS &&
+            (python_calls > 0 || real_frames >= 2)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Method-exit fast-link eligibility: lazily link repeatedly-taken unlinked
+ * root-frame exits whose side-trace lifecycle is terminal (INELIGIBLE or
+ * BLACKLISTED) when code budgets permit. */
+#define _PyTRACE_METHOD_EXIT_MIN_HITS 4u
+#define _PyTRACE_METHOD_EXIT_EST_BYTES 256u
+
+int
+_PyTracePolicy_CanLinkMethodExit(const _PyTraceManager *mgr,
+                                 const _PyCompiledTrace *trace,
+                                 const _PyTraceExitInfo *info)
+{
+    if (mgr == NULL || trace->kernel || trace->stress_state != NULL) {
+        return 0;
+    }
+    if (info->nframes != 1 || info->nreleases != 0 ||
+        info->link != NULL || info->fast_link.start != NULL ||
+        info->stub == NULL || info->count < _PyTRACE_METHOD_EXIT_MIN_HITS) {
+        return 0;
+    }
+    if (info->side_state != _PyTRACE_SIDE_INELIGIBLE &&
+        info->side_state != _PyTRACE_SIDE_BLACKLISTED) {
+        return 0;
+    }
+    if (trace->base.tree != NULL &&
+        (_PyTracePolicy_GlobalBudgetFull(mgr, _PyTRACE_METHOD_EXIT_EST_BYTES) ||
+         _PyTracePolicy_TreeBudgetFull(mgr, trace->base.tree,
+                                       _PyTRACE_METHOD_EXIT_EST_BYTES))) {
+        return 0;
     }
     return 1;
 }
@@ -733,6 +844,19 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     }
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
     return 1;
+}
+
+void
+_PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
+                                  _PyTraceEntry *entry)
+{
+    _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
+    assert(entry->trace == NULL);
+    mgr->aborts[_PyTrace_ABORT_DECLINED]++;
+    entry->state = _PyTRACE_BLACKLISTED;
+    entry->retired = _PyTRACE_MAX_RETIREMENTS;
+    propagate_header_retirement(interp, entry, 1);
+    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
 }
 
 void

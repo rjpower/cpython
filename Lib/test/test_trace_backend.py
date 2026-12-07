@@ -2316,6 +2316,86 @@ class GlobalReadTests(unittest.TestCase):
                 script_helper.assert_python_ok(
                     "-c", code, PYTHON_JIT=jit, PYTHON_TRACE="always")
 
+    def test_direct_method_exit_stub_nan_finalizers_and_sides(self):
+        # Exercise direct Trace->Method loop-exit stubs across repeated normal
+        # loop exits (past side blacklisting and thrash window boundaries),
+        # NaN double home boxing on exit, pending __del__ finalizers on exit,
+        # and hot side-trace linking.
+        code = textwrap.dedent("""
+            import math
+
+            def scan_until_quote(s):
+                i = 0
+                n = len(s)
+                while i < n:
+                    c = s[i]
+                    if c == '"':
+                        return i
+                    i += 1
+                return -1
+
+            def float_exit(n, make_nan):
+                acc = 0.0
+                inf = float("inf")
+                for i in range(n):
+                    acc += 1.5
+                    if make_nan and i == n - 1:
+                        acc = (acc + inf) - inf
+                return acc
+
+            finalized = []
+            class FinalizeMe:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    finalized.append(self.tag)
+
+            def loop_with_finalizer(n, trigger):
+                x = None
+                for i in range(n):
+                    if trigger and i == n - 1:
+                        x = FinalizeMe(i)
+                        x = None
+                return x
+
+            def hot_side_branch(n):
+                s = 0
+                for i in range(n):
+                    if i & 1:
+                        s += 3
+                    else:
+                        s += 1
+                return s
+
+            # Repeated loop exits crossing >500 exits (past side blacklisting &
+            # 256-exit thrash window)
+            sample = "abcdefghij" * 4 + '"tail'
+            for _ in range(600):
+                assert scan_until_quote(sample) == 40
+
+            # Float normal + NaN exit boxing through direct method-exit stub
+            for _ in range(400):
+                assert float_exit(20, False) == 30.0
+            for _ in range(20):
+                assert math.isnan(float_exit(20, True))
+
+            # Finalizer queue check on direct method-exit stub
+            for _ in range(400):
+                assert loop_with_finalizer(15, False) is None
+            assert finalized == []
+            for _ in range(5):
+                assert loop_with_finalizer(15, True) is None
+            assert len(finalized) == 5
+
+            # Side-trace linking still produces exact results
+            for _ in range(200):
+                assert hot_side_branch(100) == 200
+        """)
+        for jit in ("on", "always"):
+            with self.subTest(jit=jit):
+                script_helper.assert_python_ok(
+                    "-c", code, PYTHON_JIT=jit, PYTHON_TRACE="on")
+
 
 class ModeTests(unittest.TestCase):
     """The frame traces give the same results under PYTHON_JIT=always, where

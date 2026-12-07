@@ -370,6 +370,10 @@ extern int _PyTracePolicy_MaxInlineCodes(PyInterpreterState *interp);
 extern int _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
                                            const _PyIRWord *words,
                                            const _PyInstr *word, int depth);
+extern int _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
+                                     uint32_t carry_length, int carry_flushes);
+extern void _PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
+                                              _PyTraceEntry *entry);
 
 PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,
                                       _PyCodeExec *exec, uint32_t word);
@@ -839,6 +843,7 @@ typedef struct _PyCompiledTrace {
                             // trace's first word
     uint32_t out_bytes;     // outgoing call area bytes in the trace's frame
     uint32_t frame_size;    // bytes below the entry's stack pointer
+    uint32_t nspills;       // stack spill slots allocated by trace_alloc
     uint32_t code_len;      // exact emitted machine-code bytes (before .eh_frame padding)
     uint32_t nexits;
     _PyTraceExitInfo *exits;
@@ -855,6 +860,15 @@ typedef struct _PyCompiledTrace {
     _PyTraceStress *stress_state;
     char name[];            // "py::trace:<qualname>:<filename>:<word>"
 } _PyCompiledTrace;
+
+extern int _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
+                                             const _PyCompiledTrace *trace,
+                                             const _PyJitIR *ir);
+extern int _PyTracePolicy_CanLinkMethodExit(const _PyTraceManager *mgr,
+                                            const _PyCompiledTrace *trace,
+                                            const _PyTraceExitInfo *info);
+extern void _PyTrace_AccountExitCode(_PyTraceManager *mgr,
+                                     _PyCompiledTrace *trace, size_t added);
 
 /* Compile ir, a verified trace whose root code is root and that starts at
  * word anchor of it (NULL and 0 for a kernel), under the process's stress

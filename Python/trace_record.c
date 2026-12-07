@@ -901,6 +901,11 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *i
                            _PyTracePolicy_ClassifyCompileError(), NULL);
             return;
         }
+        if (!_PyTracePolicy_AcceptCompiledRoot(interp, trace, ir)) {
+            _PyCompiledTrace_Free(trace);
+            _PyTracePolicy_OnRootUnprofitable(interp, entry);
+            return;
+        }
         _PyTrace_Install(interp, entry, &trace->base);
         return;
     }

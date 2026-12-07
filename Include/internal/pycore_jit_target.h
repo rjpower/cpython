@@ -583,6 +583,11 @@ extern void _PyTraceTarget_Constants(_PyJitCodegen *c);
  * path. */
 extern void _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace,
                                     uint32_t exit, const void *target);
+extern void _PyTraceTarget_LinkMethodExit(_PyTraceManager *mgr,
+                                          _PyCompiledTrace *trace,
+                                          uint32_t exit,
+                                          _PyCodeExec *exec,
+                                          const void *target);
 extern void _PyTraceTarget_UnlinkExit(_PyCompiledTrace *trace, uint32_t exit);
 
 /* ---- Target-agnostic traits, runtime close helpers, and code patching -- */

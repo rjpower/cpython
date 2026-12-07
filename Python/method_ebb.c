@@ -580,6 +580,20 @@ _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
     if (be->ebb != NULL && (_PyMethodJit_EbbFlags(be->ebb, v) & MJ_FACT_UNCOUNTED)) {
         return;
     }
+    const _PyJitIR *ir = be_block(be)->ir;
+    if (v < ir->nins) {
+        const _PyJitIns *vi = &ir->ins[v];
+        if (vi->op == _PyJIT_OP_obj_LoadField &&
+            vi->field == _PyJIT_FIELD_Interp_common_consts) {
+            return;
+        }
+        if (vi->op == _PyJIT_OP_trace_Const && vi->rep == _PyJIT_REP_WORD) {
+            PyValue cv = {.bits = (uint64_t)vi->imm};
+            if (!PyValue_IsObject(cv) || !_PyValue_PointerOwnsCount(cv)) {
+                return;
+            }
+        }
+    }
     int need_ip = (be->frame_phase == MJ_FRAME_LIVE);
     _PyJitRef args[1] = {v};
     _PyJitIns ins = {
@@ -948,6 +962,44 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
             break;
         default: {
             const _PyJitOpInfo *info = &_PyJit_Ops[op];
+            if (r < MJ_EBB_MAX_REFS && rep == _PyJIT_REP_WORD) {
+                uint8_t add = 0;
+                for (int ei = 0; ei < info->nensures; ei++) {
+                    if (info->ensures[ei].ncase != 0 ||
+                        info->ensures[ei].subject != _PyTRACE_FACT_RESULT) {
+                        continue;
+                    }
+                    switch (info->ensures[ei].fact) {
+                        case _PyTRACE_FACT_IMMORTAL:
+                        case _PyTRACE_FACT_TAGGED_INDEX:
+                            add |= MJ_FACT_UNCOUNTED;
+                            break;
+                        case _PyTRACE_FACT_INLINE_INT:
+                            add |= MJ_FACT_INT | MJ_FACT_NUMBER | MJ_FACT_UNCOUNTED;
+                            break;
+                        case _PyTRACE_FACT_INLINE_FLOAT:
+                            add |= MJ_FACT_FLOAT | MJ_FACT_NUMBER | MJ_FACT_UNCOUNTED;
+                            break;
+                        case _PyTRACE_FACT_EXACT:
+                            add |= MJ_FACT_OBJECT;
+                            if (info->ensures[ei].type == &PyBool_Type ||
+                                info->ensures[ei].type == &_PyNone_Type) {
+                                add |= MJ_FACT_UNCOUNTED;
+                            }
+                            break;
+                        case _PyTRACE_FACT_OBJECT:
+                        case _PyTRACE_FACT_COMPACT_ASCII:
+                            add |= MJ_FACT_OBJECT;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+                if (add != 0) {
+                    _PyMethodJit_EbbInitRef(ebb, r);
+                    ebb->flags[r] |= add;
+                }
+            }
             if (!info->pure &&
                 op != _PyJIT_OP_fb_RecordCallTarget &&
                 op != _PyJIT_OP_frame_MarkDeparture) {

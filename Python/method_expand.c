@@ -747,17 +747,82 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
     _PyJitRef dying_ref = args[1];
 
     /* Pre-store ^Deliver's args (caller, retval) into its param tpl_slots
-     * before the cold-retire guards so both cold and hot paths share them. */
+     * before the cold-retire guards so both cold and hot paths share them.
+     * When returning a local slot directly (d_arg1 == own.Dup(LoadHome(s))),
+     * move the local's owned ref directly into p1 instead of INCREF+DECREF:
+     * skip closing slot s on the hot path and clear slot s before calling
+     * _PyRop_RetireFixed on cold_bid. */
     _PyJitRef d_arg0 = wc_arg_ref(wc, be, TPL_EDGE_ARG(wc->tpl, ge, 0),
                                   wc->val_rep[TPL_PARAM(wc->tpl, db, 0)]);
     _PyJitRef d_arg1 = wc_arg_ref(wc, be, TPL_EDGE_ARG(wc->tpl, ge, 1),
                                   wc->val_rep[TPL_PARAM(wc->tpl, db, 1)]);
+    int moved_ret_slot = -1;
+    _PyJitIR *bir = be_block(be)->ir;
+    if (d_arg1 < bir->nins && bir->ins[d_arg1].op == _PyJIT_OP_own_Dup &&
+        bir->ins[d_arg1].nargs == 1) {
+        _PyJitRef src = _PyJitIR_Operands(bir, &bir->ins[d_arg1])[0];
+        if (src < d_arg1 && bir->ins[src].op == _PyJIT_OP_obj_LoadField &&
+            bir->ins[src].field == _PyJIT_FIELD_Frame_slots &&
+            bir->ins[src].nargs == 1 &&
+            _PyJitIR_Operands(bir, &bir->ins[src])[0] == be->frame &&
+            bir->ins[src].imm >= 0 && bir->ins[src].imm < c_nlocals &&
+            !skip_slot[bir->ins[src].imm]) {
+            int rslot = (int)bir->ins[src].imm;
+            int can_move = 1;
+            for (uint32_t k = (uint32_t)src + 1; k < bir->nins && can_move; k++) {
+                const _PyJitIns *ki = &bir->ins[k];
+                const _PyJitRef *ka = _PyJitIR_Operands(bir, ki);
+                if (k > (uint32_t)d_arg1) {
+                    if (ki->snap != _PyJIT_NO_SNAP) {
+                        can_move = 0;
+                        break;
+                    }
+                    for (int ai = 0; ai < ki->nargs; ai++) {
+                        if (ka[ai] == d_arg1) {
+                            can_move = 0;
+                            break;
+                        }
+                    }
+                }
+                if (_PyJitOp_IsFieldOp(ki->op) && _PyJitOp_IsStore(ki->op) &&
+                    ki->field == _PyJIT_FIELD_Frame_slots &&
+                    (ki->imm < 0 || ki->imm == rslot)) {
+                    can_move = 0;
+                }
+                else if (ki->op == _PyJIT_OP_own_Close ||
+                         _PyJitOp_IsRawMem(ki->op) ||
+                         (_PyJit_Ops[ki->op].effects &
+                          (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases |
+                           _PyJIT_EFFECT_polls | _PyJIT_EFFECT_switches_frame)) != 0) {
+                    can_move = 0;
+                }
+            }
+            if (can_move) {
+                moved_ret_slot = rslot;
+                skip_slot[rslot] = 1;
+                bir->ins[d_arg1] = (_PyJitIns){
+                    .op = _PyJIT_OP_trace_Const,
+                    .rep = _PyJIT_REP_I64,
+                    .nargs = 0,
+                    .own = _PyJIT_OWN_NONE,
+                    .keeper = _PyJIT_NO_REF,
+                    .snap = _PyJIT_NO_SNAP,
+                    .imm = 0,
+                };
+                d_arg1 = src;
+            }
+        }
+    }
     _PyMethodJit_BeStoreTpl(be, (uint16_t)p0, d_arg0);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)p1, d_arg1);
 
     /* Cold fallback: call _PyRop_RetireFixed -> ^Deliver */
     MJBlockEmit cbe;
     _PyMethodJit_BeInit(&cbe, wc->m, cold_bid, wc->w, be->frame_phase, NULL);
+    if (moved_ret_slot >= 0) {
+        _PyMethodJit_BeStoreHome(&cbe, moved_ret_slot,
+                                 _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, 0));
+    }
     _PyJitRef c_args[4] = {
         _PyMethodJit_BeThread(&cbe),
         _PyMethodJit_BeFrame(&cbe),
@@ -819,6 +884,9 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
     }
     be_debug_clear_retired_consts(be, (int)c_nlocals, (int)c_nconst,
                                   discard, skip_discard);
+    if (moved_ret_slot >= 0) {
+        be_debug_clear_retiring_slot(be, moved_ret_slot);
+    }
     for (int s = 0; s < (int)c_nlocals; s++) {
         if (skip_slot[s]) {
             continue;

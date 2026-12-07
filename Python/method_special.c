@@ -643,16 +643,23 @@ be_emit_binary_inline_publish(MJBlockEmit *be, int dst_slot,
                               int y_slot, int y_local,
                               _PyJitRef res, int32_t next_bid)
 {
+    int dst_cleared = (!x_local && dst_slot == x_slot) ||
+                      (!y_local && dst_slot == y_slot);
     _PyJitRef zword = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
-    if (!x_local) {
+    if (!x_local && x_slot != dst_slot) {
         _PyMethodJit_BeStoreHome(be, x_slot, zword);
     }
-    if (!y_local) {
+    if (!y_local && y_slot != dst_slot) {
         _PyMethodJit_BeStoreHome(be, y_slot, zword);
     }
-    _PyJitRef old_dst = _PyMethodJit_BeLoadHome(be, dst_slot);
-    _PyMethodJit_BeStoreHome(be, dst_slot, res);
-    _PyMethodJit_BeClose(be, old_dst);
+    if (dst_cleared) {
+        _PyMethodJit_BeStoreHome(be, dst_slot, res);
+    }
+    else {
+        _PyJitRef old_dst = _PyMethodJit_BeLoadHome(be, dst_slot);
+        _PyMethodJit_BeStoreHome(be, dst_slot, res);
+        _PyMethodJit_BeClose(be, old_dst);
+    }
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = next_bid;
 }

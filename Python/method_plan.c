@@ -53,6 +53,16 @@ _PyMethodPlan_SpecialHandler(uint16_t handler)
             return MJ_SPECIAL_ADD_GENERIC;
         case ROP_HANDLER_GetAttr_PointerSlot:
             return MJ_SPECIAL_GETATTR_POINTER_SLOT;
+        case ROP_HANDLER_ForIter_Gen:
+            return MJ_SPECIAL_FOR_ITER_GEN;
+        case ROP_HANDLER_Send_Gen:
+            return MJ_SPECIAL_SEND_GEN;
+        case ROP_HANDLER_Yield_Ordinary:
+        case ROP_HANDLER_YieldFrom_Delegated:
+            return MJ_SPECIAL_YIELD;
+        case ROP_HANDLER_Return_Generator:
+        case ROP_HANDLER_Return_GeneratorEmpty:
+            return MJ_SPECIAL_RETURN_GENERATOR;
         default:
             return MJ_SPECIAL_NONE;
     }
@@ -314,9 +324,16 @@ _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
         case MJ_SPECIAL_RESUME_POLL:
             return w + 1 < m->nwords;
         case MJ_SPECIAL_CALL_POLY_EXACT:
-        case MJ_SPECIAL_GETATTR_POINTER_SLOT: {
+        case MJ_SPECIAL_GETATTR_POINTER_SLOT:
+        case MJ_SPECIAL_RETURN_GENERATOR: {
             uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
             return wlen > 0 && w + wlen <= m->nwords;
+        }
+        case MJ_SPECIAL_FOR_ITER_GEN:
+        case MJ_SPECIAL_SEND_GEN:
+        case MJ_SPECIAL_YIELD: {
+            uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+            return wlen == 1 && w + 1 < m->nwords;
         }
         case MJ_SPECIAL_UNPACK_TUPLE:
         case MJ_SPECIAL_UNPACK_LIST: {

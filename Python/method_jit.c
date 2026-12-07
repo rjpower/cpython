@@ -874,6 +874,19 @@ mj_dump_term(const PyInterpreterState *interp, const MJBlock *b)
                          (unsigned)b->mat->tpl_base, (unsigned)b->mat->tpl_count,
                          (unsigned)b->mat->flags);
             break;
+        case MJ_TERM_GEN_SUSPEND:
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
+                         "gen_suspend(w%u val=%R slot=%u state=%u)",
+                         b->helper_word, (unsigned)b->helper_child,
+                         (unsigned)(b->raise_entry & 0xFFFFu),
+                         (unsigned)(b->raise_entry >> 16));
+            break;
+        case MJ_TERM_GEN_RETURN:
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
+                         "gen_return(w%u val=%R empty=%u)",
+                         b->helper_word, (unsigned)b->helper_child,
+                         (unsigned)b->disp_entry_zero);
+            break;
         case MJ_TERM_EXIT_INTERPRET:
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "exit_interpret(w%u)", b->exit_word);
@@ -1195,6 +1208,16 @@ _PyMethodJit_Verify(const MJMethod *m)
                                 bi, (unsigned)b->mat->tpl_base,
                                 (unsigned)b->mat->tpl_base + b->mat->tpl_count,
                                 m->max_tpl_slots);
+                break;
+            case MJ_TERM_GEN_SUSPEND:
+            case MJ_TERM_GEN_RETURN:
+                MJ_VERIFY_CHECK(b->helper_word < m->nwords,
+                                "B%u GEN term helper_word=%u >= nwords=%u",
+                                bi, b->helper_word, m->nwords);
+                MJ_VERIFY_CHECK(b->helper_child < nins &&
+                                b->ir->ins[b->helper_child].rep == _PyJIT_REP_WORD,
+                                "B%u GEN term val=%%%u invalid or non-WORD",
+                                bi, (unsigned)b->helper_child);
                 break;
             case MJ_TERM_EXIT_INTERPRET:
             case MJ_TERM_EXIT_MISS:

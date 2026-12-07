@@ -82,6 +82,12 @@ extern PyObject *_PyMethodJit_AllocInit(PyThreadState *tstate,
                                         struct _PyInterpreterFrame *frame,
                                         PyTypeObject *tp,
                                         const _PyIRWord *head);
+extern struct _PyInterpreterFrame *_PyMethodJit_SuspendGenerator(
+    PyThreadState *tstate, struct _PyInterpreterFrame *frame,
+    _PyInstr *next_pc, uint64_t val_word, uint64_t packed_slot_state);
+extern struct _PyInterpreterFrame *_PyMethodJit_GenReturn(
+    PyThreadState *tstate, struct _PyInterpreterFrame *dying,
+    uint64_t val_word, int64_t empty);
 
 #endif  /* _PY_JIT_SUPPORTED */
 

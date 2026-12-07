@@ -193,6 +193,8 @@ extend_term_uses(_PyJitCodegen *c, const MJBlock *b, const MJCarry *carries,
             extend_use(c, nins, b->helper_count);
             break;
         case MJ_TERM_ALLOC_INIT:
+        case MJ_TERM_GEN_SUSPEND:
+        case MJ_TERM_GEN_RETURN:
             extend_use(c, nins, b->helper_child);
             break;
         case MJ_TERM_EXIT_DISPATCH:
@@ -1605,7 +1607,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                         nxt = cb->succ[1];
                     }
                 }
-                else if ((cb->term == MJ_TERM_CASES && cb->ncases > 0 ||
+                else if (((cb->term == MJ_TERM_CASES && cb->ncases > 0) ||
                           cb->term == MJ_TERM_ALLOC_INIT) &&
                          cb->succ[0] >= 0 && !m->blocks[cb->succ[0]].is_cold && !placed[cb->succ[0]]) {
                     nxt = cb->succ[0];
@@ -2083,7 +2085,8 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
             }
         }
         if (b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_SPEND_ARGS ||
-            b->term == MJ_TERM_ALLOC_INIT || b->term == MJ_TERM_MATERIALIZE) {
+            b->term == MJ_TERM_ALLOC_INIT || b->term == MJ_TERM_MATERIALIZE ||
+            b->term == MJ_TERM_GEN_SUSPEND || b->term == MJ_TERM_GEN_RETURN) {
             has_any_call = 1;
         }
         if (b->term == MJ_TERM_CASES) {

@@ -2427,6 +2427,149 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_native_generator_lowering(self):
+        # Verify native Method-JIT lowering for ForIter.Gen, Send.Gen,
+        # Yield.Ordinary, YieldFrom.Delegated, Return.GeneratorEmpty, and
+        # Return.Generator: exact yield/send/throw/close/StopIteration,
+        # finalizers on return, tracing, and GC/refcount balance.
+        out = run_m8("""
+            import gc
+            import sys
+            import weakref
+            import _testinternalcapi as capi
+
+            finalized = []
+
+            class Tracked:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    finalized.append(self.tag)
+
+            def producer(n):
+                t = Tracked(n)
+                total = 0
+                for i in range(n):
+                    got = yield i + 10
+                    if got is not None:
+                        total += got
+                return total + t.tag
+
+            def delegator(n):
+                res = yield from producer(n)
+                return res * 2
+
+            def consume_for(n):
+                s = 0
+                for x in producer(n):
+                    s += x
+                return s
+
+            def consume_deleg(n):
+                g = delegator(n)
+                out = []
+                val = None
+                while True:
+                    try:
+                        out.append(g.send(val))
+                        val = out[-1]
+                    except StopIteration as exc:
+                        return out, exc.value
+
+            capi.set_jit_warmup(32)
+            for _ in range(80):
+                assert consume_for(4) == 46
+                out, ret = consume_deleg(3)
+                assert out == [10, 11, 12]
+                assert ret == (10 + 11 + 12 + 3) * 2
+
+            # Verify all hot generator ops compiled natively (not gap).
+            u_prod = capi.jit_unit(producer.__code__)
+            u_deleg = capi.jit_unit(delegator.__code__)
+            u_cons = capi.jit_unit(consume_for.__code__)
+            assert u_prod and u_deleg and u_cons
+            prod_plans = dict(u_prod["plans"].values())
+            deleg_plans = dict(u_deleg["plans"].values())
+            cons_plans = dict(u_cons["plans"].values())
+            assert prod_plans.get("Yield.Ordinary") == "compiled", prod_plans
+            assert (prod_plans.get("Return.GeneratorEmpty") == "compiled" or
+                    prod_plans.get("Return.Generator") == "compiled"), prod_plans
+            assert deleg_plans.get("Send.Gen") == "compiled", deleg_plans
+            assert deleg_plans.get("YieldFrom.Delegated") == "compiled", deleg_plans
+            assert cons_plans.get("ForIter.Gen") == "compiled", cons_plans
+
+            # Non-None send to just-started generator -> TypeError
+            g0 = producer(2)
+            try:
+                g0.send(1)
+                assert False
+            except TypeError:
+                pass
+
+            # throw() caught and uncaught through compiled delegator
+            def catching_gen():
+                try:
+                    yield 1
+                    yield 2
+                except ValueError as e:
+                    yield f"caught:{e}"
+                return "ok"
+
+            def deleg_catch():
+                return (yield from catching_gen())
+
+            for _ in range(40):
+                gc_inst = deleg_catch()
+                assert next(gc_inst) == 1
+                assert gc_inst.throw(ValueError("boom")) == "caught:boom"
+                try:
+                    next(gc_inst)
+                    assert False
+                except StopIteration as exc:
+                    assert exc.value == "ok"
+
+            # close() runs finally block
+            closed_log = []
+            def with_finally():
+                try:
+                    yield 1
+                    yield 2
+                finally:
+                    closed_log.append("closed")
+
+            for _ in range(40):
+                gf = with_finally()
+                assert next(gf) == 1
+                gf.close()
+            assert len(closed_log) == 40
+
+            # sys.settrace observes compiled generator lines/returns
+            events = []
+            def tracer(frame, event, arg):
+                if frame.f_code.co_name == "producer":
+                    events.append(event)
+                return tracer
+            sys.settrace(tracer)
+            try:
+                assert consume_for(2) == 21
+            finally:
+                sys.settrace(None)
+            assert "call" in events and "return" in events, events
+
+            # Finalizers ran when generator frames cleared and no leaks
+            refs = []
+            for _ in range(20):
+                g = producer(2)
+                refs.append(weakref.ref(g))
+                assert list(g) == [10, 11]
+                del g
+            gc.collect()
+            assert all(r() is None for r in refs)
+            assert len(finalized) >= 20
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

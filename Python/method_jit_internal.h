@@ -38,6 +38,10 @@ typedef enum {
     MJ_SPECIAL_BINARY_GENERIC,
     MJ_SPECIAL_ADD_GENERIC,
     MJ_SPECIAL_GETATTR_POINTER_SLOT,
+    MJ_SPECIAL_FOR_ITER_GEN,
+    MJ_SPECIAL_SEND_GEN,
+    MJ_SPECIAL_YIELD,
+    MJ_SPECIAL_RETURN_GENERATOR,
 } MJSpecialHandler;
 
 /* Frame lifecycle phase inside an MJBlockEmit. */
@@ -96,6 +100,8 @@ typedef enum {
     MJ_TERM_SPEND_ARGS,      // _PyMethodJit_SpendArgs(...) -> succ[0]
     MJ_TERM_ALLOC_INIT,      // _PyMethodJit_AllocInit(...) -> ok succ[0][payload_slot[0]] | err succ[1]
     MJ_TERM_MATERIALIZE,     // _PyMethodJit_MaterializeInlined(...) -> tail interpret/miss/raise
+    MJ_TERM_GEN_SUSPEND,     // _PyMethodJit_SuspendGenerator(...) -> direct dispatch to consumer
+    MJ_TERM_GEN_RETURN,      // _PyMethodJit_GenReturn(...) -> direct dispatch or process_error
     MJ_TERM_EXIT_INTERPRET,  // tail-call _PyEval_JitInterpret at word
     MJ_TERM_EXIT_MISS,       // tail-call _PyEval_JitMiss at word
     MJ_TERM_EXIT_RAISE,      // tail-call _PyEval_JitProcessError(origin, entry)

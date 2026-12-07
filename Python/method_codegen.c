@@ -23,7 +23,7 @@
 #include "method_jit_internal.h"
 
 #define MJ_MAX_FRAME 65536
-#define MJ_MAX_CARRY 2
+#define MJ_MAX_CARRY 6
 
 /* Per-block allocation results computed in Pass 1 and consumed in Pass 2 */
 typedef struct {
@@ -324,6 +324,33 @@ emit_cases_payload(_PyJitCodegen *c, const MJBlock *b, int ci,
                                  cls, o->width, o->is_signed, 0);
 }
 
+static int
+mj_call_may_clobber_pinned(uint16_t op)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+        info->binds_args || info->dead_frame ||
+        (info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_releases |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame)) != 0) {
+        return 1;
+    }
+    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
+           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
+}
+
+static int
+mj_op_can_reload_pinned(const _PyJitIns *ins)
+{
+    if (ins->op == _PyJIT_OP_own_Close ||
+        ins->op == _PyJIT_OP_frame_DrainFinalizers) {
+        return 1;
+    }
+    return _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
+           mj_call_may_clobber_pinned(ins->op);
+}
+
 /* Generic multi-way C call terminator (1..3 cases), sharing the same
  * _PyJitCodegen_Call / _PyTraceTarget_Test contract as trace_backend.c. */
 static void
@@ -372,6 +399,9 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
         }
     }
     _PyJitCodegen_EmitHonestyLeave(c, info);
+    if (m->npinned_locals > 0 && mj_call_may_clobber_pinned(b->u.cases.call_op)) {
+        _PyMethodTarget_ReloadPinnedLocals(c, m);
+    }
 
     /* Drain pending finalizers ONCE right after the C call when results live
      * only in integer return registers or stack memory (preserving return
@@ -580,6 +610,11 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
             int prev_ncolds = c->ncolds;
             if (!_PyMethodTarget_LowerOp(c, m, (_PyJitRef)k, tramps, close_ip)) {
                 _PyJitCodegen_Lower(c, (_PyJitRef)k);
+                if (m->npinned_locals > 0 &&
+                    _PyJit_Ops[ir->ins[k].op].lowering == _PyJIT_LOWER_CALL &&
+                    mj_call_may_clobber_pinned(ir->ins[k].op)) {
+                    _PyMethodTarget_ReloadPinnedLocals(c, m);
+                }
             }
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
                 c->colds[ci].ip_word = close_ip;
@@ -3029,13 +3064,20 @@ mj_mark_dead_tpl_stores(MJEmitCtx *ec, uint32_t bi)
 }
 
 static int
-mj_carry_dst_ok(const _PyJitIR *ir, const BlockAlloc *ba, uint16_t load_ins,
-                int pin_tstate, int pin_frame)
+mj_carry_dst_ok(const MJMethod *m, const _PyJitIR *ir, const BlockAlloc *ba,
+                uint16_t load_ins, int pin_tstate, int pin_frame)
 {
     _PyJitLoc dst = ba->loc[load_ins];
     int ok = (dst.where == _PyJIT_LOC_GPR &&
               dst.reg != pin_tstate && dst.reg != pin_frame) ||
              dst.where == _PyJIT_LOC_FPR;
+    if (ok && dst.where == _PyJIT_LOC_GPR) {
+        for (int p = 0; p < m->npinned_locals; p++) {
+            if (dst.reg == m->pinned_reg[p]) {
+                return 0;
+            }
+        }
+    }
     for (uint16_t m_ins = 0; ok && m_ins < load_ins; m_ins++) {
         if (ir->ins[m_ins].op == _PyJIT_OP_val_AsObject &&
             _PyJitLoc_Equal(ba->loc[m_ins], dst)) {
@@ -3043,6 +3085,305 @@ mj_carry_dst_ok(const _PyJitIR *ir, const BlockAlloc *ba, uint16_t load_ins,
         }
     }
     return ok;
+}
+
+/* Select up to MJ_MAX_PINNED_LOCALS hot read-only parameters to pin in
+ * callee-saved GPRs across the entire compiled method. */
+static void
+mj_select_pinned_locals(MJEmitCtx *ec)
+{
+    MJMethod *m = ec->m;
+    m->npinned_locals = 0;
+    PyCodeObject *co = m->code;
+    if (!(co->co_flags & CO_OPTIMIZED)) {
+        return;
+    }
+    int nparams = co->co_argcount + co->co_kwonlyargcount +
+                  ((co->co_flags & CO_VARARGS) ? 1 : 0) +
+                  ((co->co_flags & CO_VARKEYWORDS) ? 1 : 0);
+    if (nparams > co->co_nlocalsplus) {
+        nparams = co->co_nlocalsplus;
+    }
+    if (nparams > 64) {
+        nparams = 64;
+    }
+    if (nparams <= 0) {
+        return;
+    }
+
+    uint64_t candidate = 0;
+    for (int s = 0; s < nparams; s++) {
+        if (_PyLocals_GetKind(co->co_localspluskinds, s) == CO_FAST_LOCAL) {
+            candidate |= (1ULL << s);
+        }
+    }
+    if (candidate == 0) {
+        return;
+    }
+
+    /* Reject any parameter slot that can be written, cleared, moved, or
+     * consumed by any IR word in the method. */
+    const _PyIRWord *words = m->words;
+    for (uint32_t u = 0; u < m->nwords && candidate != 0; ) {
+        _PyIRWord word = words[u];
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
+        int handler = m->winfo[u].handler;
+        const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+        uint16_t fields[4] = {
+            (uint16_t)IR_A(word), (uint16_t)IR_B(word),
+            (uint16_t)IR_C(word), (uint16_t)IR_D(word),
+        };
+        for (int f = 0; f < 4; f++) {
+            uint8_t r = fmt->roles[f];
+            if (r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT ||
+                r == _PyIR_ROLE_LOCAL_CLEAR || r == _PyIR_ROLE_LOCAL_MOVE) {
+                if (fields[f] < nparams) {
+                    candidate &= ~(1ULL << fields[f]);
+                }
+            }
+            else if (r == _PyIR_ROLE_GROUP) {
+                for (int p = 0; p < (int)fmt->group; p++) {
+                    int s = fields[f] + p;
+                    if (s < nparams) {
+                        candidate &= ~(1ULL << s);
+                    }
+                }
+            }
+            else if (r >= _PyIR_ROLE_SRC) {
+                int preserved = 1;
+                for (uint32_t e = 0; e < 3; e++) {
+                    if (!(fmt->normal & (1u << e))) {
+                        continue;
+                    }
+                    uint32_t st = (fmt->edges >> (2u * (_PyIR_HOMES * e + (uint32_t)f))) & 3u;
+                    if (st != _PyIR_HOME_PRESERVE) {
+                        preserved = 0;
+                        break;
+                    }
+                }
+                if (!preserved && fields[f] < nparams) {
+                    candidate &= ~(1ULL << fields[f]);
+                }
+            }
+        }
+        if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+            int nspans = _PyIR_SpanCountFields(fmt);
+            for (int k = 0; k < nspans; k++) {
+                int first = 0, is_src = 1;
+                int cnt = _PyIR_SpanBounds(&words[u], handler, k, &first, &is_src);
+                if (!is_src) {
+                    for (int j = 0; j < cnt; j++) {
+                        int s = _PyIR_SpanElement(&words[u], handler, first + j);
+                        if (s < nparams) {
+                            candidate &= ~(1ULL << s);
+                        }
+                    }
+                }
+            }
+        }
+        u += wlen ? wlen : 1;
+    }
+    if (candidate == 0) {
+        return;
+    }
+
+    /* Identify hot blocks inside natural loops (targets of back-edges in
+     * ec->order) so tight-loop parameter loads are weighted appropriately. */
+    uint8_t *in_loop = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks);
+    uint32_t *order_pos = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks * sizeof(uint32_t));
+    if (in_loop != NULL && order_pos != NULL) {
+        memset(in_loop, 0, (size_t)m->nblocks);
+        for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+            order_pos[bi] = UINT32_MAX;
+        }
+        for (uint32_t oi = 0; oi < ec->nhot; oi++) {
+            order_pos[ec->order[oi]] = oi;
+        }
+        for (uint32_t oi = 0; oi < ec->nhot; oi++) {
+            uint32_t bi = ec->order[oi];
+            int32_t succs[MJ_MAX_CASES];
+            int ns = 0;
+            mj_block_succs(&m->blocks[bi], succs, &ns);
+            for (int i = 0; i < ns; i++) {
+                uint32_t s = (uint32_t)succs[i];
+                if (order_pos[s] <= oi) {
+                    for (uint32_t lo = order_pos[s]; lo <= oi; lo++) {
+                        in_loop[ec->order[lo]] = 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Verify lowered IR has no pre-departure stores or address-of on candidate
+     * slots, and count hot-block loads vs hot clobbering calls. */
+    uint32_t hot_loads[64] = {0};
+    uint32_t hot_blocks[64] = {0};
+    uint32_t loop_loads[64] = {0};
+    uint32_t hot_clobbers = 0;
+    for (uint32_t bi = 0; bi < m->nblocks && candidate != 0; bi++) {
+        if (!ec->reachable[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        uint32_t wt = (in_loop != NULL && in_loop[bi]) ? 4u : 1u;
+        int is_cold_retire = (b->is_cold && b->term == MJ_TERM_CASES &&
+                              b->u.cases.call_op == _PyJIT_OP_own_RetireFixed);
+        int seen_depart = 0;
+        uint64_t seen_in_blk = 0;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_frame_MarkDeparture) {
+                seen_depart = 1;
+                continue;
+            }
+            if (ins->op == _PyJIT_OP_obj_AddressAt &&
+                ins->field == _PyJIT_FIELD_Frame_slots) {
+                if (ins->imm >= 0 && ins->imm < nparams) {
+                    candidate &= ~(1ULL << ins->imm);
+                }
+                else {
+                    candidate = 0;
+                }
+                continue;
+            }
+            if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
+                ins->field == _PyJIT_FIELD_Frame_slots) {
+                const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+                if (ins->nargs >= 1 && a[0] < ir->nins &&
+                    ir->ins[a[0]].op == _PyJIT_OP_trace_Frame) {
+                    if (ins->nargs != 2 || ins->imm < 0) {
+                        candidate = 0;
+                    }
+                    else if (!seen_depart && !is_cold_retire && ins->imm < nparams) {
+                        candidate &= ~(1ULL << ins->imm);
+                    }
+                }
+                continue;
+            }
+            if (b->is_cold) {
+                continue;
+            }
+            int slot = -1;
+            if (!seen_depart && mj_is_cur_frame_slot_load(ir, ins, &slot) &&
+                slot < nparams && (candidate & (1ULL << slot))) {
+                hot_loads[slot] += wt;
+                if (wt > 1u) {
+                    loop_loads[slot]++;
+                }
+                seen_in_blk |= (1ULL << slot);
+            }
+            if (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
+                mj_call_may_clobber_pinned(ins->op)) {
+                hot_clobbers += wt;
+            }
+        }
+        if (!b->is_cold) {
+            if (b->term == MJ_TERM_CASES &&
+                mj_call_may_clobber_pinned(b->u.cases.call_op)) {
+                hot_clobbers += wt;
+            }
+            else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
+                hot_clobbers += wt;
+            }
+            for (int s = 0; s < nparams; s++) {
+                if (seen_in_blk & (1ULL << s)) {
+                    hot_blocks[s]++;
+                }
+            }
+        }
+    }
+
+    uint64_t picked = 0;
+    for (int p = 0; p < MJ_MAX_PINNED_LOCALS; p++) {
+        int reg = _PyMethodTarget_PinLocalReg(p);
+        if (reg < 0) {
+            break;
+        }
+        int best = -1;
+        uint32_t best_loads = 0;
+        for (int s = 0; s < nparams; s++) {
+            if (!(candidate & (1ULL << s)) || (picked & (1ULL << s))) {
+                continue;
+            }
+            uint32_t min_blocks = loop_loads[s] > 0 ? 1u : 2u;
+            if (hot_loads[s] < 3 || hot_blocks[s] < min_blocks ||
+                hot_loads[s] <= hot_clobbers + 1) {
+                continue;
+            }
+            if (hot_loads[s] > best_loads) {
+                best = s;
+                best_loads = hot_loads[s];
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        picked |= (1ULL << best);
+        m->pinned_slot[m->npinned_locals] = (uint16_t)best;
+        m->pinned_reg[m->npinned_locals] = (uint8_t)reg;
+        m->npinned_locals++;
+    }
+}
+
+/* Rebind eligible Frame.slots[pinned_slot] loads in block ba directly to the
+ * pinned callee-saved register, skipping the memory load and cancelling any
+ * allocator hold on that load. */
+static void
+mj_bind_pinned_locals(MJMethod *m, const _PyJitIR *ir, BlockAlloc *ba)
+{
+    if (m->npinned_locals == 0 || ir->nins == 0) {
+        return;
+    }
+    uint32_t written_mask = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        int slot = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &slot)) {
+            for (int p = 0; p < m->npinned_locals; p++) {
+                if (slot == m->pinned_slot[p]) {
+                    written_mask |= (1u << p);
+                }
+            }
+            continue;
+        }
+        if (!mj_is_cur_frame_slot_load(ir, ins, &slot)) {
+            continue;
+        }
+        int pin = -1;
+        for (int p = 0; p < m->npinned_locals; p++) {
+            if (slot == m->pinned_slot[p] && !(written_mask & (1u << p))) {
+                pin = p;
+                break;
+            }
+        }
+        if (pin < 0) {
+            continue;
+        }
+        uint32_t stop = ba->end[k] < ir->nins ? ba->end[k] : ir->nins;
+        int safe = 1;
+        for (uint32_t j = k + 1; j < stop; j++) {
+            if (mj_op_can_reload_pinned(&ir->ins[j])) {
+                safe = 0;
+                break;
+            }
+        }
+        if (!safe) {
+            continue;
+        }
+        uint8_t *sk = mj_ensure_skip(&m->zone, ba, ir->nins);
+        if (sk == NULL) {
+            return;
+        }
+        sk[k] = 1;
+        ba->loc[k] = _PyJitLoc_Reg(_PyTRACE_GPR, m->pinned_reg[pin]);
+        for (uint32_t hi = 0; hi < ba->nholds; hi++) {
+            if (ba->holds[hi].value == (_PyJitRef)k) {
+                ba->holds[hi].reg = -1;
+            }
+        }
+    }
 }
 
 static void
@@ -3065,7 +3406,7 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
             continue;
         }
         if (cy->pred_case >= 0) {
-            if (mj_carry_dst_ok(ir, &ec->ballocs[bi], cy->load_ins[0],
+            if (mj_carry_dst_ok(m, ir, &ec->ballocs[bi], cy->load_ins[0],
                                 pin_tstate, pin_frame)) {
                 uint8_t *sk = mj_ensure_skip(&m->zone, &ec->ballocs[bi], ir->nins);
                 if (sk != NULL) {
@@ -3083,7 +3424,7 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
             int src_ok = (src.where == _PyJIT_LOC_GPR ||
                           src.where == _PyJIT_LOC_FPR ||
                           src.where == _PyJIT_LOC_CONST);
-            if (!src_ok || !mj_carry_dst_ok(ir, &ec->ballocs[bi], cy->load_ins[j],
+            if (!src_ok || !mj_carry_dst_ok(m, ir, &ec->ballocs[bi], cy->load_ins[j],
                                             pin_tstate, pin_frame)) {
                 continue;
             }
@@ -3142,6 +3483,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
 
     int pin_tstate = _PyJitTarget_PinnedThreadReg();
     int pin_frame = _PyJitTarget_PinnedFrameReg();
+    mj_select_pinned_locals(ec);
     _PyJitCodegen *c = &ec->c;
     c->a.zone = &m->zone;
     c->a.msg = ec->msg;
@@ -3152,6 +3494,9 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     c->fuse_want = _PyJIT_NO_REF;
     c->fused_value = _PyJIT_NO_REF;
     c->reserved_gprs = (1u << pin_tstate) | (1u << pin_frame);
+    for (int p = 0; p < m->npinned_locals; p++) {
+        c->reserved_gprs |= (1u << m->pinned_reg[p]);
+    }
     c->pinned_thread = (uint8_t)(pin_tstate + 1);
     c->pinned_frame = (uint8_t)(pin_frame + 1);
 
@@ -3222,6 +3567,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
         ba->holds = c->holds;
         ba->nholds = c->nholds;
         ba->nspills = c->nspills;
+        mj_bind_pinned_locals(m, ir, ba);
         if (c->nspills > ec->max_spills) {
             ec->max_spills = c->nspills;
         }
@@ -3344,7 +3690,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
         .tramp_drain_preserve = _PyJitAsm_Label(&c->a),
     };
 
-    int needs_prologue = _PyMethodTarget_NeedsSharedPrologue(c);
+    int needs_prologue = _PyMethodTarget_NeedsSharedPrologue(c, m);
     int w0_inline = (ec->w0_entry_block >= 0 && ec->nhot > 0 &&
                      ec->order[0] == (uint32_t)ec->w0_entry_block);
     int inline_rest_prologues = _PyMethodTarget_CanInlineRestPrologues(c, ec->above);
@@ -3353,10 +3699,10 @@ mj_emit_code_streams(MJEmitCtx *ec)
      * not lowered/hot). */
     int shared_prologue_emitted = 0;
     if (w0_inline) {
-        ec->entry_off[0] = _PyMethodTarget_EmitW0InlineEntry(c, needs_prologue);
+        ec->entry_off[0] = _PyMethodTarget_EmitW0InlineEntry(c, m, needs_prologue);
     }
     else if (needs_prologue) {
-        _PyMethodTarget_EmitSharedPrologue(c, tramps.shared_prologue);
+        _PyMethodTarget_EmitSharedPrologue(c, m, tramps.shared_prologue);
         shared_prologue_emitted = 1;
     }
 
@@ -3429,7 +3775,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
     /* 4. Deferred cold closes */
     bind_block_emit(c, NULL, NULL);
     if (!c->a.failed && c->ncolds > 0) {
-        _PyMethodTarget_EmitColdCloses(c);
+        _PyMethodTarget_EmitColdCloses(c, m);
     }
 
     /* 5. Per-word cold divert stubs and merged-word gate propagation */
@@ -3459,7 +3805,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
 
     /* 7. Shared exit trampolines */
     if (!c->a.failed) {
-        _PyMethodTarget_EmitTrampolines(c, &tramps, ec->above, !hot_dispatched);
+        _PyMethodTarget_EmitTrampolines(c, m, &tramps, ec->above, !hot_dispatched);
     }
 
     /* 8. Remaining (cold) external entry stubs */

@@ -343,6 +343,12 @@ typedef struct {
     uint8_t *discard_may_write;
     int8_t local_may_write_done;
 
+    /* Read-only hot parameters pinned in callee-saved registers across blocks */
+#define MJ_MAX_PINNED_LOCALS 2
+    int npinned_locals;
+    uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
+    uint8_t pinned_reg[MJ_MAX_PINNED_LOCALS];
+
     int failed;
 } MJMethod;
 
@@ -547,12 +553,18 @@ typedef struct {
 } MJSiteEmit;
 
 extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);
-extern int _PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c);
+extern int _PyMethodTarget_PinLocalReg(int pin_idx);
+extern void _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c,
+                                               const MJMethod *m);
+extern int _PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c,
+                                               const MJMethod *m);
 extern int _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c,
                                                   uint32_t above);
 extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c,
+                                                  const MJMethod *m,
                                                   int needs_prologue);
-extern void _PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c, int label);
+extern void _PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c,
+                                               const MJMethod *m, int label);
 extern void _PyMethodTarget_BeginCold(_PyJitCodegen *c, int needs_prologue);
 extern void _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c);
 extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
@@ -569,7 +581,7 @@ extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                            int32_t next_bid, int inline_hot_dispatch,
                                            MJSiteEmit *site_emits);
 extern void _PyMethodTarget_FiniSharedDealloc(void);
-extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c);
+extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m);
 extern void _PyMethodTarget_EmitDispatchTrampoline(_PyJitCodegen *c,
                                                    const MJTrampolines *tramps);
 extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, uint32_t word,
@@ -578,6 +590,7 @@ extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m
                                              uint32_t site_idx, MJSiteEmit *se,
                                              MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c,
+                                            const MJMethod *m,
                                             const MJTrampolines *tramps,
                                             uint32_t above, int emit_dispatch);
 extern void _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,

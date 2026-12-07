@@ -87,9 +87,31 @@ _PyMethodTarget_MinHelperOutBytes(void)
 }
 
 int
-_PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c)
+_PyMethodTarget_PinLocalReg(int pin_idx)
 {
-    return c->frame_size != 0 || c->npushes != 0 ||
+    static const int regs[MJ_MAX_PINNED_LOCALS] = { R15, R14 };
+    if (pin_idx < 0 || pin_idx >= MJ_MAX_PINNED_LOCALS) {
+        return -1;
+    }
+    assert(_PyTraceTarget_CAbi.preserved[_PyTRACE_GPR] & BIT(regs[pin_idx]));
+    assert(_PyTraceTarget_Regs[_PyTRACE_GPR].allocatable & BIT(regs[pin_idx]));
+    return regs[pin_idx];
+}
+
+void
+_PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c, const MJMethod *m)
+{
+    for (int i = 0; i < m->npinned_locals; i++) {
+        int32_t disp = (int32_t)offsetof(_PyInterpreterFrame, slots) +
+                       8 * (int32_t)m->pinned_slot[i];
+        x64_load(&c->a, m->pinned_reg[i], MJ_PIN_FRAME, NO_INDEX, 1, disp, 8, 0);
+    }
+}
+
+int
+_PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c, const MJMethod *m)
+{
+    return c->frame_size != 0 || c->npushes != 0 || m->npinned_locals != 0 ||
            TAIL_ARG(0) != MJ_PIN_TSTATE || TAIL_ARG(1) != MJ_PIN_FRAME;
 }
 
@@ -144,7 +166,7 @@ mov_word_idx(_PyJitAsm *a, int dst, uint32_t w)
 /* ---- Method prologue, gates, template slot store & drain check --------- */
 
 static void
-emit_prologue_body(_PyJitCodegen *c)
+emit_prologue_body(_PyJitCodegen *c, const MJMethod *m)
 {
     /* RBP stays reserved to keep the caller's frame-pointer chain intact. */
     assert(!(_PyTraceTarget_Regs[_PyTRACE_GPR].allocatable & BIT(RBP)));
@@ -154,6 +176,7 @@ emit_prologue_body(_PyJitCodegen *c)
                            c->npushes, 1, 0);
     x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
     x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
+    _PyMethodTarget_ReloadPinnedLocals(c, m);
 }
 
 static inline void
@@ -170,13 +193,14 @@ emit_mj_epilogue_cfi_restore(_PyJitCodegen *c)
 }
 
 uint32_t
-_PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, int needs_prologue)
+_PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, const MJMethod *m,
+                                  int needs_prologue)
 {
     uint32_t off = c->a.len;
     x64_endbr64(&c->a);
     uint32_t after_endbr = c->a.len;
     if (needs_prologue) {
-        emit_prologue_body(c);
+        emit_prologue_body(c, m);
     }
     /* Ensure >= 5 bytes after endbr64 before B0's label so diverting w0
      * (patching 5-byte jmp after endbr64) never overlaps B0. */
@@ -194,10 +218,11 @@ _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, int needs_prologue)
 }
 
 void
-_PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c, int label)
+_PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c, const MJMethod *m,
+                                   int label)
 {
     _PyJitAsm_Bind(&c->a, label);
-    emit_prologue_body(c);
+    emit_prologue_body(c, m);
     /* jmp rax: enters L_body_w loaded by L_entry_w */
     x64_jmp_reg(&c->a, RAX);
 }
@@ -449,7 +474,7 @@ emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
 }
 
 void
-_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
+_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m)
 {
     if (c->ncolds == 0) {
         return;
@@ -475,6 +500,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
                 mov_word_idx(&c->a, R11, (uint32_t)pw);
             }
             x64_call_abs(&c->a, global_fn[cc->nodrain != 0][pw >= 0]);
+            _PyMethodTarget_ReloadPinnedLocals(c, m);
             x64_jmp(&c->a, cc->back);
         }
         return;
@@ -514,6 +540,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
             mov_word_idx(&c->a, R11, (uint32_t)pw);
         }
         x64_call_rel32_label(&c->a, *target_lbl);
+        _PyMethodTarget_ReloadPinnedLocals(c, m);
         x64_jmp(&c->a, cc->back);
     }
     if (shared_drain >= 0 && !c->a.failed) {
@@ -689,7 +716,8 @@ emit_tramp_raise(_PyJitCodegen *c, const MJTrampolines *tramps)
 }
 
 static void
-emit_tramp_drain(_PyJitCodegen *c, int label, uint32_t above, int preserve_ret)
+emit_tramp_drain(_PyJitCodegen *c, const MJMethod *m, int label, uint32_t above,
+                 int preserve_ret)
 {
     /* Entered via intra-unit `call`, so RSP is 8 bytes lower than body frame. */
     uint32_t cfa_on_call = above + c->frame_size + 8;
@@ -716,6 +744,7 @@ emit_tramp_drain(_PyJitCodegen *c, int label, uint32_t above, int preserve_ret)
                            &DRAIN_SIG, &arg, NULL, &layout) < 0) {
         return;
     }
+    _PyMethodTarget_ReloadPinnedLocals(c, m);
     if (preserve_ret) {
         x64_load(&c->a, RAX, RSP, NO_INDEX, 1, (int32_t)drain_out, 8, 0);
         x64_load(&c->a, RDX, RSP, NO_INDEX, 1, (int32_t)(drain_out + 8), 8, 0);
@@ -791,6 +820,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SpendArgs,
                                        &SPEND_ARGS_SIG, args, NULL, &layout);
+            _PyMethodTarget_ReloadPinnedLocals(c, m);
             if (b->succ[0] != next_bid) {
                 x64_jmp(&c->a, m->blocks[b->succ[0]].label);
             }
@@ -806,6 +836,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_AllocInit,
                                        &ALLOC_INIT_SIG, args, NULL, &layout);
+            _PyMethodTarget_ReloadPinnedLocals(c, m);
             x64_test_rr(&c->a, RAX, RAX);
             x64_jcc(&c->a, CC_E, m->blocks[b->succ[1]].label);
             _PyMethodTarget_StoreTplSlot(c, b->u.alloc_init.result_slot, gpr_loc(RAX),
@@ -1039,7 +1070,8 @@ _PyMethodTarget_EmitDispatchTrampoline(_PyJitCodegen *c,
 }
 
 void
-_PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const MJTrampolines *tramps,
+_PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const MJMethod *m,
+                                const MJTrampolines *tramps,
                                 uint32_t above, int emit_dispatch)
 {
     if (tramps->used & MJ_TRAMP_INTERPRET) {
@@ -1064,10 +1096,10 @@ _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const MJTrampolines *tramps,
         emit_tramp_raise(c, tramps);
     }
     if (tramps->used & MJ_TRAMP_DRAIN) {
-        emit_tramp_drain(c, tramps->tramp_drain, above, 0);
+        emit_tramp_drain(c, m, tramps->tramp_drain, above, 0);
     }
     if (tramps->used & MJ_TRAMP_DRAIN_PRESERVE) {
-        emit_tramp_drain(c, tramps->tramp_drain_preserve, above, 1);
+        emit_tramp_drain(c, m, tramps->tramp_drain_preserve, above, 1);
     }
 }
 
@@ -1099,7 +1131,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
                 }
             }
             if (need_sp) {
-                _PyMethodTarget_EmitSharedPrologue(c, tramps->shared_prologue);
+                _PyMethodTarget_EmitSharedPrologue(c, m, tramps->shared_prologue);
                 x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
                 *shared_prologue_emitted = 1;
             }
@@ -1147,6 +1179,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
             }
             x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
             x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
+            _PyMethodTarget_ReloadPinnedLocals(c, m);
             x64_jmp(&c->a, m->blocks[m->winfo[w].entry_block].label);
             if (c->frame_size > 0) {
                 x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);

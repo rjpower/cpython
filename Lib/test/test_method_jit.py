@@ -2667,6 +2667,356 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         # while the hot entry block closes only the <=4 live locals, not all 23).
         self.assertIn("Thread.datastack_top", section)
 
+    def test_inline_kwargs_and_kwonly_defaults(self):
+        # Verify CallKw.Plan and Call.PyGeneral with keyword args, positional
+        # defaults, keyword-only defaults, __kwdefaults__ mutation/deletion
+        # fallback, and exact refcount balance.
+        script = """
+            import gc
+            import weakref
+            import _testinternalcapi as capi
+
+            destroyed = []
+
+            class Tracked:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    destroyed.append(self.tag)
+
+            def kw_target(a, b=10, *, scale=2, bias=1):
+                return (a + b) * scale + bias
+
+            def kw_tracked(a, *, wrap=None):
+                return (a, wrap)
+
+            def caller_kw(x, y):
+                r1 = kw_target(x, scale=3)
+                r2 = kw_target(a=x, b=y)
+                r3 = kw_target(x)
+                return r1 + r2 + r3
+
+            def caller_tracked(x):
+                return kw_tracked(x, wrap=Tracked("kw"))
+
+            capi.set_jit_warmup(32)
+            for _ in range(80):
+                assert caller_kw(4, 5) == ((4 + 10) * 3 + 1) + ((4 + 5) * 2 + 1) + ((4 + 10) * 2 + 1)
+                t = caller_tracked(7)
+                assert t[0] == 7 and t[1].tag == "kw"
+                del t
+
+            # Verify live mutation of __kwdefaults__ is observed immediately.
+            kw_target.__kwdefaults__["scale"] = 5
+            assert caller_kw(4, 5) == ((4 + 10) * 3 + 1) + ((4 + 5) * 5 + 1) + ((4 + 10) * 5 + 1)
+
+            # Verify adding a key (changing dict keys version) still works.
+            kw_target.__kwdefaults__["extra"] = 99
+            assert caller_kw(4, 5) == ((4 + 10) * 3 + 1) + ((4 + 5) * 5 + 1) + ((4 + 10) * 5 + 1)
+
+            # Verify deleting a required kwonly default falls back and raises TypeError.
+            del kw_target.__kwdefaults__["scale"]
+            try:
+                caller_kw(4, 5)
+                assert False, "expected TypeError"
+            except TypeError:
+                pass
+
+            # Restore and verify refcounts on mortal arguments.
+            kw_target.__kwdefaults__["scale"] = 2
+            destroyed.clear()
+            refs = []
+            for i in range(10):
+                arg = Tracked(f"arg-{i}")
+                refs.append(weakref.ref(arg))
+                res = caller_tracked(arg)
+                assert res[0] is arg and res[1].tag == "kw"
+                del res, arg
+            gc.collect()
+            assert all(r() is None for r in refs)
+            assert len(destroyed) == 20, destroyed
+            print("OK")
+        """
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=inline", "-c", textwrap.dedent(script),
+            PYTHON_JIT="on", PYTHON_TRACE="off", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        dump = res.err.decode()
+        self.assertIn("[method-jit:inline] caller_kw", dump)
+        self.assertIn("-> kw_target", dump)
+
+    def test_inline_closure_freevars_and_cellvars(self):
+        # Verify callees reading outer closure freevars (co_nfreevars > 0) and
+        # callees creating local cells (co_ncellvars > 0) inline cleanly, see
+        # outer cell mutations, materialize unbound-cell NameError, and keep
+        # exact refcounts.
+        script = """
+            import gc
+            import weakref
+            import _testinternalcapi as capi
+
+            destroyed = []
+
+            class Tracked:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    destroyed.append(self.tag)
+
+            def make_env(init_val):
+                factor = init_val
+                offset = 3
+
+                def read_closure(x):
+                    return x * factor + offset
+
+                def set_factor(v):
+                    nonlocal factor
+                    factor = v
+
+                def del_factor():
+                    nonlocal factor
+                    del factor
+
+                return read_closure, set_factor, del_factor
+
+            read_closure, set_factor, del_factor = make_env(4)
+
+            def make_local_cell(x):
+                captured = x
+                def inner():
+                    return captured
+                return inner()
+
+            def caller(x):
+                return read_closure(x) + make_local_cell(x)
+
+            capi.set_jit_warmup(32)
+            for _ in range(80):
+                assert caller(5) == (5 * 4 + 3) + 5
+
+            # Outer cell mutation must be observed by the inlined closure.
+            set_factor(10)
+            assert caller(5) == (5 * 10 + 3) + 5
+
+            # Unbound outer cell must materialize and raise NameError.
+            del_factor()
+            try:
+                caller(5)
+                assert False, "expected NameError"
+            except NameError as exc:
+                tb = exc.__traceback__
+                names = []
+                while tb is not None:
+                    names.append(tb.tb_frame.f_code.co_name)
+                    tb = tb.tb_next
+                assert "caller" in names and "read_closure" in names, names
+
+            # Refcount balance for mortal objects stored in cells.
+            def make_obj_reader():
+                held = None
+                def set_held(v):
+                    nonlocal held
+                    held = v
+                def get_held():
+                    return held
+                return get_held, set_held
+
+            get_held, set_held = make_obj_reader()
+
+            def read_obj_caller():
+                return get_held()
+
+            for _ in range(80):
+                set_held(Tracked("w"))
+                got = read_obj_caller()
+                assert got.tag == "w"
+                del got
+            set_held(None)
+            gc.collect()
+            destroyed.clear()
+            refs = []
+            for i in range(5):
+                obj = Tracked(f"cell-{i}")
+                refs.append(weakref.ref(obj))
+                set_held(obj)
+                del obj
+                got = read_obj_caller()
+                assert got.tag == f"cell-{i}"
+                del got
+                set_held(None)
+            gc.collect()
+            assert all(r() is None for r in refs)
+            assert len(destroyed) == 5, destroyed
+            print("OK")
+        """
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=inline", "-c", textwrap.dedent(script),
+            PYTHON_JIT="on", PYTHON_TRACE="off", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        dump = res.err.decode()
+        self.assertIn("[method-jit:inline] caller", dump)
+        self.assertIn("read_closure", dump)
+        self.assertIn("get_held", dump)
+
+    def test_inline_monomorphic_generic_and_bound_general(self):
+        # Verify monomorphic Call.Generic and Call.BoundGeneral sites inline
+        # Python targets and fall back cleanly when a different Python callable
+        # or C builtin is passed at runtime.
+        script = """
+            import _testinternalcapi as capi
+
+            def add_one(x):
+                return x + 1
+
+            def add_two(x):
+                return x + 2
+
+            class Box:
+                def __init__(self, base):
+                    self.base = base
+                def add(self, x):
+                    return self.base + x
+
+            def apply_fn(fn, x):
+                return fn(x)
+
+            def apply_bound(meth, x):
+                return meth(x)
+
+            capi.set_jit_warmup(32)
+            b = Box(10)
+            bm = b.add
+            for _ in range(80):
+                assert apply_fn(add_one, 41) == 42
+                assert apply_bound(bm, 5) == 15
+
+            # Guard-miss fallbacks: another Python function, another bound method,
+            # and a C builtin callable.
+            assert apply_fn(add_two, 41) == 43
+            assert apply_fn(abs, -9) == 9
+            b2 = Box(100)
+            assert apply_bound(b2.add, 5) == 105
+            assert apply_bound(add_two, 5) == 7
+            assert apply_bound(abs, -7) == 7
+            print("OK")
+        """
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=inline", "-c", textwrap.dedent(script),
+            PYTHON_JIT="on", PYTHON_TRACE="off", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        dump = res.err.decode()
+        self.assertIn("[method-jit:inline] apply_fn", dump)
+        self.assertIn("-> add_one", dump)
+        self.assertIn("[method-jit:inline] apply_bound", dump)
+        self.assertIn("-> Box.add", dump)
+
+    def test_inline_depth2_mode1_traceback_and_refcounts(self):
+        # Verify depth-2 Mode-1 nested inlining (caller -> middle -> inner)
+        # preserves side-effect order, refcounts, guard-miss bailout, and full
+        # 3-frame exception tracebacks (caller -> middle -> inner) matching
+        # PYTHON_JIT=off.
+        script = """
+            import gc
+            import weakref
+            import _testinternalcapi as capi
+
+            destroyed = []
+
+            class Tracked:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    destroyed.append(self.tag)
+
+            class Box:
+                def __init__(self):
+                    self.acc = 0
+
+            def inner(box, x, mode, tok):
+                box.acc += 10
+                tmp = [tok, x]
+                if mode == 1:
+                    return 1 // 0
+                if mode == 2:
+                    return box.missing_attr
+                return x + len(tmp)
+
+            def middle(box, x, mode, tok_mid, tok_in):
+                box.acc += 1
+                pair = (tok_mid, x)
+                res = inner(box, x + 1, mode, tok_in)
+                return res + len(pair)
+
+            def caller(box, x, mode, tok_mid, tok_in):
+                return middle(box, x, mode, tok_mid, tok_in)
+
+            capi.set_jit_warmup(32)
+            box = Box()
+            for _ in range(80):
+                assert caller(box, 5, 0, "a", "b") == 10
+            assert box.acc == 80 * 11, box.acc
+
+            # Exact refcount balance on normal depth-2 Mode-1 return.
+            gc.collect()
+            destroyed.clear()
+            box.acc = 0
+            assert caller(box, 10, 0, Tracked("mid"), Tracked("in")) == 15
+            assert box.acc == 11
+            gc.collect()
+            assert sorted(destroyed) == ["in", "mid"], destroyed
+
+            # Exception inside depth-2 Mode-1 inner must materialize BOTH middle
+            # and inner frames with exact function names and line numbers.
+            tb_records = []
+            for mode, exc_type in ((1, ZeroDivisionError), (2, AttributeError)):
+                destroyed.clear()
+                box.acc = 0
+                try:
+                    caller(box, 5, mode, Tracked("mid"), Tracked("in"))
+                    assert False, f"expected {exc_type}"
+                except exc_type as exc:
+                    tb = exc.__traceback__
+                    frames = []
+                    while tb is not None:
+                        frames.append((tb.tb_frame.f_code.co_name, tb.tb_lineno))
+                        tb = tb.tb_next
+                    names = [n for n, _ in frames]
+                    assert names[-3:] == ["caller", "middle", "inner"], frames
+                    tb_records.append(frames[-3:])
+                    assert box.acc == 11, box.acc
+                gc.collect()
+                assert sorted(destroyed) == ["in", "mid"], destroyed
+
+            # Guard-miss bailout inside inner (non-int x triggers binary miss).
+            class Weird:
+                def __add__(self, other):
+                    return Weird() if other == 1 else 999
+            box.acc = 0
+            destroyed.clear()
+            assert caller(box, Weird(), 0, Tracked("mid"), Tracked("in")) == 1001
+            assert box.acc == 11
+            gc.collect()
+            assert sorted(destroyed) == ["in", "mid"], destroyed
+            print(repr(tb_records))
+        """
+        res_off = script_helper.assert_python_ok(
+            "-c", textwrap.dedent(script),
+            PYTHON_JIT="off", PYTHON_TRACE="off", __isolated=False,
+        )
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=inline", "-c", textwrap.dedent(script),
+            PYTHON_JIT="on", PYTHON_TRACE="off", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), res_off.out.decode().strip())
+        dump = res.err.decode()
+        self.assertIn("[method-jit:inline] caller", dump)
+        self.assertIn("-> middle", dump)
+        self.assertIn("depth=2", dump)
+
 
 if __name__ == "__main__":
     unittest.main()

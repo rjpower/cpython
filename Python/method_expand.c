@@ -3069,7 +3069,10 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             if (h == ROP_HANDLER_Call_Exact ||
                 h == ROP_HANDLER_Call_BoundExact ||
                 h == ROP_HANDLER_Call_Init ||
-                h == ROP_HANDLER_Call_PyGeneral) {
+                h == ROP_HANDLER_Call_PyGeneral ||
+                h == ROP_HANDLER_CallKw_Plan ||
+                h == ROP_HANDLER_Call_Generic ||
+                h == ROP_HANDLER_Call_BoundGeneral) {
                 inlined = _PyMethodJit_TryInlineCall(m, w, h, &ebb_be);
                 if (inlined < 0) {
                     return -1;

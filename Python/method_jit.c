@@ -83,20 +83,13 @@ _PyMethodJit_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
     }
 }
 
-_PyInterpreterFrame *
-_PyMethodJit_MaterializeInlined(PyThreadState *tstate,
-                                _PyInterpreterFrame *caller,
-                                const _PyCodeExec *callee_exec,
-                                uint64_t packed_meta,
-                                uint64_t packed_resume,
-                                uint64_t *vframe)
+static _PyInterpreterFrame *
+materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                      const _PyCodeExec *callee_exec, uint32_t call_w,
+                      uint32_t ret_w, uint16_t return_slot, uint8_t flags,
+                      uint32_t resume_cw, uint32_t raise_entry,
+                      uint64_t *vframe)
 {
-    uint32_t call_w = (uint32_t)(packed_meta & 0xFFFFFu);
-    uint32_t ret_w = (uint32_t)((packed_meta >> 20) & 0xFFFFFu);
-    uint16_t return_slot = (uint16_t)((packed_meta >> 40) & 0xFFFFu);
-    uint8_t flags = (uint8_t)(packed_meta >> 56);
-    uint32_t resume_cw = (uint32_t)(packed_resume & 0xFFFFFFFFu);
-
     PyValue func_val = _PyValue_FromTransferWord(vframe[0]);
     if (!(flags & MJ_MAT_F_FN_OWNED)) {
         func_val = PyValue_DUP(func_val);
@@ -132,7 +125,6 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
     tstate->current_frame = child;
 
     if (flags & MJ_MAT_F_RAISE) {
-        uint32_t raise_entry = (uint32_t)(packed_resume >> 32);
         _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
         act->exit_next = child->ir_words + resume_cw;
         act->exit_entry = raise_entry;
@@ -141,6 +133,39 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
         _PyFinalizerQueue_DrainPending(tstate);
     }
     return child;
+}
+
+_PyInterpreterFrame *
+_PyMethodJit_MaterializeInlined(PyThreadState *tstate,
+                                _PyInterpreterFrame *caller,
+                                const _PyCodeExec *callee_exec,
+                                uint64_t packed_meta,
+                                uint64_t packed_resume,
+                                uint64_t *vframe)
+{
+    uint32_t call_w = (uint32_t)(packed_meta & 0xFFFFFu);
+    uint32_t ret_w = (uint32_t)((packed_meta >> 20) & 0xFFFFFu);
+    uint16_t return_slot = (uint16_t)((packed_meta >> 40) & 0xFFFFu);
+    uint8_t flags = (uint8_t)(packed_meta >> 56);
+    uint32_t resume_cw = (uint32_t)(packed_resume & 0xFFFFFFFFu);
+    uint32_t raise_entry = (uint32_t)(packed_resume >> 32);
+
+    if (flags & MJ_MAT_F_CHAIN) {
+        const MJMatChain *ch = (const MJMatChain *)(const void *)callee_exec;
+        _PyInterpreterFrame *middle = materialize_one_frame(
+            tstate, caller, ch->outer_exec, ch->outer_call_w, ch->outer_ret_w,
+            ch->outer_return_slot, ch->outer_flags, ch->inner_call_w, 0,
+            vframe);
+        uint8_t inner_fl = (uint8_t)(ch->inner_flags |
+            (flags & (MJ_MAT_F_RAISE | MJ_MAT_F_DRAIN)));
+        return materialize_one_frame(
+            tstate, middle, ch->inner_exec, ch->inner_call_w, ch->inner_ret_w,
+            ch->inner_return_slot, inner_fl, resume_cw, raise_entry,
+            vframe + ch->inner_vframe_off);
+    }
+    return materialize_one_frame(
+        tstate, caller, callee_exec, call_w, ret_w, return_slot, flags,
+        resume_cw, raise_entry, vframe);
 }
 
 PyObject *
@@ -618,6 +643,16 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
     }
 }
 
+static void
+mj_free_mat_chains(MJMatChain *ch)
+{
+    while (ch != NULL) {
+        MJMatChain *next = ch->next;
+        PyMem_RawFree(ch);
+        ch = next;
+    }
+}
+
 void
 _PyMethodJit_FreeUnit(_PyJitUnit *unit)
 {
@@ -629,6 +664,7 @@ _PyMethodJit_FreeUnit(_PyJitUnit *unit)
     if (meta != NULL) {
         _PyMethodJit_ReleaseDictCell(meta->globals_cell);
         _PyMethodJit_ReleaseDictCell(meta->builtins_cell);
+        mj_free_mat_chains(meta->mat_chains);
         PyMem_RawFree(meta->body_gate_off);
         PyMem_RawFree(meta->divert_stub_off);
         PyMem_RawFree(meta->gate_word);
@@ -1311,6 +1347,11 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     _PyMethodJit_Verify(&m);
     rc = _PyMethodJit_EmitMethod(&m);
     if (rc == 0) {
+        MJUnitMeta *meta = (MJUnitMeta *)unit->method_meta;
+        if (meta != NULL) {
+            meta->mat_chains = m.mat_chains;
+            m.mat_chains = NULL;
+        }
         PyInterpreterState *interp = _PyInterpreterState_GET();
         if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
             mj_dump_method(interp, &m);
@@ -1318,6 +1359,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     }
 
 done:
+    mj_free_mat_chains(m.mat_chains);
     _PyMethodJit_ReleaseDictCell(m.globals_cell);
     _PyMethodJit_ReleaseDictCell(m.builtins_cell);
     _PyJitZone_Fini(&m.zone);

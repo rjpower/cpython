@@ -122,7 +122,23 @@ enum {
     MJ_MAT_F_MISS        = 1u << 3,
     MJ_MAT_F_RAISE       = 1u << 4,
     MJ_MAT_F_DRAIN       = 1u << 5,
+    MJ_MAT_F_CHAIN       = 1u << 6,
 };
+
+typedef struct MJMatChain {
+    struct MJMatChain *next;
+    const _PyCodeExec *outer_exec;
+    const _PyCodeExec *inner_exec;
+    uint32_t outer_call_w;
+    uint32_t outer_ret_w;
+    uint16_t outer_return_slot;
+    uint8_t outer_flags;
+    uint8_t inner_flags;
+    uint32_t inner_call_w;
+    uint32_t inner_ret_w;
+    uint16_t inner_return_slot;
+    uint16_t inner_vframe_off;
+} MJMatChain;
 
 typedef struct {
     const _PyCodeExec *callee_exec;
@@ -281,6 +297,7 @@ typedef struct {
     uint32_t *gate_word;        // owning EBB head word for body_gate, or UINT32_MAX
     MJDictCell *globals_cell;   // watched f_globals cell (or NULL)
     MJDictCell *builtins_cell;  // watched f_builtins cell (or NULL)
+    MJMatChain *mat_chains;     // nested Mode-1 materialization chains (or NULL)
 } MJUnitMeta;
 
 /* Per-word compilation plan (populated once by Python/method_plan.c) */
@@ -337,6 +354,7 @@ typedef struct {
     PyObject *compile_builtins;
     MJDictCell *globals_cell;
     MJDictCell *builtins_cell;
+    MJMatChain *mat_chains;
 
     /* Lazily-computed forward may-be-written masks for inline RetireFixed */
     uint64_t *local_may_write;

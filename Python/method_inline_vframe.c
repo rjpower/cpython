@@ -100,16 +100,51 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t cw, uint32_t raise_entry,
         m->failed = 1;
         return -1;
     }
-    md->callee_exec = ic->plan->exec;
-    md->call_w = ic->root_call_w;
-    md->ret_w = ic->root_ret_w;
-    md->resume_cw = cw;
-    md->raise_entry = raise_entry;
-    md->return_slot = ic->root_dst_slot;
-    md->nslots = ic->plan->nslots;
-    md->tpl_base = ic->vframe_tpl_base;
-    md->tpl_count = (uint16_t)(2u + ic->plan->nslots);
-    md->flags = (uint8_t)(ic->mat_base_flags | extra_flags | MJ_MAT_F_DRAIN);
+    if (ic->outer_ic != NULL) {
+        MJInlineCtx *outer = ic->outer_ic;
+        MJMatChain *ch = PyMem_RawCalloc(1, sizeof(*ch));
+        if (ch == NULL) {
+            m->failed = 1;
+            return -1;
+        }
+        assert(ic->vframe_tpl_base >= outer->vframe_tpl_base + 2u + outer->plan->nslots);
+        ch->next = m->mat_chains;
+        m->mat_chains = ch;
+        ch->outer_exec = outer->plan->exec;
+        ch->inner_exec = ic->plan->exec;
+        ch->outer_call_w = outer->root_call_w;
+        ch->outer_ret_w = outer->root_ret_w;
+        ch->outer_return_slot = outer->root_dst_slot;
+        ch->outer_flags = outer->mat_base_flags;
+        ch->inner_flags = ic->mat_base_flags;
+        ch->inner_call_w = ic->outer_call_w;
+        ch->inner_ret_w = ic->outer_ret_w;
+        ch->inner_return_slot = ic->outer_dst_slot;
+        ch->inner_vframe_off = (uint16_t)(ic->vframe_tpl_base - outer->vframe_tpl_base);
+
+        md->callee_exec = (const _PyCodeExec *)(const void *)ch;
+        md->call_w = outer->root_call_w;
+        md->ret_w = outer->root_ret_w;
+        md->resume_cw = cw;
+        md->raise_entry = raise_entry;
+        md->return_slot = outer->root_dst_slot;
+        md->nslots = ic->plan->nslots;
+        md->tpl_base = outer->vframe_tpl_base;
+        md->tpl_count = (uint16_t)(ch->inner_vframe_off + 2u + ic->plan->nslots);
+        md->flags = (uint8_t)(MJ_MAT_F_CHAIN | extra_flags | MJ_MAT_F_DRAIN);
+    }
+    else {
+        md->callee_exec = ic->plan->exec;
+        md->call_w = ic->root_call_w;
+        md->ret_w = ic->root_ret_w;
+        md->resume_cw = cw;
+        md->raise_entry = raise_entry;
+        md->return_slot = ic->root_dst_slot;
+        md->nslots = ic->plan->nslots;
+        md->tpl_base = ic->vframe_tpl_base;
+        md->tpl_count = (uint16_t)(2u + ic->plan->nslots);
+        md->flags = (uint8_t)(ic->mat_base_flags | extra_flags | MJ_MAT_F_DRAIN);
+    }
 
     int32_t bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (bid < 0) {
@@ -1384,6 +1419,71 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         inl_block(be)->term = MJ_TERM_JUMP;
         inl_block(be)->succ[0] = ic->word_bid[tgt];
         return -1;
+    }
+    if (eff_h == ROP_HANDLER_GetAttr_PointerSlot) {
+        int32_t bail_miss = owned ? _PyMethodInline_GetMatResume(ic, cw, 1) : ic->fallback_bid;
+        if (bail_miss < 0) {
+            return -2;
+        }
+        _PyIRWord head = plan->exec->words[cw];
+        int dst_slot = (int)IR_A(head);
+        int obj_slot = (int)IR_B(head);
+        int obj_local = (head & IR_F_LOCAL_B) != 0;
+        const _PyFbAttr *afb = (const _PyFbAttr *)_PyIR_FbEntry(
+            plan->exec->words, (uint32_t)IR_D(head));
+        _PyJitRef v = _PyMethodInline_ReadVSlot(ic, be, obj_slot);
+        _PyJitRef o;
+        if (_PyMethodInline_GuardAsObject(be, v, bail_miss, &o) < 0) {
+            return -2;
+        }
+        _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
+            be, o, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        _PyJitRef ver = _PyMethodJit_BeLoadFieldCached(
+            be, tp, _PyJIT_FIELD_Type_version, _PyJIT_REP_I64, -1);
+        _PyJitRef ver_ok = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+            ver, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)afb->type_version));
+        if (_PyMethodJit_BeEmitGuard(be, ver_ok, bail_miss) < 0) {
+            return -2;
+        }
+        _PyJitRef field = _PyMethodJit_BeLoadAtOff(
+            be, o, (int64_t)afb->offset, _PyJIT_REP_PTR);
+        _PyJitRef pres = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
+            field, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
+        if (_PyMethodJit_BeEmitGuard(be, pres, bail_miss) < 0) {
+            return -2;
+        }
+        _PyJitRef item = _PyMethodJit_BeEmitUnary(
+            be, _PyJIT_OP_val_FromObject, _PyJIT_REP_WORD, field);
+        if (owned) {
+            _PyJitRef result = _PyMethodJit_BeDup(be, item);
+            _PyJitRef taken_obj = _PyJIT_NO_REF;
+            if (!obj_local) {
+                taken_obj = v;
+                _PyMethodInline_WriteVSlot(ic, be, obj_slot,
+                                           _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            }
+            _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, be, dst_slot);
+            _PyMethodInline_WriteVSlot(ic, be, dst_slot, result);
+            if (taken_obj != _PyJIT_NO_REF) {
+                _PyMethodJit_BeCloseEx(be, taken_obj, 1);
+            }
+            _PyMethodJit_BeCloseEx(be, old_dst, 1);
+        }
+        else {
+            _PyMethodInline_WriteVSlot(ic, be, dst_slot, item);
+        }
+        if (ic->m->failed) {
+            return -2;
+        }
+        uint32_t nw = cw + plan->wlen[cw];
+        if (plan->leader[nw]) {
+            inl_block(be)->term = MJ_TERM_JUMP;
+            inl_block(be)->succ[0] = ic->word_bid[nw];
+            return -1;
+        }
+        return (int32_t)nw;
     }
 
     InlWordCtx iwc;

@@ -9,13 +9,14 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#define MJ_INLINE_MAX_WORDS       96
-#define MJ_INLINE_MAX_SLOTS       48
-#define MJ_INLINE_MAX_ARGS        8
+#define MJ_INLINE_MAX_WORDS       128
+#define MJ_INLINE_MAX_SLOTS       64
+#define MJ_INLINE_MAX_ARGS        12
+#define MJ_INLINE_MAX_FREEVARS    8
 #define MJ_INLINE_MAX_DEPTH       2
 #define MJ_INLINE_MAX_WRITES      4
-#define MJ_INLINE_CALLER_BUDGET   200
-#define MJ_INLINE_MAX_CALLER_BLKS 512
+#define MJ_INLINE_CALLER_BUDGET   360
+#define MJ_INLINE_MAX_CALLER_BLKS 1536
 #define MJ_INLINE_MAX_TPL_BLOCKS  MJ_MAX_TPL_BLOCKS
 #define MJ_INLINE_REF_RECIPE      _PyJIT_REF_RECIPE_BASE
 #define MJ_INLINE_REF_VFRAME      _PyJIT_REF_VFRAME_BASE
@@ -52,11 +53,23 @@ typedef struct {
     uint8_t use_owned;          /* 0=Mode 0 pure/2PC, 1=Mode 1 owned+materialize */
     uint8_t self_present;
     uint8_t first_arg;
-    uint8_t argc;               /* total positional params of callee */
-    uint8_t filled_args;        /* args supplied by caller (incl. bound self / init self) */
-    uint8_t ndefaults;          /* argc - filled_args */
+    uint8_t argc;               /* positional params of callee (co_argcount) */
+    uint8_t kwonly_count;       /* keyword-only params of callee (co_kwonlyargcount) */
+    uint8_t total_params;       /* argc + kwonly_count */
+    uint8_t filled_args;        /* positional args supplied (incl. bound/init self) */
+    uint8_t nkeywords;          /* keyword args supplied (0.._Py_CALL_BIND_KEYWORD_CAPACITY) */
+    uint16_t keyword_dest[_Py_CALL_BIND_KEYWORD_CAPACITY];
+    uint16_t default_mask;      /* positional slots filled from func->__defaults__ */
+    uint8_t def_need;           /* minimum len(func->__defaults__) required */
     uint8_t snap_def_len;       /* expected len(func->__defaults__) */
+    uint16_t kwonly_mask;       /* kwonly bits filled from func->__kwdefaults__ */
+    uint32_t kwdef_dk_ver;      /* expected func->__kwdefaults__->ma_keys->dk_version */
+    uint32_t kwdef_off[16];     /* byte offset in PyDictKeysObject for each kwonly bit */
+    uint8_t nfreevars;          /* callee co_nfreevars */
+    uint8_t ncellvars;          /* callee co_ncellvars */
+    uint16_t free_base;         /* co_nlocalsplus - co_nfreevars */
     uint16_t nslots;
+    uint16_t max_mat_slots;     /* max datastack slots needed to materialize chain */
     uint32_t start_w;
     uint8_t has_branches;
     uint8_t nreturns;
@@ -87,14 +100,18 @@ typedef struct {
     uint16_t commit_ret_slot;
 } MJInlinePlan;
 
-typedef struct {
+typedef struct MJInlineCtx {
     MJMethod *m;
     MJInlinePlan *plan;
     int depth;
+    struct MJInlineCtx *outer_ic; /* non-NULL for depth-1 Mode-1 inside Mode-1 outer */
     uint32_t root_call_w;
     uint32_t root_ret_w;
     uint16_t root_dst_slot;
-    uint8_t mat_base_flags;     /* MJ_MAT_F_IS_INIT / FN_OWNED / BOUND_OWNED */
+    uint32_t outer_call_w;        /* nested call word inside outer_ic->plan->exec */
+    uint32_t outer_ret_w;
+    uint16_t outer_dst_slot;
+    uint8_t mat_base_flags;       /* MJ_MAT_F_IS_INIT / FN_OWNED / BOUND_OWNED */
 
     int32_t fallback_bid;
     int32_t merge_bid;
@@ -182,11 +199,11 @@ extern int _PyMethodInline_TplBlockIsCleanRaise(const _PyTraceTpl *t,
 extern int _PyMethodInline_AnalyzeCalleeFromParts(
     const _PyIRWord *caller_words, uint32_t call_w, int call_handler,
     uint32_t fver, uint32_t type_ver, const _PyFbCallee *ce,
-    const _PyBindPlan *bp, int depth, const _PyCodeExec *const *ancestors,
-    MJInlinePlan *plan);
+    const _PyBindPlan *bp, int depth, int allow_owned,
+    const _PyCodeExec *const *ancestors, MJInlinePlan *plan);
 extern int _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words,
                                          uint32_t call_w, int call_handler,
-                                         int depth,
+                                         int depth, int allow_owned,
                                          const _PyCodeExec *const *ancestors,
                                          MJInlinePlan *plan);
 

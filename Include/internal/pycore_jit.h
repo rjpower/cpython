@@ -204,7 +204,9 @@ static inline _PyJitUnit *
 _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
                 _PyCodeExec *exec, uint32_t warmup)
 {
-    if (exec->jit_unit == NULL && exec->jit_heat + 1 < warmup) {
+    if (exec->jit_unit == NULL && exec->jit_heat > 0 &&
+        exec->jit_heat + 1 < warmup)
+    {
         exec->jit_heat++;
         return NULL;
     }

@@ -613,6 +613,210 @@ wc_resolve_edge(WordCtx *wc, MJBlockEmit *cur_be, int inline_moves, int edge_idx
     return target_bid;
 }
 
+/* Inline frame.PushHead(child, ce) (_PyRop_PushHead -> _PyFrame_InitPushHead):
+ * 7 fixed-offset stores into child, avoiding a C call on every exact call. */
+static int
+wc_expand_push_head(WordCtx *wc, MJBlockEmit *be, _PyJitRef child, _PyJitRef ce)
+{
+    static_assert(offsetof(_PyInterpreterFrame, owner) ==
+                  offsetof(_PyInterpreterFrame, pending_kwargs) + 2,
+                  "PushHead inline requires owner immediately after pending_kwargs");
+    static_assert(offsetof(_PyInterpreterFrame, flags) ==
+                  offsetof(_PyInterpreterFrame, pending_kwargs) + 3,
+                  "PushHead inline requires flags immediately after owner");
+    static_assert(offsetof(_PyInterpreterFrame, disturbed) ==
+                  offsetof(_PyInterpreterFrame, pending_kwargs) + 4,
+                  "PushHead inline requires flags byte between owner and disturbed");
+    _PyJitRef func = _PyMethodJit_BeLoadFieldCached(
+        be, child, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
+    _PyJitRef globals = _PyMethodJit_BeLoadFieldCached(
+        be, func, _PyJIT_FIELD_Function_globals, _PyJIT_REP_PTR, -1);
+    _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_globals, -1, globals);
+    _PyJitRef exec = _PyMethodJit_BeLoadAtOff(
+        be, ce, (int64_t)offsetof(_PyFbCallee, exec), _PyJIT_REP_PTR);
+    _PyJitRef code = _PyMethodJit_BeLoadAtOff(
+        be, exec, (int64_t)offsetof(_PyCodeExec, code), _PyJIT_REP_PTR);
+    _PyJitRef words = _PyMethodJit_BeLoadAtOff(
+        be, exec, (int64_t)offsetof(_PyCodeExec, words), _PyJIT_REP_PTR);
+    _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_executable, -1, code);
+    _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_instr_ptr, -1, words);
+    _PyMethodJit_BeStoreAtOff(be, child, (int64_t)offsetof(_PyInterpreterFrame, ir_words), words);
+    /* pending_kwargs = IR_NO_DST (2B), owner = FRAME_OWNED_BY_THREAD (1B),
+     * flags = 0 (1B) in one 4-byte store. */
+    uint32_t packed = (uint32_t)(uint16_t)IR_NO_DST |
+                      ((uint32_t)(uint8_t)FRAME_OWNED_BY_THREAD << 16);
+    _PyMethodJit_BeStoreU32At(be, child,
+                              (int64_t)offsetof(_PyInterpreterFrame, pending_kwargs),
+                              _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)packed));
+    be_init_debug_frame_fields(be, child);
+    if (be_emit_push_head_stats(wc, be) < 0) {
+        return -1;
+    }
+    wc->had_effect = 1;
+    return wc->m->failed ? -1 : 0;
+}
+
+/* Inline own.RetireFixed for small frames (nlocals <= 8, nconst <= 8):
+ * guard non-chunk-head and mortal f_funcobj (else cold _PyRop_RetireFixed),
+ * close discard + counted locals + f_funcobj without draining finalizers
+ * (Return.Empty's ^Deliver drains after frame.Deliver), then pop datastack_top.
+ * Returns 1 if inlined (caller skips immediately-following GOTO ^Deliver),
+ * 0 if not eligible, -1 on error. */
+static int
+wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
+                       const _PyTraceTplOp *next_op)
+{
+    if (be_block(be)->is_cold || args[1] != be->frame ||
+        wc->m->exec == NULL ||
+        wc->m->exec->const_first > 8 ||
+        wc->m->exec->nconst > 8 ||
+        wc->m->exec->const_first + wc->m->exec->nconst + 1 != _PyCode_IRFixed(wc->m->code)) {
+        return 0;
+    }
+    const _PyJitIR *ir = be_block(be)->ir;
+    if (ir->ins[args[2]].op != _PyJIT_OP_trace_Const ||
+        ir->ins[args[3]].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t c_nlocals = ir->ins[args[2]].imm;
+    int64_t c_nconst = ir->ins[args[3]].imm;
+    if (c_nlocals != (int64_t)wc->m->exec->const_first ||
+        c_nconst != (int64_t)wc->m->exec->nconst ||
+        next_op == NULL || next_op->code != _PyTRACE_TPL_GOTO) {
+        return 0;
+    }
+    /* Return.Empty: RetireFixed is immediately followed by
+     * GOTO ^Deliver(%caller, %r) where ^Deliver is standalone. */
+    const _PyTraceTplEdge *ge = TPL_EDGE(wc->tpl, next_op->aux);
+    int deliver_bi = ge->block;
+    if (deliver_bi < 0 || deliver_bi >= wc->tpl->nblocks ||
+        wc->tb_block[deliver_bi] < 0 || ge->nargs != 2) {
+        return 0;
+    }
+    const _PyTraceTplBlock *db = TPL_BLOCK(wc->tpl, deliver_bi);
+    if (db->nparams != 2) {
+        return 0;
+    }
+    int16_t p0 = wc->val_slot[TPL_PARAM(wc->tpl, db, 0)];
+    int16_t p1 = wc->val_slot[TPL_PARAM(wc->tpl, db, 1)];
+    if (p0 < 0 || p1 < 0) {
+        return 0;
+    }
+
+    int32_t deliver_bid = wc->tb_block[deliver_bi];
+    int32_t cold_bid = _PyMethodJit_NewBlock(wc->m, -1, 1);
+    if (cold_bid < 0) {
+        return -1;
+    }
+    _PyJitRef tstate_ref = args[0];
+    _PyJitRef dying_ref = args[1];
+
+    /* Pre-store ^Deliver's args (caller, retval) into its param tpl_slots
+     * before the cold-retire guards so both cold and hot paths share them. */
+    _PyJitRef d_arg0 = wc_arg_ref(wc, be, TPL_EDGE_ARG(wc->tpl, ge, 0),
+                                  wc->val_rep[TPL_PARAM(wc->tpl, db, 0)]);
+    _PyJitRef d_arg1 = wc_arg_ref(wc, be, TPL_EDGE_ARG(wc->tpl, ge, 1),
+                                  wc->val_rep[TPL_PARAM(wc->tpl, db, 1)]);
+    _PyMethodJit_BeStoreTpl(be, (uint16_t)p0, d_arg0);
+    _PyMethodJit_BeStoreTpl(be, (uint16_t)p1, d_arg1);
+
+    /* Cold fallback: call _PyRop_RetireFixed -> ^Deliver */
+    MJBlockEmit cbe;
+    _PyMethodJit_BeInit(&cbe, wc->m, cold_bid, wc->w, be->frame_phase, NULL);
+    _PyJitRef c_args[4] = {
+        _PyMethodJit_BeThread(&cbe),
+        _PyMethodJit_BeFrame(&cbe),
+        _PyMethodJit_BeConst(&cbe, _PyJIT_REP_I64, c_nlocals),
+        _PyMethodJit_BeConst(&cbe, _PyJIT_REP_I64, c_nconst),
+    };
+    _PyJitIns c_ins = {
+        .op = _PyJIT_OP_own_RetireFixed, .rep = _PyJIT_REP_NONE,
+        .nargs = 4, .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
+    };
+    (void)_PyMethodJit_BeEmit(&cbe, &c_ins, c_args);
+    be_block(&cbe)->term = MJ_TERM_JUMP;
+    be_block(&cbe)->succ[0] = deliver_bid;
+
+    /* Guard 1: dying != &tstate->datastack_chunk->data[0] */
+    _PyJitRef chunk = _PyMethodJit_BeLoadAtOff(
+        be, tstate_ref, (int64_t)offsetof(PyThreadState, datastack_chunk),
+        _PyJIT_REP_PTR);
+    _PyJitRef data0 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR,
+        chunk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                    (int64_t)offsetof(_PyStackChunk, data)));
+    _PyJitRef not_head = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, dying_ref, data0);
+    if (_PyMethodJit_BeEmitGuard(be, not_head, cold_bid) < 0) {
+        return -1;
+    }
+
+    /* Guard 2: !_Py_IsImmortal(dying->f_funcobj) */
+    static_assert(_Py_IMMORTAL_MINIMUM_REFCNT == (1ULL << 31),
+                  "immortal refcnt check assumes bit 31 in ob_refcnt");
+    _PyJitRef funcobj = _PyMethodJit_BeLoadAtOff(
+        be, dying_ref, (int64_t)offsetof(_PyInterpreterFrame, f_funcobj),
+        _PyJIT_REP_WORD);
+    _PyJitRef funcobj_ptr = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, funcobj);
+    _PyJitRef rc32 = _PyMethodJit_BeLoadU32At(
+        be, funcobj_ptr, (int64_t)offsetof(PyObject, ob_refcnt));
+    _PyJitRef imm_bit = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        rc32, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                   (int64_t)_Py_IMMORTAL_MINIMUM_REFCNT));
+    _PyJitRef is_mortal = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        imm_bit, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(be, is_mortal, cold_bid) < 0) {
+        return -1;
+    }
+
+    /* Snapshot uncounted slots before any _PyMethodJit_BeClose invalidation */
+    uint8_t skip_slot[8] = {0};
+    for (int s = 0; s < (int)c_nlocals; s++) {
+        if (be->ebb != NULL && s < (int)be->ebb->nslots_used &&
+            be->ebb->slot_val[s] != _PyJIT_NO_REF &&
+            (_PyMethodJit_EbbFlags(be->ebb, be->ebb->slot_val[s]) & MJ_FACT_UNCOUNTED)) {
+            skip_slot[s] = 1;
+        }
+    }
+    int discard = (int)(c_nlocals + c_nconst);
+    int skip_discard = (be->ebb != NULL && discard < (int)be->ebb->nslots_used &&
+                        be->ebb->slot_val[discard] != _PyJIT_NO_REF &&
+                        (_PyMethodJit_EbbFlags(be->ebb, be->ebb->slot_val[discard]) &
+                         MJ_FACT_UNCOUNTED)) ? 1 : 0;
+    mj_frame_mark_retired(be);
+
+    if (!skip_discard) {
+        _PyJitRef dv = _PyMethodJit_BeLoadHome(be, discard);
+        if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, dv) & MJ_FACT_UNCOUNTED)) {
+            _PyMethodJit_BeStoreHome(be, discard, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            _PyMethodJit_BeCloseEx(be, dv, 1);
+        }
+    }
+    be_debug_clear_retired_consts(be, (int)c_nlocals, (int)c_nconst,
+                                  discard, skip_discard);
+    for (int s = 0; s < (int)c_nlocals; s++) {
+        if (skip_slot[s]) {
+            continue;
+        }
+        _PyJitRef lv = _PyMethodJit_BeLoadHome(be, s);
+        if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, lv) & MJ_FACT_UNCOUNTED)) {
+            _PyMethodJit_BeStoreHome(be, s, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            _PyMethodJit_BeCloseEx(be, lv, 1);
+        }
+    }
+    _PyMethodJit_BeCloseEx(be, funcobj, 1);
+    _PyMethodJit_BeInitField(be, tstate_ref, _PyJIT_FIELD_Thread_datastack_top,
+                             -1, dying_ref);
+
+    wc_term_jump(wc, be, deliver_bid);
+    wc->had_effect = 1;
+    return wc->m->failed ? -1 : 1;
+}
+
 static int
 wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
              const _PyTraceTplOp *next_op)
@@ -674,9 +878,6 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             wc->record_fb_slot = s_fb;
             return wc->m->failed ? -1 : 0;
         }
-
-        /* Fold frame.HasSelf(site), frame.CallOperands(site), and inline
-         * frame.SelfOperand(frame, site) / frame.CallArg(frame, site, k). */
         if (op->op == _PyJIT_OP_frame_HasSelf && n == 1 &&
             op->dst != _PyTRACE_TPL_NO_VALUE) {
             const _PyJitIR *ir = be_block(be)->ir;
@@ -724,203 +925,15 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 }
             }
         }
-
-        /* Inline frame.PushHead(child, ce) (_PyRop_PushHead -> _PyFrame_InitPushHead):
-         * 7 fixed-offset stores into child, avoiding a C call on every exact call. */
         if (op->op == _PyJIT_OP_frame_PushHead && n == 2 && !be_block(be)->is_cold) {
-        static_assert(offsetof(_PyInterpreterFrame, owner) ==
-                      offsetof(_PyInterpreterFrame, pending_kwargs) + 2,
-                      "PushHead inline requires owner immediately after pending_kwargs");
-        static_assert(offsetof(_PyInterpreterFrame, flags) ==
-                      offsetof(_PyInterpreterFrame, pending_kwargs) + 3,
-                      "PushHead inline requires flags immediately after owner");
-        static_assert(offsetof(_PyInterpreterFrame, disturbed) ==
-                      offsetof(_PyInterpreterFrame, pending_kwargs) + 4,
-                      "PushHead inline requires flags byte between owner and disturbed");
-        _PyJitRef child = args[0];
-        _PyJitRef ce = args[1];
-        _PyJitRef func = _PyMethodJit_BeLoadFieldCached(
-            be, child, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
-        _PyJitRef globals = _PyMethodJit_BeLoadFieldCached(
-            be, func, _PyJIT_FIELD_Function_globals, _PyJIT_REP_PTR, -1);
-        _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_globals, -1, globals);
-        _PyJitRef exec = _PyMethodJit_BeLoadAtOff(
-            be, ce, (int64_t)offsetof(_PyFbCallee, exec), _PyJIT_REP_PTR);
-        _PyJitRef code = _PyMethodJit_BeLoadAtOff(
-            be, exec, (int64_t)offsetof(_PyCodeExec, code), _PyJIT_REP_PTR);
-        _PyJitRef words = _PyMethodJit_BeLoadAtOff(
-            be, exec, (int64_t)offsetof(_PyCodeExec, words), _PyJIT_REP_PTR);
-        _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_executable, -1, code);
-        _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_instr_ptr, -1, words);
-        _PyMethodJit_BeStoreAtOff(be, child, (int64_t)offsetof(_PyInterpreterFrame, ir_words), words);
-        /* pending_kwargs = IR_NO_DST (2B), owner = FRAME_OWNED_BY_THREAD (1B),
-         * flags = 0 (1B) in one 4-byte store. */
-        uint32_t packed = (uint32_t)(uint16_t)IR_NO_DST |
-                          ((uint32_t)(uint8_t)FRAME_OWNED_BY_THREAD << 16);
-        _PyMethodJit_BeStoreU32At(be, child,
-                        (int64_t)offsetof(_PyInterpreterFrame, pending_kwargs),
-                        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)packed));
-        be_init_debug_frame_fields(be, child);
-        if (be_emit_push_head_stats(wc, be) < 0) {
-            return -1;
+            return wc_expand_push_head(wc, be, args[0], args[1]);
         }
-        wc->had_effect = 1;
-        return wc->m->failed ? -1 : 0;
-    }
-
-    /* Inline own.RetireFixed for small frames (nlocals <= 8, nconst <= 8):
-     * guard non-chunk-head and mortal f_funcobj (else cold _PyRop_RetireFixed),
-     * close discard + counted locals + f_funcobj without draining finalizers
-     * (Return.Empty's ^Deliver drains after frame.Deliver), then pop datastack_top. */
-    if (op->op == _PyJIT_OP_own_RetireFixed && n == 4 &&
-        !be_block(be)->is_cold && args[1] == be->frame &&
-        wc->m->exec != NULL &&
-        wc->m->exec->const_first <= 8 &&
-        wc->m->exec->nconst <= 8 &&
-        wc->m->exec->const_first + wc->m->exec->nconst + 1 == _PyCode_IRFixed(wc->m->code)) {
-        const _PyJitIR *ir = be_block(be)->ir;
-        if (ir->ins[args[2]].op == _PyJIT_OP_trace_Const &&
-            ir->ins[args[3]].op == _PyJIT_OP_trace_Const) {
-            int64_t c_nlocals = ir->ins[args[2]].imm;
-            int64_t c_nconst = ir->ins[args[3]].imm;
-            if (c_nlocals == (int64_t)wc->m->exec->const_first &&
-                c_nconst == (int64_t)wc->m->exec->nconst &&
-                next_op != NULL && next_op->code == _PyTRACE_TPL_GOTO) {
-                /* Return.Empty: RetireFixed is immediately followed by
-                 * GOTO ^Deliver(%caller, %r) where ^Deliver is standalone. */
-                const _PyTraceTplEdge *ge = TPL_EDGE(wc->tpl, next_op->aux);
-                int deliver_bi = ge->block;
-                if (deliver_bi >= 0 && deliver_bi < wc->tpl->nblocks &&
-                    wc->tb_block[deliver_bi] >= 0 && ge->nargs == 2) {
-                    const _PyTraceTplBlock *db = TPL_BLOCK(wc->tpl, deliver_bi);
-                    if (db->nparams == 2) {
-                        int16_t p0 = wc->val_slot[TPL_PARAM(wc->tpl, db, 0)];
-                        int16_t p1 = wc->val_slot[TPL_PARAM(wc->tpl, db, 1)];
-                        if (p0 >= 0 && p1 >= 0) {
-                            int32_t deliver_bid = wc->tb_block[deliver_bi];
-                            int32_t cold_bid = _PyMethodJit_NewBlock(wc->m, -1, 1);
-                            if (cold_bid < 0) {
-                                return -1;
-                            }
-                            _PyJitRef tstate_ref = args[0];
-                            _PyJitRef dying_ref = args[1];
-
-                            /* Pre-store ^Deliver's args (caller, retval) into its
-                             * param tpl_slots before the cold-retire guards so both
-                             * cold and hot paths share them without a cont block. */
-                            _PyJitRef d_arg0 = wc_arg_ref(
-                                wc, be, TPL_EDGE_ARG(wc->tpl, ge, 0),
-                                wc->val_rep[TPL_PARAM(wc->tpl, db, 0)]);
-                            _PyJitRef d_arg1 = wc_arg_ref(
-                                wc, be, TPL_EDGE_ARG(wc->tpl, ge, 1),
-                                wc->val_rep[TPL_PARAM(wc->tpl, db, 1)]);
-                            _PyMethodJit_BeStoreTpl(be, (uint16_t)p0, d_arg0);
-                            _PyMethodJit_BeStoreTpl(be, (uint16_t)p1, d_arg1);
-
-                            /* Cold fallback: call _PyRop_RetireFixed -> ^Deliver */
-                            MJBlockEmit cbe;
-                            _PyMethodJit_BeInit(&cbe, wc->m, cold_bid, wc->w, be->frame_phase, NULL);
-                            _PyJitRef c_ts = _PyMethodJit_BeThread(&cbe);
-                            _PyJitRef c_fr = _PyMethodJit_BeFrame(&cbe);
-                            _PyJitRef c_nl = _PyMethodJit_BeConst(&cbe, _PyJIT_REP_I64, c_nlocals);
-                            _PyJitRef c_nc = _PyMethodJit_BeConst(&cbe, _PyJIT_REP_I64, c_nconst);
-                            _PyJitRef c_args[4] = {c_ts, c_fr, c_nl, c_nc};
-                            _PyJitIns c_ins = {
-                                .op = _PyJIT_OP_own_RetireFixed, .rep = _PyJIT_REP_NONE,
-                                .nargs = 4, .own = _PyJIT_OWN_NONE,
-                                .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
-                            };
-                            (void)_PyMethodJit_BeEmit(&cbe, &c_ins, c_args);
-                            be_block(&cbe)->term = MJ_TERM_JUMP;
-                            be_block(&cbe)->succ[0] = deliver_bid;
-
-                            /* Guard 1: dying != &tstate->datastack_chunk->data[0] */
-                            _PyJitRef chunk = _PyMethodJit_BeLoadAtOff(
-                                be, tstate_ref, (int64_t)offsetof(PyThreadState, datastack_chunk),
-                                _PyJIT_REP_PTR);
-                            _PyJitRef data0 = _PyMethodJit_BeEmitBinop(
-                                be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR,
-                                chunk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                                (int64_t)offsetof(_PyStackChunk, data)));
-                            _PyJitRef not_head = _PyMethodJit_BeEmitBinop(
-                                be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, dying_ref, data0);
-                            if (_PyMethodJit_BeEmitGuard(be, not_head, cold_bid) < 0) {
-                                return -1;
-                            }
-
-                            /* Guard 2: !_Py_IsImmortal(dying->f_funcobj) */
-                            static_assert(_Py_IMMORTAL_MINIMUM_REFCNT == (1ULL << 31),
-                                          "immortal refcnt check assumes bit 31 in ob_refcnt");
-                            _PyJitRef funcobj = _PyMethodJit_BeLoadAtOff(
-                                be, dying_ref, (int64_t)offsetof(_PyInterpreterFrame, f_funcobj),
-                                _PyJIT_REP_WORD);
-                            _PyJitRef funcobj_ptr = _PyMethodJit_BeEmitUnary(
-                                be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, funcobj);
-                            _PyJitRef rc32 = _PyMethodJit_BeLoadU32At(
-                                be, funcobj_ptr, (int64_t)offsetof(PyObject, ob_refcnt));
-                            _PyJitRef imm_bit = _PyMethodJit_BeEmitBinop(
-                                be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-                                rc32, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                               (int64_t)_Py_IMMORTAL_MINIMUM_REFCNT));
-                            _PyJitRef is_mortal = _PyMethodJit_BeEmitBinop(
-                                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-                                imm_bit, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
-                            if (_PyMethodJit_BeEmitGuard(be, is_mortal, cold_bid) < 0) {
-                                return -1;
-                            }
-
-                            /* Snapshot uncounted slots before any _PyMethodJit_BeClose invalidation */
-                            uint8_t skip_slot[8] = {0};
-                            for (int s = 0; s < (int)c_nlocals; s++) {
-                                if (be->ebb != NULL && s < (int)be->ebb->nslots_used &&
-                                    be->ebb->slot_val[s] != _PyJIT_NO_REF &&
-                                    (_PyMethodJit_EbbFlags(be->ebb, be->ebb->slot_val[s]) & MJ_FACT_UNCOUNTED)) {
-                                    skip_slot[s] = 1;
-                                }
-                            }
-                            int discard = (int)(c_nlocals + c_nconst);
-                            int skip_discard = 0;
-                            if (be->ebb != NULL && discard < (int)be->ebb->nslots_used &&
-                                be->ebb->slot_val[discard] != _PyJIT_NO_REF &&
-                                (_PyMethodJit_EbbFlags(be->ebb, be->ebb->slot_val[discard]) & MJ_FACT_UNCOUNTED)) {
-                                skip_discard = 1;
-                            }
-                            mj_frame_mark_retired(be);
-
-                            if (!skip_discard) {
-                                _PyJitRef dv = _PyMethodJit_BeLoadHome(be, discard);
-                                if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, dv) & MJ_FACT_UNCOUNTED)) {
-                                    _PyMethodJit_BeStoreHome(be, discard, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-                                    _PyMethodJit_BeCloseEx(be, dv, 1);
-                                }
-                            }
-                            be_debug_clear_retired_consts(be, (int)c_nlocals, (int)c_nconst,
-                                                          discard, skip_discard);
-                            for (int s = 0; s < (int)c_nlocals; s++) {
-                                if (skip_slot[s]) {
-                                    continue;
-                                }
-                                _PyJitRef lv = _PyMethodJit_BeLoadHome(be, s);
-                                if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, lv) & MJ_FACT_UNCOUNTED)) {
-                                    _PyMethodJit_BeStoreHome(be, s, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-                                    _PyMethodJit_BeCloseEx(be, lv, 1);
-                                }
-                            }
-                            _PyMethodJit_BeCloseEx(be, funcobj, 1);
-                            _PyMethodJit_BeInitField(be, tstate_ref, _PyJIT_FIELD_Thread_datastack_top,
-                                          -1, dying_ref);
-
-                            /* Hot block continues straight to the GOTO ^Deliver op,
-                             * which jumps directly to deliver_bid (params already stored). */
-                            wc_term_jump(wc, be, deliver_bid);
-                            wc->had_effect = 1;
-                            return 1;  /* signal caller to skip the immediately-following GOTO */
-                        }
-                    }
-                }
+        if (op->op == _PyJIT_OP_own_RetireFixed && n == 4) {
+            int rc = wc_expand_retire_fixed(wc, be, args, next_op);
+            if (rc != 0) {
+                return rc;
             }
         }
-    }
     }
 
     uint8_t rep;
@@ -1380,6 +1393,236 @@ be_expand_poly_instance(WordCtx *wc, MJBlockEmit *be,
     return 0;
 }
 
+/* Inline branchless 4-entry probe for fb.PolyShape, fb.PolyInstance, and
+ * fb.PolyMethod.  Handled BEFORE wc_op_args so an inlined hit uses a
+ * compile-time MJRecipe and avoids allocating & zero-initializing a
+ * 32-byte stack AttrRecipe slot. */
+static int
+wc_expand_poly_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
+                     _PyFbPolyKind pkind, int cur_bi, int *out_inline_next)
+{
+    static_assert(FB_POLY_SIZE == 4, "inlined poly probe requires FB_POLY_SIZE == 4");
+    static_assert(sizeof(_PyValueGuarded) == 8, "inlined poly probe requires 8-byte _PyValueGuarded");
+    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+    const _PyTraceTplEdge *e0 = TPL_EDGE(wc->tpl, op->aux + 0);
+    int32_t miss_bid = wc_resolve_edge(wc, be, 0, op->aux + 1, NULL, NULL);
+    if (miss_bid < 0) {
+        return -1;
+    }
+    int inline_ok = (e0->block != _PyTRACE_TPL_NO_BLOCK &&
+                     !wc->tb_pure_miss[e0->block] &&
+                     ((wc->tb_inline[e0->block] &&
+                       wc->tb_inline_next[cur_bi] == (int16_t)e0->block) ||
+                      wc->tb_taildup[e0->block]));
+    int use_recipe = inline_ok && wc->nrecipes < MAX_RECIPES;
+    int16_t p0 = -1;
+    int32_t ok_bid = -1;
+    if (!inline_ok) {
+        ok_bid = wc_resolve_edge(wc, be, 0, op->aux + 0, &p0, NULL);
+        if (ok_bid < 0) {
+            return -1;
+        }
+    }
+    _PyJitRef fb_ref = wc_arg_ref(wc, be, TPL_ARG(wc->tpl, op, 1), _PyJIT_REP_PTR);
+    _PyJitRef o_ref = wc_arg_ref(wc, be, TPL_ARG(wc->tpl, op, 2), _PyJIT_REP_PTR);
+    _PyJitRef out_slot = use_recipe ? _PyJIT_NO_REF : be_new_slot(be, info->out_size);
+    if (wc->m->failed) {
+        return -1;
+    }
+    _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
+        be, o_ref, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    _PyJitRef ver = _PyMethodJit_BeLoadFieldCached(
+        be, tp, _PyJIT_FIELD_Type_version, _PyJIT_REP_I64, -1);
+    _PyJitRef zero = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0);
+    _PyJitRef ver_nz = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, ver, zero);
+    if (_PyMethodJit_BeEmitGuard(be, ver_nz, miss_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef poly_off = _PyMethodJit_BeLoadU32At(
+        be, fb_ref, (int64_t)offsetof(_PyFbHeader, poly));
+    _PyJitRef poly_nz = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, poly_off, zero);
+    if (_PyMethodJit_BeEmitGuard(be, poly_nz, miss_bid) < 0) {
+        return -1;
+    }
+    _PyFbBlock *fb_block = _PyIR_FbBlock(wc->m->words);
+    _PyJitRef poly_arr_slot = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&fb_block->poly);
+    _PyJitRef poly_arr = _PyMethodJit_BeLoadAtOff(be, poly_arr_slot, 0, _PyJIT_REP_PTR);
+    _PyJitRef poly_delta = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64,
+        poly_off, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)sizeof(_PyFbPoly)));
+    _PyJitRef poly_ptr = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_arr, poly_delta);
+
+    /* Probe all 4 type_version entries branchlessly with first-match priority */
+    _PyJitRef m[4];
+    for (int i = 0; i < 4; i++) {
+        _PyJitRef tv = _PyMethodJit_BeLoadU32At(
+            be, poly_ptr,
+            (int64_t)(offsetof(_PyFbPoly, type_version) + i * sizeof(uint32_t)));
+        m[i] = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tv, ver);
+    }
+    _PyJitRef m01 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m[0], m[1]);
+    _PyJitRef m23 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m[2], m[3]);
+    _PyJitRef any = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m01, m23);
+    _PyJitRef any_hit = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, any, zero);
+    if (_PyMethodJit_BeEmitGuard(be, any_hit, miss_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef one = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1);
+    _PyJitRef p1 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        m[1], _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, one, m[0]));
+    _PyJitRef p2 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        m[2], _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, one, m01));
+    _PyJitRef m012 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m01, m[2]);
+    _PyJitRef p3 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        m[3], _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, one, m012));
+    _PyJitRef bit0 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, p1, p3);
+    _PyJitRef bit1_raw = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, p2, p3);
+    _PyJitRef bit1 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, bit1_raw, one);
+    _PyJitRef idx = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, bit0, bit1);
+
+    int ridx = -1;
+    if (use_recipe) {
+        ridx = wc->nrecipes++;
+        MJRecipe *rec = &wc->recipes[ridx];
+        rec->n = 0;
+        rec->cur_bid = be->bid;
+        rec->flushed = 0;
+    }
+    if (pkind == _PyFB_POLY_INSTANCE) {
+        if (be_expand_poly_instance(wc, be, ver, poly_ptr, idx,
+                                    zero, one, miss_bid, use_recipe,
+                                    ridx, out_slot) < 0) {
+            return -1;
+        }
+    }
+    else {
+        _PyJitRef off16 = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
+            idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 4));
+        _PyJitRef payload_base = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off16);
+        if (pkind == _PyFB_POLY_SHAPE) {
+            if (be_expand_poly_shape(wc, be, o_ref, tp, ver, poly_ptr, idx,
+                                     payload_base, miss_bid, use_recipe, ridx,
+                                     out_slot) < 0) {
+                return -1;
+            }
+        }
+        else {
+            /* fb.PolyMethod */
+            _PyJitRef off2 = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, idx, one);
+            _PyJitRef row2_base = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off2);
+            _PyJitRef h = _PyMethodJit_BeLoadU16At(
+                be, row2_base, (int64_t)offsetof(_PyFbPoly, handler));
+            _PyJitRef vlayout = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+                h, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ROP_HANDLER_GetMethod_MethodValues));
+            _PyJitRef cval = _PyMethodJit_BeLoadAtOff(
+                be, payload_base,
+                (int64_t)(offsetof(_PyFbPoly, payload) + offsetof(_PyFbPayload, class_value)),
+                _PyJIT_REP_WORD);
+            static const uint16_t fids[6] = {
+                _PyJIT_FIELD_AttrRecipe_type_version,
+                _PyJIT_FIELD_AttrRecipe_aux,
+                _PyJIT_FIELD_AttrRecipe_offset,
+                _PyJIT_FIELD_AttrRecipe_read_kind,
+                _PyJIT_FIELD_AttrRecipe_values_layout,
+                _PyJIT_FIELD_AttrRecipe_class_value,
+            };
+            _PyJitRef fvals[6] = {ver, zero, zero, zero, vlayout, cval};
+            wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fids, fvals, 6);
+        }
+    }
+    if (inline_ok) {
+        if (use_recipe) {
+            const _PyTraceTplBlock *tb = TPL_BLOCK(wc->tpl, e0->block);
+            if (tb->nparams >= 1) {
+                uint16_t pv0 = TPL_PARAM(wc->tpl, tb, 0);
+                wc->val_recipe[pv0] = (int8_t)ridx;
+                wc->cur_val[pv0] = _PyJIT_NO_REF;
+            }
+        }
+        else {
+            wc_bind_inline_edge(wc, be, op->aux + 0, out_slot);
+        }
+        *out_inline_next = e0->block;
+        return wc->m->failed ? -1 : 0;
+    }
+    if (p0 >= 0) {
+        _PyMethodJit_BeStoreTpl(be, (uint16_t)p0, out_slot);
+    }
+    wc_term_jump(wc, be, ok_bid);
+    return wc->m->failed ? -1 : 0;
+}
+
+/* Inline fast path for frame.Unobserved(tstate, dying):
+ * !_PyFrame_IsCold(dying) && tstate->last_profiled_frame != dying. */
+static int
+wc_expand_frame_unobserved(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
+                           const _PyJitRef *args, int cur_bi,
+                           int *out_inline_next)
+{
+    const _PyTraceTplEdge *e0 = TPL_EDGE(wc->tpl, op->aux + 0);
+    int32_t cold_bid = wc_resolve_edge(wc, be, 0, op->aux + 1, NULL, NULL);
+    if (cold_bid < 0) {
+        return -1;
+    }
+    int inline_ok = (e0->block != _PyTRACE_TPL_NO_BLOCK &&
+                     !wc->tb_pure_miss[e0->block] &&
+                     ((wc->tb_inline[e0->block] &&
+                       wc->tb_inline_next[cur_bi] == (int16_t)e0->block) ||
+                      wc->tb_taildup[e0->block]));
+    int32_t ok_bid = -1;
+    if (!inline_ok) {
+        ok_bid = wc_resolve_edge(wc, be, 0, op->aux + 0, NULL, NULL);
+        if (ok_bid < 0) {
+            return -1;
+        }
+    }
+    _PyJitRef tstate_ref = args[0];
+    _PyJitRef dying_ref = args[1];
+    /* Guard 1: (dying->flags & _PyFRAME_F_COLD) == 0 */
+    static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == 1,
+                  "frame.Unobserved assumes 1-byte _PyInterpreterFrame.flags");
+    _PyJitRef byte_val = _PyMethodJit_BeLoadU8At(
+        be, dying_ref, (int64_t)offsetof(_PyInterpreterFrame, flags));
+    _PyJitRef masked = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        byte_val, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_PyFRAME_F_COLD));
+    _PyJitRef not_cold = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        masked, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(be, not_cold, cold_bid) < 0) {
+        return -1;
+    }
+    /* Guard 2: tstate->last_profiled_frame != dying */
+    _PyJitRef lpf = _PyMethodJit_BeLoadAtOff(
+        be, tstate_ref, (int64_t)offsetof(PyThreadState, last_profiled_frame),
+        _PyJIT_REP_PTR);
+    _PyJitRef not_prof = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, lpf, dying_ref);
+    if (_PyMethodJit_BeEmitGuard(be, not_prof, cold_bid) < 0) {
+        return -1;
+    }
+    if (inline_ok) {
+        wc_bind_inline_edge(wc, be, op->aux + 0, _PyJIT_NO_REF);
+        *out_inline_next = e0->block;
+        return wc->m->failed ? -1 : 0;
+    }
+    wc_term_jump(wc, be, ok_bid);
+    return wc->m->failed ? -1 : 0;
+}
+
 static int
 wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 int cur_bi, int *out_inline_next)
@@ -1387,178 +1630,14 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     *out_inline_next = -1;
     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
 
-    /* Inline branchless 4-entry probe for fb.PolyShape, fb.PolyInstance, and
-     * fb.PolyMethod.  Handled BEFORE wc_op_args so an inlined hit uses a
-     * compile-time MJRecipe and avoids allocating & zero-initializing a
-     * 32-byte stack AttrRecipe slot. */
     _PyFbPolyKind pkind = _PyJitOp_PolyKind(op->op);
     if (_PyJitOp_IsInlineCases(op->op) &&
         pkind != _PyFB_POLY_NONE && op->flags == 2 && op->nargs == 3 &&
         word_fb_entry(wc) != NULL) {
-        static_assert(FB_POLY_SIZE == 4, "inlined poly probe requires FB_POLY_SIZE == 4");
-        static_assert(sizeof(_PyValueGuarded) == 8, "inlined poly probe requires 8-byte _PyValueGuarded");
         const _PyTraceTplEdge *e0 = TPL_EDGE(wc->tpl, op->aux + 0);
         const _PyTraceTplEdge *e1 = TPL_EDGE(wc->tpl, op->aux + 1);
         if (e0->nargs == 0 && e1->nargs == 0) {
-            int32_t miss_bid = wc_resolve_edge(wc, be, 0, op->aux + 1, NULL, NULL);
-            if (miss_bid < 0) {
-                return -1;
-            }
-            int inline_ok = (e0->block != _PyTRACE_TPL_NO_BLOCK &&
-                             !wc->tb_pure_miss[e0->block] &&
-                             ((wc->tb_inline[e0->block] &&
-                               wc->tb_inline_next[cur_bi] == (int16_t)e0->block) ||
-                              wc->tb_taildup[e0->block]));
-            int use_recipe = inline_ok && wc->nrecipes < MAX_RECIPES;
-            int16_t p0 = -1;
-            int32_t ok_bid = -1;
-            if (!inline_ok) {
-                ok_bid = wc_resolve_edge(wc, be, 0, op->aux + 0, &p0, NULL);
-                if (ok_bid < 0) {
-                    return -1;
-                }
-            }
-            _PyJitRef fb_ref = wc_arg_ref(wc, be, TPL_ARG(wc->tpl, op, 1), _PyJIT_REP_PTR);
-            _PyJitRef o_ref = wc_arg_ref(wc, be, TPL_ARG(wc->tpl, op, 2), _PyJIT_REP_PTR);
-            _PyJitRef out_slot = use_recipe ? _PyJIT_NO_REF : be_new_slot(be, info->out_size);
-            if (wc->m->failed) {
-                return -1;
-            }
-            _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-                be, o_ref, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-            _PyJitRef ver = _PyMethodJit_BeLoadFieldCached(
-                be, tp, _PyJIT_FIELD_Type_version, _PyJIT_REP_I64, -1);
-            _PyJitRef zero = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0);
-            _PyJitRef ver_nz = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, ver, zero);
-            if (_PyMethodJit_BeEmitGuard(be, ver_nz, miss_bid) < 0) {
-                return -1;
-            }
-            _PyJitRef poly_off = _PyMethodJit_BeLoadU32At(
-                be, fb_ref, (int64_t)offsetof(_PyFbHeader, poly));
-            _PyJitRef poly_nz = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, poly_off, zero);
-            if (_PyMethodJit_BeEmitGuard(be, poly_nz, miss_bid) < 0) {
-                return -1;
-            }
-            _PyFbBlock *fb_block = _PyIR_FbBlock(wc->m->words);
-            _PyJitRef poly_arr_slot = _PyMethodJit_BeConst(
-                be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&fb_block->poly);
-            _PyJitRef poly_arr = _PyMethodJit_BeLoadAtOff(be, poly_arr_slot, 0, _PyJIT_REP_PTR);
-            _PyJitRef poly_delta = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64,
-                poly_off, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)sizeof(_PyFbPoly)));
-            _PyJitRef poly_ptr = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR,
-                poly_arr, poly_delta);
-
-            /* Probe all 4 type_version entries branchlessly with first-match priority */
-            _PyJitRef m[4];
-            for (int i = 0; i < 4; i++) {
-                _PyJitRef tv = _PyMethodJit_BeLoadU32At(
-                    be, poly_ptr,
-                    (int64_t)(offsetof(_PyFbPoly, type_version) + i * sizeof(uint32_t)));
-                m[i] = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tv, ver);
-            }
-            _PyJitRef m01 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m[0], m[1]);
-            _PyJitRef m23 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m[2], m[3]);
-            _PyJitRef any = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m01, m23);
-            _PyJitRef any_hit = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, any, zero);
-            if (_PyMethodJit_BeEmitGuard(be, any_hit, miss_bid) < 0) {
-                return -1;
-            }
-            _PyJitRef one = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1);
-            _PyJitRef p1 = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-                m[1], _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, one, m[0]));
-            _PyJitRef p2 = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-                m[2], _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, one, m01));
-            _PyJitRef m012 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m01, m[2]);
-            _PyJitRef p3 = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-                m[3], _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, one, m012));
-            _PyJitRef bit0 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, p1, p3);
-            _PyJitRef bit1_raw = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, p2, p3);
-            _PyJitRef bit1 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, bit1_raw, one);
-            _PyJitRef idx = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, bit0, bit1);
-
-            int ridx = -1;
-            if (use_recipe) {
-                ridx = wc->nrecipes++;
-                MJRecipe *rec = &wc->recipes[ridx];
-                rec->n = 0;
-                rec->cur_bid = be->bid;
-                rec->flushed = 0;
-            }
-            if (pkind == _PyFB_POLY_INSTANCE) {
-                if (be_expand_poly_instance(wc, be, ver, poly_ptr, idx,
-                                            zero, one, miss_bid, use_recipe,
-                                            ridx, out_slot) < 0) {
-                    return -1;
-                }
-            }
-            else {
-                _PyJitRef off16 = _PyMethodJit_BeEmitBinop(
-                    be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
-                    idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 4));
-                _PyJitRef payload_base = _PyMethodJit_BeEmitBinop(
-                    be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off16);
-                if (pkind == _PyFB_POLY_SHAPE) {
-                    if (be_expand_poly_shape(wc, be, o_ref, tp, ver, poly_ptr, idx,
-                                             payload_base, miss_bid, use_recipe, ridx,
-                                             out_slot) < 0) {
-                        return -1;
-                    }
-                }
-                else {
-                    /* fb.PolyMethod */
-                    _PyJitRef off2 = _PyMethodJit_BeEmitBinop(
-                        be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, idx, one);
-                    _PyJitRef row2_base = _PyMethodJit_BeEmitBinop(
-                        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off2);
-                    _PyJitRef h = _PyMethodJit_BeLoadU16At(
-                        be, row2_base, (int64_t)offsetof(_PyFbPoly, handler));
-                    _PyJitRef vlayout = _PyMethodJit_BeEmitBinop(
-                        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-                        h, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ROP_HANDLER_GetMethod_MethodValues));
-                    _PyJitRef cval = _PyMethodJit_BeLoadAtOff(
-                        be, payload_base,
-                        (int64_t)(offsetof(_PyFbPoly, payload) + offsetof(_PyFbPayload, class_value)),
-                        _PyJIT_REP_WORD);
-                    static const uint16_t fids[6] = {
-                        _PyJIT_FIELD_AttrRecipe_type_version,
-                        _PyJIT_FIELD_AttrRecipe_aux,
-                        _PyJIT_FIELD_AttrRecipe_offset,
-                        _PyJIT_FIELD_AttrRecipe_read_kind,
-                        _PyJIT_FIELD_AttrRecipe_values_layout,
-                        _PyJIT_FIELD_AttrRecipe_class_value,
-                    };
-                    _PyJitRef fvals[6] = {ver, zero, zero, zero, vlayout, cval};
-                    wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fids, fvals, 6);
-                }
-            }
-            if (inline_ok) {
-                if (use_recipe) {
-                    const _PyTraceTplBlock *tb = TPL_BLOCK(wc->tpl, e0->block);
-                    if (tb->nparams >= 1) {
-                        uint16_t pv0 = TPL_PARAM(wc->tpl, tb, 0);
-                        wc->val_recipe[pv0] = (int8_t)ridx;
-                        wc->cur_val[pv0] = _PyJIT_NO_REF;
-                    }
-                }
-                else {
-                    wc_bind_inline_edge(wc, be, op->aux + 0, out_slot);
-                }
-                *out_inline_next = e0->block;
-                return wc->m->failed ? -1 : 0;
-            }
-            if (p0 >= 0) {
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)p0, out_slot);
-            }
-            wc_term_jump(wc, be, ok_bid);
-            return wc->m->failed ? -1 : 0;
+            return wc_expand_poly_cases(wc, be, op, pkind, cur_bi, out_inline_next);
         }
     }
 
@@ -1626,61 +1705,12 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         return wc->m->failed ? -1 : 0;
     }
 
-    /* Inline fast path for frame.Unobserved(tstate, dying):
-     * !_PyFrame_IsCold(dying) && tstate->last_profiled_frame != dying. */
     if (_PyJitOp_IsInlineCases(op->op) &&
         op->op == _PyJIT_OP_frame_Unobserved && op->flags == 2 && n == 2) {
         const _PyTraceTplEdge *e0 = TPL_EDGE(wc->tpl, op->aux + 0);
         const _PyTraceTplEdge *e1 = TPL_EDGE(wc->tpl, op->aux + 1);
         if (e0->nargs == 0 && e1->nargs == 0) {
-            int32_t cold_bid = wc_resolve_edge(wc, be, 0, op->aux + 1, NULL, NULL);
-            if (cold_bid < 0) {
-                return -1;
-            }
-            int inline_ok = (e0->block != _PyTRACE_TPL_NO_BLOCK &&
-                             !wc->tb_pure_miss[e0->block] &&
-                             ((wc->tb_inline[e0->block] &&
-                               wc->tb_inline_next[cur_bi] == (int16_t)e0->block) ||
-                              wc->tb_taildup[e0->block]));
-            int32_t ok_bid = -1;
-            if (!inline_ok) {
-                ok_bid = wc_resolve_edge(wc, be, 0, op->aux + 0, NULL, NULL);
-                if (ok_bid < 0) {
-                    return -1;
-                }
-            }
-            _PyJitRef tstate_ref = args[0];
-            _PyJitRef dying_ref = args[1];
-            /* Guard 1: (dying->flags & _PyFRAME_F_COLD) == 0 */
-            static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == 1,
-                          "frame.Unobserved assumes 1-byte _PyInterpreterFrame.flags");
-            _PyJitRef byte_val = _PyMethodJit_BeLoadU8At(
-                be, dying_ref, (int64_t)offsetof(_PyInterpreterFrame, flags));
-            _PyJitRef masked = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-                byte_val, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_PyFRAME_F_COLD));
-            _PyJitRef not_cold = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-                masked, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
-            if (_PyMethodJit_BeEmitGuard(be, not_cold, cold_bid) < 0) {
-                return -1;
-            }
-            /* Guard 2: tstate->last_profiled_frame != dying */
-            _PyJitRef lpf = _PyMethodJit_BeLoadAtOff(
-                be, tstate_ref, (int64_t)offsetof(PyThreadState, last_profiled_frame),
-                _PyJIT_REP_PTR);
-            _PyJitRef not_prof = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, lpf, dying_ref);
-            if (_PyMethodJit_BeEmitGuard(be, not_prof, cold_bid) < 0) {
-                return -1;
-            }
-            if (inline_ok) {
-                wc_bind_inline_edge(wc, be, op->aux + 0, _PyJIT_NO_REF);
-                *out_inline_next = e0->block;
-                return wc->m->failed ? -1 : 0;
-            }
-            wc_term_jump(wc, be, ok_bid);
-            return wc->m->failed ? -1 : 0;
+            return wc_expand_frame_unobserved(wc, be, op, args, cur_bi, out_inline_next);
         }
     }
 

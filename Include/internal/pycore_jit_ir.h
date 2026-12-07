@@ -1062,6 +1062,13 @@ _PyJitOp_IsLinkWriter(uint16_t op)
 }
 
 static inline int
+_PyJitOp_WritesField(uint16_t op, uint16_t field)
+{
+    return (_PyJit_Ops[op].writes[field / 64] &
+            (UINT64_C(1) << (field % 64))) != 0;
+}
+
+static inline int
 _PyJitOp_IsInlineCases(uint16_t op)
 {
     if ((_PyJit_Ops[op].aspects & _PyJIT_ASPECT_INLINE_CASES) == 0) {

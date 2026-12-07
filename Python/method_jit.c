@@ -97,12 +97,12 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
     uint8_t flags = (uint8_t)(packed_meta >> 56);
     uint32_t resume_cw = (uint32_t)(packed_resume & 0xFFFFFFFFu);
 
-    PyValue func_val = (PyValue){ vframe[0] };
+    PyValue func_val = _PyValue_FromTransferWord(vframe[0]);
     if (!(flags & MJ_MAT_F_FN_OWNED)) {
         func_val = PyValue_DUP(func_val);
     }
     if (flags & MJ_MAT_F_BOUND_OWNED) {
-        PyValue bound_val = (PyValue){ vframe[1] };
+        PyValue bound_val = _PyValue_FromTransferWord(vframe[1]);
         PyValue_XCLOSE(bound_val);
     }
 
@@ -126,7 +126,7 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
         if (s >= cfirst && s < cend) {
             continue;
         }
-        cslots[s] = (PyValue){ vframe[2 + s] };
+        cslots[s] = _PyValue_FromTransferWord(vframe[2 + s]);
     }
     child->instr_ptr = child->ir_words + resume_cw;
     tstate->current_frame = child;

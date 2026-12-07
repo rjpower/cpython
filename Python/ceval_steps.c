@@ -111,7 +111,7 @@ _PyMethodJit_SuspendGenerator(PyThreadState *tstate,
                               uint64_t val_word,
                               uint64_t packed_slot_state)
 {
-    PyValue yielded = (PyValue){ val_word };
+    PyValue yielded = _PyValue_FromTransferWord(val_word);
     uint16_t slot = (uint16_t)(packed_slot_state & 0xFFFFu);
     int state = (int)(packed_slot_state >> 16);
     ((_PyThreadStateImpl *)tstate)->jit_departing = 1;
@@ -129,7 +129,7 @@ _PyMethodJit_GenReturn(PyThreadState *tstate,
                        uint64_t val_word,
                        int64_t empty)
 {
-    PyValue value = (PyValue){ val_word };
+    PyValue value = _PyValue_FromTransferWord(val_word);
     _PyInterpreterFrame *frame = dying->previous;
     tstate->current_frame = frame;
     ((_PyThreadStateImpl *)tstate)->jit_departing = 1;

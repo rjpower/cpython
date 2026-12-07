@@ -995,6 +995,30 @@ _PyJitOp_IsRc(uint16_t op)
     return (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_RC) != 0;
 }
 
+/* Whether op can release an object, run Python/GC, or switch/retire a frame
+ * (invalidating borrowed references whose keeper is not pinned across it). */
+static inline int
+_PyJitOp_MayRelease(uint16_t op)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    return op == _PyJIT_OP_own_Close ||
+           info->dead_frame != 0 ||
+           info->reentry >= _PyJIT_REENTRY_DRAINS ||
+           (info->effects & (_PyJIT_EFFECT_releases |
+                             _PyJIT_EFFECT_runs_python |
+                             _PyJIT_EFFECT_allocates |
+                             _PyJIT_EFFECT_polls |
+                             _PyJIT_EFFECT_switches_frame)) != 0;
+}
+
+static inline int
+_PyJitOp_IsBlockPrelude(uint16_t op)
+{
+    return op == _PyJIT_OP_trace_Const ||
+           op == _PyJIT_OP_trace_Frame ||
+           op == _PyJIT_OP_trace_Thread;
+}
+
 static inline int
 _PyJitOp_IsGuard(uint16_t op)
 {

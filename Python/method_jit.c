@@ -675,23 +675,6 @@ _PyMethodJit_FreeUnit(_PyJitUnit *unit)
 
 /* ---- CFG construction helpers ------------------------------------------ */
 
-int
-_PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i)
-{
-    _PyIRWord w = words[i];
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(w));
-    if (fmt->flags & _PyIR_NAMES_TARGET) {
-        return -1;
-    }
-    if (fmt->flags & _PyIR_JUMPS) {
-        return (int)IR_CD(w);
-    }
-    if (fmt->flags & _PyIR_FORWARD) {
-        return (int)i + 1 + _PyIR_FormatDistance(fmt, w);
-    }
-    return -1;
-}
-
 int32_t
 _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
 {
@@ -1347,11 +1330,6 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     _PyMethodJit_Verify(&m);
     rc = _PyMethodJit_EmitMethod(&m);
     if (rc == 0) {
-        MJUnitMeta *meta = (MJUnitMeta *)unit->method_meta;
-        if (meta != NULL) {
-            meta->mat_chains = m.mat_chains;
-            m.mat_chains = NULL;
-        }
         PyInterpreterState *interp = _PyInterpreterState_GET();
         if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
             mj_dump_method(interp, &m);

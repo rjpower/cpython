@@ -826,6 +826,44 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
     return m->failed ? -1 : 0;
 }
 
+/* Initialize Mode-1 callable tpl slots [func, bound_method] and move owned
+ * callable / bound-method refs out of outer_ic's vframe (or caller home). */
+static void
+inl_init_mode1_callable_slots(MJInlineCtx *ic, MJInlineCtx *outer_ic,
+                              MJBlockEmit *be, int fn_slot, int fn_local,
+                              _PyJitRef cfunc, int16_t bound_tpl_slot)
+{
+    _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
+    if (ic->plan->call_kind == MJ_INL_BOUND) {
+        _PyMethodJit_BeStoreTpl(be, (uint16_t)ic->func_tpl_slot,
+                                inl_func_as_word(be, cfunc));
+        if (!fn_local) {
+            _PyJitRef bm = inl_commit_read(outer_ic, be, fn_slot);
+            inl_commit_write(outer_ic, be, fn_slot, zero_w);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, bm);
+            ic->mat_base_flags = MJ_MAT_F_BOUND_OWNED;
+        }
+        else {
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, zero_w);
+        }
+    }
+    else {
+        /* Call.Exact / Call.PyGeneral / CallKw.Plan / Call.Generic */
+        if (!fn_local) {
+            _PyJitRef fn_own = inl_commit_read(outer_ic, be, fn_slot);
+            inl_commit_write(outer_ic, be, fn_slot, zero_w);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)ic->func_tpl_slot, fn_own);
+            ic->mat_base_flags = MJ_MAT_F_FN_OWNED;
+        }
+        else {
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)ic->func_tpl_slot,
+                                    inl_func_as_word(be, cfunc));
+        }
+        _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, zero_w);
+    }
+    ic->callee_func = cfunc;
+}
+
 static int
 inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
 {
@@ -897,34 +935,8 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
             nic.vslot_tpl[s] = inl_alloc_tpl(&nic);
         }
 
-        _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
-        if (nested.call_kind == MJ_INL_BOUND) {
-            _PyMethodJit_BeStoreTpl(be, (uint16_t)nic.func_tpl_slot,
-                                    inl_func_as_word(be, cfunc));
-            if (!fn_local) {
-                _PyJitRef bm = _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot);
-                _PyMethodInline_WriteVSlot(outer_ic, be, fn_slot, zero_w);
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, bm);
-                nic.mat_base_flags = MJ_MAT_F_BOUND_OWNED;
-            }
-            else {
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, zero_w);
-            }
-        }
-        else {
-            if (!fn_local) {
-                _PyJitRef fn_own = _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot);
-                _PyMethodInline_WriteVSlot(outer_ic, be, fn_slot, zero_w);
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)nic.func_tpl_slot, fn_own);
-                nic.mat_base_flags = MJ_MAT_F_FN_OWNED;
-            }
-            else {
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)nic.func_tpl_slot,
-                                        inl_func_as_word(be, cfunc));
-            }
-            _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, zero_w);
-        }
-        nic.callee_func = cfunc;
+        inl_init_mode1_callable_slots(&nic, outer_ic, be, fn_slot, fn_local,
+                                      cfunc, bound_tpl_slot);
 
         inl_bind_args_and_closure(&nic, outer_ic, be, head, receiver,
                                   _PyJIT_NO_REF, defs_ptr, kwdef_vals,
@@ -1096,36 +1108,9 @@ inl_emit_mode1_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
         ic->mat_base_flags = MJ_MAT_F_IS_INIT | MJ_MAT_F_FN_OWNED;
         ic->callee_func = cfunc;
     }
-    else if (plan->call_kind == MJ_INL_BOUND) {
-        _PyMethodJit_BeStoreTpl(ebb_be, (uint16_t)ic->func_tpl_slot,
-                                inl_func_as_word(ebb_be, cfunc));
-        if (!fn_local) {
-            _PyJitRef bm = _PyMethodJit_BeLoadHome(ebb_be, fn_slot);
-            _PyMethodJit_BeStoreHome(ebb_be, fn_slot, _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_WORD, 0));
-            _PyMethodJit_BeStoreTpl(ebb_be, (uint16_t)bound_tpl_slot, bm);
-            ic->mat_base_flags = MJ_MAT_F_BOUND_OWNED;
-        }
-        else {
-            _PyMethodJit_BeStoreTpl(ebb_be, (uint16_t)bound_tpl_slot,
-                                    _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_WORD, 0));
-        }
-        ic->callee_func = cfunc;
-    }
     else {
-        /* Call.Exact / Call.PyGeneral / CallKw.Plan / Call.Generic */
-        if (!fn_local) {
-            _PyJitRef fn_own = _PyMethodJit_BeLoadHome(ebb_be, fn_slot);
-            _PyMethodJit_BeStoreHome(ebb_be, fn_slot, _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_WORD, 0));
-            _PyMethodJit_BeStoreTpl(ebb_be, (uint16_t)ic->func_tpl_slot, fn_own);
-            ic->mat_base_flags = MJ_MAT_F_FN_OWNED;
-        }
-        else {
-            _PyMethodJit_BeStoreTpl(ebb_be, (uint16_t)ic->func_tpl_slot,
-                                    inl_func_as_word(ebb_be, cfunc));
-        }
-        _PyMethodJit_BeStoreTpl(ebb_be, (uint16_t)bound_tpl_slot,
-                                _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_WORD, 0));
-        ic->callee_func = cfunc;
+        inl_init_mode1_callable_slots(ic, NULL, ebb_be, fn_slot, fn_local,
+                                      cfunc, bound_tpl_slot);
     }
 
     inl_bind_args_and_closure(ic, NULL, ebb_be, head, receiver, init_self,

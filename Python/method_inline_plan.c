@@ -461,22 +461,29 @@ iwcheck_tpl_op(InlWordCheck *ck, const _PyTraceTplOp *op, int is_call_q)
         if (!ck->owned_mode) {
             return 0;
         }
-        if (op->op == _PyJIT_OP_frame_HasSelf) {
-            iwcheck_record_const(ck, op->dst, _PyIR_CallHasSelf(ck->wp[0]));
-        }
-        else if (op->op == _PyJIT_OP_frame_CallOperands) {
-            iwcheck_record_const(ck, op->dst, (int64_t)IR_C(ck->wp[0]));
-        }
-        if (op->op == _PyJIT_OP_frame_SelfOperand && !_PyIR_CallHasSelf(ck->wp[0])) {
-            return 0;
-        }
-        if (op->op == _PyJIT_OP_frame_CallArg) {
-            int64_t cidx;
-            if (op->nargs < 3 ||
-                !inl_tpl_arg_static_int(ck->opd, ck->consts, TPL_ARG(ck->t, op, 2), &cidx) ||
-                cidx < 0 || cidx >= _PyIR_CallSlotOperands(ck->wp[0])) {
-                return 0;
+        switch (inl_call_query_kind(op->op)) {
+            case INL_CALL_Q_HAS_SELF:
+                iwcheck_record_const(ck, op->dst, _PyIR_CallHasSelf(ck->wp[0]));
+                break;
+            case INL_CALL_Q_OPERANDS:
+                iwcheck_record_const(ck, op->dst, (int64_t)IR_C(ck->wp[0]));
+                break;
+            case INL_CALL_Q_SELF_OPD:
+                if (!_PyIR_CallHasSelf(ck->wp[0])) {
+                    return 0;
+                }
+                break;
+            case INL_CALL_Q_ARG: {
+                int64_t cidx;
+                if (op->nargs < 3 ||
+                    !inl_tpl_arg_static_int(ck->opd, ck->consts, TPL_ARG(ck->t, op, 2), &cidx) ||
+                    cidx < 0 || cidx >= _PyIR_CallSlotOperands(ck->wp[0])) {
+                    return 0;
+                }
+                break;
             }
+            default:
+                return 0;
         }
         return 1;
     }
@@ -529,9 +536,9 @@ iwcheck_tpl_op(InlWordCheck *ck, const _PyTraceTplOp *op, int is_call_q)
                     }
                     cv[ai] = (uint64_t)v;
                 }
-                uint64_t out = 0;
+                int64_t out = 0;
                 if (all_const && _PyJitFold_EvalPureOp(op->op, cv, op->nargs, &out)) {
-                    iwcheck_record_const(ck, op->dst, (int64_t)out);
+                    iwcheck_record_const(ck, op->dst, out);
                 }
             }
         }
@@ -808,7 +815,7 @@ can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mod
     ck.wp = &exec->words[cw];
     ck.cw = cw;
     ck.wlen = wlen;
-    ck.static_tgt = _PyMethodJit_StaticTarget(exec->words, cw);
+    ck.static_tgt = _PyIR_StaticTarget(exec->words, cw);
     ck.owned_mode = owned_mode;
     tpl_init_consts(ck.consts);
 
@@ -1190,7 +1197,7 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
         IR_HANDLER(exec->words[0]) != ROP_HANDLER_Start_Frame) {
         return 0;
     }
-    int start_w = _PyMethodJit_StaticTarget(exec->words, 0);
+    int start_w = _PyIR_StaticTarget(exec->words, 0);
     if (start_w < 2 || (uint32_t)start_w >= exec->nwords) {
         return 0;
     }
@@ -1439,7 +1446,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             continue;
         }
         if (h == ROP_HANDLER_Jump_Direct) {
-            int tgt = _PyMethodJit_StaticTarget(exec->words, cw);
+            int tgt = _PyIR_StaticTarget(exec->words, cw);
             if (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords || !plan->is_head[tgt]) {
                 if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
                 continue;
@@ -1496,7 +1503,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         }
         plan->eff_handler[cw] = (uint16_t)eff;
 
-        int tgt = _PyMethodJit_StaticTarget(exec->words, cw);
+        int tgt = _PyIR_StaticTarget(exec->words, cw);
         if (tgt >= 0) {
             if (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords || !plan->is_head[tgt]) {
                 if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;

@@ -823,6 +823,24 @@ _PyIR_FormatOf(int handler)
     return &_PyIR_Formats[handler];
 }
 
+/* Static branch/jump target word index of words[i], or -1 if none/dynamic. */
+static inline int
+_PyIR_StaticTarget(const _PyIRWord *words, uint32_t i)
+{
+    _PyIRWord w = words[i];
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(w));
+    if (fmt->flags & _PyIR_NAMES_TARGET) {
+        return -1;
+    }
+    if (fmt->flags & _PyIR_JUMPS) {
+        return (int)IR_CD(w);
+    }
+    if (fmt->flags & _PyIR_FORWARD) {
+        return (int)i + 1 + _PyIR_FormatDistance(fmt, w);
+    }
+    return -1;
+}
+
 /* Whether the flags of a canonical word, whose handler is valid, are ones
  * its handler admits: call-role flags on a call-family handler.  The
  * slot-class flags are the executing copy's. */

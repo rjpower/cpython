@@ -159,13 +159,36 @@ inl_invalidate_ssa_cache(MJInlineCtx *ic)
     }
 }
 
+typedef enum {
+    INL_CALL_Q_NONE = 0,
+    INL_CALL_Q_HAS_SELF = 1,
+    INL_CALL_Q_OPERANDS = 2,
+    INL_CALL_Q_SELF_OPD = 3,
+    INL_CALL_Q_ARG = 4,
+} MJInlCallQueryKind;
+
+static inline MJInlCallQueryKind
+inl_call_query_kind(uint16_t op)
+{
+    if (op == _PyJIT_OP_frame_HasSelf) {
+        return INL_CALL_Q_HAS_SELF;
+    }
+    if (op == _PyJIT_OP_frame_CallOperands) {
+        return INL_CALL_Q_OPERANDS;
+    }
+    if (op == _PyJIT_OP_frame_SelfOperand) {
+        return INL_CALL_Q_SELF_OPD;
+    }
+    if (op == _PyJIT_OP_frame_CallArg) {
+        return INL_CALL_Q_ARG;
+    }
+    return INL_CALL_Q_NONE;
+}
+
 static inline int
 inl_is_call_query_op(uint16_t op)
 {
-    return op == _PyJIT_OP_frame_HasSelf ||
-           op == _PyJIT_OP_frame_CallOperands ||
-           op == _PyJIT_OP_frame_SelfOperand ||
-           op == _PyJIT_OP_frame_CallArg;
+    return inl_call_query_kind(op) != INL_CALL_Q_NONE;
 }
 
 static inline int

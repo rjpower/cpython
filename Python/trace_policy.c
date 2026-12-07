@@ -685,18 +685,9 @@ for_iter_has_enclosing_loop(PyCodeObject *code, uint32_t anchor)
             break;
         }
         if (w > anchor) {
-            const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-            if (!(fmt->flags & _PyIR_NAMES_TARGET)) {
-                int tgt = -1;
-                if (fmt->flags & _PyIR_JUMPS) {
-                    tgt = (int)IR_CD(word);
-                }
-                else if (fmt->flags & _PyIR_FORWARD) {
-                    tgt = (int)w + 1 + _PyIR_FormatDistance(fmt, word);
-                }
-                if (tgt >= 0 && (uint32_t)tgt < anchor) {
-                    return 1;
-                }
+            int tgt = _PyIR_StaticTarget(exec->words, w);
+            if (tgt >= 0 && (uint32_t)tgt < anchor) {
+                return 1;
             }
         }
         w += wlen;

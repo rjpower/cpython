@@ -493,22 +493,26 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op)
         }
         return ic->m->failed ? -1 : 0;
     }
-    if (owned && inl_is_call_query_op(op->op)) {
+    MJInlCallQueryKind cq = owned ? inl_call_query_kind(op->op) : INL_CALL_Q_NONE;
+    if (cq != INL_CALL_Q_NONE) {
         const _PyIRWord *wp = &ic->plan->exec->words[iwc->cw];
         _PyJitRef r = _PyJIT_NO_REF;
-        if (op->op == _PyJIT_OP_frame_HasSelf) {
-            r = _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, _PyIR_CallHasSelf(wp[0]));
-        }
-        else if (op->op == _PyJIT_OP_frame_CallOperands) {
-            r = _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, (int64_t)IR_C(wp[0]));
-        }
-        else if (op->op == _PyJIT_OP_frame_SelfOperand) {
-            r = _PyMethodInline_ReadVSlot(ic, be, _PyIR_CallOperand(wp, 0));
-        }
-        else {
-            int64_t cidx = 0;
-            (void)inl_tpl_arg_static_int(iwc->opd, iwc->consts, TPL_ARG(t, op, 2), &cidx);
-            r = _PyMethodInline_ReadVSlot(ic, be, _PyIR_CallOperand(wp, (int)cidx));
+        switch (cq) {
+            case INL_CALL_Q_HAS_SELF:
+                r = _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, _PyIR_CallHasSelf(wp[0]));
+                break;
+            case INL_CALL_Q_OPERANDS:
+                r = _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, (int64_t)IR_C(wp[0]));
+                break;
+            case INL_CALL_Q_SELF_OPD:
+                r = _PyMethodInline_ReadVSlot(ic, be, _PyIR_CallOperand(wp, 0));
+                break;
+            default: {
+                int64_t cidx = 0;
+                (void)inl_tpl_arg_static_int(iwc->opd, iwc->consts, TPL_ARG(t, op, 2), &cidx);
+                r = _PyMethodInline_ReadVSlot(ic, be, _PyIR_CallOperand(wp, (int)cidx));
+                break;
+            }
         }
         if (op->dst != _PyTRACE_TPL_NO_VALUE) {
             iwc->cur_val[op->dst] = r;
@@ -1464,7 +1468,7 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     int owned = plan->use_owned;
     int eff_h = plan->eff_handler[cw];
     if (eff_h == ROP_HANDLER_Jump_Direct) {
-        int tgt = _PyMethodJit_StaticTarget(plan->exec->words, cw);
+        int tgt = _PyIR_StaticTarget(plan->exec->words, cw);
         inl_block(be)->term = MJ_TERM_JUMP;
         inl_block(be)->succ[0] = ic->word_bid[tgt];
         return -1;

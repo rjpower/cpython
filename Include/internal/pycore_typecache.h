@@ -76,13 +76,15 @@ PyAPI_FUNC(unsigned int) _PyTypeCache_Lookup(PyTypeObject *type, PyObject *name,
 PyAPI_FUNC(_PyTypeCacheResult) _PyTypeCache_LookupSlow(PyTypeObject *type,
                                                        PyObject *name);
 
+#define _Py_TYPECACHE_L1_HASH_MUL UINT64_C(11400714819323198485)
+
 static inline uint32_t
 _PyTypeCache_L1SetIndex(unsigned int version, PyObject *name)
 {
     uint64_t x = ((uintptr_t)name >> 4)
                ^ ((uint64_t)version << 20)
                ^ (uint64_t)version;
-    return (uint32_t)((x * 11400714819323198485ULL) >> (64 - _Py_TYPECACHE_L1_SET_LOG2));
+    return (uint32_t)((x * _Py_TYPECACHE_L1_HASH_MUL) >> (64 - _Py_TYPECACHE_L1_SET_LOG2));
 }
 
 #ifndef Py_GIL_DISABLED

@@ -2,7 +2,8 @@
  * method JIT (Python/method_jit.c, Python/method_plan.c, Python/method_ebb.c,
  * Python/method_special.c, Python/method_tpl_analyze.c, Python/method_expand.c,
  * Python/method_inline_plan.c, Python/method_inline_vframe.c,
- * Python/method_inline_call.c, Python/method_codegen.c, Python/method_x64.c). */
+ * Python/method_inline_call.c, Python/method_opt.c, Python/method_codegen.c,
+ * Python/method_x64.c). */
 
 #ifndef Py_METHOD_JIT_INTERNAL_H
 #define Py_METHOD_JIT_INTERNAL_H
@@ -454,7 +455,11 @@ extern int32_t _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_co
 extern int _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block);
 extern int32_t _PyMethodJit_GetMissBlock(MJMethod *m, uint32_t w);
 extern int32_t _PyMethodJit_GetInterpretBlock(MJMethod *m, uint32_t w);
-extern int _PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i);
+static inline int
+_PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i)
+{
+    return _PyIR_StaticTarget(words, i);
+}
 #ifndef NDEBUG
 extern void _PyMethodJit_Verify(const MJMethod *m);
 #else
@@ -549,6 +554,18 @@ extern int _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler,
 extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
 extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
+
+/* Stage 1.5 (method_opt.c): CFG/IR optimization passes */
+extern void _PyMethodJit_BlockSuccs(const MJBlock *b,
+                                    int32_t out[MJ_MAX_CASES], int *nout);
+extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
+                                             uint8_t *reachable,
+                                             uint32_t *bfs_q);
+extern void _PyMethodJit_ThreadAndDedupCFG(MJMethod *m);
+extern int _PyMethodJit_OptimizeCFG(MJMethod *m);
+extern void _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone,
+                                             const _PyJitIR *ir,
+                                             uint8_t **skip_ptr);
 
 /* Stage 2 (method_codegen.c): allocate, lower, place, and seal into unit.
  * Returns 0 on success, -1 on failure. */

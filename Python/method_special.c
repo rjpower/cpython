@@ -34,7 +34,7 @@ static int
 expand_jump_warm(MJMethod *m, uint32_t w)
 {
     int32_t bid = m->winfo[w].entry_block;
-    int tgt = _PyMethodJit_StaticTarget(m->words, w);
+    int tgt = _PyIR_StaticTarget(m->words, w);
     assert(tgt >= 0 && (uint32_t)tgt < m->nwords);
     int32_t tgt_block = _PyMethodJit_TargetWordBlock(m, (uint32_t)tgt);
     if (tgt_block < 0) {
@@ -53,7 +53,7 @@ static int
 expand_start_frame(MJMethod *m, uint32_t w)
 {
     int32_t bid = m->winfo[w].entry_block;
-    int tgt = _PyMethodJit_StaticTarget(m->words, w);
+    int tgt = _PyIR_StaticTarget(m->words, w);
     int32_t entry_blk = _PyMethodJit_TargetWordBlock(m, (uint32_t)tgt);
     int32_t resume_blk = _PyMethodJit_TargetWordBlock(m, w + 1);
     int32_t slow_blk = _PyMethodJit_GetInterpretBlock(m, w);
@@ -1366,7 +1366,6 @@ be_test_bit_in_mask(MJBlockEmit *be, _PyJitRef bit_idx, _PyJitRef mask_ref)
         lsb, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
 }
 
-#ifndef Py_GIL_DISABLED
 static _PyJitRef
 be_emit_l1_probe(MJBlockEmit *be, _PyJitRef tp, PyObject *name,
                  int32_t fallback_bid)
@@ -1403,7 +1402,7 @@ be_emit_l1_probe(MJBlockEmit *be, _PyJitRef tp, PyObject *name,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)((uintptr_t)name >> 4)));
     _PyJitRef prod = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Mul, _PyJIT_REP_I64, hx,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)11400714819323198485ULL));
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_Py_TYPECACHE_L1_HASH_MUL));
     _PyJitRef raw_idx = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Shr, _PyJIT_REP_I64, prod,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 64 - _Py_TYPECACHE_L1_SET_LOG2));
@@ -1485,7 +1484,6 @@ emit_isinstance_plain_meta_block(MJMethod *m, uint32_t w, MJFramePhase phase,
     be_block(&mbe)->succ[0] = sub_bid;
     return meta_bid;
 }
-#endif
 
 static int
 resolve_const_or_hint_word(const MJBlockEmit *be, _PyJitRef ref, int slot,
@@ -1622,8 +1620,8 @@ _PyMethodJit_TryInlineIsinstance(MJMethod *m, uint32_t w,
     }
     const _PyFbCall *cfb = (const _PyFbCall *)fh;
     const _PyRopBinding *b = cfb->bound.binding;
-    if (b == NULL || b->arity != 2 || b->id != 17 ||
-        b->name == NULL || strcmp(b->name, "isinstance") != 0) {
+    const _PyRopBinding *isinstance_binding = _PyRop_BindingNamed("isinstance");
+    if (b == NULL || b != isinstance_binding || b->arity != 2) {
         return 0;
     }
     int h = m->winfo[w].handler;
@@ -1812,14 +1810,11 @@ _PyMethodJit_TryInlineIsinstance(MJMethod *m, uint32_t w,
         _PyJitRef is_type = _PyMethodJit_BeEmitBinop(
             &cbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             ctp, _PyMethodJit_BeConst(&cbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyType_Type));
-        int32_t meta_tgt = fallback_bid;
-#ifndef Py_GIL_DISABLED
-        meta_tgt = emit_isinstance_plain_meta_block(
+        int32_t meta_tgt = emit_isinstance_plain_meta_block(
             m, w, be->frame_phase, next_slot, &cbe, ctp, sub_bid, fallback_bid);
         if (meta_tgt < 0) {
             return -1;
         }
-#endif
         be_block(&cbe)->term = MJ_TERM_BRANCH;
         be_block(&cbe)->u.branch.cond = is_type;
         be_block(&cbe)->succ[0] = sub_bid;
@@ -1865,11 +1860,6 @@ emit_runtime_set_contains_probe0(MJMethod *m, uint32_t w, uint16_t *next_slot,
                                  int item_slot, int32_t yes_bid,
                                  int32_t no_bid, int32_t err_bid)
 {
-#ifdef Py_GIL_DISABLED
-    (void)m; (void)w; (void)next_slot; (void)be; (void)container; (void)item;
-    (void)container_slot; (void)item_slot; (void)yes_bid; (void)no_bid; (void)err_bid;
-    return 0;
-#else
     static_assert(sizeof(setentry) == 16,
                   "Set probe0 assumes 16-byte setentry");
     int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
@@ -1954,7 +1944,6 @@ emit_runtime_set_contains_probe0(MJMethod *m, uint32_t w, uint16_t *next_slot,
     be_block(&mbe)->succ[0] = no_bid;
     be_block(&mbe)->succ[1] = fallback_bid;
     return m->failed ? -1 : 1;
-#endif
 }
 
 int
@@ -2142,11 +2131,6 @@ _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w, MJBlockEmit *be,
                                 int32_t err_bid, int16_t err_pslot,
                                 int16_t err_sslot)
 {
-#ifdef Py_GIL_DISABLED
-    (void)m; (void)w; (void)be; (void)args; (void)fh;
-    (void)ok_bid; (void)ok_pslot; (void)err_bid; (void)err_pslot; (void)err_sslot;
-    return 0;
-#else
     static_assert(sizeof(struct _type_cache_l1_entry) * _Py_TYPECACHE_L1_WAYS == 64,
                   "L1 inline probe assumes 64-byte 2-way L1 sets");
     /* Only emit the inline L1 megamorphic probe on sites that actually went
@@ -2261,7 +2245,6 @@ _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w, MJBlockEmit *be,
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = ok_bid;
     return m->failed ? -1 : 1;
-#endif
 }
 
 int

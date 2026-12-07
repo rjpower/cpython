@@ -109,18 +109,6 @@ owned_slot_taken(const owned_slot_map *m, _PyJitRef frame, int64_t slot,
     return 0;
 }
 
-/* Whether instruction ins can release an object or trigger GC/Python that
- * could free an object borrowed via a feedback/constant pointer. */
-static inline int
-may_release(const _PyJitIns *ins)
-{
-    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    return ins->op == _PyJIT_OP_own_Close ||
-           info->dead_frame != 0 ||
-           (info->effects & (_PyJIT_EFFECT_releases | _PyJIT_EFFECT_runs_python |
-                             _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_polls)) != 0;
-}
-
 /* Whether a live trace.Const (pointer or borrowed word) stays alive across
  * (from, to): no non-erased instruction strictly between from and to can
  * release any object or run Python/GC. */
@@ -133,7 +121,7 @@ const_holds(const _PyTracePass *p, uint32_t from, uint32_t to)
         end = ir->nins;
     }
     for (uint32_t j = from + 1; j < end; j++) {
-        if (!p->erased[j] && may_release(&ir->ins[j])) {
+        if (!p->erased[j] && _PyJitOp_MayRelease(ir->ins[j].op)) {
             return 0;
         }
     }

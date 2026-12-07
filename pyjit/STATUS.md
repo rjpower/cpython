@@ -2,25 +2,32 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `5a609ecdb88`, 2026-12-06** (tag
-`pyjit-golden-20261206-trackb-calls-codesize`; **Stage 5 Complete** — V8-style
-3-layer unified emitter & table-driven `_PyJitIR` op-aspects, holistic trace
-anti-thrash & inline polymorphic attributes, trap-free Method-JIT rejoin, L1
-megamorphic type cache, canary-free C-call/binding helpers, and **−42.2%
-Method-JIT code diet**; **0.862× (−13.8%)** on real-world apps & **0.542×
-(1.85× faster; 0.655× excl. `unpack_sequence`)** on 29 kernels vs upstream
-CPython).
-It fast-forwards from trackb-traps-mega-attr (`0618b19fb8b`, tag
-`pyjit-golden-20261206-trackb-traps-mega-attr`), track0c-jitir-aspects
-(`42fa06f07d6`, tag `pyjit-golden-20261206-track0c-jitir-aspects`),
-tracka-antithrash (`d9afe16b172`, tag `pyjit-golden-20261206-tracka-antithrash`),
-track0-emitter (`4b713a11dee`, tag `pyjit-golden-20261205-track0-emitter`),
-neon-clean (`61b234ba6e1`, tag `pyjit-golden-20261205-neon-clean`),
-stage4-m8-final (`7d14f5a0a9b`, tag
-`pyjit-golden-20261205-stage4-m8-final`), wave4a (`69fef6b240a`, tag
-`pyjit-golden-20261204-wave4a`), stage3-final (`05a77b4926a`, tag
-`pyjit-golden-20261204-stage3-final`), wave3d (`313fae9ee5c`, tag
-`pyjit-golden-20261204-wave3d`), wave3c (`5eb469e9324`, tag
+**Selected: `pyjit/golden` at `b4b765622bc`, 2026-12-06** (tag
+`pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`; **Stage 6
+Complete** — canonical `.rop` C-call predicates & direct `METH_VALUE` C-calls,
+per-site Method-JIT dispatch & cross-block register carry, lowered
+`Binary/Add/Unpack.Generic` + `PolyInstance`/`PointerSlot`, 2-way 64B L1
+megamorphic attr-handler cache, Trace extern return facts + read-only RC
+cancellation + `raytrace` cure + direct Trace→Method exit stubs; **`0.818×`
+(−18.2% / 1.22×)** on real-world apps & **`0.525×` (1.90× faster; `0.623×` /
+1.61× excl. `unpack_sequence`)** on 29 kernels vs upstream CPython; **3,004/3,004**
+forge green).
+It fast-forwards from stage6-1-2-method-jit-mega-attr (`528c3282a03`, tag
+`pyjit-golden-20261206-stage6-1-2-method-jit-mega-attr`),
+stage6-0-hygiene-rop-predicates (`6c32aea0e25`, tag
+`pyjit-golden-20261206-stage6-0-hygiene-rop-predicates`),
+trackb-calls-codesize (`5a609ecdb88`, tag
+`pyjit-golden-20261206-trackb-calls-codesize`), trackb-traps-mega-attr
+(`0618b19fb8b`, tag `pyjit-golden-20261206-trackb-traps-mega-attr`),
+track0c-jitir-aspects (`42fa06f07d6`, tag
+`pyjit-golden-20261206-track0c-jitir-aspects`), tracka-antithrash
+(`d9afe16b172`, tag `pyjit-golden-20261206-tracka-antithrash`), track0-emitter
+(`4b713a11dee`, tag `pyjit-golden-20261205-track0-emitter`), neon-clean
+(`61b234ba6e1`, tag `pyjit-golden-20261205-neon-clean`), stage4-m8-final
+(`7d14f5a0a9b`, tag `pyjit-golden-20261205-stage4-m8-final`), wave4a
+(`69fef6b240a`, tag `pyjit-golden-20261204-wave4a`), stage3-final
+(`05a77b4926a`, tag `pyjit-golden-20261204-stage3-final`), wave3d
+(`313fae9ee5c`, tag `pyjit-golden-20261204-wave3d`), wave3c (`5eb469e9324`, tag
 `pyjit-golden-20261204-wave3c`), wave3b (`9aaaf50b8e0`, tag
 `pyjit-golden-20261204-wave3b`), wave3a-clean (`f3f04ab8bab`, tag
 `pyjit-golden-20261204-wave3a-clean`), wave3a (`42bb0119867`, tag
@@ -30,6 +37,17 @@ stage4-m8-final (`7d14f5a0a9b`, tag
 `pyjit-golden-20261203-frames96`; round tj96, stage 2), and struct96
 (`412063ffe16`, tag `pyjit-golden-20261202-struct96`). Earlier goldens are
 tags (`pyjit-golden-*`).
+
+- **Stage 6 — Canonical `.rop` C-Calls, Method-JIT Speed, V8 Megamorphic Attr Cache & Trace Hygiene (`17dc18c6d38`..`b4b765622bc`):**
+  - **Stage 6.0 (`6c32aea0e25`)**: Moved raw x64 bytes out of `method_x64.c` into `jit_x64_asm.h`, unified `mj_lower_ref_op` into `trace_x64_lower.c` (removing `method_x64.c` from `check_value_api.py` `ENCODING_FILES`), fixed `trace_exit.c::resume_at()`, split 5,181L `method_expand.c` into 4 modules, and promoted all 11 C-call predicates + `frame.RecursionClear` → `trace.CStackOk` into canonical `.rop` (−555L `trace_expand_calls.c`, −160L `pycore_rop_externs_call.h`).
+  - **Stage 6.1 (`528c3282a03`)**: Per-site inline direct Method-JIT dispatch + ~25B `entry_zero` fast path eliminating shared `tramp_switch` `jmp rax` collisions (`1→0`, branch misses −3.6% to −9.8%, `hot_bytes` −0.76%), pure-const jump threading, exact backward `tpl_slot` liveness, and single-pred register carry eliminating 100% of consecutive stack STL stalls; lowered `Binary/Add/Unpack.Generic` & `GetAttr.PointerSlot` + inlined `GetAttr.PolyInstance` (`raytrace` exits −99.98%, `sympy` rejoins −89.2%, `html5lib` rejoins −97.7%).
+  - **Stage 6.2 (`528c3282a03`)**: 64B-aligned 2-way 128 KiB L1 type cache packed with V8-style `inst_basicsize`/`inst_kind` (`INLINE_SLOT`/`NOT_IN_KEYS`/`NO_DICT` + `DESCR_*`)/`inst_ix`, borrowed L1 in `_Py_type_getattro_impl`/`_PyObject_GenericSetAttrWithDictValue`, `_PyType_LookupValueAndVersionUncached`, and Trace `Type.basicsize` immediate folding (`[o+20]`).
+  - **Stage 6.3 (`b4b765622bc`)**: Canonical `.rop` direct `METH_VALUE` C-calls (`call.CValue0..4` → 5-byte `call rel32` / `call rax` via shared `_PyJitCodegen_CallCValue`) + immutable `init`-field hoisting (`mako` wrappers `4.65% → 0.00%`); extern return facts (`tomli` `parse_basic_str:10` −20.3% code, `tomli` +10.5%), read-only `own.Dup`+`Close` cancellation (`deltablue` −26.9% trace code), single-owner peel/profitability gates curing `raytrace` (`190 KB → 7.6 KB`, `on/off` `1.070× → 0.973×`), and direct Trace→Method loop-exit stubs (`_PyTraceTarget_LinkMethodExit`).
+  - **Stage 6 Final Benchmarks (CPU 15, `tj95-release`, interleaved rounds)**:
+    - **8 Real-World Apps**: **`0.818×` (−18.2% / 1.22×)** vs upstream CPython (7 apps: `tomli_loads` 0.605×, `mako` 0.637×, `hexiom` 0.734×, `html5lib` 0.867×, `django_template` 0.930×), **`0.853×` (−14.7%)** vs `golden87-release` (beats `golden87` on 7/8 apps), **`0.946×` (−5.4%)** vs Stage 5 (all 8/8 apps faster), **`0.822×` (−17.8%)** vs Track 0; Method JIT alone (`TRACE=off`) is **`0.840×` (−16.0%)** vs upstream CPython.
+    - **29 Canonical Kernels**: **`0.525×` (1.90× faster; `0.623×` / 1.61× excl. `unpack_sequence`)** vs upstream CPython, **`0.597×` (`0.712×` excl. `unpack_sequence`)** vs `golden87`, **`0.938×` (−6.2%)** vs Stage 5 (28 kernels; `raytrace` −13.4%, `deltablue` −12.6%, `richards` −10.8%, `go` −10.3%).
+    - **Post-Stage-6 `perf record` (6 real apps)**: All 5 targeted C-call wrapper/predicate symbols eliminated to `0.00%–0.01%`; `Calls` dropped `16.1% → 14.0%` (`mako` `12.4% → 7.0%`); `_PyType_LookupValueAndVersion` −33%, `unicodekeys_lookup_unicode` −12%, `ir_tail_*` −9.5%.
+  - **Qualification (`b4b765622bc`)**: **0 JIT warnings**; `forge.py --matrix all` **3,004/3,004 (`751/751` × 4 builds: `release`, `asserts`, `clang`, `clang-asserts`, 0 failures)**.
 
 - **Stage 5 — Unified Emitter, Op Aspects, Anti-Thrash & Empirical Real-World Perf (`16080cb98b3`..`5a609ecdb88`):**
   - **Track 0 (`4b713a11dee`, tag `pyjit-golden-20261205-track0-emitter`)**: Extracted V8-style 3-layer backend (`_PyJitAsm` in `pycore_jit_asm.h`/`jit_asm.c`, pure typed `jit_x64_asm.h`, shared `jit_x64_masm.c` owning all `_PyJitTarget_*` + prologue/epilogue/caller-save, thin `method_x64.c`/`trace_x64.c`); added first-class `mem.Load/Store{8,16,32,64}` & `trace.TplLoad/Store` eliminating `trace.Slot(0)` / negative-offset field-ID spoofing (`TRACE=off` **−7.3%** vs Stage 4).
@@ -317,36 +335,31 @@ placement (relink with padding) before blaming code.
 
 ## Next steps
 
-Stage 5 (Tracks 0, A, 0C, B1, and B2) is complete and promoted to `pyjit/golden`
-(`5a609ecdb88`, tag `pyjit-golden-20261206-trackb-calls-codesize`). Post-Track-B
-`perf record` attribution across the 6 key real-world apps defines the
-evidence-backed **Stage 6** priorities:
+Stage 6 (Phases 6.0, 6.1, 6.2, and 6.3) is complete and promoted to
+`pyjit/golden` (`b4b765622bc`, tag
+`pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`). Post-Stage-6
+`perf record` attribution exposes the next tier of levers (**Stage 6.4 / Stage 7**):
 
-1. **Inline Megamorphic / Dynamic Attribute Fallback** (`generic_getattr_value` +
-   `_PyType_LookupValueAndVersion` = **2.14%** 6-app mean; `sympy` 4.8%,
-   `sqlalchemy` 3.6%): inline the L1 megamorphic stub-cache probe directly in
-   `GetAttr.Generic` / `GetMethod.Generic` and fast-path data descriptors /
-   `__getattr__`.
-2. **Allocator / Deallocator & Small-Container Pressure** (`6.08%` 6-app mean
-   across `mi_free_ex`/`mi_heap_malloc`/`_PyObject_MiMalloc`/`py_dealloc`/
-   `tuple_dealloc`/`_Py_Dealloc`/`PyObject_GC_UnTrack`): small tuple/object
-   allocation sinking & freelists, plus bypassing GC track/untrack for provably
-   non-cyclic containers.
-3. **Inline Direct C-Calls & Python Call Binding** (`_PyRop_CallDescriptorValues`
-   + `_PyRop_CallBuiltinValues` = 5.0% in `mako`; `call_bind_simple` +
-   `call_bind_tuple` = 2.9% in `django_template`; `_PyRop_CallNative` = 1.4% in
-   `sqlalchemy_declarative`): lower `METH_O`/`METH_FASTCALL` direct `ml_meth`
-   calls in Method & Trace JIT and inline simple/default/varargs binding.
-4. **`sympy_expand` Miss/Rejoin Churn (`196,759` misses / `2.10M` rejoins) &
-   `raytrace` Trace Overhead (`1.070×`)**: diagnose and cure oscillating
-   polymorphic misses past `jit_max_deopts`.
-5. **Inline Dict/Set & ASCII String Primitives** (`tomli_loads` 15.9% in
-   `set_lookkey`, `_PyRop_UnicodeAsciiChar`, `_PyRop_EqualStrings`,
-   `_PyValue_Hash`; `unicodekeys_lookup_unicode` + `_Py_dict_lookup` 1.83%
-   across 6 apps).
-6. **Large-App L1-icache & Cross-Block Codegen Density** (`8.2–9.1` L1-i MPKI on
-   `sqlalchemy_declarative`, `dulwich_log`, `django_template`): cross-block
-   Method-JIT regalloc and cold-path arena separation.
+1. **Object Alloc / Dealloc / GC Churn (`6.35%` across all 6 apps)**:
+   `mi_free_ex` (1.11%), `_PyObject_MiMalloc` (1.02%), `mi_heap_malloc` (0.94%),
+   `tuple_dealloc` (0.90%), `py_dealloc` (0.89%), `_Py_Dealloc` (0.87%),
+   `PyObject_GC_UnTrack` (0.62%) — fast-path `py_dealloc`/`tuple_dealloc`
+   (skipping C-stack margin & GC untrack for small non-cyclic tuples) and
+   return-tuple sinking across inlined callees.
+2. **Inline Megamorphic Attr Probe & Zero-RC Numeric Fields (`3.26%`)**:
+   `generic_getattr_value` (1.57%) + `unicodekeys_lookup_unicode` (1.18%) +
+   `_PyType_LookupValueAndVersion` (0.51%) — inline the L1 megamorphic probe in
+   JIT IR (no C call, no trace vframe materialization) and add
+   `_PyShape.uncounted_mask` to elide refcounts on numeric fields.
+3. **Remaining C-Call / Frame / Generator Bridge (`2.47%` + `3.82%` `ir_tail_*`)**:
+   `_PyRop_CallNative` (0.68%), `_PyRop_RetireFixed` (0.66%), `call_bind_simple`
+   (0.58%), `_PyEval_VectorValue` (0.55%), generator yield/return lowering, and
+   revisiting `sympy`'s `Basic.compare` `_PyJIT_MAX_MISS_RECOMPILES` cap.
+4. **Hot Container & String Primitives (`tomli_loads`)**: `set_lookkey` (5.51%
+   in `tomli`) + `_PyValue_Hash` (2.84% in `tomli`) — constant 1-char ASCII
+   `frozenset` 128-bit bitmap and UCS-4 `_PyRop_UnicodeAsciiChar` fast path.
+5. **Large-App L1-icache (`8.45–8.94` MPKI on `sqlalchemy`, `dulwich`)**:
+   cross-block Method-JIT regalloc and cold-path arena separation.
 
 Deferred by decision: `F8B` forced contiguous call windows in `regcfg` (register
 IR already reads locals directly from frame homes into `callee->slots[]` without

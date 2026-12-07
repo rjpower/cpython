@@ -656,9 +656,11 @@ wc_expand_push_head(WordCtx *wc, MJBlockEmit *be, _PyJitRef child, _PyJitRef ce)
     return wc->m->failed ? -1 : 0;
 }
 
-/* Inline own.RetireFixed for small frames (nlocals <= 8, nconst <= 8):
+/* Inline own.RetireFixed when live locals <= 16 (const_first <= 64,
+ * nconst <= 64), pruning provably-NULL slots via forward may-be-written
+ * analysis plus intra-EBB uncounted facts:
  * guard non-chunk-head and mortal f_funcobj (else cold _PyRop_RetireFixed),
- * close discard + counted locals + f_funcobj without draining finalizers
+ * close discard + live counted locals + f_funcobj without draining finalizers
  * (Return.Empty's ^Deliver drains after frame.Deliver), then pop datastack_top.
  * Returns 1 if inlined (caller skips immediately-following GOTO ^Deliver),
  * 0 if not eligible, -1 on error. */
@@ -668,8 +670,8 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
 {
     if (be_block(be)->is_cold || args[1] != be->frame ||
         wc->m->exec == NULL ||
-        wc->m->exec->const_first > 8 ||
-        wc->m->exec->nconst > 8 ||
+        wc->m->exec->const_first > 64 ||
+        wc->m->exec->nconst > 64 ||
         wc->m->exec->const_first + wc->m->exec->nconst + 1 != _PyCode_IRFixed(wc->m->code)) {
         return 0;
     }
@@ -702,6 +704,39 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
     if (p0 < 0 || p1 < 0) {
         return 0;
     }
+
+    /* Compute sound forward may-be-written mask and count live locals
+     * BEFORE mutating blocks so we can cleanly bail out if nlive > 16. */
+    uint64_t may_write = (c_nlocals == 64) ? ~0ULL :
+                         (c_nlocals > 0 ? ((1ULL << c_nlocals) - 1) : 0ULL);
+    uint8_t disc_may_write = 1;
+    if (c_nlocals > 0 && _PyMethodPlan_EnsureLocalMayWrite(wc->m)) {
+        may_write = wc->m->local_may_write[wc->w];
+        disc_may_write = wc->m->discard_may_write[wc->w];
+    }
+
+    uint8_t skip_slot[64] = {0};
+    int nlive = 0;
+    for (int s = 0; s < (int)c_nlocals; s++) {
+        if ((may_write & (1ULL << s)) == 0 ||
+            (be->ebb != NULL && s < (int)be->ebb->nslots_used &&
+             be->ebb->slot_val[s] != _PyJIT_NO_REF &&
+             (_PyMethodJit_EbbFlags(be->ebb, be->ebb->slot_val[s]) & MJ_FACT_UNCOUNTED))) {
+            skip_slot[s] = 1;
+        }
+        else {
+            nlive++;
+        }
+    }
+    if (nlive > 16) {
+        return 0;
+    }
+    int discard = (int)(c_nlocals + c_nconst);
+    int skip_discard = (!disc_may_write ||
+                        (be->ebb != NULL && discard < (int)be->ebb->nslots_used &&
+                         be->ebb->slot_val[discard] != _PyJIT_NO_REF &&
+                         (_PyMethodJit_EbbFlags(be->ebb, be->ebb->slot_val[discard]) &
+                          MJ_FACT_UNCOUNTED))) ? 1 : 0;
 
     int32_t deliver_bid = wc->tb_block[deliver_bi];
     int32_t cold_bid = _PyMethodJit_NewBlock(wc->m, -1, 1);
@@ -773,26 +808,12 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
         return -1;
     }
 
-    /* Snapshot uncounted slots before any _PyMethodJit_BeClose invalidation */
-    uint8_t skip_slot[8] = {0};
-    for (int s = 0; s < (int)c_nlocals; s++) {
-        if (be->ebb != NULL && s < (int)be->ebb->nslots_used &&
-            be->ebb->slot_val[s] != _PyJIT_NO_REF &&
-            (_PyMethodJit_EbbFlags(be->ebb, be->ebb->slot_val[s]) & MJ_FACT_UNCOUNTED)) {
-            skip_slot[s] = 1;
-        }
-    }
-    int discard = (int)(c_nlocals + c_nconst);
-    int skip_discard = (be->ebb != NULL && discard < (int)be->ebb->nslots_used &&
-                        be->ebb->slot_val[discard] != _PyJIT_NO_REF &&
-                        (_PyMethodJit_EbbFlags(be->ebb, be->ebb->slot_val[discard]) &
-                         MJ_FACT_UNCOUNTED)) ? 1 : 0;
     mj_frame_mark_retired(be);
 
     if (!skip_discard) {
         _PyJitRef dv = _PyMethodJit_BeLoadHome(be, discard);
         if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, dv) & MJ_FACT_UNCOUNTED)) {
-            _PyMethodJit_BeStoreHome(be, discard, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            be_debug_clear_retiring_slot(be, discard);
             _PyMethodJit_BeCloseEx(be, dv, 1);
         }
     }
@@ -804,7 +825,7 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
         }
         _PyJitRef lv = _PyMethodJit_BeLoadHome(be, s);
         if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, lv) & MJ_FACT_UNCOUNTED)) {
-            _PyMethodJit_BeStoreHome(be, s, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            be_debug_clear_retiring_slot(be, s);
             _PyMethodJit_BeCloseEx(be, lv, 1);
         }
     }

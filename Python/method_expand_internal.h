@@ -146,6 +146,17 @@ be_init_debug_frame_fields(MJBlockEmit *be, _PyJitRef child)
 }
 
 static inline void
+be_debug_clear_retiring_slot(MJBlockEmit *be, int slot)
+{
+#ifndef NDEBUG
+    _PyMethodJit_BeStoreHome(be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+#else
+    (void)be;
+    (void)slot;
+#endif
+}
+
+static inline void
 be_debug_clear_retired_consts(MJBlockEmit *be, int nlocals, int nconst,
                               int discard, int skip_discard)
 {

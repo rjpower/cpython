@@ -2570,6 +2570,103 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_inline_retire_fixed_may_write(self):
+        # Verify inline RetireFixed handles >8 locals and >8 constants via
+        # forward may-be-written pruning, skips provably-NULL locals on early
+        # returns, still closes all written/unpacked/exception locals, and
+        # falls back to RetireFrame when f_locals injects into a cold frame.
+        script = """
+            import gc
+            import sys
+            import weakref
+            import _testinternalcapi as capi
+
+            finalized = []
+
+            class Tracked:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    finalized.append(self.tag)
+
+            def inject_local():
+                f = sys._getframe(1)
+                f.f_locals["v15"] = Tracked("injected")
+
+            def big_frame(a, b, mode):
+                # 20+ locals and >12 distinct constants
+                if mode == 0:
+                    x0 = Tracked("m0")
+                    return (a, b, "c0", "c1", x0.tag)
+                if mode == 1:
+                    u1, u2, u3 = Tracked("u1"), Tracked("u2"), Tracked("u3")
+                    return (u1.tag, u2.tag, u3.tag, "c2", "c3")
+                if mode == 2:
+                    inject_local()
+                    return ("c4", "c5", "c6")
+                if mode == 3:
+                    try:
+                        raise ValueError("boom")
+                    except ValueError:
+                        v16 = Tracked("exc")
+                        return (v16.tag, "c7", "c8")
+                v0 = Tracked("v0"); v1 = Tracked("v1"); v2 = Tracked("v2")
+                v3 = Tracked("v3"); v4 = Tracked("v4"); v5 = Tracked("v5")
+                v6 = Tracked("v6"); v7 = Tracked("v7"); v8 = Tracked("v8")
+                v9 = Tracked("v9"); v10 = Tracked("v10"); v11 = Tracked("v11")
+                v12 = Tracked("v12"); v13 = Tracked("v13"); v14 = Tracked("v14")
+                v15 = Tracked("v15"); v17 = Tracked("v17"); v18 = Tracked("v18")
+                return (
+                    v0.tag, v1.tag, v2.tag, v3.tag, v4.tag, v5.tag,
+                    v6.tag, v7.tag, v8.tag, v9.tag, v10.tag, v11.tag,
+                    v12.tag, v13.tag, v14.tag, v15.tag, v17.tag, v18.tag,
+                    "c9", "c10", "c11", "c12", "c13", "c14",
+                )
+
+            capi.set_jit_warmup(32)
+            for _ in range(60):
+                assert big_frame(1, 2, 0) == (1, 2, "c0", "c1", "m0")
+                assert big_frame(1, 2, 1) == ("u1", "u2", "u3", "c2", "c3")
+                assert big_frame(1, 2, 3) == ("exc", "c7", "c8")
+                res4 = big_frame(1, 2, 4)
+                assert res4[0] == "v0" and res4[-1] == "c14"
+
+            finalized.clear()
+            assert big_frame(1, 2, 2) == ("c4", "c5", "c6")
+            gc.collect()
+            assert "injected" in finalized, finalized
+
+            finalized.clear()
+            assert big_frame(Tracked("argA"), Tracked("argB"), 0)[4] == "m0"
+            gc.collect()
+            assert sorted(finalized) == ["argA", "argB", "m0"], finalized
+
+            finalized.clear()
+            assert big_frame(1, 2, 1)[:3] == ("u1", "u2", "u3")
+            gc.collect()
+            assert sorted(finalized) == ["u1", "u2", "u3"], finalized
+
+            finalized.clear()
+            assert big_frame(1, 2, 3)[0] == "exc"
+            gc.collect()
+            assert finalized == ["exc"], finalized
+
+            print("OK")
+        """
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=ir", "-c", textwrap.dedent(script),
+            PYTHON_JIT="on", PYTHON_TRACE="off", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        dump = res.err.decode()
+        idx = dump.rfind("[method-jit] big_frame")
+        self.assertGreaterEqual(idx, 0, dump)
+        next_idx = dump.find("[method-jit]", idx + 1)
+        section = dump[idx:next_idx] if next_idx > 0 else dump[idx:]
+        # Hot early returns inlined own.RetireFixed (only cold fallback calls it,
+        # while the hot entry block closes only the <=4 live locals, not all 23).
+        self.assertIn("Thread.datastack_top", section)
+
 
 if __name__ == "__main__":
     unittest.main()

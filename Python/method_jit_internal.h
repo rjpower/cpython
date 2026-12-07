@@ -289,6 +289,11 @@ typedef struct {
     MJDictCell *globals_cell;
     MJDictCell *builtins_cell;
 
+    /* Lazily-computed forward may-be-written masks for inline RetireFixed */
+    uint64_t *local_may_write;
+    uint8_t *discard_may_write;
+    int8_t local_may_write_done;
+
     int failed;
 } MJMethod;
 
@@ -386,6 +391,7 @@ extern int _PyMethodPlan_NeedsDrainAfter(int op);
 extern int _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler);
 extern int _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w);
 extern int _PyMethodPlan_Build(MJMethod *m);
+extern int _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m);
 
 /* Stage 1 (method_expand.c): expand CFG & EBBs */
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);

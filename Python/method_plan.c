@@ -894,4 +894,186 @@ _PyMethodPlan_Build(MJMethod *m)
     return 0;
 }
 
+/* Sound forward may-be-written bitmask over local slots [0, const_first) and
+ * the discard slot, used by wc_expand_retire_fixed() to skip provably-NULL
+ * slots on unobserved thread-frame returns.  Safe because Return.Empty only
+ * enters own.RetireFixed when !_PyFrame_IsCold(dying) (no PyFrameObject was
+ * ever created, so f_locals/debugger could never have written a local slot). */
+int
+_PyMethodPlan_EnsureLocalMayWrite(MJMethod *m)
+{
+    if (m->local_may_write_done != 0) {
+        return m->local_may_write_done > 0;
+    }
+    if (m->exec == NULL || m->exec->const_first == 0 ||
+        m->exec->const_first > 64 || m->nwords == 0) {
+        m->local_may_write_done = -1;
+        return 0;
+    }
+
+    uint32_t nwords = m->nwords;
+    const _PyIRWord *words = m->words;
+    int nlocals = (int)m->exec->const_first;
+    int discard = nlocals + (int)m->exec->nconst;
+    uint64_t all_mask = (nlocals == 64) ? ~0ULL : ((1ULL << nlocals) - 1);
+
+    uint64_t *in_mask = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(uint64_t));
+    uint8_t *in_disc = _PyJitZone_Alloc(&m->zone, (size_t)nwords);
+    uint64_t *gen_mask = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(uint64_t));
+    uint8_t *gen_disc = _PyJitZone_Alloc(&m->zone, (size_t)nwords);
+    uint8_t *reach = _PyJitZone_Alloc(&m->zone, (size_t)nwords);
+    if (in_mask == NULL || in_disc == NULL || gen_mask == NULL ||
+        gen_disc == NULL || reach == NULL) {
+        m->local_may_write_done = -1;
+        return 0;
+    }
+    memset(in_mask, 0, (size_t)nwords * sizeof(uint64_t));
+    memset(in_disc, 0, (size_t)nwords);
+    memset(gen_mask, 0, (size_t)nwords * sizeof(uint64_t));
+    memset(gen_disc, 0, (size_t)nwords);
+    memset(reach, 0, (size_t)nwords);
+
+    /* Entry mask: parameters plus any non-plain-local slots (cells/freevars). */
+    PyCodeObject *co = m->code;
+    uint64_t init_mask = 0;
+    if (!(co->co_flags & CO_OPTIMIZED)) {
+        init_mask = all_mask;
+    }
+    else {
+        int nparams = co->co_argcount + co->co_kwonlyargcount +
+                      ((co->co_flags & CO_VARARGS) ? 1 : 0) +
+                      ((co->co_flags & CO_VARKEYWORDS) ? 1 : 0);
+        for (int s = 0; s < nlocals; s++) {
+            if (s < nparams || s >= co->co_nlocalsplus ||
+                _PyLocals_GetKind(co->co_localspluskinds, s) != CO_FAST_LOCAL) {
+                init_mask |= (1ULL << s);
+            }
+        }
+    }
+    in_mask[0] = init_mask;
+    reach[0] = 1;
+    for (uint32_t w = 0; w < nwords; w++) {
+        if (m->winfo[w].is_exc_handler) {
+            in_mask[w] = all_mask;
+            in_disc[w] = 1;
+            reach[w] = 1;
+        }
+    }
+
+    /* Per-word written-slot summary from authoritative _PyIRFormat metadata. */
+    for (uint32_t u = 0; u < nwords; ) {
+        _PyIRWord word = words[u];
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
+        int handler = m->winfo[u].handler;
+        const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+        uint16_t fields[4] = {
+            (uint16_t)IR_A(word), (uint16_t)IR_B(word),
+            (uint16_t)IR_C(word), (uint16_t)IR_D(word),
+        };
+        uint64_t gm = 0;
+        uint8_t gd = 0;
+        for (int f = 0; f < 4; f++) {
+            uint8_t r = fmt->roles[f];
+            if (r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT) {
+                int s = fields[f];
+                if (s < nlocals) {
+                    gm |= (1ULL << s);
+                }
+                else if (s == discard) {
+                    gd = 1;
+                }
+            }
+            else if (r == _PyIR_ROLE_GROUP) {
+                for (int p = 0; p < (int)fmt->group; p++) {
+                    int s = fields[f] + p;
+                    if (s < nlocals) {
+                        gm |= (1ULL << s);
+                    }
+                    else if (s == discard) {
+                        gd = 1;
+                    }
+                }
+            }
+        }
+        if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+            int nspans = _PyIR_SpanCountFields(fmt);
+            for (int k = 0; k < nspans; k++) {
+                int first = 0, is_src = 1;
+                int cnt = _PyIR_SpanBounds(&words[u], handler, k, &first, &is_src);
+                if (!is_src) {
+                    for (int j = 0; j < cnt; j++) {
+                        int s = _PyIR_SpanElement(&words[u], handler, first + j);
+                        if (s < nlocals) {
+                            gm |= (1ULL << s);
+                        }
+                        else if (s == discard) {
+                            gd = 1;
+                        }
+                    }
+                }
+            }
+        }
+        int gen_h = _PyJit_GenericOf(handler);
+        if ((fmt->effects & _PyIR_PUSHES_FRAME) != 0 ||
+            (_PyIR_FormatOf(gen_h)->effects & _PyIR_PUSHES_FRAME) != 0) {
+            gd = 1;
+        }
+        gen_mask[u] = gm;
+        gen_disc[u] = gd;
+        u += wlen;
+    }
+
+    int changed = 1;
+    int iter = 0;
+    while (changed && iter < 64) {
+        changed = 0;
+        iter++;
+        for (uint32_t u = 0; u < nwords; ) {
+            uint32_t wlen = (uint32_t)_PyIR_WordLength(words[u]);
+            if (reach[u]) {
+                const _PyIRFormat *fmt = _PyIR_FormatOf(m->winfo[u].handler);
+                uint64_t om = in_mask[u] | gen_mask[u];
+                uint8_t od = in_disc[u] | gen_disc[u];
+                if ((fmt->normal & 1) != 0 && u + wlen < nwords) {
+                    uint32_t nxt = u + wlen;
+                    if (!reach[nxt] || (in_mask[nxt] | om) != in_mask[nxt] ||
+                        (in_disc[nxt] | od) != in_disc[nxt]) {
+                        reach[nxt] = 1;
+                        in_mask[nxt] |= om;
+                        in_disc[nxt] |= od;
+                        changed = 1;
+                    }
+                }
+                int tgt = _PyMethodJit_StaticTarget(words, u);
+                if (tgt >= 0 && (uint32_t)tgt < nwords) {
+                    uint32_t tw = (uint32_t)tgt;
+                    if (!reach[tw] || (in_mask[tw] | om) != in_mask[tw] ||
+                        (in_disc[tw] | od) != in_disc[tw]) {
+                        reach[tw] = 1;
+                        in_mask[tw] |= om;
+                        in_disc[tw] |= od;
+                        changed = 1;
+                    }
+                }
+            }
+            u += wlen;
+        }
+    }
+    if (changed) {
+        m->local_may_write_done = -1;
+        return 0;
+    }
+    /* Conservatively mark unreachable words as all-written. */
+    for (uint32_t w = 0; w < nwords; w++) {
+        if (!reach[w]) {
+            in_mask[w] = all_mask;
+            in_disc[w] = 1;
+        }
+    }
+    m->local_may_write = in_mask;
+    m->discard_may_write = in_disc;
+    m->local_may_write_done = 1;
+    return 1;
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

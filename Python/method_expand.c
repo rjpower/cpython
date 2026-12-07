@@ -158,6 +158,9 @@ wc_arg_ref(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplArg *a, uint8_t rep)
             return _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                             (int64_t)(uintptr_t)&wc->m->words[wc->w + wc->wlen]);
         case _PyTRACE_TPLARG_HOME: {
+            if (be->ebb != NULL) {
+                be->ebb->nslots_used = 0;
+            }
             _PyJitRef frame = _PyMethodJit_BeFrame(be);
             _PyJitRef a0[1] = {frame};
             _PyJitIns ins0 = {

@@ -1225,6 +1225,198 @@ mj_ensure_skip(_PyJitZone *zone, BlockAlloc *ba, uint32_t nins)
     return ba->skip;
 }
 
+#define MJ_DEAD_STORE_SLOTS 128
+
+static int
+mj_is_cur_frame_slot_store(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
+{
+    if ((ins->op != _PyJIT_OP_obj_InitField &&
+         (ins->op != _PyJIT_OP_obj_StoreField || ins->rep != _PyJIT_REP_NONE)) ||
+        ins->field != _PyJIT_FIELD_Frame_slots ||
+        ins->nargs != 2 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
+        return 0;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
+        return 0;
+    }
+    *out_slot = (int)ins->imm;
+    return 1;
+}
+
+static int
+mj_op_can_observe_frame_slots(const _PyJitIns *ins)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (_PyJitOp_IsTplSlot(ins->op)) {
+        return 0;
+    }
+    if (_PyJitOp_IsFieldOp(ins->op)) {
+        return ins->field == _PyJIT_FIELD_Frame_slots;
+    }
+    if (_PyJitOp_IsRawMem(ins->op)) {
+        return !_PyJitOp_IsStore(ins->op);
+    }
+    if (info->pure || info->effects == 0) {
+        return 0;
+    }
+    if (info->lowering == _PyJIT_LOWER_MACHINE &&
+        info->reentry == _PyJIT_REENTRY_NONE &&
+        (info->effects & ~_PyJIT_EFFECT_writes) == 0 &&
+        !info->frame_args && !info->binds_args && !info->dead_frame) {
+        return 0;
+    }
+    if ((info->aspects & _PyJIT_ASPECT_LINK_WRITER) != 0 &&
+        info->reentry == _PyJIT_REENTRY_NONE &&
+        (info->effects & ~_PyJIT_EFFECT_writes) == 0) {
+        return 0;
+    }
+    return 1;
+}
+
+static int
+mj_op_can_write_frame_slots(const _PyJitIns *ins)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (_PyJitOp_IsTplSlot(ins->op)) {
+        return 0;
+    }
+    if (_PyJitOp_IsFieldOp(ins->op)) {
+        return _PyJitOp_IsStore(ins->op) && ins->field == _PyJIT_FIELD_Frame_slots;
+    }
+    if (_PyJitOp_IsRawMem(ins->op)) {
+        return _PyJitOp_IsStore(ins->op);
+    }
+    if (info->pure || info->effects == 0) {
+        return 0;
+    }
+    if ((info->aspects & _PyJIT_ASPECT_LINK_WRITER) != 0 &&
+        info->reentry == _PyJIT_REENTRY_NONE &&
+        (info->effects & ~_PyJIT_EFFECT_writes) == 0) {
+        return 0;
+    }
+    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+        (info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame |
+                          _PyJIT_EFFECT_releases)) != 0 ||
+        info->binds_args || info->dead_frame) {
+        return 1;
+    }
+    if ((info->effects & _PyJIT_EFFECT_writes) != 0) {
+        int writes_slots =
+            (info->writes[_PyJIT_FIELD_Frame_slots / 64] &
+             (UINT64_C(1) << (_PyJIT_FIELD_Frame_slots % 64))) != 0;
+        if (writes_slots) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Eliminate intra-block dead (immediately overwritten) and redundant
+ * (same-value, e.g. duplicate zero) stores to Frame.slots[slot] via ba->skip. */
+static void
+mj_mark_dead_frame_stores(_PyJitZone *zone, const _PyJitIR *ir, BlockAlloc *ba)
+{
+    uint32_t nins = ir->nins;
+    if (nins < 2) {
+        return;
+    }
+    /* 1. Backward dead-store elimination: skip a Frame.slots[s] store if a
+     * later store overwrites slot s before any guard, read, or observable op. */
+    uint64_t overwritten[2] = {0, 0};
+    for (int32_t k = (int32_t)nins - 1; k >= 0; k--) {
+        if (ba->skip != NULL && ba->skip[k]) {
+            continue;
+        }
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->snap != _PyJIT_NO_SNAP) {
+            overwritten[0] = 0;
+            overwritten[1] = 0;
+        }
+        int slot = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &slot)) {
+            uint64_t bit = UINT64_C(1) << (slot & 63);
+            if (overwritten[slot >> 6] & bit) {
+                uint8_t *sk = mj_ensure_skip(zone, ba, nins);
+                if (sk != NULL) {
+                    sk[k] = 1;
+                }
+            }
+            else {
+                overwritten[slot >> 6] |= bit;
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_obj_LoadField &&
+            ins->field == _PyJIT_FIELD_Frame_slots) {
+            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+            if (ins->nargs == 1 && ins->imm >= 0 && ins->imm < MJ_DEAD_STORE_SLOTS &&
+                a[0] < nins && ir->ins[a[0]].op == _PyJIT_OP_trace_Frame) {
+                overwritten[ins->imm >> 6] &= ~(UINT64_C(1) << (ins->imm & 63));
+            }
+            else {
+                overwritten[0] = 0;
+                overwritten[1] = 0;
+            }
+            continue;
+        }
+        if (mj_op_can_observe_frame_slots(ins)) {
+            overwritten[0] = 0;
+            overwritten[1] = 0;
+        }
+    }
+
+    /* 2. Forward redundant-store elimination: skip a Frame.slots[s] store when
+     * slot s already holds the exact same ref or 64-bit constant (even across
+     * guards or loads). */
+    uint64_t known[2] = {0, 0};
+    _PyJitRef slot_val[MJ_DEAD_STORE_SLOTS];
+    for (uint32_t k = 0; k < nins; k++) {
+        if (ba->skip != NULL && ba->skip[k]) {
+            continue;
+        }
+        const _PyJitIns *ins = &ir->ins[k];
+        int slot = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &slot)) {
+            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+            uint64_t bit = UINT64_C(1) << (slot & 63);
+            if (known[slot >> 6] & bit) {
+                _PyJitRef prev = slot_val[slot];
+                if (prev == val ||
+                    (prev < nins && val < nins &&
+                     ir->ins[prev].op == _PyJIT_OP_trace_Const &&
+                     ir->ins[val].op == _PyJIT_OP_trace_Const &&
+                     ir->ins[prev].imm == ir->ins[val].imm)) {
+                    uint8_t *sk = mj_ensure_skip(zone, ba, nins);
+                    if (sk != NULL) {
+                        sk[k] = 1;
+                    }
+                    continue;
+                }
+            }
+            slot_val[slot] = val;
+            known[slot >> 6] |= bit;
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_obj_LoadField &&
+            ins->field == _PyJIT_FIELD_Frame_slots) {
+            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+            if (ins->nargs == 1 && ins->imm >= 0 && ins->imm < MJ_DEAD_STORE_SLOTS &&
+                a[0] < nins && ir->ins[a[0]].op == _PyJIT_OP_trace_Frame) {
+                slot_val[ins->imm] = (_PyJitRef)k;
+                known[ins->imm >> 6] |= UINT64_C(1) << (ins->imm & 63);
+            }
+            continue;
+        }
+        if (mj_op_can_write_frame_slots(ins)) {
+            known[0] = 0;
+            known[1] = 0;
+        }
+    }
+}
+
 /* ---- Whole-method emission driver -------------------------------------- */
 
 size_t
@@ -1722,8 +1914,9 @@ _PyMethodJit_EmitMethod(MJMethod *m)
         }
         const MJBlock *b = &m->blocks[bi];
         const _PyJitIR *ir = b->ir;
-        /* Mark globally dead TplStores inside each block. */
+        /* Mark globally dead TplStores and dead/redundant Frame.slots stores. */
         if (ir->nins > 0) {
+            mj_mark_dead_frame_stores(&m->zone, ir, &ballocs[bi]);
             uint64_t live = tpl_live_out[bi];
             for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
                 const _PyJitIns *ins = &ir->ins[k];

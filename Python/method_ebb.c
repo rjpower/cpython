@@ -447,6 +447,20 @@ _PyMethodJit_BeLoadHome(MJBlockEmit *be, int slot)
 void
 _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyJitRef val)
 {
+    if (be->ebb != NULL && slot >= 0 && slot < (int)be->ebb->nslots_used &&
+        be->ebb->slot_val[slot] != _PyJIT_NO_REF) {
+        _PyJitRef prev = be->ebb->slot_val[slot];
+        if (prev == val) {
+            return;
+        }
+        const _PyJitIR *ir = be_block(be)->ir;
+        if (prev < ir->nins && val < ir->nins &&
+            ir->ins[prev].op == _PyJIT_OP_trace_Const &&
+            ir->ins[val].op == _PyJIT_OP_trace_Const &&
+            ir->ins[prev].imm == ir->ins[val].imm) {
+            return;
+        }
+    }
     _PyJitRef frame = _PyMethodJit_BeFrame(be);
     _PyJitRef args[2] = {frame, val};
     _PyJitIns ins = {
@@ -976,7 +990,10 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
                     int writes_slots =
                         (info->writes[_PyJIT_FIELD_Frame_slots / 64] &
                          (UINT64_C(1) << (_PyJIT_FIELD_Frame_slots % 64))) != 0;
-                    if (writes_slots && info->writes_through == 0) {
+                    if (writes_slots &&
+                        (info->writes_through == 0 ||
+                         (info->writes_through <= nargs &&
+                          args[info->writes_through - 1] == be->frame))) {
                         ebb->nslots_used = 0;
                     }
                     uint16_t out = 0;

@@ -332,6 +332,16 @@ struct _typeobject {
     _PyValueSlots tp_value;
     Py_ssize_t tp_value_vectorcall_offset;
     _Py_valuefunc tp_value_vectorcall;
+
+    /* Fixed-depth primary-supers display for O(1) PyType_IsSubtype().
+     * tp_primary_supers[d] holds the ancestor at primary depth d (0 = object).
+     * tp_primary_depth is biased by +1: 0 means unready/overflow/custom MRO,
+     * 1.._Py_PRIMARY_SUPERS_DEPTH means this type sits at index (depth - 1).
+     * tp_mro_in_primary is 1 iff tp_mro contains solely tp_primary_supers[0..depth-1]. */
+#define _Py_PRIMARY_SUPERS_DEPTH 8
+    PyTypeObject *tp_primary_supers[_Py_PRIMARY_SUPERS_DEPTH];
+    uint8_t tp_primary_depth;
+    uint8_t tp_mro_in_primary;
 };
 
 #define _Py_ATTR_CACHE_UNUSED (30000)  // (see tp_versions_used)

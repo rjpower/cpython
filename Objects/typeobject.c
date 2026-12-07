@@ -766,6 +766,72 @@ lookup_tp_mro(PyTypeObject *self)
     return self->tp_mro;
 }
 
+static void
+type_clear_primary_supers(PyTypeObject *self)
+{
+    self->tp_primary_depth = 0;
+    self->tp_mro_in_primary = 0;
+    memset(self->tp_primary_supers, 0, sizeof(self->tp_primary_supers));
+}
+
+static void
+type_update_primary_supers(PyTypeObject *self, PyObject *mro)
+{
+    if (mro == NULL || !PyTuple_CheckExact(mro)) {
+        type_clear_primary_supers(self);
+        return;
+    }
+    Py_ssize_t total_depth = 0;
+    for (PyTypeObject *cur = self; cur != NULL; cur = cur->tp_base) {
+        total_depth++;
+    }
+    Py_ssize_t stored = total_depth < _Py_PRIMARY_SUPERS_DEPTH
+        ? total_depth : _Py_PRIMARY_SUPERS_DEPTH;
+    PyTypeObject *chain[_Py_PRIMARY_SUPERS_DEPTH];
+    PyTypeObject *cur = self;
+    for (Py_ssize_t skip = total_depth - stored; skip > 0; skip--) {
+        cur = cur->tp_base;
+    }
+    for (Py_ssize_t i = stored - 1; i >= 0; i--) {
+        chain[i] = cur;
+        cur = cur->tp_base;
+    }
+    assert(cur == NULL);
+
+    Py_ssize_t mro_len = PyTuple_GET_SIZE(mro);
+    for (Py_ssize_t i = 0; i < stored; i++) {
+        bool found = false;
+        for (Py_ssize_t j = 0; j < mro_len; j++) {
+            PyValueBorrow mv = PyTuple_GET_VALUE(mro, j);
+            if (PyValue_IsObject(mv) &&
+                PyValue_AsKnownObjectBorrow(mv) == (PyObject *)chain[i])
+            {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            type_clear_primary_supers(self);
+            return;
+        }
+    }
+
+    for (Py_ssize_t i = 0; i < stored; i++) {
+        self->tp_primary_supers[i] = chain[i];
+    }
+    for (Py_ssize_t i = stored; i < _Py_PRIMARY_SUPERS_DEPTH; i++) {
+        self->tp_primary_supers[i] = NULL;
+    }
+    if (total_depth <= _Py_PRIMARY_SUPERS_DEPTH) {
+        self->tp_primary_depth = (uint8_t)total_depth;
+        self->tp_mro_in_primary = (uint8_t)(mro_len == total_depth);
+    }
+    else {
+        self->tp_primary_depth = 0;
+        self->tp_mro_in_primary = 0;
+    }
+}
+
 static inline void
 set_tp_mro(PyTypeObject *self, PyObject *mro, int initial)
 {
@@ -792,6 +858,7 @@ set_tp_mro(PyTypeObject *self, PyObject *mro, int initial)
         mro_epoch_advance(self);
     }
     self->tp_mro = mro;
+    type_update_primary_supers(self, mro);
     if (!initial) {
         types_start_world();
         type_lock_allow_release(&pinned);
@@ -812,6 +879,7 @@ clear_tp_mro(PyTypeObject *self, int final)
                     _Py_ClearImmortal(self->tp_mro);
                 }
             }
+            type_clear_primary_supers(self);
         }
         return;
     }
@@ -819,6 +887,7 @@ clear_tp_mro(PyTypeObject *self, int final)
         mro_epoch_advance(self);
     }
     Py_CLEAR(self->tp_mro);
+    type_clear_primary_supers(self);
 }
 
 
@@ -1668,6 +1737,61 @@ mro_has_getattr_no_alloc(PyTypeObject *type)
     return false;
 }
 
+static bool
+mro_has_object_class(PyTypeObject *type)
+{
+    if (_PyType_VALUE_SLOT(type, getattro) != _PyObject_GenericGetAttrValue) {
+        return false;
+    }
+    PyObject *mro = lookup_tp_mro(type);
+    if (mro == NULL || !PyTuple_CheckExact(mro)) {
+        return false;
+    }
+    PyObject *name = &_Py_ID(__class__);
+    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+    if (hash == -1) {
+        return false;
+    }
+    Py_ssize_t n = PyTuple_GET_SIZE(mro);
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyValueBorrow base_v = PyTuple_GET_VALUE(mro, i);
+        if (!PyValue_IsObject(base_v)) {
+            return false;
+        }
+        PyObject *base = PyValue_AsKnownObjectBorrow(base_v);
+        if (base == (PyObject *)&PyBaseObject_Type) {
+            return true;
+        }
+        if (!PyType_Check(base)) {
+            return false;
+        }
+        PyObject *dict = lookup_tp_dict((PyTypeObject *)base);
+        if (dict == NULL || !PyDict_CheckExact(dict)) {
+            return false;
+        }
+        PyDictObject *mp = (PyDictObject *)dict;
+        int found = 0;
+        bool general = false;
+        Py_BEGIN_CRITICAL_SECTION(dict);
+        if (mp->ma_keys->dk_kind == DICT_KEYS_GENERAL) {
+            general = true;
+        }
+        else {
+            PyValue val = PyValue_NULL;
+            Py_ssize_t ix = _Py_dict_lookup_threadsafe_value(mp, name, hash, &val);
+            if (ix >= 0 && !PyValue_IsNull(val)) {
+                PyValue_CLOSE(val);
+                found = 1;
+            }
+        }
+        Py_END_CRITICAL_SECTION();
+        if (general || found) {
+            return false;
+        }
+    }
+    return false;
+}
+
 static void
 type_compute_attr_flags(PyTypeObject *type)
 {
@@ -1739,6 +1863,9 @@ type_compute_attr_flags(PyTypeObject *type)
     }
     else if (bloom != UINT32_MAX) {
         flags |= _Py_TPATTR_PROP_BLOOM;
+    }
+    if (mro_has_object_class(type)) {
+        flags |= _Py_TPATTR_OBJECT_CLASS;
     }
 
     FT_ATOMIC_STORE_UINT32_RELAXED(type->_tp_prop_bloom, bloom);
@@ -2415,6 +2542,7 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         /* Do not rollback if cls has a newer version of MRO.  */
         if (lookup_tp_mro(cls) == new_mro) {
             set_tp_mro(cls, Py_XNewRef(old_mro), 0);
+            type_clear_primary_supers(cls);
             Py_DECREF(new_mro);
         }
     }
@@ -2431,6 +2559,7 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
             mro_epoch_advance(type);
         }
         type->tp_base = old_base;
+        type_update_primary_supers(type, lookup_tp_mro(type));
         types_start_world();
         type_lock_allow_release(&pinned);
 
@@ -3562,6 +3691,15 @@ is_subtype_with_mro(PyObject *a_mro, PyTypeObject *a, PyTypeObject *b)
 int
 PyType_IsSubtype(PyTypeObject *a, PyTypeObject *b)
 {
+    uint8_t b_depth = b->tp_primary_depth;
+    if (!Py_UNLIKELY((unsigned int)(b_depth - 1u) >= _Py_PRIMARY_SUPERS_DEPTH)) {
+        if (a->tp_primary_supers[b_depth - 1u] == b) {
+            return 1;
+        }
+        if (!Py_UNLIKELY(a->tp_mro_in_primary == 0)) {
+            return 0;
+        }
+    }
     return is_subtype_with_mro(a->tp_mro, a, b);
 }
 
@@ -7532,7 +7670,15 @@ _PyType_SetFlagsRecursive(PyTypeObject *self, unsigned long mask, unsigned long 
      having suppressed the exception (other exceptions are not suppressed)
 
    */
-PyValue
+static Py_NO_INLINE _Py_COLD_FUNCTION PyValue
+type_lookup_uncached_cold(PyTypeObject *tp, PyObject *name)
+{
+    PyValue owner = PyValue_NULL;
+    (void)_PyType_LookupValueAndVersionUncached(tp, name, &owner);
+    return owner;
+}
+
+_Py_NO_STACK_PROTECTOR PyValue
 _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                        int *suppress_missing_attribute)
 {
@@ -7564,7 +7710,7 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
     uint8_t meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_hit.inst_kind);
     if (__builtin_expect(meta_hit.version == 0, 0)) {
         metatype_owner = Py_NewRef((PyObject *)metatype);
-        (void)_PyType_LookupValueAndVersionUncached(metatype, name, &meta_owner);
+        meta_owner = type_lookup_uncached_cold(metatype, name);
         meta_attr = PyValue_Borrow(meta_owner);
         meta_dk = _Py_TYPECACHE_DESCR_UNKNOWN;
     }
@@ -7600,7 +7746,7 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
             meta_owner = PyValue_DUP(meta_attr);
             meta_attr = PyValue_Borrow(meta_owner);
         }
-        (void)_PyType_LookupValueAndVersionUncached(type, name, &attr_owner);
+        attr_owner = type_lookup_uncached_cold(type, name);
         attr_val = PyValue_Borrow(attr_owner);
         attr_dk = _Py_TYPECACHE_DESCR_UNKNOWN;
     }
@@ -7622,7 +7768,8 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
         }
         PyObject *attr_obj = PyValue_ObjectOrNull(attr_val);
         descrgetfunc local_get = attr_obj == NULL ? NULL : Py_TYPE(attr_obj)->tp_descr_get;
-        PyValue_CLEAR(meta_owner);
+        PyValue_XCLOSE(meta_owner);
+        meta_owner = PyValue_NULL;
         if (local_get != NULL) {
             if (Py_IS_TYPE(attr_obj, &PyStaticMethod_Type)) {
                 PyObject *callable = _PyStaticMethod_GetFunc(attr_obj);
@@ -8976,6 +9123,11 @@ static PyGetSetDef object_getsets[] = {
 int
 _PyType_HasObjectClass(PyTypeObject *tp)
 {
+    if (!Py_UNLIKELY((FT_ATOMIC_LOAD_UINT8(tp->_tp_attr_flags) &
+                      _Py_TPATTR_OBJECT_CLASS) == 0))
+    {
+        return 1;
+    }
     if (_PyType_VALUE_SLOT(tp, getattro) != _PyObject_GenericGetAttrValue) {
         return 0;
     }

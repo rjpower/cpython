@@ -3915,14 +3915,14 @@ object_isinstance(PyObject *inst, PyObject *cls)
     PyObject *icls;
     int retval;
     if (PyType_Check(cls)) {
-        retval = PyObject_TypeCheck(inst, (PyTypeObject *)cls);
+        retval = _PyType_IsSubtypeFast(Py_TYPE(inst), (PyTypeObject *)cls);
         /* An instance whose __class__ is its type has no other class to
            test. */
-        if (retval == 0 && !_PyType_HasObjectClass(Py_TYPE(inst))) {
+        if (retval == 0 && !_PyType_HasObjectClassFast(Py_TYPE(inst))) {
             retval = PyObject_GetOptionalAttr(inst, &_Py_ID(__class__), &icls);
             if (icls != NULL) {
                 if (icls != (PyObject *)(Py_TYPE(inst)) && PyType_Check(icls)) {
-                    retval = PyType_IsSubtype(
+                    retval = _PyType_IsSubtypeFast(
                         (PyTypeObject *)icls,
                         (PyTypeObject *)cls);
                 }
@@ -3990,7 +3990,7 @@ object_isinstance_inline(PyValueBorrow inst, PyObject *cls)
 {
     PyTypeObject *tp = _PyValue_TypeNotPointer(inst);
     if (PyType_Check(cls)) {
-        return PyType_IsSubtype(tp, (PyTypeObject *)cls);
+        return _PyType_IsSubtypeFast(tp, (PyTypeObject *)cls);
     }
     if (!check_class(cls,
         "isinstance() arg 2 must be a type, a tuple of types, or a union"))
@@ -4135,7 +4135,7 @@ recursive_issubclass(PyObject *derived, PyObject *cls)
 {
     if (PyType_Check(cls) && PyType_Check(derived)) {
         /* Fast path (non-recursive) */
-        return PyType_IsSubtype((PyTypeObject *)derived, (PyTypeObject *)cls);
+        return _PyType_IsSubtypeFast((PyTypeObject *)derived, (PyTypeObject *)cls);
     }
     if (!check_class(derived,
                      "issubclass() arg 1 must be a class"))

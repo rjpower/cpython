@@ -587,6 +587,15 @@ _PyObject_InitVar(PyVarObject *op, PyTypeObject *typeobj, Py_ssize_t size)
         _PyObject_GC_UNTRACK(__FILE__, __LINE__, _PyObject_CAST(op))
 #endif
 
+#if defined(__has_attribute)
+#  if __has_attribute(no_stack_protector)
+#    define _Py_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
+#  endif
+#endif
+#ifndef _Py_NO_STACK_PROTECTOR
+#  define _Py_NO_STACK_PROTECTOR
+#endif
+
 static inline bool
 _PyObject_HasNoCountedRefs(const PyObject *op)
 {

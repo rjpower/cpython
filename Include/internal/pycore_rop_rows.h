@@ -1012,8 +1012,7 @@ _PyRop_ListPlaceItem(PyListObject *list, Py_ssize_t i, PyValue item)
 static inline bool
 _PyRop_IsInstanceOfType(PyValueBorrow x, const PyTypeObject *t)
 {
-    PyTypeObject *type = PyValue_TYPE(x);
-    return type == t || PyType_IsSubtype(type, (PyTypeObject *)t);
+    return _PyType_IsSubtypeFast(PyValue_TYPE(x), (PyTypeObject *)t) != 0;
 }
 
 /* isinstance's false case: no instance of the value's type has another
@@ -1021,7 +1020,7 @@ _PyRop_IsInstanceOfType(PyValueBorrow x, const PyTypeObject *t)
 static inline bool
 _PyRop_HasObjectClass(PyValueBorrow x)
 {
-    return _PyType_HasObjectClass(PyValue_TYPE(x));
+    return _PyType_HasObjectClassFast(PyValue_TYPE(x)) != 0;
 }
 
 /* isinstance's other classes: one whose metaclass keeps type's
@@ -1067,7 +1066,7 @@ _PyRop_IsInstanceOfAny(PyValueBorrow x, const PyTupleObject *t)
     for (Py_ssize_t i = 0; i < Py_SIZE(t); i++) {
         PyTypeObject *cls = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
             PyValue_Borrow(_PyTuple_ITEMS(t)[i]));
-        if (type == cls || PyType_IsSubtype(type, cls)) {
+        if (_PyType_IsSubtypeFast(type, cls)) {
             return true;
         }
     }

@@ -1984,7 +1984,8 @@ class SizeofTest(unittest.TestCase):
         # type
         # static type: PyTypeObject
         fmt = ('P2nPI13Pl4Pn9Pn12PI2PcP'
-               '55PnP')                 # value slots (fork-specific)
+               '55PnP'                  # value slots (fork-specific)
+               '8P2B')                  # primary-supers display (fork-specific)
         s = vsize(fmt)
         check(int, s)
         typeid = 'n' if support.Py_GIL_DISABLED else ''

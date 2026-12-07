@@ -10,6 +10,7 @@ extern "C" {
 
 #include "pycore_interp_structs.h" // managed_static_type_state
 #include "pycore_moduleobject.h"  // PyModuleObject
+#include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_UINT8()
 #include "pycore_structs.h"       // PyValue
 
 extern int _PyType_IsGenericCallPair(PyTypeObject *type);
@@ -269,11 +270,43 @@ _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **re
 #define _Py_TPATTR_VALID           (1u << 0)
 #define _Py_TPATTR_NO_FRAME_TARGET (1u << 1)
 #define _Py_TPATTR_PROP_BLOOM      (1u << 2)
+#define _Py_TPATTR_OBJECT_CLASS    (1u << 3)
 
 static inline uint32_t
 _PyType_PropBloomBit(Py_hash_t hash)
 {
     return 1u << ((uint32_t)hash & 31u);
+}
+
+/* O(1) inline fast path for PyType_IsSubtype(a, b) using the primary-supers
+ * display on PyTypeObject.  Resolves both positive primary-chain matches and
+ * negative single-inheritance checks without an MRO tuple walk or call. */
+static inline int
+_PyType_IsSubtypeFast(PyTypeObject *a, PyTypeObject *b)
+{
+    uint8_t b_depth = b->tp_primary_depth;
+    if (!Py_UNLIKELY((unsigned int)(b_depth - 1u) >= _Py_PRIMARY_SUPERS_DEPTH)) {
+        if (a->tp_primary_supers[b_depth - 1u] == b) {
+            return 1;
+        }
+        if (!Py_UNLIKELY(a->tp_mro_in_primary == 0)) {
+            return 0;
+        }
+    }
+    return PyType_IsSubtype(a, b);
+}
+
+/* O(1) inline fast path for _PyType_HasObjectClass(tp) using the cached
+ * _Py_TPATTR_OBJECT_CLASS bit in _tp_attr_flags. */
+static inline int
+_PyType_HasObjectClassFast(PyTypeObject *tp)
+{
+    if (!Py_UNLIKELY((FT_ATOMIC_LOAD_UINT8(tp->_tp_attr_flags) &
+                      _Py_TPATTR_OBJECT_CLASS) == 0))
+    {
+        return 1;
+    }
+    return _PyType_HasObjectClass(tp);
 }
 
 #ifdef __cplusplus

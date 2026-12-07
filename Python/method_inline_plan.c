@@ -178,11 +178,11 @@ _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
     }
 }
 
-int32_t
-_PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t, const uint64_t *opd,
-                                   const int64_t *consts, uint32_t cw,
-                                   uint32_t wlen, int bi, int depth,
-                                   int allow_retire_ops)
+static int32_t
+tpl_trivial_exit_word_impl(const _PyTraceTpl *t, const uint64_t *opd,
+                           const int64_t *consts, uint32_t cw, uint32_t wlen,
+                           int bi, int depth, int allow_retire_ops,
+                           uint8_t *arm_defined)
 {
     if (depth > 8 || bi == _PyTRACE_TPL_NO_BLOCK || bi < 0 || bi >= t->nblocks) {
         return -1;
@@ -197,18 +197,47 @@ _PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t, const uint64_t *opd,
         const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
         switch (op->code) {
             case _PyTRACE_TPL_HOME_TAKE:
+                if (!allow_retire_ops) {
+                    return -1;
+                }
+                if (arm_defined != NULL && op->dst < _PyTRACE_TPL_MAX_VALUES) {
+                    arm_defined[op->dst] = 1;
+                }
+                continue;
             case _PyTRACE_TPL_HOME_CLEAR:
             case _PyTRACE_TPL_RETIRE:
+                if (!allow_retire_ops) {
+                    return -1;
+                }
+                continue;
             case _PyTRACE_TPL_CLOSE:
                 if (!allow_retire_ops) {
                     return -1;
+                }
+                if (arm_defined != NULL) {
+                    const _PyTraceTplArg *a0 = TPL_ARG(t, op, 0);
+                    if (a0->kind != _PyTRACE_TPLARG_VALUE ||
+                        a0->index >= _PyTRACE_TPL_MAX_VALUES ||
+                        !arm_defined[a0->index]) {
+                        return -1;
+                    }
                 }
                 continue;
             case _PyTRACE_TPL_POINT:
                 continue;
             case _PyTRACE_TPL_OP:
                 if (op->op == _PyJIT_OP_own_Close) {
-                    if (!allow_retire_ops) return -1;
+                    if (!allow_retire_ops) {
+                        return -1;
+                    }
+                    if (arm_defined != NULL) {
+                        const _PyTraceTplArg *a0 = TPL_ARG(t, op, 0);
+                        if (a0->kind != _PyTRACE_TPLARG_VALUE ||
+                            a0->index >= _PyTRACE_TPL_MAX_VALUES ||
+                            !arm_defined[a0->index]) {
+                            return -1;
+                        }
+                    }
                     continue;
                 }
                 if (op->op == _PyJIT_OP_arith_Eq && op->nargs == 2 &&
@@ -233,9 +262,9 @@ _PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t, const uint64_t *opd,
             case _PyTRACE_TPL_GOTO: {
                 const _PyTraceTplEdge *ge = TPL_EDGE(t, op->aux);
                 if (ge->nargs == 0 && ge->block != bi) {
-                    return _PyMethodInline_TplTrivialExitWord(
+                    return tpl_trivial_exit_word_impl(
                         t, opd, consts, cw, wlen, ge->block, depth + 1,
-                        allow_retire_ops);
+                        allow_retire_ops, arm_defined);
                 }
                 return -1;
             }
@@ -245,9 +274,9 @@ _PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t, const uint64_t *opd,
                     a0->index == eq_dst && eq_val >= 0) {
                     const _PyTraceTplEdge *te = TPL_EDGE(t, op->aux + (eq_val ? 0 : 1));
                     if (te->nargs == 0 && te->block != bi) {
-                        return _PyMethodInline_TplTrivialExitWord(
+                        return tpl_trivial_exit_word_impl(
                             t, opd, consts, cw, wlen, te->block, depth + 1,
-                            allow_retire_ops);
+                            allow_retire_ops, arm_defined);
                     }
                 }
                 return -1;
@@ -257,6 +286,22 @@ _PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t, const uint64_t *opd,
         }
     }
     return -1;
+}
+
+int32_t
+_PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t, const uint64_t *opd,
+                                   const int64_t *consts, uint32_t cw,
+                                   uint32_t wlen, int bi, int depth,
+                                   int allow_retire_ops)
+{
+    if (allow_retire_ops > 1) {
+        uint8_t arm_defined[_PyTRACE_TPL_MAX_VALUES];
+        memset(arm_defined, 0, sizeof(arm_defined));
+        return tpl_trivial_exit_word_impl(
+            t, opd, consts, cw, wlen, bi, depth, 1, arm_defined);
+    }
+    return tpl_trivial_exit_word_impl(
+        t, opd, consts, cw, wlen, bi, depth, allow_retire_ops, NULL);
 }
 
 /* Check whether an error/cold template block cleanly exits via cf.Raise with
@@ -314,16 +359,53 @@ typedef struct {
     const _PyTraceTpl *t;
     const _PyIRWord *wp;
     const _PyFbHeader *fb;
+    uint32_t cw;
+    uint32_t wlen;
+    int32_t static_tgt;
     int64_t consts[_PyTRACE_TPL_NCONSTS];
     uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
     uint8_t tb_pure_miss[MJ_INLINE_MAX_TPL_BLOCKS];
     uint8_t reach[MJ_INLINE_MAX_TPL_BLOCKS];
     int16_t q[MJ_INLINE_MAX_TPL_BLOCKS];
+    uint8_t val_is_const[_PyTRACE_TPL_MAX_VALUES];
+    int64_t val_const[_PyTRACE_TPL_MAX_VALUES];
     int qt;
     int owned_mode;
     int saw_mutation;
-    int has_self_val;
 } InlWordCheck;
+
+static inline void
+iwcheck_record_const(InlWordCheck *ck, uint16_t dst, int64_t val)
+{
+    if (dst < _PyTRACE_TPL_MAX_VALUES) {
+        ck->val_is_const[dst] = 1;
+        ck->val_const[dst] = val;
+    }
+}
+
+static inline int
+iwcheck_arg_const(const InlWordCheck *ck, const _PyTraceTplArg *a, int64_t *out)
+{
+    switch (a->kind) {
+        case _PyTRACE_TPLARG_CONST:
+            *out = ck->consts[a->index];
+            return 1;
+        case _PyTRACE_TPLARG_IMM:
+            *out = (int64_t)ck->opd[a->index];
+            return 1;
+        case _PyTRACE_TPLARG_NULL:
+            *out = 0;
+            return 1;
+        case _PyTRACE_TPLARG_VALUE:
+            if (a->index < _PyTRACE_TPL_MAX_VALUES && ck->val_is_const[a->index]) {
+                *out = ck->val_const[a->index];
+                return 1;
+            }
+            return 0;
+        default:
+            return 0;
+    }
+}
 
 static void
 iwcheck_enqueue(InlWordCheck *ck, int block)
@@ -379,8 +461,11 @@ iwcheck_tpl_op(InlWordCheck *ck, const _PyTraceTplOp *op, int is_call_q)
         if (!ck->owned_mode) {
             return 0;
         }
-        if (op->op == _PyJIT_OP_frame_HasSelf && op->dst != _PyTRACE_TPL_NO_VALUE) {
-            ck->has_self_val = (int)op->dst;
+        if (op->op == _PyJIT_OP_frame_HasSelf) {
+            iwcheck_record_const(ck, op->dst, _PyIR_CallHasSelf(ck->wp[0]));
+        }
+        else if (op->op == _PyJIT_OP_frame_CallOperands) {
+            iwcheck_record_const(ck, op->dst, (int64_t)IR_C(ck->wp[0]));
         }
         if (op->op == _PyJIT_OP_frame_SelfOperand && !_PyIR_CallHasSelf(ck->wp[0])) {
             return 0;
@@ -423,6 +508,33 @@ iwcheck_tpl_op(InlWordCheck *ck, const _PyTraceTplOp *op, int is_call_q)
         return 0;
     }
     if (info->lowering == _PyJIT_LOWER_MACHINE) {
+        if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+            if (op->op == _PyJIT_OP_val_NullBorrow) {
+                iwcheck_record_const(ck, op->dst, 0);
+            }
+            else if (op->op == _PyJIT_OP_val_MaybeBorrow && op->nargs == 1) {
+                int64_t v0;
+                if (iwcheck_arg_const(ck, TPL_ARG(ck->t, op, 0), &v0)) {
+                    iwcheck_record_const(ck, op->dst, v0);
+                }
+            }
+            else if (op->nargs > 0 && op->nargs <= _PyJIT_MAX_ARGS) {
+                uint64_t cv[_PyJIT_MAX_ARGS];
+                int all_const = 1;
+                for (int ai = 0; ai < op->nargs; ai++) {
+                    int64_t v;
+                    if (!iwcheck_arg_const(ck, TPL_ARG(ck->t, op, ai), &v)) {
+                        all_const = 0;
+                        break;
+                    }
+                    cv[ai] = (uint64_t)v;
+                }
+                uint64_t out = 0;
+                if (all_const && _PyJitFold_EvalPureOp(op->op, cv, op->nargs, &out)) {
+                    iwcheck_record_const(ck, op->dst, (int64_t)out);
+                }
+            }
+        }
         return 1;
     }
     if (ck->owned_mode && info->lowering == _PyJIT_LOWER_CALL &&
@@ -494,34 +606,87 @@ iwcheck_tpl_cases(InlWordCheck *ck, const _PyTraceTplOp *op)
     return 0;
 }
 
+static inline int
+iwcheck_edge_is_cold(const InlWordCheck *ck, const _PyTraceTplEdge *e)
+{
+    return e->freq == 2 || e->block == _PyTRACE_TPL_NO_BLOCK ||
+           ck->tb_pure_miss[e->block];
+}
+
+static int
+iwcheck_cold_edge_ok(const InlWordCheck *ck, const _PyTraceTplEdge *e)
+{
+    if (ck->owned_mode && ck->saw_mutation && e->block != _PyTRACE_TPL_NO_BLOCK) {
+        uint32_t dummy_entry = 0;
+        if (!_PyMethodInline_TplBlockIsCleanRaise(
+                ck->t, ck->consts, ck->opd, e->block, 0, &dummy_entry)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int
 iwcheck_tpl_branch(InlWordCheck *ck, const _PyTraceTplOp *op)
 {
-    int nedges = op->code == _PyTRACE_TPL_BRANCH ? 2 : 1;
-    int only_ei = -1;
-    if (op->code == _PyTRACE_TPL_BRANCH && ck->has_self_val >= 0 &&
-        op->nargs >= 1 &&
-        TPL_ARG(ck->t, op, 0)->kind == _PyTRACE_TPLARG_VALUE &&
-        (int)TPL_ARG(ck->t, op, 0)->index == ck->has_self_val) {
-        only_ei = _PyIR_CallHasSelf(ck->wp[0]) ? 0 : 1;
-    }
-    for (int ei = 0; ei < nedges; ei++) {
-        if (only_ei >= 0 && ei != only_ei) {
-            continue;
-        }
-        const _PyTraceTplEdge *e = TPL_EDGE(ck->t, op->aux + ei);
-        if (e->freq == 2 || e->block == _PyTRACE_TPL_NO_BLOCK ||
-            ck->tb_pure_miss[e->block]) {
-            if (ck->owned_mode && ck->saw_mutation && e->block != _PyTRACE_TPL_NO_BLOCK) {
-                uint32_t dummy_entry = 0;
-                if (!_PyMethodInline_TplBlockIsCleanRaise(
-                        ck->t, ck->consts, ck->opd, e->block, 0, &dummy_entry)) {
-                    return 0;
-                }
-            }
-            continue;
+    if (op->code == _PyTRACE_TPL_GOTO) {
+        const _PyTraceTplEdge *e = TPL_EDGE(ck->t, op->aux);
+        if (iwcheck_edge_is_cold(ck, e)) {
+            return iwcheck_cold_edge_ok(ck, e);
         }
         iwcheck_enqueue(ck, e->block);
+        return 1;
+    }
+
+    int64_t cval = 0;
+    if (op->nargs >= 1 && iwcheck_arg_const(ck, TPL_ARG(ck->t, op, 0), &cval)) {
+        const _PyTraceTplEdge *te = TPL_EDGE(ck->t, op->aux + (cval != 0 ? 0 : 1));
+        if (iwcheck_edge_is_cold(ck, te)) {
+            return iwcheck_cold_edge_ok(ck, te);
+        }
+        iwcheck_enqueue(ck, te->block);
+        return 1;
+    }
+
+    const _PyTraceTplEdge *e0 = TPL_EDGE(ck->t, op->aux + 0);
+    const _PyTraceTplEdge *e1 = TPL_EDGE(ck->t, op->aux + 1);
+    int e0_cold = iwcheck_edge_is_cold(ck, e0);
+    int e1_cold = iwcheck_edge_is_cold(ck, e1);
+    if (!e0_cold && !e1_cold) {
+        /* Dynamic two-hot-arm branches are only expandable when both arms exit
+         * trivially to forward/fallthrough leader words of the callee CFG. */
+        int ret_mode = ck->owned_mode ? 2 : 1;
+        int32_t w0 = _PyMethodInline_TplTrivialExitWord(
+            ck->t, ck->opd, ck->consts, ck->cw, ck->wlen, e0->block, 0, ret_mode);
+        int32_t w1 = _PyMethodInline_TplTrivialExitWord(
+            ck->t, ck->opd, ck->consts, ck->cw, ck->wlen, e1->block, 0, ret_mode);
+        uint32_t next_w = ck->cw + ck->wlen;
+        int valid_tgt = (ck->static_tgt > (int)ck->cw &&
+                         (uint32_t)ck->static_tgt < ck->exec->nwords);
+        if (w0 < 0 || w1 < 0 || !valid_tgt) {
+            return 0;
+        }
+        if ((w0 != (int32_t)next_w && w0 != ck->static_tgt) ||
+            (w1 != (int32_t)next_w && w1 != ck->static_tgt)) {
+            return 0;
+        }
+        return 1;
+    }
+    if (e0_cold) {
+        if (!iwcheck_cold_edge_ok(ck, e0)) {
+            return 0;
+        }
+    }
+    else {
+        iwcheck_enqueue(ck, e0->block);
+    }
+    if (e1_cold) {
+        if (!iwcheck_cold_edge_ok(ck, e1)) {
+            return 0;
+        }
+    }
+    else {
+        iwcheck_enqueue(ck, e1->block);
     }
     return 1;
 }
@@ -546,6 +711,11 @@ iwcheck_block_op(InlWordCheck *ck, const _PyTraceTplOp *op)
             return 1;
         case _PyTRACE_TPL_PUBLISH_ITEMS:
         case _PyTRACE_TPL_TAKE_HOMES:
+            if (!ck->owned_mode || ck->opd[op->aux] > MAX_PENDING) {
+                return 0;
+            }
+            ck->saw_mutation = 1;
+            return 1;
         case _PyTRACE_TPL_CLOSE_ITEMS:
         case _PyTRACE_TPL_TAKE_SPAN:
             if (!ck->owned_mode) {
@@ -556,6 +726,19 @@ iwcheck_block_op(InlWordCheck *ck, const _PyTraceTplOp *op)
             }
             ck->saw_mutation = 1;
             return 1;
+        case _PyTRACE_TPL_CONST: {
+            int64_t v;
+            if (iwcheck_arg_const(ck, TPL_ARG(ck->t, op, 0), &v)) {
+                iwcheck_record_const(ck, op->dst, v);
+            }
+            return 1;
+        }
+        case _PyTRACE_TPL_COUNT:
+        case _PyTRACE_TPL_SLOT:
+            iwcheck_record_const(ck, op->dst, (int64_t)ck->opd[op->aux]);
+            return 1;
+        case _PyTRACE_TPL_RECIPE:
+            return op->nargs / 2 <= MAX_RECIPE_FIELDS;
         case _PyTRACE_TPL_ARGS_SPEND:
             if (!ck->owned_mode || _PyIR_CallSlotOperands(ck->wp[0]) > 8) {
                 return 0;
@@ -577,8 +760,12 @@ iwcheck_block_op(InlWordCheck *ck, const _PyTraceTplOp *op)
         case _PyTRACE_TPL_FB_LOAD: {
             const _PyTraceTplArg *a0 = TPL_ARG(ck->t, op, 0);
             if (a0->kind == _PyTRACE_TPLARG_FB) {
-                int64_t dummy;
-                return _PyMethodInline_SnapshotFbField(ck->fb, op->aux, &dummy);
+                int64_t val = 0;
+                if (!_PyMethodInline_SnapshotFbField(ck->fb, op->aux, &val)) {
+                    return 0;
+                }
+                iwcheck_record_const(ck, op->dst, val);
+                return 1;
             }
             return 1;
         }
@@ -619,8 +806,10 @@ can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mod
     ck.exec = exec;
     ck.t = t;
     ck.wp = &exec->words[cw];
+    ck.cw = cw;
+    ck.wlen = wlen;
+    ck.static_tgt = _PyMethodJit_StaticTarget(exec->words, cw);
     ck.owned_mode = owned_mode;
-    ck.has_self_val = -1;
     tpl_init_consts(ck.consts);
 
     for (int i = 0; i < t->noperands; i++) {
@@ -640,15 +829,29 @@ can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mod
             return 0;
         }
         uint64_t v = field_bits(ck.wp, o->offset, o->bits);
-        ck.opd[i] = v;
-        if (o->kind == _PyTRACE_TPLOPD_FB) {
-            if (v == IR_FB_SHARED) {
-                return 0;
+        switch (o->kind) {
+            case _PyTRACE_TPLOPD_HOME:
+                ck.opd[i] = v + o->part;
+                break;
+            case _PyTRACE_TPLOPD_TARGET: {
+                int64_t d = Py_ARITHMETIC_RIGHT_SHIFT(
+                    int64_t, (int64_t)(v << (64 - o->bits)), 64 - o->bits);
+                ck.opd[i] = (uint64_t)((int64_t)cw + 1 + d);
+                break;
             }
-            ck.fb = _PyIR_FbEntry(exec->words, (uint32_t)v);
-            if (ck.fb == NULL) {
-                return 0;
-            }
+            case _PyTRACE_TPLOPD_FB:
+                ck.opd[i] = v;
+                if (v == IR_FB_SHARED) {
+                    return 0;
+                }
+                ck.fb = _PyIR_FbEntry(exec->words, (uint32_t)v);
+                if (ck.fb == NULL) {
+                    return 0;
+                }
+                break;
+            default:
+                ck.opd[i] = v;
+                break;
         }
     }
     _PyMethodJit_ComputePureMiss(t, ck.consts, ck.tb_pure_miss, !owned_mode);

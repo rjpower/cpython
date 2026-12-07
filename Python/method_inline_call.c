@@ -809,6 +809,17 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
             int32_t next_cw = _PyMethodInline_ExpandWord(ic, pbe, cw);
             if (next_cw == -2) return -1;
             if (next_cw < 0) break;
+            if ((plan->use_owned || plan->has_branches) &&
+                (inl_block(pbe)->ir->nins >= 560 ||
+                 inl_block(pbe)->nguards >= MJ_MAX_BLOCK_GUARDS - 24)) {
+                int32_t cont_bid = _PyMethodJit_NewBlock(m, -1, 0);
+                if (cont_bid < 0) return -1;
+                inl_block(pbe)->term = MJ_TERM_JUMP;
+                inl_block(pbe)->succ[0] = cont_bid;
+                MJEbbState *ebb = pbe->ebb;
+                _PyMethodJit_BeInit(pbe, m, cont_bid, pbe->py_word, MJ_FRAME_LIVE, ebb);
+                inl_invalidate_ssa_cache(ic);
+            }
             cw = (uint32_t)next_cw;
         }
     }
@@ -821,10 +832,12 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
     const _PyCodeExec *outer_exec = outer_ic->plan->exec;
     int h = IR_HANDLER(outer_exec->words[cw]);
     int allow_nested_owned = (outer_ic->plan->use_owned && outer_ic->depth == 0 && cw <= 0xFFFFFu);
+    const _PyCodeExec *anc[MJ_INLINE_MAX_DEPTH + 1];
+    for (int i = 0; i <= outer_ic->depth; i++) anc[i] = outer_ic->ancestors[i];
+    anc[outer_ic->depth + 1] = outer_exec;
     MJInlinePlan nested;
     if (!_PyMethodInline_AnalyzeCallee(outer_exec->words, cw, h, outer_ic->depth + 1,
-                                       allow_nested_owned, outer_ic->ancestors,
-                                       &nested) ||
+                                       allow_nested_owned, anc, &nested) ||
         (nested.use_owned && !allow_nested_owned)) {
         outer_ic->m->failed = 1;
         return -1;
@@ -863,10 +876,6 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
     nic.fallback_bid = nested_fb;
     nic.next_tpl_slot = outer_ic->next_tpl_slot;
     nic.single_ret_val = _PyJIT_NO_REF;
-
-    const _PyCodeExec *anc[MJ_INLINE_MAX_DEPTH + 1];
-    for (int i = 0; i <= outer_ic->depth + 1; i++) anc[i] = outer_ic->ancestors[i];
-    anc[nic.depth] = outer_exec;
     nic.ancestors = anc;
 
     if (nested.use_owned) {

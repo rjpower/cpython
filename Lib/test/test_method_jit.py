@@ -3017,6 +3017,68 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         self.assertIn("-> middle", dump)
         self.assertIn("depth=2", dump)
 
+    def test_inline_callee_for_loop_does_not_abort_caller(self):
+        # Regression test: small callees whose specialized ForIter.Range or
+        # ForIter.Tuple template has a non-trivial two-hot-arm internal branch
+        # must be rejected (or marked mat_only) by the inliner planner rather
+        # than failing mid-expansion and aborting compilation of the caller.
+        out = run_m8("""
+            import _testinternalcapi as capi
+
+            class Nest:
+                def __init__(self):
+                    self.d = {}
+                def get_or_create_tuple(self, key, *, flag=True):
+                    cont = self.d
+                    for k in key:
+                        if k not in cont:
+                            cont[k] = {}
+                        cont = cont[k]
+                    return cont
+                def sum_range(self, n):
+                    total = 0
+                    for i in range(n):
+                        total += i
+                    return total
+                def early_or_loop(self, key):
+                    if not key:
+                        return self.d
+                    cont = self.d
+                    for k in key:
+                        cont = cont.setdefault(k, {})
+                    return cont
+
+            def caller_tuple(nest, key):
+                return nest.get_or_create_tuple(key, flag=False)
+
+            def caller_range(nest, n):
+                return nest.sum_range(n) + 1
+
+            def caller_early(nest, key):
+                return nest.early_or_loop(key)
+
+            # Populate runtime specialization feedback (ForIter.Tuple / ForIter.Range)
+            # before compiling callers.
+            nest = Nest()
+            for _ in range(100):
+                assert caller_tuple(nest, ("a", "b")) is nest.d["a"]["b"]
+                assert caller_range(nest, 5) == 11
+                assert caller_early(nest, ()) is nest.d
+                assert caller_early(nest, ("c",)) is nest.d["c"]
+
+            for fn in (caller_tuple, caller_range, caller_early):
+                assert capi.jit_compile(fn.__code__), f"failed to compile {fn.__name__}"
+                assert capi.jit_unit(fn.__code__) is not None
+
+            # Verify execution after compilation produces identical results.
+            assert caller_tuple(nest, ("x", "y")) is nest.d["x"]["y"]
+            assert caller_range(nest, 6) == 16
+            assert caller_early(nest, ()) is nest.d
+            assert caller_early(nest, ("z",)) is nest.d["z"]
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

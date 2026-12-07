@@ -409,7 +409,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
         case _PyTRACE_COUNTING: {
             _PyTrace_DrainDead(interp);
             _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
-            if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry)) {
+            if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry, frame, target)) {
                 return _PyTRACE_RESUME;
             }
             /* A trace inlines the in-place calls that a PEP 523 hook

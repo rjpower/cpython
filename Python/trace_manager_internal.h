@@ -79,7 +79,9 @@ extern int _PyTracePolicy_TreeBudgetFull(const _PyTraceManager *mgr,
                                          size_t pending_bytes);
 extern int _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp,
                                        _PyTraceManager *mgr,
-                                       _PyTraceEntry *entry);
+                                       _PyTraceEntry *entry,
+                                       const _PyInterpreterFrame *frame,
+                                       const _PyInstr *target);
 extern void _PyTracePolicy_OnPostInstallBudget(PyInterpreterState *interp,
                                                _PyTraceManager *mgr,
                                                const _PyTrace *exclude_root);

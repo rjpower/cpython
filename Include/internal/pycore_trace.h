@@ -90,7 +90,7 @@ typedef enum {
  * Linked exits that stay in compiled code (into a side trace or back to the
  * root) do not count toward thrash. */
 #define _PyTRACE_THRASH_WINDOW  256
-#define _PyTRACE_THRASH_ITERS   12
+#define _PyTRACE_THRASH_ITERS   8
 /* A retired loop counts again from a threshold twice its last one (the
  * method JIT's warm-up before the next recording), so a loop whose behaviour
  * changed returns to a trace, and one that thrashes costs its recordings
@@ -226,6 +226,7 @@ typedef struct _PyTraceEntry {
     uint8_t return_aborts;          // the aborts in a row at a return
     uint8_t retired;                // the times the thrash rule has unlinked its tree
     uint8_t linked;                 // the copy's jump goes to trace
+    uint8_t short_trips;            // consecutive <3-trip samples in pre-filter
     uint8_t nresidual_words;        // root call words demoted to residual on thrash
     uint32_t residual_words[_PyTRACE_MAX_RESIDUAL_SITES];
     int32_t threshold;              // what the slot is armed with

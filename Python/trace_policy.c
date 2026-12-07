@@ -9,11 +9,15 @@
 
 #include "Python.h"
 #include "trace_manager_internal.h"
+#include "pycore_code.h"            // _PyCode_GetExec()
 #include "pycore_feedback.h"        // FB_MEGA, FB_POLY, _PyFbCall, _PyFb_PolyOf()
+#include "pycore_interpframe.h"     // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "pycore_jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
 #include "pycore_jit_log.h"         // _PyJitLog_ChannelOn()
-#include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_HANDLER_Call_PolyExact
+#include "pycore_range.h"           // _PyRangeIterObject
+#include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
+#include "pycore_value.h"           // PyValue_IsTaggedIndex(), PyValue_UntagIndex()
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -244,7 +248,7 @@ _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
  *      also pays opaque Python calls or >= 2 materialized real frames. */
 #define _PyTRACE_MAX_ROOT_CODE_LEN 36864u
 #define _PyTRACE_HEAVY_SPILLS 48u
-#define _PyTRACE_MAX_REAL_FRAMES 4u
+#define _PyTRACE_MAX_REAL_FRAMES 3u
 #define _PyTRACE_REAL_FRAME_CODE_LEN 16384u
 
 int
@@ -591,9 +595,130 @@ evict_for_budget(PyInterpreterState *interp, _PyTraceManager *mgr,
     return !_PyTracePolicy_GlobalBudgetFull(mgr, pending_bytes);
 }
 
+static int
+is_for_iter_handler(int handler)
+{
+    if (handler < ROP_FIRST_HANDLER ||
+        handler >= ROP_FIRST_HANDLER + ROP_NUM_HANDLERS) {
+        return 0;
+    }
+    return _PyRop_Arms[handler - ROP_FIRST_HANDLER].family == ROP_FAMILY_ForIter;
+}
+
+static int
+is_for_iter_word(PyCodeObject *code, uint32_t word)
+{
+    if (code == NULL) {
+        return 0;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL || exec->words == NULL || word >= exec->nwords) {
+        PyErr_Clear();
+        return 0;
+    }
+    return is_for_iter_handler((int)IR_HANDLER(exec->words[word]));
+}
+
+/* Lightweight O(1) trip-count pre-filter at _PyTrace_Hot (default mode with
+ * heat gating):
+ *  - Avoids entering the observing evaluator for <3-trip loops over exact
+ *    indexed containers (list/tuple/str/bytes) or range_iterator.
+ *  - Avoids wasted `return` aborts when a healthy >=3-trip loop happens to
+ *    exhaust its warm-up counter (e.g. 500 % T == 0) on its final backedge
+ *    (<=1 iteration remaining) by re-arming for 1 more backedge without
+ *    penalty so the next call records with >=2 iterations remaining. */
+#define _PyTRACE_SHORT_TRIP_MIN_LEN 3
+#define _PyTRACE_MAX_INDEXED_SHORT_TRIPS 6
+#define _PyTRACE_RANGE_DEFER_LIMIT 4
+#define _PyTRACE_MAX_RANGE_SHORT_TRIPS 8
+
+static int
+prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
+                        const _PyInterpreterFrame *frame, const _PyInstr *target)
+{
+    if (mgr->mode != _PyTRACE_ON || !mgr->use_heat_gate ||
+        frame == NULL || target == NULL)
+    {
+        return 1;
+    }
+    if (!is_for_iter_handler((int)IR_HANDLER(*target))) {
+        return 1;
+    }
+    int recv_slot = (int)IR_B(*target);
+    int cur_slot = recv_slot + 1;
+    if (entry->exec == NULL || entry->exec->code == NULL ||
+        cur_slot >= _PyFrame_NumSlotsForCodeObject(entry->exec->code))
+    {
+        return 1;
+    }
+    PyValue recv = frame->slots[recv_slot];
+    PyValue cur = frame->slots[cur_slot];
+    if (!PyValue_IsPointerSpace(recv)) {
+        return 1;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(recv);
+    if (PyValue_IsTaggedIndex(cur)) {
+        Py_ssize_t total = -1;
+        if (PyList_CheckExact(obj)) {
+            total = PyList_GET_SIZE(obj);
+        }
+        else if (PyTuple_CheckExact(obj)) {
+            total = PyTuple_GET_SIZE(obj);
+        }
+        else if (PyUnicode_CheckExact(obj)) {
+            total = PyUnicode_GET_LENGTH(obj);
+        }
+        else if (PyBytes_CheckExact(obj)) {
+            total = PyBytes_GET_SIZE(obj);
+        }
+        if (total < 0) {
+            return 1;
+        }
+        if (total < _PyTRACE_SHORT_TRIP_MIN_LEN) {
+            if (++entry->short_trips >= _PyTRACE_MAX_INDEXED_SHORT_TRIPS) {
+                entry->state = _PyTRACE_BLACKLISTED;
+            }
+            else {
+                entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+            }
+            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+            return 0;
+        }
+        Py_ssize_t idx = (Py_ssize_t)PyValue_UntagIndex(cur);
+        if (idx >= 0 && total - idx <= 1) {
+            _PyTrace_Arm(entry, 1);
+            return 0;
+        }
+        entry->short_trips = 0;
+        return 1;
+    }
+    if (PyValue_IsNull(cur) && Py_IS_TYPE(obj, &PyRangeIter_Type)) {
+        long rem = ((const _PyRangeIterObject *)obj)->len;
+        if (rem <= 1) {
+            if (++entry->short_trips <= _PyTRACE_RANGE_DEFER_LIMIT) {
+                _PyTrace_Arm(entry, 1);
+                return 0;
+            }
+            if (entry->short_trips >= _PyTRACE_MAX_RANGE_SHORT_TRIPS) {
+                entry->state = _PyTRACE_BLACKLISTED;
+            }
+            else {
+                entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+            }
+            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+            return 0;
+        }
+        entry->short_trips = 0;
+        return 1;
+    }
+    return 1;
+}
+
 int
 _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
-                            _PyTraceEntry *entry)
+                            _PyTraceEntry *entry,
+                            const _PyInterpreterFrame *frame,
+                            const _PyInstr *target)
 {
     /* In default mode, deduplicate sibling backedges (e.g. `continue` paths)
      * that target the same loop header: if a sibling already blacklisted this
@@ -618,6 +743,9 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
                 return 0;
             }
         }
+    }
+    if (!prefilter_short_foriter(mgr, entry, frame, target)) {
+        return 0;
     }
     if (!_PyTracePolicy_GlobalBudgetFull(mgr, 1)) {
         return 1;
@@ -659,20 +787,24 @@ _PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
         t_side = t_side <= (INT32_MAX / mult) ? (t_side * mult) : INT32_MAX;
     }
     uint8_t max_depth = _PyTracePolicy_MaxSideDepth(mgr);
+    int root_anchor_for_iter = mgr->mode == _PyTRACE_ON &&
+                               trace->base.depth == 0 &&
+                               is_for_iter_word(trace->root, trace->anchor);
     for (uint32_t e = 0; e < trace->nexits; e++) {
         _PyTraceExitInfo *info = &trace->exits[e];
         int32_t thresh = t_side;
-        if (mgr->use_depth_scale && thresh > 0 && info->peeled_dup) {
-            thresh = thresh <= (INT32_MAX / 2) ? thresh * 2 : INT32_MAX;
-        }
         info->side_threshold = thresh;
         info->side_return_aborts = 0;
+        int for_iter_end = root_anchor_for_iter &&
+                           info->nframes == 1 &&
+                           info->word == trace->anchor;
         int ineligible = thresh <= 0 ||
                          info->kind == _PyTRACE_SNAP_RAISE ||
                          info->kind == _PyTRACE_SNAP_COMPLETE ||
                          info->kind == _PyTRACE_SNAP_CONT ||
                          info->end ||
                          trace->base.depth >= max_depth ||
+                         for_iter_end ||
                          (mgr->mode == _PyTRACE_ON && info->peeled_dup &&
                           info->word == trace->anchor);
         if (ineligible) {
@@ -720,7 +852,7 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
         }
         uint64_t need = (uint64_t)info->side_threshold *
                         (1u + (uint64_t)(root->nsides / 4));
-        uint64_t ratio_mul = info->peeled_dup ? 50u : 400u;
+        uint64_t ratio_mul = info->peeled_dup ? 200u : 400u;
         if (info->count < need || (iters > 0 && info->count * ratio_mul < iters)) {
             info->side_state = _PyTRACE_SIDE_COUNTING;
             info->side_count = info->side_threshold;
@@ -772,7 +904,7 @@ _PyTracePolicy_OnSideInstalled(_PyTrace *root)
 {
     _PyCompiledTrace *ct_root = (_PyCompiledTrace *)root;
     uint64_t now = _PyTrace_TreeCompletedIterations(root);
-    if (now > ct_root->seen_iters) {
+    if (now > ct_root->seen_iters || root->nsides <= 4) {
         ct_root->window_exits /= 2;
     }
 }

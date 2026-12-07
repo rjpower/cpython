@@ -312,8 +312,8 @@ class TracePolicyTests(unittest.TestCase):
                 return s
 
             # Compile on a long run hitting all paths, then thrash on 2-item calls.
-            long_items = [1, 2, 3] * 250
-            assert multi_continue(long_items) == 1500
+            long_items = [1, 2, 3] * 600
+            assert multi_continue(long_items) == 3600
             before = t.trace_aborts().get("thrash", 0)
             for _ in range(1500):
                 assert multi_continue([1, 2]) == 3
@@ -748,6 +748,151 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertTrue(has_blacklisted)
         self.assertTrue(set(all_states).issubset(
             {"ineligible", "counting", "recording", "linked", "blacklisted", "unlinked"}))
+
+    def test_medium_trip_loop_retained_under_default_mode(self):
+        # A healthy 10-iteration loop (~9 steady-state iters/exit) is retained
+        # under default mode instead of being killed by thrash retirement.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def ten_iter(xs):
+                s = 0
+                for x in xs:
+                    s += x
+                return s
+
+            xs = list(range(10))
+            for _ in range(1000):
+                assert ten_iter(xs) == 45
+
+            states = [e[1] for e in t.trace_entries(ten_iter.__code__)]
+            aborts = t.trace_aborts()
+            print((states, aborts.get("thrash", 0), aborts.get("return", 0)))
+        """, jit="always", trace="on")
+        states, thrash, ret_aborts = got
+        COMPILED = 2
+        self.assertIn(COMPILED, states)
+        self.assertEqual(thrash, 0)
+        self.assertEqual(ret_aborts, 0)
+
+    def test_foriter_loop_end_exit_ineligible_in_default_mode(self):
+        # Root ForIter loop-end exits are marked ineligible in default mode so
+        # normal iterator exhaustion never triggers wasted side return aborts.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def sum_list(xs):
+                s = 0
+                for x in xs:
+                    s += x
+                return s
+
+            xs = list(range(20))
+            for _ in range(400):
+                assert sum_list(xs) == 190
+
+            trees = [t.trace_side_info(sum_list.__code__, e[0])
+                     for e in t.trace_entries(sum_list.__code__)]
+            trees = [tr for tr in trees if tr]
+            root = trees[0][0]
+            anchor = root["anchor"]
+            anchor_states = {x["side_state"] for x in root["exits"]
+                             if x["word"] == anchor}
+            print((sorted(anchor_states), t.trace_aborts().get("return", 0)))
+        """, jit="always", trace="on")
+        anchor_states, ret_aborts = got
+        self.assertEqual(anchor_states, ["ineligible"])
+        self.assertEqual(ret_aborts, 0)
+
+    def test_short_trip_prefilter_skips_two_trip_loops_and_defers_last_iter(self):
+        # <3-trip list/range loops are filtered before entering observing
+        # recording (0 compiles, 0 return aborts), while a 10-trip loop whose
+        # 500th backedge falls on its final iteration defers 1 backedge and
+        # compiles cleanly with 0 return aborts.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def two_list(xs):
+                s = 0
+                for x in xs:
+                    s += x
+                return s
+
+            def two_range():
+                s = 0
+                for i in range(2):
+                    s += i
+                return s
+
+            def ten_list(xs):
+                s = 0
+                for x in xs:
+                    s += x
+                return s
+
+            pair = [3, 4]
+            for _ in range(2500):
+                assert two_list(pair) == 7
+                assert two_range() == 1
+
+            ten = list(range(10))
+            for _ in range(200):
+                assert ten_list(ten) == 45
+
+            s2_list = [e[1] for e in t.trace_entries(two_list.__code__)]
+            s2_range = [e[1] for e in t.trace_entries(two_range.__code__)]
+            s10_list = [e[1] for e in t.trace_entries(ten_list.__code__)]
+            aborts = t.trace_aborts()
+            print((s2_list, s2_range, s10_list, aborts.get("return", 0)))
+        """, jit="always", trace="on")
+        s2_list, s2_range, s10_list, ret_aborts = got
+        COMPILED = 2
+        self.assertNotIn(COMPILED, s2_list)
+        self.assertNotIn(COMPILED, s2_range)
+        self.assertIn(COMPILED, s10_list)
+        self.assertEqual(ret_aborts, 0)
+
+    def test_peeled_multi_branch_attaches_sides_without_thrash(self):
+        # A 14-iter multi-branch loop attaches peeled-prefix side traces before
+        # hitting the 256-exit thrash window.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def multi_branch(xs):
+                s = 0
+                for x in xs:
+                    if x == 0:
+                        s += 1
+                    elif x == 1:
+                        s += 2
+                    elif x == 2:
+                        s += 3
+                    else:
+                        s += 4
+                return s
+
+            inputs = [
+                [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1],
+                [1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2],
+                [2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3],
+                [3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0],
+            ]
+            for r in range(600):
+                xs = inputs[r & 3]
+                assert multi_branch(xs) == sum((x + 1 if x < 3 else 4) for x in xs)
+
+            states = [e[1] for e in t.trace_entries(multi_branch.__code__)]
+            trees = [t.trace_side_info(multi_branch.__code__, e[0])
+                     for e in t.trace_entries(multi_branch.__code__)]
+            trees = [tr for tr in trees if tr]
+            print((states, len(trees[0]) if trees else 0,
+                   t.trace_aborts().get("thrash", 0)))
+        """, jit="always", trace="on")
+        states, tree_len, thrash = got
+        COMPILED = 2
+        self.assertIn(COMPILED, states)
+        self.assertGreaterEqual(tree_len, 2)
+        self.assertEqual(thrash, 0)
 
 
 if __name__ == "__main__":

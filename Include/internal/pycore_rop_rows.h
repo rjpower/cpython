@@ -967,14 +967,14 @@ _PyRop_None(void)
 }
 
 /* val.NullBorrow */
-static inline PyValueBorrow
+static Py_ALWAYS_INLINE PyValueBorrow
 _PyRop_NullBorrow(void)
 {
     return PyValue_Borrow(PyValue_NULL);
 }
 
 /* val.MaybeBorrow */
-static inline PyValueBorrow
+static Py_ALWAYS_INLINE PyValueBorrow
 _PyRop_MaybeBorrow(PyValueBorrow v)
 {
     return v;

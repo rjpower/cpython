@@ -1153,7 +1153,7 @@ class ReentryClassTests(unittest.TestCase):
         self.assertIn(0, flushes(dump))
         line = next(body for head, body in loop_lines(dump) if "Call.BuiltinFast" in head)
         text = "; ".join(line)
-        call = text.index("call.BuiltinValues")
+        call = text.index("call.CValue")
         self.assertIn("trace.Flush [", text[:call])
         # The queue's test, whose exit drains, in place of a drain call; then
         # the frame's disturbed guard, both through the continuation

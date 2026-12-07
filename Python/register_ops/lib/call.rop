@@ -490,7 +490,7 @@ extern call.CValue1(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B)
   c _PyRop_CallCValue1 as value_or_null
   evidence(
     review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, &args[0], 1, NULL).",
-    contract: "Borrows self and a0 (staged in call stack buffer); returns owned PyValue or NULL.");
+    contract: "Borrows self and a0 (staged in outgoing call buffer); returns owned PyValue or NULL.");
 
 extern call.CValue2(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B)
   cases(ok(%z: O), err(%e: Err))
@@ -498,7 +498,7 @@ extern call.CValue2(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B)
   c _PyRop_CallCValue2 as value_or_null
   evidence(
     review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, &args[0], 2, NULL).",
-    contract: "Borrows self and a0..a1 (staged in call stack buffer); returns owned PyValue or NULL.");
+    contract: "Borrows self and a0..a1 (staged in outgoing call buffer); returns owned PyValue or NULL.");
 
 extern call.CValue3(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B, %a2: B)
   cases(ok(%z: O), err(%e: Err))
@@ -506,7 +506,7 @@ extern call.CValue3(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B, %a2: B)
   c _PyRop_CallCValue3 as value_or_null
   evidence(
     review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, &args[0], 3, NULL).",
-    contract: "Borrows self and a0..a2 (staged in call stack buffer); returns owned PyValue or NULL.");
+    contract: "Borrows self and a0..a2 (staged in outgoing call buffer); returns owned PyValue or NULL.");
 
 extern call.CValue4(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B, %a2: B, %a3: B)
   cases(ok(%z: O), err(%e: Err))
@@ -514,7 +514,7 @@ extern call.CValue4(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B, %a2: B, %a
   c _PyRop_CallCValue4 as value_or_null
   evidence(
     review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, &args[0], 4, NULL).",
-    contract: "Borrows self and a0..a3 (staged in call stack buffer); returns owned PyValue or NULL.");
+    contract: "Borrows self and a0..a3 (staged in outgoing call buffer); returns owned PyValue or NULL.");
 
 // Direct object-form METH_NOARGS and METH_O method-descriptor calls:
 // ml_meth, self (and arg for METH_O) are already extracted in .rop.

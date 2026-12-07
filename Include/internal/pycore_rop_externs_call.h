@@ -898,39 +898,82 @@ _PyRop_CallDescriptorValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
         tstate, (PyObject *)descr, descr->vectorcall, args, (size_t)n, NULL);
 }
 
-static inline PyValue
-_PyRop_CallDescriptorO(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       PyValueBorrow fn, const _PyIRWord *head)
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallCValue0(void *meth, PyValueBorrow self)
 {
-    PyMethodDescrObject *method =
-        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    const PyValue *slots = _PyFrame_Slots(frame);
-    uint64_t fields = head[1] >> 16;
-    PyValue self = slots[fields & IR_FIELD_MAX];
-    if (!(head[0] & IR_F_NO_SELF) && PyValue_IsNull(self)) {
-        fields >>= 12;
-        self = slots[fields & IR_FIELD_MAX];
-    }
-    return _PyEval_CallMethodDescriptorO(
-        tstate, method->d_method->ml_meth, self,
-        slots[(fields >> 12) & IR_FIELD_MAX]);
+    _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
+    PyValue res = fn(self, NULL, 0, NULL);
+    _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
+    return res;
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallCValue1(void *meth, PyValueBorrow self, PyValueBorrow a0)
+{
+    _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
+    PyValue args[1];
+    _PyValue_WindowPut(&args[0], a0);
+    PyValue res = fn(self, args, 1, NULL);
+    _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
+    return res;
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallCValue2(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                   PyValueBorrow a1)
+{
+    _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
+    PyValue args[2];
+    _PyValue_WindowPut(&args[0], a0);
+    _PyValue_WindowPut(&args[1], a1);
+    PyValue res = fn(self, args, 2, NULL);
+    _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
+    return res;
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallCValue3(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                   PyValueBorrow a1, PyValueBorrow a2)
+{
+    _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
+    PyValue args[3];
+    _PyValue_WindowPut(&args[0], a0);
+    _PyValue_WindowPut(&args[1], a1);
+    _PyValue_WindowPut(&args[2], a2);
+    PyValue res = fn(self, args, 3, NULL);
+    _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
+    return res;
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallCValue4(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                   PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3)
+{
+    _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
+    PyValue args[4];
+    _PyValue_WindowPut(&args[0], a0);
+    _PyValue_WindowPut(&args[1], a1);
+    _PyValue_WindowPut(&args[2], a2);
+    _PyValue_WindowPut(&args[3], a3);
+    PyValue res = fn(self, args, 4, NULL);
+    _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
+    return res;
 }
 
 static inline PyValue
-_PyRop_CallDescriptorNoargs(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            PyValueBorrow fn, const _PyIRWord *head)
+_PyRop_CallMethodDescrO(PyThreadState *tstate, void *meth,
+                        PyValueBorrow self, PyValueBorrow arg)
 {
-    PyMethodDescrObject *method =
-        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    const PyValue *slots = _PyFrame_Slots(frame);
-    uint64_t fields = head[1] >> 16;
-    PyValue self = slots[fields & IR_FIELD_MAX];
-    if (!(head[0] & IR_F_NO_SELF) && PyValue_IsNull(self)) {
-        fields >>= 12;
-        self = slots[fields & IR_FIELD_MAX];
-    }
-    return _PyEval_CallMethodDescriptorNoArgs(
-        tstate, method->d_method->ml_meth, self);
+    return (_PyEval_CallMethodDescriptorO)(
+        tstate, (PyCFunction)(void(*)(void))meth, self, arg);
+}
+
+static inline PyValue
+_PyRop_CallMethodDescrNoargs(PyThreadState *tstate, void *meth,
+                             PyValueBorrow self)
+{
+    return (_PyEval_CallMethodDescriptorNoArgs)(
+        tstate, (PyCFunction)(void(*)(void))meth, self);
 }
 
 #ifdef __cplusplus

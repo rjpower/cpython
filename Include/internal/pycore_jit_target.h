@@ -441,6 +441,15 @@ extern int _PyJitCodegen_Call(_PyJitCodegen *c, const void *fn, const _PyTraceCS
  * needs */
 extern uint32_t _PyJitCodegen_CallArea(const _PyTraceCSig *sig,
                                          const _PyTraceCallLayout *layout);
+/* Outgoing stack bytes needed for a direct call.CValue0..4 op, or -1 if
+ * op is not a call.CValue* op. */
+extern int _PyJitCodegen_CallCValueArea(int op);
+/* Emit a direct/indirect METH_VALUE C-call for call.CValue0..4, staging
+ * args[0..n-1] in the outgoing area and calling operands[0] directly
+ * (rel32 when constant and in reach, else indirect). */
+extern int _PyJitCodegen_CallCValue(_PyJitCodegen *c, int op,
+                                    const _PyJitRef *operands,
+                                    _PyTraceCallLayout *layout);
 
 /* ---- Allocation (Python/trace_alloc.c) --------------------------------- */
 
@@ -498,6 +507,11 @@ extern void _PyTraceTarget_Jump(_PyJitCodegen *c, int label);
 extern void _PyTraceTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond,
                                       int label, int on_true);
 extern void _PyTraceTarget_Call(_PyJitCodegen *c, const void *fn);
+/* Call the function pointer held in the C ABI's integer return register. */
+extern void _PyTraceTarget_CallIndirect(_PyJitCodegen *c);
+/* Direct rel32 call when fn is within reach of the JIT reservation, else
+ * load fn into the return register and emit an indirect call. */
+extern void _PyTraceTarget_CallDirectOrIndirect(_PyJitCodegen *c, const void *fn);
 /* The result area's word where an assert build saves the honesty scope that
  * a call's replaces (two words), past the three a call uses. */
 #define _PyTRACE_SCOPE_WORD 3

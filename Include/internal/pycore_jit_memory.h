@@ -82,6 +82,10 @@ PyAPI_FUNC(void) _PyJitMemory_Free(_PyJitCode *code);
 
 PyAPI_FUNC(void) _PyJitMemory_GetStats(_PyJitMemoryStats *stats);
 
+/* True when every byte of the JIT reservation is within rel32 call reach
+   of `target` (e.g. a C symbol inside libpython or a nearby extension). */
+PyAPI_FUNC(int) _PyJitMemory_InRel32Range(const void *target);
+
 #endif  // _PY_JIT_SUPPORTED
 
 #ifdef __cplusplus

@@ -450,17 +450,31 @@ hints(Scan *s)
             continue;
         }
         const _PyJitRef *operands = _PyJitIR_Operands(ir, ins);
-        for (int i = 0; i < layout.nparts; i++) {
-            const _PyTraceCPart *p = &layout.args[i];
-            _PyTrace_Work.queries++;
-            if (p->arg >= ins->nargs || info->csig.args[p->arg].kind == _PyTRACE_C_AGG ||
-                (p->at.where != _PyJIT_LOC_GPR && p->at.where != _PyJIT_LOC_FPR)) {
-                continue;
+        if (_PyJitCodegen_CallCValueArea(ins->op) >= 0) {
+            _PyJitRef v_meth = operands[0];
+            _PyJitRef v_self = operands[1];
+            if (!is_const(ir, v_meth) && s->c->end[v_meth] == k &&
+                _PyJitCodegen_Class(ir, v_meth) == _PyTRACE_GPR) {
+                s->hint[v_meth] = (int8_t)_PyTraceTarget_CAbi.results[_PyTRACE_GPR][0];
             }
-            _PyJitRef v = operands[p->arg];
-            int cls = p->at.where == _PyJIT_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
-            if (!is_const(ir, v) && s->c->end[v] == k && _PyJitCodegen_Class(ir, v) == cls) {
-                s->hint[v] = (int8_t)p->at.reg;
+            if (!is_const(ir, v_self) && s->c->end[v_self] == k &&
+                _PyJitCodegen_Class(ir, v_self) == _PyTRACE_GPR) {
+                s->hint[v_self] = (int8_t)_PyTraceTarget_CAbi.args[_PyTRACE_GPR][0];
+            }
+        }
+        else {
+            for (int i = 0; i < layout.nparts; i++) {
+                const _PyTraceCPart *p = &layout.args[i];
+                _PyTrace_Work.queries++;
+                if (p->arg >= ins->nargs || info->csig.args[p->arg].kind == _PyTRACE_C_AGG ||
+                    (p->at.where != _PyJIT_LOC_GPR && p->at.where != _PyJIT_LOC_FPR)) {
+                    continue;
+                }
+                _PyJitRef v = operands[p->arg];
+                int cls = p->at.where == _PyJIT_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
+                if (!is_const(ir, v) && s->c->end[v] == k && _PyJitCodegen_Class(ir, v) == cls) {
+                    s->hint[v] = (int8_t)p->at.reg;
+                }
             }
         }
         /* The result: the register of its case's payload part */

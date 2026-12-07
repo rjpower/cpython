@@ -901,278 +901,53 @@ macro call.IsBuiltinO(%f: Frame, %fn: B, a: Args)
   cf.Exit false
 }
 
-macro call.IsBuiltinFast(%f: Frame, %fn: B, a: Args)
-  -> Bool
-  effects(reads)
+// Direct METH_VALUE C-call for 0..4 positional arguments starting at
+// a[first_arg]; exits fallback() when arg_n > 4.
+macro call.InvokeCValue(%f: Frame, a: Args, %ml: Obj<MethodDef>, %self: Maybe<B>,
+                        %first_arg: Size, %arg_n: Size)
+  cases(ok(%z: O), cold err(%e: Err), cold fallback())
+  effects(reads, allocates, runs_python, raises)
   feedback()
 {
 ^entry:
-  %exact_cf = obj.ExactCFunction %fn : Bool
-  cf.Branch %exact_cf -> ^CFunction, ^No
-^CFunction:
-  %cf = obj.As %fn, CFunction : Obj<CFunction>
-  %ml = obj.LoadField %cf, CFunction.ml : Obj<MethodDef>
-  %raw = obj.LoadField %ml, MethodDef.flags : I32
-  %raw64 = arith.Add %raw, 0 : I64
-  %mask = call.MethCallFlags : I64
-  %flags = arith.And %raw64, %mask : I64
-  %total = frame.CallOperands a : Size
-  %has_self = frame.HasSelf a : Bool
-  cf.Branch %has_self -> ^HasSelf, ^NoSelf
-^NoSelf:
-  cf.Goto ^Direct(%flags, %total)
-^HasSelf:
-  %nonempty = arith.Ne %total, 0 : Bool
-  cf.Branch %nonempty -> ^SelfCheck, ^No
-^SelfCheck:
-  %self_m = frame.SelfOperand %f, a : Maybe<B>
-  %present = val.Present %self_m : Bool
-  cf.Branch %present -> cold ^SelfPresent, ^SelfAbsent
-^SelfAbsent:
-  %n1 = arith.Sub %total, 1 : Size
-  %ok1 = call.FastFlagsMatch %flags, %n1 : Bool
-  cf.Exit %ok1
-^SelfPresent:
-  cf.Goto ^Direct(%flags, %total)
-^Direct(%flags_d: I64, %tot_d: Size):
-  %ok0 = call.FastFlagsMatch %flags_d, %tot_d : Bool
-  cf.Exit %ok0
-^No:
-  cf.Exit false
-}
-
-macro call.IsBuiltinFastKeywords(%fn: B)
-  -> Bool
-  effects(reads(Object.type, CFunction.ml, MethodDef.flags))
-  feedback()
-{
-^entry:
-  %exact_cf = obj.ExactCFunction %fn : Bool
-  cf.Branch %exact_cf -> ^CFunction, ^No
-^CFunction:
-  %cf = obj.As %fn, CFunction : Obj<CFunction>
-  %ml = obj.LoadField %cf, CFunction.ml : Obj<MethodDef>
-  %raw = obj.LoadField %ml, MethodDef.flags : I32
-  %raw64 = arith.Add %raw, 0 : I64
-  %mask = call.MethCallFlags : I64
-  %flags = arith.And %raw64, %mask : I64
-  %ok = call.FastKeywordsFlagsMatch %flags : Bool
-  cf.Exit %ok
-^No:
-  cf.Exit false
-}
-
-macro call.IsDescriptorO(%f: Frame, %fn: B, a: Args)
-  -> Bool
-  effects(reads)
-  feedback()
-{
-^entry:
-  %exact_md = obj.ExactMethodDescr %fn : Bool
-  cf.Branch %exact_md -> ^MethodDescr, ^No
-^MethodDescr:
-  %md = obj.As %fn, MethodDescr : Obj<MethodDescr>
-  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
-  %raw = obj.LoadField %ml, MethodDef.flags : I32
-  %raw64 = arith.Add %raw, 0 : I64
-  %mask = call.MethCallFlags : I64
-  %flags = arith.And %raw64, %mask : I64
-  %want = call.MethO : I64
-  %fok = arith.Eq %flags, %want : Bool
-  cf.Branch %fok -> ^Count, ^No
-^Count:
-  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
-  %total = frame.CallOperands a : Size
-  %has_self = frame.HasSelf a : Bool
-  cf.Branch %has_self -> ^HasSelf, ^NoSelf
-^NoSelf:
-  %is2_ns = arith.Eq %total, 2 : Bool
-  cf.Branch %is2_ns -> ^NoSelfRecv, ^No
-^NoSelfRecv:
-  %r0 = frame.CallArg %f, a, 0 : B
-  cf.Goto ^CheckRecv(%r0, %d_type)
-^HasSelf:
-  %is2 = arith.Eq %total, 2 : Bool
-  cf.Branch %is2 -> ^NeedPresent, ^Check3
-^NeedPresent:
-  %s1 = frame.SelfOperand %f, a : Maybe<B>
-  %p1 = val.Present %s1 : Bool
-  cf.Branch %p1 -> ^PresentRecv, ^No
-^PresentRecv:
-  %r1 = val.Unwrap %s1 : B
-  cf.Goto ^CheckRecv(%r1, %d_type)
-^Check3:
-  %is3 = arith.Eq %total, 3 : Bool
-  cf.Branch %is3 -> ^NeedAbsent, ^No
-^NeedAbsent:
-  %s2 = frame.SelfOperand %f, a : Maybe<B>
-  %p2 = val.Present %s2 : Bool
-  cf.Branch %p2 -> ^No, ^AbsentRecv
-^AbsentRecv:
-  %r2 = frame.CallArg %f, a, 1 : B
-  cf.Goto ^CheckRecv(%r2, %d_type)
-^CheckRecv(%recv: B, %want_tp: Obj<Type>):
-  %rok = call.ReceiverIsType %recv, %want_tp : Bool
-  cf.Exit %rok
-^No:
-  cf.Exit false
-}
-
-macro call.IsDescriptorNoargs(%f: Frame, %fn: B, a: Args)
-  -> Bool
-  effects(reads)
-  feedback()
-{
-^entry:
-  %exact_md = obj.ExactMethodDescr %fn : Bool
-  cf.Branch %exact_md -> ^MethodDescr, ^No
-^MethodDescr:
-  %md = obj.As %fn, MethodDescr : Obj<MethodDescr>
-  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
-  %raw = obj.LoadField %ml, MethodDef.flags : I32
-  %raw64 = arith.Add %raw, 0 : I64
-  %mask = call.MethCallFlags : I64
-  %flags = arith.And %raw64, %mask : I64
-  %want = call.MethNoargs : I64
-  %fok = arith.Eq %flags, %want : Bool
-  cf.Branch %fok -> ^Count, ^No
-^Count:
-  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
-  %total = frame.CallOperands a : Size
-  %has_self = frame.HasSelf a : Bool
-  cf.Branch %has_self -> ^HasSelf, ^NoSelf
-^NoSelf:
-  %is1_ns = arith.Eq %total, 1 : Bool
-  cf.Branch %is1_ns -> ^NoSelfRecv, ^No
-^NoSelfRecv:
-  %r0 = frame.CallArg %f, a, 0 : B
-  cf.Goto ^CheckRecv(%r0, %d_type)
-^HasSelf:
-  %is1 = arith.Eq %total, 1 : Bool
-  cf.Branch %is1 -> ^NeedPresent, ^Check2
-^NeedPresent:
-  %s1 = frame.SelfOperand %f, a : Maybe<B>
-  %p1 = val.Present %s1 : Bool
-  cf.Branch %p1 -> ^PresentRecv, ^No
-^PresentRecv:
-  %r1 = val.Unwrap %s1 : B
-  cf.Goto ^CheckRecv(%r1, %d_type)
-^Check2:
-  %is2 = arith.Eq %total, 2 : Bool
-  cf.Branch %is2 -> ^NeedAbsent, ^No
-^NeedAbsent:
-  %s2 = frame.SelfOperand %f, a : Maybe<B>
-  %p2 = val.Present %s2 : Bool
-  cf.Branch %p2 -> ^No, ^AbsentRecv
-^AbsentRecv:
-  %r2 = frame.CallArg %f, a, 1 : B
-  cf.Goto ^CheckRecv(%r2, %d_type)
-^CheckRecv(%recv: B, %want_tp: Obj<Type>):
-  %rok = call.ReceiverIsType %recv, %want_tp : Bool
-  cf.Exit %rok
-^No:
-  cf.Exit false
-}
-
-macro call.IsDescriptorFast(%f: Frame, %fn: B, a: Args)
-  -> Bool
-  effects(reads)
-  feedback()
-{
-^entry:
-  %exact_md = obj.ExactMethodDescr %fn : Bool
-  cf.Branch %exact_md -> ^MethodDescr, ^No
-^MethodDescr:
-  %md = obj.As %fn, MethodDescr : Obj<MethodDescr>
-  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
-  %raw = obj.LoadField %ml, MethodDef.flags : I32
-  %raw64 = arith.Add %raw, 0 : I64
-  %mask = call.MethCallFlags : I64
-  %flags = arith.And %raw64, %mask : I64
-  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
-  %total = frame.CallOperands a : Size
-  %nonempty = arith.Ne %total, 0 : Bool
-  cf.Branch %nonempty -> ^NonEmpty, ^No
-^NonEmpty:
-  %has_self = frame.HasSelf a : Bool
-  cf.Branch %has_self -> ^HasSelf, ^NoSelf
-^NoSelf:
-  %r0 = frame.CallArg %f, a, 0 : B
-  cf.Goto ^Direct(%r0, %flags, %d_type, %total)
-^HasSelf:
-  %self_m = frame.SelfOperand %f, a : Maybe<B>
-  %present = val.Present %self_m : Bool
-  cf.Branch %present -> ^SelfPresent, cold ^SelfAbsent
-^SelfPresent:
-  %r1 = val.Unwrap %self_m : B
-  cf.Goto ^Direct(%r1, %flags, %d_type, %total)
-^Direct(%recv_d: B, %flags_d: I64, %want_d: Obj<Type>, %tot_d: Size):
-  %arg_n_d = arith.Sub %tot_d, 1 : Size
-  %fok_d = call.FastFlagsMatch %flags_d, %arg_n_d : Bool
-  cf.Branch %fok_d -> ^CheckRecv(%recv_d, %want_d), ^No
-^SelfAbsent:
-  %has_recv = arith.LtU 1, %total : Bool
-  cf.Branch %has_recv -> ^SelfAbsentCheck, ^No
-^SelfAbsentCheck:
-  %arg_n_a = arith.Sub %total, 2 : Size
-  %fok_a = call.FastFlagsMatch %flags, %arg_n_a : Bool
-  cf.Branch %fok_a -> ^SelfAbsentRecv, ^No
-^SelfAbsentRecv:
-  %r2 = frame.CallArg %f, a, 1 : B
-  cf.Goto ^CheckRecv(%r2, %d_type)
-^CheckRecv(%recv: B, %want_tp: Obj<Type>):
-  %rok = call.ReceiverIsType %recv, %want_tp : Bool
-  cf.Exit %rok
-^No:
-  cf.Exit false
-}
-
-macro call.IsDescriptorFastKeywords(%f: Frame, %fn: B, a: Args)
-  -> Bool
-  effects(reads)
-  feedback()
-{
-^entry:
-  %exact_md = obj.ExactMethodDescr %fn : Bool
-  cf.Branch %exact_md -> ^MethodDescr, ^No
-^MethodDescr:
-  %md = obj.As %fn, MethodDescr : Obj<MethodDescr>
-  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
-  %raw = obj.LoadField %ml, MethodDef.flags : I32
-  %raw64 = arith.Add %raw, 0 : I64
-  %mask = call.MethCallFlags : I64
-  %flags = arith.And %raw64, %mask : I64
-  %fok = call.FastKeywordsFlagsMatch %flags : Bool
-  cf.Branch %fok -> ^Count, ^No
-^Count:
-  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
-  %total = frame.CallOperands a : Size
-  %nonempty = arith.Ne %total, 0 : Bool
-  cf.Branch %nonempty -> ^NonEmpty, ^No
-^NonEmpty:
-  %has_self = frame.HasSelf a : Bool
-  cf.Branch %has_self -> ^HasSelf, ^NoSelf
-^NoSelf:
-  %r0 = frame.CallArg %f, a, 0 : B
-  cf.Goto ^CheckRecv(%r0, %d_type)
-^HasSelf:
-  %self_m = frame.SelfOperand %f, a : Maybe<B>
-  %present = val.Present %self_m : Bool
-  cf.Branch %present -> ^SelfPresent, cold ^SelfAbsent
-^SelfPresent:
-  %r1 = val.Unwrap %self_m : B
-  cf.Goto ^CheckRecv(%r1, %d_type)
-^SelfAbsent:
-  %has_recv = arith.LtU 1, %total : Bool
-  cf.Branch %has_recv -> ^SelfAbsentRecv, ^No
-^SelfAbsentRecv:
-  %r2 = frame.CallArg %f, a, 1 : B
-  cf.Goto ^CheckRecv(%r2, %d_type)
-^CheckRecv(%recv: B, %want_tp: Obj<Type>):
-  %rok = call.ReceiverIsType %recv, %want_tp : Bool
-  cf.Exit %rok
-^No:
-  cf.Exit false
+  %meth = obj.LoadField %ml, MethodDef.meth : Obj<Raw>
+  %is0 = arith.Eq %arg_n, 0 : Bool
+  cf.Branch %is0 -> ^N0, ^Ge1
+^N0:
+  call.CValue0 %meth, %self -> ok ^Ok, cold err ^Err
+^Ge1:
+  %a0 = frame.CallArg %f, a, %first_arg : B
+  %is1 = arith.Eq %arg_n, 1 : Bool
+  cf.Branch %is1 -> ^N1, ^Ge2
+^N1:
+  call.CValue1 %meth, %self, %a0 -> ok ^Ok, cold err ^Err
+^Ge2:
+  %i1 = arith.Add %first_arg, 1 : Size
+  %a1 = frame.CallArg %f, a, %i1 : B
+  %is2 = arith.Eq %arg_n, 2 : Bool
+  cf.Branch %is2 -> ^N2, ^Ge3
+^N2:
+  call.CValue2 %meth, %self, %a0, %a1 -> ok ^Ok, cold err ^Err
+^Ge3:
+  %i2 = arith.Add %first_arg, 2 : Size
+  %a2 = frame.CallArg %f, a, %i2 : B
+  %is3 = arith.Eq %arg_n, 3 : Bool
+  cf.Branch %is3 -> ^N3, ^Ge4
+^N3:
+  call.CValue3 %meth, %self, %a0, %a1, %a2 -> ok ^Ok, cold err ^Err
+^Ge4:
+  %is4 = arith.Eq %arg_n, 4 : Bool
+  cf.Branch %is4 -> ^N4, cold ^Fallback
+^N4:
+  %i3 = arith.Add %first_arg, 3 : Size
+  %a3 = frame.CallArg %f, a, %i3 : B
+  call.CValue4 %meth, %self, %a0, %a1, %a2, %a3 -> ok ^Ok, cold err ^Err
+^Ok(%z: O):
+  cf.Exit ok(%z)
+^Err(%e: Err):
+  cf.Exit err(%e)
+^Fallback:
+  cf.Exit fallback
 }
 
 extern call.Type1(%x: B)
@@ -1233,22 +1008,6 @@ extern call.DescriptorValues(%t: Thread, %f: Frame, %fn: B, a: Args)
     review: "Item 4. ceval.c: _CALL_METHOD_DESCRIPTOR_FAST and _FAST_WITH_KEYWORDS,"
             "call_descriptor_values.",
     contract: "Borrows every operand for the call; the result is a new owner.");
-
-extern call.DescriptorO(%t: Thread, %f: Frame, %fn: B, a: Args)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, runs_python, raises)
-  c _PyRop_CallDescriptorO as value_or_null
-  evidence(
-    review: "Item 4. ceval.c: _CALL_METHOD_DESCRIPTOR_O.",
-    contract: "Borrows the receiver and the argument; the result is a new owner.");
-
-extern call.DescriptorNoargs(%t: Thread, %f: Frame, %fn: B, a: Args)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, runs_python, raises)
-  c _PyRop_CallDescriptorNoargs as value_or_null
-  evidence(
-    review: "Item 4. ceval.c: _CALL_METHOD_DESCRIPTOR_NOARGS.",
-    contract: "Borrows the receiver; the result is a new owner.");
 
 macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
@@ -2490,12 +2249,77 @@ arm py.Call.BuiltinFast split over(locals: LT, TT; rest)
 {
 ^entry:
   %fn_v = frame.Use fn : B
-  %builtin_fast = call.IsBuiltinFast %frame, %fn_v, args : Bool
-  cf.Check %builtin_fast
-  %recursion_clear = frame.RecursionClear %thread : Bool
-  cf.Check %recursion_clear
-  %fn_call_builtin_values = frame.Use fn : B
-  call.BuiltinValues %thread, %frame, %fn_call_builtin_values, args -> ok ^Result, cold err ^Failed
+  %exact_cf = obj.ExactCFunction %fn_v : Bool
+  cf.Check %exact_cf
+  %cf = obj.As %fn_v, CFunction : Obj<CFunction>
+  %ml = obj.LoadField %cf, CFunction.ml : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %total = frame.CallOperands args : Size
+  %has_self = frame.HasSelf args : Bool
+  cf.Branch %has_self -> ^HasSelf, ^Direct
+^HasSelf:
+  %nonempty = arith.Ne %total, 0 : Bool
+  cf.Check %nonempty
+  %self_m = frame.SelfOperand %frame, args : Maybe<B>
+  %present = val.Present %self_m : Bool
+  cf.Branch %present -> cold ^Direct, ^SelfAbsent
+^Direct:
+  %ok0 = call.FastFlagsMatch %flags, %total : Bool
+  cf.Check %ok0
+  %rc0 = frame.RecursionClear %thread : Bool
+  cf.Check %rc0
+  %mv_bit0 = call.MethValue : I64
+  %is_mv_bits0 = arith.And %flags, %mv_bit0 : I64
+  %is_mv0 = arith.Ne %is_mv_bits0, 0 : Bool
+  cf.Branch %is_mv0 -> ^MethValue0, cold ^Fallback
+^MethValue0:
+  %st_bit0 = call.MethStatic : I64
+  %is_st_bits0 = arith.And %raw64, %st_bit0 : I64
+  %is_st0 = arith.Ne %is_st_bits0, 0 : Bool
+  cf.Branch %is_st0 -> cold ^Static0, ^Bound0
+^Static0:
+  %null_self0 = val.NullBorrow : Maybe<B>
+  cf.Goto ^Call0(%null_self0)
+^Bound0:
+  %bound_self0 = obj.LoadField %cf, CFunction.self : Maybe<B>
+  cf.Goto ^Call0(%bound_self0)
+^Call0(%self0: Maybe<B>):
+  call.InvokeCValue %frame, args, %ml, %self0, 0, %total ->
+      ok ^Result,
+      cold err ^Failed,
+      cold fallback ^Fallback
+^SelfAbsent:
+  %n1 = arith.Sub %total, 1 : Size
+  %ok1 = call.FastFlagsMatch %flags, %n1 : Bool
+  cf.Check %ok1
+  %rc1 = frame.RecursionClear %thread : Bool
+  cf.Check %rc1
+  %mv_bit1 = call.MethValue : I64
+  %is_mv_bits1 = arith.And %flags, %mv_bit1 : I64
+  %is_mv1 = arith.Ne %is_mv_bits1, 0 : Bool
+  cf.Branch %is_mv1 -> ^MethValue1, cold ^Fallback
+^MethValue1:
+  %st_bit1 = call.MethStatic : I64
+  %is_st_bits1 = arith.And %raw64, %st_bit1 : I64
+  %is_st1 = arith.Ne %is_st_bits1, 0 : Bool
+  cf.Branch %is_st1 -> cold ^Static1, ^Bound1
+^Static1:
+  %null_self1 = val.NullBorrow : Maybe<B>
+  cf.Goto ^Call1(%null_self1)
+^Bound1:
+  %bound_self1 = obj.LoadField %cf, CFunction.self : Maybe<B>
+  cf.Goto ^Call1(%bound_self1)
+^Call1(%self1: Maybe<B>):
+  call.InvokeCValue %frame, args, %ml, %self1, 1, %n1 ->
+      ok ^Result,
+      cold err ^Failed,
+      cold fallback ^Fallback
+^Fallback:
+  %fn_fb = frame.Use fn : B
+  call.BuiltinValues %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
@@ -2525,12 +2349,58 @@ arm py.Call.BuiltinFastKeywords split
 {
 ^entry:
   %fn_v = frame.Use fn : B
-  %builtin_fast_keywords = call.IsBuiltinFastKeywords %fn_v : Bool
-  cf.Check %builtin_fast_keywords
-  %recursion_clear = frame.RecursionClear %thread : Bool
-  cf.Check %recursion_clear
-  %fn_call_builtin_values = frame.Use fn : B
-  call.BuiltinValues %thread, %frame, %fn_call_builtin_values, args -> ok ^Result, cold err ^Failed
+  %exact_cf = obj.ExactCFunction %fn_v : Bool
+  cf.Check %exact_cf
+  %cf = obj.As %fn_v, CFunction : Obj<CFunction>
+  %ml = obj.LoadField %cf, CFunction.ml : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %fok = call.FastKeywordsFlagsMatch %flags : Bool
+  cf.Check %fok
+  %rc = frame.RecursionClear %thread : Bool
+  cf.Check %rc
+  %mv_bit = call.MethValue : I64
+  %is_mv_bits = arith.And %flags, %mv_bit : I64
+  %is_mv = arith.Ne %is_mv_bits, 0 : Bool
+  cf.Branch %is_mv -> ^MethValue, cold ^Fallback
+^MethValue:
+  %st_bit = call.MethStatic : I64
+  %is_st_bits = arith.And %raw64, %st_bit : I64
+  %is_st = arith.Ne %is_st_bits, 0 : Bool
+  cf.Branch %is_st -> cold ^StaticSelf, ^BoundSelf
+^StaticSelf:
+  %null_self = val.NullBorrow : Maybe<B>
+  cf.Goto ^Dispatch(%null_self)
+^BoundSelf:
+  %bound_self = obj.LoadField %cf, CFunction.self : Maybe<B>
+  cf.Goto ^Dispatch(%bound_self)
+^Dispatch(%cf_self: Maybe<B>):
+  %total = frame.CallOperands args : Size
+  %has_self = frame.HasSelf args : Bool
+  cf.Branch %has_self -> ^HasSelf, ^Direct
+^HasSelf:
+  %nonempty = arith.Ne %total, 0 : Bool
+  cf.Branch %nonempty -> ^SelfCheck, cold ^Direct
+^SelfCheck:
+  %self_m = frame.SelfOperand %frame, args : Maybe<B>
+  %present = val.Present %self_m : Bool
+  cf.Branch %present -> cold ^Direct, ^SelfAbsent
+^Direct:
+  call.InvokeCValue %frame, args, %ml, %cf_self, 0, %total ->
+      ok ^Result,
+      cold err ^Failed,
+      cold fallback ^Fallback
+^SelfAbsent:
+  %n1 = arith.Sub %total, 1 : Size
+  call.InvokeCValue %frame, args, %ml, %cf_self, 1, %n1 ->
+      ok ^Result,
+      cold err ^Failed,
+      cold fallback ^Fallback
+^Fallback:
+  %fn_fb = frame.Use fn : B
+  call.BuiltinValues %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
@@ -2635,12 +2505,54 @@ arm py.Call.DescriptorO split
 {
 ^entry:
   %fn_v = frame.Use fn : B
-  %descriptor_o = call.IsDescriptorO %frame, %fn_v, args : Bool
-  cf.Check %descriptor_o
+  %exact_md = obj.ExactMethodDescr %fn_v : Bool
+  cf.Check %exact_md
+  %md = obj.As %fn_v, MethodDescr : Obj<MethodDescr>
+  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %want = call.MethO : I64
+  %fok = arith.Eq %flags, %want : Bool
+  cf.Check %fok
+  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
+  %total = frame.CallOperands args : Size
+  %has_self = frame.HasSelf args : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %is2_ns = arith.Eq %total, 2 : Bool
+  cf.Check %is2_ns
+  %r0 = frame.CallArg %frame, args, 0 : B
+  %a0 = frame.CallArg %frame, args, 1 : B
+  cf.Goto ^Call(%r0, %a0)
+^HasSelf:
+  %is2 = arith.Eq %total, 2 : Bool
+  cf.Branch %is2 -> ^NeedPresent, ^Check3
+^NeedPresent:
+  %s1 = frame.SelfOperand %frame, args : Maybe<B>
+  %p1 = val.Present %s1 : Bool
+  cf.Check %p1
+  %r1 = val.Unwrap %s1 : B
+  %a1 = frame.CallArg %frame, args, 1 : B
+  cf.Goto ^Call(%r1, %a1)
+^Check3:
+  %is3 = arith.Eq %total, 3 : Bool
+  cf.Check %is3
+  %s2 = frame.SelfOperand %frame, args : Maybe<B>
+  %p2 = val.Present %s2 : Bool
+  %absent = arith.Eq %p2, false : Bool
+  cf.Check %absent
+  %r2 = frame.CallArg %frame, args, 1 : B
+  %a2 = frame.CallArg %frame, args, 2 : B
+  cf.Goto ^Call(%r2, %a2)
+^Call(%recv: B, %arg: B):
+  %rok = call.ReceiverIsType %recv, %d_type : Bool
+  cf.Check %rok
   %recursion_clear = frame.RecursionClear %thread : Bool
   cf.Check %recursion_clear
-  %fn_call_descriptor_o = frame.Use fn : B
-  call.DescriptorO %thread, %frame, %fn_call_descriptor_o, args -> ok ^Result, cold err ^Failed
+  %meth = obj.LoadField %ml, MethodDef.meth : Obj<Raw>
+  call.MethodDescrO %thread, %meth, %recv, %arg -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
@@ -2670,12 +2582,63 @@ arm py.Call.DescriptorFast split over(locals: TT, LT; rest)
 {
 ^entry:
   %fn_v = frame.Use fn : B
-  %descriptor_fast = call.IsDescriptorFast %frame, %fn_v, args : Bool
-  cf.Check %descriptor_fast
-  %recursion_clear = frame.RecursionClear %thread : Bool
-  cf.Check %recursion_clear
-  %fn_call_descriptor_values = frame.Use fn : B
-  call.DescriptorValues %thread, %frame, %fn_call_descriptor_values, args -> ok ^Result, cold err ^Failed
+  %exact_md = obj.ExactMethodDescr %fn_v : Bool
+  cf.Check %exact_md
+  %md = obj.As %fn_v, MethodDescr : Obj<MethodDescr>
+  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
+  %total = frame.CallOperands args : Size
+  %nonempty = arith.Ne %total, 0 : Bool
+  cf.Check %nonempty
+  %has_self = frame.HasSelf args : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %r0 = frame.CallArg %frame, args, 0 : B
+  cf.Goto ^Direct(%r0)
+^HasSelf:
+  %self_m = frame.SelfOperand %frame, args : Maybe<B>
+  %present = val.Present %self_m : Bool
+  cf.Branch %present -> ^SelfPresent, cold ^SelfAbsent
+^SelfPresent:
+  %r1 = val.Unwrap %self_m : B
+  cf.Goto ^Direct(%r1)
+^Direct(%recv: B):
+  %arg_n = arith.Sub %total, 1 : Size
+  %fok = call.FastFlagsMatch %flags, %arg_n : Bool
+  cf.Check %fok
+  %rok = call.ReceiverIsType %recv, %d_type : Bool
+  cf.Check %rok
+  %rc = frame.RecursionClear %thread : Bool
+  cf.Check %rc
+  %mv_bit = call.MethValue : I64
+  %is_mv_bits = arith.And %flags, %mv_bit : I64
+  %is_mv = arith.Ne %is_mv_bits, 0 : Bool
+  cf.Branch %is_mv -> ^MethValue, cold ^Fallback
+^MethValue:
+  %self_mb = val.MaybeBorrow %recv : Maybe<B>
+  call.InvokeCValue %frame, args, %ml, %self_mb, 1, %arg_n ->
+      ok ^Result,
+      cold err ^Failed,
+      cold fallback ^Fallback
+^SelfAbsent:
+  %has_recv = arith.LtU 1, %total : Bool
+  cf.Check %has_recv
+  %arg_n_a = arith.Sub %total, 2 : Size
+  %fok_a = call.FastFlagsMatch %flags, %arg_n_a : Bool
+  cf.Check %fok_a
+  %r2 = frame.CallArg %frame, args, 1 : B
+  %rok_a = call.ReceiverIsType %r2, %d_type : Bool
+  cf.Check %rok_a
+  %rc_a = frame.RecursionClear %thread : Bool
+  cf.Check %rc_a
+  cf.Goto ^Fallback
+^Fallback:
+  %fn_fb = frame.Use fn : B
+  call.DescriptorValues %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
@@ -2705,12 +2668,60 @@ arm py.Call.DescriptorFastKeywords split
 {
 ^entry:
   %fn_v = frame.Use fn : B
-  %descriptor_fast_keywords = call.IsDescriptorFastKeywords %frame, %fn_v, args : Bool
-  cf.Check %descriptor_fast_keywords
-  %recursion_clear = frame.RecursionClear %thread : Bool
-  cf.Check %recursion_clear
-  %fn_call_descriptor_values = frame.Use fn : B
-  call.DescriptorValues %thread, %frame, %fn_call_descriptor_values, args -> ok ^Result, cold err ^Failed
+  %exact_md = obj.ExactMethodDescr %fn_v : Bool
+  cf.Check %exact_md
+  %md = obj.As %fn_v, MethodDescr : Obj<MethodDescr>
+  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %fok = call.FastKeywordsFlagsMatch %flags : Bool
+  cf.Check %fok
+  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
+  %total = frame.CallOperands args : Size
+  %nonempty = arith.Ne %total, 0 : Bool
+  cf.Check %nonempty
+  %has_self = frame.HasSelf args : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %r0 = frame.CallArg %frame, args, 0 : B
+  cf.Goto ^Direct(%r0)
+^HasSelf:
+  %self_m = frame.SelfOperand %frame, args : Maybe<B>
+  %present = val.Present %self_m : Bool
+  cf.Branch %present -> ^SelfPresent, cold ^SelfAbsent
+^SelfPresent:
+  %r1 = val.Unwrap %self_m : B
+  cf.Goto ^Direct(%r1)
+^Direct(%recv: B):
+  %rok = call.ReceiverIsType %recv, %d_type : Bool
+  cf.Check %rok
+  %rc = frame.RecursionClear %thread : Bool
+  cf.Check %rc
+  %mv_bit = call.MethValue : I64
+  %is_mv_bits = arith.And %flags, %mv_bit : I64
+  %is_mv = arith.Ne %is_mv_bits, 0 : Bool
+  cf.Branch %is_mv -> ^MethValue, cold ^Fallback
+^MethValue:
+  %arg_n = arith.Sub %total, 1 : Size
+  %self_mb = val.MaybeBorrow %recv : Maybe<B>
+  call.InvokeCValue %frame, args, %ml, %self_mb, 1, %arg_n ->
+      ok ^Result,
+      cold err ^Failed,
+      cold fallback ^Fallback
+^SelfAbsent:
+  %has_recv = arith.LtU 1, %total : Bool
+  cf.Check %has_recv
+  %r2 = frame.CallArg %frame, args, 1 : B
+  %rok_a = call.ReceiverIsType %r2, %d_type : Bool
+  cf.Check %rok_a
+  %rc_a = frame.RecursionClear %thread : Bool
+  cf.Check %rc_a
+  cf.Goto ^Fallback
+^Fallback:
+  %fn_fb = frame.Use fn : B
+  call.DescriptorValues %thread, %frame, %fn_fb, args -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
@@ -2740,12 +2751,51 @@ arm py.Call.DescriptorNoargs split
 {
 ^entry:
   %fn_v = frame.Use fn : B
-  %descriptor_noargs = call.IsDescriptorNoargs %frame, %fn_v, args : Bool
-  cf.Check %descriptor_noargs
+  %exact_md = obj.ExactMethodDescr %fn_v : Bool
+  cf.Check %exact_md
+  %md = obj.As %fn_v, MethodDescr : Obj<MethodDescr>
+  %ml = obj.LoadField %md, MethodDescr.method : Obj<MethodDef>
+  %raw = obj.LoadField %ml, MethodDef.flags : I32
+  %raw64 = arith.Add %raw, 0 : I64
+  %mask = call.MethCallFlags : I64
+  %flags = arith.And %raw64, %mask : I64
+  %want = call.MethNoargs : I64
+  %fok = arith.Eq %flags, %want : Bool
+  cf.Check %fok
+  %d_type = obj.LoadField %md, MethodDescr.d_type : Obj<Type>
+  %total = frame.CallOperands args : Size
+  %has_self = frame.HasSelf args : Bool
+  cf.Branch %has_self -> ^HasSelf, ^NoSelf
+^NoSelf:
+  %is1_ns = arith.Eq %total, 1 : Bool
+  cf.Check %is1_ns
+  %r0 = frame.CallArg %frame, args, 0 : B
+  cf.Goto ^Call(%r0)
+^HasSelf:
+  %is1 = arith.Eq %total, 1 : Bool
+  cf.Branch %is1 -> ^NeedPresent, ^Check2
+^NeedPresent:
+  %s1 = frame.SelfOperand %frame, args : Maybe<B>
+  %p1 = val.Present %s1 : Bool
+  cf.Check %p1
+  %r1 = val.Unwrap %s1 : B
+  cf.Goto ^Call(%r1)
+^Check2:
+  %is2 = arith.Eq %total, 2 : Bool
+  cf.Check %is2
+  %s2 = frame.SelfOperand %frame, args : Maybe<B>
+  %p2 = val.Present %s2 : Bool
+  %absent = arith.Eq %p2, false : Bool
+  cf.Check %absent
+  %r2 = frame.CallArg %frame, args, 1 : B
+  cf.Goto ^Call(%r2)
+^Call(%recv: B):
+  %rok = call.ReceiverIsType %recv, %d_type : Bool
+  cf.Check %rok
   %recursion_clear = frame.RecursionClear %thread : Bool
   cf.Check %recursion_clear
-  %fn_call_descriptor_noargs = frame.Use fn : B
-  call.DescriptorNoargs %thread, %frame, %fn_call_descriptor_noargs, args -> ok ^Result, cold err ^Failed
+  %meth = obj.LoadField %ml, MethodDef.meth : Obj<Raw>
+  call.MethodDescrNoargs %thread, %meth, %recv -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool

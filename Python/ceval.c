@@ -2951,6 +2951,15 @@ Py_NO_INLINE PyValue
 (_PyEval_CallMethodDescriptorO)(PyThreadState *tstate, PyCFunction cfunc,
                               PyValueBorrow self, PyValueBorrow arg)
 {
+    if (PyValue_IsObject(self) && PyValue_IsObject(arg)) {
+        _PyBorrowMark borrow_mark = _PyBorrowScope_Enter(tstate);
+        PyObject *res_o = _PyCFunction_TrampolineCall(
+            cfunc, PyValue_AsKnownObjectBorrow(self),
+            PyValue_AsKnownObjectBorrow(arg));
+        _PyBorrowScope_Exit(tstate, borrow_mark);
+        assert((res_o != NULL) ^ (_PyErr_Occurred(tstate) != NULL));
+        return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+    }
     PyObject *boxes[2];
     _PyValueTemps temps = {boxes, 0, 2};
     PyValue res = PyValue_NULL;
@@ -2973,6 +2982,14 @@ Py_NO_INLINE PyValue
 (_PyEval_CallMethodDescriptorNoArgs)(PyThreadState *tstate, PyCFunction cfunc,
                                    PyValueBorrow self)
 {
+    if (PyValue_IsObject(self)) {
+        _PyBorrowMark borrow_mark = _PyBorrowScope_Enter(tstate);
+        PyObject *res_o = _PyCFunction_TrampolineCall(
+            cfunc, PyValue_AsKnownObjectBorrow(self), NULL);
+        _PyBorrowScope_Exit(tstate, borrow_mark);
+        assert((res_o != NULL) ^ (_PyErr_Occurred(tstate) != NULL));
+        return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+    }
     PyObject *boxes[1];
     _PyValueTemps temps = {boxes, 0, 1};
     PyValue res = PyValue_NULL;

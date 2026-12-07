@@ -93,6 +93,8 @@ const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_val_UntagIndex] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_TagIndex] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_None] = {.clobbers = {}, .lower = lower_val},
+    [_PyJIT_OP_val_NullBorrow] = {.clobbers = {}, .lower = lower_val},
+    [_PyJIT_OP_val_MaybeBorrow] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_IntOutsideInline] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_FromInlineInt] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_OwnerPresent] = {.clobbers = {}, .lower = lower_val},

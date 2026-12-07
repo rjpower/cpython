@@ -22037,16 +22037,33 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    int64_t is_builtin_fast3_flags;
-    size_t is_builtin_fast3_total;
-} rop_in_Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent;
-static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent);
+    PyMethodDef * ml;
+    size_t n1;
+} rop_in_Cold_Call_BuiltinFast_LT_Static1;
+static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_LT_Static1) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value3_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Fallback);
+
+typedef struct __attribute__((__may_alias__)) {
+    PyMethodDef * ml;
+    size_t total;
+} rop_in_Cold_Call_BuiltinFast_LT_Static0;
+static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_LT_Static0) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value5_Fallback);
 
 IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 
-IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent) {
-    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1) {
+    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_Static1
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -22054,46 +22071,23 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_c_function6_is_object;
-    PyObject * exact_c_function6_o;
-    PyTypeObject * exact_c_function6_type;
-    PyTypeObject * exact_c_function6_of;
-    bool exact_c_function6_exact;
-    PyCFunctionObject * is_builtin_fast3_cf;
-    PyMethodDef * is_builtin_fast3_ml;
-    int32_t is_builtin_fast3_raw;
-    int64_t is_builtin_fast3_raw64;
-    int64_t is_builtin_fast3_mask;
-    int64_t is_builtin_fast3_flags;
-    size_t is_builtin_fast3_total;
-    bool is_builtin_fast3_has_self;
-    bool is_builtin_fast3_nonempty;
-    PyValueBorrow is_builtin_fast3_self_m;
-    bool is_builtin_fast3_present;
-    size_t is_builtin_fast3_n1;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    bool recursion_clear;
-    PyValueBorrow fn_call_builtin_values;
-    PyValue ret1;
-    PyValue own_fn = PyValue_NULL;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    bool polls2_polls;
-    uint64_t events_pending1_breaker;
-    uint64_t events_pending1_events;
-    bool events_pending1_any;
-    int64_t arg2;
-    size_t arg3;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
     bool fast_flags_match4_is0;
     int64_t fast_flags_match4_mask0;
     int64_t fast_flags_match4_noargs;
@@ -22105,49 +22099,123 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent) {
     int64_t fast_flags_match4_d2;
     int64_t fast_flags_match4_p;
     bool fast_flags_match4_ok;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    int64_t arg4;
-    size_t arg5;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
     bool fast_flags_match4_is1;
     int64_t fast_flags_match4_mask1;
     int64_t fast_flags_match4_metho;
     int64_t fast_flags_match4_keep1;
     int64_t fast_flags_match4_vf1;
-    int ret6;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
     PyValue z;
     bool polls;
-    int64_t is_builtin_fast3_flags_d;
-    size_t is_builtin_fast3_tot_d;
-    bool builtin_fast;
+    PyValue invoke_c_value3_z;
     int64_t fast_flags_match4_vf;
-    bool is_builtin_fast3_ok0;
-    int64_t fast_flags_match5_vf;
-    bool is_builtin_fast3_ok1;
-    bool is_builtin_fast3_exact_cf;
-    { const rop_in_Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent);
-      is_builtin_fast3_flags = ir_in->is_builtin_fast3_flags;
-      is_builtin_fast3_total = ir_in->is_builtin_fast3_total;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    { const rop_in_Cold_Call_BuiltinFast_LT_Static1 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_LT_Static1);
+      ml = ir_in->ml;
+      n1 = ir_in->n1;
     }
-    goto rop_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent;
-    rop_Call_BuiltinFast_LT_is_builtin_fast3_rest:
-    if (Py_UNLIKELY(!(builtin_fast))) {
-        JUMP_TO_PREDICTED(Call_Generic);
+    goto rop_Call_BuiltinFast_LT_Static1;
+    rop_Call_BuiltinFast_LT_Call1:
+    invoke_c_value3_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value3_is0 = (n1 == 0);
+    if (invoke_c_value3_is0) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_N0;
     }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret1 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr));
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ge1;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_N0:
+    ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value3_meth, self1));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-        goto rop_Call_BuiltinFast_LT_Failed;
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
     }
-    z = ret1;
+    invoke_c_value3_z = ret1;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Ok:
+    z = invoke_c_value3_z;
     own_fn = IR_HOME_TAKE(home_fn, B, 0);
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
@@ -22195,58 +22263,80 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent) {
     }
     rop_Call_BuiltinFast_LT_Next:
     IR_OUTLINE_DISPATCH();
-    rop_Call_BuiltinFast_LT_is_builtin_fast3_Direct:
-    fast_flags_match4_is0 = (is_builtin_fast3_tot_d == 0);
-    if (fast_flags_match4_is0) {
-        goto rop_Call_BuiltinFast_LT_fast_flags_match4_Zero;
+    rop_Call_BuiltinFast_LT_Static1:
+    null_self1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NullBorrow", _PyRop_NullBorrow());
+    self1 = null_self1;
+    goto rop_Call_BuiltinFast_LT_Call1;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Ge1:
+    invoke_c_value3_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    invoke_c_value3_is1 = (n1 == 1);
+    if (invoke_c_value3_is1) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_N1;
     }
-    goto rop_Call_BuiltinFast_LT_fast_flags_match4_NotZero;
-    rop_Call_BuiltinFast_LT_fast_flags_match4_Zero:
-    fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
-    fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
-    fast_flags_match4_vf0 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep0));
-    fast_flags_match4_vf = fast_flags_match4_vf0;
-    rop_Call_BuiltinFast_LT_fast_flags_match4_Done:
-    fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
-    fast_flags_match4_mv = ((int64_t)(METH_VALUE));
-    fast_flags_match4_d1 = ((int64_t)(is_builtin_fast3_flags_d) ^ (int64_t)(fast_flags_match4_fc));
-    fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
-    fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
-    fast_flags_match4_ok = (fast_flags_match4_p == 0);
-    is_builtin_fast3_ok0 = fast_flags_match4_ok;
-    builtin_fast = is_builtin_fast3_ok0;
-    goto rop_Call_BuiltinFast_LT_is_builtin_fast3_rest;
-    rop_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent:
-    arg4 = is_builtin_fast3_flags;
-    arg5 = is_builtin_fast3_total;
-    is_builtin_fast3_flags_d = arg4;
-    is_builtin_fast3_tot_d = arg5;
-    goto rop_Call_BuiltinFast_LT_is_builtin_fast3_Direct;
-    rop_Call_BuiltinFast_LT_fast_flags_match4_NotZero:
-    fast_flags_match4_is1 = (is_builtin_fast3_tot_d == 1);
-    if (fast_flags_match4_is1) {
-        goto rop_Call_BuiltinFast_LT_fast_flags_match4_One;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ge2;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_N1:
+    ret2 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value3_meth, self1, invoke_c_value3_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret2)) {
+        invoke_c_value3_z = ret2;
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ok;
     }
-    goto rop_Call_BuiltinFast_LT_fast_flags_match4_Many;
-    rop_Call_BuiltinFast_LT_fast_flags_match4_One:
-    fast_flags_match4_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match4_metho = ((int64_t)(METH_O));
-    fast_flags_match4_keep1 = ((int64_t)(fast_flags_match4_mask1) ^ (int64_t)(fast_flags_match4_metho));
-    fast_flags_match4_vf1 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep1));
-    fast_flags_match4_vf = fast_flags_match4_vf1;
-    goto rop_Call_BuiltinFast_LT_fast_flags_match4_Done;
-    rop_Call_BuiltinFast_LT_fast_flags_match4_Many:
-    fast_flags_match4_vf = is_builtin_fast3_flags_d;
-    goto rop_Call_BuiltinFast_LT_fast_flags_match4_Done;
-    rop_Call_BuiltinFast_LT_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Ge2:
+    invoke_c_value3_i1 = ((size_t)(1) + (size_t)(1));
+    invoke_c_value3_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i1));
+    invoke_c_value3_is2 = (n1 == 2);
+    if (invoke_c_value3_is2) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_N2;
+    }
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ge3;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_N2:
+    ret3 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret3;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Ge3:
+    invoke_c_value3_i2 = ((size_t)(1) + (size_t)(2));
+    invoke_c_value3_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i2));
+    invoke_c_value3_is3 = (n1 == 3);
+    if (invoke_c_value3_is3) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_N3;
+    }
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ge4;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_N3:
+    ret4 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret4;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Ge4:
+    invoke_c_value3_is4 = (n1 == 4);
+    if (Py_UNLIKELY(!(invoke_c_value3_is4))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_Fallback;
+    }
+    invoke_c_value3_i3 = ((size_t)(1) + (size_t)(3));
+    invoke_c_value3_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i3));
+    ret5 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2, invoke_c_value3_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret5;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Fallback);
     rop_Call_BuiltinFast_LT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
 }
 
-IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
-    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_events_pending1_Pending
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err) {
+    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value3_Err
     int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -22254,46 +22344,23 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_c_function6_is_object;
-    PyObject * exact_c_function6_o;
-    PyTypeObject * exact_c_function6_type;
-    PyTypeObject * exact_c_function6_of;
-    bool exact_c_function6_exact;
-    PyCFunctionObject * is_builtin_fast3_cf;
-    PyMethodDef * is_builtin_fast3_ml;
-    int32_t is_builtin_fast3_raw;
-    int64_t is_builtin_fast3_raw64;
-    int64_t is_builtin_fast3_mask;
-    int64_t is_builtin_fast3_flags;
-    size_t is_builtin_fast3_total;
-    bool is_builtin_fast3_has_self;
-    bool is_builtin_fast3_nonempty;
-    PyValueBorrow is_builtin_fast3_self_m;
-    bool is_builtin_fast3_present;
-    size_t is_builtin_fast3_n1;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    bool recursion_clear;
-    PyValueBorrow fn_call_builtin_values;
-    PyValue ret1;
-    PyValue own_fn = PyValue_NULL;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    bool polls2_polls;
-    uint64_t events_pending1_breaker;
-    uint64_t events_pending1_events;
-    bool events_pending1_any;
-    int64_t arg2;
-    size_t arg3;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
     bool fast_flags_match4_is0;
     int64_t fast_flags_match4_mask0;
     int64_t fast_flags_match4_noargs;
@@ -22305,39 +22372,1143 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
     int64_t fast_flags_match4_d2;
     int64_t fast_flags_match4_p;
     bool fast_flags_match4_ok;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    int64_t arg4;
-    size_t arg5;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
     bool fast_flags_match4_is1;
     int64_t fast_flags_match4_mask1;
     int64_t fast_flags_match4_metho;
     int64_t fast_flags_match4_keep1;
     int64_t fast_flags_match4_vf1;
-    int ret6;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
     PyValue z;
     bool polls;
-    int64_t is_builtin_fast3_flags_d;
-    size_t is_builtin_fast3_tot_d;
-    bool builtin_fast;
+    PyValue invoke_c_value3_z;
     int64_t fast_flags_match4_vf;
-    bool is_builtin_fast3_ok0;
-    int64_t fast_flags_match5_vf;
-    bool is_builtin_fast3_ok1;
-    bool is_builtin_fast3_exact_cf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Err:
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value3_Fallback) {
+    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value3_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value3_Fallback;
+    rop_Call_BuiltinFast_LT_invoke_c_value3_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_Fallback);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Fallback) {
+    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_LT_Fallback;
+    rop_Call_BuiltinFast_LT_Result:
+    own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_BuiltinFast_LT_Poll;
+    }
+    goto rop_Call_BuiltinFast_LT_Next;
+    rop_Call_BuiltinFast_LT_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_BuiltinFast_LT_events_pending1_Pending;
+    }
+    rop_Call_BuiltinFast_LT_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_BuiltinFast_LT_Failed:
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+    rop_Call_BuiltinFast_LT_Fallback:
+    fn_fb = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret6 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_fb, this_instr));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Call_BuiltinFast_LT_Failed;
+    }
+    z = ret6;
+    goto rop_Call_BuiltinFast_LT_Result;
+    rop_Call_BuiltinFast_LT_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0) {
+    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_Static0
+    int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    { const rop_in_Cold_Call_BuiltinFast_LT_Static0 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_LT_Static0);
+      ml = ir_in->ml;
+      total = ir_in->total;
+    }
+    goto rop_Call_BuiltinFast_LT_Static0;
+    rop_Call_BuiltinFast_LT_Result:
+    own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_BuiltinFast_LT_Poll;
+    }
+    goto rop_Call_BuiltinFast_LT_Next;
+    rop_Call_BuiltinFast_LT_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_BuiltinFast_LT_events_pending1_Pending;
+    }
+    rop_Call_BuiltinFast_LT_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_BuiltinFast_LT_Call0:
+    invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value5_is0 = (total == 0);
+    if (invoke_c_value5_is0) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_N0;
+    }
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ge1;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_N0:
+    ret7 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self0));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret7;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Ok:
+    z = invoke_c_value5_z;
+    goto rop_Call_BuiltinFast_LT_Result;
+    rop_Call_BuiltinFast_LT_Static0:
+    null_self0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NullBorrow", _PyRop_NullBorrow());
+    self0 = null_self0;
+    goto rop_Call_BuiltinFast_LT_Call0;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Ge1:
+    invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+    invoke_c_value5_is1 = (total == 1);
+    if (invoke_c_value5_is1) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_N1;
+    }
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ge2;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_N1:
+    ret8 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self0, invoke_c_value5_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret8)) {
+        invoke_c_value5_z = ret8;
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ok;
+    }
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Ge2:
+    invoke_c_value5_i1 = ((size_t)(0) + (size_t)(1));
+    invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+    invoke_c_value5_is2 = (total == 2);
+    if (invoke_c_value5_is2) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_N2;
+    }
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ge3;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_N2:
+    ret9 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret9;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Ge3:
+    invoke_c_value5_i2 = ((size_t)(0) + (size_t)(2));
+    invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+    invoke_c_value5_is3 = (total == 3);
+    if (invoke_c_value5_is3) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_N3;
+    }
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ge4;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_N3:
+    ret10 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret10;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Ge4:
+    invoke_c_value5_is4 = (total == 4);
+    if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_Fallback;
+    }
+    invoke_c_value5_i3 = ((size_t)(0) + (size_t)(3));
+    invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+    ret11 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret11))) {
+        goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret11;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Fallback);
+    rop_Call_BuiltinFast_LT_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err) {
+    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value5_Err
+    int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+    rop_Call_BuiltinFast_LT_Failed:
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Err:
+    goto rop_Call_BuiltinFast_LT_Failed;
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_invoke_c_value5_Fallback) {
+    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_invoke_c_value5_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_LT_invoke_c_value5_Fallback;
+    rop_Call_BuiltinFast_LT_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_Fallback);
+    rop_Call_BuiltinFast_LT_invoke_c_value5_Fallback:
+    goto rop_Call_BuiltinFast_LT_Fallback;
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
+    // Call.BuiltinFast_LT: the cold region from rop_Call_BuiltinFast_LT_events_pending1_Pending
+    int opcode = ROP_HANDLER_Call_BuiltinFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
     goto rop_Call_BuiltinFast_LT_events_pending1_Pending;
     rop_Call_BuiltinFast_LT_Next:
     IR_OUTLINE_DISPATCH();
     rop_Call_BuiltinFast_LT_events_pending1_Pending:
-    ret6 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
+    ret12 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret6 < 0)) {
+    if (Py_UNLIKELY(ret12 < 0)) {
         goto rop_Call_BuiltinFast_LT_PollFailed;
     }
-    if (ret6 == 0) {
+    if (ret12 == 0) {
         goto rop_Call_BuiltinFast_LT_Next;
     }
     IR_REDIRECT();
@@ -22356,46 +23527,23 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinFast_LT);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_c_function6_is_object;
-            PyObject * exact_c_function6_o;
-            PyTypeObject * exact_c_function6_type;
-            PyTypeObject * exact_c_function6_of;
-            bool exact_c_function6_exact;
-            PyCFunctionObject * is_builtin_fast3_cf;
-            PyMethodDef * is_builtin_fast3_ml;
-            int32_t is_builtin_fast3_raw;
-            int64_t is_builtin_fast3_raw64;
-            int64_t is_builtin_fast3_mask;
-            int64_t is_builtin_fast3_flags;
-            size_t is_builtin_fast3_total;
-            bool is_builtin_fast3_has_self;
-            bool is_builtin_fast3_nonempty;
-            PyValueBorrow is_builtin_fast3_self_m;
-            bool is_builtin_fast3_present;
-            size_t is_builtin_fast3_n1;
-            bool fast_flags_match5_is0;
-            int64_t fast_flags_match5_mask0;
-            int64_t fast_flags_match5_noargs;
-            int64_t fast_flags_match5_keep0;
-            int64_t fast_flags_match5_vf0;
-            int64_t fast_flags_match5_fc;
-            int64_t fast_flags_match5_mv;
-            int64_t fast_flags_match5_d1;
-            int64_t fast_flags_match5_d2;
-            int64_t fast_flags_match5_p;
-            bool fast_flags_match5_ok;
-            bool recursion_clear;
-            PyValueBorrow fn_call_builtin_values;
-            PyValue ret1;
-            PyValue own_fn = PyValue_NULL;
-            PyValue old_dst;
-            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool polls2_polls;
-            uint64_t events_pending1_breaker;
-            uint64_t events_pending1_events;
-            bool events_pending1_any;
-            int64_t arg2;
-            size_t arg3;
+            bool exact_c_function7_is_object;
+            PyObject * exact_c_function7_o;
+            PyTypeObject * exact_c_function7_type;
+            PyTypeObject * exact_c_function7_of;
+            bool exact_c_function7_exact;
+            PyCFunctionObject * cf;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            size_t total;
+            bool has_self;
+            bool nonempty;
+            PyValueBorrow self_m;
+            bool present;
+            size_t n1;
             bool fast_flags_match4_is0;
             int64_t fast_flags_match4_mask0;
             int64_t fast_flags_match4_noargs;
@@ -22407,108 +23555,198 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
             int64_t fast_flags_match4_d2;
             int64_t fast_flags_match4_p;
             bool fast_flags_match4_ok;
-            bool fast_flags_match5_is1;
-            int64_t fast_flags_match5_mask1;
-            int64_t fast_flags_match5_metho;
-            int64_t fast_flags_match5_keep1;
-            int64_t fast_flags_match5_vf1;
-            int64_t arg4;
-            size_t arg5;
+            bool rc1;
+            int64_t mv_bit1;
+            int64_t is_mv_bits1;
+            bool is_mv1;
+            int64_t st_bit1;
+            int64_t is_st_bits1;
+            bool is_st1;
+            PyValueBorrow bound_self1;
+            void * invoke_c_value3_meth;
+            bool invoke_c_value3_is0;
+            PyValue ret1;
+            PyValue own_fn = PyValue_NULL;
+            PyValue old_dst;
+            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls2_polls;
+            uint64_t events_pending1_breaker;
+            uint64_t events_pending1_events;
+            bool events_pending1_any;
             bool fast_flags_match4_is1;
             int64_t fast_flags_match4_mask1;
             int64_t fast_flags_match4_metho;
             int64_t fast_flags_match4_keep1;
             int64_t fast_flags_match4_vf1;
-            int ret6;
+            PyValueBorrow null_self1;
+            PyValueBorrow invoke_c_value3_a0;
+            bool invoke_c_value3_is1;
+            PyValue ret2;
+            size_t invoke_c_value3_i1;
+            PyValueBorrow invoke_c_value3_a1;
+            bool invoke_c_value3_is2;
+            PyValue ret3;
+            size_t invoke_c_value3_i2;
+            PyValueBorrow invoke_c_value3_a2;
+            bool invoke_c_value3_is3;
+            PyValue ret4;
+            bool invoke_c_value3_is4;
+            size_t invoke_c_value3_i3;
+            PyValueBorrow invoke_c_value3_a3;
+            PyValue ret5;
+            PyValueBorrow fn_fb;
+            PyValue ret6;
+            bool fast_flags_match6_is0;
+            int64_t fast_flags_match6_mask0;
+            int64_t fast_flags_match6_noargs;
+            int64_t fast_flags_match6_keep0;
+            int64_t fast_flags_match6_vf0;
+            int64_t fast_flags_match6_fc;
+            int64_t fast_flags_match6_mv;
+            int64_t fast_flags_match6_d1;
+            int64_t fast_flags_match6_d2;
+            int64_t fast_flags_match6_p;
+            bool fast_flags_match6_ok;
+            bool rc0;
+            int64_t mv_bit0;
+            int64_t is_mv_bits0;
+            bool is_mv0;
+            int64_t st_bit0;
+            int64_t is_st_bits0;
+            bool is_st0;
+            PyValueBorrow bound_self0;
+            void * invoke_c_value5_meth;
+            bool invoke_c_value5_is0;
+            PyValue ret7;
+            bool fast_flags_match6_is1;
+            int64_t fast_flags_match6_mask1;
+            int64_t fast_flags_match6_metho;
+            int64_t fast_flags_match6_keep1;
+            int64_t fast_flags_match6_vf1;
+            PyValueBorrow null_self0;
+            PyValueBorrow invoke_c_value5_a0;
+            bool invoke_c_value5_is1;
+            PyValue ret8;
+            size_t invoke_c_value5_i1;
+            PyValueBorrow invoke_c_value5_a1;
+            bool invoke_c_value5_is2;
+            PyValue ret9;
+            size_t invoke_c_value5_i2;
+            PyValueBorrow invoke_c_value5_a2;
+            bool invoke_c_value5_is3;
+            PyValue ret10;
+            bool invoke_c_value5_is4;
+            size_t invoke_c_value5_i3;
+            PyValueBorrow invoke_c_value5_a3;
+            PyValue ret11;
+            int ret12;
+            PyValueBorrow self0;
+            PyValueBorrow self1;
             PyValue z;
             bool polls;
-            int64_t is_builtin_fast3_flags_d;
-            size_t is_builtin_fast3_tot_d;
-            bool builtin_fast;
+            PyValue invoke_c_value3_z;
             int64_t fast_flags_match4_vf;
-            bool is_builtin_fast3_ok0;
-            int64_t fast_flags_match5_vf;
-            bool is_builtin_fast3_ok1;
-            bool is_builtin_fast3_exact_cf;
+            bool ok1;
+            PyValue invoke_c_value5_z;
+            int64_t fast_flags_match6_vf;
+            bool ok0;
+            bool exact_cf;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A));
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_c_function6_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_c_function6_is_object) {
-                goto rop_Call_BuiltinFast_LT_exact_c_function6_Object;
+            exact_c_function7_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_c_function7_is_object) {
+                goto rop_Call_BuiltinFast_LT_exact_c_function7_Object;
             }
-            goto rop_Call_BuiltinFast_LT_exact_c_function6_No;
-            rop_Call_BuiltinFast_LT_exact_c_function6_Object:
-            exact_c_function6_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_c_function6_type = ((PyObject *)(exact_c_function6_o))->ob_type;
-            exact_c_function6_of = (&PyCFunction_Type);
-            exact_c_function6_exact = (exact_c_function6_type == exact_c_function6_of);
-            is_builtin_fast3_exact_cf = exact_c_function6_exact;
-            rop_Call_BuiltinFast_LT_exact_c_function6_rest:
-            if (is_builtin_fast3_exact_cf) {
-                goto rop_Call_BuiltinFast_LT_is_builtin_fast3_CFunction;
-            }
-            goto rop_Call_BuiltinFast_LT_is_builtin_fast3_No;
-            rop_Call_BuiltinFast_LT_is_builtin_fast3_CFunction:
-            is_builtin_fast3_cf = ((PyCFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_builtin_fast3_ml = ((PyCFunctionObject *)(is_builtin_fast3_cf))->m_ml;
-            is_builtin_fast3_raw = ((PyMethodDef *)(is_builtin_fast3_ml))->ml_flags;
-            is_builtin_fast3_raw64 = ((int64_t)((uint64_t)(is_builtin_fast3_raw) + (uint64_t)(0)));
-            is_builtin_fast3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_builtin_fast3_flags = ((int64_t)(is_builtin_fast3_raw64) & (int64_t)(is_builtin_fast3_mask));
-            is_builtin_fast3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_builtin_fast3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_builtin_fast3_has_self) {
-                goto rop_Call_BuiltinFast_LT_is_builtin_fast3_HasSelf;
-            }
-            goto rop_Call_BuiltinFast_LT_is_builtin_fast3_NoSelf;
-            rop_Call_BuiltinFast_LT_is_builtin_fast3_HasSelf:
-            is_builtin_fast3_nonempty = (is_builtin_fast3_total != 0);
-            if (is_builtin_fast3_nonempty) {
-                goto rop_Call_BuiltinFast_LT_is_builtin_fast3_SelfCheck;
-            }
-            goto rop_Call_BuiltinFast_LT_is_builtin_fast3_No;
-            rop_Call_BuiltinFast_LT_is_builtin_fast3_SelfCheck:
-            is_builtin_fast3_self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_builtin_fast3_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_builtin_fast3_self_m));
-            if (Py_UNLIKELY(is_builtin_fast3_present)) {
-                goto rop_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent;
-            }
-            is_builtin_fast3_n1 = ((size_t)(is_builtin_fast3_total) - (size_t)(1));
-            fast_flags_match5_is0 = (is_builtin_fast3_n1 == 0);
-            if (fast_flags_match5_is0) {
-                goto rop_Call_BuiltinFast_LT_fast_flags_match5_Zero;
-            }
-            goto rop_Call_BuiltinFast_LT_fast_flags_match5_NotZero;
-            rop_Call_BuiltinFast_LT_fast_flags_match5_Zero:
-            fast_flags_match5_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match5_noargs = ((int64_t)(METH_NOARGS));
-            fast_flags_match5_keep0 = ((int64_t)(fast_flags_match5_mask0) ^ (int64_t)(fast_flags_match5_noargs));
-            fast_flags_match5_vf0 = ((int64_t)(is_builtin_fast3_flags) & (int64_t)(fast_flags_match5_keep0));
-            fast_flags_match5_vf = fast_flags_match5_vf0;
-            rop_Call_BuiltinFast_LT_fast_flags_match5_Done:
-            fast_flags_match5_fc = ((int64_t)(METH_FASTCALL));
-            fast_flags_match5_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match5_d1 = ((int64_t)(is_builtin_fast3_flags) ^ (int64_t)(fast_flags_match5_fc));
-            fast_flags_match5_d2 = ((int64_t)(fast_flags_match5_vf) ^ (int64_t)(fast_flags_match5_mv));
-            fast_flags_match5_p = ((int64_t)((uint64_t)(fast_flags_match5_d1) * (uint64_t)(fast_flags_match5_d2)));
-            fast_flags_match5_ok = (fast_flags_match5_p == 0);
-            is_builtin_fast3_ok1 = fast_flags_match5_ok;
-            builtin_fast = is_builtin_fast3_ok1;
-            rop_Call_BuiltinFast_LT_is_builtin_fast3_rest:
-            if (Py_UNLIKELY(!(builtin_fast))) {
+            goto rop_Call_BuiltinFast_LT_exact_c_function7_No;
+            rop_Call_BuiltinFast_LT_exact_c_function7_Object:
+            exact_c_function7_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_c_function7_type = ((PyObject *)(exact_c_function7_o))->ob_type;
+            exact_c_function7_of = (&PyCFunction_Type);
+            exact_c_function7_exact = (exact_c_function7_type == exact_c_function7_of);
+            exact_cf = exact_c_function7_exact;
+            rop_Call_BuiltinFast_LT_exact_c_function7_rest:
+            if (Py_UNLIKELY(!(exact_cf))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-            if (Py_UNLIKELY(!(recursion_clear))) {
+            cf = ((PyCFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyCFunctionObject *)(cf))->m_ml;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_BuiltinFast_LT_HasSelf;
+            }
+            goto rop_Call_BuiltinFast_LT_Direct;
+            rop_Call_BuiltinFast_LT_HasSelf:
+            nonempty = (total != 0);
+            if (Py_UNLIKELY(!(nonempty))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret1 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr));
+            self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+            if (Py_UNLIKELY(present)) {
+                goto rop_Call_BuiltinFast_LT_Direct;
+            }
+            n1 = ((size_t)(total) - (size_t)(1));
+            fast_flags_match4_is0 = (n1 == 0);
+            if (fast_flags_match4_is0) {
+                goto rop_Call_BuiltinFast_LT_fast_flags_match4_Zero;
+            }
+            goto rop_Call_BuiltinFast_LT_fast_flags_match4_NotZero;
+            rop_Call_BuiltinFast_LT_fast_flags_match4_Zero:
+            fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
+            fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
+            fast_flags_match4_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match4_keep0));
+            fast_flags_match4_vf = fast_flags_match4_vf0;
+            rop_Call_BuiltinFast_LT_fast_flags_match4_Done:
+            fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
+            fast_flags_match4_mv = ((int64_t)(METH_VALUE));
+            fast_flags_match4_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match4_fc));
+            fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
+            fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
+            fast_flags_match4_ok = (fast_flags_match4_p == 0);
+            ok1 = fast_flags_match4_ok;
+            if (Py_UNLIKELY(!(ok1))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            rc1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc1))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit1 = ((int64_t)(METH_VALUE));
+            is_mv_bits1 = ((int64_t)(flags) & (int64_t)(mv_bit1));
+            is_mv1 = (is_mv_bits1 != 0);
+            if (Py_UNLIKELY(!(is_mv1))) {
+                goto rop_Call_BuiltinFast_LT_Fallback;
+            }
+            st_bit1 = ((int64_t)(METH_STATIC));
+            is_st_bits1 = ((int64_t)(raw64) & (int64_t)(st_bit1));
+            is_st1 = (is_st_bits1 != 0);
+            if (Py_UNLIKELY(is_st1)) {
+                goto rop_Call_BuiltinFast_LT_Static1;
+            }
+            bound_self1 = PyValue_Borrow(((PyCFunctionObject *)(cf))->m_self);
+            self1 = bound_self1;
+            invoke_c_value3_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value3_is0 = (n1 == 0);
+            if (invoke_c_value3_is0) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_N0;
+            }
+            goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ge1;
+            rop_Call_BuiltinFast_LT_invoke_c_value3_N0:
+            ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value3_meth, self1));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-                goto rop_Call_BuiltinFast_LT_Failed;
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
             }
-            z = ret1;
+            invoke_c_value3_z = ret1;
+            rop_Call_BuiltinFast_LT_invoke_c_value3_Ok:
+            z = invoke_c_value3_z;
+            rop_Call_BuiltinFast_LT_Result:
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
@@ -22556,62 +23794,11 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
             }
             rop_Call_BuiltinFast_LT_Next:
             DISPATCH();
-            rop_Call_BuiltinFast_LT_exact_c_function6_No:
-            is_builtin_fast3_exact_cf = false;
-            goto rop_Call_BuiltinFast_LT_exact_c_function6_rest;
-            rop_Call_BuiltinFast_LT_is_builtin_fast3_NoSelf:
-            arg2 = is_builtin_fast3_flags;
-            arg3 = is_builtin_fast3_total;
-            is_builtin_fast3_flags_d = arg2;
-            is_builtin_fast3_tot_d = arg3;
-            fast_flags_match4_is0 = (is_builtin_fast3_tot_d == 0);
-            if (fast_flags_match4_is0) {
-                goto rop_Call_BuiltinFast_LT_fast_flags_match4_Zero;
-            }
-            goto rop_Call_BuiltinFast_LT_fast_flags_match4_NotZero;
-            rop_Call_BuiltinFast_LT_fast_flags_match4_Zero:
-            fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
-            fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
-            fast_flags_match4_vf0 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep0));
-            fast_flags_match4_vf = fast_flags_match4_vf0;
-            rop_Call_BuiltinFast_LT_fast_flags_match4_Done:
-            fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
-            fast_flags_match4_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match4_d1 = ((int64_t)(is_builtin_fast3_flags_d) ^ (int64_t)(fast_flags_match4_fc));
-            fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
-            fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
-            fast_flags_match4_ok = (fast_flags_match4_p == 0);
-            is_builtin_fast3_ok0 = fast_flags_match4_ok;
-            builtin_fast = is_builtin_fast3_ok0;
-            goto rop_Call_BuiltinFast_LT_is_builtin_fast3_rest;
-            rop_Call_BuiltinFast_LT_is_builtin_fast3_No:
-            builtin_fast = false;
-            goto rop_Call_BuiltinFast_LT_is_builtin_fast3_rest;
-            rop_Call_BuiltinFast_LT_fast_flags_match5_NotZero:
-            fast_flags_match5_is1 = (is_builtin_fast3_n1 == 1);
-            if (fast_flags_match5_is1) {
-                goto rop_Call_BuiltinFast_LT_fast_flags_match5_One;
-            }
-            goto rop_Call_BuiltinFast_LT_fast_flags_match5_Many;
-            rop_Call_BuiltinFast_LT_fast_flags_match5_One:
-            fast_flags_match5_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match5_metho = ((int64_t)(METH_O));
-            fast_flags_match5_keep1 = ((int64_t)(fast_flags_match5_mask1) ^ (int64_t)(fast_flags_match5_metho));
-            fast_flags_match5_vf1 = ((int64_t)(is_builtin_fast3_flags) & (int64_t)(fast_flags_match5_keep1));
-            fast_flags_match5_vf = fast_flags_match5_vf1;
-            goto rop_Call_BuiltinFast_LT_fast_flags_match5_Done;
-            rop_Call_BuiltinFast_LT_fast_flags_match5_Many:
-            fast_flags_match5_vf = is_builtin_fast3_flags;
-            goto rop_Call_BuiltinFast_LT_fast_flags_match5_Done;
-            rop_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent:
-            { rop_in_Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent);
-              ir_in->is_builtin_fast3_flags = is_builtin_fast3_flags;
-              ir_in->is_builtin_fast3_total = is_builtin_fast3_total;
-            }
-            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_is_builtin_fast3_SelfPresent);
+            rop_Call_BuiltinFast_LT_exact_c_function7_No:
+            exact_cf = false;
+            goto rop_Call_BuiltinFast_LT_exact_c_function7_rest;
             rop_Call_BuiltinFast_LT_fast_flags_match4_NotZero:
-            fast_flags_match4_is1 = (is_builtin_fast3_tot_d == 1);
+            fast_flags_match4_is1 = (n1 == 1);
             if (fast_flags_match4_is1) {
                 goto rop_Call_BuiltinFast_LT_fast_flags_match4_One;
             }
@@ -22620,27 +23807,253 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
             fast_flags_match4_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match4_metho = ((int64_t)(METH_O));
             fast_flags_match4_keep1 = ((int64_t)(fast_flags_match4_mask1) ^ (int64_t)(fast_flags_match4_metho));
-            fast_flags_match4_vf1 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep1));
+            fast_flags_match4_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match4_keep1));
             fast_flags_match4_vf = fast_flags_match4_vf1;
             goto rop_Call_BuiltinFast_LT_fast_flags_match4_Done;
             rop_Call_BuiltinFast_LT_fast_flags_match4_Many:
-            fast_flags_match4_vf = is_builtin_fast3_flags_d;
+            fast_flags_match4_vf = flags;
             goto rop_Call_BuiltinFast_LT_fast_flags_match4_Done;
-            rop_Call_BuiltinFast_LT_Failed:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+            rop_Call_BuiltinFast_LT_Static1:
+            { rop_in_Cold_Call_BuiltinFast_LT_Static1 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_LT_Static1);
+              ir_in->ml = ml;
+              ir_in->n1 = n1;
+            }
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_Static1);
+            rop_Call_BuiltinFast_LT_invoke_c_value3_Ge1:
+            invoke_c_value3_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            invoke_c_value3_is1 = (n1 == 1);
+            if (invoke_c_value3_is1) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_N1;
+            }
+            goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ge2;
+            rop_Call_BuiltinFast_LT_invoke_c_value3_N1:
+            ret2 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value3_meth, self1, invoke_c_value3_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret2)) {
+                invoke_c_value3_z = ret2;
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ok;
+            }
+            rop_Call_BuiltinFast_LT_invoke_c_value3_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+            rop_Call_BuiltinFast_LT_invoke_c_value3_Ge2:
+            invoke_c_value3_i1 = ((size_t)(1) + (size_t)(1));
+            invoke_c_value3_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i1));
+            invoke_c_value3_is2 = (n1 == 2);
+            if (invoke_c_value3_is2) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_N2;
+            }
+            goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ge3;
+            rop_Call_BuiltinFast_LT_invoke_c_value3_N2:
+            ret3 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret3;
+            goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_LT_invoke_c_value3_Ge3:
+            invoke_c_value3_i2 = ((size_t)(1) + (size_t)(2));
+            invoke_c_value3_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i2));
+            invoke_c_value3_is3 = (n1 == 3);
+            if (invoke_c_value3_is3) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_N3;
+            }
+            goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ge4;
+            rop_Call_BuiltinFast_LT_invoke_c_value3_N3:
+            ret4 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret4;
+            goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_LT_invoke_c_value3_Ge4:
+            invoke_c_value3_is4 = (n1 == 4);
+            if (Py_UNLIKELY(!(invoke_c_value3_is4))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_Fallback;
+            }
+            invoke_c_value3_i3 = ((size_t)(1) + (size_t)(3));
+            invoke_c_value3_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i3));
+            ret5 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2, invoke_c_value3_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret5;
+            goto rop_Call_BuiltinFast_LT_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_LT_invoke_c_value3_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Fallback);
+            rop_Call_BuiltinFast_LT_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_Fallback);
+            rop_Call_BuiltinFast_LT_Direct:
+            fast_flags_match6_is0 = (total == 0);
+            if (fast_flags_match6_is0) {
+                goto rop_Call_BuiltinFast_LT_fast_flags_match6_Zero;
+            }
+            goto rop_Call_BuiltinFast_LT_fast_flags_match6_NotZero;
+            rop_Call_BuiltinFast_LT_fast_flags_match6_Zero:
+            fast_flags_match6_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match6_noargs = ((int64_t)(METH_NOARGS));
+            fast_flags_match6_keep0 = ((int64_t)(fast_flags_match6_mask0) ^ (int64_t)(fast_flags_match6_noargs));
+            fast_flags_match6_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep0));
+            fast_flags_match6_vf = fast_flags_match6_vf0;
+            rop_Call_BuiltinFast_LT_fast_flags_match6_Done:
+            fast_flags_match6_fc = ((int64_t)(METH_FASTCALL));
+            fast_flags_match6_mv = ((int64_t)(METH_VALUE));
+            fast_flags_match6_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match6_fc));
+            fast_flags_match6_d2 = ((int64_t)(fast_flags_match6_vf) ^ (int64_t)(fast_flags_match6_mv));
+            fast_flags_match6_p = ((int64_t)((uint64_t)(fast_flags_match6_d1) * (uint64_t)(fast_flags_match6_d2)));
+            fast_flags_match6_ok = (fast_flags_match6_p == 0);
+            ok0 = fast_flags_match6_ok;
+            if (Py_UNLIKELY(!(ok0))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            rc0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc0))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit0 = ((int64_t)(METH_VALUE));
+            is_mv_bits0 = ((int64_t)(flags) & (int64_t)(mv_bit0));
+            is_mv0 = (is_mv_bits0 != 0);
+            if (Py_UNLIKELY(!(is_mv0))) {
+                goto rop_Call_BuiltinFast_LT_Fallback;
+            }
+            st_bit0 = ((int64_t)(METH_STATIC));
+            is_st_bits0 = ((int64_t)(raw64) & (int64_t)(st_bit0));
+            is_st0 = (is_st_bits0 != 0);
+            if (Py_UNLIKELY(is_st0)) {
+                goto rop_Call_BuiltinFast_LT_Static0;
+            }
+            bound_self0 = PyValue_Borrow(((PyCFunctionObject *)(cf))->m_self);
+            self0 = bound_self0;
+            invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value5_is0 = (total == 0);
+            if (invoke_c_value5_is0) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_N0;
+            }
+            goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ge1;
+            rop_Call_BuiltinFast_LT_invoke_c_value5_N0:
+            ret7 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self0));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret7;
+            rop_Call_BuiltinFast_LT_invoke_c_value5_Ok:
+            z = invoke_c_value5_z;
+            goto rop_Call_BuiltinFast_LT_Result;
+            rop_Call_BuiltinFast_LT_fast_flags_match6_NotZero:
+            fast_flags_match6_is1 = (total == 1);
+            if (fast_flags_match6_is1) {
+                goto rop_Call_BuiltinFast_LT_fast_flags_match6_One;
+            }
+            goto rop_Call_BuiltinFast_LT_fast_flags_match6_Many;
+            rop_Call_BuiltinFast_LT_fast_flags_match6_One:
+            fast_flags_match6_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match6_metho = ((int64_t)(METH_O));
+            fast_flags_match6_keep1 = ((int64_t)(fast_flags_match6_mask1) ^ (int64_t)(fast_flags_match6_metho));
+            fast_flags_match6_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep1));
+            fast_flags_match6_vf = fast_flags_match6_vf1;
+            goto rop_Call_BuiltinFast_LT_fast_flags_match6_Done;
+            rop_Call_BuiltinFast_LT_fast_flags_match6_Many:
+            fast_flags_match6_vf = flags;
+            goto rop_Call_BuiltinFast_LT_fast_flags_match6_Done;
+            rop_Call_BuiltinFast_LT_Static0:
+            { rop_in_Cold_Call_BuiltinFast_LT_Static0 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_LT_Static0);
+              ir_in->ml = ml;
+              ir_in->total = total;
+            }
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_Static0);
+            rop_Call_BuiltinFast_LT_invoke_c_value5_Ge1:
+            invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            invoke_c_value5_is1 = (total == 1);
+            if (invoke_c_value5_is1) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_N1;
+            }
+            goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ge2;
+            rop_Call_BuiltinFast_LT_invoke_c_value5_N1:
+            ret8 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self0, invoke_c_value5_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret8)) {
+                invoke_c_value5_z = ret8;
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ok;
+            }
+            rop_Call_BuiltinFast_LT_invoke_c_value5_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+            rop_Call_BuiltinFast_LT_invoke_c_value5_Ge2:
+            invoke_c_value5_i1 = ((size_t)(0) + (size_t)(1));
+            invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+            invoke_c_value5_is2 = (total == 2);
+            if (invoke_c_value5_is2) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_N2;
+            }
+            goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ge3;
+            rop_Call_BuiltinFast_LT_invoke_c_value5_N2:
+            ret9 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret9;
+            goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_LT_invoke_c_value5_Ge3:
+            invoke_c_value5_i2 = ((size_t)(0) + (size_t)(2));
+            invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+            invoke_c_value5_is3 = (total == 3);
+            if (invoke_c_value5_is3) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_N3;
+            }
+            goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ge4;
+            rop_Call_BuiltinFast_LT_invoke_c_value5_N3:
+            ret10 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret10;
+            goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_LT_invoke_c_value5_Ge4:
+            invoke_c_value5_is4 = (total == 4);
+            if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_Fallback;
+            }
+            invoke_c_value5_i3 = ((size_t)(0) + (size_t)(3));
+            invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+            ret11 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret11))) {
+                goto rop_Call_BuiltinFast_LT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret11;
+            goto rop_Call_BuiltinFast_LT_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_LT_invoke_c_value5_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Fallback);
             rop_Call_BuiltinFast_LT_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    int64_t is_builtin_fast3_flags;
-    size_t is_builtin_fast3_total;
-} rop_in_Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent;
-static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent);
+    PyMethodDef * ml;
+    size_t n1;
+} rop_in_Cold_Call_BuiltinFast_TT_Static1;
+static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_TT_Static1) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1);
 
-IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) {
-    // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value3_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback);
+
+typedef struct __attribute__((__may_alias__)) {
+    PyMethodDef * ml;
+    size_t total;
+} rop_in_Cold_Call_BuiltinFast_TT_Static0;
+static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_TT_Static0) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value5_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
+    // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_Static1
     int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -22648,45 +24061,23 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_c_function6_is_object;
-    PyObject * exact_c_function6_o;
-    PyTypeObject * exact_c_function6_type;
-    PyTypeObject * exact_c_function6_of;
-    bool exact_c_function6_exact;
-    PyCFunctionObject * is_builtin_fast3_cf;
-    PyMethodDef * is_builtin_fast3_ml;
-    int32_t is_builtin_fast3_raw;
-    int64_t is_builtin_fast3_raw64;
-    int64_t is_builtin_fast3_mask;
-    int64_t is_builtin_fast3_flags;
-    size_t is_builtin_fast3_total;
-    bool is_builtin_fast3_has_self;
-    bool is_builtin_fast3_nonempty;
-    PyValueBorrow is_builtin_fast3_self_m;
-    bool is_builtin_fast3_present;
-    size_t is_builtin_fast3_n1;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    bool recursion_clear;
-    PyValueBorrow fn_call_builtin_values;
-    PyValue ret1;
-    PyValue own_fn = PyValue_NULL;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    bool polls2_polls;
-    uint64_t events_pending1_breaker;
-    uint64_t events_pending1_events;
-    bool events_pending1_any;
-    int64_t arg2;
-    size_t arg3;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
     bool fast_flags_match4_is0;
     int64_t fast_flags_match4_mask0;
     int64_t fast_flags_match4_noargs;
@@ -22698,49 +24089,122 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) {
     int64_t fast_flags_match4_d2;
     int64_t fast_flags_match4_p;
     bool fast_flags_match4_ok;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    int64_t arg4;
-    size_t arg5;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
     bool fast_flags_match4_is1;
     int64_t fast_flags_match4_mask1;
     int64_t fast_flags_match4_metho;
     int64_t fast_flags_match4_keep1;
     int64_t fast_flags_match4_vf1;
-    int ret6;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
     PyValue z;
     bool polls;
-    int64_t is_builtin_fast3_flags_d;
-    size_t is_builtin_fast3_tot_d;
-    bool builtin_fast;
+    PyValue invoke_c_value3_z;
     int64_t fast_flags_match4_vf;
-    bool is_builtin_fast3_ok0;
-    int64_t fast_flags_match5_vf;
-    bool is_builtin_fast3_ok1;
-    bool is_builtin_fast3_exact_cf;
-    { const rop_in_Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent);
-      is_builtin_fast3_flags = ir_in->is_builtin_fast3_flags;
-      is_builtin_fast3_total = ir_in->is_builtin_fast3_total;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    { const rop_in_Cold_Call_BuiltinFast_TT_Static1 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_TT_Static1);
+      ml = ir_in->ml;
+      n1 = ir_in->n1;
     }
-    goto rop_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent;
-    rop_Call_BuiltinFast_TT_is_builtin_fast3_rest:
-    if (Py_UNLIKELY(!(builtin_fast))) {
-        JUMP_TO_PREDICTED(Call_Generic);
+    goto rop_Call_BuiltinFast_TT_Static1;
+    rop_Call_BuiltinFast_TT_Call1:
+    invoke_c_value3_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value3_is0 = (n1 == 0);
+    if (invoke_c_value3_is0) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_N0;
     }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret1 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr));
+    goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ge1;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_N0:
+    ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value3_meth, self1));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-        goto rop_Call_BuiltinFast_TT_Failed;
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_Err;
     }
-    z = ret1;
+    invoke_c_value3_z = ret1;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_Ok:
+    z = invoke_c_value3_z;
     own_fn = IR_HOME_TAKE(home_fn, B, 0);
     assert(PyValue_IsNull(*home_dst));
     IR_HOME_WRITE(home_dst, A, 0, z);
@@ -22787,54 +24251,821 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) {
     }
     rop_Call_BuiltinFast_TT_Next:
     IR_OUTLINE_DISPATCH();
-    rop_Call_BuiltinFast_TT_is_builtin_fast3_Direct:
-    fast_flags_match4_is0 = (is_builtin_fast3_tot_d == 0);
-    if (fast_flags_match4_is0) {
-        goto rop_Call_BuiltinFast_TT_fast_flags_match4_Zero;
+    rop_Call_BuiltinFast_TT_Static1:
+    null_self1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NullBorrow", _PyRop_NullBorrow());
+    self1 = null_self1;
+    goto rop_Call_BuiltinFast_TT_Call1;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_Ge1:
+    invoke_c_value3_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    invoke_c_value3_is1 = (n1 == 1);
+    if (invoke_c_value3_is1) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_N1;
     }
-    goto rop_Call_BuiltinFast_TT_fast_flags_match4_NotZero;
-    rop_Call_BuiltinFast_TT_fast_flags_match4_Zero:
-    fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
-    fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
-    fast_flags_match4_vf0 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep0));
-    fast_flags_match4_vf = fast_flags_match4_vf0;
-    rop_Call_BuiltinFast_TT_fast_flags_match4_Done:
-    fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
-    fast_flags_match4_mv = ((int64_t)(METH_VALUE));
-    fast_flags_match4_d1 = ((int64_t)(is_builtin_fast3_flags_d) ^ (int64_t)(fast_flags_match4_fc));
-    fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
-    fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
-    fast_flags_match4_ok = (fast_flags_match4_p == 0);
-    is_builtin_fast3_ok0 = fast_flags_match4_ok;
-    builtin_fast = is_builtin_fast3_ok0;
-    goto rop_Call_BuiltinFast_TT_is_builtin_fast3_rest;
-    rop_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent:
-    arg4 = is_builtin_fast3_flags;
-    arg5 = is_builtin_fast3_total;
-    is_builtin_fast3_flags_d = arg4;
-    is_builtin_fast3_tot_d = arg5;
-    goto rop_Call_BuiltinFast_TT_is_builtin_fast3_Direct;
-    rop_Call_BuiltinFast_TT_fast_flags_match4_NotZero:
-    fast_flags_match4_is1 = (is_builtin_fast3_tot_d == 1);
-    if (fast_flags_match4_is1) {
-        goto rop_Call_BuiltinFast_TT_fast_flags_match4_One;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ge2;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_N1:
+    ret2 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value3_meth, self1, invoke_c_value3_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret2)) {
+        invoke_c_value3_z = ret2;
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ok;
     }
-    goto rop_Call_BuiltinFast_TT_fast_flags_match4_Many;
-    rop_Call_BuiltinFast_TT_fast_flags_match4_One:
-    fast_flags_match4_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match4_metho = ((int64_t)(METH_O));
-    fast_flags_match4_keep1 = ((int64_t)(fast_flags_match4_mask1) ^ (int64_t)(fast_flags_match4_metho));
-    fast_flags_match4_vf1 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep1));
-    fast_flags_match4_vf = fast_flags_match4_vf1;
-    goto rop_Call_BuiltinFast_TT_fast_flags_match4_Done;
-    rop_Call_BuiltinFast_TT_fast_flags_match4_Many:
-    fast_flags_match4_vf = is_builtin_fast3_flags_d;
-    goto rop_Call_BuiltinFast_TT_fast_flags_match4_Done;
-    rop_Call_BuiltinFast_TT_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+    rop_Call_BuiltinFast_TT_invoke_c_value3_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+    rop_Call_BuiltinFast_TT_invoke_c_value3_Ge2:
+    invoke_c_value3_i1 = ((size_t)(1) + (size_t)(1));
+    invoke_c_value3_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i1));
+    invoke_c_value3_is2 = (n1 == 2);
+    if (invoke_c_value3_is2) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_N2;
+    }
+    goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ge3;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_N2:
+    ret3 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret3;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_Ge3:
+    invoke_c_value3_i2 = ((size_t)(1) + (size_t)(2));
+    invoke_c_value3_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i2));
+    invoke_c_value3_is3 = (n1 == 3);
+    if (invoke_c_value3_is3) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_N3;
+    }
+    goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ge4;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_N3:
+    ret4 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret4;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_Ge4:
+    invoke_c_value3_is4 = (n1 == 4);
+    if (Py_UNLIKELY(!(invoke_c_value3_is4))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_Fallback;
+    }
+    invoke_c_value3_i3 = ((size_t)(1) + (size_t)(3));
+    invoke_c_value3_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i3));
+    ret5 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2, invoke_c_value3_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret5;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_invoke_c_value3_Fallback);
     rop_Call_BuiltinFast_TT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value3_Fallback) {
+    // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_invoke_c_value3_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value3_Fallback;
+    rop_Call_BuiltinFast_TT_invoke_c_value3_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_Fallback);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
+    // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_TT_Fallback;
+    rop_Call_BuiltinFast_TT_Result:
+    own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    assert(PyValue_IsNull(*home_dst));
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_BuiltinFast_TT_Poll;
+    }
+    goto rop_Call_BuiltinFast_TT_Next;
+    rop_Call_BuiltinFast_TT_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_BuiltinFast_TT_events_pending1_Pending;
+    }
+    rop_Call_BuiltinFast_TT_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_BuiltinFast_TT_Failed:
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+    rop_Call_BuiltinFast_TT_Fallback:
+    fn_fb = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret6 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_fb, this_instr));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Call_BuiltinFast_TT_Failed;
+    }
+    z = ret6;
+    goto rop_Call_BuiltinFast_TT_Result;
+    rop_Call_BuiltinFast_TT_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
+    // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_Static0
+    int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    { const rop_in_Cold_Call_BuiltinFast_TT_Static0 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_TT_Static0);
+      ml = ir_in->ml;
+      total = ir_in->total;
+    }
+    goto rop_Call_BuiltinFast_TT_Static0;
+    rop_Call_BuiltinFast_TT_Result:
+    own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    assert(PyValue_IsNull(*home_dst));
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_BuiltinFast_TT_Poll;
+    }
+    goto rop_Call_BuiltinFast_TT_Next;
+    rop_Call_BuiltinFast_TT_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_BuiltinFast_TT_events_pending1_Pending;
+    }
+    rop_Call_BuiltinFast_TT_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_BuiltinFast_TT_Call0:
+    invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value5_is0 = (total == 0);
+    if (invoke_c_value5_is0) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_N0;
+    }
+    goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ge1;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_N0:
+    ret7 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self0));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret7;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_Ok:
+    z = invoke_c_value5_z;
+    goto rop_Call_BuiltinFast_TT_Result;
+    rop_Call_BuiltinFast_TT_Static0:
+    null_self0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NullBorrow", _PyRop_NullBorrow());
+    self0 = null_self0;
+    goto rop_Call_BuiltinFast_TT_Call0;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_Ge1:
+    invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+    invoke_c_value5_is1 = (total == 1);
+    if (invoke_c_value5_is1) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_N1;
+    }
+    goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ge2;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_N1:
+    ret8 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self0, invoke_c_value5_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret8)) {
+        invoke_c_value5_z = ret8;
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ok;
+    }
+    rop_Call_BuiltinFast_TT_invoke_c_value5_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+    rop_Call_BuiltinFast_TT_invoke_c_value5_Ge2:
+    invoke_c_value5_i1 = ((size_t)(0) + (size_t)(1));
+    invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+    invoke_c_value5_is2 = (total == 2);
+    if (invoke_c_value5_is2) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_N2;
+    }
+    goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ge3;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_N2:
+    ret9 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret9;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_Ge3:
+    invoke_c_value5_i2 = ((size_t)(0) + (size_t)(2));
+    invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+    invoke_c_value5_is3 = (total == 3);
+    if (invoke_c_value5_is3) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_N3;
+    }
+    goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ge4;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_N3:
+    ret10 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret10;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_Ge4:
+    invoke_c_value5_is4 = (total == 4);
+    if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_Fallback;
+    }
+    invoke_c_value5_i3 = ((size_t)(0) + (size_t)(3));
+    invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+    ret11 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret11))) {
+        goto rop_Call_BuiltinFast_TT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret11;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_TT_invoke_c_value5_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_invoke_c_value5_Fallback);
+    rop_Call_BuiltinFast_TT_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value5_Fallback) {
+    // Call.BuiltinFast_TT: the cold region from rop_Call_BuiltinFast_TT_invoke_c_value5_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_TT_invoke_c_value5_Fallback;
+    rop_Call_BuiltinFast_TT_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_Fallback);
+    rop_Call_BuiltinFast_TT_invoke_c_value5_Fallback:
+    goto rop_Call_BuiltinFast_TT_Fallback;
 }
 
         TARGET(Call_BuiltinFast_TT) {
@@ -22848,45 +25079,23 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) {
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinFast_TT);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_c_function6_is_object;
-            PyObject * exact_c_function6_o;
-            PyTypeObject * exact_c_function6_type;
-            PyTypeObject * exact_c_function6_of;
-            bool exact_c_function6_exact;
-            PyCFunctionObject * is_builtin_fast3_cf;
-            PyMethodDef * is_builtin_fast3_ml;
-            int32_t is_builtin_fast3_raw;
-            int64_t is_builtin_fast3_raw64;
-            int64_t is_builtin_fast3_mask;
-            int64_t is_builtin_fast3_flags;
-            size_t is_builtin_fast3_total;
-            bool is_builtin_fast3_has_self;
-            bool is_builtin_fast3_nonempty;
-            PyValueBorrow is_builtin_fast3_self_m;
-            bool is_builtin_fast3_present;
-            size_t is_builtin_fast3_n1;
-            bool fast_flags_match5_is0;
-            int64_t fast_flags_match5_mask0;
-            int64_t fast_flags_match5_noargs;
-            int64_t fast_flags_match5_keep0;
-            int64_t fast_flags_match5_vf0;
-            int64_t fast_flags_match5_fc;
-            int64_t fast_flags_match5_mv;
-            int64_t fast_flags_match5_d1;
-            int64_t fast_flags_match5_d2;
-            int64_t fast_flags_match5_p;
-            bool fast_flags_match5_ok;
-            bool recursion_clear;
-            PyValueBorrow fn_call_builtin_values;
-            PyValue ret1;
-            PyValue own_fn = PyValue_NULL;
-            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool polls2_polls;
-            uint64_t events_pending1_breaker;
-            uint64_t events_pending1_events;
-            bool events_pending1_any;
-            int64_t arg2;
-            size_t arg3;
+            bool exact_c_function7_is_object;
+            PyObject * exact_c_function7_o;
+            PyTypeObject * exact_c_function7_type;
+            PyTypeObject * exact_c_function7_of;
+            bool exact_c_function7_exact;
+            PyCFunctionObject * cf;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            size_t total;
+            bool has_self;
+            bool nonempty;
+            PyValueBorrow self_m;
+            bool present;
+            size_t n1;
             bool fast_flags_match4_is0;
             int64_t fast_flags_match4_mask0;
             int64_t fast_flags_match4_noargs;
@@ -22898,108 +25107,197 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) {
             int64_t fast_flags_match4_d2;
             int64_t fast_flags_match4_p;
             bool fast_flags_match4_ok;
-            bool fast_flags_match5_is1;
-            int64_t fast_flags_match5_mask1;
-            int64_t fast_flags_match5_metho;
-            int64_t fast_flags_match5_keep1;
-            int64_t fast_flags_match5_vf1;
-            int64_t arg4;
-            size_t arg5;
+            bool rc1;
+            int64_t mv_bit1;
+            int64_t is_mv_bits1;
+            bool is_mv1;
+            int64_t st_bit1;
+            int64_t is_st_bits1;
+            bool is_st1;
+            PyValueBorrow bound_self1;
+            void * invoke_c_value3_meth;
+            bool invoke_c_value3_is0;
+            PyValue ret1;
+            PyValue own_fn = PyValue_NULL;
+            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls2_polls;
+            uint64_t events_pending1_breaker;
+            uint64_t events_pending1_events;
+            bool events_pending1_any;
             bool fast_flags_match4_is1;
             int64_t fast_flags_match4_mask1;
             int64_t fast_flags_match4_metho;
             int64_t fast_flags_match4_keep1;
             int64_t fast_flags_match4_vf1;
-            int ret6;
+            PyValueBorrow null_self1;
+            PyValueBorrow invoke_c_value3_a0;
+            bool invoke_c_value3_is1;
+            PyValue ret2;
+            size_t invoke_c_value3_i1;
+            PyValueBorrow invoke_c_value3_a1;
+            bool invoke_c_value3_is2;
+            PyValue ret3;
+            size_t invoke_c_value3_i2;
+            PyValueBorrow invoke_c_value3_a2;
+            bool invoke_c_value3_is3;
+            PyValue ret4;
+            bool invoke_c_value3_is4;
+            size_t invoke_c_value3_i3;
+            PyValueBorrow invoke_c_value3_a3;
+            PyValue ret5;
+            PyValueBorrow fn_fb;
+            PyValue ret6;
+            bool fast_flags_match6_is0;
+            int64_t fast_flags_match6_mask0;
+            int64_t fast_flags_match6_noargs;
+            int64_t fast_flags_match6_keep0;
+            int64_t fast_flags_match6_vf0;
+            int64_t fast_flags_match6_fc;
+            int64_t fast_flags_match6_mv;
+            int64_t fast_flags_match6_d1;
+            int64_t fast_flags_match6_d2;
+            int64_t fast_flags_match6_p;
+            bool fast_flags_match6_ok;
+            bool rc0;
+            int64_t mv_bit0;
+            int64_t is_mv_bits0;
+            bool is_mv0;
+            int64_t st_bit0;
+            int64_t is_st_bits0;
+            bool is_st0;
+            PyValueBorrow bound_self0;
+            void * invoke_c_value5_meth;
+            bool invoke_c_value5_is0;
+            PyValue ret7;
+            bool fast_flags_match6_is1;
+            int64_t fast_flags_match6_mask1;
+            int64_t fast_flags_match6_metho;
+            int64_t fast_flags_match6_keep1;
+            int64_t fast_flags_match6_vf1;
+            PyValueBorrow null_self0;
+            PyValueBorrow invoke_c_value5_a0;
+            bool invoke_c_value5_is1;
+            PyValue ret8;
+            size_t invoke_c_value5_i1;
+            PyValueBorrow invoke_c_value5_a1;
+            bool invoke_c_value5_is2;
+            PyValue ret9;
+            size_t invoke_c_value5_i2;
+            PyValueBorrow invoke_c_value5_a2;
+            bool invoke_c_value5_is3;
+            PyValue ret10;
+            bool invoke_c_value5_is4;
+            size_t invoke_c_value5_i3;
+            PyValueBorrow invoke_c_value5_a3;
+            PyValue ret11;
+            int ret12;
+            PyValueBorrow self0;
+            PyValueBorrow self1;
             PyValue z;
             bool polls;
-            int64_t is_builtin_fast3_flags_d;
-            size_t is_builtin_fast3_tot_d;
-            bool builtin_fast;
+            PyValue invoke_c_value3_z;
             int64_t fast_flags_match4_vf;
-            bool is_builtin_fast3_ok0;
-            int64_t fast_flags_match5_vf;
-            bool is_builtin_fast3_ok1;
-            bool is_builtin_fast3_exact_cf;
+            bool ok1;
+            PyValue invoke_c_value5_z;
+            int64_t fast_flags_match6_vf;
+            bool ok0;
+            bool exact_cf;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_c_function6_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_c_function6_is_object) {
-                goto rop_Call_BuiltinFast_TT_exact_c_function6_Object;
+            exact_c_function7_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_c_function7_is_object) {
+                goto rop_Call_BuiltinFast_TT_exact_c_function7_Object;
             }
-            goto rop_Call_BuiltinFast_TT_exact_c_function6_No;
-            rop_Call_BuiltinFast_TT_exact_c_function6_Object:
-            exact_c_function6_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_c_function6_type = ((PyObject *)(exact_c_function6_o))->ob_type;
-            exact_c_function6_of = (&PyCFunction_Type);
-            exact_c_function6_exact = (exact_c_function6_type == exact_c_function6_of);
-            is_builtin_fast3_exact_cf = exact_c_function6_exact;
-            rop_Call_BuiltinFast_TT_exact_c_function6_rest:
-            if (is_builtin_fast3_exact_cf) {
-                goto rop_Call_BuiltinFast_TT_is_builtin_fast3_CFunction;
-            }
-            goto rop_Call_BuiltinFast_TT_is_builtin_fast3_No;
-            rop_Call_BuiltinFast_TT_is_builtin_fast3_CFunction:
-            is_builtin_fast3_cf = ((PyCFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_builtin_fast3_ml = ((PyCFunctionObject *)(is_builtin_fast3_cf))->m_ml;
-            is_builtin_fast3_raw = ((PyMethodDef *)(is_builtin_fast3_ml))->ml_flags;
-            is_builtin_fast3_raw64 = ((int64_t)((uint64_t)(is_builtin_fast3_raw) + (uint64_t)(0)));
-            is_builtin_fast3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_builtin_fast3_flags = ((int64_t)(is_builtin_fast3_raw64) & (int64_t)(is_builtin_fast3_mask));
-            is_builtin_fast3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_builtin_fast3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_builtin_fast3_has_self) {
-                goto rop_Call_BuiltinFast_TT_is_builtin_fast3_HasSelf;
-            }
-            goto rop_Call_BuiltinFast_TT_is_builtin_fast3_NoSelf;
-            rop_Call_BuiltinFast_TT_is_builtin_fast3_HasSelf:
-            is_builtin_fast3_nonempty = (is_builtin_fast3_total != 0);
-            if (is_builtin_fast3_nonempty) {
-                goto rop_Call_BuiltinFast_TT_is_builtin_fast3_SelfCheck;
-            }
-            goto rop_Call_BuiltinFast_TT_is_builtin_fast3_No;
-            rop_Call_BuiltinFast_TT_is_builtin_fast3_SelfCheck:
-            is_builtin_fast3_self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_builtin_fast3_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_builtin_fast3_self_m));
-            if (Py_UNLIKELY(is_builtin_fast3_present)) {
-                goto rop_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent;
-            }
-            is_builtin_fast3_n1 = ((size_t)(is_builtin_fast3_total) - (size_t)(1));
-            fast_flags_match5_is0 = (is_builtin_fast3_n1 == 0);
-            if (fast_flags_match5_is0) {
-                goto rop_Call_BuiltinFast_TT_fast_flags_match5_Zero;
-            }
-            goto rop_Call_BuiltinFast_TT_fast_flags_match5_NotZero;
-            rop_Call_BuiltinFast_TT_fast_flags_match5_Zero:
-            fast_flags_match5_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match5_noargs = ((int64_t)(METH_NOARGS));
-            fast_flags_match5_keep0 = ((int64_t)(fast_flags_match5_mask0) ^ (int64_t)(fast_flags_match5_noargs));
-            fast_flags_match5_vf0 = ((int64_t)(is_builtin_fast3_flags) & (int64_t)(fast_flags_match5_keep0));
-            fast_flags_match5_vf = fast_flags_match5_vf0;
-            rop_Call_BuiltinFast_TT_fast_flags_match5_Done:
-            fast_flags_match5_fc = ((int64_t)(METH_FASTCALL));
-            fast_flags_match5_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match5_d1 = ((int64_t)(is_builtin_fast3_flags) ^ (int64_t)(fast_flags_match5_fc));
-            fast_flags_match5_d2 = ((int64_t)(fast_flags_match5_vf) ^ (int64_t)(fast_flags_match5_mv));
-            fast_flags_match5_p = ((int64_t)((uint64_t)(fast_flags_match5_d1) * (uint64_t)(fast_flags_match5_d2)));
-            fast_flags_match5_ok = (fast_flags_match5_p == 0);
-            is_builtin_fast3_ok1 = fast_flags_match5_ok;
-            builtin_fast = is_builtin_fast3_ok1;
-            rop_Call_BuiltinFast_TT_is_builtin_fast3_rest:
-            if (Py_UNLIKELY(!(builtin_fast))) {
+            goto rop_Call_BuiltinFast_TT_exact_c_function7_No;
+            rop_Call_BuiltinFast_TT_exact_c_function7_Object:
+            exact_c_function7_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_c_function7_type = ((PyObject *)(exact_c_function7_o))->ob_type;
+            exact_c_function7_of = (&PyCFunction_Type);
+            exact_c_function7_exact = (exact_c_function7_type == exact_c_function7_of);
+            exact_cf = exact_c_function7_exact;
+            rop_Call_BuiltinFast_TT_exact_c_function7_rest:
+            if (Py_UNLIKELY(!(exact_cf))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-            if (Py_UNLIKELY(!(recursion_clear))) {
+            cf = ((PyCFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyCFunctionObject *)(cf))->m_ml;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_BuiltinFast_TT_HasSelf;
+            }
+            goto rop_Call_BuiltinFast_TT_Direct;
+            rop_Call_BuiltinFast_TT_HasSelf:
+            nonempty = (total != 0);
+            if (Py_UNLIKELY(!(nonempty))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret1 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr));
+            self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+            if (Py_UNLIKELY(present)) {
+                goto rop_Call_BuiltinFast_TT_Direct;
+            }
+            n1 = ((size_t)(total) - (size_t)(1));
+            fast_flags_match4_is0 = (n1 == 0);
+            if (fast_flags_match4_is0) {
+                goto rop_Call_BuiltinFast_TT_fast_flags_match4_Zero;
+            }
+            goto rop_Call_BuiltinFast_TT_fast_flags_match4_NotZero;
+            rop_Call_BuiltinFast_TT_fast_flags_match4_Zero:
+            fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
+            fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
+            fast_flags_match4_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match4_keep0));
+            fast_flags_match4_vf = fast_flags_match4_vf0;
+            rop_Call_BuiltinFast_TT_fast_flags_match4_Done:
+            fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
+            fast_flags_match4_mv = ((int64_t)(METH_VALUE));
+            fast_flags_match4_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match4_fc));
+            fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
+            fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
+            fast_flags_match4_ok = (fast_flags_match4_p == 0);
+            ok1 = fast_flags_match4_ok;
+            if (Py_UNLIKELY(!(ok1))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            rc1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc1))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit1 = ((int64_t)(METH_VALUE));
+            is_mv_bits1 = ((int64_t)(flags) & (int64_t)(mv_bit1));
+            is_mv1 = (is_mv_bits1 != 0);
+            if (Py_UNLIKELY(!(is_mv1))) {
+                goto rop_Call_BuiltinFast_TT_Fallback;
+            }
+            st_bit1 = ((int64_t)(METH_STATIC));
+            is_st_bits1 = ((int64_t)(raw64) & (int64_t)(st_bit1));
+            is_st1 = (is_st_bits1 != 0);
+            if (Py_UNLIKELY(is_st1)) {
+                goto rop_Call_BuiltinFast_TT_Static1;
+            }
+            bound_self1 = PyValue_Borrow(((PyCFunctionObject *)(cf))->m_self);
+            self1 = bound_self1;
+            invoke_c_value3_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value3_is0 = (n1 == 0);
+            if (invoke_c_value3_is0) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_N0;
+            }
+            goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ge1;
+            rop_Call_BuiltinFast_TT_invoke_c_value3_N0:
+            ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value3_meth, self1));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-                goto rop_Call_BuiltinFast_TT_Failed;
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_Err;
             }
-            z = ret1;
+            invoke_c_value3_z = ret1;
+            rop_Call_BuiltinFast_TT_invoke_c_value3_Ok:
+            z = invoke_c_value3_z;
+            rop_Call_BuiltinFast_TT_Result:
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
@@ -23046,62 +25344,11 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) {
             }
             rop_Call_BuiltinFast_TT_Next:
             DISPATCH();
-            rop_Call_BuiltinFast_TT_exact_c_function6_No:
-            is_builtin_fast3_exact_cf = false;
-            goto rop_Call_BuiltinFast_TT_exact_c_function6_rest;
-            rop_Call_BuiltinFast_TT_is_builtin_fast3_NoSelf:
-            arg2 = is_builtin_fast3_flags;
-            arg3 = is_builtin_fast3_total;
-            is_builtin_fast3_flags_d = arg2;
-            is_builtin_fast3_tot_d = arg3;
-            fast_flags_match4_is0 = (is_builtin_fast3_tot_d == 0);
-            if (fast_flags_match4_is0) {
-                goto rop_Call_BuiltinFast_TT_fast_flags_match4_Zero;
-            }
-            goto rop_Call_BuiltinFast_TT_fast_flags_match4_NotZero;
-            rop_Call_BuiltinFast_TT_fast_flags_match4_Zero:
-            fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
-            fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
-            fast_flags_match4_vf0 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep0));
-            fast_flags_match4_vf = fast_flags_match4_vf0;
-            rop_Call_BuiltinFast_TT_fast_flags_match4_Done:
-            fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
-            fast_flags_match4_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match4_d1 = ((int64_t)(is_builtin_fast3_flags_d) ^ (int64_t)(fast_flags_match4_fc));
-            fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
-            fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
-            fast_flags_match4_ok = (fast_flags_match4_p == 0);
-            is_builtin_fast3_ok0 = fast_flags_match4_ok;
-            builtin_fast = is_builtin_fast3_ok0;
-            goto rop_Call_BuiltinFast_TT_is_builtin_fast3_rest;
-            rop_Call_BuiltinFast_TT_is_builtin_fast3_No:
-            builtin_fast = false;
-            goto rop_Call_BuiltinFast_TT_is_builtin_fast3_rest;
-            rop_Call_BuiltinFast_TT_fast_flags_match5_NotZero:
-            fast_flags_match5_is1 = (is_builtin_fast3_n1 == 1);
-            if (fast_flags_match5_is1) {
-                goto rop_Call_BuiltinFast_TT_fast_flags_match5_One;
-            }
-            goto rop_Call_BuiltinFast_TT_fast_flags_match5_Many;
-            rop_Call_BuiltinFast_TT_fast_flags_match5_One:
-            fast_flags_match5_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match5_metho = ((int64_t)(METH_O));
-            fast_flags_match5_keep1 = ((int64_t)(fast_flags_match5_mask1) ^ (int64_t)(fast_flags_match5_metho));
-            fast_flags_match5_vf1 = ((int64_t)(is_builtin_fast3_flags) & (int64_t)(fast_flags_match5_keep1));
-            fast_flags_match5_vf = fast_flags_match5_vf1;
-            goto rop_Call_BuiltinFast_TT_fast_flags_match5_Done;
-            rop_Call_BuiltinFast_TT_fast_flags_match5_Many:
-            fast_flags_match5_vf = is_builtin_fast3_flags;
-            goto rop_Call_BuiltinFast_TT_fast_flags_match5_Done;
-            rop_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent:
-            { rop_in_Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent);
-              ir_in->is_builtin_fast3_flags = is_builtin_fast3_flags;
-              ir_in->is_builtin_fast3_total = is_builtin_fast3_total;
-            }
-            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent);
+            rop_Call_BuiltinFast_TT_exact_c_function7_No:
+            exact_cf = false;
+            goto rop_Call_BuiltinFast_TT_exact_c_function7_rest;
             rop_Call_BuiltinFast_TT_fast_flags_match4_NotZero:
-            fast_flags_match4_is1 = (is_builtin_fast3_tot_d == 1);
+            fast_flags_match4_is1 = (n1 == 1);
             if (fast_flags_match4_is1) {
                 goto rop_Call_BuiltinFast_TT_fast_flags_match4_One;
             }
@@ -23110,27 +25357,253 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_is_builtin_fast3_SelfPresent) {
             fast_flags_match4_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match4_metho = ((int64_t)(METH_O));
             fast_flags_match4_keep1 = ((int64_t)(fast_flags_match4_mask1) ^ (int64_t)(fast_flags_match4_metho));
-            fast_flags_match4_vf1 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep1));
+            fast_flags_match4_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match4_keep1));
             fast_flags_match4_vf = fast_flags_match4_vf1;
             goto rop_Call_BuiltinFast_TT_fast_flags_match4_Done;
             rop_Call_BuiltinFast_TT_fast_flags_match4_Many:
-            fast_flags_match4_vf = is_builtin_fast3_flags_d;
+            fast_flags_match4_vf = flags;
             goto rop_Call_BuiltinFast_TT_fast_flags_match4_Done;
-            rop_Call_BuiltinFast_TT_Failed:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+            rop_Call_BuiltinFast_TT_Static1:
+            { rop_in_Cold_Call_BuiltinFast_TT_Static1 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_TT_Static1);
+              ir_in->ml = ml;
+              ir_in->n1 = n1;
+            }
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_Static1);
+            rop_Call_BuiltinFast_TT_invoke_c_value3_Ge1:
+            invoke_c_value3_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            invoke_c_value3_is1 = (n1 == 1);
+            if (invoke_c_value3_is1) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_N1;
+            }
+            goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ge2;
+            rop_Call_BuiltinFast_TT_invoke_c_value3_N1:
+            ret2 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value3_meth, self1, invoke_c_value3_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret2)) {
+                invoke_c_value3_z = ret2;
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ok;
+            }
+            rop_Call_BuiltinFast_TT_invoke_c_value3_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+            rop_Call_BuiltinFast_TT_invoke_c_value3_Ge2:
+            invoke_c_value3_i1 = ((size_t)(1) + (size_t)(1));
+            invoke_c_value3_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i1));
+            invoke_c_value3_is2 = (n1 == 2);
+            if (invoke_c_value3_is2) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_N2;
+            }
+            goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ge3;
+            rop_Call_BuiltinFast_TT_invoke_c_value3_N2:
+            ret3 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret3;
+            goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_TT_invoke_c_value3_Ge3:
+            invoke_c_value3_i2 = ((size_t)(1) + (size_t)(2));
+            invoke_c_value3_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i2));
+            invoke_c_value3_is3 = (n1 == 3);
+            if (invoke_c_value3_is3) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_N3;
+            }
+            goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ge4;
+            rop_Call_BuiltinFast_TT_invoke_c_value3_N3:
+            ret4 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret4;
+            goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_TT_invoke_c_value3_Ge4:
+            invoke_c_value3_is4 = (n1 == 4);
+            if (Py_UNLIKELY(!(invoke_c_value3_is4))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_Fallback;
+            }
+            invoke_c_value3_i3 = ((size_t)(1) + (size_t)(3));
+            invoke_c_value3_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i3));
+            ret5 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2, invoke_c_value3_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret5;
+            goto rop_Call_BuiltinFast_TT_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_TT_invoke_c_value3_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_invoke_c_value3_Fallback);
+            rop_Call_BuiltinFast_TT_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_Fallback);
+            rop_Call_BuiltinFast_TT_Direct:
+            fast_flags_match6_is0 = (total == 0);
+            if (fast_flags_match6_is0) {
+                goto rop_Call_BuiltinFast_TT_fast_flags_match6_Zero;
+            }
+            goto rop_Call_BuiltinFast_TT_fast_flags_match6_NotZero;
+            rop_Call_BuiltinFast_TT_fast_flags_match6_Zero:
+            fast_flags_match6_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match6_noargs = ((int64_t)(METH_NOARGS));
+            fast_flags_match6_keep0 = ((int64_t)(fast_flags_match6_mask0) ^ (int64_t)(fast_flags_match6_noargs));
+            fast_flags_match6_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep0));
+            fast_flags_match6_vf = fast_flags_match6_vf0;
+            rop_Call_BuiltinFast_TT_fast_flags_match6_Done:
+            fast_flags_match6_fc = ((int64_t)(METH_FASTCALL));
+            fast_flags_match6_mv = ((int64_t)(METH_VALUE));
+            fast_flags_match6_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match6_fc));
+            fast_flags_match6_d2 = ((int64_t)(fast_flags_match6_vf) ^ (int64_t)(fast_flags_match6_mv));
+            fast_flags_match6_p = ((int64_t)((uint64_t)(fast_flags_match6_d1) * (uint64_t)(fast_flags_match6_d2)));
+            fast_flags_match6_ok = (fast_flags_match6_p == 0);
+            ok0 = fast_flags_match6_ok;
+            if (Py_UNLIKELY(!(ok0))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            rc0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc0))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit0 = ((int64_t)(METH_VALUE));
+            is_mv_bits0 = ((int64_t)(flags) & (int64_t)(mv_bit0));
+            is_mv0 = (is_mv_bits0 != 0);
+            if (Py_UNLIKELY(!(is_mv0))) {
+                goto rop_Call_BuiltinFast_TT_Fallback;
+            }
+            st_bit0 = ((int64_t)(METH_STATIC));
+            is_st_bits0 = ((int64_t)(raw64) & (int64_t)(st_bit0));
+            is_st0 = (is_st_bits0 != 0);
+            if (Py_UNLIKELY(is_st0)) {
+                goto rop_Call_BuiltinFast_TT_Static0;
+            }
+            bound_self0 = PyValue_Borrow(((PyCFunctionObject *)(cf))->m_self);
+            self0 = bound_self0;
+            invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value5_is0 = (total == 0);
+            if (invoke_c_value5_is0) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_N0;
+            }
+            goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ge1;
+            rop_Call_BuiltinFast_TT_invoke_c_value5_N0:
+            ret7 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self0));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret7;
+            rop_Call_BuiltinFast_TT_invoke_c_value5_Ok:
+            z = invoke_c_value5_z;
+            goto rop_Call_BuiltinFast_TT_Result;
+            rop_Call_BuiltinFast_TT_fast_flags_match6_NotZero:
+            fast_flags_match6_is1 = (total == 1);
+            if (fast_flags_match6_is1) {
+                goto rop_Call_BuiltinFast_TT_fast_flags_match6_One;
+            }
+            goto rop_Call_BuiltinFast_TT_fast_flags_match6_Many;
+            rop_Call_BuiltinFast_TT_fast_flags_match6_One:
+            fast_flags_match6_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match6_metho = ((int64_t)(METH_O));
+            fast_flags_match6_keep1 = ((int64_t)(fast_flags_match6_mask1) ^ (int64_t)(fast_flags_match6_metho));
+            fast_flags_match6_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep1));
+            fast_flags_match6_vf = fast_flags_match6_vf1;
+            goto rop_Call_BuiltinFast_TT_fast_flags_match6_Done;
+            rop_Call_BuiltinFast_TT_fast_flags_match6_Many:
+            fast_flags_match6_vf = flags;
+            goto rop_Call_BuiltinFast_TT_fast_flags_match6_Done;
+            rop_Call_BuiltinFast_TT_Static0:
+            { rop_in_Cold_Call_BuiltinFast_TT_Static0 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_TT_Static0);
+              ir_in->ml = ml;
+              ir_in->total = total;
+            }
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_Static0);
+            rop_Call_BuiltinFast_TT_invoke_c_value5_Ge1:
+            invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            invoke_c_value5_is1 = (total == 1);
+            if (invoke_c_value5_is1) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_N1;
+            }
+            goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ge2;
+            rop_Call_BuiltinFast_TT_invoke_c_value5_N1:
+            ret8 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self0, invoke_c_value5_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret8)) {
+                invoke_c_value5_z = ret8;
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ok;
+            }
+            rop_Call_BuiltinFast_TT_invoke_c_value5_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+            rop_Call_BuiltinFast_TT_invoke_c_value5_Ge2:
+            invoke_c_value5_i1 = ((size_t)(0) + (size_t)(1));
+            invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+            invoke_c_value5_is2 = (total == 2);
+            if (invoke_c_value5_is2) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_N2;
+            }
+            goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ge3;
+            rop_Call_BuiltinFast_TT_invoke_c_value5_N2:
+            ret9 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret9;
+            goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_TT_invoke_c_value5_Ge3:
+            invoke_c_value5_i2 = ((size_t)(0) + (size_t)(2));
+            invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+            invoke_c_value5_is3 = (total == 3);
+            if (invoke_c_value5_is3) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_N3;
+            }
+            goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ge4;
+            rop_Call_BuiltinFast_TT_invoke_c_value5_N3:
+            ret10 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret10;
+            goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_TT_invoke_c_value5_Ge4:
+            invoke_c_value5_is4 = (total == 4);
+            if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_Fallback;
+            }
+            invoke_c_value5_i3 = ((size_t)(0) + (size_t)(3));
+            invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+            ret11 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret11))) {
+                goto rop_Call_BuiltinFast_TT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret11;
+            goto rop_Call_BuiltinFast_TT_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_TT_invoke_c_value5_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_TT_invoke_c_value5_Fallback);
             rop_Call_BuiltinFast_TT_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    int64_t is_builtin_fast3_flags;
-    size_t is_builtin_fast3_total;
-} rop_in_Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent;
-static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent);
+    PyMethodDef * ml;
+    size_t n1;
+} rop_in_Cold_Call_BuiltinFast_Static1;
+static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_Static1) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1);
 
-IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
-    // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_is_builtin_fast3_SelfPresent
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value3_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback);
+
+typedef struct __attribute__((__may_alias__)) {
+    PyMethodDef * ml;
+    size_t total;
+} rop_in_Cold_Call_BuiltinFast_Static0;
+static_assert(sizeof(rop_in_Cold_Call_BuiltinFast_Static0) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value5_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1) {
+    // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Static1
     int opcode = ROP_HANDLER_Call_BuiltinFast;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -23138,46 +25611,23 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_c_function6_is_object;
-    PyObject * exact_c_function6_o;
-    PyTypeObject * exact_c_function6_type;
-    PyTypeObject * exact_c_function6_of;
-    bool exact_c_function6_exact;
-    PyCFunctionObject * is_builtin_fast3_cf;
-    PyMethodDef * is_builtin_fast3_ml;
-    int32_t is_builtin_fast3_raw;
-    int64_t is_builtin_fast3_raw64;
-    int64_t is_builtin_fast3_mask;
-    int64_t is_builtin_fast3_flags;
-    size_t is_builtin_fast3_total;
-    bool is_builtin_fast3_has_self;
-    bool is_builtin_fast3_nonempty;
-    PyValueBorrow is_builtin_fast3_self_m;
-    bool is_builtin_fast3_present;
-    size_t is_builtin_fast3_n1;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    bool recursion_clear;
-    PyValueBorrow fn_call_builtin_values;
-    PyValue ret1;
-    PyValue own_fn = PyValue_NULL;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    bool polls2_polls;
-    uint64_t events_pending1_breaker;
-    uint64_t events_pending1_events;
-    bool events_pending1_any;
-    int64_t arg2;
-    size_t arg3;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
     bool fast_flags_match4_is0;
     int64_t fast_flags_match4_mask0;
     int64_t fast_flags_match4_noargs;
@@ -23189,49 +25639,123 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
     int64_t fast_flags_match4_d2;
     int64_t fast_flags_match4_p;
     bool fast_flags_match4_ok;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    int64_t arg4;
-    size_t arg5;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
     bool fast_flags_match4_is1;
     int64_t fast_flags_match4_mask1;
     int64_t fast_flags_match4_metho;
     int64_t fast_flags_match4_keep1;
     int64_t fast_flags_match4_vf1;
-    int ret6;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
     PyValue z;
     bool polls;
-    int64_t is_builtin_fast3_flags_d;
-    size_t is_builtin_fast3_tot_d;
-    bool builtin_fast;
+    PyValue invoke_c_value3_z;
     int64_t fast_flags_match4_vf;
-    bool is_builtin_fast3_ok0;
-    int64_t fast_flags_match5_vf;
-    bool is_builtin_fast3_ok1;
-    bool is_builtin_fast3_exact_cf;
-    { const rop_in_Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent);
-      is_builtin_fast3_flags = ir_in->is_builtin_fast3_flags;
-      is_builtin_fast3_total = ir_in->is_builtin_fast3_total;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    { const rop_in_Cold_Call_BuiltinFast_Static1 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_Static1);
+      ml = ir_in->ml;
+      n1 = ir_in->n1;
     }
-    goto rop_Call_BuiltinFast_is_builtin_fast3_SelfPresent;
-    rop_Call_BuiltinFast_is_builtin_fast3_rest:
-    if (Py_UNLIKELY(!(builtin_fast))) {
-        JUMP_TO_PREDICTED(Call_Generic);
+    goto rop_Call_BuiltinFast_Static1;
+    rop_Call_BuiltinFast_Call1:
+    invoke_c_value3_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value3_is0 = (n1 == 0);
+    if (invoke_c_value3_is0) {
+        goto rop_Call_BuiltinFast_invoke_c_value3_N0;
     }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret1 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr));
+    goto rop_Call_BuiltinFast_invoke_c_value3_Ge1;
+    rop_Call_BuiltinFast_invoke_c_value3_N0:
+    ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value3_meth, self1));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-        goto rop_Call_BuiltinFast_Failed;
+        goto rop_Call_BuiltinFast_invoke_c_value3_Err;
     }
-    z = ret1;
+    invoke_c_value3_z = ret1;
+    rop_Call_BuiltinFast_invoke_c_value3_Ok:
+    z = invoke_c_value3_z;
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_fn = IR_HOME_TAKE(home_fn, B, 0);
     }
@@ -23281,54 +25805,831 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
     }
     rop_Call_BuiltinFast_Next:
     IR_OUTLINE_DISPATCH();
-    rop_Call_BuiltinFast_is_builtin_fast3_Direct:
-    fast_flags_match4_is0 = (is_builtin_fast3_tot_d == 0);
-    if (fast_flags_match4_is0) {
-        goto rop_Call_BuiltinFast_fast_flags_match4_Zero;
+    rop_Call_BuiltinFast_Static1:
+    null_self1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NullBorrow", _PyRop_NullBorrow());
+    self1 = null_self1;
+    goto rop_Call_BuiltinFast_Call1;
+    rop_Call_BuiltinFast_invoke_c_value3_Ge1:
+    invoke_c_value3_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    invoke_c_value3_is1 = (n1 == 1);
+    if (invoke_c_value3_is1) {
+        goto rop_Call_BuiltinFast_invoke_c_value3_N1;
     }
-    goto rop_Call_BuiltinFast_fast_flags_match4_NotZero;
-    rop_Call_BuiltinFast_fast_flags_match4_Zero:
-    fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
-    fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
-    fast_flags_match4_vf0 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep0));
-    fast_flags_match4_vf = fast_flags_match4_vf0;
-    rop_Call_BuiltinFast_fast_flags_match4_Done:
-    fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
-    fast_flags_match4_mv = ((int64_t)(METH_VALUE));
-    fast_flags_match4_d1 = ((int64_t)(is_builtin_fast3_flags_d) ^ (int64_t)(fast_flags_match4_fc));
-    fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
-    fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
-    fast_flags_match4_ok = (fast_flags_match4_p == 0);
-    is_builtin_fast3_ok0 = fast_flags_match4_ok;
-    builtin_fast = is_builtin_fast3_ok0;
-    goto rop_Call_BuiltinFast_is_builtin_fast3_rest;
-    rop_Call_BuiltinFast_is_builtin_fast3_SelfPresent:
-    arg4 = is_builtin_fast3_flags;
-    arg5 = is_builtin_fast3_total;
-    is_builtin_fast3_flags_d = arg4;
-    is_builtin_fast3_tot_d = arg5;
-    goto rop_Call_BuiltinFast_is_builtin_fast3_Direct;
-    rop_Call_BuiltinFast_fast_flags_match4_NotZero:
-    fast_flags_match4_is1 = (is_builtin_fast3_tot_d == 1);
-    if (fast_flags_match4_is1) {
-        goto rop_Call_BuiltinFast_fast_flags_match4_One;
+    goto rop_Call_BuiltinFast_invoke_c_value3_Ge2;
+    rop_Call_BuiltinFast_invoke_c_value3_N1:
+    ret2 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value3_meth, self1, invoke_c_value3_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret2)) {
+        invoke_c_value3_z = ret2;
+        goto rop_Call_BuiltinFast_invoke_c_value3_Ok;
     }
-    goto rop_Call_BuiltinFast_fast_flags_match4_Many;
-    rop_Call_BuiltinFast_fast_flags_match4_One:
-    fast_flags_match4_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match4_metho = ((int64_t)(METH_O));
-    fast_flags_match4_keep1 = ((int64_t)(fast_flags_match4_mask1) ^ (int64_t)(fast_flags_match4_metho));
-    fast_flags_match4_vf1 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep1));
-    fast_flags_match4_vf = fast_flags_match4_vf1;
-    goto rop_Call_BuiltinFast_fast_flags_match4_Done;
-    rop_Call_BuiltinFast_fast_flags_match4_Many:
-    fast_flags_match4_vf = is_builtin_fast3_flags_d;
-    goto rop_Call_BuiltinFast_fast_flags_match4_Done;
-    rop_Call_BuiltinFast_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+    rop_Call_BuiltinFast_invoke_c_value3_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+    rop_Call_BuiltinFast_invoke_c_value3_Ge2:
+    invoke_c_value3_i1 = ((size_t)(1) + (size_t)(1));
+    invoke_c_value3_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i1));
+    invoke_c_value3_is2 = (n1 == 2);
+    if (invoke_c_value3_is2) {
+        goto rop_Call_BuiltinFast_invoke_c_value3_N2;
+    }
+    goto rop_Call_BuiltinFast_invoke_c_value3_Ge3;
+    rop_Call_BuiltinFast_invoke_c_value3_N2:
+    ret3 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+        goto rop_Call_BuiltinFast_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret3;
+    goto rop_Call_BuiltinFast_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_invoke_c_value3_Ge3:
+    invoke_c_value3_i2 = ((size_t)(1) + (size_t)(2));
+    invoke_c_value3_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i2));
+    invoke_c_value3_is3 = (n1 == 3);
+    if (invoke_c_value3_is3) {
+        goto rop_Call_BuiltinFast_invoke_c_value3_N3;
+    }
+    goto rop_Call_BuiltinFast_invoke_c_value3_Ge4;
+    rop_Call_BuiltinFast_invoke_c_value3_N3:
+    ret4 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+        goto rop_Call_BuiltinFast_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret4;
+    goto rop_Call_BuiltinFast_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_invoke_c_value3_Ge4:
+    invoke_c_value3_is4 = (n1 == 4);
+    if (Py_UNLIKELY(!(invoke_c_value3_is4))) {
+        goto rop_Call_BuiltinFast_invoke_c_value3_Fallback;
+    }
+    invoke_c_value3_i3 = ((size_t)(1) + (size_t)(3));
+    invoke_c_value3_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i3));
+    ret5 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2, invoke_c_value3_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+        goto rop_Call_BuiltinFast_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret5;
+    goto rop_Call_BuiltinFast_invoke_c_value3_Ok;
+    rop_Call_BuiltinFast_invoke_c_value3_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_invoke_c_value3_Fallback);
     rop_Call_BuiltinFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value3_Fallback) {
+    // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_invoke_c_value3_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_invoke_c_value3_Fallback;
+    rop_Call_BuiltinFast_invoke_c_value3_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_Fallback);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback) {
+    // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_Fallback;
+    rop_Call_BuiltinFast_Result:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_BuiltinFast_Poll;
+    }
+    goto rop_Call_BuiltinFast_Next;
+    rop_Call_BuiltinFast_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_BuiltinFast_events_pending1_Pending;
+    }
+    rop_Call_BuiltinFast_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_BuiltinFast_Failed:
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+    rop_Call_BuiltinFast_Fallback:
+    fn_fb = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret6 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_fb, this_instr));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Call_BuiltinFast_Failed;
+    }
+    z = ret6;
+    goto rop_Call_BuiltinFast_Result;
+    rop_Call_BuiltinFast_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0) {
+    // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_Static0
+    int opcode = ROP_HANDLER_Call_BuiltinFast;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    { const rop_in_Cold_Call_BuiltinFast_Static0 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_Static0);
+      ml = ir_in->ml;
+      total = ir_in->total;
+    }
+    goto rop_Call_BuiltinFast_Static0;
+    rop_Call_BuiltinFast_Result:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_BuiltinFast_Poll;
+    }
+    goto rop_Call_BuiltinFast_Next;
+    rop_Call_BuiltinFast_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_BuiltinFast_events_pending1_Pending;
+    }
+    rop_Call_BuiltinFast_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_BuiltinFast_Call0:
+    invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value5_is0 = (total == 0);
+    if (invoke_c_value5_is0) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_N0;
+    }
+    goto rop_Call_BuiltinFast_invoke_c_value5_Ge1;
+    rop_Call_BuiltinFast_invoke_c_value5_N0:
+    ret7 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self0));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret7;
+    rop_Call_BuiltinFast_invoke_c_value5_Ok:
+    z = invoke_c_value5_z;
+    goto rop_Call_BuiltinFast_Result;
+    rop_Call_BuiltinFast_Static0:
+    null_self0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NullBorrow", _PyRop_NullBorrow());
+    self0 = null_self0;
+    goto rop_Call_BuiltinFast_Call0;
+    rop_Call_BuiltinFast_invoke_c_value5_Ge1:
+    invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+    invoke_c_value5_is1 = (total == 1);
+    if (invoke_c_value5_is1) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_N1;
+    }
+    goto rop_Call_BuiltinFast_invoke_c_value5_Ge2;
+    rop_Call_BuiltinFast_invoke_c_value5_N1:
+    ret8 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self0, invoke_c_value5_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret8)) {
+        invoke_c_value5_z = ret8;
+        goto rop_Call_BuiltinFast_invoke_c_value5_Ok;
+    }
+    rop_Call_BuiltinFast_invoke_c_value5_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+    rop_Call_BuiltinFast_invoke_c_value5_Ge2:
+    invoke_c_value5_i1 = ((size_t)(0) + (size_t)(1));
+    invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+    invoke_c_value5_is2 = (total == 2);
+    if (invoke_c_value5_is2) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_N2;
+    }
+    goto rop_Call_BuiltinFast_invoke_c_value5_Ge3;
+    rop_Call_BuiltinFast_invoke_c_value5_N2:
+    ret9 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret9;
+    goto rop_Call_BuiltinFast_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_invoke_c_value5_Ge3:
+    invoke_c_value5_i2 = ((size_t)(0) + (size_t)(2));
+    invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+    invoke_c_value5_is3 = (total == 3);
+    if (invoke_c_value5_is3) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_N3;
+    }
+    goto rop_Call_BuiltinFast_invoke_c_value5_Ge4;
+    rop_Call_BuiltinFast_invoke_c_value5_N3:
+    ret10 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret10;
+    goto rop_Call_BuiltinFast_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_invoke_c_value5_Ge4:
+    invoke_c_value5_is4 = (total == 4);
+    if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_Fallback;
+    }
+    invoke_c_value5_i3 = ((size_t)(0) + (size_t)(3));
+    invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+    ret11 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret11))) {
+        goto rop_Call_BuiltinFast_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret11;
+    goto rop_Call_BuiltinFast_invoke_c_value5_Ok;
+    rop_Call_BuiltinFast_invoke_c_value5_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_invoke_c_value5_Fallback);
+    rop_Call_BuiltinFast_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value5_Fallback) {
+    // Call.BuiltinFast: the cold region from rop_Call_BuiltinFast_invoke_c_value5_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFast;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function7_is_object;
+    PyObject * exact_c_function7_o;
+    PyTypeObject * exact_c_function7_type;
+    PyTypeObject * exact_c_function7_of;
+    bool exact_c_function7_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    bool fast_flags_match4_is0;
+    int64_t fast_flags_match4_mask0;
+    int64_t fast_flags_match4_noargs;
+    int64_t fast_flags_match4_keep0;
+    int64_t fast_flags_match4_vf0;
+    int64_t fast_flags_match4_fc;
+    int64_t fast_flags_match4_mv;
+    int64_t fast_flags_match4_d1;
+    int64_t fast_flags_match4_d2;
+    int64_t fast_flags_match4_p;
+    bool fast_flags_match4_ok;
+    bool rc1;
+    int64_t mv_bit1;
+    int64_t is_mv_bits1;
+    bool is_mv1;
+    int64_t st_bit1;
+    int64_t is_st_bits1;
+    bool is_st1;
+    PyValueBorrow bound_self1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    bool fast_flags_match4_is1;
+    int64_t fast_flags_match4_mask1;
+    int64_t fast_flags_match4_metho;
+    int64_t fast_flags_match4_keep1;
+    int64_t fast_flags_match4_vf1;
+    PyValueBorrow null_self1;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool rc0;
+    int64_t mv_bit0;
+    int64_t is_mv_bits0;
+    bool is_mv0;
+    int64_t st_bit0;
+    int64_t is_st_bits0;
+    bool is_st0;
+    PyValueBorrow bound_self0;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret7;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    PyValueBorrow null_self0;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret8;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret9;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret10;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow self0;
+    PyValueBorrow self1;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    int64_t fast_flags_match4_vf;
+    bool ok1;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool ok0;
+    bool exact_cf;
+    goto rop_Call_BuiltinFast_invoke_c_value5_Fallback;
+    rop_Call_BuiltinFast_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_Fallback);
+    rop_Call_BuiltinFast_invoke_c_value5_Fallback:
+    goto rop_Call_BuiltinFast_Fallback;
 }
 
         TARGET(Call_BuiltinFast) {
@@ -23342,46 +26643,23 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinFast);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_c_function6_is_object;
-            PyObject * exact_c_function6_o;
-            PyTypeObject * exact_c_function6_type;
-            PyTypeObject * exact_c_function6_of;
-            bool exact_c_function6_exact;
-            PyCFunctionObject * is_builtin_fast3_cf;
-            PyMethodDef * is_builtin_fast3_ml;
-            int32_t is_builtin_fast3_raw;
-            int64_t is_builtin_fast3_raw64;
-            int64_t is_builtin_fast3_mask;
-            int64_t is_builtin_fast3_flags;
-            size_t is_builtin_fast3_total;
-            bool is_builtin_fast3_has_self;
-            bool is_builtin_fast3_nonempty;
-            PyValueBorrow is_builtin_fast3_self_m;
-            bool is_builtin_fast3_present;
-            size_t is_builtin_fast3_n1;
-            bool fast_flags_match5_is0;
-            int64_t fast_flags_match5_mask0;
-            int64_t fast_flags_match5_noargs;
-            int64_t fast_flags_match5_keep0;
-            int64_t fast_flags_match5_vf0;
-            int64_t fast_flags_match5_fc;
-            int64_t fast_flags_match5_mv;
-            int64_t fast_flags_match5_d1;
-            int64_t fast_flags_match5_d2;
-            int64_t fast_flags_match5_p;
-            bool fast_flags_match5_ok;
-            bool recursion_clear;
-            PyValueBorrow fn_call_builtin_values;
-            PyValue ret1;
-            PyValue own_fn = PyValue_NULL;
-            PyValue old_dst;
-            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool polls2_polls;
-            uint64_t events_pending1_breaker;
-            uint64_t events_pending1_events;
-            bool events_pending1_any;
-            int64_t arg2;
-            size_t arg3;
+            bool exact_c_function7_is_object;
+            PyObject * exact_c_function7_o;
+            PyTypeObject * exact_c_function7_type;
+            PyTypeObject * exact_c_function7_of;
+            bool exact_c_function7_exact;
+            PyCFunctionObject * cf;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            size_t total;
+            bool has_self;
+            bool nonempty;
+            PyValueBorrow self_m;
+            bool present;
+            size_t n1;
             bool fast_flags_match4_is0;
             int64_t fast_flags_match4_mask0;
             int64_t fast_flags_match4_noargs;
@@ -23393,107 +26671,197 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             int64_t fast_flags_match4_d2;
             int64_t fast_flags_match4_p;
             bool fast_flags_match4_ok;
-            bool fast_flags_match5_is1;
-            int64_t fast_flags_match5_mask1;
-            int64_t fast_flags_match5_metho;
-            int64_t fast_flags_match5_keep1;
-            int64_t fast_flags_match5_vf1;
-            int64_t arg4;
-            size_t arg5;
+            bool rc1;
+            int64_t mv_bit1;
+            int64_t is_mv_bits1;
+            bool is_mv1;
+            int64_t st_bit1;
+            int64_t is_st_bits1;
+            bool is_st1;
+            PyValueBorrow bound_self1;
+            void * invoke_c_value3_meth;
+            bool invoke_c_value3_is0;
+            PyValue ret1;
+            PyValue own_fn = PyValue_NULL;
+            PyValue old_dst;
+            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls2_polls;
+            uint64_t events_pending1_breaker;
+            uint64_t events_pending1_events;
+            bool events_pending1_any;
             bool fast_flags_match4_is1;
             int64_t fast_flags_match4_mask1;
             int64_t fast_flags_match4_metho;
             int64_t fast_flags_match4_keep1;
             int64_t fast_flags_match4_vf1;
-            int ret6;
+            PyValueBorrow null_self1;
+            PyValueBorrow invoke_c_value3_a0;
+            bool invoke_c_value3_is1;
+            PyValue ret2;
+            size_t invoke_c_value3_i1;
+            PyValueBorrow invoke_c_value3_a1;
+            bool invoke_c_value3_is2;
+            PyValue ret3;
+            size_t invoke_c_value3_i2;
+            PyValueBorrow invoke_c_value3_a2;
+            bool invoke_c_value3_is3;
+            PyValue ret4;
+            bool invoke_c_value3_is4;
+            size_t invoke_c_value3_i3;
+            PyValueBorrow invoke_c_value3_a3;
+            PyValue ret5;
+            PyValueBorrow fn_fb;
+            PyValue ret6;
+            bool fast_flags_match6_is0;
+            int64_t fast_flags_match6_mask0;
+            int64_t fast_flags_match6_noargs;
+            int64_t fast_flags_match6_keep0;
+            int64_t fast_flags_match6_vf0;
+            int64_t fast_flags_match6_fc;
+            int64_t fast_flags_match6_mv;
+            int64_t fast_flags_match6_d1;
+            int64_t fast_flags_match6_d2;
+            int64_t fast_flags_match6_p;
+            bool fast_flags_match6_ok;
+            bool rc0;
+            int64_t mv_bit0;
+            int64_t is_mv_bits0;
+            bool is_mv0;
+            int64_t st_bit0;
+            int64_t is_st_bits0;
+            bool is_st0;
+            PyValueBorrow bound_self0;
+            void * invoke_c_value5_meth;
+            bool invoke_c_value5_is0;
+            PyValue ret7;
+            bool fast_flags_match6_is1;
+            int64_t fast_flags_match6_mask1;
+            int64_t fast_flags_match6_metho;
+            int64_t fast_flags_match6_keep1;
+            int64_t fast_flags_match6_vf1;
+            PyValueBorrow null_self0;
+            PyValueBorrow invoke_c_value5_a0;
+            bool invoke_c_value5_is1;
+            PyValue ret8;
+            size_t invoke_c_value5_i1;
+            PyValueBorrow invoke_c_value5_a1;
+            bool invoke_c_value5_is2;
+            PyValue ret9;
+            size_t invoke_c_value5_i2;
+            PyValueBorrow invoke_c_value5_a2;
+            bool invoke_c_value5_is3;
+            PyValue ret10;
+            bool invoke_c_value5_is4;
+            size_t invoke_c_value5_i3;
+            PyValueBorrow invoke_c_value5_a3;
+            PyValue ret11;
+            int ret12;
+            PyValueBorrow self0;
+            PyValueBorrow self1;
             PyValue z;
             bool polls;
-            int64_t is_builtin_fast3_flags_d;
-            size_t is_builtin_fast3_tot_d;
-            bool builtin_fast;
+            PyValue invoke_c_value3_z;
             int64_t fast_flags_match4_vf;
-            bool is_builtin_fast3_ok0;
-            int64_t fast_flags_match5_vf;
-            bool is_builtin_fast3_ok1;
-            bool is_builtin_fast3_exact_cf;
+            bool ok1;
+            PyValue invoke_c_value5_z;
+            int64_t fast_flags_match6_vf;
+            bool ok0;
+            bool exact_cf;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_c_function6_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_c_function6_is_object) {
-                goto rop_Call_BuiltinFast_exact_c_function6_Object;
+            exact_c_function7_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_c_function7_is_object) {
+                goto rop_Call_BuiltinFast_exact_c_function7_Object;
             }
-            goto rop_Call_BuiltinFast_exact_c_function6_No;
-            rop_Call_BuiltinFast_exact_c_function6_Object:
-            exact_c_function6_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_c_function6_type = ((PyObject *)(exact_c_function6_o))->ob_type;
-            exact_c_function6_of = (&PyCFunction_Type);
-            exact_c_function6_exact = (exact_c_function6_type == exact_c_function6_of);
-            is_builtin_fast3_exact_cf = exact_c_function6_exact;
-            rop_Call_BuiltinFast_exact_c_function6_rest:
-            if (is_builtin_fast3_exact_cf) {
-                goto rop_Call_BuiltinFast_is_builtin_fast3_CFunction;
-            }
-            goto rop_Call_BuiltinFast_is_builtin_fast3_No;
-            rop_Call_BuiltinFast_is_builtin_fast3_CFunction:
-            is_builtin_fast3_cf = ((PyCFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_builtin_fast3_ml = ((PyCFunctionObject *)(is_builtin_fast3_cf))->m_ml;
-            is_builtin_fast3_raw = ((PyMethodDef *)(is_builtin_fast3_ml))->ml_flags;
-            is_builtin_fast3_raw64 = ((int64_t)((uint64_t)(is_builtin_fast3_raw) + (uint64_t)(0)));
-            is_builtin_fast3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_builtin_fast3_flags = ((int64_t)(is_builtin_fast3_raw64) & (int64_t)(is_builtin_fast3_mask));
-            is_builtin_fast3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_builtin_fast3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_builtin_fast3_has_self) {
-                goto rop_Call_BuiltinFast_is_builtin_fast3_HasSelf;
-            }
-            goto rop_Call_BuiltinFast_is_builtin_fast3_NoSelf;
-            rop_Call_BuiltinFast_is_builtin_fast3_HasSelf:
-            is_builtin_fast3_nonempty = (is_builtin_fast3_total != 0);
-            if (is_builtin_fast3_nonempty) {
-                goto rop_Call_BuiltinFast_is_builtin_fast3_SelfCheck;
-            }
-            goto rop_Call_BuiltinFast_is_builtin_fast3_No;
-            rop_Call_BuiltinFast_is_builtin_fast3_SelfCheck:
-            is_builtin_fast3_self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_builtin_fast3_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_builtin_fast3_self_m));
-            if (Py_UNLIKELY(is_builtin_fast3_present)) {
-                goto rop_Call_BuiltinFast_is_builtin_fast3_SelfPresent;
-            }
-            is_builtin_fast3_n1 = ((size_t)(is_builtin_fast3_total) - (size_t)(1));
-            fast_flags_match5_is0 = (is_builtin_fast3_n1 == 0);
-            if (fast_flags_match5_is0) {
-                goto rop_Call_BuiltinFast_fast_flags_match5_Zero;
-            }
-            goto rop_Call_BuiltinFast_fast_flags_match5_NotZero;
-            rop_Call_BuiltinFast_fast_flags_match5_Zero:
-            fast_flags_match5_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match5_noargs = ((int64_t)(METH_NOARGS));
-            fast_flags_match5_keep0 = ((int64_t)(fast_flags_match5_mask0) ^ (int64_t)(fast_flags_match5_noargs));
-            fast_flags_match5_vf0 = ((int64_t)(is_builtin_fast3_flags) & (int64_t)(fast_flags_match5_keep0));
-            fast_flags_match5_vf = fast_flags_match5_vf0;
-            rop_Call_BuiltinFast_fast_flags_match5_Done:
-            fast_flags_match5_fc = ((int64_t)(METH_FASTCALL));
-            fast_flags_match5_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match5_d1 = ((int64_t)(is_builtin_fast3_flags) ^ (int64_t)(fast_flags_match5_fc));
-            fast_flags_match5_d2 = ((int64_t)(fast_flags_match5_vf) ^ (int64_t)(fast_flags_match5_mv));
-            fast_flags_match5_p = ((int64_t)((uint64_t)(fast_flags_match5_d1) * (uint64_t)(fast_flags_match5_d2)));
-            fast_flags_match5_ok = (fast_flags_match5_p == 0);
-            is_builtin_fast3_ok1 = fast_flags_match5_ok;
-            builtin_fast = is_builtin_fast3_ok1;
-            rop_Call_BuiltinFast_is_builtin_fast3_rest:
-            if (Py_UNLIKELY(!(builtin_fast))) {
+            goto rop_Call_BuiltinFast_exact_c_function7_No;
+            rop_Call_BuiltinFast_exact_c_function7_Object:
+            exact_c_function7_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_c_function7_type = ((PyObject *)(exact_c_function7_o))->ob_type;
+            exact_c_function7_of = (&PyCFunction_Type);
+            exact_c_function7_exact = (exact_c_function7_type == exact_c_function7_of);
+            exact_cf = exact_c_function7_exact;
+            rop_Call_BuiltinFast_exact_c_function7_rest:
+            if (Py_UNLIKELY(!(exact_cf))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-            if (Py_UNLIKELY(!(recursion_clear))) {
+            cf = ((PyCFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyCFunctionObject *)(cf))->m_ml;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_BuiltinFast_HasSelf;
+            }
+            goto rop_Call_BuiltinFast_Direct;
+            rop_Call_BuiltinFast_HasSelf:
+            nonempty = (total != 0);
+            if (Py_UNLIKELY(!(nonempty))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret1 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr));
+            self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+            if (Py_UNLIKELY(present)) {
+                goto rop_Call_BuiltinFast_Direct;
+            }
+            n1 = ((size_t)(total) - (size_t)(1));
+            fast_flags_match4_is0 = (n1 == 0);
+            if (fast_flags_match4_is0) {
+                goto rop_Call_BuiltinFast_fast_flags_match4_Zero;
+            }
+            goto rop_Call_BuiltinFast_fast_flags_match4_NotZero;
+            rop_Call_BuiltinFast_fast_flags_match4_Zero:
+            fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
+            fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
+            fast_flags_match4_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match4_keep0));
+            fast_flags_match4_vf = fast_flags_match4_vf0;
+            rop_Call_BuiltinFast_fast_flags_match4_Done:
+            fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
+            fast_flags_match4_mv = ((int64_t)(METH_VALUE));
+            fast_flags_match4_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match4_fc));
+            fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
+            fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
+            fast_flags_match4_ok = (fast_flags_match4_p == 0);
+            ok1 = fast_flags_match4_ok;
+            if (Py_UNLIKELY(!(ok1))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            rc1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc1))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit1 = ((int64_t)(METH_VALUE));
+            is_mv_bits1 = ((int64_t)(flags) & (int64_t)(mv_bit1));
+            is_mv1 = (is_mv_bits1 != 0);
+            if (Py_UNLIKELY(!(is_mv1))) {
+                goto rop_Call_BuiltinFast_Fallback;
+            }
+            st_bit1 = ((int64_t)(METH_STATIC));
+            is_st_bits1 = ((int64_t)(raw64) & (int64_t)(st_bit1));
+            is_st1 = (is_st_bits1 != 0);
+            if (Py_UNLIKELY(is_st1)) {
+                goto rop_Call_BuiltinFast_Static1;
+            }
+            bound_self1 = PyValue_Borrow(((PyCFunctionObject *)(cf))->m_self);
+            self1 = bound_self1;
+            invoke_c_value3_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value3_is0 = (n1 == 0);
+            if (invoke_c_value3_is0) {
+                goto rop_Call_BuiltinFast_invoke_c_value3_N0;
+            }
+            goto rop_Call_BuiltinFast_invoke_c_value3_Ge1;
+            rop_Call_BuiltinFast_invoke_c_value3_N0:
+            ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value3_meth, self1));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-                goto rop_Call_BuiltinFast_Failed;
+                goto rop_Call_BuiltinFast_invoke_c_value3_Err;
             }
-            z = ret1;
+            invoke_c_value3_z = ret1;
+            rop_Call_BuiltinFast_invoke_c_value3_Ok:
+            z = invoke_c_value3_z;
+            rop_Call_BuiltinFast_Result:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
             }
@@ -23543,62 +26911,11 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             }
             rop_Call_BuiltinFast_Next:
             DISPATCH();
-            rop_Call_BuiltinFast_exact_c_function6_No:
-            is_builtin_fast3_exact_cf = false;
-            goto rop_Call_BuiltinFast_exact_c_function6_rest;
-            rop_Call_BuiltinFast_is_builtin_fast3_NoSelf:
-            arg2 = is_builtin_fast3_flags;
-            arg3 = is_builtin_fast3_total;
-            is_builtin_fast3_flags_d = arg2;
-            is_builtin_fast3_tot_d = arg3;
-            fast_flags_match4_is0 = (is_builtin_fast3_tot_d == 0);
-            if (fast_flags_match4_is0) {
-                goto rop_Call_BuiltinFast_fast_flags_match4_Zero;
-            }
-            goto rop_Call_BuiltinFast_fast_flags_match4_NotZero;
-            rop_Call_BuiltinFast_fast_flags_match4_Zero:
-            fast_flags_match4_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match4_noargs = ((int64_t)(METH_NOARGS));
-            fast_flags_match4_keep0 = ((int64_t)(fast_flags_match4_mask0) ^ (int64_t)(fast_flags_match4_noargs));
-            fast_flags_match4_vf0 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep0));
-            fast_flags_match4_vf = fast_flags_match4_vf0;
-            rop_Call_BuiltinFast_fast_flags_match4_Done:
-            fast_flags_match4_fc = ((int64_t)(METH_FASTCALL));
-            fast_flags_match4_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match4_d1 = ((int64_t)(is_builtin_fast3_flags_d) ^ (int64_t)(fast_flags_match4_fc));
-            fast_flags_match4_d2 = ((int64_t)(fast_flags_match4_vf) ^ (int64_t)(fast_flags_match4_mv));
-            fast_flags_match4_p = ((int64_t)((uint64_t)(fast_flags_match4_d1) * (uint64_t)(fast_flags_match4_d2)));
-            fast_flags_match4_ok = (fast_flags_match4_p == 0);
-            is_builtin_fast3_ok0 = fast_flags_match4_ok;
-            builtin_fast = is_builtin_fast3_ok0;
-            goto rop_Call_BuiltinFast_is_builtin_fast3_rest;
-            rop_Call_BuiltinFast_is_builtin_fast3_No:
-            builtin_fast = false;
-            goto rop_Call_BuiltinFast_is_builtin_fast3_rest;
-            rop_Call_BuiltinFast_fast_flags_match5_NotZero:
-            fast_flags_match5_is1 = (is_builtin_fast3_n1 == 1);
-            if (fast_flags_match5_is1) {
-                goto rop_Call_BuiltinFast_fast_flags_match5_One;
-            }
-            goto rop_Call_BuiltinFast_fast_flags_match5_Many;
-            rop_Call_BuiltinFast_fast_flags_match5_One:
-            fast_flags_match5_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-            fast_flags_match5_metho = ((int64_t)(METH_O));
-            fast_flags_match5_keep1 = ((int64_t)(fast_flags_match5_mask1) ^ (int64_t)(fast_flags_match5_metho));
-            fast_flags_match5_vf1 = ((int64_t)(is_builtin_fast3_flags) & (int64_t)(fast_flags_match5_keep1));
-            fast_flags_match5_vf = fast_flags_match5_vf1;
-            goto rop_Call_BuiltinFast_fast_flags_match5_Done;
-            rop_Call_BuiltinFast_fast_flags_match5_Many:
-            fast_flags_match5_vf = is_builtin_fast3_flags;
-            goto rop_Call_BuiltinFast_fast_flags_match5_Done;
-            rop_Call_BuiltinFast_is_builtin_fast3_SelfPresent:
-            { rop_in_Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent);
-              ir_in->is_builtin_fast3_flags = is_builtin_fast3_flags;
-              ir_in->is_builtin_fast3_total = is_builtin_fast3_total;
-            }
-            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent);
+            rop_Call_BuiltinFast_exact_c_function7_No:
+            exact_cf = false;
+            goto rop_Call_BuiltinFast_exact_c_function7_rest;
             rop_Call_BuiltinFast_fast_flags_match4_NotZero:
-            fast_flags_match4_is1 = (is_builtin_fast3_tot_d == 1);
+            fast_flags_match4_is1 = (n1 == 1);
             if (fast_flags_match4_is1) {
                 goto rop_Call_BuiltinFast_fast_flags_match4_One;
             }
@@ -23607,17 +26924,1041 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             fast_flags_match4_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match4_metho = ((int64_t)(METH_O));
             fast_flags_match4_keep1 = ((int64_t)(fast_flags_match4_mask1) ^ (int64_t)(fast_flags_match4_metho));
-            fast_flags_match4_vf1 = ((int64_t)(is_builtin_fast3_flags_d) & (int64_t)(fast_flags_match4_keep1));
+            fast_flags_match4_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match4_keep1));
             fast_flags_match4_vf = fast_flags_match4_vf1;
             goto rop_Call_BuiltinFast_fast_flags_match4_Done;
             rop_Call_BuiltinFast_fast_flags_match4_Many:
-            fast_flags_match4_vf = is_builtin_fast3_flags_d;
+            fast_flags_match4_vf = flags;
             goto rop_Call_BuiltinFast_fast_flags_match4_Done;
-            rop_Call_BuiltinFast_Failed:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+            rop_Call_BuiltinFast_Static1:
+            { rop_in_Cold_Call_BuiltinFast_Static1 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_Static1);
+              ir_in->ml = ml;
+              ir_in->n1 = n1;
+            }
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_Static1);
+            rop_Call_BuiltinFast_invoke_c_value3_Ge1:
+            invoke_c_value3_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            invoke_c_value3_is1 = (n1 == 1);
+            if (invoke_c_value3_is1) {
+                goto rop_Call_BuiltinFast_invoke_c_value3_N1;
+            }
+            goto rop_Call_BuiltinFast_invoke_c_value3_Ge2;
+            rop_Call_BuiltinFast_invoke_c_value3_N1:
+            ret2 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value3_meth, self1, invoke_c_value3_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret2)) {
+                invoke_c_value3_z = ret2;
+                goto rop_Call_BuiltinFast_invoke_c_value3_Ok;
+            }
+            rop_Call_BuiltinFast_invoke_c_value3_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+            rop_Call_BuiltinFast_invoke_c_value3_Ge2:
+            invoke_c_value3_i1 = ((size_t)(1) + (size_t)(1));
+            invoke_c_value3_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i1));
+            invoke_c_value3_is2 = (n1 == 2);
+            if (invoke_c_value3_is2) {
+                goto rop_Call_BuiltinFast_invoke_c_value3_N2;
+            }
+            goto rop_Call_BuiltinFast_invoke_c_value3_Ge3;
+            rop_Call_BuiltinFast_invoke_c_value3_N2:
+            ret3 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+                goto rop_Call_BuiltinFast_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret3;
+            goto rop_Call_BuiltinFast_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_invoke_c_value3_Ge3:
+            invoke_c_value3_i2 = ((size_t)(1) + (size_t)(2));
+            invoke_c_value3_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i2));
+            invoke_c_value3_is3 = (n1 == 3);
+            if (invoke_c_value3_is3) {
+                goto rop_Call_BuiltinFast_invoke_c_value3_N3;
+            }
+            goto rop_Call_BuiltinFast_invoke_c_value3_Ge4;
+            rop_Call_BuiltinFast_invoke_c_value3_N3:
+            ret4 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+                goto rop_Call_BuiltinFast_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret4;
+            goto rop_Call_BuiltinFast_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_invoke_c_value3_Ge4:
+            invoke_c_value3_is4 = (n1 == 4);
+            if (Py_UNLIKELY(!(invoke_c_value3_is4))) {
+                goto rop_Call_BuiltinFast_invoke_c_value3_Fallback;
+            }
+            invoke_c_value3_i3 = ((size_t)(1) + (size_t)(3));
+            invoke_c_value3_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i3));
+            ret5 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value3_meth, self1, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2, invoke_c_value3_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+                goto rop_Call_BuiltinFast_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret5;
+            goto rop_Call_BuiltinFast_invoke_c_value3_Ok;
+            rop_Call_BuiltinFast_invoke_c_value3_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_invoke_c_value3_Fallback);
+            rop_Call_BuiltinFast_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_Fallback);
+            rop_Call_BuiltinFast_Direct:
+            fast_flags_match6_is0 = (total == 0);
+            if (fast_flags_match6_is0) {
+                goto rop_Call_BuiltinFast_fast_flags_match6_Zero;
+            }
+            goto rop_Call_BuiltinFast_fast_flags_match6_NotZero;
+            rop_Call_BuiltinFast_fast_flags_match6_Zero:
+            fast_flags_match6_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match6_noargs = ((int64_t)(METH_NOARGS));
+            fast_flags_match6_keep0 = ((int64_t)(fast_flags_match6_mask0) ^ (int64_t)(fast_flags_match6_noargs));
+            fast_flags_match6_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep0));
+            fast_flags_match6_vf = fast_flags_match6_vf0;
+            rop_Call_BuiltinFast_fast_flags_match6_Done:
+            fast_flags_match6_fc = ((int64_t)(METH_FASTCALL));
+            fast_flags_match6_mv = ((int64_t)(METH_VALUE));
+            fast_flags_match6_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match6_fc));
+            fast_flags_match6_d2 = ((int64_t)(fast_flags_match6_vf) ^ (int64_t)(fast_flags_match6_mv));
+            fast_flags_match6_p = ((int64_t)((uint64_t)(fast_flags_match6_d1) * (uint64_t)(fast_flags_match6_d2)));
+            fast_flags_match6_ok = (fast_flags_match6_p == 0);
+            ok0 = fast_flags_match6_ok;
+            if (Py_UNLIKELY(!(ok0))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            rc0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc0))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit0 = ((int64_t)(METH_VALUE));
+            is_mv_bits0 = ((int64_t)(flags) & (int64_t)(mv_bit0));
+            is_mv0 = (is_mv_bits0 != 0);
+            if (Py_UNLIKELY(!(is_mv0))) {
+                goto rop_Call_BuiltinFast_Fallback;
+            }
+            st_bit0 = ((int64_t)(METH_STATIC));
+            is_st_bits0 = ((int64_t)(raw64) & (int64_t)(st_bit0));
+            is_st0 = (is_st_bits0 != 0);
+            if (Py_UNLIKELY(is_st0)) {
+                goto rop_Call_BuiltinFast_Static0;
+            }
+            bound_self0 = PyValue_Borrow(((PyCFunctionObject *)(cf))->m_self);
+            self0 = bound_self0;
+            invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value5_is0 = (total == 0);
+            if (invoke_c_value5_is0) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_N0;
+            }
+            goto rop_Call_BuiltinFast_invoke_c_value5_Ge1;
+            rop_Call_BuiltinFast_invoke_c_value5_N0:
+            ret7 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self0));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret7;
+            rop_Call_BuiltinFast_invoke_c_value5_Ok:
+            z = invoke_c_value5_z;
+            goto rop_Call_BuiltinFast_Result;
+            rop_Call_BuiltinFast_fast_flags_match6_NotZero:
+            fast_flags_match6_is1 = (total == 1);
+            if (fast_flags_match6_is1) {
+                goto rop_Call_BuiltinFast_fast_flags_match6_One;
+            }
+            goto rop_Call_BuiltinFast_fast_flags_match6_Many;
+            rop_Call_BuiltinFast_fast_flags_match6_One:
+            fast_flags_match6_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
+            fast_flags_match6_metho = ((int64_t)(METH_O));
+            fast_flags_match6_keep1 = ((int64_t)(fast_flags_match6_mask1) ^ (int64_t)(fast_flags_match6_metho));
+            fast_flags_match6_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep1));
+            fast_flags_match6_vf = fast_flags_match6_vf1;
+            goto rop_Call_BuiltinFast_fast_flags_match6_Done;
+            rop_Call_BuiltinFast_fast_flags_match6_Many:
+            fast_flags_match6_vf = flags;
+            goto rop_Call_BuiltinFast_fast_flags_match6_Done;
+            rop_Call_BuiltinFast_Static0:
+            { rop_in_Cold_Call_BuiltinFast_Static0 *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFast_Static0);
+              ir_in->ml = ml;
+              ir_in->total = total;
+            }
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_Static0);
+            rop_Call_BuiltinFast_invoke_c_value5_Ge1:
+            invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            invoke_c_value5_is1 = (total == 1);
+            if (invoke_c_value5_is1) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_N1;
+            }
+            goto rop_Call_BuiltinFast_invoke_c_value5_Ge2;
+            rop_Call_BuiltinFast_invoke_c_value5_N1:
+            ret8 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self0, invoke_c_value5_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret8)) {
+                invoke_c_value5_z = ret8;
+                goto rop_Call_BuiltinFast_invoke_c_value5_Ok;
+            }
+            rop_Call_BuiltinFast_invoke_c_value5_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+            rop_Call_BuiltinFast_invoke_c_value5_Ge2:
+            invoke_c_value5_i1 = ((size_t)(0) + (size_t)(1));
+            invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+            invoke_c_value5_is2 = (total == 2);
+            if (invoke_c_value5_is2) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_N2;
+            }
+            goto rop_Call_BuiltinFast_invoke_c_value5_Ge3;
+            rop_Call_BuiltinFast_invoke_c_value5_N2:
+            ret9 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret9;
+            goto rop_Call_BuiltinFast_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_invoke_c_value5_Ge3:
+            invoke_c_value5_i2 = ((size_t)(0) + (size_t)(2));
+            invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+            invoke_c_value5_is3 = (total == 3);
+            if (invoke_c_value5_is3) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_N3;
+            }
+            goto rop_Call_BuiltinFast_invoke_c_value5_Ge4;
+            rop_Call_BuiltinFast_invoke_c_value5_N3:
+            ret10 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret10;
+            goto rop_Call_BuiltinFast_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_invoke_c_value5_Ge4:
+            invoke_c_value5_is4 = (total == 4);
+            if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_Fallback;
+            }
+            invoke_c_value5_i3 = ((size_t)(0) + (size_t)(3));
+            invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+            ret11 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self0, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret11))) {
+                goto rop_Call_BuiltinFast_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret11;
+            goto rop_Call_BuiltinFast_invoke_c_value5_Ok;
+            rop_Call_BuiltinFast_invoke_c_value5_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_invoke_c_value5_Fallback);
             rop_Call_BuiltinFast_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
         }
+
+typedef struct __attribute__((__may_alias__)) {
+    PyMethodDef * ml;
+} rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf;
+static_assert(sizeof(rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value3_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Err);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf) {
+    // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_StaticSelf
+    int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function5_is_object;
+    PyObject * exact_c_function5_o;
+    PyTypeObject * exact_c_function5_type;
+    PyTypeObject * exact_c_function5_of;
+    bool exact_c_function5_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match6_fc;
+    int64_t fast_keywords_flags_match6_mv;
+    int64_t fast_keywords_flags_match6_d1;
+    int64_t fast_keywords_flags_match6_d2;
+    int64_t fast_keywords_flags_match6_p;
+    bool fast_keywords_flags_match6_ok;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    int64_t st_bit;
+    int64_t is_st_bits;
+    bool is_st;
+    PyValueBorrow bound_self;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow null_self;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret7;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret8;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret9;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret10;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow cf_self;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    PyValue invoke_c_value4_z;
+    bool exact_cf;
+    bool fok;
+    { const rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf);
+      ml = ir_in->ml;
+    }
+    goto rop_Call_BuiltinFastKeywords_StaticSelf;
+    rop_Call_BuiltinFastKeywords_Dispatch:
+    total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+    has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+    if (has_self) {
+        goto rop_Call_BuiltinFastKeywords_HasSelf;
+    }
+    goto rop_Call_BuiltinFastKeywords_Direct;
+    rop_Call_BuiltinFastKeywords_HasSelf:
+    nonempty = (total != 0);
+    if (Py_UNLIKELY(!(nonempty))) {
+        goto rop_Call_BuiltinFastKeywords_Direct;
+    }
+    self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+    present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+    if (Py_UNLIKELY(present)) {
+        goto rop_Call_BuiltinFastKeywords_Direct;
+    }
+    n1 = ((size_t)(total) - (size_t)(1));
+    invoke_c_value3_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value3_is0 = (n1 == 0);
+    if (invoke_c_value3_is0) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_N0;
+    }
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge1;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_N0:
+    ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value3_meth, cf_self));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret1;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok:
+    z = invoke_c_value3_z;
+    rop_Call_BuiltinFastKeywords_Result:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_BuiltinFastKeywords_Poll;
+    }
+    goto rop_Call_BuiltinFastKeywords_Next;
+    rop_Call_BuiltinFastKeywords_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_BuiltinFastKeywords_events_pending1_Pending;
+    }
+    rop_Call_BuiltinFastKeywords_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_BuiltinFastKeywords_StaticSelf:
+    null_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NullBorrow", _PyRop_NullBorrow());
+    cf_self = null_self;
+    goto rop_Call_BuiltinFastKeywords_Dispatch;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge1:
+    invoke_c_value3_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    invoke_c_value3_is1 = (n1 == 1);
+    if (invoke_c_value3_is1) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_N1;
+    }
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge2;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_N1:
+    ret2 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value3_meth, cf_self, invoke_c_value3_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret2)) {
+        invoke_c_value3_z = ret2;
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok;
+    }
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge2:
+    invoke_c_value3_i1 = ((size_t)(1) + (size_t)(1));
+    invoke_c_value3_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i1));
+    invoke_c_value3_is2 = (n1 == 2);
+    if (invoke_c_value3_is2) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_N2;
+    }
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge3;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_N2:
+    ret3 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value3_meth, cf_self, invoke_c_value3_a0, invoke_c_value3_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret3;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge3:
+    invoke_c_value3_i2 = ((size_t)(1) + (size_t)(2));
+    invoke_c_value3_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i2));
+    invoke_c_value3_is3 = (n1 == 3);
+    if (invoke_c_value3_is3) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_N3;
+    }
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge4;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_N3:
+    ret4 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value3_meth, cf_self, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret4;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge4:
+    invoke_c_value3_is4 = (n1 == 4);
+    if (Py_UNLIKELY(!(invoke_c_value3_is4))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Fallback;
+    }
+    invoke_c_value3_i3 = ((size_t)(1) + (size_t)(3));
+    invoke_c_value3_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i3));
+    ret5 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value3_meth, cf_self, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2, invoke_c_value3_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Err;
+    }
+    invoke_c_value3_z = ret5;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value3_Fallback);
+    rop_Call_BuiltinFastKeywords_Direct:
+    invoke_c_value4_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value4_is0 = (total == 0);
+    if (invoke_c_value4_is0) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_N0;
+    }
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge1;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_N0:
+    ret7 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value4_meth, cf_self));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+    }
+    invoke_c_value4_z = ret7;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok:
+    z = invoke_c_value4_z;
+    goto rop_Call_BuiltinFastKeywords_Result;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge1:
+    invoke_c_value4_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+    invoke_c_value4_is1 = (total == 1);
+    if (invoke_c_value4_is1) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_N1;
+    }
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge2;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_N1:
+    ret8 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value4_meth, cf_self, invoke_c_value4_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret8)) {
+        invoke_c_value4_z = ret8;
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok;
+    }
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Err);
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge2:
+    invoke_c_value4_i1 = ((size_t)(0) + (size_t)(1));
+    invoke_c_value4_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i1));
+    invoke_c_value4_is2 = (total == 2);
+    if (invoke_c_value4_is2) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_N2;
+    }
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge3;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_N2:
+    ret9 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value4_meth, cf_self, invoke_c_value4_a0, invoke_c_value4_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+    }
+    invoke_c_value4_z = ret9;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge3:
+    invoke_c_value4_i2 = ((size_t)(0) + (size_t)(2));
+    invoke_c_value4_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i2));
+    invoke_c_value4_is3 = (total == 3);
+    if (invoke_c_value4_is3) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_N3;
+    }
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge4;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_N3:
+    ret10 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value4_meth, cf_self, invoke_c_value4_a0, invoke_c_value4_a1, invoke_c_value4_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+    }
+    invoke_c_value4_z = ret10;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge4:
+    invoke_c_value4_is4 = (total == 4);
+    if (Py_UNLIKELY(!(invoke_c_value4_is4))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback;
+    }
+    invoke_c_value4_i3 = ((size_t)(0) + (size_t)(3));
+    invoke_c_value4_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i3));
+    ret11 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value4_meth, cf_self, invoke_c_value4_a0, invoke_c_value4_a1, invoke_c_value4_a2, invoke_c_value4_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret11))) {
+        goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+    }
+    invoke_c_value4_z = ret11;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok;
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback);
+    rop_Call_BuiltinFastKeywords_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value3_Fallback) {
+    // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value3_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function5_is_object;
+    PyObject * exact_c_function5_o;
+    PyTypeObject * exact_c_function5_type;
+    PyTypeObject * exact_c_function5_of;
+    bool exact_c_function5_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match6_fc;
+    int64_t fast_keywords_flags_match6_mv;
+    int64_t fast_keywords_flags_match6_d1;
+    int64_t fast_keywords_flags_match6_d2;
+    int64_t fast_keywords_flags_match6_p;
+    bool fast_keywords_flags_match6_ok;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    int64_t st_bit;
+    int64_t is_st_bits;
+    bool is_st;
+    PyValueBorrow bound_self;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow null_self;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret7;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret8;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret9;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret10;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow cf_self;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    PyValue invoke_c_value4_z;
+    bool exact_cf;
+    bool fok;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Fallback;
+    rop_Call_BuiltinFastKeywords_invoke_c_value3_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_Fallback);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback) {
+    // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function5_is_object;
+    PyObject * exact_c_function5_o;
+    PyTypeObject * exact_c_function5_type;
+    PyTypeObject * exact_c_function5_of;
+    bool exact_c_function5_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match6_fc;
+    int64_t fast_keywords_flags_match6_mv;
+    int64_t fast_keywords_flags_match6_d1;
+    int64_t fast_keywords_flags_match6_d2;
+    int64_t fast_keywords_flags_match6_p;
+    bool fast_keywords_flags_match6_ok;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    int64_t st_bit;
+    int64_t is_st_bits;
+    bool is_st;
+    PyValueBorrow bound_self;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow null_self;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret7;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret8;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret9;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret10;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow cf_self;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    PyValue invoke_c_value4_z;
+    bool exact_cf;
+    bool fok;
+    goto rop_Call_BuiltinFastKeywords_Fallback;
+    rop_Call_BuiltinFastKeywords_Result:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_BuiltinFastKeywords_Poll;
+    }
+    goto rop_Call_BuiltinFastKeywords_Next;
+    rop_Call_BuiltinFastKeywords_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_BuiltinFastKeywords_events_pending1_Pending;
+    }
+    rop_Call_BuiltinFastKeywords_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_BuiltinFastKeywords_Failed:
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+    rop_Call_BuiltinFastKeywords_Fallback:
+    fn_fb = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret6 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_fb, this_instr));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Call_BuiltinFastKeywords_Failed;
+    }
+    z = ret6;
+    goto rop_Call_BuiltinFastKeywords_Result;
+    rop_Call_BuiltinFastKeywords_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Err) {
+    // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value4_Err
+    int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function5_is_object;
+    PyObject * exact_c_function5_o;
+    PyTypeObject * exact_c_function5_type;
+    PyTypeObject * exact_c_function5_of;
+    bool exact_c_function5_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match6_fc;
+    int64_t fast_keywords_flags_match6_mv;
+    int64_t fast_keywords_flags_match6_d1;
+    int64_t fast_keywords_flags_match6_d2;
+    int64_t fast_keywords_flags_match6_p;
+    bool fast_keywords_flags_match6_ok;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    int64_t st_bit;
+    int64_t is_st_bits;
+    bool is_st;
+    PyValueBorrow bound_self;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow null_self;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret7;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret8;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret9;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret10;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow cf_self;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    PyValue invoke_c_value4_z;
+    bool exact_cf;
+    bool fok;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+    rop_Call_BuiltinFastKeywords_Failed:
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Err:
+    goto rop_Call_BuiltinFastKeywords_Failed;
+}
+
+IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
+    // Call.BuiltinFastKeywords: the cold region from rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback
+    int opcode = ROP_HANDLER_Call_BuiltinFastKeywords;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_c_function5_is_object;
+    PyObject * exact_c_function5_o;
+    PyTypeObject * exact_c_function5_type;
+    PyTypeObject * exact_c_function5_of;
+    bool exact_c_function5_exact;
+    PyCFunctionObject * cf;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match6_fc;
+    int64_t fast_keywords_flags_match6_mv;
+    int64_t fast_keywords_flags_match6_d1;
+    int64_t fast_keywords_flags_match6_d2;
+    int64_t fast_keywords_flags_match6_p;
+    bool fast_keywords_flags_match6_ok;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    int64_t st_bit;
+    int64_t is_st_bits;
+    bool is_st;
+    PyValueBorrow bound_self;
+    size_t total;
+    bool has_self;
+    bool nonempty;
+    PyValueBorrow self_m;
+    bool present;
+    size_t n1;
+    void * invoke_c_value3_meth;
+    bool invoke_c_value3_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow null_self;
+    PyValueBorrow invoke_c_value3_a0;
+    bool invoke_c_value3_is1;
+    PyValue ret2;
+    size_t invoke_c_value3_i1;
+    PyValueBorrow invoke_c_value3_a1;
+    bool invoke_c_value3_is2;
+    PyValue ret3;
+    size_t invoke_c_value3_i2;
+    PyValueBorrow invoke_c_value3_a2;
+    bool invoke_c_value3_is3;
+    PyValue ret4;
+    bool invoke_c_value3_is4;
+    size_t invoke_c_value3_i3;
+    PyValueBorrow invoke_c_value3_a3;
+    PyValue ret5;
+    PyValueBorrow fn_fb;
+    PyValue ret6;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret7;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret8;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret9;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret10;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret11;
+    int ret12;
+    PyValueBorrow cf_self;
+    PyValue z;
+    bool polls;
+    PyValue invoke_c_value3_z;
+    PyValue invoke_c_value4_z;
+    bool exact_cf;
+    bool fok;
+    goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback;
+    rop_Call_BuiltinFastKeywords_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_Fallback);
+    rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback:
+    goto rop_Call_BuiltinFastKeywords_Fallback;
+}
 
         TARGET(Call_BuiltinFastKeywords) {
             // Call.BuiltinFastKeywords (split)
@@ -23625,7 +27966,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinFastKeywords);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
@@ -23635,20 +27976,34 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             PyTypeObject * exact_c_function5_type;
             PyTypeObject * exact_c_function5_of;
             bool exact_c_function5_exact;
-            PyCFunctionObject * is_builtin_fast_keywords3_cf;
-            PyMethodDef * is_builtin_fast_keywords3_ml;
-            int32_t is_builtin_fast_keywords3_raw;
-            int64_t is_builtin_fast_keywords3_raw64;
-            int64_t is_builtin_fast_keywords3_mask;
-            int64_t is_builtin_fast_keywords3_flags;
-            int64_t fast_keywords_flags_match4_fc;
-            int64_t fast_keywords_flags_match4_mv;
-            int64_t fast_keywords_flags_match4_d1;
-            int64_t fast_keywords_flags_match4_d2;
-            int64_t fast_keywords_flags_match4_p;
-            bool fast_keywords_flags_match4_ok;
-            bool recursion_clear;
-            PyValueBorrow fn_call_builtin_values;
+            PyCFunctionObject * cf;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            int64_t fast_keywords_flags_match6_fc;
+            int64_t fast_keywords_flags_match6_mv;
+            int64_t fast_keywords_flags_match6_d1;
+            int64_t fast_keywords_flags_match6_d2;
+            int64_t fast_keywords_flags_match6_p;
+            bool fast_keywords_flags_match6_ok;
+            bool rc;
+            int64_t mv_bit;
+            int64_t is_mv_bits;
+            bool is_mv;
+            int64_t st_bit;
+            int64_t is_st_bits;
+            bool is_st;
+            PyValueBorrow bound_self;
+            size_t total;
+            bool has_self;
+            bool nonempty;
+            PyValueBorrow self_m;
+            bool present;
+            size_t n1;
+            void * invoke_c_value3_meth;
+            bool invoke_c_value3_is0;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -23657,12 +28012,50 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
-            int ret2;
+            PyValueBorrow null_self;
+            PyValueBorrow invoke_c_value3_a0;
+            bool invoke_c_value3_is1;
+            PyValue ret2;
+            size_t invoke_c_value3_i1;
+            PyValueBorrow invoke_c_value3_a1;
+            bool invoke_c_value3_is2;
+            PyValue ret3;
+            size_t invoke_c_value3_i2;
+            PyValueBorrow invoke_c_value3_a2;
+            bool invoke_c_value3_is3;
+            PyValue ret4;
+            bool invoke_c_value3_is4;
+            size_t invoke_c_value3_i3;
+            PyValueBorrow invoke_c_value3_a3;
+            PyValue ret5;
+            PyValueBorrow fn_fb;
+            PyValue ret6;
+            void * invoke_c_value4_meth;
+            bool invoke_c_value4_is0;
+            PyValue ret7;
+            PyValueBorrow invoke_c_value4_a0;
+            bool invoke_c_value4_is1;
+            PyValue ret8;
+            size_t invoke_c_value4_i1;
+            PyValueBorrow invoke_c_value4_a1;
+            bool invoke_c_value4_is2;
+            PyValue ret9;
+            size_t invoke_c_value4_i2;
+            PyValueBorrow invoke_c_value4_a2;
+            bool invoke_c_value4_is3;
+            PyValue ret10;
+            bool invoke_c_value4_is4;
+            size_t invoke_c_value4_i3;
+            PyValueBorrow invoke_c_value4_a3;
+            PyValue ret11;
+            int ret12;
+            PyValueBorrow cf_self;
             PyValue z;
             bool polls;
-            bool builtin_fast_keywords;
-            bool is_builtin_fast_keywords3_ok;
-            bool is_builtin_fast_keywords3_exact_cf;
+            PyValue invoke_c_value3_z;
+            PyValue invoke_c_value4_z;
+            bool exact_cf;
+            bool fok;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             exact_c_function5_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
             if (exact_c_function5_is_object) {
@@ -23674,43 +28067,78 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             exact_c_function5_type = ((PyObject *)(exact_c_function5_o))->ob_type;
             exact_c_function5_of = (&PyCFunction_Type);
             exact_c_function5_exact = (exact_c_function5_type == exact_c_function5_of);
-            is_builtin_fast_keywords3_exact_cf = exact_c_function5_exact;
+            exact_cf = exact_c_function5_exact;
             rop_Call_BuiltinFastKeywords_exact_c_function5_rest:
-            if (is_builtin_fast_keywords3_exact_cf) {
-                goto rop_Call_BuiltinFastKeywords_is_builtin_fast_keywords3_CFunction;
-            }
-            goto rop_Call_BuiltinFastKeywords_is_builtin_fast_keywords3_No;
-            rop_Call_BuiltinFastKeywords_is_builtin_fast_keywords3_CFunction:
-            is_builtin_fast_keywords3_cf = ((PyCFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_builtin_fast_keywords3_ml = ((PyCFunctionObject *)(is_builtin_fast_keywords3_cf))->m_ml;
-            is_builtin_fast_keywords3_raw = ((PyMethodDef *)(is_builtin_fast_keywords3_ml))->ml_flags;
-            is_builtin_fast_keywords3_raw64 = ((int64_t)((uint64_t)(is_builtin_fast_keywords3_raw) + (uint64_t)(0)));
-            is_builtin_fast_keywords3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_builtin_fast_keywords3_flags = ((int64_t)(is_builtin_fast_keywords3_raw64) & (int64_t)(is_builtin_fast_keywords3_mask));
-            fast_keywords_flags_match4_fc = ((int64_t)(_Py_CALL_FASTCALL_KEYWORDS));
-            fast_keywords_flags_match4_mv = ((int64_t)(_Py_CALL_VALUE_KEYWORDS));
-            fast_keywords_flags_match4_d1 = ((int64_t)(is_builtin_fast_keywords3_flags) ^ (int64_t)(fast_keywords_flags_match4_fc));
-            fast_keywords_flags_match4_d2 = ((int64_t)(is_builtin_fast_keywords3_flags) ^ (int64_t)(fast_keywords_flags_match4_mv));
-            fast_keywords_flags_match4_p = ((int64_t)((uint64_t)(fast_keywords_flags_match4_d1) * (uint64_t)(fast_keywords_flags_match4_d2)));
-            fast_keywords_flags_match4_ok = (fast_keywords_flags_match4_p == 0);
-            is_builtin_fast_keywords3_ok = fast_keywords_flags_match4_ok;
-            builtin_fast_keywords = is_builtin_fast_keywords3_ok;
-            rop_Call_BuiltinFastKeywords_is_builtin_fast_keywords3_rest:
-            if (Py_UNLIKELY(!(builtin_fast_keywords))) {
+            if (Py_UNLIKELY(!(exact_cf))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-            if (Py_UNLIKELY(!(recursion_clear))) {
+            cf = ((PyCFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyCFunctionObject *)(cf))->m_ml;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            fast_keywords_flags_match6_fc = ((int64_t)(_Py_CALL_FASTCALL_KEYWORDS));
+            fast_keywords_flags_match6_mv = ((int64_t)(_Py_CALL_VALUE_KEYWORDS));
+            fast_keywords_flags_match6_d1 = ((int64_t)(flags) ^ (int64_t)(fast_keywords_flags_match6_fc));
+            fast_keywords_flags_match6_d2 = ((int64_t)(flags) ^ (int64_t)(fast_keywords_flags_match6_mv));
+            fast_keywords_flags_match6_p = ((int64_t)((uint64_t)(fast_keywords_flags_match6_d1) * (uint64_t)(fast_keywords_flags_match6_d2)));
+            fast_keywords_flags_match6_ok = (fast_keywords_flags_match6_p == 0);
+            fok = fast_keywords_flags_match6_ok;
+            if (Py_UNLIKELY(!(fok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr));
+            rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit = ((int64_t)(METH_VALUE));
+            is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+            is_mv = (is_mv_bits != 0);
+            if (Py_UNLIKELY(!(is_mv))) {
+                goto rop_Call_BuiltinFastKeywords_Fallback;
+            }
+            st_bit = ((int64_t)(METH_STATIC));
+            is_st_bits = ((int64_t)(raw64) & (int64_t)(st_bit));
+            is_st = (is_st_bits != 0);
+            if (Py_UNLIKELY(is_st)) {
+                goto rop_Call_BuiltinFastKeywords_StaticSelf;
+            }
+            bound_self = PyValue_Borrow(((PyCFunctionObject *)(cf))->m_self);
+            cf_self = bound_self;
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_BuiltinFastKeywords_HasSelf;
+            }
+            goto rop_Call_BuiltinFastKeywords_Direct;
+            rop_Call_BuiltinFastKeywords_HasSelf:
+            nonempty = (total != 0);
+            if (Py_UNLIKELY(!(nonempty))) {
+                goto rop_Call_BuiltinFastKeywords_Direct;
+            }
+            self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+            if (Py_UNLIKELY(present)) {
+                goto rop_Call_BuiltinFastKeywords_Direct;
+            }
+            n1 = ((size_t)(total) - (size_t)(1));
+            invoke_c_value3_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value3_is0 = (n1 == 0);
+            if (invoke_c_value3_is0) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_N0;
+            }
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge1;
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_N0:
+            ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value3_meth, cf_self));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-                goto rop_Call_BuiltinFastKeywords_Failed;
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Err;
             }
-            z = ret1;
+            invoke_c_value3_z = ret1;
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok:
+            z = invoke_c_value3_z;
+            rop_Call_BuiltinFastKeywords_Result:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
             }
@@ -23761,15 +28189,162 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
             rop_Call_BuiltinFastKeywords_Next:
             DISPATCH();
             rop_Call_BuiltinFastKeywords_exact_c_function5_No:
-            is_builtin_fast_keywords3_exact_cf = false;
+            exact_cf = false;
             goto rop_Call_BuiltinFastKeywords_exact_c_function5_rest;
-            rop_Call_BuiltinFastKeywords_is_builtin_fast_keywords3_No:
-            builtin_fast_keywords = false;
-            goto rop_Call_BuiltinFastKeywords_is_builtin_fast_keywords3_rest;
-            rop_Call_BuiltinFastKeywords_Failed:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+            rop_Call_BuiltinFastKeywords_StaticSelf:
+            { rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_BuiltinFastKeywords_StaticSelf);
+              ir_in->ml = ml;
+            }
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_StaticSelf);
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge1:
+            invoke_c_value3_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            invoke_c_value3_is1 = (n1 == 1);
+            if (invoke_c_value3_is1) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_N1;
+            }
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge2;
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_N1:
+            ret2 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value3_meth, cf_self, invoke_c_value3_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret2)) {
+                invoke_c_value3_z = ret2;
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok;
+            }
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value3_Err);
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge2:
+            invoke_c_value3_i1 = ((size_t)(1) + (size_t)(1));
+            invoke_c_value3_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i1));
+            invoke_c_value3_is2 = (n1 == 2);
+            if (invoke_c_value3_is2) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_N2;
+            }
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge3;
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_N2:
+            ret3 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value3_meth, cf_self, invoke_c_value3_a0, invoke_c_value3_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret3;
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok;
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge3:
+            invoke_c_value3_i2 = ((size_t)(1) + (size_t)(2));
+            invoke_c_value3_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i2));
+            invoke_c_value3_is3 = (n1 == 3);
+            if (invoke_c_value3_is3) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_N3;
+            }
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge4;
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_N3:
+            ret4 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value3_meth, cf_self, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret4;
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok;
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_Ge4:
+            invoke_c_value3_is4 = (n1 == 4);
+            if (Py_UNLIKELY(!(invoke_c_value3_is4))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Fallback;
+            }
+            invoke_c_value3_i3 = ((size_t)(1) + (size_t)(3));
+            invoke_c_value3_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value3_i3));
+            ret5 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value3_meth, cf_self, invoke_c_value3_a0, invoke_c_value3_a1, invoke_c_value3_a2, invoke_c_value3_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Err;
+            }
+            invoke_c_value3_z = ret5;
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value3_Ok;
+            rop_Call_BuiltinFastKeywords_invoke_c_value3_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value3_Fallback);
+            rop_Call_BuiltinFastKeywords_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_Fallback);
+            rop_Call_BuiltinFastKeywords_Direct:
+            invoke_c_value4_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value4_is0 = (total == 0);
+            if (invoke_c_value4_is0) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_N0;
+            }
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge1;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_N0:
+            ret7 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value4_meth, cf_self));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+            }
+            invoke_c_value4_z = ret7;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok:
+            z = invoke_c_value4_z;
+            goto rop_Call_BuiltinFastKeywords_Result;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge1:
+            invoke_c_value4_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            invoke_c_value4_is1 = (total == 1);
+            if (invoke_c_value4_is1) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_N1;
+            }
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge2;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_N1:
+            ret8 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value4_meth, cf_self, invoke_c_value4_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret8)) {
+                invoke_c_value4_z = ret8;
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok;
+            }
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Err);
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge2:
+            invoke_c_value4_i1 = ((size_t)(0) + (size_t)(1));
+            invoke_c_value4_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i1));
+            invoke_c_value4_is2 = (total == 2);
+            if (invoke_c_value4_is2) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_N2;
+            }
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge3;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_N2:
+            ret9 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value4_meth, cf_self, invoke_c_value4_a0, invoke_c_value4_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+            }
+            invoke_c_value4_z = ret9;
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge3:
+            invoke_c_value4_i2 = ((size_t)(0) + (size_t)(2));
+            invoke_c_value4_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i2));
+            invoke_c_value4_is3 = (total == 3);
+            if (invoke_c_value4_is3) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_N3;
+            }
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge4;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_N3:
+            ret10 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value4_meth, cf_self, invoke_c_value4_a0, invoke_c_value4_a1, invoke_c_value4_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+            }
+            invoke_c_value4_z = ret10;
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_Ge4:
+            invoke_c_value4_is4 = (total == 4);
+            if (Py_UNLIKELY(!(invoke_c_value4_is4))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback;
+            }
+            invoke_c_value4_i3 = ((size_t)(0) + (size_t)(3));
+            invoke_c_value4_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i3));
+            ret11 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value4_meth, cf_self, invoke_c_value4_a0, invoke_c_value4_a1, invoke_c_value4_a2, invoke_c_value4_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret11))) {
+                goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Err;
+            }
+            invoke_c_value4_z = ret11;
+            goto rop_Call_BuiltinFastKeywords_invoke_c_value4_Ok;
+            rop_Call_BuiltinFastKeywords_invoke_c_value4_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback);
             rop_Call_BuiltinFastKeywords_events_pending1_Pending:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_events_pending1_Pending);
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_events_pending1_Pending);
         }
 
         TARGET(Call_Bound1) {
@@ -24210,16 +28785,18 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_is_builtin_fast3_SelfPresent) {
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow is_descriptor_o3_recv;
-    PyTypeObject * is_descriptor_o3_want_tp;
-} rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline);
+    PyMethodDef * ml;
+    PyTypeObject * d_type;
+    PyValueBorrow recv;
+    PyValueBorrow arg;
+} rop_in_Cold_Call_DescriptorO_receiver_is_type3_Inline;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorO_receiver_is_type3_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type3_Inline);
 
 IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending);
 
-IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
-    // Call.DescriptorO: the cold region from rop_Call_DescriptorO_receiver_is_type4_Inline
+IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type3_Inline) {
+    // Call.DescriptorO: the cold region from rop_Call_DescriptorO_receiver_is_type3_Inline
     int opcode = ROP_HANDLER_Call_DescriptorO;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -24227,34 +28804,35 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_method_descr5_is_object;
-    PyObject * exact_method_descr5_o;
-    PyTypeObject * exact_method_descr5_type;
-    PyTypeObject * exact_method_descr5_of;
-    bool exact_method_descr5_exact;
-    PyMethodDescrObject * is_descriptor_o3_md;
-    PyMethodDef * is_descriptor_o3_ml;
-    int32_t is_descriptor_o3_raw;
-    int64_t is_descriptor_o3_raw64;
-    int64_t is_descriptor_o3_mask;
-    int64_t is_descriptor_o3_flags;
-    int64_t is_descriptor_o3_want;
-    bool is_descriptor_o3_fok;
-    PyTypeObject * is_descriptor_o3_d_type;
-    size_t is_descriptor_o3_total;
-    bool is_descriptor_o3_has_self;
-    bool is_descriptor_o3_is2;
-    PyValueBorrow is_descriptor_o3_s1;
-    bool is_descriptor_o3_p1;
-    PyValueBorrow is_descriptor_o3_r1;
+    bool exact_method_descr4_is_object;
+    PyObject * exact_method_descr4_o;
+    PyTypeObject * exact_method_descr4_type;
+    PyTypeObject * exact_method_descr4_of;
+    bool exact_method_descr4_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t want;
+    bool fok;
+    PyTypeObject * d_type;
+    size_t total;
+    bool has_self;
+    bool is2;
+    PyValueBorrow s1;
+    bool p1;
+    PyValueBorrow r1;
+    PyValueBorrow a1;
     PyValueBorrow arg1;
-    PyTypeObject * arg2;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
+    PyValueBorrow arg2;
+    bool receiver_is_type3_is_obj;
+    PyObject * receiver_is_type3_ro;
+    PyTypeObject * receiver_is_type3_rtp;
+    bool receiver_is_type3_same;
     bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_o;
+    void * meth;
     PyValue ret3;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -24263,46 +28841,49 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    bool is_descriptor_o3_is2_ns;
-    PyValueBorrow is_descriptor_o3_r0;
+    bool is2_ns;
+    PyValueBorrow r0;
+    PyValueBorrow a0;
     PyValueBorrow arg4;
-    PyTypeObject * arg5;
-    bool is_descriptor_o3_is3;
-    PyValueBorrow is_descriptor_o3_s2;
-    bool is_descriptor_o3_p2;
-    PyValueBorrow is_descriptor_o3_r2;
+    PyValueBorrow arg5;
+    bool is3;
+    PyValueBorrow s2;
+    bool p2;
+    bool absent;
+    PyValueBorrow r2;
+    PyValueBorrow a2;
     PyValueBorrow arg6;
-    PyTypeObject * arg7;
-    bool receiver_is_type4_is_int;
-    PyTypeObject * receiver_is_type4_int_tp;
-    bool receiver_is_type4_same_int;
-    bool receiver_is_type4_is_flt;
-    PyTypeObject * receiver_is_type4_flt_tp;
-    bool receiver_is_type4_same_flt;
+    PyValueBorrow arg7;
+    bool receiver_is_type3_is_int;
+    PyTypeObject * receiver_is_type3_int_tp;
+    bool receiver_is_type3_same_int;
+    bool receiver_is_type3_is_flt;
+    PyTypeObject * receiver_is_type3_flt_tp;
+    bool receiver_is_type3_same_flt;
     int ret8;
+    PyValueBorrow recv;
+    PyValueBorrow arg;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_o3_recv;
-    PyTypeObject * is_descriptor_o3_want_tp;
-    bool descriptor_o;
-    bool is_descriptor_o3_rok;
-    bool is_descriptor_o3_exact_md;
-    { const rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline);
-      is_descriptor_o3_recv = ir_in->is_descriptor_o3_recv;
-      is_descriptor_o3_want_tp = ir_in->is_descriptor_o3_want_tp;
+    bool rok;
+    bool exact_md;
+    { const rop_in_Cold_Call_DescriptorO_receiver_is_type3_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorO_receiver_is_type3_Inline);
+      ml = ir_in->ml;
+      d_type = ir_in->d_type;
+      recv = ir_in->recv;
+      arg = ir_in->arg;
     }
-    goto rop_Call_DescriptorO_receiver_is_type4_Inline;
-    rop_Call_DescriptorO_receiver_is_type4_rest:
-    descriptor_o = is_descriptor_o3_rok;
-    if (Py_UNLIKELY(!(descriptor_o))) {
+    goto rop_Call_DescriptorO_receiver_is_type3_Inline;
+    rop_Call_DescriptorO_receiver_is_type3_rest:
+    if (Py_UNLIKELY(!(rok))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
     recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
     if (Py_UNLIKELY(!(recursion_clear))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    fn_call_descriptor_o = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret3 = _PyRop_Extern(0, "call.DescriptorO", _PyRop_CallDescriptorO(tstate, frame, fn_call_descriptor_o, this_instr));
+    meth = ((PyMethodDef *)(ml))->ml_meth;
+    ret3 = _PyRop_Extern(0, "call.MethodDescrO", _PyRop_CallMethodDescrO(tstate, meth, recv, arg));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
         goto rop_Call_DescriptorO_Failed;
@@ -24357,29 +28938,29 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
     }
     rop_Call_DescriptorO_Next:
     IR_OUTLINE_DISPATCH();
-    rop_Call_DescriptorO_receiver_is_type4_Inline:
-    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(is_descriptor_o3_recv, is_descriptor_o3_recv));
-    if (Py_UNLIKELY(!(receiver_is_type4_is_int))) {
-        goto rop_Call_DescriptorO_receiver_is_type4_Float;
+    rop_Call_DescriptorO_receiver_is_type3_Inline:
+    receiver_is_type3_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(recv, recv));
+    if (Py_UNLIKELY(!(receiver_is_type3_is_int))) {
+        goto rop_Call_DescriptorO_receiver_is_type3_Float;
     }
-    receiver_is_type4_int_tp = (&PyLong_Type);
-    receiver_is_type4_same_int = (receiver_is_type4_int_tp == is_descriptor_o3_want_tp);
-    is_descriptor_o3_rok = receiver_is_type4_same_int;
-    goto rop_Call_DescriptorO_receiver_is_type4_rest;
-    rop_Call_DescriptorO_receiver_is_type4_Float:
-    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(is_descriptor_o3_recv, is_descriptor_o3_recv));
-    if (receiver_is_type4_is_flt) {
-        goto rop_Call_DescriptorO_receiver_is_type4_FloatHit;
+    receiver_is_type3_int_tp = (&PyLong_Type);
+    receiver_is_type3_same_int = (receiver_is_type3_int_tp == d_type);
+    rok = receiver_is_type3_same_int;
+    goto rop_Call_DescriptorO_receiver_is_type3_rest;
+    rop_Call_DescriptorO_receiver_is_type3_Float:
+    receiver_is_type3_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(recv, recv));
+    if (receiver_is_type3_is_flt) {
+        goto rop_Call_DescriptorO_receiver_is_type3_FloatHit;
     }
-    goto rop_Call_DescriptorO_receiver_is_type4_No;
-    rop_Call_DescriptorO_receiver_is_type4_FloatHit:
-    receiver_is_type4_flt_tp = (&PyFloat_Type);
-    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == is_descriptor_o3_want_tp);
-    is_descriptor_o3_rok = receiver_is_type4_same_flt;
-    goto rop_Call_DescriptorO_receiver_is_type4_rest;
-    rop_Call_DescriptorO_receiver_is_type4_No:
-    is_descriptor_o3_rok = false;
-    goto rop_Call_DescriptorO_receiver_is_type4_rest;
+    goto rop_Call_DescriptorO_receiver_is_type3_No;
+    rop_Call_DescriptorO_receiver_is_type3_FloatHit:
+    receiver_is_type3_flt_tp = (&PyFloat_Type);
+    receiver_is_type3_same_flt = (receiver_is_type3_flt_tp == d_type);
+    rok = receiver_is_type3_same_flt;
+    goto rop_Call_DescriptorO_receiver_is_type3_rest;
+    rop_Call_DescriptorO_receiver_is_type3_No:
+    rok = false;
+    goto rop_Call_DescriptorO_receiver_is_type3_rest;
     rop_Call_DescriptorO_Failed:
     IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
     rop_Call_DescriptorO_events_pending1_Pending:
@@ -24395,34 +28976,35 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_method_descr5_is_object;
-    PyObject * exact_method_descr5_o;
-    PyTypeObject * exact_method_descr5_type;
-    PyTypeObject * exact_method_descr5_of;
-    bool exact_method_descr5_exact;
-    PyMethodDescrObject * is_descriptor_o3_md;
-    PyMethodDef * is_descriptor_o3_ml;
-    int32_t is_descriptor_o3_raw;
-    int64_t is_descriptor_o3_raw64;
-    int64_t is_descriptor_o3_mask;
-    int64_t is_descriptor_o3_flags;
-    int64_t is_descriptor_o3_want;
-    bool is_descriptor_o3_fok;
-    PyTypeObject * is_descriptor_o3_d_type;
-    size_t is_descriptor_o3_total;
-    bool is_descriptor_o3_has_self;
-    bool is_descriptor_o3_is2;
-    PyValueBorrow is_descriptor_o3_s1;
-    bool is_descriptor_o3_p1;
-    PyValueBorrow is_descriptor_o3_r1;
+    bool exact_method_descr4_is_object;
+    PyObject * exact_method_descr4_o;
+    PyTypeObject * exact_method_descr4_type;
+    PyTypeObject * exact_method_descr4_of;
+    bool exact_method_descr4_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t want;
+    bool fok;
+    PyTypeObject * d_type;
+    size_t total;
+    bool has_self;
+    bool is2;
+    PyValueBorrow s1;
+    bool p1;
+    PyValueBorrow r1;
+    PyValueBorrow a1;
     PyValueBorrow arg1;
-    PyTypeObject * arg2;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
+    PyValueBorrow arg2;
+    bool receiver_is_type3_is_obj;
+    PyObject * receiver_is_type3_ro;
+    PyTypeObject * receiver_is_type3_rtp;
+    bool receiver_is_type3_same;
     bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_o;
+    void * meth;
     PyValue ret3;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -24431,30 +29013,32 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    bool is_descriptor_o3_is2_ns;
-    PyValueBorrow is_descriptor_o3_r0;
+    bool is2_ns;
+    PyValueBorrow r0;
+    PyValueBorrow a0;
     PyValueBorrow arg4;
-    PyTypeObject * arg5;
-    bool is_descriptor_o3_is3;
-    PyValueBorrow is_descriptor_o3_s2;
-    bool is_descriptor_o3_p2;
-    PyValueBorrow is_descriptor_o3_r2;
+    PyValueBorrow arg5;
+    bool is3;
+    PyValueBorrow s2;
+    bool p2;
+    bool absent;
+    PyValueBorrow r2;
+    PyValueBorrow a2;
     PyValueBorrow arg6;
-    PyTypeObject * arg7;
-    bool receiver_is_type4_is_int;
-    PyTypeObject * receiver_is_type4_int_tp;
-    bool receiver_is_type4_same_int;
-    bool receiver_is_type4_is_flt;
-    PyTypeObject * receiver_is_type4_flt_tp;
-    bool receiver_is_type4_same_flt;
+    PyValueBorrow arg7;
+    bool receiver_is_type3_is_int;
+    PyTypeObject * receiver_is_type3_int_tp;
+    bool receiver_is_type3_same_int;
+    bool receiver_is_type3_is_flt;
+    PyTypeObject * receiver_is_type3_flt_tp;
+    bool receiver_is_type3_same_flt;
     int ret8;
+    PyValueBorrow recv;
+    PyValueBorrow arg;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_o3_recv;
-    PyTypeObject * is_descriptor_o3_want_tp;
-    bool descriptor_o;
-    bool is_descriptor_o3_rok;
-    bool is_descriptor_o3_exact_md;
+    bool rok;
+    bool exact_md;
     goto rop_Call_DescriptorO_events_pending1_Pending;
     rop_Call_DescriptorO_Next:
     IR_OUTLINE_DISPATCH();
@@ -24478,39 +29062,40 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorO);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_method_descr5_is_object;
-            PyObject * exact_method_descr5_o;
-            PyTypeObject * exact_method_descr5_type;
-            PyTypeObject * exact_method_descr5_of;
-            bool exact_method_descr5_exact;
-            PyMethodDescrObject * is_descriptor_o3_md;
-            PyMethodDef * is_descriptor_o3_ml;
-            int32_t is_descriptor_o3_raw;
-            int64_t is_descriptor_o3_raw64;
-            int64_t is_descriptor_o3_mask;
-            int64_t is_descriptor_o3_flags;
-            int64_t is_descriptor_o3_want;
-            bool is_descriptor_o3_fok;
-            PyTypeObject * is_descriptor_o3_d_type;
-            size_t is_descriptor_o3_total;
-            bool is_descriptor_o3_has_self;
-            bool is_descriptor_o3_is2;
-            PyValueBorrow is_descriptor_o3_s1;
-            bool is_descriptor_o3_p1;
-            PyValueBorrow is_descriptor_o3_r1;
+            bool exact_method_descr4_is_object;
+            PyObject * exact_method_descr4_o;
+            PyTypeObject * exact_method_descr4_type;
+            PyTypeObject * exact_method_descr4_of;
+            bool exact_method_descr4_exact;
+            PyMethodDescrObject * md;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            int64_t want;
+            bool fok;
+            PyTypeObject * d_type;
+            size_t total;
+            bool has_self;
+            bool is2;
+            PyValueBorrow s1;
+            bool p1;
+            PyValueBorrow r1;
+            PyValueBorrow a1;
             PyValueBorrow arg1;
-            PyTypeObject * arg2;
-            bool receiver_is_type4_is_obj;
-            PyObject * receiver_is_type4_ro;
-            PyTypeObject * receiver_is_type4_rtp;
-            bool receiver_is_type4_same;
+            PyValueBorrow arg2;
+            bool receiver_is_type3_is_obj;
+            PyObject * receiver_is_type3_ro;
+            PyTypeObject * receiver_is_type3_rtp;
+            bool receiver_is_type3_same;
             bool recursion_clear;
-            PyValueBorrow fn_call_descriptor_o;
+            void * meth;
             PyValue ret3;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -24519,107 +29104,103 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
-            bool is_descriptor_o3_is2_ns;
-            PyValueBorrow is_descriptor_o3_r0;
+            bool is2_ns;
+            PyValueBorrow r0;
+            PyValueBorrow a0;
             PyValueBorrow arg4;
-            PyTypeObject * arg5;
-            bool is_descriptor_o3_is3;
-            PyValueBorrow is_descriptor_o3_s2;
-            bool is_descriptor_o3_p2;
-            PyValueBorrow is_descriptor_o3_r2;
+            PyValueBorrow arg5;
+            bool is3;
+            PyValueBorrow s2;
+            bool p2;
+            bool absent;
+            PyValueBorrow r2;
+            PyValueBorrow a2;
             PyValueBorrow arg6;
-            PyTypeObject * arg7;
-            bool receiver_is_type4_is_int;
-            PyTypeObject * receiver_is_type4_int_tp;
-            bool receiver_is_type4_same_int;
-            bool receiver_is_type4_is_flt;
-            PyTypeObject * receiver_is_type4_flt_tp;
-            bool receiver_is_type4_same_flt;
+            PyValueBorrow arg7;
+            bool receiver_is_type3_is_int;
+            PyTypeObject * receiver_is_type3_int_tp;
+            bool receiver_is_type3_same_int;
+            bool receiver_is_type3_is_flt;
+            PyTypeObject * receiver_is_type3_flt_tp;
+            bool receiver_is_type3_same_flt;
             int ret8;
+            PyValueBorrow recv;
+            PyValueBorrow arg;
             PyValue z;
             bool polls;
-            PyValueBorrow is_descriptor_o3_recv;
-            PyTypeObject * is_descriptor_o3_want_tp;
-            bool descriptor_o;
-            bool is_descriptor_o3_rok;
-            bool is_descriptor_o3_exact_md;
+            bool rok;
+            bool exact_md;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_method_descr5_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_method_descr5_is_object) {
-                goto rop_Call_DescriptorO_exact_method_descr5_Object;
+            exact_method_descr4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_method_descr4_is_object) {
+                goto rop_Call_DescriptorO_exact_method_descr4_Object;
             }
-            goto rop_Call_DescriptorO_exact_method_descr5_No;
-            rop_Call_DescriptorO_exact_method_descr5_Object:
-            exact_method_descr5_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_method_descr5_type = ((PyObject *)(exact_method_descr5_o))->ob_type;
-            exact_method_descr5_of = (&PyMethodDescr_Type);
-            exact_method_descr5_exact = (exact_method_descr5_type == exact_method_descr5_of);
-            is_descriptor_o3_exact_md = exact_method_descr5_exact;
-            rop_Call_DescriptorO_exact_method_descr5_rest:
-            if (is_descriptor_o3_exact_md) {
-                goto rop_Call_DescriptorO_is_descriptor_o3_MethodDescr;
+            goto rop_Call_DescriptorO_exact_method_descr4_No;
+            rop_Call_DescriptorO_exact_method_descr4_Object:
+            exact_method_descr4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_method_descr4_type = ((PyObject *)(exact_method_descr4_o))->ob_type;
+            exact_method_descr4_of = (&PyMethodDescr_Type);
+            exact_method_descr4_exact = (exact_method_descr4_type == exact_method_descr4_of);
+            exact_md = exact_method_descr4_exact;
+            rop_Call_DescriptorO_exact_method_descr4_rest:
+            if (Py_UNLIKELY(!(exact_md))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorO_is_descriptor_o3_No;
-            rop_Call_DescriptorO_is_descriptor_o3_MethodDescr:
-            is_descriptor_o3_md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_descriptor_o3_ml = ((PyMethodDescrObject *)(is_descriptor_o3_md))->d_method;
-            is_descriptor_o3_raw = ((PyMethodDef *)(is_descriptor_o3_ml))->ml_flags;
-            is_descriptor_o3_raw64 = ((int64_t)((uint64_t)(is_descriptor_o3_raw) + (uint64_t)(0)));
-            is_descriptor_o3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_descriptor_o3_flags = ((int64_t)(is_descriptor_o3_raw64) & (int64_t)(is_descriptor_o3_mask));
-            is_descriptor_o3_want = ((int64_t)(METH_O));
-            is_descriptor_o3_fok = (is_descriptor_o3_flags == is_descriptor_o3_want);
-            if (is_descriptor_o3_fok) {
-                goto rop_Call_DescriptorO_is_descriptor_o3_Count;
+            md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyMethodDescrObject *)(md))->d_method;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            want = ((int64_t)(METH_O));
+            fok = (flags == want);
+            if (Py_UNLIKELY(!(fok))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorO_is_descriptor_o3_No;
-            rop_Call_DescriptorO_is_descriptor_o3_Count:
-            is_descriptor_o3_d_type = ((PyMethodDescrObject *)(is_descriptor_o3_md))->d_common.d_type;
-            is_descriptor_o3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_descriptor_o3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_descriptor_o3_has_self) {
-                goto rop_Call_DescriptorO_is_descriptor_o3_HasSelf;
+            d_type = ((PyMethodDescrObject *)(md))->d_common.d_type;
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_DescriptorO_HasSelf;
             }
-            goto rop_Call_DescriptorO_is_descriptor_o3_NoSelf;
-            rop_Call_DescriptorO_is_descriptor_o3_HasSelf:
-            is_descriptor_o3_is2 = (is_descriptor_o3_total == 2);
-            if (is_descriptor_o3_is2) {
-                goto rop_Call_DescriptorO_is_descriptor_o3_NeedPresent;
+            goto rop_Call_DescriptorO_NoSelf;
+            rop_Call_DescriptorO_HasSelf:
+            is2 = (total == 2);
+            if (is2) {
+                goto rop_Call_DescriptorO_NeedPresent;
             }
-            goto rop_Call_DescriptorO_is_descriptor_o3_Check3;
-            rop_Call_DescriptorO_is_descriptor_o3_NeedPresent:
-            is_descriptor_o3_s1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_descriptor_o3_p1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_descriptor_o3_s1));
-            if (is_descriptor_o3_p1) {
-                goto rop_Call_DescriptorO_is_descriptor_o3_PresentRecv;
+            goto rop_Call_DescriptorO_Check3;
+            rop_Call_DescriptorO_NeedPresent:
+            IR_PUBLISH_IP();
+            s1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            p1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(s1));
+            if (Py_UNLIKELY(!(p1))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorO_is_descriptor_o3_No;
-            rop_Call_DescriptorO_is_descriptor_o3_PresentRecv:
-            is_descriptor_o3_r1 = is_descriptor_o3_s1;
-            arg1 = is_descriptor_o3_r1;
-            arg2 = is_descriptor_o3_d_type;
-            is_descriptor_o3_recv = arg1;
-            is_descriptor_o3_want_tp = arg2;
-            rop_Call_DescriptorO_is_descriptor_o3_CheckRecv:
-            receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_o3_recv));
-            if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
-                goto rop_Call_DescriptorO_receiver_is_type4_Inline;
+            r1 = s1;
+            a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            arg1 = r1;
+            arg2 = a1;
+            recv = arg1;
+            arg = arg2;
+            rop_Call_DescriptorO_Call:
+            receiver_is_type3_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(recv));
+            if (Py_UNLIKELY(!(receiver_is_type3_is_obj))) {
+                goto rop_Call_DescriptorO_receiver_is_type3_Inline;
             }
-            receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_o3_recv));
-            receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-            receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_o3_want_tp);
-            is_descriptor_o3_rok = receiver_is_type4_same;
-            descriptor_o = is_descriptor_o3_rok;
-            rop_Call_DescriptorO_is_descriptor_o3_rest:
-            if (Py_UNLIKELY(!(descriptor_o))) {
+            receiver_is_type3_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(recv));
+            receiver_is_type3_rtp = ((PyObject *)(receiver_is_type3_ro))->ob_type;
+            receiver_is_type3_same = (receiver_is_type3_rtp == d_type);
+            rok = receiver_is_type3_same;
+            if (Py_UNLIKELY(!(rok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_descriptor_o = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret3 = _PyRop_Extern(0, "call.DescriptorO", _PyRop_CallDescriptorO(tstate, frame, fn_call_descriptor_o, this_instr));
+            meth = ((PyMethodDef *)(ml))->ml_meth;
+            ret3 = _PyRop_Extern(0, "call.MethodDescrO", _PyRop_CallMethodDescrO(tstate, meth, recv, arg));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
                 goto rop_Call_DescriptorO_Failed;
@@ -24674,51 +29255,49 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
             }
             rop_Call_DescriptorO_Next:
             DISPATCH();
-            rop_Call_DescriptorO_exact_method_descr5_No:
-            is_descriptor_o3_exact_md = false;
-            goto rop_Call_DescriptorO_exact_method_descr5_rest;
-            rop_Call_DescriptorO_is_descriptor_o3_NoSelf:
-            is_descriptor_o3_is2_ns = (is_descriptor_o3_total == 2);
-            if (is_descriptor_o3_is2_ns) {
-                goto rop_Call_DescriptorO_is_descriptor_o3_NoSelfRecv;
+            rop_Call_DescriptorO_exact_method_descr4_No:
+            exact_md = false;
+            goto rop_Call_DescriptorO_exact_method_descr4_rest;
+            rop_Call_DescriptorO_NoSelf:
+            is2_ns = (total == 2);
+            if (Py_UNLIKELY(!(is2_ns))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorO_is_descriptor_o3_No;
-            rop_Call_DescriptorO_is_descriptor_o3_NoSelfRecv:
-            is_descriptor_o3_r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
-            arg4 = is_descriptor_o3_r0;
-            arg5 = is_descriptor_o3_d_type;
-            is_descriptor_o3_recv = arg4;
-            is_descriptor_o3_want_tp = arg5;
-            goto rop_Call_DescriptorO_is_descriptor_o3_CheckRecv;
-            rop_Call_DescriptorO_is_descriptor_o3_Check3:
-            is_descriptor_o3_is3 = (is_descriptor_o3_total == 3);
-            if (is_descriptor_o3_is3) {
-                goto rop_Call_DescriptorO_is_descriptor_o3_NeedAbsent;
+            IR_PUBLISH_IP();
+            r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            arg4 = r0;
+            arg5 = a0;
+            recv = arg4;
+            arg = arg5;
+            goto rop_Call_DescriptorO_Call;
+            rop_Call_DescriptorO_Check3:
+            is3 = (total == 3);
+            if (Py_UNLIKELY(!(is3))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorO_is_descriptor_o3_No;
-            rop_Call_DescriptorO_is_descriptor_o3_NeedAbsent:
-            is_descriptor_o3_s2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_descriptor_o3_p2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_descriptor_o3_s2));
-            if (is_descriptor_o3_p2) {
-                goto rop_Call_DescriptorO_is_descriptor_o3_No;
+            IR_PUBLISH_IP();
+            s2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            p2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(s2));
+            absent = (p2 == false);
+            if (Py_UNLIKELY(!(absent))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorO_is_descriptor_o3_AbsentRecv;
-            rop_Call_DescriptorO_is_descriptor_o3_No:
-            descriptor_o = false;
-            goto rop_Call_DescriptorO_is_descriptor_o3_rest;
-            rop_Call_DescriptorO_is_descriptor_o3_AbsentRecv:
-            is_descriptor_o3_r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
-            arg6 = is_descriptor_o3_r2;
-            arg7 = is_descriptor_o3_d_type;
-            is_descriptor_o3_recv = arg6;
-            is_descriptor_o3_want_tp = arg7;
-            goto rop_Call_DescriptorO_is_descriptor_o3_CheckRecv;
-            rop_Call_DescriptorO_receiver_is_type4_Inline:
-            { rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorO_receiver_is_type4_Inline);
-              ir_in->is_descriptor_o3_recv = is_descriptor_o3_recv;
-              ir_in->is_descriptor_o3_want_tp = is_descriptor_o3_want_tp;
+            r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 2));
+            arg6 = r2;
+            arg7 = a2;
+            recv = arg6;
+            arg = arg7;
+            goto rop_Call_DescriptorO_Call;
+            rop_Call_DescriptorO_receiver_is_type3_Inline:
+            { rop_in_Cold_Call_DescriptorO_receiver_is_type3_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorO_receiver_is_type3_Inline);
+              ir_in->ml = ml;
+              ir_in->d_type = d_type;
+              ir_in->recv = recv;
+              ir_in->arg = arg;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorO_receiver_is_type4_Inline);
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorO_receiver_is_type3_Inline);
             rop_Call_DescriptorO_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorO_events_pending1_Pending:
@@ -24726,24 +29305,31 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-} rop_in_Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent);
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+} rop_in_Cold_Call_DescriptorFast_TT_SelfAbsent;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_TT_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_SelfAbsent);
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback);
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-} rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline);
+    PyMethodDef * ml;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t arg_n;
+    PyValueBorrow recv;
+} rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline);
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_invoke_c_value5_Fallback);
 
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
 
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent) {
-    // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_SelfAbsent) {
+    // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -24751,29 +29337,25 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_method_descr7_is_object;
-    PyObject * exact_method_descr7_o;
-    PyTypeObject * exact_method_descr7_type;
-    PyTypeObject * exact_method_descr7_of;
-    bool exact_method_descr7_exact;
-    PyMethodDescrObject * is_descriptor_fast3_md;
-    PyMethodDef * is_descriptor_fast3_ml;
-    int32_t is_descriptor_fast3_raw;
-    int64_t is_descriptor_fast3_raw64;
-    int64_t is_descriptor_fast3_mask;
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-    bool is_descriptor_fast3_nonempty;
-    bool is_descriptor_fast3_has_self;
-    PyValueBorrow is_descriptor_fast3_self_m;
-    bool is_descriptor_fast3_present;
-    PyValueBorrow is_descriptor_fast3_r1;
-    PyValueBorrow arg1;
-    int64_t arg2;
-    PyTypeObject * arg3;
-    size_t arg4;
-    size_t is_descriptor_fast3_arg_n_d;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
     bool fast_flags_match6_is0;
     int64_t fast_flags_match6_mask0;
     int64_t fast_flags_match6_noargs;
@@ -24785,424 +29367,816 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent) {
     int64_t fast_flags_match6_d2;
     int64_t fast_flags_match6_p;
     bool fast_flags_match6_ok;
-    PyValueBorrow arg5;
-    PyTypeObject * arg6;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret7;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast3_r0;
-    PyValueBorrow arg8;
-    int64_t arg9;
-    PyTypeObject * arg10;
-    size_t arg11;
-    bool is_descriptor_fast3_has_recv;
-    size_t is_descriptor_fast3_arg_n_a;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    PyValueBorrow is_descriptor_fast3_r2;
-    PyValueBorrow arg12;
-    PyTypeObject * arg13;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    bool fast_flags_match6_is1;
-    int64_t fast_flags_match6_mask1;
-    int64_t fast_flags_match6_metho;
-    int64_t fast_flags_match6_keep1;
-    int64_t fast_flags_match6_vf1;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
     bool receiver_is_type4_is_int;
     PyTypeObject * receiver_is_type4_int_tp;
     bool receiver_is_type4_same_int;
     bool receiver_is_type4_is_flt;
     PyTypeObject * receiver_is_type4_flt_tp;
     bool receiver_is_type4_same_flt;
-    int ret14;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_fast3_recv_d;
-    int64_t is_descriptor_fast3_flags_d;
-    PyTypeObject * is_descriptor_fast3_want_d;
-    size_t is_descriptor_fast3_tot_d;
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-    bool descriptor_fast;
-    bool is_descriptor_fast3_rok;
-    int64_t fast_flags_match5_vf;
-    bool is_descriptor_fast3_fok_a;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
     int64_t fast_flags_match6_vf;
-    bool is_descriptor_fast3_fok_d;
-    bool is_descriptor_fast3_exact_md;
-    { const rop_in_Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent);
-      is_descriptor_fast3_flags = ir_in->is_descriptor_fast3_flags;
-      is_descriptor_fast3_d_type = ir_in->is_descriptor_fast3_d_type;
-      is_descriptor_fast3_total = ir_in->is_descriptor_fast3_total;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    { const rop_in_Cold_Call_DescriptorFast_TT_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_SelfAbsent);
+      flags = ir_in->flags;
+      d_type = ir_in->d_type;
+      total = ir_in->total;
     }
-    goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent;
-    rop_Call_DescriptorFast_TT_is_descriptor_fast3_CheckRecv:
-    receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_fast3_recv));
+    goto rop_Call_DescriptorFast_TT_SelfAbsent;
+    rop_Call_DescriptorFast_TT_SelfAbsent:
+    has_recv = ((uint64_t)(1) < (uint64_t)(total));
+    if (Py_UNLIKELY(!(has_recv))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    arg_n_a = ((size_t)(total) - (size_t)(2));
+    fast_flags_match3_is0 = (arg_n_a == 0);
+    if (fast_flags_match3_is0) {
+        goto rop_Call_DescriptorFast_TT_fast_flags_match3_Zero;
+    }
+    goto rop_Call_DescriptorFast_TT_fast_flags_match3_NotZero;
+    rop_Call_DescriptorFast_TT_fast_flags_match3_Zero:
+    fast_flags_match3_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+    fast_flags_match3_noargs = ((int64_t)(METH_NOARGS));
+    fast_flags_match3_keep0 = ((int64_t)(fast_flags_match3_mask0) ^ (int64_t)(fast_flags_match3_noargs));
+    fast_flags_match3_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match3_keep0));
+    fast_flags_match3_vf = fast_flags_match3_vf0;
+    rop_Call_DescriptorFast_TT_fast_flags_match3_Done:
+    fast_flags_match3_fc = ((int64_t)(METH_FASTCALL));
+    fast_flags_match3_mv = ((int64_t)(METH_VALUE));
+    fast_flags_match3_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match3_fc));
+    fast_flags_match3_d2 = ((int64_t)(fast_flags_match3_vf) ^ (int64_t)(fast_flags_match3_mv));
+    fast_flags_match3_p = ((int64_t)((uint64_t)(fast_flags_match3_d1) * (uint64_t)(fast_flags_match3_d2)));
+    fast_flags_match3_ok = (fast_flags_match3_p == 0);
+    fok_a = fast_flags_match3_ok;
+    if (Py_UNLIKELY(!(fok_a))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(r2));
     if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
         goto rop_Call_DescriptorFast_TT_receiver_is_type4_Inline;
     }
-    receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_fast3_recv));
+    receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(r2));
     receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-    receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same;
-    descriptor_fast = is_descriptor_fast3_rok;
-    rop_Call_DescriptorFast_TT_is_descriptor_fast3_rest:
-    if (Py_UNLIKELY(!(descriptor_fast))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-        goto rop_Call_DescriptorFast_TT_Failed;
-    }
-    z = ret7;
-    own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    assert(PyValue_IsNull(*home_dst));
-    IR_HOME_WRITE(home_dst, A, 0, z);
-    _PyValue_CheckHome(*home_dst);
-    switch (_PyIR_CallSlotOperands(ir_word)) {
-        case 0:
-            break;
-        case 1:
-            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
-                _PyRop_SpendArgs1(frame, this_instr, home_dst);
-            }
-            break;
-        case 2:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
-                _PyRop_SpendArgs2(frame, this_instr, home_dst);
-            }
-            break;
-        case 3:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
-                _PyRop_SpendArgs3(frame, this_instr, home_dst);
-            }
-            break;
-        case 4:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
-                _PyRop_SpendArgs4(frame, this_instr, home_dst);
-            }
-            break;
-        default:
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
-    }
-    _PyValue_XCloseDraining(own_fn);
-    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
-    polls = polls2_polls;
-    if (polls) {
-        goto rop_Call_DescriptorFast_TT_Poll;
-    }
-    goto rop_Call_DescriptorFast_TT_Next;
-    rop_Call_DescriptorFast_TT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
-    events_pending1_any = (events_pending1_events != 0);
-    if (Py_UNLIKELY(events_pending1_any)) {
-        goto rop_Call_DescriptorFast_TT_events_pending1_Pending;
-    }
-    rop_Call_DescriptorFast_TT_Next:
-    IR_OUTLINE_DISPATCH();
-    rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent:
-    is_descriptor_fast3_has_recv = ((uint64_t)(1) < (uint64_t)(is_descriptor_fast3_total));
-    if (is_descriptor_fast3_has_recv) {
-        goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsentCheck;
-    }
-    rop_Call_DescriptorFast_TT_is_descriptor_fast3_No:
-    descriptor_fast = false;
-    goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_rest;
-    rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsentCheck:
-    is_descriptor_fast3_arg_n_a = ((size_t)(is_descriptor_fast3_total) - (size_t)(2));
-    fast_flags_match5_is0 = (is_descriptor_fast3_arg_n_a == 0);
-    if (fast_flags_match5_is0) {
-        goto rop_Call_DescriptorFast_TT_fast_flags_match5_Zero;
-    }
-    goto rop_Call_DescriptorFast_TT_fast_flags_match5_NotZero;
-    rop_Call_DescriptorFast_TT_fast_flags_match5_Zero:
-    fast_flags_match5_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match5_noargs = ((int64_t)(METH_NOARGS));
-    fast_flags_match5_keep0 = ((int64_t)(fast_flags_match5_mask0) ^ (int64_t)(fast_flags_match5_noargs));
-    fast_flags_match5_vf0 = ((int64_t)(is_descriptor_fast3_flags) & (int64_t)(fast_flags_match5_keep0));
-    fast_flags_match5_vf = fast_flags_match5_vf0;
-    rop_Call_DescriptorFast_TT_fast_flags_match5_Done:
-    fast_flags_match5_fc = ((int64_t)(METH_FASTCALL));
-    fast_flags_match5_mv = ((int64_t)(METH_VALUE));
-    fast_flags_match5_d1 = ((int64_t)(is_descriptor_fast3_flags) ^ (int64_t)(fast_flags_match5_fc));
-    fast_flags_match5_d2 = ((int64_t)(fast_flags_match5_vf) ^ (int64_t)(fast_flags_match5_mv));
-    fast_flags_match5_p = ((int64_t)((uint64_t)(fast_flags_match5_d1) * (uint64_t)(fast_flags_match5_d2)));
-    fast_flags_match5_ok = (fast_flags_match5_p == 0);
-    is_descriptor_fast3_fok_a = fast_flags_match5_ok;
-    if (is_descriptor_fast3_fok_a) {
-        goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsentRecv;
-    }
-    goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_No;
-    rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsentRecv:
-    is_descriptor_fast3_r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
-    arg12 = is_descriptor_fast3_r2;
-    arg13 = is_descriptor_fast3_d_type;
-    is_descriptor_fast3_recv = arg12;
-    is_descriptor_fast3_want_tp = arg13;
-    goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_CheckRecv;
-    rop_Call_DescriptorFast_TT_fast_flags_match5_NotZero:
-    fast_flags_match5_is1 = (is_descriptor_fast3_arg_n_a == 1);
-    if (fast_flags_match5_is1) {
-        goto rop_Call_DescriptorFast_TT_fast_flags_match5_One;
-    }
-    goto rop_Call_DescriptorFast_TT_fast_flags_match5_Many;
-    rop_Call_DescriptorFast_TT_fast_flags_match5_One:
-    fast_flags_match5_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match5_metho = ((int64_t)(METH_O));
-    fast_flags_match5_keep1 = ((int64_t)(fast_flags_match5_mask1) ^ (int64_t)(fast_flags_match5_metho));
-    fast_flags_match5_vf1 = ((int64_t)(is_descriptor_fast3_flags) & (int64_t)(fast_flags_match5_keep1));
-    fast_flags_match5_vf = fast_flags_match5_vf1;
-    goto rop_Call_DescriptorFast_TT_fast_flags_match5_Done;
-    rop_Call_DescriptorFast_TT_fast_flags_match5_Many:
-    fast_flags_match5_vf = is_descriptor_fast3_flags;
-    goto rop_Call_DescriptorFast_TT_fast_flags_match5_Done;
-    rop_Call_DescriptorFast_TT_receiver_is_type4_Inline:
-    { rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline);
-      ir_in->is_descriptor_fast3_recv = is_descriptor_fast3_recv;
-      ir_in->is_descriptor_fast3_want_tp = is_descriptor_fast3_want_tp;
-    }
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline);
-    rop_Call_DescriptorFast_TT_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
-    rop_Call_DescriptorFast_TT_events_pending1_Pending:
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
-}
-
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline) {
-    // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_receiver_is_type4_Inline
-    int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
-    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow fn_v;
-    bool exact_method_descr7_is_object;
-    PyObject * exact_method_descr7_o;
-    PyTypeObject * exact_method_descr7_type;
-    PyTypeObject * exact_method_descr7_of;
-    bool exact_method_descr7_exact;
-    PyMethodDescrObject * is_descriptor_fast3_md;
-    PyMethodDef * is_descriptor_fast3_ml;
-    int32_t is_descriptor_fast3_raw;
-    int64_t is_descriptor_fast3_raw64;
-    int64_t is_descriptor_fast3_mask;
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-    bool is_descriptor_fast3_nonempty;
-    bool is_descriptor_fast3_has_self;
-    PyValueBorrow is_descriptor_fast3_self_m;
-    bool is_descriptor_fast3_present;
-    PyValueBorrow is_descriptor_fast3_r1;
-    PyValueBorrow arg1;
-    int64_t arg2;
-    PyTypeObject * arg3;
-    size_t arg4;
-    size_t is_descriptor_fast3_arg_n_d;
-    bool fast_flags_match6_is0;
-    int64_t fast_flags_match6_mask0;
-    int64_t fast_flags_match6_noargs;
-    int64_t fast_flags_match6_keep0;
-    int64_t fast_flags_match6_vf0;
-    int64_t fast_flags_match6_fc;
-    int64_t fast_flags_match6_mv;
-    int64_t fast_flags_match6_d1;
-    int64_t fast_flags_match6_d2;
-    int64_t fast_flags_match6_p;
-    bool fast_flags_match6_ok;
-    PyValueBorrow arg5;
-    PyTypeObject * arg6;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret7;
-    PyValue own_fn = PyValue_NULL;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    bool polls2_polls;
-    uint64_t events_pending1_breaker;
-    uint64_t events_pending1_events;
-    bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast3_r0;
-    PyValueBorrow arg8;
-    int64_t arg9;
-    PyTypeObject * arg10;
-    size_t arg11;
-    bool is_descriptor_fast3_has_recv;
-    size_t is_descriptor_fast3_arg_n_a;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    PyValueBorrow is_descriptor_fast3_r2;
-    PyValueBorrow arg12;
-    PyTypeObject * arg13;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    bool fast_flags_match6_is1;
-    int64_t fast_flags_match6_mask1;
-    int64_t fast_flags_match6_metho;
-    int64_t fast_flags_match6_keep1;
-    int64_t fast_flags_match6_vf1;
-    bool receiver_is_type4_is_int;
-    PyTypeObject * receiver_is_type4_int_tp;
-    bool receiver_is_type4_same_int;
-    bool receiver_is_type4_is_flt;
-    PyTypeObject * receiver_is_type4_flt_tp;
-    bool receiver_is_type4_same_flt;
-    int ret14;
-    PyValue z;
-    bool polls;
-    PyValueBorrow is_descriptor_fast3_recv_d;
-    int64_t is_descriptor_fast3_flags_d;
-    PyTypeObject * is_descriptor_fast3_want_d;
-    size_t is_descriptor_fast3_tot_d;
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-    bool descriptor_fast;
-    bool is_descriptor_fast3_rok;
-    int64_t fast_flags_match5_vf;
-    bool is_descriptor_fast3_fok_a;
-    int64_t fast_flags_match6_vf;
-    bool is_descriptor_fast3_fok_d;
-    bool is_descriptor_fast3_exact_md;
-    { const rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline);
-      is_descriptor_fast3_recv = ir_in->is_descriptor_fast3_recv;
-      is_descriptor_fast3_want_tp = ir_in->is_descriptor_fast3_want_tp;
-    }
-    goto rop_Call_DescriptorFast_TT_receiver_is_type4_Inline;
+    receiver_is_type4_same = (receiver_is_type4_rtp == d_type);
+    rok_a = receiver_is_type4_same;
     rop_Call_DescriptorFast_TT_receiver_is_type4_rest:
-    descriptor_fast = is_descriptor_fast3_rok;
-    if (Py_UNLIKELY(!(descriptor_fast))) {
+    if (Py_UNLIKELY(!(rok_a))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
+    rc_a = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+    if (Py_UNLIKELY(!(rc_a))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-        goto rop_Call_DescriptorFast_TT_Failed;
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_Fallback);
+    rop_Call_DescriptorFast_TT_fast_flags_match3_NotZero:
+    fast_flags_match3_is1 = (arg_n_a == 1);
+    if (fast_flags_match3_is1) {
+        goto rop_Call_DescriptorFast_TT_fast_flags_match3_One;
     }
-    z = ret7;
-    own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    assert(PyValue_IsNull(*home_dst));
-    IR_HOME_WRITE(home_dst, A, 0, z);
-    _PyValue_CheckHome(*home_dst);
-    switch (_PyIR_CallSlotOperands(ir_word)) {
-        case 0:
-            break;
-        case 1:
-            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
-                _PyRop_SpendArgs1(frame, this_instr, home_dst);
-            }
-            break;
-        case 2:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
-                _PyRop_SpendArgs2(frame, this_instr, home_dst);
-            }
-            break;
-        case 3:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
-                _PyRop_SpendArgs3(frame, this_instr, home_dst);
-            }
-            break;
-        case 4:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
-                _PyRop_SpendArgs4(frame, this_instr, home_dst);
-            }
-            break;
-        default:
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
-    }
-    _PyValue_XCloseDraining(own_fn);
-    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
-    polls = polls2_polls;
-    if (polls) {
-        goto rop_Call_DescriptorFast_TT_Poll;
-    }
-    goto rop_Call_DescriptorFast_TT_Next;
-    rop_Call_DescriptorFast_TT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
-    events_pending1_any = (events_pending1_events != 0);
-    if (Py_UNLIKELY(events_pending1_any)) {
-        goto rop_Call_DescriptorFast_TT_events_pending1_Pending;
-    }
-    rop_Call_DescriptorFast_TT_Next:
-    IR_OUTLINE_DISPATCH();
+    goto rop_Call_DescriptorFast_TT_fast_flags_match3_Many;
+    rop_Call_DescriptorFast_TT_fast_flags_match3_One:
+    fast_flags_match3_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
+    fast_flags_match3_metho = ((int64_t)(METH_O));
+    fast_flags_match3_keep1 = ((int64_t)(fast_flags_match3_mask1) ^ (int64_t)(fast_flags_match3_metho));
+    fast_flags_match3_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match3_keep1));
+    fast_flags_match3_vf = fast_flags_match3_vf1;
+    goto rop_Call_DescriptorFast_TT_fast_flags_match3_Done;
+    rop_Call_DescriptorFast_TT_fast_flags_match3_Many:
+    fast_flags_match3_vf = flags;
+    goto rop_Call_DescriptorFast_TT_fast_flags_match3_Done;
     rop_Call_DescriptorFast_TT_receiver_is_type4_Inline:
-    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(is_descriptor_fast3_recv, is_descriptor_fast3_recv));
+    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(r2, r2));
     if (Py_UNLIKELY(!(receiver_is_type4_is_int))) {
         goto rop_Call_DescriptorFast_TT_receiver_is_type4_Float;
     }
     receiver_is_type4_int_tp = (&PyLong_Type);
-    receiver_is_type4_same_int = (receiver_is_type4_int_tp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same_int;
+    receiver_is_type4_same_int = (receiver_is_type4_int_tp == d_type);
+    rok_a = receiver_is_type4_same_int;
     goto rop_Call_DescriptorFast_TT_receiver_is_type4_rest;
     rop_Call_DescriptorFast_TT_receiver_is_type4_Float:
-    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(is_descriptor_fast3_recv, is_descriptor_fast3_recv));
+    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(r2, r2));
     if (receiver_is_type4_is_flt) {
         goto rop_Call_DescriptorFast_TT_receiver_is_type4_FloatHit;
     }
     goto rop_Call_DescriptorFast_TT_receiver_is_type4_No;
     rop_Call_DescriptorFast_TT_receiver_is_type4_FloatHit:
     receiver_is_type4_flt_tp = (&PyFloat_Type);
-    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same_flt;
+    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == d_type);
+    rok_a = receiver_is_type4_same_flt;
     goto rop_Call_DescriptorFast_TT_receiver_is_type4_rest;
     rop_Call_DescriptorFast_TT_receiver_is_type4_No:
-    is_descriptor_fast3_rok = false;
+    rok_a = false;
     goto rop_Call_DescriptorFast_TT_receiver_is_type4_rest;
-    rop_Call_DescriptorFast_TT_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
+    // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_Fallback
+    int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    goto rop_Call_DescriptorFast_TT_Fallback;
+    rop_Call_DescriptorFast_TT_Result:
+    own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    assert(PyValue_IsNull(*home_dst));
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_DescriptorFast_TT_Poll;
+    }
+    goto rop_Call_DescriptorFast_TT_Next;
+    rop_Call_DescriptorFast_TT_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_DescriptorFast_TT_events_pending1_Pending;
+    }
+    rop_Call_DescriptorFast_TT_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_DescriptorFast_TT_Fallback:
+    fn_fb = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret2 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_fb, this_instr));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret2)) {
+        z = ret2;
+        goto rop_Call_DescriptorFast_TT_Result;
+    }
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_DescriptorFast_TT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline) {
+    // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_receiver_is_type7_Inline
+    int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    { const rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline);
+      ml = ir_in->ml;
+      flags = ir_in->flags;
+      d_type = ir_in->d_type;
+      arg_n = ir_in->arg_n;
+      recv = ir_in->recv;
+    }
+    goto rop_Call_DescriptorFast_TT_receiver_is_type7_Inline;
+    rop_Call_DescriptorFast_TT_receiver_is_type7_rest:
+    if (Py_UNLIKELY(!(rok))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+    if (Py_UNLIKELY(!(rc))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    mv_bit = ((int64_t)(METH_VALUE));
+    is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+    is_mv = (is_mv_bits != 0);
+    if (Py_UNLIKELY(!(is_mv))) {
+        goto rop_Call_DescriptorFast_TT_Fallback;
+    }
+    self_mb = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.MaybeBorrow", _PyRop_MaybeBorrow(recv));
+    invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value5_is0 = (arg_n == 0);
+    if (invoke_c_value5_is0) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_N0;
+    }
+    goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ge1;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_N0:
+    ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self_mb));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret1;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_Ok:
+    z = invoke_c_value5_z;
+    own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    assert(PyValue_IsNull(*home_dst));
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_DescriptorFast_TT_Poll;
+    }
+    goto rop_Call_DescriptorFast_TT_Next;
+    rop_Call_DescriptorFast_TT_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_DescriptorFast_TT_events_pending1_Pending;
+    }
+    rop_Call_DescriptorFast_TT_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_DescriptorFast_TT_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_Fallback);
+    rop_Call_DescriptorFast_TT_receiver_is_type7_Inline:
+    receiver_is_type7_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(recv, recv));
+    if (Py_UNLIKELY(!(receiver_is_type7_is_int))) {
+        goto rop_Call_DescriptorFast_TT_receiver_is_type7_Float;
+    }
+    receiver_is_type7_int_tp = (&PyLong_Type);
+    receiver_is_type7_same_int = (receiver_is_type7_int_tp == d_type);
+    rok = receiver_is_type7_same_int;
+    goto rop_Call_DescriptorFast_TT_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_TT_receiver_is_type7_Float:
+    receiver_is_type7_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(recv, recv));
+    if (receiver_is_type7_is_flt) {
+        goto rop_Call_DescriptorFast_TT_receiver_is_type7_FloatHit;
+    }
+    goto rop_Call_DescriptorFast_TT_receiver_is_type7_No;
+    rop_Call_DescriptorFast_TT_receiver_is_type7_FloatHit:
+    receiver_is_type7_flt_tp = (&PyFloat_Type);
+    receiver_is_type7_same_flt = (receiver_is_type7_flt_tp == d_type);
+    rok = receiver_is_type7_same_flt;
+    goto rop_Call_DescriptorFast_TT_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_TT_receiver_is_type7_No:
+    rok = false;
+    goto rop_Call_DescriptorFast_TT_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_Ge1:
+    invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    invoke_c_value5_is1 = (arg_n == 1);
+    if (invoke_c_value5_is1) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_N1;
+    }
+    goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ge2;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_N1:
+    ret3 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self_mb, invoke_c_value5_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret3)) {
+        invoke_c_value5_z = ret3;
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ok;
+    }
+    rop_Call_DescriptorFast_TT_invoke_c_value5_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+    rop_Call_DescriptorFast_TT_invoke_c_value5_Ge2:
+    invoke_c_value5_i1 = ((size_t)(1) + (size_t)(1));
+    invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+    invoke_c_value5_is2 = (arg_n == 2);
+    if (invoke_c_value5_is2) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_N2;
+    }
+    goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ge3;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_N2:
+    ret4 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret4;
+    goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_Ge3:
+    invoke_c_value5_i2 = ((size_t)(1) + (size_t)(2));
+    invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+    invoke_c_value5_is3 = (arg_n == 3);
+    if (invoke_c_value5_is3) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_N3;
+    }
+    goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ge4;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_N3:
+    ret5 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret5;
+    goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_Ge4:
+    invoke_c_value5_is4 = (arg_n == 4);
+    if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_Fallback;
+    }
+    invoke_c_value5_i3 = ((size_t)(1) + (size_t)(3));
+    invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+    ret6 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Call_DescriptorFast_TT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret6;
+    goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_TT_invoke_c_value5_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_invoke_c_value5_Fallback);
+    rop_Call_DescriptorFast_TT_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_invoke_c_value5_Fallback) {
+    // Call.DescriptorFast_TT: the cold region from rop_Call_DescriptorFast_TT_invoke_c_value5_Fallback
+    int opcode = ROP_HANDLER_Call_DescriptorFast_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    goto rop_Call_DescriptorFast_TT_invoke_c_value5_Fallback;
+    rop_Call_DescriptorFast_TT_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_Fallback);
+    rop_Call_DescriptorFast_TT_invoke_c_value5_Fallback:
+    goto rop_Call_DescriptorFast_TT_Fallback;
 }
 
 IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
@@ -25214,29 +30188,25 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_method_descr7_is_object;
-    PyObject * exact_method_descr7_o;
-    PyTypeObject * exact_method_descr7_type;
-    PyTypeObject * exact_method_descr7_of;
-    bool exact_method_descr7_exact;
-    PyMethodDescrObject * is_descriptor_fast3_md;
-    PyMethodDef * is_descriptor_fast3_ml;
-    int32_t is_descriptor_fast3_raw;
-    int64_t is_descriptor_fast3_raw64;
-    int64_t is_descriptor_fast3_mask;
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-    bool is_descriptor_fast3_nonempty;
-    bool is_descriptor_fast3_has_self;
-    PyValueBorrow is_descriptor_fast3_self_m;
-    bool is_descriptor_fast3_present;
-    PyValueBorrow is_descriptor_fast3_r1;
-    PyValueBorrow arg1;
-    int64_t arg2;
-    PyTypeObject * arg3;
-    size_t arg4;
-    size_t is_descriptor_fast3_arg_n_d;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
     bool fast_flags_match6_is0;
     int64_t fast_flags_match6_mask0;
     int64_t fast_flags_match6_noargs;
@@ -25248,84 +30218,105 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
     int64_t fast_flags_match6_d2;
     int64_t fast_flags_match6_p;
     bool fast_flags_match6_ok;
-    PyValueBorrow arg5;
-    PyTypeObject * arg6;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret7;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast3_r0;
-    PyValueBorrow arg8;
-    int64_t arg9;
-    PyTypeObject * arg10;
-    size_t arg11;
-    bool is_descriptor_fast3_has_recv;
-    size_t is_descriptor_fast3_arg_n_a;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    PyValueBorrow is_descriptor_fast3_r2;
-    PyValueBorrow arg12;
-    PyTypeObject * arg13;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    bool fast_flags_match6_is1;
-    int64_t fast_flags_match6_mask1;
-    int64_t fast_flags_match6_metho;
-    int64_t fast_flags_match6_keep1;
-    int64_t fast_flags_match6_vf1;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
     bool receiver_is_type4_is_int;
     PyTypeObject * receiver_is_type4_int_tp;
     bool receiver_is_type4_same_int;
     bool receiver_is_type4_is_flt;
     PyTypeObject * receiver_is_type4_flt_tp;
     bool receiver_is_type4_same_flt;
-    int ret14;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_fast3_recv_d;
-    int64_t is_descriptor_fast3_flags_d;
-    PyTypeObject * is_descriptor_fast3_want_d;
-    size_t is_descriptor_fast3_tot_d;
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-    bool descriptor_fast;
-    bool is_descriptor_fast3_rok;
-    int64_t fast_flags_match5_vf;
-    bool is_descriptor_fast3_fok_a;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
     int64_t fast_flags_match6_vf;
-    bool is_descriptor_fast3_fok_d;
-    bool is_descriptor_fast3_exact_md;
+    bool fok;
+    bool rok;
+    bool exact_md;
     goto rop_Call_DescriptorFast_TT_events_pending1_Pending;
     rop_Call_DescriptorFast_TT_Next:
     IR_OUTLINE_DISPATCH();
     rop_Call_DescriptorFast_TT_events_pending1_Pending:
-    ret14 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
+    ret7 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret14 < 0)) {
+    if (Py_UNLIKELY(ret7 < 0)) {
         goto rop_Call_DescriptorFast_TT_PollFailed;
     }
-    if (ret14 == 0) {
+    if (ret7 == 0) {
         goto rop_Call_DescriptorFast_TT_Next;
     }
     IR_REDIRECT();
@@ -25339,34 +30330,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorFast_TT);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_method_descr7_is_object;
-            PyObject * exact_method_descr7_o;
-            PyTypeObject * exact_method_descr7_type;
-            PyTypeObject * exact_method_descr7_of;
-            bool exact_method_descr7_exact;
-            PyMethodDescrObject * is_descriptor_fast3_md;
-            PyMethodDef * is_descriptor_fast3_ml;
-            int32_t is_descriptor_fast3_raw;
-            int64_t is_descriptor_fast3_raw64;
-            int64_t is_descriptor_fast3_mask;
-            int64_t is_descriptor_fast3_flags;
-            PyTypeObject * is_descriptor_fast3_d_type;
-            size_t is_descriptor_fast3_total;
-            bool is_descriptor_fast3_nonempty;
-            bool is_descriptor_fast3_has_self;
-            PyValueBorrow is_descriptor_fast3_self_m;
-            bool is_descriptor_fast3_present;
-            PyValueBorrow is_descriptor_fast3_r1;
-            PyValueBorrow arg1;
-            int64_t arg2;
-            PyTypeObject * arg3;
-            size_t arg4;
-            size_t is_descriptor_fast3_arg_n_d;
+            bool exact_method_descr8_is_object;
+            PyObject * exact_method_descr8_o;
+            PyTypeObject * exact_method_descr8_type;
+            PyTypeObject * exact_method_descr8_of;
+            bool exact_method_descr8_exact;
+            PyMethodDescrObject * md;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            PyTypeObject * d_type;
+            size_t total;
+            bool nonempty;
+            bool has_self;
+            PyValueBorrow self_m;
+            bool present;
+            PyValueBorrow r1;
+            size_t arg_n;
             bool fast_flags_match6_is0;
             int64_t fast_flags_match6_mask0;
             int64_t fast_flags_match6_noargs;
@@ -25378,130 +30365,141 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             int64_t fast_flags_match6_d2;
             int64_t fast_flags_match6_p;
             bool fast_flags_match6_ok;
-            PyValueBorrow arg5;
-            PyTypeObject * arg6;
-            bool receiver_is_type4_is_obj;
-            PyObject * receiver_is_type4_ro;
-            PyTypeObject * receiver_is_type4_rtp;
-            bool receiver_is_type4_same;
-            bool recursion_clear;
-            PyValueBorrow fn_call_descriptor_values;
-            PyValue ret7;
+            bool receiver_is_type7_is_obj;
+            PyObject * receiver_is_type7_ro;
+            PyTypeObject * receiver_is_type7_rtp;
+            bool receiver_is_type7_same;
+            bool rc;
+            int64_t mv_bit;
+            int64_t is_mv_bits;
+            bool is_mv;
+            PyValueBorrow self_mb;
+            void * invoke_c_value5_meth;
+            bool invoke_c_value5_is0;
+            PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool polls2_polls;
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
-            PyValueBorrow is_descriptor_fast3_r0;
-            PyValueBorrow arg8;
-            int64_t arg9;
-            PyTypeObject * arg10;
-            size_t arg11;
-            bool is_descriptor_fast3_has_recv;
-            size_t is_descriptor_fast3_arg_n_a;
-            bool fast_flags_match5_is0;
-            int64_t fast_flags_match5_mask0;
-            int64_t fast_flags_match5_noargs;
-            int64_t fast_flags_match5_keep0;
-            int64_t fast_flags_match5_vf0;
-            int64_t fast_flags_match5_fc;
-            int64_t fast_flags_match5_mv;
-            int64_t fast_flags_match5_d1;
-            int64_t fast_flags_match5_d2;
-            int64_t fast_flags_match5_p;
-            bool fast_flags_match5_ok;
-            PyValueBorrow is_descriptor_fast3_r2;
-            PyValueBorrow arg12;
-            PyTypeObject * arg13;
-            bool fast_flags_match5_is1;
-            int64_t fast_flags_match5_mask1;
-            int64_t fast_flags_match5_metho;
-            int64_t fast_flags_match5_keep1;
-            int64_t fast_flags_match5_vf1;
-            bool fast_flags_match6_is1;
-            int64_t fast_flags_match6_mask1;
-            int64_t fast_flags_match6_metho;
-            int64_t fast_flags_match6_keep1;
-            int64_t fast_flags_match6_vf1;
+            PyValueBorrow r0;
+            bool has_recv;
+            size_t arg_n_a;
+            bool fast_flags_match3_is0;
+            int64_t fast_flags_match3_mask0;
+            int64_t fast_flags_match3_noargs;
+            int64_t fast_flags_match3_keep0;
+            int64_t fast_flags_match3_vf0;
+            int64_t fast_flags_match3_fc;
+            int64_t fast_flags_match3_mv;
+            int64_t fast_flags_match3_d1;
+            int64_t fast_flags_match3_d2;
+            int64_t fast_flags_match3_p;
+            bool fast_flags_match3_ok;
+            PyValueBorrow r2;
+            bool receiver_is_type4_is_obj;
+            PyObject * receiver_is_type4_ro;
+            PyTypeObject * receiver_is_type4_rtp;
+            bool receiver_is_type4_same;
+            bool rc_a;
+            PyValueBorrow fn_fb;
+            PyValue ret2;
+            bool fast_flags_match3_is1;
+            int64_t fast_flags_match3_mask1;
+            int64_t fast_flags_match3_metho;
+            int64_t fast_flags_match3_keep1;
+            int64_t fast_flags_match3_vf1;
             bool receiver_is_type4_is_int;
             PyTypeObject * receiver_is_type4_int_tp;
             bool receiver_is_type4_same_int;
             bool receiver_is_type4_is_flt;
             PyTypeObject * receiver_is_type4_flt_tp;
             bool receiver_is_type4_same_flt;
-            int ret14;
+            bool fast_flags_match6_is1;
+            int64_t fast_flags_match6_mask1;
+            int64_t fast_flags_match6_metho;
+            int64_t fast_flags_match6_keep1;
+            int64_t fast_flags_match6_vf1;
+            bool receiver_is_type7_is_int;
+            PyTypeObject * receiver_is_type7_int_tp;
+            bool receiver_is_type7_same_int;
+            bool receiver_is_type7_is_flt;
+            PyTypeObject * receiver_is_type7_flt_tp;
+            bool receiver_is_type7_same_flt;
+            PyValueBorrow invoke_c_value5_a0;
+            bool invoke_c_value5_is1;
+            PyValue ret3;
+            size_t invoke_c_value5_i1;
+            PyValueBorrow invoke_c_value5_a1;
+            bool invoke_c_value5_is2;
+            PyValue ret4;
+            size_t invoke_c_value5_i2;
+            PyValueBorrow invoke_c_value5_a2;
+            bool invoke_c_value5_is3;
+            PyValue ret5;
+            bool invoke_c_value5_is4;
+            size_t invoke_c_value5_i3;
+            PyValueBorrow invoke_c_value5_a3;
+            PyValue ret6;
+            int ret7;
+            PyValueBorrow recv;
             PyValue z;
             bool polls;
-            PyValueBorrow is_descriptor_fast3_recv_d;
-            int64_t is_descriptor_fast3_flags_d;
-            PyTypeObject * is_descriptor_fast3_want_d;
-            size_t is_descriptor_fast3_tot_d;
-            PyValueBorrow is_descriptor_fast3_recv;
-            PyTypeObject * is_descriptor_fast3_want_tp;
-            bool descriptor_fast;
-            bool is_descriptor_fast3_rok;
-            int64_t fast_flags_match5_vf;
-            bool is_descriptor_fast3_fok_a;
+            int64_t fast_flags_match3_vf;
+            bool fok_a;
+            bool rok_a;
+            PyValue invoke_c_value5_z;
             int64_t fast_flags_match6_vf;
-            bool is_descriptor_fast3_fok_d;
-            bool is_descriptor_fast3_exact_md;
+            bool fok;
+            bool rok;
+            bool exact_md;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_method_descr7_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_method_descr7_is_object) {
-                goto rop_Call_DescriptorFast_TT_exact_method_descr7_Object;
+            exact_method_descr8_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_method_descr8_is_object) {
+                goto rop_Call_DescriptorFast_TT_exact_method_descr8_Object;
             }
-            goto rop_Call_DescriptorFast_TT_exact_method_descr7_No;
-            rop_Call_DescriptorFast_TT_exact_method_descr7_Object:
-            exact_method_descr7_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_method_descr7_type = ((PyObject *)(exact_method_descr7_o))->ob_type;
-            exact_method_descr7_of = (&PyMethodDescr_Type);
-            exact_method_descr7_exact = (exact_method_descr7_type == exact_method_descr7_of);
-            is_descriptor_fast3_exact_md = exact_method_descr7_exact;
-            rop_Call_DescriptorFast_TT_exact_method_descr7_rest:
-            if (is_descriptor_fast3_exact_md) {
-                goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_MethodDescr;
+            goto rop_Call_DescriptorFast_TT_exact_method_descr8_No;
+            rop_Call_DescriptorFast_TT_exact_method_descr8_Object:
+            exact_method_descr8_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_method_descr8_type = ((PyObject *)(exact_method_descr8_o))->ob_type;
+            exact_method_descr8_of = (&PyMethodDescr_Type);
+            exact_method_descr8_exact = (exact_method_descr8_type == exact_method_descr8_of);
+            exact_md = exact_method_descr8_exact;
+            rop_Call_DescriptorFast_TT_exact_method_descr8_rest:
+            if (Py_UNLIKELY(!(exact_md))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_MethodDescr:
-            is_descriptor_fast3_md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_descriptor_fast3_ml = ((PyMethodDescrObject *)(is_descriptor_fast3_md))->d_method;
-            is_descriptor_fast3_raw = ((PyMethodDef *)(is_descriptor_fast3_ml))->ml_flags;
-            is_descriptor_fast3_raw64 = ((int64_t)((uint64_t)(is_descriptor_fast3_raw) + (uint64_t)(0)));
-            is_descriptor_fast3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_descriptor_fast3_flags = ((int64_t)(is_descriptor_fast3_raw64) & (int64_t)(is_descriptor_fast3_mask));
-            is_descriptor_fast3_d_type = ((PyMethodDescrObject *)(is_descriptor_fast3_md))->d_common.d_type;
-            is_descriptor_fast3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_descriptor_fast3_nonempty = (is_descriptor_fast3_total != 0);
-            if (is_descriptor_fast3_nonempty) {
-                goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_NonEmpty;
+            md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyMethodDescrObject *)(md))->d_method;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            d_type = ((PyMethodDescrObject *)(md))->d_common.d_type;
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            nonempty = (total != 0);
+            if (Py_UNLIKELY(!(nonempty))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_NonEmpty:
-            is_descriptor_fast3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_descriptor_fast3_has_self) {
-                goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_HasSelf;
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_DescriptorFast_TT_HasSelf;
             }
-            goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_NoSelf;
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_HasSelf:
-            is_descriptor_fast3_self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_descriptor_fast3_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_descriptor_fast3_self_m));
-            if (Py_UNLIKELY(!(is_descriptor_fast3_present))) {
-                goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent;
+            goto rop_Call_DescriptorFast_TT_NoSelf;
+            rop_Call_DescriptorFast_TT_HasSelf:
+            IR_PUBLISH_IP();
+            self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+            if (Py_UNLIKELY(!(present))) {
+                goto rop_Call_DescriptorFast_TT_SelfAbsent;
             }
-            is_descriptor_fast3_r1 = is_descriptor_fast3_self_m;
-            arg1 = is_descriptor_fast3_r1;
-            arg2 = is_descriptor_fast3_flags;
-            arg3 = is_descriptor_fast3_d_type;
-            arg4 = is_descriptor_fast3_total;
-            is_descriptor_fast3_recv_d = arg1;
-            is_descriptor_fast3_flags_d = arg2;
-            is_descriptor_fast3_want_d = arg3;
-            is_descriptor_fast3_tot_d = arg4;
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_Direct:
-            is_descriptor_fast3_arg_n_d = ((size_t)(is_descriptor_fast3_tot_d) - (size_t)(1));
-            fast_flags_match6_is0 = (is_descriptor_fast3_arg_n_d == 0);
+            r1 = self_m;
+            recv = r1;
+            rop_Call_DescriptorFast_TT_Direct:
+            arg_n = ((size_t)(total) - (size_t)(1));
+            fast_flags_match6_is0 = (arg_n == 0);
             if (fast_flags_match6_is0) {
                 goto rop_Call_DescriptorFast_TT_fast_flags_match6_Zero;
             }
@@ -25510,49 +30508,56 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             fast_flags_match6_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match6_noargs = ((int64_t)(METH_NOARGS));
             fast_flags_match6_keep0 = ((int64_t)(fast_flags_match6_mask0) ^ (int64_t)(fast_flags_match6_noargs));
-            fast_flags_match6_vf0 = ((int64_t)(is_descriptor_fast3_flags_d) & (int64_t)(fast_flags_match6_keep0));
+            fast_flags_match6_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep0));
             fast_flags_match6_vf = fast_flags_match6_vf0;
             rop_Call_DescriptorFast_TT_fast_flags_match6_Done:
             fast_flags_match6_fc = ((int64_t)(METH_FASTCALL));
             fast_flags_match6_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match6_d1 = ((int64_t)(is_descriptor_fast3_flags_d) ^ (int64_t)(fast_flags_match6_fc));
+            fast_flags_match6_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match6_fc));
             fast_flags_match6_d2 = ((int64_t)(fast_flags_match6_vf) ^ (int64_t)(fast_flags_match6_mv));
             fast_flags_match6_p = ((int64_t)((uint64_t)(fast_flags_match6_d1) * (uint64_t)(fast_flags_match6_d2)));
             fast_flags_match6_ok = (fast_flags_match6_p == 0);
-            is_descriptor_fast3_fok_d = fast_flags_match6_ok;
-            if (is_descriptor_fast3_fok_d) {
-                arg5 = is_descriptor_fast3_recv_d;
-                arg6 = is_descriptor_fast3_want_d;
-                is_descriptor_fast3_recv = arg5;
-                is_descriptor_fast3_want_tp = arg6;
-                goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_CheckRecv;
-            }
-            goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_CheckRecv:
-            receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_fast3_recv));
-            if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
-                goto rop_Call_DescriptorFast_TT_receiver_is_type4_Inline;
-            }
-            receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_fast3_recv));
-            receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-            receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_fast3_want_tp);
-            is_descriptor_fast3_rok = receiver_is_type4_same;
-            descriptor_fast = is_descriptor_fast3_rok;
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_rest:
-            if (Py_UNLIKELY(!(descriptor_fast))) {
+            fok = fast_flags_match6_ok;
+            if (Py_UNLIKELY(!(fok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-            if (Py_UNLIKELY(!(recursion_clear))) {
+            receiver_is_type7_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(recv));
+            if (Py_UNLIKELY(!(receiver_is_type7_is_obj))) {
+                goto rop_Call_DescriptorFast_TT_receiver_is_type7_Inline;
+            }
+            receiver_is_type7_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(recv));
+            receiver_is_type7_rtp = ((PyObject *)(receiver_is_type7_ro))->ob_type;
+            receiver_is_type7_same = (receiver_is_type7_rtp == d_type);
+            rok = receiver_is_type7_same;
+            if (Py_UNLIKELY(!(rok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
+            rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit = ((int64_t)(METH_VALUE));
+            is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+            is_mv = (is_mv_bits != 0);
+            if (Py_UNLIKELY(!(is_mv))) {
+                goto rop_Call_DescriptorFast_TT_Fallback;
+            }
+            self_mb = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.MaybeBorrow", _PyRop_MaybeBorrow(recv));
+            invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value5_is0 = (arg_n == 0);
+            if (invoke_c_value5_is0) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_N0;
+            }
+            goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ge1;
+            rop_Call_DescriptorFast_TT_invoke_c_value5_N0:
+            ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self_mb));
             ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-                goto rop_Call_DescriptorFast_TT_Failed;
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_Err;
             }
-            z = ret7;
+            invoke_c_value5_z = ret1;
+            rop_Call_DescriptorFast_TT_invoke_c_value5_Ok:
+            z = invoke_c_value5_z;
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
@@ -25599,32 +30604,25 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             }
             rop_Call_DescriptorFast_TT_Next:
             DISPATCH();
-            rop_Call_DescriptorFast_TT_exact_method_descr7_No:
-            is_descriptor_fast3_exact_md = false;
-            goto rop_Call_DescriptorFast_TT_exact_method_descr7_rest;
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_NoSelf:
-            is_descriptor_fast3_r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
-            arg8 = is_descriptor_fast3_r0;
-            arg9 = is_descriptor_fast3_flags;
-            arg10 = is_descriptor_fast3_d_type;
-            arg11 = is_descriptor_fast3_total;
-            is_descriptor_fast3_recv_d = arg8;
-            is_descriptor_fast3_flags_d = arg9;
-            is_descriptor_fast3_want_d = arg10;
-            is_descriptor_fast3_tot_d = arg11;
-            goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_Direct;
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent:
-            { rop_in_Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent);
-              ir_in->is_descriptor_fast3_flags = is_descriptor_fast3_flags;
-              ir_in->is_descriptor_fast3_d_type = is_descriptor_fast3_d_type;
-              ir_in->is_descriptor_fast3_total = is_descriptor_fast3_total;
+            rop_Call_DescriptorFast_TT_exact_method_descr8_No:
+            exact_md = false;
+            goto rop_Call_DescriptorFast_TT_exact_method_descr8_rest;
+            rop_Call_DescriptorFast_TT_NoSelf:
+            IR_PUBLISH_IP();
+            r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            recv = r0;
+            goto rop_Call_DescriptorFast_TT_Direct;
+            rop_Call_DescriptorFast_TT_SelfAbsent:
+            { rop_in_Cold_Call_DescriptorFast_TT_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_SelfAbsent);
+              ir_in->flags = flags;
+              ir_in->d_type = d_type;
+              ir_in->total = total;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_is_descriptor_fast3_SelfAbsent);
-            rop_Call_DescriptorFast_TT_is_descriptor_fast3_No:
-            descriptor_fast = false;
-            goto rop_Call_DescriptorFast_TT_is_descriptor_fast3_rest;
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_SelfAbsent);
+            rop_Call_DescriptorFast_TT_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_Fallback);
             rop_Call_DescriptorFast_TT_fast_flags_match6_NotZero:
-            fast_flags_match6_is1 = (is_descriptor_fast3_arg_n_d == 1);
+            fast_flags_match6_is1 = (arg_n == 1);
             if (fast_flags_match6_is1) {
                 goto rop_Call_DescriptorFast_TT_fast_flags_match6_One;
             }
@@ -25633,41 +30631,113 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             fast_flags_match6_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match6_metho = ((int64_t)(METH_O));
             fast_flags_match6_keep1 = ((int64_t)(fast_flags_match6_mask1) ^ (int64_t)(fast_flags_match6_metho));
-            fast_flags_match6_vf1 = ((int64_t)(is_descriptor_fast3_flags_d) & (int64_t)(fast_flags_match6_keep1));
+            fast_flags_match6_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep1));
             fast_flags_match6_vf = fast_flags_match6_vf1;
             goto rop_Call_DescriptorFast_TT_fast_flags_match6_Done;
             rop_Call_DescriptorFast_TT_fast_flags_match6_Many:
-            fast_flags_match6_vf = is_descriptor_fast3_flags_d;
+            fast_flags_match6_vf = flags;
             goto rop_Call_DescriptorFast_TT_fast_flags_match6_Done;
-            rop_Call_DescriptorFast_TT_receiver_is_type4_Inline:
-            { rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline);
-              ir_in->is_descriptor_fast3_recv = is_descriptor_fast3_recv;
-              ir_in->is_descriptor_fast3_want_tp = is_descriptor_fast3_want_tp;
+            rop_Call_DescriptorFast_TT_receiver_is_type7_Inline:
+            { rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline);
+              ir_in->ml = ml;
+              ir_in->flags = flags;
+              ir_in->d_type = d_type;
+              ir_in->arg_n = arg_n;
+              ir_in->recv = recv;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_receiver_is_type4_Inline);
-            rop_Call_DescriptorFast_TT_Failed:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline);
+            rop_Call_DescriptorFast_TT_invoke_c_value5_Ge1:
+            invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            invoke_c_value5_is1 = (arg_n == 1);
+            if (invoke_c_value5_is1) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_N1;
+            }
+            goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ge2;
+            rop_Call_DescriptorFast_TT_invoke_c_value5_N1:
+            ret3 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self_mb, invoke_c_value5_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret3)) {
+                invoke_c_value5_z = ret3;
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ok;
+            }
+            rop_Call_DescriptorFast_TT_invoke_c_value5_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+            rop_Call_DescriptorFast_TT_invoke_c_value5_Ge2:
+            invoke_c_value5_i1 = ((size_t)(1) + (size_t)(1));
+            invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+            invoke_c_value5_is2 = (arg_n == 2);
+            if (invoke_c_value5_is2) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_N2;
+            }
+            goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ge3;
+            rop_Call_DescriptorFast_TT_invoke_c_value5_N2:
+            ret4 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret4;
+            goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_TT_invoke_c_value5_Ge3:
+            invoke_c_value5_i2 = ((size_t)(1) + (size_t)(2));
+            invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+            invoke_c_value5_is3 = (arg_n == 3);
+            if (invoke_c_value5_is3) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_N3;
+            }
+            goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ge4;
+            rop_Call_DescriptorFast_TT_invoke_c_value5_N3:
+            ret5 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret5;
+            goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_TT_invoke_c_value5_Ge4:
+            invoke_c_value5_is4 = (arg_n == 4);
+            if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_Fallback;
+            }
+            invoke_c_value5_i3 = ((size_t)(1) + (size_t)(3));
+            invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+            ret6 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+                goto rop_Call_DescriptorFast_TT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret6;
+            goto rop_Call_DescriptorFast_TT_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_TT_invoke_c_value5_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_invoke_c_value5_Fallback);
             rop_Call_DescriptorFast_TT_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-} rop_in_Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent);
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+} rop_in_Cold_Call_DescriptorFast_LT_SelfAbsent;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_LT_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_SelfAbsent);
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_Fallback);
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-} rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline);
+    PyMethodDef * ml;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t arg_n;
+    PyValueBorrow recv;
+} rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline);
 
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent) {
-    // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value5_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_SelfAbsent) {
+    // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -25675,29 +30745,25 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_method_descr7_is_object;
-    PyObject * exact_method_descr7_o;
-    PyTypeObject * exact_method_descr7_type;
-    PyTypeObject * exact_method_descr7_of;
-    bool exact_method_descr7_exact;
-    PyMethodDescrObject * is_descriptor_fast3_md;
-    PyMethodDef * is_descriptor_fast3_ml;
-    int32_t is_descriptor_fast3_raw;
-    int64_t is_descriptor_fast3_raw64;
-    int64_t is_descriptor_fast3_mask;
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-    bool is_descriptor_fast3_nonempty;
-    bool is_descriptor_fast3_has_self;
-    PyValueBorrow is_descriptor_fast3_self_m;
-    bool is_descriptor_fast3_present;
-    PyValueBorrow is_descriptor_fast3_r1;
-    PyValueBorrow arg1;
-    int64_t arg2;
-    PyTypeObject * arg3;
-    size_t arg4;
-    size_t is_descriptor_fast3_arg_n_d;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
     bool fast_flags_match6_is0;
     int64_t fast_flags_match6_mask0;
     int64_t fast_flags_match6_noargs;
@@ -25709,15 +30775,18 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent) {
     int64_t fast_flags_match6_d2;
     int64_t fast_flags_match6_p;
     bool fast_flags_match6_ok;
-    PyValueBorrow arg5;
-    PyTypeObject * arg6;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret7;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -25725,412 +30794,803 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast3_r0;
-    PyValueBorrow arg8;
-    int64_t arg9;
-    PyTypeObject * arg10;
-    size_t arg11;
-    bool is_descriptor_fast3_has_recv;
-    size_t is_descriptor_fast3_arg_n_a;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    PyValueBorrow is_descriptor_fast3_r2;
-    PyValueBorrow arg12;
-    PyTypeObject * arg13;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    bool fast_flags_match6_is1;
-    int64_t fast_flags_match6_mask1;
-    int64_t fast_flags_match6_metho;
-    int64_t fast_flags_match6_keep1;
-    int64_t fast_flags_match6_vf1;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
     bool receiver_is_type4_is_int;
     PyTypeObject * receiver_is_type4_int_tp;
     bool receiver_is_type4_same_int;
     bool receiver_is_type4_is_flt;
     PyTypeObject * receiver_is_type4_flt_tp;
     bool receiver_is_type4_same_flt;
-    int ret14;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_fast3_recv_d;
-    int64_t is_descriptor_fast3_flags_d;
-    PyTypeObject * is_descriptor_fast3_want_d;
-    size_t is_descriptor_fast3_tot_d;
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-    bool descriptor_fast;
-    bool is_descriptor_fast3_rok;
-    int64_t fast_flags_match5_vf;
-    bool is_descriptor_fast3_fok_a;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
     int64_t fast_flags_match6_vf;
-    bool is_descriptor_fast3_fok_d;
-    bool is_descriptor_fast3_exact_md;
-    { const rop_in_Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent);
-      is_descriptor_fast3_flags = ir_in->is_descriptor_fast3_flags;
-      is_descriptor_fast3_d_type = ir_in->is_descriptor_fast3_d_type;
-      is_descriptor_fast3_total = ir_in->is_descriptor_fast3_total;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    { const rop_in_Cold_Call_DescriptorFast_LT_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_SelfAbsent);
+      flags = ir_in->flags;
+      d_type = ir_in->d_type;
+      total = ir_in->total;
     }
-    goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent;
-    rop_Call_DescriptorFast_LT_is_descriptor_fast3_CheckRecv:
-    receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_fast3_recv));
+    goto rop_Call_DescriptorFast_LT_SelfAbsent;
+    rop_Call_DescriptorFast_LT_SelfAbsent:
+    has_recv = ((uint64_t)(1) < (uint64_t)(total));
+    if (Py_UNLIKELY(!(has_recv))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    arg_n_a = ((size_t)(total) - (size_t)(2));
+    fast_flags_match3_is0 = (arg_n_a == 0);
+    if (fast_flags_match3_is0) {
+        goto rop_Call_DescriptorFast_LT_fast_flags_match3_Zero;
+    }
+    goto rop_Call_DescriptorFast_LT_fast_flags_match3_NotZero;
+    rop_Call_DescriptorFast_LT_fast_flags_match3_Zero:
+    fast_flags_match3_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+    fast_flags_match3_noargs = ((int64_t)(METH_NOARGS));
+    fast_flags_match3_keep0 = ((int64_t)(fast_flags_match3_mask0) ^ (int64_t)(fast_flags_match3_noargs));
+    fast_flags_match3_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match3_keep0));
+    fast_flags_match3_vf = fast_flags_match3_vf0;
+    rop_Call_DescriptorFast_LT_fast_flags_match3_Done:
+    fast_flags_match3_fc = ((int64_t)(METH_FASTCALL));
+    fast_flags_match3_mv = ((int64_t)(METH_VALUE));
+    fast_flags_match3_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match3_fc));
+    fast_flags_match3_d2 = ((int64_t)(fast_flags_match3_vf) ^ (int64_t)(fast_flags_match3_mv));
+    fast_flags_match3_p = ((int64_t)((uint64_t)(fast_flags_match3_d1) * (uint64_t)(fast_flags_match3_d2)));
+    fast_flags_match3_ok = (fast_flags_match3_p == 0);
+    fok_a = fast_flags_match3_ok;
+    if (Py_UNLIKELY(!(fok_a))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(r2));
     if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
         goto rop_Call_DescriptorFast_LT_receiver_is_type4_Inline;
     }
-    receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_fast3_recv));
+    receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(r2));
     receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-    receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same;
-    descriptor_fast = is_descriptor_fast3_rok;
-    rop_Call_DescriptorFast_LT_is_descriptor_fast3_rest:
-    if (Py_UNLIKELY(!(descriptor_fast))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-        goto rop_Call_DescriptorFast_LT_Failed;
-    }
-    z = ret7;
-    own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    old_dst = IR_HOME_LOAD(home_dst, A, 0);
-    IR_HOME_WRITE(home_dst, A, 0, z);
-    _PyValue_CheckHome(*home_dst);
-    switch (_PyIR_CallSlotOperands(ir_word)) {
-        case 0:
-            break;
-        case 1:
-            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
-                _PyRop_SpendArgs1(frame, this_instr, home_dst);
-            }
-            break;
-        case 2:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
-                _PyRop_SpendArgs2(frame, this_instr, home_dst);
-            }
-            break;
-        case 3:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
-                _PyRop_SpendArgs3(frame, this_instr, home_dst);
-            }
-            break;
-        case 4:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
-                _PyRop_SpendArgs4(frame, this_instr, home_dst);
-            }
-            break;
-        default:
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
-    }
-    _PyValue_XCloseDraining(own_fn);
-    _PyValue_XCloseDraining(old_dst);
-    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
-    polls = polls2_polls;
-    if (polls) {
-        goto rop_Call_DescriptorFast_LT_Poll;
-    }
-    goto rop_Call_DescriptorFast_LT_Next;
-    rop_Call_DescriptorFast_LT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
-    events_pending1_any = (events_pending1_events != 0);
-    if (Py_UNLIKELY(events_pending1_any)) {
-        goto rop_Call_DescriptorFast_LT_events_pending1_Pending;
-    }
-    rop_Call_DescriptorFast_LT_Next:
-    IR_OUTLINE_DISPATCH();
-    rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent:
-    is_descriptor_fast3_has_recv = ((uint64_t)(1) < (uint64_t)(is_descriptor_fast3_total));
-    if (is_descriptor_fast3_has_recv) {
-        goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsentCheck;
-    }
-    rop_Call_DescriptorFast_LT_is_descriptor_fast3_No:
-    descriptor_fast = false;
-    goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_rest;
-    rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsentCheck:
-    is_descriptor_fast3_arg_n_a = ((size_t)(is_descriptor_fast3_total) - (size_t)(2));
-    fast_flags_match5_is0 = (is_descriptor_fast3_arg_n_a == 0);
-    if (fast_flags_match5_is0) {
-        goto rop_Call_DescriptorFast_LT_fast_flags_match5_Zero;
-    }
-    goto rop_Call_DescriptorFast_LT_fast_flags_match5_NotZero;
-    rop_Call_DescriptorFast_LT_fast_flags_match5_Zero:
-    fast_flags_match5_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match5_noargs = ((int64_t)(METH_NOARGS));
-    fast_flags_match5_keep0 = ((int64_t)(fast_flags_match5_mask0) ^ (int64_t)(fast_flags_match5_noargs));
-    fast_flags_match5_vf0 = ((int64_t)(is_descriptor_fast3_flags) & (int64_t)(fast_flags_match5_keep0));
-    fast_flags_match5_vf = fast_flags_match5_vf0;
-    rop_Call_DescriptorFast_LT_fast_flags_match5_Done:
-    fast_flags_match5_fc = ((int64_t)(METH_FASTCALL));
-    fast_flags_match5_mv = ((int64_t)(METH_VALUE));
-    fast_flags_match5_d1 = ((int64_t)(is_descriptor_fast3_flags) ^ (int64_t)(fast_flags_match5_fc));
-    fast_flags_match5_d2 = ((int64_t)(fast_flags_match5_vf) ^ (int64_t)(fast_flags_match5_mv));
-    fast_flags_match5_p = ((int64_t)((uint64_t)(fast_flags_match5_d1) * (uint64_t)(fast_flags_match5_d2)));
-    fast_flags_match5_ok = (fast_flags_match5_p == 0);
-    is_descriptor_fast3_fok_a = fast_flags_match5_ok;
-    if (is_descriptor_fast3_fok_a) {
-        goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsentRecv;
-    }
-    goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_No;
-    rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsentRecv:
-    is_descriptor_fast3_r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
-    arg12 = is_descriptor_fast3_r2;
-    arg13 = is_descriptor_fast3_d_type;
-    is_descriptor_fast3_recv = arg12;
-    is_descriptor_fast3_want_tp = arg13;
-    goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_CheckRecv;
-    rop_Call_DescriptorFast_LT_fast_flags_match5_NotZero:
-    fast_flags_match5_is1 = (is_descriptor_fast3_arg_n_a == 1);
-    if (fast_flags_match5_is1) {
-        goto rop_Call_DescriptorFast_LT_fast_flags_match5_One;
-    }
-    goto rop_Call_DescriptorFast_LT_fast_flags_match5_Many;
-    rop_Call_DescriptorFast_LT_fast_flags_match5_One:
-    fast_flags_match5_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match5_metho = ((int64_t)(METH_O));
-    fast_flags_match5_keep1 = ((int64_t)(fast_flags_match5_mask1) ^ (int64_t)(fast_flags_match5_metho));
-    fast_flags_match5_vf1 = ((int64_t)(is_descriptor_fast3_flags) & (int64_t)(fast_flags_match5_keep1));
-    fast_flags_match5_vf = fast_flags_match5_vf1;
-    goto rop_Call_DescriptorFast_LT_fast_flags_match5_Done;
-    rop_Call_DescriptorFast_LT_fast_flags_match5_Many:
-    fast_flags_match5_vf = is_descriptor_fast3_flags;
-    goto rop_Call_DescriptorFast_LT_fast_flags_match5_Done;
-    rop_Call_DescriptorFast_LT_receiver_is_type4_Inline:
-    { rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline);
-      ir_in->is_descriptor_fast3_recv = is_descriptor_fast3_recv;
-      ir_in->is_descriptor_fast3_want_tp = is_descriptor_fast3_want_tp;
-    }
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline);
-    rop_Call_DescriptorFast_LT_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
-    rop_Call_DescriptorFast_LT_events_pending1_Pending:
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
-}
-
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline) {
-    // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_receiver_is_type4_Inline
-    int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
-    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow fn_v;
-    bool exact_method_descr7_is_object;
-    PyObject * exact_method_descr7_o;
-    PyTypeObject * exact_method_descr7_type;
-    PyTypeObject * exact_method_descr7_of;
-    bool exact_method_descr7_exact;
-    PyMethodDescrObject * is_descriptor_fast3_md;
-    PyMethodDef * is_descriptor_fast3_ml;
-    int32_t is_descriptor_fast3_raw;
-    int64_t is_descriptor_fast3_raw64;
-    int64_t is_descriptor_fast3_mask;
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-    bool is_descriptor_fast3_nonempty;
-    bool is_descriptor_fast3_has_self;
-    PyValueBorrow is_descriptor_fast3_self_m;
-    bool is_descriptor_fast3_present;
-    PyValueBorrow is_descriptor_fast3_r1;
-    PyValueBorrow arg1;
-    int64_t arg2;
-    PyTypeObject * arg3;
-    size_t arg4;
-    size_t is_descriptor_fast3_arg_n_d;
-    bool fast_flags_match6_is0;
-    int64_t fast_flags_match6_mask0;
-    int64_t fast_flags_match6_noargs;
-    int64_t fast_flags_match6_keep0;
-    int64_t fast_flags_match6_vf0;
-    int64_t fast_flags_match6_fc;
-    int64_t fast_flags_match6_mv;
-    int64_t fast_flags_match6_d1;
-    int64_t fast_flags_match6_d2;
-    int64_t fast_flags_match6_p;
-    bool fast_flags_match6_ok;
-    PyValueBorrow arg5;
-    PyTypeObject * arg6;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret7;
-    PyValue own_fn = PyValue_NULL;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    bool polls2_polls;
-    uint64_t events_pending1_breaker;
-    uint64_t events_pending1_events;
-    bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast3_r0;
-    PyValueBorrow arg8;
-    int64_t arg9;
-    PyTypeObject * arg10;
-    size_t arg11;
-    bool is_descriptor_fast3_has_recv;
-    size_t is_descriptor_fast3_arg_n_a;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    PyValueBorrow is_descriptor_fast3_r2;
-    PyValueBorrow arg12;
-    PyTypeObject * arg13;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    bool fast_flags_match6_is1;
-    int64_t fast_flags_match6_mask1;
-    int64_t fast_flags_match6_metho;
-    int64_t fast_flags_match6_keep1;
-    int64_t fast_flags_match6_vf1;
-    bool receiver_is_type4_is_int;
-    PyTypeObject * receiver_is_type4_int_tp;
-    bool receiver_is_type4_same_int;
-    bool receiver_is_type4_is_flt;
-    PyTypeObject * receiver_is_type4_flt_tp;
-    bool receiver_is_type4_same_flt;
-    int ret14;
-    PyValue z;
-    bool polls;
-    PyValueBorrow is_descriptor_fast3_recv_d;
-    int64_t is_descriptor_fast3_flags_d;
-    PyTypeObject * is_descriptor_fast3_want_d;
-    size_t is_descriptor_fast3_tot_d;
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-    bool descriptor_fast;
-    bool is_descriptor_fast3_rok;
-    int64_t fast_flags_match5_vf;
-    bool is_descriptor_fast3_fok_a;
-    int64_t fast_flags_match6_vf;
-    bool is_descriptor_fast3_fok_d;
-    bool is_descriptor_fast3_exact_md;
-    { const rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline);
-      is_descriptor_fast3_recv = ir_in->is_descriptor_fast3_recv;
-      is_descriptor_fast3_want_tp = ir_in->is_descriptor_fast3_want_tp;
-    }
-    goto rop_Call_DescriptorFast_LT_receiver_is_type4_Inline;
+    receiver_is_type4_same = (receiver_is_type4_rtp == d_type);
+    rok_a = receiver_is_type4_same;
     rop_Call_DescriptorFast_LT_receiver_is_type4_rest:
-    descriptor_fast = is_descriptor_fast3_rok;
-    if (Py_UNLIKELY(!(descriptor_fast))) {
+    if (Py_UNLIKELY(!(rok_a))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
+    rc_a = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+    if (Py_UNLIKELY(!(rc_a))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-        goto rop_Call_DescriptorFast_LT_Failed;
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_Fallback);
+    rop_Call_DescriptorFast_LT_fast_flags_match3_NotZero:
+    fast_flags_match3_is1 = (arg_n_a == 1);
+    if (fast_flags_match3_is1) {
+        goto rop_Call_DescriptorFast_LT_fast_flags_match3_One;
     }
-    z = ret7;
-    own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    old_dst = IR_HOME_LOAD(home_dst, A, 0);
-    IR_HOME_WRITE(home_dst, A, 0, z);
-    _PyValue_CheckHome(*home_dst);
-    switch (_PyIR_CallSlotOperands(ir_word)) {
-        case 0:
-            break;
-        case 1:
-            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
-                _PyRop_SpendArgs1(frame, this_instr, home_dst);
-            }
-            break;
-        case 2:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
-                _PyRop_SpendArgs2(frame, this_instr, home_dst);
-            }
-            break;
-        case 3:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
-                _PyRop_SpendArgs3(frame, this_instr, home_dst);
-            }
-            break;
-        case 4:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
-                _PyRop_SpendArgs4(frame, this_instr, home_dst);
-            }
-            break;
-        default:
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
-    }
-    _PyValue_XCloseDraining(own_fn);
-    _PyValue_XCloseDraining(old_dst);
-    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
-    polls = polls2_polls;
-    if (polls) {
-        goto rop_Call_DescriptorFast_LT_Poll;
-    }
-    goto rop_Call_DescriptorFast_LT_Next;
-    rop_Call_DescriptorFast_LT_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
-    events_pending1_any = (events_pending1_events != 0);
-    if (Py_UNLIKELY(events_pending1_any)) {
-        goto rop_Call_DescriptorFast_LT_events_pending1_Pending;
-    }
-    rop_Call_DescriptorFast_LT_Next:
-    IR_OUTLINE_DISPATCH();
+    goto rop_Call_DescriptorFast_LT_fast_flags_match3_Many;
+    rop_Call_DescriptorFast_LT_fast_flags_match3_One:
+    fast_flags_match3_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
+    fast_flags_match3_metho = ((int64_t)(METH_O));
+    fast_flags_match3_keep1 = ((int64_t)(fast_flags_match3_mask1) ^ (int64_t)(fast_flags_match3_metho));
+    fast_flags_match3_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match3_keep1));
+    fast_flags_match3_vf = fast_flags_match3_vf1;
+    goto rop_Call_DescriptorFast_LT_fast_flags_match3_Done;
+    rop_Call_DescriptorFast_LT_fast_flags_match3_Many:
+    fast_flags_match3_vf = flags;
+    goto rop_Call_DescriptorFast_LT_fast_flags_match3_Done;
     rop_Call_DescriptorFast_LT_receiver_is_type4_Inline:
-    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(is_descriptor_fast3_recv, is_descriptor_fast3_recv));
+    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(r2, r2));
     if (Py_UNLIKELY(!(receiver_is_type4_is_int))) {
         goto rop_Call_DescriptorFast_LT_receiver_is_type4_Float;
     }
     receiver_is_type4_int_tp = (&PyLong_Type);
-    receiver_is_type4_same_int = (receiver_is_type4_int_tp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same_int;
+    receiver_is_type4_same_int = (receiver_is_type4_int_tp == d_type);
+    rok_a = receiver_is_type4_same_int;
     goto rop_Call_DescriptorFast_LT_receiver_is_type4_rest;
     rop_Call_DescriptorFast_LT_receiver_is_type4_Float:
-    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(is_descriptor_fast3_recv, is_descriptor_fast3_recv));
+    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(r2, r2));
     if (receiver_is_type4_is_flt) {
         goto rop_Call_DescriptorFast_LT_receiver_is_type4_FloatHit;
     }
     goto rop_Call_DescriptorFast_LT_receiver_is_type4_No;
     rop_Call_DescriptorFast_LT_receiver_is_type4_FloatHit:
     receiver_is_type4_flt_tp = (&PyFloat_Type);
-    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same_flt;
+    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == d_type);
+    rok_a = receiver_is_type4_same_flt;
     goto rop_Call_DescriptorFast_LT_receiver_is_type4_rest;
     rop_Call_DescriptorFast_LT_receiver_is_type4_No:
-    is_descriptor_fast3_rok = false;
+    rok_a = false;
     goto rop_Call_DescriptorFast_LT_receiver_is_type4_rest;
-    rop_Call_DescriptorFast_LT_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_Fallback) {
+    // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_Fallback
+    int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    goto rop_Call_DescriptorFast_LT_Fallback;
+    rop_Call_DescriptorFast_LT_Result:
+    own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_DescriptorFast_LT_Poll;
+    }
+    goto rop_Call_DescriptorFast_LT_Next;
+    rop_Call_DescriptorFast_LT_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_DescriptorFast_LT_events_pending1_Pending;
+    }
+    rop_Call_DescriptorFast_LT_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_DescriptorFast_LT_Fallback:
+    fn_fb = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret2 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_fb, this_instr));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret2)) {
+        z = ret2;
+        goto rop_Call_DescriptorFast_LT_Result;
+    }
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_DescriptorFast_LT_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline) {
+    // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_receiver_is_type7_Inline
+    int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    { const rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline);
+      ml = ir_in->ml;
+      flags = ir_in->flags;
+      d_type = ir_in->d_type;
+      arg_n = ir_in->arg_n;
+      recv = ir_in->recv;
+    }
+    goto rop_Call_DescriptorFast_LT_receiver_is_type7_Inline;
+    rop_Call_DescriptorFast_LT_receiver_is_type7_rest:
+    if (Py_UNLIKELY(!(rok))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+    if (Py_UNLIKELY(!(rc))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    mv_bit = ((int64_t)(METH_VALUE));
+    is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+    is_mv = (is_mv_bits != 0);
+    if (Py_UNLIKELY(!(is_mv))) {
+        goto rop_Call_DescriptorFast_LT_Fallback;
+    }
+    self_mb = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.MaybeBorrow", _PyRop_MaybeBorrow(recv));
+    invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value5_is0 = (arg_n == 0);
+    if (invoke_c_value5_is0) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_N0;
+    }
+    goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ge1;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_N0:
+    ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self_mb));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret1;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_Ok:
+    z = invoke_c_value5_z;
+    own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_DescriptorFast_LT_Poll;
+    }
+    goto rop_Call_DescriptorFast_LT_Next;
+    rop_Call_DescriptorFast_LT_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_DescriptorFast_LT_events_pending1_Pending;
+    }
+    rop_Call_DescriptorFast_LT_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_DescriptorFast_LT_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_Fallback);
+    rop_Call_DescriptorFast_LT_receiver_is_type7_Inline:
+    receiver_is_type7_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(recv, recv));
+    if (Py_UNLIKELY(!(receiver_is_type7_is_int))) {
+        goto rop_Call_DescriptorFast_LT_receiver_is_type7_Float;
+    }
+    receiver_is_type7_int_tp = (&PyLong_Type);
+    receiver_is_type7_same_int = (receiver_is_type7_int_tp == d_type);
+    rok = receiver_is_type7_same_int;
+    goto rop_Call_DescriptorFast_LT_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_LT_receiver_is_type7_Float:
+    receiver_is_type7_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(recv, recv));
+    if (receiver_is_type7_is_flt) {
+        goto rop_Call_DescriptorFast_LT_receiver_is_type7_FloatHit;
+    }
+    goto rop_Call_DescriptorFast_LT_receiver_is_type7_No;
+    rop_Call_DescriptorFast_LT_receiver_is_type7_FloatHit:
+    receiver_is_type7_flt_tp = (&PyFloat_Type);
+    receiver_is_type7_same_flt = (receiver_is_type7_flt_tp == d_type);
+    rok = receiver_is_type7_same_flt;
+    goto rop_Call_DescriptorFast_LT_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_LT_receiver_is_type7_No:
+    rok = false;
+    goto rop_Call_DescriptorFast_LT_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_Ge1:
+    invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    invoke_c_value5_is1 = (arg_n == 1);
+    if (invoke_c_value5_is1) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_N1;
+    }
+    goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ge2;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_N1:
+    ret3 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self_mb, invoke_c_value5_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret3)) {
+        invoke_c_value5_z = ret3;
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ok;
+    }
+    rop_Call_DescriptorFast_LT_invoke_c_value5_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+    rop_Call_DescriptorFast_LT_invoke_c_value5_Ge2:
+    invoke_c_value5_i1 = ((size_t)(1) + (size_t)(1));
+    invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+    invoke_c_value5_is2 = (arg_n == 2);
+    if (invoke_c_value5_is2) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_N2;
+    }
+    goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ge3;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_N2:
+    ret4 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret4;
+    goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_Ge3:
+    invoke_c_value5_i2 = ((size_t)(1) + (size_t)(2));
+    invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+    invoke_c_value5_is3 = (arg_n == 3);
+    if (invoke_c_value5_is3) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_N3;
+    }
+    goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ge4;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_N3:
+    ret5 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret5;
+    goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_Ge4:
+    invoke_c_value5_is4 = (arg_n == 4);
+    if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_Fallback;
+    }
+    invoke_c_value5_i3 = ((size_t)(1) + (size_t)(3));
+    invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+    ret6 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Call_DescriptorFast_LT_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret6;
+    goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_LT_invoke_c_value5_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_invoke_c_value5_Fallback);
+    rop_Call_DescriptorFast_LT_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value5_Fallback) {
+    // Call.DescriptorFast_LT: the cold region from rop_Call_DescriptorFast_LT_invoke_c_value5_Fallback
+    int opcode = ROP_HANDLER_Call_DescriptorFast_LT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    goto rop_Call_DescriptorFast_LT_invoke_c_value5_Fallback;
+    rop_Call_DescriptorFast_LT_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_Fallback);
+    rop_Call_DescriptorFast_LT_invoke_c_value5_Fallback:
+    goto rop_Call_DescriptorFast_LT_Fallback;
 }
 
         TARGET(Call_DescriptorFast_LT) {
@@ -26139,34 +31599,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline) {
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorFast_LT);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_method_descr7_is_object;
-            PyObject * exact_method_descr7_o;
-            PyTypeObject * exact_method_descr7_type;
-            PyTypeObject * exact_method_descr7_of;
-            bool exact_method_descr7_exact;
-            PyMethodDescrObject * is_descriptor_fast3_md;
-            PyMethodDef * is_descriptor_fast3_ml;
-            int32_t is_descriptor_fast3_raw;
-            int64_t is_descriptor_fast3_raw64;
-            int64_t is_descriptor_fast3_mask;
-            int64_t is_descriptor_fast3_flags;
-            PyTypeObject * is_descriptor_fast3_d_type;
-            size_t is_descriptor_fast3_total;
-            bool is_descriptor_fast3_nonempty;
-            bool is_descriptor_fast3_has_self;
-            PyValueBorrow is_descriptor_fast3_self_m;
-            bool is_descriptor_fast3_present;
-            PyValueBorrow is_descriptor_fast3_r1;
-            PyValueBorrow arg1;
-            int64_t arg2;
-            PyTypeObject * arg3;
-            size_t arg4;
-            size_t is_descriptor_fast3_arg_n_d;
+            bool exact_method_descr8_is_object;
+            PyObject * exact_method_descr8_o;
+            PyTypeObject * exact_method_descr8_type;
+            PyTypeObject * exact_method_descr8_of;
+            bool exact_method_descr8_exact;
+            PyMethodDescrObject * md;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            PyTypeObject * d_type;
+            size_t total;
+            bool nonempty;
+            bool has_self;
+            PyValueBorrow self_m;
+            bool present;
+            PyValueBorrow r1;
+            size_t arg_n;
             bool fast_flags_match6_is0;
             int64_t fast_flags_match6_mask0;
             int64_t fast_flags_match6_noargs;
@@ -26178,15 +31634,18 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline) {
             int64_t fast_flags_match6_d2;
             int64_t fast_flags_match6_p;
             bool fast_flags_match6_ok;
-            PyValueBorrow arg5;
-            PyTypeObject * arg6;
-            bool receiver_is_type4_is_obj;
-            PyObject * receiver_is_type4_ro;
-            PyTypeObject * receiver_is_type4_rtp;
-            bool receiver_is_type4_same;
-            bool recursion_clear;
-            PyValueBorrow fn_call_descriptor_values;
-            PyValue ret7;
+            bool receiver_is_type7_is_obj;
+            PyObject * receiver_is_type7_ro;
+            PyTypeObject * receiver_is_type7_rtp;
+            bool receiver_is_type7_same;
+            bool rc;
+            int64_t mv_bit;
+            int64_t is_mv_bits;
+            bool is_mv;
+            PyValueBorrow self_mb;
+            void * invoke_c_value5_meth;
+            bool invoke_c_value5_is0;
+            PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26194,115 +31653,123 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline) {
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
-            PyValueBorrow is_descriptor_fast3_r0;
-            PyValueBorrow arg8;
-            int64_t arg9;
-            PyTypeObject * arg10;
-            size_t arg11;
-            bool is_descriptor_fast3_has_recv;
-            size_t is_descriptor_fast3_arg_n_a;
-            bool fast_flags_match5_is0;
-            int64_t fast_flags_match5_mask0;
-            int64_t fast_flags_match5_noargs;
-            int64_t fast_flags_match5_keep0;
-            int64_t fast_flags_match5_vf0;
-            int64_t fast_flags_match5_fc;
-            int64_t fast_flags_match5_mv;
-            int64_t fast_flags_match5_d1;
-            int64_t fast_flags_match5_d2;
-            int64_t fast_flags_match5_p;
-            bool fast_flags_match5_ok;
-            PyValueBorrow is_descriptor_fast3_r2;
-            PyValueBorrow arg12;
-            PyTypeObject * arg13;
-            bool fast_flags_match5_is1;
-            int64_t fast_flags_match5_mask1;
-            int64_t fast_flags_match5_metho;
-            int64_t fast_flags_match5_keep1;
-            int64_t fast_flags_match5_vf1;
-            bool fast_flags_match6_is1;
-            int64_t fast_flags_match6_mask1;
-            int64_t fast_flags_match6_metho;
-            int64_t fast_flags_match6_keep1;
-            int64_t fast_flags_match6_vf1;
+            PyValueBorrow r0;
+            bool has_recv;
+            size_t arg_n_a;
+            bool fast_flags_match3_is0;
+            int64_t fast_flags_match3_mask0;
+            int64_t fast_flags_match3_noargs;
+            int64_t fast_flags_match3_keep0;
+            int64_t fast_flags_match3_vf0;
+            int64_t fast_flags_match3_fc;
+            int64_t fast_flags_match3_mv;
+            int64_t fast_flags_match3_d1;
+            int64_t fast_flags_match3_d2;
+            int64_t fast_flags_match3_p;
+            bool fast_flags_match3_ok;
+            PyValueBorrow r2;
+            bool receiver_is_type4_is_obj;
+            PyObject * receiver_is_type4_ro;
+            PyTypeObject * receiver_is_type4_rtp;
+            bool receiver_is_type4_same;
+            bool rc_a;
+            PyValueBorrow fn_fb;
+            PyValue ret2;
+            bool fast_flags_match3_is1;
+            int64_t fast_flags_match3_mask1;
+            int64_t fast_flags_match3_metho;
+            int64_t fast_flags_match3_keep1;
+            int64_t fast_flags_match3_vf1;
             bool receiver_is_type4_is_int;
             PyTypeObject * receiver_is_type4_int_tp;
             bool receiver_is_type4_same_int;
             bool receiver_is_type4_is_flt;
             PyTypeObject * receiver_is_type4_flt_tp;
             bool receiver_is_type4_same_flt;
-            int ret14;
+            bool fast_flags_match6_is1;
+            int64_t fast_flags_match6_mask1;
+            int64_t fast_flags_match6_metho;
+            int64_t fast_flags_match6_keep1;
+            int64_t fast_flags_match6_vf1;
+            bool receiver_is_type7_is_int;
+            PyTypeObject * receiver_is_type7_int_tp;
+            bool receiver_is_type7_same_int;
+            bool receiver_is_type7_is_flt;
+            PyTypeObject * receiver_is_type7_flt_tp;
+            bool receiver_is_type7_same_flt;
+            PyValueBorrow invoke_c_value5_a0;
+            bool invoke_c_value5_is1;
+            PyValue ret3;
+            size_t invoke_c_value5_i1;
+            PyValueBorrow invoke_c_value5_a1;
+            bool invoke_c_value5_is2;
+            PyValue ret4;
+            size_t invoke_c_value5_i2;
+            PyValueBorrow invoke_c_value5_a2;
+            bool invoke_c_value5_is3;
+            PyValue ret5;
+            bool invoke_c_value5_is4;
+            size_t invoke_c_value5_i3;
+            PyValueBorrow invoke_c_value5_a3;
+            PyValue ret6;
+            int ret7;
+            PyValueBorrow recv;
             PyValue z;
             bool polls;
-            PyValueBorrow is_descriptor_fast3_recv_d;
-            int64_t is_descriptor_fast3_flags_d;
-            PyTypeObject * is_descriptor_fast3_want_d;
-            size_t is_descriptor_fast3_tot_d;
-            PyValueBorrow is_descriptor_fast3_recv;
-            PyTypeObject * is_descriptor_fast3_want_tp;
-            bool descriptor_fast;
-            bool is_descriptor_fast3_rok;
-            int64_t fast_flags_match5_vf;
-            bool is_descriptor_fast3_fok_a;
+            int64_t fast_flags_match3_vf;
+            bool fok_a;
+            bool rok_a;
+            PyValue invoke_c_value5_z;
             int64_t fast_flags_match6_vf;
-            bool is_descriptor_fast3_fok_d;
-            bool is_descriptor_fast3_exact_md;
+            bool fok;
+            bool rok;
+            bool exact_md;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A));
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_method_descr7_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_method_descr7_is_object) {
-                goto rop_Call_DescriptorFast_LT_exact_method_descr7_Object;
+            exact_method_descr8_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_method_descr8_is_object) {
+                goto rop_Call_DescriptorFast_LT_exact_method_descr8_Object;
             }
-            goto rop_Call_DescriptorFast_LT_exact_method_descr7_No;
-            rop_Call_DescriptorFast_LT_exact_method_descr7_Object:
-            exact_method_descr7_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_method_descr7_type = ((PyObject *)(exact_method_descr7_o))->ob_type;
-            exact_method_descr7_of = (&PyMethodDescr_Type);
-            exact_method_descr7_exact = (exact_method_descr7_type == exact_method_descr7_of);
-            is_descriptor_fast3_exact_md = exact_method_descr7_exact;
-            rop_Call_DescriptorFast_LT_exact_method_descr7_rest:
-            if (is_descriptor_fast3_exact_md) {
-                goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_MethodDescr;
+            goto rop_Call_DescriptorFast_LT_exact_method_descr8_No;
+            rop_Call_DescriptorFast_LT_exact_method_descr8_Object:
+            exact_method_descr8_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_method_descr8_type = ((PyObject *)(exact_method_descr8_o))->ob_type;
+            exact_method_descr8_of = (&PyMethodDescr_Type);
+            exact_method_descr8_exact = (exact_method_descr8_type == exact_method_descr8_of);
+            exact_md = exact_method_descr8_exact;
+            rop_Call_DescriptorFast_LT_exact_method_descr8_rest:
+            if (Py_UNLIKELY(!(exact_md))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_MethodDescr:
-            is_descriptor_fast3_md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_descriptor_fast3_ml = ((PyMethodDescrObject *)(is_descriptor_fast3_md))->d_method;
-            is_descriptor_fast3_raw = ((PyMethodDef *)(is_descriptor_fast3_ml))->ml_flags;
-            is_descriptor_fast3_raw64 = ((int64_t)((uint64_t)(is_descriptor_fast3_raw) + (uint64_t)(0)));
-            is_descriptor_fast3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_descriptor_fast3_flags = ((int64_t)(is_descriptor_fast3_raw64) & (int64_t)(is_descriptor_fast3_mask));
-            is_descriptor_fast3_d_type = ((PyMethodDescrObject *)(is_descriptor_fast3_md))->d_common.d_type;
-            is_descriptor_fast3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_descriptor_fast3_nonempty = (is_descriptor_fast3_total != 0);
-            if (is_descriptor_fast3_nonempty) {
-                goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_NonEmpty;
+            md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyMethodDescrObject *)(md))->d_method;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            d_type = ((PyMethodDescrObject *)(md))->d_common.d_type;
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            nonempty = (total != 0);
+            if (Py_UNLIKELY(!(nonempty))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_NonEmpty:
-            is_descriptor_fast3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_descriptor_fast3_has_self) {
-                goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_HasSelf;
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_DescriptorFast_LT_HasSelf;
             }
-            goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_NoSelf;
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_HasSelf:
-            is_descriptor_fast3_self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_descriptor_fast3_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_descriptor_fast3_self_m));
-            if (Py_UNLIKELY(!(is_descriptor_fast3_present))) {
-                goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent;
+            goto rop_Call_DescriptorFast_LT_NoSelf;
+            rop_Call_DescriptorFast_LT_HasSelf:
+            IR_PUBLISH_IP();
+            self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+            if (Py_UNLIKELY(!(present))) {
+                goto rop_Call_DescriptorFast_LT_SelfAbsent;
             }
-            is_descriptor_fast3_r1 = is_descriptor_fast3_self_m;
-            arg1 = is_descriptor_fast3_r1;
-            arg2 = is_descriptor_fast3_flags;
-            arg3 = is_descriptor_fast3_d_type;
-            arg4 = is_descriptor_fast3_total;
-            is_descriptor_fast3_recv_d = arg1;
-            is_descriptor_fast3_flags_d = arg2;
-            is_descriptor_fast3_want_d = arg3;
-            is_descriptor_fast3_tot_d = arg4;
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_Direct:
-            is_descriptor_fast3_arg_n_d = ((size_t)(is_descriptor_fast3_tot_d) - (size_t)(1));
-            fast_flags_match6_is0 = (is_descriptor_fast3_arg_n_d == 0);
+            r1 = self_m;
+            recv = r1;
+            rop_Call_DescriptorFast_LT_Direct:
+            arg_n = ((size_t)(total) - (size_t)(1));
+            fast_flags_match6_is0 = (arg_n == 0);
             if (fast_flags_match6_is0) {
                 goto rop_Call_DescriptorFast_LT_fast_flags_match6_Zero;
             }
@@ -26311,49 +31778,56 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline) {
             fast_flags_match6_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match6_noargs = ((int64_t)(METH_NOARGS));
             fast_flags_match6_keep0 = ((int64_t)(fast_flags_match6_mask0) ^ (int64_t)(fast_flags_match6_noargs));
-            fast_flags_match6_vf0 = ((int64_t)(is_descriptor_fast3_flags_d) & (int64_t)(fast_flags_match6_keep0));
+            fast_flags_match6_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep0));
             fast_flags_match6_vf = fast_flags_match6_vf0;
             rop_Call_DescriptorFast_LT_fast_flags_match6_Done:
             fast_flags_match6_fc = ((int64_t)(METH_FASTCALL));
             fast_flags_match6_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match6_d1 = ((int64_t)(is_descriptor_fast3_flags_d) ^ (int64_t)(fast_flags_match6_fc));
+            fast_flags_match6_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match6_fc));
             fast_flags_match6_d2 = ((int64_t)(fast_flags_match6_vf) ^ (int64_t)(fast_flags_match6_mv));
             fast_flags_match6_p = ((int64_t)((uint64_t)(fast_flags_match6_d1) * (uint64_t)(fast_flags_match6_d2)));
             fast_flags_match6_ok = (fast_flags_match6_p == 0);
-            is_descriptor_fast3_fok_d = fast_flags_match6_ok;
-            if (is_descriptor_fast3_fok_d) {
-                arg5 = is_descriptor_fast3_recv_d;
-                arg6 = is_descriptor_fast3_want_d;
-                is_descriptor_fast3_recv = arg5;
-                is_descriptor_fast3_want_tp = arg6;
-                goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_CheckRecv;
-            }
-            goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_CheckRecv:
-            receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_fast3_recv));
-            if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
-                goto rop_Call_DescriptorFast_LT_receiver_is_type4_Inline;
-            }
-            receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_fast3_recv));
-            receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-            receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_fast3_want_tp);
-            is_descriptor_fast3_rok = receiver_is_type4_same;
-            descriptor_fast = is_descriptor_fast3_rok;
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_rest:
-            if (Py_UNLIKELY(!(descriptor_fast))) {
+            fok = fast_flags_match6_ok;
+            if (Py_UNLIKELY(!(fok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-            if (Py_UNLIKELY(!(recursion_clear))) {
+            receiver_is_type7_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(recv));
+            if (Py_UNLIKELY(!(receiver_is_type7_is_obj))) {
+                goto rop_Call_DescriptorFast_LT_receiver_is_type7_Inline;
+            }
+            receiver_is_type7_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(recv));
+            receiver_is_type7_rtp = ((PyObject *)(receiver_is_type7_ro))->ob_type;
+            receiver_is_type7_same = (receiver_is_type7_rtp == d_type);
+            rok = receiver_is_type7_same;
+            if (Py_UNLIKELY(!(rok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
+            rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit = ((int64_t)(METH_VALUE));
+            is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+            is_mv = (is_mv_bits != 0);
+            if (Py_UNLIKELY(!(is_mv))) {
+                goto rop_Call_DescriptorFast_LT_Fallback;
+            }
+            self_mb = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.MaybeBorrow", _PyRop_MaybeBorrow(recv));
+            invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value5_is0 = (arg_n == 0);
+            if (invoke_c_value5_is0) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_N0;
+            }
+            goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ge1;
+            rop_Call_DescriptorFast_LT_invoke_c_value5_N0:
+            ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self_mb));
             ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-                goto rop_Call_DescriptorFast_LT_Failed;
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_Err;
             }
-            z = ret7;
+            invoke_c_value5_z = ret1;
+            rop_Call_DescriptorFast_LT_invoke_c_value5_Ok:
+            z = invoke_c_value5_z;
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
@@ -26401,32 +31875,25 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline) {
             }
             rop_Call_DescriptorFast_LT_Next:
             DISPATCH();
-            rop_Call_DescriptorFast_LT_exact_method_descr7_No:
-            is_descriptor_fast3_exact_md = false;
-            goto rop_Call_DescriptorFast_LT_exact_method_descr7_rest;
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_NoSelf:
-            is_descriptor_fast3_r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
-            arg8 = is_descriptor_fast3_r0;
-            arg9 = is_descriptor_fast3_flags;
-            arg10 = is_descriptor_fast3_d_type;
-            arg11 = is_descriptor_fast3_total;
-            is_descriptor_fast3_recv_d = arg8;
-            is_descriptor_fast3_flags_d = arg9;
-            is_descriptor_fast3_want_d = arg10;
-            is_descriptor_fast3_tot_d = arg11;
-            goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_Direct;
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent:
-            { rop_in_Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent);
-              ir_in->is_descriptor_fast3_flags = is_descriptor_fast3_flags;
-              ir_in->is_descriptor_fast3_d_type = is_descriptor_fast3_d_type;
-              ir_in->is_descriptor_fast3_total = is_descriptor_fast3_total;
+            rop_Call_DescriptorFast_LT_exact_method_descr8_No:
+            exact_md = false;
+            goto rop_Call_DescriptorFast_LT_exact_method_descr8_rest;
+            rop_Call_DescriptorFast_LT_NoSelf:
+            IR_PUBLISH_IP();
+            r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            recv = r0;
+            goto rop_Call_DescriptorFast_LT_Direct;
+            rop_Call_DescriptorFast_LT_SelfAbsent:
+            { rop_in_Cold_Call_DescriptorFast_LT_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_SelfAbsent);
+              ir_in->flags = flags;
+              ir_in->d_type = d_type;
+              ir_in->total = total;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_is_descriptor_fast3_SelfAbsent);
-            rop_Call_DescriptorFast_LT_is_descriptor_fast3_No:
-            descriptor_fast = false;
-            goto rop_Call_DescriptorFast_LT_is_descriptor_fast3_rest;
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_SelfAbsent);
+            rop_Call_DescriptorFast_LT_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_Fallback);
             rop_Call_DescriptorFast_LT_fast_flags_match6_NotZero:
-            fast_flags_match6_is1 = (is_descriptor_fast3_arg_n_d == 1);
+            fast_flags_match6_is1 = (arg_n == 1);
             if (fast_flags_match6_is1) {
                 goto rop_Call_DescriptorFast_LT_fast_flags_match6_One;
             }
@@ -26435,41 +31902,113 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline) {
             fast_flags_match6_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match6_metho = ((int64_t)(METH_O));
             fast_flags_match6_keep1 = ((int64_t)(fast_flags_match6_mask1) ^ (int64_t)(fast_flags_match6_metho));
-            fast_flags_match6_vf1 = ((int64_t)(is_descriptor_fast3_flags_d) & (int64_t)(fast_flags_match6_keep1));
+            fast_flags_match6_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep1));
             fast_flags_match6_vf = fast_flags_match6_vf1;
             goto rop_Call_DescriptorFast_LT_fast_flags_match6_Done;
             rop_Call_DescriptorFast_LT_fast_flags_match6_Many:
-            fast_flags_match6_vf = is_descriptor_fast3_flags_d;
+            fast_flags_match6_vf = flags;
             goto rop_Call_DescriptorFast_LT_fast_flags_match6_Done;
-            rop_Call_DescriptorFast_LT_receiver_is_type4_Inline:
-            { rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline);
-              ir_in->is_descriptor_fast3_recv = is_descriptor_fast3_recv;
-              ir_in->is_descriptor_fast3_want_tp = is_descriptor_fast3_want_tp;
+            rop_Call_DescriptorFast_LT_receiver_is_type7_Inline:
+            { rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline);
+              ir_in->ml = ml;
+              ir_in->flags = flags;
+              ir_in->d_type = d_type;
+              ir_in->arg_n = arg_n;
+              ir_in->recv = recv;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_receiver_is_type4_Inline);
-            rop_Call_DescriptorFast_LT_Failed:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_receiver_is_type7_Inline);
+            rop_Call_DescriptorFast_LT_invoke_c_value5_Ge1:
+            invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            invoke_c_value5_is1 = (arg_n == 1);
+            if (invoke_c_value5_is1) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_N1;
+            }
+            goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ge2;
+            rop_Call_DescriptorFast_LT_invoke_c_value5_N1:
+            ret3 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self_mb, invoke_c_value5_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret3)) {
+                invoke_c_value5_z = ret3;
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ok;
+            }
+            rop_Call_DescriptorFast_LT_invoke_c_value5_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+            rop_Call_DescriptorFast_LT_invoke_c_value5_Ge2:
+            invoke_c_value5_i1 = ((size_t)(1) + (size_t)(1));
+            invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+            invoke_c_value5_is2 = (arg_n == 2);
+            if (invoke_c_value5_is2) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_N2;
+            }
+            goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ge3;
+            rop_Call_DescriptorFast_LT_invoke_c_value5_N2:
+            ret4 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret4;
+            goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_LT_invoke_c_value5_Ge3:
+            invoke_c_value5_i2 = ((size_t)(1) + (size_t)(2));
+            invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+            invoke_c_value5_is3 = (arg_n == 3);
+            if (invoke_c_value5_is3) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_N3;
+            }
+            goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ge4;
+            rop_Call_DescriptorFast_LT_invoke_c_value5_N3:
+            ret5 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret5;
+            goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_LT_invoke_c_value5_Ge4:
+            invoke_c_value5_is4 = (arg_n == 4);
+            if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_Fallback;
+            }
+            invoke_c_value5_i3 = ((size_t)(1) + (size_t)(3));
+            invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+            ret6 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+                goto rop_Call_DescriptorFast_LT_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret6;
+            goto rop_Call_DescriptorFast_LT_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_LT_invoke_c_value5_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_LT_invoke_c_value5_Fallback);
             rop_Call_DescriptorFast_LT_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-} rop_in_Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent);
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+} rop_in_Cold_Call_DescriptorFast_SelfAbsent;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_SelfAbsent);
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback);
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-} rop_in_Cold_Call_DescriptorFast_receiver_is_type4_Inline;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type4_Inline);
+    PyMethodDef * ml;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t arg_n;
+    PyValueBorrow recv;
+} rop_in_Cold_Call_DescriptorFast_receiver_is_type7_Inline;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorFast_receiver_is_type7_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type7_Inline);
 
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent) {
-    // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value5_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_SelfAbsent) {
+    // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFast;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -26477,29 +32016,25 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_method_descr7_is_object;
-    PyObject * exact_method_descr7_o;
-    PyTypeObject * exact_method_descr7_type;
-    PyTypeObject * exact_method_descr7_of;
-    bool exact_method_descr7_exact;
-    PyMethodDescrObject * is_descriptor_fast3_md;
-    PyMethodDef * is_descriptor_fast3_ml;
-    int32_t is_descriptor_fast3_raw;
-    int64_t is_descriptor_fast3_raw64;
-    int64_t is_descriptor_fast3_mask;
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-    bool is_descriptor_fast3_nonempty;
-    bool is_descriptor_fast3_has_self;
-    PyValueBorrow is_descriptor_fast3_self_m;
-    bool is_descriptor_fast3_present;
-    PyValueBorrow is_descriptor_fast3_r1;
-    PyValueBorrow arg1;
-    int64_t arg2;
-    PyTypeObject * arg3;
-    size_t arg4;
-    size_t is_descriptor_fast3_arg_n_d;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
     bool fast_flags_match6_is0;
     int64_t fast_flags_match6_mask0;
     int64_t fast_flags_match6_noargs;
@@ -26511,15 +32046,18 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent) {
     int64_t fast_flags_match6_d2;
     int64_t fast_flags_match6_p;
     bool fast_flags_match6_ok;
-    PyValueBorrow arg5;
-    PyTypeObject * arg6;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret7;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26527,416 +32065,807 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast3_r0;
-    PyValueBorrow arg8;
-    int64_t arg9;
-    PyTypeObject * arg10;
-    size_t arg11;
-    bool is_descriptor_fast3_has_recv;
-    size_t is_descriptor_fast3_arg_n_a;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    PyValueBorrow is_descriptor_fast3_r2;
-    PyValueBorrow arg12;
-    PyTypeObject * arg13;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    bool fast_flags_match6_is1;
-    int64_t fast_flags_match6_mask1;
-    int64_t fast_flags_match6_metho;
-    int64_t fast_flags_match6_keep1;
-    int64_t fast_flags_match6_vf1;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
     bool receiver_is_type4_is_int;
     PyTypeObject * receiver_is_type4_int_tp;
     bool receiver_is_type4_same_int;
     bool receiver_is_type4_is_flt;
     PyTypeObject * receiver_is_type4_flt_tp;
     bool receiver_is_type4_same_flt;
-    int ret14;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_fast3_recv_d;
-    int64_t is_descriptor_fast3_flags_d;
-    PyTypeObject * is_descriptor_fast3_want_d;
-    size_t is_descriptor_fast3_tot_d;
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-    bool descriptor_fast;
-    bool is_descriptor_fast3_rok;
-    int64_t fast_flags_match5_vf;
-    bool is_descriptor_fast3_fok_a;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
     int64_t fast_flags_match6_vf;
-    bool is_descriptor_fast3_fok_d;
-    bool is_descriptor_fast3_exact_md;
-    { const rop_in_Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent);
-      is_descriptor_fast3_flags = ir_in->is_descriptor_fast3_flags;
-      is_descriptor_fast3_d_type = ir_in->is_descriptor_fast3_d_type;
-      is_descriptor_fast3_total = ir_in->is_descriptor_fast3_total;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    { const rop_in_Cold_Call_DescriptorFast_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_SelfAbsent);
+      flags = ir_in->flags;
+      d_type = ir_in->d_type;
+      total = ir_in->total;
     }
-    goto rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent;
-    rop_Call_DescriptorFast_is_descriptor_fast3_CheckRecv:
-    receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_fast3_recv));
+    goto rop_Call_DescriptorFast_SelfAbsent;
+    rop_Call_DescriptorFast_SelfAbsent:
+    has_recv = ((uint64_t)(1) < (uint64_t)(total));
+    if (Py_UNLIKELY(!(has_recv))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    arg_n_a = ((size_t)(total) - (size_t)(2));
+    fast_flags_match3_is0 = (arg_n_a == 0);
+    if (fast_flags_match3_is0) {
+        goto rop_Call_DescriptorFast_fast_flags_match3_Zero;
+    }
+    goto rop_Call_DescriptorFast_fast_flags_match3_NotZero;
+    rop_Call_DescriptorFast_fast_flags_match3_Zero:
+    fast_flags_match3_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
+    fast_flags_match3_noargs = ((int64_t)(METH_NOARGS));
+    fast_flags_match3_keep0 = ((int64_t)(fast_flags_match3_mask0) ^ (int64_t)(fast_flags_match3_noargs));
+    fast_flags_match3_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match3_keep0));
+    fast_flags_match3_vf = fast_flags_match3_vf0;
+    rop_Call_DescriptorFast_fast_flags_match3_Done:
+    fast_flags_match3_fc = ((int64_t)(METH_FASTCALL));
+    fast_flags_match3_mv = ((int64_t)(METH_VALUE));
+    fast_flags_match3_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match3_fc));
+    fast_flags_match3_d2 = ((int64_t)(fast_flags_match3_vf) ^ (int64_t)(fast_flags_match3_mv));
+    fast_flags_match3_p = ((int64_t)((uint64_t)(fast_flags_match3_d1) * (uint64_t)(fast_flags_match3_d2)));
+    fast_flags_match3_ok = (fast_flags_match3_p == 0);
+    fok_a = fast_flags_match3_ok;
+    if (Py_UNLIKELY(!(fok_a))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(r2));
     if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
         goto rop_Call_DescriptorFast_receiver_is_type4_Inline;
     }
-    receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_fast3_recv));
+    receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(r2));
     receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-    receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same;
-    descriptor_fast = is_descriptor_fast3_rok;
-    rop_Call_DescriptorFast_is_descriptor_fast3_rest:
-    if (Py_UNLIKELY(!(descriptor_fast))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-        goto rop_Call_DescriptorFast_Failed;
-    }
-    z = ret7;
-    if (!(ir_word & IR_F_LOCAL_B)) {
-        own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    }
-    old_dst = IR_HOME_LOAD(home_dst, A, 0);
-    IR_HOME_WRITE(home_dst, A, 0, z);
-    _PyValue_CheckHome(*home_dst);
-    switch (_PyIR_CallSlotOperands(ir_word)) {
-        case 0:
-            break;
-        case 1:
-            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
-                _PyRop_SpendArgs1(frame, this_instr, home_dst);
-            }
-            break;
-        case 2:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
-                _PyRop_SpendArgs2(frame, this_instr, home_dst);
-            }
-            break;
-        case 3:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
-                _PyRop_SpendArgs3(frame, this_instr, home_dst);
-            }
-            break;
-        case 4:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
-                _PyRop_SpendArgs4(frame, this_instr, home_dst);
-            }
-            break;
-        default:
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
-    }
-    _PyValue_XCloseDraining(own_fn);
-    _PyValue_XCloseDraining(old_dst);
-    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
-    polls = polls2_polls;
-    if (polls) {
-        goto rop_Call_DescriptorFast_Poll;
-    }
-    goto rop_Call_DescriptorFast_Next;
-    rop_Call_DescriptorFast_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
-    events_pending1_any = (events_pending1_events != 0);
-    if (Py_UNLIKELY(events_pending1_any)) {
-        goto rop_Call_DescriptorFast_events_pending1_Pending;
-    }
-    rop_Call_DescriptorFast_Next:
-    IR_OUTLINE_DISPATCH();
-    rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent:
-    is_descriptor_fast3_has_recv = ((uint64_t)(1) < (uint64_t)(is_descriptor_fast3_total));
-    if (is_descriptor_fast3_has_recv) {
-        goto rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsentCheck;
-    }
-    rop_Call_DescriptorFast_is_descriptor_fast3_No:
-    descriptor_fast = false;
-    goto rop_Call_DescriptorFast_is_descriptor_fast3_rest;
-    rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsentCheck:
-    is_descriptor_fast3_arg_n_a = ((size_t)(is_descriptor_fast3_total) - (size_t)(2));
-    fast_flags_match5_is0 = (is_descriptor_fast3_arg_n_a == 0);
-    if (fast_flags_match5_is0) {
-        goto rop_Call_DescriptorFast_fast_flags_match5_Zero;
-    }
-    goto rop_Call_DescriptorFast_fast_flags_match5_NotZero;
-    rop_Call_DescriptorFast_fast_flags_match5_Zero:
-    fast_flags_match5_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match5_noargs = ((int64_t)(METH_NOARGS));
-    fast_flags_match5_keep0 = ((int64_t)(fast_flags_match5_mask0) ^ (int64_t)(fast_flags_match5_noargs));
-    fast_flags_match5_vf0 = ((int64_t)(is_descriptor_fast3_flags) & (int64_t)(fast_flags_match5_keep0));
-    fast_flags_match5_vf = fast_flags_match5_vf0;
-    rop_Call_DescriptorFast_fast_flags_match5_Done:
-    fast_flags_match5_fc = ((int64_t)(METH_FASTCALL));
-    fast_flags_match5_mv = ((int64_t)(METH_VALUE));
-    fast_flags_match5_d1 = ((int64_t)(is_descriptor_fast3_flags) ^ (int64_t)(fast_flags_match5_fc));
-    fast_flags_match5_d2 = ((int64_t)(fast_flags_match5_vf) ^ (int64_t)(fast_flags_match5_mv));
-    fast_flags_match5_p = ((int64_t)((uint64_t)(fast_flags_match5_d1) * (uint64_t)(fast_flags_match5_d2)));
-    fast_flags_match5_ok = (fast_flags_match5_p == 0);
-    is_descriptor_fast3_fok_a = fast_flags_match5_ok;
-    if (is_descriptor_fast3_fok_a) {
-        goto rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsentRecv;
-    }
-    goto rop_Call_DescriptorFast_is_descriptor_fast3_No;
-    rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsentRecv:
-    is_descriptor_fast3_r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
-    arg12 = is_descriptor_fast3_r2;
-    arg13 = is_descriptor_fast3_d_type;
-    is_descriptor_fast3_recv = arg12;
-    is_descriptor_fast3_want_tp = arg13;
-    goto rop_Call_DescriptorFast_is_descriptor_fast3_CheckRecv;
-    rop_Call_DescriptorFast_fast_flags_match5_NotZero:
-    fast_flags_match5_is1 = (is_descriptor_fast3_arg_n_a == 1);
-    if (fast_flags_match5_is1) {
-        goto rop_Call_DescriptorFast_fast_flags_match5_One;
-    }
-    goto rop_Call_DescriptorFast_fast_flags_match5_Many;
-    rop_Call_DescriptorFast_fast_flags_match5_One:
-    fast_flags_match5_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
-    fast_flags_match5_metho = ((int64_t)(METH_O));
-    fast_flags_match5_keep1 = ((int64_t)(fast_flags_match5_mask1) ^ (int64_t)(fast_flags_match5_metho));
-    fast_flags_match5_vf1 = ((int64_t)(is_descriptor_fast3_flags) & (int64_t)(fast_flags_match5_keep1));
-    fast_flags_match5_vf = fast_flags_match5_vf1;
-    goto rop_Call_DescriptorFast_fast_flags_match5_Done;
-    rop_Call_DescriptorFast_fast_flags_match5_Many:
-    fast_flags_match5_vf = is_descriptor_fast3_flags;
-    goto rop_Call_DescriptorFast_fast_flags_match5_Done;
-    rop_Call_DescriptorFast_receiver_is_type4_Inline:
-    { rop_in_Cold_Call_DescriptorFast_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_receiver_is_type4_Inline);
-      ir_in->is_descriptor_fast3_recv = is_descriptor_fast3_recv;
-      ir_in->is_descriptor_fast3_want_tp = is_descriptor_fast3_want_tp;
-    }
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_receiver_is_type4_Inline);
-    rop_Call_DescriptorFast_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
-    rop_Call_DescriptorFast_events_pending1_Pending:
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
-}
-
-IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type4_Inline) {
-    // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_receiver_is_type4_Inline
-    int opcode = ROP_HANDLER_Call_DescriptorFast;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
-    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow fn_v;
-    bool exact_method_descr7_is_object;
-    PyObject * exact_method_descr7_o;
-    PyTypeObject * exact_method_descr7_type;
-    PyTypeObject * exact_method_descr7_of;
-    bool exact_method_descr7_exact;
-    PyMethodDescrObject * is_descriptor_fast3_md;
-    PyMethodDef * is_descriptor_fast3_ml;
-    int32_t is_descriptor_fast3_raw;
-    int64_t is_descriptor_fast3_raw64;
-    int64_t is_descriptor_fast3_mask;
-    int64_t is_descriptor_fast3_flags;
-    PyTypeObject * is_descriptor_fast3_d_type;
-    size_t is_descriptor_fast3_total;
-    bool is_descriptor_fast3_nonempty;
-    bool is_descriptor_fast3_has_self;
-    PyValueBorrow is_descriptor_fast3_self_m;
-    bool is_descriptor_fast3_present;
-    PyValueBorrow is_descriptor_fast3_r1;
-    PyValueBorrow arg1;
-    int64_t arg2;
-    PyTypeObject * arg3;
-    size_t arg4;
-    size_t is_descriptor_fast3_arg_n_d;
-    bool fast_flags_match6_is0;
-    int64_t fast_flags_match6_mask0;
-    int64_t fast_flags_match6_noargs;
-    int64_t fast_flags_match6_keep0;
-    int64_t fast_flags_match6_vf0;
-    int64_t fast_flags_match6_fc;
-    int64_t fast_flags_match6_mv;
-    int64_t fast_flags_match6_d1;
-    int64_t fast_flags_match6_d2;
-    int64_t fast_flags_match6_p;
-    bool fast_flags_match6_ok;
-    PyValueBorrow arg5;
-    PyTypeObject * arg6;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret7;
-    PyValue own_fn = PyValue_NULL;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    bool polls2_polls;
-    uint64_t events_pending1_breaker;
-    uint64_t events_pending1_events;
-    bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast3_r0;
-    PyValueBorrow arg8;
-    int64_t arg9;
-    PyTypeObject * arg10;
-    size_t arg11;
-    bool is_descriptor_fast3_has_recv;
-    size_t is_descriptor_fast3_arg_n_a;
-    bool fast_flags_match5_is0;
-    int64_t fast_flags_match5_mask0;
-    int64_t fast_flags_match5_noargs;
-    int64_t fast_flags_match5_keep0;
-    int64_t fast_flags_match5_vf0;
-    int64_t fast_flags_match5_fc;
-    int64_t fast_flags_match5_mv;
-    int64_t fast_flags_match5_d1;
-    int64_t fast_flags_match5_d2;
-    int64_t fast_flags_match5_p;
-    bool fast_flags_match5_ok;
-    PyValueBorrow is_descriptor_fast3_r2;
-    PyValueBorrow arg12;
-    PyTypeObject * arg13;
-    bool fast_flags_match5_is1;
-    int64_t fast_flags_match5_mask1;
-    int64_t fast_flags_match5_metho;
-    int64_t fast_flags_match5_keep1;
-    int64_t fast_flags_match5_vf1;
-    bool fast_flags_match6_is1;
-    int64_t fast_flags_match6_mask1;
-    int64_t fast_flags_match6_metho;
-    int64_t fast_flags_match6_keep1;
-    int64_t fast_flags_match6_vf1;
-    bool receiver_is_type4_is_int;
-    PyTypeObject * receiver_is_type4_int_tp;
-    bool receiver_is_type4_same_int;
-    bool receiver_is_type4_is_flt;
-    PyTypeObject * receiver_is_type4_flt_tp;
-    bool receiver_is_type4_same_flt;
-    int ret14;
-    PyValue z;
-    bool polls;
-    PyValueBorrow is_descriptor_fast3_recv_d;
-    int64_t is_descriptor_fast3_flags_d;
-    PyTypeObject * is_descriptor_fast3_want_d;
-    size_t is_descriptor_fast3_tot_d;
-    PyValueBorrow is_descriptor_fast3_recv;
-    PyTypeObject * is_descriptor_fast3_want_tp;
-    bool descriptor_fast;
-    bool is_descriptor_fast3_rok;
-    int64_t fast_flags_match5_vf;
-    bool is_descriptor_fast3_fok_a;
-    int64_t fast_flags_match6_vf;
-    bool is_descriptor_fast3_fok_d;
-    bool is_descriptor_fast3_exact_md;
-    { const rop_in_Cold_Call_DescriptorFast_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_receiver_is_type4_Inline);
-      is_descriptor_fast3_recv = ir_in->is_descriptor_fast3_recv;
-      is_descriptor_fast3_want_tp = ir_in->is_descriptor_fast3_want_tp;
-    }
-    goto rop_Call_DescriptorFast_receiver_is_type4_Inline;
+    receiver_is_type4_same = (receiver_is_type4_rtp == d_type);
+    rok_a = receiver_is_type4_same;
     rop_Call_DescriptorFast_receiver_is_type4_rest:
-    descriptor_fast = is_descriptor_fast3_rok;
-    if (Py_UNLIKELY(!(descriptor_fast))) {
+    if (Py_UNLIKELY(!(rok_a))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
+    rc_a = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+    if (Py_UNLIKELY(!(rc_a))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-        goto rop_Call_DescriptorFast_Failed;
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_Fallback);
+    rop_Call_DescriptorFast_fast_flags_match3_NotZero:
+    fast_flags_match3_is1 = (arg_n_a == 1);
+    if (fast_flags_match3_is1) {
+        goto rop_Call_DescriptorFast_fast_flags_match3_One;
     }
-    z = ret7;
-    if (!(ir_word & IR_F_LOCAL_B)) {
-        own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    }
-    old_dst = IR_HOME_LOAD(home_dst, A, 0);
-    IR_HOME_WRITE(home_dst, A, 0, z);
-    _PyValue_CheckHome(*home_dst);
-    switch (_PyIR_CallSlotOperands(ir_word)) {
-        case 0:
-            break;
-        case 1:
-            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
-                _PyRop_SpendArgs1(frame, this_instr, home_dst);
-            }
-            break;
-        case 2:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
-                _PyRop_SpendArgs2(frame, this_instr, home_dst);
-            }
-            break;
-        case 3:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
-                _PyRop_SpendArgs3(frame, this_instr, home_dst);
-            }
-            break;
-        case 4:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
-                _PyRop_SpendArgs4(frame, this_instr, home_dst);
-            }
-            break;
-        default:
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
-    }
-    _PyValue_XCloseDraining(own_fn);
-    _PyValue_XCloseDraining(old_dst);
-    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
-    polls = polls2_polls;
-    if (polls) {
-        goto rop_Call_DescriptorFast_Poll;
-    }
-    goto rop_Call_DescriptorFast_Next;
-    rop_Call_DescriptorFast_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
-    events_pending1_any = (events_pending1_events != 0);
-    if (Py_UNLIKELY(events_pending1_any)) {
-        goto rop_Call_DescriptorFast_events_pending1_Pending;
-    }
-    rop_Call_DescriptorFast_Next:
-    IR_OUTLINE_DISPATCH();
+    goto rop_Call_DescriptorFast_fast_flags_match3_Many;
+    rop_Call_DescriptorFast_fast_flags_match3_One:
+    fast_flags_match3_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
+    fast_flags_match3_metho = ((int64_t)(METH_O));
+    fast_flags_match3_keep1 = ((int64_t)(fast_flags_match3_mask1) ^ (int64_t)(fast_flags_match3_metho));
+    fast_flags_match3_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match3_keep1));
+    fast_flags_match3_vf = fast_flags_match3_vf1;
+    goto rop_Call_DescriptorFast_fast_flags_match3_Done;
+    rop_Call_DescriptorFast_fast_flags_match3_Many:
+    fast_flags_match3_vf = flags;
+    goto rop_Call_DescriptorFast_fast_flags_match3_Done;
     rop_Call_DescriptorFast_receiver_is_type4_Inline:
-    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(is_descriptor_fast3_recv, is_descriptor_fast3_recv));
+    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(r2, r2));
     if (Py_UNLIKELY(!(receiver_is_type4_is_int))) {
         goto rop_Call_DescriptorFast_receiver_is_type4_Float;
     }
     receiver_is_type4_int_tp = (&PyLong_Type);
-    receiver_is_type4_same_int = (receiver_is_type4_int_tp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same_int;
+    receiver_is_type4_same_int = (receiver_is_type4_int_tp == d_type);
+    rok_a = receiver_is_type4_same_int;
     goto rop_Call_DescriptorFast_receiver_is_type4_rest;
     rop_Call_DescriptorFast_receiver_is_type4_Float:
-    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(is_descriptor_fast3_recv, is_descriptor_fast3_recv));
+    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(r2, r2));
     if (receiver_is_type4_is_flt) {
         goto rop_Call_DescriptorFast_receiver_is_type4_FloatHit;
     }
     goto rop_Call_DescriptorFast_receiver_is_type4_No;
     rop_Call_DescriptorFast_receiver_is_type4_FloatHit:
     receiver_is_type4_flt_tp = (&PyFloat_Type);
-    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == is_descriptor_fast3_want_tp);
-    is_descriptor_fast3_rok = receiver_is_type4_same_flt;
+    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == d_type);
+    rok_a = receiver_is_type4_same_flt;
     goto rop_Call_DescriptorFast_receiver_is_type4_rest;
     rop_Call_DescriptorFast_receiver_is_type4_No:
-    is_descriptor_fast3_rok = false;
+    rok_a = false;
     goto rop_Call_DescriptorFast_receiver_is_type4_rest;
-    rop_Call_DescriptorFast_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback) {
+    // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_Fallback
+    int opcode = ROP_HANDLER_Call_DescriptorFast;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    goto rop_Call_DescriptorFast_Fallback;
+    rop_Call_DescriptorFast_Result:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_DescriptorFast_Poll;
+    }
+    goto rop_Call_DescriptorFast_Next;
+    rop_Call_DescriptorFast_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_DescriptorFast_events_pending1_Pending;
+    }
+    rop_Call_DescriptorFast_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_DescriptorFast_Fallback:
+    fn_fb = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret2 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_fb, this_instr));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret2)) {
+        z = ret2;
+        goto rop_Call_DescriptorFast_Result;
+    }
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_DescriptorFast_events_pending1_Pending:
     IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type7_Inline) {
+    // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_receiver_is_type7_Inline
+    int opcode = ROP_HANDLER_Call_DescriptorFast;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    { const rop_in_Cold_Call_DescriptorFast_receiver_is_type7_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_receiver_is_type7_Inline);
+      ml = ir_in->ml;
+      flags = ir_in->flags;
+      d_type = ir_in->d_type;
+      arg_n = ir_in->arg_n;
+      recv = ir_in->recv;
+    }
+    goto rop_Call_DescriptorFast_receiver_is_type7_Inline;
+    rop_Call_DescriptorFast_receiver_is_type7_rest:
+    if (Py_UNLIKELY(!(rok))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+    if (Py_UNLIKELY(!(rc))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    mv_bit = ((int64_t)(METH_VALUE));
+    is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+    is_mv = (is_mv_bits != 0);
+    if (Py_UNLIKELY(!(is_mv))) {
+        goto rop_Call_DescriptorFast_Fallback;
+    }
+    self_mb = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.MaybeBorrow", _PyRop_MaybeBorrow(recv));
+    invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value5_is0 = (arg_n == 0);
+    if (invoke_c_value5_is0) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_N0;
+    }
+    goto rop_Call_DescriptorFast_invoke_c_value5_Ge1;
+    rop_Call_DescriptorFast_invoke_c_value5_N0:
+    ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self_mb));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret1;
+    rop_Call_DescriptorFast_invoke_c_value5_Ok:
+    z = invoke_c_value5_z;
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_DescriptorFast_Poll;
+    }
+    goto rop_Call_DescriptorFast_Next;
+    rop_Call_DescriptorFast_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_DescriptorFast_events_pending1_Pending;
+    }
+    rop_Call_DescriptorFast_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_DescriptorFast_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_Fallback);
+    rop_Call_DescriptorFast_receiver_is_type7_Inline:
+    receiver_is_type7_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(recv, recv));
+    if (Py_UNLIKELY(!(receiver_is_type7_is_int))) {
+        goto rop_Call_DescriptorFast_receiver_is_type7_Float;
+    }
+    receiver_is_type7_int_tp = (&PyLong_Type);
+    receiver_is_type7_same_int = (receiver_is_type7_int_tp == d_type);
+    rok = receiver_is_type7_same_int;
+    goto rop_Call_DescriptorFast_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_receiver_is_type7_Float:
+    receiver_is_type7_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(recv, recv));
+    if (receiver_is_type7_is_flt) {
+        goto rop_Call_DescriptorFast_receiver_is_type7_FloatHit;
+    }
+    goto rop_Call_DescriptorFast_receiver_is_type7_No;
+    rop_Call_DescriptorFast_receiver_is_type7_FloatHit:
+    receiver_is_type7_flt_tp = (&PyFloat_Type);
+    receiver_is_type7_same_flt = (receiver_is_type7_flt_tp == d_type);
+    rok = receiver_is_type7_same_flt;
+    goto rop_Call_DescriptorFast_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_receiver_is_type7_No:
+    rok = false;
+    goto rop_Call_DescriptorFast_receiver_is_type7_rest;
+    rop_Call_DescriptorFast_invoke_c_value5_Ge1:
+    invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    invoke_c_value5_is1 = (arg_n == 1);
+    if (invoke_c_value5_is1) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_N1;
+    }
+    goto rop_Call_DescriptorFast_invoke_c_value5_Ge2;
+    rop_Call_DescriptorFast_invoke_c_value5_N1:
+    ret3 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self_mb, invoke_c_value5_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret3)) {
+        invoke_c_value5_z = ret3;
+        goto rop_Call_DescriptorFast_invoke_c_value5_Ok;
+    }
+    rop_Call_DescriptorFast_invoke_c_value5_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+    rop_Call_DescriptorFast_invoke_c_value5_Ge2:
+    invoke_c_value5_i1 = ((size_t)(1) + (size_t)(1));
+    invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+    invoke_c_value5_is2 = (arg_n == 2);
+    if (invoke_c_value5_is2) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_N2;
+    }
+    goto rop_Call_DescriptorFast_invoke_c_value5_Ge3;
+    rop_Call_DescriptorFast_invoke_c_value5_N2:
+    ret4 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret4;
+    goto rop_Call_DescriptorFast_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_invoke_c_value5_Ge3:
+    invoke_c_value5_i2 = ((size_t)(1) + (size_t)(2));
+    invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+    invoke_c_value5_is3 = (arg_n == 3);
+    if (invoke_c_value5_is3) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_N3;
+    }
+    goto rop_Call_DescriptorFast_invoke_c_value5_Ge4;
+    rop_Call_DescriptorFast_invoke_c_value5_N3:
+    ret5 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret5;
+    goto rop_Call_DescriptorFast_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_invoke_c_value5_Ge4:
+    invoke_c_value5_is4 = (arg_n == 4);
+    if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_Fallback;
+    }
+    invoke_c_value5_i3 = ((size_t)(1) + (size_t)(3));
+    invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+    ret6 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Call_DescriptorFast_invoke_c_value5_Err;
+    }
+    invoke_c_value5_z = ret6;
+    goto rop_Call_DescriptorFast_invoke_c_value5_Ok;
+    rop_Call_DescriptorFast_invoke_c_value5_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_invoke_c_value5_Fallback);
+    rop_Call_DescriptorFast_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value5_Fallback) {
+    // Call.DescriptorFast: the cold region from rop_Call_DescriptorFast_invoke_c_value5_Fallback
+    int opcode = ROP_HANDLER_Call_DescriptorFast;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr8_is_object;
+    PyObject * exact_method_descr8_o;
+    PyTypeObject * exact_method_descr8_type;
+    PyTypeObject * exact_method_descr8_of;
+    bool exact_method_descr8_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    size_t arg_n;
+    bool fast_flags_match6_is0;
+    int64_t fast_flags_match6_mask0;
+    int64_t fast_flags_match6_noargs;
+    int64_t fast_flags_match6_keep0;
+    int64_t fast_flags_match6_vf0;
+    int64_t fast_flags_match6_fc;
+    int64_t fast_flags_match6_mv;
+    int64_t fast_flags_match6_d1;
+    int64_t fast_flags_match6_d2;
+    int64_t fast_flags_match6_p;
+    bool fast_flags_match6_ok;
+    bool receiver_is_type7_is_obj;
+    PyObject * receiver_is_type7_ro;
+    PyTypeObject * receiver_is_type7_rtp;
+    bool receiver_is_type7_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    PyValueBorrow self_mb;
+    void * invoke_c_value5_meth;
+    bool invoke_c_value5_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    size_t arg_n_a;
+    bool fast_flags_match3_is0;
+    int64_t fast_flags_match3_mask0;
+    int64_t fast_flags_match3_noargs;
+    int64_t fast_flags_match3_keep0;
+    int64_t fast_flags_match3_vf0;
+    int64_t fast_flags_match3_fc;
+    int64_t fast_flags_match3_mv;
+    int64_t fast_flags_match3_d1;
+    int64_t fast_flags_match3_d2;
+    int64_t fast_flags_match3_p;
+    bool fast_flags_match3_ok;
+    PyValueBorrow r2;
+    bool receiver_is_type4_is_obj;
+    PyObject * receiver_is_type4_ro;
+    PyTypeObject * receiver_is_type4_rtp;
+    bool receiver_is_type4_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool fast_flags_match3_is1;
+    int64_t fast_flags_match3_mask1;
+    int64_t fast_flags_match3_metho;
+    int64_t fast_flags_match3_keep1;
+    int64_t fast_flags_match3_vf1;
+    bool receiver_is_type4_is_int;
+    PyTypeObject * receiver_is_type4_int_tp;
+    bool receiver_is_type4_same_int;
+    bool receiver_is_type4_is_flt;
+    PyTypeObject * receiver_is_type4_flt_tp;
+    bool receiver_is_type4_same_flt;
+    bool fast_flags_match6_is1;
+    int64_t fast_flags_match6_mask1;
+    int64_t fast_flags_match6_metho;
+    int64_t fast_flags_match6_keep1;
+    int64_t fast_flags_match6_vf1;
+    bool receiver_is_type7_is_int;
+    PyTypeObject * receiver_is_type7_int_tp;
+    bool receiver_is_type7_same_int;
+    bool receiver_is_type7_is_flt;
+    PyTypeObject * receiver_is_type7_flt_tp;
+    bool receiver_is_type7_same_flt;
+    PyValueBorrow invoke_c_value5_a0;
+    bool invoke_c_value5_is1;
+    PyValue ret3;
+    size_t invoke_c_value5_i1;
+    PyValueBorrow invoke_c_value5_a1;
+    bool invoke_c_value5_is2;
+    PyValue ret4;
+    size_t invoke_c_value5_i2;
+    PyValueBorrow invoke_c_value5_a2;
+    bool invoke_c_value5_is3;
+    PyValue ret5;
+    bool invoke_c_value5_is4;
+    size_t invoke_c_value5_i3;
+    PyValueBorrow invoke_c_value5_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    int64_t fast_flags_match3_vf;
+    bool fok_a;
+    bool rok_a;
+    PyValue invoke_c_value5_z;
+    int64_t fast_flags_match6_vf;
+    bool fok;
+    bool rok;
+    bool exact_md;
+    goto rop_Call_DescriptorFast_invoke_c_value5_Fallback;
+    rop_Call_DescriptorFast_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_Fallback);
+    rop_Call_DescriptorFast_invoke_c_value5_Fallback:
+    goto rop_Call_DescriptorFast_Fallback;
 }
 
         TARGET(Call_DescriptorFast) {
@@ -26945,34 +32874,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type4_Inline) {
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorFast);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_method_descr7_is_object;
-            PyObject * exact_method_descr7_o;
-            PyTypeObject * exact_method_descr7_type;
-            PyTypeObject * exact_method_descr7_of;
-            bool exact_method_descr7_exact;
-            PyMethodDescrObject * is_descriptor_fast3_md;
-            PyMethodDef * is_descriptor_fast3_ml;
-            int32_t is_descriptor_fast3_raw;
-            int64_t is_descriptor_fast3_raw64;
-            int64_t is_descriptor_fast3_mask;
-            int64_t is_descriptor_fast3_flags;
-            PyTypeObject * is_descriptor_fast3_d_type;
-            size_t is_descriptor_fast3_total;
-            bool is_descriptor_fast3_nonempty;
-            bool is_descriptor_fast3_has_self;
-            PyValueBorrow is_descriptor_fast3_self_m;
-            bool is_descriptor_fast3_present;
-            PyValueBorrow is_descriptor_fast3_r1;
-            PyValueBorrow arg1;
-            int64_t arg2;
-            PyTypeObject * arg3;
-            size_t arg4;
-            size_t is_descriptor_fast3_arg_n_d;
+            bool exact_method_descr8_is_object;
+            PyObject * exact_method_descr8_o;
+            PyTypeObject * exact_method_descr8_type;
+            PyTypeObject * exact_method_descr8_of;
+            bool exact_method_descr8_exact;
+            PyMethodDescrObject * md;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            PyTypeObject * d_type;
+            size_t total;
+            bool nonempty;
+            bool has_self;
+            PyValueBorrow self_m;
+            bool present;
+            PyValueBorrow r1;
+            size_t arg_n;
             bool fast_flags_match6_is0;
             int64_t fast_flags_match6_mask0;
             int64_t fast_flags_match6_noargs;
@@ -26984,15 +32909,18 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type4_Inline) {
             int64_t fast_flags_match6_d2;
             int64_t fast_flags_match6_p;
             bool fast_flags_match6_ok;
-            PyValueBorrow arg5;
-            PyTypeObject * arg6;
-            bool receiver_is_type4_is_obj;
-            PyObject * receiver_is_type4_ro;
-            PyTypeObject * receiver_is_type4_rtp;
-            bool receiver_is_type4_same;
-            bool recursion_clear;
-            PyValueBorrow fn_call_descriptor_values;
-            PyValue ret7;
+            bool receiver_is_type7_is_obj;
+            PyObject * receiver_is_type7_ro;
+            PyTypeObject * receiver_is_type7_rtp;
+            bool receiver_is_type7_same;
+            bool rc;
+            int64_t mv_bit;
+            int64_t is_mv_bits;
+            bool is_mv;
+            PyValueBorrow self_mb;
+            void * invoke_c_value5_meth;
+            bool invoke_c_value5_is0;
+            PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27000,114 +32928,122 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type4_Inline) {
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
-            PyValueBorrow is_descriptor_fast3_r0;
-            PyValueBorrow arg8;
-            int64_t arg9;
-            PyTypeObject * arg10;
-            size_t arg11;
-            bool is_descriptor_fast3_has_recv;
-            size_t is_descriptor_fast3_arg_n_a;
-            bool fast_flags_match5_is0;
-            int64_t fast_flags_match5_mask0;
-            int64_t fast_flags_match5_noargs;
-            int64_t fast_flags_match5_keep0;
-            int64_t fast_flags_match5_vf0;
-            int64_t fast_flags_match5_fc;
-            int64_t fast_flags_match5_mv;
-            int64_t fast_flags_match5_d1;
-            int64_t fast_flags_match5_d2;
-            int64_t fast_flags_match5_p;
-            bool fast_flags_match5_ok;
-            PyValueBorrow is_descriptor_fast3_r2;
-            PyValueBorrow arg12;
-            PyTypeObject * arg13;
-            bool fast_flags_match5_is1;
-            int64_t fast_flags_match5_mask1;
-            int64_t fast_flags_match5_metho;
-            int64_t fast_flags_match5_keep1;
-            int64_t fast_flags_match5_vf1;
-            bool fast_flags_match6_is1;
-            int64_t fast_flags_match6_mask1;
-            int64_t fast_flags_match6_metho;
-            int64_t fast_flags_match6_keep1;
-            int64_t fast_flags_match6_vf1;
+            PyValueBorrow r0;
+            bool has_recv;
+            size_t arg_n_a;
+            bool fast_flags_match3_is0;
+            int64_t fast_flags_match3_mask0;
+            int64_t fast_flags_match3_noargs;
+            int64_t fast_flags_match3_keep0;
+            int64_t fast_flags_match3_vf0;
+            int64_t fast_flags_match3_fc;
+            int64_t fast_flags_match3_mv;
+            int64_t fast_flags_match3_d1;
+            int64_t fast_flags_match3_d2;
+            int64_t fast_flags_match3_p;
+            bool fast_flags_match3_ok;
+            PyValueBorrow r2;
+            bool receiver_is_type4_is_obj;
+            PyObject * receiver_is_type4_ro;
+            PyTypeObject * receiver_is_type4_rtp;
+            bool receiver_is_type4_same;
+            bool rc_a;
+            PyValueBorrow fn_fb;
+            PyValue ret2;
+            bool fast_flags_match3_is1;
+            int64_t fast_flags_match3_mask1;
+            int64_t fast_flags_match3_metho;
+            int64_t fast_flags_match3_keep1;
+            int64_t fast_flags_match3_vf1;
             bool receiver_is_type4_is_int;
             PyTypeObject * receiver_is_type4_int_tp;
             bool receiver_is_type4_same_int;
             bool receiver_is_type4_is_flt;
             PyTypeObject * receiver_is_type4_flt_tp;
             bool receiver_is_type4_same_flt;
-            int ret14;
+            bool fast_flags_match6_is1;
+            int64_t fast_flags_match6_mask1;
+            int64_t fast_flags_match6_metho;
+            int64_t fast_flags_match6_keep1;
+            int64_t fast_flags_match6_vf1;
+            bool receiver_is_type7_is_int;
+            PyTypeObject * receiver_is_type7_int_tp;
+            bool receiver_is_type7_same_int;
+            bool receiver_is_type7_is_flt;
+            PyTypeObject * receiver_is_type7_flt_tp;
+            bool receiver_is_type7_same_flt;
+            PyValueBorrow invoke_c_value5_a0;
+            bool invoke_c_value5_is1;
+            PyValue ret3;
+            size_t invoke_c_value5_i1;
+            PyValueBorrow invoke_c_value5_a1;
+            bool invoke_c_value5_is2;
+            PyValue ret4;
+            size_t invoke_c_value5_i2;
+            PyValueBorrow invoke_c_value5_a2;
+            bool invoke_c_value5_is3;
+            PyValue ret5;
+            bool invoke_c_value5_is4;
+            size_t invoke_c_value5_i3;
+            PyValueBorrow invoke_c_value5_a3;
+            PyValue ret6;
+            int ret7;
+            PyValueBorrow recv;
             PyValue z;
             bool polls;
-            PyValueBorrow is_descriptor_fast3_recv_d;
-            int64_t is_descriptor_fast3_flags_d;
-            PyTypeObject * is_descriptor_fast3_want_d;
-            size_t is_descriptor_fast3_tot_d;
-            PyValueBorrow is_descriptor_fast3_recv;
-            PyTypeObject * is_descriptor_fast3_want_tp;
-            bool descriptor_fast;
-            bool is_descriptor_fast3_rok;
-            int64_t fast_flags_match5_vf;
-            bool is_descriptor_fast3_fok_a;
+            int64_t fast_flags_match3_vf;
+            bool fok_a;
+            bool rok_a;
+            PyValue invoke_c_value5_z;
             int64_t fast_flags_match6_vf;
-            bool is_descriptor_fast3_fok_d;
-            bool is_descriptor_fast3_exact_md;
+            bool fok;
+            bool rok;
+            bool exact_md;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_method_descr7_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_method_descr7_is_object) {
-                goto rop_Call_DescriptorFast_exact_method_descr7_Object;
+            exact_method_descr8_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_method_descr8_is_object) {
+                goto rop_Call_DescriptorFast_exact_method_descr8_Object;
             }
-            goto rop_Call_DescriptorFast_exact_method_descr7_No;
-            rop_Call_DescriptorFast_exact_method_descr7_Object:
-            exact_method_descr7_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_method_descr7_type = ((PyObject *)(exact_method_descr7_o))->ob_type;
-            exact_method_descr7_of = (&PyMethodDescr_Type);
-            exact_method_descr7_exact = (exact_method_descr7_type == exact_method_descr7_of);
-            is_descriptor_fast3_exact_md = exact_method_descr7_exact;
-            rop_Call_DescriptorFast_exact_method_descr7_rest:
-            if (is_descriptor_fast3_exact_md) {
-                goto rop_Call_DescriptorFast_is_descriptor_fast3_MethodDescr;
+            goto rop_Call_DescriptorFast_exact_method_descr8_No;
+            rop_Call_DescriptorFast_exact_method_descr8_Object:
+            exact_method_descr8_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_method_descr8_type = ((PyObject *)(exact_method_descr8_o))->ob_type;
+            exact_method_descr8_of = (&PyMethodDescr_Type);
+            exact_method_descr8_exact = (exact_method_descr8_type == exact_method_descr8_of);
+            exact_md = exact_method_descr8_exact;
+            rop_Call_DescriptorFast_exact_method_descr8_rest:
+            if (Py_UNLIKELY(!(exact_md))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorFast_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_is_descriptor_fast3_MethodDescr:
-            is_descriptor_fast3_md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_descriptor_fast3_ml = ((PyMethodDescrObject *)(is_descriptor_fast3_md))->d_method;
-            is_descriptor_fast3_raw = ((PyMethodDef *)(is_descriptor_fast3_ml))->ml_flags;
-            is_descriptor_fast3_raw64 = ((int64_t)((uint64_t)(is_descriptor_fast3_raw) + (uint64_t)(0)));
-            is_descriptor_fast3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_descriptor_fast3_flags = ((int64_t)(is_descriptor_fast3_raw64) & (int64_t)(is_descriptor_fast3_mask));
-            is_descriptor_fast3_d_type = ((PyMethodDescrObject *)(is_descriptor_fast3_md))->d_common.d_type;
-            is_descriptor_fast3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_descriptor_fast3_nonempty = (is_descriptor_fast3_total != 0);
-            if (is_descriptor_fast3_nonempty) {
-                goto rop_Call_DescriptorFast_is_descriptor_fast3_NonEmpty;
+            md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyMethodDescrObject *)(md))->d_method;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            d_type = ((PyMethodDescrObject *)(md))->d_common.d_type;
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            nonempty = (total != 0);
+            if (Py_UNLIKELY(!(nonempty))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorFast_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_is_descriptor_fast3_NonEmpty:
-            is_descriptor_fast3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_descriptor_fast3_has_self) {
-                goto rop_Call_DescriptorFast_is_descriptor_fast3_HasSelf;
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_DescriptorFast_HasSelf;
             }
-            goto rop_Call_DescriptorFast_is_descriptor_fast3_NoSelf;
-            rop_Call_DescriptorFast_is_descriptor_fast3_HasSelf:
-            is_descriptor_fast3_self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_descriptor_fast3_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_descriptor_fast3_self_m));
-            if (Py_UNLIKELY(!(is_descriptor_fast3_present))) {
-                goto rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent;
+            goto rop_Call_DescriptorFast_NoSelf;
+            rop_Call_DescriptorFast_HasSelf:
+            IR_PUBLISH_IP();
+            self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+            if (Py_UNLIKELY(!(present))) {
+                goto rop_Call_DescriptorFast_SelfAbsent;
             }
-            is_descriptor_fast3_r1 = is_descriptor_fast3_self_m;
-            arg1 = is_descriptor_fast3_r1;
-            arg2 = is_descriptor_fast3_flags;
-            arg3 = is_descriptor_fast3_d_type;
-            arg4 = is_descriptor_fast3_total;
-            is_descriptor_fast3_recv_d = arg1;
-            is_descriptor_fast3_flags_d = arg2;
-            is_descriptor_fast3_want_d = arg3;
-            is_descriptor_fast3_tot_d = arg4;
-            rop_Call_DescriptorFast_is_descriptor_fast3_Direct:
-            is_descriptor_fast3_arg_n_d = ((size_t)(is_descriptor_fast3_tot_d) - (size_t)(1));
-            fast_flags_match6_is0 = (is_descriptor_fast3_arg_n_d == 0);
+            r1 = self_m;
+            recv = r1;
+            rop_Call_DescriptorFast_Direct:
+            arg_n = ((size_t)(total) - (size_t)(1));
+            fast_flags_match6_is0 = (arg_n == 0);
             if (fast_flags_match6_is0) {
                 goto rop_Call_DescriptorFast_fast_flags_match6_Zero;
             }
@@ -27116,49 +33052,56 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type4_Inline) {
             fast_flags_match6_mask0 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match6_noargs = ((int64_t)(METH_NOARGS));
             fast_flags_match6_keep0 = ((int64_t)(fast_flags_match6_mask0) ^ (int64_t)(fast_flags_match6_noargs));
-            fast_flags_match6_vf0 = ((int64_t)(is_descriptor_fast3_flags_d) & (int64_t)(fast_flags_match6_keep0));
+            fast_flags_match6_vf0 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep0));
             fast_flags_match6_vf = fast_flags_match6_vf0;
             rop_Call_DescriptorFast_fast_flags_match6_Done:
             fast_flags_match6_fc = ((int64_t)(METH_FASTCALL));
             fast_flags_match6_mv = ((int64_t)(METH_VALUE));
-            fast_flags_match6_d1 = ((int64_t)(is_descriptor_fast3_flags_d) ^ (int64_t)(fast_flags_match6_fc));
+            fast_flags_match6_d1 = ((int64_t)(flags) ^ (int64_t)(fast_flags_match6_fc));
             fast_flags_match6_d2 = ((int64_t)(fast_flags_match6_vf) ^ (int64_t)(fast_flags_match6_mv));
             fast_flags_match6_p = ((int64_t)((uint64_t)(fast_flags_match6_d1) * (uint64_t)(fast_flags_match6_d2)));
             fast_flags_match6_ok = (fast_flags_match6_p == 0);
-            is_descriptor_fast3_fok_d = fast_flags_match6_ok;
-            if (is_descriptor_fast3_fok_d) {
-                arg5 = is_descriptor_fast3_recv_d;
-                arg6 = is_descriptor_fast3_want_d;
-                is_descriptor_fast3_recv = arg5;
-                is_descriptor_fast3_want_tp = arg6;
-                goto rop_Call_DescriptorFast_is_descriptor_fast3_CheckRecv;
-            }
-            goto rop_Call_DescriptorFast_is_descriptor_fast3_No;
-            rop_Call_DescriptorFast_is_descriptor_fast3_CheckRecv:
-            receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_fast3_recv));
-            if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
-                goto rop_Call_DescriptorFast_receiver_is_type4_Inline;
-            }
-            receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_fast3_recv));
-            receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-            receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_fast3_want_tp);
-            is_descriptor_fast3_rok = receiver_is_type4_same;
-            descriptor_fast = is_descriptor_fast3_rok;
-            rop_Call_DescriptorFast_is_descriptor_fast3_rest:
-            if (Py_UNLIKELY(!(descriptor_fast))) {
+            fok = fast_flags_match6_ok;
+            if (Py_UNLIKELY(!(fok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-            if (Py_UNLIKELY(!(recursion_clear))) {
+            receiver_is_type7_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(recv));
+            if (Py_UNLIKELY(!(receiver_is_type7_is_obj))) {
+                goto rop_Call_DescriptorFast_receiver_is_type7_Inline;
+            }
+            receiver_is_type7_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(recv));
+            receiver_is_type7_rtp = ((PyObject *)(receiver_is_type7_ro))->ob_type;
+            receiver_is_type7_same = (receiver_is_type7_rtp == d_type);
+            rok = receiver_is_type7_same;
+            if (Py_UNLIKELY(!(rok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret7 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
+            rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit = ((int64_t)(METH_VALUE));
+            is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+            is_mv = (is_mv_bits != 0);
+            if (Py_UNLIKELY(!(is_mv))) {
+                goto rop_Call_DescriptorFast_Fallback;
+            }
+            self_mb = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.MaybeBorrow", _PyRop_MaybeBorrow(recv));
+            invoke_c_value5_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value5_is0 = (arg_n == 0);
+            if (invoke_c_value5_is0) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_N0;
+            }
+            goto rop_Call_DescriptorFast_invoke_c_value5_Ge1;
+            rop_Call_DescriptorFast_invoke_c_value5_N0:
+            ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value5_meth, self_mb));
             ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
-                goto rop_Call_DescriptorFast_Failed;
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_Err;
             }
-            z = ret7;
+            invoke_c_value5_z = ret1;
+            rop_Call_DescriptorFast_invoke_c_value5_Ok:
+            z = invoke_c_value5_z;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
             }
@@ -27208,32 +33151,25 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type4_Inline) {
             }
             rop_Call_DescriptorFast_Next:
             DISPATCH();
-            rop_Call_DescriptorFast_exact_method_descr7_No:
-            is_descriptor_fast3_exact_md = false;
-            goto rop_Call_DescriptorFast_exact_method_descr7_rest;
-            rop_Call_DescriptorFast_is_descriptor_fast3_NoSelf:
-            is_descriptor_fast3_r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
-            arg8 = is_descriptor_fast3_r0;
-            arg9 = is_descriptor_fast3_flags;
-            arg10 = is_descriptor_fast3_d_type;
-            arg11 = is_descriptor_fast3_total;
-            is_descriptor_fast3_recv_d = arg8;
-            is_descriptor_fast3_flags_d = arg9;
-            is_descriptor_fast3_want_d = arg10;
-            is_descriptor_fast3_tot_d = arg11;
-            goto rop_Call_DescriptorFast_is_descriptor_fast3_Direct;
-            rop_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent:
-            { rop_in_Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent);
-              ir_in->is_descriptor_fast3_flags = is_descriptor_fast3_flags;
-              ir_in->is_descriptor_fast3_d_type = is_descriptor_fast3_d_type;
-              ir_in->is_descriptor_fast3_total = is_descriptor_fast3_total;
+            rop_Call_DescriptorFast_exact_method_descr8_No:
+            exact_md = false;
+            goto rop_Call_DescriptorFast_exact_method_descr8_rest;
+            rop_Call_DescriptorFast_NoSelf:
+            IR_PUBLISH_IP();
+            r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            recv = r0;
+            goto rop_Call_DescriptorFast_Direct;
+            rop_Call_DescriptorFast_SelfAbsent:
+            { rop_in_Cold_Call_DescriptorFast_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_SelfAbsent);
+              ir_in->flags = flags;
+              ir_in->d_type = d_type;
+              ir_in->total = total;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_is_descriptor_fast3_SelfAbsent);
-            rop_Call_DescriptorFast_is_descriptor_fast3_No:
-            descriptor_fast = false;
-            goto rop_Call_DescriptorFast_is_descriptor_fast3_rest;
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_SelfAbsent);
+            rop_Call_DescriptorFast_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_Fallback);
             rop_Call_DescriptorFast_fast_flags_match6_NotZero:
-            fast_flags_match6_is1 = (is_descriptor_fast3_arg_n_d == 1);
+            fast_flags_match6_is1 = (arg_n == 1);
             if (fast_flags_match6_is1) {
                 goto rop_Call_DescriptorFast_fast_flags_match6_One;
             }
@@ -27242,40 +33178,112 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type4_Inline) {
             fast_flags_match6_mask1 = ((int64_t)(_Py_METH_CALL_FLAGS));
             fast_flags_match6_metho = ((int64_t)(METH_O));
             fast_flags_match6_keep1 = ((int64_t)(fast_flags_match6_mask1) ^ (int64_t)(fast_flags_match6_metho));
-            fast_flags_match6_vf1 = ((int64_t)(is_descriptor_fast3_flags_d) & (int64_t)(fast_flags_match6_keep1));
+            fast_flags_match6_vf1 = ((int64_t)(flags) & (int64_t)(fast_flags_match6_keep1));
             fast_flags_match6_vf = fast_flags_match6_vf1;
             goto rop_Call_DescriptorFast_fast_flags_match6_Done;
             rop_Call_DescriptorFast_fast_flags_match6_Many:
-            fast_flags_match6_vf = is_descriptor_fast3_flags_d;
+            fast_flags_match6_vf = flags;
             goto rop_Call_DescriptorFast_fast_flags_match6_Done;
-            rop_Call_DescriptorFast_receiver_is_type4_Inline:
-            { rop_in_Cold_Call_DescriptorFast_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_receiver_is_type4_Inline);
-              ir_in->is_descriptor_fast3_recv = is_descriptor_fast3_recv;
-              ir_in->is_descriptor_fast3_want_tp = is_descriptor_fast3_want_tp;
+            rop_Call_DescriptorFast_receiver_is_type7_Inline:
+            { rop_in_Cold_Call_DescriptorFast_receiver_is_type7_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFast_receiver_is_type7_Inline);
+              ir_in->ml = ml;
+              ir_in->flags = flags;
+              ir_in->d_type = d_type;
+              ir_in->arg_n = arg_n;
+              ir_in->recv = recv;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_receiver_is_type4_Inline);
-            rop_Call_DescriptorFast_Failed:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_receiver_is_type7_Inline);
+            rop_Call_DescriptorFast_invoke_c_value5_Ge1:
+            invoke_c_value5_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            invoke_c_value5_is1 = (arg_n == 1);
+            if (invoke_c_value5_is1) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_N1;
+            }
+            goto rop_Call_DescriptorFast_invoke_c_value5_Ge2;
+            rop_Call_DescriptorFast_invoke_c_value5_N1:
+            ret3 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value5_meth, self_mb, invoke_c_value5_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret3)) {
+                invoke_c_value5_z = ret3;
+                goto rop_Call_DescriptorFast_invoke_c_value5_Ok;
+            }
+            rop_Call_DescriptorFast_invoke_c_value5_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFast_LT_invoke_c_value5_Err);
+            rop_Call_DescriptorFast_invoke_c_value5_Ge2:
+            invoke_c_value5_i1 = ((size_t)(1) + (size_t)(1));
+            invoke_c_value5_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i1));
+            invoke_c_value5_is2 = (arg_n == 2);
+            if (invoke_c_value5_is2) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_N2;
+            }
+            goto rop_Call_DescriptorFast_invoke_c_value5_Ge3;
+            rop_Call_DescriptorFast_invoke_c_value5_N2:
+            ret4 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret4;
+            goto rop_Call_DescriptorFast_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_invoke_c_value5_Ge3:
+            invoke_c_value5_i2 = ((size_t)(1) + (size_t)(2));
+            invoke_c_value5_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i2));
+            invoke_c_value5_is3 = (arg_n == 3);
+            if (invoke_c_value5_is3) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_N3;
+            }
+            goto rop_Call_DescriptorFast_invoke_c_value5_Ge4;
+            rop_Call_DescriptorFast_invoke_c_value5_N3:
+            ret5 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret5;
+            goto rop_Call_DescriptorFast_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_invoke_c_value5_Ge4:
+            invoke_c_value5_is4 = (arg_n == 4);
+            if (Py_UNLIKELY(!(invoke_c_value5_is4))) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_Fallback;
+            }
+            invoke_c_value5_i3 = ((size_t)(1) + (size_t)(3));
+            invoke_c_value5_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value5_i3));
+            ret6 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value5_meth, self_mb, invoke_c_value5_a0, invoke_c_value5_a1, invoke_c_value5_a2, invoke_c_value5_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+                goto rop_Call_DescriptorFast_invoke_c_value5_Err;
+            }
+            invoke_c_value5_z = ret6;
+            goto rop_Call_DescriptorFast_invoke_c_value5_Ok;
+            rop_Call_DescriptorFast_invoke_c_value5_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_invoke_c_value5_Fallback);
             rop_Call_DescriptorFast_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    PyTypeObject * is_descriptor_fast_keywords3_d_type;
-    size_t is_descriptor_fast_keywords3_total;
-} rop_in_Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent);
+    PyTypeObject * d_type;
+    size_t total;
+} rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_SelfAbsent);
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback);
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow is_descriptor_fast_keywords3_recv;
-    PyTypeObject * is_descriptor_fast_keywords3_want_tp;
-} rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline);
+    PyMethodDef * ml;
+    int64_t flags;
+    PyTypeObject * d_type;
+    size_t total;
+    PyValueBorrow recv;
+} rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline);
 
-IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent) {
-    // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent
+IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value4_Fallback);
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_SelfAbsent) {
+    // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_SelfAbsent
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -27288,34 +33296,38 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_Sel
     PyTypeObject * exact_method_descr6_type;
     PyTypeObject * exact_method_descr6_of;
     bool exact_method_descr6_exact;
-    PyMethodDescrObject * is_descriptor_fast_keywords3_md;
-    PyMethodDef * is_descriptor_fast_keywords3_ml;
-    int32_t is_descriptor_fast_keywords3_raw;
-    int64_t is_descriptor_fast_keywords3_raw64;
-    int64_t is_descriptor_fast_keywords3_mask;
-    int64_t is_descriptor_fast_keywords3_flags;
-    int64_t fast_keywords_flags_match5_fc;
-    int64_t fast_keywords_flags_match5_mv;
-    int64_t fast_keywords_flags_match5_d1;
-    int64_t fast_keywords_flags_match5_d2;
-    int64_t fast_keywords_flags_match5_p;
-    bool fast_keywords_flags_match5_ok;
-    PyTypeObject * is_descriptor_fast_keywords3_d_type;
-    size_t is_descriptor_fast_keywords3_total;
-    bool is_descriptor_fast_keywords3_nonempty;
-    bool is_descriptor_fast_keywords3_has_self;
-    PyValueBorrow is_descriptor_fast_keywords3_self_m;
-    bool is_descriptor_fast_keywords3_present;
-    PyValueBorrow is_descriptor_fast_keywords3_r1;
-    PyValueBorrow arg1;
-    PyTypeObject * arg2;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret3;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match7_fc;
+    int64_t fast_keywords_flags_match7_mv;
+    int64_t fast_keywords_flags_match7_d1;
+    int64_t fast_keywords_flags_match7_d2;
+    int64_t fast_keywords_flags_match7_p;
+    bool fast_keywords_flags_match7_ok;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    bool receiver_is_type5_is_obj;
+    PyObject * receiver_is_type5_ro;
+    PyTypeObject * receiver_is_type5_rtp;
+    bool receiver_is_type5_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    size_t arg_n;
+    PyValueBorrow self_mb;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27323,135 +33335,107 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_Sel
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast_keywords3_r0;
-    PyValueBorrow arg4;
-    PyTypeObject * arg5;
-    bool is_descriptor_fast_keywords3_has_recv;
-    PyValueBorrow is_descriptor_fast_keywords3_r2;
-    PyValueBorrow arg6;
-    PyTypeObject * arg7;
-    bool receiver_is_type4_is_int;
-    PyTypeObject * receiver_is_type4_int_tp;
-    bool receiver_is_type4_same_int;
-    bool receiver_is_type4_is_flt;
-    PyTypeObject * receiver_is_type4_flt_tp;
-    bool receiver_is_type4_same_flt;
-    int ret8;
+    PyValueBorrow r0;
+    bool has_recv;
+    PyValueBorrow r2;
+    bool receiver_is_type3_is_obj;
+    PyObject * receiver_is_type3_ro;
+    PyTypeObject * receiver_is_type3_rtp;
+    bool receiver_is_type3_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool receiver_is_type3_is_int;
+    PyTypeObject * receiver_is_type3_int_tp;
+    bool receiver_is_type3_same_int;
+    bool receiver_is_type3_is_flt;
+    PyTypeObject * receiver_is_type3_flt_tp;
+    bool receiver_is_type3_same_flt;
+    bool receiver_is_type5_is_int;
+    PyTypeObject * receiver_is_type5_int_tp;
+    bool receiver_is_type5_same_int;
+    bool receiver_is_type5_is_flt;
+    PyTypeObject * receiver_is_type5_flt_tp;
+    bool receiver_is_type5_same_flt;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret3;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret4;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret5;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_fast_keywords3_recv;
-    PyTypeObject * is_descriptor_fast_keywords3_want_tp;
-    bool descriptor_fast_keywords;
-    bool is_descriptor_fast_keywords3_rok;
-    bool is_descriptor_fast_keywords3_fok;
-    bool is_descriptor_fast_keywords3_exact_md;
-    { const rop_in_Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent);
-      is_descriptor_fast_keywords3_d_type = ir_in->is_descriptor_fast_keywords3_d_type;
-      is_descriptor_fast_keywords3_total = ir_in->is_descriptor_fast_keywords3_total;
+    bool rok_a;
+    PyValue invoke_c_value4_z;
+    bool rok;
+    bool exact_md;
+    bool fok;
+    { const rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent);
+      d_type = ir_in->d_type;
+      total = ir_in->total;
     }
-    goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent;
-    rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_CheckRecv:
-    receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_fast_keywords3_recv));
-    if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
-        goto rop_Call_DescriptorFastKeywords_receiver_is_type4_Inline;
-    }
-    receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_fast_keywords3_recv));
-    receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-    receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_fast_keywords3_want_tp);
-    is_descriptor_fast_keywords3_rok = receiver_is_type4_same;
-    descriptor_fast_keywords = is_descriptor_fast_keywords3_rok;
-    rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_rest:
-    if (Py_UNLIKELY(!(descriptor_fast_keywords))) {
+    goto rop_Call_DescriptorFastKeywords_SelfAbsent;
+    rop_Call_DescriptorFastKeywords_SelfAbsent:
+    has_recv = ((uint64_t)(1) < (uint64_t)(total));
+    if (Py_UNLIKELY(!(has_recv))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
+    r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    receiver_is_type3_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(r2));
+    if (Py_UNLIKELY(!(receiver_is_type3_is_obj))) {
+        goto rop_Call_DescriptorFastKeywords_receiver_is_type3_Inline;
+    }
+    receiver_is_type3_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(r2));
+    receiver_is_type3_rtp = ((PyObject *)(receiver_is_type3_ro))->ob_type;
+    receiver_is_type3_same = (receiver_is_type3_rtp == d_type);
+    rok_a = receiver_is_type3_same;
+    rop_Call_DescriptorFastKeywords_receiver_is_type3_rest:
+    if (Py_UNLIKELY(!(rok_a))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret3 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
-        goto rop_Call_DescriptorFastKeywords_Failed;
+    rc_a = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+    if (Py_UNLIKELY(!(rc_a))) {
+        JUMP_TO_PREDICTED(Call_Generic);
     }
-    z = ret3;
-    if (!(ir_word & IR_F_LOCAL_B)) {
-        own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_Fallback);
+    rop_Call_DescriptorFastKeywords_receiver_is_type3_Inline:
+    receiver_is_type3_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(r2, r2));
+    if (Py_UNLIKELY(!(receiver_is_type3_is_int))) {
+        goto rop_Call_DescriptorFastKeywords_receiver_is_type3_Float;
     }
-    old_dst = IR_HOME_LOAD(home_dst, A, 0);
-    IR_HOME_WRITE(home_dst, A, 0, z);
-    _PyValue_CheckHome(*home_dst);
-    switch (_PyIR_CallSlotOperands(ir_word)) {
-        case 0:
-            break;
-        case 1:
-            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
-                _PyRop_SpendArgs1(frame, this_instr, home_dst);
-            }
-            break;
-        case 2:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
-                _PyRop_SpendArgs2(frame, this_instr, home_dst);
-            }
-            break;
-        case 3:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
-                _PyRop_SpendArgs3(frame, this_instr, home_dst);
-            }
-            break;
-        case 4:
-            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
-                _PyRop_SpendArgs4(frame, this_instr, home_dst);
-            }
-            break;
-        default:
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    receiver_is_type3_int_tp = (&PyLong_Type);
+    receiver_is_type3_same_int = (receiver_is_type3_int_tp == d_type);
+    rok_a = receiver_is_type3_same_int;
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type3_rest;
+    rop_Call_DescriptorFastKeywords_receiver_is_type3_Float:
+    receiver_is_type3_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(r2, r2));
+    if (receiver_is_type3_is_flt) {
+        goto rop_Call_DescriptorFastKeywords_receiver_is_type3_FloatHit;
     }
-    _PyValue_XCloseDraining(own_fn);
-    _PyValue_XCloseDraining(old_dst);
-    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
-    polls = polls2_polls;
-    if (polls) {
-        goto rop_Call_DescriptorFastKeywords_Poll;
-    }
-    goto rop_Call_DescriptorFastKeywords_Next;
-    rop_Call_DescriptorFastKeywords_Poll:
-    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
-    events_pending1_any = (events_pending1_events != 0);
-    if (Py_UNLIKELY(events_pending1_any)) {
-        goto rop_Call_DescriptorFastKeywords_events_pending1_Pending;
-    }
-    rop_Call_DescriptorFastKeywords_Next:
-    IR_OUTLINE_DISPATCH();
-    rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent:
-    is_descriptor_fast_keywords3_has_recv = ((uint64_t)(1) < (uint64_t)(is_descriptor_fast_keywords3_total));
-    if (is_descriptor_fast_keywords3_has_recv) {
-        goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsentRecv;
-    }
-    descriptor_fast_keywords = false;
-    goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_rest;
-    rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsentRecv:
-    is_descriptor_fast_keywords3_r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
-    arg6 = is_descriptor_fast_keywords3_r2;
-    arg7 = is_descriptor_fast_keywords3_d_type;
-    is_descriptor_fast_keywords3_recv = arg6;
-    is_descriptor_fast_keywords3_want_tp = arg7;
-    goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_CheckRecv;
-    rop_Call_DescriptorFastKeywords_receiver_is_type4_Inline:
-    { rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline);
-      ir_in->is_descriptor_fast_keywords3_recv = is_descriptor_fast_keywords3_recv;
-      ir_in->is_descriptor_fast_keywords3_want_tp = is_descriptor_fast_keywords3_want_tp;
-    }
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline);
-    rop_Call_DescriptorFastKeywords_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
-    rop_Call_DescriptorFastKeywords_events_pending1_Pending:
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorO_events_pending1_Pending);
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type3_No;
+    rop_Call_DescriptorFastKeywords_receiver_is_type3_FloatHit:
+    receiver_is_type3_flt_tp = (&PyFloat_Type);
+    receiver_is_type3_same_flt = (receiver_is_type3_flt_tp == d_type);
+    rok_a = receiver_is_type3_same_flt;
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type3_rest;
+    rop_Call_DescriptorFastKeywords_receiver_is_type3_No:
+    rok_a = false;
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type3_rest;
 }
 
-IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
-    // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_receiver_is_type4_Inline
+IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback) {
+    // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_Fallback
     int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -27464,34 +33448,38 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
     PyTypeObject * exact_method_descr6_type;
     PyTypeObject * exact_method_descr6_of;
     bool exact_method_descr6_exact;
-    PyMethodDescrObject * is_descriptor_fast_keywords3_md;
-    PyMethodDef * is_descriptor_fast_keywords3_ml;
-    int32_t is_descriptor_fast_keywords3_raw;
-    int64_t is_descriptor_fast_keywords3_raw64;
-    int64_t is_descriptor_fast_keywords3_mask;
-    int64_t is_descriptor_fast_keywords3_flags;
-    int64_t fast_keywords_flags_match5_fc;
-    int64_t fast_keywords_flags_match5_mv;
-    int64_t fast_keywords_flags_match5_d1;
-    int64_t fast_keywords_flags_match5_d2;
-    int64_t fast_keywords_flags_match5_p;
-    bool fast_keywords_flags_match5_ok;
-    PyTypeObject * is_descriptor_fast_keywords3_d_type;
-    size_t is_descriptor_fast_keywords3_total;
-    bool is_descriptor_fast_keywords3_nonempty;
-    bool is_descriptor_fast_keywords3_has_self;
-    PyValueBorrow is_descriptor_fast_keywords3_self_m;
-    bool is_descriptor_fast_keywords3_present;
-    PyValueBorrow is_descriptor_fast_keywords3_r1;
-    PyValueBorrow arg1;
-    PyTypeObject * arg2;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
-    bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_values;
-    PyValue ret3;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match7_fc;
+    int64_t fast_keywords_flags_match7_mv;
+    int64_t fast_keywords_flags_match7_d1;
+    int64_t fast_keywords_flags_match7_d2;
+    int64_t fast_keywords_flags_match7_p;
+    bool fast_keywords_flags_match7_ok;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    bool receiver_is_type5_is_obj;
+    PyObject * receiver_is_type5_ro;
+    PyTypeObject * receiver_is_type5_rtp;
+    bool receiver_is_type5_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    size_t arg_n;
+    PyValueBorrow self_mb;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27499,49 +33487,54 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    PyValueBorrow is_descriptor_fast_keywords3_r0;
-    PyValueBorrow arg4;
-    PyTypeObject * arg5;
-    bool is_descriptor_fast_keywords3_has_recv;
-    PyValueBorrow is_descriptor_fast_keywords3_r2;
-    PyValueBorrow arg6;
-    PyTypeObject * arg7;
-    bool receiver_is_type4_is_int;
-    PyTypeObject * receiver_is_type4_int_tp;
-    bool receiver_is_type4_same_int;
-    bool receiver_is_type4_is_flt;
-    PyTypeObject * receiver_is_type4_flt_tp;
-    bool receiver_is_type4_same_flt;
-    int ret8;
+    PyValueBorrow r0;
+    bool has_recv;
+    PyValueBorrow r2;
+    bool receiver_is_type3_is_obj;
+    PyObject * receiver_is_type3_ro;
+    PyTypeObject * receiver_is_type3_rtp;
+    bool receiver_is_type3_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool receiver_is_type3_is_int;
+    PyTypeObject * receiver_is_type3_int_tp;
+    bool receiver_is_type3_same_int;
+    bool receiver_is_type3_is_flt;
+    PyTypeObject * receiver_is_type3_flt_tp;
+    bool receiver_is_type3_same_flt;
+    bool receiver_is_type5_is_int;
+    PyTypeObject * receiver_is_type5_int_tp;
+    bool receiver_is_type5_same_int;
+    bool receiver_is_type5_is_flt;
+    PyTypeObject * receiver_is_type5_flt_tp;
+    bool receiver_is_type5_same_flt;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret3;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret4;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret5;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_fast_keywords3_recv;
-    PyTypeObject * is_descriptor_fast_keywords3_want_tp;
-    bool descriptor_fast_keywords;
-    bool is_descriptor_fast_keywords3_rok;
-    bool is_descriptor_fast_keywords3_fok;
-    bool is_descriptor_fast_keywords3_exact_md;
-    { const rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline);
-      is_descriptor_fast_keywords3_recv = ir_in->is_descriptor_fast_keywords3_recv;
-      is_descriptor_fast_keywords3_want_tp = ir_in->is_descriptor_fast_keywords3_want_tp;
-    }
-    goto rop_Call_DescriptorFastKeywords_receiver_is_type4_Inline;
-    rop_Call_DescriptorFastKeywords_receiver_is_type4_rest:
-    descriptor_fast_keywords = is_descriptor_fast_keywords3_rok;
-    if (Py_UNLIKELY(!(descriptor_fast_keywords))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-    if (Py_UNLIKELY(!(recursion_clear))) {
-        JUMP_TO_PREDICTED(Call_Generic);
-    }
-    fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret3 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
-        goto rop_Call_DescriptorFastKeywords_Failed;
-    }
-    z = ret3;
+    bool rok_a;
+    PyValue invoke_c_value4_z;
+    bool rok;
+    bool exact_md;
+    bool fok;
+    goto rop_Call_DescriptorFastKeywords_Fallback;
+    rop_Call_DescriptorFastKeywords_Result:
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_fn = IR_HOME_TAKE(home_fn, B, 0);
     }
@@ -27591,33 +33584,404 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
     }
     rop_Call_DescriptorFastKeywords_Next:
     IR_OUTLINE_DISPATCH();
-    rop_Call_DescriptorFastKeywords_receiver_is_type4_Inline:
-    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(is_descriptor_fast_keywords3_recv, is_descriptor_fast_keywords3_recv));
-    if (Py_UNLIKELY(!(receiver_is_type4_is_int))) {
-        goto rop_Call_DescriptorFastKeywords_receiver_is_type4_Float;
+    rop_Call_DescriptorFastKeywords_Fallback:
+    fn_fb = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret2 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_fb, this_instr));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret2)) {
+        z = ret2;
+        goto rop_Call_DescriptorFastKeywords_Result;
     }
-    receiver_is_type4_int_tp = (&PyLong_Type);
-    receiver_is_type4_same_int = (receiver_is_type4_int_tp == is_descriptor_fast_keywords3_want_tp);
-    is_descriptor_fast_keywords3_rok = receiver_is_type4_same_int;
-    goto rop_Call_DescriptorFastKeywords_receiver_is_type4_rest;
-    rop_Call_DescriptorFastKeywords_receiver_is_type4_Float:
-    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(is_descriptor_fast_keywords3_recv, is_descriptor_fast_keywords3_recv));
-    if (receiver_is_type4_is_flt) {
-        goto rop_Call_DescriptorFastKeywords_receiver_is_type4_FloatHit;
-    }
-    goto rop_Call_DescriptorFastKeywords_receiver_is_type4_No;
-    rop_Call_DescriptorFastKeywords_receiver_is_type4_FloatHit:
-    receiver_is_type4_flt_tp = (&PyFloat_Type);
-    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == is_descriptor_fast_keywords3_want_tp);
-    is_descriptor_fast_keywords3_rok = receiver_is_type4_same_flt;
-    goto rop_Call_DescriptorFastKeywords_receiver_is_type4_rest;
-    rop_Call_DescriptorFastKeywords_receiver_is_type4_No:
-    is_descriptor_fast_keywords3_rok = false;
-    goto rop_Call_DescriptorFastKeywords_receiver_is_type4_rest;
-    rop_Call_DescriptorFastKeywords_Failed:
-    IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_DescriptorFastKeywords_events_pending1_Pending:
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorO_events_pending1_Pending);
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline) {
+    // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_receiver_is_type5_Inline
+    int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr6_is_object;
+    PyObject * exact_method_descr6_o;
+    PyTypeObject * exact_method_descr6_type;
+    PyTypeObject * exact_method_descr6_of;
+    bool exact_method_descr6_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match7_fc;
+    int64_t fast_keywords_flags_match7_mv;
+    int64_t fast_keywords_flags_match7_d1;
+    int64_t fast_keywords_flags_match7_d2;
+    int64_t fast_keywords_flags_match7_p;
+    bool fast_keywords_flags_match7_ok;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    bool receiver_is_type5_is_obj;
+    PyObject * receiver_is_type5_ro;
+    PyTypeObject * receiver_is_type5_rtp;
+    bool receiver_is_type5_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    size_t arg_n;
+    PyValueBorrow self_mb;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    PyValueBorrow r2;
+    bool receiver_is_type3_is_obj;
+    PyObject * receiver_is_type3_ro;
+    PyTypeObject * receiver_is_type3_rtp;
+    bool receiver_is_type3_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool receiver_is_type3_is_int;
+    PyTypeObject * receiver_is_type3_int_tp;
+    bool receiver_is_type3_same_int;
+    bool receiver_is_type3_is_flt;
+    PyTypeObject * receiver_is_type3_flt_tp;
+    bool receiver_is_type3_same_flt;
+    bool receiver_is_type5_is_int;
+    PyTypeObject * receiver_is_type5_int_tp;
+    bool receiver_is_type5_same_int;
+    bool receiver_is_type5_is_flt;
+    PyTypeObject * receiver_is_type5_flt_tp;
+    bool receiver_is_type5_same_flt;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret3;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret4;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret5;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    bool rok_a;
+    PyValue invoke_c_value4_z;
+    bool rok;
+    bool exact_md;
+    bool fok;
+    { const rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline);
+      ml = ir_in->ml;
+      flags = ir_in->flags;
+      d_type = ir_in->d_type;
+      total = ir_in->total;
+      recv = ir_in->recv;
+    }
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type5_Inline;
+    rop_Call_DescriptorFastKeywords_receiver_is_type5_rest:
+    if (Py_UNLIKELY(!(rok))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+    if (Py_UNLIKELY(!(rc))) {
+        JUMP_TO_PREDICTED(Call_Generic);
+    }
+    mv_bit = ((int64_t)(METH_VALUE));
+    is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+    is_mv = (is_mv_bits != 0);
+    if (Py_UNLIKELY(!(is_mv))) {
+        goto rop_Call_DescriptorFastKeywords_Fallback;
+    }
+    arg_n = ((size_t)(total) - (size_t)(1));
+    self_mb = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.MaybeBorrow", _PyRop_MaybeBorrow(recv));
+    invoke_c_value4_meth = ((PyMethodDef *)(ml))->ml_meth;
+    invoke_c_value4_is0 = (arg_n == 0);
+    if (invoke_c_value4_is0) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_N0;
+    }
+    goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge1;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_N0:
+    ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value4_meth, self_mb));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Err;
+    }
+    invoke_c_value4_z = ret1;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok:
+    z = invoke_c_value4_z;
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_fn = IR_HOME_TAKE(home_fn, B, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
+    _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
+    polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
+    polls = polls2_polls;
+    if (polls) {
+        goto rop_Call_DescriptorFastKeywords_Poll;
+    }
+    goto rop_Call_DescriptorFastKeywords_Next;
+    rop_Call_DescriptorFastKeywords_Poll:
+    events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
+    events_pending1_any = (events_pending1_events != 0);
+    if (Py_UNLIKELY(events_pending1_any)) {
+        goto rop_Call_DescriptorFastKeywords_events_pending1_Pending;
+    }
+    rop_Call_DescriptorFastKeywords_Next:
+    IR_OUTLINE_DISPATCH();
+    rop_Call_DescriptorFastKeywords_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_Fallback);
+    rop_Call_DescriptorFastKeywords_receiver_is_type5_Inline:
+    receiver_is_type5_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(recv, recv));
+    if (Py_UNLIKELY(!(receiver_is_type5_is_int))) {
+        goto rop_Call_DescriptorFastKeywords_receiver_is_type5_Float;
+    }
+    receiver_is_type5_int_tp = (&PyLong_Type);
+    receiver_is_type5_same_int = (receiver_is_type5_int_tp == d_type);
+    rok = receiver_is_type5_same_int;
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type5_rest;
+    rop_Call_DescriptorFastKeywords_receiver_is_type5_Float:
+    receiver_is_type5_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(recv, recv));
+    if (receiver_is_type5_is_flt) {
+        goto rop_Call_DescriptorFastKeywords_receiver_is_type5_FloatHit;
+    }
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type5_No;
+    rop_Call_DescriptorFastKeywords_receiver_is_type5_FloatHit:
+    receiver_is_type5_flt_tp = (&PyFloat_Type);
+    receiver_is_type5_same_flt = (receiver_is_type5_flt_tp == d_type);
+    rok = receiver_is_type5_same_flt;
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type5_rest;
+    rop_Call_DescriptorFastKeywords_receiver_is_type5_No:
+    rok = false;
+    goto rop_Call_DescriptorFastKeywords_receiver_is_type5_rest;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge1:
+    invoke_c_value4_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+    invoke_c_value4_is1 = (arg_n == 1);
+    if (invoke_c_value4_is1) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_N1;
+    }
+    goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge2;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_N1:
+    ret3 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value4_meth, self_mb, invoke_c_value4_a0));
+    ROP_LEAF_DRAIN();
+    if (!PyValue_IsNull(ret3)) {
+        invoke_c_value4_z = ret3;
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok;
+    }
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_Err:
+    IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Err);
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge2:
+    invoke_c_value4_i1 = ((size_t)(1) + (size_t)(1));
+    invoke_c_value4_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i1));
+    invoke_c_value4_is2 = (arg_n == 2);
+    if (invoke_c_value4_is2) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_N2;
+    }
+    goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge3;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_N2:
+    ret4 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value4_meth, self_mb, invoke_c_value4_a0, invoke_c_value4_a1));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Err;
+    }
+    invoke_c_value4_z = ret4;
+    goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge3:
+    invoke_c_value4_i2 = ((size_t)(1) + (size_t)(2));
+    invoke_c_value4_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i2));
+    invoke_c_value4_is3 = (arg_n == 3);
+    if (invoke_c_value4_is3) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_N3;
+    }
+    goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge4;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_N3:
+    ret5 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value4_meth, self_mb, invoke_c_value4_a0, invoke_c_value4_a1, invoke_c_value4_a2));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Err;
+    }
+    invoke_c_value4_z = ret5;
+    goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge4:
+    invoke_c_value4_is4 = (arg_n == 4);
+    if (Py_UNLIKELY(!(invoke_c_value4_is4))) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Fallback;
+    }
+    invoke_c_value4_i3 = ((size_t)(1) + (size_t)(3));
+    invoke_c_value4_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i3));
+    ret6 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value4_meth, self_mb, invoke_c_value4_a0, invoke_c_value4_a1, invoke_c_value4_a2, invoke_c_value4_a3));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+        goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Err;
+    }
+    invoke_c_value4_z = ret6;
+    goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok;
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_invoke_c_value4_Fallback);
+    rop_Call_DescriptorFastKeywords_events_pending1_Pending:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
+}
+
+IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value4_Fallback) {
+    // Call.DescriptorFastKeywords: the cold region from rop_Call_DescriptorFastKeywords_invoke_c_value4_Fallback
+    int opcode = ROP_HANDLER_Call_DescriptorFastKeywords;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool exact_method_descr6_is_object;
+    PyObject * exact_method_descr6_o;
+    PyTypeObject * exact_method_descr6_type;
+    PyTypeObject * exact_method_descr6_of;
+    bool exact_method_descr6_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t fast_keywords_flags_match7_fc;
+    int64_t fast_keywords_flags_match7_mv;
+    int64_t fast_keywords_flags_match7_d1;
+    int64_t fast_keywords_flags_match7_d2;
+    int64_t fast_keywords_flags_match7_p;
+    bool fast_keywords_flags_match7_ok;
+    PyTypeObject * d_type;
+    size_t total;
+    bool nonempty;
+    bool has_self;
+    PyValueBorrow self_m;
+    bool present;
+    PyValueBorrow r1;
+    bool receiver_is_type5_is_obj;
+    PyObject * receiver_is_type5_ro;
+    PyTypeObject * receiver_is_type5_rtp;
+    bool receiver_is_type5_same;
+    bool rc;
+    int64_t mv_bit;
+    int64_t is_mv_bits;
+    bool is_mv;
+    size_t arg_n;
+    PyValueBorrow self_mb;
+    void * invoke_c_value4_meth;
+    bool invoke_c_value4_is0;
+    PyValue ret1;
+    PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls2_polls;
+    uint64_t events_pending1_breaker;
+    uint64_t events_pending1_events;
+    bool events_pending1_any;
+    PyValueBorrow r0;
+    bool has_recv;
+    PyValueBorrow r2;
+    bool receiver_is_type3_is_obj;
+    PyObject * receiver_is_type3_ro;
+    PyTypeObject * receiver_is_type3_rtp;
+    bool receiver_is_type3_same;
+    bool rc_a;
+    PyValueBorrow fn_fb;
+    PyValue ret2;
+    bool receiver_is_type3_is_int;
+    PyTypeObject * receiver_is_type3_int_tp;
+    bool receiver_is_type3_same_int;
+    bool receiver_is_type3_is_flt;
+    PyTypeObject * receiver_is_type3_flt_tp;
+    bool receiver_is_type3_same_flt;
+    bool receiver_is_type5_is_int;
+    PyTypeObject * receiver_is_type5_int_tp;
+    bool receiver_is_type5_same_int;
+    bool receiver_is_type5_is_flt;
+    PyTypeObject * receiver_is_type5_flt_tp;
+    bool receiver_is_type5_same_flt;
+    PyValueBorrow invoke_c_value4_a0;
+    bool invoke_c_value4_is1;
+    PyValue ret3;
+    size_t invoke_c_value4_i1;
+    PyValueBorrow invoke_c_value4_a1;
+    bool invoke_c_value4_is2;
+    PyValue ret4;
+    size_t invoke_c_value4_i2;
+    PyValueBorrow invoke_c_value4_a2;
+    bool invoke_c_value4_is3;
+    PyValue ret5;
+    bool invoke_c_value4_is4;
+    size_t invoke_c_value4_i3;
+    PyValueBorrow invoke_c_value4_a3;
+    PyValue ret6;
+    int ret7;
+    PyValueBorrow recv;
+    PyValue z;
+    bool polls;
+    bool rok_a;
+    PyValue invoke_c_value4_z;
+    bool rok;
+    bool exact_md;
+    bool fok;
+    goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Fallback;
+    rop_Call_DescriptorFastKeywords_Fallback:
+    IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_Fallback);
+    rop_Call_DescriptorFastKeywords_invoke_c_value4_Fallback:
+    goto rop_Call_DescriptorFastKeywords_Fallback;
 }
 
         TARGET(Call_DescriptorFastKeywords) {
@@ -27626,7 +33990,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorFastKeywords);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
@@ -27636,34 +34000,38 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
             PyTypeObject * exact_method_descr6_type;
             PyTypeObject * exact_method_descr6_of;
             bool exact_method_descr6_exact;
-            PyMethodDescrObject * is_descriptor_fast_keywords3_md;
-            PyMethodDef * is_descriptor_fast_keywords3_ml;
-            int32_t is_descriptor_fast_keywords3_raw;
-            int64_t is_descriptor_fast_keywords3_raw64;
-            int64_t is_descriptor_fast_keywords3_mask;
-            int64_t is_descriptor_fast_keywords3_flags;
-            int64_t fast_keywords_flags_match5_fc;
-            int64_t fast_keywords_flags_match5_mv;
-            int64_t fast_keywords_flags_match5_d1;
-            int64_t fast_keywords_flags_match5_d2;
-            int64_t fast_keywords_flags_match5_p;
-            bool fast_keywords_flags_match5_ok;
-            PyTypeObject * is_descriptor_fast_keywords3_d_type;
-            size_t is_descriptor_fast_keywords3_total;
-            bool is_descriptor_fast_keywords3_nonempty;
-            bool is_descriptor_fast_keywords3_has_self;
-            PyValueBorrow is_descriptor_fast_keywords3_self_m;
-            bool is_descriptor_fast_keywords3_present;
-            PyValueBorrow is_descriptor_fast_keywords3_r1;
-            PyValueBorrow arg1;
-            PyTypeObject * arg2;
-            bool receiver_is_type4_is_obj;
-            PyObject * receiver_is_type4_ro;
-            PyTypeObject * receiver_is_type4_rtp;
-            bool receiver_is_type4_same;
-            bool recursion_clear;
-            PyValueBorrow fn_call_descriptor_values;
-            PyValue ret3;
+            PyMethodDescrObject * md;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            int64_t fast_keywords_flags_match7_fc;
+            int64_t fast_keywords_flags_match7_mv;
+            int64_t fast_keywords_flags_match7_d1;
+            int64_t fast_keywords_flags_match7_d2;
+            int64_t fast_keywords_flags_match7_p;
+            bool fast_keywords_flags_match7_ok;
+            PyTypeObject * d_type;
+            size_t total;
+            bool nonempty;
+            bool has_self;
+            PyValueBorrow self_m;
+            bool present;
+            PyValueBorrow r1;
+            bool receiver_is_type5_is_obj;
+            PyObject * receiver_is_type5_ro;
+            PyTypeObject * receiver_is_type5_rtp;
+            bool receiver_is_type5_same;
+            bool rc;
+            int64_t mv_bit;
+            int64_t is_mv_bits;
+            bool is_mv;
+            size_t arg_n;
+            PyValueBorrow self_mb;
+            void * invoke_c_value4_meth;
+            bool invoke_c_value4_is0;
+            PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27671,28 +34039,52 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
-            PyValueBorrow is_descriptor_fast_keywords3_r0;
-            PyValueBorrow arg4;
-            PyTypeObject * arg5;
-            bool is_descriptor_fast_keywords3_has_recv;
-            PyValueBorrow is_descriptor_fast_keywords3_r2;
-            PyValueBorrow arg6;
-            PyTypeObject * arg7;
-            bool receiver_is_type4_is_int;
-            PyTypeObject * receiver_is_type4_int_tp;
-            bool receiver_is_type4_same_int;
-            bool receiver_is_type4_is_flt;
-            PyTypeObject * receiver_is_type4_flt_tp;
-            bool receiver_is_type4_same_flt;
-            int ret8;
+            PyValueBorrow r0;
+            bool has_recv;
+            PyValueBorrow r2;
+            bool receiver_is_type3_is_obj;
+            PyObject * receiver_is_type3_ro;
+            PyTypeObject * receiver_is_type3_rtp;
+            bool receiver_is_type3_same;
+            bool rc_a;
+            PyValueBorrow fn_fb;
+            PyValue ret2;
+            bool receiver_is_type3_is_int;
+            PyTypeObject * receiver_is_type3_int_tp;
+            bool receiver_is_type3_same_int;
+            bool receiver_is_type3_is_flt;
+            PyTypeObject * receiver_is_type3_flt_tp;
+            bool receiver_is_type3_same_flt;
+            bool receiver_is_type5_is_int;
+            PyTypeObject * receiver_is_type5_int_tp;
+            bool receiver_is_type5_same_int;
+            bool receiver_is_type5_is_flt;
+            PyTypeObject * receiver_is_type5_flt_tp;
+            bool receiver_is_type5_same_flt;
+            PyValueBorrow invoke_c_value4_a0;
+            bool invoke_c_value4_is1;
+            PyValue ret3;
+            size_t invoke_c_value4_i1;
+            PyValueBorrow invoke_c_value4_a1;
+            bool invoke_c_value4_is2;
+            PyValue ret4;
+            size_t invoke_c_value4_i2;
+            PyValueBorrow invoke_c_value4_a2;
+            bool invoke_c_value4_is3;
+            PyValue ret5;
+            bool invoke_c_value4_is4;
+            size_t invoke_c_value4_i3;
+            PyValueBorrow invoke_c_value4_a3;
+            PyValue ret6;
+            int ret7;
+            PyValueBorrow recv;
             PyValue z;
             bool polls;
-            PyValueBorrow is_descriptor_fast_keywords3_recv;
-            PyTypeObject * is_descriptor_fast_keywords3_want_tp;
-            bool descriptor_fast_keywords;
-            bool is_descriptor_fast_keywords3_rok;
-            bool is_descriptor_fast_keywords3_fok;
-            bool is_descriptor_fast_keywords3_exact_md;
+            bool rok_a;
+            PyValue invoke_c_value4_z;
+            bool rok;
+            bool exact_md;
+            bool fok;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             exact_method_descr6_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
             if (exact_method_descr6_is_object) {
@@ -27704,80 +34096,86 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
             exact_method_descr6_type = ((PyObject *)(exact_method_descr6_o))->ob_type;
             exact_method_descr6_of = (&PyMethodDescr_Type);
             exact_method_descr6_exact = (exact_method_descr6_type == exact_method_descr6_of);
-            is_descriptor_fast_keywords3_exact_md = exact_method_descr6_exact;
+            exact_md = exact_method_descr6_exact;
             rop_Call_DescriptorFastKeywords_exact_method_descr6_rest:
-            if (is_descriptor_fast_keywords3_exact_md) {
-                goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_MethodDescr;
-            }
-            goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_No;
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_MethodDescr:
-            is_descriptor_fast_keywords3_md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_descriptor_fast_keywords3_ml = ((PyMethodDescrObject *)(is_descriptor_fast_keywords3_md))->d_method;
-            is_descriptor_fast_keywords3_raw = ((PyMethodDef *)(is_descriptor_fast_keywords3_ml))->ml_flags;
-            is_descriptor_fast_keywords3_raw64 = ((int64_t)((uint64_t)(is_descriptor_fast_keywords3_raw) + (uint64_t)(0)));
-            is_descriptor_fast_keywords3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_descriptor_fast_keywords3_flags = ((int64_t)(is_descriptor_fast_keywords3_raw64) & (int64_t)(is_descriptor_fast_keywords3_mask));
-            fast_keywords_flags_match5_fc = ((int64_t)(_Py_CALL_FASTCALL_KEYWORDS));
-            fast_keywords_flags_match5_mv = ((int64_t)(_Py_CALL_VALUE_KEYWORDS));
-            fast_keywords_flags_match5_d1 = ((int64_t)(is_descriptor_fast_keywords3_flags) ^ (int64_t)(fast_keywords_flags_match5_fc));
-            fast_keywords_flags_match5_d2 = ((int64_t)(is_descriptor_fast_keywords3_flags) ^ (int64_t)(fast_keywords_flags_match5_mv));
-            fast_keywords_flags_match5_p = ((int64_t)((uint64_t)(fast_keywords_flags_match5_d1) * (uint64_t)(fast_keywords_flags_match5_d2)));
-            fast_keywords_flags_match5_ok = (fast_keywords_flags_match5_p == 0);
-            is_descriptor_fast_keywords3_fok = fast_keywords_flags_match5_ok;
-            if (is_descriptor_fast_keywords3_fok) {
-                goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_Count;
-            }
-            goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_No;
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_Count:
-            is_descriptor_fast_keywords3_d_type = ((PyMethodDescrObject *)(is_descriptor_fast_keywords3_md))->d_common.d_type;
-            is_descriptor_fast_keywords3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_descriptor_fast_keywords3_nonempty = (is_descriptor_fast_keywords3_total != 0);
-            if (is_descriptor_fast_keywords3_nonempty) {
-                goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_NonEmpty;
-            }
-            goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_No;
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_NonEmpty:
-            is_descriptor_fast_keywords3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_descriptor_fast_keywords3_has_self) {
-                goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_HasSelf;
-            }
-            goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_NoSelf;
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_HasSelf:
-            is_descriptor_fast_keywords3_self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_descriptor_fast_keywords3_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_descriptor_fast_keywords3_self_m));
-            if (Py_UNLIKELY(!(is_descriptor_fast_keywords3_present))) {
-                goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent;
-            }
-            is_descriptor_fast_keywords3_r1 = is_descriptor_fast_keywords3_self_m;
-            arg1 = is_descriptor_fast_keywords3_r1;
-            arg2 = is_descriptor_fast_keywords3_d_type;
-            is_descriptor_fast_keywords3_recv = arg1;
-            is_descriptor_fast_keywords3_want_tp = arg2;
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_CheckRecv:
-            receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_fast_keywords3_recv));
-            if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
-                goto rop_Call_DescriptorFastKeywords_receiver_is_type4_Inline;
-            }
-            receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_fast_keywords3_recv));
-            receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-            receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_fast_keywords3_want_tp);
-            is_descriptor_fast_keywords3_rok = receiver_is_type4_same;
-            descriptor_fast_keywords = is_descriptor_fast_keywords3_rok;
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_rest:
-            if (Py_UNLIKELY(!(descriptor_fast_keywords))) {
+            if (Py_UNLIKELY(!(exact_md))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
-            if (Py_UNLIKELY(!(recursion_clear))) {
+            md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyMethodDescrObject *)(md))->d_method;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            fast_keywords_flags_match7_fc = ((int64_t)(_Py_CALL_FASTCALL_KEYWORDS));
+            fast_keywords_flags_match7_mv = ((int64_t)(_Py_CALL_VALUE_KEYWORDS));
+            fast_keywords_flags_match7_d1 = ((int64_t)(flags) ^ (int64_t)(fast_keywords_flags_match7_fc));
+            fast_keywords_flags_match7_d2 = ((int64_t)(flags) ^ (int64_t)(fast_keywords_flags_match7_mv));
+            fast_keywords_flags_match7_p = ((int64_t)((uint64_t)(fast_keywords_flags_match7_d1) * (uint64_t)(fast_keywords_flags_match7_d2)));
+            fast_keywords_flags_match7_ok = (fast_keywords_flags_match7_p == 0);
+            fok = fast_keywords_flags_match7_ok;
+            if (Py_UNLIKELY(!(fok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret3 = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr));
+            d_type = ((PyMethodDescrObject *)(md))->d_common.d_type;
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            nonempty = (total != 0);
+            if (Py_UNLIKELY(!(nonempty))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_DescriptorFastKeywords_HasSelf;
+            }
+            goto rop_Call_DescriptorFastKeywords_NoSelf;
+            rop_Call_DescriptorFastKeywords_HasSelf:
+            IR_PUBLISH_IP();
+            self_m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_m));
+            if (Py_UNLIKELY(!(present))) {
+                goto rop_Call_DescriptorFastKeywords_SelfAbsent;
+            }
+            r1 = self_m;
+            recv = r1;
+            rop_Call_DescriptorFastKeywords_Direct:
+            receiver_is_type5_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(recv));
+            if (Py_UNLIKELY(!(receiver_is_type5_is_obj))) {
+                goto rop_Call_DescriptorFastKeywords_receiver_is_type5_Inline;
+            }
+            receiver_is_type5_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(recv));
+            receiver_is_type5_rtp = ((PyObject *)(receiver_is_type5_ro))->ob_type;
+            receiver_is_type5_same = (receiver_is_type5_rtp == d_type);
+            rok = receiver_is_type5_same;
+            if (Py_UNLIKELY(!(rok))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            rc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
+            if (Py_UNLIKELY(!(rc))) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            mv_bit = ((int64_t)(METH_VALUE));
+            is_mv_bits = ((int64_t)(flags) & (int64_t)(mv_bit));
+            is_mv = (is_mv_bits != 0);
+            if (Py_UNLIKELY(!(is_mv))) {
+                goto rop_Call_DescriptorFastKeywords_Fallback;
+            }
+            arg_n = ((size_t)(total) - (size_t)(1));
+            self_mb = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.MaybeBorrow", _PyRop_MaybeBorrow(recv));
+            invoke_c_value4_meth = ((PyMethodDef *)(ml))->ml_meth;
+            invoke_c_value4_is0 = (arg_n == 0);
+            if (invoke_c_value4_is0) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_N0;
+            }
+            goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge1;
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_N0:
+            ret1 = _PyRop_Extern(0, "call.CValue0", _PyRop_CallCValue0(invoke_c_value4_meth, self_mb));
             ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
-                goto rop_Call_DescriptorFastKeywords_Failed;
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Err;
             }
-            z = ret3;
+            invoke_c_value4_z = ret1;
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok:
+            z = invoke_c_value4_z;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
             }
@@ -27828,45 +34226,108 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline) {
             rop_Call_DescriptorFastKeywords_Next:
             DISPATCH();
             rop_Call_DescriptorFastKeywords_exact_method_descr6_No:
-            is_descriptor_fast_keywords3_exact_md = false;
+            exact_md = false;
             goto rop_Call_DescriptorFastKeywords_exact_method_descr6_rest;
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_NoSelf:
-            is_descriptor_fast_keywords3_r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
-            arg4 = is_descriptor_fast_keywords3_r0;
-            arg5 = is_descriptor_fast_keywords3_d_type;
-            is_descriptor_fast_keywords3_recv = arg4;
-            is_descriptor_fast_keywords3_want_tp = arg5;
-            goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_CheckRecv;
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent:
-            { rop_in_Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent);
-              ir_in->is_descriptor_fast_keywords3_d_type = is_descriptor_fast_keywords3_d_type;
-              ir_in->is_descriptor_fast_keywords3_total = is_descriptor_fast_keywords3_total;
+            rop_Call_DescriptorFastKeywords_NoSelf:
+            IR_PUBLISH_IP();
+            r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            recv = r0;
+            goto rop_Call_DescriptorFastKeywords_Direct;
+            rop_Call_DescriptorFastKeywords_SelfAbsent:
+            { rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_SelfAbsent);
+              ir_in->d_type = d_type;
+              ir_in->total = total;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_SelfAbsent);
-            rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_No:
-            descriptor_fast_keywords = false;
-            goto rop_Call_DescriptorFastKeywords_is_descriptor_fast_keywords3_rest;
-            rop_Call_DescriptorFastKeywords_receiver_is_type4_Inline:
-            { rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline);
-              ir_in->is_descriptor_fast_keywords3_recv = is_descriptor_fast_keywords3_recv;
-              ir_in->is_descriptor_fast_keywords3_want_tp = is_descriptor_fast_keywords3_want_tp;
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_SelfAbsent);
+            rop_Call_DescriptorFastKeywords_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_Fallback);
+            rop_Call_DescriptorFastKeywords_receiver_is_type5_Inline:
+            { rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline);
+              ir_in->ml = ml;
+              ir_in->flags = flags;
+              ir_in->d_type = d_type;
+              ir_in->total = total;
+              ir_in->recv = recv;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_receiver_is_type4_Inline);
-            rop_Call_DescriptorFastKeywords_Failed:
-            IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_receiver_is_type5_Inline);
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge1:
+            invoke_c_value4_a0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            invoke_c_value4_is1 = (arg_n == 1);
+            if (invoke_c_value4_is1) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_N1;
+            }
+            goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge2;
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_N1:
+            ret3 = _PyRop_Extern(0, "call.CValue1", _PyRop_CallCValue1(invoke_c_value4_meth, self_mb, invoke_c_value4_a0));
+            ROP_LEAF_DRAIN();
+            if (!PyValue_IsNull(ret3)) {
+                invoke_c_value4_z = ret3;
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok;
+            }
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_Err:
+            IR_OUTLINE_GOTO(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Err);
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge2:
+            invoke_c_value4_i1 = ((size_t)(1) + (size_t)(1));
+            invoke_c_value4_a1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i1));
+            invoke_c_value4_is2 = (arg_n == 2);
+            if (invoke_c_value4_is2) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_N2;
+            }
+            goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge3;
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_N2:
+            ret4 = _PyRop_Extern(0, "call.CValue2", _PyRop_CallCValue2(invoke_c_value4_meth, self_mb, invoke_c_value4_a0, invoke_c_value4_a1));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Err;
+            }
+            invoke_c_value4_z = ret4;
+            goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok;
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge3:
+            invoke_c_value4_i2 = ((size_t)(1) + (size_t)(2));
+            invoke_c_value4_a2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i2));
+            invoke_c_value4_is3 = (arg_n == 3);
+            if (invoke_c_value4_is3) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_N3;
+            }
+            goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge4;
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_N3:
+            ret5 = _PyRop_Extern(0, "call.CValue3", _PyRop_CallCValue3(invoke_c_value4_meth, self_mb, invoke_c_value4_a0, invoke_c_value4_a1, invoke_c_value4_a2));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Err;
+            }
+            invoke_c_value4_z = ret5;
+            goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok;
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_Ge4:
+            invoke_c_value4_is4 = (arg_n == 4);
+            if (Py_UNLIKELY(!(invoke_c_value4_is4))) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Fallback;
+            }
+            invoke_c_value4_i3 = ((size_t)(1) + (size_t)(3));
+            invoke_c_value4_a3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, invoke_c_value4_i3));
+            ret6 = _PyRop_Extern(0, "call.CValue4", _PyRop_CallCValue4(invoke_c_value4_meth, self_mb, invoke_c_value4_a0, invoke_c_value4_a1, invoke_c_value4_a2, invoke_c_value4_a3));
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
+                goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Err;
+            }
+            invoke_c_value4_z = ret6;
+            goto rop_Call_DescriptorFastKeywords_invoke_c_value4_Ok;
+            rop_Call_DescriptorFastKeywords_invoke_c_value4_Fallback:
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFastKeywords_invoke_c_value4_Fallback);
             rop_Call_DescriptorFastKeywords_events_pending1_Pending:
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorO_events_pending1_Pending);
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorFast_TT_events_pending1_Pending);
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow is_descriptor_noargs3_recv;
-    PyTypeObject * is_descriptor_noargs3_want_tp;
-} rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline;
-static_assert(sizeof(rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline);
+    PyMethodDef * ml;
+    PyTypeObject * d_type;
+    PyValueBorrow recv;
+} rop_in_Cold_Call_DescriptorNoargs_receiver_is_type3_Inline;
+static_assert(sizeof(rop_in_Cold_Call_DescriptorNoargs_receiver_is_type3_Inline) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type3_Inline);
 
-IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
-    // Call.DescriptorNoargs: the cold region from rop_Call_DescriptorNoargs_receiver_is_type4_Inline
+IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type3_Inline) {
+    // Call.DescriptorNoargs: the cold region from rop_Call_DescriptorNoargs_receiver_is_type3_Inline
     int opcode = ROP_HANDLER_Call_DescriptorNoargs;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -27874,35 +34335,33 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
-    bool exact_method_descr5_is_object;
-    PyObject * exact_method_descr5_o;
-    PyTypeObject * exact_method_descr5_type;
-    PyTypeObject * exact_method_descr5_of;
-    bool exact_method_descr5_exact;
-    PyMethodDescrObject * is_descriptor_noargs3_md;
-    PyMethodDef * is_descriptor_noargs3_ml;
-    int32_t is_descriptor_noargs3_raw;
-    int64_t is_descriptor_noargs3_raw64;
-    int64_t is_descriptor_noargs3_mask;
-    int64_t is_descriptor_noargs3_flags;
-    int64_t is_descriptor_noargs3_want;
-    bool is_descriptor_noargs3_fok;
-    PyTypeObject * is_descriptor_noargs3_d_type;
-    size_t is_descriptor_noargs3_total;
-    bool is_descriptor_noargs3_has_self;
-    bool is_descriptor_noargs3_is1;
-    PyValueBorrow is_descriptor_noargs3_s1;
-    bool is_descriptor_noargs3_p1;
-    PyValueBorrow is_descriptor_noargs3_r1;
-    PyValueBorrow arg1;
-    PyTypeObject * arg2;
-    bool receiver_is_type4_is_obj;
-    PyObject * receiver_is_type4_ro;
-    PyTypeObject * receiver_is_type4_rtp;
-    bool receiver_is_type4_same;
+    bool exact_method_descr4_is_object;
+    PyObject * exact_method_descr4_o;
+    PyTypeObject * exact_method_descr4_type;
+    PyTypeObject * exact_method_descr4_of;
+    bool exact_method_descr4_exact;
+    PyMethodDescrObject * md;
+    PyMethodDef * ml;
+    int32_t raw;
+    int64_t raw64;
+    int64_t mask;
+    int64_t flags;
+    int64_t want;
+    bool fok;
+    PyTypeObject * d_type;
+    size_t total;
+    bool has_self;
+    bool is1;
+    PyValueBorrow s1;
+    bool p1;
+    PyValueBorrow r1;
+    bool receiver_is_type3_is_obj;
+    PyObject * receiver_is_type3_ro;
+    PyTypeObject * receiver_is_type3_rtp;
+    bool receiver_is_type3_same;
     bool recursion_clear;
-    PyValueBorrow fn_call_descriptor_noargs;
-    PyValue ret3;
+    void * meth;
+    PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27910,51 +34369,46 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    bool is_descriptor_noargs3_is1_ns;
-    PyValueBorrow is_descriptor_noargs3_r0;
-    PyValueBorrow arg4;
-    PyTypeObject * arg5;
-    bool is_descriptor_noargs3_is2;
-    PyValueBorrow is_descriptor_noargs3_s2;
-    bool is_descriptor_noargs3_p2;
-    PyValueBorrow is_descriptor_noargs3_r2;
-    PyValueBorrow arg6;
-    PyTypeObject * arg7;
-    bool receiver_is_type4_is_int;
-    PyTypeObject * receiver_is_type4_int_tp;
-    bool receiver_is_type4_same_int;
-    bool receiver_is_type4_is_flt;
-    PyTypeObject * receiver_is_type4_flt_tp;
-    bool receiver_is_type4_same_flt;
-    int ret8;
+    bool is1_ns;
+    PyValueBorrow r0;
+    bool is2;
+    PyValueBorrow s2;
+    bool p2;
+    bool absent;
+    PyValueBorrow r2;
+    bool receiver_is_type3_is_int;
+    PyTypeObject * receiver_is_type3_int_tp;
+    bool receiver_is_type3_same_int;
+    bool receiver_is_type3_is_flt;
+    PyTypeObject * receiver_is_type3_flt_tp;
+    bool receiver_is_type3_same_flt;
+    int ret2;
+    PyValueBorrow recv;
     PyValue z;
     bool polls;
-    PyValueBorrow is_descriptor_noargs3_recv;
-    PyTypeObject * is_descriptor_noargs3_want_tp;
-    bool descriptor_noargs;
-    bool is_descriptor_noargs3_rok;
-    bool is_descriptor_noargs3_exact_md;
-    { const rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline);
-      is_descriptor_noargs3_recv = ir_in->is_descriptor_noargs3_recv;
-      is_descriptor_noargs3_want_tp = ir_in->is_descriptor_noargs3_want_tp;
+    bool rok;
+    bool exact_md;
+    { const rop_in_Cold_Call_DescriptorNoargs_receiver_is_type3_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorNoargs_receiver_is_type3_Inline);
+      ml = ir_in->ml;
+      d_type = ir_in->d_type;
+      recv = ir_in->recv;
     }
-    goto rop_Call_DescriptorNoargs_receiver_is_type4_Inline;
-    rop_Call_DescriptorNoargs_receiver_is_type4_rest:
-    descriptor_noargs = is_descriptor_noargs3_rok;
-    if (Py_UNLIKELY(!(descriptor_noargs))) {
+    goto rop_Call_DescriptorNoargs_receiver_is_type3_Inline;
+    rop_Call_DescriptorNoargs_receiver_is_type3_rest:
+    if (Py_UNLIKELY(!(rok))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
     recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
     if (Py_UNLIKELY(!(recursion_clear))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    fn_call_descriptor_noargs = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret3 = _PyRop_Extern(0, "call.DescriptorNoargs", _PyRop_CallDescriptorNoargs(tstate, frame, fn_call_descriptor_noargs, this_instr));
+    meth = ((PyMethodDef *)(ml))->ml_meth;
+    ret1 = _PyRop_Extern(0, "call.MethodDescrNoargs", _PyRop_CallMethodDescrNoargs(tstate, meth, recv));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+    if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         goto rop_Call_DescriptorNoargs_Failed;
     }
-    z = ret3;
+    z = ret1;
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_fn = IR_HOME_TAKE(home_fn, B, 0);
     }
@@ -28004,33 +34458,33 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
     }
     rop_Call_DescriptorNoargs_Next:
     IR_OUTLINE_DISPATCH();
-    rop_Call_DescriptorNoargs_receiver_is_type4_Inline:
-    receiver_is_type4_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(is_descriptor_noargs3_recv, is_descriptor_noargs3_recv));
-    if (Py_UNLIKELY(!(receiver_is_type4_is_int))) {
-        goto rop_Call_DescriptorNoargs_receiver_is_type4_Float;
+    rop_Call_DescriptorNoargs_receiver_is_type3_Inline:
+    receiver_is_type3_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(recv, recv));
+    if (Py_UNLIKELY(!(receiver_is_type3_is_int))) {
+        goto rop_Call_DescriptorNoargs_receiver_is_type3_Float;
     }
-    receiver_is_type4_int_tp = (&PyLong_Type);
-    receiver_is_type4_same_int = (receiver_is_type4_int_tp == is_descriptor_noargs3_want_tp);
-    is_descriptor_noargs3_rok = receiver_is_type4_same_int;
-    goto rop_Call_DescriptorNoargs_receiver_is_type4_rest;
-    rop_Call_DescriptorNoargs_receiver_is_type4_Float:
-    receiver_is_type4_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(is_descriptor_noargs3_recv, is_descriptor_noargs3_recv));
-    if (receiver_is_type4_is_flt) {
-        goto rop_Call_DescriptorNoargs_receiver_is_type4_FloatHit;
+    receiver_is_type3_int_tp = (&PyLong_Type);
+    receiver_is_type3_same_int = (receiver_is_type3_int_tp == d_type);
+    rok = receiver_is_type3_same_int;
+    goto rop_Call_DescriptorNoargs_receiver_is_type3_rest;
+    rop_Call_DescriptorNoargs_receiver_is_type3_Float:
+    receiver_is_type3_is_flt = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(recv, recv));
+    if (receiver_is_type3_is_flt) {
+        goto rop_Call_DescriptorNoargs_receiver_is_type3_FloatHit;
     }
-    goto rop_Call_DescriptorNoargs_receiver_is_type4_No;
-    rop_Call_DescriptorNoargs_receiver_is_type4_FloatHit:
-    receiver_is_type4_flt_tp = (&PyFloat_Type);
-    receiver_is_type4_same_flt = (receiver_is_type4_flt_tp == is_descriptor_noargs3_want_tp);
-    is_descriptor_noargs3_rok = receiver_is_type4_same_flt;
-    goto rop_Call_DescriptorNoargs_receiver_is_type4_rest;
-    rop_Call_DescriptorNoargs_receiver_is_type4_No:
-    is_descriptor_noargs3_rok = false;
-    goto rop_Call_DescriptorNoargs_receiver_is_type4_rest;
+    goto rop_Call_DescriptorNoargs_receiver_is_type3_No;
+    rop_Call_DescriptorNoargs_receiver_is_type3_FloatHit:
+    receiver_is_type3_flt_tp = (&PyFloat_Type);
+    receiver_is_type3_same_flt = (receiver_is_type3_flt_tp == d_type);
+    rok = receiver_is_type3_same_flt;
+    goto rop_Call_DescriptorNoargs_receiver_is_type3_rest;
+    rop_Call_DescriptorNoargs_receiver_is_type3_No:
+    rok = false;
+    goto rop_Call_DescriptorNoargs_receiver_is_type3_rest;
     rop_Call_DescriptorNoargs_Failed:
     IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
     rop_Call_DescriptorNoargs_events_pending1_Pending:
-    IR_OUTLINE_GOTO(Cold_Call_DescriptorO_events_pending1_Pending);
+    IR_OUTLINE_GOTO(Cold_Call_Str1_events_pending1_Pending);
 }
 
         TARGET(Call_DescriptorNoargs) {
@@ -28039,40 +34493,38 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorNoargs);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_method_descr5_is_object;
-            PyObject * exact_method_descr5_o;
-            PyTypeObject * exact_method_descr5_type;
-            PyTypeObject * exact_method_descr5_of;
-            bool exact_method_descr5_exact;
-            PyMethodDescrObject * is_descriptor_noargs3_md;
-            PyMethodDef * is_descriptor_noargs3_ml;
-            int32_t is_descriptor_noargs3_raw;
-            int64_t is_descriptor_noargs3_raw64;
-            int64_t is_descriptor_noargs3_mask;
-            int64_t is_descriptor_noargs3_flags;
-            int64_t is_descriptor_noargs3_want;
-            bool is_descriptor_noargs3_fok;
-            PyTypeObject * is_descriptor_noargs3_d_type;
-            size_t is_descriptor_noargs3_total;
-            bool is_descriptor_noargs3_has_self;
-            bool is_descriptor_noargs3_is1;
-            PyValueBorrow is_descriptor_noargs3_s1;
-            bool is_descriptor_noargs3_p1;
-            PyValueBorrow is_descriptor_noargs3_r1;
-            PyValueBorrow arg1;
-            PyTypeObject * arg2;
-            bool receiver_is_type4_is_obj;
-            PyObject * receiver_is_type4_ro;
-            PyTypeObject * receiver_is_type4_rtp;
-            bool receiver_is_type4_same;
+            bool exact_method_descr4_is_object;
+            PyObject * exact_method_descr4_o;
+            PyTypeObject * exact_method_descr4_type;
+            PyTypeObject * exact_method_descr4_of;
+            bool exact_method_descr4_exact;
+            PyMethodDescrObject * md;
+            PyMethodDef * ml;
+            int32_t raw;
+            int64_t raw64;
+            int64_t mask;
+            int64_t flags;
+            int64_t want;
+            bool fok;
+            PyTypeObject * d_type;
+            size_t total;
+            bool has_self;
+            bool is1;
+            PyValueBorrow s1;
+            bool p1;
+            PyValueBorrow r1;
+            bool receiver_is_type3_is_obj;
+            PyObject * receiver_is_type3_ro;
+            PyTypeObject * receiver_is_type3_rtp;
+            bool receiver_is_type3_same;
             bool recursion_clear;
-            PyValueBorrow fn_call_descriptor_noargs;
-            PyValue ret3;
+            void * meth;
+            PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -28080,112 +34532,97 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
-            bool is_descriptor_noargs3_is1_ns;
-            PyValueBorrow is_descriptor_noargs3_r0;
-            PyValueBorrow arg4;
-            PyTypeObject * arg5;
-            bool is_descriptor_noargs3_is2;
-            PyValueBorrow is_descriptor_noargs3_s2;
-            bool is_descriptor_noargs3_p2;
-            PyValueBorrow is_descriptor_noargs3_r2;
-            PyValueBorrow arg6;
-            PyTypeObject * arg7;
-            bool receiver_is_type4_is_int;
-            PyTypeObject * receiver_is_type4_int_tp;
-            bool receiver_is_type4_same_int;
-            bool receiver_is_type4_is_flt;
-            PyTypeObject * receiver_is_type4_flt_tp;
-            bool receiver_is_type4_same_flt;
-            int ret8;
+            bool is1_ns;
+            PyValueBorrow r0;
+            bool is2;
+            PyValueBorrow s2;
+            bool p2;
+            bool absent;
+            PyValueBorrow r2;
+            bool receiver_is_type3_is_int;
+            PyTypeObject * receiver_is_type3_int_tp;
+            bool receiver_is_type3_same_int;
+            bool receiver_is_type3_is_flt;
+            PyTypeObject * receiver_is_type3_flt_tp;
+            bool receiver_is_type3_same_flt;
+            int ret2;
+            PyValueBorrow recv;
             PyValue z;
             bool polls;
-            PyValueBorrow is_descriptor_noargs3_recv;
-            PyTypeObject * is_descriptor_noargs3_want_tp;
-            bool descriptor_noargs;
-            bool is_descriptor_noargs3_rok;
-            bool is_descriptor_noargs3_exact_md;
+            bool rok;
+            bool exact_md;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_method_descr5_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_method_descr5_is_object) {
-                goto rop_Call_DescriptorNoargs_exact_method_descr5_Object;
+            exact_method_descr4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_method_descr4_is_object) {
+                goto rop_Call_DescriptorNoargs_exact_method_descr4_Object;
             }
-            goto rop_Call_DescriptorNoargs_exact_method_descr5_No;
-            rop_Call_DescriptorNoargs_exact_method_descr5_Object:
-            exact_method_descr5_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_method_descr5_type = ((PyObject *)(exact_method_descr5_o))->ob_type;
-            exact_method_descr5_of = (&PyMethodDescr_Type);
-            exact_method_descr5_exact = (exact_method_descr5_type == exact_method_descr5_of);
-            is_descriptor_noargs3_exact_md = exact_method_descr5_exact;
-            rop_Call_DescriptorNoargs_exact_method_descr5_rest:
-            if (is_descriptor_noargs3_exact_md) {
-                goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_MethodDescr;
+            goto rop_Call_DescriptorNoargs_exact_method_descr4_No;
+            rop_Call_DescriptorNoargs_exact_method_descr4_Object:
+            exact_method_descr4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_method_descr4_type = ((PyObject *)(exact_method_descr4_o))->ob_type;
+            exact_method_descr4_of = (&PyMethodDescr_Type);
+            exact_method_descr4_exact = (exact_method_descr4_type == exact_method_descr4_of);
+            exact_md = exact_method_descr4_exact;
+            rop_Call_DescriptorNoargs_exact_method_descr4_rest:
+            if (Py_UNLIKELY(!(exact_md))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_No;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_MethodDescr:
-            is_descriptor_noargs3_md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            is_descriptor_noargs3_ml = ((PyMethodDescrObject *)(is_descriptor_noargs3_md))->d_method;
-            is_descriptor_noargs3_raw = ((PyMethodDef *)(is_descriptor_noargs3_ml))->ml_flags;
-            is_descriptor_noargs3_raw64 = ((int64_t)((uint64_t)(is_descriptor_noargs3_raw) + (uint64_t)(0)));
-            is_descriptor_noargs3_mask = ((int64_t)(_Py_METH_CALL_FLAGS));
-            is_descriptor_noargs3_flags = ((int64_t)(is_descriptor_noargs3_raw64) & (int64_t)(is_descriptor_noargs3_mask));
-            is_descriptor_noargs3_want = ((int64_t)(METH_NOARGS));
-            is_descriptor_noargs3_fok = (is_descriptor_noargs3_flags == is_descriptor_noargs3_want);
-            if (is_descriptor_noargs3_fok) {
-                goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_Count;
+            md = ((PyMethodDescrObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
+            ml = ((PyMethodDescrObject *)(md))->d_method;
+            raw = ((PyMethodDef *)(ml))->ml_flags;
+            raw64 = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            mask = ((int64_t)(_Py_METH_CALL_FLAGS));
+            flags = ((int64_t)(raw64) & (int64_t)(mask));
+            want = ((int64_t)(METH_NOARGS));
+            fok = (flags == want);
+            if (Py_UNLIKELY(!(fok))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_No;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_Count:
-            is_descriptor_noargs3_d_type = ((PyMethodDescrObject *)(is_descriptor_noargs3_md))->d_common.d_type;
-            is_descriptor_noargs3_total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
-            is_descriptor_noargs3_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (is_descriptor_noargs3_has_self) {
-                goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_HasSelf;
+            d_type = ((PyMethodDescrObject *)(md))->d_common.d_type;
+            total = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallOperands", _PyRop_CallOperands(this_instr));
+            has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (has_self) {
+                goto rop_Call_DescriptorNoargs_HasSelf;
             }
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_NoSelf;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_HasSelf:
-            is_descriptor_noargs3_is1 = (is_descriptor_noargs3_total == 1);
-            if (is_descriptor_noargs3_is1) {
-                goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_NeedPresent;
+            goto rop_Call_DescriptorNoargs_NoSelf;
+            rop_Call_DescriptorNoargs_HasSelf:
+            is1 = (total == 1);
+            if (is1) {
+                goto rop_Call_DescriptorNoargs_NeedPresent;
             }
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_Check2;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_NeedPresent:
-            is_descriptor_noargs3_s1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_descriptor_noargs3_p1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_descriptor_noargs3_s1));
-            if (is_descriptor_noargs3_p1) {
-                goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_PresentRecv;
+            goto rop_Call_DescriptorNoargs_Check2;
+            rop_Call_DescriptorNoargs_NeedPresent:
+            IR_PUBLISH_IP();
+            s1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            p1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(s1));
+            if (Py_UNLIKELY(!(p1))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_No;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_PresentRecv:
-            is_descriptor_noargs3_r1 = is_descriptor_noargs3_s1;
-            arg1 = is_descriptor_noargs3_r1;
-            arg2 = is_descriptor_noargs3_d_type;
-            is_descriptor_noargs3_recv = arg1;
-            is_descriptor_noargs3_want_tp = arg2;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_CheckRecv:
-            receiver_is_type4_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(is_descriptor_noargs3_recv));
-            if (Py_UNLIKELY(!(receiver_is_type4_is_obj))) {
-                goto rop_Call_DescriptorNoargs_receiver_is_type4_Inline;
+            r1 = s1;
+            recv = r1;
+            rop_Call_DescriptorNoargs_Call:
+            receiver_is_type3_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(recv));
+            if (Py_UNLIKELY(!(receiver_is_type3_is_obj))) {
+                goto rop_Call_DescriptorNoargs_receiver_is_type3_Inline;
             }
-            receiver_is_type4_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(is_descriptor_noargs3_recv));
-            receiver_is_type4_rtp = ((PyObject *)(receiver_is_type4_ro))->ob_type;
-            receiver_is_type4_same = (receiver_is_type4_rtp == is_descriptor_noargs3_want_tp);
-            is_descriptor_noargs3_rok = receiver_is_type4_same;
-            descriptor_noargs = is_descriptor_noargs3_rok;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_rest:
-            if (Py_UNLIKELY(!(descriptor_noargs))) {
+            receiver_is_type3_ro = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(recv));
+            receiver_is_type3_rtp = ((PyObject *)(receiver_is_type3_ro))->ob_type;
+            receiver_is_type3_same = (receiver_is_type3_rtp == d_type);
+            rok = receiver_is_type3_same;
+            if (Py_UNLIKELY(!(rok))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             recursion_clear = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(tstate));
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            fn_call_descriptor_noargs = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret3 = _PyRop_Extern(0, "call.DescriptorNoargs", _PyRop_CallDescriptorNoargs(tstate, frame, fn_call_descriptor_noargs, this_instr));
+            meth = ((PyMethodDef *)(ml))->ml_meth;
+            ret1 = _PyRop_Extern(0, "call.MethodDescrNoargs", _PyRop_CallMethodDescrNoargs(tstate, meth, recv));
             ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorNoargs_Failed;
             }
-            z = ret3;
+            z = ret1;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
             }
@@ -28235,55 +34672,44 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
             }
             rop_Call_DescriptorNoargs_Next:
             DISPATCH();
-            rop_Call_DescriptorNoargs_exact_method_descr5_No:
-            is_descriptor_noargs3_exact_md = false;
-            goto rop_Call_DescriptorNoargs_exact_method_descr5_rest;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_NoSelf:
-            is_descriptor_noargs3_is1_ns = (is_descriptor_noargs3_total == 1);
-            if (is_descriptor_noargs3_is1_ns) {
-                goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_NoSelfRecv;
+            rop_Call_DescriptorNoargs_exact_method_descr4_No:
+            exact_md = false;
+            goto rop_Call_DescriptorNoargs_exact_method_descr4_rest;
+            rop_Call_DescriptorNoargs_NoSelf:
+            is1_ns = (total == 1);
+            if (Py_UNLIKELY(!(is1_ns))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_No;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_NoSelfRecv:
-            is_descriptor_noargs3_r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
-            arg4 = is_descriptor_noargs3_r0;
-            arg5 = is_descriptor_noargs3_d_type;
-            is_descriptor_noargs3_recv = arg4;
-            is_descriptor_noargs3_want_tp = arg5;
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_CheckRecv;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_Check2:
-            is_descriptor_noargs3_is2 = (is_descriptor_noargs3_total == 2);
-            if (is_descriptor_noargs3_is2) {
-                goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_NeedAbsent;
+            IR_PUBLISH_IP();
+            r0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 0));
+            recv = r0;
+            goto rop_Call_DescriptorNoargs_Call;
+            rop_Call_DescriptorNoargs_Check2:
+            is2 = (total == 2);
+            if (Py_UNLIKELY(!(is2))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_No;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_NeedAbsent:
-            is_descriptor_noargs3_s2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            is_descriptor_noargs3_p2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(is_descriptor_noargs3_s2));
-            if (is_descriptor_noargs3_p2) {
-                goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_No;
+            IR_PUBLISH_IP();
+            s2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            p2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(s2));
+            absent = (p2 == false);
+            if (Py_UNLIKELY(!(absent))) {
+                JUMP_TO_PREDICTED(Call_Generic);
             }
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_AbsentRecv;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_No:
-            descriptor_noargs = false;
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_rest;
-            rop_Call_DescriptorNoargs_is_descriptor_noargs3_AbsentRecv:
-            is_descriptor_noargs3_r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
-            arg6 = is_descriptor_noargs3_r2;
-            arg7 = is_descriptor_noargs3_d_type;
-            is_descriptor_noargs3_recv = arg6;
-            is_descriptor_noargs3_want_tp = arg7;
-            goto rop_Call_DescriptorNoargs_is_descriptor_noargs3_CheckRecv;
-            rop_Call_DescriptorNoargs_receiver_is_type4_Inline:
-            { rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorNoargs_receiver_is_type4_Inline);
-              ir_in->is_descriptor_noargs3_recv = is_descriptor_noargs3_recv;
-              ir_in->is_descriptor_noargs3_want_tp = is_descriptor_noargs3_want_tp;
+            r2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.CallArg", _PyRop_CallArg(frame, this_instr, 1));
+            recv = r2;
+            goto rop_Call_DescriptorNoargs_Call;
+            rop_Call_DescriptorNoargs_receiver_is_type3_Inline:
+            { rop_in_Cold_Call_DescriptorNoargs_receiver_is_type3_Inline *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_DescriptorNoargs_receiver_is_type3_Inline);
+              ir_in->ml = ml;
+              ir_in->d_type = d_type;
+              ir_in->recv = recv;
             }
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline);
+            IR_OUTLINE_GOTO(Cold_Call_DescriptorNoargs_receiver_is_type3_Inline);
             rop_Call_DescriptorNoargs_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorNoargs_events_pending1_Pending:
-            IR_OUTLINE_GOTO(Cold_Call_DescriptorO_events_pending1_Pending);
+            IR_OUTLINE_GOTO(Cold_Call_Str1_events_pending1_Pending);
         }
 
         TARGET(CallKw_Generator) {

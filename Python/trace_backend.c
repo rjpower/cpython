@@ -202,6 +202,89 @@ _PyJitCodegen_Call(_PyJitCodegen *c, const void *fn, const _PyTraceCSig *sig,
     return c->a.failed ? -1 : 0;
 }
 
+static int
+cvalue_nargs(int op)
+{
+    switch (op) {
+        case _PyJIT_OP_call_CValue0: return 0;
+        case _PyJIT_OP_call_CValue1: return 1;
+        case _PyJIT_OP_call_CValue2: return 2;
+        case _PyJIT_OP_call_CValue3: return 3;
+        case _PyJIT_OP_call_CValue4: return 4;
+        default: return -1;
+    }
+}
+
+/* PyValue (*_PyCFunctionValue)(PyValueBorrow self, const PyValue *args,
+ *                              Py_ssize_t nargs, PyObject *kwnames) */
+static const _PyTraceCSig CVALUE_SIG = {
+    4, 1, {_PyTRACE_CS_INT(8, 0)},
+    {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR},
+};
+
+int
+_PyJitCodegen_CallCValueArea(int op)
+{
+    int n = cvalue_nargs(op);
+    if (n < 0) {
+        return -1;
+    }
+    return n == 0 ? 0 : (int)_Py_SIZE_ROUND_UP(8u * (uint32_t)n,
+                                                _PyTraceTarget_CAbi.stack_align);
+}
+
+int
+_PyJitCodegen_CallCValue(_PyJitCodegen *c, int op, const _PyJitRef *operands,
+                         _PyTraceCallLayout *layout)
+{
+    int n = cvalue_nargs(op);
+    assert(n >= 0 && n <= 4);
+    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &CVALUE_SIG, layout) < 0) {
+        _PyJitAsm_Error(&c->a, "a CValue signature the convention cannot pass");
+        return -1;
+    }
+    assert(!layout->result_in_memory && layout->nslots == 0 && layout->nparts == 4);
+    uint32_t area = (uint32_t)_PyJitCodegen_CallCValueArea(op);
+    if (area > c->out_bytes) {
+        _PyJitAsm_Error(&c->a, "CValue call needs %u bytes of outgoing area, have %u",
+                        area, c->out_bytes);
+        return -1;
+    }
+    /* Stage positional arguments a0..a{n-1} directly into [sp + 0..8*(n-1)]
+     * before placing register arguments; place_arg only uses target scratch
+     * registers so operands[0] (meth) and operands[1] (self) remain intact. */
+    for (int i = 0; i < n; i++) {
+        _PyTraceCallArg a = {_PyTRACE_SRC_VALUE, c->loc[operands[2 + i]], 0};
+        place_arg(c, (_PyJitLoc){_PyJIT_LOC_ARG, 0, (uint16_t)i}, _PyTRACE_GPR, &a);
+    }
+    int meth_is_const = c->ir->ins[operands[0]].op == _PyJIT_OP_trace_Const;
+    _PyTraceMove moves[2];
+    int nm = 0;
+    moves[nm++] = (_PyTraceMove){layout->args[0].at, c->loc[operands[1]], _PyTRACE_GPR};
+    if (!meth_is_const) {
+        moves[nm++] = (_PyTraceMove){layout->result[0].at, c->loc[operands[0]], _PyTRACE_GPR};
+    }
+    _PyTraceAlloc_ParallelMove(c, moves, nm);
+    _PyTraceCallArg arg_ptr = n > 0
+        ? (_PyTraceCallArg){_PyTRACE_SRC_STACK_ADDR, {0}, 0}
+        : (_PyTraceCallArg){_PyTRACE_SRC_IMM, {0}, 0};
+    _PyTraceCallArg arg_n = {_PyTRACE_SRC_IMM, {0}, (int64_t)n};
+    _PyTraceCallArg arg_kw = {_PyTRACE_SRC_IMM, {0}, 0};
+    place_arg(c, layout->args[1].at, _PyTRACE_GPR, &arg_ptr);
+    place_arg(c, layout->args[2].at, _PyTRACE_GPR, &arg_n);
+    place_arg(c, layout->args[3].at, _PyTRACE_GPR, &arg_kw);
+    if (meth_is_const) {
+        const void *target =
+            (const void *)(uintptr_t)_PyJitV_trace_Const_of(c->ir, operands[0]).value;
+        _PyTraceTarget_CallDirectOrIndirect(c, target);
+    }
+    else {
+        _PyTraceTarget_CallIndirect(c);
+    }
+    _PyJitAsm_InvalidateCache(&c->a);
+    return c->a.failed ? -1 : 0;
+}
+
 /* void _PyTrace_DropCall(uint64_t r0, uint64_t r1, const uint64_t *area,
  *                        uint32_t op, uint32_t owned) */
 static const _PyTraceCSig DROP_CALL_SIG = {
@@ -271,9 +354,16 @@ lower_call(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     }
     _PyJitCodegen_EmitHonestyEnter(c, info);
     _PyTraceCallLayout layout;
-    _PyTraceCallArg result = area_arg(c);
-    if (_PyJitCodegen_Call(c, info->call, sig, args, &result, &layout) < 0) {
-        return;
+    if (_PyJitCodegen_CallCValueArea(ins->op) >= 0) {
+        if (_PyJitCodegen_CallCValue(c, ins->op, operands, &layout) < 0) {
+            return;
+        }
+    }
+    else {
+        _PyTraceCallArg result = area_arg(c);
+        if (_PyJitCodegen_Call(c, info->call, sig, args, &result, &layout) < 0) {
+            return;
+        }
     }
     _PyJitCodegen_EmitHonestyLeave(c, info);
     /* Where each part the call left is */
@@ -454,6 +544,10 @@ outgoing_area(_PyJitCodegen *c)
             return 0;
         }
         uint32_t need = _PyJitCodegen_CallArea(&info->csig, &layout);
+        int cv_need = _PyJitCodegen_CallCValueArea(ir->ins[k].op);
+        if (cv_need > 0 && (uint32_t)cv_need > need) {
+            need = (uint32_t)cv_need;
+        }
         area = need > area ? need : area;
     }
     return area;

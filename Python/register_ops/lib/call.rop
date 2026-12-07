@@ -468,5 +468,68 @@ const call.MethO: I64 c METH_O;
 const call.MethNoargs: I64 c METH_NOARGS;
 const call.MethFastcall: I64 c METH_FASTCALL;
 const call.MethValue: I64 c METH_VALUE;
+const call.MethStatic: I64 c METH_STATIC;
 const call.MethFastcallKeywords: I64 c _Py_CALL_FASTCALL_KEYWORDS;
 const call.MethValueKeywords: I64 c _Py_CALL_VALUE_KEYWORDS;
+
+// Direct METH_VALUE C-method calls (0..4 positional args, kwnames == NULL).
+// Lowered in JIT backends as a direct call (when meth is constant and in
+// rel32 range) or indirect call through r64, staging args[0..n-1] directly
+// into the outgoing call area with zero wrapper frame or IR-word unpacking.
+extern call.CValue0(%meth: Obj<Raw>, %self: Maybe<B>)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCValue0 as value_or_null
+  evidence(
+    review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, NULL, 0, NULL).",
+    contract: "Borrows self; returns an owned PyValue or PyValue_NULL with an exception set.");
+
+extern call.CValue1(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCValue1 as value_or_null
+  evidence(
+    review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, &args[0], 1, NULL).",
+    contract: "Borrows self and a0 (staged in call stack buffer); returns owned PyValue or NULL.");
+
+extern call.CValue2(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCValue2 as value_or_null
+  evidence(
+    review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, &args[0], 2, NULL).",
+    contract: "Borrows self and a0..a1 (staged in call stack buffer); returns owned PyValue or NULL.");
+
+extern call.CValue3(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B, %a2: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCValue3 as value_or_null
+  evidence(
+    review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, &args[0], 3, NULL).",
+    contract: "Borrows self and a0..a2 (staged in call stack buffer); returns owned PyValue or NULL.");
+
+extern call.CValue4(%meth: Obj<Raw>, %self: Maybe<B>, %a0: B, %a1: B, %a2: B, %a3: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCValue4 as value_or_null
+  evidence(
+    review: "pycore_rop_externs_call.h: direct (_PyCFunctionValue)meth(self, &args[0], 4, NULL).",
+    contract: "Borrows self and a0..a3 (staged in call stack buffer); returns owned PyValue or NULL.");
+
+// Direct object-form METH_NOARGS and METH_O method-descriptor calls:
+// ml_meth, self (and arg for METH_O) are already extracted in .rop.
+extern call.MethodDescrNoargs(%t: Thread, %meth: Obj<Raw>, %self: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallMethodDescrNoargs as value_or_null
+  evidence(
+    review: "ceval.c _PyEval_CallMethodDescriptorNoArgs: invokes METH_NOARGS ml_meth on self.",
+    contract: "Borrows self (boxing if inline), enters a borrow scope, converts return with PyValue_FromObjectSteal.");
+
+extern call.MethodDescrO(%t: Thread, %meth: Obj<Raw>, %self: B, %arg: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallMethodDescrO as value_or_null
+  evidence(
+    review: "ceval.c _PyEval_CallMethodDescriptorO: invokes METH_O ml_meth on self and arg.",
+    contract: "Borrows self and arg (boxing if inline), enters a borrow scope, converts return with PyValue_FromObjectSteal.");

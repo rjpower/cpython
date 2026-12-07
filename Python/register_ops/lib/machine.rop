@@ -110,6 +110,8 @@ machine val.FloatWord (fpr) -> gpr reads reg;
 machine val.DoubleWord (fpr) -> gpr reads reg;
 machine val.TruthObject (gpr, gpr) -> gpr reads reg;
 machine val.None () -> gpr reads none;
+machine val.NullBorrow () -> gpr reads none;
+machine val.MaybeBorrow (gpr) -> gpr reads reg reuse;
 machine val.ExactBool (gpr) -> gpr reads reg fuses;
 machine val.BoolIsTrue (gpr) -> gpr reads reg fuses;
 machine val.ExactNone (gpr) -> gpr reads reg fuses;

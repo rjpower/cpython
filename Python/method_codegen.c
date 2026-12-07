@@ -349,9 +349,16 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
 
     _PyJitCodegen_EmitHonestyEnter(c, info);
     _PyTraceCallLayout layout;
-    _PyTraceCallArg result = {_PyTRACE_SRC_STACK_ADDR, {0}, (int64_t)c->area_off};
-    if (_PyJitCodegen_Call(c, info->call, sig, args, &result, &layout) < 0) {
-        return;
+    if (_PyJitCodegen_CallCValueArea(b->call_op) >= 0) {
+        if (_PyJitCodegen_CallCValue(c, b->call_op, b->call_args, &layout) < 0) {
+            return;
+        }
+    }
+    else {
+        _PyTraceCallArg result = {_PyTRACE_SRC_STACK_ADDR, {0}, (int64_t)c->area_off};
+        if (_PyJitCodegen_Call(c, info->call, sig, args, &result, &layout) < 0) {
+            return;
+        }
     }
     _PyJitCodegen_EmitHonestyLeave(c, info);
 
@@ -1627,6 +1634,10 @@ _PyMethodJit_EmitMethod(MJMethod *m)
                 if (need == UINT32_MAX) {
                     return 0;
                 }
+                int cv_need = _PyJitCodegen_CallCValueArea(ins->op);
+                if (cv_need > 0 && (uint32_t)cv_need > need) {
+                    need = (uint32_t)cv_need;
+                }
                 if (need > max_out) {
                     max_out = need;
                 }
@@ -1648,6 +1659,10 @@ _PyMethodJit_EmitMethod(MJMethod *m)
             uint32_t need = sig_out_bytes(&info->csig);
             if (need == UINT32_MAX) {
                 return 0;
+            }
+            int cv_need = _PyJitCodegen_CallCValueArea(b->call_op);
+            if (cv_need > 0 && (uint32_t)cv_need > need) {
+                need = (uint32_t)cv_need;
             }
             if (need > max_out) {
                 max_out = need;

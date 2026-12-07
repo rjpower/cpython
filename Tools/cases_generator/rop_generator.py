@@ -380,7 +380,8 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
         except Unsupported as e:
             raise GenerateError(str(e)) from e
         sep = "" if ret.endswith("*") else " "
-        decl = f"static Py_ALWAYS_INLINE {ret}{sep}{x.c.symbol}({', '.join(params)});\n"
+        param_str = ", ".join(params) if params else "void"
+        decl = f"static Py_ALWAYS_INLINE {ret}{sep}{x.c.symbol}({param_str});\n"
         if x.build is Build.free_threaded:
             decl = f"#ifdef Py_GIL_DISABLED\n{decl}#endif\n"
         out.write(decl)

@@ -658,6 +658,18 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         return wc->m->failed ? -1 : 0;
     }
 
+    /* Elide val.NullBorrow / val.MaybeBorrow identity conversions */
+    if (op->op == _PyJIT_OP_val_NullBorrow && n == 0 &&
+        op->dst != _PyTRACE_TPL_NO_VALUE) {
+        wc_def_val(wc, be, op->dst, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+        return wc->m->failed ? -1 : 0;
+    }
+    if (op->op == _PyJIT_OP_val_MaybeBorrow && n == 1 &&
+        op->dst != _PyTRACE_TPL_NO_VALUE) {
+        wc_def_val(wc, be, op->dst, args[0]);
+        return wc->m->failed ? -1 : 0;
+    }
+
     /* Fold frame.HasSelf(site), frame.CallOperands(site), and inline
      * frame.SelfOperand(frame, site) / frame.CallArg(frame, site, k). */
     if (op->op == _PyJIT_OP_frame_HasSelf && n == 1 &&

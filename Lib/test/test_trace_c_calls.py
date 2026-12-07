@@ -389,6 +389,174 @@ class TraceCCallTests(unittest.TestCase):
         expected = sum(i.bit_length() + 1 for i in range(1, WARMUP + 1))
         self.assertEqual(run_numeric_methods(WARMUP), expected)
 
+    def test_meth_value_all_arities_0_to_4_and_overflow(self):
+        # Exercises direct call.CValue0..4 for descriptors and builtins plus >4 arg fallback
+        def run_all_arities(n):
+            base_list = [1, 2, 3, 2]
+            copy_fn = base_list.copy
+            d = {"a": 10, "b": 20}
+            get_fn = d.get
+            s = "a-b-c-d"
+            acc = 0
+            for i in range(n):
+                # 0-arg descriptor & bound builtin (METH_VALUE|METH_NOARGS)
+                c1 = base_list.copy()
+                c2 = copy_fn()
+                # 1-arg descriptor & bound builtin (METH_VALUE|METH_O & METH_VALUE)
+                c1.append(i)
+                acc += get_fn("a")
+                # 2-arg descriptor & builtin (METH_VALUE)
+                r2 = s.replace("-", "+")
+                acc += int(math.ldexp(1.5, i % 4))
+                # 3-arg descriptor & builtin (METH_VALUE)
+                r3 = s.replace("-", "+", 2)
+                idx = base_list.index(2, 1, 4)
+                f3 = math.fma(float(i % 5), 2.0, 1.0)
+                # 4-arg builtin (call.CValue4) & 5-arg builtin (>4 fallback)
+                m4 = max(1, 2, 3, i % 7)
+                m5 = max(1, 2, 3, 4, i % 7)
+                # METH_FASTCALL|METH_KEYWORDS builtin fallback (sorted positional)
+                sr = sorted([3, 1, 2])
+                acc += len(c1) + len(c2) + len(r2) + len(r3) + idx + int(f3) + m4 + m5 + sr[0]
+            return acc
+
+        expected = sum(
+            10
+            + int(math.ldexp(1.5, i % 4))
+            + 5 + 4 + 7 + 7 + 1 + int(math.fma(float(i % 5), 2.0, 1.0))
+            + max(3, i % 7) + max(4, i % 7) + 1
+            for i in range(WARMUP)
+        )
+        self.assertEqual(run_all_arities(WARMUP), expected)
+
+    def test_meth_static_and_inline_args(self):
+        # METH_VALUE|METH_STATIC builtin (str.maketrans) must pass NULL self, not m_self,
+        # and inline int/float args & receivers must work cleanly across direct calls.
+        def run_static_and_inline(n):
+            maketrans = str.maketrans
+            d = {1: 10, 2: 20}
+            lst = []
+            append = lst.append
+            total = 0
+            for i in range(n):
+                tbl1 = maketrans({"a": "x"})
+                tbl2 = maketrans("ab", "cd")
+                tbl3 = maketrans("ab", "cd", "e")
+                total += len(tbl1) + len(tbl2) + len(tbl3)
+                # Inline int & float args into direct METH_VALUE calls
+                append(i)
+                append(float(i) + 0.5)
+                total += d.get(i % 3, 7)
+                total += pow(i % 5, 2, 7)
+                total += max(i % 4, 1, 2, 3)
+                # Inline int & float receivers on method descriptors
+                total += (i + 1).bit_length()
+                total += len((i + 1).to_bytes(2, "big"))
+                if not (float(i) + 0.5).is_integer():
+                    total += 1
+            return total, len(lst)
+
+        expected = sum(
+            1 + 2 + 3
+            + ({1: 10, 2: 20}.get(i % 3, 7))
+            + pow(i % 5, 2, 7)
+            + max(i % 4, 1, 2, 3)
+            + (i + 1).bit_length()
+            + 2 + 1
+            for i in range(WARMUP)
+        )
+        self.assertEqual(run_static_and_inline(WARMUP), (expected, 2 * WARMUP))
+
+    def test_meth_value_reentrant_callback_and_exceptions_refcounts(self):
+        class Tracked:
+            def __init__(self, label):
+                self.label = label
+            def __str__(self):
+                return f"<{self.label}>"
+
+        # Re-entrant Python callback inside direct C calls (sorted key + custom __str__)
+        # and caught/uncaught exceptions with strict refcount balance.
+        refs = []
+        def run_reentrant(n):
+            out_len = 0
+            errs = 0
+            for i in range(n):
+                t = Tracked(i)
+                refs.append(weakref.ref(t))
+                xs = [3, 1, 2]
+                # METH_FASTCALL|METH_KEYWORDS with Python callback + METH_VALUE str.join
+                sr = sorted(xs, key=lambda v: -v)
+                out_len += len("-".join([str(t), str(sr[0])]))
+                try:
+                    # 3-arg METH_VALUE descriptor raising TypeError on bad arg
+                    "abc".replace("a", t, 1)
+                except TypeError:
+                    errs += 1
+                try:
+                    # 4-arg METH_VALUE builtin raising TypeError on incomparable arg
+                    max(1, 2, 3, t)
+                except TypeError:
+                    errs += 1
+            return out_len, errs
+
+        out_len, errs = run_reentrant(WARMUP)
+        self.assertEqual(errs, 2 * WARMUP)
+        self.assertGreater(out_len, 0)
+        gc.collect()
+        self.assertEqual(sum(1 for r in refs if r() is not None), 0)
+
+    def test_method_jit_direct_c_calls(self):
+        # Verify direct C-call lowering under Method JIT (PYTHON_TRACE=off) across
+        # METH_NOARGS, METH_O, METH_VALUE (0..4 args + >4 fallback + METH_STATIC),
+        # METH_FASTCALL fallback, re-entrant Python callbacks, exceptions, and refcounts.
+        code = """
+import collections, gc, math, weakref
+
+class Tracked:
+    def __init__(self, v):
+        self.v = v
+    def __str__(self):
+        return f"T({self.v})"
+
+def exercise(n):
+    d = collections.deque()
+    append = d.append
+    copy_fn = d.copy
+    maketrans = str.maketrans
+    refs = []
+    errs = 0
+    total = 0
+    for i in range(n):
+        t = Tracked(i)
+        refs.append(weakref.ref(t))
+        append(t)
+        d.pop()
+        total += len(copy_fn())
+        total += len("ab".upper())
+        total += len("a-b-c".replace("-", "+", 1))
+        total += len(maketrans("ab", "cd"))
+        total += int(math.fma(float(i % 5), 2.0, 1.0))
+        total += max(1, 2, 3, i % 7) + max(1, 2, 3, 4, i % 7)
+        total += (i + 1).bit_length()
+        total += sorted([3, 1, 2], key=lambda x: -x)[0]
+        total += len(str(t))
+        try:
+            "abc".replace(t, "x")
+        except TypeError:
+            errs += 1
+    return total, errs, refs
+
+total, errs, refs = exercise(2000)
+assert errs == 2000, errs
+assert total > 0
+gc.collect()
+assert sum(1 for r in refs if r() is not None) == 0
+"""
+        script_helper.assert_python_ok(
+            "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+        )
+
     def test_trace_ir_eliminates_c_call_guard_wrappers(self):
         code = """
 import collections
@@ -417,6 +585,16 @@ assert run(3000) == 9000
         self.assertNotIn("call.IsBuiltinFast", out)
         self.assertNotIn("frame.RecursionClear", out)
         self.assertIn("trace.CStackOk", out)
+        # Direct METH_VALUE C-call lowering replaces wrapper calls in traces
+        self.assertIn("call.CValue1", out)
+        self.assertIn("call.CValue2", out)
+        self.assertNotIn("call.BuiltinValues", out)
+        self.assertNotIn("call.DescriptorValues", out)
+        # Constant/invariant MethodDef.flags & MethodDef.meth are folded/hoisted out of the loop body
+        self.assertIn("trace.Loop", out)
+        loop_body = out.split("trace.Loop", 1)[1]
+        self.assertNotIn("MethodDef.flags", loop_body)
+        self.assertNotIn("MethodDef.meth", loop_body)
 
     def test_method_ir_inlines_c_call_predicates(self):
         code = """
@@ -446,6 +624,9 @@ assert (1.5).is_integer() is False
         self.assertIn("[method-jit] escape ", out)
         self.assertIn("[method-jit] measure ", out)
         self.assertIn("MethodDescr.method", out)
+        self.assertIn("MethodDef.meth", out)
+        self.assertIn("call.CValue2", out)
+        self.assertIn("call.CValue3", out)
         self.assertIn("CFunction.ml", out)
         self.assertIn("Type.vectorcall", out)
         self.assertIn("trace.CStackOk", out)

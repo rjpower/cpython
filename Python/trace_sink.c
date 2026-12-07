@@ -524,7 +524,8 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
         }
         else if (info->effects) {
             for (int f = 0; f < _PyJIT_FIELD_COUNT; f++) {
-                if (info->writes[f >> 6] & (UINT64_C(1) << (f & 63))) {
+                if ((info->writes[f >> 6] & (UINT64_C(1) << (f & 63))) &&
+                    !_PyJitField_IsImmutable((uint16_t)f)) {
                     last_write[f] = x + 1;
                     last_any = x + 1;
                 }
@@ -535,9 +536,22 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
         const _PyJitIns *ins = &ir->ins[x];
         _PyJitMemAccess ma;
         if (_PyJitIR_MemAccess(ir, (_PyJitRef)x, &ma) && ma.role == _PyJIT_MEM_LOAD) {
-            uint32_t lw = ma.kind == _PyJIT_MEMKIND_FIELD
-                ? (last_write[ma.field] > last_reentry ? last_write[ma.field] : last_reentry)
-                : (ma.base < n && ir->ins[ma.base].op == _PyJIT_OP_trace_Slot ? 0 : last_any);
+            uint32_t lw;
+            if (ma.kind == _PyJIT_MEMKIND_FIELD) {
+                if (_PyJitField_IsImmutable(ma.field)) {
+                    lw = last_write[ma.field];
+                }
+                else {
+                    lw = last_write[ma.field] > last_reentry
+                        ? last_write[ma.field]
+                        : last_reentry;
+                }
+            }
+            else {
+                lw = (ma.base < n && ir->ins[ma.base].op == _PyJIT_OP_trace_Slot)
+                    ? 0
+                    : last_any;
+            }
             if (lw > x + 1 || (p->loop != UINT32_MAX && x < p->loop && lw > p->loop)) {
                 dirty[x] = 1;
             }

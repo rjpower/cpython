@@ -1225,6 +1225,14 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             dst = def_reg(c, k);
             x64_mov_imm(&c->a, dst, (int64_t)PyValue_None.bits);
             break;
+        case _PyJIT_OP_val_NullBorrow:
+            dst = def_reg(c, k);
+            x64_xor_rr32(&c->a, dst, dst);
+            break;
+        case _PyJIT_OP_val_MaybeBorrow:
+            dst = def_reg(c, k);
+            load_into(c, dst, _PyJitV_val_MaybeBorrow_of(ir, k).v);
+            break;
         case _PyJIT_OP_val_AsDouble: {
             /* An inline float's bits less the offset, or an inline int's
              * value converted: by v's facts where it is lowered, the one
@@ -2253,6 +2261,24 @@ x64_verify_const_cache(const _PyJitCodegen *c, X64ConstCacheCheck snap)
     (void)c;
     (void)snap;
 #endif
+}
+
+void
+_PyTraceTarget_CallIndirect(_PyJitCodegen *c)
+{
+    x64_call_r64(&c->a, RAX);
+}
+
+void
+_PyTraceTarget_CallDirectOrIndirect(_PyJitCodegen *c, const void *fn)
+{
+    if (_PyJitMemory_InRel32Range(fn)) {
+        x64_call_abs(&c->a, fn);
+    }
+    else {
+        x64_mov_imm(&c->a, RAX, (int64_t)(uintptr_t)fn);
+        x64_call_r64(&c->a, RAX);
+    }
 }
 
 void

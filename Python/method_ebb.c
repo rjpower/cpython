@@ -112,6 +112,9 @@ ebb_field_is_cacheable(uint16_t field)
 static int
 ebb_field_is_immutable(uint16_t field)
 {
+    if (_PyJitField_IsImmutable(field)) {
+        return 1;
+    }
     switch (field) {
         case _PyJIT_FIELD_Frame_previous:
         case _PyJIT_FIELD_Frame_globals:

@@ -935,6 +935,16 @@ x64_call_abs(_PyJitAsm *a, const void *target)
     x64_rel32_to(a, -1, (uintptr_t)target);
 }
 
+/* Indirect call through a 64-bit GPR: call r64 (FF /2). */
+static inline void
+x64_call_r64(_PyJitAsm *a, int r)
+{
+    a->target_cache.has_const_base = 0;
+    x64_enc_rex(a, 0, 0, 0, r, 0);
+    _PyJitAsm_Byte(a, 0xFF);
+    x64_enc_modrm_rr(a, 2, r);
+}
+
 static inline void
 x64_jmp_abs(_PyJitAsm *a, const void *target)
 {

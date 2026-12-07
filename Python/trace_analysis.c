@@ -103,6 +103,9 @@ _PyJitIR_MayAlias(const _PyJitIR *ir, const _PyTraceAccess *a, const _PyTraceAcc
 static int
 writes_field(const _PyJitOpInfo *info, uint16_t field)
 {
+    if (_PyJitField_IsImmutable(field)) {
+        return 0;
+    }
     return (info->writes[field / 64] >> (field % 64)) & 1;
 }
 
@@ -456,6 +459,9 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
             return 0;
         }
         for (uint16_t f = 0; f < _PyJIT_FIELD_COUNT; f++) {
+            if (_PyJitField_IsImmutable(f)) {
+                continue;
+            }
             if (field_append(w, f, k, _PyJIT_NO_REF) < 0) {
                 return -1;
             }
@@ -472,6 +478,7 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
         for (uint64_t bits = info->writes[i]; bits != 0; bits &= bits - 1) {
             int f = i * 64 + __builtin_ctzll(bits);
             if (f >= _PyJIT_FIELD_COUNT ||
+                _PyJitField_IsImmutable((uint16_t)f) ||
                 (w->skip_home_keepers && f == _PyJIT_FIELD_Frame_slots && keeps_homes(ins))) {
                 continue;
             }

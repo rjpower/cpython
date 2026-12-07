@@ -103,6 +103,8 @@ lower x64 val.FloatWord family val;
 lower x64 val.DoubleWord family val;
 lower x64 val.TruthObject family numeric;
 lower x64 val.None family val;
+lower x64 val.NullBorrow family val;
+lower x64 val.MaybeBorrow family val;
 lower x64 val.ExactBool family numeric;
 lower x64 val.BoolIsTrue family numeric;
 lower x64 val.ExactNone family numeric;

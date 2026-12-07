@@ -541,6 +541,20 @@ PyAPI_DATA(const _PyJitFieldInfo) _PyJit_Fields[_PyJIT_FIELD_COUNT];
 PyAPI_DATA(const _PyTraceFactInfo) _PyTrace_Facts[_PyTRACE_FACT_COUNT];
 PyAPI_DATA(const _PyTraceExactInfo) _PyTrace_ExactTypes[_PyJIT_EXACT_TYPES];
 
+/* Scalar, non-owning, non-WORD `init` fields are immutable once published
+ * (matching trace_state.c's constant-folding predicate), so opaque Python
+ * reentry cannot mutate them on a live object. */
+static inline int
+_PyJitField_IsImmutable(uint16_t field)
+{
+    if (field >= _PyJIT_FIELD_COUNT) {
+        return 0;
+    }
+    const _PyJitFieldInfo *f = &_PyJit_Fields[field];
+    return f->is_init && f->shape == _PyJIT_SHAPE_SCALAR &&
+           !f->owned && f->rep != _PyJIT_REP_WORD;
+}
+
 typedef uint16_t _PyJitRef;
 #define _PyJIT_NO_REF          ((_PyJitRef)0xFFFF)
 #define _PyJIT_NO_SNAP         ((uint16_t)0xFFFF)

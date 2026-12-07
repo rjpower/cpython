@@ -966,6 +966,20 @@ _PyRop_None(void)
     return PyValue_None;
 }
 
+/* val.NullBorrow */
+static inline PyValueBorrow
+_PyRop_NullBorrow(void)
+{
+    return PyValue_Borrow(PyValue_NULL);
+}
+
+/* val.MaybeBorrow */
+static inline PyValueBorrow
+_PyRop_MaybeBorrow(PyValueBorrow v)
+{
+    return v;
+}
+
 /* call.CalleeBoundMethod: fn is exactly a method descriptor of definition def */
 static inline bool
 _PyRop_CalleeBoundMethod(PyValueBorrow fn, const void *def)

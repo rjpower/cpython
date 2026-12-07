@@ -190,6 +190,24 @@ pure extern val.None()
     review: "pycore_value.h: PyValue_None.",
     contract: "No memory, no count, no failure.");
 
+// Absent borrowed value (PyValue_NULL)
+pure extern val.NullBorrow()
+  -> Maybe<B>
+  effects()
+  c _PyRop_NullBorrow as borrow inline
+  evidence(
+    review: "pycore_value.h: PyValue_Borrow(PyValue_NULL) for METH_STATIC/unbound CFunction self.",
+    contract: "Zero word; no memory, no count, no failure.");
+
+// Lift a present borrow B to Maybe<B> (identity)
+pure extern val.MaybeBorrow(%v: B)
+  -> Maybe<B>
+  effects()
+  c _PyRop_MaybeBorrow as borrow inline
+  evidence(
+    review: "pycore_value.h: identity conversion from present borrow to Maybe<B>.",
+    contract: "No memory, no count, no failure.");
+
 // An int64 as an int: inline within int51, else boxed (box_i64)
 pure extern val.IntOutsideInline(%v: I64)
   -> Bool

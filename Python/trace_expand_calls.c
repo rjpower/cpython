@@ -520,6 +520,14 @@ try_expand_call_op(compiler *c, const _PyTraceTplOp *op,
     if (op->dst == _PyTRACE_TPL_NO_VALUE) {
         return 0;
     }
+    if (op->op == _PyJIT_OP_val_NullBorrow && n == 0) {
+        c->w.val[op->dst] = konst(c, _PyJIT_REP_WORD, 0);
+        return failed(c) ? -1 : 1;
+    }
+    if (op->op == _PyJIT_OP_val_MaybeBorrow && n == 1) {
+        c->w.val[op->dst] = args[0];
+        return 1;
+    }
     if (op->op == _PyJIT_OP_frame_SelfOperand && n == 2 &&
         args[0] == c->act.frame && is_const(c, args[1]) &&
         (uintptr_t)const_value(c, args[1]) == (uintptr_t)&c->act.words[c->w.entry->word] &&

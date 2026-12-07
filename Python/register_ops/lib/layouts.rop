@@ -169,11 +169,14 @@ layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_
 // A C method definition (PyMethodDef), static and immutable
 layout MethodDef c PyMethodDef {
   flags: I32 init c ml_flags;
+  meth: Ptr<Raw> init c ml_meth;
 }
 
-// A builtin function: its method definition, which a binding is keyed by
+// A builtin function: its method definition, which a binding is keyed by,
+// and its bound receiver (PyValue_NULL for none)
 layout CFunction : Object c PyCFunctionObject exact(builtin_function) dealloc custom(meth_dealloc) {
   ml: Ptr<MethodDef> init c m_ml;
+  self: Maybe<V> init c m_self;
 }
 
 // A C method descriptor: its owning type and method definition

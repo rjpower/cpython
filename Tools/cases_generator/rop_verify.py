@@ -48,7 +48,7 @@ from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE
                        UNWRAP, source_files, Program, feedback_schemas,
                        is_source, result_cases)
 import rop_check
-from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Build, Call,
+from rop_model import (GuardedKind, InlineKind, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Build, Call,
                        EffectDecl,
                        CallTerm, Cases, Contract, Diagnostic, Each, Exit, Operand, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, NOWHERE, Name, Nat,
@@ -1213,6 +1213,19 @@ def call_value(w: Walk, st: State, e: Call, name: str | None,
                     st.live[vid] = tok
         add_fact(w, st, FactT(rop_facts.PRESENT, None, (vid,)))
         return vid
+    if e.callee == "val.NullBorrow":
+        return vid
+    if e.callee == "val.MaybeBorrow":
+        (arg,) = e.args
+        src = value(w, st, arg)
+        if src is not None:
+            st.alias[vid] = src
+            if src in st.refs:
+                st.refs[vid] = st.refs[src]
+            if src in st.dead:
+                st.dead[vid] = st.dead[src]
+            copy_facts(w, st, src, vid)
+        return vid
     if e.callee == CANDIDATE:
         recipes = [value(w, st, arg) for arg in e.args[1:]]
         check_entry(w, st, e, recipes)
@@ -1228,7 +1241,9 @@ def call_value(w: Walk, st: State, e: Call, name: str | None,
     if is_linear(t):
         st.live[vid] = Token(e.span, f"{e.callee}(...)")
     kind = ref_kind(t)
-    if kind is not None:
+    if e.callee in ("frame.SelfOperand", "frame.CallArg"):
+        st.refs[vid] = Ref(RefKind.home, e.span, f"{e.callee}(...)")
+    elif kind is not None:
         st.refs[vid] = Ref(kind, e.span, f"{e.callee}(...)")
     ensure(w, st, callee, RESULT_CASE, args, [vid])
     return vid
@@ -1250,8 +1265,18 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
             # A head of the code image: it dies at reentry, as any control value
             st.refs[vid] = Ref(RefKind.control, e.span, what)
         elif t is not None and ref_kind(t) is not None or isinstance(t, LayoutType):
-            # A borrow of what the field holds: it dies when the field is written
-            st.refs[vid] = Ref(RefKind.interior, e.span, what)
+            # A scalar init field of a home-pinned object stays valid while
+            # the home lives; any other field load dies at a heap kill.
+            obj_ref = st.refs.get(args[0]) if args and args[0] is not None else None
+            obj_home = (obj_ref is not None and obj_ref.kind == RefKind.home) or (
+                w.macro is not None and args and args[0] is not None
+                and args[0] in w.operands and obj_ref is None
+            )
+            if (f is not None and f.mutability is Mutability.init
+                    and not isinstance(f.kind, InlineKind) and obj_home):
+                st.refs[vid] = Ref(RefKind.home, e.span, what)
+            else:
+                st.refs[vid] = Ref(RefKind.interior, e.span, what)
     elif e.callee == INIT_FIELD:
         init_field(w, st, e, args, what)
     elif e.callee == STORE_FIELD:

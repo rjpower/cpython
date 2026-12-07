@@ -927,4 +927,18 @@ _PyJitMemory_GetStats(_PyJitMemoryStats *stats)
     PyMutex_Unlock(&memory.lock);
 }
 
+int
+_PyJitMemory_InRel32Range(const void *target)
+{
+    if (memory.base == NULL || target == NULL) {
+        return 0;
+    }
+    uintptr_t lo = (uintptr_t)memory.base;
+    uintptr_t hi = lo + RESERVATION_SIZE;
+    uintptr_t t = (uintptr_t)target;
+    uintptr_t d_lo = t >= lo ? t - lo : lo - t;
+    uintptr_t d_hi = t >= hi ? t - hi : hi - t;
+    return d_lo <= MAX_SPAN && d_hi <= MAX_SPAN;
+}
+
 #endif  // _PY_JIT_SUPPORTED

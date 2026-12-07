@@ -170,7 +170,7 @@ enum_next_long(enumobject *en, PyValue next_item)
         _PyTuple_CAST(result)->ob_item[0] = replacement_index;
         _PyTuple_CAST(result)->ob_item[1] = replacement_item;
         // Reset the hash and GC tracking before retiring displaced owners.
-        _PyTuple_Recycle(result);
+        _PyTuple_RecycleAfterFill(result);
         PyValue_XCLOSE(old_index);
         PyValue_XCLOSE(old_item);
     }
@@ -240,7 +240,7 @@ enum_next_value(PyObject *op)
         _PyTuple_CAST(result)->ob_item[0] = replacement_index;
         _PyTuple_CAST(result)->ob_item[1] = replacement_item;
         // Reset the hash and GC tracking before retiring displaced owners.
-        _PyTuple_Recycle(result);
+        _PyTuple_RecycleAfterFill(result);
         PyValue_XCLOSE(old_index);
         PyValue_XCLOSE(old_item);
         output = (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(pair)};

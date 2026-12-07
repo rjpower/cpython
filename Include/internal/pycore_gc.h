@@ -270,6 +270,32 @@ static inline void _PyObject_GC_UNTRACK(
 #endif
 }
 
+/* Inline fast-path version of PyObject_GC_UnTrack(): avoid an out-of-line
+ * call when op is already untracked, and untrack inline when it is tracked. */
+static inline void
+_PyObject_GC_UnTrackIfTracked(
+#ifndef NDEBUG
+    const char *filename, int lineno,
+#endif
+    PyObject *op)
+{
+    if (_PyObject_GC_IS_TRACKED(op)) {
+#ifndef NDEBUG
+        (_PyObject_GC_UNTRACK)(filename, lineno, op);
+#else
+        (_PyObject_GC_UNTRACK)(op);
+#endif
+    }
+}
+
+#ifdef NDEBUG
+#  define _PyObject_GC_UnTrackIfTracked(op) \
+        (_PyObject_GC_UnTrackIfTracked)(_PyObject_CAST(op))
+#else
+#  define _PyObject_GC_UnTrackIfTracked(op) \
+        (_PyObject_GC_UnTrackIfTracked)(__FILE__, __LINE__, _PyObject_CAST(op))
+#endif
+
 
 
 /*

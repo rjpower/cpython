@@ -602,6 +602,10 @@ given type object has a specified feature.
 #  if defined(Py_GIL_DISABLED) && defined(Py_DEBUG)
 #    define _Py_TYPE_REVEALED_FLAG (1 << 3)
 #  endif
+/* Set on immutable containers (e.g. exact tuples) that are untracked by GC
+ * and hold zero mortal/counted references, so deallocation can skip GC
+ * untracking and element closing completely. */
+#  define _Py_OBJ_NO_COUNTED_REFS (1 << 4)
 #endif
 
 #define Py_CONSTANT_NONE 0

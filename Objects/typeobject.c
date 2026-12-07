@@ -3308,7 +3308,7 @@ subtype_dealloc(PyObject *self)
 
     /* UnTrack and re-Track around the trashcan macro, alas */
     /* See explanation at end of function for full disclosure */
-    PyObject_GC_UnTrack(self);
+    _PyObject_GC_UnTrackIfTracked(self);
 
     /* Find the nearest base with a different tp_dealloc */
     base = type;

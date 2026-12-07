@@ -2327,11 +2327,10 @@ product_next_impl(productobject *self)
             lz->result = result;
             Py_DECREF(old_result);
         }
-        // bpo-42536: The GC may have untracked this result tuple. Since we're
-        // recycling it, make sure it's tracked again:
-        else {
-            _PyTuple_Recycle(result);
-        }
+        // bpo-42536: The GC may have untracked this result tuple, or
+        // _PyTuple_FromValueArray may have left it untracked / no-counted-refs.
+        // Since we're updating it in-place, recycle it now:
+        _PyTuple_Recycle(result);
         /* Now, we've got the only copy so we can update it in-place */
         assert (npools==0 || Py_REFCNT(result) == 1);
 
@@ -2555,11 +2554,10 @@ combinations_next_impl(combinationsobject *self)
             co->result = result;
             Py_DECREF(old_result);
         }
-        // bpo-42536: The GC may have untracked this result tuple. Since we're
-        // recycling it, make sure it's tracked again:
-        else {
-            _PyTuple_Recycle(result);
-        }
+        // bpo-42536: The GC may have untracked this result tuple, or
+        // _PyTuple_FromValueArray may have left it untracked / no-counted-refs.
+        // Since we're updating it in-place, recycle it now:
+        _PyTuple_Recycle(result);
         /* Now, we've got the only copy so we can update it in-place
          * CPython's empty tuple is a singleton and cached in
          * PyTuple's freelist.
@@ -2803,11 +2801,10 @@ cwr_next_impl(cwrobject *self)
             co->result = result;
             Py_DECREF(old_result);
         }
-        // bpo-42536: The GC may have untracked this result tuple. Since we're
-        // recycling it, make sure it's tracked again:
-        else {
-            _PyTuple_Recycle(result);
-        }
+        // bpo-42536: The GC may have untracked this result tuple, or
+        // _PyTuple_FromValueArray may have left it untracked / no-counted-refs.
+        // Since we're updating it in-place, recycle it now:
+        _PyTuple_Recycle(result);
         /* Now, we've got the only copy so we can update it in-place CPython's
            empty tuple is a singleton and cached in PyTuple's freelist. */
         assert(r == 0 || Py_REFCNT(result) == 1);
@@ -3082,11 +3079,10 @@ permutations_next_impl(permutationsobject *self)
             po->result = result;
             Py_DECREF(old_result);
         }
-        // bpo-42536: The GC may have untracked this result tuple. Since we're
-        // recycling it, make sure it's tracked again:
-        else {
-            _PyTuple_Recycle(result);
-        }
+        // bpo-42536: The GC may have untracked this result tuple, or
+        // _PyTuple_FromValueArray may have left it untracked / no-counted-refs.
+        // Since we're updating it in-place, recycle it now:
+        _PyTuple_Recycle(result);
         /* Now, we've got the only copy so we can update it in-place */
         assert(r == 0 || Py_REFCNT(result) == 1);
 

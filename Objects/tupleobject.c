@@ -163,6 +163,7 @@ PyTuple_SetValue(PyObject *op, Py_ssize_t i, PyValue value)
         return -1;
     }
     // a move: replaced below
+    _PyObject_ClearNoCountedRefs(op);
     PyValue old = _PyTuple_CAST(op)->ob_item[i];
     _PyTuple_CAST(op)->ob_item[i] = value;
     _PyValue_CheckHome(_PyTuple_CAST(op)->ob_item[i]);
@@ -181,6 +182,7 @@ _PyTuple_ReplaceTakeValue(PyObject *op, Py_ssize_t i, PyValue value)
 {
     assert(PyTuple_CheckExact(op));
     assert(0 <= i && i < Py_SIZE(op));
+    _PyObject_ClearNoCountedRefs(op);
     PyValue old = _PyTuple_CAST(op)->ob_item[i];
     _PyTuple_CAST(op)->ob_item[i] = value;
     _PyValue_CheckHome(_PyTuple_CAST(op)->ob_item[i]);
@@ -222,11 +224,21 @@ _PyTuple_MaybeUntrack(PyObject *op)
    This is a temporary workaround until _PyObject_GC_IS_TRACKED
    becomes fast and safe to call on non-GC objects.
 */
-static bool
+static inline bool
 maybe_tracked(PyValue value)
 {
-    return PyValue_IsObject(value) &&
-           _PyType_IS_GC(PyValue_TYPE(value));
+    return _PyTuple_ValueMaybeTracked(value);
+}
+
+static inline void
+tuple_finish_track(PyTupleObject *tuple, bool track, bool has_counted)
+{
+    if (track) {
+        _PyObject_GC_TRACK(tuple);
+    }
+    else if (!has_counted) {
+        _PyObject_SetNoCountedRefs((PyObject *)tuple);
+    }
 }
 
 PyObject *
@@ -237,6 +249,7 @@ PyTuple_Pack(Py_ssize_t n, ...)
     PyValue *items;
     va_list vargs;
     bool track = false;
+    bool has_counted = false;
 
     if (n == 0) {
         return tuple_get_empty();
@@ -251,15 +264,17 @@ PyTuple_Pack(Py_ssize_t n, ...)
     items = result->ob_item;
     for (i = 0; i < n; i++) {
         o = va_arg(vargs, PyObject *);
-        items[i] = PyValue_DUP(PyValue_FromObjectBorrow(o));
-        if (!track && maybe_tracked(items[i])) {
+        PyValue v = PyValue_DUP(PyValue_FromObjectBorrow(o));
+        items[i] = v;
+        if (!track && maybe_tracked(v)) {
             track = true;
+        }
+        if (PyValue_RefcountOnObject(v)) {
+            has_counted = true;
         }
     }
     va_end(vargs);
-    if (track) {
-        _PyObject_GC_TRACK(result);
-    }
+    tuple_finish_track(result, track, has_counted);
     return (PyObject *)result;
 }
 
@@ -284,15 +299,16 @@ _PyTuple_PackValues(Py_ssize_t n, const PyValueBorrow *items)
         return NULL;
     }
     bool track = false;
+    bool has_counted = false;
     for (Py_ssize_t i = 0; i < n; i++) {
         assert(PyValue_IsLanguageValue(items[i]));
-        tuple->ob_item[i] = PyValue_DUP(items[i]);
-        _PyValue_CheckHome(tuple->ob_item[i]);
-        track |= maybe_tracked(tuple->ob_item[i]);
+        PyValue v = PyValue_DUP(items[i]);
+        tuple->ob_item[i] = v;
+        _PyValue_CheckHome(v);
+        track |= maybe_tracked(v);
+        has_counted |= PyValue_RefcountOnObject(v);
     }
-    if (track) {
-        _PyObject_GC_TRACK(tuple);
-    }
+    tuple_finish_track(tuple, track, has_counted);
     return (PyObject *)tuple;
 }
 
@@ -311,9 +327,9 @@ _PyTuple_FromPairTakeValue(PyValue first, PyValue second)
     tuple->ob_item[1] = second;
     _PyValue_CheckHome(first);
     _PyValue_CheckHome(second);
-    if (maybe_tracked(first) || maybe_tracked(second)) {
-        _PyObject_GC_TRACK(tuple);
-    }
+    tuple_finish_track(tuple,
+                       maybe_tracked(first) || maybe_tracked(second),
+                       PyValue_RefcountOnObject(first) || PyValue_RefcountOnObject(second));
     return (PyObject *)tuple;
 }
 
@@ -358,6 +374,20 @@ static void
 tuple_dealloc(PyObject *self)
 {
     PyTupleObject *op = _PyTuple_CAST(self);
+    if (_PyObject_HasNoCountedRefs(self)) {
+        assert(Py_SIZE(op) != 0);
+        assert(Py_IS_TYPE(op, &PyTuple_Type));
+        assert(!_PyObject_GC_IS_TRACKED(op));
+#ifndef NDEBUG
+        for (Py_ssize_t i = 0; i < Py_SIZE(op); i++) {
+            assert(!PyValue_RefcountOnObject(op->ob_item[i]));
+        }
+#endif
+        if (!maybe_freelist_push(op)) {
+            PyTuple_Type.tp_free(self);
+        }
+        return;
+    }
     if (Py_SIZE(op) == 0) {
         /* The empty tuple is statically allocated. */
         if (op == &_Py_SINGLETON(tuple_empty)) {
@@ -373,11 +403,13 @@ tuple_dealloc(PyObject *self)
 #endif
     }
 
-    PyObject_GC_UnTrack(op);
+    _PyObject_GC_UnTrackIfTracked(op);
 
     Py_ssize_t i = Py_SIZE(op);
     while (--i >= 0) {
-        PyValue_CLEAR(op->ob_item[i]);
+        /* Finalizers and weakref callbacks are deferred by the finalizer
+         * queue, so closing elements cannot re-enter Python to read op. */
+        PyValue_XCLOSE(op->ob_item[i]);
     }
     // This will abort on the empty singleton (if there is one).
     if (!maybe_freelist_push(op)) {
@@ -564,15 +596,16 @@ _PyTuple_FromValueArray(const PyValue *src, Py_ssize_t n)
         return NULL;
     }
     bool track = false;
+    bool has_counted = false;
     for (Py_ssize_t i = 0; i < n; i++) {
         assert(PyValue_IsLanguageValue(src[i]));
-        tuple->ob_item[i] = PyValue_DUP(src[i]);
-        _PyValue_CheckHome(tuple->ob_item[i]);
-        track |= maybe_tracked(tuple->ob_item[i]);
+        PyValue v = PyValue_DUP(src[i]);
+        tuple->ob_item[i] = v;
+        _PyValue_CheckHome(v);
+        track |= maybe_tracked(v);
+        has_counted |= PyValue_RefcountOnObject(v);
     }
-    if (track) {
-        _PyObject_GC_TRACK(tuple);
-    }
+    tuple_finish_track(tuple, track, has_counted);
     return (PyObject *)tuple;
 }
 
@@ -587,13 +620,14 @@ PyTuple_FromArray(PyObject *const *src, Py_ssize_t n)
         return NULL;
     }
     bool track = false;
+    bool has_counted = false;
     for (Py_ssize_t i = 0; i < n; i++) {
-        tuple->ob_item[i] = PyValue_DUP(PyValue_FromObjectBorrow(src[i]));
-        track |= maybe_tracked(tuple->ob_item[i]);
+        PyValue v = PyValue_DUP(PyValue_FromObjectBorrow(src[i]));
+        tuple->ob_item[i] = v;
+        track |= maybe_tracked(v);
+        has_counted |= PyValue_RefcountOnObject(v);
     }
-    if (track) {
-        _PyObject_GC_TRACK(tuple);
-    }
+    tuple_finish_track(tuple, track, has_counted);
     return (PyObject *)tuple;
 }
 
@@ -608,15 +642,16 @@ _PyTuple_FromValueStealOnSuccess(const PyValue *src, Py_ssize_t n)
         return NULL;
     }
     bool track = false;
+    bool has_counted = false;
     for (Py_ssize_t i = 0; i < n; i++) {
         assert(PyValue_IsLanguageValue(src[i]));
-        tuple->ob_item[i] = src[i];
-        _PyValue_CheckHome(tuple->ob_item[i]);
-        track |= maybe_tracked(tuple->ob_item[i]);
+        PyValue v = src[i];
+        tuple->ob_item[i] = v;
+        _PyValue_CheckHome(v);
+        track |= maybe_tracked(v);
+        has_counted |= PyValue_RefcountOnObject(v);
     }
-    if (track) {
-        _PyObject_GC_TRACK(tuple);
-    }
+    tuple_finish_track(tuple, track, has_counted);
     return (PyObject *)tuple;
 }
 
@@ -636,12 +671,18 @@ _PyRop_TupleAlloc(Py_ssize_t n)
 void
 _PyRop_TupleTrack(PyTupleObject *tuple)
 {
+    bool has_counted = false;
     for (Py_ssize_t i = 0; i < Py_SIZE(tuple); i++) {
-        _PyValue_CheckHome(tuple->ob_item[i]);
-        if (maybe_tracked(tuple->ob_item[i])) {
+        PyValue v = tuple->ob_item[i];
+        _PyValue_CheckHome(v);
+        if (maybe_tracked(v)) {
             _PyObject_GC_TRACK(tuple);
             return;
         }
+        has_counted |= PyValue_RefcountOnObject(v);
+    }
+    if (!has_counted) {
+        _PyObject_SetNoCountedRefs((PyObject *)tuple);
     }
 }
 
@@ -657,7 +698,11 @@ _PyRop_RefillPair(PyValue t, PyValue index, PyValue item)
     PyValue old_item = pair->ob_item[1];
     pair->ob_item[0] = index;
     pair->ob_item[1] = item;
-    _PyTuple_Recycle((PyObject *)pair);
+    _PyTuple_RecycleAfterFill((PyObject *)pair);
+    if (!_PyObject_GC_IS_TRACKED(pair) &&
+        !PyValue_RefcountOnObject(index) && !PyValue_RefcountOnObject(item)) {
+        _PyObject_SetNoCountedRefs((PyObject *)pair);
+    }
     PyValue_XCLOSE(old_index);
     PyValue_XCLOSE(old_item);
 }
@@ -747,21 +792,27 @@ _PyTuple_Concat(PyObject *aa, PyObject *bb)
         return NULL;
     }
 
+    bool track = false;
+    bool has_counted = false;
     PyValue *src = a->ob_item;
     PyValue *dest = np->ob_item;
     for (Py_ssize_t i = 0; i < Py_SIZE(a); i++) {
-        PyValueBorrow value = PyValue_Borrow(src[i]);
-        dest[i] = PyValue_DUP(value);
+        PyValue v = PyValue_DUP(PyValue_Borrow(src[i]));
+        dest[i] = v;
+        track |= maybe_tracked(v);
+        has_counted |= PyValue_RefcountOnObject(v);
     }
 
     src = b->ob_item;
     dest = np->ob_item + Py_SIZE(a);
     for (Py_ssize_t i = 0; i < Py_SIZE(b); i++) {
-        PyValueBorrow value = PyValue_Borrow(src[i]);
-        dest[i] = PyValue_DUP(value);
+        PyValue v = PyValue_DUP(PyValue_Borrow(src[i]));
+        dest[i] = v;
+        track |= maybe_tracked(v);
+        has_counted |= PyValue_RefcountOnObject(v);
     }
 
-    _PyObject_GC_TRACK(np);
+    tuple_finish_track(np, track, has_counted);
     return (PyObject *)np;
 }
 
@@ -790,13 +841,17 @@ _PyTuple_Repeat(PyObject *self, Py_ssize_t n)
     if (np == NULL)
         return NULL;
 
+    bool track = false;
+    bool has_counted = false;
     PyValue *dest = np->ob_item;
     if (input_size == 1) {
         // The n copies' counts are added in bulk below.
         PyValue value = a->ob_item[0];
         if (PyValue_RefcountOnObject(value)) {
             _Py_RefcntAdd(PyValue_AsKnownObjectBorrow(value), n);
+            has_counted = true;
         }
+        track = maybe_tracked(value);
         PyValue *end = dest + output_size;
         while (dest < end) {
             *dest++ = value;
@@ -808,13 +863,15 @@ _PyTuple_Repeat(PyObject *self, Py_ssize_t n)
             PyValue value = a->ob_item[i];
             if (PyValue_RefcountOnObject(value)) {
                 _Py_RefcntAdd(PyValue_AsKnownObjectBorrow(value), n);
+                has_counted = true;
             }
+            track |= maybe_tracked(value);
             dest[i] = value;
         }
         _Py_memory_repeat((char *)dest, sizeof(PyValue) * output_size,
                           sizeof(PyValue) * input_size);
     }
-    _PyObject_GC_TRACK(np);
+    tuple_finish_track(np, track, has_counted);
     return (PyObject *) np;
 }
 
@@ -1097,15 +1154,19 @@ tuple_subscript_value(PyObject *op, PyValueBorrow item)
             PyTupleObject* result = tuple_alloc(slicelength);
             if (!result) return PyValue_NULL;
 
+            bool track = false;
+            bool has_counted = false;
             src = self->ob_item;
             dest = result->ob_item;
             for (cur = start, i = 0; i < slicelength;
                  cur += step, i++) {
                 it = PyValue_DUP(src[cur]);
                 dest[i] = it;
+                track |= maybe_tracked(it);
+                has_counted |= PyValue_RefcountOnObject(it);
             }
 
-            _PyObject_GC_TRACK(result);
+            tuple_finish_track(result, track, has_counted);
             return PyValue_FromObjectSteal((PyObject *)result);
         }
     }
@@ -1263,9 +1324,8 @@ _PyTuple_Resize(PyObject **pv, Py_ssize_t newsize)
         return -1;
     }
 
-    if (_PyObject_GC_IS_TRACKED(v)) {
-        _PyObject_GC_UNTRACK(v);
-    }
+    _PyObject_ClearNoCountedRefs((PyObject *)v);
+    _PyObject_GC_UnTrackIfTracked(v);
 #ifdef Py_TRACE_REFS
     _Py_ForgetReference((PyObject *) v);
 #endif

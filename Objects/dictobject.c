@@ -6194,7 +6194,7 @@ dictiter_pair(dictiterobject *di, PyValue key, PyValue value)
         pair->ob_item[0] = key;
         pair->ob_item[1] = value;
         /* Hash and GC state are part of publication, before either release. */
-        _PyTuple_Recycle(result);
+        _PyTuple_RecycleAfterFill(result);
         PyValue_XCLOSE(old_key);
         PyValue_XCLOSE(old_value);
     }

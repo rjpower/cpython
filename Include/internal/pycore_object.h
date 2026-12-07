@@ -564,6 +564,37 @@ _PyObject_InitVar(PyVarObject *op, PyTypeObject *typeobj, Py_ssize_t size)
         _PyObject_GC_UNTRACK(__FILE__, __LINE__, _PyObject_CAST(op))
 #endif
 
+static inline bool
+_PyObject_HasNoCountedRefs(const PyObject *op)
+{
+#if SIZEOF_VOID_P > 4
+    return (op->ob_flags & _Py_OBJ_NO_COUNTED_REFS) != 0;
+#else
+    (void)op;
+    return false;
+#endif
+}
+
+static inline void
+_PyObject_SetNoCountedRefs(PyObject *op)
+{
+#if SIZEOF_VOID_P > 4
+    op->ob_flags |= _Py_OBJ_NO_COUNTED_REFS;
+#else
+    (void)op;
+#endif
+}
+
+static inline void
+_PyObject_ClearNoCountedRefs(PyObject *op)
+{
+#if SIZEOF_VOID_P > 4
+    op->ob_flags &= (uint16_t)~_Py_OBJ_NO_COUNTED_REFS;
+#else
+    (void)op;
+#endif
+}
+
 #ifdef Py_GIL_DISABLED
 
 /* Tries to increment an object's reference count

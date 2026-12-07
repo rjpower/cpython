@@ -405,6 +405,7 @@ static void
 replace_equivalent_constant(PyObject *tuple, Py_ssize_t index, PyValue replacement)
 {
     // a move: replaced below
+    _PyObject_ClearNoCountedRefs(tuple);
     PyValue old = ((PyTupleObject *)tuple)->ob_item[index];
     ((PyTupleObject *)tuple)->ob_item[index] = replacement;
     PyValue_CLOSE(old);

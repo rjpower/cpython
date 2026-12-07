@@ -114,14 +114,45 @@ typedef struct {
         _PyTuple_CAST(op)->ob_hash = -1;    \
     } while (0)
 
-/* bpo-42536: If reusing a tuple object, this should be called to re-track it
-   with the garbage collector and reset its hash cache. */
+/* Fast, conservative check if a value may participate in a reference cycle. */
+static inline bool
+_PyTuple_ValueMaybeTracked(PyValue value)
+{
+    return PyValue_IsObject(value) &&
+           _PyType_IS_GC(Py_TYPE(_PyValue_AsKnownObjectBorrowPointer(value)));
+}
+
+/* bpo-42536: If reusing a tuple object, reset its hash cache, clear any
+   no-counted-refs flag, and re-track with GC (callers may write items after). */
 static inline void
 _PyTuple_Recycle(PyObject *op)
 {
+    if (Py_SIZE(op) == 0) {
+        return;
+    }
     _PyTuple_RESET_HASH_CACHE(op);
+    _PyObject_ClearNoCountedRefs(op);
     if (!_PyObject_GC_IS_TRACKED(op)) {
         _PyObject_GC_TRACK(op);
+    }
+}
+
+/* Variant of _PyTuple_Recycle() for callers that have already written all
+   replacement items: skips GC tracking when no item may be tracked. */
+static inline void
+_PyTuple_RecycleAfterFill(PyObject *op)
+{
+    _PyTuple_RESET_HASH_CACHE(op);
+    _PyObject_ClearNoCountedRefs(op);
+    if (!_PyObject_GC_IS_TRACKED(op)) {
+        PyTupleObject *tuple = _PyTuple_CAST(op);
+        Py_ssize_t n = Py_SIZE(tuple);
+        for (Py_ssize_t i = 0; i < n; i++) {
+            if (_PyTuple_ValueMaybeTracked(tuple->ob_item[i])) {
+                _PyObject_GC_TRACK(op);
+                break;
+            }
+        }
     }
 }
 

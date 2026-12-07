@@ -161,7 +161,10 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
     PyInterpreterState *interp = _PyInterpreterState_GET();
     int keep_across_code = interp != NULL
                            ? interp->ceval.jit_config.regcfg_keep_across_code : 0;
-    pending_load *pend = PyMem_Malloc(Py_MAX(cfg->nops, 1) * sizeof(pending_load));
+    pending_load pend_buf[64];
+    pending_load *pend = cfg->nops <= 64
+        ? pend_buf
+        : PyMem_Malloc(Py_MAX(cfg->nops, 1) * sizeof(pending_load));
     if (pend == NULL) {
         PyErr_NoMemory();
         return ERROR;
@@ -180,42 +183,44 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
             if (op->opcode == _PyReg_DEAD) {
                 continue;
             }
-            int *in = _PyReg_IN(cfg, op);
-            int written = written_local(op);
-            int runs_code = !keep_across_code
-                && _PyStack_MayRunPython(_PyRegCfg_FormatOf(op->opcode),
-                                      op->dst >= 0);
-            int n = 0;
-            for (int p = 0; p < npend; p++) {
-                _PyRegOp *load = pend[p].load;
-                int v = pend[p].reg;
-                if (load->loc.lineno != op->loc.lineno) {
-                    continue;
-                }
-                int uses = reads_count(cfg, op, v);
-                if (uses == 0) {
-                    // Nothing here reads it; the local must keep its value
-                    if (load->oparg != written && load->oparg != op->dst
-                        && !runs_code)
-                    {
-                        pend[n++] = pend[p];
+            if (npend > 0) {
+                int *in = _PyReg_IN(cfg, op);
+                int written = written_local(op);
+                int runs_code = !keep_across_code
+                    && _PyStack_MayRunPython(_PyRegCfg_FormatOf(op->opcode),
+                                             op->dst >= 0);
+                int n = 0;
+                for (int p = 0; p < npend; p++) {
+                    _PyRegOp *load = pend[p].load;
+                    int v = pend[p].reg;
+                    if (load->loc.lineno != op->loc.lineno) {
+                        continue;
                     }
-                    continue;
-                }
-                if (uses == 1 && load->except == op->except) {
-                    for (int k = 0; k < op->nread; k++) {
-                        if (in[k] == v && borrow_field(cfg, op, k) >= 0) {
-                            in[k] = load->oparg;
-                            op->flags |= load->flags & _PyReg_SOURCE_ORIGIN;
-                            load->opcode = _PyReg_DEAD;
-                            load->flags |= _PyReg_LOAD_FOLDED;
-                            load->reader = i;
-                            load->reader_k = k;
+                    int uses = reads_count(cfg, op, v);
+                    if (uses == 0) {
+                        // Nothing here reads it; the local must keep its value
+                        if (load->oparg != written && load->oparg != op->dst
+                            && !runs_code)
+                        {
+                            pend[n++] = pend[p];
+                        }
+                        continue;
+                    }
+                    if (uses == 1 && load->except == op->except) {
+                        for (int k = 0; k < op->nread; k++) {
+                            if (in[k] == v && borrow_field(cfg, op, k) >= 0) {
+                                in[k] = load->oparg;
+                                op->flags |= load->flags & _PyReg_SOURCE_ORIGIN;
+                                load->opcode = _PyReg_DEAD;
+                                load->flags |= _PyReg_LOAD_FOLDED;
+                                load->reader = i;
+                                load->reader_k = k;
+                            }
                         }
                     }
                 }
+                npend = n;
             }
-            npend = n;
             if (op->opcode == ROP_OP_LocalRead_Bound
                 && is_fresh(cfg, _PyReg_OUT(cfg, op)[0]))
             {
@@ -225,7 +230,9 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
             }
         }
     }
-    PyMem_Free(pend);
+    if (pend != pend_buf) {
+        PyMem_Free(pend);
+    }
     return SUCCESS;
 }
 
@@ -637,14 +644,24 @@ const_of_load(const _PyRegOp *load, PyObject *consts, PyValueBorrow *value,
 }
 
 static int
-find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold **folds,
-                 int *nfolds)
+find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold *folds_buf,
+                 int folds_buf_cap, const_fold **folds, int *nfolds)
 {
-    pending_load *pend = PyMem_Malloc(Py_MAX(cfg->nops, 1) * sizeof(pending_load));
-    *folds = PyMem_Malloc(Py_MAX(cfg->nops, 1) * sizeof(const_fold));
+    pending_load pend_buf[64];
+    pending_load *pend = cfg->nops <= 64
+        ? pend_buf
+        : PyMem_Malloc(Py_MAX(cfg->nops, 1) * sizeof(pending_load));
+    *folds = cfg->nops <= folds_buf_cap
+        ? folds_buf
+        : PyMem_Malloc(Py_MAX(cfg->nops, 1) * sizeof(const_fold));
     if (pend == NULL || *folds == NULL) {
-        PyMem_Free(pend);
-        PyMem_Free(*folds);
+        if (pend != pend_buf) {
+            PyMem_Free(pend);
+        }
+        if (*folds != folds_buf) {
+            PyMem_Free(*folds);
+        }
+        *folds = NULL;
         PyErr_NoMemory();
         return ERROR;
     }
@@ -663,33 +680,35 @@ find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold **folds,
             if (op->opcode == _PyReg_DEAD) {
                 continue;
             }
-            int *in = _PyReg_IN(cfg, op);
-            int n = 0;
-            for (int p = 0; p < npend; p++) {
-                _PyRegOp *load = pend[p].load;
-                int v = pend[p].reg;
-                if (load->loc.lineno != op->loc.lineno) {
-                    continue;
-                }
-                int uses = reads_count(cfg, op, v);
-                if (uses == 0) {
-                    pend[n++] = pend[p];
-                    continue;
-                }
-                if (uses != 1) {
-                    continue;
-                }
-                for (int k = 0; k < op->nread; k++) {
-                    if (in[k] == v && borrow_field(cfg, op, k) >= 0) {
-                        const_fold *f = &(*folds)[(*nfolds)++];
-                        f->load = (int)(load - cfg->ops);
-                        f->reader = i;
-                        f->reader_k = k;
-                        const_of_load(load, consts, &f->value, &f->bits);
+            if (npend > 0) {
+                int *in = _PyReg_IN(cfg, op);
+                int n = 0;
+                for (int p = 0; p < npend; p++) {
+                    _PyRegOp *load = pend[p].load;
+                    int v = pend[p].reg;
+                    if (load->loc.lineno != op->loc.lineno) {
+                        continue;
+                    }
+                    int uses = reads_count(cfg, op, v);
+                    if (uses == 0) {
+                        pend[n++] = pend[p];
+                        continue;
+                    }
+                    if (uses != 1) {
+                        continue;
+                    }
+                    for (int k = 0; k < op->nread; k++) {
+                        if (in[k] == v && borrow_field(cfg, op, k) >= 0) {
+                            const_fold *f = &(*folds)[(*nfolds)++];
+                            f->load = (int)(load - cfg->ops);
+                            f->reader = i;
+                            f->reader_k = k;
+                            const_of_load(load, consts, &f->value, &f->bits);
+                        }
                     }
                 }
+                npend = n;
             }
-            npend = n;
             PyValueBorrow value;
             uintptr_t bits;
             if ((op->opcode == ROP_OP_Const_Pool
@@ -704,7 +723,9 @@ find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold **folds,
             }
         }
     }
-    PyMem_Free(pend);
+    if (pend != pend_buf) {
+        PyMem_Free(pend);
+    }
     return SUCCESS;
 }
 
@@ -763,23 +784,31 @@ _PyRegPass_DiscardSlot(_PyRegCfg *cfg)
 int
 _PyRegPass_ConstSlots(_PyRegCfg *cfg, PyObject *consts)
 {
+    const_fold folds_buf[64];
     const_fold *folds = NULL;
     int nfolds = 0;
     int nconst = 0;
-    uintptr_t *keys = NULL;
-    PyValueBorrow *key_value = NULL;
-    int *fold_slot = NULL;
-    if (find_const_folds(cfg, consts, &folds, &nfolds) < 0) {
+    uintptr_t keys_buf[64];
+    PyValueBorrow key_value_buf[64];
+    int fold_slot_buf[64];
+    uintptr_t *keys = keys_buf;
+    PyValueBorrow *key_value = key_value_buf;
+    int *fold_slot = fold_slot_buf;
+    if (find_const_folds(cfg, consts, folds_buf, 64, &folds, &nfolds) < 0) {
         return ERROR;
     }
+    if (nfolds == 0) {
+        goto done;
+    }
     // One slot per distinct constant, in order of use, while the frame fits
-    keys = PyMem_Malloc(Py_MAX(nfolds, 1) * sizeof(uintptr_t));
-    key_value = PyMem_Malloc(Py_MAX(nfolds, 1) * sizeof(PyValueBorrow));
-    fold_slot = PyMem_Malloc(Py_MAX(nfolds, 1) * sizeof(int));
-    if (keys == NULL || key_value == NULL || fold_slot == NULL)
-    {
-        PyErr_NoMemory();
-        goto error;
+    if (nfolds > 64) {
+        keys = PyMem_Malloc(nfolds * sizeof(uintptr_t));
+        key_value = PyMem_Malloc(nfolds * sizeof(PyValueBorrow));
+        fold_slot = PyMem_Malloc(nfolds * sizeof(int));
+        if (keys == NULL || key_value == NULL || fold_slot == NULL) {
+            PyErr_NoMemory();
+            goto error;
+        }
     }
     // less the discard slot
     int room = IR_MAX_SLOTS - 1 - cfg->nlocalsplus - cfg->ntemps;
@@ -827,16 +856,32 @@ _PyRegPass_ConstSlots(_PyRegCfg *cfg, PyObject *consts)
     }
     memcpy(cfg->const_values, key_value, nconst * sizeof(PyValueBorrow));
 done:
-    PyMem_Free(folds);
-    PyMem_Free(keys);
-    PyMem_Free(key_value);
-    PyMem_Free(fold_slot);
+    if (folds != folds_buf) {
+        PyMem_Free(folds);
+    }
+    if (keys != keys_buf) {
+        PyMem_Free(keys);
+    }
+    if (key_value != key_value_buf) {
+        PyMem_Free(key_value);
+    }
+    if (fold_slot != fold_slot_buf) {
+        PyMem_Free(fold_slot);
+    }
     return nconst;
 error:
-    PyMem_Free(folds);
-    PyMem_Free(keys);
-    PyMem_Free(key_value);
-    PyMem_Free(fold_slot);
+    if (folds != folds_buf) {
+        PyMem_Free(folds);
+    }
+    if (keys != keys_buf) {
+        PyMem_Free(keys);
+    }
+    if (key_value != key_value_buf) {
+        PyMem_Free(key_value);
+    }
+    if (fold_slot != fold_slot_buf) {
+        PyMem_Free(fold_slot);
+    }
     return ERROR;
 }
 

@@ -65,11 +65,16 @@ mark_blocks(_PyRegCfg *cfg)
     }
 
     // Depths, from the entry and from the handlers that ops name
-    int *depth = PyMem_Malloc(Py_MAX(n, 1) * sizeof(int));
-    int *todo = PyMem_Malloc(Py_MAX(n, 1) * sizeof(int));
+    int depth_buf[128];
+    int todo_buf[128];
+    int heap_tmp = (n > 128);
+    int *depth = heap_tmp ? PyMem_Malloc(Py_MAX(n, 1) * sizeof(int)) : depth_buf;
+    int *todo = heap_tmp ? PyMem_Malloc(Py_MAX(n, 1) * sizeof(int)) : todo_buf;
     if (depth == NULL || todo == NULL) {
-        PyMem_Free(depth);
-        PyMem_Free(todo);
+        if (heap_tmp) {
+            PyMem_Free(depth);
+            PyMem_Free(todo);
+        }
         PyErr_NoMemory();
         return ERROR;
     }
@@ -193,12 +198,16 @@ mark_blocks(_PyRegCfg *cfg)
             blk->continued = 0;
         }
     }
-    PyMem_Free(depth);
-    PyMem_Free(todo);
+    if (heap_tmp) {
+        PyMem_Free(depth);
+        PyMem_Free(todo);
+    }
     return SUCCESS;
 error:
-    PyMem_Free(depth);
-    PyMem_Free(todo);
+    if (heap_tmp) {
+        PyMem_Free(depth);
+        PyMem_Free(todo);
+    }
     return ERROR;
 }
 
@@ -243,15 +252,112 @@ resolve_next_locations(_PyRegCfg *cfg)
  * the parameters' homes.  There is one translation; allocation places the
  * homes and stages the values that an op needs elsewhere. */
 
+#define TR_STACK_CAP 64
+#define TR_FRESH_CAP 128
+#define TR_POS_CAP 64
+
+typedef struct {
+    int stack[TR_STACK_CAP];
+    int def[TR_FRESH_CAP];
+    int natural[TR_FRESH_CAP];
+    char maybe[TR_FRESH_CAP];
+    int rec[TR_STACK_CAP];
+    int mv[TR_STACK_CAP];
+    char held[TR_POS_CAP];
+    int free_since[TR_POS_CAP];
+    char maybe_pos[TR_POS_CAP];
+} RegTrStackBuf;
+
+static int
+tr_grow_slow(void **array, int *alloc, int needed, size_t item,
+             const void *sbuf)
+{
+    int n = Py_MAX(32, *alloc);
+    while (n < needed) {
+        if (n > INT_MAX / 2) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        n *= 2;
+    }
+    if (*array == sbuf) {
+        void *p = PyMem_Malloc((size_t)n * item);
+        if (p == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        if (*alloc > 0) {
+            memcpy(p, sbuf, (size_t)(*alloc) * item);
+        }
+        *array = p;
+        *alloc = n;
+        return SUCCESS;
+    }
+    void *p = PyMem_Realloc(*array, (size_t)n * item);
+    if (p == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    *array = p;
+    *alloc = n;
+    return SUCCESS;
+}
+
+static inline int
+tr_grow(void **array, int *alloc, int needed, size_t item, const void *sbuf)
+{
+    if (needed <= *alloc) {
+        return SUCCESS;
+    }
+    return tr_grow_slow(array, alloc, needed, item, sbuf);
+}
+
+static int
+tr_ensure_pos_slow(_PyRegTr *t)
+{
+    assert(t->apos < IR_MAX_SLOTS);
+    char *held = PyMem_Calloc(IR_MAX_SLOTS, 1);
+    int *free_since = PyMem_Malloc(IR_MAX_SLOTS * sizeof(int));
+    char *maybe_pos = PyMem_Calloc(IR_MAX_SLOTS, 1);
+    if (held == NULL || free_since == NULL || maybe_pos == NULL) {
+        PyMem_Free(held);
+        PyMem_Free(free_since);
+        PyMem_Free(maybe_pos);
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    memset(free_since, -1, IR_MAX_SLOTS * sizeof(int));
+    memcpy(held, t->held, (size_t)t->apos);
+    memcpy(free_since, t->free_since, (size_t)t->apos * sizeof(int));
+    memcpy(maybe_pos, t->maybe_pos, (size_t)t->apos);
+    t->held = held;
+    t->free_since = free_since;
+    t->maybe_pos = maybe_pos;
+    t->apos = IR_MAX_SLOTS;
+    return SUCCESS;
+}
+
+static inline int
+tr_ensure_pos(_PyRegTr *t, int needed)
+{
+    if (needed <= t->apos) {
+        return SUCCESS;
+    }
+    return tr_ensure_pos_slow(t);
+}
+
 int
 _PyRegTr_Fresh(_PyRegTr *t, int *v)
 {
     _PyRegCfg *cfg = t->cfg;
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
     int k = cfg->nvregs - _PyReg_FRESH0(cfg);
-    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->def, &t->adef, k + 1, sizeof(int)));
-    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->natural, &t->anatural, k + 1,
-                         sizeof(int)));
-    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->maybe, &t->amaybe, k + 1, 1));
+    RETURN_IF_ERROR(tr_grow((void **)&t->def, &t->adef, k + 1, sizeof(int),
+                            sbuf->def));
+    RETURN_IF_ERROR(tr_grow((void **)&t->natural, &t->anatural, k + 1,
+                            sizeof(int), sbuf->natural));
+    RETURN_IF_ERROR(tr_grow((void **)&t->maybe, &t->amaybe, k + 1, 1,
+                            sbuf->maybe));
     t->def[k] = t->nops;
     t->natural[k] = -1;
     t->maybe[k] = 0;
@@ -276,8 +382,12 @@ _PyRegTr_Pop(_PyRegTr *t, int n, int *ids)
 int
 _PyRegTr_Push(_PyRegTr *t, int id)
 {
-    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->stack, &t->astack, t->sp + 2,
-                         sizeof(int)));
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
+    RETURN_IF_ERROR(tr_grow((void **)&t->stack, &t->astack, t->sp + 2,
+                            sizeof(int), sbuf->stack));
+    if (t->sp + 1 > t->apos && t->sp < IR_MAX_SLOTS) {
+        RETURN_IF_ERROR(tr_ensure_pos(t, t->sp + 1));
+    }
     _PyRegCfg *cfg = t->cfg;
     if (id >= _PyReg_FRESH0(cfg)) {
         int *natural = &t->natural[id - _PyReg_FRESH0(cfg)];
@@ -361,12 +471,14 @@ _PyRegTr_NoteOp(_PyRegTr *t, const _PyRegOp *op)
             passed |= out[j] == v;
         }
         if (!passed) {
+            assert(v - cfg->nlocalsplus < t->apos);
             t->held[v - cfg->nlocalsplus] = 0;
             t->free_since[v - cfg->nlocalsplus] = index;
         }
     }
     for (int j = 0; j < op->nout; j++) {
         if (_PyReg_IS_CANON(cfg, out[j])) {
+            assert(out[j] - cfg->nlocalsplus < t->apos);
             t->held[out[j] - cfg->nlocalsplus] = 1;
         }
     }
@@ -415,10 +527,11 @@ static int
 handler_recipe(_PyRegTr *t, int base)
 {
     _PyRegCfg *cfg = t->cfg;
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
     int n = Py_MIN(base, t->sp);
     t->nrec = 0;
-    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->rec, &t->arec, Py_MAX(2 * n, 1),
-                         sizeof(int)));
+    RETURN_IF_ERROR(tr_grow((void **)&t->rec, &t->arec, Py_MAX(2 * n, 1),
+                            sizeof(int), sbuf->rec));
     for (int k = 0; k < n; k++) {
         int v = t->stack[k];
         if (v == _PyReg_CANON(cfg, k)) {
@@ -445,10 +558,11 @@ static int
 bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src)
 {
     _PyRegCfg *cfg = t->cfg;
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
     // Code that never runs may name a handler deeper than its stack
     int n = Py_MIN(depth, t->sp);
-    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->mv, &t->amv, Py_MAX(2 * n, 1),
-                         sizeof(int)));
+    RETURN_IF_ERROR(tr_grow((void **)&t->mv, &t->amv, Py_MAX(2 * n, 1),
+                            sizeof(int), sbuf->mv));
     t->nmv = 0;
     for (int k = 0; k < n; k++) {
         if (!rename_param(t, k)) {
@@ -476,7 +590,7 @@ bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src)
     _PyRegOp *op;
     RETURN_IF_ERROR(new_op(t, src, nmv + nrec, nmv, &op));
     if (nrec) {
-        RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, nrec, &op->recipe));
+        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe));
     }
     op->opcode = SWAP;
     op->oparg = 0;
@@ -513,8 +627,16 @@ new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
 {
     _PyRegCfg *cfg = t->cfg;
     int in, out;
-    RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, nuses, &in));
-    RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, ndefs, &out));
+    int total = nuses + ndefs;
+    if (cfg->noperands + total <= cfg->aoperands) {
+        in = cfg->noperands;
+        out = in + nuses;
+        cfg->noperands = out + ndefs;
+    }
+    else {
+        RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, nuses, &in));
+        RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, ndefs, &out));
+    }
     RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->ops, &t->aops, t->nops + 1,
                          sizeof(_PyRegOp)));
     _PyRegOp *op = &t->ops[t->nops++];
@@ -639,7 +761,7 @@ _PyRegTr_EmitTaking(_PyRegTr *t, const _PyRegOp *src, int opcode,
     _PyRegOp *op;
     RETURN_IF_ERROR(new_op(t, src, nuses + nrec, ndefs, &op));
     if (nrec) {
-        RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, nrec, &op->recipe));
+        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe));
     }
     op->opcode = opcode;
     op->nread = (int16_t)nuses;
@@ -797,7 +919,8 @@ _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
         RETURN_IF_ERROR(handler_recipe(t, _PyRegCfg_HandlerBase(cfg, src->except)));
     }
     int nrec = t->nrec;
-    int *left = PyMem_Malloc(Py_MAX(depth, 1) * sizeof(int));
+    int left_buf[64];
+    int *left = depth <= 64 ? left_buf : PyMem_Malloc(depth * sizeof(int));
     if (left == NULL) {
         PyErr_NoMemory();
         return ERROR;
@@ -816,7 +939,7 @@ _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
     _PyRegOp *op;
     int err = new_op(t, src, nuses + nleft + nrec, 0, &op);
     if (err == SUCCESS && nrec) {
-        err = _PyRegCfg_AddOperands(cfg, nrec, &op->recipe);
+        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe);
     }
     if (err == SUCCESS) {
         op->opcode = cfg_op;
@@ -837,7 +960,9 @@ _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
         op->nrecipe = (int16_t)nrec;
         t->sp -= nstack;
     }
-    PyMem_Free(left);
+    if (left != left_buf) {
+        PyMem_Free(left);
+    }
     return err;
 }
 
@@ -899,6 +1024,9 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
         PyErr_NoMemory();
         return ERROR;
     }
+    if (jumps && base + pushed > t->apos) {
+        RETURN_IF_ERROR(tr_ensure_pos(t, Py_MIN(base + pushed, IR_MAX_SLOTS)));
+    }
     int err = SUCCESS;
     for (int j = 0; j < pushed && err == SUCCESS; j++) {
         if (j < through) {
@@ -916,7 +1044,7 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
         err = new_op(t, instr, nread + nrec, pushed, &op);
     }
     if (err == SUCCESS && nrec) {
-        err = _PyRegCfg_AddOperands(cfg, nrec, &op->recipe);
+        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe);
     }
     if (err == SUCCESS) {
         int *in = _PyReg_IN(cfg, op);
@@ -1108,25 +1236,58 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
 {
     RETURN_IF_ERROR(mark_blocks(cfg));
     resolve_next_locations(cfg);
-    _PyRegTr t = {.cfg = cfg};
+    RegTrStackBuf sbuf;
+    memset(sbuf.held, 0, sizeof(sbuf.held));
+    memset(sbuf.free_since, -1, sizeof(sbuf.free_since));
+    memset(sbuf.maybe_pos, 0, sizeof(sbuf.maybe_pos));
+    _PyRegTr t = {
+        .cfg = cfg,
+        .stack = sbuf.stack,
+        .astack = TR_STACK_CAP,
+        .def = sbuf.def,
+        .natural = sbuf.natural,
+        .adef = TR_FRESH_CAP,
+        .anatural = TR_FRESH_CAP,
+        .held = sbuf.held,
+        .free_since = sbuf.free_since,
+        .apos = TR_POS_CAP,
+        .sbuf = &sbuf,
+        .rec = sbuf.rec,
+        .arec = TR_STACK_CAP,
+        .mv = sbuf.mv,
+        .amv = TR_STACK_CAP,
+        .maybe = sbuf.maybe,
+        .amaybe = TR_FRESH_CAP,
+        .maybe_pos = sbuf.maybe_pos,
+    };
     int n = cfg->nblocks;
     // The stack ops of each block: the translated ops replace them
-    int *range = PyMem_Malloc(Py_MAX(2 * n, 1) * sizeof(int));
-    t.held = PyMem_Calloc(IR_MAX_SLOTS, 1);
-    t.free_since = PyMem_Malloc(IR_MAX_SLOTS * sizeof(int));
-    t.maybe_pos = PyMem_Calloc(IR_MAX_SLOTS, 1);
-    if (range == NULL || t.held == NULL || t.free_since == NULL ||
-        t.maybe_pos == NULL)
-    {
-        PyMem_Free(range);
-        PyMem_Free(t.held);
-        PyMem_Free(t.free_since);
-        PyMem_Free(t.maybe_pos);
+    int range_buf[128];
+    int *range = n <= 64 ? range_buf : PyMem_Malloc(2 * n * sizeof(int));
+    if (range == NULL) {
         PyErr_NoMemory();
         return ERROR;
     }
-    for (int k = 0; k < IR_MAX_SLOTS; k++) {
-        t.free_since[k] = -1;
+    // Pre-size translated ops and operand pool to avoid repeated reallocs
+    int init_ops = Py_MAX(cfg->nops + (cfg->nops >> 3) + 4, 16);
+    if (_PyRegCfg_Grow((void **)&t.ops, &t.aops, init_ops,
+                       sizeof(_PyRegOp)) < 0)
+    {
+        if (range != range_buf) {
+            PyMem_Free(range);
+        }
+        return ERROR;
+    }
+    int init_opds = Py_MAX(cfg->nops * 3, 32);
+    if (cfg->aoperands < init_opds &&
+        _PyRegCfg_Grow((void **)&cfg->operands, &cfg->aoperands, init_opds,
+                       sizeof(int)) < 0)
+    {
+        PyMem_Free(t.ops);
+        if (range != range_buf) {
+            PyMem_Free(range);
+        }
+        return ERROR;
     }
     for (int b = 0; b < n; b++) {
         range[2 * b] = cfg->blocks[b].start;
@@ -1142,6 +1303,12 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
             t.ncopies = 0;
             int used = Py_MIN(Py_MAX(t.touched, blk->startdepth) + 1,
                               IR_MAX_SLOTS);
+            if (used > t.apos) {
+                err = tr_ensure_pos(&t, used);
+                if (err != SUCCESS) {
+                    break;
+                }
+            }
             for (int k = 0; k < used; k++) {
                 t.held[k] = k < blk->startdepth;
                 t.free_since[k] = -1;
@@ -1185,16 +1352,36 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
         }
         blk->end = t.nops;
     }
-    PyMem_Free(range);
-    PyMem_Free(t.stack);
-    PyMem_Free(t.def);
-    PyMem_Free(t.natural);
-    PyMem_Free(t.held);
-    PyMem_Free(t.free_since);
-    PyMem_Free(t.rec);
-    PyMem_Free(t.mv);
-    PyMem_Free(t.maybe);
-    PyMem_Free(t.maybe_pos);
+    if (range != range_buf) {
+        PyMem_Free(range);
+    }
+    if (t.stack != sbuf.stack) {
+        PyMem_Free(t.stack);
+    }
+    if (t.def != sbuf.def) {
+        PyMem_Free(t.def);
+    }
+    if (t.natural != sbuf.natural) {
+        PyMem_Free(t.natural);
+    }
+    if (t.held != sbuf.held) {
+        PyMem_Free(t.held);
+    }
+    if (t.free_since != sbuf.free_since) {
+        PyMem_Free(t.free_since);
+    }
+    if (t.rec != sbuf.rec) {
+        PyMem_Free(t.rec);
+    }
+    if (t.mv != sbuf.mv) {
+        PyMem_Free(t.mv);
+    }
+    if (t.maybe != sbuf.maybe) {
+        PyMem_Free(t.maybe);
+    }
+    if (t.maybe_pos != sbuf.maybe_pos) {
+        PyMem_Free(t.maybe_pos);
+    }
     PyMem_Free(t.copies);
     if (err != SUCCESS) {
         PyMem_Free(t.ops);

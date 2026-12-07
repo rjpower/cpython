@@ -894,6 +894,172 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertGreaterEqual(tree_len, 2)
         self.assertEqual(thrash, 0)
 
+    def test_nested_foriter_allows_bridging_side_trace(self):
+        # An inner ForIter loop enclosed by an outer loop in the same function
+        # leaves its loop-end exit eligible so a bridging side trace can close
+        # through the outer loop back into the inner loop (unlike top-level
+        # ForIter loops whose exit can never re-enter the header at depth 0).
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def nested(n, inner):
+                s = 0.0
+                for _ in range(n):
+                    for x in inner:
+                        s += x * 1.5
+                return s
+
+            xs = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+            expect = 300 * sum(x * 1.5 for x in xs)
+            assert nested(300, xs) == expect
+            assert nested(300, xs) == expect
+
+            trees = [t.trace_side_info(nested.__code__, e[0])
+                     for e in t.trace_entries(nested.__code__)]
+            trees = [tr for tr in trees if tr]
+            root = trees[0][0]
+            anchor = root["anchor"]
+            anchor_linked = any(x["linked"] for x in root["exits"]
+                                if x["word"] == anchor)
+            s = t.trace_summary()
+            print((len(trees[0]), anchor_linked,
+                   s["exits_linked"] > 100,
+                   s["aborts"].get("thrash", 0)))
+        """, jit="always", trace="on")
+        tree_len, anchor_linked, has_linked, thrash = got
+        self.assertGreaterEqual(tree_len, 2)
+        self.assertTrue(anchor_linked)
+        self.assertTrue(has_linked)
+        self.assertEqual(thrash, 0)
+
+    def test_depth0_bimorphic_call_inlines_via_side_trace(self):
+        # A depth-0 2-way polymorphic method dispatch loop (FB_POLY, occupied=2)
+        # inlines each target across root + side trace rather than forcing a
+        # nested residual call.Native on every side iteration.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            class A:
+                def __init__(self, v): self.v = v
+                def step(self): return self.v + 1
+
+            class B:
+                def __init__(self, v): self.v = v
+                def step(self): return self.v * 2
+
+            def run_plan(items):
+                acc = 0
+                for obj in items:
+                    acc += obj.step()
+                return acc
+
+            # Warm with A first so root specializes on A, then alternate A and B.
+            a_only = [A(i) for i in range(600)]
+            mixed = [A(i) if (i & 1) == 0 else B(i) for i in range(600)]
+            assert run_plan(a_only) == sum(i + 1 for i in range(600))
+            expect = sum((i + 1) if (i & 1) == 0 else (i * 2) for i in range(600))
+            for _ in range(4):
+                assert run_plan(mixed) == expect
+
+            trees = [t.trace_side_info(run_plan.__code__, e[0])
+                     for e in t.trace_entries(run_plan.__code__)]
+            trees = [tr for tr in trees if tr]
+            s = t.trace_summary()
+            print((len(trees[0]) if trees else 0,
+                   s["exits_linked"] > 100,
+                   s["aborts"].get("thrash", 0)))
+        """, jit="always", trace="on")
+        tree_len, has_linked, thrash = got
+        self.assertGreaterEqual(tree_len, 2)
+        self.assertTrue(has_linked)
+        self.assertEqual(thrash, 0)
+
+    def test_materialized_frame_with_residual_call_refuses_sides_and_retires(self):
+        # Under default mode with heat gating, a branchy root loop whose body
+        # both materializes a real callee frame and executes an opaque residual
+        # Python call (call.Native*) refuses side-trace expansion and retires
+        # cleanly via thrash instead of growing a bloated multi-side tree.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            class T0:
+                def fn(self, x): return x + 1
+            class T1:
+                def fn(self, x): return x + 2
+            class T2:
+                def fn(self, x): return x + 3
+            class T3:
+                def fn(self, x): return x + 4
+            class T4:
+                def fn(self, x): return x + 5
+            class T5:
+                def fn(self, x): return x + 6
+
+            def dispatch(obj, x, flag):
+                if flag:
+                    return obj.fn(x) + 1
+                return obj.fn(x)
+
+            def schedule_like(objs, n):
+                s = 0
+                k = len(objs)
+                for i in range(n):
+                    s = dispatch(objs[i % k], s, i & 1)
+                return s
+
+            objs = (T0(), T1(), T2(), T3(), T4(), T5())
+            # Warm dispatch's obj.fn() site to FB_MEGA before schedule_like compiles.
+            expect1 = sum((i % 6) + 1 + (i & 1) for i in range(300))
+            expect2 = sum((i % 6) + 1 + (i & 1) for i in range(3000))
+            assert schedule_like(objs, 300) == expect1
+            assert schedule_like(objs, 3000) == expect2
+            COMPILED = 2
+            states = [e[1] for e in t.trace_entries(schedule_like.__code__)]
+            s = t.trace_summary()
+            print((COMPILED in states, s["sides_compiled"],
+                   s["aborts"].get("thrash", 0)))
+        """, jit="always", trace="on")
+        is_compiled, sides_compiled, thrash = got
+        self.assertFalse(is_compiled)
+        self.assertEqual(sides_compiled, 0)
+        self.assertGreaterEqual(thrash, 1)
+
+    def test_monomorphic_callee_internal_thrash_retires_instead_of_demoting(self):
+        # Reactive polymorphic call demotion triggers only on depth-0 call-site
+        # guard exits (genuine callee polymorphism), not on exits inside a
+        # monomorphic inlined callee, so a tiny wrapper loop over a monomorphic
+        # callee retires cleanly instead of wrapping it in residual call.Native.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def mono_callee(x):
+                if x & 1:
+                    return x + 1
+                return x + 2
+
+            def wrapper(xs):
+                out = 0
+                for x in xs:
+                    out += mono_callee(x)
+                return out
+
+            # Disable side traces so alternating internal branches inside
+            # mono_callee trigger thrash retirement on wrapper.
+            t.trace_configure(50, 0)
+            evens = [2] * 200
+            mixed = [1, 2] * 100
+            assert wrapper(evens) == 800
+            for _ in range(10):
+                assert wrapper(mixed) == 600
+            COMPILED = 2
+            states = [e[1] for e in t.trace_entries(wrapper.__code__)]
+            thrash = t.trace_aborts().get("thrash", 0)
+            print((COMPILED in states, thrash))
+        """, jit="always", trace="on")
+        is_compiled, thrash = got
+        self.assertFalse(is_compiled)
+        self.assertGreaterEqual(thrash, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

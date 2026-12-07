@@ -180,15 +180,17 @@ _PyTracePolicy_MaxInlineCodes(PyInterpreterState *interp)
 
 /* Whether the recorder should classify and inline a generic or polymorphic
  * call word.  In default mode, avoid specializing megamorphic call sites
- * (FB_MEGA, 5+ observed targets) and polymorphic call sites that have already
- * observed 2+ distinct targets (FB_POLY with occupied >= 2), which otherwise
- * hard-guard one exact callee and guard-exit-thrash. */
+ * (FB_MEGA, 5+ observed targets) at any depth, and polymorphic call sites
+ * inside already-inlined callees (depth > 0 with >= 2 observed targets) or
+ * saturated 4-way depth-0 sites, which otherwise materialize frames or
+ * guard-exit-thrash.  At depth 0, 2-3 way polymorphic call sites (such as
+ * tight dispatch loops) remain eligible so root + side traces can inline
+ * each callee instead of falling back to nested residual call.Native. */
 int
 _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
                                 const _PyIRWord *words, const _PyInstr *word,
                                 int depth)
 {
-    (void)depth;
     const _PyTraceManager *mgr = interp->ceval.trace;
     if (mgr == NULL || mgr->mode != _PyTRACE_ON) {
         return 1;
@@ -212,7 +214,8 @@ _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
                 occupied++;
             }
         }
-        if (occupied >= 2) {
+        int limit = depth > 0 ? 2 : FB_POLY_SIZE;
+        if (occupied >= limit) {
             return 0;
         }
     }
@@ -239,17 +242,35 @@ _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
     return carry_length <= _PyTRACE_PEEL_MAX_INS;
 }
 
+static int
+is_residual_call_op(uint16_t op)
+{
+    switch (op) {
+        case _PyJIT_OP_call_Native:
+        case _PyJIT_OP_call_NativeEx:
+        case _PyJIT_OP_call_NativeExDirect:
+        case _PyJIT_OP_call_NativeObservedHeld:
+        case _PyJIT_OP_call_NativeObservedEx:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 /* Single-root L1i / spill / unelided-frame profitability gate (default mode
  * only): reject a compiled root trace when:
  *   1. its machine code alone exceeds 36 KiB (past L1i),
  *   2. its loop body materializes >= 3 real frames (Push + Flush + RetireFixed)
  *      with > 16 KiB of code (paying full frame push/retire + L1i pressure
  *      instead of Method JIT's compact shared code),
- *   3. its loop body contains opaque residual Python calls with > 20 KiB of
- *      code (oversized residual-call root paying L1i pressure without
- *      pure-loop benefit), or
+ *   3. its loop body contains opaque residual Python calls (call.Native*, not
+ *      fast C call.CValue* helpers) with > 20 KiB of code, or
  *   4. its spill frame is heavy (>= 48 spill slots = 384 B) inside a loop that
- *      also pays opaque Python calls or >= 2 materialized real frames. */
+ *      also pays Python-reentrant calls or >= 2 materialized real frames.
+ * Also marks trace->base.has_mat_residual when the loop body both materializes
+ * a real callee frame and executes an opaque residual Python call, so branchy
+ * trees retire cleanly instead of multiplying materialized-frame residual calls
+ * across side traces (while straight-line roots like json.dumps still run). */
 /* Honesty-scope instrumentation in assertion builds emits ~95 bytes of
  * enter/leave code per C helper call; scale code-size gates accordingly so
  * release-sized roots (e.g. json.dumps) are not falsely declined in asserts. */
@@ -266,7 +287,7 @@ _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
 
 int
 _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
-                                  const _PyCompiledTrace *trace,
+                                  _PyCompiledTrace *trace,
                                   const _PyJitIR *ir)
 {
     const _PyTraceManager *mgr = interp != NULL ? interp->ceval.trace : NULL;
@@ -276,9 +297,7 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
     if (trace->code_len > _PyTRACE_MAX_ROOT_CODE_LEN) {
         return 0;
     }
-    if (ir != NULL &&
-        (trace->nspills >= _PyTRACE_HEAVY_SPILLS ||
-         trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN)) {
+    if (ir != NULL) {
         uint32_t start = 0;
         for (uint32_t k = 0; k < ir->nins; k++) {
             if (ir->ins[k].op == _PyJIT_OP_trace_Loop) {
@@ -286,9 +305,13 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
                 break;
             }
         }
-        uint32_t python_calls = 0, real_frames = 0;
+        uint32_t python_calls = 0, residual_calls = 0, real_frames = 0;
         for (uint32_t k = start; k < ir->nins; k++) {
-            const _PyJitOpInfo *info = &_PyJit_Ops[ir->ins[k].op];
+            uint16_t op = ir->ins[k].op;
+            const _PyJitOpInfo *info = &_PyJit_Ops[op];
+            if (is_residual_call_op(op)) {
+                residual_calls++;
+            }
             if (info->lowering == _PyJIT_LOWER_CALL &&
                 info->reentry == _PyJIT_REENTRY_PYTHON) {
                 python_calls++;
@@ -297,11 +320,14 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
                 real_frames++;
             }
         }
+        if (residual_calls > 0 && real_frames > 0) {
+            trace->base.has_mat_residual = 1;
+        }
         if (real_frames >= _PyTRACE_MAX_REAL_FRAMES &&
             trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN) {
             return 0;
         }
-        if (python_calls > 0 &&
+        if (residual_calls > 0 &&
             trace->code_len > _PyTRACE_RESIDUAL_CALL_CODE_LEN) {
             return 0;
         }
@@ -636,6 +662,48 @@ is_for_iter_word(PyCodeObject *code, uint32_t word)
     return is_for_iter_handler((int)IR_HANDLER(exec->words[word]));
 }
 
+/* Return 1 if `anchor` lies strictly inside an enclosing backward jump in
+ * `code`.  When false, exiting a root ForIter at `anchor` can never flow back
+ * to `anchor` at depth 0 (so a side trace is guaranteed to abort); when true,
+ * exiting the inner ForIter can flow through the enclosing outer loop and
+ * bridge cleanly back into `anchor`. */
+static int
+for_iter_has_enclosing_loop(PyCodeObject *code, uint32_t anchor)
+{
+    if (code == NULL) {
+        return 0;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL || exec->words == NULL || anchor >= exec->nwords) {
+        PyErr_Clear();
+        return 0;
+    }
+    for (uint32_t w = 0; w < exec->nwords; ) {
+        _PyIRWord word = exec->words[w];
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
+        if (wlen == 0) {
+            break;
+        }
+        if (w > anchor) {
+            const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+            if (!(fmt->flags & _PyIR_NAMES_TARGET)) {
+                int tgt = -1;
+                if (fmt->flags & _PyIR_JUMPS) {
+                    tgt = (int)IR_CD(word);
+                }
+                else if (fmt->flags & _PyIR_FORWARD) {
+                    tgt = (int)w + 1 + _PyIR_FormatDistance(fmt, word);
+                }
+                if (tgt >= 0 && (uint32_t)tgt < anchor) {
+                    return 1;
+                }
+            }
+        }
+        w += wlen;
+    }
+    return 0;
+}
+
 /* Lightweight O(1) trip-count pre-filter at _PyTrace_Hot (default mode with
  * heat gating):
  *  - Avoids entering the observing evaluator for <3-trip loops over exact
@@ -806,7 +874,9 @@ _PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
     uint8_t max_depth = _PyTracePolicy_MaxSideDepth(mgr);
     int root_anchor_for_iter = mgr->mode == _PyTRACE_ON &&
                                trace->base.depth == 0 &&
-                               is_for_iter_word(trace->root, trace->anchor);
+                               is_for_iter_word(trace->root, trace->anchor) &&
+                               !for_iter_has_enclosing_loop(trace->root,
+                                                            trace->anchor);
     for (uint32_t e = 0; e < trace->nexits; e++) {
         _PyTraceExitInfo *info = &trace->exits[e];
         int32_t thresh = t_side;
@@ -854,13 +924,20 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
         info->side_count = 0;
         return 0;
     }
-    /* When heat gating is enabled, require at least a 0.25% exit rate (2% for
+    /* When heat gating is enabled, require at least a 0.25% exit rate (0.5% for
      * peeled-prefix duplicates) relative to the tree's completed iterations
-     * and progressively more hits as the tree grows.  Also block giant
-     * inlined-frame side traces on a large root that has completed zero
-     * steady-state iterations so polymorphic callees demote on thrash instead
-     * of multiplying code size. */
+     * and progressively more hits as the tree grows.  Also block side-trace
+     * expansion on roots whose loop body already both materializes a real
+     * callee frame and executes an opaque residual Python call (so branchy
+     * loops retire cleanly to Method JIT instead of multiplying frame push/
+     * retire + call.Native across many side traces), and block giant
+     * inlined-frame side traces on a large zero-progress root. */
     if (mgr->use_heat_gate) {
+        if (root->has_mat_residual) {
+            info->side_state = _PyTRACE_SIDE_INELIGIBLE;
+            info->side_count = 0;
+            return 0;
+        }
         uint64_t iters = _PyTrace_TreeCompletedIterations(root);
         if (info->nframes > 1 && iters == 0 && root->tree_code_bytes >= 16384u) {
             info->side_state = _PyTRACE_SIDE_INELIGIBLE;
@@ -990,10 +1067,11 @@ entry_has_residual_word(const _PyTraceEntry *entry, uint32_t word)
 }
 
 /* Identify a dominant offending root call word when a compiled tree thrashes:
- * either an inlined-callee exit (nframes > 1, attributed to frames[1].call_word)
- * or a depth-0 call-site guard exit (nframes == 1 at a residualizable call
- * word).  Returns 1 with *out_word set if a new call word accounts for >= 25%
- * of the tree's unlinked exits and can be demoted to residual. */
+ * a depth-0 call-site guard exit (nframes == 1 at a residualizable call word),
+ * which indicates genuine callee polymorphism at the root call site rather
+ * than branch/type polymorphism inside a monomorphic callee.  Returns 1 with
+ * *out_word set if a new call word accounts for >= 25% of the tree's unlinked
+ * exits and can be demoted to residual. */
 static int
 find_thrashing_call_word(const _PyCompiledTrace *root,
                          const _PyTraceEntry *entry,
@@ -1018,11 +1096,9 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
             }
             total_unlinked += info->count;
             uint32_t call_word = UINT32_MAX;
-            if (info->nframes > 1) {
-                call_word = info->frames[1].call_word;
-            }
-            else if (info->kind == _PyTRACE_SNAP_BEFORE &&
-                     is_residualizable_call_word(entry->exec, info->word)) {
+            if (info->nframes == 1 &&
+                info->kind == _PyTRACE_SNAP_BEFORE &&
+                is_residualizable_call_word(entry->exec, info->word)) {
                 call_word = info->word;
             }
             if (call_word == UINT32_MAX) {

@@ -205,6 +205,7 @@ typedef struct _PyTrace {
     uint16_t nsides;                // a root: the side traces of the tree
     uint8_t depth;                  // 0 for a root; a side trace's parent's + 1
     uint8_t has_inlined;            // a root: any trace in the tree has nwords > 1
+    uint8_t has_mat_residual;       // a root: loop materializes a frame AND calls call.Native*
     size_t tree_code_bytes;         // a root: live code bytes of root + sides + fast-links
     uint64_t last_iters;            // eviction: completed iterations at last scan
     uint64_t last_exits;            // eviction: linked exits at last scan
@@ -869,7 +870,7 @@ typedef struct _PyCompiledTrace {
 } _PyCompiledTrace;
 
 extern int _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
-                                             const _PyCompiledTrace *trace,
+                                             _PyCompiledTrace *trace,
                                              const _PyJitIR *ir);
 extern int _PyTracePolicy_CanLinkMethodExit(const _PyTraceManager *mgr,
                                             const _PyCompiledTrace *trace,

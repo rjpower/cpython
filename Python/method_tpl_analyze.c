@@ -53,10 +53,7 @@ _PyMethodJit_WcIsInlineEdge(const WordCtx *wc, int bi, const _PyTraceTplOp *op, 
         if (_PyJit_Ops[op->op].lowering == _PyJIT_LOWER_MACHINE) {
             return 1;
         }
-        if ((op->op == _PyJIT_OP_frame_Unobserved ||
-             op->op == _PyJIT_OP_fb_PolyMethod ||
-             op->op == _PyJIT_OP_fb_PolyInstance ||
-             mj_is_poly_shape_op(op->op)) && op->flags == 2) {
+        if (_PyJitOp_IsInlineCases(op->op) && op->flags == 2) {
             const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
             const _PyTraceTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
             return e0->nargs == 0 && e1->nargs == 0;
@@ -392,22 +389,7 @@ wc_tpl_eval_op_const(const WordCtx *wc, const _PyTraceTplOp *op, int64_t *out)
                 }
                 cv[j] = (uint64_t)arg_v;
             }
-            if (op->nargs == 2 &&
-                _PyTraceFold_Builtin(op->op, (int64_t)cv[0], (int64_t)cv[1], out)) {
-                return 1;
-            }
-            if (op->op == _PyJIT_OP_arith_SameBool && op->nargs == 2) {
-                *out = (cv[0] != 0) == (cv[1] != 0);
-                return 1;
-            }
-            if (info->eval != NULL) {
-                _PyTraceRet ret;
-                if (_PyTraceFold_CallRow(op->op, cv, &ret) == 0 && ret.index == 0) {
-                    *out = (int64_t)ret.payload;
-                    return 1;
-                }
-            }
-            return 0;
+            return _PyJitFold_EvalPureOp(op->op, cv, op->nargs, out);
         }
         default:
             return 0;
@@ -711,10 +693,7 @@ _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc)
                 _PyMethodJit_NeedsIpBeforeCall(op->op) &&
                 op->op != _PyJIT_OP_frame_PushHead &&
                 op->op != _PyJIT_OP_own_RetireFixed &&
-                op->op != _PyJIT_OP_frame_Unobserved &&
-                op->op != _PyJIT_OP_fb_PolyMethod &&
-                op->op != _PyJIT_OP_fb_PolyInstance &&
-                !mj_is_poly_shape_op(op->op)) {
+                !_PyJitOp_IsInlineCases(op->op)) {
                 tb_publishes_ip[bi] = 1;
                 break;
             }

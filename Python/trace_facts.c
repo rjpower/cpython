@@ -294,57 +294,23 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
     }
 }
 
-/* Return facts for common externs whose C contracts guarantee an exact
- * static type or an immortal/uncounted word (not yet declared via .rop
- * ensures). */
+/* Conditional return fact for call.Str1: unconditional extern return facts
+ * come from `.rop` ensures(...), while str(x) returns exact str only when x's
+ * type is a known builtin whose __str__ cannot return a str subclass. */
 static void
-establish_extern_return_facts(_PyJitFacts *f, const _PyJitIns *ins,
-                              const _PyJitRef *args, uint32_t k, int ncase)
+establish_conditional_return_facts(_PyJitFacts *f, const _PyJitIns *ins,
+                                   const _PyJitRef *args, uint32_t k, int ncase)
 {
-    switch (ins->op) {
-        case _PyJIT_OP_obj_AsciiChar:
-            /* _PyRop_AsciiChar always returns an immortal ASCII singleton */
-            establish(f, (_PyJitRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
-            establish(f, (_PyJitRef)k, _PyTRACE_FACT_COMPACT_ASCII, NULL, k);
-            break;
-        case _PyJIT_OP_obj_UnicodeAsciiChar:
-            /* _PyRop_UnicodeAsciiChar returns PyValue_NULL or an immortal
-             * ASCII singleton; both are uncounted. */
-            establish(f, (_PyJitRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
-            break;
-        case _PyJIT_OP_call_Tuple1:
-            if (ncase == 0) {
-                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyTuple_Type, k);
-            }
-            break;
-        case _PyJIT_OP_obj_FunctionMake:
-            if (ncase == 0) {
-                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyFunction_Type, k);
-            }
-            break;
-        case _PyJIT_OP_obj_SliceFromParts:
-            if (ncase == 0) {
-                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PySlice_Type, k);
-            }
-            break;
-        case _PyJIT_OP_obj_ListSlice:
-            if (ncase == 0) {
-                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyList_Type, k);
-            }
-            break;
-        case _PyJIT_OP_call_Str1:
-            if (ncase == 0 && ins->nargs >= 1) {
-                _PyJitRef arg = args[0];
-                _PyTraceFactSet af = f->of[f->root[arg]].facts;
-                const void *atp = f->of[f->root[arg]].type;
-                if ((af & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |
-                           _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT))) ||
-                    atp == &PyLong_Type || atp == &PyFloat_Type ||
-                    atp == &PyUnicode_Type || atp == &PyBool_Type) {
-                    establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyUnicode_Type, k);
-                }
-            }
-            break;
+    if (ins->op == _PyJIT_OP_call_Str1 && ncase == 0 && ins->nargs >= 1) {
+        _PyJitRef arg = args[0];
+        _PyTraceFactSet af = f->of[f->root[arg]].facts;
+        const void *atp = f->of[f->root[arg]].type;
+        if ((af & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |
+                   _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT))) ||
+            atp == &PyLong_Type || atp == &PyFloat_Type ||
+            atp == &PyUnicode_Type || atp == &PyBool_Type) {
+            establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyUnicode_Type, k);
+        }
     }
 }
 
@@ -461,7 +427,7 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             establish(f, args[subject], info->ensures[i].fact, info->ensures[i].type, k);
         }
     }
-    establish_extern_return_facts(f, ins, args, k, ncase);
+    establish_conditional_return_facts(f, ins, args, k, ncase);
     return 0;
 }
 

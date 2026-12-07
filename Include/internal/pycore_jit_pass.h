@@ -510,6 +510,10 @@ _PyTraceEmit_Facts(const _PyTraceEmitter *em)
 PyAPI_FUNC(int) _PyTraceFold_Builtin(int op, int64_t a, int64_t b, int64_t *out);
 /* A row's evaluation adapter on args: 0 with *ret, or -1 if it has no copy */
 PyAPI_FUNC(int) _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret);
+/* Evaluate a pure single-case op with no required facts on constant operands:
+ * returns 1 and writes *out, or 0 if not foldable. */
+PyAPI_FUNC(int) _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args,
+                                      int nargs, int64_t *out);
 
 /* trace_mem.c: the load rules, and what the emitter notes of each
  * instruction it appends */

@@ -64,6 +64,7 @@ _PyTraceFold_Builtin(int op, int64_t a, int64_t b, int64_t *out)
         case _PyJIT_OP_arith_Lt: *out = a < b; return 1;
         case _PyJIT_OP_arith_Le: *out = a <= b; return 1;
         case _PyJIT_OP_arith_LtU: *out = ua < ub; return 1;
+        case _PyJIT_OP_arith_SameBool: *out = (a != 0) == (b != 0); return 1;
     }
     return 0;
 }
@@ -81,6 +82,27 @@ _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret)
     uint64_t parts[_PyTRACE_NPARTS] = {0};
     info->eval(args, parts);
     return _PyTrace_CallOutcome(op, parts, ret);
+}
+
+int
+_PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (!info->pure || info->ncases != 1 || info->nrequires != 0 ||
+        nargs <= 0 || nargs > _PyJIT_MAX_ARGS) {
+        return 0;
+    }
+    if (nargs == 2 && _PyTraceFold_Builtin(op, (int64_t)args[0], (int64_t)args[1], out)) {
+        return 1;
+    }
+    if (info->eval != NULL) {
+        _PyTraceRet ret;
+        if (_PyTraceFold_CallRow(op, args, &ret) == 0 && ret.index == 0) {
+            *out = (int64_t)ret.payload;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int

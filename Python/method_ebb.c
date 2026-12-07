@@ -117,14 +117,7 @@ ebb_field_is_immutable(uint16_t field)
     }
     switch (field) {
         case _PyJIT_FIELD_Frame_previous:
-        case _PyJIT_FIELD_Frame_globals:
-        case _PyJIT_FIELD_Frame_executable:
         case _PyJIT_FIELD_Frame_funcobj:
-        case _PyJIT_FIELD_Frame_depth:
-        case _PyJIT_FIELD_Function_builtins:
-        case _PyJIT_FIELD_Code_consts:
-        case _PyJIT_FIELD_Type_basicsize:
-        case _PyJIT_FIELD_Tuple_size:
             return 1;
         default:
             return 0;
@@ -596,21 +589,9 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             }
             cv[i] = (uint64_t)ir->ins[args[i]].imm;
         }
-        if (all_const) {
-            int64_t out = 0;
-            if (nargs == 2 && _PyTraceFold_Builtin(op, (int64_t)cv[0], (int64_t)cv[1], &out)) {
-                return _PyMethodJit_BeConst(be, rep, out);
-            }
-            if (op == _PyJIT_OP_arith_SameBool && nargs == 2) {
-                return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL,
-                                            (cv[0] != 0) == (cv[1] != 0));
-            }
-            if (pinfo->eval != NULL) {
-                _PyTraceRet ret;
-                if (_PyTraceFold_CallRow(op, cv, &ret) == 0 && ret.index == 0) {
-                    return _PyMethodJit_BeConst(be, rep, (int64_t)ret.payload);
-                }
-            }
+        int64_t out = 0;
+        if (all_const && _PyJitFold_EvalPureOp(op, cv, nargs, &out)) {
+            return _PyMethodJit_BeConst(be, rep, out);
         }
     }
 
@@ -714,10 +695,6 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             if (nargs == 2) {
                 int c0 = ir->ins[args[0]].op == _PyJIT_OP_trace_Const;
                 int c1 = ir->ins[args[1]].op == _PyJIT_OP_trace_Const;
-                if (c0 && c1) {
-                    int eq = (ir->ins[args[0]].imm != 0) == (ir->ins[args[1]].imm != 0);
-                    return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, eq);
-                }
                 if (c0 && ir->ins[args[0]].imm != 0 &&
                     ir->ins[args[1]].rep == _PyJIT_REP_BOOL) {
                     return args[1];
@@ -733,12 +710,6 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             if (nargs == 2) {
                 int c0 = ir->ins[args[0]].op == _PyJIT_OP_trace_Const;
                 int c1 = ir->ins[args[1]].op == _PyJIT_OP_trace_Const;
-                if (c0 && c1) {
-                    int res = (op == _PyJIT_OP_arith_Eq)
-                        ? (ir->ins[args[0]].imm == ir->ins[args[1]].imm)
-                        : (ir->ins[args[0]].imm != ir->ins[args[1]].imm);
-                    return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, res);
-                }
                 if (args[0] == args[1]) {
                     return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, op == _PyJIT_OP_arith_Eq ? 1 : 0);
                 }
@@ -762,11 +733,6 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             if (nargs == 2) {
                 int c0 = ir->ins[args[0]].op == _PyJIT_OP_trace_Const;
                 int c1 = ir->ins[args[1]].op == _PyJIT_OP_trace_Const;
-                if (c0 && c1) {
-                    int64_t sum = (int64_t)((uint64_t)ir->ins[args[0]].imm +
-                                            (uint64_t)ir->ins[args[1]].imm);
-                    return _PyMethodJit_BeConst(be, rep, sum);
-                }
                 if (c1 && ir->ins[args[1]].imm == 0 && ir->ins[args[0]].rep == rep) {
                     return args[0];
                 }
@@ -777,13 +743,7 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             return _PyJIT_NO_REF;
         case _PyJIT_OP_arith_Sub:
             if (nargs == 2) {
-                int c0 = ir->ins[args[0]].op == _PyJIT_OP_trace_Const;
                 int c1 = ir->ins[args[1]].op == _PyJIT_OP_trace_Const;
-                if (c0 && c1) {
-                    int64_t diff = (int64_t)((uint64_t)ir->ins[args[0]].imm -
-                                             (uint64_t)ir->ins[args[1]].imm);
-                    return _PyMethodJit_BeConst(be, rep, diff);
-                }
                 if (c1 && ir->ins[args[1]].imm == 0 && ir->ins[args[0]].rep == rep) {
                     return args[0];
                 }
@@ -808,60 +768,25 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             return _PyJIT_NO_REF;
         case _PyJIT_OP_arith_Lt:
         case _PyJIT_OP_arith_Le:
-        case _PyJIT_OP_arith_LtU:
             if (nargs == 2) {
                 int c0 = ir->ins[args[0]].op == _PyJIT_OP_trace_Const;
                 int c1 = ir->ins[args[1]].op == _PyJIT_OP_trace_Const;
-                if (c0 && c1) {
-                    int64_t v0 = ir->ins[args[0]].imm;
-                    int64_t v1 = ir->ins[args[1]].imm;
-                    int res = 0;
-                    if (op == _PyJIT_OP_arith_Lt) res = v0 < v1;
-                    else if (op == _PyJIT_OP_arith_Le) res = v0 <= v1;
-                    else res = (uint64_t)v0 < (uint64_t)v1;
-                    return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, res);
-                }
-                if (op == _PyJIT_OP_arith_Lt || op == _PyJIT_OP_arith_Le) {
-                    for (uint16_t i = 0; i < ebb->nexprs; i++) {
-                        const MJEbbExpr *e = &ebb->exprs[i];
-                        if (e->op != op) {
-                            continue;
+                for (uint16_t i = 0; i < ebb->nexprs; i++) {
+                    const MJEbbExpr *e = &ebb->exprs[i];
+                    if (e->op != op) {
+                        continue;
+                    }
+                    int m0 = (e->a0 == args[0]) ||
+                             (c0 && e->has_c0 && e->c0 == ir->ins[args[0]].imm);
+                    int m1 = (e->a1 == args[1]) ||
+                             (c1 && e->has_c1 && e->c1 == ir->ins[args[1]].imm);
+                    if (m0 && m1) {
+                        if (e->val < ebb->nrefs && ebb->known_true[e->val]) {
+                            return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
                         }
-                        int m0 = (e->a0 == args[0]) ||
-                                 (c0 && e->has_c0 && e->c0 == ir->ins[args[0]].imm);
-                        int m1 = (e->a1 == args[1]) ||
-                                 (c1 && e->has_c1 && e->c1 == ir->ins[args[1]].imm);
-                        if (m0 && m1) {
-                            if (e->val < ebb->nrefs && ebb->known_true[e->val]) {
-                                return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
-                            }
-                            return e->val;
-                        }
+                        return e->val;
                     }
                 }
-            }
-            return _PyJIT_NO_REF;
-        case _PyJIT_OP_arith_Or:
-            if (nargs == 2 &&
-                ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
-                ir->ins[args[1]].op == _PyJIT_OP_trace_Const) {
-                return _PyMethodJit_BeConst(be, rep, ir->ins[args[0]].imm | ir->ins[args[1]].imm);
-            }
-            return _PyJIT_NO_REF;
-        case _PyJIT_OP_arith_Shl:
-            if (nargs == 2 &&
-                ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
-                ir->ins[args[1]].op == _PyJIT_OP_trace_Const &&
-                ir->ins[args[1]].imm >= 0 && ir->ins[args[1]].imm < 64) {
-                return _PyMethodJit_BeConst(be, rep,
-                    (int64_t)((uint64_t)ir->ins[args[0]].imm << ir->ins[args[1]].imm));
-            }
-            return _PyJIT_NO_REF;
-        case _PyJIT_OP_arith_And:
-            if (nargs == 2 &&
-                ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
-                ir->ins[args[1]].op == _PyJIT_OP_trace_Const) {
-                return _PyMethodJit_BeConst(be, rep, ir->ins[args[0]].imm & ir->ins[args[1]].imm);
             }
             return _PyJIT_NO_REF;
         case _PyJIT_OP_obj_AddressAt:

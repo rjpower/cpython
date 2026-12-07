@@ -162,6 +162,8 @@ enum {
     _PyJIT_ASPECT_METHOD_ONLY      = 1u << 7,
     _PyJIT_ASPECT_METHOD_FORBIDDEN = 1u << 8,
     _PyJIT_ASPECT_KERNEL_FORBIDDEN = 1u << 9,
+    _PyJIT_ASPECT_LINK_WRITER      = 1u << 10,
+    _PyJIT_ASPECT_INLINE_CASES     = 1u << 11,
 };
 
 /* The effects of rop_catalog.Effect, in its order */
@@ -1050,6 +1052,26 @@ static inline int
 _PyJitOp_IsKernelForbidden(uint16_t op)
 {
     return (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_KERNEL_FORBIDDEN) != 0;
+}
+
+static inline int
+_PyJitOp_IsLinkWriter(uint16_t op)
+{
+    return (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_LINK_WRITER) != 0;
+}
+
+static inline int
+_PyJitOp_IsInlineCases(uint16_t op)
+{
+    if ((_PyJit_Ops[op].aspects & _PyJIT_ASPECT_INLINE_CASES) == 0) {
+        return 0;
+    }
+#ifndef Py_SHAPES
+    if (op == _PyJIT_OP_fb_PolyShape) {
+        return 0;
+    }
+#endif
+    return 1;
 }
 
 /* The operands of an instruction, in order, whatever its op: for the walker,

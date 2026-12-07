@@ -66,6 +66,11 @@ fact val.IntOutsideInline(%v: I64) {
 // tests it alone, so it has no body; rows that establish it say so.
 fact val.NotNaN(%d: F64);
 
+// The word is an immortal object or NULL (owns no reference count and is not
+// an inline number).  No primitive tests it alone, so it has no body; rows
+// that return immortal singletons or NULL say so.
+fact val.Immortal(%v: Maybe<B>);
+
 // The cursor c holds a tagged index
 fact val.IsTaggedIndex(%c: B)
   implies(val.Present(c)) {

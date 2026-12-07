@@ -39,14 +39,6 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* The collector link writers that a sunk object takes with it: rows whose
- * only effect is on the links of their one operand */
-static int
-is_link_writer(uint16_t op)
-{
-    return op == _PyJIT_OP_obj_TupleTrack;
-}
-
 static int
 add_view(_PyTraceVirtual *v, _PyJitRef ref, int64_t offset)
 {
@@ -142,7 +134,7 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, uint32_t i, const _PyTraceUseOf *
             v->close = u->ins;
             return 1;
         default:
-            if (is_link_writer(ins->op) && ins->nargs == 1 && v->nlinks < 4 &&
+            if (_PyJitOp_IsLinkWriter(ins->op) && ins->nargs == 1 && v->nlinks < 4 &&
                 _PyTraceRw_Resolve(p, args[0]) == view) {
                 v->links[v->nlinks++] = u->ins;
                 return 1;

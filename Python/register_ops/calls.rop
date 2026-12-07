@@ -969,6 +969,7 @@ extern call.Str1(%x: B)
 extern call.Tuple1(%x: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
+  ensures(ok.obj.IsExact(z, tuple))
   c _PyRop_CallTuple1 as value_or_null
   evidence(
     review: "Item 4. ceval.c: _CALL_TUPLE_1.",

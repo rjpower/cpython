@@ -114,9 +114,9 @@ from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, Gu
                        ScalarType, SchemaType, Type, WordKind, WrapType)
 import rop_layouts
 from rop_facts import (COMPACT_ASCII, EXACT_ANY_DICT, EXACT_ANY_SET, HAS_ITERNEXT_VALUE,
-                       ITER_BY_INDEX, ITER_SELF, INT_OUTSIDE_INLINE, IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT,
-                       IS_INLINE_NUMBER, IS_OBJECT, IS_TAGGED_INDEX, NOT_NAN, PRESENT,
-                       UNCOUNTED, FactT, implied)
+                       IMMORTAL, ITER_BY_INDEX, ITER_SELF, INT_OUTSIDE_INLINE, IS_EXACT,
+                       IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
+                       IS_TAGGED_INDEX, NOT_NAN, PRESENT, UNCOUNTED, FactT, implied)
 
 
 class Rep(enum.Enum):
@@ -165,6 +165,8 @@ class Aspect(enum.IntFlag):
     METHOD_ONLY = 1 << 7
     METHOD_FORBIDDEN = 1 << 8
     KERNEL_FORBIDDEN = 1 << 9
+    LINK_WRITER = 1 << 10
+    INLINE_CASES = 1 << 11
 
 
 MEM_OPS: dict[str, tuple[MemRole, MemKind, int]] = {
@@ -199,6 +201,9 @@ METHOD_FORBIDDEN_OPS = frozenset(("trace.Loop", "trace.Phi", "trace.Link",
                                   "trace.Flush", "trace.Exit", "trace.PollGuard",
                                   "trace.Arg", "trace.Result", "trace.Return"))
 KERNEL_FORBIDDEN_OPS = frozenset(("trace.Thread", "trace.Frame", "trace.PollGuard"))
+LINK_WRITER_OPS = frozenset(("obj.TupleTrack",))
+INLINE_CASES_OPS = frozenset(("frame.Unobserved", "fb.PolyShape",
+                              "fb.PolyInstance", "fb.PolyMethod"))
 
 
 def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
@@ -225,6 +230,10 @@ def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
         bits |= Aspect.METHOD_FORBIDDEN
     if name in KERNEL_FORBIDDEN_OPS:
         bits |= Aspect.KERNEL_FORBIDDEN
+    if name in LINK_WRITER_OPS:
+        bits |= Aspect.LINK_WRITER
+    if name in INLINE_CASES_OPS:
+        bits |= Aspect.INLINE_CASES
     return bits
 
 
@@ -1209,7 +1218,7 @@ class Fact(enum.IntEnum):
 FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
          IS_INLINE_NUMBER: Fact.INLINE_NUMBER, IS_OBJECT: Fact.OBJECT,
          IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT,
-         INT_OUTSIDE_INLINE: Fact.INT_OUTSIDE, NOT_NAN: Fact.NOT_NAN,
+         INT_OUTSIDE_INLINE: Fact.INT_OUTSIDE, NOT_NAN: Fact.NOT_NAN, IMMORTAL: Fact.IMMORTAL,
          COMPACT_ASCII: Fact.COMPACT_ASCII, EXACT_ANY_SET: Fact.EXACT_ANY_SET,
          EXACT_ANY_DICT: Fact.EXACT_ANY_DICT, ITER_SELF: Fact.ITER_SELF,
          ITER_BY_INDEX: Fact.ITER_BY_INDEX, HAS_ITERNEXT_VALUE: Fact.HAS_ITERNEXT_VALUE}

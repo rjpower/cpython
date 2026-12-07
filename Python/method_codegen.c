@@ -937,23 +937,23 @@ mj_fold_const_tpl_jumps(MJMethod *m)
                 t_has[k] = 1;
                 t_val[k] = slot_val[ins->imm];
             }
-            else if (ins->nargs == 2 && _PyJit_Ops[ins->op].pure &&
-                     _PyJit_Ops[ins->op].ncases == 1) {
+            else if (ins->nargs > 0 && ins->nargs <= _PyJIT_MAX_ARGS &&
+                     _PyJit_Ops[ins->op].pure && _PyJit_Ops[ins->op].ncases == 1 &&
+                     _PyJit_Ops[ins->op].nrequires == 0) {
                 const _PyJitRef *a = _PyJitIR_Operands(tir, ins);
-                if (a[0] < k && a[1] < k && t_has[a[0]] && t_has[a[1]]) {
-                    int64_t out = 0;
-                    if (ins->op == _PyJIT_OP_arith_SameBool) {
-                        t_has[k] = 1;
-                        t_val[k] = ((t_val[a[0]] != 0) == (t_val[a[1]] != 0));
-                    }
-                    else if (_PyTraceFold_Builtin(ins->op, t_val[a[0]], t_val[a[1]], &out)) {
-                        t_has[k] = 1;
-                        t_val[k] = out;
-                    }
-                    else {
-                        t_ok = 0;
+                uint64_t cv[_PyJIT_MAX_ARGS] = {0};
+                int all_c = 1;
+                for (int j = 0; j < ins->nargs; j++) {
+                    if (a[j] >= k || !t_has[a[j]]) {
+                        all_c = 0;
                         break;
                     }
+                    cv[j] = (uint64_t)t_val[a[j]];
+                }
+                int64_t out = 0;
+                if (all_c && _PyJitFold_EvalPureOp(ins->op, cv, ins->nargs, &out)) {
+                    t_has[k] = 1;
+                    t_val[k] = out;
                 }
                 else {
                     t_ok = 0;

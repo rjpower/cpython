@@ -27,6 +27,7 @@ point py.Function.Failed(current, site, pending) keep() spent(code, fields) defs
 extern obj.FunctionMake(%f: Frame, %code: O, %fields: Span<O>, %present: U8)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, allocates, writes(*), releases)
+  ensures(ok.obj.IsExact(z, function))
   c _PyRop_FunctionMake as value_or_null
   evidence(
     review: "Reviewed 1I. bytecodes.c _MAKE_FUNCTION: PyFunction_New of the code and the frame's"

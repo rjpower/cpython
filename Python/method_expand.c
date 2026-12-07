@@ -1385,9 +1385,8 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
      * fb.PolyMethod.  Handled BEFORE wc_op_args so an inlined hit uses a
      * compile-time MJRecipe and avoids allocating & zero-initializing a
      * 32-byte stack AttrRecipe slot. */
-    if ((op->op == _PyJIT_OP_fb_PolyMethod ||
-         op->op == _PyJIT_OP_fb_PolyInstance ||
-         mj_is_poly_shape_op(op->op)) && op->flags == 2 && op->nargs == 3 &&
+    if (_PyJitOp_IsInlineCases(op->op) &&
+        op->op != _PyJIT_OP_frame_Unobserved && op->flags == 2 && op->nargs == 3 &&
         word_fb_entry(wc) != NULL) {
         static_assert(FB_POLY_SIZE == 4, "inlined poly probe requires FB_POLY_SIZE == 4");
         static_assert(sizeof(_PyValueGuarded) == 8, "inlined poly probe requires 8-byte _PyValueGuarded");
@@ -1622,7 +1621,8 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
 
     /* Inline fast path for frame.Unobserved(tstate, dying):
      * !_PyFrame_IsCold(dying) && tstate->last_profiled_frame != dying. */
-    if (op->op == _PyJIT_OP_frame_Unobserved && op->flags == 2 && n == 2) {
+    if (_PyJitOp_IsInlineCases(op->op) &&
+        op->op == _PyJIT_OP_frame_Unobserved && op->flags == 2 && n == 2) {
         const _PyTraceTplEdge *e0 = TPL_EDGE(wc->tpl, op->aux + 0);
         const _PyTraceTplEdge *e1 = TPL_EDGE(wc->tpl, op->aux + 1);
         if (e0->nargs == 0 && e1->nargs == 0) {

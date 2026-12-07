@@ -442,10 +442,7 @@ tpl_can_fallthrough_ebb(const _PyTraceTpl *t)
                     if (info->lowering == _PyJIT_LOWER_MACHINE) {
                         inlined_case0 = 1;
                     }
-                    else if ((op->op == _PyJIT_OP_frame_Unobserved ||
-                              op->op == _PyJIT_OP_fb_PolyMethod ||
-                              op->op == _PyJIT_OP_fb_PolyInstance ||
-                              mj_is_poly_shape_op(op->op)) && op->flags == 2) {
+                    else if (_PyJitOp_IsInlineCases(op->op) && op->flags == 2) {
                         const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
                         const _PyTraceTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
                         inlined_case0 = (e0->nargs == 0 && e1->nargs == 0);

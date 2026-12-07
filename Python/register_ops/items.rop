@@ -98,6 +98,7 @@ extern obj.ValueStoreSlice(%c: B, %a: B, %b: B, %v: B)
 extern obj.SliceFromParts(%parts: Span<O>)
   -> O
   effects(allocates, releases(nodrain))
+  ensures(result.obj.IsExact(result, slice))
   c _PyRop_SliceFromParts as value_or_null
   evidence(
     review: "Reviewed IT. sliceobject.c _PySlice_FromValues over the already-taken parts, then"
@@ -518,6 +519,7 @@ extern obj.AsciiChar(%v: B, %k: B)
   -> B
   effects(reads)
   requires(obj.CompactAscii(v), obj.InBounds(k, v))
+  ensures(result.val.Immortal(result), result.obj.CompactAscii(result))
   c _PyRop_AsciiChar as borrow
   evidence(
     review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT: the singleton for the byte, which"
@@ -528,6 +530,7 @@ extern obj.UnicodeAsciiChar(%v: B, %k: B)
   -> Maybe<B>
   effects(reads)
   requires(obj.IsExact(v, str), obj.InBounds(k, v))
+  ensures(result.val.Immortal(result))
   c _PyRop_UnicodeAsciiChar as borrow
   evidence(
     review: "Reviewed IT. The old _BINARY_OP_SUBSCR_USTR_INT: absent for a character that is not"
@@ -596,6 +599,7 @@ macro obj.ListExchangeLocked(%v: B, %k: B, %x: B)
 extern obj.ListSlice(%v: B, %s: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
+  ensures(ok.obj.IsExact(z, list))
   c _PyRop_ListSlice as value_or_null
   evidence(
     review: "Reviewed IT. listobject.c _PyList_SliceSubscript: the bounds may be objects with"

@@ -160,6 +160,7 @@ typedef struct {
     int32_t py_word;
     uint8_t is_cold;
     uint8_t has_body_gate;
+    uint8_t no_ext_entry;
 
     /* Block-local linear SSA IR (allocated in MJMethod.zone) */
     _PyJitIR *ir;

@@ -3079,6 +3079,92 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_dom_tree_facts_and_global_mutation_safety(self):
+        # Exercises cross-block dominator guard elimination, branch folding,
+        # uncounted RC elision, and strict entry safety under runtime type
+        # switches, global mutations, and __del__ f_locals disturbance.
+        out = run_m8("""
+            import _testinternalcapi as capi
+            import sys
+
+            G_VAL = 10
+
+            class Box:
+                def __init__(self, x):
+                    self.x = x
+
+            def dom_loop(box, n, flag):
+                s = 0
+                i = 0
+                while i < n:
+                    if i & 1:
+                        s += box.x + G_VAL
+                    else:
+                        if flag:
+                            s += i + G_VAL
+                        else:
+                            s += G_VAL
+                    i += 1
+                return s
+
+            def dom_globals_split(flag):
+                a = G_VAL
+                if flag:
+                    b = G_VAL + 1
+                else:
+                    b = G_VAL + 2
+                return a + b + G_VAL
+
+            box = Box(3)
+            for _ in range(100):
+                assert dom_loop(box, 10, True) == 100 + 15 + 20
+                assert dom_loop(box, 10, False) == 100 + 15
+                assert dom_globals_split(True) == 31
+                assert dom_globals_split(False) == 32
+
+            assert capi.jit_compile(dom_loop.__code__)
+            assert capi.jit_compile(dom_globals_split.__code__)
+
+            assert dom_loop(box, 10, True) == 135
+            assert dom_loop(box, 10, False) == 115
+            assert dom_globals_split(True) == 31
+            assert dom_globals_split(False) == 32
+
+            # Mutate global after compilation: watched-dict guard must catch it.
+            G_VAL = 100
+            assert dom_loop(box, 4, True) == (0 + 100) + (3 + 100) + (2 + 100) + (3 + 100)
+            assert dom_globals_split(True) == 301
+            assert dom_globals_split(False) == 302
+            G_VAL = 10
+
+            # Type switch on loop counter / limit (float & bigint overflow).
+            assert dom_loop(box, 4.5, True) == (0 + 10) + (3 + 10) + (2 + 10) + (3 + 10) + (4 + 10)
+            big_box = Box(1 << 80)
+            assert dom_loop(big_box, 3, True) == 10 + ((1 << 80) + 10) + 12
+
+            # __del__ mutating caller's f_locals must not be broken by cached facts.
+            class Saboteur:
+                def __del__(self):
+                    f = sys._getframe(1)
+                    f.f_locals["x"] = "hijacked"
+
+            def test_del_locals(trigger):
+                x = 7
+                if x < 10:
+                    tmp = Saboteur() if trigger else 1
+                    tmp = None
+                    return x + 1 if isinstance(x, int) else x
+                return x
+
+            for _ in range(100):
+                assert test_del_locals(False) == 8
+            assert capi.jit_compile(test_del_locals.__code__)
+            assert test_del_locals(False) == 8
+            assert test_del_locals(True) == "hijacked"
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

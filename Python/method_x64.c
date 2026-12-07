@@ -1157,10 +1157,12 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
             entry_off[w] = interpret_stub_off;
             continue;
         }
-        if (m->winfo[w].entry_block < 0) {
-            /* Merged EBB interior word: dedicated divertable stub directly
-             * to _PyEval_JitInterpret (never shares interpret_stub_off since
-             * _PyMethodJit_DivertWord patches entries[w] in place). */
+        if (m->winfo[w].entry_block < 0 ||
+            m->blocks[m->winfo[w].entry_block].no_ext_entry) {
+            /* Merged EBB interior word or dominator-specialized block:
+             * dedicated divertable stub directly to _PyEval_JitInterpret
+             * (never shares interpret_stub_off since _PyMethodJit_DivertWord
+             * patches entries[w] in place). */
             entry_off[w] = c->a.len;
             x64_endbr64(&c->a);
             x64_jmp_abs(&c->a, (const void *)_PyEval_JitInterpret);

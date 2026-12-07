@@ -2138,7 +2138,8 @@ mj_emit_code_streams(MJEmitCtx *ec)
         int fam = _PyIR_HandlerFamily[h];
         if (!(w == 0 && w0_inline) && m->winfo[w].lowered &&
             m->winfo[w].entry_block >= 0 &&
-            !m->blocks[m->winfo[w].entry_block].is_cold) {
+            !m->blocks[m->winfo[w].entry_block].is_cold &&
+            !m->blocks[m->winfo[w].entry_block].no_ext_entry) {
             if (fam == IR_FAMILY_Resume || prev_resumes_next ||
                 (m->nsites > 0 && m->winfo[w].is_leader)) {
                 hot_entry[w] = 1;
@@ -2283,6 +2284,7 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered &&
             m->winfo[w].entry_block >= 0 &&
+            !m->blocks[m->winfo[w].entry_block].no_ext_entry &&
             _PyIR_HandlerFamily[m->winfo[w].handler] != IR_FAMILY_Return) {
             rejoin_bits[w >> 6] |= (uint64_t)1 << (w & 63);
         }

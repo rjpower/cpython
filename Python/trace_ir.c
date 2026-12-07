@@ -618,4 +618,140 @@ _PyJitIR_Write(FILE *out, const _PyJitIR *ir)
     return _PyJitIR_WriteEx(out, ir, 0);
 }
 
+static const _PyJitNumericBinop NUMERIC_BINOPS[ROP_NUMERIC_NB_INPLACE_XOR + 1] = {
+    [ROP_NUMERIC_NB_ADD] = {
+        .int_op = _PyJIT_OP_arith_AddChecked,
+        .float_op = _PyJIT_OP_arith_AddDoubles,
+        .float_handler = ROP_HANDLER_Add_Float,
+        .int_checked = 1,
+        .binary_int_admits = 0,
+    },
+    [ROP_NUMERIC_NB_INPLACE_ADD] = {
+        .int_op = _PyJIT_OP_arith_AddChecked,
+        .float_op = _PyJIT_OP_arith_AddDoubles,
+        .float_handler = ROP_HANDLER_Binary_Float_NB_INPLACE_ADD,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_SUBTRACT] = {
+        .int_op = _PyJIT_OP_arith_SubChecked,
+        .float_op = _PyJIT_OP_arith_SubDoubles,
+        .float_handler = ROP_HANDLER_Binary_Float_NB_SUBTRACT,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_SUBTRACT] = {
+        .int_op = _PyJIT_OP_arith_SubChecked,
+        .float_op = _PyJIT_OP_arith_SubDoubles,
+        .float_handler = ROP_HANDLER_Binary_Float_NB_INPLACE_SUBTRACT,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_MULTIPLY] = {
+        .int_op = _PyJIT_OP_arith_MulChecked,
+        .float_op = _PyJIT_OP_arith_MulDoubles,
+        .float_handler = ROP_HANDLER_Binary_Float_NB_MULTIPLY,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_MULTIPLY] = {
+        .int_op = _PyJIT_OP_arith_MulChecked,
+        .float_op = _PyJIT_OP_arith_MulDoubles,
+        .float_handler = ROP_HANDLER_Binary_Float_NB_INPLACE_MULTIPLY,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_TRUE_DIVIDE] = {
+        .float_op = _PyJIT_OP_arith_DivDoubles,
+        .float_handler = ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE,
+        .float_checked = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE] = {
+        .float_op = _PyJIT_OP_arith_DivDoubles,
+        .float_handler = ROP_HANDLER_Binary_Float_NB_INPLACE_TRUE_DIVIDE,
+        .float_checked = 1,
+    },
+    [ROP_NUMERIC_NB_FLOOR_DIVIDE] = {
+        .int_op = _PyJIT_OP_arith_FloorDivChecked,
+        .int_guard = 1,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_FLOOR_DIVIDE] = {
+        .int_op = _PyJIT_OP_arith_FloorDivChecked,
+        .int_guard = 1,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_REMAINDER] = {
+        .int_op = _PyJIT_OP_arith_ModScaled,
+        .int_guard = 1,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_REMAINDER] = {
+        .int_op = _PyJIT_OP_arith_ModScaled,
+        .int_guard = 1,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_AND] = {
+        .int_op = _PyJIT_OP_arith_And,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_AND] = {
+        .int_op = _PyJIT_OP_arith_And,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_OR] = {
+        .int_op = _PyJIT_OP_arith_Or,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_OR] = {
+        .int_op = _PyJIT_OP_arith_Or,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_XOR] = {
+        .int_op = _PyJIT_OP_arith_Xor,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_XOR] = {
+        .int_op = _PyJIT_OP_arith_Xor,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_LSHIFT] = {
+        .int_op = _PyJIT_OP_arith_LshiftChecked,
+        .int_guard = 2,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_LSHIFT] = {
+        .int_op = _PyJIT_OP_arith_LshiftChecked,
+        .int_guard = 2,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_RSHIFT] = {
+        .int_op = _PyJIT_OP_arith_RshiftScaled,
+        .int_guard = 2,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+    [ROP_NUMERIC_NB_INPLACE_RSHIFT] = {
+        .int_op = _PyJIT_OP_arith_RshiftScaled,
+        .int_guard = 2,
+        .int_checked = 1,
+        .binary_int_admits = 1,
+    },
+};
+
+const _PyJitNumericBinop *
+_PyJit_NumericBinopInfo(int nb_op)
+{
+    if (nb_op < 0 || (size_t)nb_op >= Py_ARRAY_LENGTH(NUMERIC_BINOPS)) {
+        return NULL;
+    }
+    return &NUMERIC_BINOPS[nb_op];
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

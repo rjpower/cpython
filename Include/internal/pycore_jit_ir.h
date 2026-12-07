@@ -1494,6 +1494,20 @@ PyAPI_FUNC(int) _PyTrace_OpNamed(const char *name);
 /* The field named name ("Frame.slots"), or -1 */
 PyAPI_FUNC(int) _PyTrace_FieldNamed(const char *name);
 
+/* Shared metadata for ROP_NUMERIC_NB_* binary operators across trace_reduce.c,
+ * method_special.c, and method_inline.c. */
+typedef struct {
+    uint16_t int_op;            // inline int51 IR op, or 0 if none
+    uint16_t float_op;          // inline double IR op, or 0 if none
+    uint16_t float_handler;     // speculative Binary.Float_NB_* / Add.Float arm, or 0
+    uint8_t int_guard;          // 0=none, 1=divisor != 0, 2=shift >= 0
+    uint8_t int_checked;        // 1 if int_op guards on overflow/domain
+    uint8_t float_checked;      // 1 if float_op guards (div by zero)
+    uint8_t binary_int_admits;  // 1 if admitted by Binary.Int's rest arm (excludes NB_ADD)
+} _PyJitNumericBinop;
+
+extern const _PyJitNumericBinop *_PyJit_NumericBinopInfo(int nb_op);
+
 /* The views and builders of the ops (generated from the op table) */
 #include "pycore_jit_views.h"
 

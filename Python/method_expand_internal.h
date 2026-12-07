@@ -179,6 +179,32 @@ op_splits_push_head(uint16_t op)
 #endif
 }
 
+/* Canonical AttrRecipe field order shared by method_expand.c and method_inline.c
+ * (first 5 fields for shape/instance probes, all 6 for poly-method probes). */
+static const uint16_t _PyMethodJit_AttrRecipeFields[6] = {
+    _PyJIT_FIELD_AttrRecipe_type_version,
+    _PyJIT_FIELD_AttrRecipe_aux,
+    _PyJIT_FIELD_AttrRecipe_offset,
+    _PyJIT_FIELD_AttrRecipe_read_kind,
+    _PyJIT_FIELD_AttrRecipe_values_layout,
+    _PyJIT_FIELD_AttrRecipe_class_value,
+};
+
+static inline void
+_PyMethodJit_PackAttrRecipeFields(uint16_t *dst_fields, _PyJitRef *dst_refs,
+                                  uint8_t *dst_reps, int *dst_n,
+                                  const _PyJitRef *vals, int nfields)
+{
+    assert(nfields >= 1 && nfields <= 6);
+    for (int fi = 0; fi < nfields; fi++) {
+        uint16_t fid = _PyMethodJit_AttrRecipeFields[fi];
+        dst_fields[fi] = fid;
+        dst_refs[fi] = vals[fi];
+        dst_reps[fi] = _PyJit_Fields[fid].rep;
+    }
+    *dst_n = nfields;
+}
+
 /* ---- Python/method_ebb.c: MJEbbState CSE/fact engine & block emitter --- */
 extern void _PyMethodJit_EbbClearTpl(MJEbbState *ebb);
 extern void _PyMethodJit_BePublishIp(MJBlockEmit *be);

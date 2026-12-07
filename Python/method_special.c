@@ -631,80 +631,6 @@ expand_unpack_generic(MJMethod *m, uint32_t w, int32_t entry_bid,
     return m->failed ? -1 : 0;
 }
 
-/* Classify whether nb_op has an inline int51 fast path (returning the machine
- * op, plus optional pre-guard: 1 = divisor != 0, 2 = shift >= 0) and/or an
- * inline double fast path. */
-static uint16_t
-binary_inline_int_op(uint32_t nb_op, int *out_guard, int *out_checked)
-{
-    *out_guard = 0;
-    *out_checked = 1;
-    switch (nb_op) {
-        case ROP_NUMERIC_NB_ADD:
-        case ROP_NUMERIC_NB_INPLACE_ADD:
-            return _PyJIT_OP_arith_AddChecked;
-        case ROP_NUMERIC_NB_SUBTRACT:
-        case ROP_NUMERIC_NB_INPLACE_SUBTRACT:
-            return _PyJIT_OP_arith_SubChecked;
-        case ROP_NUMERIC_NB_MULTIPLY:
-        case ROP_NUMERIC_NB_INPLACE_MULTIPLY:
-            return _PyJIT_OP_arith_MulChecked;
-        case ROP_NUMERIC_NB_AND:
-        case ROP_NUMERIC_NB_INPLACE_AND:
-            *out_checked = 0;
-            return _PyJIT_OP_arith_And;
-        case ROP_NUMERIC_NB_OR:
-        case ROP_NUMERIC_NB_INPLACE_OR:
-            *out_checked = 0;
-            return _PyJIT_OP_arith_Or;
-        case ROP_NUMERIC_NB_XOR:
-        case ROP_NUMERIC_NB_INPLACE_XOR:
-            *out_checked = 0;
-            return _PyJIT_OP_arith_Xor;
-        case ROP_NUMERIC_NB_FLOOR_DIVIDE:
-        case ROP_NUMERIC_NB_INPLACE_FLOOR_DIVIDE:
-            *out_guard = 1;
-            return _PyJIT_OP_arith_FloorDivChecked;
-        case ROP_NUMERIC_NB_REMAINDER:
-        case ROP_NUMERIC_NB_INPLACE_REMAINDER:
-            *out_guard = 1;
-            return _PyJIT_OP_arith_ModScaled;
-        case ROP_NUMERIC_NB_LSHIFT:
-        case ROP_NUMERIC_NB_INPLACE_LSHIFT:
-            *out_guard = 2;
-            return _PyJIT_OP_arith_LshiftChecked;
-        case ROP_NUMERIC_NB_RSHIFT:
-        case ROP_NUMERIC_NB_INPLACE_RSHIFT:
-            *out_guard = 2;
-            return _PyJIT_OP_arith_RshiftScaled;
-        default:
-            return 0;
-    }
-}
-
-static uint16_t
-binary_inline_float_op(uint32_t nb_op, int *out_checked)
-{
-    *out_checked = 0;
-    switch (nb_op) {
-        case ROP_NUMERIC_NB_ADD:
-        case ROP_NUMERIC_NB_INPLACE_ADD:
-            return _PyJIT_OP_arith_AddDoubles;
-        case ROP_NUMERIC_NB_SUBTRACT:
-        case ROP_NUMERIC_NB_INPLACE_SUBTRACT:
-            return _PyJIT_OP_arith_SubDoubles;
-        case ROP_NUMERIC_NB_MULTIPLY:
-        case ROP_NUMERIC_NB_INPLACE_MULTIPLY:
-            return _PyJIT_OP_arith_MulDoubles;
-        case ROP_NUMERIC_NB_TRUE_DIVIDE:
-        case ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE:
-            *out_checked = 1;
-            return _PyJIT_OP_arith_DivDoubles;
-        default:
-            return 0;
-    }
-}
-
 static void
 be_emit_binary_inline_publish(MJBlockEmit *be, int dst_slot,
                               int x_slot, int x_local,
@@ -743,9 +669,12 @@ expand_binary_generic(MJMethod *m, uint32_t w, int is_add, int32_t entry_bid,
     uint32_t nb_op = is_add ? ROP_NUMERIC_NB_ADD : (uint32_t)IR_D(head);
     _PyFbHeader *fb = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
 
-    int int_guard = 0, int_checked = 0, float_checked = 0;
-    uint16_t int_op = force_cold ? 0 : binary_inline_int_op(nb_op, &int_guard, &int_checked);
-    uint16_t float_op = force_cold ? 0 : binary_inline_float_op(nb_op, &float_checked);
+    const _PyJitNumericBinop *binop = force_cold ? NULL : _PyJit_NumericBinopInfo((int)nb_op);
+    uint16_t int_op = binop != NULL ? binop->int_op : 0;
+    int int_guard = binop != NULL ? binop->int_guard : 0;
+    int int_checked = binop != NULL ? binop->int_checked : 0;
+    uint16_t float_op = binop != NULL ? binop->float_op : 0;
+    int float_checked = binop != NULL ? binop->float_checked : 0;
     uint8_t lookup_cold = (force_cold || int_op != 0 || float_op != 0) ? 1 : 0;
 
     int32_t next_bid = _PyMethodJit_TargetWordBlock(m, w + wlen);

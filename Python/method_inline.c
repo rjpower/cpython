@@ -45,7 +45,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "trace_template.h"
-#include "method_jit_internal.h"
+#include "method_expand_internal.h"
 
 #define MJ_INLINE_MAX_WORDS      32
 #define MJ_INLINE_MAX_SLOTS      32
@@ -98,31 +98,26 @@ static int
 speculative_float_handler(const _PyCodeExec *exec, uint32_t cw, int h)
 {
     if (h == ROP_HANDLER_Binary_Generic) {
-        _PyIRWord word = exec->words[cw];
-        uint32_t op = IR_D(word);
-        switch (op) {
-            case NB_MULTIPLY:
-                return ROP_HANDLER_Binary_Float_NB_MULTIPLY;
-            case NB_SUBTRACT:
-                return ROP_HANDLER_Binary_Float_NB_SUBTRACT;
-            case NB_TRUE_DIVIDE:
-                return ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE;
-            case NB_INPLACE_ADD:
-                return ROP_HANDLER_Binary_Float_NB_INPLACE_ADD;
-            case NB_INPLACE_SUBTRACT:
-                return ROP_HANDLER_Binary_Float_NB_INPLACE_SUBTRACT;
-            case NB_INPLACE_MULTIPLY:
-                return ROP_HANDLER_Binary_Float_NB_INPLACE_MULTIPLY;
-            case NB_INPLACE_TRUE_DIVIDE:
-                return ROP_HANDLER_Binary_Float_NB_INPLACE_TRUE_DIVIDE;
-            default:
-                return 0;
+        uint32_t op = IR_D(exec->words[cw]);
+        if (op == ROP_NUMERIC_NB_ADD) {
+            return 0;
         }
+        const _PyJitNumericBinop *bi = _PyJit_NumericBinopInfo((int)op);
+        return bi != NULL ? (int)bi->float_handler : 0;
     }
     if (h == ROP_HANDLER_Add_Generic) {
         return ROP_HANDLER_Add_Float;
     }
     return 0;
+}
+
+static inline int
+inl_frame_field_derivable(uint16_t field)
+{
+    uint8_t d = _PyJit_Fields[field].derive;
+    return d == _PyJIT_DERIVE_FUNCTION ||
+           d == _PyJIT_DERIVE_CODE ||
+           d == _PyJIT_DERIVE_VIA;
 }
 
 /* Snapshot a compile-time constant field from a callee feedback entry.
@@ -389,9 +384,7 @@ can_inline_pure_word(const _PyCodeExec *exec, uint32_t cw, int handler)
                         const _PyTraceTplArg *a0 = TPL_ARG(t, op, 0);
                         if (_PyJitOp_IsFieldOp(op->op) &&
                             a0->kind == _PyTRACE_TPLARG_FRAME &&
-                            op->aux != _PyJIT_FIELD_Frame_globals &&
-                            op->aux != _PyJIT_FIELD_Frame_executable &&
-                            op->aux != _PyJIT_FIELD_Frame_funcobj) {
+                            !inl_frame_field_derivable(op->aux)) {
                             return 0;
                         }
                         break;
@@ -1199,24 +1192,13 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
                                       &ver, &want_shape, &slot_off) < 0) {
             return -1;
         }
-        uint16_t fids[5] = {
-            _PyJIT_FIELD_AttrRecipe_type_version,
-            _PyJIT_FIELD_AttrRecipe_aux,
-            _PyJIT_FIELD_AttrRecipe_offset,
-            _PyJIT_FIELD_AttrRecipe_read_kind,
-            _PyJIT_FIELD_AttrRecipe_values_layout,
-        };
         _PyJitRef fvals[5] = {
             ver, want_shape, slot_off,
             _PyMethodJit_BeConst(be, _PyJIT_REP_I64, _Py_FB_READ_SHAPE),
             _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1),
         };
-        for (int fi = 0; fi < 5; fi++) {
-            rec->field[fi] = fids[fi];
-            rec->ref[fi] = fvals[fi];
-            rec->rep[fi] = _PyJit_Fields[fids[fi]].rep;
-        }
-        rec->n = 5;
+        _PyMethodJit_PackAttrRecipeFields(rec->field, rec->ref, rec->rep,
+                                          &rec->n, fvals, 5);
     }
     else if (pkind == _PyFB_POLY_INSTANCE) {
         _PyJitRef tp, ver, zero, m[FB_POLY_SIZE];
@@ -1229,23 +1211,12 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
             offs[i] = (int64_t)ps.offset[i];
         }
         _PyJitRef slot_off = inl_emit_poly_select(be, zero, m, ps.count, _PyJIT_REP_I64, offs);
-        uint16_t fids[5] = {
-            _PyJIT_FIELD_AttrRecipe_type_version,
-            _PyJIT_FIELD_AttrRecipe_aux,
-            _PyJIT_FIELD_AttrRecipe_offset,
-            _PyJIT_FIELD_AttrRecipe_read_kind,
-            _PyJIT_FIELD_AttrRecipe_values_layout,
-        };
         _PyJitRef fvals[5] = {
             ver, zero, slot_off, zero,
             _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1),
         };
-        for (int fi = 0; fi < 5; fi++) {
-            rec->field[fi] = fids[fi];
-            rec->ref[fi] = fvals[fi];
-            rec->rep[fi] = _PyJit_Fields[fids[fi]].rep;
-        }
-        rec->n = 5;
+        _PyMethodJit_PackAttrRecipeFields(rec->field, rec->ref, rec->rep,
+                                          &rec->n, fvals, 5);
     }
     else {
         /* fb.PolyMethod */
@@ -1272,21 +1243,9 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
             cvals[i] = (int64_t)ps.class_value[i];
         }
         _PyJitRef cval = inl_emit_poly_select(be, zero, m, ps.count, _PyJIT_REP_WORD, cvals);
-        uint16_t fids[6] = {
-            _PyJIT_FIELD_AttrRecipe_type_version,
-            _PyJIT_FIELD_AttrRecipe_aux,
-            _PyJIT_FIELD_AttrRecipe_offset,
-            _PyJIT_FIELD_AttrRecipe_read_kind,
-            _PyJIT_FIELD_AttrRecipe_values_layout,
-            _PyJIT_FIELD_AttrRecipe_class_value,
-        };
         _PyJitRef fvals[6] = {ver, zero, zero, zero, vlayout, cval};
-        for (int fi = 0; fi < 6; fi++) {
-            rec->field[fi] = fids[fi];
-            rec->ref[fi] = fvals[fi];
-            rec->rep[fi] = _PyJit_Fields[fids[fi]].rep;
-        }
-        rec->n = 6;
+        _PyMethodJit_PackAttrRecipeFields(rec->field, rec->ref, rec->rep,
+                                          &rec->n, fvals, 6);
     }
 
     const _PyTraceTplBlock *tb = TPL_BLOCK(iwc->tpl, e0->block);
@@ -1499,21 +1458,22 @@ inl_expand_pure_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
                     if (op->op == _PyJIT_OP_own_Close) {
                         break;
                     }
-                    /* Virtual frame field substitution */
+                    /* Virtual frame field substitution driven by _PyJit_Fields[] */
                     if (op->op == _PyJIT_OP_obj_LoadField && op->nargs >= 1 &&
                         TPL_ARG(t, op, 0)->kind == _PyTRACE_TPLARG_FRAME) {
+                        const _PyJitFieldInfo *fi = &_PyJit_Fields[op->aux];
                         _PyJitRef fn = inl_get_callee_func(ic, be);
                         _PyJitRef r = _PyJIT_NO_REF;
-                        if (op->aux == _PyJIT_FIELD_Frame_globals) {
-                            r = _PyMethodJit_BeLoadFieldCached(be, fn, _PyJIT_FIELD_Function_globals,
-                                                     _PyJIT_REP_PTR, -1);
-                        }
-                        else if (op->aux == _PyJIT_FIELD_Frame_executable) {
-                            r = _PyMethodJit_BeLoadFieldCached(be, fn, _PyJIT_FIELD_Function_code,
-                                                     _PyJIT_REP_PTR, -1);
-                        }
-                        else if (op->aux == _PyJIT_FIELD_Frame_funcobj) {
+                        if (fi->derive == _PyJIT_DERIVE_FUNCTION) {
                             r = fn;
+                        }
+                        else if (fi->derive == _PyJIT_DERIVE_VIA) {
+                            r = _PyMethodJit_BeLoadFieldCached(
+                                be, fn, fi->derive_via, fi->rep, -1);
+                        }
+                        else if (fi->derive == _PyJIT_DERIVE_CODE) {
+                            r = _PyMethodJit_BeLoadFieldCached(
+                                be, fn, _PyJIT_FIELD_Function_code, fi->rep, -1);
                         }
                         else {
                             ic->m->failed = 1;

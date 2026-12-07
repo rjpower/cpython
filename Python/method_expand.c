@@ -1266,22 +1266,21 @@ wc_expand_take_range(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
 
 static void
 wc_fill_poly_recipe(WordCtx *wc, MJBlockEmit *be, int use_recipe, int ridx,
-                    _PyJitRef out_slot, const uint16_t *fids,
-                    const _PyJitRef *fvals, int nfields)
+                    _PyJitRef out_slot, const _PyJitRef *fvals, int nfields)
 {
     if (use_recipe) {
         MJRecipe *rec = &wc->recipes[ridx];
+        _PyMethodJit_PackAttrRecipeFields(rec->field, rec->cur_ref, rec->rep,
+                                          &rec->n, fvals, nfields);
         for (int fi = 0; fi < nfields; fi++) {
-            rec->field[fi] = fids[fi];
             rec->tpl_slot[fi] = -1;
-            rec->cur_ref[fi] = fvals[fi];
-            rec->rep[fi] = _PyJit_Fields[fids[fi]].rep;
         }
-        rec->n = nfields;
     }
     else {
         for (int fi = 0; fi < nfields; fi++) {
-            _PyMethodJit_BeInitField(be, out_slot, fids[fi], -1, fvals[fi]);
+            _PyMethodJit_BeInitField(be, out_slot,
+                                     _PyMethodJit_AttrRecipeFields[fi],
+                                     -1, fvals[fi]);
         }
     }
 }
@@ -1324,18 +1323,11 @@ be_expand_poly_shape(WordCtx *wc, MJBlockEmit *be, _PyJitRef o_ref,
     }
     _PyJitRef slot_off = _PyMethodJit_BeLoadU32At(
         be, row4_base, (int64_t)offsetof(_PyFbPoly, index));
-    static const uint16_t fids[5] = {
-        _PyJIT_FIELD_AttrRecipe_type_version,
-        _PyJIT_FIELD_AttrRecipe_aux,
-        _PyJIT_FIELD_AttrRecipe_offset,
-        _PyJIT_FIELD_AttrRecipe_read_kind,
-        _PyJIT_FIELD_AttrRecipe_values_layout,
-    };
     _PyJitRef fvals[5] = {
         ver, want_shape, slot_off, rk_want,
         _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1),
     };
-    wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fids, fvals, 5);
+    wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fvals, 5);
     return 0;
 #else
     (void)wc; (void)be; (void)o_ref; (void)tp; (void)ver;
@@ -1378,18 +1370,11 @@ be_expand_poly_instance(WordCtx *wc, MJBlockEmit *be,
         be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off4);
     _PyJitRef slot_off = _PyMethodJit_BeLoadU32At(
         be, row4_base, (int64_t)offsetof(_PyFbPoly, index));
-    static const uint16_t fids[5] = {
-        _PyJIT_FIELD_AttrRecipe_type_version,
-        _PyJIT_FIELD_AttrRecipe_aux,
-        _PyJIT_FIELD_AttrRecipe_offset,
-        _PyJIT_FIELD_AttrRecipe_read_kind,
-        _PyJIT_FIELD_AttrRecipe_values_layout,
-    };
     _PyJitRef fvals[5] = {
         ver, zero, slot_off, zero,
         _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1),
     };
-    wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fids, fvals, 5);
+    wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fvals, 5);
     return 0;
 }
 
@@ -1531,16 +1516,8 @@ wc_expand_poly_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 be, payload_base,
                 (int64_t)(offsetof(_PyFbPoly, payload) + offsetof(_PyFbPayload, class_value)),
                 _PyJIT_REP_WORD);
-            static const uint16_t fids[6] = {
-                _PyJIT_FIELD_AttrRecipe_type_version,
-                _PyJIT_FIELD_AttrRecipe_aux,
-                _PyJIT_FIELD_AttrRecipe_offset,
-                _PyJIT_FIELD_AttrRecipe_read_kind,
-                _PyJIT_FIELD_AttrRecipe_values_layout,
-                _PyJIT_FIELD_AttrRecipe_class_value,
-            };
             _PyJitRef fvals[6] = {ver, zero, zero, zero, vlayout, cval};
-            wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fids, fvals, 6);
+            wc_fill_poly_recipe(wc, be, use_recipe, ridx, out_slot, fvals, 6);
         }
     }
     if (inline_ok) {

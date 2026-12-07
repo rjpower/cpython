@@ -35,82 +35,17 @@ typedef enum {
     ATTR_KIND_LIMIT,
 } attr_kind;
 
-/* Kinds share an int with opcodes in the helpers that LOAD_ATTR and STORE_ATTR
- * have in common: they start above every opcode and arm handler. */
-#define ATTR_KIND_BASE 0x1000
-#define ATTR_KIND(K) (ATTR_KIND_BASE + (K))
-
 typedef struct {
-    int kind;           // the attr_kind the specializer found, or 0
+    attr_kind kind;     // the attr_kind the specializer found, or ATTR_NONE
 } attr_nomination;
 
-/* The classification under way on this thread.  Subinterpreters with
- * their own GIL classify concurrently, so it is per thread. */
-static _Py_thread_local attr_nomination *attr_collect;
-
-/* Report the access found for the site: the form of specialized_opcode
- * (which is a store opcode or an attr kind). */
 static inline void
-specialize_handler(_PyInstr *instr, int specialized_opcode, int handler)
+nominate_attr(attr_nomination *out, attr_kind kind)
 {
     assert(!PyErr_Occurred());
-    if (specialized_opcode >= ATTR_KIND_BASE) {
-        assert(attr_collect != NULL);
-        attr_collect->kind = handler - ATTR_KIND_BASE;
-        return;
-    }
-    _PyFbHeader *h = instr_fb(instr);
-    if (h != NULL) {
-        assert(!is_shared_entry(h));
-        int to = _PySpec_TowardGeneric(instr, h, handler);
-        if (to != handler) {
-            // The entry is megamorphic and its counter unreachable
-            set_opcode(instr, to);
-            return;
-        }
-        /* Update cooldown and record BEFORE set_opcode() so a forward
-         * FB_MONO -> FB_POLY transition updates h->state before
-         * _PyJit_MarkWordChanged() inspects h->state >= FB_POLY. */
-        set_counter(h, adaptive_counter_cooldown());
-        _PySpec_FbRecord(instr, h, handler);
-    }
-    if (!set_opcode(instr, handler)) {
-        FAMILY_STAT_INC(_PyIR_HandlerFamily[handler], failure);
-        SPECIALIZATION_FAIL(_PyIR_HandlerFamily[handler],
-                            SPEC_FAIL_OTHER);
-        return;
-    }
-    FAMILY_STAT_INC(_PyIR_HandlerFamily[handler], success);
-}
-
-static inline void
-specialize(_PyInstr *instr, int specialized_opcode)
-{
-    specialize_handler(instr, specialized_opcode, specialized_opcode);
-}
-
-static inline void
-unspecialize(_PyInstr *instr)
-{
-    assert(!PyErr_Occurred());
-    if (attr_collect != NULL) {
-        // The row reports the failure; the macro backs off
-        return;
-    }
-    FAMILY_STAT_INC(instr_family(instr), failure);
-    // For BINARY_OP, the handler of the operation
-    _PyInterpreterFrame *frame = current_frame();
-    int generic = _PyCode_InstrHandler(_PyFrame_GetCode(frame),
-                                       _PyFrame_InstrOffset(frame, instr));
-    if (!set_opcode(instr, generic)) {
-        SPECIALIZATION_FAIL(instr_family(instr), SPEC_FAIL_OTHER);
-        return;
-    }
-    _PyFbHeader *h = instr_fb(instr);
-    if (h != NULL) {
-        assert(!is_shared_entry(h));
-        set_counter(h, adaptive_counter_backoff(load_counter(h)));
-    }
+    assert(out != NULL);
+    assert(kind > ATTR_NONE && kind < ATTR_KIND_LIMIT);
+    out->kind = kind;
 }
 
 #ifdef Py_GIL_DISABLED
@@ -129,7 +64,8 @@ maybe_enable_deferred_ref_count(PyObject *op)
 
 
 static int
-specialize_module_load_attr_lock_held(PyDictObject *dict, _PyInstr *instr, PyObject *name)
+specialize_module_load_attr_lock_held(PyDictObject *dict, _PyInstr *instr,
+                                      PyObject *name, attr_nomination *out)
 {
     _PyFbAttr *fb = instr_entry(instr);
     if (dict->ma_keys->dk_kind != DICT_KEYS_UNICODE) {
@@ -156,7 +92,7 @@ specialize_module_load_attr_lock_held(PyDictObject *dict, _PyInstr *instr, PyObj
     }
     fb->dict_version = keys_version;
     fb->index = (uint32_t)index;
-    specialize(instr, ATTR_KIND(ATTR_MODULE));
+    nominate_attr(out, ATTR_MODULE);
     PyValue_XCLOSE(value);
     return 0;
 fail:
@@ -166,7 +102,7 @@ fail:
 
 static int
 specialize_module_load_attr(
-    PyObject *owner, _PyInstr *instr, PyObject *name)
+    PyObject *owner, _PyInstr *instr, PyObject *name, attr_nomination *out)
 {
     PyModuleObject *m = (PyModuleObject *)owner;
     assert((Py_TYPE(owner)->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0);
@@ -177,7 +113,7 @@ specialize_module_load_attr(
     }
     int result;
     Py_BEGIN_CRITICAL_SECTION(dict);
-    result = specialize_module_load_attr_lock_held(dict, instr, name);
+    result = specialize_module_load_attr_lock_held(dict, instr, name, out);
     Py_END_CRITICAL_SECTION();
     return result;
 }
@@ -365,11 +301,11 @@ fb_saw_other_shape(_PyInstr *instr, unsigned int tp_version, uint8_t shape)
 }
 
 /* Fill in the shape fields of FB for an access to slot INDEX of OWNER, and
- * return the shape opcode to use, or 0 if OWNER has no shape or, for a load,
- * lacks the slot.  A site that sees several shapes of one type, as with
+ * return the shape attr_kind to use, or ATTR_NONE if OWNER has no shape or, for
+ * a load, lacks the slot.  A site that sees several shapes of one type, as with
  * attributes that only some instances set, keeps to the instance value
  * handlers, which check presence instead of the shape. */
-static int
+static attr_kind
 specialize_shape_access(PyObject *owner, _PyInstr *instr, _PyFbAttr *fb,
                         PyTypeObject *type, unsigned int tp_version,
                         Py_ssize_t index, int family)
@@ -377,28 +313,28 @@ specialize_shape_access(PyObject *owner, _PyInstr *instr, _PyFbAttr *fb,
     PyDictValues *values = _PyObject_InlineValues(owner);
     uint8_t shape = values->shape;
     if (shape == _Py_SHAPE_NONE || fb_saw_other_shape(instr, tp_version, shape)) {
-        return 0;
+        return ATTR_NONE;
     }
-    int opcode;
+    attr_kind kind;
     if (_PyShape_HasSlot(type, shape, index)) {
-        opcode = ATTR_KIND(family == IR_FAMILY_GetAttr ? ATTR_SHAPE : ATTR_STORE_SHAPE);
+        kind = (family == IR_FAMILY_GetAttr) ? ATTR_SHAPE : ATTR_STORE_SHAPE;
         if (family == IR_FAMILY_GetAttr) {
             fb->read_kind = _Py_FB_READ_SHAPE;
         }
     }
     else if (family == IR_FAMILY_GetAttr) {
-        return 0;
+        return ATTR_NONE;
     }
     else {
         uint8_t shape_to = _PyShape_FindTransition(type, shape, index);
         if (shape_to == _Py_SHAPE_NONE) {
-            return 0;
+            return ATTR_NONE;
         }
         fb->shape_to = shape_to;
-        opcode = ATTR_KIND(ATTR_STORE_SHAPE_ADD);
+        kind = ATTR_STORE_SHAPE_ADD;
     }
     fb->shape = shape;
-    return opcode;
+    return kind;
 }
 #endif
 
@@ -406,7 +342,7 @@ static int
 specialize_dict_access_inline(
     PyObject *owner, _PyInstr *instr, PyTypeObject *type,
     PyObject *name, unsigned int tp_version,
-    int family, int values_op)
+    int family, attr_kind values_kind, attr_nomination *out)
 {
     _PyFbAttr *fb = instr_entry(instr);
     PyDictKeysObject *keys = ((PyHeapTypeObject *)type)->ht_cached_keys;
@@ -427,14 +363,14 @@ specialize_dict_access_inline(
     fb->offset = (uint32_t)(value_addr - (char *)owner);
     fb->type_version = tp_version;
 #ifdef Py_SHAPES
-    int shape_op = specialize_shape_access(owner, instr, fb, type, tp_version,
-                                           index, family);
-    if (shape_op != 0) {
-        specialize(instr, shape_op);
+    attr_kind shape_kind = specialize_shape_access(owner, instr, fb, type,
+                                                   tp_version, index, family);
+    if (shape_kind != ATTR_NONE) {
+        nominate_attr(out, shape_kind);
         return 1;
     }
 #endif
-    specialize(instr, values_op);
+    nominate_attr(out, values_kind);
     return 1;
 }
 
@@ -442,15 +378,15 @@ static int
 specialize_dict_access_hint(
     PyDictObject *dict, _PyInstr *instr, PyTypeObject *type,
     PyObject *name, unsigned int tp_version,
-    int family, int hint_op)
+    int family, attr_kind hint_kind, attr_nomination *out)
 {
     _PyFbAttr *fb = instr_entry(instr);
 
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(dict);
 
     // We found an instance with a __dict__.
-    // STORE_ATTR_WITH_HINT can write the values of a split table, such as a
-    // materialized dict that shares the inline values; ATTR_KIND(ATTR_WITH_HINT)
+    // ATTR_STORE_HINT can write the values of a split table, such as a
+    // materialized dict that shares the inline values; ATTR_WITH_HINT
     // reads combined tables only.
     if (family == IR_FAMILY_GetAttr && _PyDict_HasSplitTable(dict)) {
         SPECIALIZATION_FAIL(family, SPEC_FAIL_ATTR_SPLIT_DICT);
@@ -475,7 +411,7 @@ specialize_dict_access_hint(
     }
     fb->hint = (uint32_t)index;
     fb->type_version = tp_version;
-    specialize(instr, hint_op);
+    nominate_attr(out, hint_kind);
     return 1;
 }
 
@@ -484,7 +420,8 @@ static int
 specialize_dict_access(
     PyObject *owner, _PyInstr *instr, PyTypeObject *type,
     DescriptorClassification kind, PyObject *name, unsigned int tp_version,
-    int family, int values_op, int hint_op)
+    int family, attr_kind values_kind, attr_kind hint_kind,
+    attr_nomination *out)
 {
     assert(kind == NON_OVERRIDING || kind == NON_DESCRIPTOR || kind == ABSENT ||
         kind == BUILTIN_CLASSMETHOD || kind == PYTHON_CLASSMETHOD ||
@@ -505,7 +442,8 @@ specialize_dict_access(
         // read them directly. Stores must go through the dict.
         if (dict == NULL || family == IR_FAMILY_GetAttr) {
             res = specialize_dict_access_inline(owner, instr, type, name,
-                                                tp_version, family, values_op);
+                                                tp_version, family,
+                                                values_kind, out);
         }
         else {
             // lost race and dict was created, fail specialization
@@ -525,7 +463,7 @@ specialize_dict_access(
         Py_BEGIN_CRITICAL_SECTION(dict);
         // materialized managed dict
         res = specialize_dict_access_hint(dict, instr, type, name,
-                                          tp_version, family, hint_op);
+                                          tp_version, family, hint_kind, out);
         Py_END_CRITICAL_SECTION();
         return res;
     }
@@ -536,9 +474,11 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
                               PyObject *name, PyValueBorrow descriptor,
                               unsigned int tp_version,
                               DescriptorClassification kind, bool is_method,
-                              uint32_t shared_keys_version);
-static int specialize_class_load_attr(PyObject* owner, _PyInstr *instr, PyObject* name,
-                                      bool method);
+                              uint32_t shared_keys_version,
+                              attr_nomination *out);
+static int specialize_class_load_attr(PyObject *owner, _PyInstr *instr,
+                                      PyObject *name, bool method,
+                                      attr_nomination *out);
 
 /* Returns true if instances of obj's class are
  * likely to have `name` in their __dict__.
@@ -577,13 +517,13 @@ instance_has_key(PyObject *obj, PyObject *name, uint32_t *shared_keys_version)
     return result;
 }
 
-/* ATTR_KIND(ATTR_GETSET): the descriptor is a getset with a value getter, which
+/* ATTR_GETSET: the descriptor is a getset with a value getter, which
  * the handler calls directly. The type version guard proves that the lookup
  * still finds this descriptor, and that the owner is an instance of the type
  * it applies to, which is checked here. */
 static bool
 specialize_value_getset(PyObject *owner, _PyInstr *instr, PyObject *descr,
-                        unsigned int tp_version)
+                        unsigned int tp_version, attr_nomination *out)
 {
     if (descr == NULL || !Py_IS_TYPE(descr, &PyGetSetDescr_Type)) {
         return false;
@@ -601,14 +541,132 @@ specialize_value_getset(PyObject *owner, _PyInstr *instr, PyObject *descr,
     _PyFbAttr *fb = instr_entry(instr);
     fb->type_version = tp_version;
     fb->class_value = _PyValueGuarded_FromBorrow(PyValue_FromObjectBorrow(descr));
-    specialize(instr, ATTR_KIND(ATTR_GETSET));
+    nominate_attr(out, ATTR_GETSET);
     return true;
 }
 
 static int
-do_specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* name,
+specialize_property_load(_PyFbAttr *fb, PyObject *descr, unsigned int tp_version,
+                         bool method, attr_nomination *out)
+{
+    assert(Py_TYPE(descr) == &PyProperty_Type);
+    PyValue fget = ((_PyPropertyObject *)descr)->prop_get;
+    if (PyValue_IsNull(fget) || !PyValue_IsObject(fget)) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_EXPECTED_ERROR);
+        return -1;
+    }
+    PyObject *fget_obj = PyValue_AsKnownObjectBorrow(fget);
+    if (!Py_IS_TYPE(fget_obj, &PyFunction_Type)) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_PROPERTY_NOT_PY_FUNCTION);
+        return -1;
+    }
+    if (!_PySpec_FunctionCheckArgs(fget_obj, 1, IR_FAMILY_GetAttr)) {
+        return -1;
+    }
+    if (method) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_METHOD);
+        return -1;
+    }
+    /* Don't specialize if PEP 523 is active */
+    if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
+        return -1;
+    }
+#ifdef Py_GIL_DISABLED
+    if (!_PyObject_HasDeferredRefcount(fget_obj)) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_DESCR_NOT_DEFERRED);
+        return -1;
+    }
+#endif
+    uint32_t func_version = _PySpec_FunctionGetVersion(fget_obj, IR_FAMILY_GetAttr);
+    if (func_version == 0) {
+        return -1;
+    }
+    fb->type_version = tp_version;
+    fb->func_version = func_version;
+    fb->class_value = _PyValueGuarded_FromBorrow(PyValue_FromObjectBorrow(fget_obj));
+    nominate_attr(out, ATTR_PROPERTY);
+    return 0;
+}
+
+static int
+specialize_slot_load(PyObject *owner, _PyFbAttr *fb, PyObject *descr,
+                     DescriptorClassification kind, unsigned int tp_version,
+                     attr_nomination *out)
+{
+    PyMemberDescrObject *member = (PyMemberDescrObject *)descr;
+    struct PyMemberDef *dmem = member->d_member;
+    Py_ssize_t offset = dmem->offset;
+    if (!PyObject_TypeCheck(owner, member->d_common.d_type)) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_EXPECTED_ERROR);
+        return -1;
+    }
+    if (dmem->flags & _Py_AFTER_ITEMS) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_SLOT_AFTER_ITEMS);
+        return -1;
+    }
+    if (dmem->flags & Py_AUDIT_READ) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_AUDITED_SLOT);
+        return -1;
+    }
+    if (offset != (uint32_t)offset) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OUT_OF_RANGE);
+        return -1;
+    }
+    assert(offset > 0);
+    fb->index = (uint32_t)offset;
+    fb->type_version = tp_version;
+    if (kind == OBJECT_SLOT) {
+        assert(dmem->type == _Py_T_VALUE_EX);
+        nominate_attr(out, ATTR_SLOT);
+    }
+    else {
+        assert(dmem->type == _Py_T_OBJECT);
+        nominate_attr(out, ATTR_SLOT_POINTER);
+    }
+    return 0;
+}
+
+static int
+specialize_getattribute_load(_PyFbAttr *fb, PyObject *descr,
+                             unsigned int tp_version, bool method,
+                             attr_nomination *out)
+{
+    assert(Py_IS_TYPE(descr, &PyFunction_Type));
+    if (!_PySpec_FunctionCheckArgs(descr, 2, IR_FAMILY_GetAttr)) {
+        return -1;
+    }
+    if (method) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_METHOD);
+        return -1;
+    }
+    uint32_t version = _PySpec_FunctionGetVersion(descr, IR_FAMILY_GetAttr);
+    if (version == 0) {
+        return -1;
+    }
+    /* Don't specialize if PEP 523 is active */
+    if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
+        return -1;
+    }
+#ifdef Py_GIL_DISABLED
+    if (!_PyObject_HasDeferredRefcount(descr)) {
+        SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_DESCR_NOT_DEFERRED);
+        return -1;
+    }
+#endif
+    fb->func_version = version;
+    fb->class_value = _PyValueGuarded_FromBorrow(PyValue_FromObjectBorrow(descr));
+    fb->type_version = tp_version;
+    nominate_attr(out, ATTR_GETATTRIBUTE_OVERRIDDEN);
+    return 0;
+}
+
+static int
+do_specialize_instance_load_attr(PyObject *owner, _PyInstr *instr, PyObject *name,
                                  bool method, bool shadowed, uint32_t shared_keys_version,
-                                 DescriptorClassification kind, PyValue descriptor, unsigned int tp_version)
+                                 DescriptorClassification kind, PyValue descriptor,
+                                 unsigned int tp_version, attr_nomination *out)
 {
     PyObject *descr = PyValue_IsObject(descriptor) ? PyValue_AsKnownObjectBorrow(descriptor) : NULL;
     _PyFbAttr *fb = instr_entry(instr);
@@ -617,114 +675,35 @@ do_specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* nam
         SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OUT_OF_VERSIONS);
         return -1;
     }
-    switch(kind) {
+    switch (kind) {
         case OVERRIDING:
-            if (specialize_value_getset(owner, instr, descr, tp_version)) {
+            if (specialize_value_getset(owner, instr, descr, tp_version, out)) {
                 return 0;
             }
             SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_OVERRIDING_DESCRIPTOR);
             return -1;
         case METHOD:
-        {
             if (shadowed) {
                 goto try_instance;
             }
             if (method) {
-                if (specialize_attr_loadclassattr(owner, instr, name,
-                                                  PyValue_Borrow(descriptor),
-                                                  tp_version, kind, true,
-                                                  shared_keys_version)) {
-                    return 0;
-                }
-                else {
-                    return -1;
-                }
+                return specialize_attr_loadclassattr(
+                    owner, instr, name, PyValue_Borrow(descriptor),
+                    tp_version, kind, true, shared_keys_version, out) ? 0 : -1;
             }
             SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_METHOD);
             return -1;
-        }
         case PROPERTY:
-        {
-            assert(Py_TYPE(descr) == &PyProperty_Type);
-            PyValue fget = ((_PyPropertyObject *)descr)->prop_get;
-            if (PyValue_IsNull(fget) || !PyValue_IsObject(fget)) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_EXPECTED_ERROR);
-                return -1;
-            }
-            PyObject *fget_obj = PyValue_AsKnownObjectBorrow(fget);
-            if (!Py_IS_TYPE(fget_obj, &PyFunction_Type)) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_PROPERTY_NOT_PY_FUNCTION);
-                return -1;
-            }
-            if (!_PySpec_FunctionCheckArgs(fget_obj, 1, IR_FAMILY_GetAttr)) {
-                return -1;
-            }
-            if (method) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_METHOD);
-                return -1;
-            }
-            /* Don't specialize if PEP 523 is active */
-            if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
-                return -1;
-            }
-            #ifdef Py_GIL_DISABLED
-            if (!_PyObject_HasDeferredRefcount(fget_obj)) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_DESCR_NOT_DEFERRED);
-                return -1;
-            }
-            #endif
-            uint32_t func_version = _PySpec_FunctionGetVersion(fget_obj, IR_FAMILY_GetAttr);
-            if (func_version == 0) {
-                return -1;
-            }
-            fb->type_version = tp_version;
-            fb->func_version = func_version;
-            fb->class_value = _PyValueGuarded_FromBorrow(PyValue_FromObjectBorrow(fget_obj));
-            specialize(instr, ATTR_KIND(ATTR_PROPERTY));
-            return 0;
-        }
+            return specialize_property_load(fb, descr, tp_version, method, out);
         case OBJECT_SLOT:
         case POINTER_SLOT:
-        {
-            PyMemberDescrObject *member = (PyMemberDescrObject *)descr;
-            struct PyMemberDef *dmem = member->d_member;
-            Py_ssize_t offset = dmem->offset;
-            if (!PyObject_TypeCheck(owner, member->d_common.d_type)) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_EXPECTED_ERROR);
-                return -1;
-            }
-            if (dmem->flags & _Py_AFTER_ITEMS) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_SLOT_AFTER_ITEMS);
-                return -1;
-            }
-            if (dmem->flags & Py_AUDIT_READ) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_AUDITED_SLOT);
-                return -1;
-            }
-            if (offset != (uint32_t)offset) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OUT_OF_RANGE);
-                return -1;
-            }
-            assert(offset > 0);
-            fb->index = (uint32_t)offset;
-            fb->type_version = tp_version;
-            if (kind == OBJECT_SLOT) {
-                assert(dmem->type == _Py_T_VALUE_EX);
-                specialize(instr, ATTR_KIND(ATTR_SLOT));
-            }
-            else {
-                assert(dmem->type == _Py_T_OBJECT);
-                specialize(instr, ATTR_KIND(ATTR_SLOT_POINTER));
-            }
-            return 0;
-        }
+            return specialize_slot_load(owner, fb, descr, kind, tp_version, out);
         case DUNDER_CLASS:
             /* ob_type is a PyObject * field of every object: the same read,
              * found by the type's version, which fixes the owner's type. */
             fb->index = (uint32_t)offsetof(PyObject, ob_type);
             fb->type_version = tp_version;
-            specialize(instr, ATTR_KIND(ATTR_SLOT_POINTER));
+            nominate_attr(out, ATTR_SLOT_POINTER);
             return 0;
         case OTHER_SLOT:
             SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_NON_OBJECT_SLOT);
@@ -736,36 +715,7 @@ do_specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* nam
             SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OVERRIDDEN);
             return -1;
         case GETATTRIBUTE_IS_PYTHON_FUNCTION:
-        {
-            assert(Py_IS_TYPE(descr, &PyFunction_Type));
-            if (!_PySpec_FunctionCheckArgs(descr, 2, IR_FAMILY_GetAttr)) {
-                return -1;
-            }
-            if (method) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_METHOD);
-                return -1;
-            }
-            uint32_t version = _PySpec_FunctionGetVersion(descr, IR_FAMILY_GetAttr);
-            if (version == 0) {
-                return -1;
-            }
-            /* Don't specialize if PEP 523 is active */
-            if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
-                return -1;
-            }
-            #ifdef Py_GIL_DISABLED
-            if (!_PyObject_HasDeferredRefcount(descr)) {
-                SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_DESCR_NOT_DEFERRED);
-                return -1;
-            }
-            #endif
-            fb->func_version = version;
-            fb->class_value = _PyValueGuarded_FromBorrow(PyValue_FromObjectBorrow(descr));
-            fb->type_version = tp_version;
-            specialize(instr, ATTR_KIND(ATTR_GETATTRIBUTE_OVERRIDDEN));
-            return 0;
-        }
+            return specialize_getattribute_load(fb, descr, tp_version, method, out);
         case BUILTIN_CLASSMETHOD:
         case PYTHON_CLASSMETHOD:
         case NON_OVERRIDING:
@@ -778,13 +728,12 @@ do_specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* nam
             if (shadowed) {
                 goto try_instance;
             }
-            if (!method) {
-                if (specialize_attr_loadclassattr(owner, instr, name,
-                                                  PyValue_Borrow(descriptor),
-                                                  tp_version, kind, false,
-                                                  shared_keys_version)) {
-                    return 0;
-                }
+            if (!method &&
+                specialize_attr_loadclassattr(owner, instr, name,
+                                              PyValue_Borrow(descriptor),
+                                              tp_version, kind, false,
+                                              shared_keys_version, out)) {
+                return 0;
             }
             return -1;
         case ABSENT:
@@ -797,7 +746,8 @@ do_specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* nam
     Py_UNREACHABLE();
 try_instance:
     if (specialize_dict_access(owner, instr, type, kind, name, tp_version,
-                               IR_FAMILY_GetAttr, ATTR_KIND(ATTR_INSTANCE_VALUE), ATTR_KIND(ATTR_WITH_HINT)))
+                               IR_FAMILY_GetAttr, ATTR_INSTANCE_VALUE,
+                               ATTR_WITH_HINT, out))
     {
         return 0;
     }
@@ -805,8 +755,8 @@ try_instance:
 }
 
 static int
-specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* name,
-                              bool method)
+specialize_instance_load_attr(PyObject *owner, _PyInstr *instr, PyObject *name,
+                              bool method, attr_nomination *out)
 {
     // 0 is not a valid version
     PyValue descr = PyValue_NULL;
@@ -818,21 +768,22 @@ specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* name,
     DescriptorClassification kind = analyze_descriptor_load(type, name, &descr, &tp_version);
     uint32_t shared_keys_version = 0;
     bool shadowed = instance_has_key(owner, name, &shared_keys_version);
-    int result = do_specialize_instance_load_attr(owner, instr, name, method, shadowed, shared_keys_version, kind, descr, tp_version);
+    int result = do_specialize_instance_load_attr(
+        owner, instr, name, method, shadowed, shared_keys_version,
+        kind, descr, tp_version, out);
     PyValue_XCLOSE(descr);
     return result;
 }
 
 /* Specialize the site of a GetAttr (method false) or GetMethod (true) word for
- * the attribute name of owner_st, reporting the kind found in attr_collect. */
+ * the attribute name of owner_st, reporting the kind found in *out. */
 static void
 attr_specialize(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name,
-                bool method)
+                bool method, attr_nomination *out)
 {
     assert(ENABLE_SPECIALIZATION);
     if (!PyValue_IsObject(owner_st)) {
         SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
-        unspecialize(instr);
         return;
     }
     PyObject *owner = PyValue_AsKnownObjectBorrow(owner_st);
@@ -842,52 +793,44 @@ attr_specialize(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name,
     int eligible = _PyType_TryLookupValueNoAlloc(type, name, &proof, &version);
     PyValue_XCLOSE(proof);
     if (eligible != 1) {
-        unspecialize(instr);
         return;
     }
     if (PyType_Check(owner)) {
         eligible = _PyType_TryLookupValueNoAlloc((PyTypeObject *)owner, name, &proof, &version);
         PyValue_XCLOSE(proof);
         if (eligible != 1) {
-            unspecialize(instr);
             return;
         }
     }
     _PySpec_FbBegin(instr);
-    bool fail;
     if (!_PyType_IsReady(type)) {
         // We *might* not really need this check, but we inherited it from
         // PyObject_GenericGetAttr and friends... and this way we still do the
         // right thing if someone forgets to call PyType_Ready(type):
         SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
-        fail = true;
     }
     else if (PyModule_CheckExact(owner)) {
-        fail = specialize_module_load_attr(owner, instr, name);
+        (void)specialize_module_load_attr(owner, instr, name, out);
     }
     else if (PyType_Check(owner)) {
-        fail = specialize_class_load_attr(owner, instr, name, method);
+        (void)specialize_class_load_attr(owner, instr, name, method, out);
     }
     else {
-        fail = specialize_instance_load_attr(owner, instr, name, method);
-    }
-
-    if (fail) {
-        unspecialize(instr);
+        (void)specialize_instance_load_attr(owner, instr, name, method, out);
     }
 }
 
 /* Specialize the site of an AttrWrite word for the attribute name of
- * owner_st, reporting the kind found in attr_collect. */
+ * owner_st, reporting the kind found in *out. */
 static void
-attr_specialize_store(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name)
+attr_specialize_store(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name,
+                      attr_nomination *out)
 {
     assert(ENABLE_SPECIALIZATION);
     PyValue descr = PyValue_NULL;
     _PyFbAttr *fb = NULL;
     if (!PyValue_IsObject(owner_st)) {
         SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_OTHER);
-        unspecialize(instr);
         return;
     }
     PyObject *owner = PyValue_AsKnownObjectBorrow(owner_st);
@@ -897,7 +840,6 @@ attr_specialize_store(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name)
     int eligible = _PyType_TryLookupValueNoAlloc(type, name, &proof, &version);
     PyValue_XCLOSE(proof);
     if (eligible != 1) {
-        unspecialize(instr);
         return;
     }
     fb = (_PyFbAttr *)_PySpec_FbBegin(instr);
@@ -906,29 +848,29 @@ attr_specialize_store(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name)
         // PyObject_GenericSetAttr and friends... and this way we still do the
         // right thing if someone forgets to call PyType_Ready(type):
         SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_OTHER);
-        goto fail;
+        goto done;
     }
     if (PyModule_CheckExact(owner)) {
         SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_OVERRIDDEN);
-        goto fail;
+        goto done;
     }
     unsigned int tp_version = 0;
     DescriptorClassification kind = analyze_descriptor_store(type, name, &descr, &tp_version);
     if (tp_version == 0) {
-        goto fail;
+        goto done;
     }
     PyObject *descr_o = PyValue_IsObject(descr) ? PyValue_AsKnownObjectBorrow(descr) : NULL;
     assert(!PyValue_IsNull(descr) || kind == ABSENT || kind == GETSET_OVERRIDDEN);
-    switch(kind) {
+    switch (kind) {
         case OVERRIDING:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_OVERRIDING_DESCRIPTOR);
-            goto fail;
+            goto done;
         case METHOD:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_METHOD);
-            goto fail;
+            goto done;
         case PROPERTY:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_PROPERTY);
-            goto fail;
+            goto done;
         case OBJECT_SLOT:
         {
             PyMemberDescrObject *member = (PyMemberDescrObject *)descr_o;
@@ -936,66 +878,60 @@ attr_specialize_store(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name)
             Py_ssize_t offset = dmem->offset;
             if (!PyObject_TypeCheck(owner, member->d_common.d_type)) {
                 SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_EXPECTED_ERROR);
-                goto fail;
+                goto done;
             }
             if (dmem->flags & _Py_AFTER_ITEMS) {
                 SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_SLOT_AFTER_ITEMS);
-                goto fail;
+                goto done;
             }
             if (dmem->flags & Py_READONLY) {
                 SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_READ_ONLY);
-                goto fail;
+                goto done;
             }
             if (offset != (uint32_t)offset) {
                 SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_OUT_OF_RANGE);
-                goto fail;
+                goto done;
             }
             assert(dmem->type == _Py_T_VALUE_EX);
             assert(offset > 0);
             fb->index = (uint32_t)offset;
             fb->type_version = tp_version;
-            specialize(instr, ATTR_KIND(ATTR_STORE_SLOT));
-            goto success;
+            nominate_attr(out, ATTR_STORE_SLOT);
+            goto done;
         }
         case DUNDER_CLASS:
         case POINTER_SLOT:
         case OTHER_SLOT:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_NON_OBJECT_SLOT);
-            goto fail;
+            goto done;
         case MUTABLE:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_MUTABLE_CLASS);
-            goto fail;
+            goto done;
         case GETATTRIBUTE_IS_PYTHON_FUNCTION:
         case GETSET_OVERRIDDEN:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_OVERRIDDEN);
-            goto fail;
+            goto done;
         case BUILTIN_CLASSMETHOD:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_BUILTIN_CLASS_METHOD_OBJ);
-            goto fail;
+            goto done;
         case PYTHON_CLASSMETHOD:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_CLASS_METHOD_OBJ);
-            goto fail;
+            goto done;
         case NON_OVERRIDING:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_CLASS_ATTR_DESCRIPTOR);
-            goto fail;
+            goto done;
         case INLINE_VALUE:
         case NON_DESCRIPTOR:
             SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_ATTR_CLASS_ATTR_SIMPLE);
-            goto fail;
+            goto done;
         case ABSENT:
-            if (specialize_dict_access(owner, instr, type, kind, name, tp_version,
-                                       IR_FAMILY_AttrWrite, ATTR_KIND(ATTR_STORE_INSTANCE_VALUE),
-                                       ATTR_KIND(ATTR_STORE_HINT))) {
-                goto success;
-            }
+            (void)specialize_dict_access(owner, instr, type, kind, name, tp_version,
+                                         IR_FAMILY_AttrWrite, ATTR_STORE_INSTANCE_VALUE,
+                                         ATTR_STORE_HINT, out);
+            break;
     }
-fail:
+done:
     PyValue_XCLOSE(descr);
-    unspecialize(instr);
-    return;
-success:
-    PyValue_XCLOSE(descr);
-    return;
 }
 
 /* Each LOAD_ATTR handler the specializer can nominate, the arm of the
@@ -1126,20 +1062,18 @@ static int
 attr_classify(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
               PyObject *name, attr_family family, _PyAttrRecipe *recipe)
 {
-    assert(attr_collect == NULL);
-    attr_nomination nominated = {0};
+    attr_nomination nominated = {ATTR_NONE};
     /* The attribute specializer writes its findings into the entry as it
      * goes, and an arm reads the entry.  A classification that installs
      * nothing must leave the entry as the site's arm expects it. */
     _PyFbAttr before = *fb;
-    attr_collect = &nominated;
     if (family == ATTR_FAMILY_SETATTR) {
-        attr_specialize_store(owner, site, name);
+        attr_specialize_store(owner, site, name, &nominated);
     }
     else {
-        attr_specialize(owner, site, name, family == ATTR_FAMILY_GETMETHOD);
+        attr_specialize(owner, site, name, family == ATTR_FAMILY_GETMETHOD,
+                        &nominated);
     }
-    attr_collect = NULL;
     // The last case of each row is "none"
     int none = family == ATTR_FAMILY_GETATTR ? 12 : 5;
     const attr_arm *chosen = attr_arm_of(nominated.kind, family);
@@ -1277,7 +1211,7 @@ load_attr_fail_kind(DescriptorClassification kind)
 
 static int
 specialize_class_load_attr(PyObject *owner, _PyInstr *instr,
-                             PyObject *name, bool method)
+                           PyObject *name, bool method, attr_nomination *out)
 {
     assert(PyType_Check(owner));
     PyTypeObject *cls = (PyTypeObject *)owner;
@@ -1325,8 +1259,8 @@ specialize_class_load_attr(PyObject *owner, _PyInstr *instr,
             return -1;
         }
     }
-    int opcode = metaclass_check ? ATTR_KIND(ATTR_CLASS_WITH_METACLASS_CHECK)
-                                    : ATTR_KIND(ATTR_CLASS);
+    attr_kind nominated_kind = metaclass_check ? ATTR_CLASS_WITH_METACLASS_CHECK
+                                               : ATTR_CLASS;
     switch (kind) {
         case MUTABLE:
             // special case for enums which has Py_TYPE(descr) == cls
@@ -1369,7 +1303,7 @@ specialize_class_load_attr(PyObject *owner, _PyInstr *instr,
                 PyValue_XCLOSE(descriptor);
                 return -1;
             }
-            opcode = ATTR_KIND(ATTR_CLASSMETHOD);
+            nominated_kind = ATTR_CLASSMETHOD;
             break;
 #endif
         }
@@ -1389,7 +1323,7 @@ specialize_class_load_attr(PyObject *owner, _PyInstr *instr,
     if (metaclass_check) {
         fb->type_version = meta_version;
     }
-    specialize(instr, opcode);
+    nominate_attr(out, nominated_kind);
     PyValue_XCLOSE(descriptor);
     return 0;
 }
@@ -1402,7 +1336,8 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
                               PyObject *name, PyValueBorrow descriptor,
                               unsigned int tp_version,
                               DescriptorClassification kind, bool is_method,
-                              uint32_t shared_keys_version)
+                              uint32_t shared_keys_version,
+                              attr_nomination *out)
 {
     _PyFbAttr *fb = instr_entry(instr);
     PyTypeObject *owner_cls = Py_TYPE(owner);
@@ -1419,7 +1354,7 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
     }
     #endif
 
-    int opcode;
+    attr_kind nominated_kind;
     unsigned long tp_flags = PyType_GetFlags(owner_cls);
     if (tp_flags & Py_TPFLAGS_INLINE_VALUES) {
         #ifndef Py_GIL_DISABLED
@@ -1430,7 +1365,8 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
             SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OUT_OF_VERSIONS);
             return 0;
         }
-        opcode = is_method ? ATTR_KIND(ATTR_METHOD_WITH_VALUES) : ATTR_KIND(ATTR_NONDESCRIPTOR_WITH_VALUES);
+        nominated_kind = is_method ? ATTR_METHOD_WITH_VALUES
+                                   : ATTR_NONDESCRIPTOR_WITH_VALUES;
     }
     else {
         Py_ssize_t dictoffset;
@@ -1445,7 +1381,8 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
             }
         }
         if (dictoffset == 0) {
-            opcode = is_method ? ATTR_KIND(ATTR_METHOD_NO_DICT) : ATTR_KIND(ATTR_NONDESCRIPTOR_NO_DICT);
+            nominated_kind = is_method ? ATTR_METHOD_NO_DICT
+                                       : ATTR_NONDESCRIPTOR_NO_DICT;
         }
         else if (is_method) {
             PyObject **addr = (PyObject **)((char *)owner + dictoffset);
@@ -1456,9 +1393,9 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
             }
             /* Feedback fields are unsigned, so we offset the dictoffset by
              * MANAGED_DICT_OFFSET.
-             * We do the reverse offset in ATTR_KIND(ATTR_METHOD_LAZY_DICT) */
+             * We do the reverse offset in ATTR_METHOD_LAZY_DICT. */
             fb->dictoffset = (uint32_t)(dictoffset - MANAGED_DICT_OFFSET);
-            opcode = ATTR_KIND(ATTR_METHOD_LAZY_DICT);
+            nominated_kind = ATTR_METHOD_LAZY_DICT;
         }
         else {
             SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_ATTR_CLASS_ATTR_SIMPLE);
@@ -1471,7 +1408,7 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
      * A hit must acquire its result before receiver retirement can reenter. */
     fb->type_version = tp_version;
     fb->class_value = _PyValueGuarded_FromBorrow(descriptor);
-    specialize(instr, opcode);
+    nominate_attr(out, nominated_kind);
     return 1;
 }
 

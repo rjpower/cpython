@@ -192,6 +192,9 @@ extend_term_uses(_PyJitCodegen *c, const MJBlock *b, const MJCarry *carries,
             extend_use(c, nins, b->helper_first);
             extend_use(c, nins, b->helper_count);
             break;
+        case MJ_TERM_ALLOC_INIT:
+            extend_use(c, nins, b->helper_child);
+            break;
         case MJ_TERM_EXIT_DISPATCH:
             extend_use(c, nins, b->disp_frame);
             extend_use(c, nins, b->disp_pc);
@@ -646,6 +649,7 @@ mj_block_succs(const MJBlock *b, int32_t out[MJ_MAX_CASES], int *nout)
             }
             break;
         case MJ_TERM_BRANCH:
+        case MJ_TERM_ALLOC_INIT:
             if (b->succ[0] >= 0) {
                 out[n++] = b->succ[0];
             }
@@ -725,6 +729,7 @@ mj_thread_empty_jumps(MJMethod *m)
                 b->succ[0] = mj_resolve_empty(m, b->succ[0]);
                 break;
             case MJ_TERM_BRANCH:
+            case MJ_TERM_ALLOC_INIT:
                 b->succ[0] = mj_resolve_empty(m, b->succ[0]);
                 b->succ[1] = mj_resolve_empty(m, b->succ[1]);
                 break;
@@ -838,6 +843,7 @@ mj_dedup_empty_exits(MJMethod *m)
                 if (b->succ[0] >= 0) b->succ[0] = remap[b->succ[0]];
                 break;
             case MJ_TERM_BRANCH:
+            case MJ_TERM_ALLOC_INIT:
                 if (b->succ[0] >= 0) b->succ[0] = remap[b->succ[0]];
                 if (b->succ[1] >= 0) b->succ[1] = remap[b->succ[1]];
                 break;
@@ -1042,6 +1048,26 @@ mj_compute_tpl_liveness(const MJMethod *m, const uint8_t *reachable,
                         edge_live &= ~(1ULL << b->second_slot[ci]);
                     }
                     live |= edge_live;
+                }
+            }
+            else if (b->term == MJ_TERM_ALLOC_INIT) {
+                if (b->succ[0] >= 0) {
+                    uint64_t edge_live = tpl_live_in[b->succ[0]];
+                    if (b->payload_slot[0] >= 0 && b->payload_slot[0] < 64) {
+                        edge_live &= ~(1ULL << b->payload_slot[0]);
+                    }
+                    live |= edge_live;
+                }
+                if (b->succ[1] >= 0) {
+                    live |= tpl_live_in[b->succ[1]];
+                }
+            }
+            else if (b->term == MJ_TERM_MATERIALIZE) {
+                for (uint16_t k = 0; k < b->mat->tpl_count; k++) {
+                    uint16_t sl = (uint16_t)(b->mat->tpl_base + k);
+                    if (sl < 64) {
+                        live |= (1ULL << sl);
+                    }
                 }
             }
             else {
@@ -1579,7 +1605,8 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                         nxt = cb->succ[1];
                     }
                 }
-                else if (cb->term == MJ_TERM_CASES && cb->ncases > 0 &&
+                else if ((cb->term == MJ_TERM_CASES && cb->ncases > 0 ||
+                          cb->term == MJ_TERM_ALLOC_INIT) &&
                          cb->succ[0] >= 0 && !m->blocks[cb->succ[0]].is_cold && !placed[cb->succ[0]]) {
                     nxt = cb->succ[0];
                 }
@@ -2055,7 +2082,8 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
                 }
             }
         }
-        if (b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_SPEND_ARGS) {
+        if (b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_SPEND_ARGS ||
+            b->term == MJ_TERM_ALLOC_INIT || b->term == MJ_TERM_MATERIALIZE) {
             has_any_call = 1;
         }
         if (b->term == MJ_TERM_CASES) {

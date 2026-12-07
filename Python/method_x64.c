@@ -46,6 +46,15 @@ static const _PyTraceCSig SPEND_ARGS_SIG = {
     3, 0, {{0}},
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}
 };
+static const _PyTraceCSig ALLOC_INIT_SIG = {
+    4, 1, {_PyTRACE_CS_PTR},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
+};
+static const _PyTraceCSig MATERIALIZE_SIG = {
+    6, 1, {_PyTRACE_CS_PTR},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
+     _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}
+};
 
 uint32_t
 _PyMethodTarget_MinHelperOutBytes(void)
@@ -53,10 +62,15 @@ _PyMethodTarget_MinHelperOutBytes(void)
     uint32_t drain_out = _PyJitCodegen_SigOutBytes(&DRAIN_SIG);
     uint32_t take_out = _PyJitCodegen_SigOutBytes(&TAKE_ARGS_SIG);
     uint32_t spend_out = _PyJitCodegen_SigOutBytes(&SPEND_ARGS_SIG);
-    if (drain_out == UINT32_MAX || take_out == UINT32_MAX || spend_out == UINT32_MAX) {
+    uint32_t alloc_out = _PyJitCodegen_SigOutBytes(&ALLOC_INIT_SIG);
+    uint32_t mat_out = _PyJitCodegen_SigOutBytes(&MATERIALIZE_SIG);
+    if (drain_out == UINT32_MAX || take_out == UINT32_MAX ||
+        spend_out == UINT32_MAX || alloc_out == UINT32_MAX ||
+        mat_out == UINT32_MAX) {
         return UINT32_MAX;
     }
-    return Py_MAX(drain_out, Py_MAX(take_out, spend_out));
+    uint32_t m1 = Py_MAX(drain_out, Py_MAX(take_out, spend_out));
+    return Py_MAX(m1, Py_MAX(alloc_out, mat_out));
 }
 
 int
@@ -767,6 +781,68 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             if (b->succ[0] != next_bid) {
                 x64_jmp(&c->a, m->blocks[b->succ[0]].label);
             }
+            break;
+        }
+        case MJ_TERM_ALLOC_INIT: {
+            _PyTraceCallArg args[4] = {
+                value_arg(gpr_loc(MJ_PIN_TSTATE)),
+                value_arg(gpr_loc(MJ_PIN_FRAME)),
+                {_PyTRACE_SRC_VALUE, c->loc[b->helper_child], 0},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->helper_word]},
+            };
+            _PyTraceCallLayout layout;
+            (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_AllocInit,
+                                       &ALLOC_INIT_SIG, args, NULL, &layout);
+            x64_test_rr(&c->a, RAX, RAX);
+            x64_jcc(&c->a, CC_E, m->blocks[b->succ[1]].label);
+            _PyMethodTarget_StoreTplSlot(c, b->payload_slot[0], gpr_loc(RAX),
+                                         _PyTRACE_GPR, 8, 0, 0);
+            if (b->succ[0] != next_bid) {
+                x64_jmp(&c->a, m->blocks[b->succ[0]].label);
+            }
+            break;
+        }
+        case MJ_TERM_MATERIALIZE: {
+            const MJMatDesc *md = b->mat;
+            uint64_t packed_meta =
+                ((uint64_t)(md->call_w & 0xFFFFFu)) |
+                ((uint64_t)(md->ret_w & 0xFFFFFu) << 20) |
+                ((uint64_t)md->return_slot << 40) |
+                ((uint64_t)md->flags << 56);
+            uint64_t packed_resume =
+                ((uint64_t)md->resume_cw) |
+                ((uint64_t)md->raise_entry << 32);
+            _PyTraceCallArg args[6] = {
+                value_arg(gpr_loc(MJ_PIN_TSTATE)),
+                value_arg(gpr_loc(MJ_PIN_FRAME)),
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)md->callee_exec},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)packed_meta},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)packed_resume},
+                {_PyTRACE_SRC_STACK_ADDR, {0},
+                 (int64_t)(c->spill_base_off + 8u * (uint32_t)md->tpl_base)},
+            };
+            _PyTraceCallLayout layout;
+            (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_MaterializeInlined,
+                                       &MATERIALIZE_SIG, args, NULL, &layout);
+            /* RAX = materialized child frame. Tail-jump to ProcessError / Miss / Interpret. */
+            x64_mov_rr(&c->a, TAIL_ARG(1), RAX);
+            x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
+            x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+                     (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
+            if (md->flags & MJ_MAT_F_RAISE) {
+                mov_word_idx(&c->a, TAIL_ARG(3), 0);
+                emit_mj_epilogue(c);
+                x64_jmp_abs(&c->a, (const void *)_PyEval_JitProcessError);
+            }
+            else {
+                x64_load(&c->a, TAIL_ARG(3), TAIL_ARG(2), NO_INDEX, 1, 0, 8, 0);
+                emit_mj_epilogue(c);
+                const void *tgt = (md->flags & MJ_MAT_F_MISS)
+                    ? (const void *)_PyEval_JitMiss
+                    : (const void *)_PyEval_JitInterpret;
+                x64_jmp_abs(&c->a, tgt);
+            }
+            emit_mj_epilogue_cfi_restore(c);
             break;
         }
         case MJ_TERM_EXIT_INTERPRET:

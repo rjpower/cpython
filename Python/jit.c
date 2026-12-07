@@ -7,6 +7,7 @@
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
+#include "pycore_function.h"        // _PyFunction_IsVersionValid()
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
 #include "pycore_ir.h"
 #include "pycore_jit.h"
@@ -407,6 +408,19 @@ _PyJitUnit *
 _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
+    _PyMethodJit_TrackLiveExec(tstate->interp, exec);
+#ifndef Py_GIL_DISABLED
+    if (frame->f_funcobj != NULL && PyFunction_Check(frame->f_funcobj)) {
+        PyFunctionObject *fn = (PyFunctionObject *)frame->f_funcobj;
+        uint32_t fver = fn->func_version;
+        if (_PyFunction_IsVersionValid(fver)) {
+            struct _func_version_cache_item *slot =
+                &tstate->interp->func_state.func_version_cache[fver % FUNC_VERSION_CACHE_SIZE];
+            slot->func = fn;
+            slot->code = fn->func_code;
+        }
+    }
+#endif
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == 0) {
         return unit;
@@ -477,6 +491,10 @@ _PyJit_Compile(PyCodeObject *code)
 void
 _PyJit_Retire(_PyCodeExec *exec)
 {
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp != NULL) {
+        _PyMethodJit_UntrackLiveExec(interp, exec);
+    }
     if (exec->jit_unit != NULL) {
         exec->jit_unit->invalid |= _PyJIT_RETIRED;
         unpublish(exec);

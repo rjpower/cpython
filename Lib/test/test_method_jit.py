@@ -1679,6 +1679,8 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
                 d = G_OBJ
                 return (a, b, c, d.v if isinstance(d, Box) else d)
 
+            assert read_globals() == (42, 3.5, None, 10)
+            assert read_globals() == (42, 3.5, None, 10)
             for _ in range(10):
                 assert read_globals() == (42, 3.5, None, 10)
 
@@ -2245,6 +2247,182 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
             assert not (res_lo <= u["eh_frame_addr"] < res_hi)
             assert info["hot_pages_in_use"] > 0
             assert info["cold_pages_in_use"] > 0
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_inline_side_effects_and_lazy_materialize(self):
+        out = run_m8("""
+            import gc, traceback, weakref
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            def record_and_div(log, box, k, denom):
+                log.append(k)
+                box.v = k
+                if isinstance(k, int) and len(log) > 0:
+                    return (box.v, 100 // denom)
+                return (box.v, 0)
+
+            def record_with_try(log, d, key):
+                log.append(key)
+                try:
+                    return d[key]
+                except KeyError:
+                    return -1
+
+            def caller_div(log, box, k, denom):
+                return record_and_div(log, box, k, denom)
+
+            def caller_try(log, d, key):
+                return record_with_try(log, d, key)
+
+            log = []
+            box = Box(0)
+            d = {"a": 10}
+            for i in range(40):
+                assert caller_div(log, box, i, 2) == (i, 50)
+                assert caller_try(log, d, "a") == 10
+            assert len(log) == 80
+
+            # Post-side-effect guard miss (str k instead of int): must NOT
+            # duplicate side effect and must compute exact result.
+            before = len(log)
+            assert caller_div(log, box, "miss", 2) == ("miss", 0)
+            assert len(log) == before + 1
+            assert box.v == "miss"
+
+            # Post-side-effect exception: traceback MUST contain both caller_div
+            # and record_and_div frames, and side effects must happen exactly once.
+            before = len(log)
+            try:
+                caller_div(log, box, 77, 0)
+                assert False, "expected ZeroDivisionError"
+            except ZeroDivisionError:
+                tb = traceback.format_exc()
+                assert "caller_div" in tb and "record_and_div" in tb, tb
+            assert len(log) == before + 1
+            assert box.v == 77
+
+            # Post-side-effect exception caught by callee's own exception table.
+            before = len(log)
+            assert caller_try(log, d, "missing") == -1
+            assert len(log) == before + 1
+
+            # Refcount / GC balance with heap objects passed through Mode 1.
+            refs = []
+            for i in range(20):
+                tmp = Box(i)
+                refs.append(weakref.ref(tmp))
+                res = caller_div([], tmp, i, 5)
+                assert res == (i, 20)
+                del tmp
+            gc.collect()
+            assert all(r() is None for r in refs)
+            print("OK")
+        """, jit="on", trace="off", extra_args=["-X", "method_dump=inline"])
+        self.assertEqual(out, "OK")
+
+    def test_inline_init_defaults_and_poly_exact(self):
+        out = run_m8("""
+            import gc, traceback, weakref
+
+            class Node:
+                def __init__(self, x, y):
+                    self.x = x
+                    self.y = y
+                    if y < 0:
+                        raise ValueError("neg")
+
+            class BadInit:
+                def __init__(self, x):
+                    self.x = x
+                    if x < 0:
+                        return 123
+
+            def make_node(x, y):
+                return Node(x, y)
+
+            def make_bad(x):
+                return BadInit(x)
+
+            def with_defaults(a, b=10, c=20):
+                return (a, b, c)
+
+            def call_defaults(x):
+                return with_defaults(x)
+
+            def make_adder(k):
+                def f(x, step=k):
+                    return x + step
+                return f
+
+            def call_closure(fn, x):
+                return fn(x)
+
+            class A:
+                def calc(self, x):
+                    return x + 1
+
+            class B:
+                def calc(self, x):
+                    return x * 2
+
+            class C:
+                def calc(self, x):
+                    return x - 5
+
+            def run_poly(obj, x):
+                return obj.calc(x)
+
+            # Warm up Call.Init, defaults, and bimorphic Call.PolyExact
+            a, b, c = A(), B(), C()
+            f1, f2 = make_adder(5), make_adder(100)
+            refs = []
+            for i in range(40):
+                n = make_node(i, i + 1)
+                refs.append(weakref.ref(n))
+                assert n.x == i and n.y == i + 1
+                del n
+                bi = make_bad(i)
+                assert bi.x == i
+                assert call_defaults(i) == (i, 10, 20)
+                assert call_closure(f1, i) == i + 5
+                assert run_poly(a if (i % 2 == 0) else b, i) == (i + 1 if i % 2 == 0 else i * 2)
+
+            # Call.Init exception mid-body: exact traceback with both frames
+            try:
+                make_node(1, -1)
+                assert False
+            except ValueError:
+                tb = traceback.format_exc()
+                assert "make_node" in tb and "__init__" in tb, tb
+
+            # Call.Init returning non-None -> TypeError
+            try:
+                make_bad(-1)
+                assert False
+            except TypeError as exc:
+                assert "__init__()" in str(exc), str(exc)
+
+            # Mutating __defaults__ must be observed immediately
+            with_defaults.__defaults__ = (100, 200)
+            assert call_defaults(3) == (3, 100, 200)
+            with_defaults.__defaults__ = (1, 2, 3)
+            assert call_defaults(3) == (3, 2, 3)
+
+            # Second closure with different __defaults__ tuple
+            assert call_closure(f2, 7) == 107
+
+            # Polymorphic fallback on 3rd type C
+            assert run_poly(c, 12) == 7
+            assert run_poly(a, 12) == 13
+            assert run_poly(b, 12) == 24
+
+            gc.collect()
+            assert all(r() is None for r in refs)
             print("OK")
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")

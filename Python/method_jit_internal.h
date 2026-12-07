@@ -94,6 +94,8 @@ typedef enum {
     MJ_TERM_JUMP_WARM,       // Jump.Warm OSR backedge (poll + gate + counter + jump)
     MJ_TERM_TAKE_ARGS,       // _PyMethodJit_TakeCallArgs(...) -> succ[0]
     MJ_TERM_SPEND_ARGS,      // _PyMethodJit_SpendArgs(...) -> succ[0]
+    MJ_TERM_ALLOC_INIT,      // _PyMethodJit_AllocInit(...) -> ok succ[0][payload_slot[0]] | err succ[1]
+    MJ_TERM_MATERIALIZE,     // _PyMethodJit_MaterializeInlined(...) -> tail interpret/miss/raise
     MJ_TERM_EXIT_INTERPRET,  // tail-call _PyEval_JitInterpret at word
     MJ_TERM_EXIT_MISS,       // tail-call _PyEval_JitMiss at word
     MJ_TERM_EXIT_RAISE,      // tail-call _PyEval_JitProcessError(origin, entry)
@@ -105,6 +107,28 @@ typedef struct {
     uint16_t ins_idx;
     uint32_t py_word;
 } MJCloseIp;
+
+enum {
+    MJ_MAT_F_IS_INIT     = 1u << 0,
+    MJ_MAT_F_FN_OWNED    = 1u << 1,
+    MJ_MAT_F_BOUND_OWNED = 1u << 2,
+    MJ_MAT_F_MISS        = 1u << 3,
+    MJ_MAT_F_RAISE       = 1u << 4,
+    MJ_MAT_F_DRAIN       = 1u << 5,
+};
+
+typedef struct {
+    const _PyCodeExec *callee_exec;
+    uint32_t call_w;
+    uint32_t ret_w;
+    uint32_t resume_cw;
+    uint32_t raise_entry;
+    uint16_t return_slot;
+    uint16_t nslots;
+    uint16_t tpl_base;
+    uint16_t tpl_count;
+    uint8_t flags;
+} MJMatDesc;
 
 typedef struct {
     uint32_t id;
@@ -150,13 +174,16 @@ typedef struct {
     uint32_t warm_target;
     uint32_t site_idx;
 
-    /* MJ_TERM_TAKE_ARGS / MJ_TERM_SPEND_ARGS */
+    /* MJ_TERM_TAKE_ARGS / MJ_TERM_SPEND_ARGS / MJ_TERM_ALLOC_INIT */
     uint32_t helper_word;
     _PyJitRef helper_child;
     _PyJitRef helper_dst_off;
     _PyJitRef helper_first;
     _PyJitRef helper_count;
     int64_t helper_kept_slot;
+
+    /* MJ_TERM_MATERIALIZE */
+    const MJMatDesc *mat;
 
     /* MJ_TERM_EXIT_INTERPRET / MJ_TERM_EXIT_MISS / MJ_TERM_EXIT_RAISE */
     uint32_t exit_word;
@@ -239,6 +266,8 @@ typedef struct {
     uint32_t max_tpl_slots;
     /* Total Jump.Warm sites */
     uint32_t nsites;
+    /* Inlined callee word budget spent in this caller */
+    uint32_t inline_words_used;
 
     /* Populated by method_codegen.c for observability dumps */
     uint8_t *reachable;
@@ -261,7 +290,7 @@ typedef struct {
  * (shared between method_expand.c and method_inline.c). */
 
 #define MJ_EBB_MAX_SLOTS  64
-#define MJ_EBB_MAX_TPL    32
+#define MJ_EBB_MAX_TPL    64
 #define MJ_EBB_MAX_REFS   1024
 #define MJ_EBB_MAX_FIELDS 128
 #define MJ_EBB_MAX_EXPRS  128
@@ -411,6 +440,7 @@ extern int _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler,
 /* Small-callee inliner (method_inline.c) */
 extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
+extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
 
 /* Stage 2 (method_codegen.c): allocate, lower, place, and seal into unit.
  * Returns 0 on success, -1 on failure. */

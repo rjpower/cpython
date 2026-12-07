@@ -221,6 +221,9 @@ extern void _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr,
 /* ---- Python/method_special.c: hand-lowered MJSpecialHandler arms ------- */
 extern int _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w,
                                       MJSpecialHandler kind);
+extern int _PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w,
+                                              int32_t entry_bid,
+                                              uint8_t force_cold);
 extern int _PyMethodJit_ExpandGenericFallback(MJMethod *m, uint32_t w,
                                               int generic, int32_t entry_bid,
                                               int32_t raw_miss_bid);

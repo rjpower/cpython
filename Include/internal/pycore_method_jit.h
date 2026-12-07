@@ -57,7 +57,15 @@ extern void _PyMethodJit_FreeUnit(_PyJitUnit *unit);
 /* Release per-interpreter method-JIT global watch state during shutdown. */
 extern void _PyMethodJit_FiniInterpreter(PyInterpreterState *interp);
 
-/* Runtime argument helpers called from method-JIT generated code */
+/* Live _PyCodeExec tracking for safe inlining across func_version_cache eviction. */
+extern void _PyMethodJit_TrackLiveExec(PyInterpreterState *interp,
+                                       const _PyCodeExec *exec);
+extern void _PyMethodJit_UntrackLiveExec(PyInterpreterState *interp,
+                                         const _PyCodeExec *exec);
+extern int _PyMethodJit_IsLiveExec(PyInterpreterState *interp,
+                                   const _PyCodeExec *exec);
+
+/* Runtime argument & inliner helpers called from method-JIT generated code */
 extern void _PyMethodJit_TakeCallArgs(struct _PyInterpreterFrame *caller,
                                       struct _PyInterpreterFrame *child,
                                       const _PyIRWord *head,
@@ -66,6 +74,14 @@ extern void _PyMethodJit_TakeCallArgs(struct _PyInterpreterFrame *caller,
 extern void _PyMethodJit_SpendArgs(struct _PyInterpreterFrame *frame,
                                    const _PyIRWord *head,
                                    int64_t kept_slot);
+extern struct _PyInterpreterFrame *_PyMethodJit_MaterializeInlined(
+    PyThreadState *tstate, struct _PyInterpreterFrame *caller,
+    const _PyCodeExec *callee_exec, uint64_t packed_meta,
+    uint64_t packed_resume, uint64_t *vframe);
+extern PyObject *_PyMethodJit_AllocInit(PyThreadState *tstate,
+                                        struct _PyInterpreterFrame *frame,
+                                        PyTypeObject *tp,
+                                        const _PyIRWord *head);
 
 #endif  /* _PY_JIT_SUPPORTED */
 

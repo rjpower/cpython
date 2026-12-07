@@ -206,8 +206,9 @@ expand_resume_poll(MJMethod *m, uint32_t w)
 }
 
 /* Call.PolyExact: call.PolyProbe -> Exact (PushPolyExact) | Bound (PushPolyBoundExact) | Miss */
-static int
-expand_call_poly_exact(MJMethod *m, uint32_t w)
+int
+_PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w, int32_t entry_bid,
+                                   uint8_t force_cold)
 {
     _PyIRWord head = m->words[w];
     uint32_t wlen = (uint32_t)_PyIR_WordLength(head);
@@ -216,9 +217,8 @@ expand_call_poly_exact(MJMethod *m, uint32_t w)
     int fn_local = (head & IR_F_LOCAL_B) != 0;
     const _PyFbHeader *fb = _PyIR_FbEntry(m->words, (uint32_t)IR_D(head));
 
-    int32_t entry_bid = m->winfo[w].entry_block;
-    int32_t exact_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    int32_t bound_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t exact_bid = _PyMethodJit_NewBlock(m, -1, force_cold);
+    int32_t bound_bid = _PyMethodJit_NewBlock(m, -1, force_cold);
     int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
     if (exact_bid < 0 || bound_bid < 0 || miss_bid < 0) {
         return -1;
@@ -989,8 +989,14 @@ _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w, MJSpecialHandler kind)
             return expand_start_frame(m, w);
         case MJ_SPECIAL_RESUME_POLL:
             return expand_resume_poll(m, w);
-        case MJ_SPECIAL_CALL_POLY_EXACT:
-            return expand_call_poly_exact(m, w);
+        case MJ_SPECIAL_CALL_POLY_EXACT: {
+            int inl = _PyMethodJit_TryInlineCallPoly(m, w);
+            if (inl != 0) {
+                return inl < 0 ? -1 : 0;
+            }
+            return _PyMethodJit_ExpandCallPolyExactAt(
+                m, w, m->winfo[w].entry_block, 0);
+        }
         case MJ_SPECIAL_UNPACK_TUPLE:
             return expand_unpack_seq(m, w, 0);
         case MJ_SPECIAL_UNPACK_LIST:

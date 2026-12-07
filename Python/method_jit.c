@@ -17,8 +17,10 @@
 #include "pycore_jit_memory.h"
 #include "pycore_method_jit.h"
 #include "pycore_pystate.h"
+#include "pycore_rop_externs_call.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_trace.h"
+#include "pycore_tstate.h"
 #include "pycore_value.h"
 
 #include <stdarg.h>
@@ -81,6 +83,85 @@ _PyMethodJit_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
     }
 }
 
+_PyInterpreterFrame *
+_PyMethodJit_MaterializeInlined(PyThreadState *tstate,
+                                _PyInterpreterFrame *caller,
+                                const _PyCodeExec *callee_exec,
+                                uint64_t packed_meta,
+                                uint64_t packed_resume,
+                                uint64_t *vframe)
+{
+    uint32_t call_w = (uint32_t)(packed_meta & 0xFFFFFu);
+    uint32_t ret_w = (uint32_t)((packed_meta >> 20) & 0xFFFFFu);
+    uint16_t return_slot = (uint16_t)((packed_meta >> 40) & 0xFFFFu);
+    uint8_t flags = (uint8_t)(packed_meta >> 56);
+    uint32_t resume_cw = (uint32_t)(packed_resume & 0xFFFFFFFFu);
+
+    PyValue func_val = (PyValue){ vframe[0] };
+    if (!(flags & MJ_MAT_F_FN_OWNED)) {
+        func_val = PyValue_DUP(func_val);
+    }
+    if (flags & MJ_MAT_F_BOUND_OWNED) {
+        PyValue bound_val = (PyValue){ vframe[1] };
+        PyValue_XCLOSE(bound_val);
+    }
+
+    assert(_PyThreadState_HasFrameSpace(
+        tstate, _PyFrame_NumSlotsForCodeObject(callee_exec->code)));
+    _PyInterpreterFrame *child = _PyFrame_Materialize(
+        tstate, caller, func_val, callee_exec);
+    caller->instr_ptr = caller->ir_words + call_w;
+    caller->return_slot = (flags & MJ_MAT_F_IS_INIT)
+        ? (uint16_t)_PyFrame_DiscardSlot(caller)
+        : return_slot;
+    caller->return_pc = (flags & MJ_MAT_F_IS_INIT)
+        ? IR_COMPLETE_HEAD
+        : (caller->ir_words + ret_w);
+
+    int nslots = _PyFrame_NumSlotsForCodeObject(callee_exec->code);
+    int cfirst = (int)callee_exec->const_first;
+    int cend = cfirst + (int)callee_exec->nconst;
+    PyValue *cslots = _PyFrame_Slots(child);
+    for (int s = 0; s < nslots; s++) {
+        if (s >= cfirst && s < cend) {
+            continue;
+        }
+        cslots[s] = (PyValue){ vframe[2 + s] };
+    }
+    child->instr_ptr = child->ir_words + resume_cw;
+    tstate->current_frame = child;
+
+    if (flags & MJ_MAT_F_RAISE) {
+        uint32_t raise_entry = (uint32_t)(packed_resume >> 32);
+        _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
+        act->exit_next = child->ir_words + resume_cw;
+        act->exit_entry = raise_entry;
+    }
+    if (flags & MJ_MAT_F_DRAIN) {
+        _PyFinalizerQueue_DrainPending(tstate);
+    }
+    return child;
+}
+
+PyObject *
+_PyMethodJit_AllocInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       PyTypeObject *tp, const _PyIRWord *head)
+{
+    (void)tstate;
+    PyObject *self_o = PyType_GenericAlloc(tp, 0);
+    if (self_o == NULL) {
+        _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(head[0]);
+        PyValue *slots = _PyFrame_Slots(frame);
+        PyValue *home = &slots[IR_B(word)];
+        PyValue class_owner = *home;
+        *home = PyValue_NULL;
+        _PyEval_rop_call_retire_operands(frame, head);
+        *home = class_owner;
+        return NULL;
+    }
+    return self_o;
+}
+
 /* ---- Per-interpreter watched-dict invalidation registry ---------------- */
 
 #define MJ_GLOBAL_WATCH_BUCKETS 256
@@ -92,9 +173,102 @@ typedef struct MJWatchedDict {
     MJDictCell *cells;                  /* doubly-linked list of live cells */
 } MJWatchedDict;
 
+typedef struct MJLiveExecNode {
+    const _PyCodeExec *exec;
+    struct MJLiveExecNode *next;
+} MJLiveExecNode;
+
 struct _PyMJGlobalWatchState {
     MJWatchedDict *buckets[MJ_GLOBAL_WATCH_BUCKETS];
+    MJLiveExecNode *live_execs[MJ_GLOBAL_WATCH_BUCKETS];
 };
+
+static inline size_t
+mj_ptr_bucket(const void *p)
+{
+    uintptr_t u = (uintptr_t)p;
+    return (size_t)(((u >> 4) ^ (u >> 13)) & (MJ_GLOBAL_WATCH_BUCKETS - 1));
+}
+
+static struct _PyMJGlobalWatchState *
+mj_ensure_watch_state(PyInterpreterState *interp)
+{
+    struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
+    if (ws == NULL) {
+        ws = PyMem_RawCalloc(1, sizeof(*ws));
+        if (ws != NULL) {
+            interp->ceval.mj_globals = ws;
+        }
+    }
+    return ws;
+}
+
+void
+_PyMethodJit_TrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
+{
+    if (interp == NULL || exec == NULL) {
+        return;
+    }
+    struct _PyMJGlobalWatchState *ws = mj_ensure_watch_state(interp);
+    if (ws == NULL) {
+        return;
+    }
+    size_t h = mj_ptr_bucket(exec);
+    for (MJLiveExecNode *n = ws->live_execs[h]; n != NULL; n = n->next) {
+        if (n->exec == exec) {
+            return;
+        }
+    }
+    MJLiveExecNode *node = PyMem_RawMalloc(sizeof(*node));
+    if (node == NULL) {
+        return;
+    }
+    node->exec = exec;
+    node->next = ws->live_execs[h];
+    ws->live_execs[h] = node;
+}
+
+void
+_PyMethodJit_UntrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
+{
+    if (interp == NULL || exec == NULL) {
+        return;
+    }
+    struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
+    if (ws == NULL) {
+        return;
+    }
+    size_t h = mj_ptr_bucket(exec);
+    MJLiveExecNode **link = &ws->live_execs[h];
+    while (*link != NULL) {
+        if ((*link)->exec == exec) {
+            MJLiveExecNode *dead = *link;
+            *link = dead->next;
+            PyMem_RawFree(dead);
+            return;
+        }
+        link = &(*link)->next;
+    }
+}
+
+int
+_PyMethodJit_IsLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
+{
+    if (interp == NULL || exec == NULL) {
+        return 0;
+    }
+    struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
+    if (ws == NULL) {
+        return 0;
+    }
+    size_t h = mj_ptr_bucket(exec);
+    for (MJLiveExecNode *n = ws->live_execs[h]; n != NULL; n = n->next) {
+        if (n->exec == exec) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static inline size_t
 mj_dict_bucket(const PyObject *dict)
@@ -268,23 +442,18 @@ _PyMethodJit_AcquireDictCell(PyInterpreterState *interp, PyObject *dict)
     if (dict == NULL || !PyDict_CheckExact(dict)) {
         return NULL;
     }
-    struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
+    struct _PyMJGlobalWatchState *ws = mj_ensure_watch_state(interp);
     if (ws == NULL) {
-        ws = PyMem_RawCalloc(1, sizeof(*ws));
-        if (ws == NULL) {
-            return NULL;
-        }
-        if (interp->dict_state.watchers[GLOBALS_WATCHER_ID] == NULL) {
-            FT_ATOMIC_STORE_PTR_RELEASE(
-                interp->dict_state.watchers[GLOBALS_WATCHER_ID],
-                mj_globals_dict_watcher);
-        }
-        else if (interp->dict_state.watchers[GLOBALS_WATCHER_ID] !=
-                 mj_globals_dict_watcher) {
-            PyMem_RawFree(ws);
-            return NULL;
-        }
-        interp->ceval.mj_globals = ws;
+        return NULL;
+    }
+    if (interp->dict_state.watchers[GLOBALS_WATCHER_ID] == NULL) {
+        FT_ATOMIC_STORE_PTR_RELEASE(
+            interp->dict_state.watchers[GLOBALS_WATCHER_ID],
+            mj_globals_dict_watcher);
+    }
+    else if (interp->dict_state.watchers[GLOBALS_WATCHER_ID] !=
+             mj_globals_dict_watcher) {
+        return NULL;
     }
     size_t h = mj_dict_bucket(dict);
     MJWatchedDict *wd = ws->buckets[h];
@@ -356,6 +525,12 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
                 }
                 PyMem_RawFree(wd);
                 wd = next_wd;
+            }
+            MJLiveExecNode *ln = ws->live_execs[i];
+            while (ln != NULL) {
+                MJLiveExecNode *next_ln = ln->next;
+                PyMem_RawFree(ln);
+                ln = next_ln;
             }
         }
         PyMem_RawFree(ws);
@@ -686,6 +861,19 @@ mj_dump_term(const PyInterpreterState *interp, const MJBlock *b)
                          "spend_args(w%u kept=%lld -> %B)",
                          b->helper_word, (long long)b->helper_kept_slot, (int)b->succ[0]);
             break;
+        case MJ_TERM_ALLOC_INIT:
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
+                         "alloc_init(w%u tp=%R -> %B[t%d]|%B)",
+                         b->helper_word, (unsigned)b->helper_child,
+                         (int)b->succ[0], (int)b->payload_slot[0], (int)b->succ[1]);
+            break;
+        case MJ_TERM_MATERIALIZE:
+            JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
+                         "materialize(w%u->cw%u base=t%u n=%u flags=0x%x)",
+                         b->mat->call_w, b->mat->resume_cw,
+                         (unsigned)b->mat->tpl_base, (unsigned)b->mat->tpl_count,
+                         (unsigned)b->mat->flags);
+            break;
         case MJ_TERM_EXIT_INTERPRET:
             JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG,
                          "exit_interpret(w%u)", b->exit_word);
@@ -981,6 +1169,32 @@ _PyMethodJit_Verify(const MJMethod *m)
                 MJ_VERIFY_CHECK(b->helper_word < m->nwords,
                                 "B%u SPEND_ARGS helper_word=%u >= nwords=%u",
                                 bi, b->helper_word, m->nwords);
+                break;
+            case MJ_TERM_ALLOC_INIT:
+                nsucc = 2;
+                MJ_VERIFY_CHECK(b->helper_word < m->nwords,
+                                "B%u ALLOC_INIT helper_word=%u >= nwords=%u",
+                                bi, b->helper_word, m->nwords);
+                MJ_VERIFY_CHECK(b->helper_child < nins &&
+                                b->ir->ins[b->helper_child].rep == _PyJIT_REP_PTR,
+                                "B%u ALLOC_INIT tp=%%%u invalid or non-PTR",
+                                bi, (unsigned)b->helper_child);
+                MJ_VERIFY_CHECK(b->payload_slot[0] >= 0 &&
+                                b->payload_slot[0] < (int)m->max_tpl_slots,
+                                "B%u ALLOC_INIT payload_slot=%d out of range",
+                                bi, (int)b->payload_slot[0]);
+                break;
+            case MJ_TERM_MATERIALIZE:
+                MJ_VERIFY_CHECK(b->mat != NULL && b->mat->callee_exec != NULL,
+                                "B%u MATERIALIZE missing mat desc", bi);
+                MJ_VERIFY_CHECK(b->mat->call_w < m->nwords,
+                                "B%u MATERIALIZE call_w=%u >= nwords=%u",
+                                bi, b->mat->call_w, m->nwords);
+                MJ_VERIFY_CHECK((uint32_t)b->mat->tpl_base + b->mat->tpl_count <= m->max_tpl_slots,
+                                "B%u MATERIALIZE tpl range [%u,%u) exceeds max_tpl_slots=%u",
+                                bi, (unsigned)b->mat->tpl_base,
+                                (unsigned)b->mat->tpl_base + b->mat->tpl_count,
+                                m->max_tpl_slots);
                 break;
             case MJ_TERM_EXIT_INTERPRET:
             case MJ_TERM_EXIT_MISS:

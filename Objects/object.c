@@ -3406,9 +3406,13 @@ new_reference(PyObject *op)
     // Skip the immortal object check in Py_SET_REFCNT; always set refcnt to 1
 #if !defined(Py_GIL_DISABLED)
 #if SIZEOF_VOID_P > 4
+    PyTypeObject *tp = Py_TYPE(op);
     op->ob_refcnt_full = 1;
     assert(op->ob_refcnt == 1);
     assert(op->ob_flags == 0);
+    if (tp != NULL && (tp->tp_flags & Py_TPFLAGS_HAVE_GC)) {
+        op->ob_flags = _Py_OBJ_HAVE_GC;
+    }
 #else
     op->ob_refcnt = 1;
 #endif
@@ -3875,6 +3879,13 @@ finally:
 
 /* Trashcan support. */
 
+#ifndef Py_GIL_DISABLED
+static struct {
+    uint32_t depth;
+    uint32_t trashcan_pending;
+} gc_dealloc_state;
+#endif
+
 /* Add op to the tstate->delete_later list.  Called when the current
  * call-stack depth gets large.  op must be a gc'ed object, with refcount 0.
  *  Py_DECREF must already have been called on it.
@@ -3897,6 +3908,7 @@ _PyTrash_thread_deposit_object(PyThreadState *tstate, PyObject *op)
     op->ob_tid = tagged_ptr;
 #else
     _Py_AS_GC(op)->_gc_next = tagged_ptr;
+    gc_dealloc_state.trashcan_pending++;
 #endif
     tstate->delete_later = op;
 }
@@ -3917,6 +3929,8 @@ _PyTrash_thread_destroy_chain(PyThreadState *tstate)
 #else
         uintptr_t tagged_ptr = _Py_AS_GC(op)->_gc_next;
         _Py_AS_GC(op)->_gc_next = 0;
+        assert(gc_dealloc_state.trashcan_pending > 0);
+        gc_dealloc_state.trashcan_pending--;
 #endif
         tstate->delete_later = (PyObject *)(tagged_ptr & ~1);
         if (tagged_ptr & 1) {
@@ -4010,6 +4024,52 @@ py_dealloc_trashcan_destroy(PyThreadState *tstate)
 }
 
 #if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS)
+#ifndef Py_GIL_DISABLED
+static Py_NO_INLINE void _Py_COLD_FUNCTION
+py_dealloc_check_trashcan(void)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate->delete_later != NULL) {
+        py_dealloc_trashcan_destroy(tstate);
+    }
+}
+
+static Py_NO_INLINE void _Py_COLD_FUNCTION
+py_dealloc_gc_deep(PyObject *op, PyTypeObject *type)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2)) {
+        py_dealloc_trashcan_deposit(tstate, op);
+        return;
+    }
+    gc_dealloc_state.depth++;
+    type->tp_dealloc(op);
+    gc_dealloc_state.depth--;
+    if (Py_UNLIKELY(tstate->delete_later != NULL)) {
+        py_dealloc_trashcan_destroy(tstate);
+    }
+}
+
+/* Fast path for GC-capable objects when reftracer is inactive and debug checks
+ * are disabled: GC flag was already checked via ob_flags in _Py_Dealloc().
+ * Avoids the per-call C-stack margin check for shallow deallocations
+ * (depth < 16); deeper chains fall through to py_dealloc_gc_deep(). */
+static Py_NO_INLINE void
+py_dealloc_gc(PyObject *op, PyTypeObject *type)
+{
+    uint32_t depth = gc_dealloc_state.depth;
+    if (Py_UNLIKELY(depth >= 16)) {
+        py_dealloc_gc_deep(op, type);
+        return;
+    }
+    gc_dealloc_state.depth = depth + 1;
+    type->tp_dealloc(op);
+    gc_dealloc_state.depth = depth;
+    if (Py_UNLIKELY(gc_dealloc_state.trashcan_pending != 0)) {
+        py_dealloc_check_trashcan();
+    }
+}
+#else
 /* Fast path for GC-capable objects when reftracer is inactive and debug checks
  * are disabled: type and GC flag were already checked by _Py_Dealloc(). */
 static Py_NO_INLINE void
@@ -4026,12 +4086,16 @@ py_dealloc_gc(PyObject *op, PyTypeObject *type)
     }
 }
 #endif
+#endif
 
 static Py_NO_INLINE void
 py_dealloc(PyObject *op)
 {
     PyTypeObject *type = Py_TYPE(op);
     unsigned long gc_flag = type->tp_flags & Py_TPFLAGS_HAVE_GC;
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    assert(((op->ob_flags & _Py_OBJ_HAVE_GC) != 0) == (gc_flag != 0));
+#endif
     destructor dealloc = type->tp_dealloc;
     PyThreadState *tstate = NULL;
     if (gc_flag && !_PyObject_HasNoCountedRefs(op)) {
@@ -4097,8 +4161,13 @@ _Py_Dealloc(PyObject *op)
 #if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS)
     PyTypeObject *type = Py_TYPE(op);
     if (!Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+        if ((op->ob_flags & (_Py_OBJ_HAVE_GC | _Py_OBJ_NO_COUNTED_REFS))
+            != _Py_OBJ_HAVE_GC)
+#else
         if (_PyObject_HasNoCountedRefs(op) ||
             !(type->tp_flags & Py_TPFLAGS_HAVE_GC))
+#endif
         {
             type->tp_dealloc(op);
             return;

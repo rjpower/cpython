@@ -606,6 +606,10 @@ given type object has a specified feature.
  * and hold zero mortal/counted references, so deallocation can skip GC
  * untracking and element closing completely. */
 #  define _Py_OBJ_NO_COUNTED_REFS (1 << 4)
+/* Mirrors (Py_TYPE(op)->tp_flags & Py_TPFLAGS_HAVE_GC) on dynamically
+ * initialized objects, letting _Py_Dealloc and tuple tracking avoid chasing
+ * op->ob_type->tp_flags. */
+#  define _Py_OBJ_HAVE_GC (1 << 5)
 #endif
 
 #define Py_CONSTANT_NONE 0

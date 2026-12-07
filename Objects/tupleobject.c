@@ -227,7 +227,16 @@ _PyTuple_MaybeUntrack(PyObject *op)
 static inline bool
 maybe_tracked(PyValue value)
 {
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    if (!PyValue_IsObject(value)) {
+        return false;
+    }
+    PyObject *op = _PyValue_AsKnownObjectBorrowPointer(value);
+    assert((op->ob_flags & _Py_OBJ_HAVE_GC) != 0 || !_PyObject_GC_MAY_BE_TRACKED(op));
+    return (op->ob_flags & _Py_OBJ_HAVE_GC) != 0;
+#else
     return _PyTuple_ValueMaybeTracked(value);
+#endif
 }
 
 static inline void

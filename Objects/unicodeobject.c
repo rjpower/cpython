@@ -174,7 +174,7 @@ static inline void
 unicode_init_state(PyObject *op, unsigned int kind, unsigned int compact,
                    unsigned int ascii)
 {
-    assert((op->ob_flags & ~_Py_STATIC_FLAG_BITS) == 0);
+    assert((op->ob_flags & ~(_Py_STATIC_FLAG_BITS | _Py_OBJ_HAVE_GC)) == 0);
     op->ob_flags |= _PyUnicode_STATE_PACK(0, kind, compact, ascii);
 }
 

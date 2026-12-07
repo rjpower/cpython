@@ -738,9 +738,9 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
 {
     switch (b->term) {
         case MJ_TERM_JUMP_WARM: {
-            MJSiteEmit *se = &site_emits[b->site_idx];
-            se->word = b->warm_word;
-            se->target = b->warm_target;
+            MJSiteEmit *se = &site_emits[b->u.jump_warm.site_idx];
+            se->word = b->u.jump_warm.word;
+            se->target = b->u.jump_warm.target;
             se->poll_lbl = _PyJitAsm_Label(&c->a);
             se->hot_lbl = _PyJitAsm_Label(&c->a);
             /* 1. Poll check directly on pinned tstate */
@@ -755,7 +755,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             se->gate_off = c->a.len;
             x64_nop5(&c->a);
             /* 3. Backedge counter decrement */
-            _PyTraceSlot *slot = m->unit->sites[b->site_idx].slot;
+            _PyTraceSlot *slot = m->unit->sites[b->u.jump_warm.site_idx].slot;
             x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)slot);
             x64_dec_mem32(&c->a, R11, 0);
             x64_jcc(&c->a, CC_E, se->hot_lbl);
@@ -768,11 +768,11 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
         case MJ_TERM_TAKE_ARGS: {
             _PyTraceCallArg args[6] = {
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
-                {_PyTRACE_SRC_VALUE, c->loc[b->helper_child], 0},
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->helper_word]},
-                {_PyTRACE_SRC_VALUE, c->loc[b->helper_dst_off], 0},
-                {_PyTRACE_SRC_VALUE, c->loc[b->helper_first], 0},
-                {_PyTRACE_SRC_VALUE, c->loc[b->helper_count], 0},
+                {_PyTRACE_SRC_VALUE, c->loc[b->u.take_args.child], 0},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->u.take_args.word]},
+                {_PyTRACE_SRC_VALUE, c->loc[b->u.take_args.dst_off], 0},
+                {_PyTRACE_SRC_VALUE, c->loc[b->u.take_args.first], 0},
+                {_PyTRACE_SRC_VALUE, c->loc[b->u.take_args.count], 0},
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_TakeCallArgs,
@@ -785,8 +785,8 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
         case MJ_TERM_SPEND_ARGS: {
             _PyTraceCallArg args[3] = {
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->helper_word]},
-                {_PyTRACE_SRC_IMM, {0}, b->helper_kept_slot},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->u.spend_args.word]},
+                {_PyTRACE_SRC_IMM, {0}, b->u.spend_args.kept_slot},
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SpendArgs,
@@ -800,15 +800,15 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             _PyTraceCallArg args[4] = {
                 value_arg(gpr_loc(MJ_PIN_TSTATE)),
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
-                {_PyTRACE_SRC_VALUE, c->loc[b->helper_child], 0},
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->helper_word]},
+                {_PyTRACE_SRC_VALUE, c->loc[b->u.alloc_init.cls], 0},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->u.alloc_init.word]},
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_AllocInit,
                                        &ALLOC_INIT_SIG, args, NULL, &layout);
             x64_test_rr(&c->a, RAX, RAX);
             x64_jcc(&c->a, CC_E, m->blocks[b->succ[1]].label);
-            _PyMethodTarget_StoreTplSlot(c, b->payload_slot[0], gpr_loc(RAX),
+            _PyMethodTarget_StoreTplSlot(c, b->u.alloc_init.result_slot, gpr_loc(RAX),
                                          _PyTRACE_GPR, 8, 0, 0);
             if (b->succ[0] != next_bid) {
                 x64_jmp(&c->a, m->blocks[b->succ[0]].label);
@@ -816,7 +816,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             break;
         }
         case MJ_TERM_MATERIALIZE: {
-            const MJMatDesc *md = b->mat;
+            const MJMatDesc *md = b->u.materialize.desc;
             uint64_t packed_meta =
                 ((uint64_t)(md->call_w & 0xFFFFFu)) |
                 ((uint64_t)(md->ret_w & 0xFFFFFu) << 20) |
@@ -859,12 +859,14 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             break;
         }
         case MJ_TERM_GEN_SUSPEND: {
+            uint32_t packed = (uint32_t)b->u.gen_suspend.resume_slot |
+                              ((uint32_t)b->u.gen_suspend.state << 16);
             _PyTraceCallArg args[5] = {
                 value_arg(gpr_loc(MJ_PIN_TSTATE)),
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->helper_word + 1]},
-                {_PyTRACE_SRC_VALUE, c->loc[b->helper_child], 0},
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)b->raise_entry},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->u.gen_suspend.word + 1]},
+                {_PyTRACE_SRC_VALUE, c->loc[b->u.gen_suspend.value], 0},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)packed},
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SuspendGenerator,
@@ -886,8 +888,8 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             _PyTraceCallArg args[4] = {
                 value_arg(gpr_loc(MJ_PIN_TSTATE)),
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
-                {_PyTRACE_SRC_VALUE, c->loc[b->helper_child], 0},
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)b->disp_entry_zero},
+                {_PyTRACE_SRC_VALUE, c->loc[b->u.gen_return.value], 0},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)b->u.gen_return.is_empty},
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_GenReturn,
@@ -918,32 +920,32 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             break;
         }
         case MJ_TERM_EXIT_INTERPRET:
-            mov_word_idx(&c->a, R10, b->exit_word);
+            mov_word_idx(&c->a, R10, b->u.exit.word);
             tramps->used |= MJ_TRAMP_INTERPRET;
             x64_jmp(&c->a, tramps->tramp_interpret);
             break;
         case MJ_TERM_EXIT_MISS:
-            mov_word_idx(&c->a, R10, b->exit_word);
+            mov_word_idx(&c->a, R10, b->u.exit.word);
             tramps->used |= MJ_TRAMP_MISS;
             x64_jmp(&c->a, tramps->tramp_miss);
             break;
         case MJ_TERM_EXIT_RAISE:
-            if (!b->raise_use_frame_ip &&
-                b->exit_word <= 0xFFFFu && b->raise_entry <= 0xFFFFu) {
-                uint32_t packed = b->exit_word | (b->raise_entry << 16);
+            if (!b->u.exit_raise.use_frame_ip &&
+                b->u.exit_raise.word <= 0xFFFFu && b->u.exit_raise.entry <= 0xFFFFu) {
+                uint32_t packed = b->u.exit_raise.word | (b->u.exit_raise.entry << 16);
                 mov_word_idx(&c->a, R10, packed);
                 tramps->used |= MJ_TRAMP_RAISE_WORD;
                 x64_jmp(&c->a, tramps->tramp_raise_word);
             }
             else {
-                if (b->raise_use_frame_ip) {
+                if (b->u.exit_raise.use_frame_ip) {
                     x64_load(&c->a, R10, MJ_PIN_FRAME, NO_INDEX, 1,
                              (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
                 }
                 else {
-                    x64_mov_imm(&c->a, R10, (int64_t)(uintptr_t)&m->words[b->exit_word]);
+                    x64_mov_imm(&c->a, R10, (int64_t)(uintptr_t)&m->words[b->u.exit_raise.word]);
                 }
-                x64_mov_imm(&c->a, R11, (int64_t)b->raise_entry);
+                x64_mov_imm(&c->a, R11, (int64_t)b->u.exit_raise.entry);
                 tramps->used |= MJ_TRAMP_RAISE;
                 x64_jmp(&c->a, tramps->tramp_raise);
             }
@@ -955,16 +957,16 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
         case MJ_TERM_EXIT_DISPATCH: {
             int t1 = TAIL_ARG(1);
             int t2 = TAIL_ARG(2);
-            if (b->disp_pc == _PyJIT_NO_REF) {
-                _PyTraceTarget_Move(c, gpr_loc(t1), c->loc[b->disp_frame], _PyTRACE_GPR);
-                int32_t pc_off = b->disp_entry_zero
+            if (b->u.dispatch.pc == _PyJIT_NO_REF) {
+                _PyTraceTarget_Move(c, gpr_loc(t1), c->loc[b->u.dispatch.frame], _PyTRACE_GPR);
+                int32_t pc_off = b->u.dispatch.entry_zero
                     ? (int32_t)offsetof(_PyInterpreterFrame, ir_words)
                     : (int32_t)offsetof(_PyInterpreterFrame, instr_ptr);
                 x64_load(&c->a, t2, t1, NO_INDEX, 1, pc_off, 8, 0);
             }
             else {
-                _PyJitLoc lf = c->loc[b->disp_frame];
-                _PyJitLoc lp = c->loc[b->disp_pc];
+                _PyJitLoc lf = c->loc[b->u.dispatch.frame];
+                _PyJitLoc lp = c->loc[b->u.dispatch.pc];
                 if (lp.where == _PyJIT_LOC_GPR && lp.reg == t1) {
                     _PyTraceTarget_Move(c, gpr_loc(R11), lp, _PyTRACE_GPR);
                     _PyTraceTarget_Move(c, gpr_loc(t1), lf, _PyTRACE_GPR);
@@ -976,7 +978,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                 }
             }
             if (!b->is_cold && inline_hot_dispatch) {
-                emit_dispatch_body(c, b->disp_entry_zero);
+                emit_dispatch_body(c, b->u.dispatch.entry_zero);
             }
             else {
                 tramps->used |= MJ_TRAMP_DISPATCH;

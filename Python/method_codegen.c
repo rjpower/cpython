@@ -170,7 +170,7 @@ extend_term_uses(_PyJitCodegen *c, const MJBlock *b, const MJCarry *carries,
             }
             break;
         case MJ_TERM_BRANCH:
-            extend_use(c, nins, b->cond);
+            extend_use(c, nins, b->u.branch.cond);
             if (next_in_order[b->id] >= 0) {
                 const MJCarry *cy = &carries[next_in_order[b->id]];
                 if (cy->pred == (int32_t)b->id && cy->pred_case < 0) {
@@ -181,25 +181,29 @@ extend_term_uses(_PyJitCodegen *c, const MJBlock *b, const MJCarry *carries,
             }
             break;
         case MJ_TERM_CASES:
-            for (int i = 0; i < b->call_nargs; i++) {
-                extend_use(c, nins, b->call_args[i]);
+            for (int i = 0; i < b->u.cases.call_nargs; i++) {
+                extend_use(c, nins, b->u.cases.call_args[i]);
             }
-            extend_use(c, nins, b->call_out_slot);
+            extend_use(c, nins, b->u.cases.call_out_slot);
             break;
         case MJ_TERM_TAKE_ARGS:
-            extend_use(c, nins, b->helper_child);
-            extend_use(c, nins, b->helper_dst_off);
-            extend_use(c, nins, b->helper_first);
-            extend_use(c, nins, b->helper_count);
+            extend_use(c, nins, b->u.take_args.child);
+            extend_use(c, nins, b->u.take_args.dst_off);
+            extend_use(c, nins, b->u.take_args.first);
+            extend_use(c, nins, b->u.take_args.count);
             break;
         case MJ_TERM_ALLOC_INIT:
+            extend_use(c, nins, b->u.alloc_init.cls);
+            break;
         case MJ_TERM_GEN_SUSPEND:
+            extend_use(c, nins, b->u.gen_suspend.value);
+            break;
         case MJ_TERM_GEN_RETURN:
-            extend_use(c, nins, b->helper_child);
+            extend_use(c, nins, b->u.gen_return.value);
             break;
         case MJ_TERM_EXIT_DISPATCH:
-            extend_use(c, nins, b->disp_frame);
-            extend_use(c, nins, b->disp_pc);
+            extend_use(c, nins, b->u.dispatch.frame);
+            extend_use(c, nins, b->u.dispatch.pc);
             break;
         default:
             break;
@@ -297,7 +301,7 @@ emit_cases_payload(_PyJitCodegen *c, const MJBlock *b, int ci,
                    const BlockAlloc *ballocs, const MJCarry *carries)
 {
     const _PyTraceCOutcome *o = &info->outcomes[ci];
-    if (b->payload_slot[ci] < 0 || o->payload == _PyTRACE_PART_NONE) {
+    if (b->u.cases.payload_slot[ci] < 0 || o->payload == _PyTRACE_PART_NONE) {
         return;
     }
     assert(o->payload < _PyTRACE_NPARTS);
@@ -310,12 +314,12 @@ emit_cases_payload(_PyJitCodegen *c, const MJBlock *b, int ci,
         _PyTraceTarget_MovePart(c, dst_loc, parts[o->payload], cls,
                                 o->width, o->is_signed);
         if (cy->need_mem[0]) {
-            _PyMethodTarget_StoreTplSlot(c, b->payload_slot[ci], dst_loc,
+            _PyMethodTarget_StoreTplSlot(c, b->u.cases.payload_slot[ci], dst_loc,
                                          cls, 8, 0, 0);
         }
         return;
     }
-    _PyMethodTarget_StoreTplSlot(c, b->payload_slot[ci], parts[o->payload],
+    _PyMethodTarget_StoreTplSlot(c, b->u.cases.payload_slot[ci], parts[o->payload],
                                  cls, o->width, o->is_signed, 0);
 }
 
@@ -326,24 +330,24 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
                       const BlockAlloc *ballocs, const MJCarry *carries,
                       MJTrampolines *tramps, int32_t next_bid)
 {
-    const _PyJitOpInfo *info = &_PyJit_Ops[b->call_op];
+    const _PyJitOpInfo *info = &_PyJit_Ops[b->u.cases.call_op];
     const _PyTraceCSig *sig = &info->csig;
     int to_area = info->out == _PyTRACE_OUT_AREA;
-    assert(sig->nargs == b->call_nargs + to_area && info->outcomes != NULL);
+    assert(sig->nargs == b->u.cases.call_nargs + to_area && info->outcomes != NULL);
 
     _PyTraceCallArg args[_PyTRACE_MAX_C_ARGS];
-    for (int i = 0; i < b->call_nargs; i++) {
-        args[i] = (_PyTraceCallArg){_PyTRACE_SRC_VALUE, c->loc[b->call_args[i]], 0};
+    for (int i = 0; i < b->u.cases.call_nargs; i++) {
+        args[i] = (_PyTraceCallArg){_PyTRACE_SRC_VALUE, c->loc[b->u.cases.call_args[i]], 0};
     }
     if (to_area) {
-        args[b->call_nargs] = (_PyTraceCallArg){
+        args[b->u.cases.call_nargs] = (_PyTraceCallArg){
             _PyTRACE_SRC_STACK_ADDR, {0}, (int64_t)c->area_off
         };
     }
 
     _PyJitLoc slot = {_PyJIT_LOC_NONE, 0, 0};
     if (info->out == _PyTRACE_OUT_SLOT) {
-        slot = c->loc[b->call_args[b->call_nargs - 1]];
+        slot = c->loc[b->u.cases.call_args[b->u.cases.call_nargs - 1]];
         if (slot.where == _PyJIT_LOC_GPR &&
             !(_PyTraceTarget_CAbi.preserved[_PyTRACE_GPR] & (1u << slot.reg))) {
             assert(info->area == 0);
@@ -355,8 +359,8 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
 
     _PyJitCodegen_EmitHonestyEnter(c, info);
     _PyTraceCallLayout layout;
-    if (_PyJitCodegen_CallCValueArea(b->call_op) >= 0) {
-        if (_PyJitCodegen_CallCValue(c, b->call_op, b->call_args, &layout) < 0) {
+    if (_PyJitCodegen_CallCValueArea(b->u.cases.call_op) >= 0) {
+        if (_PyJitCodegen_CallCValue(c, b->u.cases.call_op, b->u.cases.call_args, &layout) < 0) {
             return;
         }
     }
@@ -380,7 +384,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
             }
         }
     }
-    int drain_once = b->drain_after && !has_fpr_ret;
+    int drain_once = b->u.cases.drain_after && !has_fpr_ret;
     if (drain_once) {
         _PyMethodTarget_EmitDrainCheck(c, tramps, 1);
     }
@@ -399,9 +403,9 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
 
     int need_body[MJ_MAX_CASES];
     int case_lbl[MJ_MAX_CASES];
-    for (int ci = 0; ci < b->ncases; ci++) {
+    for (int ci = 0; ci < b->u.cases.ncases; ci++) {
         const _PyTraceCOutcome *o = &info->outcomes[ci];
-        int has_payload = (b->payload_slot[ci] >= 0 && o->payload != _PyTRACE_PART_NONE);
+        int has_payload = (b->u.cases.payload_slot[ci] >= 0 && o->payload != _PyTRACE_PART_NONE);
         if (has_payload && b->succ[ci] >= 0) {
             int32_t tgt = b->succ[ci];
             const MJCarry *cy = &carries[tgt];
@@ -412,8 +416,8 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
                 has_payload = 0;
             }
         }
-        int has_second = (b->second_slot[ci] >= 0);
-        int has_drain = (b->drain_after && !drain_once);
+        int has_second = (b->u.cases.second_slot[ci] >= 0);
+        int has_drain = (b->u.cases.drain_after && !drain_once);
         need_body[ci] = has_payload || has_second || has_drain;
         case_lbl[ci] = need_body[ci]
             ? _PyJitAsm_Label(&c->a)
@@ -424,7 +428,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
      * common case: case 0 is hot, case 1 is cold err/miss/due): invert case 0's
      * test to jump directly to succ[1], and fall straight through into case 0's
      * body and next_bid with zero extra jumps. */
-    if (b->ncases == 2 && !need_body[1] && info->outcomes[0].ntests > 0) {
+    if (b->u.cases.ncases == 2 && !need_body[1] && info->outcomes[0].ntests > 0) {
         const _PyTraceCOutcome *o0 = &info->outcomes[0];
         for (int t = 0; t < o0->ntests; t++) {
             _PyTraceTarget_Test(c, &o0->tests[t], parts[o0->tests[t].part],
@@ -432,12 +436,12 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
         }
         if (need_body[0]) {
             emit_cases_payload(c, b, 0, info, parts, ballocs, carries);
-            if (b->second_slot[0] >= 0) {
-                _PyMethodTarget_StoreTplSlot(c, b->second_slot[0],
+            if (b->u.cases.second_slot[0] >= 0) {
+                _PyMethodTarget_StoreTplSlot(c, b->u.cases.second_slot[0],
                                              parts[_PyTRACE_PART_SLOT],
                                              _PyTRACE_GPR, 8, 0, 1);
             }
-            if (b->drain_after && !drain_once) {
+            if (b->u.cases.drain_after && !drain_once) {
                 _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
             }
         }
@@ -447,14 +451,14 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
         return;
     }
 
-    if (b->ncases > 1) {
-        for (int ci = 0; ci < b->ncases; ci++) {
+    if (b->u.cases.ncases > 1) {
+        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
             const _PyTraceCOutcome *o = &info->outcomes[ci];
-            if (ci == b->ncases - 1 || o->ntests == 0) {
+            if (ci == b->u.cases.ncases - 1 || o->ntests == 0) {
                 if (!need_body[ci] && b->succ[ci] == next_bid) {
                     /* Will fall straight through if no body stubs follow. */
                     int any_body = 0;
-                    for (int k = 0; k < b->ncases; k++) {
+                    for (int k = 0; k < b->u.cases.ncases; k++) {
                         if (need_body[k]) {
                             any_body = 1;
                             break;
@@ -488,7 +492,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
     int body_order[MJ_MAX_CASES];
     int nbodies = 0;
     int fall_ci = -1;
-    for (int ci = 0; ci < b->ncases; ci++) {
+    for (int ci = 0; ci < b->u.cases.ncases; ci++) {
         if (!need_body[ci]) {
             continue;
         }
@@ -504,16 +508,16 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
     }
     for (int bi = 0; bi < nbodies; bi++) {
         int ci = body_order[bi];
-        if (b->ncases > 1) {
+        if (b->u.cases.ncases > 1) {
             _PyJitAsm_Bind(&c->a, case_lbl[ci]);
         }
         emit_cases_payload(c, b, ci, info, parts, ballocs, carries);
-        if (b->second_slot[ci] >= 0) {
-            _PyMethodTarget_StoreTplSlot(c, b->second_slot[ci],
+        if (b->u.cases.second_slot[ci] >= 0) {
+            _PyMethodTarget_StoreTplSlot(c, b->u.cases.second_slot[ci],
                                          parts[_PyTRACE_PART_SLOT],
                                          _PyTRACE_GPR, 8, 0, 1);
         }
-        if (b->drain_after && !drain_once) {
+        if (b->u.cases.drain_after && !drain_once) {
             _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
         }
         int32_t tgt = b->succ[ci];
@@ -521,7 +525,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
             _PyTraceTarget_Jump(c, m->blocks[tgt].label);
         }
     }
-    if (b->ncases == 1 && nbodies == 0 && b->succ[0] != next_bid) {
+    if (b->u.cases.ncases == 1 && nbodies == 0 && b->succ[0] != next_bid) {
         _PyTraceTarget_Jump(c, m->blocks[b->succ[0]].label);
     }
 }
@@ -565,7 +569,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
                 continue;
             }
             if (b->term == MJ_TERM_BRANCH && k == ir->nins - 1 &&
-                b->cond == k && c->uses[k] == 1 &&
+                b->u.branch.cond == k && c->uses[k] == 1 &&
                 _PyJit_Ops[ir->ins[k].op].lowering == _PyJIT_LOWER_MACHINE &&
                 (_PyJit_Machine[ir->ins[k].op].flags & _PyJIT_CON_FUSES)) {
                 c->fuse_want = k;
@@ -614,15 +618,15 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
                 }
             }
             else if (f_bid == next_bid) {
-                _PyTraceTarget_BranchCond(c, b->cond, m->blocks[t_bid].label, 1);
+                _PyTraceTarget_BranchCond(c, b->u.branch.cond, m->blocks[t_bid].label, 1);
                 emit_carry_moves(c, m, ballocs, (int32_t)b->id, f_bid, carries);
             }
             else if (t_bid == next_bid) {
-                _PyTraceTarget_BranchCond(c, b->cond, m->blocks[f_bid].label, 0);
+                _PyTraceTarget_BranchCond(c, b->u.branch.cond, m->blocks[f_bid].label, 0);
                 emit_carry_moves(c, m, ballocs, (int32_t)b->id, t_bid, carries);
             }
             else {
-                _PyTraceTarget_BranchCond(c, b->cond, m->blocks[t_bid].label, 1);
+                _PyTraceTarget_BranchCond(c, b->u.branch.cond, m->blocks[t_bid].label, 1);
                 _PyTraceTarget_Jump(c, m->blocks[f_bid].label);
             }
             break;
@@ -660,7 +664,7 @@ mj_block_succs(const MJBlock *b, int32_t out[MJ_MAX_CASES], int *nout)
             }
             break;
         case MJ_TERM_CASES:
-            for (int ci = 0; ci < b->ncases; ci++) {
+            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
                 if (b->succ[ci] >= 0) {
                     out[n++] = b->succ[ci];
                 }
@@ -736,7 +740,7 @@ mj_thread_empty_jumps(MJMethod *m)
                 b->succ[1] = mj_resolve_empty(m, b->succ[1]);
                 break;
             case MJ_TERM_CASES:
-                for (int ci = 0; ci < b->ncases; ci++) {
+                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
                     b->succ[ci] = mj_resolve_empty(m, b->succ[ci]);
                 }
                 break;
@@ -816,10 +820,12 @@ mj_dedup_empty_exits(MJMethod *m)
                 if (p->ir->nins != 0 || p->has_body_gate || p->term != b->term) {
                     continue;
                 }
-                if (p->exit_word == b->exit_word &&
-                    (b->term != MJ_TERM_EXIT_RAISE ||
-                     (p->raise_entry == b->raise_entry &&
-                      p->raise_use_frame_ip == b->raise_use_frame_ip))) {
+                int same = (b->term == MJ_TERM_EXIT_RAISE)
+                    ? (p->u.exit_raise.word == b->u.exit_raise.word &&
+                       p->u.exit_raise.entry == b->u.exit_raise.entry &&
+                       p->u.exit_raise.use_frame_ip == b->u.exit_raise.use_frame_ip)
+                    : (p->u.exit.word == b->u.exit.word);
+                if (same) {
                     remap[bi] = (int32_t)prev;
                     changed = 1;
                     break;
@@ -850,7 +856,7 @@ mj_dedup_empty_exits(MJMethod *m)
                 if (b->succ[1] >= 0) b->succ[1] = remap[b->succ[1]];
                 break;
             case MJ_TERM_CASES:
-                for (int ci = 0; ci < b->ncases; ci++) {
+                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
                     if (b->succ[ci] >= 0) b->succ[ci] = remap[b->succ[ci]];
                 }
                 break;
@@ -887,7 +893,8 @@ mj_fold_const_tpl_jumps(MJMethod *m)
             continue;
         }
         int is_pure_branch = (t->nguards == 0 && t->term == MJ_TERM_BRANCH &&
-                              t->cond != _PyJIT_NO_REF && t->cond < t->ir->nins);
+                              t->u.branch.cond != _PyJIT_NO_REF &&
+                              t->u.branch.cond < t->ir->nins);
         /* P must contain only trace.Const and trace.TplStore(const, slot<64). */
         uint64_t has_slot = 0;
         int64_t slot_val[64];
@@ -974,8 +981,8 @@ mj_fold_const_tpl_jumps(MJMethod *m)
                 break;
             }
         }
-        if (!redirected && is_pure_branch && t_ok && t_has[t->cond]) {
-            p->succ[0] = (t_val[t->cond] != 0) ? t->succ[0] : t->succ[1];
+        if (!redirected && is_pure_branch && t_ok && t_has[t->u.branch.cond]) {
+            p->succ[0] = (t_val[t->u.branch.cond] != 0) ? t->succ[0] : t->succ[1];
             changed = 1;
         }
     }
@@ -1037,17 +1044,17 @@ mj_compute_tpl_liveness(const MJMethod *m, const uint8_t *reachable,
             const MJBlock *b = &m->blocks[bi];
             uint64_t live = 0;
             if (b->term == MJ_TERM_CASES) {
-                for (int ci = 0; ci < b->ncases; ci++) {
+                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
                     int32_t s = b->succ[ci];
                     if (s < 0) {
                         continue;
                     }
                     uint64_t edge_live = tpl_live_in[s];
-                    if (b->payload_slot[ci] >= 0 && b->payload_slot[ci] < 64) {
-                        edge_live &= ~(1ULL << b->payload_slot[ci]);
+                    if (b->u.cases.payload_slot[ci] >= 0 && b->u.cases.payload_slot[ci] < 64) {
+                        edge_live &= ~(1ULL << b->u.cases.payload_slot[ci]);
                     }
-                    if (b->second_slot[ci] >= 0 && b->second_slot[ci] < 64) {
-                        edge_live &= ~(1ULL << b->second_slot[ci]);
+                    if (b->u.cases.second_slot[ci] >= 0 && b->u.cases.second_slot[ci] < 64) {
+                        edge_live &= ~(1ULL << b->u.cases.second_slot[ci]);
                     }
                     live |= edge_live;
                 }
@@ -1055,8 +1062,8 @@ mj_compute_tpl_liveness(const MJMethod *m, const uint8_t *reachable,
             else if (b->term == MJ_TERM_ALLOC_INIT) {
                 if (b->succ[0] >= 0) {
                     uint64_t edge_live = tpl_live_in[b->succ[0]];
-                    if (b->payload_slot[0] >= 0 && b->payload_slot[0] < 64) {
-                        edge_live &= ~(1ULL << b->payload_slot[0]);
+                    if (b->u.alloc_init.result_slot >= 0 && b->u.alloc_init.result_slot < 64) {
+                        edge_live &= ~(1ULL << b->u.alloc_init.result_slot);
                     }
                     live |= edge_live;
                 }
@@ -1065,8 +1072,9 @@ mj_compute_tpl_liveness(const MJMethod *m, const uint8_t *reachable,
                 }
             }
             else if (b->term == MJ_TERM_MATERIALIZE) {
-                for (uint16_t k = 0; k < b->mat->tpl_count; k++) {
-                    uint16_t sl = (uint16_t)(b->mat->tpl_base + k);
+                const MJMatDesc *mat = b->u.materialize.desc;
+                for (uint16_t k = 0; k < mat->tpl_count; k++) {
+                    uint16_t sl = (uint16_t)(mat->tpl_base + k);
                     if (sl < 64) {
                         live |= (1ULL << sl);
                     }
@@ -1157,23 +1165,23 @@ mj_prune_dead_tpl_jump_blocks(MJMethod *m, const uint8_t *reachable,
 /* Detect MJ_TERM_EXIT_DISPATCH sites entering a freshly pushed child frame at
  * word 0 (child->instr_ptr == child->ir_words, jit_departing == 0).  When
  * inline PushHead initialized both fields in this block, forward the words ref
- * directly into b->disp_pc to avoid a store-to-load reload of child->instr_ptr. */
+ * directly into b->u.dispatch.pc to avoid a store-to-load reload of child->instr_ptr. */
 static void
 mj_analyze_dispatch_entry_zero(MJBlock *b)
 {
-    if (b->term != MJ_TERM_EXIT_DISPATCH || b->disp_pc != _PyJIT_NO_REF ||
-        b->disp_frame == _PyJIT_NO_REF) {
+    if (b->term != MJ_TERM_EXIT_DISPATCH || b->u.dispatch.pc != _PyJIT_NO_REF ||
+        b->u.dispatch.frame == _PyJIT_NO_REF) {
         return;
     }
     const _PyJitIR *ir = b->ir;
-    if (b->disp_frame >= ir->nins) {
+    if (b->u.dispatch.frame >= ir->nins) {
         return;
     }
     /* Case 1: Call.PolyExact / Call.PolyBoundExact freshly pushed child. */
-    uint16_t def_op = ir->ins[b->disp_frame].op;
+    uint16_t def_op = ir->ins[b->u.dispatch.frame].op;
     if (def_op == _PyJIT_OP_call_PushPolyExact ||
         def_op == _PyJIT_OP_call_PushPolyBoundExact) {
-        for (uint32_t k = b->disp_frame + 1; k < ir->nins; k++) {
+        for (uint32_t k = b->u.dispatch.frame + 1; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             if (ins->op == _PyJIT_OP_frame_MarkDeparture ||
@@ -1182,7 +1190,7 @@ mj_analyze_dispatch_entry_zero(MJBlock *b)
                 return;
             }
         }
-        b->disp_entry_zero = 1;
+        b->u.dispatch.entry_zero = 1;
         return;
     }
     /* Case 2: Inline frame.PushHead stored identical words ref into both
@@ -1206,20 +1214,20 @@ mj_analyze_dispatch_entry_zero(MJBlock *b)
         if ((ins->op == _PyJIT_OP_obj_InitField || ins->op == _PyJIT_OP_obj_StoreField) &&
             ins->field == _PyJIT_FIELD_Frame_instr_ptr && ins->nargs == 2) {
             const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-            if (a[0] == b->disp_frame) {
+            if (a[0] == b->u.dispatch.frame) {
                 ip_val = a[1];
             }
         }
         else if (ins->op == _PyJIT_OP_mem_Store64 && ins->imm == iw_off && ins->nargs == 2) {
             const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-            if (a[0] == b->disp_frame) {
+            if (a[0] == b->u.dispatch.frame) {
                 iw_val = a[1];
             }
         }
     }
     if (ip_val != _PyJIT_NO_REF && ip_val == iw_val) {
-        b->disp_pc = ip_val;
-        b->disp_entry_zero = 1;
+        b->u.dispatch.pc = ip_val;
+        b->u.dispatch.entry_zero = 1;
     }
 }
 
@@ -1591,7 +1599,9 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                 placed[cur] = 1;
                 order[nhot++] = (uint32_t)cur;
                 const MJBlock *cb = &m->blocks[cur];
-                if (cb->term == MJ_TERM_EXIT_DISPATCH) {
+                if (cb->term == MJ_TERM_EXIT_DISPATCH ||
+                    cb->term == MJ_TERM_GEN_SUSPEND ||
+                    cb->term == MJ_TERM_GEN_RETURN) {
                     hot_dispatch_count++;
                 }
                 int32_t nxt = -1;
@@ -1607,7 +1617,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                         nxt = cb->succ[1];
                     }
                 }
-                else if (((cb->term == MJ_TERM_CASES && cb->ncases > 0) ||
+                else if (((cb->term == MJ_TERM_CASES && cb->u.cases.ncases > 0) ||
                           cb->term == MJ_TERM_ALLOC_INIT) &&
                          cb->succ[0] >= 0 && !m->blocks[cb->succ[0]].is_cold && !placed[cb->succ[0]]) {
                     nxt = cb->succ[0];
@@ -1694,17 +1704,17 @@ mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, int32_t p, int8_t pcase)
     if (pcase >= 0) {
         /* CASES payload handoff into B's leading TplLoad. */
         assert(pb->term == MJ_TERM_CASES);
-        if (pb->second_slot[pcase] >= 0 || pb->payload_slot[pcase] < 0 ||
-            pb->payload_slot[pcase] >= 64) {
+        if (pb->u.cases.second_slot[pcase] >= 0 || pb->u.cases.payload_slot[pcase] < 0 ||
+            pb->u.cases.payload_slot[pcase] >= 64) {
             return;
         }
-        const _PyJitOpInfo *info = &_PyJit_Ops[pb->call_op];
+        const _PyJitOpInfo *info = &_PyJit_Ops[pb->u.cases.call_op];
         const _PyTraceCOutcome *o = &info->outcomes[pcase];
         if (o->payload == _PyTRACE_PART_NONE ||
-            (pb->drain_after && sig_has_fpr_ret(&info->csig))) {
+            (pb->u.cases.drain_after && sig_has_fpr_ret(&info->csig))) {
             return;
         }
-        uint16_t psl = (uint16_t)pb->payload_slot[pcase];
+        uint16_t psl = (uint16_t)pb->u.cases.payload_slot[pcase];
         int p_is_fpr = (info->cases[pcase] == _PyJIT_REP_F64);
         for (int j = 0; j < nlead; j++) {
             if (lead_slot[j] != psl) {
@@ -1822,7 +1832,7 @@ mj_emit_plan_carries(MJEmitCtx *ec)
         MJBlock *b = &m->blocks[bi];
         mj_analyze_dispatch_entry_zero(b);
         if (b->term == MJ_TERM_CASES) {
-            for (int ci = 0; ci < b->ncases; ci++) {
+            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
                 int32_t s = b->succ[ci];
                 if (s >= 0) {
                     pred_count[s]++;
@@ -2091,7 +2101,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
         }
         if (b->term == MJ_TERM_CASES) {
             has_any_call = 1;
-            if (mj_account_call_sizing(ec, b->call_op, 1) < 0) {
+            if (mj_account_call_sizing(ec, b->u.cases.call_op, 1) < 0) {
                 return -1;
             }
         }

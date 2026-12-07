@@ -116,7 +116,7 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t cw, uint32_t raise_entry,
         return -1;
     }
     m->blocks[bid].term = MJ_TERM_MATERIALIZE;
-    m->blocks[bid].mat = md;
+    m->blocks[bid].u.materialize.desc = md;
     return bid;
 }
 
@@ -733,16 +733,16 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
 
     MJBlock *b = inl_block(be);
     b->term = MJ_TERM_CASES;
-    b->call_op = op->op;
-    b->call_nargs = (uint8_t)nargs;
-    b->ncases = op->flags;
-    b->drain_after = 0;
-    b->call_out_slot = out_slot;
-    for (int ai = 0; ai < nargs; ai++) b->call_args[ai] = args[ai];
+    b->u.cases.call_op = op->op;
+    b->u.cases.call_nargs = (uint8_t)nargs;
+    b->u.cases.ncases = op->flags;
+    b->u.cases.drain_after = 0;
+    b->u.cases.call_out_slot = out_slot;
+    for (int ai = 0; ai < nargs; ai++) b->u.cases.call_args[ai] = args[ai];
     for (int ci = 0; ci < op->flags; ci++) {
         b->succ[ci] = case_succ[ci];
-        b->payload_slot[ci] = (ci == 0) ? pslot0 : -1;
-        b->second_slot[ci] = -1;
+        b->u.cases.payload_slot[ci] = (ci == 0) ? pslot0 : -1;
+        b->u.cases.second_slot[ci] = -1;
     }
 
     MJEbbState *ebb = be->ebb;
@@ -1116,7 +1116,7 @@ iwc_emit_owned_branch_arms(InlWordCtx *iwc, MJBlockEmit *be, _PyJitRef cond,
         ic->m->blocks[arm_bid[ai]].succ[0] = ic->word_bid[arm_w[ai]];
     }
     inl_block(be)->term = MJ_TERM_BRANCH;
-    inl_block(be)->cond = cond;
+    inl_block(be)->u.branch.cond = cond;
     inl_block(be)->succ[0] = arm_bid[0];
     inl_block(be)->succ[1] = arm_bid[1];
     return ic->m->failed ? -1 : 0;
@@ -1178,7 +1178,7 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         t, iwc->opd, iwc->consts, iwc->cw, iwc->wlen, e1->block, 0, !owned);
     if (w0 >= 0 && w1 >= 0 && ic->word_bid[w0] >= 0 && ic->word_bid[w1] >= 0) {
         inl_block(be)->term = MJ_TERM_BRANCH;
-        inl_block(be)->cond = cond;
+        inl_block(be)->u.branch.cond = cond;
         inl_block(be)->succ[0] = ic->word_bid[w0];
         inl_block(be)->succ[1] = ic->word_bid[w1];
         return 1;

@@ -36,10 +36,10 @@ expand_jump_warm(MJMethod *m, uint32_t w)
     }
     MJBlock *b = &m->blocks[bid];
     b->term = MJ_TERM_JUMP_WARM;
-    b->warm_word = w;
-    b->warm_target = (uint32_t)tgt;
+    b->u.jump_warm.word = w;
+    b->u.jump_warm.target = (uint32_t)tgt;
     b->succ[0] = tgt_block;
-    b->site_idx = m->winfo[w].site_idx;
+    b->u.jump_warm.site_idx = m->winfo[w].site_idx;
     return 0;
 }
 
@@ -159,7 +159,7 @@ expand_start_frame(MJMethod *m, uint32_t w)
     };
     _PyJitRef skips = _PyMethodJit_BeEmit(&be, &ins_eq, a_eq);
     be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->cond = skips;
+    be_block(&be)->u.branch.cond = skips;
     be_block(&be)->succ[0] = entry_blk;
     be_block(&be)->succ[1] = resume_blk;
     return m->failed ? -1 : 0;
@@ -201,7 +201,7 @@ expand_resume_poll(MJMethod *m, uint32_t w)
     };
     _PyJitRef current = _PyMethodJit_BeEmit(&be, &ins_eq, a_eq);
     be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->cond = current;
+    be_block(&be)->u.branch.cond = current;
     be_block(&be)->succ[0] = next_blk;
     be_block(&be)->succ[1] = slow_blk;
     return m->failed ? -1 : 0;
@@ -239,22 +239,25 @@ _PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w, int32_t entry_bid,
     _PyJitRef fb_ref = _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)fb);
     MJBlock *eb = be_block(&be);
     eb->term = MJ_TERM_CASES;
-    eb->call_op = _PyJIT_OP_call_PolyProbe;
-    eb->call_nargs = 5;
-    eb->ncases = 3;
-    eb->drain_after = 0;
-    eb->call_out_slot = _PyJIT_NO_REF;
-    eb->call_args[0] = tstate;
-    eb->call_args[1] = frame;
-    eb->call_args[2] = fn_v;
-    eb->call_args[3] = site;
-    eb->call_args[4] = fb_ref;
+    eb->u.cases.call_op = _PyJIT_OP_call_PolyProbe;
+    eb->u.cases.call_nargs = 5;
+    eb->u.cases.ncases = 3;
+    eb->u.cases.drain_after = 0;
+    eb->u.cases.call_out_slot = _PyJIT_NO_REF;
+    eb->u.cases.call_args[0] = tstate;
+    eb->u.cases.call_args[1] = frame;
+    eb->u.cases.call_args[2] = fn_v;
+    eb->u.cases.call_args[3] = site;
+    eb->u.cases.call_args[4] = fb_ref;
     eb->succ[0] = exact_bid;
     eb->succ[1] = bound_bid;
     eb->succ[2] = miss_bid;
-    eb->payload_slot[0] = 0;
-    eb->payload_slot[1] = 0;
-    eb->payload_slot[2] = -1;
+    eb->u.cases.payload_slot[0] = 0;
+    eb->u.cases.payload_slot[1] = 0;
+    eb->u.cases.payload_slot[2] = -1;
+    eb->u.cases.second_slot[0] = -1;
+    eb->u.cases.second_slot[1] = -1;
+    eb->u.cases.second_slot[2] = -1;
 
     /* Exact & Bound paths: take fn, call PushPolyExact / PushPolyBoundExact, enter child */
     int32_t bids[2] = {exact_bid, bound_bid};
@@ -312,8 +315,9 @@ _PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w, int32_t entry_bid,
         _PyMethodJit_BePublishIp(&be);
         MJBlock *b = be_block(&be);
         b->term = MJ_TERM_EXIT_DISPATCH;
-        b->disp_frame = child;
-        b->disp_pc = _PyJIT_NO_REF;
+        b->u.dispatch.frame = child;
+        b->u.dispatch.pc = _PyJIT_NO_REF;
+        b->u.dispatch.entry_zero = 0;
     }
     return m->failed ? -1 : 0;
 }
@@ -588,22 +592,22 @@ expand_unpack_generic(MJMethod *m, uint32_t w, int32_t entry_bid,
 
     MJBlock *ib = be_block(&be);
     ib->term = MJ_TERM_CASES;
-    ib->call_op = _PyJIT_OP_obj_UnpackIterable;
-    ib->call_nargs = 2;
-    ib->ncases = 3;
-    ib->drain_after = 1;
-    ib->call_out_slot = _PyJIT_NO_REF;
-    ib->call_args[0] = iv;
-    ib->call_args[1] = cnt;
+    ib->u.cases.call_op = _PyJIT_OP_obj_UnpackIterable;
+    ib->u.cases.call_nargs = 2;
+    ib->u.cases.ncases = 3;
+    ib->u.cases.drain_after = 1;
+    ib->u.cases.call_out_slot = _PyJIT_NO_REF;
+    ib->u.cases.call_args[0] = iv;
+    ib->u.cases.call_args[1] = cnt;
     ib->succ[0] = items_bid;
     ib->succ[1] = failed_bid;
     ib->succ[2] = staged_bid;
-    ib->payload_slot[0] = 0;
-    ib->payload_slot[1] = -1;
-    ib->payload_slot[2] = 0;
-    ib->second_slot[0] = -1;
-    ib->second_slot[1] = -1;
-    ib->second_slot[2] = -1;
+    ib->u.cases.payload_slot[0] = 0;
+    ib->u.cases.payload_slot[1] = -1;
+    ib->u.cases.payload_slot[2] = 0;
+    ib->u.cases.second_slot[0] = -1;
+    ib->u.cases.second_slot[1] = -1;
+    ib->u.cases.second_slot[2] = -1;
 
     /* Case 0 (unheld items pointer) */
     _PyMethodJit_BeInit(&be, m, items_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
@@ -626,9 +630,9 @@ expand_unpack_generic(MJMethod *m, uint32_t w, int32_t entry_bid,
     /* Case 1 (error: py.Unpack.Failed keeps source in its home) */
     MJBlock *fb_blk = &m->blocks[failed_bid];
     fb_blk->term = MJ_TERM_EXIT_RAISE;
-    fb_blk->exit_word = w;
-    fb_blk->raise_entry = ROP_POINT_Unpack_Failed;
-    fb_blk->raise_use_frame_ip = 0;
+    fb_blk->u.exit_raise.word = w;
+    fb_blk->u.exit_raise.entry = ROP_POINT_Unpack_Failed;
+    fb_blk->u.exit_raise.use_frame_ip = 0;
 
     return m->failed ? -1 : 0;
 }
@@ -812,20 +816,20 @@ expand_binary_generic(MJMethod *m, uint32_t w, int is_add, int32_t entry_bid,
 
     MJBlock *lb = be_block(&be);
     lb->term = MJ_TERM_CASES;
-    lb->call_op = _PyJIT_OP_arith_BinaryOpValue;
-    lb->call_nargs = 3;
-    lb->ncases = 2;
-    lb->drain_after = 1;
-    lb->call_out_slot = _PyJIT_NO_REF;
-    lb->call_args[0] = op_ref;
-    lb->call_args[1] = lhs;
-    lb->call_args[2] = rhs;
+    lb->u.cases.call_op = _PyJIT_OP_arith_BinaryOpValue;
+    lb->u.cases.call_nargs = 3;
+    lb->u.cases.ncases = 2;
+    lb->u.cases.drain_after = 1;
+    lb->u.cases.call_out_slot = _PyJIT_NO_REF;
+    lb->u.cases.call_args[0] = op_ref;
+    lb->u.cases.call_args[1] = lhs;
+    lb->u.cases.call_args[2] = rhs;
     lb->succ[0] = result_bid;
     lb->succ[1] = failed_bid;
-    lb->payload_slot[0] = 0;
-    lb->payload_slot[1] = -1;
-    lb->second_slot[0] = -1;
-    lb->second_slot[1] = -1;
+    lb->u.cases.payload_slot[0] = 0;
+    lb->u.cases.payload_slot[1] = -1;
+    lb->u.cases.second_slot[0] = -1;
+    lb->u.cases.second_slot[1] = -1;
 
     /* Result: take temp operands, publish dst, close taken temps + old dst */
     _PyMethodJit_BeInit(&be, m, result_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
@@ -874,9 +878,9 @@ expand_binary_generic(MJMethod *m, uint32_t w, int is_add, int32_t entry_bid,
     }
     MJBlock *fb_blk = be_block(&be);
     fb_blk->term = MJ_TERM_EXIT_RAISE;
-    fb_blk->exit_word = w;
-    fb_blk->raise_entry = is_add ? ROP_POINT_Add_OpFailed : ROP_POINT_Binary_OpFailed;
-    fb_blk->raise_use_frame_ip = 0;
+    fb_blk->u.exit_raise.word = w;
+    fb_blk->u.exit_raise.entry = is_add ? ROP_POINT_Add_OpFailed : ROP_POINT_Binary_OpFailed;
+    fb_blk->u.exit_raise.use_frame_ip = 0;
 
     return m->failed ? -1 : 0;
 }
@@ -1040,26 +1044,26 @@ expand_for_iter_gen(MJMethod *m, uint32_t w)
     _PyMethodJit_BePublishIp(&be);
     MJBlock *eb = be_block(&be);
     eb->term = MJ_TERM_CASES;
-    eb->call_op = _PyJIT_OP_frame_EnterForGenerator;
-    eb->call_nargs = 3;
-    eb->call_args[0] = _PyMethodJit_BeThread(&be);
-    eb->call_args[1] = _PyMethodJit_BeFrame(&be);
-    eb->call_args[2] = recv;
-    eb->ncases = 2;
-    eb->drain_after = 0;
-    eb->call_out_slot = _PyJIT_NO_REF;
+    eb->u.cases.call_op = _PyJIT_OP_frame_EnterForGenerator;
+    eb->u.cases.call_nargs = 3;
+    eb->u.cases.call_args[0] = _PyMethodJit_BeThread(&be);
+    eb->u.cases.call_args[1] = _PyMethodJit_BeFrame(&be);
+    eb->u.cases.call_args[2] = recv;
+    eb->u.cases.ncases = 2;
+    eb->u.cases.drain_after = 0;
+    eb->u.cases.call_out_slot = _PyJIT_NO_REF;
     eb->succ[0] = cont_bid;
-    eb->payload_slot[0] = 0;
-    eb->second_slot[0] = -1;
+    eb->u.cases.payload_slot[0] = 0;
+    eb->u.cases.second_slot[0] = -1;
     eb->succ[1] = err_bid;
-    eb->payload_slot[1] = -1;
-    eb->second_slot[1] = -1;
+    eb->u.cases.payload_slot[1] = -1;
+    eb->u.cases.second_slot[1] = -1;
 
     MJBlock *erb = &m->blocks[err_bid];
     erb->term = MJ_TERM_EXIT_RAISE;
-    erb->exit_word = w;
-    erb->raise_entry = ROP_POINT_ForIter_Failed;
-    erb->raise_use_frame_ip = 0;
+    erb->u.exit_raise.word = w;
+    erb->u.exit_raise.entry = ROP_POINT_ForIter_Failed;
+    erb->u.exit_raise.use_frame_ip = 0;
 
     MJBlockEmit cbe;
     _PyMethodJit_BeInit(&cbe, m, cont_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
@@ -1074,9 +1078,9 @@ expand_for_iter_gen(MJMethod *m, uint32_t w)
     _PyMethodJit_BeInitField(&cbe, tstate, _PyJIT_FIELD_Thread_current_frame, -1, child);
     MJBlock *cb = be_block(&cbe);
     cb->term = MJ_TERM_EXIT_DISPATCH;
-    cb->disp_frame = child;
-    cb->disp_pc = _PyJIT_NO_REF;
-    cb->disp_entry_zero = 0;
+    cb->u.dispatch.frame = child;
+    cb->u.dispatch.pc = _PyJIT_NO_REF;
+    cb->u.dispatch.entry_zero = 0;
     return m->failed ? -1 : 0;
 }
 
@@ -1152,27 +1156,27 @@ expand_send_gen(MJMethod *m, uint32_t w)
 
     MJBlock *eb = be_block(&be);
     eb->term = MJ_TERM_CASES;
-    eb->call_op = _PyJIT_OP_frame_EnterGenerator;
-    eb->call_nargs = 4;
-    eb->call_args[0] = _PyMethodJit_BeThread(&be);
-    eb->call_args[1] = _PyMethodJit_BeFrame(&be);
-    eb->call_args[2] = recv;
-    eb->call_args[3] = sent;
-    eb->ncases = 2;
-    eb->drain_after = 0;
-    eb->call_out_slot = _PyJIT_NO_REF;
+    eb->u.cases.call_op = _PyJIT_OP_frame_EnterGenerator;
+    eb->u.cases.call_nargs = 4;
+    eb->u.cases.call_args[0] = _PyMethodJit_BeThread(&be);
+    eb->u.cases.call_args[1] = _PyMethodJit_BeFrame(&be);
+    eb->u.cases.call_args[2] = recv;
+    eb->u.cases.call_args[3] = sent;
+    eb->u.cases.ncases = 2;
+    eb->u.cases.drain_after = 0;
+    eb->u.cases.call_out_slot = _PyJIT_NO_REF;
     eb->succ[0] = cont_bid;
-    eb->payload_slot[0] = 0;
-    eb->second_slot[0] = -1;
+    eb->u.cases.payload_slot[0] = 0;
+    eb->u.cases.second_slot[0] = -1;
     eb->succ[1] = err_bid;
-    eb->payload_slot[1] = -1;
-    eb->second_slot[1] = -1;
+    eb->u.cases.payload_slot[1] = -1;
+    eb->u.cases.second_slot[1] = -1;
 
     MJBlock *erb = &m->blocks[err_bid];
     erb->term = MJ_TERM_EXIT_RAISE;
-    erb->exit_word = w;
-    erb->raise_entry = ROP_POINT_Send_Closed;
-    erb->raise_use_frame_ip = 0;
+    erb->u.exit_raise.word = w;
+    erb->u.exit_raise.entry = ROP_POINT_Send_Closed;
+    erb->u.exit_raise.use_frame_ip = 0;
 
     MJBlockEmit cbe;
     _PyMethodJit_BeInit(&cbe, m, cont_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
@@ -1187,9 +1191,9 @@ expand_send_gen(MJMethod *m, uint32_t w)
     _PyMethodJit_BeInitField(&cbe, tstate, _PyJIT_FIELD_Thread_current_frame, -1, child);
     MJBlock *cb = be_block(&cbe);
     cb->term = MJ_TERM_EXIT_DISPATCH;
-    cb->disp_frame = child;
-    cb->disp_pc = _PyJIT_NO_REF;
-    cb->disp_entry_zero = 0;
+    cb->u.dispatch.frame = child;
+    cb->u.dispatch.pc = _PyJIT_NO_REF;
+    cb->u.dispatch.entry_zero = 0;
     return m->failed ? -1 : 0;
 }
 
@@ -1217,9 +1221,10 @@ expand_yield(MJMethod *m, uint32_t w)
 
     MJBlock *b = be_block(&be);
     b->term = MJ_TERM_GEN_SUSPEND;
-    b->helper_word = w;
-    b->helper_child = v;
-    b->raise_entry = (uint32_t)resume_slot | ((uint32_t)state << 16);
+    b->u.gen_suspend.word = w;
+    b->u.gen_suspend.value = v;
+    b->u.gen_suspend.resume_slot = resume_slot;
+    b->u.gen_suspend.state = state;
     return m->failed ? -1 : 0;
 }
 
@@ -1244,9 +1249,9 @@ expand_return_generator(MJMethod *m, uint32_t w)
 
     MJBlock *b = be_block(&be);
     b->term = MJ_TERM_GEN_RETURN;
-    b->helper_word = w;
-    b->helper_child = v;
-    b->disp_entry_zero = is_empty;
+    b->u.gen_return.word = w;
+    b->u.gen_return.value = v;
+    b->u.gen_return.is_empty = is_empty;
     return m->failed ? -1 : 0;
 }
 

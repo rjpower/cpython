@@ -163,44 +163,92 @@ typedef struct {
     MJTermKind term;
     int32_t succ[MJ_MAX_CASES];
 
-    /* MJ_TERM_BRANCH */
-    _PyJitRef cond;
+    union {
+        /* MJ_TERM_BRANCH */
+        struct {
+            _PyJitRef cond;
+        } branch;
 
-    /* MJ_TERM_CASES */
-    uint16_t call_op;
-    uint8_t call_nargs;
-    uint8_t ncases;
-    uint8_t drain_after;
-    _PyJitRef call_args[_PyJIT_MAX_ARGS + 1];
-    _PyJitRef call_out_slot;
-    int16_t payload_slot[MJ_MAX_CASES];  // >= 0: tpl_slot index, -1: none
-    int16_t second_slot[MJ_MAX_CASES];   // >= 0: tpl_slot for 2nd payload word, -1: none
+        /* MJ_TERM_CASES */
+        struct {
+            uint16_t call_op;
+            uint8_t call_nargs;
+            uint8_t ncases;
+            uint8_t drain_after;
+            _PyJitRef call_args[_PyJIT_MAX_ARGS + 1];
+            _PyJitRef call_out_slot;
+            int16_t payload_slot[MJ_MAX_CASES];  // >= 0: tpl_slot index, -1: none
+            int16_t second_slot[MJ_MAX_CASES];   // >= 0: tpl_slot for 2nd payload word, -1: none
+        } cases;
 
-    /* MJ_TERM_JUMP_WARM */
-    uint32_t warm_word;
-    uint32_t warm_target;
-    uint32_t site_idx;
+        /* MJ_TERM_JUMP_WARM */
+        struct {
+            uint32_t word;
+            uint32_t target;
+            uint32_t site_idx;
+        } jump_warm;
 
-    /* MJ_TERM_TAKE_ARGS / MJ_TERM_SPEND_ARGS / MJ_TERM_ALLOC_INIT */
-    uint32_t helper_word;
-    _PyJitRef helper_child;
-    _PyJitRef helper_dst_off;
-    _PyJitRef helper_first;
-    _PyJitRef helper_count;
-    int64_t helper_kept_slot;
+        /* MJ_TERM_TAKE_ARGS */
+        struct {
+            uint32_t word;
+            _PyJitRef child;
+            _PyJitRef dst_off;
+            _PyJitRef first;
+            _PyJitRef count;
+        } take_args;
 
-    /* MJ_TERM_MATERIALIZE */
-    const MJMatDesc *mat;
+        /* MJ_TERM_SPEND_ARGS */
+        struct {
+            uint32_t word;
+            int64_t kept_slot;
+        } spend_args;
 
-    /* MJ_TERM_EXIT_INTERPRET / MJ_TERM_EXIT_MISS / MJ_TERM_EXIT_RAISE */
-    uint32_t exit_word;
-    uint32_t raise_entry;
-    uint8_t raise_use_frame_ip;
+        /* MJ_TERM_ALLOC_INIT */
+        struct {
+            uint32_t word;
+            _PyJitRef cls;
+            int16_t result_slot;
+        } alloc_init;
 
-    /* MJ_TERM_EXIT_DISPATCH */
-    _PyJitRef disp_frame;
-    _PyJitRef disp_pc;        // _PyJIT_NO_REF => load disp_frame->instr_ptr
-    uint8_t disp_entry_zero;  // 1 => disp_pc == disp_frame->ir_words (word 0)
+        /* MJ_TERM_MATERIALIZE */
+        struct {
+            const MJMatDesc *desc;
+        } materialize;
+
+        /* MJ_TERM_GEN_SUSPEND */
+        struct {
+            uint32_t word;
+            _PyJitRef value;
+            uint16_t resume_slot;
+            uint16_t state;
+        } gen_suspend;
+
+        /* MJ_TERM_GEN_RETURN */
+        struct {
+            uint32_t word;
+            _PyJitRef value;
+            uint8_t is_empty;
+        } gen_return;
+
+        /* MJ_TERM_EXIT_INTERPRET / MJ_TERM_EXIT_MISS */
+        struct {
+            uint32_t word;
+        } exit;
+
+        /* MJ_TERM_EXIT_RAISE */
+        struct {
+            uint32_t word;
+            uint32_t entry;
+            uint8_t use_frame_ip;
+        } exit_raise;
+
+        /* MJ_TERM_EXIT_DISPATCH */
+        struct {
+            _PyJitRef frame;
+            _PyJitRef pc;        // _PyJIT_NO_REF => load frame->instr_ptr
+            uint8_t entry_zero;  // 1 => pc == frame->ir_words (word 0)
+        } dispatch;
+    } u;
 
     /* Codegen fields (populated by method_codegen.c) */
     int label;                  // _PyJitCodegen label for block start

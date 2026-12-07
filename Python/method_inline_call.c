@@ -193,9 +193,9 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
                                     _PyJIT_REP_NONE, 0, 0, ea, 1);
         MJBlock *bb = &m->blocks[bad_bid];
         bb->term = MJ_TERM_EXIT_RAISE;
-        bb->exit_word = ic->root_call_w;
-        bb->raise_entry = ROP_POINT_Call_InitFailed;
-        bb->raise_use_frame_ip = 0;
+        bb->u.exit_raise.word = ic->root_call_w;
+        bb->u.exit_raise.entry = ROP_POINT_Call_InitFailed;
+        bb->u.exit_raise.use_frame_ip = 0;
 
         _PyMethodJit_BeCloseEx(be, rv, 1);
         _PyJitRef inst = _PyMethodJit_BeLoadHome(be, fn_slot);
@@ -821,16 +821,16 @@ inl_emit_mode1_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
         _PyMethodJit_BePublishIp(ebb_be);
         MJBlock *ab = inl_block(ebb_be);
         ab->term = MJ_TERM_ALLOC_INIT;
-        ab->helper_word = w;
-        ab->helper_child = cls_ptr;
+        ab->u.alloc_init.word = w;
+        ab->u.alloc_init.cls = cls_ptr;
+        ab->u.alloc_init.result_slot = self_slot;
         ab->succ[0] = post_alloc;
         ab->succ[1] = err_bid;
-        ab->payload_slot[0] = self_slot;
 
         m->blocks[err_bid].term = MJ_TERM_EXIT_RAISE;
-        m->blocks[err_bid].exit_word = w;
-        m->blocks[err_bid].raise_entry = ROP_POINT_Call_InitFailed;
-        m->blocks[err_bid].raise_use_frame_ip = 0;
+        m->blocks[err_bid].u.exit_raise.word = w;
+        m->blocks[err_bid].u.exit_raise.entry = ROP_POINT_Call_InitFailed;
+        m->blocks[err_bid].u.exit_raise.use_frame_ip = 0;
 
         MJEbbState *ebb = ebb_be->ebb;
         _PyMethodJit_BeInit(ebb_be, m, post_alloc, w, MJ_FRAME_IP_PUBLISHED, ebb);

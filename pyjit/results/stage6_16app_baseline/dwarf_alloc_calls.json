@@ -1,0 +1,1240 @@
+{
+  "apps": [
+    "django_template",
+    "sqlalchemy_declarative",
+    "dulwich_log",
+    "sqlglot_optimize",
+    "docutils"
+  ],
+  "mean_alloc_pct": 7.522,
+  "mean_alloc_by_type": {
+    "jit/compiler": 1.3278,
+    "tuple": 1.2608,
+    "user_instance": 0.689,
+    "list": 0.6848000000000001,
+    "gc_cycle_collect": 0.6806,
+    "frame/gen": 0.579,
+    "dict/keys": 0.4888,
+    "str/unicode": 0.4126,
+    "other_alloc": 0.4056,
+    "iter/slice/deque": 0.3458,
+    "func/method/cell": 0.3296,
+    "set/frozenset": 0.235,
+    "sqlite/zlib/ext": 0.0606,
+    "regex/sre": 0.0216
+  },
+  "mean_alloc_by_type_op": {
+    "tuple:dealloc": 1.0346000000000002,
+    "jit/compiler:dealloc": 0.9361999999999999,
+    "user_instance:dealloc": 0.5528,
+    "frame/gen:dealloc": 0.5206000000000001,
+    "gc_cycle_collect:alloc": 0.5095999999999999,
+    "list:dealloc": 0.5052,
+    "other_alloc:dealloc": 0.4056,
+    "jit/compiler:alloc": 0.38720000000000004,
+    "iter/slice/deque:dealloc": 0.3354,
+    "str/unicode:alloc": 0.3174,
+    "func/method/cell:dealloc": 0.2554,
+    "dict/keys:dealloc": 0.217,
+    "set/frozenset:dealloc": 0.21439999999999998,
+    "dict/keys:alloc": 0.1958,
+    "gc_cycle_collect:gc": 0.17099999999999999,
+    "tuple:gc": 0.14239999999999997,
+    "user_instance:alloc": 0.131,
+    "str/unicode:dealloc": 0.0954,
+    "list:gc": 0.0948,
+    "list:alloc": 0.0848,
+    "tuple:alloc": 0.0842,
+    "dict/keys:gc": 0.0764,
+    "func/method/cell:gc": 0.074,
+    "sqlite/zlib/ext:alloc": 0.0606,
+    "frame/gen:gc": 0.0584,
+    "regex/sre:dealloc": 0.0216,
+    "set/frozenset:gc": 0.0206,
+    "iter/slice/deque:gc": 0.0104
+  },
+  "per_app": {
+    "django_template": {
+      "total_cyc": 3763003794,
+      "alloc_cyc": 292738017,
+      "alloc_pct": 7.78,
+      "alloc_by_type": {
+        "jit/compiler": 1.526,
+        "user_instance": 1.491,
+        "list": 1.041,
+        "gc_cycle_collect": 1.037,
+        "tuple": 1.037,
+        "other_alloc": 0.639,
+        "frame/gen": 0.403,
+        "dict/keys": 0.213,
+        "func/method/cell": 0.213,
+        "str/unicode": 0.178
+      },
+      "alloc_by_type_share": {
+        "jit/compiler": 19.62,
+        "user_instance": 19.17,
+        "list": 13.38,
+        "gc_cycle_collect": 13.34,
+        "tuple": 13.34,
+        "other_alloc": 8.21,
+        "frame/gen": 5.18,
+        "dict/keys": 2.74,
+        "func/method/cell": 2.74,
+        "str/unicode": 2.29
+      },
+      "alloc_by_type_op": {
+        "user_instance:dealloc": 1.491,
+        "jit/compiler:dealloc": 0.955,
+        "gc_cycle_collect:alloc": 0.85,
+        "tuple:dealloc": 0.824,
+        "other_alloc:dealloc": 0.639,
+        "list:dealloc": 0.619,
+        "jit/compiler:alloc": 0.571,
+        "list:gc": 0.422,
+        "dict/keys:dealloc": 0.213,
+        "func/method/cell:dealloc": 0.213,
+        "tuple:gc": 0.213,
+        "frame/gen:gc": 0.213,
+        "frame/gen:dealloc": 0.19,
+        "gc_cycle_collect:gc": 0.188,
+        "str/unicode:alloc": 0.178
+      },
+      "top_alloc_callers": [
+        [
+          "user_instance::py_dealloc",
+          1.491
+        ],
+        [
+          "tuple::tuple_dealloc",
+          1.037
+        ],
+        [
+          "gc_cycle_collect::move_unreachable",
+          0.85
+        ],
+        [
+          "list::list_dealloc",
+          0.849
+        ],
+        [
+          "jit/compiler::_PyTraceAlloc_Allocate",
+          0.571
+        ],
+        [
+          "jit/compiler::_PyMethodJit_DeallocAndDrain",
+          0.426
+        ],
+        [
+          "other_alloc::Py_DECREF",
+          0.425
+        ],
+        [
+          "jit/compiler::_PyIR_Assemble",
+          0.358
+        ],
+        [
+          "dict/keys::dictiter_dealloc",
+          0.213
+        ],
+        [
+          "func/method/cell::method_dealloc",
+          0.213
+        ],
+        [
+          "other_alloc::Py_DECREF_MORTAL",
+          0.213
+        ],
+        [
+          "frame/gen::_PyGen_NewCall",
+          0.213
+        ],
+        [
+          "list::free_list_items",
+          0.192
+        ],
+        [
+          "frame/gen::frame_dealloc",
+          0.19
+        ],
+        [
+          "gc_cycle_collect::_PyGC_VisitDecref",
+          0.188
+        ],
+        [
+          "str/unicode::PyUnicode_New",
+          0.178
+        ],
+        [
+          "jit/compiler::_PyRegCfg_Translate",
+          0.171
+        ]
+      ],
+      "call_leaves": {
+        "call_bind_simple": {
+          "pct": 0.851,
+          "top_callers": [
+            [
+              "_PyRop_PushPlan",
+              0.851
+            ]
+          ]
+        },
+        "_PyRop_CallNative": {
+          "pct": 0.639,
+          "top_callers": [
+            [
+              "<root>",
+              0.639
+            ]
+          ]
+        },
+        "ir_tail_gen_return": {
+          "pct": 0.427,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.427
+            ]
+          ]
+        },
+        "ir_tail_Out_ForIter_Gen_entry": {
+          "pct": 0.213,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.213
+            ]
+          ]
+        },
+        "ir_tail_Return_External": {
+          "pct": 0.213,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.213
+            ]
+          ]
+        },
+        "ir_tail_ForIter_Gen": {
+          "pct": 0.213,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.213
+            ]
+          ]
+        },
+        "call_bind_general": {
+          "pct": 0.213,
+          "top_callers": [
+            [
+              "_PyRop_PushPlan",
+              0.213
+            ]
+          ]
+        },
+        "_PyRop_PushPolyExact": {
+          "pct": 0.211,
+          "top_callers": [
+            [
+              "<root>",
+              0.211
+            ]
+          ]
+        },
+        "ir_tail_GlobalRead_Module_T": {
+          "pct": 0.205,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.205
+            ]
+          ]
+        },
+        "ir_tail_start_frame": {
+          "pct": 0.197,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.197
+            ]
+          ]
+        },
+        "ir_tail_process_error": {
+          "pct": 0.184,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.184
+            ]
+          ]
+        },
+        "ir_tail_GetAttr_Module": {
+          "pct": 0.18,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.18
+            ]
+          ]
+        }
+      }
+    },
+    "sqlalchemy_declarative": {
+      "total_cyc": 7648740070,
+      "alloc_cyc": 592000069,
+      "alloc_pct": 7.74,
+      "alloc_by_type": {
+        "tuple": 2.201,
+        "jit/compiler": 0.908,
+        "set/frozenset": 0.857,
+        "frame/gen": 0.625,
+        "gc_cycle_collect": 0.548,
+        "list": 0.54,
+        "dict/keys": 0.415,
+        "str/unicode": 0.401,
+        "func/method/cell": 0.32,
+        "iter/slice/deque": 0.312,
+        "user_instance": 0.307,
+        "other_alloc": 0.305
+      },
+      "alloc_by_type_share": {
+        "tuple": 28.43,
+        "jit/compiler": 11.74,
+        "set/frozenset": 11.07,
+        "frame/gen": 8.08,
+        "gc_cycle_collect": 7.08,
+        "list": 6.98,
+        "dict/keys": 5.36,
+        "str/unicode": 5.19,
+        "func/method/cell": 4.14,
+        "iter/slice/deque": 4.04,
+        "user_instance": 3.97,
+        "other_alloc": 3.94
+      },
+      "alloc_by_type_op": {
+        "tuple:dealloc": 1.784,
+        "set/frozenset:dealloc": 0.754,
+        "frame/gen:dealloc": 0.625,
+        "jit/compiler:dealloc": 0.614,
+        "list:dealloc": 0.54,
+        "gc_cycle_collect:gc": 0.432,
+        "func/method/cell:dealloc": 0.32,
+        "tuple:alloc": 0.313,
+        "iter/slice/deque:dealloc": 0.312,
+        "user_instance:dealloc": 0.307,
+        "other_alloc:dealloc": 0.305,
+        "jit/compiler:alloc": 0.294,
+        "str/unicode:dealloc": 0.293,
+        "dict/keys:alloc": 0.209,
+        "dict/keys:dealloc": 0.206,
+        "gc_cycle_collect:alloc": 0.115,
+        "str/unicode:alloc": 0.109,
+        "tuple:gc": 0.104,
+        "set/frozenset:gc": 0.103
+      },
+      "top_alloc_callers": [
+        [
+          "tuple::tuple_dealloc",
+          1.888
+        ],
+        [
+          "jit/compiler::_PyMethodJit_DeallocAndDrain",
+          0.518
+        ],
+        [
+          "set/frozenset::set_update_iterable_lock_held",
+          0.429
+        ],
+        [
+          "set/frozenset::set_dealloc",
+          0.325
+        ],
+        [
+          "frame/gen::_PyRop_RetireFixed",
+          0.322
+        ],
+        [
+          "list::list_dealloc",
+          0.321
+        ],
+        [
+          "user_instance::py_dealloc",
+          0.307
+        ],
+        [
+          "gc_cycle_collect::_PyGC_TraceCaptureThread",
+          0.209
+        ],
+        [
+          "tuple::tuple_alloc",
+          0.208
+        ],
+        [
+          "iter/slice/deque::zip_dealloc",
+          0.208
+        ],
+        [
+          "jit/compiler::_PyTraceAlloc_Allocate",
+          0.205
+        ],
+        [
+          "str/unicode::unicode_dealloc",
+          0.198
+        ],
+        [
+          "gc_cycle_collect::move_unreachable",
+          0.115
+        ],
+        [
+          "frame/gen::gen_dealloc",
+          0.112
+        ],
+        [
+          "list::listiter_next_value",
+          0.112
+        ],
+        [
+          "func/method/cell::cfunction_vectorcall_FASTCALL_KEYWORDS",
+          0.112
+        ],
+        [
+          "other_alloc::Py_DECREF_MORTAL",
+          0.112
+        ],
+        [
+          "gc_cycle_collect::_PyObject_GC_New",
+          0.112
+        ],
+        [
+          "gc_cycle_collect::_PyGC_VisitDecref",
+          0.112
+        ],
+        [
+          "dict/keys::dictiter_dealloc",
+          0.111
+        ]
+      ],
+      "call_leaves": {
+        "call_bind_simple": {
+          "pct": 0.723,
+          "top_callers": [
+            [
+              "_PyRop_PushPlan",
+              0.723
+            ]
+          ]
+        },
+        "ir_tail_GetAttr_Instance_TL": {
+          "pct": 0.397,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.397
+            ]
+          ]
+        },
+        "_PyRop_PushPython": {
+          "pct": 0.326,
+          "top_callers": [
+            [
+              "<root>",
+              0.222
+            ],
+            [
+              "ir_tail_Out_Call_Generic_Python",
+              0.105
+            ]
+          ]
+        },
+        "ir_tail_start_frame": {
+          "pct": 0.324,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.324
+            ]
+          ]
+        },
+        "ir_tail_Const_Pool_T": {
+          "pct": 0.317,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.317
+            ]
+          ]
+        },
+        "ir_tail_Return_Empty": {
+          "pct": 0.313,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.313
+            ]
+          ]
+        },
+        "_PyEval_EvalFrameLoop": {
+          "pct": 0.311,
+          "top_callers": [
+            [
+              "eval_frame_value",
+              0.311
+            ]
+          ]
+        },
+        "ir_tail_GetAttr_Generic": {
+          "pct": 0.27,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.27
+            ]
+          ]
+        },
+        "ir_tail_Return_External": {
+          "pct": 0.212,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.212
+            ]
+          ]
+        },
+        "ir_tail_Call_DescriptorFast_LT": {
+          "pct": 0.206,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.206
+            ]
+          ]
+        },
+        "_PyRop_RetireFixed": {
+          "pct": 0.198,
+          "top_callers": [
+            [
+              "ir_tail_Return_Empty",
+              0.198
+            ]
+          ]
+        },
+        "ir_tail_LocalRead_Bound_TL": {
+          "pct": 0.194,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.194
+            ]
+          ]
+        }
+      }
+    },
+    "dulwich_log": {
+      "total_cyc": 2415328170,
+      "alloc_cyc": 157812712,
+      "alloc_pct": 6.53,
+      "alloc_by_type": {
+        "iter/slice/deque": 0.941,
+        "str/unicode": 0.928,
+        "user_instance": 0.915,
+        "frame/gen": 0.908,
+        "jit/compiler": 0.636,
+        "other_alloc": 0.608,
+        "tuple": 0.336,
+        "dict/keys": 0.321,
+        "set/frozenset": 0.318,
+        "func/method/cell": 0.318,
+        "sqlite/zlib/ext": 0.303
+      },
+      "alloc_by_type_share": {
+        "iter/slice/deque": 14.41,
+        "str/unicode": 14.2,
+        "user_instance": 14.01,
+        "frame/gen": 13.9,
+        "jit/compiler": 9.73,
+        "other_alloc": 9.31,
+        "tuple": 5.14,
+        "dict/keys": 4.92,
+        "set/frozenset": 4.87,
+        "func/method/cell": 4.87,
+        "sqlite/zlib/ext": 4.64
+      },
+      "alloc_by_type_op": {
+        "iter/slice/deque:dealloc": 0.941,
+        "str/unicode:alloc": 0.928,
+        "frame/gen:dealloc": 0.908,
+        "jit/compiler:dealloc": 0.636,
+        "user_instance:alloc": 0.609,
+        "other_alloc:dealloc": 0.608,
+        "tuple:dealloc": 0.336,
+        "dict/keys:alloc": 0.321,
+        "set/frozenset:dealloc": 0.318,
+        "func/method/cell:dealloc": 0.318,
+        "user_instance:dealloc": 0.306,
+        "sqlite/zlib/ext:alloc": 0.303
+      },
+      "top_alloc_callers": [
+        [
+          "jit/compiler::_PyMethodJit_DeallocAndDrain",
+          0.636
+        ],
+        [
+          "str/unicode::PyUnicode_New",
+          0.626
+        ],
+        [
+          "other_alloc::Py_DECREF_MORTAL",
+          0.608
+        ],
+        [
+          "frame/gen::_PyFrame_ClearSlot",
+          0.605
+        ],
+        [
+          "tuple::tuple_dealloc",
+          0.336
+        ],
+        [
+          "iter/slice/deque::listreviter_dealloc",
+          0.335
+        ],
+        [
+          "dict/keys::py_list_resize",
+          0.321
+        ],
+        [
+          "set/frozenset::set_errno_with_filename",
+          0.318
+        ],
+        [
+          "func/method/cell::func_dealloc",
+          0.318
+        ],
+        [
+          "user_instance::py_dealloc",
+          0.306
+        ],
+        [
+          "user_instance::PyType_GenericAlloc",
+          0.306
+        ],
+        [
+          "iter/slice/deque::slice_dealloc",
+          0.304
+        ],
+        [
+          "user_instance::_PyType_AllocNoTrack",
+          0.303
+        ],
+        [
+          "frame/gen::_PyRop_RetireFixed",
+          0.303
+        ],
+        [
+          "sqlite/zlib/ext::inflateInit2_",
+          0.303
+        ],
+        [
+          "iter/slice/deque::enum_dealloc",
+          0.303
+        ],
+        [
+          "str/unicode::_PyUnicode_ResizeCompact",
+          0.302
+        ]
+      ],
+      "call_leaves": {
+        "ir_tail_Call_DescriptorFastKeywords": {
+          "pct": 0.623,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.623
+            ]
+          ]
+        },
+        "ir_tail_Binary_Int_NB_INPLACE_ADD": {
+          "pct": 0.335,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.335
+            ]
+          ]
+        },
+        "ir_tail_SetItem_ListIndex_TLT": {
+          "pct": 0.33,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.33
+            ]
+          ]
+        },
+        "ir_tail_ExceptMatch_Match": {
+          "pct": 0.315,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.315
+            ]
+          ]
+        },
+        "ir_tail_Binary_Int_NB_AND": {
+          "pct": 0.314,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.314
+            ]
+          ]
+        },
+        "ir_tail_GetMethod_LazyDict": {
+          "pct": 0.313,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.313
+            ]
+          ]
+        },
+        "ir_tail_Call_Bound1": {
+          "pct": 0.305,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.305
+            ]
+          ]
+        },
+        "ir_tail_Out_ForIter_Gen_entry": {
+          "pct": 0.305,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.305
+            ]
+          ]
+        },
+        "ir_tail_BranchTruth_Bool_BRANCH_IF_FALSE": {
+          "pct": 0.302,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.302
+            ]
+          ]
+        },
+        "ir_tail_AttrWrite_Slot_LT": {
+          "pct": 0.299,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.299
+            ]
+          ]
+        },
+        "ir_tail_Call_Generic": {
+          "pct": 0.282,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.282
+            ]
+          ]
+        },
+        "ir_tail_GetAttr_Generic": {
+          "pct": 0.244,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.244
+            ]
+          ]
+        }
+      }
+    },
+    "sqlglot_optimize": {
+      "total_cyc": 2499557202,
+      "alloc_cyc": 219667291,
+      "alloc_pct": 8.79,
+      "alloc_by_type": {
+        "jit/compiler": 3.019,
+        "tuple": 1.829,
+        "list": 1.178,
+        "dict/keys": 0.933,
+        "func/method/cell": 0.637,
+        "gc_cycle_collect": 0.599,
+        "iter/slice/deque": 0.32,
+        "frame/gen": 0.272
+      },
+      "alloc_by_type_share": {
+        "jit/compiler": 34.35,
+        "tuple": 20.82,
+        "list": 13.41,
+        "dict/keys": 10.62,
+        "func/method/cell": 7.25,
+        "gc_cycle_collect": 6.82,
+        "iter/slice/deque": 3.64,
+        "frame/gen": 3.1
+      },
+      "alloc_by_type_op": {
+        "jit/compiler:dealloc": 2.136,
+        "tuple:dealloc": 1.516,
+        "jit/compiler:alloc": 0.883,
+        "list:dealloc": 0.861,
+        "gc_cycle_collect:alloc": 0.599,
+        "iter/slice/deque:dealloc": 0.32,
+        "func/method/cell:gc": 0.319,
+        "dict/keys:alloc": 0.319,
+        "func/method/cell:dealloc": 0.318,
+        "list:alloc": 0.317,
+        "tuple:gc": 0.314,
+        "dict/keys:dealloc": 0.314,
+        "dict/keys:gc": 0.301,
+        "frame/gen:dealloc": 0.272
+      },
+      "top_alloc_callers": [
+        [
+          "jit/compiler::_PyMethodJit_DeallocAndDrain",
+          1.856
+        ],
+        [
+          "tuple::tuple_dealloc",
+          1.829
+        ],
+        [
+          "list::free_list_items",
+          0.861
+        ],
+        [
+          "gc_cycle_collect::move_unreachable",
+          0.599
+        ],
+        [
+          "iter/slice/deque::ir_tail_UnpackStar_Iterable",
+          0.32
+        ],
+        [
+          "func/method/cell::PyFunction_NewWithQualName",
+          0.319
+        ],
+        [
+          "dict/keys::py_list_resize",
+          0.319
+        ],
+        [
+          "func/method/cell::cell_dealloc",
+          0.318
+        ],
+        [
+          "list::PyList_New",
+          0.317
+        ],
+        [
+          "jit/compiler::_PyTraceAlloc_Allocate",
+          0.314
+        ],
+        [
+          "dict/keys::dictview_dealloc",
+          0.314
+        ],
+        [
+          "dict/keys::dictiter_new",
+          0.301
+        ],
+        [
+          "jit/compiler::_PyTrace_Compile",
+          0.285
+        ],
+        [
+          "jit/compiler::_PyIR_Assemble",
+          0.283
+        ],
+        [
+          "jit/compiler::_PyRegCfg_Compact",
+          0.28
+        ],
+        [
+          "frame/gen::_PyFrame_ClearSlot",
+          0.272
+        ]
+      ],
+      "call_leaves": {
+        "ir_tail_start_frame": {
+          "pct": 0.856,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.856
+            ]
+          ]
+        },
+        "ir_tail_Out_Yield_Ordinary_entry": {
+          "pct": 0.632,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.632
+            ]
+          ]
+        },
+        "ir_tail_gen_return": {
+          "pct": 0.603,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.603
+            ]
+          ]
+        },
+        "ir_tail_GlobalRead_Module_T": {
+          "pct": 0.322,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.322
+            ]
+          ]
+        },
+        "ir_tail_ForIter_Gen": {
+          "pct": 0.32,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.32
+            ]
+          ]
+        },
+        "ir_tail_Return_Empty": {
+          "pct": 0.32,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.32
+            ]
+          ]
+        },
+        "call_bind_simple": {
+          "pct": 0.319,
+          "top_callers": [
+            [
+              "_PyRop_PushPlan",
+              0.319
+            ]
+          ]
+        },
+        "ir_tail_GetMethod_Generic": {
+          "pct": 0.317,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.317
+            ]
+          ]
+        },
+        "_PyEval_EvalFrameLoop": {
+          "pct": 0.312,
+          "top_callers": [
+            [
+              "eval_frame_value",
+              0.312
+            ]
+          ]
+        },
+        "ir_tail_Return_External": {
+          "pct": 0.304,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.304
+            ]
+          ]
+        },
+        "ir_tail_Out_ForIter_Gen_entry": {
+          "pct": 0.299,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.299
+            ]
+          ]
+        },
+        "ir_tail_GetAttr_Generic": {
+          "pct": 0.299,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.299
+            ]
+          ]
+        }
+      }
+    },
+    "docutils": {
+      "total_cyc": 31269442513,
+      "alloc_cyc": 2117035329,
+      "alloc_pct": 6.77,
+      "alloc_by_type": {
+        "gc_cycle_collect": 1.219,
+        "tuple": 0.901,
+        "user_instance": 0.732,
+        "frame/gen": 0.687,
+        "list": 0.665,
+        "dict/keys": 0.562,
+        "str/unicode": 0.556,
+        "jit/compiler": 0.55,
+        "other_alloc": 0.476,
+        "func/method/cell": 0.16,
+        "iter/slice/deque": 0.156,
+        "regex/sre": 0.108
+      },
+      "alloc_by_type_share": {
+        "gc_cycle_collect": 18.0,
+        "tuple": 13.31,
+        "user_instance": 10.81,
+        "frame/gen": 10.15,
+        "list": 9.82,
+        "dict/keys": 8.3,
+        "str/unicode": 8.21,
+        "jit/compiler": 8.12,
+        "other_alloc": 7.03,
+        "func/method/cell": 2.36,
+        "iter/slice/deque": 2.3,
+        "regex/sre": 1.6
+      },
+      "alloc_by_type_op": {
+        "gc_cycle_collect:alloc": 0.984,
+        "tuple:dealloc": 0.713,
+        "user_instance:dealloc": 0.66,
+        "frame/gen:dealloc": 0.608,
+        "list:dealloc": 0.506,
+        "other_alloc:dealloc": 0.476,
+        "str/unicode:alloc": 0.372,
+        "dict/keys:dealloc": 0.352,
+        "jit/compiler:dealloc": 0.34,
+        "gc_cycle_collect:gc": 0.235,
+        "jit/compiler:alloc": 0.188,
+        "str/unicode:dealloc": 0.184,
+        "dict/keys:alloc": 0.13,
+        "regex/sre:dealloc": 0.108,
+        "func/method/cell:dealloc": 0.108,
+        "tuple:alloc": 0.108,
+        "list:alloc": 0.107,
+        "iter/slice/deque:dealloc": 0.104,
+        "tuple:gc": 0.081,
+        "dict/keys:gc": 0.081,
+        "frame/gen:gc": 0.079,
+        "iter/slice/deque:gc": 0.052,
+        "list:gc": 0.052,
+        "func/method/cell:gc": 0.051,
+        "user_instance:alloc": 0.046
+      },
+      "top_alloc_callers": [
+        [
+          "gc_cycle_collect::move_unreachable",
+          0.797
+        ],
+        [
+          "tuple::tuple_dealloc",
+          0.793
+        ],
+        [
+          "user_instance::py_dealloc",
+          0.581
+        ],
+        [
+          "list::list_dealloc",
+          0.48
+        ],
+        [
+          "jit/compiler::_PyMethodJit_DeallocAndDrain",
+          0.362
+        ],
+        [
+          "frame/gen::_PyRop_RetireFixed",
+          0.288
+        ],
+        [
+          "str/unicode::PyUnicode_New",
+          0.267
+        ],
+        [
+          "dict/keys::dictkeys_decref",
+          0.189
+        ],
+        [
+          "other_alloc::Py_DECREF_MORTAL",
+          0.161
+        ],
+        [
+          "gc_cycle_collect::gc_collect_main.cold",
+          0.161
+        ],
+        [
+          "gc_cycle_collect::visit_reachable",
+          0.156
+        ],
+        [
+          "jit/compiler::_PyTraceAlloc_Allocate",
+          0.141
+        ],
+        [
+          "frame/gen::frame_dealloc",
+          0.136
+        ],
+        [
+          "other_alloc::Py_DECREF",
+          0.134
+        ],
+        [
+          "other_alloc::_PyTrace_Dealloc",
+          0.133
+        ],
+        [
+          "list::PyList_New",
+          0.132
+        ],
+        [
+          "str/unicode::unicode_dealloc",
+          0.107
+        ],
+        [
+          "dict/keys::new_dict",
+          0.104
+        ],
+        [
+          "dict/keys::dictkeys_decref.part.0",
+          0.082
+        ],
+        [
+          "func/method/cell::method_dealloc",
+          0.081
+        ]
+      ],
+      "call_leaves": {
+        "ir_tail_ForIter_Generic": {
+          "pct": 0.5,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.5
+            ]
+          ]
+        },
+        "ir_tail_Call_Exact": {
+          "pct": 0.343,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.343
+            ]
+          ]
+        },
+        "ir_tail_GlobalRead_Module_T": {
+          "pct": 0.268,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.268
+            ]
+          ]
+        },
+        "_PyRop_RetireFixed": {
+          "pct": 0.244,
+          "top_callers": [
+            [
+              "ir_tail_Return_Empty",
+              0.219
+            ],
+            [
+              "ir_observe_Return_Empty",
+              0.025
+            ]
+          ]
+        },
+        "ir_tail_Call_PyGeneral": {
+          "pct": 0.233,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.233
+            ]
+          ]
+        },
+        "call_bind_simple": {
+          "pct": 0.212,
+          "top_callers": [
+            [
+              "_PyRop_PushPlan",
+              0.186
+            ],
+            [
+              "_PyRop_PushPython",
+              0.027
+            ]
+          ]
+        },
+        "ir_tail_GetAttr_Module": {
+          "pct": 0.184,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.184
+            ]
+          ]
+        },
+        "ir_tail_Return_Empty": {
+          "pct": 0.16,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.16
+            ]
+          ]
+        },
+        "ir_tail_GlobalRead_Builtin_T": {
+          "pct": 0.133,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.133
+            ]
+          ]
+        },
+        "ir_tail_gen_return": {
+          "pct": 0.133,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.133
+            ]
+          ]
+        },
+        "_PyRop_CallNative": {
+          "pct": 0.13,
+          "top_callers": [
+            [
+              "<root>",
+              0.106
+            ],
+            [
+              "ir_tail_Cold_Call_Generic_adapt_before_use_call4_Sample",
+              0.024
+            ]
+          ]
+        },
+        "ir_tail_Call_BoundMethod2": {
+          "pct": 0.111,
+          "top_callers": [
+            [
+              "ir_evaluate",
+              0.111
+            ]
+          ]
+        }
+      }
+    }
+  }
+}

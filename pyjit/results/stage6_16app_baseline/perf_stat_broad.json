@@ -1,0 +1,114 @@
+{
+  "docutils": {
+    "raw": {
+      "cycles:u": 35766114618,
+      "instructions:u": 56352879521,
+      "L1-icache-load-misses:u": 316925363,
+      "iTLB-load-misses:u": 8610310,
+      "branch-misses:u": 178588279,
+      "branches:u": 11828528307
+    },
+    "ipc": 1.576,
+    "l1i_mpki": 5.624,
+    "itlb_mpki": 0.153,
+    "branch_miss_pct": 1.51
+  },
+  "sqlglot_optimize": {
+    "raw": {
+      "cycles:u": 3208693378,
+      "instructions:u": 5873125352,
+      "L1-icache-load-misses:u": 30953540,
+      "iTLB-load-misses:u": 266435,
+      "branch-misses:u": 15991348,
+      "branches:u": 1216838155
+    },
+    "ipc": 1.83,
+    "l1i_mpki": 5.27,
+    "itlb_mpki": 0.045,
+    "branch_miss_pct": 1.314
+  },
+  "argparse_many_optionals": {
+    "raw": {
+      "cycles:u": 2190015882,
+      "instructions:u": 2877271762,
+      "L1-icache-load-misses:u": 18924472,
+      "iTLB-load-misses:u": 1309188,
+      "branch-misses:u": 17134497,
+      "branches:u": 584554985
+    },
+    "ipc": 1.314,
+    "l1i_mpki": 6.577,
+    "itlb_mpki": 0.455,
+    "branch_miss_pct": 2.931
+  },
+  "pprint_pformat": {
+    "raw": {
+      "cycles:u": 40040197154,
+      "instructions:u": 78540387840,
+      "L1-icache-load-misses:u": 628994404,
+      "iTLB-load-misses:u": 1197206,
+      "branch-misses:u": 41283005,
+      "branches:u": 16838559307
+    },
+    "ipc": 1.962,
+    "l1i_mpki": 8.009,
+    "itlb_mpki": 0.015,
+    "branch_miss_pct": 0.245
+  },
+  "django_template": {
+    "raw": {
+      "cycles:u": 4755502786,
+      "instructions:u": 8389697701,
+      "L1-icache-load-misses:u": 53200899,
+      "iTLB-load-misses:u": 333864,
+      "branch-misses:u": 16466708,
+      "branches:u": 1720282758
+    },
+    "ipc": 1.764,
+    "l1i_mpki": 6.341,
+    "itlb_mpki": 0.04,
+    "branch_miss_pct": 0.957
+  },
+  "dulwich_log": {
+    "raw": {
+      "cycles:u": 3048812535,
+      "instructions:u": 3555858478,
+      "L1-icache-load-misses:u": 28332020,
+      "iTLB-load-misses:u": 3155935,
+      "branch-misses:u": 20818201,
+      "branches:u": 736950901
+    },
+    "ipc": 1.166,
+    "l1i_mpki": 7.968,
+    "itlb_mpki": 0.888,
+    "branch_miss_pct": 2.825
+  },
+  "sqlalchemy_declarative": {
+    "raw": {
+      "cycles:u": 9061998761,
+      "instructions:u": 11182983648,
+      "L1-icache-load-misses:u": 88715932,
+      "iTLB-load-misses:u": 4585029,
+      "branch-misses:u": 77566497,
+      "branches:u": 2348255387
+    },
+    "ipc": 1.234,
+    "l1i_mpki": 7.933,
+    "itlb_mpki": 0.41,
+    "branch_miss_pct": 3.303
+  },
+  "sympy_expand": {
+    "raw": {
+      "cycles:u": 12766124776,
+      "instructions:u": 20520314858,
+      "L1-icache-load-misses:u": 134900465,
+      "iTLB-load-misses:u": 3342885,
+      "branch-misses:u": 56289357,
+      "branches:u": 4311876386
+    },
+    "ipc": 1.607,
+    "l1i_mpki": 6.574,
+    "itlb_mpki": 0.163,
+    "branch_miss_pct": 1.305
+  }
+}

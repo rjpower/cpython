@@ -1,0 +1,100 @@
+{
+  "docutils": {
+    "raw": {
+      "cycles:u": 30949011418,
+      "instructions:u": 52196783548,
+      "L1-icache-load-misses:u": 310936426,
+      "iTLB-load-misses:u": 1732275,
+      "branch-misses:u": 162301254,
+      "branches:u": 10128920999
+    },
+    "ipc": 1.6865412223681644,
+    "l1i_mpki": 5.957003571188708,
+    "itlb_mpki": 0.033187389763336766,
+    "branch_miss_pct": 1.6023548215651355
+  },
+  "sqlglot_optimize": {
+    "raw": {
+      "cycles:u": 4894237508,
+      "instructions:u": 9497343661,
+      "L1-icache-load-misses:u": 51829966,
+      "iTLB-load-misses:u": 20609,
+      "branch-misses:u": 16560393,
+      "branches:u": 1824513410
+    },
+    "ipc": 1.940515482846077,
+    "l1i_mpki": 5.457311838976109,
+    "itlb_mpki": 0.0021699751778625253,
+    "branch_miss_pct": 0.9076607992703106
+  },
+  "argparse_many_optionals": {
+    "raw": {
+      "cycles:u": 3595556260,
+      "instructions:u": 4816007371,
+      "L1-icache-load-misses:u": 44040998,
+      "iTLB-load-misses:u": 1265236,
+      "branch-misses:u": 29107109,
+      "branches:u": 894911005
+    },
+    "ipc": 1.3394331843941165,
+    "l1i_mpki": 9.144711502145249,
+    "itlb_mpki": 0.26271471418809006,
+    "branch_miss_pct": 3.2525143659396614
+  },
+  "pprint_pformat": {
+    "raw": {
+      "cycles:u": 39275439013,
+      "instructions:u": 79911293084,
+      "L1-icache-load-misses:u": 525424747,
+      "iTLB-load-misses:u": 2548174,
+      "branch-misses:u": 64949819,
+      "branches:u": 14885098495
+    },
+    "ipc": 2.034637806532212,
+    "l1i_mpki": 6.575100048095726,
+    "itlb_mpki": 0.03188753305895635,
+    "branch_miss_pct": 0.436341210787534
+  },
+  "django_template": {
+    "raw": {
+      "cycles:u": 5581107439,
+      "instructions:u": 10220967437,
+      "L1-icache-load-misses:u": 79140362,
+      "iTLB-load-misses:u": 104299,
+      "branch-misses:u": 11794573,
+      "branches:u": 1876496939
+    },
+    "ipc": 1.8313511339303927,
+    "l1i_mpki": 7.742942386599446,
+    "itlb_mpki": 0.010204415642929907,
+    "branch_miss_pct": 0.6285420857806153
+  },
+  "dulwich_log": {
+    "raw": {
+      "cycles:u": 4514495357,
+      "instructions:u": 5315388121,
+      "L1-icache-load-misses:u": 50418743,
+      "iTLB-load-misses:u": 1315739,
+      "branch-misses:u": 40384517,
+      "branches:u": 1003175930
+    },
+    "ipc": 1.17740471540372,
+    "l1i_mpki": 9.485430198559907,
+    "itlb_mpki": 0.24753394673133786,
+    "branch_miss_pct": 4.025666465103484
+  },
+  "sympy_expand": {
+    "raw": {
+      "cycles:u": 10722140602,
+      "instructions:u": 17882106387,
+      "L1-icache-load-misses:u": 124362296,
+      "iTLB-load-misses:u": 176822,
+      "branch-misses:u": 55313960,
+      "branches:u": 3464290113
+    },
+    "ipc": 1.667773912950223,
+    "l1i_mpki": 6.954566386564469,
+    "itlb_mpki": 0.00988820870278161,
+    "branch_miss_pct": 1.5966896014981642
+  }
+}

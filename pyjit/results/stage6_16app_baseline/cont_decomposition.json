@@ -1,0 +1,242 @@
+{
+  "mean_irred_c_floor": 9.880999999999984,
+  "mean_avoid_cont_op": 17.593999999999983,
+  "per_app_irred": {
+    "sqlalchemy_declarative": 7.81999999999999,
+    "mako": 38.87999999999999,
+    "django_template": 4.510000000000001,
+    "dulwich_log": 15.36999999999992,
+    "tomli_loads": 4.589999999999988,
+    "sympy_expand": 2.2100000000000004,
+    "docutils": 12.719999999999962,
+    "sqlglot_optimize": 2.3800000000000012,
+    "argparse_many_optionals": 3.829999999999997,
+    "pprint_pformat": 6.499999999999996
+  },
+  "per_app_avoid_cont": {
+    "sqlalchemy_declarative": 16.299999999999986,
+    "mako": 14.469999999999994,
+    "django_template": 12.479999999999993,
+    "dulwich_log": 12.739999999999954,
+    "tomli_loads": 32.68000000000003,
+    "sympy_expand": 20.519999999999936,
+    "docutils": 14.839999999999945,
+    "sqlglot_optimize": 15.069999999999967,
+    "argparse_many_optionals": 19.830000000000013,
+    "pprint_pformat": 17.01000000000001
+  },
+  "avoid_cont_subcats": {
+    "dict_hash_lookup": 5.7219999999999835,
+    "vm_op_dispatch": 3.8789999999999942,
+    "other_cont_vm": 2.855999999999996,
+    "list_tuple_deque": 1.7229999999999974,
+    "str_vm_ops": 1.5669999999999986,
+    "set_hash_lookup": 1.1829999999999996,
+    "type_isinstance": 0.5680000000000001,
+    "int_float_ops": 0.09600000000000003
+  },
+  "top_irred_syms": [
+    [
+      "replace",
+      1.152
+    ],
+    [
+      "unicode_replace",
+      1.076
+    ],
+    [
+      "_PyUnicode_JoinArray.part.0",
+      0.7200000000000001
+    ],
+    [
+      "sre_ucs1_match",
+      0.6950000000000001
+    ],
+    [
+      "PyUnicode_Join",
+      0.571
+    ],
+    [
+      "_PyLong_ValueRepr",
+      0.34700000000000003
+    ],
+    [
+      "siphash13",
+      0.18400000000000002
+    ],
+    [
+      "inflate [libz.so.1.3.1]",
+      0.176
+    ],
+    [
+      "_PyUnicode_FromASCII",
+      0.151
+    ],
+    [
+      "list_sort_impl",
+      0.13799999999999998
+    ],
+    [
+      "0x00000000000035ec [libz.so.1.3.1]",
+      0.11000000000000001
+    ],
+    [
+      "0x00000000001979b0 [libc.so.6]",
+      0.1
+    ],
+    [
+      "sre_search",
+      0.093
+    ],
+    [
+      "sre_ucs4_match",
+      0.087
+    ],
+    [
+      "0x0000000000197af5 [libc.so.6]",
+      0.085
+    ],
+    [
+      "take_gil",
+      0.08399999999999999
+    ],
+    [
+      "sqlite3VdbeExec [libsqlite3.so.0.8.6]",
+      0.08199999999999999
+    ],
+    [
+      "0x0000000000197a86 [libc.so.6]",
+      0.08099999999999999
+    ],
+    [
+      "0x0000000000004a2d [libz.so.1.3.1]",
+      0.078
+    ],
+    [
+      "_io_open",
+      0.075
+    ],
+    [
+      "0x0000000000197a99 [libc.so.6]",
+      0.074
+    ],
+    [
+      "0x0000000000197a8d [libc.so.6]",
+      0.07300000000000001
+    ],
+    [
+      "pthread_self [libc.so.6]",
+      0.069
+    ],
+    [
+      "0x00000000001979e2 [libc.so.6]",
+      0.068
+    ],
+    [
+      "pthread_mutex_unlock [libc.so.6]",
+      0.063
+    ]
+  ],
+  "top_avoid_syms": [
+    [
+      "unicodekeys_lookup_unicode",
+      1.123
+    ],
+    [
+      "set_lookkey",
+      0.708
+    ],
+    [
+      "PyType_IsSubtype",
+      0.539
+    ],
+    [
+      "_Py_dict_lookup",
+      0.536
+    ],
+    [
+      "_PyValue_Hash",
+      0.5119999999999999
+    ],
+    [
+      "insertdict",
+      0.5009999999999999
+    ],
+    [
+      "_PyRop_TupleTrack",
+      0.4179999999999999
+    ],
+    [
+      "dict_lookup_general",
+      0.383
+    ],
+    [
+      "_PyValue_Str",
+      0.35600000000000004
+    ],
+    [
+      "_PyRop_EqualStrings",
+      0.329
+    ],
+    [
+      "deque_append",
+      0.328
+    ],
+    [
+      "dequeiter_next_value",
+      0.321
+    ],
+    [
+      "_PyUnicode_FormatValue",
+      0.302
+    ],
+    [
+      "_PyRop_UnicodeAsciiChar",
+      0.295
+    ],
+    [
+      "_PySet_Contains",
+      0.29000000000000004
+    ],
+    [
+      "_PyRop_DictItemsStep",
+      0.224
+    ],
+    [
+      "_PyDict_TryGetFastBorrow",
+      0.214
+    ],
+    [
+      "mi_find_page",
+      0.21200000000000002
+    ],
+    [
+      "_PyDict_GetValue",
+      0.21100000000000002
+    ],
+    [
+      "list_extend_iter_lock_held",
+      0.20900000000000002
+    ],
+    [
+      "insertdict_general",
+      0.19
+    ],
+    [
+      "_PyDict_ContainsValue",
+      0.18800000000000003
+    ],
+    [
+      "setitem_take2_lock_held",
+      0.185
+    ],
+    [
+      "_PyValue_IterNext",
+      0.18200000000000002
+    ],
+    [
+      "_PyValue_GetIter",
+      0.17800000000000002
+    ]
+  ]
+}

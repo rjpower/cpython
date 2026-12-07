@@ -1,0 +1,4418 @@
+{
+  "apps": [
+    "django_template",
+    "dulwich_log",
+    "sqlalchemy_declarative",
+    "sympy_expand",
+    "docutils",
+    "sqlglot_optimize",
+    "argparse_many_optionals",
+    "pprint_pformat"
+  ],
+  "mean_share_of_jitm": {
+    "c_helper_call": 1.79625,
+    "call_dispatch_tstate": 2.2075,
+    "fb_or_const_load": 6.50375,
+    "frame_header_rw": 1.285,
+    "frame_slot_rw": 17.68125,
+    "guard_branch_alu": 25.978749999999998,
+    "obj_heap_mem": 8.83875,
+    "rc_own_dup_close": 8.38625,
+    "reg_alu_mov": 20.25375,
+    "stack_spill_tpl": 7.0675
+  },
+  "mean_pct_of_app": {
+    "c_helper_call": 0.340625,
+    "call_dispatch_tstate": 0.475,
+    "fb_or_const_load": 1.3555,
+    "frame_header_rw": 0.2665,
+    "frame_slot_rw": 3.6614999999999998,
+    "guard_branch_alu": 5.445875,
+    "obj_heap_mem": 1.85375,
+    "rc_own_dup_close": 1.74475,
+    "reg_alu_mov": 4.18675,
+    "stack_spill_tpl": 1.44125
+  },
+  "per_app": {
+    "django_template": {
+      "app": "django_template",
+      "jitm_app_pct": 27.81,
+      "jitt_app_pct": 1.07,
+      "disasm_coverage_pct": 100.0,
+      "jit_stats": {
+        "codes": 72,
+        "compiles": 80,
+        "words": 8405,
+        "handoffs": 1441079,
+        "hot_bytes": 655111,
+        "cold_bytes": 416177,
+        "memory_in_use": 813740,
+        "dead": 0,
+        "exits": {
+          "miss": 4,
+          "diverted": 0,
+          "switch": 742432,
+          "error": 585,
+          "interpret": 2855273,
+          "rejoin": 26305
+        },
+        "warmup": 1024
+      },
+      "cat_share_of_jitm": {
+        "guard_branch_alu": 30.64,
+        "reg_alu_mov": 22.94,
+        "frame_slot_rw": 16.93,
+        "rc_own_dup_close": 8.0,
+        "obj_heap_mem": 6.32,
+        "fb_or_const_load": 6.13,
+        "stack_spill_tpl": 4.26,
+        "call_dispatch_tstate": 2.59,
+        "frame_header_rw": 1.45,
+        "c_helper_call": 0.73
+      },
+      "cat_pct_of_app": {
+        "guard_branch_alu": 8.522,
+        "reg_alu_mov": 6.38,
+        "frame_slot_rw": 4.707,
+        "rc_own_dup_close": 2.224,
+        "obj_heap_mem": 1.757,
+        "fb_or_const_load": 1.705,
+        "stack_spill_tpl": 1.186,
+        "call_dispatch_tstate": 0.72,
+        "frame_header_rw": 0.404,
+        "c_helper_call": 0.203
+      },
+      "top_call_targets_pct_jitm": [
+        [
+          "_PyRop_HasIternextValue",
+          0.42
+        ],
+        [
+          "_PyRop_CalleeBoundMethod",
+          0.1
+        ],
+        [
+          "_PyRop_PushPolyExact",
+          0.1
+        ],
+        [
+          "_PyRop_PyCallableEx",
+          0.1
+        ],
+        [
+          "_PyRop_CallType1",
+          0.1
+        ]
+      ],
+      "top_disasms": [
+        {
+          "name": "py::jit:FilterExpression.resolve:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "size": 14904,
+          "fn_app_pct": 4.16,
+          "fn_cats": {
+            "guard_branch_alu": 36.8,
+            "reg_alu_mov": 20.8,
+            "frame_slot_rw": 11.1,
+            "fb_or_const_load": 8.3,
+            "stack_spill_tpl": 8.3,
+            "rc_own_dup_close": 6.9,
+            "obj_heap_mem": 2.8,
+            "call_dispatch_tstate": 2.8,
+            "frame_header_rw": 2.1
+          },
+          "window": [
+            {
+              "off": "+0x0000",
+              "asm": "endbr64",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 2.08,
+              "app_pct": 0.087
+            },
+            {
+              "off": "+0x0004",
+              "asm": "sub    rsp,0xf8",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 2.78,
+              "app_pct": 0.116
+            },
+            {
+              "off": "+0x000b",
+              "asm": "mov    r12,rdi",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x000e",
+              "asm": "mov    r13,rsi",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0011",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0016",
+              "asm": "movsxd rax,DWORD PTR [r12+0x38]",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x001b",
+              "asm": "movsxd rcx,DWORD PTR [r13+0x48]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.69,
+              "app_pct": 0.029
+            },
+            {
+              "off": "+0x001f",
+              "asm": "cmp    rcx,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0022",
+              "asm": "jg     0x5787c38db0a4",
+              "note": "  ; +0x20a4",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0028",
+              "asm": "mov    rax,QWORD PTR [r13+0x30]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x002c",
+              "asm": "mov    QWORD PTR [r13+0x40],rax",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0030",
+              "asm": "mov    WORD PTR [r13+0x4c],0x0",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.69,
+              "app_pct": 0.029
+            },
+            {
+              "off": "+0x0037",
+              "asm": "mov    BYTE PTR [r13+0x52],0x0",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x003c",
+              "asm": "movabs r11,0x56e21671701",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 2.09,
+              "app_pct": 0.087
+            },
+            {
+              "off": "+0x0043",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0046",
+              "asm": "mov    QWORD PTR [r13+0xb0],r11",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.7,
+              "app_pct": 0.029
+            },
+            {
+              "off": "+0x004d",
+              "asm": "movabs r11,0x5787c34213e1",
+              "note": "  ; _Py_FalseStruct+0x1",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0054",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0057",
+              "asm": "mov    QWORD PTR [r13+0xb8],r11",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x005e",
+              "asm": "movabs r11,0x56e21671741",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0065",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0068",
+              "asm": "mov    QWORD PTR [r13+0xc0],r11",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        },
+        {
+          "name": "py::jit:ForNode.render:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaulttags.py",
+          "size": 24464,
+          "fn_app_pct": 4.13,
+          "fn_cats": {
+            "guard_branch_alu": 36.4,
+            "reg_alu_mov": 21.0,
+            "frame_slot_rw": 15.4,
+            "fb_or_const_load": 9.8,
+            "call_dispatch_tstate": 4.8,
+            "obj_heap_mem": 4.2,
+            "stack_spill_tpl": 3.5,
+            "rc_own_dup_close": 3.5,
+            "c_helper_call": 0.7,
+            "frame_header_rw": 0.7
+          },
+          "window": [
+            {
+              "off": "+0x23d0",
+              "asm": "mov    rsi,QWORD PTR [rsi+0x8]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23d4",
+              "asm": "mov    esi,DWORD PTR [rsi+0x180]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23da",
+              "asm": "cmp    rsi,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 4.89,
+              "app_pct": 0.202
+            },
+            {
+              "off": "+0x23dd",
+              "asm": "jne    0x5787c38911d6",
+              "note": "  ; +0x41d6",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23e3",
+              "asm": "mov    rcx,QWORD PTR [rcx]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.7,
+              "app_pct": 0.029
+            },
+            {
+              "off": "+0x23e6",
+              "asm": "mov    rax,rcx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23e9",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23ec",
+              "asm": "je     0x5787c388f3f9",
+              "note": "  ; +0x23f9",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23ee",
+              "asm": "test   QWORD PTR [rip+0x35db],rax        # 0x5787c38929d0",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23f5",
+              "asm": "jne    0x5787c388f3f9",
+              "note": "  ; +0x23f9",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23f7",
+              "asm": "inc    DWORD PTR [rax]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23f9",
+              "asm": "mov    rcx,rdx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23fc",
+              "asm": "test   cl,0x1",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x23ff",
+              "asm": "jne    0x5787c388f403",
+              "note": "  ; +0x2403",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2401",
+              "asm": "inc    DWORD PTR [rcx]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2403",
+              "asm": "mov    QWORD PTR [r13+0x148],rax",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x240a",
+              "asm": "mov    QWORD PTR [r13+0x150],rcx",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2411",
+              "asm": "mov    rax,QWORD PTR [r13+0xc8]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2418",
+              "asm": "mov    r11,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x241b",
+              "asm": "shr    r11,0x30",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x241f",
+              "asm": "jne    0x5787c38911e1",
+              "note": "  ; +0x41e1",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2425",
+              "asm": "and    rax,0xfffffffffffffffe",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2429",
+              "asm": "mov    QWORD PTR [rsp+0x58],rax",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x242e",
+              "asm": "mov    rax,QWORD PTR [rax+0x8]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2432",
+              "asm": "mov    eax,DWORD PTR [rax+0x180]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2438",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 3.5,
+              "app_pct": 0.145
+            },
+            {
+              "off": "+0x243b",
+              "asm": "je     0x5787c38911e1",
+              "note": "  ; +0x41e1",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2441",
+              "asm": "mov    ecx,DWORD PTR [r10+0x3c]",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2445",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2448",
+              "asm": "je     0x5787c38911e1",
+              "note": "  ; +0x41e1",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "dulwich_log": {
+      "app": "dulwich_log",
+      "jitm_app_pct": 23.61,
+      "jitt_app_pct": 0.32,
+      "disasm_coverage_pct": 99.3,
+      "jit_stats": {
+        "codes": 64,
+        "compiles": 68,
+        "words": 4626,
+        "handoffs": 988854,
+        "hot_bytes": 375533,
+        "cold_bytes": 242203,
+        "memory_in_use": 573804,
+        "dead": 0,
+        "exits": {
+          "miss": 1,
+          "diverted": 0,
+          "switch": 341976,
+          "error": 159251,
+          "interpret": 1306845,
+          "rejoin": 432451
+        },
+        "warmup": 1024
+      },
+      "cat_share_of_jitm": {
+        "guard_branch_alu": 23.43,
+        "reg_alu_mov": 21.76,
+        "frame_slot_rw": 18.2,
+        "obj_heap_mem": 9.96,
+        "stack_spill_tpl": 7.58,
+        "fb_or_const_load": 6.74,
+        "rc_own_dup_close": 6.07,
+        "call_dispatch_tstate": 4.05,
+        "c_helper_call": 1.69,
+        "frame_header_rw": 0.51
+      },
+      "cat_pct_of_app": {
+        "guard_branch_alu": 5.495,
+        "reg_alu_mov": 5.103,
+        "frame_slot_rw": 4.268,
+        "obj_heap_mem": 2.336,
+        "stack_spill_tpl": 1.778,
+        "fb_or_const_load": 1.581,
+        "rc_own_dup_close": 1.424,
+        "call_dispatch_tstate": 0.949,
+        "c_helper_call": 0.395,
+        "frame_header_rw": 0.118
+      },
+      "top_call_targets_pct_jitm": [
+        [
+          "_PyMethodJit_DeallocAndDrain",
+          0.17
+        ],
+        [
+          "_PyRop_HasIternextValue",
+          0.17
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.17
+        ],
+        [
+          "_PyRop_CalleeBound",
+          0.17
+        ]
+      ],
+      "top_disasms": [
+        {
+          "name": "py::jit:parse_commit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 12696,
+          "fn_app_pct": 1.31,
+          "fn_cats": {
+            "guard_branch_alu": 27.2,
+            "frame_slot_rw": 24.3,
+            "rc_own_dup_close": 15.2,
+            "reg_alu_mov": 12.2,
+            "stack_spill_tpl": 6.1,
+            "fb_or_const_load": 6.0,
+            "obj_heap_mem": 3.0,
+            "c_helper_call": 3.0,
+            "call_dispatch_tstate": 3.0
+          },
+          "window": [
+            {
+              "off": "+0x1a94",
+              "asm": "test   edx,0x200",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1a9a",
+              "asm": "jne    0x5d8d2d80c187",
+              "note": "  ; +0x2187",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1aa0",
+              "asm": "mov    rsi,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1aa3",
+              "asm": "mov    rdx,rcx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1aa6",
+              "asm": "mov    rdi,r12",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1aa9",
+              "asm": "xor    ecx,ecx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1aab",
+              "asm": "add    rsp,0x58",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1aaf",
+              "asm": "mov    r10,QWORD PTR [rsi+0x38]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ab3",
+              "asm": "mov    r11,QWORD PTR [r10-0x20]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ab7",
+              "asm": "test   r11,r11",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 9.07,
+              "app_pct": 0.118
+            },
+            {
+              "off": "+0x1aba",
+              "asm": "je     0x5d8d1cae3a20",
+              "note": "  ; _PyEval_JitDispatch",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ac0",
+              "asm": "mov    rax,rdx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ac3",
+              "asm": "sub    rax,r10",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ac6",
+              "asm": "mov    r10d,DWORD PTR [r10-0x40]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1aca",
+              "asm": "shl    r10,0x3",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ace",
+              "asm": "cmp    rax,r10",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ad1",
+              "asm": "jae    0x5d8d1cae3a20",
+              "note": "  ; _PyEval_JitDispatch",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ad7",
+              "asm": "mov    BYTE PTR [rdi+0x24e8],0x0",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ade",
+              "asm": "jmp    QWORD PTR [r11+rax*1]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ae2",
+              "asm": "mov    rax,QWORD PTR [r13+0xd8]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ae9",
+              "asm": "mov    QWORD PTR [r13+0xd8],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 3.04,
+              "app_pct": 0.04
+            },
+            {
+              "off": "+0x1af0",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1af4",
+              "asm": "mov    rcx,QWORD PTR [r13+0xe0]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1afb",
+              "asm": "mov    QWORD PTR [r13+0xe0],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b02",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b06",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 3.04,
+              "app_pct": 0.04
+            },
+            {
+              "off": "+0x1b09",
+              "asm": "je     0x5d8d2d80bb1c",
+              "note": "  ; +0x1b1c",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b0b",
+              "asm": "test   QWORD PTR [rip+0x135e],rcx        # 0x5d8d2d80ce70",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b12",
+              "asm": "jne    0x5d8d2d80bb1c",
+              "note": "  ; +0x1b1c",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b14",
+              "asm": "dec    DWORD PTR [rcx]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        },
+        {
+          "name": "py::jit:_CommitTimeQueue.next:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          "size": 24704,
+          "fn_app_pct": 1.3,
+          "fn_cats": {
+            "frame_slot_rw": 27.3,
+            "reg_alu_mov": 27.2,
+            "guard_branch_alu": 21.2,
+            "fb_or_const_load": 9.1,
+            "rc_own_dup_close": 6.1,
+            "obj_heap_mem": 6.1,
+            "c_helper_call": 3.1
+          },
+          "window": [
+            {
+              "off": "+0x1cca",
+              "asm": "mov    rdi,rbx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ccd",
+              "asm": "call   0x5d8d1cd2b400",
+              "note": "  ; _PyRop_IterByIndex",
+              "cat": "c_helper_call",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1cd2",
+              "asm": "movzx  eax,al",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1cd5",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1cd8",
+              "asm": "je     0x5d8d2d8ae29c",
+              "note": "  ; +0x429c",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1cde",
+              "asm": "mov    QWORD PTR [r13+0xc0],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ce5",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ce9",
+              "asm": "mov    QWORD PTR [r13+0xc0],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1cf0",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1cf4",
+              "asm": "mov    rax,QWORD PTR [r13+0xc8]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1cfb",
+              "asm": "mov    QWORD PTR [r13+0xc0],rbx",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d02",
+              "asm": "movabs r11,0x1000000000000",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d09",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d0c",
+              "asm": "mov    QWORD PTR [r13+0xc8],r11",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d13",
+              "asm": "movabs r11,0x3d5b421bcd8",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d1a",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d1d",
+              "asm": "mov    QWORD PTR [r13+0x30],r11",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d21",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d24",
+              "asm": "je     0x5d8d2d8abd37",
+              "note": "  ; +0x1d37",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d26",
+              "asm": "test   QWORD PTR [rip+0x3e73],rax        # 0x5d8d2d8afba0",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d2d",
+              "asm": "jne    0x5d8d2d8abd37",
+              "note": "  ; +0x1d37",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d2f",
+              "asm": "dec    DWORD PTR [rax]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d31",
+              "asm": "je     0x5d8d2d8aeb3b",
+              "note": "  ; +0x4b3b",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d37",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d3c",
+              "asm": "mov    rax,QWORD PTR [r13+0xc0]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 6.1,
+              "app_pct": 0.079
+            },
+            {
+              "off": "+0x1d43",
+              "asm": "mov    r11,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 3.05,
+              "app_pct": 0.04
+            },
+            {
+              "off": "+0x1d46",
+              "asm": "shr    r11,0x30",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d4a",
+              "asm": "jne    0x5d8d2d8ae2a7",
+              "note": "  ; +0x42a7",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d50",
+              "asm": "mov    rcx,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1d53",
+              "asm": "and    rcx,0xfffffffffffffffe",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "sqlalchemy_declarative": {
+      "app": "sqlalchemy_declarative",
+      "jitm_app_pct": 14.08,
+      "jitt_app_pct": 0.78,
+      "disasm_coverage_pct": 96.2,
+      "jit_stats": {
+        "codes": 212,
+        "compiles": 233,
+        "words": 20994,
+        "handoffs": 1785549,
+        "hot_bytes": 1754879,
+        "cold_bytes": 1198409,
+        "memory_in_use": 2342647,
+        "dead": 0,
+        "exits": {
+          "miss": 48,
+          "diverted": 0,
+          "switch": 1532686,
+          "error": 4543,
+          "interpret": 664277,
+          "rejoin": 46295
+        },
+        "warmup": 16384
+      },
+      "cat_share_of_jitm": {
+        "guard_branch_alu": 23.32,
+        "reg_alu_mov": 21.42,
+        "frame_slot_rw": 19.13,
+        "rc_own_dup_close": 9.73,
+        "obj_heap_mem": 8.04,
+        "stack_spill_tpl": 5.93,
+        "fb_or_const_load": 5.35,
+        "c_helper_call": 3.82,
+        "call_dispatch_tstate": 1.72,
+        "frame_header_rw": 1.53
+      },
+      "cat_pct_of_app": {
+        "guard_branch_alu": 3.158,
+        "reg_alu_mov": 2.9,
+        "frame_slot_rw": 2.59,
+        "rc_own_dup_close": 1.318,
+        "obj_heap_mem": 1.089,
+        "stack_spill_tpl": 0.802,
+        "fb_or_const_load": 0.725,
+        "c_helper_call": 0.517,
+        "call_dispatch_tstate": 0.233,
+        "frame_header_rw": 0.207
+      },
+      "top_call_targets_pct_jitm": [
+        [
+          "_PyRop_HasIternextValue",
+          0.57
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.57
+        ],
+        [
+          "_PyRop_KwargsPending",
+          0.19
+        ]
+      ],
+      "top_disasms": [
+        {
+          "name": "py::jit:_instance_processor.<locals>._instance:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py",
+          "size": 35608,
+          "fn_app_pct": 0.91,
+          "fn_cats": {
+            "reg_alu_mov": 25.7,
+            "guard_branch_alu": 25.7,
+            "frame_slot_rw": 14.3,
+            "obj_heap_mem": 11.4,
+            "fb_or_const_load": 11.4,
+            "rc_own_dup_close": 5.7,
+            "stack_spill_tpl": 2.9,
+            "call_dispatch_tstate": 2.8
+          },
+          "window": [
+            {
+              "off": "+0x1b82",
+              "asm": "jne    0x5c5b8e5c27f6",
+              "note": "  ; +0x57f6",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b88",
+              "asm": "and    rdx,0xfffffffffffffffe",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b8c",
+              "asm": "mov    rsi,QWORD PTR [rdx+0x8]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b90",
+              "asm": "mov    edi,DWORD PTR [rsi+0x180]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b96",
+              "asm": "cmp    rdi,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b99",
+              "asm": "jne    0x5c5b8e5c27f6",
+              "note": "  ; +0x57f6",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1b9f",
+              "asm": "mov    rsi,QWORD PTR [rsi+0x20]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ba3",
+              "asm": "movzx  eax,BYTE PTR [rdx+rsi*1+0x3]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 2.86,
+              "app_pct": 0.026
+            },
+            {
+              "off": "+0x1ba8",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bab",
+              "asm": "je     0x5c5b8e5c27f6",
+              "note": "  ; +0x57f6",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bb1",
+              "asm": "mov    rdx,QWORD PTR [rdx+rcx*1]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 2.86,
+              "app_pct": 0.026
+            },
+            {
+              "off": "+0x1bb5",
+              "asm": "test   rdx,rdx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bb8",
+              "asm": "je     0x5c5b8e5c27f6",
+              "note": "  ; +0x57f6",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bbe",
+              "asm": "mov    rax,rdx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bc1",
+              "asm": "test   QWORD PTR [rip+0x6758],rax        # 0x5c5b8e5c5320",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bc8",
+              "asm": "jne    0x5c5b8e5bebcc",
+              "note": "  ; +0x1bcc",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bca",
+              "asm": "inc    DWORD PTR [rax]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bcc",
+              "asm": "mov    QWORD PTR [r13+0x1b0],rax",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bd3",
+              "asm": "mov    rax,QWORD PTR [r13+0x158]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bda",
+              "asm": "mov    rdi,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bdd",
+              "asm": "lea    rsi,[rsp+0x58]",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1be2",
+              "asm": "call   0x5c5b831202d0",
+              "note": "  ; _PyRop_CellGet",
+              "cat": "c_helper_call",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1be7",
+              "asm": "test   al,al",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1be9",
+              "asm": "je     0x5c5b8e5c2912",
+              "note": "  ; +0x5912",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bef",
+              "asm": "mov    rax,QWORD PTR [rsp+0x58]",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1bf4",
+              "asm": "mov    rcx,QWORD PTR [r13+0x1b8]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 2.86,
+              "app_pct": 0.026
+            },
+            {
+              "off": "+0x1bfb",
+              "asm": "mov    QWORD PTR [r13+0x1b8],rax",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1c02",
+              "asm": "movabs r11,0x540512aeb48",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1c09",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1c0c",
+              "asm": "mov    QWORD PTR [r13+0x30],r11",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        },
+        {
+          "name": "py::jit:InstanceState.unloaded:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/state.py",
+          "size": 6776,
+          "fn_app_pct": 0.83,
+          "fn_cats": {
+            "reg_alu_mov": 31.2,
+            "guard_branch_alu": 21.8,
+            "stack_spill_tpl": 15.6,
+            "frame_slot_rw": 12.5,
+            "rc_own_dup_close": 9.4,
+            "obj_heap_mem": 6.3,
+            "fb_or_const_load": 3.1
+          },
+          "window": [
+            {
+              "off": "+0x0a01",
+              "asm": "test   al,0x1",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a03",
+              "asm": "jne    0x5c5b8e5113cd",
+              "note": "  ; +0x13cd",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a09",
+              "asm": "mov    rax,QWORD PTR [r12+0x58]",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a0e",
+              "asm": "cmp    rax,r13",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a11",
+              "asm": "je     0x5c5b8e5113cd",
+              "note": "  ; +0x13cd",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a17",
+              "asm": "mov    rax,QWORD PTR [r13+0x68]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a1b",
+              "asm": "mov    QWORD PTR [r13+0x68],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a22",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a23",
+              "asm": "mov    rcx,QWORD PTR [r13+0x8]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a27",
+              "asm": "mov    QWORD PTR [r12+0x48],rcx",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a2c",
+              "asm": "mov    BYTE PTR [r12+0x24e8],0x1",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a33",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a35",
+              "asm": "mov    QWORD PTR [rsp+0xa0],rcx",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a3c",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a3d",
+              "asm": "mov    QWORD PTR [rsp+0xa8],rax",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a44",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a45",
+              "asm": "mov    rax,QWORD PTR [r12+0x100]",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a4c",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a4d",
+              "asm": "lea    rax,[rax+0x18]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a51",
+              "asm": "cmp    r13,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a54",
+              "asm": "je     0x5c5b8e511435",
+              "note": "  ; +0x1435",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a5a",
+              "asm": "mov    rax,QWORD PTR [r13+0x10]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a5e",
+              "asm": "mov    rcx,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a61",
+              "asm": "and    rcx,0xfffffffffffffffe",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a65",
+              "asm": "mov    ecx,DWORD PTR [rcx]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a67",
+              "asm": "mov    r11d,0x80000000",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 12.52,
+              "app_pct": 0.104
+            },
+            {
+              "off": "+0x0a6d",
+              "asm": "and    rcx,r11",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a70",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a73",
+              "asm": "jne    0x5c5b8e511435",
+              "note": "  ; +0x1435",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a79",
+              "asm": "mov    rcx,QWORD PTR [r13+0x60]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "sympy_expand": {
+      "app": "sympy_expand",
+      "jitm_app_pct": 17.75,
+      "jitt_app_pct": 2.4,
+      "disasm_coverage_pct": 89.6,
+      "jit_stats": {
+        "codes": 132,
+        "compiles": 158,
+        "words": 16960,
+        "handoffs": 4853392,
+        "hot_bytes": 1322203,
+        "cold_bytes": 914133,
+        "memory_in_use": 1649276,
+        "dead": 0,
+        "exits": {
+          "miss": 72269,
+          "diverted": 0,
+          "switch": 4728205,
+          "error": 3315,
+          "interpret": 1168828,
+          "rejoin": 227046
+        },
+        "warmup": 1024
+      },
+      "cat_share_of_jitm": {
+        "guard_branch_alu": 27.59,
+        "frame_slot_rw": 18.38,
+        "reg_alu_mov": 17.49,
+        "stack_spill_tpl": 9.34,
+        "rc_own_dup_close": 8.93,
+        "fb_or_const_load": 7.68,
+        "obj_heap_mem": 6.13,
+        "c_helper_call": 1.54,
+        "call_dispatch_tstate": 1.53,
+        "frame_header_rw": 1.41
+      },
+      "cat_pct_of_app": {
+        "guard_branch_alu": 4.388,
+        "frame_slot_rw": 2.923,
+        "reg_alu_mov": 2.781,
+        "stack_spill_tpl": 1.485,
+        "rc_own_dup_close": 1.42,
+        "fb_or_const_load": 1.221,
+        "obj_heap_mem": 0.974,
+        "c_helper_call": 0.244,
+        "call_dispatch_tstate": 0.244,
+        "frame_header_rw": 0.224
+      },
+      "top_call_targets_pct_jitm": [
+        [
+          "_PyFb_TickQuiet",
+          0.38
+        ],
+        [
+          "_PyRop_RecordCallTarget",
+          0.13
+        ],
+        [
+          "_PyRop_PushPolyExact",
+          0.13
+        ],
+        [
+          "_PyRop_StarTuple",
+          0.13
+        ],
+        [
+          "_PyRop_CallNative",
+          0.13
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.13
+        ]
+      ],
+      "top_disasms": [
+        {
+          "name": "py::jit:Basic.compare:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          "size": 18568,
+          "fn_app_pct": 1.89,
+          "fn_cats": {
+            "guard_branch_alu": 32.3,
+            "frame_slot_rw": 19.4,
+            "reg_alu_mov": 18.3,
+            "obj_heap_mem": 11.8,
+            "rc_own_dup_close": 5.4,
+            "stack_spill_tpl": 4.3,
+            "fb_or_const_load": 4.3,
+            "frame_header_rw": 2.2,
+            "c_helper_call": 1.1,
+            "call_dispatch_tstate": 1.1
+          },
+          "window": [
+            {
+              "off": "+0x157b",
+              "asm": "je     0x65435c998a79",
+              "note": "  ; +0x3a79",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1581",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1584",
+              "asm": "je     0x65435c996597",
+              "note": "  ; +0x1597",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1586",
+              "asm": "test   QWORD PTR [rip+0x2fdb],rcx        # 0x65435c999568",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x158d",
+              "asm": "jne    0x65435c996597",
+              "note": "  ; +0x1597",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x158f",
+              "asm": "dec    DWORD PTR [rcx]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1591",
+              "asm": "je     0x65435c998a86",
+              "note": "  ; +0x3a86",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1597",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 1.08,
+              "app_pct": 0.02
+            },
+            {
+              "off": "+0x159c",
+              "asm": "movabs r10,0x5d92939f430",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15a3",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15a6",
+              "asm": "mov    eax,DWORD PTR [r10+0x10]",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15aa",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 1.08,
+              "app_pct": 0.02
+            },
+            {
+              "off": "+0x15ad",
+              "asm": "je     0x65435c998529",
+              "note": "  ; +0x3529",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15b3",
+              "asm": "mov    ecx,DWORD PTR [r10+0x14]",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15b7",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15ba",
+              "asm": "je     0x65435c998529",
+              "note": "  ; +0x3529",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15c0",
+              "asm": "mov    edx,DWORD PTR [r10+0x18]",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15c4",
+              "asm": "mov    rsi,QWORD PTR [r13+0x18]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15c8",
+              "asm": "mov    rsi,QWORD PTR [rsi+0x20]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15cc",
+              "asm": "mov    edi,DWORD PTR [rsi+0xc]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15cf",
+              "asm": "cmp    rdi,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 2.15,
+              "app_pct": 0.041
+            },
+            {
+              "off": "+0x15d2",
+              "asm": "jne    0x65435c998529",
+              "note": "  ; +0x3529",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15d8",
+              "asm": "mov    rax,QWORD PTR [r13+0x10]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15dc",
+              "asm": "mov    rax,QWORD PTR [rax+0x18]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15e0",
+              "asm": "mov    r8,QWORD PTR [rax+0x8]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15e4",
+              "asm": "movabs r11,0x654353967ca0",
+              "note": "  ; PyDict_Type",
+              "cat": "fb_or_const_load",
+              "fn_pct": 1.08,
+              "app_pct": 0.02
+            },
+            {
+              "off": "+0x15eb",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15ee",
+              "asm": "cmp    r8,r11",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15f1",
+              "asm": "jne    0x65435c998529",
+              "note": "  ; +0x3529",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x15f7",
+              "asm": "mov    rax,QWORD PTR [rax+0x20]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "docutils": {
+      "app": "docutils",
+      "jitm_app_pct": 11.93,
+      "jitt_app_pct": 1.36,
+      "disasm_coverage_pct": 95.9,
+      "jit_stats": {
+        "codes": 242,
+        "compiles": 369,
+        "words": 26223,
+        "handoffs": 9485014,
+        "hot_bytes": 2593479,
+        "cold_bytes": 2009129,
+        "memory_in_use": 2670523,
+        "dead": 0,
+        "exits": {
+          "miss": 3830,
+          "diverted": 0,
+          "switch": 3553791,
+          "error": 340164,
+          "interpret": 8952833,
+          "rejoin": 569544
+        },
+        "warmup": 16384
+      },
+      "cat_share_of_jitm": {
+        "guard_branch_alu": 26.49,
+        "reg_alu_mov": 22.84,
+        "frame_slot_rw": 15.65,
+        "obj_heap_mem": 9.56,
+        "rc_own_dup_close": 7.11,
+        "stack_spill_tpl": 6.8,
+        "fb_or_const_load": 6.25,
+        "call_dispatch_tstate": 2.2,
+        "c_helper_call": 1.89,
+        "frame_header_rw": 1.22
+      },
+      "cat_pct_of_app": {
+        "guard_branch_alu": 3.028,
+        "reg_alu_mov": 2.611,
+        "frame_slot_rw": 1.789,
+        "obj_heap_mem": 1.093,
+        "rc_own_dup_close": 0.812,
+        "stack_spill_tpl": 0.777,
+        "fb_or_const_load": 0.714,
+        "call_dispatch_tstate": 0.251,
+        "c_helper_call": 0.216,
+        "frame_header_rw": 0.14
+      },
+      "top_call_targets_pct_jitm": [
+        [
+          "_PyFb_TickQuiet",
+          0.45
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.22
+        ],
+        [
+          "_PyMethodJit_DeallocNoDrain",
+          0.08
+        ],
+        [
+          "_PyThreadState_PushFrameUnchecked",
+          0.08
+        ],
+        [
+          "_PyRop_BuildMap",
+          0.08
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.08
+        ],
+        [
+          "_PyRop_RecordCallTarget",
+          0.08
+        ],
+        [
+          "_PyRop_SetAttr",
+          0.08
+        ],
+        [
+          "_PyRop_CallNative",
+          0.07
+        ]
+      ],
+      "top_disasms": [
+        {
+          "name": "py::jit:NodeVisitor.dispatch_visit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 7720,
+          "fn_app_pct": 0.7,
+          "fn_cats": {
+            "guard_branch_alu": 30.8,
+            "reg_alu_mov": 18.5,
+            "stack_spill_tpl": 12.3,
+            "obj_heap_mem": 10.0,
+            "fb_or_const_load": 9.9,
+            "frame_slot_rw": 8.6,
+            "rc_own_dup_close": 7.5,
+            "call_dispatch_tstate": 2.5
+          },
+          "window": [
+            {
+              "off": "+0x0211",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0214",
+              "asm": "cmp    rsi,r11",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0217",
+              "asm": "jne    0x5b8eb44e918b",
+              "note": "  ; +0x118b",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x021d",
+              "asm": "mov    rax,QWORD PTR [rax+0x20]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0221",
+              "asm": "mov    esi,DWORD PTR [rax+0xc]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0224",
+              "asm": "cmp    rsi,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0227",
+              "asm": "jne    0x5b8eb44e918b",
+              "note": "  ; +0x118b",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x022d",
+              "asm": "mov    rcx,QWORD PTR [rax+0x18]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0231",
+              "asm": "cmp    rdx,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0234",
+              "asm": "jae    0x5b8eb44e918b",
+              "note": "  ; +0x118b",
+              "cat": "guard_branch_alu",
+              "fn_pct": 1.25,
+              "app_pct": 0.009
+            },
+            {
+              "off": "+0x023a",
+              "asm": "movzx  esi,BYTE PTR [rax+0x9]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x023e",
+              "asm": "mov    r10d,0x1",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0244",
+              "asm": "mov    rcx,rsi",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0247",
+              "asm": "shl    r10,cl",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x024a",
+              "asm": "mov    rcx,r10",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x024d",
+              "asm": "add    rcx,0x20",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0251",
+              "asm": "shl    rdx,0x4",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0255",
+              "asm": "add    rcx,rdx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0258",
+              "asm": "mov    rax,QWORD PTR [rax+rcx*1+0x8]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 2.49,
+              "app_pct": 0.017
+            },
+            {
+              "off": "+0x025d",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 1.26,
+              "app_pct": 0.009
+            },
+            {
+              "off": "+0x0260",
+              "asm": "je     0x5b8eb44e918b",
+              "note": "  ; +0x118b",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0266",
+              "asm": "mov    rcx,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0269",
+              "asm": "test   QWORD PTR [rip+0x1ac8],rcx        # 0x5b8eb44e9d38",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0270",
+              "asm": "jne    0x5b8eb44e8274",
+              "note": "  ; +0x274",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0272",
+              "asm": "inc    DWORD PTR [rcx]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0274",
+              "asm": "mov    QWORD PTR [r13+0x80],rcx",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 2.49,
+              "app_pct": 0.017
+            },
+            {
+              "off": "+0x027b",
+              "asm": "mov    rax,QWORD PTR [r13+0x58]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x027f",
+              "asm": "mov    rcx,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0282",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0285",
+              "asm": "je     0x5b8eb44e8292",
+              "note": "  ; +0x292",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        },
+        {
+          "name": "py::jit:State.make_transition:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "size": 11128,
+          "fn_app_pct": 0.65,
+          "fn_cats": {
+            "guard_branch_alu": 29.5,
+            "frame_slot_rw": 25.1,
+            "reg_alu_mov": 14.8,
+            "fb_or_const_load": 9.3,
+            "obj_heap_mem": 6.8,
+            "rc_own_dup_close": 5.3,
+            "c_helper_call": 2.7,
+            "frame_header_rw": 2.6,
+            "stack_spill_tpl": 2.6,
+            "call_dispatch_tstate": 1.3
+          },
+          "window": [
+            {
+              "off": "+0x0138",
+              "asm": "test   QWORD PTR [rip+0x27f9],rcx        # 0x5b8eb4472938",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x013f",
+              "asm": "jne    0x5b8eb4470149",
+              "note": "  ; +0x149",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0141",
+              "asm": "dec    DWORD PTR [rcx]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0143",
+              "asm": "je     0x5b8eb4471f55",
+              "note": "  ; +0x1f55",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0149",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x014e",
+              "asm": "mov    rbx,QWORD PTR [r13+0x90]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0155",
+              "asm": "mov    r14,QWORD PTR [r13+0x60]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 1.36,
+              "app_pct": 0.009
+            },
+            {
+              "off": "+0x0159",
+              "asm": "mov    rdi,rbx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x015c",
+              "asm": "call   0x5b8eb3b89870",
+              "note": "  ; _PyRop_DictSubscriptSlot",
+              "cat": "c_helper_call",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0161",
+              "asm": "movzx  eax,al",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0164",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0167",
+              "asm": "je     0x5b8eb4471950",
+              "note": "  ; +0x1950",
+              "cat": "guard_branch_alu",
+              "fn_pct": 1.36,
+              "app_pct": 0.009
+            },
+            {
+              "off": "+0x016d",
+              "asm": "mov    rdi,rbx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0170",
+              "asm": "mov    rsi,r14",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0173",
+              "asm": "lea    rdx,[rsp+0x30]",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0178",
+              "asm": "call   0x5b8eb3b8df20",
+              "note": "  ; _PyRop_DictFirstProbe",
+              "cat": "c_helper_call",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x017d",
+              "asm": "test   al,al",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x017f",
+              "asm": "je     0x5b8eb44715a4",
+              "note": "  ; +0x15a4",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0185",
+              "asm": "mov    rax,QWORD PTR [rsp+0x30]",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x018a",
+              "asm": "mov    rcx,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 4.09,
+              "app_pct": 0.026
+            },
+            {
+              "off": "+0x018d",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0190",
+              "asm": "je     0x5b8eb447019d",
+              "note": "  ; +0x19d",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0192",
+              "asm": "test   QWORD PTR [rip+0x279f],rcx        # 0x5b8eb4472938",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0199",
+              "asm": "jne    0x5b8eb447019d",
+              "note": "  ; +0x19d",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x019b",
+              "asm": "inc    DWORD PTR [rcx]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 1.35,
+              "app_pct": 0.009
+            },
+            {
+              "off": "+0x019d",
+              "asm": "mov    rax,QWORD PTR [r13+0x90]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 9.29,
+              "app_pct": 0.06
+            },
+            {
+              "off": "+0x01a4",
+              "asm": "mov    QWORD PTR [r13+0x90],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x01ab",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x01af",
+              "asm": "mov    rdx,QWORD PTR [r13+0x70]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x01b3",
+              "asm": "mov    QWORD PTR [r13+0x70],rcx",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "sqlglot_optimize": {
+      "app": "sqlglot_optimize",
+      "jitm_app_pct": 23.55,
+      "jitt_app_pct": 1.02,
+      "disasm_coverage_pct": 99.5,
+      "jit_stats": {
+        "codes": 189,
+        "compiles": 232,
+        "words": 12080,
+        "handoffs": 2080180,
+        "hot_bytes": 1250758,
+        "cold_bytes": 813482,
+        "memory_in_use": 1719315,
+        "dead": 0,
+        "exits": {
+          "miss": 541,
+          "diverted": 0,
+          "switch": 1163417,
+          "error": 15133,
+          "interpret": 4052680,
+          "rejoin": 175994
+        },
+        "warmup": 1024
+      },
+      "cat_share_of_jitm": {
+        "guard_branch_alu": 24.45,
+        "reg_alu_mov": 18.55,
+        "frame_slot_rw": 14.93,
+        "obj_heap_mem": 10.89,
+        "rc_own_dup_close": 9.49,
+        "stack_spill_tpl": 9.13,
+        "fb_or_const_load": 7.46,
+        "call_dispatch_tstate": 2.18,
+        "c_helper_call": 1.64,
+        "frame_header_rw": 1.28
+      },
+      "cat_pct_of_app": {
+        "guard_branch_alu": 5.727,
+        "reg_alu_mov": 4.346,
+        "frame_slot_rw": 3.497,
+        "obj_heap_mem": 2.552,
+        "rc_own_dup_close": 2.223,
+        "stack_spill_tpl": 2.139,
+        "fb_or_const_load": 1.747,
+        "call_dispatch_tstate": 0.511,
+        "c_helper_call": 0.385,
+        "frame_header_rw": 0.299
+      },
+      "top_call_targets_pct_jitm": [
+        [
+          "_PyFb_TickQuiet",
+          0.37
+        ],
+        [
+          "_PyRop_CalleeBound",
+          0.36
+        ],
+        [
+          "_PyRop_TupleTrack",
+          0.18
+        ]
+      ],
+      "top_disasms": [
+        {
+          "name": "py::jit:_norm_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 9960,
+          "fn_app_pct": 3.08,
+          "fn_cats": {
+            "guard_branch_alu": 26.4,
+            "stack_spill_tpl": 13.9,
+            "rc_own_dup_close": 13.9,
+            "frame_slot_rw": 12.5,
+            "reg_alu_mov": 11.1,
+            "obj_heap_mem": 9.7,
+            "fb_or_const_load": 8.3,
+            "frame_header_rw": 1.4,
+            "c_helper_call": 1.4,
+            "call_dispatch_tstate": 1.4
+          },
+          "window": [
+            {
+              "off": "+0x108f",
+              "asm": "dec    DWORD PTR [rax]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1091",
+              "asm": "je     0x55fbcb053c8e",
+              "note": "  ; +0x1c8e",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1097",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x109a",
+              "asm": "je     0x55fbcb0530ad",
+              "note": "  ; +0x10ad",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x109c",
+              "asm": "test   QWORD PTR [rip+0x14b5],rcx        # 0x55fbcb054558",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10a3",
+              "asm": "jne    0x55fbcb0530ad",
+              "note": "  ; +0x10ad",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10a5",
+              "asm": "dec    DWORD PTR [rcx]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10a7",
+              "asm": "je     0x55fbcb053c9b",
+              "note": "  ; +0x1c9b",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10ad",
+              "asm": "test   QWORD PTR [r12+0x18],0x7ff",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10b4",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10b6",
+              "asm": "jne    0x55fbcb05412b",
+              "note": "  ; +0x212b",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10bc",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10c1",
+              "asm": "movabs r11,0x55fbcb002240",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 4.18,
+              "app_pct": 0.129
+            },
+            {
+              "off": "+0x10c8",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10cb",
+              "asm": "dec    DWORD PTR [r11]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10ce",
+              "asm": "je     0x55fbcb054136",
+              "note": "  ; +0x2136",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 4.16,
+              "app_pct": 0.128
+            },
+            {
+              "off": "+0x10d4",
+              "asm": "jmp    0x55fbcb0524ca",
+              "note": "  ; +0x4ca",
+              "cat": "guard_branch_alu",
+              "fn_pct": 2.79,
+              "app_pct": 0.086
+            },
+            {
+              "off": "+0x10d9",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10de",
+              "asm": "mov    rax,QWORD PTR [r13+0x80]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10e5",
+              "asm": "mov    QWORD PTR [r13+0x80],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10ec",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10f0",
+              "asm": "mov    QWORD PTR [r13+0x80],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10f7",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10fb",
+              "asm": "mov    rcx,QWORD PTR [r13+0x68]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x10ff",
+              "asm": "mov    QWORD PTR [r13+0x68],rax",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1103",
+              "asm": "movabs r11,0x444d56a1720",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 2.79,
+              "app_pct": 0.086
+            },
+            {
+              "off": "+0x110a",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x110d",
+              "asm": "mov    QWORD PTR [r13+0x30],r11",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1111",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1114",
+              "asm": "je     0x55fbcb053127",
+              "note": "  ; +0x1127",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        },
+        {
+          "name": "py::jit:Expression.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 8064,
+          "fn_app_pct": 1.88,
+          "fn_cats": {
+            "frame_slot_rw": 25.0,
+            "reg_alu_mov": 20.5,
+            "guard_branch_alu": 18.2,
+            "obj_heap_mem": 15.8,
+            "stack_spill_tpl": 6.8,
+            "fb_or_const_load": 4.5,
+            "rc_own_dup_close": 4.5,
+            "call_dispatch_tstate": 4.5
+          },
+          "window": [
+            {
+              "off": "+0x0a79",
+              "asm": "jne    0x55fbcb05eaf2",
+              "note": "  ; +0x1af2",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a7f",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a84",
+              "asm": "movabs r11,0x55fbcb002238",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a8b",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a8e",
+              "asm": "dec    DWORD PTR [r11]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a91",
+              "asm": "je     0x55fbcb05eafd",
+              "note": "  ; +0x1afd",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 2.27,
+              "app_pct": 0.043
+            },
+            {
+              "off": "+0x0a97",
+              "asm": "jmp    0x55fbcb05e490",
+              "note": "  ; +0x1490",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0a9c",
+              "asm": "mov    rax,QWORD PTR [r13+0x80]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0aa3",
+              "asm": "mov    QWORD PTR [r13+0x80],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0aaa",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0aae",
+              "asm": "movabs r11,0x444d541bc98",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 2.27,
+              "app_pct": 0.043
+            },
+            {
+              "off": "+0x0ab5",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0ab8",
+              "asm": "mov    QWORD PTR [r13+0x30],r11",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0abc",
+              "asm": "mov    rdi,r12",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 2.28,
+              "app_pct": 0.043
+            },
+            {
+              "off": "+0x0abf",
+              "asm": "mov    rdx,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0ac2",
+              "asm": "mov    esi,0x4",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0ac7",
+              "asm": "call   0x55fbac26db90",
+              "note": "  ; _PyRop_IntrinsicUnary",
+              "cat": "c_helper_call",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0acc",
+              "asm": "test   BYTE PTR [r12+0x19],0x2",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0ad2",
+              "asm": "je     0x55fbcb05dad9",
+              "note": "  ; +0xad9",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0ad4",
+              "asm": "call   0x55fbcb05ec36",
+              "note": "  ; +0x1c36",
+              "cat": "c_helper_call",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0ad9",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0adc",
+              "asm": "je     0x55fbcb05e4a6",
+              "note": "  ; +0x14a6",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0ae2",
+              "asm": "mov    QWORD PTR [rsp+0x10],rax",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 2.28,
+              "app_pct": 0.043
+            },
+            {
+              "off": "+0x0ae7",
+              "asm": "mov    rax,QWORD PTR [r13+0x80]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0aee",
+              "asm": "mov    rcx,QWORD PTR [rsp+0x10]",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0af3",
+              "asm": "mov    QWORD PTR [r13+0x80],rcx",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 4.55,
+              "app_pct": 0.086
+            },
+            {
+              "off": "+0x0afa",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0afd",
+              "asm": "je     0x55fbcb05db10",
+              "note": "  ; +0xb10",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0aff",
+              "asm": "test   QWORD PTR [rip+0x12fa],rax        # 0x55fbcb05ee00",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0b06",
+              "asm": "jne    0x55fbcb05db10",
+              "note": "  ; +0xb10",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "argparse_many_optionals": {
+      "app": "argparse_many_optionals",
+      "jitm_app_pct": 23.4,
+      "jitt_app_pct": 1.42,
+      "disasm_coverage_pct": 99.7,
+      "jit_stats": {
+        "codes": 100,
+        "compiles": 106,
+        "words": 6906,
+        "handoffs": 417596,
+        "hot_bytes": 599171,
+        "cold_bytes": 421533,
+        "memory_in_use": 1077610,
+        "dead": 0,
+        "exits": {
+          "miss": 0,
+          "diverted": 0,
+          "switch": 200540,
+          "error": 46014,
+          "interpret": 263370,
+          "rejoin": 95647
+        },
+        "warmup": 1024
+      },
+      "cat_share_of_jitm": {
+        "frame_slot_rw": 23.12,
+        "guard_branch_alu": 23.12,
+        "reg_alu_mov": 18.5,
+        "obj_heap_mem": 9.54,
+        "stack_spill_tpl": 8.1,
+        "rc_own_dup_close": 7.81,
+        "fb_or_const_load": 6.06,
+        "c_helper_call": 1.74,
+        "frame_header_rw": 1.16,
+        "call_dispatch_tstate": 0.86
+      },
+      "cat_pct_of_app": {
+        "frame_slot_rw": 5.395,
+        "guard_branch_alu": 5.395,
+        "reg_alu_mov": 4.317,
+        "obj_heap_mem": 2.227,
+        "stack_spill_tpl": 1.89,
+        "rc_own_dup_close": 1.822,
+        "fb_or_const_load": 1.415,
+        "c_helper_call": 0.405,
+        "frame_header_rw": 0.27,
+        "call_dispatch_tstate": 0.202
+      },
+      "top_call_targets_pct_jitm": [
+        [
+          "_PyFb_TickQuiet",
+          0.29
+        ],
+        [
+          "_PyRop_KwargsPending",
+          0.29
+        ],
+        [
+          "_PyRop_ExactSequence",
+          0.29
+        ]
+      ],
+      "top_disasms": [
+        {
+          "name": "py::jit:ArgumentParser._parse_known_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 64920,
+          "fn_app_pct": 1.48,
+          "fn_cats": {
+            "frame_slot_rw": 27.2,
+            "guard_branch_alu": 22.8,
+            "reg_alu_mov": 22.8,
+            "fb_or_const_load": 13.6,
+            "obj_heap_mem": 4.6,
+            "rc_own_dup_close": 4.6,
+            "stack_spill_tpl": 4.6
+          },
+          "window": [
+            {
+              "off": "+0x1f8b",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1f8e",
+              "asm": "je     0x646425836eb4",
+              "note": "  ; +0x9eb4",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1f94",
+              "asm": "mov    QWORD PTR [rsp+0x50],rax",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1f99",
+              "asm": "mov    rax,QWORD PTR [r13+0x1d0]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fa0",
+              "asm": "mov    QWORD PTR [r13+0x1d0],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fa7",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fab",
+              "asm": "mov    rcx,QWORD PTR [rsp+0x50]",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fb0",
+              "asm": "mov    QWORD PTR [r13+0x1d0],rcx",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fb7",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fba",
+              "asm": "je     0x64642582efcd",
+              "note": "  ; +0x1fcd",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fbc",
+              "asm": "test   QWORD PTR [rip+0xcf5d],rax        # 0x64642583bf20",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fc3",
+              "asm": "jne    0x64642582efcd",
+              "note": "  ; +0x1fcd",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fc5",
+              "asm": "dec    DWORD PTR [rax]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fc7",
+              "asm": "je     0x646425839117",
+              "note": "  ; +0xc117",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fcd",
+              "asm": "mov    rax,QWORD PTR [r12+0x18]",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fd2",
+              "asm": "test   eax,0x7ff",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fd7",
+              "asm": "jne    0x646425836edf",
+              "note": "  ; +0x9edf",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fdd",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fe2",
+              "asm": "mov    rbx,QWORD PTR [r13+0x1d0]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fe9",
+              "asm": "mov    r11,rbx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1fec",
+              "asm": "shr    r11,0x30",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ff0",
+              "asm": "jne    0x646425836f27",
+              "note": "  ; +0x9f27",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ff6",
+              "asm": "mov    rdi,rbx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ff9",
+              "asm": "call   0x646420b142b0",
+              "note": "  ; _PyRop_IterSelf",
+              "cat": "c_helper_call",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x1ffe",
+              "asm": "movzx  eax,al",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2001",
+              "asm": "test   rax,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 9.12,
+              "app_pct": 0.135
+            },
+            {
+              "off": "+0x2004",
+              "asm": "je     0x646425836f27",
+              "note": "  ; +0x9f27",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x200a",
+              "asm": "mov    QWORD PTR [r13+0x1d0],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2011",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x2015",
+              "asm": "mov    QWORD PTR [r13+0x1d0],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        },
+        {
+          "name": "py::jit:_ActionsContainer.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 31448,
+          "fn_app_pct": 1.42,
+          "fn_cats": {
+            "frame_slot_rw": 33.3,
+            "guard_branch_alu": 19.1,
+            "obj_heap_mem": 19.1,
+            "reg_alu_mov": 14.2,
+            "stack_spill_tpl": 9.5,
+            "c_helper_call": 4.8
+          },
+          "window": [
+            {
+              "off": "+0x40d3",
+              "asm": "cmp    rdi,r11",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x40d6",
+              "asm": "jne    0x6464258ac69c",
+              "note": "  ; +0x669c",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x40dc",
+              "asm": "mov    rcx,QWORD PTR [rcx+0x10]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x40e0",
+              "asm": "mov    rdi,QWORD PTR [rcx+0x20]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x40e4",
+              "asm": "mov    ecx,DWORD PTR [rdi+0xc]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 4.74,
+              "app_pct": 0.067
+            },
+            {
+              "off": "+0x40e7",
+              "asm": "cmp    rcx,rdx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 4.76,
+              "app_pct": 0.067
+            },
+            {
+              "off": "+0x40ea",
+              "asm": "jne    0x6464258ac69c",
+              "note": "  ; +0x669c",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x40f0",
+              "asm": "mov    rcx,QWORD PTR [rdi+0x18]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x40f4",
+              "asm": "cmp    rsi,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x40f7",
+              "asm": "jae    0x6464258ac69c",
+              "note": "  ; +0x669c",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x40fd",
+              "asm": "movzx  edx,BYTE PTR [rdi+0x9]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4101",
+              "asm": "mov    r10d,0x1",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4107",
+              "asm": "mov    rcx,rdx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x410a",
+              "asm": "shl    r10,cl",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x410d",
+              "asm": "mov    rcx,r10",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4110",
+              "asm": "add    rcx,0x20",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4114",
+              "asm": "shl    rsi,0x4",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4118",
+              "asm": "add    rcx,rsi",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x411b",
+              "asm": "mov    rdi,QWORD PTR [rdi+rcx*1+0x8]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4120",
+              "asm": "test   rdi,rdi",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4123",
+              "asm": "je     0x6464258ac69c",
+              "note": "  ; +0x669c",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4129",
+              "asm": "mov    rcx,rdi",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x412c",
+              "asm": "test   QWORD PTR [rip+0x365d],rcx        # 0x6464258ad790",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4133",
+              "asm": "jne    0x6464258aa137",
+              "note": "  ; +0x4137",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4135",
+              "asm": "inc    DWORD PTR [rcx]",
+              "note": "",
+              "cat": "rc_own_dup_close",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4137",
+              "asm": "mov    QWORD PTR [r13+0xd0],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 4.76,
+              "app_pct": 0.067
+            },
+            {
+              "off": "+0x413e",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4142",
+              "asm": "mov    QWORD PTR [r13+0xd0],rcx",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4149",
+              "asm": "movabs r11,0x24bfc4d0db8",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x4150",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "pprint_pformat": {
+      "app": "pprint_pformat",
+      "jitm_app_pct": 27.33,
+      "jitt_app_pct": 0.17,
+      "disasm_coverage_pct": 99.8,
+      "jit_stats": {
+        "codes": 13,
+        "compiles": 18,
+        "words": 3425,
+        "handoffs": 28102578,
+        "hot_bytes": 231851,
+        "cold_bytes": 140333,
+        "memory_in_use": 256526,
+        "dead": 0,
+        "exits": {
+          "miss": 1,
+          "diverted": 0,
+          "switch": 4506185,
+          "error": 17,
+          "interpret": 17997167,
+          "rejoin": 398758
+        },
+        "warmup": 1024
+      },
+      "cat_share_of_jitm": {
+        "guard_branch_alu": 28.79,
+        "reg_alu_mov": 18.53,
+        "frame_slot_rw": 15.11,
+        "obj_heap_mem": 10.27,
+        "rc_own_dup_close": 9.95,
+        "fb_or_const_load": 6.36,
+        "stack_spill_tpl": 5.4,
+        "call_dispatch_tstate": 2.53,
+        "frame_header_rw": 1.72,
+        "c_helper_call": 1.32
+      },
+      "cat_pct_of_app": {
+        "guard_branch_alu": 7.854,
+        "reg_alu_mov": 5.056,
+        "frame_slot_rw": 4.123,
+        "obj_heap_mem": 2.802,
+        "rc_own_dup_close": 2.715,
+        "fb_or_const_load": 1.736,
+        "stack_spill_tpl": 1.473,
+        "call_dispatch_tstate": 0.69,
+        "frame_header_rw": 0.47,
+        "c_helper_call": 0.36
+      },
+      "top_call_targets_pct_jitm": [
+        [
+          "_PyEval_JitInterpret",
+          0.53
+        ],
+        [
+          "_PyRop_TupleTrack",
+          0.08
+        ],
+        [
+          "_PyRop_DictAssignSlot",
+          0.05
+        ],
+        [
+          "_PyRop_IterByIndex",
+          0.03
+        ],
+        [
+          "_PyEval_JitProcessError",
+          0.03
+        ],
+        [
+          "_PyThreadState_PushFrameUnchecked",
+          0.03
+        ]
+      ],
+      "top_disasms": [
+        {
+          "name": "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 59448,
+          "fn_app_pct": 21.85,
+          "fn_cats": {
+            "guard_branch_alu": 31.7,
+            "reg_alu_mov": 16.6,
+            "frame_slot_rw": 16.4,
+            "rc_own_dup_close": 9.1,
+            "obj_heap_mem": 8.2,
+            "fb_or_const_load": 7.1,
+            "stack_spill_tpl": 5.6,
+            "frame_header_rw": 1.8,
+            "call_dispatch_tstate": 1.8,
+            "c_helper_call": 1.5
+          },
+          "window": [
+            {
+              "off": "+0x00e4",
+              "asm": "je     0x5e759d82fa76",
+              "note": "  ; +0x8a76",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x00ea",
+              "asm": "mov    edx,DWORD PTR [r10+0x18]",
+              "note": "",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x00ee",
+              "asm": "mov    rsi,QWORD PTR [r13+0x18]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 1.27,
+              "app_pct": 0.277
+            },
+            {
+              "off": "+0x00f2",
+              "asm": "mov    rsi,QWORD PTR [rsi+0x20]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.03,
+              "app_pct": 0.007
+            },
+            {
+              "off": "+0x00f6",
+              "asm": "mov    esi,DWORD PTR [rsi+0xc]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.29,
+              "app_pct": 0.062
+            },
+            {
+              "off": "+0x00f9",
+              "asm": "cmp    rsi,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.38,
+              "app_pct": 0.083
+            },
+            {
+              "off": "+0x00fc",
+              "asm": "jne    0x5e759d82fa76",
+              "note": "  ; +0x8a76",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0102",
+              "asm": "mov    rax,QWORD PTR [r13+0x10]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.03,
+              "app_pct": 0.007
+            },
+            {
+              "off": "+0x0106",
+              "asm": "mov    rax,QWORD PTR [rax+0x18]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.03,
+              "app_pct": 0.007
+            },
+            {
+              "off": "+0x010a",
+              "asm": "mov    rsi,QWORD PTR [rax+0x8]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.13,
+              "app_pct": 0.028
+            },
+            {
+              "off": "+0x010e",
+              "asm": "movabs r11,0x5e759d5eaca0",
+              "note": "  ; PyDict_Type",
+              "cat": "fb_or_const_load",
+              "fn_pct": 0.41,
+              "app_pct": 0.09
+            },
+            {
+              "off": "+0x0115",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0118",
+              "asm": "cmp    rsi,r11",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x011b",
+              "asm": "jne    0x5e759d82fa76",
+              "note": "  ; +0x8a76",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0121",
+              "asm": "mov    rax,QWORD PTR [rax+0x20]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.16,
+              "app_pct": 0.034
+            },
+            {
+              "off": "+0x0125",
+              "asm": "mov    esi,DWORD PTR [rax+0xc]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0128",
+              "asm": "cmp    rsi,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.57,
+              "app_pct": 0.124
+            },
+            {
+              "off": "+0x012b",
+              "asm": "jne    0x5e759d82fa76",
+              "note": "  ; +0x8a76",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0131",
+              "asm": "mov    rcx,QWORD PTR [rax+0x18]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.16,
+              "app_pct": 0.035
+            },
+            {
+              "off": "+0x0135",
+              "asm": "cmp    rdx,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0138",
+              "asm": "jae    0x5e759d82fa76",
+              "note": "  ; +0x8a76",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x013e",
+              "asm": "movzx  esi,BYTE PTR [rax+0x9]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0142",
+              "asm": "mov    r10d,0x1",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0148",
+              "asm": "mov    rcx,rsi",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x014b",
+              "asm": "shl    r10,cl",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x014e",
+              "asm": "mov    rcx,r10",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.19,
+              "app_pct": 0.042
+            },
+            {
+              "off": "+0x0151",
+              "asm": "add    rcx,0x20",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0155",
+              "asm": "shl    rdx,0x4",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.03,
+              "app_pct": 0.007
+            },
+            {
+              "off": "+0x0159",
+              "asm": "add    rcx,rdx",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x015c",
+              "asm": "mov    rax,QWORD PTR [rax+rcx*1+0x8]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.16,
+              "app_pct": 0.035
+            }
+          ]
+        },
+        {
+          "name": "py::jit:PrettyPrinter.format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 2584,
+          "fn_app_pct": 3.9,
+          "fn_cats": {
+            "reg_alu_mov": 28.0,
+            "obj_heap_mem": 21.1,
+            "guard_branch_alu": 15.4,
+            "rc_own_dup_close": 14.7,
+            "frame_slot_rw": 8.0,
+            "call_dispatch_tstate": 6.9,
+            "stack_spill_tpl": 4.1,
+            "frame_header_rw": 1.1,
+            "fb_or_const_load": 0.7,
+            "c_helper_call": 0.2
+          },
+          "window": [
+            {
+              "off": "+0x030f",
+              "asm": "nop    DWORD PTR [rax+rax*1+0x0]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0314",
+              "asm": "movzx  eax,BYTE PTR [r13+0x51]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0319",
+              "asm": "test   al,0x1",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 5.14,
+              "app_pct": 0.201
+            },
+            {
+              "off": "+0x031b",
+              "asm": "jne    0x5e759d83656c",
+              "note": "  ; +0x56c",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0321",
+              "asm": "mov    rax,QWORD PTR [r12+0x58]",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.7,
+              "app_pct": 0.027
+            },
+            {
+              "off": "+0x0326",
+              "asm": "cmp    rax,r13",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0329",
+              "asm": "je     0x5e759d83656c",
+              "note": "  ; +0x56c",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x032f",
+              "asm": "mov    rax,QWORD PTR [r13+0x88]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0336",
+              "asm": "mov    QWORD PTR [r13+0x88],0x0",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 1.23,
+              "app_pct": 0.048
+            },
+            {
+              "off": "+0x033d",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0341",
+              "asm": "mov    rcx,QWORD PTR [r13+0x8]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.71,
+              "app_pct": 0.028
+            },
+            {
+              "off": "+0x0345",
+              "asm": "mov    QWORD PTR [r12+0x48],rcx",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.88,
+              "app_pct": 0.034
+            },
+            {
+              "off": "+0x034a",
+              "asm": "mov    BYTE PTR [r12+0x24e8],0x1",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 3.16,
+              "app_pct": 0.123
+            },
+            {
+              "off": "+0x0351",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0353",
+              "asm": "mov    QWORD PTR [rsp],rcx",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.71,
+              "app_pct": 0.028
+            },
+            {
+              "off": "+0x0357",
+              "asm": "mov    QWORD PTR [rsp+0x8],rax",
+              "note": "",
+              "cat": "stack_spill_tpl",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x035c",
+              "asm": "mov    rax,QWORD PTR [r12+0x100]",
+              "note": "",
+              "cat": "call_dispatch_tstate",
+              "fn_pct": 0.36,
+              "app_pct": 0.014
+            },
+            {
+              "off": "+0x0363",
+              "asm": "",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0364",
+              "asm": "lea    rax,[rax+0x18]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0368",
+              "asm": "cmp    r13,rax",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x036b",
+              "asm": "je     0x5e759d8365cf",
+              "note": "  ; +0x5cf",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0371",
+              "asm": "mov    rax,QWORD PTR [r13+0x10]",
+              "note": "",
+              "cat": "frame_header_rw",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0375",
+              "asm": "mov    rcx,rax",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.17,
+              "app_pct": 0.007
+            },
+            {
+              "off": "+0x0378",
+              "asm": "and    rcx,0xfffffffffffffffe",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x037c",
+              "asm": "mov    ecx,DWORD PTR [rcx]",
+              "note": "",
+              "cat": "obj_heap_mem",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x037e",
+              "asm": "mov    r11d,0x80000000",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 3.88,
+              "app_pct": 0.151
+            },
+            {
+              "off": "+0x0384",
+              "asm": "and    rcx,r11",
+              "note": "",
+              "cat": "reg_alu_mov",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x0387",
+              "asm": "test   rcx,rcx",
+              "note": "",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.0,
+              "app_pct": 0.0
+            },
+            {
+              "off": "+0x038a",
+              "asm": "jne    0x5e759d8365cf",
+              "note": "  ; +0x5cf",
+              "cat": "guard_branch_alu",
+              "fn_pct": 0.18,
+              "app_pct": 0.007
+            },
+            {
+              "off": "+0x0390",
+              "asm": "mov    rcx,QWORD PTR [r13+0x80]",
+              "note": "",
+              "cat": "frame_slot_rw",
+              "fn_pct": 0.35,
+              "app_pct": 0.014
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

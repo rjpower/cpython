@@ -12079,9 +12079,13 @@ PyUnicode_Append(PyObject **p_left, PyObject *right)
            not so different than duplicating the string. */
         && !(PyUnicode_IS_ASCII(left) && !PyUnicode_IS_ASCII(right)))
     {
+        int same = (left == right);
         /* append inplace */
         if (unicode_resize(p_left, new_len) != 0)
             goto error;
+        if (same) {
+            right = *p_left;
+        }
 
         /* copy 'right' into the newly allocated area of 'left' */
         _PyUnicode_FastCopyCharacters(*p_left, left_len, right, 0, right_len);

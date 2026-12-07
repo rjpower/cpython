@@ -404,7 +404,7 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     PyValue *p = locals;
     while (p + 4 <= consts) {
         PyValue v0 = p[0], v1 = p[1], v2 = p[2], v3 = p[3];
-        if ((v0.bits | v1.bits | v2.bits | v3.bits) != 0) {
+        if (_PyValue_AnyNonNull4(v0, v1, v2, v3)) {
             _PyRop_CloseRetiringValue(p, v0);
             _PyRop_CloseRetiringValue(p + 1, v1);
             _PyRop_CloseRetiringValue(p + 2, v2);

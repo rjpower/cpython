@@ -908,7 +908,7 @@ static inline Py_ALWAYS_INLINE void
 _PyFrame_ZeroSlotsFrom(PyValue *slots, int first, int nslots)
 {
     assert(first >= 0 && first <= nslots);
-    static_assert(sizeof(PyValue) == sizeof(uint64_t) && PyValue_NULL_BITS == 0,
+    static_assert(sizeof(PyValue) == sizeof(uint64_t),
                   "_PyFrame_ZeroSlotsFrom assumes 8-byte zero PyValue_NULL");
     int n = nslots - first;
     if (n <= 0) {

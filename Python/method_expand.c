@@ -1827,9 +1827,27 @@ emit_dict_valid_guard(MJBlockEmit *be, const uint8_t *valid_ptr, int32_t miss_bi
     return _PyMethodJit_BeEmitGuard(be, ok, miss_bid);
 }
 
+static int expand_template_word_ex(MJMethod *m, uint32_t w, int handler,
+                                   int32_t entry_bid, uint8_t force_cold,
+                                   int32_t raw_miss_bid, MJBlockEmit *ebb_be,
+                                   uint32_t ebb_next_w, int *out_ebb_continued,
+                                   int32_t next_override_bid);
+
+static inline int
+is_baked_global_handler(int handler)
+{
+    return handler == ROP_HANDLER_GlobalRead_Module_T ||
+           handler == ROP_HANDLER_GlobalRead_Module ||
+           handler == ROP_HANDLER_GlobalRead_Builtin_T ||
+           handler == ROP_HANDLER_GlobalRead_Builtin;
+}
+
 /* Emit a PyDict_Watch-guarded baked global/builtin read directly into the
  * current EBB, coalescing f_globals/f_builtins identity and 1-byte validity
- * checks across the EBB.  Returns 1 if handled, 0 to use generic template,
+ * checks across the EBB.  On guard failure (e.g. a mutable global changed its
+ * value or f_globals differs), branches to a cold copy of the normal
+ * GlobalRead.Module/Builtin template and rejoins the hot stream without
+ * unpublishing the unit.  Returns 1 if handled, 0 to use generic template,
  * -1 on error. */
 static int
 try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
@@ -1875,10 +1893,6 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
             return 0;
         }
     }
-    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
-    if (miss_bid < 0) {
-        return -1;
-    }
 
     MJBlockEmit be = *ebb_be;
     be.py_word = w;
@@ -1887,6 +1901,30 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     if (ebb != NULL) {
         _PyMethodJit_EbbClearTpl(ebb);
     }
+
+    uint32_t next_w = w + (uint32_t)_PyIR_WordLength(m->words[w]);
+    int can_continue = (ebb_next_w != UINT32_MAX && next_w == ebb_next_w);
+    int need_guard = (ebb == NULL || !ebb->globals_checked || !ebb->globals_valid_ok ||
+                      (is_builtin && (!ebb->builtins_checked || !ebb->builtins_valid_ok)));
+    int32_t join_bid = -1;
+    int32_t fallback_bid = -1;
+    if (need_guard) {
+        if (can_continue && !is_baked_global_handler(m->winfo[next_w].handler)) {
+            join_bid = _PyMethodJit_NewBlock(m, -1, 0);
+            if (join_bid < 0) {
+                return -1;
+            }
+        }
+        fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        if (fallback_bid < 0) {
+            return -1;
+        }
+        if (expand_template_word_ex(m, w, handler, fallback_bid, 1, -1,
+                                    NULL, UINT32_MAX, NULL, join_bid) < 0) {
+            return -1;
+        }
+    }
+
     _PyJitRef frame = _PyMethodJit_BeFrame(&be);
     if (ebb == NULL || !ebb->globals_checked) {
         _PyJitRef fg = _PyMethodJit_BeLoadFieldCached(
@@ -1895,7 +1933,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
             &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             fg, _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
                                      (int64_t)(uintptr_t)m->compile_globals));
-        if (_PyMethodJit_BeEmitGuard(&be, eq, miss_bid) < 0) {
+        if (_PyMethodJit_BeEmitGuard(&be, eq, fallback_bid) < 0) {
             return -1;
         }
         if (ebb != NULL) {
@@ -1903,7 +1941,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
         }
     }
     if (ebb == NULL || !ebb->globals_valid_ok) {
-        if (emit_dict_valid_guard(&be, &m->globals_cell->valid, miss_bid) < 0) {
+        if (emit_dict_valid_guard(&be, &m->globals_cell->valid, fallback_bid) < 0) {
             return -1;
         }
         if (ebb != NULL) {
@@ -1920,7 +1958,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
                 &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
                 fb_dict, _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
                                               (int64_t)(uintptr_t)m->compile_builtins));
-            if (_PyMethodJit_BeEmitGuard(&be, beq, miss_bid) < 0) {
+            if (_PyMethodJit_BeEmitGuard(&be, beq, fallback_bid) < 0) {
                 return -1;
             }
             if (ebb != NULL) {
@@ -1928,7 +1966,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
             }
         }
         if (ebb == NULL || !ebb->builtins_valid_ok) {
-            if (emit_dict_valid_guard(&be, &m->builtins_cell->valid, miss_bid) < 0) {
+            if (emit_dict_valid_guard(&be, &m->builtins_cell->valid, fallback_bid) < 0) {
                 return -1;
             }
             if (ebb != NULL) {
@@ -1949,8 +1987,14 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
         _PyMethodJit_BeClose(&be, old);
     }
 
-    uint32_t next_w = w + (uint32_t)_PyIR_WordLength(m->words[w]);
-    if (ebb_next_w != UINT32_MAX && next_w == ebb_next_w && be.bid == ebb_be->bid) {
+    if (join_bid >= 0) {
+        wc_term_word_exit(&be, join_bid);
+        _PyMethodJit_BeInit(&be, m, join_bid, next_w, MJ_FRAME_LIVE, ebb);
+        if (out_ebb_continued != NULL) {
+            *out_ebb_continued = 1;
+        }
+    }
+    else if (can_continue && be.bid == ebb_be->bid) {
         if (out_ebb_continued != NULL) {
             *out_ebb_continued = 1;
         }
@@ -1966,11 +2010,11 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     return m->failed ? -1 : 1;
 }
 
-int
-_PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
-                                uint8_t force_cold, int32_t raw_miss_bid,
-                                MJBlockEmit *ebb_be, uint32_t ebb_next_w,
-                                int *out_ebb_continued)
+static int
+expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
+                        uint8_t force_cold, int32_t raw_miss_bid,
+                        MJBlockEmit *ebb_be, uint32_t ebb_next_w,
+                        int *out_ebb_continued, int32_t next_override_bid)
 {
     if (out_ebb_continued != NULL) {
         *out_ebb_continued = 0;
@@ -2441,7 +2485,9 @@ _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler, int32_t en
                                 ebb_continued = 1;
                                 break;
                             }
-                            int32_t next_bid = _PyMethodJit_TargetWordBlock(m, next_w);
+                            int32_t next_bid = (next_override_bid >= 0)
+                                ? next_override_bid
+                                : _PyMethodJit_TargetWordBlock(m, next_w);
                             if (next_bid < 0) {
                                 return -1;
                             }
@@ -2526,6 +2572,17 @@ _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler, int32_t en
     }
     assert(!wc.pending_record_call);
     return 0;
+}
+
+int
+_PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
+                                uint8_t force_cold, int32_t raw_miss_bid,
+                                MJBlockEmit *ebb_be, uint32_t ebb_next_w,
+                                int *out_ebb_continued)
+{
+    return expand_template_word_ex(m, w, handler, entry_bid, force_cold,
+                                   raw_miss_bid, ebb_be, ebb_next_w,
+                                   out_ebb_continued, -1);
 }
 
 static int

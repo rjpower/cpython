@@ -333,6 +333,16 @@ static const PyValue PyValue_NULL = { .bits = PyValue_NULL_BITS };
 static inline bool PyValue_IsNull(PyValueBorrow r) { return r.bits == PyValue_NULL_BITS; }
 #define PyValue_IsNull(V0) (PyValue_IsNull)(PyValue_Borrow(V0))
 
+static inline bool
+_PyValue_AnyNonNull4(PyValueBorrow a, PyValueBorrow b,
+                     PyValueBorrow c, PyValueBorrow d)
+{
+    return (a.bits | b.bits | c.bits | d.bits) != PyValue_NULL_BITS;
+}
+#define _PyValue_AnyNonNull4(V0, V1, V2, V3) \
+    (_PyValue_AnyNonNull4)(PyValue_Borrow(V0), PyValue_Borrow(V1), \
+                           PyValue_Borrow(V2), PyValue_Borrow(V3))
+
 static inline bool PyValue_IsPointerSpace(PyValueBorrow r) { return _PyValue_BITS(r) < Py_PTR_LIMIT; }
 #define PyValue_IsPointerSpace(V0) (PyValue_IsPointerSpace)(PyValue_Borrow(V0))
 static inline bool PyValue_IsTaggedIndex(PyValueBorrow r) { return _PyValue_BITS(r) - Py_INDEX_BASE < Py_DOUBLE_OFFSET - Py_INDEX_BASE; }

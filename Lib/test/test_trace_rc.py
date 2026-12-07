@@ -34,7 +34,10 @@ REF_DEBUG = hasattr(sys, "gettotalrefcount")
 
 def code_of(trace):
     info = capi.trace_code_info(trace)
-    return ctypes.string_at(info["entry"], info["size"])
+    code = ctypes.string_at(info["entry"], info["size"])
+    if info["cold_size"]:
+        code += ctypes.string_at(info["cold_entry"], info["cold_size"])
+    return code
 
 
 def list_arg():

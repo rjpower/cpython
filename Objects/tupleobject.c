@@ -43,22 +43,14 @@ static inline int maybe_freelist_push(PyTupleObject *);
    this function must not be called with size == 0 (unless from PyTuple_New()
    which wraps this function).
 */
-static PyTupleObject *
-tuple_alloc(Py_ssize_t size)
+static Py_NO_INLINE PyTupleObject *
+tuple_alloc_slow(Py_ssize_t size)
 {
     if (size < 0) {
         PyErr_BadInternalCall();
         return NULL;
     }
     assert(size != 0);    // The empty tuple is statically allocated.
-    Py_ssize_t index = size - 1;
-    if (index < PyTuple_MAXSAVESIZE) {
-        PyTupleObject *op = _Py_FREELIST_POP(PyTupleObject, tuples[index]);
-        if (op != NULL) {
-            _PyTuple_RESET_HASH_CACHE(op);
-            return op;
-        }
-    }
     /* Check for overflow */
     if ((size_t)size > ((size_t)PY_SSIZE_T_MAX - (sizeof(PyTupleObject) -
                 sizeof(PyValue))) / sizeof(PyValue)) {
@@ -69,6 +61,20 @@ tuple_alloc(Py_ssize_t size)
         _PyTuple_RESET_HASH_CACHE(result);
     }
     return result;
+}
+
+static inline PyTupleObject *
+tuple_alloc(Py_ssize_t size)
+{
+    if (!Py_UNLIKELY((size_t)(size - 1) >= PyTuple_MAXSAVESIZE)) {
+        PyTupleObject *op = (PyTupleObject *)_Py_FREELIST_POP_MEM(tuples[size - 1]);
+        if (!Py_UNLIKELY(op == NULL)) {
+            _PyTuple_RESET_HASH_CACHE(op);
+            _Py_NewReferenceKnownGC((PyObject *)op, true);
+            return op;
+        }
+    }
+    return tuple_alloc_slow(size);
 }
 
 // The empty tuple singleton is not tracked by the GC.
@@ -228,7 +234,7 @@ static inline bool
 maybe_tracked(PyValue value)
 {
 #if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
-    if (!PyValue_IsObject(value)) {
+    if (!PyValue_RefcountOnObject(value)) {
         return false;
     }
     PyObject *op = _PyValue_AsKnownObjectBorrowPointer(value);
@@ -671,8 +677,38 @@ _PyTuple_FromValueStealOnSuccess(const PyValue *src, Py_ssize_t n)
 PyValue
 _PyRop_TupleAlloc(Py_ssize_t n)
 {
-    PyObject *tuple = n == 0 ? tuple_get_empty() : (PyObject *)tuple_alloc(n);
-    return tuple == NULL ? PyValue_NULL : PyValue_FromObjectSteal(tuple);
+    if (Py_UNLIKELY(n == 0)) {
+        return PyValue_FromNonNumberSteal(tuple_get_empty());
+    }
+    PyTupleObject *tuple = tuple_alloc(n);
+    if (Py_UNLIKELY(tuple == NULL)) {
+        return PyValue_NULL;
+    }
+    return PyValue_FromNonNumberSteal((PyObject *)tuple);
+}
+
+static inline int
+tuple_track_check_item(PyValue v, bool *has_counted)
+{
+    _PyValue_CheckHome(v);
+    assert(!PyValue_IsNull(v));
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    if (_PyValue_OwnsCountNotNull(v)) {
+        *has_counted = true;
+        PyObject *op = _PyValue_AsKnownObjectBorrowPointer(v);
+        assert((op->ob_flags & _Py_OBJ_HAVE_GC) != 0 || !_PyObject_GC_MAY_BE_TRACKED(op));
+        if (op->ob_flags & _Py_OBJ_HAVE_GC) {
+            return 1;
+        }
+    }
+    return 0;
+#else
+    if (maybe_tracked(v)) {
+        return 1;
+    }
+    *has_counted |= PyValue_RefcountOnObject(v);
+    return 0;
+#endif
 }
 
 /* @tuple_track: a tuple that _PyRop_TupleAlloc made, filled, is tracked
@@ -680,15 +716,50 @@ _PyRop_TupleAlloc(Py_ssize_t n)
 void
 _PyRop_TupleTrack(PyTupleObject *tuple)
 {
+    Py_ssize_t n = Py_SIZE(tuple);
+    PyValue *items = tuple->ob_item;
     bool has_counted = false;
-    for (Py_ssize_t i = 0; i < Py_SIZE(tuple); i++) {
-        PyValue v = tuple->ob_item[i];
-        _PyValue_CheckHome(v);
-        if (maybe_tracked(v)) {
+    if (n == 2) {
+        if (tuple_track_check_item(items[0], &has_counted) ||
+            tuple_track_check_item(items[1], &has_counted)) {
             _PyObject_GC_TRACK(tuple);
             return;
         }
-        has_counted |= PyValue_RefcountOnObject(v);
+        if (!has_counted) {
+            _PyObject_SetNoCountedRefs((PyObject *)tuple);
+        }
+        return;
+    }
+    if (n == 3) {
+        if (tuple_track_check_item(items[0], &has_counted) ||
+            tuple_track_check_item(items[1], &has_counted) ||
+            tuple_track_check_item(items[2], &has_counted)) {
+            _PyObject_GC_TRACK(tuple);
+            return;
+        }
+        if (!has_counted) {
+            _PyObject_SetNoCountedRefs((PyObject *)tuple);
+        }
+        return;
+    }
+    if (n == 4) {
+        if (tuple_track_check_item(items[0], &has_counted) ||
+            tuple_track_check_item(items[1], &has_counted) ||
+            tuple_track_check_item(items[2], &has_counted) ||
+            tuple_track_check_item(items[3], &has_counted)) {
+            _PyObject_GC_TRACK(tuple);
+            return;
+        }
+        if (!has_counted) {
+            _PyObject_SetNoCountedRefs((PyObject *)tuple);
+        }
+        return;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        if (tuple_track_check_item(items[i], &has_counted)) {
+            _PyObject_GC_TRACK(tuple);
+            return;
+        }
     }
     if (!has_counted) {
         _PyObject_SetNoCountedRefs((PyObject *)tuple);
@@ -1522,7 +1593,7 @@ tuple_iter(PyObject *seq)
         PyErr_BadInternalCall();
         return NULL;
     }
-    _PyTupleIterObject *it = _Py_FREELIST_POP(_PyTupleIterObject, tuple_iters);
+    _PyTupleIterObject *it = _Py_FREELIST_POP_KNOWN_GC(_PyTupleIterObject, tuple_iters, true);
     if (it == NULL) {
         it = PyObject_GC_New(_PyTupleIterObject, &PyTupleIter_Type);
         if (it == NULL)

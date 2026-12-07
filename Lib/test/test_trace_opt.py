@@ -54,6 +54,7 @@ def type_named(symbol):
     return {"PyLong_Type": int, "PyFloat_Type": float, "PyBool_Type": bool,
             "_PyNone_Type": type(None), "PyUnicode_Type": str, "PyList_Type": list,
             "PyTuple_Type": tuple, "PyDict_Type": dict, "PySet_Type": set,
+            "PySlice_Type": slice,
             "PyFunction_Type": types.FunctionType,
             "PyCell_Type": types.CellType,
             "PyRangeIter_Type": type(iter(range(0)))}[symbol]

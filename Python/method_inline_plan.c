@@ -1,0 +1,1170 @@
+/* Profitability, admissibility, and CFG analysis for the method-JIT
+ * small-callee inliner (Python/method_inline_plan.c).
+ *
+ * Companion files sharing Python/method_inline_internal.h:
+ *   - Python/method_inline_vframe.c (vframe slot model & word expansion)
+ *   - Python/method_inline_call.c   (call-arm guards, commit, entry points) */
+
+#include "Python.h"
+#include "pycore_attr_recipe.h"
+#include "pycore_code.h"
+#include "pycore_frame.h"
+#include "pycore_function.h"
+#include "pycore_interpframe.h"
+#include "pycore_ir.h"
+#include "pycore_pystate.h"
+#include "pycore_rop_metadata.h"
+#include "pycore_trace.h"
+#include "pycore_jit_ir.h"
+#include "pycore_jit_pass.h"
+#include "pycore_method_jit.h"
+#include "pycore_value.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "trace_template.h"
+#include "method_inline_internal.h"
+
+/* ---- Snapshot & eligibility classification ----------------------------- */
+
+static int
+is_attrwrite_shape_handler(int h)
+{
+    return h == ROP_HANDLER_AttrWrite_Shape ||
+           h == ROP_HANDLER_AttrWrite_Shape_LL ||
+           h == ROP_HANDLER_AttrWrite_Shape_TT;
+}
+
+static int
+is_getattr_shape_handler(int h)
+{
+    return h == ROP_HANDLER_GetAttr_Shape ||
+           h == ROP_HANDLER_GetAttr_Shape_TL;
+}
+
+static int
+is_getattr_polyshape_handler(int h)
+{
+    return _PyFbPoly_KindOfArm(h) == _PyFB_POLY_SHAPE;
+}
+
+static int
+speculative_float_handler(const _PyCodeExec *exec, uint32_t cw, int h)
+{
+    if (h == ROP_HANDLER_Binary_Generic) {
+        uint32_t op = IR_D(exec->words[cw]);
+        if (op == ROP_NUMERIC_NB_ADD) {
+            return 0;
+        }
+        const _PyJitNumericBinop *bi = _PyJit_NumericBinopInfo((int)op);
+        return bi != NULL ? (int)bi->float_handler : 0;
+    }
+    if (h == ROP_HANDLER_Add_Generic) {
+        return ROP_HANDLER_Add_Float;
+    }
+    return 0;
+}
+
+static inline int
+inl_frame_field_derivable(uint16_t field)
+{
+    uint8_t d = _PyJit_Fields[field].derive;
+    return d == _PyJIT_DERIVE_FUNCTION ||
+           d == _PyJIT_DERIVE_CODE ||
+           d == _PyJIT_DERIVE_VIA;
+}
+
+/* Snapshot a compile-time constant field from a callee feedback entry. */
+int
+_PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
+                                int64_t *out_val)
+{
+    if (fb == NULL) {
+        return 0;
+    }
+    switch (fb->kind) {
+        case FB_ATTR: {
+            const _PyFbAttr *afb = (const _PyFbAttr *)fb;
+            switch (field) {
+                case _PyJIT_FIELD_AttrEntry_type_version:
+                    *out_val = (int64_t)afb->type_version;
+                    return 1;
+                case _PyJIT_FIELD_AttrEntry_keys_version:
+                    *out_val = (int64_t)afb->dict_version;
+                    return 1;
+                case _PyJIT_FIELD_AttrEntry_shape:
+                    *out_val = (int64_t)afb->shape;
+                    return 1;
+                case _PyJIT_FIELD_AttrEntry_shape_to:
+                    *out_val = (int64_t)afb->shape_to;
+                    return 1;
+                case _PyJIT_FIELD_AttrEntry_offset:
+                    *out_val = (int64_t)afb->offset;
+                    return 1;
+                case _PyJIT_FIELD_AttrEntry_index:
+                    *out_val = (int64_t)afb->index;
+                    return 1;
+                case _PyJIT_FIELD_AttrEntry_kind:
+                    *out_val = (int64_t)afb->read_kind;
+                    return 1;
+                case _PyJIT_FIELD_AttrEntry_class_value:
+                    *out_val = (int64_t)_PyValue_Word(_PyValueGuarded_Load(afb->class_value));
+                    return 1;
+                default:
+                    return 0;
+            }
+        }
+        case FB_GLOBAL: {
+            const _PyFbGlobal *gfb = (const _PyFbGlobal *)fb;
+            switch (field) {
+                case _PyJIT_FIELD_GlobalEntry_globals_version:
+                    *out_val = (int64_t)gfb->globals_version;
+                    return 1;
+                case _PyJIT_FIELD_GlobalEntry_builtins_version:
+                    *out_val = (int64_t)gfb->builtins_version;
+                    return 1;
+                case _PyJIT_FIELD_GlobalEntry_index:
+                    *out_val = (int64_t)gfb->index;
+                    return 1;
+                default:
+                    return 0;
+            }
+        }
+        case FB_COMPARE: {
+            const _PyFbCompare *cfb = (const _PyFbCompare *)fb;
+            if (field == _PyJIT_FIELD_CompareEntry_kind) {
+                *out_val = (int64_t)cfb->kind;
+                return 1;
+            }
+            return 0;
+        }
+        case FB_CONTAINS: {
+            const _PyFbContains *cfb = (const _PyFbContains *)fb;
+            if (field == _PyJIT_FIELD_ContainsEntry_kind) {
+                *out_val = (int64_t)cfb->kind;
+                return 1;
+            }
+            if (field == _PyJIT_FIELD_ContainsEntry_type_version) {
+                *out_val = (int64_t)cfb->type_version;
+                return 1;
+            }
+            return 0;
+        }
+        case FB_UNARY: {
+            const _PyFbUnary *ufb = (const _PyFbUnary *)fb;
+            if (field == _PyJIT_FIELD_TruthEntry_type_version) {
+                *out_val = (int64_t)ufb->type_version;
+                return 1;
+            }
+            return 0;
+        }
+        case FB_CALL: {
+            const _PyFbCall *cfb = (const _PyFbCall *)fb;
+            if (field == _PyJIT_FIELD_CallEntry_bound_def) {
+                if (cfb->bound.def == NULL) return 0;
+                *out_val = (int64_t)(uintptr_t)cfb->bound.def;
+                return 1;
+            }
+            if (field == _PyJIT_FIELD_CallEntry_binding) {
+                if (cfb->bound.binding == NULL) return 0;
+                *out_val = (int64_t)(uintptr_t)cfb->bound.binding;
+                return 1;
+            }
+            return 0;
+        }
+        default:
+            return 0;
+    }
+}
+
+int32_t
+_PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t, const uint64_t *opd,
+                                   const int64_t *consts, uint32_t cw,
+                                   uint32_t wlen, int bi, int depth,
+                                   int allow_retire_ops)
+{
+    if (depth > 8 || bi == _PyTRACE_TPL_NO_BLOCK || bi < 0 || bi >= t->nblocks) {
+        return -1;
+    }
+    const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+    if (b->nparams != 0) {
+        return -1;
+    }
+    uint16_t eq_dst = _PyTRACE_TPL_NO_VALUE;
+    int8_t eq_val = -1;
+    for (int i = 0; i < b->nops; i++) {
+        const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+        switch (op->code) {
+            case _PyTRACE_TPL_HOME_TAKE:
+            case _PyTRACE_TPL_HOME_CLEAR:
+            case _PyTRACE_TPL_RETIRE:
+            case _PyTRACE_TPL_CLOSE:
+                if (!allow_retire_ops) {
+                    return -1;
+                }
+                continue;
+            case _PyTRACE_TPL_POINT:
+                continue;
+            case _PyTRACE_TPL_OP:
+                if (op->op == _PyJIT_OP_own_Close) {
+                    if (!allow_retire_ops) return -1;
+                    continue;
+                }
+                if (op->op == _PyJIT_OP_arith_Eq && op->nargs == 2 &&
+                    op->dst != _PyTRACE_TPL_NO_VALUE) {
+                    int64_t v0, v1;
+                    if (inl_tpl_arg_static_int(opd, consts, TPL_ARG(t, op, 0), &v0) &&
+                        inl_tpl_arg_static_int(opd, consts, TPL_ARG(t, op, 1), &v1)) {
+                        eq_dst = op->dst;
+                        eq_val = (v0 == v1) ? 1 : 0;
+                        continue;
+                    }
+                }
+                return -1;
+            case _PyTRACE_TPL_EXIT:
+                if (op->aux == 0) {
+                    return (int32_t)(cw + wlen);
+                }
+                if (op->aux == 1) {
+                    return (int32_t)opd[TPL_ARG(t, op, 0)->index];
+                }
+                return -1;
+            case _PyTRACE_TPL_GOTO: {
+                const _PyTraceTplEdge *ge = TPL_EDGE(t, op->aux);
+                if (ge->nargs == 0 && ge->block != bi) {
+                    return _PyMethodInline_TplTrivialExitWord(
+                        t, opd, consts, cw, wlen, ge->block, depth + 1,
+                        allow_retire_ops);
+                }
+                return -1;
+            }
+            case _PyTRACE_TPL_BRANCH: {
+                const _PyTraceTplArg *a0 = TPL_ARG(t, op, 0);
+                if (a0->kind == _PyTRACE_TPLARG_VALUE &&
+                    a0->index == eq_dst && eq_val >= 0) {
+                    const _PyTraceTplEdge *te = TPL_EDGE(t, op->aux + (eq_val ? 0 : 1));
+                    if (te->nargs == 0 && te->block != bi) {
+                        return _PyMethodInline_TplTrivialExitWord(
+                            t, opd, consts, cw, wlen, te->block, depth + 1,
+                            allow_retire_ops);
+                    }
+                }
+                return -1;
+            }
+            default:
+                return -1;
+        }
+    }
+    return -1;
+}
+
+/* Check whether an error/cold template block cleanly exits via cf.Raise with
+ * only allowed cleanup ops (close / home clear / retire) and no unsupported
+ * references.  Returns 1 and fills *out_entry if so. */
+int
+_PyMethodInline_TplBlockIsCleanRaise(const _PyTraceTpl *t, const int64_t *consts,
+                                     const uint64_t *opd, int bi, int depth,
+                                     uint32_t *out_entry)
+{
+    if (depth > 4 || bi == _PyTRACE_TPL_NO_BLOCK || bi < 0 || bi >= t->nblocks) {
+        return 0;
+    }
+    const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+    for (int i = 0; i < b->nops; i++) {
+        const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+        switch (op->code) {
+            case _PyTRACE_TPL_POINT:
+            case _PyTRACE_TPL_CLOSE:
+            case _PyTRACE_TPL_HOME_CLEAR:
+            case _PyTRACE_TPL_RETIRE:
+                break;
+            case _PyTRACE_TPL_OP:
+                if (op->op == _PyJIT_OP_own_Close) {
+                    break;
+                }
+                return 0;
+            case _PyTRACE_TPL_GOTO: {
+                const _PyTraceTplEdge *ge = TPL_EDGE(t, op->aux);
+                if (ge->nargs != 0 || ge->block == bi) {
+                    return 0;
+                }
+                return _PyMethodInline_TplBlockIsCleanRaise(
+                    t, consts, opd, ge->block, depth + 1, out_entry);
+            }
+            case _PyTRACE_TPL_EXIT:
+                if (op->aux == _PyTRACE_TPL_EXIT_RAISE) {
+                    const _PyTraceTplArg *a0 = TPL_ARG(t, op, 0);
+                    *out_entry = (uint32_t)(a0->kind == _PyTRACE_TPLARG_CONST
+                        ? consts[a0->index] : (int64_t)opd[a0->index]);
+                    return 1;
+                }
+                return 0;
+            default:
+                return 0;
+        }
+    }
+    return 0;
+}
+
+/* ---- Word-level admissibility helpers (decomposed can_inline_word) ----- */
+
+typedef struct {
+    const _PyCodeExec *exec;
+    const _PyTraceTpl *t;
+    const _PyIRWord *wp;
+    const _PyFbHeader *fb;
+    int64_t consts[_PyTRACE_TPL_NCONSTS];
+    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
+    uint8_t tb_pure_miss[MJ_INLINE_MAX_TPL_BLOCKS];
+    uint8_t reach[MJ_INLINE_MAX_TPL_BLOCKS];
+    int16_t q[MJ_INLINE_MAX_TPL_BLOCKS];
+    int qt;
+    int owned_mode;
+    int saw_mutation;
+    int has_self_val;
+} InlWordCheck;
+
+static void
+iwcheck_enqueue(InlWordCheck *ck, int block)
+{
+    if (block != _PyTRACE_TPL_NO_BLOCK && !ck->reach[block]) {
+        ck->reach[block] = 1;
+        ck->q[ck->qt++] = (int16_t)block;
+    }
+}
+
+static int
+iwcheck_args_ok(const InlWordCheck *ck, const _PyTraceTplOp *op, int is_call_q)
+{
+    for (int j = 0; j < op->nargs; j++) {
+        const _PyTraceTplArg *a = TPL_ARG(ck->t, op, j);
+        if (a->kind == _PyTRACE_TPLARG_HOME || a->kind == _PyTRACE_TPLARG_NEXT) {
+            return 0;
+        }
+        if (a->kind == _PyTRACE_TPLARG_SITE && !is_call_q) {
+            return 0;
+        }
+        if (a->kind == _PyTRACE_TPLARG_NAME) {
+            PyObject *names = ck->exec->code->co_names;
+            if (!ck->owned_mode || names == NULL || !PyTuple_Check(names) ||
+                ck->opd[a->index] >= (uint64_t)PyTuple_GET_SIZE(names)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static int
+iwcheck_no_frame_or_fb_args(const _PyTraceTpl *t, const _PyTraceTplOp *op)
+{
+    for (int j = 0; j < op->nargs; j++) {
+        uint8_t ak = TPL_ARG(t, op, j)->kind;
+        if (ak == _PyTRACE_TPLARG_FRAME || ak == _PyTRACE_TPLARG_FB) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int
+iwcheck_tpl_op(InlWordCheck *ck, const _PyTraceTplOp *op, int is_call_q)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+    if (_PyJitOp_IsRc(op->op) || op->op == _PyJIT_OP_val_InlineIntKey) {
+        return 1;
+    }
+    if (is_call_q) {
+        if (!ck->owned_mode) {
+            return 0;
+        }
+        if (op->op == _PyJIT_OP_frame_HasSelf && op->dst != _PyTRACE_TPL_NO_VALUE) {
+            ck->has_self_val = (int)op->dst;
+        }
+        if (op->op == _PyJIT_OP_frame_SelfOperand && !_PyIR_CallHasSelf(ck->wp[0])) {
+            return 0;
+        }
+        if (op->op == _PyJIT_OP_frame_CallArg) {
+            int64_t cidx;
+            if (op->nargs < 3 ||
+                !inl_tpl_arg_static_int(ck->opd, ck->consts, TPL_ARG(ck->t, op, 2), &cidx) ||
+                cidx < 0 || cidx >= _PyIR_CallSlotOperands(ck->wp[0])) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    if (op->op == _PyJIT_OP_frame_Allocate) {
+        return 0;
+    }
+    if (_PyJitOp_IsHeapStore(op->op)) {
+        if (!ck->owned_mode) {
+            return 0;
+        }
+        if (_PyJitOp_IsFieldOp(op->op) &&
+            TPL_ARG(ck->t, op, 0)->kind == _PyTRACE_TPLARG_FRAME) {
+            return 0;
+        }
+        ck->saw_mutation = 1;
+        return 1;
+    }
+    if (_PyJitOp_IsHeapLoad(op->op)) {
+        const _PyTraceTplArg *a0 = TPL_ARG(ck->t, op, 0);
+        if (_PyJitOp_IsFieldOp(op->op) &&
+            a0->kind == _PyTRACE_TPLARG_FRAME &&
+            !inl_frame_field_derivable(op->aux)) {
+            return 0;
+        }
+        return 1;
+    }
+    if (!iwcheck_no_frame_or_fb_args(ck->t, op) ||
+        info->held != 0 || info->ncases > 1) {
+        return 0;
+    }
+    if (info->lowering == _PyJIT_LOWER_MACHINE) {
+        return 1;
+    }
+    if (ck->owned_mode && info->lowering == _PyJIT_LOWER_CALL &&
+        info->reentry == _PyJIT_REENTRY_NONE && info->out == _PyTRACE_OUT_NONE) {
+        if (info->effects & (_PyJIT_EFFECT_writes | _PyJIT_EFFECT_releases |
+                             _PyJIT_EFFECT_allocates)) {
+            ck->saw_mutation = 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static int
+iwcheck_tpl_cases(InlWordCheck *ck, const _PyTraceTplOp *op)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+    _PyFbPolyKind pkind = _PyJitOp_PolyKind(op->op);
+    if (pkind != _PyFB_POLY_NONE) {
+        _PyFbPolySnap ps;
+        if (op->flags != 2 ||
+            !_PyFbPoly_SnapshotFromWords(ck->exec->words, ck->fb, pkind,
+                                         _PyFB_POLY_SNAP_CHECK_PAYLOAD, &ps)) {
+            return 0;
+        }
+        const _PyTraceTplEdge *e0 = TPL_EDGE(ck->t, op->aux + 0);
+        if (e0->nargs != 0) {
+            return 0;
+        }
+        iwcheck_enqueue(ck, e0->block);
+        return 1;
+    }
+    if (!iwcheck_no_frame_or_fb_args(ck->t, op) ||
+        info->held != 0 || info->ncases < 1 || info->ncases > MJ_MAX_CASES) {
+        return 0;
+    }
+    if (info->lowering == _PyJIT_LOWER_MACHINE) {
+        if (info->ncases < 2 || (ck->owned_mode && ck->saw_mutation)) {
+            return 0;
+        }
+        iwcheck_enqueue(ck, TPL_EDGE(ck->t, op->aux + 0)->block);
+        return 1;
+    }
+    if (ck->owned_mode && info->lowering == _PyJIT_LOWER_CALL &&
+        info->reentry == _PyJIT_REENTRY_NONE &&
+        info->out != _PyTRACE_OUT_SLOT &&
+        info->outcomes != NULL && op->flags <= info->ncases) {
+        /* Case 0 stays inlined; non-0 edges must be pre-mutation materialize-resume
+         * or clean cf.Raise. */
+        for (int ci = 1; ci < op->flags; ci++) {
+            const _PyTraceTplEdge *ec = TPL_EDGE(ck->t, op->aux + ci);
+            uint32_t dummy_entry = 0;
+            if (ec->block != _PyTRACE_TPL_NO_BLOCK &&
+                _PyMethodInline_TplBlockIsCleanRaise(
+                    ck->t, ck->consts, ck->opd, ec->block, 0, &dummy_entry)) {
+                continue;
+            }
+            if (ck->saw_mutation) {
+                return 0;
+            }
+        }
+        iwcheck_enqueue(ck, TPL_EDGE(ck->t, op->aux + 0)->block);
+        if (info->effects & (_PyJIT_EFFECT_writes | _PyJIT_EFFECT_releases |
+                             _PyJIT_EFFECT_allocates)) {
+            ck->saw_mutation = 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static int
+iwcheck_tpl_branch(InlWordCheck *ck, const _PyTraceTplOp *op)
+{
+    int nedges = op->code == _PyTRACE_TPL_BRANCH ? 2 : 1;
+    int only_ei = -1;
+    if (op->code == _PyTRACE_TPL_BRANCH && ck->has_self_val >= 0 &&
+        op->nargs >= 1 &&
+        TPL_ARG(ck->t, op, 0)->kind == _PyTRACE_TPLARG_VALUE &&
+        (int)TPL_ARG(ck->t, op, 0)->index == ck->has_self_val) {
+        only_ei = _PyIR_CallHasSelf(ck->wp[0]) ? 0 : 1;
+    }
+    for (int ei = 0; ei < nedges; ei++) {
+        if (only_ei >= 0 && ei != only_ei) {
+            continue;
+        }
+        const _PyTraceTplEdge *e = TPL_EDGE(ck->t, op->aux + ei);
+        if (e->freq == 2 || e->block == _PyTRACE_TPL_NO_BLOCK ||
+            ck->tb_pure_miss[e->block]) {
+            if (ck->owned_mode && ck->saw_mutation && e->block != _PyTRACE_TPL_NO_BLOCK) {
+                uint32_t dummy_entry = 0;
+                if (!_PyMethodInline_TplBlockIsCleanRaise(
+                        ck->t, ck->consts, ck->opd, e->block, 0, &dummy_entry)) {
+                    return 0;
+                }
+            }
+            continue;
+        }
+        iwcheck_enqueue(ck, e->block);
+    }
+    return 1;
+}
+
+static int
+iwcheck_block_op(InlWordCheck *ck, const _PyTraceTplOp *op)
+{
+    int is_call_q = (op->code == _PyTRACE_TPL_OP && inl_is_call_query_op(op->op));
+    if (!iwcheck_args_ok(ck, op, is_call_q)) {
+        return 0;
+    }
+    switch (op->code) {
+        case _PyTRACE_TPL_UNSUPPORTED:
+        case _PyTRACE_TPL_DISCARD:
+            return 0;
+        case _PyTRACE_TPL_TAKE_RANGE:
+            if (!ck->owned_mode || op->aux != _PyJIT_FIELD_Tuple_items ||
+                ck->opd[op->flags] > 16) {
+                return 0;
+            }
+            ck->saw_mutation = 1;
+            return 1;
+        case _PyTRACE_TPL_PUBLISH_ITEMS:
+        case _PyTRACE_TPL_TAKE_HOMES:
+        case _PyTRACE_TPL_CLOSE_ITEMS:
+        case _PyTRACE_TPL_TAKE_SPAN:
+            if (!ck->owned_mode) {
+                return 0;
+            }
+            if (op->code == _PyTRACE_TPL_TAKE_SPAN && ck->opd[op->aux] > 16) {
+                return 0;
+            }
+            ck->saw_mutation = 1;
+            return 1;
+        case _PyTRACE_TPL_ARGS_SPEND:
+            if (!ck->owned_mode || _PyIR_CallSlotOperands(ck->wp[0]) > 8) {
+                return 0;
+            }
+            ck->saw_mutation = 1;
+            return 1;
+        case _PyTRACE_TPL_TAKE:
+        case _PyTRACE_TPL_EVICT:
+        case _PyTRACE_TPL_HOME_WRITE:
+        case _PyTRACE_TPL_HOME_TAKE:
+        case _PyTRACE_TPL_HOME_CLEAR:
+        case _PyTRACE_TPL_RETIRE:
+        case _PyTRACE_TPL_MOVE_HOMES:
+        case _PyTRACE_TPL_COPY_HOMES:
+            if (ck->owned_mode) {
+                ck->saw_mutation = 1;
+            }
+            return 1;
+        case _PyTRACE_TPL_FB_LOAD: {
+            const _PyTraceTplArg *a0 = TPL_ARG(ck->t, op, 0);
+            if (a0->kind == _PyTRACE_TPLARG_FB) {
+                int64_t dummy;
+                return _PyMethodInline_SnapshotFbField(ck->fb, op->aux, &dummy);
+            }
+            return 1;
+        }
+        case _PyTRACE_TPL_OP:
+            return iwcheck_tpl_op(ck, op, is_call_q);
+        case _PyTRACE_TPL_CASES:
+            return iwcheck_tpl_cases(ck, op);
+        case _PyTRACE_TPL_CHECK:
+        case _PyTRACE_TPL_MISS:
+            return !(ck->owned_mode && ck->saw_mutation);
+        case _PyTRACE_TPL_BRANCH:
+        case _PyTRACE_TPL_GOTO:
+            return iwcheck_tpl_branch(ck, op);
+        case _PyTRACE_TPL_EXIT:
+            return op->aux == 0 || op->aux == 1 || op->aux == _PyTRACE_TPL_EXIT_RAISE;
+        default:
+            return 1;
+    }
+}
+
+/* Check whether template t for callee word cw can be expanded in pure borrowed
+ * mode (owned_mode == 0) or owned virtual-frame mode (owned_mode == 1). */
+static int
+can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mode)
+{
+    const _PyTraceTpl *t = template_of(handler);
+    if (t == NULL || t->backedge || t->ncands > 0 ||
+        t->nblocks == 0 || t->nblocks > MJ_INLINE_MAX_TPL_BLOCKS ||
+        t->nvalues > _PyTRACE_TPL_MAX_VALUES) {
+        return 0;
+    }
+    uint32_t wlen = (uint32_t)_PyIR_WordLength(exec->words[cw]);
+    if (wlen == 0 || cw + wlen > exec->nwords || (t->size != 0 && t->size > wlen)) {
+        return 0;
+    }
+    InlWordCheck ck;
+    memset(&ck, 0, sizeof(ck));
+    ck.exec = exec;
+    ck.t = t;
+    ck.wp = &exec->words[cw];
+    ck.owned_mode = owned_mode;
+    ck.has_self_val = -1;
+    tpl_init_consts(ck.consts);
+
+    for (int i = 0; i < t->noperands; i++) {
+        const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
+        if (o->kind == _PyTRACE_TPLOPD_CALL_HOME) {
+            if (!owned_mode) {
+                return 0;
+            }
+            int idx = _PyIR_CallHasSelf(ck.wp[0]) + (int)o->offset - 1;
+            if (idx < 0 || idx >= _PyIR_CallSlotOperands(ck.wp[0])) {
+                return 0;
+            }
+            ck.opd[i] = (uint64_t)_PyIR_CallOperand(ck.wp, idx);
+            continue;
+        }
+        if ((uint32_t)(o->offset + o->bits) > wlen * 64u) {
+            return 0;
+        }
+        uint64_t v = field_bits(ck.wp, o->offset, o->bits);
+        ck.opd[i] = v;
+        if (o->kind == _PyTRACE_TPLOPD_FB) {
+            if (v == IR_FB_SHARED) {
+                return 0;
+            }
+            ck.fb = _PyIR_FbEntry(exec->words, (uint32_t)v);
+            if (ck.fb == NULL) {
+                return 0;
+            }
+        }
+    }
+    _PyMethodJit_ComputePureMiss(t, ck.consts, ck.tb_pure_miss, !owned_mode);
+
+    iwcheck_enqueue(&ck, 0);
+    int qh = 0;
+    while (qh < ck.qt) {
+        const _PyTraceTplBlock *b = TPL_BLOCK(t, ck.q[qh++]);
+        for (int i = 0; i < b->nops; i++) {
+            if (!iwcheck_block_op(&ck, TPL_OP(t, b->ops + i))) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* ---- Callee target extraction & CFG analysis --------------------------- */
+
+/* Validate live callee function/code/exec and extract call binding shape. */
+static int
+extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
+                    int call_handler, uint32_t fver, uint32_t type_ver,
+                    const _PyFbCallee *ce, const _PyBindPlan *bp,
+                    int depth, const _PyCodeExec *const *ancestors,
+                    MJInlinePlan *plan)
+{
+    if (!_PyFunction_IsVersionValid(fver)) {
+        return 0;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    const struct _func_version_cache_item *vslot =
+        &interp->func_state.func_version_cache[fver % FUNC_VERSION_CACHE_SIZE];
+    PyFunctionObject *live_func = vslot->func;
+    PyCodeObject *code = NULL;
+    const _PyCodeExec *exec = NULL;
+    if (live_func != NULL && live_func->func_version == fver) {
+        code = (PyCodeObject *)live_func->func_code;
+        if (code == NULL || !PyCode_Check(code)) {
+            return 0;
+        }
+        exec = code->_co_exec;
+    }
+    else if (ce != NULL && ce->exec != NULL &&
+             _PyMethodJit_IsLiveExec(interp, ce->exec)) {
+        live_func = NULL;
+        exec = ce->exec;
+        code = exec->code;
+        if (code == NULL || !PyCode_Check(code)) {
+            return 0;
+        }
+    }
+    else {
+        return 0;
+    }
+    if (exec == NULL || exec->code != code) {
+        return 0;
+    }
+    if (ce != NULL && (ce->exec != exec || ce->closure)) {
+        return 0;
+    }
+    for (int i = 0; i <= depth; i++) {
+        if (ancestors[i] == exec) {
+            return 0;
+        }
+    }
+    if (exec->nwords < 3 || exec->nwords > MJ_INLINE_MAX_WORDS) {
+        return 0;
+    }
+    if (code->co_ncellvars != 0 || code->co_nfreevars != 0 ||
+        code->co_kwonlyargcount != 0) {
+        return 0;
+    }
+    if ((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
+                           CO_VARARGS | CO_VARKEYWORDS)) != 0) {
+        return 0;
+    }
+    if (_PyCode_IsObserved(code)) {
+        return 0;
+    }
+    int nslots = _PyFrame_NumSlotsForCodeObject(code);
+    if (nslots <= 0 || nslots > MJ_INLINE_MAX_SLOTS) {
+        return 0;
+    }
+    int argc = code->co_argcount;
+    if (argc < 0 || argc > MJ_INLINE_MAX_ARGS) {
+        return 0;
+    }
+    _PyIRWord head = caller_words[call_w];
+    uint32_t total_opds = IR_C(head);
+    uint32_t call_wlen = (uint32_t)_PyIR_WordLength(head);
+    if (total_opds > 0 &&
+        1u + (total_opds - 1u) / IR_OPERANDS_PER_WORD >= call_wlen) {
+        return 0;
+    }
+    if (IR_HANDLER(exec->words[0]) != ROP_HANDLER_Start_Frame) {
+        return 0;
+    }
+    int start_w = _PyMethodJit_StaticTarget(exec->words, 0);
+    if (start_w < 2 || (uint32_t)start_w >= exec->nwords) {
+        return 0;
+    }
+
+    memset(plan, 0, sizeof(*plan));
+    plan->exec = exec;
+    plan->code = code;
+    plan->func_version = fver;
+    plan->type_version = type_ver;
+    plan->argc = (uint8_t)argc;
+    plan->nslots = (uint16_t)nslots;
+    plan->start_w = (uint32_t)start_w;
+    plan->max_depth_used = (uint8_t)(depth + 1);
+    plan->commit_start_w = -1;
+    plan->trailing_get_w = -1;
+
+    if (call_handler == ROP_HANDLER_Call_Exact) {
+        if (ce == NULL || ce->operands != (uint16_t)argc ||
+            ce->first > 1 || (uint32_t)ce->first + ce->operands != total_opds) {
+            return 0;
+        }
+        plan->call_kind = MJ_INL_EXACT;
+        plan->self_present = ce->self_present;
+        plan->first_arg = ce->first;
+        plan->filled_args = (uint8_t)argc;
+    }
+    else if (call_handler == ROP_HANDLER_Call_BoundExact) {
+        if (ce == NULL || argc < 1 || ce->operands != (uint16_t)(argc - 1) ||
+            ce->first > 1 || (uint32_t)ce->first + ce->operands != total_opds) {
+            return 0;
+        }
+        plan->call_kind = MJ_INL_BOUND;
+        plan->self_present = 0;
+        plan->first_arg = ce->first;
+        plan->filled_args = (uint8_t)argc;
+    }
+    else if (call_handler == ROP_HANDLER_Call_Init) {
+        if (depth != 0 || ce == NULL || type_ver == 0 || argc < 1 ||
+            (head & IR_F_LOCAL_B) != 0 ||
+            ce->operands != (uint16_t)(argc - 1) ||
+            ce->first > 1 || (uint32_t)ce->first + ce->operands != total_opds) {
+            return 0;
+        }
+        plan->call_kind = MJ_INL_INIT;
+        plan->self_present = 0;
+        plan->first_arg = ce->first;
+        plan->filled_args = (uint8_t)argc;
+        plan->use_owned = 1;
+    }
+    else if (call_handler == ROP_HANDLER_Call_PyGeneral) {
+        if (depth != 0 || bp == NULL ||
+            !(bp->flags & _Py_CALL_BIND_VALID) ||
+            (bp->flags & (_Py_CALL_BIND_VARARGS | _Py_CALL_BIND_NEW_KWARGS |
+                          _Py_CALL_BIND_VIRTUAL_KWARGS | _Py_CALL_BIND_GENERATOR |
+                          _Py_CALL_BIND_LEAD | _Py_CALL_BIND_GENERAL)) != 0 ||
+            bp->keywords != 0 || bp->kwonly_mask != 0 ||
+            bp->filled > (uint8_t)argc || bp->need == 0 ||
+            (uint8_t)(argc - bp->filled) != bp->need) {
+            return 0;
+        }
+        int skip = (bp->flags & _Py_CALL_BIND_SKIP) ? 1 : 0;
+        int has_self = _PyIR_CallHasSelf(head);
+        if (skip && !has_self) {
+            return 0;
+        }
+        if ((uint32_t)skip + (uint32_t)bp->filled != total_opds) {
+            return 0;
+        }
+        if (live_func == NULL || live_func->func_defaults == NULL ||
+            !PyTuple_CheckExact(live_func->func_defaults)) {
+            return 0;
+        }
+        Py_ssize_t dlen = PyTuple_GET_SIZE(live_func->func_defaults);
+        if (dlen < (Py_ssize_t)bp->need || dlen > 64) {
+            return 0;
+        }
+        plan->call_kind = MJ_INL_PLAN;
+        plan->self_present = (uint8_t)(has_self && !skip);
+        plan->first_arg = (uint8_t)skip;
+        plan->filled_args = bp->filled;
+        plan->ndefaults = bp->need;
+        plan->snap_def_len = (uint8_t)dlen;
+    }
+    else {
+        return 0;
+    }
+    return 1;
+}
+
+/* Scan a straight-line AttrWrite.Shape commit tail starting at cw (Mode 0). */
+static int
+analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
+{
+    plan->commit_start_w = (int32_t)cw;
+    uint32_t tw = cw;
+    int saw_trailing_get = 0;
+    int reached_ret = 0;
+    while (tw < exec->nwords && plan->is_head[tw]) {
+        int th = IR_HANDLER(exec->words[tw]);
+        uint32_t tlen = plan->wlen[tw];
+        plan->is_commit_tail[tw] = 1;
+        plan->reach[tw] = 1;
+        plan->eff_handler[tw] = (uint16_t)th;
+        if (is_attrwrite_shape_handler(th)) {
+            if (saw_trailing_get || plan->nwrites >= MJ_INLINE_MAX_WRITES) {
+                return 0;
+            }
+            _PyIRWord w0 = exec->words[tw];
+            uint32_t afb_idx = IR_D(w0);
+            if (afb_idx == IR_FB_SHARED) return 0;
+            const _PyFbHeader *afh = _PyIR_FbEntry(exec->words, afb_idx);
+            if (afh == NULL || afh->kind != FB_ATTR) return 0;
+            const _PyFbAttr *afb = (const _PyFbAttr *)afh;
+            if (afb->type_version == 0) return 0;
+            MJInlineWrite *wr = &plan->writes[plan->nwrites++];
+            wr->w = tw;
+            wr->obj_slot = (uint16_t)IR_A(w0);
+            wr->val_slot = (uint16_t)IR_C(w0);
+            wr->type_version = afb->type_version;
+            wr->shape = afb->shape;
+            wr->offset = afb->offset;
+            tw += tlen;
+            continue;
+        }
+        if ((is_getattr_shape_handler(th) || is_getattr_polyshape_handler(th)) &&
+            !saw_trailing_get) {
+            _PyIRWord w0 = exec->words[tw];
+            uint32_t afb_idx = IR_D(w0);
+            if (afb_idx == IR_FB_SHARED) return 0;
+            const _PyFbHeader *afh = _PyIR_FbEntry(exec->words, afb_idx);
+            if (afh == NULL || afh->kind != FB_ATTR) return 0;
+            if (is_getattr_polyshape_handler(th)) {
+                if (!_PyFbPoly_SnapshotFromWords(
+                        exec->words, afh, _PyFB_POLY_SHAPE,
+                        _PyFB_POLY_SNAP_CHECK_PAYLOAD, &plan->trailing_poly)) {
+                    return 0;
+                }
+                plan->trailing_is_poly = 1;
+            }
+            else {
+                const _PyFbAttr *afb = (const _PyFbAttr *)afh;
+                if (afb->type_version == 0 || afb->read_kind != _Py_FB_READ_SHAPE) {
+                    return 0;
+                }
+                plan->trailing_is_poly = 0;
+                plan->trailing_tv = afb->type_version;
+                plan->trailing_shape = afb->shape;
+                plan->trailing_offset = afb->offset;
+            }
+            saw_trailing_get = 1;
+            plan->trailing_get_w = (int32_t)tw;
+            plan->trailing_dst = (uint16_t)IR_A(w0);
+            plan->trailing_obj = (uint16_t)IR_B(w0);
+            tw += tlen;
+            continue;
+        }
+        if (th == ROP_HANDLER_Return_Empty) {
+            plan->commit_ret_slot = (uint16_t)IR_A(exec->words[tw]);
+            plan->nreturns++;
+            reached_ret = 1;
+            break;
+        }
+        return 0;
+    }
+    return reached_ret && plan->nwrites > 0;
+}
+
+static int
+inl_mark_mat_only(MJInlinePlan *plan, uint32_t cw, int owned_mode)
+{
+    if (!owned_mode || cw == plan->start_w) {
+        return 0;
+    }
+    plan->mat_only[cw] = 1;
+    plan->leader[cw] = 1;
+    return 1;
+}
+
+static int
+inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
+                          int depth, const _PyCodeExec *const *next_ancestors,
+                          int owned_mode, uint32_t *q, int *qt)
+{
+    const _PyCodeExec *exec = plan->exec;
+    /* Do not inline a callee whose body calls back into itself or an ancestor
+     * (direct/mutual recursion): marking a recursive call mat_only turns
+     * zero-handoff JIT-to-JIT calls into per-step frame materializations. */
+    uint32_t cfb_idx = IR_D(exec->words[cw]);
+    if (cfb_idx != IR_FB_SHARED) {
+        const _PyFbHeader *cfh = _PyIR_FbEntry(exec->words, cfb_idx);
+        if (cfh != NULL && cfh->kind == FB_CALL) {
+            const _PyFbCall *cfb = (const _PyFbCall *)cfh;
+            for (int ai = 0; ai <= depth + 1; ai++) {
+                if (cfb->callee.exec == next_ancestors[ai]) {
+                    return 0;
+                }
+            }
+        }
+    }
+    MJInlinePlan nested;
+    if (_PyMethodInline_AnalyzeCallee(exec->words, cw, h, depth + 1,
+                                      next_ancestors, &nested) &&
+        !nested.use_owned && nested.nwrites == 0) {
+        plan->is_nested_call[cw] = 1;
+        plan->eff_handler[cw] = (uint16_t)h;
+        if (nested.has_branches) {
+            plan->has_branches = 1;
+        }
+        if (nested.max_depth_used > plan->max_depth_used) {
+            plan->max_depth_used = nested.max_depth_used;
+        }
+        uint32_t next_w = cw + len;
+        if (next_w >= exec->nwords || !plan->is_head[next_w]) {
+            return 0;
+        }
+        if (!plan->reach[next_w]) {
+            plan->reach[next_w] = 1;
+            q[(*qt)++] = next_w;
+        }
+        return 1;
+    }
+    return inl_mark_mat_only(plan, cw, owned_mode);
+}
+
+/* Analyze callee CFG in Mode 0 (pure / 2PC) or Mode 1 (owned + materialize). */
+static int
+analyze_callee_cfg(MJInlinePlan *plan, int depth,
+                   const _PyCodeExec *const *ancestors, int owned_mode)
+{
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t start_w = plan->start_w;
+
+    plan->use_owned = (uint8_t)owned_mode;
+    plan->has_branches = 0;
+    plan->nreturns = 0;
+    plan->commit_start_w = -1;
+    plan->nwrites = 0;
+    plan->trailing_get_w = -1;
+    plan->trailing_is_poly = 0;
+    memset(plan->is_head, 0, exec->nwords);
+    memset(plan->wlen, 0, exec->nwords);
+    memset(plan->leader, 0, exec->nwords);
+    memset(plan->reach, 0, exec->nwords);
+    memset(plan->mat_only, 0, exec->nwords);
+    memset(plan->eff_handler, 0, exec->nwords * sizeof(uint16_t));
+    memset(plan->is_nested_call, 0, exec->nwords);
+    memset(plan->is_commit_tail, 0, exec->nwords);
+    memset(plan->vslot_touched, 0, plan->nslots);
+    for (int s = 0; s < (int)plan->argc; s++) {
+        plan->vslot_touched[s] = 1;
+    }
+
+    for (uint32_t cw = start_w; cw < exec->nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(exec->words[cw]);
+        if (len == 0 || cw + len > exec->nwords) {
+            return 0;
+        }
+        plan->is_head[cw] = 1;
+        plan->wlen[cw] = (uint8_t)len;
+        cw += len;
+    }
+
+    plan->leader[start_w] = 1;
+    plan->reach[start_w] = 1;
+    uint32_t q[MJ_INLINE_MAX_WORDS];
+    int qh = 0, qt = 0;
+    q[qt++] = start_w;
+
+    const _PyCodeExec *next_ancestors[MJ_INLINE_MAX_DEPTH + 1];
+    for (int i = 0; i <= depth; i++) {
+        next_ancestors[i] = ancestors[i];
+    }
+    next_ancestors[depth + 1] = exec;
+
+    while (qh < qt) {
+        uint32_t cw = q[qh++];
+        if (!plan->is_head[cw]) {
+            return 0;
+        }
+        int h = IR_HANDLER(exec->words[cw]);
+        uint32_t len = plan->wlen[cw];
+
+        if (h == ROP_HANDLER_Return_Empty) {
+            plan->eff_handler[cw] = (uint16_t)h;
+            plan->nreturns++;
+            continue;
+        }
+        if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
+            if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
+            continue;
+        }
+        if (h == ROP_HANDLER_Jump_Direct) {
+            int tgt = _PyMethodJit_StaticTarget(exec->words, cw);
+            if (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords || !plan->is_head[tgt]) {
+                if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
+                continue;
+            }
+            plan->eff_handler[cw] = (uint16_t)h;
+            plan->leader[tgt] = 1;
+            plan->has_branches = 1;
+            if (!plan->reach[tgt]) {
+                plan->reach[tgt] = 1;
+                q[qt++] = (uint32_t)tgt;
+            }
+            continue;
+        }
+        if (!owned_mode && is_attrwrite_shape_handler(h)) {
+            if (depth != 0 || plan->commit_start_w >= 0 ||
+                !analyze_commit_tail(exec, cw, plan)) {
+                return 0;
+            }
+            continue;
+        }
+        if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact) {
+            if (!inl_cfg_visit_nested_call(plan, cw, h, len, depth,
+                                           next_ancestors, owned_mode, q, &qt)) {
+                return 0;
+            }
+            continue;
+        }
+
+        int eff = h;
+        int spec = speculative_float_handler(exec, cw, h);
+        if (spec != 0) {
+            eff = spec;
+        }
+        if (!can_inline_word(exec, cw, eff, owned_mode)) {
+            if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
+            continue;
+        }
+        plan->eff_handler[cw] = (uint16_t)eff;
+
+        int tgt = _PyMethodJit_StaticTarget(exec->words, cw);
+        if (tgt >= 0) {
+            if (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords || !plan->is_head[tgt]) {
+                if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
+                continue;
+            }
+            plan->leader[tgt] = 1;
+            plan->has_branches = 1;
+            if (!plan->reach[tgt]) {
+                plan->reach[tgt] = 1;
+                q[qt++] = (uint32_t)tgt;
+            }
+        }
+        uint32_t next_w = cw + len;
+        if (next_w < exec->nwords) {
+            if (!plan->is_head[next_w]) return 0;
+            if (tgt >= 0) plan->leader[next_w] = 1;
+            if (!plan->reach[next_w]) {
+                plan->reach[next_w] = 1;
+                q[qt++] = next_w;
+            }
+        }
+    }
+
+    if (plan->nreturns == 0) {
+        return 0;
+    }
+    if (!owned_mode && plan->commit_start_w >= 0 && plan->nreturns != 1) {
+        return 0;
+    }
+    return 1;
+}
+
+int
+_PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
+                                       uint32_t call_w, int call_handler,
+                                       uint32_t fver, uint32_t type_ver,
+                                       const _PyFbCallee *ce,
+                                       const _PyBindPlan *bp, int depth,
+                                       const _PyCodeExec *const *ancestors,
+                                       MJInlinePlan *plan)
+{
+    if (depth >= MJ_INLINE_MAX_DEPTH) {
+        return 0;
+    }
+    if (!extract_call_target(caller_words, call_w, call_handler, fver, type_ver,
+                             ce, bp, depth, ancestors, plan)) {
+        return 0;
+    }
+    /* Try Mode 0 (pure / 2PC) first when eligible (zero RC overhead). */
+    if (!plan->use_owned &&
+        analyze_callee_cfg(plan, depth, ancestors, 0)) {
+        return 1;
+    }
+    /* Fall back to Mode 1 (owned virtual frame + lazy materialization) at depth 0. */
+    if (depth == 0 && call_w <= 0xFFFFFu &&
+        analyze_callee_cfg(plan, 0, ancestors, 1)) {
+        return 1;
+    }
+    return 0;
+}
+
+int
+_PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
+                              int call_handler, int depth,
+                              const _PyCodeExec *const *ancestors,
+                              MJInlinePlan *plan)
+{
+    _PyIRWord head = caller_words[call_w];
+    uint32_t fb_idx = IR_D(head);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(caller_words, fb_idx);
+    if (fh == NULL || fh->kind != FB_CALL) {
+        return 0;
+    }
+    const _PyFbCall *cfb = (const _PyFbCall *)fh;
+    const _PyFbCallee *ce = (call_handler == ROP_HANDLER_Call_PyGeneral)
+        ? NULL : &cfb->callee;
+    const _PyBindPlan *bp = (call_handler == ROP_HANDLER_Call_PyGeneral)
+        ? &cfb->plan : NULL;
+    uint32_t tv = (call_handler == ROP_HANDLER_Call_Init) ? cfb->type_version : 0;
+    return _PyMethodInline_AnalyzeCalleeFromParts(
+        caller_words, call_w, call_handler, cfb->func_version, tv, ce, bp,
+        depth, ancestors, plan);
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

@@ -1,0 +1,223 @@
+/* Private cross-TU definitions for the method-JIT small-callee inliner
+ * (Python/method_inline_plan.c, Python/method_inline_vframe.c,
+ * Python/method_inline_call.c). */
+
+#ifndef Py_METHOD_INLINE_INTERNAL_H
+#define Py_METHOD_INLINE_INTERNAL_H
+
+#include "method_expand_internal.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+#define MJ_INLINE_MAX_WORDS       96
+#define MJ_INLINE_MAX_SLOTS       48
+#define MJ_INLINE_MAX_ARGS        8
+#define MJ_INLINE_MAX_DEPTH       2
+#define MJ_INLINE_MAX_WRITES      4
+#define MJ_INLINE_CALLER_BUDGET   200
+#define MJ_INLINE_MAX_CALLER_BLKS 512
+#define MJ_INLINE_MAX_TPL_BLOCKS  MJ_MAX_TPL_BLOCKS
+#define MJ_INLINE_REF_RECIPE      _PyJIT_REF_RECIPE_BASE
+#define MJ_INLINE_REF_VFRAME      _PyJIT_REF_VFRAME_BASE
+
+static_assert(MJ_INLINE_REF_RECIPE >= _PyJIT_MAX_INS,
+              "MJ_INLINE_REF_RECIPE must not overlap IR instruction refs");
+static_assert(MJ_INLINE_REF_RECIPE + MAX_RECIPES <= MJ_INLINE_REF_VFRAME,
+              "MJ_INLINE_REF_RECIPE range must not overlap MJ_INLINE_REF_VFRAME");
+static_assert(MJ_INLINE_REF_VFRAME < _PyTRACE_RULE_RETRY,
+              "MJ_INLINE_REF_VFRAME must not overlap pass sentinels");
+
+typedef enum {
+    MJ_INL_EXACT = 0,
+    MJ_INL_BOUND = 1,
+    MJ_INL_INIT  = 2,
+    MJ_INL_PLAN  = 3,
+} MJInlineCallKind;
+
+typedef struct {
+    uint32_t w;
+    uint16_t obj_slot;
+    uint16_t val_slot;
+    uint32_t type_version;
+    uint32_t shape;
+    uint32_t offset;
+} MJInlineWrite;
+
+typedef struct {
+    const _PyCodeExec *exec;
+    PyCodeObject *code;
+    uint32_t func_version;
+    uint32_t type_version;      /* Call.Init class tp_version_tag */
+    MJInlineCallKind call_kind;
+    uint8_t use_owned;          /* 0=Mode 0 pure/2PC, 1=Mode 1 owned+materialize */
+    uint8_t self_present;
+    uint8_t first_arg;
+    uint8_t argc;               /* total positional params of callee */
+    uint8_t filled_args;        /* args supplied by caller (incl. bound self / init self) */
+    uint8_t ndefaults;          /* argc - filled_args */
+    uint8_t snap_def_len;       /* expected len(func->__defaults__) */
+    uint16_t nslots;
+    uint32_t start_w;
+    uint8_t has_branches;
+    uint8_t nreturns;
+    uint8_t max_depth_used;
+
+    uint8_t is_head[MJ_INLINE_MAX_WORDS];
+    uint8_t wlen[MJ_INLINE_MAX_WORDS];
+    uint8_t leader[MJ_INLINE_MAX_WORDS];
+    uint8_t reach[MJ_INLINE_MAX_WORDS];
+    uint8_t mat_only[MJ_INLINE_MAX_WORDS];
+    uint16_t eff_handler[MJ_INLINE_MAX_WORDS];
+    uint8_t is_nested_call[MJ_INLINE_MAX_WORDS];
+    uint8_t is_commit_tail[MJ_INLINE_MAX_WORDS];
+    uint8_t vslot_touched[MJ_INLINE_MAX_SLOTS];
+
+    /* Straight-line commit tail (Mode 0, depth == 0 only) */
+    int32_t commit_start_w;
+    uint8_t nwrites;
+    MJInlineWrite writes[MJ_INLINE_MAX_WRITES];
+    int32_t trailing_get_w;
+    uint8_t trailing_is_poly;
+    uint16_t trailing_dst;
+    uint16_t trailing_obj;
+    uint32_t trailing_tv;
+    uint32_t trailing_shape;
+    uint32_t trailing_offset;
+    _PyFbPolySnap trailing_poly;
+    uint16_t commit_ret_slot;
+} MJInlinePlan;
+
+typedef struct {
+    MJMethod *m;
+    MJInlinePlan *plan;
+    int depth;
+    uint32_t root_call_w;
+    uint32_t root_ret_w;
+    uint16_t root_dst_slot;
+    uint8_t mat_base_flags;     /* MJ_MAT_F_IS_INIT / FN_OWNED / BOUND_OWNED */
+
+    int32_t fallback_bid;
+    int32_t merge_bid;
+    int16_t ret_tpl_slot;
+    _PyJitRef single_ret_val;
+    uint8_t single_ret_set;
+
+    int32_t word_bid[MJ_INLINE_MAX_WORDS];
+    int32_t mat_resume_bid[MJ_INLINE_MAX_WORDS];
+    int32_t mat_miss_bid[MJ_INLINE_MAX_WORDS];
+
+    _PyJitRef vslot[MJ_INLINE_MAX_SLOTS];
+    int16_t vslot_tpl[MJ_INLINE_MAX_SLOTS];
+    uint16_t vframe_tpl_base;
+
+    _PyJitRef callee_func;
+    int16_t func_tpl_slot;
+
+    uint16_t *next_tpl_slot;
+    const _PyCodeExec *const *ancestors;
+} MJInlineCtx;
+
+static inline MJBlock *
+inl_block(MJBlockEmit *be)
+{
+    return &be->m->blocks[be->bid];
+}
+
+static inline int16_t
+inl_alloc_tpl(MJInlineCtx *ic)
+{
+    uint16_t s = (*ic->next_tpl_slot)++;
+    if ((uint32_t)s + 1u > ic->m->max_tpl_slots) {
+        ic->m->max_tpl_slots = (uint32_t)s + 1u;
+    }
+    return (int16_t)s;
+}
+
+static inline void
+inl_invalidate_ssa_cache(MJInlineCtx *ic)
+{
+    ic->callee_func = _PyJIT_NO_REF;
+    for (int s = 0; s < (int)ic->plan->nslots; s++) {
+        ic->vslot[s] = _PyJIT_NO_REF;
+    }
+}
+
+static inline int
+inl_is_call_query_op(uint16_t op)
+{
+    return op == _PyJIT_OP_frame_HasSelf ||
+           op == _PyJIT_OP_frame_CallOperands ||
+           op == _PyJIT_OP_frame_SelfOperand ||
+           op == _PyJIT_OP_frame_CallArg;
+}
+
+static inline int
+inl_tpl_arg_static_int(const uint64_t *opd, const int64_t *consts,
+                       const _PyTraceTplArg *a, int64_t *out)
+{
+    if (a->kind == _PyTRACE_TPLARG_IMM) {
+        *out = (int64_t)opd[a->index];
+        return 1;
+    }
+    if (a->kind == _PyTRACE_TPLARG_CONST) {
+        *out = consts[a->index];
+        return 1;
+    }
+    return 0;
+}
+
+/* ---- Python/method_inline_plan.c --------------------------------------- */
+extern int _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb,
+                                           uint16_t field, int64_t *out_val);
+extern int32_t _PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t,
+                                                  const uint64_t *opd,
+                                                  const int64_t *consts,
+                                                  uint32_t cw, uint32_t wlen,
+                                                  int bi, int depth,
+                                                  int allow_retire_ops);
+extern int _PyMethodInline_TplBlockIsCleanRaise(const _PyTraceTpl *t,
+                                                const int64_t *consts,
+                                                const uint64_t *opd, int bi,
+                                                int depth, uint32_t *out_entry);
+extern int _PyMethodInline_AnalyzeCalleeFromParts(
+    const _PyIRWord *caller_words, uint32_t call_w, int call_handler,
+    uint32_t fver, uint32_t type_ver, const _PyFbCallee *ce,
+    const _PyBindPlan *bp, int depth, const _PyCodeExec *const *ancestors,
+    MJInlinePlan *plan);
+extern int _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words,
+                                         uint32_t call_w, int call_handler,
+                                         int depth,
+                                         const _PyCodeExec *const *ancestors,
+                                         MJInlinePlan *plan);
+
+/* ---- Python/method_inline_vframe.c ------------------------------------- */
+extern _PyJitRef _PyMethodInline_GetCalleeFunc(MJInlineCtx *ic, MJBlockEmit *be);
+extern _PyJitRef _PyMethodInline_ReadVSlot(MJInlineCtx *ic, MJBlockEmit *be,
+                                           int slot);
+extern void _PyMethodInline_WriteVSlot(MJInlineCtx *ic, MJBlockEmit *be,
+                                       int slot, _PyJitRef val);
+extern int32_t _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t cw,
+                                           uint32_t raise_entry,
+                                           uint8_t extra_flags);
+extern int32_t _PyMethodInline_GetMatResume(MJInlineCtx *ic, uint32_t cw,
+                                            int is_miss);
+extern int32_t _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be,
+                                          uint32_t cw);
+extern int _PyMethodInline_GuardUncounted(MJInlineCtx *ic, MJBlockEmit *be,
+                                          _PyJitRef v);
+extern int _PyMethodInline_GuardAsObject(MJBlockEmit *be, _PyJitRef word,
+                                         int32_t fallback_bid,
+                                         _PyJitRef *out_obj);
+extern int _PyMethodInline_EmitAttrShapeGuard(MJInlineCtx *ic, MJBlockEmit *be,
+                                              _PyJitRef obj_word, uint32_t tv,
+                                              uint32_t shape, uint32_t offset,
+                                              _PyJitRef *out_slot_base,
+                                              _PyJitRef *out_slot_val);
+extern int _PyMethodInline_EmitAttrPolyShapeGuard(MJInlineCtx *ic,
+                                                  MJBlockEmit *be,
+                                                  _PyJitRef obj_word,
+                                                  const _PyFbPolySnap *ps,
+                                                  _PyJitRef *out_slot_base);
+
+#endif  /* _PY_JIT_SUPPORTED */
+#endif  /* !Py_METHOD_INLINE_INTERNAL_H */

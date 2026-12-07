@@ -228,6 +228,7 @@ extern _PyJitRef _PyMethodJit_BeLoadU8At(MJBlockEmit *be, _PyJitRef base_ptr,
                                          int64_t byte_off);
 extern void _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr,
                                       int64_t byte_off, _PyJitRef val);
+extern int _PyMethodJit_BeEmitFinalizerDrainCheck(MJBlockEmit *be, uint32_t ret_w);
 
 /* ---- Python/method_special.c: hand-lowered MJSpecialHandler arms ------- */
 extern int _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w,
@@ -248,6 +249,29 @@ extern int _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc);
 /* ---- Python/method_expand.c: core template expansion ------------------- */
 extern void _PyMethodJit_WcDecodeOperands(WordCtx *wc);
 extern int _PyMethodJit_NeedsIpBeforeCall(int op);
+extern int _PyMethodJit_BeEmitInlineShapeGuard(MJBlockEmit *be, _PyJitRef o_ref,
+                                               _PyJitRef tp, _PyJitRef want_shape,
+                                               int32_t bail_bid);
+extern int _PyMethodJit_BeEmitPolySnapShapeProbe(MJBlockEmit *be, _PyJitRef o_ref,
+                                                 const _PyFbPolySnap *ps,
+                                                 int32_t bail_bid,
+                                                 _PyJitRef *out_ver,
+                                                 _PyJitRef *out_want_shape,
+                                                 _PyJitRef *out_slot_off);
+extern int _PyMethodJit_BeEmitPolySnapProbe(MJBlockEmit *be, _PyJitRef o_ref,
+                                            _PyFbPolyKind pkind,
+                                            const _PyFbPolySnap *ps,
+                                            int32_t bail_bid,
+                                            uint16_t *dst_fields,
+                                            _PyJitRef *dst_refs,
+                                            uint8_t *dst_reps, int *dst_n);
+extern int _PyMethodJit_PrepareBakedGlobal(MJMethod *m, PyCodeObject *code,
+                                           const _PyIRWord *words, uint32_t w,
+                                           int handler, int *out_is_builtin,
+                                           int *out_is_temp, PyValue *out_val);
+extern int _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
+                                              _PyJitRef func_ref,
+                                              int32_t miss_bid);
 
 #endif  /* _PY_JIT_SUPPORTED */
 #endif  /* !Py_METHOD_EXPAND_INTERNAL_H */

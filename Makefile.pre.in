@@ -508,7 +508,9 @@ PYTHON_OBJS=	\
 		Python/method_special.o \
 		Python/method_tpl_analyze.o \
 		Python/method_expand.o \
-		Python/method_inline.o \
+		Python/method_inline_plan.o \
+		Python/method_inline_vframe.o \
+		Python/method_inline_call.o \
 		Python/method_codegen.o \
 		Python/method_x64.o \
 		Python/trace_manager.o \
@@ -3426,9 +3428,10 @@ Python/trace_state.o Python/trace_vframe.o: $(srcdir)/Python/generated_trace_tem
 	$(srcdir)/Python/trace_template.h $(srcdir)/Python/trace_build.h
 Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
-Python/method_jit.o Python/method_plan.o Python/method_ebb.o Python/method_special.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline.o Python/method_codegen.o Python/method_x64.o: $(srcdir)/Python/method_jit_internal.h
-Python/method_ebb.o Python/method_special.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline.o: $(srcdir)/Python/method_expand_internal.h
-Python/method_plan.o Python/method_ebb.o Python/method_special.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline.o: $(srcdir)/Python/generated_trace_templates.h \
+Python/method_jit.o Python/method_plan.o Python/method_ebb.o Python/method_special.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o Python/method_codegen.o Python/method_x64.o: $(srcdir)/Python/method_jit_internal.h
+Python/method_ebb.o Python/method_special.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o: $(srcdir)/Python/method_expand_internal.h
+Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o: $(srcdir)/Python/method_inline_internal.h
+Python/method_plan.o Python/method_ebb.o Python/method_special.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
 Python/method_x64.o: $(srcdir)/Python/jit_x64_asm.h $(srcdir)/Python/jit_x64_masm.h
 

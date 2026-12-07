@@ -1,7 +1,8 @@
 /* Private internal definitions for the direct-lowering flat-CFG SSA
  * method JIT (Python/method_jit.c, Python/method_plan.c, Python/method_ebb.c,
  * Python/method_special.c, Python/method_tpl_analyze.c, Python/method_expand.c,
- * Python/method_inline.c, Python/method_codegen.c, Python/method_x64.c). */
+ * Python/method_inline_plan.c, Python/method_inline_vframe.c,
+ * Python/method_inline_call.c, Python/method_codegen.c, Python/method_x64.c). */
 
 #ifndef Py_METHOD_JIT_INTERNAL_H
 #define Py_METHOD_JIT_INTERNAL_H
@@ -449,7 +450,7 @@ extern int _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler,
                                            int32_t raw_miss_bid, MJBlockEmit *ebb_be,
                                            uint32_t ebb_next_w, int *out_ebb_continued);
 
-/* Small-callee inliner (method_inline.c) */
+/* Small-callee inliner (method_inline_{plan,vframe,call}.c) */
 extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
 extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);

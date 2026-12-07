@@ -3,6 +3,7 @@
 
 #include "Python.h"
 #include "pycore_ceval.h"
+#include "pycore_finalizer_queue.h"
 #include "pycore_interpframe.h"
 #include "pycore_jit_ir.h"
 #include "pycore_jit_pass.h"
@@ -1197,6 +1198,39 @@ _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr, int64_t byte_off,
 {
     _PyJitRef args[2] = {base_ptr, val};
     (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_mem_Store32, _PyJIT_REP_NONE, 0, byte_off, args, 2);
+}
+
+int
+_PyMethodJit_BeEmitFinalizerDrainCheck(MJBlockEmit *be, uint32_t ret_w)
+{
+    MJMethod *m = be->m;
+    int32_t drain_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t interp_next = _PyMethodJit_GetInterpretBlock(m, ret_w);
+    if (drain_bid < 0 || interp_next < 0) {
+        return -1;
+    }
+    _PyJitRef tstate = _PyMethodJit_BeThread(be);
+    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef pend = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        brk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_PY_FINALIZERS_PENDING_BIT));
+    _PyJitRef quiet = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        pend, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(be, quiet, drain_bid) < 0) {
+        return -1;
+    }
+
+    MJBlockEmit dbe;
+    _PyMethodJit_BeInit(&dbe, m, drain_bid, ret_w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BePublishIp(&dbe);
+    _PyJitRef da[1] = {_PyMethodJit_BeThread(&dbe)};
+    (void)_PyMethodJit_BeEmitOp(&dbe, _PyJIT_OP_frame_DrainFinalizers,
+                                _PyJIT_REP_NONE, 0, 0, da, 1);
+    m->blocks[drain_bid].term = MJ_TERM_JUMP;
+    m->blocks[drain_bid].succ[0] = interp_next;
+    return m->failed ? -1 : 0;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

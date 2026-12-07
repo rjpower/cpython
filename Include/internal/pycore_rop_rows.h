@@ -1122,8 +1122,13 @@ _PyRop_EqualStrings(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
     if (s2->length != len) {
         return relation != ROP_RELATION_EQ;
     }
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    if (((s1->ob_base.ob_flags & s2->ob_base.ob_flags) &
+         _PyUnicode_STATE_COMPACT_ASCII_MASK) == _PyUnicode_STATE_COMPACT_ASCII_MASK)
+#else
     if ((s1->state.ascii & s1->state.compact &
          s2->state.ascii & s2->state.compact) != 0)
+#endif
     {
         if (len == 0) {
             return relation == ROP_RELATION_EQ;

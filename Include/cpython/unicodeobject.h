@@ -47,6 +47,44 @@ static inline Py_UCS4 Py_UNICODE_LOW_SURROGATE(Py_UCS4 ch) {
 
 /* --- Unicode Type ------------------------------------------------------- */
 
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4 && !defined(_Py_OPAQUE_PYOBJECT)
+/* Pack PyASCIIObject state into the upper byte of PyObject.ob_flags (bits
+ * 8..14, keeping bit 15 clear so int64_t ob_refcnt_full stays positive in
+ * Py_REF_DEBUG builds).  statically_allocated reuses _Py_STATICALLY_ALLOCATED_FLAG
+ * (bit 2 of ob_flags).  This shrinks PyASCIIObject from 40B to 32B. */
+#  define _Py_COMPACT_ASCII_OBJECT 1
+#  define _PyUnicode_STATE_INTERNED_SHIFT 8
+#  define _PyUnicode_STATE_INTERNED_MASK  ((uint16_t)(0x3u << 8))
+#  define _PyUnicode_STATE_KIND_SHIFT     10
+#  define _PyUnicode_STATE_KIND_MASK      ((uint16_t)(0x7u << 10))
+#  define _PyUnicode_STATE_COMPACT_SHIFT  13
+#  define _PyUnicode_STATE_COMPACT_BIT    ((uint16_t)(1u << 13))
+#  define _PyUnicode_STATE_ASCII_SHIFT    14
+#  define _PyUnicode_STATE_ASCII_BIT      ((uint16_t)(1u << 14))
+#  define _PyUnicode_STATE_COMPACT_ASCII_MASK \
+      ((uint16_t)(_PyUnicode_STATE_COMPACT_BIT | _PyUnicode_STATE_ASCII_BIT))
+#  define _PyUnicode_STATE_PACK(interned, kind, compact, ascii) \
+      ((uint16_t)((((unsigned int)(interned) & 0x3u) << _PyUnicode_STATE_INTERNED_SHIFT) | \
+                  (((unsigned int)(kind) & 0x7u) << _PyUnicode_STATE_KIND_SHIFT) | \
+                  (((unsigned int)(compact) & 0x1u) << _PyUnicode_STATE_COMPACT_SHIFT) | \
+                  (((unsigned int)(ascii) & 0x1u) << _PyUnicode_STATE_ASCII_SHIFT)))
+
+struct _PyUnicodeObject_state {
+#  if PY_BIG_ENDIAN
+    unsigned char _reserved:1;
+    unsigned char ascii:1;
+    unsigned char compact:1;
+    unsigned char kind:3;
+    unsigned char interned:2;
+#  else
+    unsigned char interned:2;
+    unsigned char kind:3;
+    unsigned char compact:1;
+    unsigned char ascii:1;
+    unsigned char _reserved:1;
+#  endif
+};
+#else
 struct _PyUnicodeObject_state {
     /* If interned is non-zero, the two references from the
        dictionary to this object are *not* counted in ob_refcnt.
@@ -103,6 +141,7 @@ struct _PyUnicodeObject_state {
     unsigned int :24;
 #endif
 };
+#endif
 
 /* ASCII-only strings created through PyUnicode_New use the PyASCIIObject
    structure. state.ascii and state.compact are set, and the data
@@ -156,9 +195,17 @@ typedef struct {
     PyObject_HEAD
     Py_ssize_t length;          /* Number of code points in the string */
     Py_hash_t hash;             /* Hash value; -1 if not set */
+#ifndef _Py_COMPACT_ASCII_OBJECT
     /* Ensure 4 byte alignment for PyUnicode_DATA(), see gh-63736 on m68k. */
    _Py_ALIGNED_DEF(4, struct _PyUnicodeObject_state) state;
+#endif
 } PyASCIIObject;
+
+#if defined(_Py_COMPACT_ASCII_OBJECT) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(PyASCIIObject) == 32, "PyASCIIObject must be 32 bytes");
+_Static_assert(sizeof(struct _PyUnicodeObject_state) == 1,
+               "_PyUnicodeObject_state must be 1 byte");
+#endif
 
 /* Non-ASCII strings allocated through PyUnicode_New use the
    PyCompactUnicodeObject structure. state.compact is set, and the data
@@ -205,7 +252,10 @@ typedef struct {
 
 /* Use only if you know it's a string */
 static inline unsigned int PyUnicode_CHECK_INTERNED(PyObject *op) {
-#ifdef Py_GIL_DISABLED
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    return _Py_STATIC_CAST(unsigned int,
+        (_PyASCIIObject_CAST(op)->ob_base.ob_flags >> _PyUnicode_STATE_INTERNED_SHIFT) & 0x3u);
+#elif defined(Py_GIL_DISABLED)
     return _Py_atomic_load_uint8_relaxed(&_PyASCIIObject_CAST(op)->state.interned);
 #else
     return _PyASCIIObject_CAST(op)->state.interned;
@@ -222,21 +272,36 @@ static inline unsigned int PyUnicode_IS_READY(PyObject* Py_UNUSED(op)) {
 /* Return true if the string contains only ASCII characters, or 0 if not. The
    string may be compact (PyUnicode_IS_COMPACT_ASCII) or not. */
 static inline unsigned int PyUnicode_IS_ASCII(PyObject *op) {
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    return _Py_STATIC_CAST(unsigned int,
+        (_PyASCIIObject_CAST(op)->ob_base.ob_flags >> _PyUnicode_STATE_ASCII_SHIFT) & 0x1u);
+#else
     return _PyASCIIObject_CAST(op)->state.ascii;
+#endif
 }
 #define PyUnicode_IS_ASCII(op) PyUnicode_IS_ASCII(_PyObject_CAST(op))
 
 /* Return true if the string is compact or 0 if not.
    No type checks are performed. */
 static inline unsigned int PyUnicode_IS_COMPACT(PyObject *op) {
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    return _Py_STATIC_CAST(unsigned int,
+        (_PyASCIIObject_CAST(op)->ob_base.ob_flags >> _PyUnicode_STATE_COMPACT_SHIFT) & 0x1u);
+#else
     return _PyASCIIObject_CAST(op)->state.compact;
+#endif
 }
 #define PyUnicode_IS_COMPACT(op) PyUnicode_IS_COMPACT(_PyObject_CAST(op))
 
 /* Return true if the string is a compact ASCII string (use PyASCIIObject
    structure), or 0 if not.  No type checks are performed. */
 static inline int PyUnicode_IS_COMPACT_ASCII(PyObject *op) {
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    return ((_PyASCIIObject_CAST(op)->ob_base.ob_flags & _PyUnicode_STATE_COMPACT_ASCII_MASK)
+            == _PyUnicode_STATE_COMPACT_ASCII_MASK);
+#else
     return (_PyASCIIObject_CAST(op)->state.ascii && PyUnicode_IS_COMPACT(op));
+#endif
 }
 #define PyUnicode_IS_COMPACT_ASCII(op) PyUnicode_IS_COMPACT_ASCII(_PyObject_CAST(op))
 
@@ -255,7 +320,14 @@ PyAPI_FUNC(int) PyUnicode_KIND(PyObject *op);
 // new compiler warnings on "kind < PyUnicode_KIND(str)" (compare signed and
 // unsigned numbers) where kind type is an int or on
 // "unsigned int kind = PyUnicode_KIND(str)" (cast signed to unsigned).
-#define PyUnicode_KIND(op) _Py_RVALUE(_PyASCIIObject_CAST(op)->state.kind)
+#ifdef _Py_COMPACT_ASCII_OBJECT
+#define _PyUnicode_KIND_IMPL(op) \
+    _Py_STATIC_CAST(int, \
+        (_PyASCIIObject_CAST(op)->ob_base.ob_flags >> _PyUnicode_STATE_KIND_SHIFT) & 0x7u)
+#else
+#define _PyUnicode_KIND_IMPL(op) (_PyASCIIObject_CAST(op)->state.kind)
+#endif
+#define PyUnicode_KIND(op) _Py_RVALUE(_PyUnicode_KIND_IMPL(op))
 
 /* Return a void pointer to the raw unicode buffer. */
 static inline void* _PyUnicode_COMPACT_DATA(PyObject *op) {

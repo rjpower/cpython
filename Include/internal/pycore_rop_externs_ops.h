@@ -229,7 +229,7 @@ _PyRop_UnicodeAsciiChar(PyValueBorrow v, PyValueBorrow k)
     Py_ssize_t idx = PyValue_InlineInt64(k);
     const PyASCIIObject *ascii = (const PyASCIIObject *)str;
     Py_UCS4 c;
-    if ((ascii->state.ascii & ascii->state.compact) != 0) {
+    if (PyUnicode_IS_COMPACT_ASCII(str)) {
         c = ((const uint8_t *)(ascii + 1))[idx];
     }
     else {

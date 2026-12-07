@@ -2505,7 +2505,12 @@ class StrTest(string_tests.StringLikeTest,
         self.assertIs(s.expandtabs(), s)
 
     def test_raiseMemError(self):
-        asciifields = "nnb"
+        import struct
+        asciifields = (
+            "nnb"
+            if (support.Py_GIL_DISABLED or struct.calcsize("P") <= 4)
+            else "nn"
+        )
         compactfields = asciifields + "nP"
         ascii_struct_size = support.calcobjsize(asciifields)
         compact_struct_size = support.calcobjsize(compactfields)

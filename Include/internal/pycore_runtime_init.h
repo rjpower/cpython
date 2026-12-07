@@ -192,17 +192,7 @@ extern PyTypeObject _PyExc_MemoryError;
     }
 
 #define _PyUnicode_ASCII_BASE_INIT(LITERAL, ASCII) \
-    { \
-        .ob_base = _PyObject_HEAD_INIT(&PyUnicode_Type), \
-        .length = sizeof(LITERAL) - 1, \
-        .hash = -1, \
-        .state = { \
-            .kind = 1, \
-            .compact = 1, \
-            .ascii = (ASCII), \
-            .statically_allocated = 1, \
-        }, \
-    }
+    _PyUnicode_ASCII_STATIC_INIT(sizeof(LITERAL) - 1, 1, 1, (ASCII))
 #define _PyASCIIObject_INIT(LITERAL) \
     { \
         ._ascii = _PyUnicode_ASCII_BASE_INIT((LITERAL), 1), \

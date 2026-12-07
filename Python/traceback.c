@@ -929,9 +929,9 @@ _Py_DumpASCII(int fd, PyObject *text)
         return;
 
     size = ascii->length;
-    kind = ascii->state.kind;
-    if (ascii->state.compact) {
-        if (ascii->state.ascii)
+    kind = PyUnicode_KIND(text);
+    if (PyUnicode_IS_COMPACT(text)) {
+        if (PyUnicode_IS_ASCII(text))
             data = ascii + 1;
         else
             data = _PyCompactUnicodeObject_CAST(text) + 1;
@@ -951,7 +951,7 @@ _Py_DumpASCII(int fd, PyObject *text)
     }
 
     // Is an ASCII string?
-    if (ascii->state.ascii) {
+    if (PyUnicode_IS_ASCII(text)) {
         assert(kind == PyUnicode_1BYTE_KIND);
         char *str = data;
 

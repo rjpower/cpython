@@ -360,6 +360,14 @@ _PyDebugOffsets_Validate(const _Py_DebugOffsets *offsets)
 }
 
 
+#if defined(_Py_COMPACT_ASCII_OBJECT) && PY_BIG_ENDIAN
+#  define _Py_DEBUG_UNICODE_STATE_OFFSET offsetof(PyUnicodeObject, _base._base.ob_base.ob_flags)
+#elif defined(_Py_COMPACT_ASCII_OBJECT)
+#  define _Py_DEBUG_UNICODE_STATE_OFFSET (offsetof(PyUnicodeObject, _base._base.ob_base.ob_flags) + 1)
+#else
+#  define _Py_DEBUG_UNICODE_STATE_OFFSET offsetof(PyUnicodeObject, _base._base.state)
+#endif
+
 #define _Py_DebugOffsets_INIT(debug_cookie) { \
     .cookie = debug_cookie, \
     .schema = _Py_Debug_OffsetsSchema, \
@@ -503,7 +511,7 @@ _PyDebugOffsets_Validate(const _Py_DebugOffsets *offsets)
     }, \
     .unicode_object = { \
         .size = sizeof(PyUnicodeObject), \
-        .state = offsetof(PyUnicodeObject, _base._base.state), \
+        .state = _Py_DEBUG_UNICODE_STATE_OFFSET, \
         .length = offsetof(PyUnicodeObject, _base._base.length), \
         .asciiobject_size = sizeof(PyASCIIObject), \
         .compactunicodeobject_size = sizeof(PyCompactUnicodeObject), \

@@ -86,12 +86,13 @@ PyAPI_FUNC(int) _PyObject_IsFreed(PyObject *);
     }
 #else
 #if SIZEOF_VOID_P > 4
-#define _PyObject_HEAD_INIT(type)         \
-    {                                     \
-        .ob_refcnt = _Py_IMMORTAL_INITIAL_REFCNT,  \
-        .ob_flags = _Py_STATIC_FLAG_BITS, \
-        .ob_type = (type)                 \
+#define _PyObject_HEAD_INIT_FLAGS(type, extra_flags)            \
+    {                                                           \
+        .ob_refcnt = _Py_IMMORTAL_INITIAL_REFCNT,               \
+        .ob_flags = (uint16_t)(_Py_STATIC_FLAG_BITS | (extra_flags)), \
+        .ob_type = (type)                                       \
     }
+#define _PyObject_HEAD_INIT(type) _PyObject_HEAD_INIT_FLAGS(type, 0)
 #else
 #define _PyObject_HEAD_INIT(type)         \
     {                                     \
@@ -99,6 +100,28 @@ PyAPI_FUNC(int) _PyObject_IsFreed(PyObject *);
         .ob_type = (type)                 \
     }
 #endif
+#endif
+#ifdef _Py_COMPACT_ASCII_OBJECT
+#define _PyUnicode_ASCII_STATIC_INIT(LEN, KIND, COMPACT, ASCII) \
+    {                                                           \
+        .ob_base = _PyObject_HEAD_INIT_FLAGS(&PyUnicode_Type,   \
+            _PyUnicode_STATE_PACK(0, (KIND), (COMPACT), (ASCII))), \
+        .length = (LEN),                                        \
+        .hash = -1,                                             \
+    }
+#else
+#define _PyUnicode_ASCII_STATIC_INIT(LEN, KIND, COMPACT, ASCII) \
+    {                                                           \
+        .ob_base = _PyObject_HEAD_INIT(&PyUnicode_Type),        \
+        .length = (LEN),                                        \
+        .hash = -1,                                             \
+        .state = {                                              \
+            .kind = (KIND),                                     \
+            .compact = (COMPACT),                               \
+            .ascii = (ASCII),                                   \
+            .statically_allocated = 1,                          \
+        },                                                      \
+    }
 #endif
 #define _PyVarObject_HEAD_INIT(type, size)    \
     {                                         \

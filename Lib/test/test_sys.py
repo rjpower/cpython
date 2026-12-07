@@ -2019,8 +2019,8 @@ class SizeofTest(unittest.TestCase):
         samples = ['1'*100, '\xff'*50,
                    '\u0100'*40, '\uffff'*100,
                    '\U00010000'*30, '\U0010ffff'*100]
-        # also update field definitions in test_unicode.test_raiseMemError
-        asciifields = "nnb"
+        # also update field definitions in test_str.test_raiseMemError
+        asciifields = "nnb" if (support.Py_GIL_DISABLED or self.P <= 4) else "nn"
         compactfields = asciifields + "nP"
         unicodefields = compactfields + "P"
         for s in samples:

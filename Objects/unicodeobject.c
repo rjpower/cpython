@@ -166,10 +166,69 @@ static inline void PyUnicode_SET_UTF8_LENGTH(PyObject *op, Py_ssize_t length)
 
 #define _PyUnicode_LENGTH(op)                           \
     (_PyASCIIObject_CAST(op)->length)
-#define _PyUnicode_STATE(op)                            \
-    (_PyASCIIObject_CAST(op)->state)
 #define _PyUnicode_HASH(op)                             \
     (_PyASCIIObject_CAST(op)->hash)
+
+#ifdef _Py_COMPACT_ASCII_OBJECT
+static inline void
+unicode_init_state(PyObject *op, unsigned int kind, unsigned int compact,
+                   unsigned int ascii)
+{
+    assert((op->ob_flags & ~_Py_STATIC_FLAG_BITS) == 0);
+    op->ob_flags |= _PyUnicode_STATE_PACK(0, kind, compact, ascii);
+}
+
+static inline void
+unicode_set_interned(PyObject *op, unsigned int val)
+{
+    op->ob_flags = (uint16_t)((op->ob_flags & ~_PyUnicode_STATE_INTERNED_MASK) |
+                              ((val & 0x3u) << _PyUnicode_STATE_INTERNED_SHIFT));
+}
+
+static inline void
+unicode_set_interned_relaxed(PyObject *op, unsigned int val)
+{
+    unicode_set_interned(op, val);
+}
+
+static inline unsigned int
+unicode_is_statically_allocated(PyObject *op)
+{
+    return (op->ob_flags & _Py_STATICALLY_ALLOCATED_FLAG) != 0;
+}
+#else
+#define _PyUnicode_STATE(op)                            \
+    (_PyASCIIObject_CAST(op)->state)
+
+static inline void
+unicode_init_state(PyObject *op, unsigned int kind, unsigned int compact,
+                   unsigned int ascii)
+{
+    _PyASCIIObject_CAST(op)->state.interned = 0;
+    _PyASCIIObject_CAST(op)->state.kind = kind;
+    _PyASCIIObject_CAST(op)->state.compact = compact;
+    _PyASCIIObject_CAST(op)->state.ascii = ascii;
+    _PyASCIIObject_CAST(op)->state.statically_allocated = 0;
+}
+
+static inline void
+unicode_set_interned(PyObject *op, unsigned int val)
+{
+    FT_ATOMIC_STORE_UINT8(_PyASCIIObject_CAST(op)->state.interned, val);
+}
+
+static inline void
+unicode_set_interned_relaxed(PyObject *op, unsigned int val)
+{
+    FT_ATOMIC_STORE_UINT8_RELAXED(_PyASCIIObject_CAST(op)->state.interned, val);
+}
+
+static inline unsigned int
+unicode_is_statically_allocated(PyObject *op)
+{
+    return _PyASCIIObject_CAST(op)->state.statically_allocated;
+}
+#endif
 
 #define PyUnicode_HASH PyUnstable_Unicode_GET_CACHED_HASH
 
@@ -621,21 +680,21 @@ _PyUnicode_CheckConsistency(PyObject *op, int check_content)
     CHECK(PyUnicode_Check(op));
 
     PyASCIIObject *ascii = _PyASCIIObject_CAST(op);
-    int kind = ascii->state.kind;
+    int kind = PyUnicode_KIND(op);
 
-    if (ascii->state.ascii == 1 && ascii->state.compact == 1) {
+    if (PyUnicode_IS_COMPACT_ASCII(op)) {
         CHECK(kind == PyUnicode_1BYTE_KIND);
     }
     else {
         PyCompactUnicodeObject *compact = _PyCompactUnicodeObject_CAST(op);
         void *data;
 
-        if (ascii->state.compact == 1) {
+        if (PyUnicode_IS_COMPACT(op)) {
             data = compact + 1;
             CHECK(kind == PyUnicode_1BYTE_KIND
                                  || kind == PyUnicode_2BYTE_KIND
                                  || kind == PyUnicode_4BYTE_KIND);
-            CHECK(ascii->state.ascii == 0);
+            CHECK(PyUnicode_IS_ASCII(op) == 0);
             CHECK(_PyUnicode_UTF8(op) != data);
         }
         else {
@@ -645,9 +704,9 @@ _PyUnicode_CheckConsistency(PyObject *op, int check_content)
             CHECK(kind == PyUnicode_1BYTE_KIND
                      || kind == PyUnicode_2BYTE_KIND
                      || kind == PyUnicode_4BYTE_KIND);
-            CHECK(ascii->state.compact == 0);
+            CHECK(PyUnicode_IS_COMPACT(op) == 0);
             CHECK(data != NULL);
-            if (ascii->state.ascii) {
+            if (PyUnicode_IS_ASCII(op)) {
                 CHECK(_PyUnicode_UTF8(op) == data);
                 CHECK(compact->utf8_length == ascii->length);
             }
@@ -675,7 +734,7 @@ _PyUnicode_CheckConsistency(PyObject *op, int check_content)
                 maxchar = ch;
         }
         if (kind == PyUnicode_1BYTE_KIND) {
-            if (ascii->state.ascii == 0) {
+            if (PyUnicode_IS_ASCII(op) == 0) {
                 CHECK(maxchar >= 128);
                 CHECK(maxchar <= 255);
             }
@@ -703,7 +762,7 @@ _PyUnicode_CheckConsistency(PyObject *op, int check_content)
     // high enough refcount).
     switch (PyUnicode_CHECK_INTERNED(op)) {
         case SSTATE_NOT_INTERNED:
-            if (ascii->state.statically_allocated) {
+            if (unicode_is_statically_allocated(op)) {
                 // This state is for two exceptions:
                 // - strings are currently checked before they're interned
                 // - the 256 one-latin1-character strings
@@ -714,15 +773,15 @@ _PyUnicode_CheckConsistency(PyObject *op, int check_content)
             }
             break;
         case SSTATE_INTERNED_MORTAL:
-            CHECK(!ascii->state.statically_allocated);
+            CHECK(!unicode_is_statically_allocated(op));
             CHECK_IF_GIL(!_Py_IsImmortal(op));
             break;
         case SSTATE_INTERNED_IMMORTAL:
-            CHECK(!ascii->state.statically_allocated);
+            CHECK(!unicode_is_statically_allocated(op));
             CHECK_IF_FT(_Py_IsImmortal(op));
             break;
         case SSTATE_INTERNED_IMMORTAL_STATIC:
-            CHECK(ascii->state.statically_allocated);
+            CHECK(unicode_is_statically_allocated(op));
             CHECK_IF_FT(_Py_IsImmortal(op));
             break;
         default:
@@ -1138,14 +1197,23 @@ _PyUnicode_ResizeCompact(PyObject *unicode, Py_ssize_t length)
 #endif
     _PyReftracerTrack(unicode, PyRefTracer_DESTROY);
 
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    uint16_t saved_flags = unicode->ob_flags;
+#endif
     new_unicode = (PyObject *)PyObject_Realloc(unicode, new_size);
     if (new_unicode == NULL) {
         _Py_NewReferenceNoTotal(unicode);
+#ifdef _Py_COMPACT_ASCII_OBJECT
+        unicode->ob_flags = saved_flags;
+#endif
         PyErr_NoMemory();
         return NULL;
     }
     unicode = new_unicode;
     _Py_NewReferenceNoTotal(unicode);
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    unicode->ob_flags = saved_flags;
+#endif
 
     _PyUnicode_LENGTH(unicode) = length;
 #ifdef Py_DEBUG
@@ -1280,9 +1348,9 @@ _PyUnicode_Dump(PyObject *op)
     PyUnicodeObject *unicode = _PyUnicodeObject_CAST(op);
     const void *data;
 
-    if (ascii->state.compact)
+    if (PyUnicode_IS_COMPACT(op))
     {
-        if (ascii->state.ascii)
+        if (PyUnicode_IS_ASCII(op))
             data = (ascii + 1);
         else
             data = (compact + 1);
@@ -1291,7 +1359,7 @@ _PyUnicode_Dump(PyObject *op)
         data = unicode->data.any;
     printf("%s: len=%zu, ", unicode_kind_name(op), ascii->length);
 
-    if (!ascii->state.ascii) {
+    if (!PyUnicode_IS_ASCII(op)) {
         printf("utf8=%p (%zu)", (void *)compact->utf8, compact->utf8_length);
     }
     printf(", data=%p\n", data);
@@ -1367,11 +1435,7 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
         data = unicode + 1;
     _PyUnicode_LENGTH(unicode) = size;
     _PyUnicode_HASH(unicode) = -1;
-    _PyUnicode_STATE(unicode).interned = 0;
-    _PyUnicode_STATE(unicode).kind = kind;
-    _PyUnicode_STATE(unicode).compact = 1;
-    _PyUnicode_STATE(unicode).ascii = is_ascii;
-    _PyUnicode_STATE(unicode).statically_allocated = 0;
+    unicode_init_state(obj, kind, 1, is_ascii);
     if (is_ascii) {
         ((char*)data)[size] = 0;
     }
@@ -1669,7 +1733,7 @@ unicode_dealloc(PyObject *unicode)
         _Py_FatalRefcountError("deallocating an Unicode singleton");
     }
 #endif
-    if (_PyUnicode_STATE(unicode).statically_allocated) {
+    if (unicode_is_statically_allocated(unicode)) {
         /* This should never get called, but we also don't want to SEGV if
         * we accidentally decref an immortal string out of existence. Since
         * the string is an immortal object, just re-set the reference count.
@@ -1680,7 +1744,7 @@ unicode_dealloc(PyObject *unicode)
         _Py_SetImmortal(unicode);
         return;
     }
-    switch (_PyUnicode_STATE(unicode).interned) {
+    switch (PyUnicode_CHECK_INTERNED(unicode)) {
         case SSTATE_NOT_INTERNED:
             break;
         case SSTATE_INTERNED_MORTAL:
@@ -1714,7 +1778,7 @@ unicode_dealloc(PyObject *unicode)
                 //   so it can't cause trouble (except wasted memory)
                 // - if it wasn't popped, it'll remain interned
                 _Py_SetImmortal(unicode);
-                _PyUnicode_STATE(unicode).interned = SSTATE_INTERNED_IMMORTAL;
+                unicode_set_interned(unicode, SSTATE_INTERNED_IMMORTAL);
                 return;
             }
             if (r == 0) {
@@ -14688,11 +14752,7 @@ unicode_subtype_new(PyTypeObject *type, PyObject *unicode)
 #else
     _PyUnicode_HASH(self) = _PyUnicode_HASH(unicode);
 #endif
-    _PyUnicode_STATE(self).interned = 0;
-    _PyUnicode_STATE(self).kind = kind;
-    _PyUnicode_STATE(self).compact = 0;
-    _PyUnicode_STATE(self).ascii = _PyUnicode_STATE(unicode).ascii;
-    _PyUnicode_STATE(self).statically_allocated = 0;
+    unicode_init_state(self, kind, 0, PyUnicode_IS_ASCII(unicode));
     PyUnicode_SET_UTF8_LENGTH(self, 0);
     PyUnicode_SET_UTF8(self, NULL);
     _PyUnicode_DATA_ANY(self) = NULL;
@@ -14920,7 +14980,7 @@ intern_static(PyInterpreterState *interp, PyObject *s /* stolen */)
 
     assert(s != NULL);
     assert(_PyUnicode_CHECK(s));
-    assert(_PyUnicode_STATE(s).statically_allocated);
+    assert(unicode_is_statically_allocated(s));
     assert(!PyUnicode_CHECK_INTERNED(s));
 
 #ifdef Py_DEBUG
@@ -14937,7 +14997,7 @@ intern_static(PyInterpreterState *interp, PyObject *s /* stolen */)
     assert(r == NULL);
     /* but just in case (for the non-debug build), handle this */
     if (r != NULL && r != s) {
-        assert(_PyUnicode_STATE(r).interned == SSTATE_INTERNED_IMMORTAL_STATIC);
+        assert(PyUnicode_CHECK_INTERNED(r) == SSTATE_INTERNED_IMMORTAL_STATIC);
         assert(_PyUnicode_CHECK(r));
         Py_DECREF(s);
         return Py_NewRef(r);
@@ -14947,7 +15007,7 @@ intern_static(PyInterpreterState *interp, PyObject *s /* stolen */)
         Py_FatalError("failed to intern static string");
     }
 
-    _PyUnicode_STATE(s).interned = SSTATE_INTERNED_IMMORTAL_STATIC;
+    unicode_set_interned(s, SSTATE_INTERNED_IMMORTAL_STATIC);
     return s;
 }
 
@@ -14978,7 +15038,7 @@ immortalize_interned(PyObject *s)
     // The switch to SSTATE_INTERNED_IMMORTAL must be the last thing done here
     // to synchronize with the check in intern_common() that avoids locking if
     // the string is already immortal.
-    FT_ATOMIC_STORE_UINT8(_PyUnicode_STATE(s).interned, SSTATE_INTERNED_IMMORTAL);
+    unicode_set_interned(s, SSTATE_INTERNED_IMMORTAL);
 }
 
 #ifdef Py_GIL_DISABLED
@@ -15037,7 +15097,7 @@ intern_common(PyInterpreterState *interp, PyObject *s /* stolen */,
     }
 
     /* Statically allocated strings must be already interned. */
-    assert(!_PyUnicode_STATE(s).statically_allocated);
+    assert(!unicode_is_statically_allocated(s));
 
 #if Py_GIL_DISABLED
     /* In the free-threaded build, all interned strings are immortal */
@@ -15065,7 +15125,7 @@ intern_common(PyInterpreterState *interp, PyObject *s /* stolen */,
     {
         PyObject *r = (PyObject *)_Py_hashtable_get(INTERNED_STRINGS, s);
         if (r != NULL) {
-            assert(_PyUnicode_STATE(r).statically_allocated);
+            assert(unicode_is_statically_allocated(r));
             assert(r != s);  // r must be statically_allocated; s is not
             Py_DECREF(s);
             return Py_NewRef(r);
@@ -15153,7 +15213,7 @@ intern_common(PyInterpreterState *interp, PyObject *s /* stolen */,
 
     /* NOT_INTERNED -> INTERNED_MORTAL */
 
-    assert(_PyUnicode_STATE(s).interned == SSTATE_NOT_INTERNED);
+    assert(PyUnicode_CHECK_INTERNED(s) == SSTATE_NOT_INTERNED);
 
     if (!_Py_IsImmortal(s)) {
         /* The two references in interned dict (key and value) are not counted.
@@ -15161,7 +15221,7 @@ intern_common(PyInterpreterState *interp, PyObject *s /* stolen */,
         Py_DECREF(s);
         Py_DECREF(s);
     }
-    FT_ATOMIC_STORE_UINT8(_PyUnicode_STATE(s).interned, SSTATE_INTERNED_MORTAL);
+    unicode_set_interned(s, SSTATE_INTERNED_MORTAL);
 
     /* INTERNED_MORTAL -> INTERNED_IMMORTAL (if needed) */
 
@@ -15299,7 +15359,7 @@ _PyUnicode_ClearInterned(PyInterpreterState *interp)
             Py_UNREACHABLE();
         }
         if (!shared) {
-            FT_ATOMIC_STORE_UINT8_RELAXED(_PyUnicode_STATE(s).interned, SSTATE_NOT_INTERNED);
+            unicode_set_interned_relaxed(s, SSTATE_NOT_INTERNED);
         }
     }
 #ifdef INTERNED_STATS
@@ -15793,7 +15853,7 @@ int PyUnicode_KIND(PyObject *op)
         PyErr_Format(PyExc_TypeError, "expect str, got %T", op);
         return -1;
     }
-    return _PyASCIIObject_CAST(op)->state.kind;
+    return _PyUnicode_KIND_IMPL(op);
 }
 
 #undef PyUnicode_DATA

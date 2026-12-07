@@ -351,9 +351,27 @@ def check_missing_fast_path_debug_parity(repo: Path, cache: FileCache) -> list[F
 # ---------------------------------------------------------------------------
 # Check 5: pj-shotgun-op-enum
 # ---------------------------------------------------------------------------
-_JIT_ENUM_RE = re.compile(r"\b(_PyJIT_(?:OP|FIELD)_[A-Za-z0-9_]+)\b")
+_JIT_ENUM_RE = re.compile(r"\b(_PyJIT_(?:OP|FIELD)_[A-Za-z0-9_]+|ROP_NUMERIC_NB_[A-Za-z0-9_]+)\b")
 _SHOTGUN_WINDOW = 8
 _SHOTGUN_MIN_SYMBOLS = 3
+
+
+def _pipeline_role(rel: str) -> str:
+    """Group files by compiler pipeline role so distinct phases (e.g., lower vs verify)
+    don't false-positive on each other while sibling tiers/passes still flag."""
+    name = Path(rel).name
+    if name in ("trace_x64_lower.c", "trace_x64.c", "method_x64.c"):
+        return "lower"
+    if name in ("trace_verify.c", "trace_ir.c", "trace_eval.c"):
+        return name
+    if name in ("method_expand.c", "method_inline.c", "method_plan.c", "method_tpl_analyze.c",
+                "method_special.c", "trace_expand.c", "trace_expand_calls.c", "trace_expand_spans.c",
+                "trace_reduce.c"):
+        return "expand_plan"
+    if name in ("method_ebb.c", "trace_fold.c", "trace_facts.c", "trace_rc.c", "trace_sink.c",
+                "trace_mem.c", "method_codegen.c"):
+        return "opt_ebb"
+    return "other"
 
 
 def _collect_clusters(lines: list[str], prefix: str) -> list[tuple[int, int, frozenset[str]]]:
@@ -402,7 +420,7 @@ def check_shotgun_op_enum(repo: Path, cache: FileCache) -> list[Finding]:
         ),
     )
     findings: list[Finding] = []
-    for prefix in ("_PyJIT_OP_", "_PyJIT_FIELD_"):
+    for prefix in ("_PyJIT_OP_", "_PyJIT_FIELD_", "ROP_NUMERIC_NB_"):
         # file -> list of (start_line, end_line, syms)
         per_file: dict[str, list[tuple[int, int, frozenset[str]]]] = {}
         # symbol -> list of (rel, cluster_idx)
@@ -431,10 +449,18 @@ def check_shotgun_op_enum(repo: Path, cache: FileCache) -> list[Finding]:
                     for orel, oci in sym_index[s]:
                         if orel != rel:
                             overlap[(orel, oci)] += 1
+                my_role = _pipeline_role(rel)
                 for (orel, oci), cnt in overlap.items():
                     if cnt >= _SHOTGUN_MIN_SYMBOLS:
-                        shared = syms & per_file[orel][oci][2]
-                        if len(shared) >= _SHOTGUN_MIN_SYMBOLS:
+                        other_syms = per_file[orel][oci][2]
+                        shared = syms & other_syms
+                        if len(shared) < _SHOTGUN_MIN_SYMBOLS:
+                            continue
+                        same_role = (my_role == _pipeline_role(orel))
+                        union_sz = len(syms | other_syms)
+                        jaccard = len(shared) / union_sz if union_sz else 0.0
+                        # Flag sibling pipeline roles, or small high-Jaccard allowlists across any role
+                        if same_role or (len(shared) <= 6 and jaccard >= 0.75):
                             cluster_peers[(rel, ci)][(orel, oci)] = shared
 
         # Emit one finding per participating cluster (ordered deterministically)
@@ -545,18 +571,24 @@ def _analyze_c_functions(code_lines: list[str]) -> list[dict[str, object]]:
     func_start = 0
     max_depth = 0
     max_depth_line = 0
-    # Track top-level `switch (...) { ... }` inside function (opened at depth 1 -> 2)
+    # Track dominant `switch (...) { ... }` at depth 1 or 2 (incl. loop-wrapped dispatchers)
+    # and exempt `case ...: {` scoping blocks from control-flow nesting depth.
     pending_switch = False
+    pending_switch_depth = 0
     switch_start: int | None = None
+    switch_depth = 0
     max_switch_lines = 0
+    case_brace_depths: list[int] = []
 
     for idx, line in enumerate(code_lines):
         lineno = idx + 1
         stripped = line.strip()
         if stripped.startswith("#"):
             continue
-        if in_func and depth == 1 and switch_start is None and re.search(r"\bswitch\s*\(", stripped):
+        if in_func and depth in (1, 2) and switch_start is None and re.search(r"\bswitch\s*\(", stripped):
             pending_switch = True
+            pending_switch_depth = depth
+        is_case_block = bool(re.match(r"^(?:case\b[^:]*:|default\s*:)\s*\{", stripped))
 
         for ch in line:
             if ch == "{":
@@ -569,19 +601,29 @@ def _analyze_c_functions(code_lines: list[str]) -> list[dict[str, object]]:
                         max_depth = 1
                         max_depth_line = lineno
                         pending_switch = False
+                        pending_switch_depth = 0
                         switch_start = None
+                        switch_depth = 0
                         max_switch_lines = 0
-                elif in_func and depth == 1 and pending_switch:
+                        case_brace_depths = []
+                elif in_func and pending_switch and depth == pending_switch_depth:
                     switch_start = lineno
+                    switch_depth = depth
                     pending_switch = False
                 depth += 1
-                if in_func and depth > max_depth:
-                    max_depth = depth
+                if in_func and is_case_block:
+                    case_brace_depths.append(depth)
+                    is_case_block = False
+                effective_depth = depth - len(case_brace_depths)
+                if in_func and effective_depth > max_depth:
+                    max_depth = effective_depth
                     max_depth_line = lineno
             elif ch == "}":
+                if in_func and case_brace_depths and case_brace_depths[-1] == depth:
+                    case_brace_depths.pop()
                 if depth > 0:
                     depth -= 1
-                if in_func and depth == 1 and switch_start is not None:
+                if in_func and switch_start is not None and depth == switch_depth:
                     sw_len = lineno - switch_start + 1
                     if sw_len > max_switch_lines:
                         max_switch_lines = sw_len
@@ -603,7 +645,7 @@ def _analyze_c_functions(code_lines: list[str]) -> list[dict[str, object]]:
                     )
                     in_func = False
         # Clear pending_switch if a `;` ended a non-switch statement on same line
-        if in_func and depth == 1 and switch_start is None and ";" in stripped:
+        if in_func and switch_start is None and ";" in stripped and depth == pending_switch_depth:
             pending_switch = False
 
     return results

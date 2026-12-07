@@ -1,0 +1,656 @@
+
+================ docutils :: generic_getattr_value ================
+ Percent |	Source code & Disassembly of python for cycles:u (397 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.26 :   24d9a8: mov    edi,DWORD PTR [rcx+0x180]
+    5.27 :   24d9ae: test   edi,edi
+    0.00 :   24d9b0: je     24d96f <generic_getattr_value+0x4f>
+    0.98 :   24d9f6: shl    rax,0x6
+    2.29 :   24d9fa: add    rax,rdx
+    1.52 :   24d9fd: cmp    edi,DWORD PTR [rax]
+   32.76 :   24d9ff: jne    24db20 <generic_getattr_value+0x200>
+    0.00 :   24da05: cmp    r14,QWORD PTR [rax+0x8]
+    2.25 :   24da09: jne    24db20 <generic_getattr_value+0x200>
+    0.75 :   24da0f: movzx  r8d,BYTE PTR [rax+0x6]
+    0.00 :   24da71: cmp    BYTE PTR [rbp-0x39],0x4
+    4.27 :   24da75: sete   dil
+    0.00 :   24da79: mov    r15d,edi
+    0.00 :   24daa7: add    DWORD PTR [rax],0x1
+   10.65 :   24daaa: add    rsp,0x28
+    0.00 :   24daae: pop    rbx
+    0.26 :   24dbd8: mov    rax,QWORD PTR [rdx+rax*8+0x8]
+    3.27 :   24dbdd: test   rax,rax
+    0.00 :   24dbe0: jne    24da98 <generic_getattr_value+0x178>
+
+================ docutils :: generic_getattr_value_slow ================
+ Percent |	Source code & Disassembly of python for cycles:u (120 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   24cef0: push   rbp
+    2.53 :   24cef1: mov    rax,rdi
+    0.00 :   24cef4: mov    rbp,rsp
+    0.00 :   24cef7: push   r15
+    2.49 :   24cef9: mov    r15,r9
+    0.00 :   24cefc: push   r14
+    0.00 :   24cf20: mov    r10,rdi
+    2.49 :   24cf23: and    r10,0xfffffffffffffffe
+    0.00 :   24cf27: jne    24d1c0 <generic_getattr_value_slow+0x2d0>
+    0.00 :   24cfb8: mov    rax,QWORD PTR [r12+0xa8]
+    2.46 :   24cfc0: test   al,0x4
+    0.00 :   24cfc2: je     24d2e8 <generic_getattr_value_slow+0x3f8>
+    0.00 :   24d000: mov    rax,QWORD PTR [rbx+0x20]
+    3.32 :   24d004: cmp    BYTE PTR [rax+0xa],0x0
+    2.53 :   24d008: je     24d1d0 <generic_getattr_value_slow+0x2e0>
+    0.00 :   24d00e: mov    rdx,QWORD PTR [r14+0x8]
+    0.00 :   24d078: cmp    QWORD PTR [rax+0x110],0x0
+    2.53 :   24d080: je     24d860 <generic_getattr_value_slow+0x970>
+    0.00 :   24d086: mov    rdi,r15
+    0.83 :   24d0c4: mov    rax,QWORD PTR [r15+0x8]
+    2.47 :   24d0c8: test   ebx,ebx
+    0.00 :   24d0ca: setne  bl
+    0.00 :   24d111: or     dl,sil
+    3.34 :   24d114: jne    24d156 <generic_getattr_value_slow+0x266>
+    0.00 :   24d116: lea    rdx,[rip+0x7c9143]        # a16260 <PyMemberDescr_Type>
+    0.85 :   24d156: mov    rcx,QWORD PTR [rax+0x320]
+   10.02 :   24d15d: mov    DWORD PTR [rbp-0x54],r9d
+    0.83 :   24d161: test   rcx,rcx
+    0.00 :   24d2cf: mov    rax,QWORD PTR [rbp-0x48]
+  ... (truncated)
+
+================ docutils :: unicodekeys_lookup_unicode ================
+ Percent |	Source code & Disassembly of python for cycles:u (150 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3     Disassembly of section .text:
+    0.00 :   e488b:  push   r15
+    2.03 :   e488d:  push   r14
+    0.68 :   e488f:  mov    r14d,0x1
+    0.00 :   e490b:  cmp    r11,QWORD PTR [rax+0x18]
+    3.95 :   e490f:  je     e49c0 <unicodekeys_lookup_unicode+0x140>
+    0.00 :   e4915:  mov    rdx,r13
+    0.00 :   e499b:  pop    r15
+    2.03 :   e499d:  pop    rbp
+    2.57 :   e499e:  ret
+    0.00 :   e499f:  nop
+    0.00 :   e4b17:  mov    rax,QWORD PTR [r9+rax*1]
+   15.37 :   e4b1b:  cmp    rcx,rax
+    0.00 :   e4b1e:  je     e498d <unicodekeys_lookup_unicode+0x10d>
+    0.00 :   e4b24:  cmp    r11,QWORD PTR [rax+0x18]
+   17.21 :   e4b28:  je     e4ba0 <unicodekeys_lookup_unicode+0x320>
+    0.00 :   e4b2a:  mov    rdx,r13
+    0.00 :   e4b5b:  cmp    r11,QWORD PTR [rax+0x18]
+    6.61 :   e4b5f:  je     e4c28 <unicodekeys_lookup_unicode+0x3a8>
+    0.00 :   e4b65:  shr    r13,0xa
+    0.00 :   e4b75:  movsx  r12,BYTE PTR [r14+rbx*1]
+   11.46 :   e4b7a:  test   r12,r12
+    1.95 :   e4b7d:  jns    e4b10 <unicodekeys_lookup_unicode+0x290>
+    0.00 :   e4b7f:  cmp    r12,0xffffffffffffffff
+    4.64 :   e4b83:  jne    e4b2a <unicodekeys_lookup_unicode+0x2aa>
+    0.00 :   e4b85:  jmp    e498d <unicodekeys_lookup_unicode+0x10d>
+
+================ docutils :: gc_collect_main ================
+ Percent |	Source code & Disassembly of python for cycles:u (351 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   4ad502: mov    rsi,QWORD PTR [rdi]
+   42.28 :   4ad505: mov    ecx,DWORD PTR [rdx+0x10]
+    0.84 :   4ad508: mov    rax,QWORD PTR [rdx+0x8]
+    0.00 :   4ad649: mov    rax,QWORD PTR [rcx+0x18]
+    4.82 :   4ad64d: lea    rdi,[rcx+0x10]
+    0.00 :   4ad651: mov    QWORD PTR [rbp-0x130],rcx
+    0.00 :   4ad77c: mov    rax,QWORD PTR [rcx+0x8]
+   23.62 :   4ad780: mov    rbx,rax
+    0.00 :   4ad783: shr    rbx,0x2
+    0.00 :   4ad8d6: mov    rax,QWORD PTR [rcx]
+   10.12 :   4ad8d9: mov    rdx,rcx
+    0.00 :   4ad8dc: mov    rsi,QWORD PTR [rdx+0x18]
+    0.00 :   4adab0: mov    rdi,QWORD PTR [rdi]
+    4.04 :   4adab3: mov    rdx,QWORD PTR [rcx+0x18]
+    0.29 :   4adab7: mov    rdx,QWORD PTR [rdx+0xd0]
+    2.02 :   4adabe: test   rdx,rdx
+    0.00 :   4adac1: je     4adaa0 <gc_collect_main+0x770>
+
+================ pprint_pformat :: _PyRop_RetireFixed ================
+ Percent |	Source code & Disassembly of python for cycles:u (420 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   609723: mov    rdi,QWORD PTR [rsi+rcx*8]
+    2.62 :   609727: test   rdi,rdi
+    0.00 :   60972a: jne    609a10 <_PyRop_RetireFixed+0x310>
+    0.00 :   60976f: cmp    rsi,rdx
+    2.38 :   609772: jb     609920 <_PyRop_RetireFixed+0x220>
+    0.00 :   609778: movdqu xmm2,XMMWORD PTR [rdx-0x20]
+    3.82 :   60977d: movdqu xmm1,XMMWORD PTR [rdx-0x10]
+    1.89 :   609782: movdqa xmm0,xmm2
+    0.00 :   609786: por    xmm0,xmm1
+    8.36 :   60978a: movdqa xmm3,xmm0
+    0.48 :   60978e: psrldq xmm3,0x8
+    8.56 :   609793: por    xmm0,xmm3
+    5.74 :   609797: movq   rax,xmm0
+    9.78 :   60979c: test   rax,rax
+    6.92 :   60979f: je     60976b <_PyRop_RetireFixed+0x6b>
+    0.00 :   6097a1: movhlps xmm4,xmm2
+    1.91 :   6097b6: movq   rax,xmm1
+    2.63 :   6097bb: test   rdi,rdi
+    0.95 :   6097be: je     609750 <_PyRop_RetireFixed+0x50>
+    0.00 :   6098c7: nop    WORD PTR [rax+rax*1+0x0]
+    2.63 :   6098d0: test   rax,rbx
+    0.72 :   6098d3: jne    609762 <_PyRop_RetireFixed+0x62>
+    0.00 :   6098d9: sub    DWORD PTR [rax],0x1
+    9.31 :   6098dc: jne    609762 <_PyRop_RetireFixed+0x62>
+    0.00 :   6098e2: mov    rdi,rax
+    0.00 :   609932: cmp    rbx,rsi
+    2.39 :   609935: jae    609997 <_PyRop_RetireFixed+0x297>
+    0.00 :   609937: mov    rdi,QWORD PTR [rbx]
+    0.70 :   60999b: mov    eax,DWORD PTR [rdi]
+  ... (truncated)
+
+================ pprint_pformat :: _Py_type_getattro_impl ================
+ Percent |	Source code & Disassembly of python for cycles:u (385 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.78 :   2c8c01: push   r12
+    2.09 :   2c8c03: push   rbx
+    0.00 :   2c8c04: mov    rbx,rdi
+    1.04 :   2c8c93: shl    rax,0x6
+    2.34 :   2c8c97: add    rax,rdx
+    0.00 :   2c8c9a: cmp    esi,DWORD PTR [rax]
+    5.45 :   2c8c9c: jne    2c8dc8 <_Py_type_getattro_impl+0x1d8>
+    0.00 :   2c8ca2: cmp    r13,QWORD PTR [rax+0x8]
+    0.00 :   2c8cd4: cmp    rcx,rdx
+    2.35 :   2c8cd7: jb     2c8da8 <_Py_type_getattro_impl+0x1b8>
+    0.00 :   2c8cdd: test   r12b,0x2
+    0.00 :   2c8cee: mov    rdx,QWORD PTR [rcx+0x8]
+    7.03 :   2c8cf2: mov    r9,QWORD PTR [rdx+0x110]
+    6.98 :   2c8cf9: test   r9,r9
+    0.00 :   2c8cfc: je     2c8dab <_Py_type_getattro_impl+0x1bb>
+    2.07 :   2c8d02: cmp    al,0x10
+    0.00 :   2c8d04: je     2c8d2e <_Py_type_getattro_impl+0x13e>
+    0.00 :   2c8e12: mov    rcx,QWORD PTR fs:[rcx]
+    2.85 :   2c8e16: imul   rdx,rax,0x38
+    0.26 :   2c8e1a: cmp    QWORD PTR [rcx+rdx*1+0x14798],rbx
+   12.22 :   2c8e22: je     2c9100 <_Py_type_getattro_impl+0x510>
+    0.00 :   2c8e28: lea    rsi,[rcx+rdx*1+0x17410]
+    0.00 :   2c8e89: movabs rsi,0x9e3779b97f4a7c15
+    2.08 :   2c8e93: imul   rax,rsi
+    0.26 :   2c8e97: shr    rax,0x35
+    0.00 :   2c8ea2: cmp    DWORD PTR [rcx],edx
+    3.89 :   2c8ea4: jne    2c8ef8 <_Py_type_getattro_impl+0x308>
+    0.00 :   2c8ea6: cmp    r13,QWORD PTR [rcx+0x8]
+    0.00 :   2c9193: mov    rax,QWORD PTR [r13+0x8]
+  ... (truncated)
+
+================ pprint_pformat :: mi_free_ex ================
+ Percent |	Source code & Disassembly of python for cycles:u (238 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.40 :   26ff10: mov    rcx,rsi
+    5.07 :   26ff13: lea    rsi,[rdi-0x1]
+    4.23 :   26ff17: mov    rdx,rdi
+    0.42 :   26ff1a: and    rsi,0xfffffffffe000000
+    1.27 :   26ff21: jle    26ff80 <mi_free_ex+0x70>
+    5.50 :   26ff23: mov    rax,rdi
+    0.00 :   26ff26: mov    r8,QWORD PTR [rsi+0x118]
+   13.95 :   26ff2d: sub    rax,rsi
+    0.00 :   26ff30: shr    rax,0x10
+    1.26 :   26ff43: mov    eax,DWORD PTR [rsi+rax*1+0x124]
+   26.14 :   26ff4a: sub    rdi,rax
+    0.00 :   26ff4d: add    rdi,rsi
+    0.00 :   26ff67: cmp    BYTE PTR [rdi+0xe],0x0
+   30.08 :   26ff6b: jne    26ffa0 <mi_free_ex+0x90>
+    4.18 :   26ff6d: mov    rax,QWORD PTR [rdi+0x18]
+    0.00 :   26ff71: mov    QWORD PTR [rdx],rax
+    0.00 :   26ff74: mov    QWORD PTR [rdi+0x18],rdx
+    6.64 :   26ff78: sub    WORD PTR [rdi+0x20],0x1
+    0.00 :   26ff7d: je     26ff90 <mi_free_ex+0x80>
+
+================ pprint_pformat :: _PyRop_TupleTrack ================
+ Percent |	Source code & Disassembly of python for cycles:u (148 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   294969: nop    DWORD PTR [rax+0x0]
+    7.44 :   294970: mov    rdx,QWORD PTR [rdi+rax*8+0x20]
+   16.24 :   294975: lea    rcx,[rdx-0x3]
+    1.35 :   294979: cmp    r9,rcx
+    4.74 :   29497c: jb     2949e0 <_PyRop_TupleTrack+0xa0>
+    0.00 :   29497e: test   dl,0x2
+    0.00 :   29498a: mov    rcx,QWORD PTR [rcx+0x8]
+   25.67 :   29498e: test   BYTE PTR [rcx+0xa9],0x40
+   31.71 :   294995: je     294a00 <_PyRop_TupleTrack+0xc0>
+    0.00 :   294997: mov    rax,0xffffffffffffffe8
+    0.00 :   2949ed: cmp    rax,r8
+    3.38 :   2949f0: jne    294970 <_PyRop_TupleTrack+0x30>
+    0.67 :   2949f6: test   sil,sil
+    0.00 :   2949fc: nop    DWORD PTR [rax+0x0]
+    6.77 :   294a00: xor    ecx,ecx
+    0.00 :   294a02: test   rdx,r10
+
+================ sqlglot_optimize :: _PyRop_Bind_builtins_isinstance ================
+ Percent |	Source code & Disassembly of python for cycles:u (55 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         : 5      0000000000390300 <_PyRop_Bind_builtins_isinstance>:
+   12.77 :   390300: endbr64
+    0.00 :   390304: movabs rax,0xffffffffffff
+    0.00 :   390343: jne    390410 <_PyRop_Bind_builtins_isinstance+0x110>
+    3.66 :   390349: mov    rax,rdx
+    0.00 :   39034c: shr    rax,0x30
+    1.84 :   390382: movzx  eax,BYTE PTR [r8+0x3b8]
+    3.67 :   39038a: sub    eax,0x1
+    0.00 :   39038d: cmp    eax,0x7
+    1.76 :   390392: cmp    QWORD PTR [rdi+rax*8+0x378],r8
+    7.27 :   39039a: je     3903f4 <_PyRop_Bind_builtins_isinstance+0xf4>
+    0.00 :   39039c: cmp    BYTE PTR [rdi+0x3b9],0x0
+    0.00 :   3903f0: test   eax,eax
+    3.66 :   3903f2: je     3903a5 <_PyRop_Bind_builtins_isinstance+0xa5>
+    0.00 :   3903f4: lea    rax,[rip+0x67efc5]        # a0f3c0 <_Py_TrueStruct>
+    0.00 :   3903ff: mov    QWORD PTR [rcx],rax
+    3.67 :   390402: xor    eax,eax
+    0.00 :   390404: leave
+    0.00 :   3904b9: test   eax,eax
+    5.28 :   3904bb: mov    rcx,QWORD PTR [rbp-0x18]
+    0.00 :   3904bf: jne    390349 <_PyRop_Bind_builtins_isinstance+0x49>
+    0.00 :   39052c: mov    rdi,QWORD PTR [rax+0x8]
+    8.99 :   390530: test   BYTE PTR [rdi+0xab],0x80
+    1.84 :   390537: je     390473 <_PyRop_Bind_builtins_isinstance+0x173>
+    0.00 :   39057c: add    r9,0x1
+    3.67 :   390580: add    rsi,0x8
+    0.00 :   390584: mov    rdx,QWORD PTR [rbp-0x28]
+    0.00 :   39061b: movzx  eax,BYTE PTR [rsi+0x3b8]
+    9.19 :   390622: sub    eax,0x1
+  ... (truncated)
+
+================ sqlglot_optimize :: _Py_Dealloc ================
+ Percent |	Source code & Disassembly of python for cycles:u (30 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         : 5      000000000024ba30 <_Py_Dealloc>:
+   16.82 :   24ba30: endbr64
+    3.43 :   24ba34: cmp    QWORD PTR [rip+0x82716c],0x0        # a72ba8 <_PyRuntime+0x2a68>
+    6.84 :   24ba3c: jne    24ba60 <_Py_Dealloc+0x30>
+    2.92 :   24ba3e: mov    rsi,QWORD PTR [rdi+0x8]
+    0.00 :   24ba42: test   BYTE PTR [rdi+0x6],0x10
+    3.43 :   24ba46: jne    24ba51 <_Py_Dealloc+0x21>
+    3.40 :   24ba48: test   BYTE PTR [rsi+0xa9],0x40
+   49.50 :   24ba4f: jne    24ba58 <_Py_Dealloc+0x28>
+    0.00 :   24ba51: jmp    QWORD PTR [rsi+0x30]
+    0.00 :   24ba54: nop    DWORD PTR [rax+0x0]
+   13.67 :   24ba58: jmp    245310 <py_dealloc_gc>
+    0.00 :   24ba5d: nop    DWORD PTR [rax]
+
+================ sqlglot_optimize :: py_dealloc_gc ================
+ Percent |	Source code & Disassembly of python for cycles:u (22 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   245310: push   rbp
+    8.92 :   245311: mov    rbp,rsp
+    0.00 :   245314: push   rbx
+    0.00 :   245315: sub    rsp,0x8
+    4.43 :   245319: mov    rax,0xfffffffffffffff0
+    0.00 :   245320: mov    rbx,QWORD PTR fs:[rax]
+   27.12 :   245324: mov    rax,rsp
+    0.00 :   245327: sub    rax,QWORD PTR [rbx+0x3d8]
+   36.43 :   24532e: cmp    rax,0x7fff
+    9.33 :   245334: jle    df53c <py_dealloc_gc.cold>
+    0.00 :   24533a: call   QWORD PTR [rsi+0x30]
+    4.74 :   24533d: cmp    QWORD PTR [rbx+0xc0],0x0
+    4.68 :   245345: jne    df549 <py_dealloc_gc.cold+0xd>
+    0.00 :   24534b: mov    rbx,QWORD PTR [rbp-0x8]
+    0.00 :   24534f: leave
+    4.36 :   245350: ret
+
+================ sympy_expand :: tuple_dealloc ================
+ Percent |	Source code & Disassembly of python for cycles:u (88 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         : 5      0000000000291320 <tuple_dealloc>:
+    5.72 :   291320: endbr64
+    2.29 :   291324: test   BYTE PTR [rdi+0x6],0x10
+    2.29 :   291328: jne    291410 <tuple_dealloc+0xf0>
+    0.00 :   29132e: lea    rdx,[rip+0x7fa66b]        # a8b9a0 <_PyRuntime+0x1b860>
+    1.14 :   291348: mov    rbp,rsp
+    3.41 :   29134b: sub    rsp,0x10
+    1.14 :   29134f: mov    rdx,QWORD PTR [rdi-0x10]
+    0.00 :   291370: mov    rdi,QWORD PTR [rdx+rax*8+0x20]
+    5.71 :   291375: test   rdi,rdi
+    2.29 :   291378: je     291388 <tuple_dealloc+0x68>
+    0.00 :   29137a: test   rdi,rsi
+    0.00 :   29137d: jne    291388 <tuple_dealloc+0x68>
+    2.28 :   29137f: sub    DWORD PTR [rdi],0x1
+    9.07 :   291382: je     2914d8 <tuple_dealloc+0x1b8>
+    4.58 :   291388: sub    rax,0x1
+    0.00 :   29138c: jae    291370 <tuple_dealloc+0x50>
+    0.00 :   2913b0: mov    rsi,QWORD PTR [rdi-0x8]
+    3.43 :   2913b4: mov    rcx,QWORD PTR [rdx+0x8]
+    3.44 :   2913b8: and    rsi,0xfffffffffffffffc
+    0.00 :   2913bc: and    ecx,0x3
+    1.92 :   2913c2: mov    QWORD PTR [rsi],rdx
+    7.94 :   2913c5: mov    QWORD PTR [rdx+0x8],rcx
+    0.00 :   2913c9: mov    rdx,0xffffffffffffffe8
+    1.15 :   2913e1: sub    QWORD PTR [rdx+0x24b0],0x1
+    6.83 :   2913e9: jmp    291358 <tuple_dealloc+0x38>
+    0.00 :   2913ee: xchg   ax,ax
+    0.00 :   291441: add    rax,QWORD PTR fs:[rdx]
+    2.28 :   291445: mov    rdx,QWORD PTR [rax+0x32f0]
+  ... (truncated)
+
+================ sympy_expand :: _PyEval_VectorValue ================
+ Percent |	Source code & Disassembly of python for cycles:u (75 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         : 5      00000000003b28d0 <_PyEval_VectorValue>:
+    2.68 :   3b28d0: endbr64
+    0.00 :   3b28d4: push   rbp
+    0.00 :   3b28ef: test   BYTE PTR [rcx+0x30],0x1
+   20.05 :   3b28f3: jne    3b2909 <_PyEval_VectorValue+0x39>
+    0.00 :   3b28f5: mov    r10,QWORD PTR [rsi+0x10]
+    0.00 :   3b29cc: pop    rbx
+    2.68 :   3b29cd: pop    r14
+    0.00 :   3b29cf: pop    rbp
+    0.00 :   3b29df: jne    3b2917 <_PyEval_VectorValue+0x47>
+    2.67 :   3b29e5: mov    r14d,DWORD PTR [rcx+0x3c]
+    1.34 :   3b29e9: test   r14d,r14d
+    0.00 :   3b2a30: mov    rdx,QWORD PTR [rbp-0x38]
+    2.58 :   3b2a34: je     3b2e19 <_PyEval_VectorValue+0x549>
+    0.00 :   3b2a3a: movsxd rdi,DWORD PTR [rcx+0x4c]
+    4.02 :   3b2a3e: mov    rax,QWORD PTR [rbx+0x110]
+    0.00 :   3b2a45: mov    rcx,QWORD PTR [rbx+0x108]
+    0.00 :   3b2a63: movzx  edi,WORD PTR [r8+0x3c]
+   14.71 :   3b2a68: sub    esi,0xb
+    0.00 :   3b2a6b: mov    eax,r9d
+    0.00 :   3b2a9b: test   esi,esi
+    2.67 :   3b2a9d: jle    3b2ad0 <_PyEval_VectorValue+0x200>
+    0.00 :   3b2a9f: cdqe
+    0.00 :   3b2abc: movups XMMWORD PTR [rax],xmm0
+    2.64 :   3b2abf: movups XMMWORD PTR [rdi-0x10],xmm0
+    0.00 :   3b2ac3: xchg   ax,ax
+    0.00 :   3b2bb5: mov    rdx,QWORD PTR [rax]
+    4.01 :   3b2bb8: mov    r9,QWORD PTR [rax-0x70]
+    0.00 :   3b2bbc: mov    BYTE PTR [rcx+0x52],0x0
+  ... (truncated)
+
+================ sympy_expand :: insertdict ================
+ Percent |	Source code & Disassembly of python for cycles:u (54 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    1.88 :   21de47: cmp    BYTE PTR [rdi+0xa],0x0
+    7.06 :   21de4b: je     21de54 <insertdict+0x14>
+    0.00 :   21de4d: cmp    QWORD PTR [r8+0x28],0x0
+    1.87 :   21dfe2: mov    rax,QWORD PTR [rbp-0x50]
+    3.75 :   21dfe6: mov    QWORD PTR [rdx],r12
+    3.76 :   21dfe9: mov    QWORD PTR [rdx+0x8],rax
+    0.00 :   21dfed: movzx  eax,BYTE PTR [rdi+0x8]
+    1.88 :   21e007: movq   xmm0,QWORD PTR [rdi+0x10]
+    9.38 :   21e00c: movq   xmm1,rsi
+    0.00 :   21e011: mov    rax,QWORD PTR [rbp-0x80]
+    0.00 :   21e015: punpcklqdq xmm0,xmm1
+    5.64 :   21e019: paddq  xmm0,XMMWORD PTR [rip+0x56777f]        # 7857a0 <_Py_isspace__doc__+0x200>
+    3.75 :   21e021: movups XMMWORD PTR [rdi+0x10],xmm0
+    9.39 :   21e025: add    QWORD PTR [rax+0x10],0x1
+    0.00 :   21e02a: xor    eax,eax
+    0.00 :   21e14a: mov    rax,QWORD PTR [rax+r13*1]
+    3.75 :   21e14e: cmp    r12,rax
+    0.00 :   21e151: je     21e217 <insertdict+0x3d7>
+    1.82 :   21e170: movsx  r10,BYTE PTR [r11+r8*1]
+    5.63 :   21e175: test   r10,r10
+    0.00 :   21e178: jns    21e140 <insertdict+0x300>
+    0.00 :   21e181: cmp    r10,0xffffffffffffffff
+    3.75 :   21e185: jne    21e161 <insertdict+0x321>
+    0.00 :   21e187: mov    rdi,QWORD PTR [rbp-0x78]
+    0.00 :   21e290: mov    r8d,DWORD PTR [r12]
+    3.73 :   21e294: cmp    r8d,0xbfffffff
+    1.88 :   21e29b: ja     21dfe2 <insertdict+0x1a2>
+
+================ django_template :: mi_heap_malloc ================
+ Percent |	Source code & Disassembly of python for cycles:u (69 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   26eaf5: mov    rax,QWORD PTR [rdi+rax*8+0x100]
+   30.36 :   26eafd: mov    rdx,QWORD PTR [rax+0x10]
+   28.84 :   26eb01: test   rdx,rdx
+    1.46 :   26eb04: je     26eb30 <mi_heap_malloc+0x50>
+    0.00 :   26eb06: mov    rcx,QWORD PTR [rdx]
+   34.97 :   26eb09: add    WORD PTR [rax+0x20],0x1
+    0.00 :   26eb0e: mov    QWORD PTR [rax+0x10],rcx
+    0.00 :   26eb30: xor    r8d,r8d
+    2.91 :   26eb33: xor    ecx,ecx
+    0.00 :   26eb35: jmp    26dbc0 <_mi_malloc_generic>
+
+================ django_template :: call_bind_simple ================
+ Percent |	Source code & Disassembly of python for cycles:u (46 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   3ad48d: sub    rsp,0x88
+    2.18 :   3ad494: movzx  ebx,WORD PTR [r9+0x6]
+    0.00 :   3ad499: mov    WORD PTR [rbp-0x48],bx
+    0.00 :   3ad4ca: movzx  edx,WORD PTR [rbp-0x48]
+    6.54 :   3ad4ce: shr    dx,1
+    0.00 :   3ad4d1: and    edx,0x1
+    0.00 :   3ad4fd: movsxd rbx,DWORD PTR [rbx+0x4c]
+    8.56 :   3ad501: mov    rdx,rbx
+    0.00 :   3ad504: shl    rbx,0x3
+    0.00 :   3ad547: sub    r9d,DWORD PTR [rbp-0x54]
+    2.11 :   3ad54b: mov    QWORD PTR [rbp-0x50],r15
+    0.00 :   3ad54f: movsxd r9,r9d
+    0.00 :   3ad59e: mov    rbx,QWORD PTR [rbp-0x68]
+    2.18 :   3ad5a2: and    ebx,0x400
+    0.00 :   3ad5a8: mov    QWORD PTR [rbp-0x88],rbx
+    0.00 :   3ad5db: mov    edx,DWORD PTR [r15+0x4c]
+    4.35 :   3ad5df: movzx  ebx,BYTE PTR [r11+0xf]
+    0.00 :   3ad5e4: mov    r9d,DWORD PTR [rbp-0x50]
+    0.00 :   3ad663: movq   xmm0,rcx
+    2.18 :   3ad668: movhps xmm0,QWORD PTR [rcx+0x10]
+    0.00 :   3ad66c: mov    rax,r8
+    0.00 :   3ad674: mov    rdx,QWORD PTR [r9+0x8]
+   19.63 :   3ad678: mov    BYTE PTR [r10+0x50],0x0
+    0.00 :   3ad67d: mov    QWORD PTR [r10],rdx
+    0.00 :   3ad689: punpcklqdq xmm0,xmm0
+   19.61 :   3ad68d: mov    WORD PTR [r10+0x4e],si
+    0.00 :   3ad692: mov    BYTE PTR [r10+0x51],0x0
+    0.00 :   3ad697: movups XMMWORD PTR [r10+0x30],xmm0
+    4.35 :   3ad69c: test   r8,r8
+  ... (truncated)
+
+================ django_template :: _PyObject_MiMalloc ================
+ Percent |	Source code & Disassembly of python for cycles:u (12 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   26f5db: mov    rax,QWORD PTR fs:[rax]
+    6.16 :   26f5df: test   rax,rax
+    0.00 :   26f5e2: je     26f5ff <_PyObject_MiMalloc+0x2f>
+    0.00 :   26f5f0: mov    rax,QWORD PTR [rdi+0x10]
+   42.63 :   26f5f4: cmp    QWORD PTR fs:0x0,rax
+    0.00 :   26f5fd: je     26f611 <_PyObject_MiMalloc+0x41>
+    0.00 :   26f62a: mov    rdx,QWORD PTR [rax+0x10]
+   34.14 :   26f62e: test   rdx,rdx
+    0.00 :   26f631: je     26f658 <_PyObject_MiMalloc+0x88>
+    0.00 :   26f633: mov    rcx,QWORD PTR [rdx]
+   17.08 :   26f636: add    WORD PTR [rax+0x20],0x1
+    0.00 :   26f63b: mov    QWORD PTR [rax+0x10],rcx
+
+================ sqlalchemy_declarative :: _PyRop_CallNative ================
+ Percent |	Source code & Disassembly of python for cycles:u (51 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    0.00 :   3b13b0: endbr64
+    5.92 :   3b13b4: push   rbp
+    1.96 :   3b13b5: mov    r10,rsi
+    0.00 :   3b13be: mov    rbp,rsp
+    3.95 :   3b13c1: push   r15
+    5.93 :   3b13c3: push   r14
+    0.00 :   3b13c5: push   r13
+    3.63 :   3b13c7: push   r12
+    0.00 :   3b13c9: push   rbx
+    0.00 :   3b1456: mov    BYTE PTR [rbp-0xc0],0x0
+    3.95 :   3b145d: xor    eax,eax
+    0.00 :   3b145f: xor    r13d,r13d
+    1.97 :   3b1501: mov    rdi,QWORD PTR [r8+rdi*8]
+    3.95 :   3b1505: mov    QWORD PTR [rbx+r13*8],rdi
+    0.00 :   3b1509: cmp    edx,0x1
+    0.00 :   3b15bf: cmp    rdx,rax
+    3.95 :   3b15c2: jb     3b16b0 <_PyRop_CallNative+0x300>
+    0.00 :   3b15c8: mov    r12,r11
+    0.00 :   3b15d9: mov    r13,QWORD PTR [r11+0x8]
+    3.96 :   3b15dd: test   BYTE PTR [r13+0xa9],0x8
+   19.76 :   3b15e5: je     3b18a1 <_PyRop_CallNative+0x4f1>
+    0.00 :   3b15eb: mov    rax,QWORD PTR [r13+0x368]
+    0.00 :   3b15fb: mov    rax,QWORD PTR [r11+rax*1]
+    7.50 :   3b15ff: test   rax,rax
+    0.00 :   3b1602: je     3b1890 <_PyRop_CallNative+0x4e0>
+
+================ sqlalchemy_declarative :: _Py_dict_lookup ================
+ Percent |	Source code & Disassembly of python for cycles:u (27 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         : 5      0000000000215ee0 <_Py_dict_lookup>:
+    3.68 :   215ee0: endbr64
+    3.48 :   215ee4: mov    r8,QWORD PTR [rdi+0x20]
+   11.35 :   215ee8: movzx  r10d,BYTE PTR [r8+0xa]
+   19.31 :   215eed: test   r10d,r10d
+    0.00 :   215ef0: je     215f80 <_Py_dict_lookup+0xa0>
+    0.00 :   215ef6: movabs r9,0xfffffffffffc
+    3.38 :   215f00: lea    rax,[rsi-0x3]
+    0.00 :   215f04: cmp    r9,rax
+    3.51 :   215f07: jb     215f80 <_Py_dict_lookup+0xa0>
+    0.00 :   215f09: test   sil,0x2
+    0.00 :   215f1d: cmp    QWORD PTR [rax+0x8],r9
+    3.87 :   215f21: jne    215f80 <_Py_dict_lookup+0xa0>
+    0.00 :   215f23: push   rbp
+    0.00 :   215f27: mov    rbp,rsp
+    3.46 :   215f2a: push   rbx
+    0.00 :   215f2b: mov    rbx,rdi
+    0.00 :   215f2e: mov    rdi,r8
+    3.86 :   215f31: sub    rsp,0x28
+    0.00 :   215f35: mov    QWORD PTR [rbp-0x18],r8
+    0.00 :   215f39: mov    DWORD PTR [rbp-0x24],r10d
+    3.31 :   215f3d: mov    QWORD PTR [rbp-0x20],rcx
+    0.00 :   215f41: call   e4880 <unicodekeys_lookup_unicode>
+    3.66 :   215f46: mov    r8,QWORD PTR [rbp-0x18]
+   14.82 :   215f4a: mov    r9,QWORD PTR [rbp-0x20]
+    0.00 :   215f4e: cmp    rax,0xffffffffffffffff
+    0.00 :   215f58: je     215f98 <_Py_dict_lookup+0xb8>
+    3.86 :   215f5a: movzx  ecx,BYTE PTR [r8+0x9]
+    0.00 :   215f5f: mov    edx,0x1
+  ... (truncated)
+
+================ tomli_loads :: set_lookkey ================
+ Percent |	Source code & Disassembly of python for cycles:u (306 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+    1.63 :   27e560: push   rbp
+    3.28 :   27e561: lea    rax,[rip+0x7c0cf8]        # a3f260 <PyFrozenSet_Type>
+    0.33 :   27e568: mov    rbp,rsp
+    0.00 :   27e823: pop    r13
+    2.62 :   27e825: pop    r14
+    0.00 :   27e827: pop    r15
+    1.96 :   27e89d: pop    r15
+    2.28 :   27e89f: pop    rbp
+    0.00 :   27e8a0: ret
+    0.00 :   27e8f4: mov    rdi,QWORD PTR [rdi+0x28]
+    4.56 :   27e8f8: mov    QWORD PTR [rbp-0x48],rdx
+    2.61 :   27e8fc: mov    rcx,rdx
+    0.33 :   27e8ff: movabs r12,0xffffffffffff
+    0.00 :   27e909: mov    QWORD PTR [rbp-0x58],rdi
+    3.27 :   27e90d: mov    QWORD PTR [rbp-0x40],rax
+    0.65 :   27e911: and    rax,rdx
+    0.00 :   27e922: add    r13,QWORD PTR [rbp-0x58]
+   19.94 :   27e926: cmp    QWORD PTR [rbp-0x40],rax
+    6.22 :   27e92a: sbb    eax,eax
+    0.00 :   27e92c: not    eax
+    0.00 :   27e940: cmp    rcx,QWORD PTR [r13+0x8]
+    2.94 :   27e944: je     27e983 <set_lookkey+0x423>
+    0.00 :   27e946: add    r13,0x10
+    0.98 :   27e94f: mov    rdi,QWORD PTR [r13+0x0]
+   15.00 :   27e953: test   rdi,rdi
+    0.00 :   27e956: je     27e890 <set_lookkey+0x330>
+    0.00 :   27e95c: xor    eax,eax
+    6.53 :   27e95e: cmp    r12,rdi
+    0.65 :   27e961: mov    rdx,rdi
+  ... (truncated)
+
+================ tomli_loads :: _PyValue_Hash ================
+ Percent |	Source code & Disassembly of python for cycles:u (111 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         : 5      0000000000295ae0 <_PyValue_Hash>:
+   13.31 :   295ae0: endbr64
+    0.00 :   295ae4: mov    rax,rdi
+    5.42 :   295ae7: shr    rax,0x30
+    0.00 :   295aeb: jne    295b30 <_PyValue_Hash+0x50>
+    0.90 :   295aed: mov    rcx,rdi
+    2.71 :   295af0: and    rcx,0xfffffffffffffffe
+    0.00 :   295af4: mov    rsi,QWORD PTR [rcx+0x8]
+   28.77 :   295af8: mov    rax,QWORD PTR [rsi+0x78]
+   22.64 :   295afc: cmp    rax,QWORD PTR [rip+0x779495]        # a0ef98 <_GLOBAL_OFFSET_TABLE_+0xd88>
+    0.00 :   295b03: je     295b98 <_PyValue_Hash+0xb8>
+   10.84 :   295b09: cmp    rax,QWORD PTR [rip+0x79b808]        # a31318 <PyLong_Type+0x78>
+    0.00 :   295b10: je     295b60 <_PyValue_Hash+0x80>
+    2.71 :   295b12: test   rax,rax
+    0.90 :   295b15: je     295ba0 <_PyValue_Hash+0xc0>
+    0.00 :   295b1b: mov    rsi,QWORD PTR [rsi+0x1e8]
+    2.71 :   295b22: test   rsi,rsi
+    7.25 :   295b25: je     295b90 <_PyValue_Hash+0xb0>
+    0.00 :   295b27: jmp    rsi

@@ -1,0 +1,38 @@
+{
+  "mean_irred_c_floor": 11.293,
+  "mean_avoid_cont_op": 17.331,
+  "per_app_irred": {
+    "sqlalchemy_declarative": 7.78,
+    "mako": 40.87,
+    "django_template": 5.75,
+    "dulwich_log": 17.98,
+    "tomli_loads": 6.9,
+    "sympy_expand": 2.93,
+    "docutils": 13.88,
+    "sqlglot_optimize": 3.06,
+    "argparse_many_optionals": 6.42,
+    "pprint_pformat": 7.36
+  },
+  "per_app_avoid_cont": {
+    "sqlalchemy_declarative": 16.57,
+    "mako": 13.4,
+    "django_template": 13.13,
+    "dulwich_log": 13.07,
+    "tomli_loads": 32.74,
+    "sympy_expand": 18.72,
+    "docutils": 14.59,
+    "sqlglot_optimize": 14.21,
+    "argparse_many_optionals": 18.11,
+    "pprint_pformat": 18.77
+  },
+  "avoid_cont_subcats": {
+    "dict_hash_lookup": 5.694,
+    "vm_op_dispatch": 3.824,
+    "other_cont_vm": 3.006,
+    "list_tuple_deque": 1.642,
+    "str_vm_ops": 1.537,
+    "set_hash_lookup": 1.288,
+    "type_isinstance": 0.233,
+    "int_float_ops": 0.107
+  }
+}

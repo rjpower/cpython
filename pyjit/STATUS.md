@@ -2,18 +2,23 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `b4b765622bc`, 2026-12-06** (tag
-`pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`; **Stage 6
-Complete** — canonical `.rop` C-call predicates & direct `METH_VALUE` C-calls,
-per-site Method-JIT dispatch & cross-block register carry, lowered
-`Binary/Add/Unpack.Generic` + `PolyInstance`/`PointerSlot`, 2-way 64B L1
-megamorphic attr-handler cache, Trace extern return facts + read-only RC
-cancellation + `raytrace` cure + direct Trace→Method exit stubs; **`0.818×`
-(−18.2% / 1.22×)** on the 8 core apps, **`0.906×` (−9.4% / 1.10×; `0.895×` vs
-`golden87`)** across the full 14/16-app real-world suite, & **`0.525×` (1.90×
-faster; `0.623×` / 1.61× excl. `unpack_sequence`)** on 29 kernels vs upstream
-CPython; **3,004/3,004** forge green).
-It fast-forwards from stage6-1-2-method-jit-mega-attr (`528c3282a03`, tag
+**Selected: `pyjit/golden` at `7ccbe7f3868`, 2026-12-06** (local tag
+`pyjit-golden-20261206-iter1-hygiene-codesize-runtime`; **Iteration 1
+Complete** — Hydrogen H1–H3 cleanups & `_PyFbPoly` unification, Hot/Cold RX
+arena split + heap `entries[]`/`.eh_frame` + shared dealloc trampoline,
+duplicate/dead zero-store DCE, deferred cold `instr_ptr`, key-filtered
+`PyDict_Watch` baked `GlobalRead`, cold-block stubbing, SSE frame zeroing /
+unrolled `RetireFixed`, `_Py_OBJ_NO_COUNTED_REFS` + inline GC untrack in
+`tuple_dealloc`, 32B compact `PyASCIIObject`, leaf `subtype_inline_leaf_dealloc`,
+O(1) `tp_primary_supers`, and stack-canary removal on hot attr helpers;
+**`0.785×` (−21.5% / 1.27×)** on the 8 core apps, **`0.864×` (−13.6% / 1.16×;
+`0.864×` vs `golden87`, beating G87 on 15/16 apps)** across the full 14/16-app
+real-world suite, & **`0.511×` (1.96× faster; `0.606×` / 1.65× excl.
+`unpack_sequence`)** on 29 kernels vs upstream CPython; **3,004/3,004** forge
+green + **4/4** local container-excluded tests; `lint_static.py` `61 → 36`).
+It fast-forwards from stage6-3-direct-ccalls-trace-hygiene (`b4b765622bc`, tag
+`pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`),
+stage6-1-2-method-jit-mega-attr (`528c3282a03`, tag
 `pyjit-golden-20261206-stage6-1-2-method-jit-mega-attr`),
 stage6-0-hygiene-rop-predicates (`6c32aea0e25`, tag
 `pyjit-golden-20261206-stage6-0-hygiene-rop-predicates`),

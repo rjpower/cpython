@@ -1,0 +1,6060 @@
+{
+  "commit": "7ccbe7f3868",
+  "elapsed_s": 84.92479418503353,
+  "apps10": [
+    "sqlalchemy_declarative",
+    "mako",
+    "django_template",
+    "dulwich_log",
+    "tomli_loads",
+    "sympy_expand",
+    "docutils",
+    "sqlglot_optimize",
+    "argparse_many_optionals",
+    "pprint_pformat"
+  ],
+  "mean_buckets_10apps": {
+    "jit_method": 18.565999999999995,
+    "jit_trace": 3.1260000000000003,
+    "attr_lookup": 6.875999999999998,
+    "calls_frames": 15.294,
+    "containers_ops": 28.52400000000003,
+    "alloc_rc_gc": 15.473000000000003,
+    "jit_compile": 4.012999999999997,
+    "other": 8.322999999999983
+  },
+  "mean_ir_tail_10apps": 4.821999999999997,
+  "stage6_mean_buckets_10apps": {
+    "jit_method": 19.58199999999999,
+    "jit_trace": 3.181,
+    "attr_lookup": 6.995999999999998,
+    "calls_frames": 14.547999999999998,
+    "containers_ops": 28.30000000000002,
+    "alloc_rc_gc": 15.538999999999996,
+    "jit_compile": 4.280999999999997,
+    "other": 7.7119999999999775
+  },
+  "stage6_mean_ir_tail_10apps": 4.760999999999997,
+  "per_app": {
+    "sqlalchemy_declarative": {
+      "samples": "3K",
+      "event_count": 16184746867,
+      "buckets": {
+        "jit_method": 16.289999999999978,
+        "jit_trace": 0.9500000000000003,
+        "attr_lookup": 10.459999999999994,
+        "calls_frames": 17.950000000000074,
+        "containers_ops": 23.840000000000174,
+        "alloc_rc_gc": 15.26999999999999,
+        "jit_compile": 6.319999999999996,
+        "other": 10.089999999999959
+      },
+      "jit_total": 17.239999999999977,
+      "ir_tail_total": 7.710000000000002,
+      "top_non_jit": [
+        [
+          "mi_heap_malloc",
+          1.74
+        ],
+        [
+          "generic_getattr_value_slow",
+          1.39
+        ],
+        [
+          "_PyRop_CallNative",
+          1.33
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          1.2
+        ],
+        [
+          "tuple_dealloc",
+          1.16
+        ],
+        [
+          "generic_getattr_value",
+          1.12
+        ],
+        [
+          "mi_free_ex",
+          1.02
+        ],
+        [
+          "_Py_Dealloc",
+          0.92
+        ],
+        [
+          "_PyRop_RetireFixed",
+          0.83
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.79
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.76
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.71
+        ],
+        [
+          "call_bind_simple",
+          0.71
+        ],
+        [
+          "_Py_dict_lookup",
+          0.68
+        ],
+        [
+          "_PyRop_CellGet",
+          0.68
+        ],
+        [
+          "_PyValue_GetMethod",
+          0.65
+        ],
+        [
+          "list_dealloc",
+          0.62
+        ],
+        [
+          "ir_tail_Return_Empty",
+          0.61
+        ],
+        [
+          "_PyGC_TraceCaptureThread",
+          0.61
+        ],
+        [
+          "pthread_mutex_lock [libc.so.6]",
+          0.58
+        ],
+        [
+          "_PyValue_Hash",
+          0.57
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.53
+        ],
+        [
+          "pthread_mutex_unlock [libc.so.6]",
+          0.53
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.53
+        ],
+        [
+          "py_dealloc_gc",
+          0.53
+        ],
+        [
+          "sqlite3VdbeExec [libsqlite3.so.0.8.6]",
+          0.52
+        ],
+        [
+          "set_dealloc",
+          0.5
+        ],
+        [
+          "_PyObject_GenericSetAttrWithDictValue",
+          0.5
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.49
+        ],
+        [
+          "_PyIR_Assemble",
+          0.47
+        ],
+        [
+          "dict_lookup_general",
+          0.47
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.47
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.47
+        ],
+        [
+          "_PyEval_EvalFrameLoop",
+          0.47
+        ],
+        [
+          "take_gil",
+          0.45
+        ],
+        [
+          "_PyValue_SetAttr",
+          0.44
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.44
+        ],
+        [
+          "_PyType_AllocNoTrack",
+          0.42
+        ],
+        [
+          "PyTuple_New",
+          0.42
+        ],
+        [
+          "_Py_type_getattro_impl",
+          0.42
+        ],
+        [
+          "_PyTuple_FromValueArray.part.0",
+          0.42
+        ],
+        [
+          "_PyMethodJit_EmitMethod",
+          0.41
+        ],
+        [
+          "ir_tail_start_frame",
+          0.39
+        ],
+        [
+          "tuple_alloc",
+          0.39
+        ],
+        [
+          "type_call_value",
+          0.37
+        ],
+        [
+          "_PyDict_GetValue",
+          0.36
+        ],
+        [
+          "ir_tail_GetAttr_Generic",
+          0.36
+        ],
+        [
+          "_PyTraceAlloc_Allocate",
+          0.36
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.35
+        ],
+        [
+          "_PyRop_frame_InitImage",
+          0.34
+        ],
+        [
+          "dictiter_next_key_value",
+          0.34
+        ],
+        [
+          "_PyValue_RichCompareBool",
+          0.34
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.34
+        ],
+        [
+          "_PyValue_IsTrueSlow",
+          0.34
+        ],
+        [
+          "subtype_dealloc",
+          0.34
+        ],
+        [
+          "ir_tail_GetAttr_Hint",
+          0.33
+        ],
+        [
+          "_PyDict_GetValue_KnownHash",
+          0.32
+        ],
+        [
+          "_PyEval_JitDispatch",
+          0.31
+        ],
+        [
+          "PyObject_GC_UnTrack",
+          0.29
+        ],
+        [
+          "PyObject_GenericGetDict",
+          0.29
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:_instance_processor.<locals>._instance:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py",
+          1.58
+        ],
+        [
+          "py::jit:HasCacheKey._gen_cache_key:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/sql/traversals.py",
+          0.99
+        ],
+        [
+          "py::jit:_parse:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/_parser.py",
+          0.76
+        ],
+        [
+          "py::jit:DefaultExecutionContext._init_compiled:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/default.py",
+          0.71
+        ],
+        [
+          "py::jit:BaseRow.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/row.py",
+          0.68
+        ],
+        [
+          "py::jit:_instance_processor:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py",
+          0.34
+        ],
+        [
+          "py::jit:WeakInstanceDict.get:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/identity.py",
+          0.34
+        ],
+        [
+          "py::jit:instances.<locals>.chunks:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py",
+          0.29
+        ],
+        [
+          "py::jit:_emit_insert_statements:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/persistence.py",
+          0.29
+        ],
+        [
+          "py::jit:Preprocess.execute:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/unitofwork.py",
+          0.29
+        ],
+        [
+          "py::jit:Connection._execute_context:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/base.py",
+          0.24
+        ],
+        [
+          "py::jit:_sort_states:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/persistence.py",
+          0.21
+        ],
+        [
+          "py::jit:Session._flush:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/session.py",
+          0.18
+        ],
+        [
+          "py::jit:_collect_insert_commands:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/persistence.py",
+          0.18
+        ],
+        [
+          "py::jit:UOWTransaction._generate_actions:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/unitofwork.py",
+          0.18
+        ],
+        [
+          "py::jit:Mapper._memo:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/mapper.py",
+          0.16
+        ],
+        [
+          "py::trace:root:inspect_formatargspec:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/util/compat.py:27",
+          0.16
+        ],
+        [
+          "py::jit:Session.execute:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/session.py",
+          0.16
+        ],
+        [
+          "py::jit:AttributeImpl.get:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/attributes.py",
+          0.16
+        ],
+        [
+          "py::trace:root:sort_as_subsets:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/util/topological.py:26",
+          0.16
+        ],
+        [
+          "py::jit:_immutabledict_py_fallback.<locals>.immutabledict.merge_with:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/util/_collections.py.cold",
+          0.16
+        ],
+        [
+          "py::jit:Session._register_persistent:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/session.py",
+          0.13
+        ],
+        [
+          "py::jit:expect:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/sql/coercions.py",
+          0.13
+        ],
+        [
+          "py::jit:Connection._execute_clauseelement:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/base.py",
+          0.13
+        ],
+        [
+          "py::jit:SQLCompiler.construct_params:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/sql/compiler.py",
+          0.13
+        ]
+      ],
+      "jit_stats": {
+        "codes": 284,
+        "compiles": 305,
+        "words": 23562,
+        "handoffs": 1761819,
+        "hot_bytes": 1721581,
+        "cold_bytes": 1126382,
+        "memory_in_use": 2147224,
+        "dead": 0,
+        "exits": {
+          "miss": 48,
+          "diverted": 0,
+          "switch": 1467311,
+          "error": 8918,
+          "interpret": 689679,
+          "rejoin": 60749
+        },
+        "warmup": 16384
+      }
+    },
+    "mako": {
+      "samples": "2K",
+      "event_count": 9774682847,
+      "buckets": {
+        "jit_method": 0.36999999999999994,
+        "jit_trace": 20.48,
+        "attr_lookup": 0.5199999999999999,
+        "calls_frames": 7.8900000000000015,
+        "containers_ops": 54.22999999999998,
+        "alloc_rc_gc": 10.019999999999989,
+        "jit_compile": 3.14,
+        "other": 3.2700000000000014
+      },
+      "jit_total": 20.85,
+      "ir_tail_total": 0.7800000000000001,
+      "top_non_jit": [
+        [
+          "replace",
+          10.54
+        ],
+        [
+          "unicode_replace",
+          8.93
+        ],
+        [
+          "PyUnicode_Join",
+          4.92
+        ],
+        [
+          "_PyUnicode_JoinArray.part.0",
+          4.66
+        ],
+        [
+          "dequeiter_next_value",
+          2.89
+        ],
+        [
+          "deque_append",
+          2.89
+        ],
+        [
+          "_PyLong_ValueRepr",
+          2.85
+        ],
+        [
+          "_PyValue_Str",
+          2.59
+        ],
+        [
+          "_PyObject_MiMalloc",
+          2.46
+        ],
+        [
+          "_PyUnicode_FromASCII",
+          1.73
+        ],
+        [
+          "_PyRop_frame_Materialize",
+          1.73
+        ],
+        [
+          "mi_free_ex",
+          1.72
+        ],
+        [
+          "PyErr_CheckSignals",
+          1.47
+        ],
+        [
+          "PyThread_get_thread_ident",
+          1.3
+        ],
+        [
+          "list_extend_iter_lock_held",
+          1.3
+        ],
+        [
+          "unicode_dealloc",
+          1.25
+        ],
+        [
+          "_PyValue_IterNext",
+          1.17
+        ],
+        [
+          "PyUnicode_New.part.0",
+          1.16
+        ],
+        [
+          "list_dealloc",
+          1.04
+        ],
+        [
+          "_PyRunRemoteDebugger",
+          1.03
+        ],
+        [
+          "0x0000000000197a70 [libc.so.6]",
+          1.0
+        ],
+        [
+          "_PyObject_ValueStr",
+          1.0
+        ],
+        [
+          "0x0000000000197a86 [libc.so.6]",
+          0.87
+        ],
+        [
+          "deque_clear.part.0",
+          0.78
+        ],
+        [
+          "PyList_GetValue",
+          0.6
+        ],
+        [
+          "_Py_Dealloc",
+          0.55
+        ],
+        [
+          "sre_search",
+          0.52
+        ],
+        [
+          "_PyRop_RetireFixed",
+          0.52
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.45
+        ],
+        [
+          "0x00000000001979b4 [libc.so.6]",
+          0.43
+        ],
+        [
+          "_PyErr_CheckSignalsTstate",
+          0.43
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.42
+        ],
+        [
+          "0x0000000000197a8d [libc.so.6]",
+          0.39
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.35
+        ],
+        [
+          "0x0000000000197a99 [libc.so.6]",
+          0.35
+        ],
+        [
+          "0x0000000000197a73 [libc.so.6]",
+          0.35
+        ],
+        [
+          "0x00000000001979bb [libc.so.6]",
+          0.34
+        ],
+        [
+          "_PyRop_CallStr1",
+          0.3
+        ],
+        [
+          "_PyCfg_LowerCode",
+          0.27
+        ],
+        [
+          "0x0000000000197aa6 [libc.so.6]",
+          0.26
+        ],
+        [
+          "0x0000000000197a9f [libc.so.6]",
+          0.26
+        ],
+        [
+          "0x0000000000197ab0 [libc.so.6]",
+          0.26
+        ],
+        [
+          "0x0000000000197a92 [libc.so.6]",
+          0.22
+        ],
+        [
+          "pthread_self [libc.so.6]",
+          0.22
+        ],
+        [
+          "_Py_IsMainThread",
+          0.22
+        ],
+        [
+          "0x0000000000197a82 [libc.so.6]",
+          0.22
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.21
+        ],
+        [
+          "_PyIR_Assemble",
+          0.2
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          0.19
+        ],
+        [
+          "_PyRegCfg_OpSlots",
+          0.19
+        ],
+        [
+          "0x0000000000197aac [libc.so.6]",
+          0.17
+        ],
+        [
+          "0x0000000000197a7d [libc.so.6]",
+          0.17
+        ],
+        [
+          "_Py_NewReference",
+          0.17
+        ],
+        [
+          "_PyTraceAlloc_Allocate",
+          0.17
+        ],
+        [
+          "gc_collect_main",
+          0.16
+        ],
+        [
+          "visit_reachable",
+          0.16
+        ],
+        [
+          "_PyRegCfg_Translate",
+          0.15
+        ],
+        [
+          "_PyValue_CallRepr",
+          0.13
+        ],
+        [
+          "0x0000000000197a94 [libc.so.6]",
+          0.13
+        ],
+        [
+          "PyMem_Malloc",
+          0.13
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::trace:root:render_render_table:base_mako:20",
+          15.17
+        ],
+        [
+          "py::trace:root:render_body:page_mako:61",
+          5.18
+        ],
+        [
+          "py::jit:_compile:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/__init__.py",
+          0.09
+        ],
+        [
+          "py::trace:side:render_render_table:base_mako:20",
+          0.09
+        ],
+        [
+          "py::jit:CallerStack._pop_frame:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/mako/runtime.py",
+          0.04
+        ],
+        [
+          "py::jit:quote_plus:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/urllib/parse.py",
+          0.04
+        ],
+        [
+          "py::jit:render_img:base_mako",
+          0.04
+        ],
+        [
+          "py::trace:side:render_render_table:base_mako:20.cold",
+          0.04
+        ],
+        [
+          "py::jit:quote:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/urllib/parse.py",
+          0.04
+        ],
+        [
+          "py::jit:sub:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/__init__.py",
+          0.04
+        ],
+        [
+          "py::jit:_walk:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/_optimizer.py",
+          0.04
+        ],
+        [
+          "py::jit:_path_join:<frozen importlib._bootstrap_external>",
+          0.04
+        ]
+      ],
+      "jit_stats": {
+        "codes": 33,
+        "compiles": 40,
+        "words": 6186,
+        "handoffs": 29800,
+        "hot_bytes": 429844,
+        "cold_bytes": 265016,
+        "memory_in_use": 504146,
+        "dead": 0,
+        "exits": {
+          "miss": 1,
+          "diverted": 0,
+          "switch": 29190,
+          "error": 245,
+          "interpret": 1280,
+          "rejoin": 773
+        },
+        "warmup": 1024
+      }
+    },
+    "django_template": {
+      "samples": "3K",
+      "event_count": 13428749385,
+      "buckets": {
+        "jit_method": 27.040000000000024,
+        "jit_trace": 0.03,
+        "attr_lookup": 4.78,
+        "calls_frames": 20.25000000000001,
+        "containers_ops": 18.850000000000037,
+        "alloc_rc_gc": 16.84000000000003,
+        "jit_compile": 3.829999999999998,
+        "other": 8.240000000000002
+      },
+      "jit_total": 27.070000000000025,
+      "ir_tail_total": 3.219999999999996,
+      "top_non_jit": [
+        [
+          "mi_heap_malloc",
+          2.17
+        ],
+        [
+          "call_bind_tuple",
+          1.52
+        ],
+        [
+          "mi_free_ex",
+          1.45
+        ],
+        [
+          "call_bind_simple",
+          1.45
+        ],
+        [
+          "_Py_Dealloc",
+          1.36
+        ],
+        [
+          "generic_getattr_value",
+          1.26
+        ],
+        [
+          "generic_getattr_value_slow",
+          1.24
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          1.09
+        ],
+        [
+          "rop_push_python_ex",
+          1.07
+        ],
+        [
+          "insertdict",
+          1.02
+        ],
+        [
+          "_PyRop_DictAssignSlot",
+          1.01
+        ],
+        [
+          "_PyRop_PushPolyExact",
+          1.01
+        ],
+        [
+          "_PyRop_CallNative",
+          1.0
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.92
+        ],
+        [
+          "unicode_replace",
+          0.91
+        ],
+        [
+          "ir_tail_Out_ForIter_Gen_entry",
+          0.88
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          0.88
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.85
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.79
+        ],
+        [
+          "_PyRop_frame_InitImage",
+          0.76
+        ],
+        [
+          "_PyValue_Str",
+          0.76
+        ],
+        [
+          "tuple_dealloc",
+          0.75
+        ],
+        [
+          "_PyObject_GC_New",
+          0.73
+        ],
+        [
+          "py_dealloc_gc",
+          0.72
+        ],
+        [
+          "replace",
+          0.69
+        ],
+        [
+          "dict_dealloc",
+          0.69
+        ],
+        [
+          "list_iteritem",
+          0.6
+        ],
+        [
+          "_PyValue_GetOptionalAttr",
+          0.54
+        ],
+        [
+          "_PyRop_PythonTargetHeld",
+          0.54
+        ],
+        [
+          "dict_merge",
+          0.54
+        ],
+        [
+          "call_bind_general",
+          0.51
+        ],
+        [
+          "list_extend_lock_held",
+          0.5
+        ],
+        [
+          "tuple_alloc",
+          0.5
+        ],
+        [
+          "type_call_value",
+          0.47
+        ],
+        [
+          "_PyRop_RetireFixed",
+          0.47
+        ],
+        [
+          "_PyUnicode_JoinArray.part.0",
+          0.47
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.46
+        ],
+        [
+          "_Py_dict_lookup",
+          0.45
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.44
+        ],
+        [
+          "_PyDict_LoadBuiltinsFromGlobals",
+          0.44
+        ],
+        [
+          "_PyRop_SlotStep",
+          0.44
+        ],
+        [
+          "tuple_iter",
+          0.44
+        ],
+        [
+          "call_release_small",
+          0.44
+        ],
+        [
+          "_PyIR_Assemble",
+          0.42
+        ],
+        [
+          "PyObject_GC_Del",
+          0.41
+        ],
+        [
+          "ir_tail_gen_return",
+          0.41
+        ],
+        [
+          "_PyType_AllocNoTrack",
+          0.4
+        ],
+        [
+          "list_dealloc",
+          0.4
+        ],
+        [
+          "_mi_malloc_generic",
+          0.4
+        ],
+        [
+          "_PyRop_IterByIndex",
+          0.38
+        ],
+        [
+          "builtin_hasattr",
+          0.38
+        ],
+        [
+          "_PyRop_HoldKwargs",
+          0.38
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.37
+        ],
+        [
+          "_PyRop_PushPythonEx",
+          0.35
+        ],
+        [
+          "_PyRop_CellGet",
+          0.35
+        ],
+        [
+          "PyList_New",
+          0.35
+        ],
+        [
+          "_PyRop_PythonTarget",
+          0.35
+        ],
+        [
+          "_PyTuple_FromValueArray.part.0",
+          0.34
+        ],
+        [
+          "_PyGC_VisitDecref",
+          0.34
+        ],
+        [
+          "PyMem_Calloc",
+          0.32
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:_optimize_charset_segment:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/_optimizer.py",
+          4.14
+        ],
+        [
+          "py::jit:FilterExpression.resolve:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          3.35
+        ],
+        [
+          "py::jit:escape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/html/__init__.py",
+          2.55
+        ],
+        [
+          "py::jit:keep_lazy.<locals>.decorator.<locals>.wrapper:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/functional.py",
+          2.15
+        ],
+        [
+          "py::jit:conditional_escape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/html.py",
+          1.89
+        ],
+        [
+          "py::jit:render_value_in_context:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          1.38
+        ],
+        [
+          "py::jit:escape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/html.py",
+          1.29
+        ],
+        [
+          "py::jit:stringfilter.<locals>._dec:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaultfilters.py",
+          1.14
+        ],
+        [
+          "py::jit:VariableNode.render:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          1.14
+        ],
+        [
+          "py::jit:Variable._resolve_lookup:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          1.07
+        ],
+        [
+          "py::jit:BaseContext.__getitem__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/context.py",
+          0.85
+        ],
+        [
+          "py::jit:Node.render_annotated:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          0.76
+        ],
+        [
+          "py::jit:escape_filter:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaultfilters.py",
+          0.76
+        ],
+        [
+          "py::jit:keep_lazy.<locals>.decorator.<locals>.wrapper.<locals>.<genexpr>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/functional.py",
+          0.73
+        ],
+        [
+          "py::jit:Variable.resolve:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          0.69
+        ],
+        [
+          "py::jit:template_localtime:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/timezone.py",
+          0.63
+        ],
+        [
+          "py::jit:localize:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/formats.py",
+          0.5
+        ],
+        [
+          "py::jit:BaseContext.__setitem__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/context.py",
+          0.44
+        ],
+        [
+          "py::jit:TextNode.render_annotated:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          0.41
+        ],
+        [
+          "py::jit:keep_lazy.<locals>.decorator.<locals>.wrapper.<locals>.<genexpr>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/functional.py.cold",
+          0.22
+        ],
+        [
+          "py::jit:SafeData.__html__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/safestring.py",
+          0.19
+        ],
+        [
+          "0x000056ef32800759",
+          0.06
+        ],
+        [
+          "0x000056ef328003a7",
+          0.06
+        ],
+        [
+          "py::jit:keep_lazy.<locals>.decorator.<locals>.wrapper:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/functional.py.cold",
+          0.06
+        ],
+        [
+          "0x000056ef32800862",
+          0.03
+        ]
+      ],
+      "jit_stats": {
+        "codes": 70,
+        "compiles": 79,
+        "words": 8520,
+        "handoffs": 1440771,
+        "hot_bytes": 571159,
+        "cold_bytes": 372768,
+        "memory_in_use": 650160,
+        "dead": 0,
+        "exits": {
+          "miss": 4,
+          "diverted": 0,
+          "switch": 742300,
+          "error": 574,
+          "interpret": 2842030,
+          "rejoin": 13220
+        },
+        "warmup": 1024
+      }
+    },
+    "dulwich_log": {
+      "samples": "2K",
+      "event_count": 9405891716,
+      "buckets": {
+        "jit_method": 22.98999999999997,
+        "jit_trace": 0.08,
+        "attr_lookup": 3.310000000000001,
+        "calls_frames": 14.649999999999958,
+        "containers_ops": 30.80999999999977,
+        "alloc_rc_gc": 15.03999999999998,
+        "jit_compile": 3.1000000000000005,
+        "other": 9.259999999999978
+      },
+      "jit_total": 23.06999999999997,
+      "ir_tail_total": 5.5100000000000025,
+      "top_non_jit": [
+        [
+          "_PyObject_MiMalloc",
+          2.19
+        ],
+        [
+          "inflate [libz.so.1.3.1]",
+          1.93
+        ],
+        [
+          "mi_free_ex",
+          1.74
+        ],
+        [
+          "0x0000000000004a2d [libz.so.1.3.1]",
+          1.15
+        ],
+        [
+          "_Py_Dealloc",
+          1.03
+        ],
+        [
+          "mi_heap_malloc",
+          0.91
+        ],
+        [
+          "tuple_dealloc",
+          0.7
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.59
+        ],
+        [
+          "call_bind_simple",
+          0.58
+        ],
+        [
+          "ir_tail_Return_Empty",
+          0.57
+        ],
+        [
+          "0x0000000000004ec4 [libz.so.1.3.1]",
+          0.54
+        ],
+        [
+          "0x00000000000035ec [libz.so.1.3.1]",
+          0.54
+        ],
+        [
+          "_PyEval_ProcessError",
+          0.53
+        ],
+        [
+          "py_dealloc_gc",
+          0.53
+        ],
+        [
+          "call_bind_general",
+          0.5
+        ],
+        [
+          "list_dealloc",
+          0.46
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          0.45
+        ],
+        [
+          "_PyRop_RetireFixed",
+          0.45
+        ],
+        [
+          "_PyValue_GetMethod",
+          0.45
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.44
+        ],
+        [
+          "_io_FileIO___init___value",
+          0.41
+        ],
+        [
+          "mi_find_page",
+          0.41
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.41
+        ],
+        [
+          "_PySlice_FromValues",
+          0.41
+        ],
+        [
+          "_io_open",
+          0.41
+        ],
+        [
+          "_PyFrame_ClearExceptCode",
+          0.41
+        ],
+        [
+          "generic_getattr_value_slow",
+          0.41
+        ],
+        [
+          "_PyIR_Assemble",
+          0.38
+        ],
+        [
+          "_PyGC_VisitDecref",
+          0.38
+        ],
+        [
+          "_PyRop_TupleTrack",
+          0.37
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.37
+        ],
+        [
+          "_PyRop_PushInit",
+          0.37
+        ],
+        [
+          "adler32_z [libz.so.1.3.1]",
+          0.37
+        ],
+        [
+          "_PyRop_CallNative",
+          0.37
+        ],
+        [
+          "_PyValue_Index",
+          0.33
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.33
+        ],
+        [
+          "PyUnicode_FromWideChar",
+          0.33
+        ],
+        [
+          "_PyAttr_FrameReady",
+          0.33
+        ],
+        [
+          "bytes_subscript_value",
+          0.33
+        ],
+        [
+          "_PyAttr_PushProperty",
+          0.33
+        ],
+        [
+          "PyLong_FromString",
+          0.33
+        ],
+        [
+          "0x0000000000004ece [libz.so.1.3.1]",
+          0.33
+        ],
+        [
+          "_PyType_AllocNoTrack",
+          0.33
+        ],
+        [
+          "PyType_IsSubtype",
+          0.33
+        ],
+        [
+          "_Py_dict_lookup",
+          0.33
+        ],
+        [
+          "_PyRop_BinarySlice",
+          0.29
+        ],
+        [
+          "ir_tail_CallKw_Plan",
+          0.29
+        ],
+        [
+          "PyUnstable_InterpreterFrame_GetLasti",
+          0.29
+        ],
+        [
+          "_PyTuple_FromValueArray.part.0",
+          0.29
+        ],
+        [
+          "0x00000000001979e2 [libc.so.6]",
+          0.29
+        ],
+        [
+          "OSError_new",
+          0.29
+        ],
+        [
+          "PyUnicode_Decode",
+          0.29
+        ],
+        [
+          "_PyValue_Long",
+          0.29
+        ],
+        [
+          "0x0000000000005076 [libz.so.1.3.1]",
+          0.29
+        ],
+        [
+          "set_add_entry_takeref",
+          0.29
+        ],
+        [
+          "ir_tail_Call_DescriptorFast_TT",
+          0.29
+        ],
+        [
+          "do_richcompare",
+          0.29
+        ],
+        [
+          "binascii_a2b_hex_impl.isra.0 [binascii.boilvalrc3-316-x86_64-linux-gnu.so]",
+          0.29
+        ],
+        [
+          "bytes_richcompare",
+          0.29
+        ],
+        [
+          "_PyMem_MiCalloc",
+          0.28
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:ShaFile.id:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          1.15
+        ],
+        [
+          "py::jit:_CommitTimeQueue.next:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          1.11
+        ],
+        [
+          "py::jit:parse_timezone:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          0.99
+        ],
+        [
+          "py::jit:_parse:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/_parser.py",
+          0.91
+        ],
+        [
+          "py::jit:parse_time_entry:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          0.87
+        ],
+        [
+          "py::jit:Repo.get_named_file:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/repo.py",
+          0.82
+        ],
+        [
+          "py::jit:parse_commit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          0.78
+        ],
+        [
+          "py::jit:_CommitTimeQueue._push:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          0.74
+        ],
+        [
+          "py::jit:PackBasedObjectStore.get_raw:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/object_store.py",
+          0.74
+        ],
+        [
+          "py::jit:Pack.get_raw:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          0.7
+        ],
+        [
+          "py::jit:PackData.get_object_at:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          0.7
+        ],
+        [
+          "py::jit:ShaFile.from_raw_string:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          0.66
+        ],
+        [
+          "py::jit:Commit._deserialize:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          0.62
+        ],
+        [
+          "py::jit:Walker._next:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          0.62
+        ],
+        [
+          "py::jit:read_zlib_chunks:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          0.58
+        ],
+        [
+          "py::jit:ParentsProvider.get_parents:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/repo.py",
+          0.54
+        ],
+        [
+          "py::jit:take_msb_bytes:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          0.5
+        ],
+        [
+          "py::jit:PackIndex2._unpack_name:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          0.49
+        ],
+        [
+          "py::jit:BaseRepo.get_walker.<locals>.<lambda>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/repo.py",
+          0.49
+        ],
+        [
+          "py::jit:Walker._should_return:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          0.49
+        ],
+        [
+          "py::jit:FilePackIndex._object_index:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          0.45
+        ],
+        [
+          "py::jit:BaseRepo.get_shallow:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/repo.py",
+          0.41
+        ],
+        [
+          "py::jit:join:<frozen posixpath>",
+          0.41
+        ],
+        [
+          "py::jit:BaseRepo.get_parents:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/repo.py",
+          0.37
+        ],
+        [
+          "py::jit:PackBasedObjectStore._iter_cached_packs:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/object_store.py",
+          0.33
+        ]
+      ],
+      "jit_stats": {
+        "codes": 62,
+        "compiles": 66,
+        "words": 4594,
+        "handoffs": 988776,
+        "hot_bytes": 322847,
+        "cold_bytes": 188488,
+        "memory_in_use": 437870,
+        "dead": 0,
+        "exits": {
+          "miss": 1,
+          "diverted": 0,
+          "switch": 341905,
+          "error": 159251,
+          "interpret": 1306834,
+          "rejoin": 432446
+        },
+        "warmup": 1024
+      }
+    },
+    "tomli_loads": {
+      "samples": "5K",
+      "event_count": 22011478095,
+      "buckets": {
+        "jit_method": 24.199999999999974,
+        "jit_trace": 4.989999999999999,
+        "attr_lookup": 2.0300000000000002,
+        "calls_frames": 9.479999999999999,
+        "containers_ops": 39.64000000000009,
+        "alloc_rc_gc": 13.079999999999997,
+        "jit_compile": 1.8000000000000005,
+        "other": 5.239999999999985
+      },
+      "jit_total": 29.189999999999973,
+      "ir_tail_total": 1.4000000000000004,
+      "top_non_jit": [
+        [
+          "set_lookkey",
+          5.76
+        ],
+        [
+          "_PySet_Contains",
+          3.03
+        ],
+        [
+          "_PyRop_UnicodeAsciiChar",
+          3.03
+        ],
+        [
+          "_PyRop_EqualStrings",
+          2.73
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          2.57
+        ],
+        [
+          "_PyValue_Hash",
+          2.08
+        ],
+        [
+          "_PyDict_TryGetFastBorrow",
+          1.68
+        ],
+        [
+          "tuple_dealloc",
+          1.38
+        ],
+        [
+          "_PyThreadState_PushFrameUnchecked",
+          1.37
+        ],
+        [
+          "_PyDict_ContainsValue",
+          1.22
+        ],
+        [
+          "_PyUnicode_FromUCS4.part.0",
+          1.12
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          1.05
+        ],
+        [
+          "_PyRop_TupleTrack",
+          1.05
+        ],
+        [
+          "mi_free_ex",
+          0.92
+        ],
+        [
+          "_PyRop_RetireFixed",
+          0.92
+        ],
+        [
+          "generic_getattr_value",
+          0.84
+        ],
+        [
+          "call_bind_general",
+          0.83
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.83
+        ],
+        [
+          "sre_ucs4_match",
+          0.81
+        ],
+        [
+          "siphash13",
+          0.81
+        ],
+        [
+          "mi_heap_malloc",
+          0.77
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          0.77
+        ],
+        [
+          "_Py_Dealloc",
+          0.75
+        ],
+        [
+          "_PyRop_StrInBounds",
+          0.73
+        ],
+        [
+          "py_dealloc_gc",
+          0.66
+        ],
+        [
+          "_PyRop_BinarySlice",
+          0.6
+        ],
+        [
+          "replace",
+          0.59
+        ],
+        [
+          "PyObject_GC_Del",
+          0.57
+        ],
+        [
+          "_PyRop_DictSubscriptSlot",
+          0.56
+        ],
+        [
+          "unicode_hash",
+          0.56
+        ],
+        [
+          "func_clear",
+          0.56
+        ],
+        [
+          "0x00000000001975f3 [libc.so.6]",
+          0.55
+        ],
+        [
+          "ir_tail_gen_return",
+          0.55
+        ],
+        [
+          "_PyObject_GC_New",
+          0.53
+        ],
+        [
+          "call_bind_simple",
+          0.49
+        ],
+        [
+          "insertdict",
+          0.49
+        ],
+        [
+          "PySlice_AdjustIndices",
+          0.47
+        ],
+        [
+          "dictkeys_decref.part.0.constprop.0",
+          0.45
+        ],
+        [
+          "_PyRop_SetContains",
+          0.45
+        ],
+        [
+          "_PyEval_value_subscript",
+          0.45
+        ],
+        [
+          "PyFunction_NewWithQualName",
+          0.43
+        ],
+        [
+          "0xfffffffface3574e [[unknown]]",
+          0.42
+        ],
+        [
+          "range_vectorcall",
+          0.4
+        ],
+        [
+          "_PyRop_ExactAnySet",
+          0.4
+        ],
+        [
+          "generic_getattr_value_slow",
+          0.38
+        ],
+        [
+          "PyCell_NewValue",
+          0.36
+        ],
+        [
+          "_PyGen_NewCall",
+          0.36
+        ],
+        [
+          "PyUnicode_Substring",
+          0.36
+        ],
+        [
+          "gen_dealloc",
+          0.34
+        ],
+        [
+          "_PyEval_call_bind_kwdefaults",
+          0.32
+        ],
+        [
+          "_PyRop_ExactAnyDict",
+          0.32
+        ],
+        [
+          "ir_tail_Out_ForIter_Gen_entry",
+          0.3
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.3
+        ],
+        [
+          "_PyEval_JitInterpret",
+          0.3
+        ],
+        [
+          "_PyJit_DeallocAndDrain",
+          0.3
+        ],
+        [
+          "_PyGC_VisitDecref",
+          0.3
+        ],
+        [
+          "tuple_alloc",
+          0.3
+        ],
+        [
+          "mi_find_page",
+          0.28
+        ],
+        [
+          "PyTuple_GetValue",
+          0.28
+        ],
+        [
+          "unicode_decode_utf8_impl",
+          0.27
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:loads:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          4.22
+        ],
+        [
+          "py::trace:root:parse_basic_str:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py:10",
+          3.46
+        ],
+        [
+          "py::jit:key_value_rule:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          2.99
+        ],
+        [
+          "py::jit:Flags.is_:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          2.6
+        ],
+        [
+          "py::jit:NestedDict.get_or_create_nest:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          2.35
+        ],
+        [
+          "py::jit:parse_value:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          1.71
+        ],
+        [
+          "py::jit:parse_key_value_pair:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          1.61
+        ],
+        [
+          "py::jit:parse_key:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          1.47
+        ],
+        [
+          "py::trace:root:NestedDict.get_or_create_nest:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py:4",
+          1.43
+        ],
+        [
+          "py::jit:skip_chars:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          1.09
+        ],
+        [
+          "py::jit:parse_basic_str:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          1.07
+        ],
+        [
+          "py::jit:parse_array:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          0.9199999999999999
+        ],
+        [
+          "py::jit:_parse:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/_parser.py.cold",
+          0.6
+        ],
+        [
+          "py::jit:Flags.set:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          0.34
+        ],
+        [
+          "py::jit:key_value_rule:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py.cold",
+          0.28
+        ],
+        [
+          "py::jit:parse_one_line_basic_str:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          0.26
+        ],
+        [
+          "0x000057d9378003a7",
+          0.22
+        ],
+        [
+          "0x000057d93780039c",
+          0.19
+        ],
+        [
+          "py::jit:match_to_number:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_re.py",
+          0.19
+        ],
+        [
+          "py::jit:key_value_rule.<locals>.<genexpr>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          0.17
+        ],
+        [
+          "py::jit:create_dict_rule:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          0.17
+        ],
+        [
+          "0x000057d9378003a3",
+          0.11
+        ],
+        [
+          "0x000057d9577f1e8b",
+          0.11
+        ],
+        [
+          "py::jit:create_list_rule:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          0.09
+        ],
+        [
+          "py::trace:root:loads:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py:19",
+          0.08
+        ]
+      ],
+      "jit_stats": {
+        "codes": 29,
+        "compiles": 37,
+        "words": 4128,
+        "handoffs": 1306626,
+        "hot_bytes": 251574,
+        "cold_bytes": 147320,
+        "memory_in_use": 298368,
+        "dead": 0,
+        "exits": {
+          "miss": 3,
+          "diverted": 0,
+          "switch": 39964,
+          "error": 82,
+          "interpret": 2585124,
+          "rejoin": 53919
+        },
+        "warmup": 1024
+      }
+    },
+    "sympy_expand": {
+      "samples": "5K",
+      "event_count": 20548381667,
+      "buckets": {
+        "jit_method": 15.609999999999978,
+        "jit_trace": 1.58,
+        "attr_lookup": 12.079999999999991,
+        "calls_frames": 18.409999999999954,
+        "containers_ops": 21.6099999999999,
+        "alloc_rc_gc": 14.63999999999999,
+        "jit_compile": 4.74999999999999,
+        "other": 11.239999999999945
+      },
+      "jit_total": 17.189999999999976,
+      "ir_tail_total": 3.59,
+      "top_non_jit": [
+        [
+          "unicodekeys_lookup_unicode",
+          1.87
+        ],
+        [
+          "tuple_dealloc",
+          1.8
+        ],
+        [
+          "_Py_type_getattro_impl",
+          1.77
+        ],
+        [
+          "_PyEval_VectorValue",
+          1.54
+        ],
+        [
+          "generic_getattr_value_slow",
+          1.54
+        ],
+        [
+          "generic_getattr_value",
+          1.34
+        ],
+        [
+          "ir_tail_start_frame",
+          1.25
+        ],
+        [
+          "call_bind_dict_destinations",
+          1.24
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          1.22
+        ],
+        [
+          "_Py_dict_lookup",
+          1.14
+        ],
+        [
+          "insertdict",
+          1.1
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.98
+        ],
+        [
+          "call_bind_tuple",
+          0.97
+        ],
+        [
+          "_PyType_TryLookupValueNoAlloc",
+          0.95
+        ],
+        [
+          "mi_free_ex",
+          0.91
+        ],
+        [
+          "_Py_Dealloc",
+          0.89
+        ],
+        [
+          "_PyRop_RetireFixed",
+          0.86
+        ],
+        [
+          "mi_heap_malloc",
+          0.83
+        ],
+        [
+          "dictkeys_decref.part.0.constprop.0",
+          0.82
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.82
+        ],
+        [
+          "_PyEval_EvalFrameLoop",
+          0.8
+        ],
+        [
+          "_PyDict_NextBorrowed",
+          0.72
+        ],
+        [
+          "dict_lookup_general",
+          0.72
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.72
+        ],
+        [
+          "_PyRop_CallNative",
+          0.71
+        ],
+        [
+          "py_dealloc_gc",
+          0.65
+        ],
+        [
+          "type_call_value",
+          0.64
+        ],
+        [
+          "_PyDict_FromValueItems",
+          0.62
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.6
+        ],
+        [
+          "tuple_alloc",
+          0.58
+        ],
+        [
+          "_PyValue_Call",
+          0.58
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.55
+        ],
+        [
+          "eval_frame_push_and_init_code",
+          0.53
+        ],
+        [
+          "new_dict.constprop.0",
+          0.51
+        ],
+        [
+          "_PyDict_GetValue",
+          0.51
+        ],
+        [
+          "_PyRop_TupleTrack",
+          0.51
+        ],
+        [
+          "dict_merge",
+          0.5
+        ],
+        [
+          "_PyBindPlan_Init",
+          0.47
+        ],
+        [
+          "rop_push_python_ex",
+          0.45
+        ],
+        [
+          "maybe_call_special_value",
+          0.45
+        ],
+        [
+          "_PyAttr_FrameTargetPossible",
+          0.45
+        ],
+        [
+          "_PyIR_Assemble",
+          0.44
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.42
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          0.4
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.4
+        ],
+        [
+          "bounded_lru_cache_wrapper",
+          0.39
+        ],
+        [
+          "_PyObject_GC_New",
+          0.37
+        ],
+        [
+          "dict_getitemref_owned",
+          0.37
+        ],
+        [
+          "_Py_dict_lookup_threadsafe_value",
+          0.37
+        ],
+        [
+          "lru_cache_make_key",
+          0.37
+        ],
+        [
+          "_PyTuple_FromValueArray.part.0",
+          0.37
+        ],
+        [
+          "property_descr_get_value",
+          0.37
+        ],
+        [
+          "PyType_IsSubtype",
+          0.37
+        ],
+        [
+          "find_name_in_mro",
+          0.37
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.37
+        ],
+        [
+          "binary_op1.isra.0",
+          0.37
+        ],
+        [
+          "_PyRop_OpenIter",
+          0.35
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          0.34
+        ],
+        [
+          "_PyValue_GetOptionalAttr",
+          0.34
+        ],
+        [
+          "_PyRop_MergeKeywords",
+          0.33
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:Mul.flatten:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py",
+          4.37
+        ],
+        [
+          "py::jit:Mul.flatten.<locals>._gather:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py",
+          1.85
+        ],
+        [
+          "py::jit:FactKB.deduce_all_facts:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/facts.py",
+          0.8400000000000001
+        ],
+        [
+          "py::trace:root:expr_from_dict:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/polys/polyutils.py:8",
+          0.74
+        ],
+        [
+          "py::jit:AssocOp.__new__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/operations.py",
+          0.68
+        ],
+        [
+          "py::jit:ModuleSpec.parent:<frozen importlib._bootstrap>",
+          0.6799999999999999
+        ],
+        [
+          "py::jit:_toposort:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/multipledispatch/utils.py",
+          0.6
+        ],
+        [
+          "py::jit:sympify:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/sympify.py",
+          0.5900000000000001
+        ],
+        [
+          "py::jit:Basic._exec_constructor_postprocessors:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          0.55
+        ],
+        [
+          "py::jit:Basic.compare:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          0.53
+        ],
+        [
+          "py::trace:root:_handle_fromlist:<frozen importlib._bootstrap>:3",
+          0.37
+        ],
+        [
+          "py::jit:Mul.flatten:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py.cold",
+          0.35000000000000003
+        ],
+        [
+          "py::jit:Float.__new__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/numbers.py",
+          0.27
+        ],
+        [
+          "py::jit:fraction:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/simplify/radsimp.py",
+          0.25
+        ],
+        [
+          "py::trace:root:expr_from_dict:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/polys/polyutils.py:8.cold",
+          0.25
+        ],
+        [
+          "py::jit:Integer.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/numbers.py",
+          0.23
+        ],
+        [
+          "py::jit:AssocOp.__new__.<locals>.<genexpr>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/operations.py",
+          0.21
+        ],
+        [
+          "py::jit:Basic.__eq__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          0.16
+        ],
+        [
+          "py::jit:_mulsort:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py",
+          0.16
+        ],
+        [
+          "py::jit:_handle_fromlist:<frozen importlib._bootstrap>",
+          0.14
+        ],
+        [
+          "py::jit:Expr.__truediv__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/expr.py",
+          0.14
+        ],
+        [
+          "py::jit:Infinity.__eq__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/numbers.py",
+          0.14
+        ],
+        [
+          "py::trace:root:fraction:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/simplify/radsimp.py:13",
+          0.12
+        ],
+        [
+          "py::jit:getmro:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/inspect.py",
+          0.12
+        ],
+        [
+          "py::jit:Mul.flatten.<locals>._gather:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py.cold",
+          0.12
+        ]
+      ],
+      "jit_stats": {
+        "codes": 131,
+        "compiles": 157,
+        "words": 16943,
+        "handoffs": 4853526,
+        "hot_bytes": 1026847,
+        "cold_bytes": 734432,
+        "memory_in_use": 1231398,
+        "dead": 0,
+        "exits": {
+          "miss": 72267,
+          "diverted": 0,
+          "switch": 4728281,
+          "error": 3306,
+          "interpret": 1169398,
+          "rejoin": 227098
+        },
+        "warmup": 1024
+      }
+    },
+    "docutils": {
+      "samples": "11K",
+      "event_count": 46766702126,
+      "buckets": {
+        "jit_method": 12.249999999999943,
+        "jit_trace": 0.7000000000000003,
+        "attr_lookup": 13.679999999999987,
+        "calls_frames": 15.379999999999953,
+        "containers_ops": 28.4500000000002,
+        "alloc_rc_gc": 20.210000000000022,
+        "jit_compile": 3.6599999999999895,
+        "other": 6.799999999999962
+      },
+      "jit_total": 12.949999999999944,
+      "ir_tail_total": 8.309999999999981,
+      "top_non_jit": [
+        [
+          "sre_ucs1_match",
+          7.05
+        ],
+        [
+          "generic_getattr_value",
+          3.54
+        ],
+        [
+          "gc_collect_main",
+          3.13
+        ],
+        [
+          "mi_heap_malloc",
+          1.37
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          1.33
+        ],
+        [
+          "_PyGC_VisitDecref",
+          1.21
+        ],
+        [
+          "_PyValue_GetMethod",
+          1.15
+        ],
+        [
+          "_PyObject_GenericSetAttrWithDictValue",
+          1.12
+        ],
+        [
+          "list_dealloc",
+          1.09
+        ],
+        [
+          "mi_free_ex",
+          1.08
+        ],
+        [
+          "generic_getattr_value_slow",
+          1.07
+        ],
+        [
+          "_PyValue_GetAttr",
+          1.07
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.94
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.91
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.83
+        ],
+        [
+          "0x0000000000197af5 [libc.so.6]",
+          0.78
+        ],
+        [
+          "ir_tail_ForIter_Generic",
+          0.78
+        ],
+        [
+          "tuple_dealloc",
+          0.78
+        ],
+        [
+          "ir_tail_Return_Empty",
+          0.76
+        ],
+        [
+          "visit_reachable",
+          0.73
+        ],
+        [
+          "ir_tail_Call_Exact",
+          0.7
+        ],
+        [
+          "gc_collect_main.cold",
+          0.69
+        ],
+        [
+          "_Py_Dealloc",
+          0.64
+        ],
+        [
+          "call_bind_simple",
+          0.64
+        ],
+        [
+          "list_traverse",
+          0.62
+        ],
+        [
+          "_Py_type_getattro_impl",
+          0.59
+        ],
+        [
+          "call_bind_general",
+          0.57
+        ],
+        [
+          "_PyType_TryLookupValueNoAlloc",
+          0.56
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          0.56
+        ],
+        [
+          "_PyUnicode_FormatValue",
+          0.54
+        ],
+        [
+          "_Py_dict_lookup",
+          0.52
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.51
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.47
+        ],
+        [
+          "PyList_New",
+          0.45
+        ],
+        [
+          "list_slice_lock_held",
+          0.45
+        ],
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          0.44
+        ],
+        [
+          "dict_traverse",
+          0.44
+        ],
+        [
+          "dict_lookup_general",
+          0.43
+        ],
+        [
+          "_PyDict_GetValue",
+          0.43
+        ],
+        [
+          "_PyUnicode_JoinArray.part.0",
+          0.42
+        ],
+        [
+          "PyList_AsTuple",
+          0.41
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.4
+        ],
+        [
+          "list_iteritem",
+          0.38
+        ],
+        [
+          "insertdict",
+          0.37
+        ],
+        [
+          "sre_search",
+          0.37
+        ],
+        [
+          "py_dealloc_gc",
+          0.37
+        ],
+        [
+          "_PyObject_GC_New",
+          0.37
+        ],
+        [
+          "dictkeys_decref.part.0.constprop.0",
+          0.36
+        ],
+        [
+          "_PyRop_CallNative",
+          0.36
+        ],
+        [
+          "sre_ucs1_count",
+          0.34
+        ],
+        [
+          "_PyTraceAlloc_Allocate",
+          0.33
+        ],
+        [
+          "_PyMethod_NewValue",
+          0.33
+        ],
+        [
+          "_copy_characters.constprop.0.isra.0",
+          0.33
+        ],
+        [
+          "ir_tail_GetMethod_Generic",
+          0.32
+        ],
+        [
+          "_PyUnicode_TranslateCharmap",
+          0.32
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          0.32
+        ],
+        [
+          "_PyRop_ForIterStep",
+          0.31
+        ],
+        [
+          "list_extend_lock_held",
+          0.31
+        ],
+        [
+          "store_instance_attr_lock_held",
+          0.31
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.3
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:_compile:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/_compiler.py",
+          1.03
+        ],
+        [
+          "py::jit:_parse:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/_parser.py",
+          0.95
+        ],
+        [
+          "py::jit:HTMLTranslator.starttag:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/writers/_html_base.py",
+          0.71
+        ],
+        [
+          "py::jit:Element.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          0.64
+        ],
+        [
+          "py::jit:StateMachine.run:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          0.63
+        ],
+        [
+          "py::jit:Inliner.parse:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/states.py",
+          0.54
+        ],
+        [
+          "py::jit:SubPattern.getwidth:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/_parser.py",
+          0.52
+        ],
+        [
+          "py::jit:Node.walkabout:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          0.33
+        ],
+        [
+          "py::jit:NodeVisitor.dispatch_departure:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          0.3
+        ],
+        [
+          "py::jit:unescape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          0.29
+        ],
+        [
+          "py::jit:ViewList.__getitem__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          0.26
+        ],
+        [
+          "py::jit:RSTState.runtime_init:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/states.py",
+          0.25
+        ],
+        [
+          "py::jit:NodeVisitor.dispatch_visit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          0.22
+        ],
+        [
+          "py::jit:Node.walk:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          0.22
+        ],
+        [
+          "py::trace:root:StateMachine.add_states:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py:3",
+          0.2
+        ],
+        [
+          "py::jit:ViewList.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          0.2
+        ],
+        [
+          "py::jit:Node.findall:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          0.2
+        ],
+        [
+          "py::jit:find_combining_chars:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/utils/__init__.py",
+          0.19
+        ],
+        [
+          "py::jit:TextElement.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          0.15
+        ],
+        [
+          "py::jit:Inliner.implicit_inline:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/states.py",
+          0.15
+        ],
+        [
+          "py::jit:NestedStateMachine.run:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/states.py",
+          0.14
+        ],
+        [
+          "py::jit:Parser.parse:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/__init__.py",
+          0.14
+        ],
+        [
+          "py::jit:Node.walkabout:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py.cold",
+          0.14
+        ],
+        [
+          "py::jit:Globable.finished:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/utils/math/math2html.py",
+          0.12000000000000001
+        ],
+        [
+          "py::jit:StateWS.add_initial_transitions:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          0.12
+        ]
+      ],
+      "jit_stats": {
+        "codes": 261,
+        "compiles": 391,
+        "words": 27096,
+        "handoffs": 9406321,
+        "hot_bytes": 2502573,
+        "cold_bytes": 1873280,
+        "memory_in_use": 2527161,
+        "dead": 0,
+        "exits": {
+          "miss": 4986,
+          "diverted": 0,
+          "switch": 3519171,
+          "error": 348556,
+          "interpret": 8893160,
+          "rejoin": 566747
+        },
+        "warmup": 16384
+      }
+    },
+    "sqlglot_optimize": {
+      "samples": "2K",
+      "event_count": 8982974829,
+      "buckets": {
+        "jit_method": 20.820000000000025,
+        "jit_trace": 1.6300000000000006,
+        "attr_lookup": 7.5699999999999985,
+        "calls_frames": 16.950000000000017,
+        "containers_ops": 17.27000000000001,
+        "alloc_rc_gc": 18.93,
+        "jit_compile": 6.9899999999999975,
+        "other": 10.19999999999999
+      },
+      "jit_total": 22.450000000000024,
+      "ir_tail_total": 6.699999999999996,
+      "top_non_jit": [
+        [
+          "_PyRop_Bind_builtins_isinstance",
+          2.55
+        ],
+        [
+          "mi_heap_malloc",
+          1.99
+        ],
+        [
+          "tuple_dealloc",
+          1.75
+        ],
+        [
+          "mi_free_ex",
+          1.47
+        ],
+        [
+          "_PyRop_DictItemsStep",
+          1.43
+        ],
+        [
+          "_Py_Dealloc",
+          1.37
+        ],
+        [
+          "_PyType_HasPlainInstanceCheck",
+          1.33
+        ],
+        [
+          "generic_getattr_value",
+          1.29
+        ],
+        [
+          "_PyRop_OpenIter",
+          1.2
+        ],
+        [
+          "ir_tail_Out_ForIter_Gen_entry",
+          1.2
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          1.09
+        ],
+        [
+          "unicodekeys_lookup_unicode",
+          1.07
+        ],
+        [
+          "_PyObject_GC_New",
+          1.05
+        ],
+        [
+          "py_dealloc_gc",
+          0.99
+        ],
+        [
+          "generic_getattr_value_slow",
+          0.98
+        ],
+        [
+          "ir_tail_Out_Yield_Ordinary_entry",
+          0.91
+        ],
+        [
+          "_PyRop_TupleTrack",
+          0.87
+        ],
+        [
+          "_PyObject_MiMalloc",
+          0.78
+        ],
+        [
+          "PyList_New",
+          0.77
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.71
+        ],
+        [
+          "maybe_call_special_value",
+          0.65
+        ],
+        [
+          "ir_tail_gen_return",
+          0.65
+        ],
+        [
+          "list_dealloc",
+          0.65
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          0.65
+        ],
+        [
+          "PyType_IsSubtype",
+          0.63
+        ],
+        [
+          "_PyTraceAlloc_Allocate",
+          0.58
+        ],
+        [
+          "_PyType_LookupValueAndVersion",
+          0.56
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.56
+        ],
+        [
+          "siphash13",
+          0.56
+        ],
+        [
+          "tuple_alloc",
+          0.55
+        ],
+        [
+          "insertdict",
+          0.54
+        ],
+        [
+          "_PyMember_GetValue",
+          0.51
+        ],
+        [
+          "_PyThreadState_PushFrameUnchecked",
+          0.51
+        ],
+        [
+          "_PyAttr_FrameTargetPossible",
+          0.51
+        ],
+        [
+          "_PyEval_EvalFrameLoop",
+          0.51
+        ],
+        [
+          "_Py_dict_lookup",
+          0.5
+        ],
+        [
+          "PyObject_GC_Del",
+          0.5
+        ],
+        [
+          "tuple_hash",
+          0.47
+        ],
+        [
+          "_PyFrame_ClearGenerator",
+          0.46
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.46
+        ],
+        [
+          "PyFunction_NewWithQualName",
+          0.46
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.45
+        ],
+        [
+          "_PyValue_Hash",
+          0.45
+        ],
+        [
+          "_PyJit_DeallocAndDrain",
+          0.45
+        ],
+        [
+          "_PyRop_NewGenerator",
+          0.42
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.42
+        ],
+        [
+          "call_bind_general",
+          0.42
+        ],
+        [
+          "_PyGen_NewCall",
+          0.42
+        ],
+        [
+          "dictiter_dealloc",
+          0.42
+        ],
+        [
+          "unicode_dealloc",
+          0.41
+        ],
+        [
+          "_PyObject_GenericSetAttrWithDictValue",
+          0.41
+        ],
+        [
+          "call_bind_simple",
+          0.41
+        ],
+        [
+          "dictitems_iter",
+          0.41
+        ],
+        [
+          "PyMem_Calloc",
+          0.4
+        ],
+        [
+          "_PyValue_IntAsSsize_t",
+          0.37
+        ],
+        [
+          "_Py_NewReference",
+          0.37
+        ],
+        [
+          "_PyObject_ValueIdentity",
+          0.37
+        ],
+        [
+          "func_dealloc",
+          0.37
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.37
+        ],
+        [
+          "_PyValue_IsTrueSlow",
+          0.37
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:Expression.dfs:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          2.7299999999999995
+        ],
+        [
+          "py::jit:Expression.bfs:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          1.72
+        ],
+        [
+          "py::jit:uniq_sort:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          1.48
+        ],
+        [
+          "py::jit:Tokenizer._advance:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/tokens.py",
+          1.2
+        ],
+        [
+          "py::jit:simplify.<locals>._simplify:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          1.08
+        ],
+        [
+          "py::jit:Generator.sql:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/generator.py",
+          1.0
+        ],
+        [
+          "py::jit:Expression.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          0.93
+        ],
+        [
+          "py::trace:root:_norm_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py:11",
+          0.79
+        ],
+        [
+          "py::jit:replace_children:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          0.78
+        ],
+        [
+          "py::jit:_norm_arg:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          0.65
+        ],
+        [
+          "py::jit:Expression.this:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          0.56
+        ],
+        [
+          "py::jit:Expression.__hash__.<locals>.<genexpr>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          0.55
+        ],
+        [
+          "py::jit:simplify_literals:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          0.46
+        ],
+        [
+          "py::jit:Tokenizer.tokenize:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/tokens.py",
+          0.33
+        ],
+        [
+          "py::trace:root:Tokenizer.tokenize:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/tokens.py:11",
+          0.28
+        ],
+        [
+          "py::jit:remove_compliments:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          0.22999999999999998
+        ],
+        [
+          "py::jit:Literal.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          0.19
+        ],
+        [
+          "py::jit:absorb_and_eliminate:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          0.19
+        ],
+        [
+          "py::jit:Expression.dfs:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py.cold",
+          0.19
+        ],
+        [
+          "py::jit:flatten:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          0.19
+        ],
+        [
+          "py::jit:simplify_connectors:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          0.19
+        ],
+        [
+          "py::jit:_simplify_binary:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          0.19
+        ],
+        [
+          "py::jit:simplify_parens:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          0.19
+        ],
+        [
+          "py::jit:Expression._set_parent:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          0.18
+        ],
+        [
+          "py::jit:Expression.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          0.18
+        ]
+      ],
+      "jit_stats": {
+        "codes": 188,
+        "compiles": 230,
+        "words": 11957,
+        "handoffs": 2080656,
+        "hot_bytes": 1093305,
+        "cold_bytes": 695394,
+        "memory_in_use": 1367700,
+        "dead": 0,
+        "exits": {
+          "miss": 539,
+          "diverted": 0,
+          "switch": 1162903,
+          "error": 15133,
+          "interpret": 4053502,
+          "rejoin": 175823
+        },
+        "warmup": 1024
+      }
+    },
+    "argparse_many_optionals": {
+      "samples": "1K",
+      "event_count": 5795907877,
+      "buckets": {
+        "jit_method": 22.88000000000002,
+        "jit_trace": 0.78,
+        "attr_lookup": 6.460000000000002,
+        "calls_frames": 13.340000000000021,
+        "containers_ops": 24.460000000000058,
+        "alloc_rc_gc": 15.820000000000011,
+        "jit_compile": 5.870000000000001,
+        "other": 9.890000000000017
+      },
+      "jit_total": 23.66000000000002,
+      "ir_tail_total": 3.6799999999999975,
+      "top_non_jit": [
+        [
+          "unicodekeys_lookup_unicode",
+          2.08
+        ],
+        [
+          "_Py_dict_lookup",
+          1.62
+        ],
+        [
+          "_PyMethodJit_WcAnalyzeTemplate",
+          1.19
+        ],
+        [
+          "_PyObject_GenericSetAttrWithDictValue",
+          1.13
+        ],
+        [
+          "generic_getattr_value",
+          1.06
+        ],
+        [
+          "mi_free_ex",
+          1.06
+        ],
+        [
+          "_PyObject_MiMalloc",
+          1.06
+        ],
+        [
+          "mi_heap_malloc",
+          0.99
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.83
+        ],
+        [
+          "py_dealloc_gc",
+          0.78
+        ],
+        [
+          "_PyRop_RetireFixed",
+          0.71
+        ],
+        [
+          "_PyValue_Call",
+          0.71
+        ],
+        [
+          "_PyDict_GetValue",
+          0.7
+        ],
+        [
+          "_PyValue_SetAttr",
+          0.64
+        ],
+        [
+          "_PyRegCfg_Compact",
+          0.61
+        ],
+        [
+          "_PyMethodJit_EmitMethod",
+          0.61
+        ],
+        [
+          "_PyRop_frame_InitImage",
+          0.57
+        ],
+        [
+          "store_instance_attr_lock_held",
+          0.57
+        ],
+        [
+          "_PyType_AllocNoTrack",
+          0.56
+        ],
+        [
+          "dict_dealloc",
+          0.55
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.5
+        ],
+        [
+          "_Py_Dealloc",
+          0.5
+        ],
+        [
+          "call_bind_simple",
+          0.5
+        ],
+        [
+          "_PyRop_CallNative",
+          0.5
+        ],
+        [
+          "generic_getattr_value_slow",
+          0.5
+        ],
+        [
+          "new_dict.constprop.0",
+          0.49
+        ],
+        [
+          "_PyTraceAlloc_Allocate",
+          0.49
+        ],
+        [
+          "gc_collect_main",
+          0.48
+        ],
+        [
+          "_PyValue_Hash",
+          0.43
+        ],
+        [
+          "dict_lookup_general",
+          0.43
+        ],
+        [
+          "ir_tail_LocalRead_Bound_TL",
+          0.43
+        ],
+        [
+          "_PyObject_GC_New",
+          0.41
+        ],
+        [
+          "tuple_dealloc",
+          0.41
+        ],
+        [
+          "replace",
+          0.36
+        ],
+        [
+          "insertdict",
+          0.36
+        ],
+        [
+          "dict_merge",
+          0.35
+        ],
+        [
+          "dictkeys_decref.part.0.constprop.0",
+          0.35
+        ],
+        [
+          "_PyValue_GetMethod",
+          0.35
+        ],
+        [
+          "unicode_dealloc",
+          0.35
+        ],
+        [
+          "_PyFb_TickQuiet",
+          0.35
+        ],
+        [
+          "_PyRegCfg_ArmFormat",
+          0.35
+        ],
+        [
+          "_PyValue_GetAttr",
+          0.35
+        ],
+        [
+          "frame_dealloc",
+          0.35
+        ],
+        [
+          "_PyType_HasPlainInstanceCheck",
+          0.35
+        ],
+        [
+          "type_call_value",
+          0.35
+        ],
+        [
+          "tailmatch",
+          0.35
+        ],
+        [
+          "OSError_new",
+          0.35
+        ],
+        [
+          "tuple_alloc",
+          0.35
+        ],
+        [
+          "_PyIR_Assemble",
+          0.3
+        ],
+        [
+          "_PyCfg_LowerCode",
+          0.29
+        ],
+        [
+          "dict_setdefault_value_lock_held",
+          0.29
+        ],
+        [
+          "_PyMethod_NewValue",
+          0.29
+        ],
+        [
+          "initialize_locals",
+          0.29
+        ],
+        [
+          "unicode_contains_str",
+          0.28
+        ],
+        [
+          "_PyAttr_FrameClaimable",
+          0.28
+        ],
+        [
+          "split",
+          0.28
+        ],
+        [
+          "eval_frame_push_and_init_code",
+          0.28
+        ],
+        [
+          "new_keys_object",
+          0.28
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.28
+        ],
+        [
+          "setitem_take2_lock_held",
+          0.28
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:_ActionsContainer.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          1.77
+        ],
+        [
+          "py::jit:_ActionsContainer.add_argument:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          1.56
+        ],
+        [
+          "py::jit:normalize:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/locale.py",
+          1.27
+        ],
+        [
+          "py::jit:_create_environ_mapping.<locals>.encode:<frozen os>",
+          1.21
+        ],
+        [
+          "py::jit:ArgumentParser._parse_known_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          1.2
+        ],
+        [
+          "py::jit:find:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/gettext.py",
+          1.0
+        ],
+        [
+          "py::jit:_ActionsContainer.register:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.85
+        ],
+        [
+          "py::jit:_expand_lang:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/gettext.py",
+          0.85
+        ],
+        [
+          "py::jit:join:<frozen posixpath>",
+          0.71
+        ],
+        [
+          "py::jit:_ActionsContainer._get_handler:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.64
+        ],
+        [
+          "py::jit:ArgumentParser._parse_optional:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.57
+        ],
+        [
+          "py::jit:_Environ.get:<frozen os>",
+          0.57
+        ],
+        [
+          "py::jit:ArgumentParser._parse_known_args2:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.57
+        ],
+        [
+          "py::jit:_ActionsContainer._add_action:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.56
+        ],
+        [
+          "py::jit:HelpFormatter._format_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.5
+        ],
+        [
+          "py::jit:ArgumentParser._parse_known_args.<locals>.take_action:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.43
+        ],
+        [
+          "py::jit:HelpFormatter.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.36
+        ],
+        [
+          "py::trace:root:join:<frozen posixpath>:11",
+          0.36
+        ],
+        [
+          "py::jit:_ActionsContainer.add_argument_group:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.35
+        ],
+        [
+          "py::jit:_ActionsContainer._get_optional_kwargs:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.35
+        ],
+        [
+          "py::jit:_ActionsContainer._pop_action_class:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.28
+        ],
+        [
+          "py::jit:get_terminal_size:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/shutil.py",
+          0.28
+        ],
+        [
+          "py::jit:Action.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.28
+        ],
+        [
+          "py::jit:ArgumentParser.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.28
+        ],
+        [
+          "py::jit:ArgumentParser._get_value:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          0.21000000000000002
+        ]
+      ],
+      "jit_stats": {
+        "codes": 99,
+        "compiles": 105,
+        "words": 6889,
+        "handoffs": 397350,
+        "hot_bytes": 507304,
+        "cold_bytes": 337928,
+        "memory_in_use": 819259,
+        "dead": 0,
+        "exits": {
+          "miss": 0,
+          "diverted": 0,
+          "switch": 198926,
+          "error": 45538,
+          "interpret": 243140,
+          "rejoin": 93521
+        },
+        "warmup": 1024
+      }
+    },
+    "pprint_pformat": {
+      "samples": "13K",
+      "event_count": 56626290308,
+      "buckets": {
+        "jit_method": 23.210000000000026,
+        "jit_trace": 0.04,
+        "attr_lookup": 7.869999999999999,
+        "calls_frames": 18.64000000000001,
+        "containers_ops": 26.08000000000006,
+        "alloc_rc_gc": 14.880000000000003,
+        "jit_compile": 0.6700000000000003,
+        "other": 8.999999999999993
+      },
+      "jit_total": 23.250000000000025,
+      "ir_tail_total": 7.319999999999997,
+      "top_non_jit": [
+        [
+          "_PyRop_RetireFixed",
+          3.14
+        ],
+        [
+          "_Py_type_getattro_impl",
+          2.88
+        ],
+        [
+          "_PyUnicode_FormatValue",
+          2.26
+        ],
+        [
+          "_PyEval_call_take_loop",
+          2.26
+        ],
+        [
+          "ir_tail_Call_Exact",
+          1.86
+        ],
+        [
+          "mi_free_ex",
+          1.78
+        ],
+        [
+          "_PyUnicode_JoinArray.part.0",
+          1.57
+        ],
+        [
+          "dict_lookup_general",
+          1.46
+        ],
+        [
+          "tuple_dealloc",
+          1.34
+        ],
+        [
+          "_PyObject_MiMalloc",
+          1.19
+        ],
+        [
+          "object_issubclass",
+          1.18
+        ],
+        [
+          "_PyRop_TupleTrack",
+          1.11
+        ],
+        [
+          "ir_tail_ForIter_Generic",
+          1.09
+        ],
+        [
+          "_PyRop_TupleAlloc",
+          1.07
+        ],
+        [
+          "_copy_characters.constprop.0.isra.0",
+          0.99
+        ],
+        [
+          "builtin_issubclass",
+          0.98
+        ],
+        [
+          "_Py_Dealloc",
+          0.92
+        ],
+        [
+          "set_lookkey",
+          0.9
+        ],
+        [
+          "generic_getattr_value_slow",
+          0.82
+        ],
+        [
+          "_PyUnicode_ResizeCompact",
+          0.79
+        ],
+        [
+          "list_sort_impl",
+          0.78
+        ],
+        [
+          "ir_tail_LocalRead_Bound_TL",
+          0.77
+        ],
+        [
+          "_PyThreadState_PushFrameUnchecked",
+          0.76
+        ],
+        [
+          "PyUnicode_Join",
+          0.74
+        ],
+        [
+          "_PyCFunction_NewValue",
+          0.73
+        ],
+        [
+          "insertdict_general",
+          0.72
+        ],
+        [
+          "_PyValue_Repr",
+          0.68
+        ],
+        [
+          "_PyTuple_IterValue",
+          0.67
+        ],
+        [
+          "subtype_dealloc",
+          0.65
+        ],
+        [
+          "generic_getattr_value",
+          0.64
+        ],
+        [
+          "_PyValue_GetOptionalAttr",
+          0.63
+        ],
+        [
+          "_PyEval_VectorValue",
+          0.62
+        ],
+        [
+          "_mi_page_malloc_zero",
+          0.61
+        ],
+        [
+          "_PyMem_MiMalloc",
+          0.61
+        ],
+        [
+          "PyList_New",
+          0.58
+        ],
+        [
+          "list_dealloc",
+          0.58
+        ],
+        [
+          "py_dealloc_gc",
+          0.53
+        ],
+        [
+          "_PyRunRemoteDebugger",
+          0.53
+        ],
+        [
+          "ir_tail_GetMethod_MethodValues_TTL",
+          0.52
+        ],
+        [
+          "_Py_dict_lookup",
+          0.51
+        ],
+        [
+          "PyErr_CheckSignals",
+          0.49
+        ],
+        [
+          "delitem_common.isra.0",
+          0.49
+        ],
+        [
+          "_PyRop_ForIterStep",
+          0.49
+        ],
+        [
+          "ir_tail_Call_DescriptorFast_TT",
+          0.47
+        ],
+        [
+          "PyThread_get_thread_ident",
+          0.47
+        ],
+        [
+          "ir_tail_Cold_Binary_Generic_Slots",
+          0.46
+        ],
+        [
+          "list_iteritem",
+          0.46
+        ],
+        [
+          "mi_heap_malloc",
+          0.46
+        ],
+        [
+          "_PyRop_CallNative",
+          0.45
+        ],
+        [
+          "_PyDict_ContainsValue",
+          0.44
+        ],
+        [
+          "_mi_heap_realloc_zero.constprop.0",
+          0.43
+        ],
+        [
+          "_PyValue_Format",
+          0.43
+        ],
+        [
+          "list_append",
+          0.43
+        ],
+        [
+          "ir_tail_close_dispatch",
+          0.43
+        ],
+        [
+          "_PyUnicodeWriter_PrepareInternal",
+          0.43
+        ],
+        [
+          "_PyUnicodeWriter_WriteSubstring",
+          0.42
+        ],
+        [
+          "_PyLong_ValueRepr",
+          0.42
+        ],
+        [
+          "unicode_dealloc",
+          0.42
+        ],
+        [
+          "maybe_call_special_value",
+          0.41
+        ],
+        [
+          "_PyErr_CheckSignalsTstate",
+          0.41
+        ]
+      ],
+      "top_jit": [
+        [
+          "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          16.59
+        ],
+        [
+          "py::jit:PrettyPrinter.format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          3.36
+        ],
+        [
+          "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py.cold",
+          0.62
+        ],
+        [
+          "py::jit:_safe_tuple:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          0.56
+        ],
+        [
+          "py::jit:_safe_key.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          0.44
+        ],
+        [
+          "0x00005613a44003a7",
+          0.24
+        ],
+        [
+          "py::jit:PrettyPrinter._format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          0.16
+        ],
+        [
+          "0x00005613a4400273",
+          0.09
+        ],
+        [
+          "py::jit:_safe_key.__lt__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          0.08
+        ],
+        [
+          "0x00005613a440042e",
+          0.08
+        ],
+        [
+          "0x00005613a440039c",
+          0.07
+        ],
+        [
+          "0x00005613a44003b1",
+          0.06
+        ],
+        [
+          "0x00005613a4400424",
+          0.06
+        ],
+        [
+          "0x00005613a4400277",
+          0.05
+        ],
+        [
+          "0x00005613a44003a3",
+          0.05
+        ],
+        [
+          "0x00005613a44003c0",
+          0.05
+        ],
+        [
+          "0x00005613a4400410",
+          0.05
+        ],
+        [
+          "0x00005613a44003f5",
+          0.04
+        ],
+        [
+          "0x00005613a4400458",
+          0.04
+        ],
+        [
+          "py::trace:root:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py:293.cold",
+          0.04
+        ],
+        [
+          "0x00005613a44004bc",
+          0.03
+        ],
+        [
+          "0x00005613a44004d0",
+          0.03
+        ],
+        [
+          "0x00005613a440048b",
+          0.02
+        ],
+        [
+          "0x00005613a4400406",
+          0.02
+        ],
+        [
+          "0x00005613a4400473",
+          0.02
+        ]
+      ],
+      "jit_stats": {
+        "codes": 13,
+        "compiles": 18,
+        "words": 3425,
+        "handoffs": 28102535,
+        "hot_bytes": 188447,
+        "cold_bytes": 126008,
+        "memory_in_use": 197745,
+        "dead": 0,
+        "exits": {
+          "miss": 1,
+          "diverted": 0,
+          "switch": 4506142,
+          "error": 17,
+          "interpret": 17997168,
+          "rejoin": 398759
+        },
+        "warmup": 1024
+      }
+    }
+  },
+  "top_non_jit_10apps": [
+    {
+      "symbol": "mi_free_ex",
+      "iter1_mean_pct": 1.315,
+      "stage6_mean_pct": 1.221,
+      "delta_pp": 0.094,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 1.02,
+        "mako": 1.72,
+        "django_template": 1.45,
+        "dulwich_log": 1.74,
+        "tomli_loads": 0.92,
+        "sympy_expand": 0.91,
+        "docutils": 1.08,
+        "sqlglot_optimize": 1.47,
+        "argparse_many_optionals": 1.06,
+        "pprint_pformat": 1.78
+      }
+    },
+    {
+      "symbol": "replace",
+      "iter1_mean_pct": 1.222,
+      "stage6_mean_pct": 1.152,
+      "delta_pp": 0.07,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 10.54,
+        "django_template": 0.69,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.59,
+        "sympy_expand": 0.0,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.36,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "unicodekeys_lookup_unicode",
+      "iter1_mean_pct": 1.17,
+      "stage6_mean_pct": 1.123,
+      "delta_pp": 0.047,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.2,
+        "mako": 0.19,
+        "django_template": 1.09,
+        "dulwich_log": 0.27,
+        "tomli_loads": 2.57,
+        "sympy_expand": 1.87,
+        "docutils": 1.33,
+        "sqlglot_optimize": 1.07,
+        "argparse_many_optionals": 2.08,
+        "pprint_pformat": 0.03
+      }
+    },
+    {
+      "symbol": "mi_heap_malloc",
+      "iter1_mean_pct": 1.127,
+      "stage6_mean_pct": 0.97,
+      "delta_pp": 0.157,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.74,
+        "mako": 0.04,
+        "django_template": 2.17,
+        "dulwich_log": 0.91,
+        "tomli_loads": 0.77,
+        "sympy_expand": 0.83,
+        "docutils": 1.37,
+        "sqlglot_optimize": 1.99,
+        "argparse_many_optionals": 0.99,
+        "pprint_pformat": 0.46
+      }
+    },
+    {
+      "symbol": "generic_getattr_value",
+      "iter1_mean_pct": 1.125,
+      "stage6_mean_pct": 1.883,
+      "delta_pp": -0.758,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.12,
+        "mako": 0.04,
+        "django_template": 1.26,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.84,
+        "sympy_expand": 1.34,
+        "docutils": 3.54,
+        "sqlglot_optimize": 1.29,
+        "argparse_many_optionals": 1.06,
+        "pprint_pformat": 0.64
+      }
+    },
+    {
+      "symbol": "_PyObject_MiMalloc",
+      "iter1_mean_pct": 1.037,
+      "stage6_mean_pct": 1.077,
+      "delta_pp": -0.04,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 0.35,
+        "mako": 2.46,
+        "django_template": 0.37,
+        "dulwich_log": 2.19,
+        "tomli_loads": 0.83,
+        "sympy_expand": 0.2,
+        "docutils": 0.94,
+        "sqlglot_optimize": 0.78,
+        "argparse_many_optionals": 1.06,
+        "pprint_pformat": 1.19
+      }
+    },
+    {
+      "symbol": "tuple_dealloc",
+      "iter1_mean_pct": 1.007,
+      "stage6_mean_pct": 1.004,
+      "delta_pp": 0.003,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.16,
+        "mako": 0.0,
+        "django_template": 0.75,
+        "dulwich_log": 0.7,
+        "tomli_loads": 1.38,
+        "sympy_expand": 1.8,
+        "docutils": 0.78,
+        "sqlglot_optimize": 1.75,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 1.34
+      }
+    },
+    {
+      "symbol": "unicode_replace",
+      "iter1_mean_pct": 0.999,
+      "stage6_mean_pct": 1.076,
+      "delta_pp": -0.077,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 8.93,
+        "django_template": 0.91,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_Py_Dealloc",
+      "iter1_mean_pct": 0.893,
+      "stage6_mean_pct": 0.823,
+      "delta_pp": 0.07,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 0.92,
+        "mako": 0.55,
+        "django_template": 1.36,
+        "dulwich_log": 1.03,
+        "tomli_loads": 0.75,
+        "sympy_expand": 0.89,
+        "docutils": 0.64,
+        "sqlglot_optimize": 1.37,
+        "argparse_many_optionals": 0.5,
+        "pprint_pformat": 0.92
+      }
+    },
+    {
+      "symbol": "_PyRop_RetireFixed",
+      "iter1_mean_pct": 0.842,
+      "stage6_mean_pct": 0.862,
+      "delta_pp": -0.02,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 0.83,
+        "mako": 0.52,
+        "django_template": 0.47,
+        "dulwich_log": 0.45,
+        "tomli_loads": 0.92,
+        "sympy_expand": 0.86,
+        "docutils": 0.2,
+        "sqlglot_optimize": 0.32,
+        "argparse_many_optionals": 0.71,
+        "pprint_pformat": 3.14
+      }
+    },
+    {
+      "symbol": "generic_getattr_value_slow",
+      "iter1_mean_pct": 0.837,
+      "stage6_mean_pct": 0.0,
+      "delta_pp": 0.837,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 1.39,
+        "mako": 0.04,
+        "django_template": 1.24,
+        "dulwich_log": 0.41,
+        "tomli_loads": 0.38,
+        "sympy_expand": 1.54,
+        "docutils": 1.07,
+        "sqlglot_optimize": 0.98,
+        "argparse_many_optionals": 0.5,
+        "pprint_pformat": 0.82
+      }
+    },
+    {
+      "symbol": "_PyUnicode_JoinArray.part.0",
+      "iter1_mean_pct": 0.753,
+      "stage6_mean_pct": 0.72,
+      "delta_pp": 0.033,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.02,
+        "mako": 4.66,
+        "django_template": 0.47,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.42,
+        "sqlglot_optimize": 0.28,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 1.57
+      }
+    },
+    {
+      "symbol": "set_lookkey",
+      "iter1_mean_pct": 0.731,
+      "stage6_mean_pct": 0.708,
+      "delta_pp": 0.023,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.18,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.25,
+        "tomli_loads": 5.76,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.13,
+        "pprint_pformat": 0.9
+      }
+    },
+    {
+      "symbol": "sre_ucs1_match",
+      "iter1_mean_pct": 0.726,
+      "stage6_mean_pct": 0.695,
+      "delta_pp": 0.031,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 7.05,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.21,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_Py_type_getattro_impl",
+      "iter1_mean_pct": 0.621,
+      "stage6_mean_pct": 0.621,
+      "delta_pp": 0.0,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.42,
+        "mako": 0.0,
+        "django_template": 0.28,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.02,
+        "sympy_expand": 1.77,
+        "docutils": 0.59,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 2.88
+      }
+    },
+    {
+      "symbol": "PyUnicode_Join",
+      "iter1_mean_pct": 0.62,
+      "stage6_mean_pct": 0.571,
+      "delta_pp": 0.049,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 4.92,
+        "django_template": 0.22,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.18,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.74
+      }
+    },
+    {
+      "symbol": "_Py_dict_lookup",
+      "iter1_mean_pct": 0.59,
+      "stage6_mean_pct": 0.536,
+      "delta_pp": 0.054,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.68,
+        "mako": 0.0,
+        "django_template": 0.45,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.15,
+        "sympy_expand": 1.14,
+        "docutils": 0.52,
+        "sqlglot_optimize": 0.5,
+        "argparse_many_optionals": 1.62,
+        "pprint_pformat": 0.51
+      }
+    },
+    {
+      "symbol": "py_dealloc_gc",
+      "iter1_mean_pct": 0.576,
+      "stage6_mean_pct": 0.0,
+      "delta_pp": 0.576,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.53,
+        "mako": 0.0,
+        "django_template": 0.72,
+        "dulwich_log": 0.53,
+        "tomli_loads": 0.66,
+        "sympy_expand": 0.65,
+        "docutils": 0.37,
+        "sqlglot_optimize": 0.99,
+        "argparse_many_optionals": 0.78,
+        "pprint_pformat": 0.53
+      }
+    },
+    {
+      "symbol": "_PyMethodJit_WcAnalyzeTemplate",
+      "iter1_mean_pct": 0.563,
+      "stage6_mean_pct": 0.501,
+      "delta_pp": 0.062,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.76,
+        "mako": 0.35,
+        "django_template": 0.3,
+        "dulwich_log": 0.59,
+        "tomli_loads": 0.16,
+        "sympy_expand": 0.6,
+        "docutils": 0.56,
+        "sqlglot_optimize": 1.09,
+        "argparse_many_optionals": 1.19,
+        "pprint_pformat": 0.03
+      }
+    },
+    {
+      "symbol": "list_dealloc",
+      "iter1_mean_pct": 0.539,
+      "stage6_mean_pct": 0.508,
+      "delta_pp": 0.031,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.62,
+        "mako": 1.04,
+        "django_template": 0.4,
+        "dulwich_log": 0.46,
+        "tomli_loads": 0.04,
+        "sympy_expand": 0.23,
+        "docutils": 1.09,
+        "sqlglot_optimize": 0.65,
+        "argparse_many_optionals": 0.28,
+        "pprint_pformat": 0.58
+      }
+    },
+    {
+      "symbol": "_PyRop_Bind_builtins_isinstance",
+      "iter1_mean_pct": 0.536,
+      "stage6_mean_pct": 0.411,
+      "delta_pp": 0.125,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.88,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.77,
+        "sympy_expand": 0.34,
+        "docutils": 0.44,
+        "sqlglot_optimize": 2.55,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_CallNative",
+      "iter1_mean_pct": 0.506,
+      "stage6_mean_pct": 0.526,
+      "delta_pp": -0.02,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 1.33,
+        "mako": 0.04,
+        "django_template": 1.0,
+        "dulwich_log": 0.37,
+        "tomli_loads": 0.21,
+        "sympy_expand": 0.71,
+        "docutils": 0.36,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.5,
+        "pprint_pformat": 0.45
+      }
+    },
+    {
+      "symbol": "call_bind_simple",
+      "iter1_mean_pct": 0.505,
+      "stage6_mean_pct": 0.525,
+      "delta_pp": -0.02,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.71,
+        "mako": 0.0,
+        "django_template": 1.45,
+        "dulwich_log": 0.58,
+        "tomli_loads": 0.49,
+        "sympy_expand": 0.27,
+        "docutils": 0.64,
+        "sqlglot_optimize": 0.41,
+        "argparse_many_optionals": 0.5,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "gc_collect_main",
+      "iter1_mean_pct": 0.5,
+      "stage6_mean_pct": 0.415,
+      "delta_pp": 0.085,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.16,
+        "django_template": 0.22,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.11,
+        "sympy_expand": 0.3,
+        "docutils": 3.13,
+        "sqlglot_optimize": 0.27,
+        "argparse_many_optionals": 0.48,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyEval_VectorValue",
+      "iter1_mean_pct": 0.499,
+      "stage6_mean_pct": 0.508,
+      "delta_pp": -0.009,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.53,
+        "mako": 0.0,
+        "django_template": 0.85,
+        "dulwich_log": 0.41,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.54,
+        "docutils": 0.3,
+        "sqlglot_optimize": 0.46,
+        "argparse_many_optionals": 0.28,
+        "pprint_pformat": 0.62
+      }
+    },
+    {
+      "symbol": "_PyMem_MiMalloc",
+      "iter1_mean_pct": 0.487,
+      "stage6_mean_pct": 0.358,
+      "delta_pp": 0.129,
+      "apps_ge_0p1": 10,
+      "per_app": {
+        "sqlalchemy_declarative": 0.53,
+        "mako": 0.12,
+        "django_template": 0.46,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.17,
+        "sympy_expand": 0.72,
+        "docutils": 0.91,
+        "sqlglot_optimize": 0.27,
+        "argparse_many_optionals": 0.83,
+        "pprint_pformat": 0.61
+      }
+    },
+    {
+      "symbol": "_PyRegCfg_Compact",
+      "iter1_mean_pct": 0.467,
+      "stage6_mean_pct": 0.461,
+      "delta_pp": 0.006,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.79,
+        "mako": 0.45,
+        "django_template": 0.92,
+        "dulwich_log": 0.27,
+        "tomli_loads": 0.22,
+        "sympy_expand": 0.55,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.71,
+        "argparse_many_optionals": 0.61,
+        "pprint_pformat": 0.06
+      }
+    },
+    {
+      "symbol": "_PyType_LookupValueAndVersion",
+      "iter1_mean_pct": 0.459,
+      "stage6_mean_pct": 0.477,
+      "delta_pp": -0.018,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.71,
+        "mako": 0.04,
+        "django_template": 0.79,
+        "dulwich_log": 0.37,
+        "tomli_loads": 0.02,
+        "sympy_expand": 1.22,
+        "docutils": 0.4,
+        "sqlglot_optimize": 0.56,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.34
+      }
+    },
+    {
+      "symbol": "_PyRop_TupleTrack",
+      "iter1_mean_pct": 0.455,
+      "stage6_mean_pct": 0.418,
+      "delta_pp": 0.037,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.26,
+        "mako": 0.04,
+        "django_template": 0.0,
+        "dulwich_log": 0.37,
+        "tomli_loads": 1.05,
+        "sympy_expand": 0.51,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.87,
+        "argparse_many_optionals": 0.21,
+        "pprint_pformat": 1.11
+      }
+    },
+    {
+      "symbol": "_PyValue_Hash",
+      "iter1_mean_pct": 0.454,
+      "stage6_mean_pct": 0.512,
+      "delta_pp": -0.058,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.57,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.12,
+        "tomli_loads": 2.08,
+        "sympy_expand": 0.33,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.45,
+        "argparse_many_optionals": 0.43,
+        "pprint_pformat": 0.4
+      }
+    },
+    {
+      "symbol": "_PyRop_TupleAlloc",
+      "iter1_mean_pct": 0.43,
+      "stage6_mean_pct": 0.43,
+      "delta_pp": -0.0,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.45,
+        "tomli_loads": 1.05,
+        "sympy_expand": 0.4,
+        "docutils": 0.32,
+        "sqlglot_optimize": 0.65,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 1.07
+      }
+    },
+    {
+      "symbol": "insertdict",
+      "iter1_mean_pct": 0.428,
+      "stage6_mean_pct": 0.501,
+      "delta_pp": -0.073,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.15,
+        "mako": 0.0,
+        "django_template": 1.02,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.49,
+        "sympy_expand": 1.1,
+        "docutils": 0.37,
+        "sqlglot_optimize": 0.54,
+        "argparse_many_optionals": 0.36,
+        "pprint_pformat": 0.17
+      }
+    },
+    {
+      "symbol": "_PyObject_GC_New",
+      "iter1_mean_pct": 0.413,
+      "stage6_mean_pct": 0.327,
+      "delta_pp": 0.086,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 0.0,
+        "django_template": 0.73,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.53,
+        "sympy_expand": 0.37,
+        "docutils": 0.37,
+        "sqlglot_optimize": 1.05,
+        "argparse_many_optionals": 0.41,
+        "pprint_pformat": 0.13
+      }
+    },
+    {
+      "symbol": "dict_lookup_general",
+      "iter1_mean_pct": 0.411,
+      "stage6_mean_pct": 0.383,
+      "delta_pp": 0.028,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.47,
+        "mako": 0.09,
+        "django_template": 0.08,
+        "dulwich_log": 0.24,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.72,
+        "docutils": 0.43,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.43,
+        "pprint_pformat": 1.46
+      }
+    },
+    {
+      "symbol": "_PyValue_Str",
+      "iter1_mean_pct": 0.397,
+      "stage6_mean_pct": 0.356,
+      "delta_pp": 0.041,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 2.59,
+        "django_template": 0.76,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.15,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.33
+      }
+    },
+    {
+      "symbol": "_PyValue_GetAttr",
+      "iter1_mean_pct": 0.394,
+      "stage6_mean_pct": 0.354,
+      "delta_pp": 0.04,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.49,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.23,
+        "sympy_expand": 0.82,
+        "docutils": 1.07,
+        "sqlglot_optimize": 0.42,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.35
+      }
+    },
+    {
+      "symbol": "_mi_page_malloc_zero",
+      "iter1_mean_pct": 0.371,
+      "stage6_mean_pct": 0.306,
+      "delta_pp": 0.065,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.44,
+        "mako": 0.21,
+        "django_template": 0.09,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.15,
+        "sympy_expand": 0.42,
+        "docutils": 0.51,
+        "sqlglot_optimize": 0.45,
+        "argparse_many_optionals": 0.5,
+        "pprint_pformat": 0.61
+      }
+    },
+    {
+      "symbol": "_PyAttr_FrameClaimable",
+      "iter1_mean_pct": 0.37,
+      "stage6_mean_pct": 0.366,
+      "delta_pp": 0.004,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.47,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.3,
+        "sympy_expand": 0.98,
+        "docutils": 0.83,
+        "sqlglot_optimize": 0.56,
+        "argparse_many_optionals": 0.28,
+        "pprint_pformat": 0.24
+      }
+    },
+    {
+      "symbol": "ir_tail_Call_Exact",
+      "iter1_mean_pct": 0.36,
+      "stage6_mean_pct": 0.338,
+      "delta_pp": 0.022,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 0.08,
+        "django_template": 0.05,
+        "dulwich_log": 0.28,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.06,
+        "docutils": 0.7,
+        "sqlglot_optimize": 0.21,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 1.86
+      }
+    },
+    {
+      "symbol": "_PyThreadState_PushFrameUnchecked",
+      "iter1_mean_pct": 0.346,
+      "stage6_mean_pct": 0.431,
+      "delta_pp": -0.085,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 0.0,
+        "django_template": 0.22,
+        "dulwich_log": 0.21,
+        "tomli_loads": 1.37,
+        "sympy_expand": 0.1,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.51,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.76
+      }
+    },
+    {
+      "symbol": "_PyLong_ValueRepr",
+      "iter1_mean_pct": 0.343,
+      "stage6_mean_pct": 0.347,
+      "delta_pp": -0.004,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 2.85,
+        "django_template": 0.16,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.42
+      }
+    },
+    {
+      "symbol": "call_bind_general",
+      "iter1_mean_pct": 0.339,
+      "stage6_mean_pct": 0.388,
+      "delta_pp": -0.049,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.18,
+        "mako": 0.0,
+        "django_template": 0.51,
+        "dulwich_log": 0.5,
+        "tomli_loads": 0.83,
+        "sympy_expand": 0.1,
+        "docutils": 0.57,
+        "sqlglot_optimize": 0.42,
+        "argparse_many_optionals": 0.28,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PySet_Contains",
+      "iter1_mean_pct": 0.334,
+      "stage6_mean_pct": 0.29,
+      "delta_pp": 0.044,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.04,
+        "tomli_loads": 3.03,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.03,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.21
+      }
+    },
+    {
+      "symbol": "tuple_alloc",
+      "iter1_mean_pct": 0.333,
+      "stage6_mean_pct": 0.398,
+      "delta_pp": -0.065,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.39,
+        "mako": 0.04,
+        "django_template": 0.5,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.3,
+        "sympy_expand": 0.58,
+        "docutils": 0.27,
+        "sqlglot_optimize": 0.55,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.23
+      }
+    },
+    {
+      "symbol": "_PyObject_GenericSetAttrWithDictValue",
+      "iter1_mean_pct": 0.331,
+      "stage6_mean_pct": 0.269,
+      "delta_pp": 0.062,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.5,
+        "mako": 0.08,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.03,
+        "sympy_expand": 0.0,
+        "docutils": 1.12,
+        "sqlglot_optimize": 0.41,
+        "argparse_many_optionals": 1.13,
+        "pprint_pformat": 0.04
+      }
+    },
+    {
+      "symbol": "call_bind_tuple",
+      "iter1_mean_pct": 0.331,
+      "stage6_mean_pct": 0.293,
+      "delta_pp": 0.038,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.18,
+        "mako": 0.0,
+        "django_template": 1.52,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.97,
+        "docutils": 0.27,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.28,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "unicode_dealloc",
+      "iter1_mean_pct": 0.33,
+      "stage6_mean_pct": 0.242,
+      "delta_pp": 0.088,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.02,
+        "mako": 1.25,
+        "django_template": 0.32,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.19,
+        "sympy_expand": 0.04,
+        "docutils": 0.22,
+        "sqlglot_optimize": 0.41,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.42
+      }
+    },
+    {
+      "symbol": "ir_tail_Out_ForIter_Gen_entry",
+      "iter1_mean_pct": 0.32,
+      "stage6_mean_pct": 0.247,
+      "delta_pp": 0.073,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.26,
+        "mako": 0.0,
+        "django_template": 0.88,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.3,
+        "sympy_expand": 0.18,
+        "docutils": 0.17,
+        "sqlglot_optimize": 1.2,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyGC_VisitDecref",
+      "iter1_mean_pct": 0.314,
+      "stage6_mean_pct": 0.316,
+      "delta_pp": -0.002,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.17,
+        "mako": 0.04,
+        "django_template": 0.34,
+        "dulwich_log": 0.38,
+        "tomli_loads": 0.3,
+        "sympy_expand": 0.23,
+        "docutils": 1.21,
+        "sqlglot_optimize": 0.18,
+        "argparse_many_optionals": 0.27,
+        "pprint_pformat": 0.02
+      }
+    },
+    {
+      "symbol": "PyList_New",
+      "iter1_mean_pct": 0.314,
+      "stage6_mean_pct": 0.337,
+      "delta_pp": -0.023,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.26,
+        "mako": 0.04,
+        "django_template": 0.35,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.23,
+        "docutils": 0.45,
+        "sqlglot_optimize": 0.77,
+        "argparse_many_optionals": 0.21,
+        "pprint_pformat": 0.58
+      }
+    },
+    {
+      "symbol": "_PyUnicode_FormatValue",
+      "iter1_mean_pct": 0.313,
+      "stage6_mean_pct": 0.302,
+      "delta_pp": 0.011,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.02,
+        "docutils": 0.54,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.28,
+        "pprint_pformat": 2.26
+      }
+    },
+    {
+      "symbol": "_PyRegCfg_ArmFormat",
+      "iter1_mean_pct": 0.308,
+      "stage6_mean_pct": 0.372,
+      "delta_pp": -0.064,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.34,
+        "mako": 0.42,
+        "django_template": 0.44,
+        "dulwich_log": 0.44,
+        "tomli_loads": 0.12,
+        "sympy_expand": 0.4,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.37,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.04
+      }
+    },
+    {
+      "symbol": "_PyRop_UnicodeAsciiChar",
+      "iter1_mean_pct": 0.304,
+      "stage6_mean_pct": 0.295,
+      "delta_pp": 0.009,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 3.03,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "deque_append",
+      "iter1_mean_pct": 0.293,
+      "stage6_mean_pct": 0.328,
+      "delta_pp": -0.035,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 2.89,
+        "django_template": 0.0,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyValue_GetMethod",
+      "iter1_mean_pct": 0.292,
+      "stage6_mean_pct": 0.336,
+      "delta_pp": -0.044,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.65,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.45,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.04,
+        "docutils": 1.15,
+        "sqlglot_optimize": 0.28,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "dequeiter_next_value",
+      "iter1_mean_pct": 0.292,
+      "stage6_mean_pct": 0.321,
+      "delta_pp": -0.029,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 2.89,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_start_frame",
+      "iter1_mean_pct": 0.291,
+      "stage6_mean_pct": 0.301,
+      "delta_pp": -0.01,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.39,
+        "mako": 0.04,
+        "django_template": 0.16,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.25,
+        "docutils": 0.24,
+        "sqlglot_optimize": 0.33,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.29
+      }
+    },
+    {
+      "symbol": "_PyIR_Assemble",
+      "iter1_mean_pct": 0.28,
+      "stage6_mean_pct": 0.252,
+      "delta_pp": 0.028,
+      "apps_ge_0p1": 9,
+      "per_app": {
+        "sqlalchemy_declarative": 0.47,
+        "mako": 0.2,
+        "django_template": 0.42,
+        "dulwich_log": 0.38,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.44,
+        "docutils": 0.14,
+        "sqlglot_optimize": 0.29,
+        "argparse_many_optionals": 0.3,
+        "pprint_pformat": 0.03
+      }
+    },
+    {
+      "symbol": "_PyRop_EqualStrings",
+      "iter1_mean_pct": 0.275,
+      "stage6_mean_pct": 0.329,
+      "delta_pp": -0.054,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 2.73,
+        "sympy_expand": 0.02,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "dictkeys_decref.part.0.constprop.0",
+      "iter1_mean_pct": 0.271,
+      "stage6_mean_pct": 0.238,
+      "delta_pp": 0.033,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 0.0,
+        "django_template": 0.12,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.45,
+        "sympy_expand": 0.82,
+        "docutils": 0.36,
+        "sqlglot_optimize": 0.23,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.05
+      }
+    },
+    {
+      "symbol": "_PyRop_OpenIter",
+      "iter1_mean_pct": 0.257,
+      "stage6_mean_pct": 0.119,
+      "delta_pp": 0.138,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 0.0,
+        "django_template": 0.28,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.23,
+        "sympy_expand": 0.35,
+        "docutils": 0.08,
+        "sqlglot_optimize": 1.2,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyFb_TickQuiet",
+      "iter1_mean_pct": 0.254,
+      "stage6_mean_pct": 0.228,
+      "delta_pp": 0.026,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.47,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.24,
+        "sympy_expand": 0.37,
+        "docutils": 0.47,
+        "sqlglot_optimize": 0.32,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.13
+      }
+    },
+    {
+      "symbol": "ir_tail_Return_Empty",
+      "iter1_mean_pct": 0.253,
+      "stage6_mean_pct": 0.233,
+      "delta_pp": 0.02,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.61,
+        "mako": 0.07,
+        "django_template": 0.11,
+        "dulwich_log": 0.57,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.13,
+        "docutils": 0.76,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyObject_GC_Del",
+      "iter1_mean_pct": 0.252,
+      "stage6_mean_pct": 0.21,
+      "delta_pp": 0.042,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.26,
+        "mako": 0.0,
+        "django_template": 0.41,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.57,
+        "sympy_expand": 0.19,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.5,
+        "argparse_many_optionals": 0.21,
+        "pprint_pformat": 0.19
+      }
+    },
+    {
+      "symbol": "_PyDict_GetValue",
+      "iter1_mean_pct": 0.251,
+      "stage6_mean_pct": 0.211,
+      "delta_pp": 0.04,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.36,
+        "mako": 0.0,
+        "django_template": 0.25,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.51,
+        "docutils": 0.43,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.7,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyEval_EvalFrameLoop",
+      "iter1_mean_pct": 0.249,
+      "stage6_mean_pct": 0.192,
+      "delta_pp": 0.057,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.47,
+        "mako": 0.04,
+        "django_template": 0.09,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.8,
+        "docutils": 0.12,
+        "sqlglot_optimize": 0.51,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.2
+      }
+    },
+    {
+      "symbol": "_PyType_AllocNoTrack",
+      "iter1_mean_pct": 0.244,
+      "stage6_mean_pct": 0.212,
+      "delta_pp": 0.032,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.42,
+        "mako": 0.0,
+        "django_template": 0.4,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.09,
+        "sympy_expand": 0.1,
+        "docutils": 0.14,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.56,
+        "pprint_pformat": 0.4
+      }
+    },
+    {
+      "symbol": "_PyDict_TryGetFastBorrow",
+      "iter1_mean_pct": 0.24,
+      "stage6_mean_pct": 0.214,
+      "delta_pp": 0.026,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.18,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.08,
+        "tomli_loads": 1.68,
+        "sympy_expand": 0.02,
+        "docutils": 0.28,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyEval_call_take_loop",
+      "iter1_mean_pct": 0.238,
+      "stage6_mean_pct": 0.128,
+      "delta_pp": 0.11,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 2.26
+      }
+    },
+    {
+      "symbol": "_PyRop_frame_InitImage",
+      "iter1_mean_pct": 0.233,
+      "stage6_mean_pct": 0.216,
+      "delta_pp": 0.017,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.34,
+        "mako": 0.0,
+        "django_template": 0.76,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.23,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.57,
+        "pprint_pformat": 0.03
+      }
+    },
+    {
+      "symbol": "dict_dealloc",
+      "iter1_mean_pct": 0.23,
+      "stage6_mean_pct": 0.269,
+      "delta_pp": -0.039,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.26,
+        "mako": 0.0,
+        "django_template": 0.69,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.06,
+        "sympy_expand": 0.29,
+        "docutils": 0.19,
+        "sqlglot_optimize": 0.18,
+        "argparse_many_optionals": 0.55,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyType_IsSubtype",
+      "iter1_mean_pct": 0.229,
+      "stage6_mean_pct": 0.539,
+      "delta_pp": -0.31,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.26,
+        "mako": 0.0,
+        "django_template": 0.19,
+        "dulwich_log": 0.33,
+        "tomli_loads": 0.11,
+        "sympy_expand": 0.37,
+        "docutils": 0.28,
+        "sqlglot_optimize": 0.63,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.05
+      }
+    },
+    {
+      "symbol": "_PyTraceAlloc_Allocate",
+      "iter1_mean_pct": 0.228,
+      "stage6_mean_pct": 0.196,
+      "delta_pp": 0.032,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.36,
+        "mako": 0.17,
+        "django_template": 0.13,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.03,
+        "sympy_expand": 0.11,
+        "docutils": 0.33,
+        "sqlglot_optimize": 0.58,
+        "argparse_many_optionals": 0.49,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_ForIter_Generic",
+      "iter1_mean_pct": 0.227,
+      "stage6_mean_pct": 0.176,
+      "delta_pp": 0.051,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.03,
+        "docutils": 0.78,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.06,
+        "pprint_pformat": 1.09
+      }
+    },
+    {
+      "symbol": "PyErr_CheckSignals",
+      "iter1_mean_pct": 0.224,
+      "stage6_mean_pct": 0.202,
+      "delta_pp": 0.022,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 1.47,
+        "django_template": 0.16,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.12,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.49
+      }
+    },
+    {
+      "symbol": "type_call_value",
+      "iter1_mean_pct": 0.22,
+      "stage6_mean_pct": 0.171,
+      "delta_pp": 0.049,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.37,
+        "mako": 0.04,
+        "django_template": 0.47,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.64,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyThread_get_thread_ident",
+      "iter1_mean_pct": 0.216,
+      "stage6_mean_pct": 0.165,
+      "delta_pp": 0.051,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 1.3,
+        "django_template": 0.22,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.47
+      }
+    },
+    {
+      "symbol": "PyUnicode_New.part.0",
+      "iter1_mean_pct": 0.216,
+      "stage6_mean_pct": 0.224,
+      "delta_pp": -0.008,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.07,
+        "mako": 1.16,
+        "django_template": 0.14,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.11,
+        "sympy_expand": 0.05,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.2,
+        "pprint_pformat": 0.26
+      }
+    },
+    {
+      "symbol": "_PyDict_ContainsValue",
+      "iter1_mean_pct": 0.215,
+      "stage6_mean_pct": 0.188,
+      "delta_pp": 0.027,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.24,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 1.22,
+        "sympy_expand": 0.0,
+        "docutils": 0.18,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.44
+      }
+    },
+    {
+      "symbol": "mi_find_page",
+      "iter1_mean_pct": 0.211,
+      "stage6_mean_pct": 0.212,
+      "delta_pp": -0.001,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.26,
+        "mako": 0.04,
+        "django_template": 0.18,
+        "dulwich_log": 0.41,
+        "tomli_loads": 0.28,
+        "sympy_expand": 0.14,
+        "docutils": 0.27,
+        "sqlglot_optimize": 0.08,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.38
+      }
+    },
+    {
+      "symbol": "siphash13",
+      "iter1_mean_pct": 0.211,
+      "stage6_mean_pct": 0.184,
+      "delta_pp": 0.027,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.04,
+        "mako": 0.04,
+        "django_template": 0.03,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.81,
+        "sympy_expand": 0.12,
+        "docutils": 0.2,
+        "sqlglot_optimize": 0.56,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyValue_IterNext",
+      "iter1_mean_pct": 0.209,
+      "stage6_mean_pct": 0.182,
+      "delta_pp": 0.027,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 1.17,
+        "django_template": 0.32,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.02,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.13,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.11
+      }
+    },
+    {
+      "symbol": "ir_tail_gen_return",
+      "iter1_mean_pct": 0.207,
+      "stage6_mean_pct": 0.162,
+      "delta_pp": 0.045,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.16,
+        "mako": 0.0,
+        "django_template": 0.41,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.55,
+        "sympy_expand": 0.06,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.65,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyMethodJit_EmitMethod",
+      "iter1_mean_pct": 0.205,
+      "stage6_mean_pct": 0.114,
+      "delta_pp": 0.091,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.41,
+        "mako": 0.11,
+        "django_template": 0.16,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.03,
+        "sympy_expand": 0.19,
+        "docutils": 0.18,
+        "sqlglot_optimize": 0.17,
+        "argparse_many_optionals": 0.61,
+        "pprint_pformat": 0.03
+      }
+    },
+    {
+      "symbol": "_PyValue_GetOptionalAttr",
+      "iter1_mean_pct": 0.203,
+      "stage6_mean_pct": 0.183,
+      "delta_pp": 0.02,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.04,
+        "django_template": 0.54,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.34,
+        "docutils": 0.08,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.28,
+        "pprint_pformat": 0.63
+      }
+    },
+    {
+      "symbol": "_PyTuple_FromValueArray.part.0",
+      "iter1_mean_pct": 0.203,
+      "stage6_mean_pct": 0.165,
+      "delta_pp": 0.038,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.42,
+        "mako": 0.04,
+        "django_template": 0.34,
+        "dulwich_log": 0.29,
+        "tomli_loads": 0.21,
+        "sympy_expand": 0.37,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.18,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "visit_reachable",
+      "iter1_mean_pct": 0.201,
+      "stage6_mean_pct": 0.191,
+      "delta_pp": 0.01,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.09,
+        "mako": 0.16,
+        "django_template": 0.26,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.21,
+        "sympy_expand": 0.19,
+        "docutils": 0.73,
+        "sqlglot_optimize": 0.04,
+        "argparse_many_optionals": 0.12,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "rop_push_python_ex",
+      "iter1_mean_pct": 0.199,
+      "stage6_mean_pct": 0.185,
+      "delta_pp": 0.014,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.1,
+        "mako": 0.0,
+        "django_template": 1.07,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.45,
+        "docutils": 0.11,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.21,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyUnicode_FromASCII",
+      "iter1_mean_pct": 0.199,
+      "stage6_mean_pct": 0.151,
+      "delta_pp": 0.048,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 1.73,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.25
+      }
+    },
+    {
+      "symbol": "inflate [libz.so.1.3.1]",
+      "iter1_mean_pct": 0.193,
+      "stage6_mean_pct": 0.176,
+      "delta_pp": 0.017,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 1.93,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRunRemoteDebugger",
+      "iter1_mean_pct": 0.192,
+      "stage6_mean_pct": 0.094,
+      "delta_pp": 0.098,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 1.03,
+        "django_template": 0.16,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.0,
+        "docutils": 0.15,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.53
+      }
+    },
+    {
+      "symbol": "_Py_NewReference",
+      "iter1_mean_pct": 0.19,
+      "stage6_mean_pct": 0.181,
+      "delta_pp": 0.009,
+      "apps_ge_0p1": 8,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.17,
+        "django_template": 0.16,
+        "dulwich_log": 0.17,
+        "tomli_loads": 0.21,
+        "sympy_expand": 0.31,
+        "docutils": 0.08,
+        "sqlglot_optimize": 0.37,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.32
+      }
+    },
+    {
+      "symbol": "_PyType_TryLookupValueNoAlloc",
+      "iter1_mean_pct": 0.189,
+      "stage6_mean_pct": 0.117,
+      "delta_pp": 0.072,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.95,
+        "docutils": 0.56,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.01
+      }
+    },
+    {
+      "symbol": "_PyType_HasPlainInstanceCheck",
+      "iter1_mean_pct": 0.186,
+      "stage6_mean_pct": 0.174,
+      "delta_pp": 0.012,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.08,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.04,
+        "docutils": 0.01,
+        "sqlglot_optimize": 1.33,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "new_dict.constprop.0",
+      "iter1_mean_pct": 0.185,
+      "stage6_mean_pct": 0.194,
+      "delta_pp": -0.009,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 0.32,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.08,
+        "sympy_expand": 0.51,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.23,
+        "argparse_many_optionals": 0.49,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyValue_Call",
+      "iter1_mean_pct": 0.184,
+      "stage6_mean_pct": 0.125,
+      "delta_pp": 0.059,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.21,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.58,
+        "docutils": 0.08,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.71,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyFunction_NewWithQualName",
+      "iter1_mean_pct": 0.183,
+      "stage6_mean_pct": 0.22,
+      "delta_pp": -0.037,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.18,
+        "mako": 0.04,
+        "django_template": 0.28,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.43,
+        "sympy_expand": 0.12,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.46,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "PyObject_GC_UnTrack",
+      "iter1_mean_pct": 0.182,
+      "stage6_mean_pct": 0.686,
+      "delta_pp": -0.504,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.29,
+        "mako": 0.0,
+        "django_template": 0.25,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.08,
+        "sympy_expand": 0.33,
+        "docutils": 0.16,
+        "sqlglot_optimize": 0.18,
+        "argparse_many_optionals": 0.21,
+        "pprint_pformat": 0.24
+      }
+    },
+    {
+      "symbol": "_PyCFunction_NewValue",
+      "iter1_mean_pct": 0.181,
+      "stage6_mean_pct": 0.195,
+      "delta_pp": -0.014,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.1,
+        "mako": 0.0,
+        "django_template": 0.28,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.09,
+        "sympy_expand": 0.02,
+        "docutils": 0.25,
+        "sqlglot_optimize": 0.08,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.73
+      }
+    },
+    {
+      "symbol": "_PyRop_DictAssignSlot",
+      "iter1_mean_pct": 0.181,
+      "stage6_mean_pct": 0.17,
+      "delta_pp": 0.011,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 1.01,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.17,
+        "sympy_expand": 0.0,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.14,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.32
+      }
+    },
+    {
+      "symbol": "_PyRop_DictItemsStep",
+      "iter1_mean_pct": 0.18,
+      "stage6_mean_pct": 0.224,
+      "delta_pp": -0.044,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.27,
+        "docutils": 0.07,
+        "sqlglot_optimize": 1.43,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_frame_Materialize",
+      "iter1_mean_pct": 0.175,
+      "stage6_mean_pct": 0.204,
+      "delta_pp": -0.029,
+      "apps_ge_0p1": 1,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 1.73,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.02,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "list_extend_iter_lock_held",
+      "iter1_mean_pct": 0.174,
+      "stage6_mean_pct": 0.209,
+      "delta_pp": -0.035,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 1.3,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.04,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.12
+      }
+    },
+    {
+      "symbol": "_copy_characters.constprop.0.isra.0",
+      "iter1_mean_pct": 0.173,
+      "stage6_mean_pct": 0.102,
+      "delta_pp": 0.071,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.03,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.2,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.06,
+        "docutils": 0.33,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.99
+      }
+    },
+    {
+      "symbol": "_PyJit_DeallocAndDrain",
+      "iter1_mean_pct": 0.171,
+      "stage6_mean_pct": 0.0,
+      "delta_pp": 0.171,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.06,
+        "dulwich_log": 0.21,
+        "tomli_loads": 0.3,
+        "sympy_expand": 0.14,
+        "docutils": 0.19,
+        "sqlglot_optimize": 0.45,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.16
+      }
+    },
+    {
+      "symbol": "_PyRop_CellGet",
+      "iter1_mean_pct": 0.167,
+      "stage6_mean_pct": 0.185,
+      "delta_pp": -0.018,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.68,
+        "mako": 0.0,
+        "django_template": 0.35,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.15,
+        "sympy_expand": 0.21,
+        "docutils": 0.0,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyValue_SetAttr",
+      "iter1_mean_pct": 0.162,
+      "stage6_mean_pct": 0.121,
+      "delta_pp": 0.041,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.44,
+        "mako": 0.04,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.0,
+        "docutils": 0.25,
+        "sqlglot_optimize": 0.18,
+        "argparse_many_optionals": 0.64,
+        "pprint_pformat": 0.05
+      }
+    },
+    {
+      "symbol": "_PyGen_NewCall",
+      "iter1_mean_pct": 0.16,
+      "stage6_mean_pct": 0.15,
+      "delta_pp": 0.01,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.26,
+        "mako": 0.0,
+        "django_template": 0.22,
+        "dulwich_log": 0.12,
+        "tomli_loads": 0.36,
+        "sympy_expand": 0.1,
+        "docutils": 0.12,
+        "sqlglot_optimize": 0.42,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_mi_heap_realloc_zero.constprop.0",
+      "iter1_mean_pct": 0.16,
+      "stage6_mean_pct": 0.158,
+      "delta_pp": 0.002,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.1,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.24,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.18,
+        "docutils": 0.18,
+        "sqlglot_optimize": 0.28,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.43
+      }
+    },
+    {
+      "symbol": "maybe_call_special_value",
+      "iter1_mean_pct": 0.159,
+      "stage6_mean_pct": 0.104,
+      "delta_pp": 0.055,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.03,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.45,
+        "docutils": 0.05,
+        "sqlglot_optimize": 0.65,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.41
+      }
+    },
+    {
+      "symbol": "dict_merge",
+      "iter1_mean_pct": 0.156,
+      "stage6_mean_pct": 0.156,
+      "delta_pp": -0.0,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.54,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.5,
+        "docutils": 0.06,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.35,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_PushPolyExact",
+      "iter1_mean_pct": 0.156,
+      "stage6_mean_pct": 0.102,
+      "delta_pp": 0.054,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.0,
+        "django_template": 1.01,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.27,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.0,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "ir_tail_LocalRead_Bound_TL",
+      "iter1_mean_pct": 0.154,
+      "stage6_mean_pct": 0.103,
+      "delta_pp": 0.051,
+      "apps_ge_0p1": 3,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.01,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.43,
+        "pprint_pformat": 0.77
+      }
+    },
+    {
+      "symbol": "call_bind_dict_destinations",
+      "iter1_mean_pct": 0.154,
+      "stage6_mean_pct": 0.193,
+      "delta_pp": -0.039,
+      "apps_ge_0p1": 2,
+      "per_app": {
+        "sqlalchemy_declarative": 0.0,
+        "mako": 0.0,
+        "django_template": 0.0,
+        "dulwich_log": 0.0,
+        "tomli_loads": 0.0,
+        "sympy_expand": 1.24,
+        "docutils": 0.04,
+        "sqlglot_optimize": 0.05,
+        "argparse_many_optionals": 0.21,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_IterByIndex",
+      "iter1_mean_pct": 0.154,
+      "stage6_mean_pct": 0.128,
+      "delta_pp": 0.026,
+      "apps_ge_0p1": 7,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.38,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.13,
+        "sympy_expand": 0.12,
+        "docutils": 0.07,
+        "sqlglot_optimize": 0.19,
+        "argparse_many_optionals": 0.14,
+        "pprint_pformat": 0.32
+      }
+    },
+    {
+      "symbol": "ir_tail_Out_Yield_Ordinary_entry",
+      "iter1_mean_pct": 0.153,
+      "stage6_mean_pct": 0.135,
+      "delta_pp": 0.018,
+      "apps_ge_0p1": 4,
+      "per_app": {
+        "sqlalchemy_declarative": 0.11,
+        "mako": 0.0,
+        "django_template": 0.32,
+        "dulwich_log": 0.08,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.1,
+        "docutils": 0.01,
+        "sqlglot_optimize": 0.91,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyRop_PythonTarget",
+      "iter1_mean_pct": 0.15,
+      "stage6_mean_pct": 0.132,
+      "delta_pp": 0.018,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.24,
+        "mako": 0.0,
+        "django_template": 0.35,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.02,
+        "sympy_expand": 0.16,
+        "docutils": 0.28,
+        "sqlglot_optimize": 0.13,
+        "argparse_many_optionals": 0.07,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyFrame_ClearGenerator",
+      "iter1_mean_pct": 0.149,
+      "stage6_mean_pct": 0.154,
+      "delta_pp": -0.005,
+      "apps_ge_0p1": 5,
+      "per_app": {
+        "sqlalchemy_declarative": 0.28,
+        "mako": 0.0,
+        "django_template": 0.25,
+        "dulwich_log": 0.16,
+        "tomli_loads": 0.23,
+        "sympy_expand": 0.02,
+        "docutils": 0.09,
+        "sqlglot_optimize": 0.46,
+        "argparse_many_optionals": 0.0,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_PyMethod_NewValue",
+      "iter1_mean_pct": 0.148,
+      "stage6_mean_pct": 0.075,
+      "delta_pp": 0.073,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.13,
+        "mako": 0.0,
+        "django_template": 0.32,
+        "dulwich_log": 0.04,
+        "tomli_loads": 0.0,
+        "sympy_expand": 0.14,
+        "docutils": 0.33,
+        "sqlglot_optimize": 0.23,
+        "argparse_many_optionals": 0.29,
+        "pprint_pformat": 0.0
+      }
+    },
+    {
+      "symbol": "_mi_malloc_generic",
+      "iter1_mean_pct": 0.148,
+      "stage6_mean_pct": 0.104,
+      "delta_pp": 0.044,
+      "apps_ge_0p1": 6,
+      "per_app": {
+        "sqlalchemy_declarative": 0.05,
+        "mako": 0.08,
+        "django_template": 0.4,
+        "dulwich_log": 0.25,
+        "tomli_loads": 0.15,
+        "sympy_expand": 0.05,
+        "docutils": 0.13,
+        "sqlglot_optimize": 0.09,
+        "argparse_many_optionals": 0.13,
+        "pprint_pformat": 0.15
+      }
+    }
+  ]
+}

@@ -40,6 +40,8 @@ struct _PyRegTr {
      * that last took it in this region (-1: none) */
     char *held;
     int *free_since;
+    int apos;               // capacity of held, free_since, maybe_pos
+    void *sbuf;             // stack scratch buffers owned by _PyRegCfg_Translate
     int permuted;           // the region elided a SWAP
     int src_sp;             // the depth before the stack op being translated
     /* The recipe of the op being translated, and the moves of an edge:
@@ -101,13 +103,104 @@ _PyRegTr_MaybeAbsent(const _PyRegTr *t, int v)
     if (v >= _PyReg_FRESH0(cfg)) {
         return t->maybe[v - _PyReg_FRESH0(cfg)];
     }
-    return _PyReg_IS_CANON(cfg, v) && t->maybe_pos[v - cfg->nlocalsplus];
+    return _PyReg_IS_CANON(cfg, v) && (v - cfg->nlocalsplus) < t->apos
+           && t->maybe_pos[v - cfg->nlocalsplus];
 }
 
 /* Python/regcfg.c */
-int _PyRegCfg_Grow(void **array, int *alloc, int needed, size_t item);
+int _PyRegCfg_GrowSlow(void **array, int *alloc, int needed, size_t item);
+
+static inline int
+_PyRegCfg_Grow(void **array, int *alloc, int needed, size_t item)
+{
+    if (needed <= *alloc) {
+        return SUCCESS;
+    }
+    return _PyRegCfg_GrowSlow(array, alloc, needed, item);
+}
+
+static inline int
+_PyRegCfg_AddOperandsFast(_PyRegCfg *cfg, int n, int *index)
+{
+    int cur = cfg->noperands;
+    if (cur + n <= cfg->aoperands) {
+        *index = cur;
+        cfg->noperands = cur + n;
+        return SUCCESS;
+    }
+    return _PyRegCfg_AddOperands(cfg, n, index);
+}
+
 void _PyRegCfg_RenameOps(_PyRegCfg *cfg, _PyRegOp *ops, int from_op, int to_op,
                          int from, int to);
+
+/* Slot extraction with caller-supplied _PyStackFormat (avoids redundant
+ * format lookups in hot loops like _PyRegCfg_Compact). */
+static inline void
+_PyRegCfg_OpSlotsWithFmt(const _PyRegCfg *cfg, const _PyRegOp *op,
+                         const _PyStackFormat *fmt, _PyRegSlots *slots)
+{
+    const int *in = _PyReg_IN(cfg, op);
+    const int *out = _PyReg_OUT(cfg, op);
+    int nl = cfg->nlocalsplus;
+    int top = nl + op->depth;
+    slots->in[0] = 0;
+    slots->in[1] = 0;
+    slots->in[2] = 0;
+    slots->in[3] = 0;
+    slots->out[1] = 0;
+    if (ROP_CFG_IS_ARM(op->opcode) && op->nout > 1) {
+        slots->out[1] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                    : _PyRegCfg_Slot(cfg, out[1]);
+    }
+    if (fmt->flags & _PyStack_WINDOW) {
+        slots->base = op->nread > 0 ? _PyRegCfg_Slot(cfg, in[0]) : op->base;
+        int first = op->nread - fmt->ninputs;
+        for (int k = 0; k < fmt->ninputs && k < 4; k++) {
+            slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
+        }
+        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                   : op->dst >= 0 ? op->dst : slots->base + fmt->dst;
+        return;
+    }
+    slots->base = top - op->npop;
+    if (_PyIR_CALL_SHAPED(fmt->operands)) {
+        slots->in[0] = _PyRegCfg_Slot(cfg, in[0]);
+        if (op->flags & _PyReg_DISCARD) {
+            slots->out[0] = IR_NO_DST;
+        }
+        else if (op->dst >= 0) {
+            slots->out[0] = op->dst;
+        }
+        else {
+            slots->out[0] = _PyRegCfg_Slot(cfg, out[0]);
+        }
+        return;
+    }
+    int first = op->nread - fmt->ninputs;
+    for (int k = 0; k < fmt->ninputs && k < 4; k++) {
+        slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
+    }
+    if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                      : op->dst >= 0 ? op->dst
+                      : op->nout > 0 ? _PyRegCfg_Slot(cfg, out[0]) : 0;
+        return;
+    }
+    if (op->flags & _PyReg_DISCARD) {
+        slots->out[0] = IR_NO_DST;
+    }
+    else if (op->dst >= 0) {
+        slots->out[0] = op->dst;
+    }
+    else if (fmt->dst == _PyStack_NO_DST) {
+        slots->out[0] = 0;
+    }
+    else {
+        int j = Py_MAX(op->npop + fmt->dst, 0);
+        slots->out[0] = j < op->nout ? _PyRegCfg_Slot(cfg, out[j]) : top + fmt->dst;
+    }
+}
 
 /* Python/regcfg_translate.c */
 int _PyRegCfg_Translate(_PyRegCfg *cfg);

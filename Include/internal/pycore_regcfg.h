@@ -306,14 +306,29 @@ _PyRegCfg_ArmRole(const _PyIRFormat *fmt, int f)
 
 void _PyRegCfg_ArmFormat(int handler, _PyStackFormat *row);
 
+/* Cached lookup tables owned by Python/regcfg.c: stack op rows and lazily
+ * initialized arm rows indexed by handler id (0 .. IR_NUM_HANDLERS - 1). */
+extern const _PyStackFormat *const _PyRegCfg_StackFormats;
+extern const _PyStackFormat *_PyRegCfg_ArmFormats;
+const _PyStackFormat *_PyRegCfg_ArmFormatSlow(int handler);
+
 /* The translator's row of a CFG opcode: a stack op's (_PyStack_Formats), or
- * an arm's, which _PyRegCfg_ArmFormat derives from its word format into
- * row */
+ * an arm's cached row derived once from its word format. */
 const _PyStackFormat *_PyRegCfg_FormatInto(int opcode, _PyStackFormat *row);
 
-/* The same, into a row that lives as long as the enclosing block */
-#define _PyRegCfg_FormatOf(opcode) \
-    _PyRegCfg_FormatInto((opcode), &(_PyStackFormat){0})
+static inline const _PyStackFormat *
+_PyRegCfg_FormatOf(int opcode)
+{
+    if (!ROP_CFG_IS_ARM(opcode)) {
+        return &_PyRegCfg_StackFormats[opcode];
+    }
+    const _PyStackFormat *tbl =
+        (const _PyStackFormat *)_Py_atomic_load_ptr_acquire(&_PyRegCfg_ArmFormats);
+    if (tbl != NULL) {
+        return &tbl[ROP_CFG_HANDLER(opcode)];
+    }
+    return _PyRegCfg_ArmFormatSlow(ROP_CFG_HANDLER(opcode));
+}
 
 /* The role of the field of row fmt that holds the oparg: IMM or a slot
  * role; NONE if no single field holds it. */

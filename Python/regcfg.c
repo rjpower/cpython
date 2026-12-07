@@ -25,6 +25,7 @@
 
 #include "pycore_ir.h"                // _PyIR_FormatOf()
 #include "pycore_jit_log.h"           // _PyJitLog_ChannelOn(), JIT_LOG_CONT()
+#include "pycore_lock.h"              // _PyOnceFlag, _PyOnceFlag_CallOnce()
 #include "pycore_opcode_metadata.h"   // _PyOpcode_OpName
 #include "pycore_opcode_utils.h"      // IS_PSEUDO_INSTR()
 #include "pycore_pystate.h"           // _PyInterpreterState_GET()
@@ -129,12 +130,9 @@ _PyRegCfg_PrepareKwargs(_PyRegCfg *cfg, int slot)
 }
 
 int
-_PyRegCfg_Grow(void **array, int *alloc, int needed, size_t item)
+_PyRegCfg_GrowSlow(void **array, int *alloc, int needed, size_t item)
 {
-    if (needed <= *alloc) {
-        return SUCCESS;
-    }
-    int n = Py_MAX(16, *alloc);
+    int n = Py_MAX(32, *alloc);
     while (n < needed) {
         if (n > INT_MAX / 2) {
             PyErr_NoMemory();
@@ -263,22 +261,18 @@ _PyRegCfg_Rename(_PyRegCfg *cfg, int b, int from, int to)
 
 /* Formats */
 
-const _PyStackFormat *
-_PyRegCfg_FormatInto(int opcode, _PyStackFormat *row)
-{
-    if (ROP_CFG_IS_ARM(opcode)) {
-        _PyRegCfg_ArmFormat(ROP_CFG_HANDLER(opcode), row);
-        return row;
-    }
-    return &_PyStack_Formats[opcode];
-}
+const _PyStackFormat *const _PyRegCfg_StackFormats = _PyStack_Formats;
+const _PyStackFormat *_PyRegCfg_ArmFormats = NULL;
+
+static _PyStackFormat arm_formats_cache[IR_NUM_HANDLERS];
+static _PyOnceFlag arm_formats_once = {0};
 
 /* The translator's row of an arm: its word format's flags, effects, imm and
  * operands, its fields' translator roles (_PyRegCfg_ArmRole), and the
  * inputs and result those roles give.  A window's result is part 2 of its
  * group, and part 0 passes through where the family's edge 0 keeps it. */
-void
-_PyRegCfg_ArmFormat(int handler, _PyStackFormat *row)
+static void
+compute_arm_format(int handler, _PyStackFormat *row)
 {
     const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
     memset(row, 0, sizeof(*row));
@@ -318,6 +312,52 @@ _PyRegCfg_ArmFormat(int handler, _PyStackFormat *row)
     }
 }
 
+static int
+init_arm_formats_cache(void *Py_UNUSED(arg))
+{
+    for (int h = 0; h < IR_NUM_HANDLERS; h++) {
+        if (_PyIR_Formats[h].flags & _PyIR_VALID) {
+            compute_arm_format(h, &arm_formats_cache[h]);
+        }
+    }
+    _Py_atomic_store_ptr_release(&_PyRegCfg_ArmFormats, arm_formats_cache);
+    return 0;
+}
+
+const _PyStackFormat *
+_PyRegCfg_ArmFormatSlow(int handler)
+{
+    (void)_PyOnceFlag_CallOnce(&arm_formats_once, init_arm_formats_cache, NULL);
+    assert(handler >= 0 && handler < IR_NUM_HANDLERS);
+    assert(_PyIR_Formats[handler].flags & _PyIR_VALID);
+    return &arm_formats_cache[handler];
+}
+
+const _PyStackFormat *
+_PyRegCfg_FormatInto(int opcode, _PyStackFormat *row)
+{
+    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(opcode);
+    if (ROP_CFG_IS_ARM(opcode) && row != NULL) {
+        *row = *fmt;
+        return row;
+    }
+    return fmt;
+}
+
+void
+_PyRegCfg_ArmFormat(int handler, _PyStackFormat *row)
+{
+    const _PyStackFormat *tbl =
+        (const _PyStackFormat *)_Py_atomic_load_ptr_acquire(&_PyRegCfg_ArmFormats);
+    if (tbl != NULL) {
+        assert(handler >= 0 && handler < IR_NUM_HANDLERS);
+        assert(_PyIR_Formats[handler].flags & _PyIR_VALID);
+        *row = tbl[handler];
+        return;
+    }
+    *row = *_PyRegCfg_ArmFormatSlow(handler);
+}
+
 
 /* Slots of an op's fields */
 
@@ -325,73 +365,7 @@ void
 _PyRegCfg_OpSlots(const _PyRegCfg *cfg, const _PyRegOp *op,
                   _PyRegSlots *slots)
 {
-    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
-    const int *in = _PyReg_IN(cfg, op);
-    const int *out = _PyReg_OUT(cfg, op);
-    int nl = cfg->nlocalsplus;
-    // The slot the stack numbering would give: what words whose fields
-    // nothing reads keep
-    int top = nl + op->depth;
-    for (int k = 0; k < 4; k++) {
-        slots->in[k] = 0;
-    }
-    slots->out[1] = 0;
-    if (ROP_CFG_IS_ARM(op->opcode) && op->nout > 1) {
-        // A register family's second output has a DST role of its own
-        slots->out[1] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
-                    : _PyRegCfg_Slot(cfg, out[1]);
-    }
-    if (fmt->flags & _PyStack_WINDOW) {
-        slots->base = op->nread > 0 ? _PyRegCfg_Slot(cfg, in[0]) : op->base;
-        // The top ninputs inputs of a window are its sources
-        int first = op->nread - fmt->ninputs;
-        for (int k = 0; k < fmt->ninputs && k < 4; k++) {
-            slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
-        }
-        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
-                   : op->dst >= 0 ? op->dst : slots->base + fmt->dst;
-        return;
-    }
-    slots->base = top - op->npop;
-    if (_PyIR_CALL_SHAPED(fmt->operands)) {
-        // The callable is the deepest input, and the rest are operand words
-        slots->in[0] = _PyRegCfg_Slot(cfg, in[0]);
-        if (op->flags & _PyReg_DISCARD) {
-            slots->out[0] = IR_NO_DST;
-        }
-        else if (op->dst >= 0) {
-            slots->out[0] = op->dst;
-        }
-        else {
-            slots->out[0] = _PyRegCfg_Slot(cfg, out[0]);
-        }
-        return;
-    }
-    int first = op->nread - fmt->ninputs;
-    for (int k = 0; k < fmt->ninputs && k < 4; k++) {
-        slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
-    }
-    if (fmt->operands == _PyIR_OPERANDS_SPANS) {
-        // The outputs of a span word are new: its first is the destination
-        // that the format names, if any
-        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
-                      : op->dst >= 0 ? op->dst
-                      : op->nout > 0 ? _PyRegCfg_Slot(cfg, out[0]) : 0;
-        return;
-    }
-    if (op->flags & _PyReg_DISCARD) {
-        slots->out[0] = IR_NO_DST;
-    }
-    else if (op->dst >= 0) {
-        slots->out[0] = op->dst;
-    }
-    else if (fmt->dst == _PyStack_NO_DST) {
-        slots->out[0] = 0;
-    }
-    else {
-        int j = Py_MAX(op->npop + fmt->dst, 0);
-        slots->out[0] = j < op->nout ? _PyRegCfg_Slot(cfg, out[j]) : top + fmt->dst;
-    }
+    _PyRegCfg_OpSlotsWithFmt(cfg, op, _PyRegCfg_FormatOf(op->opcode), slots);
 }
 
 
@@ -567,7 +541,33 @@ _PyRegCfg_AssignConstSlots(_PyRegCfg *cfg, PyObject *consts)
     if (verify_wanted()) {
         RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "constant slots", 0));
     }
-    int err = _PyRegCfg_Compact(cfg);
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int max_slots = interp != NULL
+                    ? interp->ceval.jit_config.regcfg_max_slots : IR_MAX_SLOTS;
+    int err;
+    if (n == 0 && cfg->slot != NULL && cfg->ntemps <= max_slots) {
+        /* No constant loads were folded: _PyRegPass_DiscardSlot only shifted
+         * all temporary registers by +1, so shifting every assigned slot and
+         * window base by +1 preserves compaction identically. */
+        int nregs = cfg->ncanon + (cfg->nvregs - _PyReg_FRESH0(cfg));
+        for (int i = 0; i < nregs; i++) {
+            if (cfg->slot[i] >= 0) {
+                cfg->slot[i] += 1;
+            }
+        }
+        for (int i = 0; i < cfg->nops; i++) {
+            _PyRegOp *op = &cfg->ops[i];
+            if (op->opcode != _PyReg_DEAD &&
+                (_PyRegCfg_FormatOf(op->opcode)->flags & _PyStack_WINDOW))
+            {
+                op->base += 1;
+            }
+        }
+        err = SUCCESS;
+    }
+    else {
+        err = _PyRegCfg_Compact(cfg);
+    }
     maybe_dump(cfg, "second compaction");
     RETURN_IF_ERROR(err);
     if (verify_wanted()) {

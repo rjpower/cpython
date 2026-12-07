@@ -2502,7 +2502,7 @@ wc_expand_branch(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         const _PyTraceTplEdge *te = TPL_EDGE(t, op->aux + const_taken);
         if (te->block != _PyTRACE_TPL_NO_BLOCK &&
             !wc->tb_pure_miss[te->block] &&
-            inline_steps < 32 &&
+            inline_steps < t->nblocks &&
             (wc->tb_inline[te->block] || wc->tb_taildup[te->block] ||
              wc->tb_preds[te->block] == 1)) {
             wc_bind_inline_edge(wc, be, op->aux + const_taken, _PyJIT_NO_REF);
@@ -2864,7 +2864,7 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
             const _PyTraceTplEdge *ge = TPL_EDGE(t, op->aux);
             if (ge->block != _PyTRACE_TPL_NO_BLOCK &&
                 !wc->tb_pure_miss[ge->block] &&
-                inline_steps < 32 &&
+                inline_steps < t->nblocks &&
                 ((wc->tb_inline[ge->block] &&
                   wc->tb_inline_next[cur_bi] == (int16_t)ge->block) ||
                  wc->tb_taildup[ge->block])) {

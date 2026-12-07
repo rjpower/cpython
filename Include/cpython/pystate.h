@@ -192,12 +192,6 @@ struct _ts {
 
     int coroutine_origin_tracking_depth;
 
-    /* Nesting depth of py_dealloc_gc() on this thread (used to skip the
-     * per-call C-stack margin check for shallow GC deallocations).
-     * Occupies the 4-byte padding after coroutine_origin_tracking_depth
-     * on 64-bit builds, on the same cache line as delete_later. */
-    uint32_t gc_dealloc_depth;
-
     PyObject *async_gen_firstiter;
     PyObject *async_gen_finalizer;
 

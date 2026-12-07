@@ -3943,6 +3943,39 @@ finally:
 
 /* Trashcan support. */
 
+#if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS) && !defined(Py_GIL_DISABLED)
+/* Per-OS-thread GC deallocation nesting depth (low 31 bits) combined with a
+ * trashcan-pending flag (bit 31).  Direct TLS access avoids the 2-hop
+ * PyThreadState pointer chase and callee-saved register spills on the shallow
+ * fast path, while keeping every OS thread and OWN_GIL subinterpreter
+ * isolated.  Finalizers are deferred via pycore_finalizer_queue.h, so
+ * tp_dealloc runs C code only. */
+#define _PY_GC_DEALLOC_TRASH_BIT ((uint32_t)0x80000000U)
+static _Py_thread_local uint32_t _Py_gc_dealloc_state = 0;
+
+static inline void
+py_gc_dealloc_mark_trash(void)
+{
+    _Py_gc_dealloc_state |= _PY_GC_DEALLOC_TRASH_BIT;
+}
+
+static inline void
+py_gc_dealloc_clear_trash(void)
+{
+    _Py_gc_dealloc_state &= ~_PY_GC_DEALLOC_TRASH_BIT;
+}
+#else
+static inline void
+py_gc_dealloc_mark_trash(void)
+{
+}
+
+static inline void
+py_gc_dealloc_clear_trash(void)
+{
+}
+#endif
+
 /* Add op to the tstate->delete_later list.  Called when the current
  * call-stack depth gets large.  op must be a gc'ed object, with refcount 0.
  *  Py_DECREF must already have been called on it.
@@ -3967,6 +4000,7 @@ _PyTrash_thread_deposit_object(PyThreadState *tstate, PyObject *op)
     _Py_AS_GC(op)->_gc_next = tagged_ptr;
 #endif
     tstate->delete_later = op;
+    py_gc_dealloc_mark_trash();
 }
 
 /* Deallocate all the objects in the tstate->delete_later list.
@@ -4003,6 +4037,7 @@ _PyTrash_thread_destroy_chain(PyThreadState *tstate)
         _PyReftracerTrack(op, PyRefTracer_DESTROY);
         (*dealloc)(op);
     }
+    py_gc_dealloc_clear_trash();
 }
 
 void _Py_NO_RETURN
@@ -4080,16 +4115,29 @@ py_dealloc_trashcan_destroy(PyThreadState *tstate)
 #if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS)
 #ifndef Py_GIL_DISABLED
 static Py_NO_INLINE void _Py_COLD_FUNCTION
-py_dealloc_gc_deep(PyThreadState *tstate, PyObject *op, PyTypeObject *type)
+py_dealloc_gc_drain_trash(void)
 {
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate->delete_later != NULL) {
+        py_dealloc_trashcan_destroy(tstate);
+    }
+    else {
+        py_gc_dealloc_clear_trash();
+    }
+}
+
+static Py_NO_INLINE void _Py_COLD_FUNCTION
+py_dealloc_gc_deep(PyObject *op, PyTypeObject *type)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
     if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2)) {
         py_dealloc_trashcan_deposit(tstate, op);
         return;
     }
-    tstate->gc_dealloc_depth++;
+    _Py_gc_dealloc_state++;
     type->tp_dealloc(op);
-    assert(tstate->gc_dealloc_depth > 0);
-    tstate->gc_dealloc_depth--;
+    assert((_Py_gc_dealloc_state & ~_PY_GC_DEALLOC_TRASH_BIT) > 0);
+    _Py_gc_dealloc_state--;
     if (Py_UNLIKELY(tstate->delete_later != NULL)) {
         py_dealloc_trashcan_destroy(tstate);
     }
@@ -4097,25 +4145,23 @@ py_dealloc_gc_deep(PyThreadState *tstate, PyObject *op, PyTypeObject *type)
 
 /* Fast path for GC-capable objects when reftracer is inactive and debug checks
  * are disabled: GC flag was already checked via ob_flags in _Py_Dealloc().
- * Avoids the per-call C-stack margin check for shallow deallocations
- * (depth < 16); deeper chains fall through to py_dealloc_gc_deep().
- * Depth lives on PyThreadState (same cache line as delete_later), so each
- * thread and OWN_GIL subinterpreter has isolated, race-free nesting state. */
+ * Uses direct per-thread TLS state (depth + high-bit trashcan flag) to avoid
+ * PyThreadState pointer chases and callee-saved register spills for shallow
+ * deallocations (depth < 16). */
 static Py_NO_INLINE void
 py_dealloc_gc(PyObject *op, PyTypeObject *type)
 {
-    PyThreadState *tstate = _PyThreadState_GET();
-    uint32_t depth = tstate->gc_dealloc_depth;
-    if (Py_UNLIKELY(depth >= 16)) {
-        py_dealloc_gc_deep(tstate, op, type);
+    uint32_t state = _Py_gc_dealloc_state;
+    if (Py_UNLIKELY(state >= 16)) {
+        py_dealloc_gc_deep(op, type);
         return;
     }
-    tstate->gc_dealloc_depth = depth + 1;
+    _Py_gc_dealloc_state = state + 1;
     type->tp_dealloc(op);
-    assert(tstate->gc_dealloc_depth == depth + 1);
-    tstate->gc_dealloc_depth--;
-    if (Py_UNLIKELY(tstate->delete_later != NULL)) {
-        py_dealloc_trashcan_destroy(tstate);
+    uint32_t after = --_Py_gc_dealloc_state;
+    assert((after & ~_PY_GC_DEALLOC_TRASH_BIT) == state);
+    if (Py_UNLIKELY((int32_t)after < 0)) {
+        py_dealloc_gc_drain_trash();
     }
 }
 #else

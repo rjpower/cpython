@@ -283,6 +283,22 @@ extern int _PyMethodJit_TryInlineDictContains(MJMethod *m, uint32_t w,
                                               const _PyJitRef *args,
                                               int32_t yes_bid, int32_t no_bid,
                                               int32_t err_bid);
+extern int _PyMethodJit_TryInlineListAppendMethod(MJMethod *m, uint32_t w,
+                                                  MJBlockEmit *be,
+                                                  const _PyJitRef *args,
+                                                  const _PyFbHeader *fh,
+                                                  int32_t ok_bid,
+                                                  int16_t ok_pslot,
+                                                  int32_t miss_bid);
+extern int _PyMethodJit_TryInlineListAppend(MJMethod *m, uint32_t w,
+                                            uint16_t *next_slot,
+                                            MJBlockEmit *be,
+                                            const _PyJitRef *args,
+                                            int32_t ok_bid, int32_t err_bid);
+extern int _PyMethodJit_TryInlineCheckPredicate(MJMethod *m, uint32_t w,
+                                                MJBlockEmit *be, uint16_t op,
+                                                const _PyJitRef *args,
+                                                int nargs);
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);

@@ -1025,71 +1025,22 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         }
     }
 
-    /* Inline guard-predicates (obj.DictSubscriptSlot, obj.ExactAnyDict,
-     * obj.ExactAnySet) when immediately consumed by _PyTRACE_TPL_CHECK. */
-    if (!wc->force_cold && n == 1 &&
+    /* Inline guard-predicates immediately consumed by _PyTRACE_TPL_CHECK. */
+    if (!wc->force_cold &&
         op->dst != _PyTRACE_TPL_NO_VALUE && wc->val_slot[op->dst] < 0 &&
         next_op != NULL && next_op->code == _PyTRACE_TPL_CHECK &&
         next_op->nargs == 1 &&
         TPL_ARG(wc->tpl, next_op, 0)->kind == _PyTRACE_TPLARG_VALUE &&
-        TPL_ARG(wc->tpl, next_op, 0)->index == op->dst &&
-        be_block(be)->nguards < MJ_MAX_BLOCK_GUARDS - 16 &&
-        (op->op == _PyJIT_OP_obj_DictSubscriptSlot ||
-         op->op == _PyJIT_OP_obj_ExactAnyDict ||
-         op->op == _PyJIT_OP_obj_ExactAnySet)) {
-        int32_t miss_bid = _PyMethodJit_GetMissBlock(wc->m, wc->w);
-        if (miss_bid < 0) {
+        TPL_ARG(wc->tpl, next_op, 0)->index == op->dst) {
+        int prc = _PyMethodJit_TryInlineCheckPredicate(
+            wc->m, wc->w, be, op->op, args, n);
+        if (prc < 0) {
             return -1;
         }
-        _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-            be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, args[0]);
-        if (_PyMethodJit_BeEmitGuard(be, is_obj, miss_bid) < 0) {
-            return -1;
+        if (prc > 0) {
+            wc_def_val(wc, be, op->dst, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1));
+            return wc->m->failed ? -1 : 1;  /* consumed following CHECK */
         }
-        _PyJitRef obj = _PyMethodJit_BeEmitUnary(
-            be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, args[0]);
-        _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-            be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-        if (op->op == _PyJIT_OP_obj_DictSubscriptSlot) {
-            _PyJitRef am = _PyMethodJit_BeLoadAtOff(
-                be, tp, (int64_t)offsetof(PyTypeObject, tp_as_mapping),
-                _PyJIT_REP_PTR);
-            _PyJitRef am_nz = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
-                am, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
-            if (_PyMethodJit_BeEmitGuard(be, am_nz, miss_bid) < 0) {
-                return -1;
-            }
-            _PyJitRef sub = _PyMethodJit_BeLoadAtOff(
-                be, am, (int64_t)offsetof(PyMappingMethods, mp_subscript),
-                _PyJIT_REP_PTR);
-            _PyJitRef sub_ok = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, sub,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                     (int64_t)(uintptr_t)_PyDict_Subscript));
-            if (_PyMethodJit_BeEmitGuard(be, sub_ok, miss_bid) < 0) {
-                return -1;
-            }
-        }
-        else {
-            PyTypeObject *t0 = (op->op == _PyJIT_OP_obj_ExactAnyDict)
-                ? &PyDict_Type : &PySet_Type;
-            PyTypeObject *t1 = (op->op == _PyJIT_OP_obj_ExactAnyDict)
-                ? &PyFrozenDict_Type : &PyFrozenSet_Type;
-            _PyJitRef eq0 = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tp,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)t0));
-            _PyJitRef eq1 = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tp,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)t1));
-            _PyJitRef ok = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Or, _PyJIT_REP_BOOL, eq0, eq1);
-            if (_PyMethodJit_BeEmitGuard(be, ok, miss_bid) < 0) {
-                return -1;
-            }
-        }
-        wc_def_val(wc, be, op->dst, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1));
-        return wc->m->failed ? -1 : 1;  /* consumed following CHECK */
     }
 
     uint8_t rep;
@@ -2035,6 +1986,15 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             handled = _PyMethodJit_TryInlineIsinstance(
                 wc->m, wc->w, &wc->next_slot, be, args, word_fb_entry(wc),
                 succ[0], pslot[0], succ[1]);
+        }
+        else if (op->op == _PyJIT_OP_call_BoundMethod2 && ncases == 2 && n == 3) {
+            handled = _PyMethodJit_TryInlineListAppendMethod(
+                wc->m, wc->w, be, args, word_fb_entry(wc),
+                succ[0], pslot[0], succ[1]);
+        }
+        else if (op->op == _PyJIT_OP_obj_ListAppend && ncases == 2 && n == 2) {
+            handled = _PyMethodJit_TryInlineListAppend(
+                wc->m, wc->w, &wc->next_slot, be, args, succ[0], succ[1]);
         }
         else if ((op->op == _PyJIT_OP_obj_SetContains ||
                   op->op == _PyJIT_OP_obj_ValueContains) &&

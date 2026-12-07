@@ -3436,6 +3436,90 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_list_append_inlined(self):
+        # Verify Call.BoundMethod2 (list.append) and AddElement.Append (list
+        # comprehensions) inline fast paths handle in-capacity stores, growth
+        # fallback, self-append, list.sort() mutation check, subclasses, non-list
+        # receivers, and exact refcount balance.
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as capi
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            class SubList(list):
+                pass
+
+            class FakeList:
+                def __init__(self):
+                    self.items = []
+                def append(self, x):
+                    self.items.append(("fake", x))
+                    return "ok"
+
+            def append_many(lst, n):
+                for i in range(n):
+                    lst.append(i)
+                    lst.append(Box(i))
+                return lst
+
+            def append_one(lst, val):
+                return lst.append(val)
+
+            def comp_build(n):
+                return [Box(i) for i in range(n)]
+
+            capi.set_jit_warmup(16)
+            for _ in range(40):
+                out = append_many([], 12)
+                assert len(out) == 24 and out[0] == 0 and out[1].v == 0
+                l1 = []
+                assert append_one(l1, 7) is None and l1 == [7]
+                cb = comp_build(10)
+                assert len(cb) == 10 and cb[9].v == 9
+
+            for fn in (append_many, append_one, comp_build):
+                assert capi.jit_unit(fn.__code__) is not None
+
+            # Self-append cycle + refcount cleanup
+            cyc = [1]
+            assert append_one(cyc, cyc) is None
+            assert cyc[1] is cyc
+            cyc.clear()
+
+            # Subclass & non-list receiver fallback
+            sl = SubList()
+            assert append_one(sl, 99) is None and sl == [99]
+            fl = FakeList()
+            assert append_one(fl, 5) == "ok" and fl.items == [("fake", 5)]
+
+            # Mutation during list.sort() (allocated == -1) must raise ValueError
+            bad = [3, 1, 2]
+            try:
+                bad.sort(key=lambda x: (append_one(bad, x), x))
+                assert False, "expected ValueError"
+            except ValueError:
+                pass
+
+            # Exact refcount balance on both append_one and comp_build
+            refs = []
+            dst = []
+            for i in range(25):
+                b = Box(i)
+                refs.append(weakref.ref(b))
+                append_one(dst, b)
+            del b
+            dst.clear()
+            comp = comp_build(20)
+            refs.extend(weakref.ref(x) for x in comp)
+            comp.clear()
+            gc.collect()
+            assert all(r() is None for r in refs)
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

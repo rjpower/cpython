@@ -89,7 +89,7 @@ _PyMethodTarget_MinHelperOutBytes(void)
 int
 _PyMethodTarget_PinLocalReg(int pin_idx)
 {
-    static const int regs[MJ_MAX_PINNED_LOCALS] = { R15, R14 };
+    static const int regs[MJ_MAX_PINNED_LOCALS] = { R15, R14, RBX };
     if (pin_idx < 0 || pin_idx >= MJ_MAX_PINNED_LOCALS) {
         return -1;
     }
@@ -106,6 +106,15 @@ _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c, const MJMethod *m)
                        8 * (int32_t)m->pinned_slot[i];
         x64_load(&c->a, m->pinned_reg[i], MJ_PIN_FRAME, NO_INDEX, 1, disp, 8, 0);
     }
+}
+
+void
+_PyMethodTarget_SyncPinnedStore(_PyJitCodegen *c, const MJMethod *m,
+                                int pin_idx, _PyJitLoc val_loc)
+{
+    assert(pin_idx >= 0 && pin_idx < m->npinned_locals);
+    _PyTraceTarget_Move(c, _PyJitLoc_Reg(_PyTRACE_GPR, m->pinned_reg[pin_idx]),
+                        val_loc, _PyTRACE_GPR);
 }
 
 int

@@ -363,11 +363,12 @@ typedef struct {
     uint8_t *discard_may_write;
     int8_t local_may_write_done;
 
-    /* Read-only hot parameters pinned in callee-saved registers across blocks */
-#define MJ_MAX_PINNED_LOCALS 2
+    /* Hot read-only and mutable locals pinned in callee-saved registers */
+#define MJ_MAX_PINNED_LOCALS 3
     int npinned_locals;
     uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
     uint8_t pinned_reg[MJ_MAX_PINNED_LOCALS];
+    uint8_t pinned_is_mut[MJ_MAX_PINNED_LOCALS];
 
     int failed;
 } MJMethod;
@@ -615,6 +616,9 @@ extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);
 extern int _PyMethodTarget_PinLocalReg(int pin_idx);
 extern void _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c,
                                                const MJMethod *m);
+extern void _PyMethodTarget_SyncPinnedStore(_PyJitCodegen *c,
+                                            const MJMethod *m,
+                                            int pin_idx, _PyJitLoc val_loc);
 extern int _PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c,
                                                const MJMethod *m);
 extern int _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c,

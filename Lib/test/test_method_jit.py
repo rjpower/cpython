@@ -3249,6 +3249,82 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_mutable_loop_local_3reg_pinning_and_phi_carry(self):
+        # Exercises 3-register callee-saved pinning (R15/R14/RBX) on mutable
+        # loop locals with write-through sync, reload after clobbering calls &
+        # __del__ f_locals disturbance, and multi-pred tpl_slot phi-carry.
+        out = run_m8("""
+            import _testinternalcapi as capi
+            import sys
+
+            class Node:
+                def __init__(self, val, nxt=None):
+                    self.val = val
+                    self.nxt = nxt
+
+            def walk_and_accum(head, limit, scale):
+                cur = head
+                total = 0
+                count = 0
+                while cur is not None and count < limit:
+                    v = cur.val
+                    if count & 1:
+                        total += v * scale
+                    else:
+                        total += v + count
+                    cur = cur.nxt
+                    count += 1
+                return total, count
+
+            def make_chain(n):
+                head = None
+                for i in range(n, 0, -1):
+                    head = Node(i, head)
+                return head
+
+            chain = make_chain(20)
+            expected_10 = walk_and_accum(chain, 10, 3)
+            expected_25 = walk_and_accum(chain, 25, 2)
+            for _ in range(100):
+                assert walk_and_accum(chain, 10, 3) == expected_10
+                assert walk_and_accum(chain, 25, 2) == expected_25
+
+            assert capi.jit_compile(walk_and_accum.__code__)
+            assert walk_and_accum(chain, 10, 3) == expected_10
+            assert walk_and_accum(chain, 25, 2) == expected_25
+            assert walk_and_accum(None, 10, 3) == (0, 0)
+
+            # Trigger guard miss (float scale) mid-loop to verify write-through
+            # memory invariant matches pinned registers at every exit.
+            assert walk_and_accum(chain, 6, 1.5) == (
+                (1 + 0) + (2 * 1.5) + (3 + 2) + (4 * 1.5) + (5 + 4) + (6 * 1.5), 6
+            )
+
+            # Verify mutable pinned local reloads cleanly if __del__ mutates f_locals.
+            class Mutator:
+                def __del__(self):
+                    sys._getframe(1).f_locals["acc"] = 1000
+
+            def pin_with_del(n, trig):
+                acc = 0
+                i = 0
+                while i < n:
+                    acc += i
+                    if trig and i == 2:
+                        m = Mutator()
+                        m = None
+                    i += 1
+                return acc
+
+            for _ in range(100):
+                assert pin_with_del(6, False) == 15
+            assert capi.jit_compile(pin_with_del.__code__)
+            assert pin_with_del(6, False) == 15
+            assert pin_with_del(6, True) == 1000 + 3 + 4 + 5
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

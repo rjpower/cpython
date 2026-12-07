@@ -3165,6 +3165,90 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_dom_virtual_temps_and_dead_local_move_rc(self):
+        # Exercises Stage 2 multi-block dominator virtual temps (including
+        # baked-global fallback merges + guard fixups) and dead-local moves
+        # with refcount-tracked objects, exceptions, and f_locals inspection.
+        out = run_m8("""
+            import _testinternalcapi as capi
+            import gc
+            import sys
+            import weakref
+
+            G_ADD = 10
+
+            class Tracked:
+                def __init__(self, v):
+                    self.v = v
+
+            def region_temp_fn(box, n, flag):
+                s = 0
+                i = 0
+                while i < n:
+                    if i & 1:
+                        s += box.v + G_ADD
+                    else:
+                        s += i + G_ADD
+                    i += 1
+                return s
+
+            def dead_local_move_fn(a, b, trigger_err):
+                x = Tracked(a)
+                y = x
+                x = Tracked(b)
+                if trigger_err:
+                    return 1 // 0
+                return y.v + x.v
+
+            def dead_local_tb_fn(a):
+                x = Tracked(a)
+                y = x
+                # Exception must still see live local x in traceback f_locals
+                z = 1 // 0
+                return y.v + z
+
+            box = Tracked(3)
+            for _ in range(100):
+                assert region_temp_fn(box, 10, True) == 135
+                assert dead_local_move_fn(4, 5, False) == 9
+
+            assert capi.jit_compile(region_temp_fn.__code__)
+            assert capi.jit_compile(dead_local_move_fn.__code__)
+            assert capi.jit_compile(dead_local_tb_fn.__code__)
+
+            assert region_temp_fn(box, 10, True) == 135
+
+            # Force cold global fallback inside multi-block region (B5 -> B24 -> B23)
+            # AND type-guard exit with fixup materialization!
+            G_ADD = 20
+            assert region_temp_fn(box, 4, True) == (0 + 20) + (3 + 20) + (2 + 20) + (3 + 20)
+            G_ADD = 10
+            big_box = Tracked(1 << 80)
+            assert region_temp_fn(big_box, 3, True) == 10 + ((1 << 80) + 10) + 12
+
+            # Verify zero refcount leaks via weakref finalization on dead_local_move_fn.
+            refs = []
+            def make_and_run():
+                o1 = Tracked(11)
+                o2 = Tracked(22)
+                refs.append(weakref.ref(o1))
+                refs.append(weakref.ref(o2))
+                return dead_local_move_fn(o1.v, o2.v, False)
+            assert make_and_run() == 33
+            gc.collect()
+            assert all(r() is None for r in refs), refs
+
+            # Traceback inspection must still see x bound in f_locals.
+            try:
+                dead_local_tb_fn(42)
+                assert False
+            except ZeroDivisionError as exc:
+                tb = exc.__traceback__.tb_next
+                assert tb.tb_frame.f_locals["x"].v == 42
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

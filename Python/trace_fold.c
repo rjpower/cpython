@@ -574,25 +574,7 @@ heap_load_written(const _PyTraceEmitter *em, uint32_t x, uint32_t from, uint32_t
     if (!_PyJitIR_MemAccess(em->ir, (_PyJitRef)x, &ma) || ma.role != _PyJIT_MEM_LOAD) {
         return 0;
     }
-    if (ma.kind == _PyJIT_MEMKIND_FIELD) {
-        _PyTraceAccess a = _PyJitIR_Access(em->ir, x);
-        return _PyTraceWrites_Between(&em->writes, &a, from, to, UINT32_MAX, NULL) != UINT32_MAX;
-    }
-    if (ma.base < em->ir->nins && em->ir->ins[ma.base].op == _PyJIT_OP_trace_Slot) {
-        return 0;
-    }
-    static const uint16_t item_fields[3] = {
-        _PyJIT_FIELD_List_items,
-        _PyJIT_FIELD_Tuple_items,
-        _PyJIT_FIELD_InlineValues_values,
-    };
-    for (int fi = 0; fi < 3; fi++) {
-        _PyTraceAccess a = {item_fields[fi], ma.base, ma.base, -1};
-        if (_PyTraceWrites_Between(&em->writes, &a, from, to, UINT32_MAX, NULL) != UINT32_MAX) {
-            return 1;
-        }
-    }
-    return 0;
+    return _PyTraceWrites_MemBetween(&em->writes, &ma, x, from, to, UINT32_MAX, NULL) != UINT32_MAX;
 }
 
 /* At trace.Loop, which instructions before it are invariant: one walk in

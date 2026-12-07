@@ -47,22 +47,12 @@ static const _PyTraceCSig SPEND_ARGS_SIG = {
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}
 };
 
-static uint32_t
-sig_out_bytes(const _PyTraceCSig *sig)
-{
-    _PyTraceCallLayout layout;
-    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, sig, &layout) < 0) {
-        return UINT32_MAX;
-    }
-    return _PyJitCodegen_CallArea(sig, &layout);
-}
-
 uint32_t
 _PyMethodTarget_MinHelperOutBytes(void)
 {
-    uint32_t drain_out = sig_out_bytes(&DRAIN_SIG);
-    uint32_t take_out = sig_out_bytes(&TAKE_ARGS_SIG);
-    uint32_t spend_out = sig_out_bytes(&SPEND_ARGS_SIG);
+    uint32_t drain_out = _PyJitCodegen_SigOutBytes(&DRAIN_SIG);
+    uint32_t take_out = _PyJitCodegen_SigOutBytes(&TAKE_ARGS_SIG);
+    uint32_t spend_out = _PyJitCodegen_SigOutBytes(&SPEND_ARGS_SIG);
     if (drain_out == UINT32_MAX || take_out == UINT32_MAX || spend_out == UINT32_MAX) {
         return UINT32_MAX;
     }
@@ -195,7 +185,7 @@ void
 _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot, _PyJitLoc src,
                              int cls, int width, int is_signed, int deref)
 {
-    int32_t disp = (int32_t)(c->tpl_off + 8 * (uint32_t)slot);
+    int32_t disp = (int32_t)(c->spill_base_off + 8 * (uint32_t)slot);
     if (deref) {
         _PyTraceTarget_Move(c, gpr_loc(R11), src, _PyTRACE_GPR);
         x64_load(&c->a, R10, R11, NO_INDEX, 1, 0, 8, 0);
@@ -294,7 +284,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
     if (c->ncolds == 0) {
         return;
     }
-    uint32_t cold_out = sig_out_bytes(&MJ_DEALLOC_SIG);
+    uint32_t cold_out = _PyJitCodegen_SigOutBytes(&MJ_DEALLOC_SIG);
     assert(cold_out != UINT32_MAX);
     int single = (c->ncolds == 1);
     uint32_t save_off = cold_out;
@@ -306,8 +296,8 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
         uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
         const _PyJitColdClose *cc = &c->colds[0];
         const void *helper = cc->nodrain
-            ? (const void *)_PyMethodJit_DeallocNoDrain
-            : (const void *)_PyMethodJit_DeallocAndDrain;
+            ? (const void *)_PyJit_DeallocNoDrain
+            : (const void *)_PyJit_DeallocAndDrain;
         assert(cc->exit < 0);
         _PyJitAsm_Bind(&c->a, cc->label);
         x64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
@@ -351,11 +341,11 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
     }
     if (shared_drain >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_drain, above, cold_frame, save_off,
-                                (const void *)_PyMethodJit_DeallocAndDrain);
+                                (const void *)_PyJit_DeallocAndDrain);
     }
     if (shared_nodrain >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_nodrain, above, cold_frame, save_off,
-                                (const void *)_PyMethodJit_DeallocNoDrain);
+                                (const void *)_PyJit_DeallocNoDrain);
     }
 }
 
@@ -518,7 +508,7 @@ emit_tramp_drain(_PyJitCodegen *c, int label, uint32_t above, int preserve_ret)
 {
     /* Entered via intra-unit `call`, so RSP is 8 bytes lower than body frame. */
     uint32_t cfa_on_call = above + c->frame_size + 8;
-    uint32_t drain_out = sig_out_bytes(&DRAIN_SIG);
+    uint32_t drain_out = _PyJitCodegen_SigOutBytes(&DRAIN_SIG);
     assert(drain_out != UINT32_MAX);
     uint32_t save_bytes = preserve_ret ? 16u : 0u;
     uint32_t rem = cfa_on_call & 15u;
@@ -537,7 +527,7 @@ emit_tramp_drain(_PyJitCodegen *c, int label, uint32_t above, int preserve_ret)
     }
     _PyTraceCallArg arg = value_arg(gpr_loc(MJ_PIN_TSTATE));
     _PyTraceCallLayout layout;
-    if (_PyJitCodegen_Call(c, (const void *)_PyMethodJit_DrainFinalizers,
+    if (_PyJitCodegen_Call(c, (const void *)_PyJit_DrainFinalizers,
                            &DRAIN_SIG, &arg, NULL, &layout) < 0) {
         return;
     }

@@ -30,42 +30,6 @@
 /* ---- Runtime helpers called from method-JIT generated code ------------- */
 
 void
-_PyMethodJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op)
-{
-    if (_PyTrace_Dealloc(op)) {
-        _PyFinalizerQueue_DrainPending(tstate);
-    }
-}
-
-void
-_PyMethodJit_DeallocNoDrain(PyThreadState *Py_UNUSED(tstate), PyObject *op)
-{
-    (void)_PyTrace_Dealloc(op);
-}
-
-#ifdef Py_REF_DEBUG
-void
-_PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word)
-{
-    if (_PyTrace_RefClose(word)) {
-        _PyFinalizerQueue_DrainPending(tstate);
-    }
-}
-
-void
-_PyMethodJit_RefCloseNoDrain(PyThreadState *Py_UNUSED(tstate), uint64_t word)
-{
-    (void)_PyTrace_RefClose(word);
-}
-#endif
-
-void
-_PyMethodJit_DrainFinalizers(PyThreadState *tstate)
-{
-    _PyFinalizerQueue_DrainPending(tstate);
-}
-
-void
 _PyMethodJit_TakeCallArgs(_PyInterpreterFrame *caller, _PyInterpreterFrame *child,
                           const _PyIRWord *head, int64_t dst_off, int64_t first,
                           int64_t count)

@@ -190,16 +190,6 @@ extend_term_uses(_PyJitCodegen *c, const MJBlock *b, const MJCarry *carries,
     }
 }
 
-static uint32_t
-sig_out_bytes(const _PyTraceCSig *sig)
-{
-    _PyTraceCallLayout layout;
-    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, sig, &layout) < 0) {
-        return UINT32_MAX;
-    }
-    return _PyJitCodegen_CallArea(sig, &layout);
-}
-
 static int
 sig_has_fpr_ret(const _PyTraceCSig *sig)
 {
@@ -1593,7 +1583,6 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     c.a.zone = &m->zone;
     c.a.msg = msg;
     c.a.msg_size = sizeof(msg);
-    c.method_jit = 1;
     c.has_facts = 0;
     c.linear_fuse = 1;
     c.owned_mask_label = -1;
@@ -1630,7 +1619,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             if (info->lowering == _PyJIT_LOWER_CALL) {
                 has_any_call = 1;
-                uint32_t need = sig_out_bytes(&info->csig);
+                uint32_t need = _PyJitCodegen_SigOutBytes(&info->csig);
                 if (need == UINT32_MAX) {
                     return 0;
                 }
@@ -1656,7 +1645,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
         if (b->term == MJ_TERM_CASES) {
             has_any_call = 1;
             const _PyJitOpInfo *info = &_PyJit_Ops[b->call_op];
-            uint32_t need = sig_out_bytes(&info->csig);
+            uint32_t need = _PyJitCodegen_SigOutBytes(&info->csig);
             if (need == UINT32_MAX) {
                 return 0;
             }
@@ -1851,8 +1840,8 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     uint32_t slots_off = (max_spills == 0 && max_area == 0)
         ? max_out
         : (uint32_t)_Py_SIZE_ROUND_UP(area_off + max_area, 16);
-    uint32_t tpl_off = (uint32_t)_Py_SIZE_ROUND_UP(slots_off + max_slots, 16);
-    uint32_t raw_frame = (uint32_t)_Py_SIZE_ROUND_UP(tpl_off + 8 * m->max_tpl_slots, 16);
+    uint32_t spill_base_off = (uint32_t)_Py_SIZE_ROUND_UP(slots_off + max_slots, 16);
+    uint32_t raw_frame = (uint32_t)_Py_SIZE_ROUND_UP(spill_base_off + 8 * m->max_tpl_slots, 16);
     uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)npushes;
     uint32_t frame_size = (!has_any_call && raw_frame == 0)
         ? 0
@@ -1871,7 +1860,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     c.area_size = max_area;
     c.slots_off = slots_off;
     c.slots_size = max_slots;
-    c.tpl_off = tpl_off;
+    c.spill_base_off = spill_base_off;
     c.consts = cpool.vals;
     c.const_label = cpool.labels;
     c.nconsts = cpool.n;

@@ -76,7 +76,8 @@ extern "C" {
    - entry: the template of the arm `handler` at op (block, op); AT runs
      that op on, CASE takes the op's edge ncase with the payload value,
      RETURNED takes the edge of the case the call at that op returned (the
-     exit's rax) with its payload (rdx) and, for an edge of two payload
+     exit's primary return word R0) with its payload (secondary word R1) and,
+     for an edge of two payload
      words, the word at the call's out slot as the second;
    - captures: the template values the paths from the entry read and do
      not define, each with the trace value it is;
@@ -109,7 +110,7 @@ typedef enum {
     _PyJIT_REP_BOOL,      // 0 or 1
     _PyJIT_REP_SCALED,    // an inline int's value shifted left by Py_INT_SHIFT
     _PyJIT_REP_SIZE,      // a size or index
-    _PyJIT_REP_F64,       // a double, in an XMM register
+    _PyJIT_REP_F64,       // a double, in a floating-point register
     _PyJIT_REP_ANY,       // (op table only) whatever the operands are
 } _PyJitRep;
 
@@ -608,7 +609,7 @@ typedef enum {
     _PyTRACE_CONT_AT,       // run op and what follows it
     _PyTRACE_CONT_CASE,     // op has cases: take case and payload's edge
     _PyTRACE_CONT_RETURNED, // op has cases: take the edge of the case the
-                            // call returned (the exit's rax), its payload rdx
+                            // call returned (the exit's R0), its payload R1
 } _PyTraceContStart;
 
 /* A template value of a continuation and the trace value it has */

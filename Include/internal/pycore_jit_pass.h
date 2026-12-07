@@ -159,6 +159,13 @@ PyAPI_FUNC(int) _PyTraceWrites_Build(_PyTraceWrites *w, const _PyJitIR *ir,
 PyAPI_FUNC(uint32_t) _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a,
                                             uint32_t from, uint32_t to, uint32_t loop,
                                             const uint8_t *removed);
+/* Earliest write that may reach heap load `ins` (described by `ma`) after
+ * `from` and before `to`, or UINT32_MAX. Handles both field loads and raw
+ * item-buffer loads (List.items / Tuple.items / InlineValues.values). */
+PyAPI_FUNC(uint32_t) _PyTraceWrites_MemBetween(const _PyTraceWrites *w,
+                                               const _PyJitMemAccess *ma, uint32_t ins,
+                                               uint32_t from, uint32_t to, uint32_t loop,
+                                               const uint8_t *removed);
 
 /* ---- Whole-trace passes, the rewriter and the driver ------------------- */
 

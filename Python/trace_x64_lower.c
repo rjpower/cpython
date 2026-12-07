@@ -724,7 +724,7 @@ uncounted(_PyJitCodegen *c, _PyJitRef v)
 static const _PyTraceCSig REF_DUP_SIG = {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}};
 /* int _PyTrace_RefClose(uint64_t word) */
 static const _PyTraceCSig REF_CLOSE_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}};
-/* void _PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word) */
+/* void _PyJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word) */
 static const _PyTraceCSig TRACE_REF_CLOSE_SIG = {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}};
 
 static void
@@ -756,8 +756,8 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain)
             value_arg(c->loc[v]),
         };
         const void *helper = nodrain
-            ? (const void *)_PyMethodJit_RefCloseNoDrain
-            : (const void *)_PyMethodJit_RefCloseAndDrain;
+            ? (const void *)_PyJit_RefCloseNoDrain
+            : (const void *)_PyJit_RefCloseAndDrain;
         (void)_PyJitCodegen_Call(c, helper, &TRACE_REF_CLOSE_SIG, args, NULL, &layout);
         return;
     }
@@ -1022,7 +1022,7 @@ static void
 lower_tpl_load(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
     int64_t slot = _PyJitV_trace_TplLoad_in(c->ir, ins).slot;
-    int32_t disp = (int32_t)(c->tpl_off + 8 * slot);
+    int32_t disp = (int32_t)(c->spill_base_off + 8 * slot);
     if (ins->rep == _PyJIT_REP_F64) {
         int x = def_reg(c, k);
         x64_movsd_load(&c->a, x, RSP, disp);
@@ -1038,7 +1038,7 @@ static void
 lower_tpl_store(_PyJitCodegen *c, const _PyJitIns *ins)
 {
     _PyJitV_trace_TplStore v = _PyJitV_trace_TplStore_in(c->ir, ins);
-    int32_t disp = (int32_t)(c->tpl_off + 8 * v.slot);
+    int32_t disp = (int32_t)(c->spill_base_off + 8 * v.slot);
     if (c->ir->ins[v.value].rep == _PyJIT_REP_F64) {
         int x = use_xmm(c, v.value, XMM_SCRATCH_A);
         x64_movsd_store(&c->a, x, RSP, disp);
@@ -1854,21 +1854,20 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             return;
         case _PyJIT_OP_trace_Phi:
             return;
-        case _PyJIT_OP_frame_MarkDeparture:
-            /* IR_MARK_DEPARTURE() marks a baseline/method unit's departure; a
-             * trace leaves only by its exits, so it is nothing there */
-            if (c->method_jit) {
-                int ts = _PyJitCodegen_PinnedThread(c);
-                if (ts < 0) {
-                    ts = R11;
-                    x64_load(&c->a, R11, RSP, NO_INDEX, 1,
-                             _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
-                }
-                /* mov byte [ts + offsetof(_PyThreadStateImpl, jit_departing)], 1 */
-                x64_store_imm32(&c->a, 1, ts, NO_INDEX, 1,
-                                (int32_t)offsetof(_PyThreadStateImpl, jit_departing), 1);
+        case _PyJIT_OP_frame_MarkDeparture: {
+            /* IR_MARK_DEPARTURE(): set tstate->jit_departing = 1 whenever
+             * emitted in IR (trace expansion does not emit this op). */
+            int ts = _PyJitCodegen_PinnedThread(c);
+            if (ts < 0) {
+                ts = R11;
+                x64_load(&c->a, R11, RSP, NO_INDEX, 1,
+                         _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
             }
+            /* mov byte [ts + offsetof(_PyThreadStateImpl, jit_departing)], 1 */
+            x64_store_imm32(&c->a, 1, ts, NO_INDEX, 1,
+                            (int32_t)offsetof(_PyThreadStateImpl, jit_departing), 1);
             return;
+        }
         case _PyJIT_OP_trace_Guard: {
             int e = _PyJitCodegen_NewExit(c, ins->snap);
             if (c->a.failed) {

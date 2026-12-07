@@ -386,6 +386,42 @@ _PyTrace_RefClose(uint64_t word)
     return _PyFinalizerQueue_Pending(_PyThreadState_GET());
 }
 
+void
+_PyJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op)
+{
+    if (_PyTrace_Dealloc(op)) {
+        _PyFinalizerQueue_DrainPending(tstate);
+    }
+}
+
+void
+_PyJit_DeallocNoDrain(PyThreadState *Py_UNUSED(tstate), PyObject *op)
+{
+    (void)_PyTrace_Dealloc(op);
+}
+
+#ifdef Py_REF_DEBUG
+void
+_PyJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word)
+{
+    if (_PyTrace_RefClose(word)) {
+        _PyFinalizerQueue_DrainPending(tstate);
+    }
+}
+
+void
+_PyJit_RefCloseNoDrain(PyThreadState *Py_UNUSED(tstate), uint64_t word)
+{
+    (void)_PyTrace_RefClose(word);
+}
+#endif
+
+void
+_PyJit_DrainFinalizers(PyThreadState *tstate)
+{
+    _PyFinalizerQueue_DrainPending(tstate);
+}
+
 uint64_t
 _PyTrace_HomeWord(const PyValue *home)
 {

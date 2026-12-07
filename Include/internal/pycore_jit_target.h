@@ -263,11 +263,9 @@ typedef struct _PyJitCodegen {
      * leaving its result in CPU flags for _PyTraceTarget_BranchCond(). */
     uint8_t has_facts;
     uint8_t linear_fuse;
-    uint8_t method_jit;
     _PyJitRef fuse_want;
-    /* Method-JIT cross-block template value array offset from rsp (adjusted by
-     * -offsetof(PyDictValues, values) for InlineValues.values indexing) */
-    uint32_t tpl_off;
+    /* Cross-block stack spill-slot base offset from frame stack pointer */
+    uint32_t spill_base_off;
     /* Optional GPR reservation and pinned tstate/frame registers (0: unused,
      * leaving the trace JIT untouched; pinned_* holds 1 + hardware GPR) */
     uint32_t reserved_gprs;
@@ -485,6 +483,18 @@ extern const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT];
 PyAPI_DATA(const _PyTraceAbi) _PyTraceTarget_CAbi;    // calls to C
 extern const _PyTraceAbi _PyTraceTarget_TailAbi;   // Py_IR_TAIL_CC in this build's form
 
+/* Outgoing call area bytes needed for C signature sig under the target C ABI,
+ * or UINT32_MAX if the signature cannot be classified. */
+static inline uint32_t
+_PyJitCodegen_SigOutBytes(const _PyTraceCSig *sig)
+{
+    _PyTraceCallLayout layout;
+    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, sig, &layout) < 0) {
+        return UINT32_MAX;
+    }
+    return _PyJitCodegen_CallArea(sig, &layout);
+}
+
 /* Move a value of class cls between locations, either of which may be an
  * outgoing slot.  A GPR source of an FPR value is a call's result part: its
  * bits move.  A constant source is loaded. */
@@ -641,15 +651,15 @@ extern void _PyJitTarget_RestorePatch(void *entry_code,
 extern int _PyJitTarget_TryRestorePatch(void *entry_code,
                                         const _PyJitPatchSaved *saved);
 
-/* Runtime close/dealloc/drain helpers called from JIT generated code
- * (defined in Python/method_jit.c). */
-extern void _PyMethodJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op);
-extern void _PyMethodJit_DeallocNoDrain(PyThreadState *tstate, PyObject *op);
+/* Shared runtime close/dealloc/drain helpers called from JIT generated code
+ * (defined in Python/trace_exit.c). */
+extern void _PyJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op);
+extern void _PyJit_DeallocNoDrain(PyThreadState *tstate, PyObject *op);
 #ifdef Py_REF_DEBUG
-extern void _PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word);
-extern void _PyMethodJit_RefCloseNoDrain(PyThreadState *tstate, uint64_t word);
+extern void _PyJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word);
+extern void _PyJit_RefCloseNoDrain(PyThreadState *tstate, uint64_t word);
 #endif
-extern void _PyMethodJit_DrainFinalizers(PyThreadState *tstate);
+extern void _PyJit_DrainFinalizers(PyThreadState *tstate);
 
 #endif  /* _PY_JIT_SUPPORTED */
 

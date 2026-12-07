@@ -322,7 +322,7 @@ TRACE_OPS = (
     # size bytes of the trace's machine frame, zeroed here: a struct that a
     # row's C function reads or writes (the module docstring)
     TraceOp("trace.Slot", (), (), Rep.PTR, imm="size"),
-    # Method-JIT stack spill slots at [rsp + tpl_off + 8 * slot]
+    # Cross-block stack spill slots at spill_base_off + 8 * slot
     TraceOp("trace.TplLoad", (), (), A, frozenset({Effect.reads}), imm="slot"),
     TraceOp("trace.TplStore", (A,), ("value",), Rep.NONE, frozenset({Effect.writes}), imm="slot"),
     TraceOp("trace.Arg", (), (), A, test_only=True, imm="index"),

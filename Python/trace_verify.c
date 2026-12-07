@@ -1052,28 +1052,7 @@ static uint32_t
 mem_write_between(pass_check *pc, const _PyJitMemAccess *ma, uint32_t x,
                   uint32_t from, uint32_t to, uint32_t loop)
 {
-    if (ma->kind == _PyJIT_MEMKIND_FIELD) {
-        _PyTraceAccess a = _PyJitIR_Access(pc->ir, x);
-        return _PyTraceWrites_Between(&pc->writes, &a, from, to, loop, NULL);
-    }
-    if (ma->base < pc->ir->nins &&
-        pc->ir->ins[ma->base].op == _PyJIT_OP_trace_Slot) {
-        return UINT32_MAX;
-    }
-    static const uint16_t item_fields[3] = {
-        _PyJIT_FIELD_List_items,
-        _PyJIT_FIELD_Tuple_items,
-        _PyJIT_FIELD_InlineValues_values,
-    };
-    uint32_t best = UINT32_MAX;
-    for (int fi = 0; fi < 3; fi++) {
-        _PyTraceAccess a = {item_fields[fi], ma->base, ma->base, -1};
-        uint32_t w = _PyTraceWrites_Between(&pc->writes, &a, from, to, loop, NULL);
-        if (w < best) {
-            best = w;
-        }
-    }
-    return best;
+    return _PyTraceWrites_MemBetween(&pc->writes, ma, x, from, to, loop, NULL);
 }
 
 /* A use of v at instruction k: an interior borrow must not have been

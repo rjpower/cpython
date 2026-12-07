@@ -201,33 +201,20 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
         if (!_PyJitIR_MemAccess(ir, v, &ma) || ma.role != _PyJIT_MEM_LOAD) {
             return 0;
         }
+        if (ma.kind == _PyJIT_MEMKIND_RAW &&
+            ma.base < ir->nins && ir->ins[ma.base].op == _PyJIT_OP_trace_Slot) {
+            return 1;
+        }
+        if (ma.kind == _PyJIT_MEMKIND_FIELD) {
+            _PyTraceAccess a = _PyJitIR_Access(ir, v);
+            if (a.field == _PyJIT_FIELD_Frame_slots && a.index == _PyJIT_NO_REF &&
+                owned_slot_taken(owned_slots, a.obj, a.at, v, to, p->loop)) {
+                return 0;
+            }
+        }
         uint32_t start = v < from ? v : from;
-        if (ma.kind == _PyJIT_MEMKIND_RAW) {
-            if (ma.base < ir->nins && ir->ins[ma.base].op == _PyJIT_OP_trace_Slot) {
-                return 1;
-            }
-            static const uint16_t item_fields[3] = {
-                _PyJIT_FIELD_List_items,
-                _PyJIT_FIELD_Tuple_items,
-                _PyJIT_FIELD_InlineValues_values,
-            };
-            for (int fi = 0; fi < 3; fi++) {
-                _PyTraceAccess a = {item_fields[fi], ma.base, ma.base, -1};
-                if (_PyTraceWrites_Between(writes, &a, start, to, p->loop,
-                                           p->erased) != UINT32_MAX) {
-                    return 0;
-                }
-            }
-            v = ma.base;
-            continue;
-        }
-        _PyTraceAccess a = _PyJitIR_Access(ir, v);
-        if (a.field == _PyJIT_FIELD_Frame_slots && a.index == _PyJIT_NO_REF &&
-            owned_slot_taken(owned_slots, a.obj, a.at, v, to, p->loop)) {
-            return 0;
-        }
-        if (_PyTraceWrites_Between(writes, &a, start, to, p->loop,
-                                   p->erased) != UINT32_MAX) {
+        if (_PyTraceWrites_MemBetween(writes, &ma, v, start, to, p->loop,
+                                      p->erased) != UINT32_MAX) {
             return 0;
         }
         v = ma.base;

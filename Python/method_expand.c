@@ -9,8 +9,8 @@
  *   branch, C call, guard, and exit.  Writes (HOME_WRITE, HOME_CLEAR, TAKE,
  *   EVICT) update frame->slots[s] immediately, so guard misses and exceptions
  *   require zero snapshot reconstruction.  Template-internal cross-block SSA
- *   values travel in dedicated stack slots ([rsp + tpl_off + 8 * idx]) via
- *   trace.Slot(0).
+ *   values travel in dedicated stack spill slots via trace.TplLoad /
+ *   trace.TplStore.
  *
  * Companion files in this subsystem (sharing Python/method_expand_internal.h):
  *   - Python/method_ebb.c: MJEbbState CSE/fact engine & block-local IR emitter

@@ -616,4 +616,32 @@ _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a, uint32_
     return best;
 }
 
+uint32_t
+_PyTraceWrites_MemBetween(const _PyTraceWrites *w, const _PyJitMemAccess *ma, uint32_t ins,
+                          uint32_t from, uint32_t to, uint32_t loop,
+                          const uint8_t *removed)
+{
+    if (ma->kind == _PyJIT_MEMKIND_FIELD) {
+        _PyTraceAccess a = _PyJitIR_Access(w->ir, ins);
+        return _PyTraceWrites_Between(w, &a, from, to, loop, removed);
+    }
+    if (ma->base < w->ir->nins && w->ir->ins[ma->base].op == _PyJIT_OP_trace_Slot) {
+        return UINT32_MAX;
+    }
+    static const uint16_t item_fields[3] = {
+        _PyJIT_FIELD_List_items,
+        _PyJIT_FIELD_Tuple_items,
+        _PyJIT_FIELD_InlineValues_values,
+    };
+    uint32_t best = UINT32_MAX;
+    for (int fi = 0; fi < 3; fi++) {
+        _PyTraceAccess a = {item_fields[fi], ma->base, ma->base, -1};
+        uint32_t pos = _PyTraceWrites_Between(w, &a, from, to, loop, removed);
+        if (pos < best) {
+            best = pos;
+        }
+    }
+    return best;
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

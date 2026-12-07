@@ -545,13 +545,35 @@ _PyMethodJit_BeDup(MJBlockEmit *be, _PyJitRef v)
     return r;
 }
 
+static void
+mj_block_record_close_ip(MJBlockEmit *be, _PyJitRef ins_ref, uint32_t py_word)
+{
+    MJBlock *b = be_block(be);
+    if (b->nclose_ips == b->close_ips_cap) {
+        uint16_t want = b->close_ips_cap ? (uint16_t)(b->close_ips_cap * 2) : 4;
+        MJCloseIp *more = _PyJitZone_Grow(&be->m->zone, b->close_ips,
+                                          (size_t)b->close_ips_cap * sizeof(MJCloseIp),
+                                          (size_t)want * sizeof(MJCloseIp));
+        if (more == NULL) {
+            be->m->failed = 1;
+            return;
+        }
+        b->close_ips = more;
+        b->close_ips_cap = want;
+    }
+    b->close_ips[b->nclose_ips++] = (MJCloseIp){
+        .ins_idx = (uint16_t)ins_ref,
+        .py_word = py_word,
+    };
+}
+
 void
 _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
 {
     if (be->ebb != NULL && (_PyMethodJit_EbbFlags(be->ebb, v) & MJ_FACT_UNCOUNTED)) {
         return;
     }
-    _PyMethodJit_BePublishIp(be);
+    int need_ip = (be->frame_phase == MJ_FRAME_LIVE);
     _PyJitRef args[1] = {v};
     _PyJitIns ins = {
         .op = _PyJIT_OP_own_Close,
@@ -562,7 +584,10 @@ _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
         .snap = _PyJIT_NO_SNAP,
         .imm = nodrain ? _PyJIT_CLOSE_NODRAIN : 0,
     };
-    (void)_PyMethodJit_BeEmit(be, &ins, args);
+    _PyJitRef r = _PyMethodJit_BeEmit(be, &ins, args);
+    if (need_ip && r != _PyJIT_NO_REF) {
+        mj_block_record_close_ip(be, r, be->py_word);
+    }
     if (be->ebb != NULL) {
         ebb_invalidate_memory(be->ebb, 1);
         be->ebb->had_effect = 1;

@@ -211,10 +211,31 @@ _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot, _PyJitLoc src,
     }
 }
 
+static inline void
+emit_ref_debug_close_ip(_PyJitCodegen *c, const MJMethod *m, int32_t publish_word)
+{
+#ifdef Py_REF_DEBUG
+    if (publish_word >= 0) {
+        x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)&m->words[publish_word]);
+        x64_store(&c->a, R11, MJ_PIN_FRAME, NO_INDEX, 1,
+                  (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+    }
+#else
+    (void)c;
+    (void)m;
+    (void)publish_word;
+#endif
+}
+
 int
-_PyMethodTarget_LowerOp(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
+_PyMethodTarget_LowerOp(_PyJitCodegen *c, const MJMethod *m, _PyJitRef k,
+                        MJTrampolines *tramps, int32_t close_ip_word)
 {
     const _PyJitIns *ins = &c->ir->ins[k];
+    if (ins->op == _PyJIT_OP_own_Close) {
+        emit_ref_debug_close_ip(c, m, close_ip_word);
+        return 0;
+    }
     if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
         _PyJitRef t = _PyJitV_frame_DrainFinalizers_of(c->ir, k).t;
         _PyJitLoc loc = c->loc[t];
@@ -253,7 +274,7 @@ _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c, MJTrampolines *tramps,
 static void
 emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
                         uint32_t cold_frame, uint32_t save_off,
-                        const void *helper)
+                        const void *helper, int with_ip)
 {
     /* Entered via intra-unit `call`, so RSP is 8 bytes lower than body frame. */
     uint32_t cfa_on_call = above + c->frame_size + 8;
@@ -263,6 +284,16 @@ emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
     x64_sub_imm(&c->a, RSP, (int32_t)cold_frame);
     x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + cold_frame);
     _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
+    if (with_ip) {
+        static_assert(sizeof(_PyIRWord) == 8,
+                      "cold close IP publish assumes 8-byte _PyIRWord");
+        /* R11 holds the 0-based word index; RAX is now safely saved. */
+        x64_load(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+                 (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+        x64_lea(&c->a, RAX, RAX, R11, 8, 0);
+        x64_store(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+                  (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+    }
     _PyTraceCallArg args[2] = {
         value_arg(gpr_loc(MJ_PIN_TSTATE)),
         value_arg(gpr_loc(R10)),
@@ -279,7 +310,8 @@ emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
 }
 
 void
-_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
+_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
+                               const int32_t *cold_ip_words)
 {
     if (c->ncolds == 0) {
         return;
@@ -304,6 +336,13 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
         x64_sub_imm(&c->a, RSP, (int32_t)cold_frame);
         x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, above + c->frame_size + cold_frame);
         _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
+        int32_t pw = cold_ip_words != NULL ? cold_ip_words[0] : -1;
+        if (pw >= 0) {
+            assert(cc->reg != R11);
+            x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)&m->words[pw]);
+            x64_store(&c->a, R11, MJ_PIN_FRAME, NO_INDEX, 1,
+                      (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+        }
         _PyTraceCallArg args[2] = {
             value_arg(gpr_loc(MJ_PIN_TSTATE)),
             value_arg(gpr_loc(cc->reg)),
@@ -324,10 +363,19 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
     uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
 
     int shared_drain = -1;
+    int shared_drain_ip = -1;
     int shared_nodrain = -1;
+    int shared_nodrain_ip = -1;
     for (int i = 0; i < c->ncolds && !c->a.failed; i++) {
         const _PyJitColdClose *cc = &c->colds[i];
-        int *target_lbl = cc->nodrain ? &shared_nodrain : &shared_drain;
+        int32_t pw = cold_ip_words != NULL ? cold_ip_words[i] : -1;
+        int *target_lbl;
+        if (cc->nodrain) {
+            target_lbl = pw >= 0 ? &shared_nodrain_ip : &shared_nodrain;
+        }
+        else {
+            target_lbl = pw >= 0 ? &shared_drain_ip : &shared_drain;
+        }
         if (*target_lbl < 0) {
             *target_lbl = _PyJitAsm_Label(&c->a);
         }
@@ -336,16 +384,27 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c)
         if (cc->reg != R10) {
             x64_mov_rr(&c->a, R10, cc->reg);
         }
+        if (pw >= 0) {
+            mov_word_idx(&c->a, R11, (uint32_t)pw);
+        }
         x64_call_rel32_label(&c->a, *target_lbl);
         x64_jmp(&c->a, cc->back);
     }
     if (shared_drain >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_drain, above, cold_frame, save_off,
-                                (const void *)_PyJit_DeallocAndDrain);
+                                (const void *)_PyJit_DeallocAndDrain, 0);
+    }
+    if (shared_drain_ip >= 0 && !c->a.failed) {
+        emit_mj_cold_trampoline(c, shared_drain_ip, above, cold_frame, save_off,
+                                (const void *)_PyJit_DeallocAndDrain, 1);
     }
     if (shared_nodrain >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_nodrain, above, cold_frame, save_off,
-                                (const void *)_PyJit_DeallocNoDrain);
+                                (const void *)_PyJit_DeallocNoDrain, 0);
+    }
+    if (shared_nodrain_ip >= 0 && !c->a.failed) {
+        emit_mj_cold_trampoline(c, shared_nodrain_ip, above, cold_frame, save_off,
+                                (const void *)_PyJit_DeallocNoDrain, 1);
     }
 }
 

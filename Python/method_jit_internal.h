@@ -82,6 +82,11 @@ typedef enum {
 } MJTermKind;
 
 typedef struct {
+    uint16_t ins_idx;
+    uint32_t py_word;
+} MJCloseIp;
+
+typedef struct {
     uint32_t id;
     /* >= 0 if this block is the entry of Python IR word py_word, else -1 */
     int32_t py_word;
@@ -96,6 +101,12 @@ typedef struct {
     int32_t *guard_targets;
     uint16_t nguards;
     uint16_t guards_cap;
+
+    /* Lazy frame->instr_ptr word indices for own.Close ops emitted while
+     * frame_phase == MJ_FRAME_LIVE (published only in the cold close stub). */
+    MJCloseIp *close_ips;
+    uint16_t nclose_ips;
+    uint16_t close_ips_cap;
 
     /* Terminator */
     MJTermKind term;
@@ -396,8 +407,9 @@ extern void _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c);
 extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
                                          _PyJitLoc src, int cls, int width,
                                          int is_signed, int deref);
-extern int _PyMethodTarget_LowerOp(_PyJitCodegen *c, _PyJitRef k,
-                                   MJTrampolines *tramps);
+extern int _PyMethodTarget_LowerOp(_PyJitCodegen *c, const MJMethod *m,
+                                   _PyJitRef k, MJTrampolines *tramps,
+                                   int32_t close_ip_word);
 extern void _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c,
                                            MJTrampolines *tramps,
                                            int preserve_ret);
@@ -405,7 +417,8 @@ extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                            const MJBlock *b, MJTrampolines *tramps,
                                            int32_t next_bid, int inline_hot_dispatch,
                                            MJSiteEmit *site_emits);
-extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c);
+extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
+                                           const int32_t *cold_ip_words);
 extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, uint32_t word,
                                                MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,

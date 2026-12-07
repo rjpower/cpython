@@ -175,6 +175,7 @@ typedef struct {
 typedef struct {
     uint8_t is_head;
     uint8_t is_leader;
+    uint8_t is_exc_handler;
     uint8_t lowered;            // 1 if natively lowered by method JIT, 0 if fallback
     uint8_t needs_gate;         // 1 if arm can change via specialization/start/resume
     uint8_t has_body_gate;      // 1 if this EBB head emits a body gate

@@ -367,6 +367,7 @@ mark_exception_handlers(MJMethod *m)
         }
         if (entry.target >= 0 && (uint32_t)entry.target < m->nwords) {
             m->winfo[entry.target].is_leader = 1;
+            m->winfo[entry.target].is_exc_handler = 1;
         }
     }
 }
@@ -575,6 +576,171 @@ plan_ebb_groups(MJMethod *m)
     }
 }
 
+static int
+word_has_touched_fb(const MJMethod *m, uint32_t w, uint16_t warmup)
+{
+    _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
+    if (h == NULL || h == _PyIR_FbEntry(m->words, IR_FB_SHARED)) {
+        return 0;
+    }
+    return h->state != FB_COLD || h->jit_missed ||
+           FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) != warmup;
+}
+
+static int
+family_falls_through(int fam)
+{
+    return fam != IR_FAMILY_Jump &&
+           fam != IR_FAMILY_Return &&
+           fam != IR_FAMILY_Raise &&
+           fam != IR_FAMILY_Reraise;
+}
+
+/* On profiled functions, mark provably unvisited / cold basic blocks (and
+ * subgraphs dominated solely by them or untouched exception handlers) so they
+ * emit tiny cold EXIT_INTERPRET stubs instead of full template expansions. */
+static void
+plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
+{
+    uint32_t nwords = m->nwords;
+    const _PyIRWord *words = m->words;
+    uint32_t *bb_start = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(uint32_t));
+    uint32_t *bb_end = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(uint32_t));
+    int32_t *word_bb = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(int32_t));
+    if (bb_start == NULL || bb_end == NULL || word_bb == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < nwords; i++) {
+        word_bb[i] = -1;
+    }
+    uint32_t nbb = 0;
+    for (uint32_t w = 0; w < nwords; ) {
+        if (!m->winfo[w].is_head) {
+            w++;
+            continue;
+        }
+        uint32_t cur_bb = nbb++;
+        bb_start[cur_bb] = w;
+        do {
+            uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+            word_bb[w] = (int32_t)cur_bb;
+            w += len;
+        } while (w < nwords && (!m->winfo[w].is_head || !m->winfo[w].is_leader));
+        bb_end[cur_bb] = w;
+    }
+    if (nbb <= 1) {
+        return;
+    }
+
+    uint8_t *bb_cold = _PyJitZone_Alloc(&m->zone, nbb);
+    uint8_t *bb_hot_fb = _PyJitZone_Alloc(&m->zone, nbb);
+    uint8_t *bb_start_res = _PyJitZone_Alloc(&m->zone, nbb);
+    uint8_t *bb_has_pred = _PyJitZone_Alloc(&m->zone, nbb);
+    uint8_t *bb_reach = _PyJitZone_Alloc(&m->zone, nbb);
+    uint32_t *bfs_q = _PyJitZone_Alloc(&m->zone, (size_t)nbb * sizeof(uint32_t));
+    if (bb_cold == NULL || bb_hot_fb == NULL || bb_start_res == NULL ||
+        bb_has_pred == NULL || bb_reach == NULL || bfs_q == NULL) {
+        return;
+    }
+    memset(bb_cold, 0, nbb);
+    memset(bb_hot_fb, 0, nbb);
+    memset(bb_start_res, 0, nbb);
+    memset(bb_has_pred, 0, nbb);
+    memset(bb_reach, 0, nbb);
+
+    uint16_t warmup = adaptive_counter_warmup().value_and_backoff;
+    for (uint32_t b = 0; b < nbb; b++) {
+        uint8_t untouched_fb = 0;
+        uint32_t last_w = bb_start[b];
+        for (uint32_t w = bb_start[b]; w < bb_end[b]; ) {
+            uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+            int h = m->winfo[w].handler;
+            int fam = _PyIR_HandlerFamily[h];
+            if (fam == IR_FAMILY_Start || fam == IR_FAMILY_Resume) {
+                bb_start_res[b] = 1;
+            }
+            if (word_has_touched_fb(m, w, warmup)) {
+                bb_hot_fb[b] = 1;
+            }
+            else if (word_is_untouched_cold_generic(m, w, h)) {
+                untouched_fb = 1;
+            }
+            last_w = w;
+            w += len;
+        }
+        int last_fam = _PyIR_HandlerFamily[m->winfo[last_w].handler];
+        int tgt = _PyMethodJit_StaticTarget(words, last_w);
+        if (tgt >= 0 && (uint32_t)tgt < nwords && word_bb[tgt] >= 0) {
+            bb_has_pred[word_bb[tgt]] = 1;
+        }
+        if (family_falls_through(last_fam) && bb_end[b] < nwords &&
+            word_bb[bb_end[b]] >= 0) {
+            bb_has_pred[word_bb[bb_end[b]]] = 1;
+        }
+        if (!bb_start_res[b] && !bb_hot_fb[b] &&
+            (untouched_fb || last_fam == IR_FAMILY_Raise ||
+             last_fam == IR_FAMILY_Reraise)) {
+            bb_cold[b] = 1;
+        }
+    }
+    /* Exception-handler-only blocks with no normal CFG predecessor and no
+     * touched feedback during warmup are also cold. */
+    for (uint32_t b = 0; b < nbb; b++) {
+        if (!bb_start_res[b] && !bb_hot_fb[b] &&
+            m->winfo[bb_start[b]].is_exc_handler && !bb_has_pred[b]) {
+            bb_cold[b] = 1;
+        }
+    }
+
+    /* Forward BFS over non-cold blocks from entry, resumes, hot-feedback
+     * blocks, and non-cold exception handlers. */
+    uint32_t qh = 0, qt = 0;
+    for (uint32_t b = 0; b < nbb; b++) {
+        if (bb_cold[b]) {
+            continue;
+        }
+        if (b == 0 || bb_start_res[b] || bb_hot_fb[b] ||
+            m->winfo[bb_start[b]].is_exc_handler) {
+            bb_reach[b] = 1;
+            bfs_q[qt++] = b;
+        }
+    }
+    while (qh < qt) {
+        uint32_t b = bfs_q[qh++];
+        uint32_t last_w = bb_start[b];
+        for (uint32_t w = bb_start[b]; w < bb_end[b]; ) {
+            last_w = w;
+            w += (uint32_t)_PyIR_WordLength(words[w]);
+        }
+        int last_fam = _PyIR_HandlerFamily[m->winfo[last_w].handler];
+        int tgt = _PyMethodJit_StaticTarget(words, last_w);
+        if (tgt >= 0 && (uint32_t)tgt < nwords) {
+            int32_t sb = word_bb[tgt];
+            if (sb >= 0 && !bb_cold[sb] && !bb_reach[sb]) {
+                bb_reach[sb] = 1;
+                bfs_q[qt++] = (uint32_t)sb;
+            }
+        }
+        if (family_falls_through(last_fam) && bb_end[b] < nwords) {
+            int32_t fb_bb = word_bb[bb_end[b]];
+            if (fb_bb >= 0 && !bb_cold[fb_bb] && !bb_reach[fb_bb]) {
+                bb_reach[fb_bb] = 1;
+                bfs_q[qt++] = (uint32_t)fb_bb;
+            }
+        }
+    }
+
+    for (uint32_t b = 0; b < nbb; b++) {
+        if (bb_reach[b]) {
+            continue;
+        }
+        for (uint32_t w = bb_start[b]; w < bb_end[b]; ) {
+            word_cold[w] = 1;
+            w += (uint32_t)_PyIR_WordLength(words[w]);
+        }
+    }
+}
+
 int
 _PyMethodPlan_Build(MJMethod *m)
 {
@@ -600,8 +766,9 @@ _PyMethodPlan_Build(MJMethod *m)
     mark_exception_handlers(m);
 
     /* Determine whether this function was profiled before compilation under an
-     * active warmed-up JIT.  Only then can untouched FB_COLD generic words be
-     * safely pruned in favor of interpreter execution + rejoin_bits. */
+     * active warmed-up JIT.  Only then can untouched FB_COLD generic words and
+     * unvisited cold basic blocks be safely pruned in favor of interpreter
+     * execution + rejoin_bits. */
     m->has_profile = 0;
     if (m->exec != NULL) {
         PyInterpreterState *interp = _PyInterpreterState_GET();
@@ -610,12 +777,7 @@ _PyMethodPlan_Build(MJMethod *m)
             uint16_t warmup = adaptive_counter_warmup().value_and_backoff;
             for (uint32_t w = 0; w < nwords; ) {
                 uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
-                _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &words[w]);
-                if (h != NULL &&
-                    h != _PyIR_FbEntry(words, IR_FB_SHARED) &&
-                    (h->state != FB_COLD ||
-                     h->jit_missed ||
-                     FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) != warmup)) {
+                if (word_has_touched_fb(m, w, warmup)) {
                     m->has_profile = 1;
                     break;
                 }
@@ -624,7 +786,7 @@ _PyMethodPlan_Build(MJMethod *m)
         }
     }
 
-    uint32_t nlowered = 0;
+    /* Pass 1: identify word heads, handlers, and CFG basic-block leaders. */
     for (uint32_t w = 0; w < nwords; ) {
         uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
         int h = IR_HANDLER(words[w]);
@@ -637,14 +799,31 @@ _PyMethodPlan_Build(MJMethod *m)
                 m->winfo[w + len].is_leader = 1;
             }
         }
-        /* Any word that can push a frame (including an inlined Call.Exact /
-         * Call.BoundExact whose fallback pushes a frame) writes w + len as the
-         * return instr_ptr, so w + len must keep its own entry block. */
-        if ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0 &&
+        int fam = _PyIR_HandlerFamily[h];
+        if (((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0 ||
+             !family_falls_through(fam)) &&
             w + len < nwords) {
             m->winfo[w + len].is_leader = 1;
         }
-        int can = _PyMethodPlan_CanLowerWord(m, w);
+        w += len;
+    }
+
+    uint8_t *word_cold = NULL;
+    if (m->has_profile && nwords > 0) {
+        word_cold = _PyJitZone_Alloc(&m->zone, nwords);
+        if (word_cold != NULL) {
+            memset(word_cold, 0, nwords);
+            plan_mark_cold_blocks(m, word_cold);
+        }
+    }
+
+    /* Pass 2: decide per-word lowering, gates, miss copies, and OSR sites. */
+    uint32_t nlowered = 0;
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        int h = m->winfo[w].handler;
+        int can = (word_cold != NULL && word_cold[w])
+            ? 0 : _PyMethodPlan_CanLowerWord(m, w);
         m->winfo[w].lowered = (uint8_t)can;
         if (can) {
             nlowered++;

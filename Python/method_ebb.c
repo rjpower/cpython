@@ -606,13 +606,13 @@ _PyMethodJit_BeClose(MJBlockEmit *be, _PyJitRef v)
     _PyMethodJit_BeCloseEx(be, v, 0);
 }
 
-/* Try to fold / CSE an op within the current EBB; returns _PyJIT_NO_REF if not folded. */
-_PyJitRef
-_PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field, int64_t imm,
-                         const _PyJitRef *args, int nargs)
+/* Constant-fold ops on compile-time constants or immutable co_consts loads
+ * even when no EBB state is active. */
+static _PyJitRef
+be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
+                     int64_t imm, const _PyJitRef *args, int nargs)
 {
     const _PyJitIR *ir = be_block(be)->ir;
-    /* Constant-fold small inline ints even without an active EBB state. */
     if (op == _PyJIT_OP_val_FromInlineInt && nargs == 1 &&
         args[0] < ir->nins && ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
         _PyValue_IntFitsInline(ir->ins[args[0]].imm)) {
@@ -629,8 +629,6 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
         }
     }
 
-    /* Fold any pure single-case op (e.g. val.BranchKeeps, arith.Polls, integer
-     * comparisons/arithmetic) on compile-time constant operands even when ebb==NULL. */
     const _PyJitOpInfo *pinfo = &_PyJit_Ops[op];
     if (pinfo->pure && pinfo->ncases == 1 && pinfo->nrequires == 0 &&
         nargs > 0 && nargs <= _PyJIT_MAX_ARGS) {
@@ -649,8 +647,6 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
         }
     }
 
-    /* Constant-fold immutable code/consts pool loads (Const.Pool / CodeConstant)
-     * even when ebb == NULL: code->co_consts is an immutable tuple owned by m->code. */
     if (op == _PyJIT_OP_obj_LoadField && be->m->code != NULL) {
         if (field == _PyJIT_FIELD_Frame_executable && nargs == 1 &&
             args[0] == be->frame) {
@@ -685,6 +681,19 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             }
         }
     }
+    return _PyJIT_NO_REF;
+}
+
+/* Try to fold / CSE an op within the current EBB; returns _PyJIT_NO_REF if not folded. */
+_PyJitRef
+_PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field, int64_t imm,
+                         const _PyJitRef *args, int nargs)
+{
+    _PyJitRef cfold = be_try_fold_const_op(be, op, rep, field, imm, args, nargs);
+    if (cfold != _PyJIT_NO_REF) {
+        return cfold;
+    }
+    const _PyJitIR *ir = be_block(be)->ir;
 
     MJEbbState *ebb = be->ebb;
     if (ebb == NULL) {

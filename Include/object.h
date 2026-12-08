@@ -631,12 +631,18 @@ given type object has a specified feature.
  * Note: bit 15 of ob_flags is the sign bit of int64_t ob_refcnt_full (used by
  * Py_REF_DEBUG freed-object checks) and must remain 0 on live objects. */
 #  define _Py_OBJ_LIST_EMBEDDED ((uint16_t)(1u << 8))
+/* Set on objects whose type has Py_TPFLAGS_MANAGED_WEAKREF when they have at
+ * least one entry in interp->weakrefs (out-of-line managed weakrefs). */
+#  define _Py_OBJ_HAS_WEAKREFS ((uint16_t)(1u << 9))
 /* On 64-bit GIL builds with mimalloc, eliminate the 16-byte PyGC_Head
  * pre-header: GC state bits live in PyObject.ob_gc_bits (byte 5), temporary
  * gc_refs live in PyObject.ob_gc_refs (byte 4), and GC enumerates objects via
- * mimalloc's dedicated GC heaps. */
+ * mimalloc's dedicated GC heaps. Also move Py_TPFLAGS_MANAGED_WEAKREF lists
+ * out-of-line into interp->weakrefs so pure-Python heap types need only an
+ * 8-byte MANAGED_DICT pre-header (fitting 1..4-attr instances into 64B). */
 #  if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
 #    define _Py_NO_GC_HEAD 1
+#    define _Py_OUT_OF_LINE_MANAGED_WEAKREF 1
 #  endif
 #endif
 

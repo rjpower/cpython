@@ -284,6 +284,9 @@ gc_visit_heaps(PyInterpreterState *interp, const mi_py_gc_visit_t *visit,
         offset_base += 2 * sizeof(size_t);
     }
     Py_ssize_t offset_pre = offset_base + 2 * sizeof(PyObject *);
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    Py_ssize_t offset_pre8 = offset_base + sizeof(PyObject *);
+#endif
 
     int err = 0;
     HEAD_LOCK(&_PyRuntime);
@@ -302,6 +305,13 @@ gc_visit_heaps(PyInterpreterState *interp, const mi_py_gc_visit_t *visit,
             err = -1;
             goto done;
         }
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+        *offset_out = offset_pre8;
+        if (!_mi_heap_visit_gc_blocks(&m->heaps[_Py_MIMALLOC_HEAP_GC_PRE8], visit)) {
+            err = -1;
+            goto done;
+        }
+#endif
     }
 
     mi_subproc_t *subproc = interp->mimalloc.subproc;
@@ -315,6 +325,13 @@ gc_visit_heaps(PyInterpreterState *interp, const mi_py_gc_visit_t *visit,
         err = -1;
         goto done;
     }
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    *offset_out = offset_pre8;
+    if (!_mi_abandoned_visit_gc_blocks(subproc, _Py_MIMALLOC_HEAP_GC_PRE8, visit)) {
+        err = -1;
+        goto done;
+    }
+#endif
 
 done:
     HEAD_UNLOCK(&_PyRuntime);
@@ -566,9 +583,14 @@ handle_weakref_callbacks_vec(PyThreadState *tstate, gc_objvec *unreachable,
         if (!_PyType_SUPPORTS_WEAKREFS(Py_TYPE(op))) {
             continue;
         }
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+        PyWeakReference *wr = _PyWeakref_GetHead(op);
+#else
         PyWeakReference **wrlist = _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET(op);
+        PyWeakReference *wr = *wrlist;
+#endif
         PyWeakReference *next_wr;
-        for (PyWeakReference *wr = *wrlist; wr != NULL; wr = next_wr) {
+        for (; wr != NULL; wr = next_wr) {
             next_wr = wr->wr_next;
             if (wr->wr_callback == NULL) {
                 continue;
@@ -637,6 +659,14 @@ clear_weakrefs_vec(gc_objvec *unreachable)
         if (!_PyType_SUPPORTS_WEAKREFS(Py_TYPE(op))) {
             continue;
         }
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+        if (Py_TYPE(op)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
+            if (Py_UNLIKELY(op->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
+                _PyWeakref_ClearWeakRefsNoCallbacks(op);
+            }
+            continue;
+        }
+#endif
         PyWeakReference **wrlist = _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET(op);
         for (PyWeakReference *wr = *wrlist; wr != NULL; wr = *wrlist) {
             _PyObject_ASSERT((PyObject *)wr, wr->wr_object == op);
@@ -3421,11 +3451,15 @@ gc_alloc(PyTypeObject *tp, size_t basicsize, size_t presize)
     if (mem == NULL) {
         return _PyErr_NoMemory(tstate);
     }
+    PyObject *op = (PyObject *)(mem + presize);
     if (presize) {
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+        ((PyObject **)op)[-1] = NULL;
+#else
         ((PyObject **)mem)[0] = NULL;
         ((PyObject **)mem)[1] = NULL;
+#endif
     }
-    PyObject *op = (PyObject *)(mem + presize);
     _PyObject_GC_Link(op);
     return op;
 }

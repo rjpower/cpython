@@ -17,9 +17,18 @@ extern "C" {
 static inline mi_heap_t *
 _PyObject_GetAllocationHeapFromHeaps(mi_heap_t *heaps, PyTypeObject *tp)
 {
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    if (_PyType_HasFeature(tp, Py_TPFLAGS_MANAGED_DICT)) {
+        if (tp->tp_basicsize == (Py_ssize_t)sizeof(PyObject) && tp->tp_itemsize == 0) {
+            return &heaps[_Py_MIMALLOC_HEAP_GC_PRE8];
+        }
+        return &heaps[_Py_MIMALLOC_HEAP_GC_PRE];
+    }
+#else
     if (_PyType_HasFeature(tp, Py_TPFLAGS_PREHEADER)) {
         return &heaps[_Py_MIMALLOC_HEAP_GC_PRE];
     }
+#endif
     else if (_PyType_IS_GC(tp)) {
         return &heaps[_Py_MIMALLOC_HEAP_GC];
     }

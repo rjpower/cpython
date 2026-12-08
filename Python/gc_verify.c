@@ -416,11 +416,7 @@ read_freelists(trace_t *t)
     size_t n = sizeof(*fls) / sizeof(struct _Py_freelist);
     size_t inline_first = (size_t)(&fls->inline_instances[0] - fl);
     size_t inline_end = inline_first + _PY_INLINE_INST_NUM_BUCKETS;
-#ifdef _Py_NO_GC_HEAD
-    size_t inline_presize = 2 * sizeof(PyObject *);
-#else
-    size_t inline_presize = sizeof(PyGC_Head) + 2 * sizeof(PyObject *);
-#endif
+    size_t inline_presize = _PY_INLINE_INST_PRESIZE;
     for (size_t i = 0; i < n; i++) {
         size_t adj = (i >= inline_first && i < inline_end) ? inline_presize : 0;
         for (void *p = fl[i].freelist; p != NULL; p = *(void **)p) {
@@ -448,6 +444,8 @@ heap_offset(trace_t *t, int tag)
 #else
         return t->debug_offset + sizeof(PyGC_Head) + 2 * sizeof(PyObject *);
 #endif
+    case _Py_MIMALLOC_HEAP_GC_PRE8:
+        return t->debug_offset + sizeof(PyObject *);
     default:
         return t->debug_offset;
     }
@@ -460,7 +458,8 @@ static int
 walk_heaps(trace_t *t)
 {
     static const int tags[] = {
-        _Py_MIMALLOC_HEAP_OBJECT, _Py_MIMALLOC_HEAP_GC, _Py_MIMALLOC_HEAP_GC_PRE,
+        _Py_MIMALLOC_HEAP_OBJECT, _Py_MIMALLOC_HEAP_GC,
+        _Py_MIMALLOC_HEAP_GC_PRE, _Py_MIMALLOC_HEAP_GC_PRE8,
     };
     PyInterpreterState *interp = t->interp;
     struct walk_args a = {.t = t};

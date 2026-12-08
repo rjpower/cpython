@@ -106,7 +106,7 @@ _weakref_getweakrefs_impl(PyObject *module, PyValueBorrow object)
     // Only an object that supports weakrefs gets here, so it is not inline.
     PyObject *obj = PyValue_AsKnownObjectBorrow(object);
     LOCK_WEAKREFS(obj);
-    PyWeakReference *current = *GET_WEAKREFS_LISTPTR(obj);
+    PyWeakReference *current = _PyWeakref_GetHead(obj);
     while (current != NULL) {
         PyObject *curobj = (PyObject *) current;
         if (_Py_TryIncref(curobj)) {

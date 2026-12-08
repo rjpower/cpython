@@ -34,6 +34,7 @@
 #include "pycore_stats.h"         // FT_STAT_WORLD_STOP_INC()
 #include "pycore_time.h"          // _PyTime_Init()
 #include "pycore_uniqueid.h"      // _PyObject_FinalizePerThreadRefcounts()
+#include "pycore_weakref.h"       // _PyWeakref_FiniInterp()
 
 
 /* --------------------------------------------------------------------------
@@ -495,6 +496,9 @@ alloc_interpreter(void)
 static void
 free_interpreter(PyInterpreterState *interp)
 {
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    _PyWeakref_FiniInterp(interp);
+#endif
 #ifdef WITH_MIMALLOC
     mi_subproc_t *subproc = interp->mimalloc.subproc;
     if (subproc != NULL) {
@@ -3332,6 +3336,7 @@ tstate_mimalloc_bind(PyThreadState *tstate)
         [_Py_MIMALLOC_HEAP_OBJECT] = base_offset,
         [_Py_MIMALLOC_HEAP_GC] = base_offset,
         [_Py_MIMALLOC_HEAP_GC_PRE] = base_offset + 2 * sizeof(PyObject *),
+        [_Py_MIMALLOC_HEAP_GC_PRE8] = base_offset + sizeof(PyObject *),
     };
 #endif
 

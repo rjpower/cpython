@@ -128,6 +128,28 @@ extern Py_ssize_t _PyWeakref_GetWeakrefCount(PyObject *obj);
 // intact.
 extern void _PyWeakref_ClearWeakRefsNoCallbacks(PyObject *obj);
 
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+extern void _PyWeakref_FiniInterp(PyInterpreterState *interp);
+
+static inline PyWeakReference *
+_PyWeakref_GetHead(PyObject *obj)
+{
+    if (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
+        if (!Py_UNLIKELY(obj->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
+            return NULL;
+        }
+        return _PyWeakref_GetManagedHead(obj);
+    }
+    return *(PyWeakReference **)_PyObject_GET_WEAKREFS_LISTPTR(obj);
+}
+#else
+static inline PyWeakReference *
+_PyWeakref_GetHead(PyObject *obj)
+{
+    return *(PyWeakReference **)_PyObject_GET_WEAKREFS_LISTPTR(obj);
+}
+#endif
+
 PyAPI_FUNC(int) _PyWeakref_IsDead(PyObject *weakref);
 
 #ifdef __cplusplus

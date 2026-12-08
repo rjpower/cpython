@@ -961,6 +961,11 @@ extern void _Py_PrintReferenceAddresses(PyInterpreterState *, FILE *);
  * nor should it be used to add, remove, or swap any refs in the list.
  * That is the sole responsibility of the code in weakrefobject.c.
  */
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+PyAPI_FUNC(PyObject **) _PyWeakref_GetManagedListPtr(PyObject *op);
+PyAPI_FUNC(PyWeakReference *) _PyWeakref_GetManagedHead(PyObject *op);
+#endif
+
 static inline PyObject **
 _PyObject_GET_WEAKREFS_LISTPTR(PyObject *op)
 {
@@ -971,6 +976,11 @@ _PyObject_GET_WEAKREFS_LISTPTR(PyObject *op)
                                                 interp, (PyTypeObject *)op);
         return _PyStaticType_GET_WEAKREFS_LISTPTR(state);
     }
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    if (Py_TYPE(op)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
+        return _PyWeakref_GetManagedListPtr(op);
+    }
+#endif
     // Essentially _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET():
     Py_ssize_t offset = Py_TYPE(op)->tp_weaklistoffset;
     return (PyObject **)((char *)op + offset);
@@ -993,6 +1003,9 @@ _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET(PyObject *op)
 {
     assert(!PyType_Check(op) ||
             ((PyTypeObject *)op)->tp_flags & Py_TPFLAGS_HEAPTYPE);
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    assert(!(Py_TYPE(op)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF));
+#endif
     Py_ssize_t offset = Py_TYPE(op)->tp_weaklistoffset;
     return (PyWeakReference **)((char *)op + offset);
 }
@@ -1009,15 +1022,45 @@ _PyObject_IS_GC(PyObject *obj)
             && (type->tp_is_gc == NULL || type->tp_is_gc(obj)));
 }
 
+/* Pure-Python inline-values instance freelist layout constants.
+ * All inline_instances freelist entries come exclusively from pure-Python
+ * heap types (tp_basicsize == sizeof(PyObject), tp_itemsize == 0,
+ * Py_TPFLAGS_MANAGED_DICT | Py_TPFLAGS_INLINE_VALUES) allocated on
+ * _Py_MIMALLOC_HEAP_GC_PRE8 with pre-header size _PY_INLINE_INST_PRESIZE:
+ *   bucket 0: 64B (1..4 attrs under _Py_OUT_OF_LINE_MANAGED_WEAKREF)
+ *   bucket 1: 80B (5..6 attrs)
+ *   bucket 2: 96B (7..8 attrs) */
+#define _PY_INLINE_INST_BUCKET0_BYTES 64
+#define _PY_INLINE_INST_BUCKET_STEP   16
+#define _PY_INLINE_INST_MAX_BYTES     (_PY_INLINE_INST_BUCKET0_BYTES + \
+                                       (_PY_INLINE_INST_NUM_BUCKETS - 1) * _PY_INLINE_INST_BUCKET_STEP)
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+#  define _PY_INLINE_INST_PRESIZE     sizeof(PyObject *)
+#elif defined(_Py_NO_GC_HEAD)
+#  define _PY_INLINE_INST_PRESIZE     (2 * sizeof(PyObject *))
+#else
+#  define _PY_INLINE_INST_PRESIZE     (sizeof(PyGC_Head) + 2 * sizeof(PyObject *))
+#endif
+
 static inline size_t
 _PyType_PreHeaderSize(PyTypeObject *tp)
 {
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    if (!_PyType_HasFeature(tp, Py_TPFLAGS_MANAGED_DICT)) {
+        return 0;
+    }
+    if (tp->tp_basicsize == (Py_ssize_t)sizeof(PyObject) && tp->tp_itemsize == 0) {
+        return sizeof(PyObject *);
+    }
+    return 2 * sizeof(PyObject *);
+#else
     return (
 #if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
         (size_t)_PyType_IS_GC(tp) * sizeof(PyGC_Head) +
 #endif
         (size_t)_PyType_HasFeature(tp, Py_TPFLAGS_PREHEADER) * 2 * sizeof(PyObject *)
     );
+#endif
 }
 
 static inline PyObject *
@@ -1097,7 +1140,10 @@ PyAPI_FUNC(int) _PyType_CacheInitForSpecialization(PyHeapTypeObject *type,
                                               PyObject *init,
                                               unsigned int tp_version);
 
-#if defined(Py_GIL_DISABLED) || defined(_Py_NO_GC_HEAD)
+#if defined(_Py_OUT_OF_LINE_MANAGED_WEAKREF)
+#  define MANAGED_DICT_OFFSET    (((Py_ssize_t)sizeof(PyObject *))*-1)
+#  define MANAGED_WEAKREF_OFFSET ((Py_ssize_t)-1)
+#elif defined(Py_GIL_DISABLED) || defined(_Py_NO_GC_HEAD)
 #  define MANAGED_DICT_OFFSET    (((Py_ssize_t)sizeof(PyObject *))*-1)
 #  define MANAGED_WEAKREF_OFFSET (((Py_ssize_t)sizeof(PyObject *))*-2)
 #else

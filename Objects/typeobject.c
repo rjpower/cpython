@@ -3110,9 +3110,14 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
         size += _PyInlineValuesSize(type);
 #ifndef Py_GIL_DISABLED
         size_t total = size + presize;
-        if (type->tp_dealloc == subtype_inline_leaf_dealloc && total <= 96) {
-            int bucket = (total <= 64) ? 0 : (total <= 80) ? 1 : 2;
-            size_t bucket_bytes = 64 + (size_t)bucket * 16;
+        if (type->tp_dealloc == subtype_inline_leaf_dealloc &&
+            total <= _PY_INLINE_INST_MAX_BYTES)
+        {
+            assert(presize == _PY_INLINE_INST_PRESIZE);
+            int bucket = (total <= _PY_INLINE_INST_BUCKET0_BYTES) ? 0
+                : (total <= _PY_INLINE_INST_BUCKET0_BYTES + _PY_INLINE_INST_BUCKET_STEP) ? 1 : 2;
+            size_t bucket_bytes = _PY_INLINE_INST_BUCKET0_BYTES +
+                (size_t)bucket * _PY_INLINE_INST_BUCKET_STEP;
             alloc_bucket = (uint8_t)(bucket + 1);
             alloc = _Py_FREELIST_POP_MEM(inline_instances[bucket]);
             if (alloc != NULL) {
@@ -3135,8 +3140,13 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
     }
     obj = (PyObject *)(alloc + presize);
     if (presize) {
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+        /* MANAGED_DICT_OFFSET is always -(Py_ssize_t)sizeof(PyObject *). */
+        ((PyObject **)obj)[-1] = NULL;
+#else
         ((PyObject **)alloc)[0] = NULL;
         ((PyObject **)alloc)[1] = NULL;
+#endif
     }
     bool is_gc = PyType_IS_GC(type) != 0;
     if (is_gc && !from_freelist) {
@@ -3430,12 +3440,20 @@ subtype_inline_leaf_dealloc(PyObject *self)
 
     _PyObject_GC_UnTrackIfTracked(self);
 
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    assert(type->tp_weaklistoffset == 0 ||
+           (type->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF));
+    if (Py_UNLIKELY(self->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
+        PyObject_ClearWeakRefs(self);
+    }
+#else
     if (type->tp_weaklistoffset != 0) {
         PyWeakReference **list = _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET(self);
         if (Py_UNLIKELY(*list != NULL)) {
             PyObject_ClearWeakRefs(self);
         }
     }
+#endif
 
     PyDictValues *values = _PyObject_InlineValues(self);
     uint8_t alloc_bucket = values->alloc_bucket;
@@ -3456,8 +3474,8 @@ subtype_inline_leaf_dealloc(PyObject *self)
 #ifndef Py_GIL_DISABLED
     if (alloc_bucket != 0) {
         assert(alloc_bucket <= _PY_INLINE_INST_NUM_BUCKETS);
-        const size_t presize = _PyType_PreHeaderSize(type);
-        char *alloc = (char *)self - presize;
+        assert(_PyType_PreHeaderSize(type) == _PY_INLINE_INST_PRESIZE);
+        char *alloc = (char *)self - _PY_INLINE_INST_PRESIZE;
         struct _Py_freelist *fl = &_Py_freelists_GET()->inline_instances[alloc_bucket - 1];
         if (fl->size < Py_inline_instances_MAXFREELIST && fl->size >= 0) {
 #  if SIZEOF_VOID_P > 4
@@ -3508,6 +3526,9 @@ type_can_use_inline_leaf_dealloc(PyTypeObject *type)
         return false;
     }
     if (type->tp_free != PyObject_GC_Del) {
+        return false;
+    }
+    if (type->tp_basicsize != (Py_ssize_t)sizeof(PyObject) || type->tp_itemsize != 0) {
         return false;
     }
     for (PyTypeObject *base = type; base != &PyBaseObject_Type; base = base->tp_base) {
@@ -3632,7 +3653,13 @@ subtype_dealloc(PyObject *self)
       will try to delete self again.
     */
     if (type->tp_weaklistoffset && !base->tp_weaklistoffset) {
-        PyObject_ClearWeakRefs(self);
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+        if (!(type->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) ||
+            Py_UNLIKELY(self->ob_flags & _Py_OBJ_HAS_WEAKREFS))
+#endif
+        {
+            PyObject_ClearWeakRefs(self);
+        }
     }
 
     if (type->tp_del) {
@@ -3657,7 +3684,13 @@ subtype_dealloc(PyObject *self)
            finalizers since they might rely on part of the object
            being finalized that has already been destroyed. */
         if (type->tp_weaklistoffset && !base->tp_weaklistoffset) {
-            _PyWeakref_ClearWeakRefsNoCallbacks(self);
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+            if (!(type->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) ||
+                Py_UNLIKELY(self->ob_flags & _Py_OBJ_HAS_WEAKREFS))
+#endif
+            {
+                _PyWeakref_ClearWeakRefsNoCallbacks(self);
+            }
         }
     }
 
@@ -4972,15 +5005,32 @@ subtype_getweakref(PyObject *obj, void *context)
     /* Synchronize with weakref creation/destruction so the list head cannot
      * be removed and freed between loading it and taking a reference. */
     LOCK_WEAKREFS(obj);
-    weaklistptr = (PyObject **)((char *)obj + type->tp_weaklistoffset);
-    if (*weaklistptr == NULL) {
-        result = Py_NewRef(Py_None);
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    if (type->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
+        PyObject *head = (PyObject *)_PyWeakref_GetManagedHead(obj);
+        if (head == NULL) {
+            result = Py_NewRef(Py_None);
+        }
+        else if (_Py_TryIncref(head)) {
+            result = head;
+        }
+        else {
+            result = Py_NewRef(Py_None);
+        }
     }
-    else if (_Py_TryIncref(*weaklistptr)) {
-        result = *weaklistptr;
-    }
-    else {
-        result = Py_NewRef(Py_None);
+    else
+#endif
+    {
+        weaklistptr = (PyObject **)((char *)obj + type->tp_weaklistoffset);
+        if (*weaklistptr == NULL) {
+            result = Py_NewRef(Py_None);
+        }
+        else if (_Py_TryIncref(*weaklistptr)) {
+            result = *weaklistptr;
+        }
+        else {
+            result = Py_NewRef(Py_None);
+        }
     }
 
     UNLOCK_WEAKREFS(obj);

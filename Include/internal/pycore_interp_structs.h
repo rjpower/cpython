@@ -745,6 +745,17 @@ struct _warnings_runtime_state {
     PyObject *context;
 };
 
+struct _Py_managed_weakref_entry {
+    PyObject *key;
+    struct _PyWeakReference *head;
+};
+
+struct _Py_managed_weakref_table {
+    struct _Py_managed_weakref_entry *entries;
+    size_t mask;
+    size_t used;
+};
+
 struct _Py_mem_interp_free_queue {
     int has_work;   // true if the queue is not empty
     PyMutex mutex;  // protects the queue
@@ -1088,6 +1099,11 @@ struct _is {
     struct _Py_dict_state dict_state;
     struct _Py_exc_state exc_state;
     struct _Py_mem_interp_free_queue mem_free_queue;
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    /* Out-of-line table mapping PyObject* -> PyWeakReference* head for all
+     * Py_TPFLAGS_MANAGED_WEAKREF types (Objects/weakrefobject.c). */
+    struct _Py_managed_weakref_table weakrefs;
+#endif
 
     struct ast_state ast;
     struct types_state types;

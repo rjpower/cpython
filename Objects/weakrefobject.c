@@ -53,6 +53,208 @@ class weakref "PyWeakReference *" "&_PyWeakref_RefType"
 #define GET_WEAKREFS_LISTPTR(o) \
         ((PyWeakReference **) _PyObject_GET_WEAKREFS_LISTPTR(o))
 
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+
+#define MANAGED_WEAKREF_INITIAL_CAP 64
+
+static inline size_t
+managed_weakref_hash(PyObject *key)
+{
+    uintptr_t x = (uintptr_t)key >> 4;
+    return (size_t)((x ^ (x >> 16)) * UINT64_C(11400714819323198485));
+}
+
+static int
+managed_weakref_grow(struct _Py_managed_weakref_table *tbl)
+{
+    size_t old_cap = (tbl->entries != NULL) ? (tbl->mask + 1) : 0;
+    size_t new_cap = (old_cap == 0) ? MANAGED_WEAKREF_INITIAL_CAP : (old_cap * 2);
+    struct _Py_managed_weakref_entry *new_entries = PyMem_RawCalloc(
+        new_cap, sizeof(struct _Py_managed_weakref_entry));
+    if (new_entries == NULL) {
+        return -1;
+    }
+    size_t new_mask = new_cap - 1;
+    if (tbl->entries != NULL) {
+        struct _Py_managed_weakref_entry *old_entries = tbl->entries;
+        for (size_t i = 0; i < old_cap; i++) {
+            PyObject *k = old_entries[i].key;
+            if (k == NULL) {
+                continue;
+            }
+            size_t pos = managed_weakref_hash(k) & new_mask;
+            while (new_entries[pos].key != NULL) {
+                pos = (pos + 1) & new_mask;
+            }
+            new_entries[pos] = old_entries[i];
+        }
+        PyMem_RawFree(old_entries);
+    }
+    tbl->entries = new_entries;
+    tbl->mask = new_mask;
+    return 0;
+}
+
+static struct _Py_managed_weakref_entry *
+managed_weakref_lookup_entry(struct _Py_managed_weakref_table *tbl, PyObject *key)
+{
+    struct _Py_managed_weakref_entry *entries = tbl->entries;
+    if (entries == NULL) {
+        return NULL;
+    }
+    size_t mask = tbl->mask;
+    size_t pos = managed_weakref_hash(key) & mask;
+    for (;;) {
+        PyObject *k = entries[pos].key;
+        if (k == key) {
+            return &entries[pos];
+        }
+        if (k == NULL) {
+            return NULL;
+        }
+        pos = (pos + 1) & mask;
+    }
+}
+
+static struct _Py_managed_weakref_entry *
+managed_weakref_get_or_insert(struct _Py_managed_weakref_table *tbl, PyObject *key)
+{
+    if (tbl->entries == NULL || (tbl->used + 1) * 3 > (tbl->mask + 1) * 2) {
+        if (managed_weakref_grow(tbl) < 0) {
+            return NULL;
+        }
+    }
+    struct _Py_managed_weakref_entry *entries = tbl->entries;
+    size_t mask = tbl->mask;
+    size_t pos = managed_weakref_hash(key) & mask;
+    for (;;) {
+        PyObject *k = entries[pos].key;
+        if (k == key) {
+            return &entries[pos];
+        }
+        if (k == NULL) {
+            entries[pos].key = key;
+            entries[pos].head = NULL;
+            tbl->used++;
+            return &entries[pos];
+        }
+        pos = (pos + 1) & mask;
+    }
+}
+
+static void
+managed_weakref_delete_at(struct _Py_managed_weakref_table *tbl, size_t pos)
+{
+    size_t mask = tbl->mask;
+    struct _Py_managed_weakref_entry *entries = tbl->entries;
+    size_t hole = pos;
+    size_t cur = (hole + 1) & mask;
+    while (entries[cur].key != NULL) {
+        size_t home = managed_weakref_hash(entries[cur].key) & mask;
+        if (((cur - home) & mask) >= ((cur - hole) & mask)) {
+            entries[hole] = entries[cur];
+            hole = cur;
+        }
+        cur = (cur + 1) & mask;
+    }
+    entries[hole].key = NULL;
+    entries[hole].head = NULL;
+    tbl->used--;
+}
+
+static PyWeakReference *
+managed_weakref_pop(struct _Py_managed_weakref_table *tbl, PyObject *key)
+{
+    struct _Py_managed_weakref_entry *entries = tbl->entries;
+    if (entries == NULL) {
+        return NULL;
+    }
+    size_t mask = tbl->mask;
+    size_t pos = managed_weakref_hash(key) & mask;
+    for (;;) {
+        PyObject *k = entries[pos].key;
+        if (k == key) {
+            PyWeakReference *head = entries[pos].head;
+            managed_weakref_delete_at(tbl, pos);
+            return head;
+        }
+        if (k == NULL) {
+            return NULL;
+        }
+        pos = (pos + 1) & mask;
+    }
+}
+
+static void
+managed_weakref_set_head_or_remove(struct _Py_managed_weakref_table *tbl,
+                                   PyObject *key, PyWeakReference *new_head)
+{
+    struct _Py_managed_weakref_entry *entries = tbl->entries;
+    if (entries == NULL) {
+        return;
+    }
+    size_t mask = tbl->mask;
+    size_t pos = managed_weakref_hash(key) & mask;
+    for (;;) {
+        PyObject *k = entries[pos].key;
+        if (k == key) {
+            if (new_head != NULL) {
+                entries[pos].head = new_head;
+            }
+            else {
+                managed_weakref_delete_at(tbl, pos);
+                key->ob_flags &= (uint16_t)~_Py_OBJ_HAS_WEAKREFS;
+            }
+            return;
+        }
+        if (k == NULL) {
+            return;
+        }
+        pos = (pos + 1) & mask;
+    }
+}
+
+PyWeakReference *
+_PyWeakref_GetManagedHead(PyObject *obj)
+{
+    assert(Py_TYPE(obj)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF);
+    if (!Py_UNLIKELY(obj->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
+        return NULL;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    struct _Py_managed_weakref_entry *entry =
+        managed_weakref_lookup_entry(&interp->weakrefs, obj);
+    return entry != NULL ? entry->head : NULL;
+}
+
+PyObject **
+_PyWeakref_GetManagedListPtr(PyObject *op)
+{
+    static PyObject *null_weakref_head = NULL;
+    assert(Py_TYPE(op)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF);
+    if (!Py_UNLIKELY(op->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
+        return &null_weakref_head;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    struct _Py_managed_weakref_entry *entry =
+        managed_weakref_lookup_entry(&interp->weakrefs, op);
+    return entry != NULL ? (PyObject **)&entry->head : &null_weakref_head;
+}
+
+void
+_PyWeakref_FiniInterp(PyInterpreterState *interp)
+{
+    struct _Py_managed_weakref_table *tbl = &interp->weakrefs;
+    if (tbl->entries != NULL) {
+        PyMem_RawFree(tbl->entries);
+        tbl->entries = NULL;
+        tbl->mask = 0;
+        tbl->used = 0;
+    }
+}
+
+#endif /* _Py_OUT_OF_LINE_MANAGED_WEAKREF */
+
 
 Py_ssize_t
 _PyWeakref_GetWeakrefCount(PyObject *obj)
@@ -63,7 +265,7 @@ _PyWeakref_GetWeakrefCount(PyObject *obj)
 
     LOCK_WEAKREFS(obj);
     Py_ssize_t count = 0;
-    PyWeakReference *head = *GET_WEAKREFS_LISTPTR(obj);
+    PyWeakReference *head = _PyWeakref_GetHead(obj);
     while (head != NULL) {
         ++count;
         head = head->wr_next;
@@ -95,12 +297,25 @@ static void
 clear_weakref_lock_held(PyWeakReference *self, PyObject **callback)
 {
     if (self->wr_object != Py_None) {
-        PyWeakReference **list = GET_WEAKREFS_LISTPTR(self->wr_object);
-        if (*list == self) {
-            /* If 'self' is the end of the list (and thus self->wr_next ==
-               NULL) then the weakref list itself (and thus the value of *list)
-               will end up being set to NULL. */
-            FT_ATOMIC_STORE_PTR(*list, self->wr_next);
+        PyObject *target = self->wr_object;
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+        if (Py_TYPE(target)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
+            if (self->wr_prev == NULL) {
+                PyInterpreterState *interp = _PyInterpreterState_GET();
+                managed_weakref_set_head_or_remove(
+                    &interp->weakrefs, target, self->wr_next);
+            }
+        }
+        else
+#endif
+        {
+            PyWeakReference **list = GET_WEAKREFS_LISTPTR(target);
+            if (*list == self) {
+                /* If 'self' is the end of the list (and thus self->wr_next ==
+                   NULL) then the weakref list itself (and thus the value of *list)
+                   will end up being set to NULL. */
+                FT_ATOMIC_STORE_PTR(*list, self->wr_next);
+            }
         }
         FT_ATOMIC_STORE_PTR(self->wr_object, Py_None);
         if (self->wr_prev != NULL) {
@@ -443,6 +658,36 @@ get_or_create_weakref(PyTypeObject *type, PyObject *obj, PyObject *callback)
                      callback);
         return NULL;
     }
+
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    if (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
+        if ((type == &_PyWeakref_RefType) ||
+            (type == &_PyWeakref_ProxyType) ||
+            (type == &_PyWeakref_CallableProxyType))
+        {
+            PyWeakReference *head = _PyWeakref_GetManagedHead(obj);
+            PyWeakReference *basic_ref = try_reuse_basic_ref(head, type, callback);
+            if (basic_ref != NULL) {
+                return basic_ref;
+            }
+        }
+        PyWeakReference *newref = allocate_weakref(type, obj, callback);
+        if (newref == NULL) {
+            return NULL;
+        }
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        struct _Py_managed_weakref_entry *entry =
+            managed_weakref_get_or_insert(&interp->weakrefs, obj);
+        if (entry == NULL) {
+            newref->wr_object = Py_None;
+            Py_DECREF(newref);
+            return (PyWeakReference *)PyErr_NoMemory();
+        }
+        insert_weakref(newref, &entry->head);
+        obj->ob_flags |= _Py_OBJ_HAS_WEAKREFS;
+        return newref;
+    }
+#endif
 
     PyWeakReference **list = GET_WEAKREFS_LISTPTR(obj);
     if ((type == &_PyWeakref_RefType) ||
@@ -1097,6 +1342,98 @@ PyWeakref_GetObject(PyObject *ref)
  * This clears the weak references to 'object' and queues the callbacks of
  * those that have one, which run at the thread's next drain point.
  */
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+static void
+clear_managed_weakrefs(PyObject *object)
+{
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    /* Pop from interp->weakrefs and clear _Py_OBJ_HAS_WEAKREFS BEFORE
+       clearing, queuing, or invoking any weakref callback (re-entrancy safe). */
+    PyWeakReference *head = managed_weakref_pop(&interp->weakrefs, object);
+    object->ob_flags &= (uint16_t)~_Py_OBJ_HAS_WEAKREFS;
+    if (head == NULL) {
+        return;
+    }
+
+    /* Pass 1 (no Python execution, no decrefs): mark every weakref dead. */
+    for (PyWeakReference *cur = head; cur != NULL; cur = cur->wr_next) {
+        FT_ATOMIC_STORE_PTR(cur->wr_object, Py_None);
+        cur->wr_prev = NULL;
+    }
+
+    typedef struct {
+        PyObject *ref;
+        PyObject *callback;
+    } wr_cb_pair;
+    wr_cb_pair stack_buf[8];
+    wr_cb_pair *pairs = stack_buf;
+    size_t cap = Py_ARRAY_LENGTH(stack_buf);
+    size_t n = 0;
+
+    PyThreadState *tstate = _PyThreadState_GET();
+
+    /* Pass 2: unlink wr_next and collect (ref, callback) pairs. */
+    for (PyWeakReference *cur = head; cur != NULL; ) {
+        PyWeakReference *next = cur->wr_next;
+        cur->wr_next = NULL;
+        PyObject *cb = cur->wr_callback;
+        if (cb != NULL) {
+            cur->wr_callback = NULL;
+            PyObject *ref = _Py_TryIncref((PyObject *)cur) ? (PyObject *)cur : NULL;
+            if (n == cap) {
+                size_t new_cap = cap * 2;
+                wr_cb_pair *new_buf;
+                if (pairs == stack_buf) {
+                    new_buf = PyMem_RawMalloc(new_cap * sizeof(wr_cb_pair));
+                    if (new_buf != NULL) {
+                        memcpy(new_buf, stack_buf, n * sizeof(wr_cb_pair));
+                    }
+                }
+                else {
+                    new_buf = PyMem_RawRealloc(pairs, new_cap * sizeof(wr_cb_pair));
+                }
+                if (new_buf != NULL) {
+                    pairs = new_buf;
+                    cap = new_cap;
+                }
+                else {
+                    /* OOM growing temp buffer: pin next, flush current batch. */
+                    int pinned_next = (next != NULL && _Py_TryIncref((PyObject *)next));
+                    for (size_t i = 0; i < n; i++) {
+                        if (pairs[i].ref != NULL) {
+                            _PyFinalizerQueue_PushCallback(tstate, pairs[i].ref, pairs[i].callback);
+                        }
+                        else {
+                            Py_DECREF(pairs[i].callback);
+                        }
+                    }
+                    n = 0;
+                    if (pinned_next) {
+                        Py_DECREF((PyObject *)next);
+                    }
+                }
+            }
+            pairs[n].ref = ref;
+            pairs[n].callback = cb;
+            n++;
+        }
+        cur = next;
+    }
+
+    for (size_t i = 0; i < n; i++) {
+        if (pairs[i].ref != NULL) {
+            _PyFinalizerQueue_PushCallback(tstate, pairs[i].ref, pairs[i].callback);
+        }
+        else {
+            Py_DECREF(pairs[i].callback);
+        }
+    }
+    if (pairs != stack_buf) {
+        PyMem_RawFree(pairs);
+    }
+}
+#endif
+
 void
 PyObject_ClearWeakRefs(PyObject *object)
 {
@@ -1110,6 +1447,16 @@ PyObject_ClearWeakRefs(PyObject *object)
         PyErr_BadInternalCall();
         return;
     }
+
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    if (Py_TYPE(object)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
+        if (!Py_UNLIKELY(object->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
+            return;
+        }
+        clear_managed_weakrefs(object);
+        return;
+    }
+#endif
 
     list = GET_WEAKREFS_LISTPTR(object);
     if (FT_ATOMIC_LOAD_PTR(*list) == NULL) {
@@ -1188,6 +1535,24 @@ _PyStaticType_ClearWeakRefs(PyInterpreterState *interp, PyTypeObject *type)
 void
 _PyWeakref_ClearWeakRefsNoCallbacks(PyObject *obj)
 {
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    if (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF) {
+        if (!Py_UNLIKELY(obj->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
+            return;
+        }
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        PyWeakReference *head = managed_weakref_pop(&interp->weakrefs, obj);
+        obj->ob_flags &= (uint16_t)~_Py_OBJ_HAS_WEAKREFS;
+        for (PyWeakReference *cur = head; cur != NULL; ) {
+            PyWeakReference *next = cur->wr_next;
+            FT_ATOMIC_STORE_PTR(cur->wr_object, Py_None);
+            cur->wr_prev = NULL;
+            cur->wr_next = NULL;
+            cur = next;
+        }
+        return;
+    }
+#endif
     /* Modeled after GET_WEAKREFS_LISTPTR().
 
        This is never triggered for static types so we can avoid the

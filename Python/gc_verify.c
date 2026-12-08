@@ -414,9 +414,17 @@ read_freelists(trace_t *t)
     struct _Py_freelists *fls = &t->interp->object_state.freelists;
     struct _Py_freelist *fl = (struct _Py_freelist *)fls;
     size_t n = sizeof(*fls) / sizeof(struct _Py_freelist);
+    size_t inline_first = (size_t)(&fls->inline_instances[0] - fl);
+    size_t inline_end = inline_first + _PY_INLINE_INST_NUM_BUCKETS;
+#ifdef _Py_NO_GC_HEAD
+    size_t inline_presize = 2 * sizeof(PyObject *);
+#else
+    size_t inline_presize = sizeof(PyGC_Head) + 2 * sizeof(PyObject *);
+#endif
     for (size_t i = 0; i < n; i++) {
+        size_t adj = (i >= inline_first && i < inline_end) ? inline_presize : 0;
         for (void *p = fl[i].freelist; p != NULL; p = *(void **)p) {
-            if (addrset_add(&t->freed, (uintptr_t)p) < 0) {
+            if (addrset_add(&t->freed, (uintptr_t)((char *)p + adj)) < 0) {
                 return -1;
             }
         }
@@ -429,9 +437,17 @@ heap_offset(trace_t *t, int tag)
 {
     switch (tag) {
     case _Py_MIMALLOC_HEAP_GC:
+#ifdef _Py_NO_GC_HEAD
+        return t->debug_offset;
+#else
         return t->debug_offset + sizeof(PyGC_Head);
+#endif
     case _Py_MIMALLOC_HEAP_GC_PRE:
+#ifdef _Py_NO_GC_HEAD
+        return t->debug_offset + 2 * sizeof(PyObject *);
+#else
         return t->debug_offset + sizeof(PyGC_Head) + 2 * sizeof(PyObject *);
+#endif
     default:
         return t->debug_offset;
     }
@@ -1113,7 +1129,7 @@ _PyGC_TraceVisitThreadState(PyThreadState *p, visitproc visit, void *arg)
     /* Objects the trashcan deferred: their reference count is already zero
      * but they still own their members until the chain is destroyed. */
     for (PyObject *op = p->delete_later; op != NULL;
-         op = (PyObject *)(_Py_AS_GC(op)->_gc_next & ~(uintptr_t)1))
+         op = _PyTrash_GetNext(op))
     {
         Py_VISIT(op);
     }

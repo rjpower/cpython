@@ -342,6 +342,9 @@ typedef struct mi_page_s {
   uint8_t               block_size_shift;  // if not zero, then `(1 << block_size_shift) == block_size` (only used for fast path in `free.c:_mi_page_ptr_unalign`)
   uint8_t               heap_tag;          // tag of the owning heap, used to separate heaps by object type
   uint8_t               use_qsbr:1;        // CPython: delay page freeing using QSBR
+#ifndef Py_GIL_DISABLED
+  uint8_t               py_has_gen1:1;     // CPython: page may contain tracked gen1 GC objects
+#endif
   uint8_t               debug_offset;      // CPython: number of bytes to preserve when filling freed or uninitialized memory
                                            // padding
   size_t                block_size;        // size available in each block (always `>0`)
@@ -362,7 +365,8 @@ typedef struct mi_page_s {
   uint64_t              qsbr_goal;         // CPython: QSBR goal to reach before the page can be freed (0 if none)
 #else
   // 64-bit 11 words, 32-bit 13 words, (+2 for secure)
-  void* padding[1];
+  // CPython: 1 bit per 1 KiB card (for 64 KiB small pages) indicating tracked gen0 GC objects
+  uint64_t              py_gen0_cards;
 #endif
 } mi_page_t;
 

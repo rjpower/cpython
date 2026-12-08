@@ -4090,7 +4090,11 @@ has_deferred_refcount(PyObject *self, PyObject *op)
 static PyObject *
 get_tracked_heap_size(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
+#ifdef _Py_NO_GC_HEAD
+    return PyLong_FromSsize_t(_PyGC_GetHeapSize(PyInterpreterState_Get()));
+#else
     return PyLong_FromInt64(PyInterpreterState_Get()->gc.heap_size);
+#endif
 }
 
 static PyObject *
@@ -6609,7 +6613,7 @@ module_exec(PyObject *module)
     }
 
     Py_ssize_t sizeof_gc_head = 0;
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     sizeof_gc_head = sizeof(PyGC_Head);
 #endif
 

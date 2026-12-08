@@ -327,6 +327,23 @@ mi_decl_export void mi_subproc_add_current_thread(mi_subproc_id_t subproc); // t
 // Experimental: visit abandoned heap areas (that are not owned by a specific heap)
 mi_decl_export bool mi_abandoned_visit_blocks(mi_subproc_id_t subproc_id, int heap_tag, bool visit_blocks, mi_block_visit_fun* visitor, void* arg);
 
+// CPython: per-page GC heap visitor with generation/card filtering
+struct mi_page_s;
+typedef bool (mi_py_gc_page_visit_fun)(
+  struct mi_page_s* page, uint8_t* pstart, size_t capacity, size_t bsize,
+  const uintptr_t* free_map, void* arg);
+
+typedef struct mi_py_gc_visit_s {
+  mi_py_gc_page_visit_fun* page_visitor;
+  void* arg;
+  uint8_t gen_mask;          // 0 = all pages, 1 = gen0, 3 = gen0|gen1
+  bool clear_empty;          // clear gen/card bits on pages with used == 0
+  bool verify_skipped_pages; // Py_DEBUG: visit skipped pages to assert invariant
+} mi_py_gc_visit_t;
+
+mi_decl_export bool _mi_heap_visit_gc_blocks(const mi_heap_t* heap, const mi_py_gc_visit_t* visit);
+mi_decl_export bool _mi_abandoned_visit_gc_blocks(mi_subproc_id_t subproc_id, int heap_tag, const mi_py_gc_visit_t* visit);
+
 // Experimental: objects followed by a guard page.
 // A sample rate of 0 disables guarded objects, while 1 uses a guard page for every object.
 // A seed of 0 uses a random start point. Only objects within the size bound are eligable for guard pages.

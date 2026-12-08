@@ -747,6 +747,10 @@ static void mi_page_init(mi_heap_t* heap, mi_page_t* page, size_t block_size, mi
   // set fields
   mi_page_set_heap(page, heap);
   page->use_qsbr = heap->page_use_qsbr;        // CPython
+#ifndef Py_GIL_DISABLED
+  page->py_has_gen1 = 0;                       // CPython
+  page->py_gen0_cards = 0;                     // CPython
+#endif
   page->debug_offset = heap->debug_offset;     // CPython
   page->block_size = block_size;
   size_t page_size;

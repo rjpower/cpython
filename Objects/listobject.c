@@ -92,14 +92,16 @@ list_new_embedded(Py_ssize_t size, bool zero_items)
     _PyEmbeddedListObject *emb = _Py_FREELIST_POP_KNOWN_GC(
         _PyEmbeddedListObject, embedded_lists, true);
     if (emb == NULL) {
-        size_t presize = sizeof(PyGC_Head);
+        size_t presize = _PyType_PreHeaderSize(&PyList_Type);
         char *mem = _PyObject_MallocWithType(&PyList_Type,
                                              presize + sizeof(_PyEmbeddedListObject));
         if (mem == NULL) {
             return (PyListObject *)PyErr_NoMemory();
         }
-        ((PyObject **)mem)[0] = NULL;
-        ((PyObject **)mem)[1] = NULL;
+        if (presize) {
+            ((PyObject **)mem)[0] = NULL;
+            ((PyObject **)mem)[1] = NULL;
+        }
         emb = (_PyEmbeddedListObject *)(mem + presize);
         _PyObject_GC_Link((PyObject *)emb);
         _PyObject_InitKnownGC((PyObject *)emb, &PyList_Type, true);

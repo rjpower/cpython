@@ -9,14 +9,18 @@
 #include "pycore_genobject.h"     // _PyGen_FinalizerIsNoop()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_context.h"
+#include "pycore_hashtable.h"     // _Py_hashtable_t
 #include "pycore_interp.h"        // PyInterpreterState.gc
 #include "pycore_interpframe.h"   // _PyFrame_GetLocalsArray()
 #include "pycore_list.h"          // PyList_AppendValue()
+#include "pycore_mimalloc.h"      // _mi_heap_visit_gc_blocks()
 #include "pycore_object.h"
 #include "pycore_gc_verify.h"       // _PyGC_TraceAfterCollect()
 #include "pycore_object_alloc.h"  // _PyObject_MallocWithType()
 #include "pycore_pyerrors.h"
+#include "pycore_pymem.h"         // _PyMem_DebugEnabled()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
+#include "pycore_tstate.h"        // _PyThreadStateImpl
 #include "pycore_tuple.h"         // _PyTuple_MaybeUntrack()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_weakref.h"       // _PyWeakref_ClearRef()
@@ -29,6 +33,1140 @@ typedef struct _gc_runtime_state GCState;
 #ifdef Py_DEBUG
 #  define GC_DEBUG
 #endif
+
+// Automatically choose the generation that needs collecting.
+#define GENERATION_AUTO (-1)
+
+static GCState *
+get_gc_state(void)
+{
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    return &interp->gc;
+}
+
+/* Return true if object has a pre-PEP 442 finalization method. */
+static int
+has_legacy_finalizer(PyObject *op)
+{
+    return Py_TYPE(op)->tp_del != NULL;
+}
+
+static void
+debug_cycle(const char *msg, PyObject *op)
+{
+    PySys_FormatStderr("gc: %s <%s %p>\n",
+                       msg, Py_TYPE(op)->tp_name, op);
+}
+
+/* Every slot of a frame is a canonical value or NULL whenever the collector
+ * can run, so the scan needs no knowledge of the frame's state. Values that a
+ * handler holds in C are external references.  The constant slots are not
+ * visited: they hold no count (co_consts has it), so a visit would
+ * subtract a reference that does not exist. */
+int
+_PyGC_VisitFrameStack(_PyInterpreterFrame *frame, visitproc visit, void *arg)
+{
+    PyValue *locals = _PyFrame_GetLocalsArray(frame);
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    PyValue *consts = locals + exec->const_first;
+    PyValue *end = locals + _PyFrame_NumSlots(frame);
+    for (PyValue *ref = locals; ref < end; ref++) {
+        if (ref == consts) {
+            ref += exec->nconst;
+            if (ref == end) {
+                break;
+            }
+        }
+        if (!PyValue_IsTaggedIndex(*ref)) {
+            _PyValue_RecheckHome(*ref);
+        }
+        _Py_VISIT_VALUE(*ref);
+    }
+    return 0;
+}
+
+static int
+referrersvisit(PyObject* obj, void *arg)
+{
+    PyObject *objs = arg;
+    Py_ssize_t i;
+    for (i = 0; i < PyTuple_GET_SIZE(objs); i++) {
+        // Compare identity only: a scalar stored inline cannot be a referent.
+        PyValueBorrow item = PyTuple_GET_VALUE(objs, i);
+        if (PyValue_IsObject(item) && PyValue_AsKnownObjectBorrow(item) == obj) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+#ifdef _Py_NO_GC_HEAD
+
+/* =========================================================================
+ * Headerless GC (64-bit WITH_MIMALLOC GIL builds)
+ *
+ * GC objects have no 16-byte PyGC_Head pre-header:
+ *   - Tracked/finalized/collecting/generation bits live in PyObject.ob_gc_bits
+ *     (byte 5 of PyObject, disjoint from ob_flags at bytes 6..7).
+ *   - Temporary gc_refs during deduce_unreachable live in PyObject.ob_gc_refs
+ *     (byte 4, spilling counts >= 255 to a small raw-allocated hash table).
+ *   - Objects are enumerated by walking mimalloc's _Py_MIMALLOC_HEAP_GC and
+ *     _Py_MIMALLOC_HEAP_GC_PRE heaps (+ abandoned segments), with a per-page
+ *     64-bit 1 KiB card mask (py_gen0_cards) and py_has_gen1 bit allowing
+ *     gen0/gen1 collections to skip old-only pages and clean cards in O(1).
+ * ========================================================================= */
+
+static inline uint8_t
+gc_get_gen(const PyObject *op)
+{
+    return (uint8_t)((op->ob_gc_bits & _PyGC_BITS_GEN_MASK) >> _PyGC_BITS_GEN_SHIFT);
+}
+
+static inline uint64_t
+gc_card_bit(const PyObject *op)
+{
+    return (uint64_t)1u << (((uintptr_t)op >> (MI_SMALL_PAGE_SHIFT - 6)) & 63u);
+}
+
+static inline void
+gc_set_gen_bits(PyObject *op, uint8_t gen_bits)
+{
+    op->ob_gc_bits = (uint8_t)((op->ob_gc_bits & ~_PyGC_BITS_GEN_MASK) | gen_bits);
+    if (gen_bits == _PyGC_GEN_1) {
+        mi_page_t *page = _mi_ptr_page(op);
+        if (Py_UNLIKELY(page->py_has_gen1 == 0)) {
+            page->py_has_gen1 = 1;
+        }
+    }
+}
+
+/* Raw-allocated dynamic PyObject* vector (never touches mimalloc GC heaps). */
+typedef struct {
+    PyObject **items;
+    Py_ssize_t count;
+    Py_ssize_t capacity;
+} gc_objvec;
+
+static inline void
+gc_objvec_init(gc_objvec *v)
+{
+    v->items = NULL;
+    v->count = 0;
+    v->capacity = 0;
+}
+
+static inline void
+gc_objvec_fini(gc_objvec *v)
+{
+    PyMem_RawFree(v->items);
+    v->items = NULL;
+    v->count = 0;
+    v->capacity = 0;
+}
+
+static bool
+gc_objvec_grow(gc_objvec *v)
+{
+    Py_ssize_t new_cap = (v->capacity == 0) ? 256 : v->capacity * 2;
+    if (new_cap > PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(PyObject *)) {
+        return false;
+    }
+    PyObject **items = PyMem_RawRealloc(v->items, (size_t)new_cap * sizeof(PyObject *));
+    if (items == NULL) {
+        return false;
+    }
+    v->items = items;
+    v->capacity = new_cap;
+    return true;
+}
+
+static inline bool
+gc_objvec_push(gc_objvec *v, PyObject *op)
+{
+    if (Py_UNLIKELY(v->count == v->capacity)) {
+        if (!gc_objvec_grow(v)) {
+            return false;
+        }
+    }
+    v->items[v->count++] = op;
+    return true;
+}
+
+/* Overflow table for gc_refs >= _PyGC_REFS_OVERFLOW (255). */
+typedef struct {
+    _Py_hashtable_t *big_refs;
+    bool oom;
+} gc_refs_table;
+
+static inline void
+gc_refs_init(gc_refs_table *rt)
+{
+    rt->big_refs = NULL;
+    rt->oom = false;
+}
+
+static inline void
+gc_refs_fini(gc_refs_table *rt)
+{
+    if (rt->big_refs != NULL) {
+        _Py_hashtable_destroy(rt->big_refs);
+        rt->big_refs = NULL;
+    }
+}
+
+static bool
+gc_refs_set_initial(gc_refs_table *rt, PyObject *op, Py_ssize_t refs)
+{
+    assert(refs >= 0);
+    assert(op->ob_gc_refs == 0);
+    if (!Py_UNLIKELY(refs >= _PyGC_REFS_OVERFLOW)) {
+        op->ob_gc_refs = (uint8_t)refs;
+        return true;
+    }
+    if (rt->big_refs == NULL) {
+        _Py_hashtable_allocator_t alloc = { PyMem_RawMalloc, PyMem_RawFree };
+        rt->big_refs = _Py_hashtable_new_full(
+            _Py_hashtable_hash_ptr, _Py_hashtable_compare_direct,
+            NULL, NULL, &alloc);
+        if (rt->big_refs == NULL) {
+            rt->oom = true;
+            return false;
+        }
+    }
+    if (_Py_hashtable_set(rt->big_refs, op, (void *)(uintptr_t)refs) < 0) {
+        rt->oom = true;
+        return false;
+    }
+    op->ob_gc_refs = _PyGC_REFS_OVERFLOW;
+    return true;
+}
+
+static inline Py_ssize_t
+gc_get_refs(gc_refs_table *rt, const PyObject *op)
+{
+    uint8_t r = op->ob_gc_refs;
+    if (!Py_UNLIKELY(r == _PyGC_REFS_OVERFLOW)) {
+        return (Py_ssize_t)r;
+    }
+    assert(rt->big_refs != NULL);
+    _Py_hashtable_entry_t *entry = _Py_hashtable_get_entry(rt->big_refs, op);
+    assert(entry != NULL);
+    return (Py_ssize_t)(uintptr_t)entry->value;
+}
+
+static inline void
+gc_decref(gc_refs_table *rt, PyObject *op)
+{
+    _PyObject_ASSERT_WITH_MSG(op, gc_get_refs(rt, op) > 0,
+                              "refcount is too small");
+    uint8_t r = op->ob_gc_refs;
+    if (!Py_UNLIKELY(r == _PyGC_REFS_OVERFLOW)) {
+        op->ob_gc_refs = (uint8_t)(r - 1);
+        return;
+    }
+    assert(rt->big_refs != NULL);
+    _Py_hashtable_entry_t *entry = _Py_hashtable_get_entry(rt->big_refs, op);
+    assert(entry != NULL);
+    Py_ssize_t val = (Py_ssize_t)(uintptr_t)entry->value;
+    entry->value = (void *)(uintptr_t)(val - 1);
+}
+
+/* Walk all GC heaps (all threads + abandoned segments) of interp.
+ * NOTE: Caller must NOT allocate from or free to mimalloc GC heaps inside
+ * callbacks. */
+static int
+gc_visit_heaps(PyInterpreterState *interp, const mi_py_gc_visit_t *visit,
+               Py_ssize_t *offset_out)
+{
+    Py_ssize_t offset_base = 0;
+    if (_PyMem_DebugEnabled()) {
+        // The debug allocator adds two words at the beginning of each block.
+        offset_base += 2 * sizeof(size_t);
+    }
+    Py_ssize_t offset_pre = offset_base + 2 * sizeof(PyObject *);
+
+    int err = 0;
+    HEAD_LOCK(&_PyRuntime);
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, p) {
+        struct _mimalloc_thread_state *m = &((_PyThreadStateImpl *)p)->mimalloc;
+        if (!_Py_atomic_load_int(&m->initialized) || m->current_object_heap == NULL) {
+            continue;
+        }
+        *offset_out = offset_base;
+        if (!_mi_heap_visit_gc_blocks(&m->heaps[_Py_MIMALLOC_HEAP_GC], visit)) {
+            err = -1;
+            goto done;
+        }
+        *offset_out = offset_pre;
+        if (!_mi_heap_visit_gc_blocks(&m->heaps[_Py_MIMALLOC_HEAP_GC_PRE], visit)) {
+            err = -1;
+            goto done;
+        }
+    }
+
+    mi_subproc_t *subproc = interp->mimalloc.subproc;
+    *offset_out = offset_base;
+    if (!_mi_abandoned_visit_gc_blocks(subproc, _Py_MIMALLOC_HEAP_GC, visit)) {
+        err = -1;
+        goto done;
+    }
+    *offset_out = offset_pre;
+    if (!_mi_abandoned_visit_gc_blocks(subproc, _Py_MIMALLOC_HEAP_GC_PRE, visit)) {
+        err = -1;
+        goto done;
+    }
+
+done:
+    HEAD_UNLOCK(&_PyRuntime);
+    return err;
+}
+
+void
+_PyGC_InitState(GCState *gcstate)
+{
+    for (int i = 0; i < NUM_GENERATIONS; i++) {
+        assert(gcstate->generations[i].count == 0);
+    }
+}
+
+PyStatus
+_PyGC_Init(PyInterpreterState *interp)
+{
+    GCState *gcstate = &interp->gc;
+
+    gcstate->generation_stats = PyMem_RawCalloc(1, sizeof(struct gc_stats));
+    if (gcstate->generation_stats == NULL) {
+        return _PyStatus_NO_MEMORY();
+    }
+
+    gcstate->garbage = PyList_New(0);
+    if (gcstate->garbage == NULL) {
+        return _PyStatus_NO_MEMORY();
+    }
+
+    PyStatus status = _PyGC_TraceInit(interp);
+    if (_PyStatus_EXCEPTION(status)) {
+        return status;
+    }
+
+    gcstate->callbacks = PyList_New(0);
+    if (gcstate->callbacks == NULL) {
+        return _PyStatus_NO_MEMORY();
+    }
+
+    return _PyStatus_OK();
+}
+
+struct gc_subtract_ctx {
+    PyObject *parent;
+    gc_refs_table *rt;
+};
+
+int
+_PyGC_VisitDecref(PyObject *op, void *arg)
+{
+    OBJECT_STAT_INC(object_visits);
+    struct gc_subtract_ctx *ctx = (struct gc_subtract_ctx *)arg;
+    _PyObject_ASSERT(ctx->parent, !_PyObject_IsFreed(op));
+
+    if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+        _PyObject_ASSERT(op, _PyObject_IS_GC(op));
+        gc_decref(ctx->rt, op);
+    }
+    return 0;
+}
+
+struct gc_reachable_ctx {
+    gc_objvec *reachable;
+    bool oom;
+};
+
+static int
+visit_reachable_vec(PyObject *op, void *arg)
+{
+    OBJECT_STAT_INC(object_visits);
+    if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+        _PyObject_ASSERT(op, _PyObject_IS_GC(op));
+        _PyObject_ASSERT(op, _PyObject_GC_IS_TRACKED(op));
+        struct gc_reachable_ctx *ctx = (struct gc_reachable_ctx *)arg;
+        op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+        if (!gc_objvec_push(ctx->reachable, op)) {
+            ctx->oom = true;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+visit_move_vec(PyObject *op, void *arg)
+{
+    OBJECT_STAT_INC(object_visits);
+    if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+        _PyObject_ASSERT(op, _PyObject_IS_GC(op));
+        struct gc_reachable_ctx *ctx = (struct gc_reachable_ctx *)arg;
+        op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+        if (!gc_objvec_push(ctx->reachable, op)) {
+            ctx->oom = true;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Partition `candidates` into `reachable_out` (with _PyGC_BITS_COLLECTING
+ * cleared) and `unreachable_out` (with _PyGC_BITS_COLLECTING set).
+ * Always resets ob_gc_refs = 0 on every candidate before returning.
+ * When `held_ref` is true, each candidate has +1 ref held by the caller.
+ * Returns 0 on success, -1 on OOM (leaving all bits/refs cleanly reset). */
+static int
+deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
+                       gc_objvec *unreachable_out, Py_ssize_t *surviving_out,
+                       bool held_ref)
+{
+    gc_refs_table rt;
+    gc_refs_init(&rt);
+
+    Py_ssize_t n = candidates->count;
+    // Step 1: Initialize gc_refs and mark all candidates COLLECTING.
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *op = candidates->items[i];
+        _PyObject_ASSERT(op, !_Py_IsImmortal(op));
+        _PyObject_ASSERT(op, (op->ob_gc_bits & _PyGC_BITS_COLLECTING) == 0);
+        Py_ssize_t rc = Py_REFCNT(op);
+        if (held_ref) {
+            _PyObject_ASSERT(op, rc >= 1);
+            rc -= 1;
+        }
+        else {
+            _PyObject_ASSERT(op, rc > 0);
+        }
+        op->ob_gc_bits |= _PyGC_BITS_COLLECTING;
+        if (!gc_refs_set_initial(&rt, op, rc)) {
+            goto oom;
+        }
+    }
+
+    // Step 2: Subtract internal references.
+    struct gc_subtract_ctx sctx = { .parent = NULL, .rt = &rt };
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *op = candidates->items[i];
+        sctx.parent = op;
+        (void)Py_TYPE(op)->tp_traverse(op, _PyGC_VisitDecref, &sctx);
+    }
+
+    // Step 3: Seed BFS worklist with directly reachable objects (gc_refs > 0).
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *op = candidates->items[i];
+        if (gc_get_refs(&rt, op) > 0) {
+            op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+            if (!gc_objvec_push(reachable_out, op)) {
+                goto oom;
+            }
+        }
+    }
+
+    // Step 4: Transitive closure from reachable objects.
+    struct gc_reachable_ctx rctx = { .reachable = reachable_out, .oom = false };
+    for (Py_ssize_t i = 0; i < reachable_out->count; i++) {
+        PyObject *op = reachable_out->items[i];
+        (void)Py_TYPE(op)->tp_traverse(op, visit_reachable_vec, &rctx);
+        if (rctx.oom) {
+            goto oom;
+        }
+    }
+
+    // Step 5: Collect unreachable objects and clear ob_gc_refs on ALL candidates.
+    Py_ssize_t surviving = 0;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *op = candidates->items[i];
+        op->ob_gc_refs = 0;
+        if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+            if (!gc_objvec_push(unreachable_out, op)) {
+                // Finish clearing ob_gc_refs/COLLECTING on remaining items.
+                for (Py_ssize_t j = i; j < n; j++) {
+                    candidates->items[j]->ob_gc_refs = 0;
+                }
+                goto oom;
+            }
+        }
+    }
+
+    gc_refs_fini(&rt);
+
+    // Step 6: Untrack eligible tuples among reachable objects.
+    for (Py_ssize_t i = 0; i < reachable_out->count; i++) {
+        PyObject *op = reachable_out->items[i];
+        if (PyTuple_CheckExact(op)) {
+            _PyTuple_MaybeUntrack(op);
+        }
+        if (_PyObject_GC_IS_TRACKED(op)) {
+            surviving++;
+        }
+    }
+    *surviving_out = surviving;
+    return 0;
+
+oom:
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *op = candidates->items[i];
+        op->ob_gc_refs = 0;
+        op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+    }
+    gc_refs_fini(&rt);
+    reachable_out->count = 0;
+    unreachable_out->count = 0;
+    *surviving_out = 0;
+    return -1;
+}
+
+static int
+move_legacy_finalizers_vec(gc_objvec *unreachable, gc_objvec *finalizers)
+{
+    for (Py_ssize_t i = 0; i < unreachable->count; i++) {
+        PyObject *op = unreachable->items[i];
+        if (has_legacy_finalizer(op)) {
+            op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+            if (!gc_objvec_push(finalizers, op)) {
+                return -1;
+            }
+        }
+    }
+    struct gc_reachable_ctx fctx = { .reachable = finalizers, .oom = false };
+    for (Py_ssize_t i = 0; i < finalizers->count; i++) {
+        PyObject *op = finalizers->items[i];
+        (void)Py_TYPE(op)->tp_traverse(op, visit_move_vec, &fctx);
+        if (fctx.oom) {
+            return -1;
+        }
+    }
+    // Compact unreachable to keep only objects still marked COLLECTING.
+    Py_ssize_t write = 0;
+    for (Py_ssize_t i = 0; i < unreachable->count; i++) {
+        PyObject *op = unreachable->items[i];
+        if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+            unreachable->items[write++] = op;
+        }
+    }
+    unreachable->count = write;
+    return 0;
+}
+
+static int
+handle_weakref_callbacks_vec(PyThreadState *tstate, gc_objvec *unreachable,
+                             uint8_t next_gen_bits,
+                             bool *needs_resurrection_check)
+{
+    gc_objvec wrcb_to_call;
+    gc_objvec_init(&wrcb_to_call);
+    int num_freed = 0;
+
+    for (Py_ssize_t i = 0; i < unreachable->count; i++) {
+        PyObject *op = unreachable->items[i];
+        if (!_PyType_SUPPORTS_WEAKREFS(Py_TYPE(op))) {
+            continue;
+        }
+        PyWeakReference **wrlist = _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET(op);
+        PyWeakReference *next_wr;
+        for (PyWeakReference *wr = *wrlist; wr != NULL; wr = next_wr) {
+            next_wr = wr->wr_next;
+            if (wr->wr_callback == NULL) {
+                continue;
+            }
+            _PyObject_ASSERT((PyObject *)wr, wr->wr_object == op);
+            _PyWeakref_ClearRef(wr);
+            _PyObject_ASSERT((PyObject *)wr, wr->wr_object == Py_None);
+
+            if (((PyObject *)wr)->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+                continue;
+            }
+            if (gc_objvec_push(&wrcb_to_call, (PyObject *)wr)) {
+                Py_INCREF(wr);
+            }
+            else {
+                // OOM fallback: queue directly without tracking num_freed.
+                *needs_resurrection_check = true;
+                _PyFinalizerQueue_PushCollectedCallback(
+                    tstate, Py_NewRef((PyObject *)wr),
+                    Py_NewRef(wr->wr_callback));
+            }
+        }
+    }
+
+    if (wrcb_to_call.count > 0) {
+        *needs_resurrection_check = true;
+        for (Py_ssize_t i = 0; i < wrcb_to_call.count; i++) {
+            PyObject *op = wrcb_to_call.items[i];
+            _PyObject_ASSERT(op, PyWeakref_Check(op));
+            PyWeakReference *wr = (PyWeakReference *)op;
+            _PyObject_ASSERT(op, wr->wr_callback != NULL);
+            _PyFinalizerQueue_PushCollectedCallback(
+                tstate, Py_NewRef(op), Py_NewRef(wr->wr_callback));
+        }
+        _PyFinalizerQueue_Drain(tstate);
+
+        for (Py_ssize_t i = 0; i < wrcb_to_call.count; i++) {
+            PyObject *op = wrcb_to_call.items[i];
+            if (Py_REFCNT(op) == 1) {
+                num_freed++;
+            }
+            else if (_PyObject_GC_IS_TRACKED(op) &&
+                     gc_get_gen(op) < (next_gen_bits >> _PyGC_BITS_GEN_SHIFT))
+            {
+                gc_set_gen_bits(op, next_gen_bits);
+            }
+            Py_DECREF(op);
+        }
+        if (num_freed > 0) {
+            _PyFinalizerQueue_Drain(tstate);
+        }
+    }
+
+    gc_objvec_fini(&wrcb_to_call);
+    return num_freed;
+}
+
+static void
+clear_weakrefs_vec(gc_objvec *unreachable)
+{
+    for (Py_ssize_t i = 0; i < unreachable->count; i++) {
+        PyObject *op = unreachable->items[i];
+        if (PyWeakref_Check(op)) {
+            _PyWeakref_ClearRef((PyWeakReference *)op);
+        }
+        if (!_PyType_SUPPORTS_WEAKREFS(Py_TYPE(op))) {
+            continue;
+        }
+        PyWeakReference **wrlist = _PyObject_GET_WEAKREFS_LISTPTR_FROM_OFFSET(op);
+        for (PyWeakReference *wr = *wrlist; wr != NULL; wr = *wrlist) {
+            _PyObject_ASSERT((PyObject *)wr, wr->wr_object == op);
+            _PyWeakref_ClearRef(wr);
+            _PyObject_ASSERT((PyObject *)wr, wr->wr_object == Py_None);
+        }
+    }
+}
+
+static void
+finalize_garbage_vec(PyThreadState *tstate, gc_objvec *collectable,
+                     bool *needs_resurrection_check)
+{
+    for (Py_ssize_t i = 0; i < collectable->count; i++) {
+        PyObject *op = collectable->items[i];
+        if (!_PyGC_FINALIZED(op) && Py_TYPE(op)->tp_finalize != NULL) {
+            if (_PyGen_FinalizerIsNoop(op)) {
+                _PyGC_SET_FINALIZED(op);
+                continue;
+            }
+            *needs_resurrection_check = true;
+            _PyFinalizerQueue_PushFinalize(tstate, op);
+        }
+    }
+    _PyFinalizerQueue_Drain(tstate);
+    assert(!_PyErr_Occurred(tstate));
+}
+
+static void
+drop_dead_held_vec(PyThreadState *tstate, gc_objvec *vec, bool check_tracked)
+{
+    bool dropped;
+    do {
+        dropped = false;
+        Py_ssize_t write = 0;
+        for (Py_ssize_t i = 0; i < vec->count; i++) {
+            PyObject *op = vec->items[i];
+            if (Py_REFCNT(op) == 1 ||
+                (check_tracked && (!_PyObject_GC_IS_TRACKED(op) || _Py_IsImmortal(op))))
+            {
+                op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+                Py_DECREF(op);
+                dropped = true;
+            }
+            else {
+                vec->items[write++] = op;
+            }
+        }
+        vec->count = write;
+        if (dropped) {
+            _PyFinalizerQueue_Drain(tstate);
+        }
+    } while (dropped);
+}
+
+static void
+delete_garbage_vec(PyThreadState *tstate, GCState *gcstate,
+                   gc_objvec *collectable, uint8_t next_gen_bits)
+{
+    assert(!_PyErr_Occurred(tstate));
+
+    for (Py_ssize_t i = 0; i < collectable->count; i++) {
+        PyObject *op = collectable->items[i];
+        op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+        _PyObject_ASSERT_WITH_MSG(op, Py_REFCNT(op) > 0, "refcount is too small");
+
+        if (gcstate->debug & _PyGC_DEBUG_SAVEALL) {
+            assert(gcstate->garbage != NULL);
+            if (PyList_AppendValue(gcstate->garbage, PyValue_FromObjectBorrow(op)) < 0) {
+                _PyErr_Clear(tstate);
+            }
+            if (_PyObject_GC_IS_TRACKED(op)) {
+                gc_set_gen_bits(op, next_gen_bits);
+            }
+        }
+        else if (Py_REFCNT(op) > 1) {
+            inquiry clear = Py_TYPE(op)->tp_clear;
+            if (clear != NULL) {
+                (void)clear(op);
+                if (_PyErr_Occurred(tstate)) {
+                    PyErr_FormatUnraisable("Exception ignored in tp_clear of %s",
+                                           Py_TYPE(op)->tp_name);
+                }
+            }
+            if (Py_REFCNT(op) > 1 && _PyObject_GC_IS_TRACKED(op)) {
+                gc_set_gen_bits(op, next_gen_bits);
+            }
+        }
+        Py_DECREF(op);
+    }
+    collectable->count = 0;
+}
+
+static void
+handle_legacy_finalizers_vec(PyThreadState *tstate, GCState *gcstate,
+                             gc_objvec *finalizers, uint8_t next_gen_bits)
+{
+    assert(!_PyErr_Occurred(tstate));
+    assert(gcstate->garbage != NULL);
+
+    for (Py_ssize_t i = 0; i < finalizers->count; i++) {
+        PyObject *op = finalizers->items[i];
+        if ((gcstate->debug & _PyGC_DEBUG_SAVEALL) || has_legacy_finalizer(op)) {
+            if (PyList_AppendValue(gcstate->garbage, PyValue_FromObjectBorrow(op)) < 0) {
+                _PyErr_Clear(tstate);
+            }
+        }
+        if (_PyObject_GC_IS_TRACKED(op)) {
+            gc_set_gen_bits(op, next_gen_bits);
+        }
+        Py_DECREF(op);
+    }
+    finalizers->count = 0;
+}
+
+/* Heap-walk visitors for collection, stats, freeze/unfreeze, get_objects, etc. */
+
+/* Inline loop over all used blocks in a mimalloc page (no indirect call per block). */
+#define GC_FOR_EACH_USED_BLOCK(PSTART, CAPACITY, BSIZE, FREE_MAP, BLOCK_VAR, BODY) \
+    do { \
+        if ((FREE_MAP) == NULL) { \
+            uint8_t *BLOCK_VAR = (PSTART); \
+            for (size_t _gc_i = 0; _gc_i < (CAPACITY); _gc_i++, BLOCK_VAR += (BSIZE)) { \
+                BODY \
+            } \
+        } \
+        else { \
+            size_t _gc_bmap = ((CAPACITY) + MI_INTPTR_BITS - 1) / MI_INTPTR_BITS; \
+            uint8_t *_gc_base = (PSTART); \
+            for (size_t _gc_w = 0; _gc_w < _gc_bmap; _gc_w++) { \
+                uintptr_t _gc_m = ~(FREE_MAP)[_gc_w]; \
+                if (_gc_m == ~(uintptr_t)0) { \
+                    uint8_t *BLOCK_VAR = _gc_base; \
+                    for (size_t _gc_j = 0; _gc_j < MI_INTPTR_BITS; _gc_j++, BLOCK_VAR += (BSIZE)) { \
+                        BODY \
+                    } \
+                } \
+                else { \
+                    while (_gc_m != 0) { \
+                        unsigned _gc_bit = (unsigned)__builtin_ctzll(_gc_m); \
+                        _gc_m &= _gc_m - 1; \
+                        uint8_t *BLOCK_VAR = _gc_base + (size_t)_gc_bit * (BSIZE); \
+                        BODY \
+                    } \
+                } \
+                _gc_base += (BSIZE) * MI_INTPTR_BITS; \
+            } \
+        } \
+    } while (0)
+
+struct gc_gather_args {
+    Py_ssize_t offset;
+    gc_objvec *candidates;
+    int generation;
+    bool oom;
+    Py_ssize_t total_tracked;
+};
+
+static inline bool
+gather_gen0_block(struct gc_gather_args *a, uint8_t *block, bool *found_gen0)
+{
+    PyObject *op = (PyObject *)(block + a->offset);
+    if ((op->ob_flags & _Py_OBJ_HAVE_GC) &&
+        (op->ob_gc_bits & (_PyGC_BITS_TRACKED | _PyGC_BITS_GEN_MASK)) == _PyGC_BITS_TRACKED)
+    {
+        if (Py_UNLIKELY(_Py_IsImmortal(op))) {
+            assert(!_Py_IsStaticImmortal(op));
+            op->ob_gc_bits &= _PyGC_BITS_FINALIZED;
+            return true;
+        }
+        *found_gen0 = true;
+        if (Py_UNLIKELY(!gc_objvec_push(a->candidates, op))) {
+            a->oom = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool
+gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
+                    size_t bsize, const uintptr_t *free_map, void *arg)
+{
+    struct gc_gather_args *a = (struct gc_gather_args *)arg;
+    Py_ssize_t offset = a->offset;
+
+    if (a->generation == 0) {
+        uint64_t cards = page->py_gen0_cards;
+        bool found_gen0 = false;
+
+        if (page->slice_count == 1) {
+            const uint8_t *page_base =
+                (const uint8_t *)((uintptr_t)pstart & ~(uintptr_t)(MI_SMALL_PAGE_SIZE - 1));
+            const uint8_t *first_op = pstart + offset;
+            const size_t card_size = MI_SMALL_PAGE_SIZE / 64;
+
+#ifdef Py_DEBUG
+            // Assert every skipped 1 KiB card contains zero live tracked gen0 objects.
+            uint64_t skipped = ~cards;
+            while (skipped != 0) {
+                unsigned c = (unsigned)__builtin_ctzll(skipped);
+                skipped &= skipped - 1;
+                const uint8_t *lo = page_base + (size_t)c * card_size;
+                const uint8_t *hi = lo + card_size;
+                if (hi <= first_op) {
+                    continue;
+                }
+                size_t i_start = (lo <= first_op) ? 0
+                                 : ((size_t)(lo - first_op) + bsize - 1) / bsize;
+                size_t i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
+                if (i_end > capacity) {
+                    i_end = capacity;
+                }
+                for (size_t i = i_start; i < i_end; i++) {
+                    if (free_map != NULL &&
+                        (free_map[i / MI_INTPTR_BITS] & ((uintptr_t)1u << (i % MI_INTPTR_BITS))) != 0)
+                    {
+                        continue;
+                    }
+                    PyObject *op = (PyObject *)(pstart + i * bsize + offset);
+                    if ((op->ob_flags & _Py_OBJ_HAVE_GC) &&
+                        (op->ob_gc_bits & (_PyGC_BITS_TRACKED | _PyGC_BITS_GEN_MASK)) == _PyGC_BITS_TRACKED &&
+                        !_Py_IsImmortal(op))
+                    {
+                        _PyObject_ASSERT_WITH_MSG(
+                            op, 0,
+                            "gen0 GC object found on card with py_gen0_cards bit == 0");
+                    }
+                }
+            }
+#endif
+            if (cards == 0) {
+                return true;
+            }
+            if (cards == UINT64_MAX) {
+                GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+                    if (!gather_gen0_block(a, blk, &found_gen0)) {
+                        return false;
+                    }
+                });
+            }
+            else if (free_map == NULL) {
+                while (cards != 0) {
+                    unsigned c = (unsigned)__builtin_ctzll(cards);
+                    cards &= cards - 1;
+                    const uint8_t *lo = page_base + (size_t)c * card_size;
+                    const uint8_t *hi = lo + card_size;
+                    if (hi <= first_op) {
+                        continue;
+                    }
+                    size_t i_start = (lo <= first_op) ? 0
+                                     : ((size_t)(lo - first_op) + bsize - 1) / bsize;
+                    size_t i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
+                    if (i_end > capacity) {
+                        i_end = capacity;
+                    }
+                    uint8_t *blk = pstart + i_start * bsize;
+                    for (size_t i = i_start; i < i_end; i++, blk += bsize) {
+                        if (!gather_gen0_block(a, blk, &found_gen0)) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            else {
+                while (cards != 0) {
+                    unsigned c = (unsigned)__builtin_ctzll(cards);
+                    cards &= cards - 1;
+                    const uint8_t *lo = page_base + (size_t)c * card_size;
+                    const uint8_t *hi = lo + card_size;
+                    if (hi <= first_op) {
+                        continue;
+                    }
+                    size_t i_start = (lo <= first_op) ? 0
+                                     : ((size_t)(lo - first_op) + bsize - 1) / bsize;
+                    size_t i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
+                    if (i_end > capacity) {
+                        i_end = capacity;
+                    }
+                    uint8_t *blk = pstart + i_start * bsize;
+                    for (size_t i = i_start; i < i_end; i++, blk += bsize) {
+                        if ((free_map[i / MI_INTPTR_BITS] & ((uintptr_t)1u << (i % MI_INTPTR_BITS))) != 0) {
+                            continue;
+                        }
+                        if (!gather_gen0_block(a, blk, &found_gen0)) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        else {
+            // Medium / large / huge page: few blocks, scan all used.
+            if (cards == 0) {
+#ifdef Py_DEBUG
+                GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+                    PyObject *op = (PyObject *)(blk + offset);
+                    if ((op->ob_flags & _Py_OBJ_HAVE_GC) &&
+                        (op->ob_gc_bits & (_PyGC_BITS_TRACKED | _PyGC_BITS_GEN_MASK)) == _PyGC_BITS_TRACKED &&
+                        !_Py_IsImmortal(op))
+                    {
+                        _PyObject_ASSERT_WITH_MSG(
+                            op, 0,
+                            "gen0 GC object found on large page with py_gen0_cards == 0");
+                    }
+                });
+#endif
+                return true;
+            }
+            GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+                if (!gather_gen0_block(a, blk, &found_gen0)) {
+                    return false;
+                }
+            });
+        }
+
+        page->py_gen0_cards = 0;
+        if (found_gen0) {
+            page->py_has_gen1 = 1;
+        }
+        return true;
+    }
+
+    // generation == 1 or generation == 2
+    uint64_t orig_cards = page->py_gen0_cards;
+    uint8_t orig_gen1 = page->py_has_gen1;
+    bool matches = (a->generation >= 2 || orig_cards != 0 || orig_gen1 != 0);
+    int max_gen = a->generation;
+
+    GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+        PyObject *op = (PyObject *)(blk + offset);
+        if (!(op->ob_flags & _Py_OBJ_HAVE_GC)) {
+            continue;
+        }
+        uint8_t bits = op->ob_gc_bits;
+        if (!(bits & _PyGC_BITS_TRACKED)) {
+            continue;
+        }
+        if (Py_UNLIKELY(_Py_IsImmortal(op))) {
+            assert(!_Py_IsStaticImmortal(op));
+            op->ob_gc_bits = (uint8_t)(bits & _PyGC_BITS_FINALIZED);
+            continue;
+        }
+        a->total_tracked++;
+        uint8_t gen = (uint8_t)((bits & _PyGC_BITS_GEN_MASK) >> _PyGC_BITS_GEN_SHIFT);
+#ifdef Py_DEBUG
+        if (gen == 0) {
+            if (page->slice_count == 1) {
+                _PyObject_ASSERT_WITH_MSG(
+                    op, (orig_cards & gc_card_bit(op)) != 0,
+                    "gen0 GC object missing py_gen0_cards bit");
+            }
+            else {
+                _PyObject_ASSERT_WITH_MSG(
+                    op, orig_cards != 0,
+                    "gen0 GC object on large page with py_gen0_cards == 0");
+            }
+        }
+        else if (gen == 1) {
+            _PyObject_ASSERT_WITH_MSG(
+                op, orig_gen1 != 0,
+                "gen1 GC object found on page with py_has_gen1 == 0");
+        }
+#endif
+        if ((int)gen <= max_gen) {
+            if (Py_UNLIKELY(!gc_objvec_push(a->candidates, op))) {
+                a->oom = true;
+                return false;
+            }
+        }
+    });
+
+    if (matches) {
+        page->py_gen0_cards = 0;
+        page->py_has_gen1 = 0;
+    }
+    return true;
+}
+
+static void
+gc_restore_page_gens(gc_objvec *vec)
+{
+    for (Py_ssize_t i = 0; i < vec->count; i++) {
+        PyObject *op = vec->items[i];
+        uint8_t gen = gc_get_gen(op);
+        if (gen == 0) {
+            _mi_ptr_page(op)->py_gen0_cards |= gc_card_bit(op);
+        }
+        else if (gen == 1) {
+            _mi_ptr_page(op)->py_has_gen1 = 1;
+        }
+    }
+}
+
+struct gc_count_args {
+    Py_ssize_t offset;
+    Py_ssize_t counts[NUM_GENERATIONS + 1]; // 0, 1, 2, frozen
+};
+
+static bool
+count_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
+                   size_t bsize, const uintptr_t *free_map, void *arg)
+{
+    (void)page;
+    struct gc_count_args *a = (struct gc_count_args *)arg;
+    Py_ssize_t offset = a->offset;
+    GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+        PyObject *op = (PyObject *)(blk + offset);
+        if ((op->ob_flags & _Py_OBJ_HAVE_GC) && (op->ob_gc_bits & _PyGC_BITS_TRACKED)) {
+            a->counts[gc_get_gen(op)]++;
+        }
+    });
+    return true;
+}
+
+static void
+show_stats_each_generations_interp(PyInterpreterState *interp)
+{
+    struct gc_count_args a = { 0 };
+    mi_py_gc_visit_t visit = {
+        .page_visitor = count_page_visitor,
+        .arg = &a,
+        .gen_mask = 0,
+    };
+    (void)gc_visit_heaps(interp, &visit, &a.offset);
+
+    char buf[100];
+    size_t pos = 0;
+    for (int i = 0; i < NUM_GENERATIONS && pos < sizeof(buf); i++) {
+        pos += PyOS_snprintf(buf + pos, sizeof(buf) - pos, " %zd", a.counts[i]);
+    }
+    PySys_FormatStderr(
+        "gc: objects in each generation:%s\n"
+        "gc: objects in permanent generation: %zd\n",
+        buf, a.counts[NUM_GENERATIONS]);
+}
+
+Py_ssize_t
+_PyGC_GetHeapSize(PyInterpreterState *interp)
+{
+    struct gc_count_args a = { 0 };
+    mi_py_gc_visit_t visit = {
+        .page_visitor = count_page_visitor,
+        .arg = &a,
+        .gen_mask = 0,
+    };
+    (void)gc_visit_heaps(interp, &visit, &a.offset);
+    return a.counts[0] + a.counts[1] + a.counts[2] + a.counts[3];
+}
+
+struct gc_collect_objs_args {
+    Py_ssize_t offset;
+    gc_objvec *vec;
+    int target_gen;      // -2 = all including frozen, -1 = all non-frozen, 0..2 = exact gen
+    PyObject *exclude;
+    bool oom;
+};
+
+static bool
+collect_objs_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
+                          size_t bsize, const uintptr_t *free_map, void *arg)
+{
+    (void)page;
+    struct gc_collect_objs_args *a = (struct gc_collect_objs_args *)arg;
+    Py_ssize_t offset = a->offset;
+    GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+        PyObject *op = (PyObject *)(blk + offset);
+        if (!(op->ob_flags & _Py_OBJ_HAVE_GC) || !(op->ob_gc_bits & _PyGC_BITS_TRACKED)) {
+            continue;
+        }
+        if ((op->ob_gc_bits & _PyGC_BITS_COLLECTING) && a->target_gen >= -1) {
+            continue;
+        }
+        if (op == a->exclude) {
+            continue;
+        }
+        int gen = (int)gc_get_gen(op);
+        if (a->target_gen == -1) {
+            if (gen >= NUM_GENERATIONS) {
+                continue;
+            }
+        }
+        else if (a->target_gen >= 0) {
+            if (gen != a->target_gen) {
+                continue;
+            }
+        }
+        if (!gc_objvec_push(a->vec, op)) {
+            a->oom = true;
+            return false;
+        }
+    });
+    return true;
+}
+
+static bool
+freeze_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
+                    size_t bsize, const uintptr_t *free_map, void *arg)
+{
+    Py_ssize_t offset = *(Py_ssize_t *)arg;
+    GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+        PyObject *op = (PyObject *)(blk + offset);
+        if ((op->ob_flags & _Py_OBJ_HAVE_GC) && (op->ob_gc_bits & _PyGC_BITS_TRACKED)) {
+            gc_set_gen_bits(op, _PyGC_GEN_FROZEN);
+        }
+    });
+    page->py_gen0_cards = 0;
+    page->py_has_gen1 = 0;
+    return true;
+}
+
+static bool
+unfreeze_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
+                      size_t bsize, const uintptr_t *free_map, void *arg)
+{
+    (void)page;
+    Py_ssize_t offset = *(Py_ssize_t *)arg;
+    GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
+        PyObject *op = (PyObject *)(blk + offset);
+        if ((op->ob_flags & _Py_OBJ_HAVE_GC) &&
+            (op->ob_gc_bits & _PyGC_BITS_TRACKED) &&
+            (op->ob_gc_bits & _PyGC_BITS_GEN_MASK) == _PyGC_GEN_FROZEN)
+        {
+            gc_set_gen_bits(op, _PyGC_GEN_2);
+        }
+    });
+    return true;
+}
+
+#else  // !_Py_NO_GC_HEAD
 
 #define GC_NEXT _PyGCHead_NEXT
 #define GC_PREV _PyGCHead_PREV
@@ -58,8 +1196,6 @@ typedef struct _gc_runtime_state GCState;
 #define FROM_GC(gc) _Py_FROM_GC(gc)
 
 // Automatically choose the generation that needs collecting.
-#define GENERATION_AUTO (-1)
-
 static inline int
 gc_is_collecting(PyGC_Head *g)
 {
@@ -104,14 +1240,6 @@ gc_decref(PyGC_Head *g)
 
 
 #define GEN_HEAD(gcstate, n) (&(gcstate)->generations[n].head)
-
-
-static GCState *
-get_gc_state(void)
-{
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    return &interp->gc;
-}
 
 
 void
@@ -465,33 +1593,6 @@ _PyGC_VisitDecref(PyObject *op, void *parent)
     return 0;
 }
 
-/* Every slot of a frame is a canonical value or NULL whenever the collector
- * can run, so the scan needs no knowledge of the frame's state. Values that a
- * handler holds in C are external references.  The constant slots are not
- * visited: they hold no count (co_consts has it), so a visit would
- * subtract a reference that does not exist. */
-int
-_PyGC_VisitFrameStack(_PyInterpreterFrame *frame, visitproc visit, void *arg)
-{
-    PyValue *locals = _PyFrame_GetLocalsArray(frame);
-    const _PyCodeExec *exec = _PyFrame_Exec(frame);
-    PyValue *consts = locals + exec->const_first;
-    PyValue *end = locals + _PyFrame_NumSlots(frame);
-    for (PyValue *ref = locals; ref < end; ref++) {
-        if (ref == consts) {
-            ref += exec->nconst;
-            if (ref == end) {
-                break;
-            }
-        }
-        if (!PyValue_IsTaggedIndex(*ref)) {
-            _PyValue_RecheckHome(*ref);
-        }
-        _Py_VISIT_VALUE(*ref);
-    }
-    return 0;
-}
-
 /* Subtract internal references from gc_refs.  After this, gc_refs is >= 0
  * for all objects in containers. The ones with gc_refs > 0 are directly
  * reachable from outside containers, and so can't be collected.
@@ -673,13 +1774,6 @@ move_unreachable(PyGC_Head *young, PyGC_Head *unreachable)
     // don't let the pollution of the list head's next pointer leak
     unreachable->_gc_next &= ~NEXT_MASK_UNREACHABLE;
     return reachable;
-}
-
-/* Return true if object has a pre-PEP 442 finalization method. */
-static int
-has_legacy_finalizer(PyObject *op)
-{
-    return Py_TYPE(op)->tp_del != NULL;
 }
 
 /* Move the objects in unreachable with tp_del slots into `finalizers`.
@@ -991,13 +2085,6 @@ clear_weakrefs(PyGC_Head *unreachable)
     }
 }
 
-static void
-debug_cycle(const char *msg, PyObject *op)
-{
-    PySys_FormatStderr("gc: %s <%s %p>\n",
-                       msg, Py_TYPE(op)->tp_name, op);
-}
-
 /* Handle uncollectable garbage (cycles with tp_del slots, and stuff reachable
  * only from such cycles).
  * If _PyGC_DEBUG_SAVEALL, all objects in finalizers are appended to the module
@@ -1243,6 +2330,8 @@ handle_resurrected_objects(PyGC_Head *unreachable, PyGC_Head* still_unreachable,
     gc_list_merge(resurrected, old_generation);
 }
 
+#endif  // _Py_NO_GC_HEAD
+
 
 /* Invoke progress callbacks to notify clients that garbage collection
  * is starting or stopping
@@ -1427,11 +2516,13 @@ static Py_ssize_t
 gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 {
     int i;
+#ifndef _Py_NO_GC_HEAD
     PyGC_Head *young; /* the generation we are examining */
     PyGC_Head *old; /* next older generation */
     PyGC_Head unreachable; /* non-problematic unreachable trash */
     PyGC_Head finalizers;  /* objects with, & reachable from, __del__ */
     PyGC_Head *gc;
+#endif
     GCState *gcstate = &tstate->interp->gc;
 
     // gc_collect_main() must not be called before _PyGC_Init
@@ -1480,7 +2571,11 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
     (void)PyTime_PerfCounterRaw(&stats.ts_start);
     if (gcstate->debug & _PyGC_DEBUG_STATS) {
         PySys_WriteStderr("gc: collecting generation %d...\n", generation);
+#ifdef _Py_NO_GC_HEAD
+        show_stats_each_generations_interp(tstate->interp);
+#else
         show_stats_each_generations(gcstate);
+#endif
     }
 
     if (PyDTrace_GC_START_ENABLED()) {
@@ -1495,6 +2590,190 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
         gcstate->generations[i].count = 0;
     }
 
+#ifdef _Py_NO_GC_HEAD
+    {
+        uint8_t next_gen_bits = (generation < NUM_GENERATIONS - 1)
+            ? (uint8_t)((generation + 1) << _PyGC_BITS_GEN_SHIFT)
+            : _PyGC_GEN_2;
+
+        gc_objvec candidates, reachable_vec, unreachable, finalizers;
+        gc_objvec final_unreachable, resurrected;
+        gc_objvec_init(&candidates);
+        gc_objvec_init(&reachable_vec);
+        gc_objvec_init(&unreachable);
+        gc_objvec_init(&finalizers);
+        gc_objvec_init(&final_unreachable);
+        gc_objvec_init(&resurrected);
+
+        struct gc_gather_args gather = {
+            .offset = 0,
+            .candidates = &candidates,
+            .generation = generation,
+            .oom = false,
+            .total_tracked = 0,
+        };
+        uint8_t gen_mask = (generation == 0) ? 1 : (generation == 1) ? 3 : 0;
+        mi_py_gc_visit_t visit = {
+            .page_visitor = gather_page_visitor,
+            .arg = &gather,
+            .gen_mask = gen_mask,
+            .clear_empty = true,
+#  ifdef Py_DEBUG
+            .verify_skipped_pages = true,
+#  else
+            .verify_skipped_pages = false,
+#  endif
+        };
+        if (gc_visit_heaps(tstate->interp, &visit, &gather.offset) < 0 || gather.oom) {
+            gc_restore_page_gens(&candidates);
+            gc_objvec_fini(&candidates);
+            goto nohead_done;
+        }
+        if (generation == NUM_GENERATIONS - 1) {
+            gcstate->heap_size = gather.total_tracked;
+            stats.heap_size = gather.total_tracked;
+        }
+
+        stats.candidates = candidates.count;
+        Py_ssize_t reachable = 0;
+        if (deduce_unreachable_vec(&candidates, &reachable_vec, &unreachable,
+                                   &reachable, false) < 0)
+        {
+            gc_restore_page_gens(&candidates);
+            goto nohead_cleanup;
+        }
+        gc_objvec_fini(&candidates);
+
+        // Promote surviving reachable objects to next generation.
+        for (Py_ssize_t idx = 0; idx < reachable_vec.count; idx++) {
+            PyObject *op = reachable_vec.items[idx];
+            if (_PyObject_GC_IS_TRACKED(op)) {
+                gc_set_gen_bits(op, next_gen_bits);
+            }
+        }
+        gc_objvec_fini(&reachable_vec);
+
+        if (generation < NUM_GENERATIONS - 1) {
+            if (generation == NUM_GENERATIONS - 2) {
+                gcstate->long_lived_pending += reachable;
+            }
+        }
+        else {
+            gcstate->long_lived_pending = 0;
+            gcstate->long_lived_total = reachable;
+        }
+
+        if (unreachable.count > 0) {
+            if (move_legacy_finalizers_vec(&unreachable, &finalizers) < 0) {
+                for (Py_ssize_t idx = 0; idx < unreachable.count; idx++) {
+                    unreachable.items[idx]->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+                }
+                goto nohead_cleanup;
+            }
+
+            // Hold strong references for the duration of callbacks, finalizers,
+            // and tp_clear so no vector element can be freed underneath us.
+            for (Py_ssize_t idx = 0; idx < unreachable.count; idx++) {
+                Py_INCREF(unreachable.items[idx]);
+            }
+            for (Py_ssize_t idx = 0; idx < finalizers.count; idx++) {
+                Py_INCREF(finalizers.items[idx]);
+            }
+
+            bool needs_resurrection_check = false;
+
+            if (gcstate->debug & _PyGC_DEBUG_COLLECTABLE) {
+                needs_resurrection_check = true;
+                for (Py_ssize_t idx = 0; idx < unreachable.count; idx++) {
+                    debug_cycle("collectable", unreachable.items[idx]);
+                }
+            }
+
+            stats.collected += handle_weakref_callbacks_vec(
+                tstate, &unreachable, next_gen_bits, &needs_resurrection_check);
+
+            finalize_garbage_vec(tstate, &unreachable, &needs_resurrection_check);
+
+            if (needs_resurrection_check) {
+                // Release objects whose cycle was already broken during
+                // weakref callbacks or finalization.
+                drop_dead_held_vec(tstate, &unreachable, true);
+
+                for (Py_ssize_t idx = 0; idx < unreachable.count; idx++) {
+                    unreachable.items[idx]->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+                }
+                Py_ssize_t res_surviving = 0;
+                if (deduce_unreachable_vec(&unreachable, &resurrected,
+                                           &final_unreachable,
+                                           &res_surviving, true) < 0)
+                {
+                    // OOM during resurrection check: treat all remaining as resurrected.
+                    for (Py_ssize_t idx = 0; idx < unreachable.count; idx++) {
+                        PyObject *op = unreachable.items[idx];
+                        if (_PyObject_GC_IS_TRACKED(op)) {
+                            gc_set_gen_bits(op, next_gen_bits);
+                        }
+                        Py_DECREF(op);
+                    }
+                    unreachable.count = 0;
+                }
+                else {
+                    unreachable.count = 0;
+                    for (Py_ssize_t idx = 0; idx < resurrected.count; idx++) {
+                        PyObject *op = resurrected.items[idx];
+                        if (_PyObject_GC_IS_TRACKED(op)) {
+                            gc_set_gen_bits(op, next_gen_bits);
+                        }
+                        Py_DECREF(op);
+                    }
+                    resurrected.count = 0;
+                }
+            }
+            else {
+                final_unreachable = unreachable;
+                gc_objvec_init(&unreachable);
+            }
+
+            clear_weakrefs_vec(&final_unreachable);
+            stats.collected += final_unreachable.count;
+            delete_garbage_vec(tstate, gcstate, &final_unreachable, next_gen_bits);
+            _PyFinalizerQueue_Drain(tstate);
+
+            // Some objects in finalizers may have been freed by breaking cycles
+            // in final_unreachable.
+            drop_dead_held_vec(tstate, &finalizers, false);
+            for (Py_ssize_t idx = 0; idx < finalizers.count; idx++) {
+                if (gcstate->debug & _PyGC_DEBUG_UNCOLLECTABLE) {
+                    debug_cycle("uncollectable", finalizers.items[idx]);
+                }
+            }
+            stats.uncollectable = finalizers.count;
+        }
+
+        (void)PyTime_PerfCounterRaw(&stats.ts_stop);
+        stats.duration = PyTime_AsSecondsDouble(stats.ts_stop - stats.ts_start);
+        if (gcstate->debug & _PyGC_DEBUG_STATS) {
+            PySys_WriteStderr(
+                "gc: done, %zd unreachable, %zd uncollectable, %.4fs elapsed\n",
+                stats.uncollectable + stats.collected, stats.uncollectable,
+                stats.duration);
+        }
+
+        if (finalizers.count > 0) {
+            handle_legacy_finalizers_vec(tstate, gcstate, &finalizers, next_gen_bits);
+        }
+
+    nohead_cleanup:
+        gc_objvec_fini(&candidates);
+        gc_objvec_fini(&reachable_vec);
+        gc_objvec_fini(&unreachable);
+        gc_objvec_fini(&finalizers);
+        gc_objvec_fini(&final_unreachable);
+        gc_objvec_fini(&resurrected);
+    nohead_done:
+        ;
+    }
+#else  // !_Py_NO_GC_HEAD
     /* merge younger generations with one we are currently collecting */
     for (i = 0; i < generation; i++) {
         gc_list_merge(GEN_HEAD(gcstate, i), GEN_HEAD(gcstate, generation));
@@ -1623,6 +2902,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
      */
     handle_legacy_finalizers(tstate, gcstate, &finalizers, old);
     validate_list(old, collecting_clear_unreachable_clear);
+#endif  // _Py_NO_GC_HEAD
 
     /* Clear free list only during the collection of the highest
      * generation */
@@ -1672,21 +2952,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
     return stats.uncollectable + stats.collected;
 }
 
-static int
-referrersvisit(PyObject* obj, void *arg)
-{
-    PyObject *objs = arg;
-    Py_ssize_t i;
-    for (i = 0; i < PyTuple_GET_SIZE(objs); i++) {
-        // Compare identity only: a scalar stored inline cannot be a referent.
-        PyValueBorrow item = PyTuple_GET_VALUE(objs, i);
-        if (PyValue_IsObject(item) && PyValue_AsKnownObjectBorrow(item) == obj) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
+#ifndef _Py_NO_GC_HEAD
 static int
 gc_referrers_for(PyObject *objs, PyGC_Head *list, PyObject *resultlist)
 {
@@ -1707,6 +2973,7 @@ gc_referrers_for(PyObject *objs, PyGC_Head *list, PyObject *resultlist)
     }
     return 1; /* no error */
 }
+#endif
 
 PyObject *
 _PyGC_GetReferrers(PyInterpreterState *interp, PyObject *objs)
@@ -1716,6 +2983,43 @@ _PyGC_GetReferrers(PyInterpreterState *interp, PyObject *objs)
         return NULL;
     }
 
+#ifdef _Py_NO_GC_HEAD
+    gc_objvec vec;
+    gc_objvec_init(&vec);
+    struct gc_collect_objs_args a = {
+        .offset = 0,
+        .vec = &vec,
+        .target_gen = -1,
+        .exclude = result,
+        .oom = false,
+    };
+    mi_py_gc_visit_t visit = {
+        .page_visitor = collect_objs_page_visitor,
+        .arg = &a,
+        .gen_mask = 0,
+    };
+    if (gc_visit_heaps(interp, &visit, &a.offset) < 0 || a.oom) {
+        gc_objvec_fini(&vec);
+        Py_DECREF(result);
+        return PyErr_NoMemory();
+    }
+    for (Py_ssize_t i = 0; i < vec.count; i++) {
+        PyObject *obj = vec.items[i];
+        if (obj == objs || obj == result) {
+            continue;
+        }
+        traverseproc traverse = Py_TYPE(obj)->tp_traverse;
+        if (traverse != NULL && traverse(obj, referrersvisit, objs)) {
+            if (PyList_AppendValue(result, PyValue_FromObjectBorrow(obj)) < 0) {
+                gc_objvec_fini(&vec);
+                Py_DECREF(result);
+                return NULL;
+            }
+        }
+    }
+    gc_objvec_fini(&vec);
+    return result;
+#else
     GCState *gcstate = &interp->gc;
     for (int i = 0; i < NUM_GENERATIONS; i++) {
         if (!(gc_referrers_for(objs, GEN_HEAD(gcstate, i), result))) {
@@ -1724,19 +3028,49 @@ _PyGC_GetReferrers(PyInterpreterState *interp, PyObject *objs)
         }
     }
     return result;
+#endif
 }
 
 PyObject *
 _PyGC_GetObjects(PyInterpreterState *interp, int generation)
 {
     assert(generation >= -1 && generation < NUM_GENERATIONS);
-    GCState *gcstate = &interp->gc;
 
     PyObject *result = PyList_New(0);
     if (result == NULL) {
         return NULL;
     }
 
+#ifdef _Py_NO_GC_HEAD
+    gc_objvec vec;
+    gc_objvec_init(&vec);
+    struct gc_collect_objs_args a = {
+        .offset = 0,
+        .vec = &vec,
+        .target_gen = generation,
+        .exclude = result,
+        .oom = false,
+    };
+    mi_py_gc_visit_t visit = {
+        .page_visitor = collect_objs_page_visitor,
+        .arg = &a,
+        .gen_mask = 0,
+    };
+    if (gc_visit_heaps(interp, &visit, &a.offset) < 0 || a.oom) {
+        gc_objvec_fini(&vec);
+        Py_DECREF(result);
+        return PyErr_NoMemory();
+    }
+    for (Py_ssize_t i = 0; i < vec.count; i++) {
+        if (PyList_AppendValue(result, PyValue_FromObjectBorrow(vec.items[i])) < 0) {
+            gc_objvec_fini(&vec);
+            goto error;
+        }
+    }
+    gc_objvec_fini(&vec);
+    return result;
+#else
+    GCState *gcstate = &interp->gc;
     if (generation == -1) {
         /* If generation is -1, get all objects from all generations */
         for (int i = 0; i < NUM_GENERATIONS; i++) {
@@ -1752,6 +3086,7 @@ _PyGC_GetObjects(PyInterpreterState *interp, int generation)
     }
 
     return result;
+#endif
 error:
     Py_DECREF(result);
     return NULL;
@@ -1761,25 +3096,60 @@ void
 _PyGC_Freeze(PyInterpreterState *interp)
 {
     GCState *gcstate = &interp->gc;
+#ifdef _Py_NO_GC_HEAD
+    Py_ssize_t offset = 0;
+    mi_py_gc_visit_t visit = {
+        .page_visitor = freeze_page_visitor,
+        .arg = &offset,
+        .gen_mask = 0,
+        .clear_empty = true,
+    };
+    (void)gc_visit_heaps(interp, &visit, &offset);
+    for (int i = 0; i < NUM_GENERATIONS; ++i) {
+        gcstate->generations[i].count = 0;
+    }
+#else
     for (int i = 0; i < NUM_GENERATIONS; ++i) {
         gc_list_merge(GEN_HEAD(gcstate, i), &gcstate->permanent_generation.head);
         gcstate->generations[i].count = 0;
     }
+#endif
 }
 
 void
 _PyGC_Unfreeze(PyInterpreterState *interp)
 {
+#ifdef _Py_NO_GC_HEAD
+    Py_ssize_t offset = 0;
+    mi_py_gc_visit_t visit = {
+        .page_visitor = unfreeze_page_visitor,
+        .arg = &offset,
+        .gen_mask = 0,
+    };
+    (void)gc_visit_heaps(interp, &visit, &offset);
+#else
     GCState *gcstate = &interp->gc;
     gc_list_merge(&gcstate->permanent_generation.head,
                   GEN_HEAD(gcstate, NUM_GENERATIONS-1));
+#endif
 }
 
 Py_ssize_t
 _PyGC_GetFreezeCount(PyInterpreterState *interp)
 {
+#ifdef _Py_NO_GC_HEAD
+    struct gc_count_args a = { 0 };
+    mi_py_gc_visit_t visit = {
+        .page_visitor = count_page_visitor,
+        .arg = &a,
+        .gen_mask = 0,
+    };
+    (void)gc_visit_heaps(interp, &visit, &a.offset);
+    return a.counts[NUM_GENERATIONS];
+#else
     GCState *gcstate = &interp->gc;
     return gc_list_size(&gcstate->permanent_generation.head);
+#endif
 }
 
 /* C API for controlling the state of the garbage collector */
@@ -1887,6 +3257,7 @@ _PyGC_DumpShutdownStats(PyInterpreterState *interp)
     }
 }
 
+#ifndef _Py_NO_GC_HEAD
 static void
 finalize_unlink_gc_head(PyGC_Head *gc) {
     PyGC_Head *prev = GC_PREV(gc);
@@ -1894,6 +3265,7 @@ finalize_unlink_gc_head(PyGC_Head *gc) {
     _PyGCHead_SET_NEXT(prev, next);
     _PyGCHead_SET_PREV(next, prev);
 }
+#endif
 
 void
 _PyGC_Fini(PyInterpreterState *interp)
@@ -1905,6 +3277,7 @@ _PyGC_Fini(PyInterpreterState *interp)
     gcstate->generation_stats = NULL;
     _PyGC_TraceFini(interp);
 
+#ifndef _Py_NO_GC_HEAD
     /* Prevent a subtle bug that affects sub-interpreters that use basic
      * single-phase init extensions (m_size == -1).  Those extensions cause objects
      * to be shared between interpreters, via the PyDict_Update(mdict, m_copy) call
@@ -1924,13 +3297,14 @@ _PyGC_Fini(PyInterpreterState *interp)
         finalize_unlink_gc_head(&gcstate->generations[i].head);
     }
     finalize_unlink_gc_head(&gcstate->permanent_generation.head);
+#endif
 }
 
 /* for debugging */
 void
 _PyGC_Dump(PyGC_Head *g)
 {
-    PyObject_Dump(FROM_GC(g));
+    PyObject_Dump(_Py_FROM_GC(g));
 }
 
 
@@ -1999,14 +3373,18 @@ _Py_ScheduleGC(PyThreadState *tstate)
 void
 _PyObject_GC_Link(PyObject *op)
 {
+#ifndef _Py_NO_GC_HEAD
     PyGC_Head *gc = AS_GC(op);
     // gc must be correctly aligned
     _PyObject_ASSERT(op, ((uintptr_t)gc & (sizeof(uintptr_t)-1)) == 0);
+    gc->_gc_next = 0;
+    gc->_gc_prev = 0;
+#else
+    (void)op;
+#endif
 
     PyThreadState *tstate = _PyThreadState_GET();
     GCState *gcstate = &tstate->interp->gc;
-    gc->_gc_next = 0;
-    gc->_gc_prev = 0;
     gcstate->generations[0].count++; /* number of allocated GC objects */
     if (gcstate->generations[0].count > gcstate->generations[0].threshold &&
         gcstate->enabled &&
@@ -2040,8 +3418,10 @@ gc_alloc(PyTypeObject *tp, size_t basicsize, size_t presize)
     if (mem == NULL) {
         return _PyErr_NoMemory(tstate);
     }
-    ((PyObject **)mem)[0] = NULL;
-    ((PyObject **)mem)[1] = NULL;
+    if (presize) {
+        ((PyObject **)mem)[0] = NULL;
+        ((PyObject **)mem)[1] = NULL;
+    }
     PyObject *op = (PyObject *)(mem + presize);
     _PyObject_GC_Link(op);
     return op;
@@ -2123,11 +3503,15 @@ void
 PyObject_GC_Del(void *op)
 {
     size_t presize = _PyType_PreHeaderSize(Py_TYPE(op));
-    PyGC_Head *g = AS_GC(op);
     if (_PyObject_GC_IS_TRACKED(op)) {
+#ifdef _Py_NO_GC_HEAD
+        _PyObject_GC_UNTRACK(op);
+#else
+        PyGC_Head *g = AS_GC(op);
         gc_list_remove(g);
         GCState *gcstate = get_gc_state();
         gcstate->heap_size--;
+#endif
 #ifdef Py_DEBUG
         PyObject *exc = PyErr_GetRaisedException();
         if (PyErr_WarnExplicitFormat(PyExc_ResourceWarning, "gc", 0,
@@ -2166,6 +3550,7 @@ PyObject_GC_IsFinalized(PyObject *obj)
     return 0;
 }
 
+#ifndef _Py_NO_GC_HEAD
 static int
 visit_generation(gcvisitobjects_t callback, void *arg, struct gc_generation *gen)
 {
@@ -2182,13 +3567,44 @@ visit_generation(gcvisitobjects_t callback, void *arg, struct gc_generation *gen
     }
     return 0;
 }
+#endif
 
 void
 PyUnstable_GC_VisitObjects(gcvisitobjects_t callback, void *arg)
 {
-    GCState *gcstate = get_gc_state();
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    GCState *gcstate = &interp->gc;
     int original_state = gcstate->enabled;
     gcstate->enabled = 0;
+#ifdef _Py_NO_GC_HEAD
+    gc_objvec vec;
+    gc_objvec_init(&vec);
+    struct gc_collect_objs_args a = {
+        .offset = 0,
+        .vec = &vec,
+        .target_gen = -2, // all tracked objects including frozen
+        .exclude = NULL,
+        .oom = false,
+    };
+    mi_py_gc_visit_t visit = {
+        .page_visitor = collect_objs_page_visitor,
+        .arg = &a,
+        .gen_mask = 0,
+    };
+    if (gc_visit_heaps(interp, &visit, &a.offset) == 0 && !a.oom) {
+        for (Py_ssize_t i = 0; i < vec.count; i++) {
+            Py_INCREF(vec.items[i]);
+        }
+        bool stopped = false;
+        for (Py_ssize_t i = 0; i < vec.count; i++) {
+            if (!stopped && !callback(vec.items[i], arg)) {
+                stopped = true;
+            }
+            Py_DECREF(vec.items[i]);
+        }
+    }
+    gc_objvec_fini(&vec);
+#else
     for (size_t i = 0; i < NUM_GENERATIONS; i++) {
         if (visit_generation(callback, arg, &gcstate->generations[i]) < 0) {
             goto done;
@@ -2196,6 +3612,7 @@ PyUnstable_GC_VisitObjects(gcvisitobjects_t callback, void *arg)
     }
     visit_generation(callback, arg, &gcstate->permanent_generation);
 done:
+#endif
     gcstate->enabled = original_state;
 }
 

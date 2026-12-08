@@ -137,11 +137,23 @@ struct _object {
         struct {
 #  if PY_BIG_ENDIAN
             uint16_t ob_flags;
-            uint16_t ob_overflow;
+            _Py_ANONYMOUS union {
+                uint16_t ob_overflow;
+                struct {
+                    uint8_t ob_gc_bits;
+                    uint8_t ob_gc_refs;
+                };
+            };
             uint32_t ob_refcnt;
 #  else
             uint32_t ob_refcnt;
-            uint16_t ob_overflow;
+            _Py_ANONYMOUS union {
+                uint16_t ob_overflow;
+                struct {
+                    uint8_t ob_gc_refs;
+                    uint8_t ob_gc_bits;
+                };
+            };
             uint16_t ob_flags;
 #  endif
         };
@@ -619,6 +631,13 @@ given type object has a specified feature.
  * Note: bit 15 of ob_flags is the sign bit of int64_t ob_refcnt_full (used by
  * Py_REF_DEBUG freed-object checks) and must remain 0 on live objects. */
 #  define _Py_OBJ_LIST_EMBEDDED ((uint16_t)(1u << 8))
+/* On 64-bit GIL builds with mimalloc, eliminate the 16-byte PyGC_Head
+ * pre-header: GC state bits live in PyObject.ob_gc_bits (byte 5), temporary
+ * gc_refs live in PyObject.ob_gc_refs (byte 4), and GC enumerates objects via
+ * mimalloc's dedicated GC heaps. */
+#  if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+#    define _Py_NO_GC_HEAD 1
+#  endif
 #endif
 
 #define Py_CONSTANT_NONE 0

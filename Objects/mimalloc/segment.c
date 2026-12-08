@@ -1732,3 +1732,19 @@ bool _mi_segment_visit_blocks(mi_segment_t* segment, int heap_tag, bool visit_bl
   }
   return true;
 }
+
+bool _mi_segment_visit_gc_blocks(mi_segment_t* segment, int heap_tag, const mi_py_gc_visit_t* visit) {
+  if (visit == NULL || visit->page_visitor == NULL) return false;
+  const mi_slice_t* end;
+  mi_slice_t* slice = mi_slices_start_iterate(segment, &end);
+  while (slice < end) {
+    if (mi_slice_is_used(slice)) {
+      mi_page_t* const page = mi_slice_to_page(slice);
+      if (heap_tag < 0 || (int)page->heap_tag == heap_tag) {
+        if (!_mi_gc_visit_page(page, visit)) return false;
+      }
+    }
+    slice = slice + slice->slice_count;
+  }
+  return true;
+}

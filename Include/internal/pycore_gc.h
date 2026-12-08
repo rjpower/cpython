@@ -1,5 +1,8 @@
 #ifndef Py_INTERNAL_GC_H
 #define Py_INTERNAL_GC_H
+#ifdef _Py_NO_GC_HEAD
+#  include "pycore_mimalloc.h"    // _mi_ptr_page()
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -43,6 +46,23 @@ static inline PyObject* _Py_FROM_GC(PyGC_Head *gc) {
 #  define _PyGC_BITS_SHARED         (1<<4)
 #  define _PyGC_BITS_ALIVE          (1<<5)    // Reachable from a known root.
 #  define _PyGC_BITS_DEFERRED       (1<<6)    // Use deferred reference counting
+#elif defined(_Py_NO_GC_HEAD)
+/* Bit flags for PyObject.ob_gc_bits on 64-bit WITH_MIMALLOC GIL builds.
+ * Stored in byte 5 of PyObject (upper half of ob_overflow), completely
+ * disjoint from ob_flags (bytes 6..7) used by str/set/list/immortal flags. */
+#  define _PyGC_BITS_TRACKED        ((uint8_t)(1u << 0))
+#  define _PyGC_BITS_FINALIZED      ((uint8_t)(1u << 1))
+#  define _PyGC_BITS_COLLECTING     ((uint8_t)(1u << 2))
+#  define _PyGC_BITS_UNREACHABLE    ((uint8_t)(1u << 3))
+#  define _PyGC_BITS_GEN_SHIFT      4
+#  define _PyGC_BITS_GEN_MASK       ((uint8_t)(0x3u << _PyGC_BITS_GEN_SHIFT))
+#  define _PyGC_GEN_0               ((uint8_t)(0u << _PyGC_BITS_GEN_SHIFT))
+#  define _PyGC_GEN_1               ((uint8_t)(1u << _PyGC_BITS_GEN_SHIFT))
+#  define _PyGC_GEN_2               ((uint8_t)(2u << _PyGC_BITS_GEN_SHIFT))
+#  define _PyGC_GEN_FROZEN          ((uint8_t)(3u << _PyGC_BITS_GEN_SHIFT))
+#  define _PyGC_REFS_OVERFLOW       UINT8_MAX
+
+PyAPI_FUNC(Py_ssize_t) _PyGC_GetHeapSize(PyInterpreterState *interp);
 #endif
 
 #ifdef Py_GIL_DISABLED
@@ -73,6 +93,8 @@ _PyObject_CLEAR_GC_BITS(PyObject *op, uint8_t bits_to_clear)
 static inline int _PyObject_GC_IS_TRACKED(PyObject *op) {
 #if defined(Py_GIL_DISABLED)
     return _PyObject_HAS_GC_BITS(op, _PyGC_BITS_TRACKED);
+#elif defined(_Py_NO_GC_HEAD)
+    return (op->ob_gc_bits & _PyGC_BITS_TRACKED) != 0;
 #else
     PyGC_Head *gc = _Py_AS_GC(op);
     return (gc->_gc_next != 0);
@@ -166,6 +188,8 @@ static inline void _PyGCHead_SET_PREV(PyGC_Head *gc, PyGC_Head *prev) {
 static inline int _PyGC_FINALIZED(PyObject *op) {
 #if defined(Py_GIL_DISABLED)
     return _PyObject_HAS_GC_BITS(op, _PyGC_BITS_FINALIZED);
+#elif defined(_Py_NO_GC_HEAD)
+    return (op->ob_gc_bits & _PyGC_BITS_FINALIZED) != 0;
 #else
     PyGC_Head *gc = _Py_AS_GC(op);
     return ((gc->_gc_prev & _PyGC_PREV_MASK_FINALIZED) != 0);
@@ -174,6 +198,8 @@ static inline int _PyGC_FINALIZED(PyObject *op) {
 static inline void _PyGC_SET_FINALIZED(PyObject *op) {
 #if defined(Py_GIL_DISABLED)
     _PyObject_SET_GC_BITS(op, _PyGC_BITS_FINALIZED);
+#elif defined(_Py_NO_GC_HEAD)
+    op->ob_gc_bits |= _PyGC_BITS_FINALIZED;
 #else
     PyGC_Head *gc = _Py_AS_GC(op);
     gc->_gc_prev |= _PyGC_PREV_MASK_FINALIZED;
@@ -182,6 +208,8 @@ static inline void _PyGC_SET_FINALIZED(PyObject *op) {
 static inline void _PyGC_CLEAR_FINALIZED(PyObject *op) {
 #if defined(Py_GIL_DISABLED)
     _PyObject_CLEAR_GC_BITS(op, _PyGC_BITS_FINALIZED);
+#elif defined(_Py_NO_GC_HEAD)
+    op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_FINALIZED;
 #else
     PyGC_Head *gc = _Py_AS_GC(op);
     gc->_gc_prev &= ~_PyGC_PREV_MASK_FINALIZED;
@@ -216,6 +244,26 @@ static inline void _PyObject_GC_TRACK(
                           filename, lineno, __func__);
 #if defined(Py_GIL_DISABLED)
     _PyObject_SET_GC_BITS(op, _PyGC_BITS_TRACKED);
+#elif defined(_Py_NO_GC_HEAD)
+    _PyObject_ASSERT_FROM(op, (op->ob_flags & _Py_OBJ_HAVE_GC) != 0,
+                          "tracked object missing _Py_OBJ_HAVE_GC",
+                          filename, lineno, __func__);
+    _PyObject_ASSERT_FROM(op,
+                          (op->ob_gc_bits & _PyGC_BITS_COLLECTING) == 0,
+                          "object is in generation which is garbage collected",
+                          filename, lineno, __func__);
+    op->ob_gc_bits = (uint8_t)((op->ob_gc_bits & _PyGC_BITS_FINALIZED) | _PyGC_BITS_TRACKED);
+    /* Inline segment->page lookup without mi_assert_internal so shared
+     * Py_BUILD_CORE_MODULE extensions do not reference hidden _mi_assert_fail. */
+    mi_segment_t *seg = (mi_segment_t *)(((uintptr_t)op - 1) & ~MI_SEGMENT_MASK);
+    ptrdiff_t diff = (uint8_t *)op - (uint8_t *)seg;
+    size_t idx = (size_t)diff >> MI_SEGMENT_SLICE_SHIFT;
+    mi_slice_t *slice0 = (mi_slice_t *)&seg->slices[idx];
+    mi_page_t *page = (mi_page_t *)((uint8_t *)slice0 - slice0->slice_offset);
+    uint64_t card_bit = (uint64_t)1u << (((uintptr_t)op >> (MI_SMALL_PAGE_SHIFT - 6)) & 63u);
+    if (Py_UNLIKELY((page->py_gen0_cards & card_bit) == 0)) {
+        page->py_gen0_cards |= card_bit;
+    }
 #else
     PyGC_Head *gc = _Py_AS_GC(op);
     _PyObject_ASSERT_FROM(op,
@@ -257,6 +305,8 @@ static inline void _PyObject_GC_UNTRACK(
 
 #if defined(Py_GIL_DISABLED)
     _PyObject_CLEAR_GC_BITS(op, _PyGC_BITS_TRACKED);
+#elif defined(_Py_NO_GC_HEAD)
+    op->ob_gc_bits &= _PyGC_BITS_FINALIZED;
 #else
     PyGC_Head *gc = _Py_AS_GC(op);
     PyGC_Head *prev = _PyGCHead_PREV(gc);

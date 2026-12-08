@@ -754,6 +754,83 @@ bool mi_heap_visit_blocks(const mi_heap_t* heap, bool visit_blocks, mi_block_vis
   return mi_heap_visit_areas(heap, &mi_heap_area_visitor, &args);
 }
 
+bool _mi_gc_visit_page(mi_page_t* page, const mi_py_gc_visit_t* v) {
+  if (page == NULL) return true;
+#ifndef Py_GIL_DISABLED
+  bool matches;
+  if (v->gen_mask == 0) {
+    matches = true;
+  }
+  else if (v->gen_mask == 1) {
+    matches = (page->py_gen0_cards != 0);
+  }
+  else {
+    matches = (page->py_gen0_cards != 0 || page->py_has_gen1 != 0);
+  }
+  if (!matches && !v->verify_skipped_pages) {
+    return true;
+  }
+#else
+  bool matches = true;
+#endif
+  _mi_page_free_collect(page, true);
+  if (page->used == 0) {
+#ifndef Py_GIL_DISABLED
+    if (matches && v->clear_empty) {
+      page->py_gen0_cards = 0;
+      page->py_has_gen1 = 0;
+    }
+#endif
+    return true;
+  }
+
+  size_t psize;
+  uint8_t* const pstart = _mi_segment_page_start(_mi_page_segment(page), page, &psize);
+  const size_t bsize = mi_page_block_size(page);
+  const size_t capacity = page->capacity;
+
+  if (page->used == capacity) {
+    return v->page_visitor(page, pstart, capacity, bsize, NULL, v->arg);
+  }
+
+  // Build free-block bitmap (same algorithm as _mi_heap_area_visit_blocks).
+  #define MI_GC_MAX_BLOCKS (MI_SMALL_PAGE_SIZE / sizeof(void*))
+  uintptr_t free_map[MI_GC_MAX_BLOCKS / MI_INTPTR_BITS];
+  const uintptr_t bmapsize = _mi_divide_up(capacity, MI_INTPTR_BITS);
+  memset(free_map, 0, bmapsize * sizeof(uintptr_t));
+  if (capacity % MI_INTPTR_BITS != 0) {
+    size_t shift = capacity % MI_INTPTR_BITS;
+    free_map[bmapsize - 1] = (UINTPTR_MAX << shift);
+  }
+
+  uint64_t magic;
+  size_t shift;
+  mi_get_fast_divisor(bsize, &magic, &shift);
+  for (mi_block_t* block = page->free; block != NULL; block = mi_block_next(page, block)) {
+    mi_assert_internal((uint8_t*)block >= pstart && (uint8_t*)block < (pstart + psize));
+    size_t offset = (uint8_t*)block - pstart;
+    size_t blockidx = mi_fast_divide(offset, magic, shift);
+    mi_assert_internal(blockidx < MI_GC_MAX_BLOCKS);
+    size_t bitidx = blockidx / MI_INTPTR_BITS;
+    size_t bit = blockidx - (bitidx * MI_INTPTR_BITS);
+    free_map[bitidx] |= ((uintptr_t)1 << bit);
+  }
+  return v->page_visitor(page, pstart, capacity, bsize, free_map, v->arg);
+}
+
+static bool mi_heap_visit_gc_page(mi_heap_t* heap, mi_page_queue_t* pq, mi_page_t* page, void* arg1, void* arg2) {
+  MI_UNUSED(heap);
+  MI_UNUSED(pq);
+  MI_UNUSED(arg2);
+  return _mi_gc_visit_page(page, (const mi_py_gc_visit_t*)arg1);
+}
+
+bool _mi_heap_visit_gc_blocks(const mi_heap_t* heap, const mi_py_gc_visit_t* visit) {
+  if (visit == NULL || visit->page_visitor == NULL) return false;
+  _mi_heap_delayed_free_partial((mi_heap_t*)heap);
+  return mi_heap_visit_pages((mi_heap_t*)heap, &mi_heap_visit_gc_page, true, (void*)visit, NULL);
+}
+
 
 
 static const mi_page_t* mi_safe_ptr_page(void* p) {

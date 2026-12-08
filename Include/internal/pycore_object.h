@@ -1013,11 +1013,24 @@ static inline size_t
 _PyType_PreHeaderSize(PyTypeObject *tp)
 {
     return (
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
         (size_t)_PyType_IS_GC(tp) * sizeof(PyGC_Head) +
 #endif
         (size_t)_PyType_HasFeature(tp, Py_TPFLAGS_PREHEADER) * 2 * sizeof(PyObject *)
     );
+}
+
+static inline PyObject *
+_PyTrash_GetNext(PyObject *op)
+{
+#if defined(Py_GIL_DISABLED)
+    return (PyObject *)(op->ob_tid & ~(uintptr_t)1);
+#elif defined(_Py_NO_GC_HEAD)
+    uintptr_t tagged = ((uintptr_t)op->ob_overflow << 32) | op->ob_refcnt;
+    return (PyObject *)(tagged & ~(uintptr_t)3);
+#else
+    return (PyObject *)(_Py_AS_GC(op)->_gc_next & ~(uintptr_t)1);
+#endif
 }
 
 void _PyObject_GC_Link(PyObject *op);
@@ -1084,7 +1097,7 @@ PyAPI_FUNC(int) _PyType_CacheInitForSpecialization(PyHeapTypeObject *type,
                                               PyObject *init,
                                               unsigned int tp_version);
 
-#ifdef Py_GIL_DISABLED
+#if defined(Py_GIL_DISABLED) || defined(_Py_NO_GC_HEAD)
 #  define MANAGED_DICT_OFFSET    (((Py_ssize_t)sizeof(PyObject *))*-1)
 #  define MANAGED_WEAKREF_OFFSET (((Py_ssize_t)sizeof(PyObject *))*-2)
 #else

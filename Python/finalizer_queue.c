@@ -214,7 +214,7 @@ unreserve(_PyFinalizerQueue *q, _PyFinalizerEntry *e)
  * not FIFO; an object's finalize entry still precedes its callbacks, which
  * only its release, after the finalizer, queues. */
 
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
 static inline PyObject *
 dying_next(PyObject *op)
 {
@@ -293,7 +293,7 @@ take_set_aside(_PyFinalizerQueue *q, _PyFinalizerEntry *e)
     if (unreserve(q, e)) {
         return 1;
     }
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     PyObject *op = unspill_dying(q);
     if (op != NULL) {
         *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE, .a = op};
@@ -367,7 +367,7 @@ _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
                                              .a = op});
         return;
     }
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     if (_PyObject_IS_GC(op) && _PyObject_GC_IS_TRACKED(op)) {
         spill_dying(tstate, q, op);
         return;
@@ -547,7 +547,7 @@ _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
         Py_VISIT(q->reserve[i].a);
         Py_VISIT(q->reserve[i].b);
     }
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     for (PyObject *op = q->dying_head; op != NULL; op = dying_next(op)) {
         Py_VISIT(op);
     }
@@ -580,7 +580,7 @@ move_waiting(PyThreadState *tstate, _PyFinalizerQueue *from)
         push_at_safe_point(tstate, e);
     }
     /* The spill moves by linking its chains on */
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     if (from->dying_head != NULL) {
         if (q->dying_tail == NULL) {
             q->dying_head = from->dying_head;

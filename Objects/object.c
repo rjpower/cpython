@@ -3999,10 +3999,23 @@ _PyTrash_thread_deposit_object(PyThreadState *tstate, PyObject *op)
             _PyObject_GC_UNTRACK(op);
         }
     }
-    uintptr_t tagged_ptr = ((uintptr_t)tstate->delete_later) | tracked;
 #ifdef Py_GIL_DISABLED
+    uintptr_t tagged_ptr = ((uintptr_t)tstate->delete_later) | tracked;
     op->ob_tid = tagged_ptr;
+#elif defined(_Py_NO_GC_HEAD)
+    int finalized = _PyGC_FINALIZED(op) ? 2 : 0;
+    uintptr_t next_ptr = (uintptr_t)tstate->delete_later;
+    assert((next_ptr & 3) == 0);
+    assert((next_ptr >> 48) == 0);
+    assert(op->ob_gc_refs == 0);
+    uintptr_t tagged_ptr = next_ptr | (uintptr_t)tracked | (uintptr_t)finalized;
+    // Clear _Py_OBJ_HAVE_GC while parked in delete_later so mimalloc GC heap
+    // walks skip this dead object even though ob_overflow holds next_ptr bits.
+    op->ob_flags &= (uint16_t)~_Py_OBJ_HAVE_GC;
+    op->ob_refcnt = (uint32_t)tagged_ptr;
+    op->ob_overflow = (uint16_t)(tagged_ptr >> 32);
 #else
+    uintptr_t tagged_ptr = ((uintptr_t)tstate->delete_later) | tracked;
     _Py_AS_GC(op)->_gc_next = tagged_ptr;
 #endif
     tstate->delete_later = op;
@@ -4022,14 +4035,30 @@ _PyTrash_thread_destroy_chain(PyThreadState *tstate)
         uintptr_t tagged_ptr = op->ob_tid;
         op->ob_tid = 0;
         _Py_atomic_store_ssize_relaxed(&op->ob_ref_shared, _Py_REF_MERGED);
-#else
-        uintptr_t tagged_ptr = _Py_AS_GC(op)->_gc_next;
-        _Py_AS_GC(op)->_gc_next = 0;
-#endif
         tstate->delete_later = (PyObject *)(tagged_ptr & ~1);
         if (tagged_ptr & 1) {
             _PyObject_GC_TRACK(op);
         }
+#elif defined(_Py_NO_GC_HEAD)
+        uintptr_t tagged_ptr = ((uintptr_t)op->ob_overflow << 32) | op->ob_refcnt;
+        op->ob_refcnt = 0;
+        op->ob_overflow = 0;
+        op->ob_flags |= _Py_OBJ_HAVE_GC;
+        tstate->delete_later = (PyObject *)(tagged_ptr & ~(uintptr_t)3);
+        if (tagged_ptr & 2) {
+            _PyGC_SET_FINALIZED(op);
+        }
+        if (tagged_ptr & 1) {
+            _PyObject_GC_TRACK(op);
+        }
+#else
+        uintptr_t tagged_ptr = _Py_AS_GC(op)->_gc_next;
+        _Py_AS_GC(op)->_gc_next = 0;
+        tstate->delete_later = (PyObject *)(tagged_ptr & ~1);
+        if (tagged_ptr & 1) {
+            _PyObject_GC_TRACK(op);
+        }
+#endif
         /* Call the deallocator directly.  This used to try to
          * fool Py_DECREF into calling it indirectly, but
          * Py_DECREF was already called on this object, and in

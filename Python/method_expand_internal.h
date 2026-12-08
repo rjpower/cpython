@@ -1,5 +1,6 @@
 /* Private cross-TU definitions for the method-JIT expander subsystem
- * (Python/method_ebb.c, Python/method_special.c, Python/method_tpl_analyze.c,
+ * (Python/method_ebb.c, Python/method_special_containers.c,
+ * Python/method_special_calls.c, Python/method_tpl_analyze.c,
  * Python/method_expand.c). */
 
 #ifndef Py_METHOD_EXPAND_INTERNAL_H
@@ -538,6 +539,31 @@ be_guard_compact_ascii(MJBlockEmit *be, _PyJitRef str_obj, int32_t fail_bid)
         be, _PyJIT_REP_I64, (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
     _PyJitRef masked = be_arith_i64(be, _PyJIT_OP_arith_And, flags, want);
     return be_guard_cmp(be, _PyJIT_OP_arith_Eq, masked, want, fail_bid);
+#else
+    (void)be; (void)str_obj; (void)fail_bid;
+    return -1;
+#endif
+}
+
+static inline int
+be_guard_compact_ucs4(MJBlockEmit *be, _PyJitRef str_obj, int32_t fail_bid)
+{
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    const uint16_t mask = (uint16_t)(
+        _PyUnicode_STATE_COMPACT_BIT |
+        _PyUnicode_STATE_ASCII_BIT |
+        (0x7u << _PyUnicode_STATE_KIND_SHIFT));
+    const uint16_t want = (uint16_t)(
+        _PyUnicode_STATE_COMPACT_BIT |
+        ((unsigned int)PyUnicode_4BYTE_KIND << _PyUnicode_STATE_KIND_SHIFT));
+    _PyJitRef flags = _PyMethodJit_BeLoadU16At(
+        be, str_obj, (int64_t)offsetof(PyASCIIObject, ob_base.ob_flags));
+    _PyJitRef masked = be_arith_i64(
+        be, _PyJIT_OP_arith_And, flags,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)mask));
+    return be_guard_cmp(
+        be, _PyJIT_OP_arith_Eq, masked,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)want), fail_bid);
 #else
     (void)be; (void)str_obj; (void)fail_bid;
     return -1;

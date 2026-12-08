@@ -896,61 +896,38 @@ static int
 wc_try_inline_str_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                      const _PyJitRef *args, int n)
 {
-    if (wc->force_cold || !mj_has_compact_ascii_layout() ||
-        op->dst == _PyTRACE_TPL_NO_VALUE) {
+    if (wc->force_cold || op->dst == _PyTRACE_TPL_NO_VALUE) {
         return 0;
     }
-    if (op->op == _PyJIT_OP_obj_AsciiChar && n == 2) {
-        _PyJitRef res = _PyMethodJit_EmitInlineAsciiChar(be, args[0], args[1]);
-        wc_def_val(wc, be, op->dst, res);
+    _PyJitRef direct_res = _PyJIT_NO_REF;
+    int drc = _PyMethodJit_TryInlineDirectOp(be, op->op, args, n, &direct_res);
+    if (drc != 0) {
+        if (drc < 0) {
+            return -1;
+        }
+        wc_def_val(wc, be, op->dst, direct_res);
         return wc->m->failed ? -1 : 1;
     }
-    if (be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+    MJInlineSite site = mj_site_outer(wc->m, wc->w);
+    uint8_t res_rep = _PyJIT_REP_WORD;
+    if (!_PyMethodJit_CanInlineSplitStrOp(&site, be, op->op, args, n, &res_rep)) {
         return 0;
     }
-    if (op->op == _PyJIT_OP_obj_UnicodeAsciiChar && n == 2) {
-        int16_t res_slot = wc->val_slot[op->dst] >= 0
-            ? wc->val_slot[op->dst] : alloc_tpl_slot(wc);
-        int32_t cont_bid = wc_split_block(wc, be);
-        if (cont_bid < 0) {
-            return -1;
-        }
-        int rc = _PyMethodJit_EmitInlineUnicodeAsciiChar(
-            wc->m, wc->w, be, args, res_slot, cont_bid);
-        if (rc <= 0) {
-            return rc;
-        }
-        wc_continue_in_block(wc, be, cont_bid);
-        wc_def_val(wc, be, op->dst,
-                   _PyMethodJit_BeLoadTpl(be, (uint16_t)res_slot, _PyJIT_REP_WORD));
-        return wc->m->failed ? -1 : 1;
+    int16_t res_slot = wc->val_slot[op->dst] >= 0
+        ? wc->val_slot[op->dst] : alloc_tpl_slot(wc);
+    int32_t cont_bid = wc_split_block(wc, be);
+    if (cont_bid < 0) {
+        return -1;
     }
-    if (op->op == _PyJIT_OP_obj_EqualStrings && n == 3) {
-        const _PyJitIR *ir = be_block(be)->ir;
-        if (args[0] >= ir->nins || ir->ins[args[0]].op != _PyJIT_OP_trace_Const) {
-            return 0;
-        }
-        int64_t rel = ir->ins[args[0]].imm;
-        if (rel != ROP_RELATION_EQ && rel != ROP_RELATION_NE) {
-            return 0;
-        }
-        int16_t res_slot = wc->val_slot[op->dst] >= 0
-            ? wc->val_slot[op->dst] : alloc_tpl_slot(wc);
-        int32_t cont_bid = wc_split_block(wc, be);
-        if (cont_bid < 0) {
-            return -1;
-        }
-        int rc = _PyMethodJit_EmitInlineEqualStrings(
-            wc->m, wc->w, be, args, rel == ROP_RELATION_EQ, res_slot, cont_bid);
-        if (rc <= 0) {
-            return rc;
-        }
-        wc_continue_in_block(wc, be, cont_bid);
-        wc_def_val(wc, be, op->dst,
-                   _PyMethodJit_BeLoadTpl(be, (uint16_t)res_slot, _PyJIT_REP_BOOL));
-        return wc->m->failed ? -1 : 1;
+    int rc = _PyMethodJit_EmitInlineSplitStrOp(
+        &site, be, op->op, args, n, res_slot, cont_bid);
+    if (rc <= 0) {
+        return rc;
     }
-    return 0;
+    wc_continue_in_block(wc, be, cont_bid);
+    wc_def_val(wc, be, op->dst,
+               _PyMethodJit_BeLoadTpl(be, (uint16_t)res_slot, res_rep));
+    return wc->m->failed ? -1 : 1;
 }
 
 static int
@@ -2032,46 +2009,10 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         }
     }
     if (!wc->force_cold) {
-        int handled = 0;
-        if (op->op == _PyJIT_OP_call_Bound2 && ncases == 2 && n == 3) {
-            handled = _PyMethodJit_TryInlineIsinstance(
-                wc->m, wc->w, &wc->next_slot, be, args, word_fb_entry(wc),
-                succ[0], pslot[0], succ[1]);
-        }
-        else if (op->op == _PyJIT_OP_call_BoundMethod2 && ncases == 2 && n == 3) {
-            handled = _PyMethodJit_TryInlineListAppendMethod(
-                wc->m, wc->w, be, args, word_fb_entry(wc),
-                succ[0], pslot[0], succ[1]);
-        }
-        else if (op->op == _PyJIT_OP_obj_ListAppend && ncases == 2 && n == 2) {
-            handled = _PyMethodJit_TryInlineListAppend(
-                wc->m, wc->w, &wc->next_slot, be, args, succ[0], succ[1]);
-        }
-        else if ((op->op == _PyJIT_OP_obj_SetContains ||
-                  op->op == _PyJIT_OP_obj_ValueContains) &&
-                 ncases == 3 && n == 2) {
-            handled = _PyMethodJit_TryInlineFrozenSetContains(
-                wc->m, wc->w, &wc->next_slot, be, op->op, args,
-                succ[0], succ[1], succ[2]);
-        }
-        else if (op->op == _PyJIT_OP_obj_DictFirstProbe && ncases == 2 && n == 2) {
-            handled = _PyMethodJit_TryInlineDictFirstProbe(
-                wc->m, wc->w, be, args, succ[0], pslot[0], succ[1]);
-        }
-        else if (op->op == _PyJIT_OP_obj_DictContains && ncases == 3 && n == 2) {
-            handled = _PyMethodJit_TryInlineDictContains(
-                wc->m, wc->w, be, args, succ[0], succ[1], succ[2]);
-        }
-        else if (op->op == _PyJIT_OP_obj_ValueGetattr && ncases == 2 && n == 2) {
-            handled = _PyMethodJit_TryInlineGetAttrL1(
-                wc->m, wc->w, be, args, word_fb_entry(wc), succ[0], pslot[0],
-                succ[1], pslot[1], sslot[1]);
-        }
-        else if (op->op == _PyJIT_OP_obj_ValueGetmethod && ncases == 2 && n == 3) {
-            handled = _PyMethodJit_TryInlineGetMethodL1(
-                wc->m, wc->w, &wc->next_slot, be, args, word_fb_entry(wc),
-                succ[0], pslot[0], sslot[0], succ[1], pslot[1], sslot[1]);
-        }
+        MJInlineSite site = mj_site_outer(wc->m, wc->w);
+        int handled = _PyMethodJit_TryInlineCasesOp(
+            &site, &wc->next_slot, be, op->op, args, n, ncases,
+            word_fb_entry(wc), succ, pslot, sslot);
         if (handled != 0) {
             return handled < 0 ? -1 : 0;
         }

@@ -297,6 +297,36 @@ be_guard_both_compact_ascii(MJBlockEmit *be, _PyJitRef s1, _PyJitRef s2,
 #endif
 }
 
+/* ---- Unified site descriptor for method_expand.c and method_inline_vframe.c */
+struct MJInlineCtx;
+
+typedef struct {
+    MJMethod *m;
+    const _PyIRWord *words;
+    uint32_t word_idx;
+    uint32_t py_word;
+    uint16_t handler;
+    const struct MJInlineCtx *ic;  /* NULL: caller frame; non-NULL: Mode-1 vframe */
+} MJInlineSite;
+
+static inline MJInlineSite
+mj_site_outer(MJMethod *m, uint32_t w)
+{
+    return (MJInlineSite){
+        .m = m,
+        .words = m->words,
+        .word_idx = w,
+        .py_word = w,
+        .handler = m->winfo[w].handler,
+        .ic = NULL,
+    };
+}
+
+extern _PyJitRef _PyMethodInline_LoadVSlotFresh(const struct MJInlineCtx *ic,
+                                                MJBlockEmit *be, int slot);
+extern int _PyMethodInline_ConstWord(const struct MJInlineCtx *ic, int slot,
+                                     int64_t *out_word);
+
 /* ---- Python/method_special.c: hand-lowered MJSpecialHandler arms ------- */
 extern int _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w,
                                       MJSpecialHandler kind);
@@ -306,55 +336,33 @@ extern int _PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w,
 extern int _PyMethodJit_ExpandGenericFallback(MJMethod *m, uint32_t w,
                                               int generic, int32_t entry_bid,
                                               int32_t raw_miss_bid);
-extern int _PyMethodJit_TryInlineDictFirstProbe(MJMethod *m, uint32_t w,
-                                                MJBlockEmit *be,
-                                                const _PyJitRef *args,
-                                                int32_t hit_bid,
-                                                int16_t hit_pslot,
-                                                int32_t absent_bid);
-extern int _PyMethodJit_TryInlineDictContains(MJMethod *m, uint32_t w,
-                                              MJBlockEmit *be,
-                                              const _PyJitRef *args,
-                                              int32_t yes_bid, int32_t no_bid,
-                                              int32_t err_bid);
-extern int _PyMethodJit_TryInlineListAppendMethod(MJMethod *m, uint32_t w,
-                                                  MJBlockEmit *be,
+extern int _PyMethodJit_TryInlineCheckPredicateAt(MJMethod *m, MJBlockEmit *be,
+                                                  uint16_t op,
                                                   const _PyJitRef *args,
-                                                  const _PyFbHeader *fh,
-                                                  int32_t ok_bid,
-                                                  int16_t ok_pslot,
-                                                  int32_t miss_bid);
-extern int _PyMethodJit_TryInlineListAppend(MJMethod *m, uint32_t w,
-                                            uint16_t *next_slot,
-                                            MJBlockEmit *be,
-                                            const _PyJitRef *args,
-                                            int32_t ok_bid, int32_t err_bid);
+                                                  int nargs, int32_t miss_bid);
 extern int _PyMethodJit_TryInlineCheckPredicate(MJMethod *m, uint32_t w,
                                                 MJBlockEmit *be, uint16_t op,
                                                 const _PyJitRef *args,
                                                 int nargs);
-extern _PyJitRef _PyMethodJit_EmitInlineAsciiChar(MJBlockEmit *be,
-                                                  _PyJitRef str_v,
-                                                  _PyJitRef idx_v);
-extern int _PyMethodJit_EmitInlineUnicodeAsciiChar(MJMethod *m, uint32_t w,
-                                                   MJBlockEmit *be,
-                                                   const _PyJitRef *args,
-                                                   int16_t res_slot,
-                                                   int32_t cont_bid);
-extern int _PyMethodJit_EmitInlineEqualStrings(MJMethod *m, uint32_t w,
-                                               MJBlockEmit *be,
-                                               const _PyJitRef *args,
-                                               int is_eq, int16_t res_slot,
-                                               int32_t cont_bid);
-extern int _PyMethodJit_TryInlineGetMethodL1(MJMethod *m, uint32_t w,
-                                             uint16_t *next_slot,
-                                             MJBlockEmit *be,
-                                             const _PyJitRef *args,
-                                             const _PyFbHeader *fh,
-                                             int32_t ok_bid, int16_t ok_pslot,
-                                             int16_t ok_sslot, int32_t err_bid,
-                                             int16_t err_pslot,
-                                             int16_t err_sslot);
+extern int _PyMethodJit_TryInlineDirectOp(MJBlockEmit *be, uint16_t op,
+                                          const _PyJitRef *args, int nargs,
+                                          _PyJitRef *out_res);
+extern int _PyMethodJit_CanInlineSplitStrOp(const MJInlineSite *site,
+                                            const MJBlockEmit *be, uint16_t op,
+                                            const _PyJitRef *args, int nargs,
+                                            uint8_t *out_res_rep);
+extern int _PyMethodJit_EmitInlineSplitStrOp(const MJInlineSite *site,
+                                             MJBlockEmit *be, uint16_t op,
+                                             const _PyJitRef *args, int nargs,
+                                             int16_t res_slot, int32_t cont_bid);
+extern int _PyMethodJit_TryInlineCasesOp(const MJInlineSite *site,
+                                         uint16_t *next_slot, MJBlockEmit *be,
+                                         uint16_t call_op,
+                                         const _PyJitRef *args, int nargs,
+                                         int ncases, const _PyFbHeader *fh,
+                                         const int32_t *succ,
+                                         const int16_t *pslot,
+                                         const int16_t *sslot);
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);

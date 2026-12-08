@@ -204,6 +204,70 @@ typedef struct {
     int nitems_old;
 } InlWordCtx;
 
+/* Stateless vslot load for secondary/fallback blocks (never touches ic->vslot[]
+ * or ic->callee_func SSA caches belonging to the hot block). */
+_PyJitRef
+_PyMethodInline_LoadVSlotFresh(const MJInlineCtx *ic, MJBlockEmit *be, int slot)
+{
+    const _PyCodeExec *exec = ic->plan->exec;
+    if (exec->const_image != NULL &&
+        slot >= (int)exec->const_first &&
+        slot < (int)(exec->const_first + exec->nconst)) {
+        PyValueBorrow cv = exec->const_image[slot - exec->const_first];
+        if (PyValue_IsNull(cv) || PyValue_IsInline(cv) ||
+            (PyValue_IsObject(cv) && !_PyValue_PointerOwnsCount(cv))) {
+            return _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(cv));
+        }
+        assert(ic->func_tpl_slot >= 0);
+        _PyJitRef raw = _PyMethodJit_BeLoadTpl(be, (uint16_t)ic->func_tpl_slot, _PyJIT_REP_WORD);
+        _PyJitRef fn = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_AsObject,
+                                                _PyJIT_REP_PTR, raw);
+        _PyJitRef code = _PyMethodJit_BeLoadFieldCached(
+            be, fn, _PyJIT_FIELD_Function_code, _PyJIT_REP_PTR, -1);
+        _PyJitRef cexec = _PyMethodJit_BeLoadAtOff(
+            be, code, (int64_t)offsetof(PyCodeObject, _co_exec), _PyJIT_REP_PTR);
+        _PyJitRef cimg = _PyMethodJit_BeLoadAtOff(
+            be, cexec, (int64_t)offsetof(_PyCodeExec, const_image), _PyJIT_REP_PTR);
+        int64_t off = (int64_t)(slot - (int)exec->const_first) * (int64_t)sizeof(PyValueBorrow);
+        return _PyMethodJit_BeLoadAtOff(be, cimg, off, _PyJIT_REP_WORD);
+    }
+    if (slot < 0 || slot >= (int)ic->plan->nslots) {
+        ic->m->failed = 1;
+        return _PyJIT_NO_REF;
+    }
+    if (ic->vslot_tpl[slot] >= 0) {
+        return _PyMethodJit_BeLoadTpl(be, (uint16_t)ic->vslot_tpl[slot], _PyJIT_REP_WORD);
+    }
+    return _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
+}
+
+int
+_PyMethodInline_ConstWord(const MJInlineCtx *ic, int slot, int64_t *out_word)
+{
+    const _PyCodeExec *exec = ic->plan->exec;
+    if (exec->const_image != NULL &&
+        slot >= (int)exec->const_first &&
+        slot < (int)(exec->const_first + exec->nconst)) {
+        *out_word = (int64_t)_PyValue_Word(exec->const_image[slot - exec->const_first]);
+        return 1;
+    }
+    return 0;
+}
+
+static inline MJInlineSite
+iwc_site(const InlWordCtx *iwc)
+{
+    const MJInlineCtx *ic = iwc->ic;
+    return (MJInlineSite){
+        .m = ic->m,
+        .words = ic->plan->exec->words,
+        .word_idx = iwc->cw,
+        .py_word = ic->root_call_w,
+        .handler = ic->plan->eff_handler[iwc->cw],
+        .ic = ic,
+    };
+}
+
 static inline int
 inl_span_slot(const InlWordCtx *iwc, int i, int j)
 {
@@ -239,6 +303,16 @@ iwc_arg_ref(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplArg *a, uint8_t r
         case _PyTRACE_TPLARG_NULL:
             return _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
         case _PyTRACE_TPLARG_NAME: {
+            PyObject *co_names = iwc->ic->plan->code->co_names;
+            if (co_names != NULL && PyTuple_Check(co_names) &&
+                iwc->opd[a->index] < (uint64_t)PyTuple_GET_SIZE(co_names)) {
+                PyValueBorrow nv = PyTuple_GET_VALUE(co_names, (Py_ssize_t)iwc->opd[a->index]);
+                if (PyValue_IsObject(nv) && !_PyValue_PointerOwnsCount(nv)) {
+                    return _PyMethodJit_BeConst(
+                        be, _PyJIT_REP_PTR,
+                        (int64_t)(uintptr_t)PyValue_AsKnownObjectBorrow(nv));
+                }
+            }
             _PyJitRef fn = _PyMethodInline_GetCalleeFunc(iwc->ic, be);
             _PyJitRef code = _PyMethodJit_BeLoadFieldCached(
                 be, fn, _PyJIT_FIELD_Function_code, _PyJIT_REP_PTR, -1);
@@ -295,16 +369,10 @@ iwc_bind_edge(InlWordCtx *iwc, MJBlockEmit *be, int edge_idx, _PyJitRef payload_
     }
 }
 
-/* Spill live template values and recipes across an MJBlock split (MJ_TERM_CASES). */
 static void
-iwc_spill_for_split(InlWordCtx *iwc, MJBlockEmit *be, int edge_idx,
-                    int16_t *out_payload_slot)
+iwc_spill_live_vals(InlWordCtx *iwc, MJBlockEmit *be)
 {
     const _PyTraceTpl *t = iwc->tpl;
-    const _PyTraceTplEdge *e = TPL_EDGE(t, edge_idx);
-    const _PyTraceTplBlock *tb = TPL_BLOCK(t, e->block);
-    int npayload = tb->nparams - e->nargs;
-
     for (int v = 0; v < t->nvalues; v++) {
         if (iwc->cur_val[v] != _PyJIT_NO_REF && iwc->val_recipe[v] < 0) {
             if (iwc->val_tpl[v] < 0) {
@@ -323,6 +391,19 @@ iwc_spill_for_split(InlWordCtx *iwc, MJBlockEmit *be, int edge_idx,
             rec->flushed = 1;
         }
     }
+}
+
+/* Spill live template values and recipes across an MJBlock split (MJ_TERM_CASES). */
+static void
+iwc_spill_for_split(InlWordCtx *iwc, MJBlockEmit *be, int edge_idx,
+                    int16_t *out_payload_slot)
+{
+    const _PyTraceTpl *t = iwc->tpl;
+    const _PyTraceTplEdge *e = TPL_EDGE(t, edge_idx);
+    const _PyTraceTplBlock *tb = TPL_BLOCK(t, e->block);
+    int npayload = tb->nparams - e->nargs;
+
+    iwc_spill_live_vals(iwc, be);
     for (int i = 0; i < e->nargs; i++) {
         uint16_t pv = TPL_PARAM(t, tb, npayload + i);
         const _PyTraceTplArg *ea = TPL_EDGE_ARG(t, e, i);
@@ -469,7 +550,8 @@ iwc_struct_arg(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplArg *a, uint16
 }
 
 static int
-iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op)
+iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
+                  const _PyTraceTplOp *next_op, int32_t bail_miss)
 {
     MJInlineCtx *ic = iwc->ic;
     const _PyTraceTpl *t = iwc->tpl;
@@ -585,6 +667,67 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op)
         iwc->cur_val[op->dst] = args[0];
         iwc->val_recipe[op->dst] = -1;
         return ic->m->failed ? -1 : 0;
+    }
+
+    /* Inline guard-predicates immediately consumed by _PyTRACE_TPL_CHECK. */
+    if (op->dst != _PyTRACE_TPL_NO_VALUE && iwc->val_tpl[op->dst] < 0 &&
+        next_op != NULL && next_op->code == _PyTRACE_TPL_CHECK &&
+        next_op->nargs == 1 &&
+        TPL_ARG(t, next_op, 0)->kind == _PyTRACE_TPLARG_VALUE &&
+        TPL_ARG(t, next_op, 0)->index == op->dst) {
+        int prc = _PyMethodJit_TryInlineCheckPredicateAt(
+            ic->m, be, op->op, args, n, bail_miss);
+        if (prc < 0) {
+            return -1;
+        }
+        if (prc > 0) {
+            iwc->cur_val[op->dst] = _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
+            iwc->val_recipe[op->dst] = -1;
+            return ic->m->failed ? -1 : 1;  /* consumed following CHECK */
+        }
+    }
+
+    /* Inline direct ops (e.g. obj.AsciiChar) and owned-mode split string ops
+     * (obj.UnicodeAsciiChar, obj.EqualStrings) with cold C-call fallback. */
+    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        _PyJitRef direct_res = _PyJIT_NO_REF;
+        int drc = _PyMethodJit_TryInlineDirectOp(be, op->op, args, n, &direct_res);
+        if (drc < 0) {
+            return -1;
+        }
+        if (drc > 0) {
+            iwc->cur_val[op->dst] = direct_res;
+            iwc->val_recipe[op->dst] = -1;
+            return ic->m->failed ? -1 : 0;
+        }
+        if (owned) {
+            MJInlineSite site = iwc_site(iwc);
+            uint8_t res_rep = _PyJIT_REP_WORD;
+            if (_PyMethodJit_CanInlineSplitStrOp(&site, be, op->op, args, n, &res_rep)) {
+                int16_t res_slot = iwc->val_tpl[op->dst] >= 0
+                    ? iwc->val_tpl[op->dst] : inl_alloc_tpl(ic);
+                int32_t cont_bid = _PyMethodJit_NewBlock(ic->m, -1, 0);
+                if (cont_bid < 0) {
+                    return -1;
+                }
+                iwc_spill_live_vals(iwc, be);
+                int src = _PyMethodJit_EmitInlineSplitStrOp(
+                    &site, be, op->op, args, n, res_slot, cont_bid);
+                if (src < 0) {
+                    return -1;
+                }
+                if (src > 0) {
+                    MJEbbState *ebb = be->ebb;
+                    _PyMethodJit_BeInit(be, ic->m, cont_bid, ic->root_call_w,
+                                        MJ_FRAME_LIVE, ebb);
+                    iwc_reset_block_refs(iwc);
+                    iwc->cur_val[op->dst] = _PyMethodJit_BeLoadTpl(
+                        be, (uint16_t)res_slot, res_rep);
+                    iwc->val_recipe[op->dst] = -1;
+                    return ic->m->failed ? -1 : 0;
+                }
+            }
+        }
     }
 
     uint8_t rep;
@@ -770,18 +913,33 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         case_succ[ci] = tgt;
     }
 
-    MJBlock *b = inl_block(be);
-    b->term = MJ_TERM_CASES;
-    b->u.cases.call_op = op->op;
-    b->u.cases.call_nargs = (uint8_t)nargs;
-    b->u.cases.ncases = op->flags;
-    b->u.cases.drain_after = 0;
-    b->u.cases.call_out_slot = out_slot;
-    for (int ai = 0; ai < nargs; ai++) b->u.cases.call_args[ai] = args[ai];
-    for (int ci = 0; ci < op->flags; ci++) {
-        b->succ[ci] = case_succ[ci];
-        b->u.cases.payload_slot[ci] = (ci == 0) ? pslot0 : -1;
-        b->u.cases.second_slot[ci] = -1;
+    int16_t pslot[MJ_MAX_CASES];
+    int16_t sslot[MJ_MAX_CASES];
+    for (int ci = 0; ci < MJ_MAX_CASES; ci++) {
+        pslot[ci] = (ci == 0) ? pslot0 : -1;
+        sslot[ci] = -1;
+    }
+    MJInlineSite site = iwc_site(iwc);
+    int handled = _PyMethodJit_TryInlineCasesOp(
+        &site, ic->next_tpl_slot, be, op->op, args, nargs, op->flags,
+        iwc->fb, case_succ, pslot, sslot);
+    if (handled < 0) {
+        return -1;
+    }
+    if (handled == 0) {
+        MJBlock *b = inl_block(be);
+        b->term = MJ_TERM_CASES;
+        b->u.cases.call_op = op->op;
+        b->u.cases.call_nargs = (uint8_t)nargs;
+        b->u.cases.ncases = op->flags;
+        b->u.cases.drain_after = 0;
+        b->u.cases.call_out_slot = out_slot;
+        for (int ai = 0; ai < nargs; ai++) b->u.cases.call_args[ai] = args[ai];
+        for (int ci = 0; ci < op->flags; ci++) {
+            b->succ[ci] = case_succ[ci];
+            b->u.cases.payload_slot[ci] = pslot[ci];
+            b->u.cases.second_slot[ci] = -1;
+        }
     }
 
     MJEbbState *ebb = be->ebb;
@@ -1325,9 +1483,10 @@ iwc_expand_exit(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
 
 /* Dispatch a single template op in _PyMethodInline_ExpandWord.
  * Returns: 0 to continue in block, 1 if *out_ret is ready to return from
- * _PyMethodInline_ExpandWord, -1 on error. */
+ * _PyMethodInline_ExpandWord, 2 if next_op was also consumed, -1 on error. */
 static int
 iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
+                    const _PyTraceTplOp *next_op,
                     int32_t bail_miss, int32_t bail_interp,
                     int *out_next_bi, int32_t *out_ret)
 {
@@ -1414,8 +1573,13 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
             return iwc_expand_fb_load(iwc, be, op);
         case _PyTRACE_TPL_RECIPE:
             return iwc_expand_recipe(iwc, be, op);
-        case _PyTRACE_TPL_OP:
-            return iwc_expand_op_ins(iwc, be, op);
+        case _PyTRACE_TPL_OP: {
+            int orc = iwc_expand_op_ins(iwc, be, op, next_op, bail_miss);
+            if (orc < 0) {
+                return -1;
+            }
+            return orc > 0 ? 2 : 0;
+        }
         case _PyTRACE_TPL_CHECK: {
             _PyJitRef cond = iwc_arg_ref(iwc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
             return _PyMethodJit_BeEmitGuard(be, cond, bail_miss);
@@ -1567,12 +1731,19 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         const _PyTraceTplBlock *tb = TPL_BLOCK(iwc.tpl, cur_bi);
         int next_bi = -1;
         for (int i = 0; i < tb->nops && !ic->m->failed; i++) {
+            const _PyTraceTplOp *op = TPL_OP(iwc.tpl, tb->ops + i);
+            const _PyTraceTplOp *next_op = (i + 1 < tb->nops)
+                ? TPL_OP(iwc.tpl, tb->ops + i + 1) : NULL;
             int32_t ret = -2;
             int status = iwc_expand_block_op(
-                &iwc, be, TPL_OP(iwc.tpl, tb->ops + i),
+                &iwc, be, op, next_op,
                 bail_miss, bail_interp, &next_bi, &ret);
             if (status < 0) {
                 return -2;
+            }
+            if (status == 2) {
+                i++;
+                continue;
             }
             if (status > 0) {
                 return ret;

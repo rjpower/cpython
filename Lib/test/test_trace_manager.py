@@ -15,6 +15,7 @@ import ast
 import sys
 import textwrap
 import unittest
+from test import support
 from test.support import script_helper
 
 try:
@@ -771,7 +772,9 @@ class TestInstalledTrace(unittest.TestCase):
             # its codes
             cold(10)
             print((result, inlined, entries))
-        """, jit="always", trace="always", extra_env={"PYTHONMALLOC": "malloc_debug"})
+        """, jit="always", trace="always", extra_env={
+            "PYTHONMALLOC": "mimalloc_debug" if support.Py_REQUIRES_MIMALLOC else "malloc_debug",
+        })
         self.assertEqual(got, (500, True, 8))
 
 

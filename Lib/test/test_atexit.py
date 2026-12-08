@@ -197,12 +197,15 @@ class SubinterpreterTest(unittest.TestCase):
         # callback doesn't cause an infinite loop during finalization.
         code = textwrap.dedent("""
             import atexit
+            import gc
             from test.support import inject_memory_error
 
             def callback():
                 print("hello")
 
             atexit.register(callback)
+            # Drain freelists so low-memory injection hits the allocator.
+            gc.collect()
             # Simulate low memory condition
             inject_memory_error()
         """)

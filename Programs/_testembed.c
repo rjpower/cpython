@@ -700,10 +700,11 @@ static int test_init_from_config(void)
     PyPreConfig preconfig;
     _PyPreConfig_InitCompatConfig(&preconfig);
 
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     putenv("PYTHONMALLOC=malloc_debug");
-#ifndef Py_GIL_DISABLED
     preconfig.allocator = PYMEM_ALLOCATOR_MALLOC;
 #else
+    putenv("PYTHONMALLOC=mimalloc_debug");
     preconfig.allocator = PYMEM_ALLOCATOR_MIMALLOC;
 #endif
 
@@ -883,7 +884,7 @@ static int test_init_dont_parse_argv(void)
 static void set_most_env_vars(void)
 {
     putenv("PYTHONHASHSEED=42");
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     putenv("PYTHONMALLOC=malloc");
 #else
     putenv("PYTHONMALLOC=mimalloc");
@@ -972,7 +973,7 @@ static int test_init_env_dev_mode_alloc(void)
 {
     /* Test initialization from environment variables */
     set_all_env_vars_dev_mode();
-#ifndef Py_GIL_DISABLED
+#if !defined(Py_GIL_DISABLED) && !defined(_Py_NO_GC_HEAD)
     putenv("PYTHONMALLOC=malloc");
 #else
     putenv("PYTHONMALLOC=mimalloc");

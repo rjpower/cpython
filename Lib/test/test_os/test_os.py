@@ -5566,7 +5566,7 @@ class ForkTests(unittest.TestCase):
                 support.wait_process(pid, exitcode=0)
         """
         assert_python_ok("-c", code)
-        if support.Py_GIL_DISABLED:
+        if support.Py_REQUIRES_MIMALLOC:
             assert_python_ok("-c", code, PYTHONMALLOC="mimalloc_debug")
         else:
             assert_python_ok("-c", code, PYTHONMALLOC="malloc_debug")

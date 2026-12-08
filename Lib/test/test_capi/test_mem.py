@@ -161,8 +161,9 @@ class PyMemDebugTests(unittest.TestCase):
             self.assertGreaterEqual(count, i*10-4)
 
 
-# free-threading requires mimalloc (not malloc)
+# free-threading and _Py_NO_GC_HEAD builds require mimalloc (not malloc)
 @support.requires_gil_enabled()
+@unittest.skipIf(support.Py_REQUIRES_MIMALLOC, 'build requires mimalloc')
 class PyMemMallocDebugTests(PyMemDebugTests):
     PYTHONMALLOC = 'malloc_debug'
 
@@ -185,6 +186,7 @@ class PyMemDefaultTests(PyMemDebugTests):
 
 @requires_subprocess()
 @support.requires_gil_enabled("PYTHONMALLOC='malloc' needs GIL build")
+@unittest.skipIf(support.Py_REQUIRES_MIMALLOC, 'build requires mimalloc')
 @unittest.skipUnless(support.check_sanitizer(address=True),
                      'need address sanitizer')
 class AddressSanitizerTests(unittest.TestCase):

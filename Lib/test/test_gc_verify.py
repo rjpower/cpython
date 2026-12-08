@@ -325,7 +325,8 @@ class ModeTests(unittest.TestCase):
             outs.append(out)
         self.assertEqual(outs[0], outs[1])
 
-    @unittest.skipIf(support.Py_GC, "Py_GC always uses mimalloc")
+    @unittest.skipIf(support.Py_GC or support.Py_REQUIRES_MIMALLOC,
+                     "build always uses mimalloc")
     def test_other_allocator(self):
         # The command line option is an error with another allocator; the
         # environment variable is ignored, so that child processes started

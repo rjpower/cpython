@@ -928,11 +928,11 @@ class CmdLineTest(unittest.TestCase):
     @unittest.skipIf(support.Py_GC, "--with-gc forces the mimalloc allocator")
     def test_pythonmalloc(self):
         # Test the PYTHONMALLOC environment variable
-        malloc = not support.Py_GIL_DISABLED
+        malloc = not support.Py_REQUIRES_MIMALLOC
         pymalloc = support.with_pymalloc()
         sanitizer = support.check_sanitizer(address=True, memory=True)
         mimalloc = support.with_mimalloc()
-        if support.Py_GIL_DISABLED:
+        if support.Py_REQUIRES_MIMALLOC:
             default_name = 'mimalloc_debug' if support.Py_DEBUG else 'mimalloc'
             default_name_debug = 'mimalloc_debug'
         elif sanitizer:

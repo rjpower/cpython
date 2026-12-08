@@ -1069,6 +1069,13 @@ Py_SHAPES = bool(sysconfig.get_config_var('Py_SHAPES'))
 # Historical test metadata; there is no owning tracing-collector build.
 Py_GC = False
 
+# Builds that require mimalloc (free-threaded or 64-bit _Py_NO_GC_HEAD)
+# disable PYTHONMALLOC=malloc and PYTHONMALLOC=pymalloc.
+Py_REQUIRES_MIMALLOC = (
+    Py_GIL_DISABLED
+    or (sys.maxsize > 2**32 and bool(sysconfig.get_config_var('WITH_MIMALLOC')))
+)
+
 def requires_refcounting(test):
     """Skip a test that needs reference counts: sys.getrefcount(), or an
     object that dies, and runs its finalizer, as its last reference goes."""
@@ -2331,7 +2338,7 @@ def with_pymalloc():
         import _testcapi
     except ImportError:
         raise unittest.SkipTest("requires _testcapi")
-    return _testcapi.WITH_PYMALLOC and not Py_GIL_DISABLED
+    return _testcapi.WITH_PYMALLOC and not Py_REQUIRES_MIMALLOC
 
 
 def with_mimalloc():

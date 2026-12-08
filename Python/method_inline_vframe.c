@@ -687,8 +687,8 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         }
     }
 
-    /* Inline direct ops (e.g. obj.AsciiChar) and owned-mode split string ops
-     * (obj.UnicodeAsciiChar, obj.EqualStrings) with cold C-call fallback. */
+    /* Inline direct ops (e.g. obj.AsciiChar) and owned-mode split ops
+     * (obj.UnicodeAsciiChar, obj.EqualStrings, obj.TupleTrack) with cold fallback. */
     if (op->dst != _PyTRACE_TPL_NO_VALUE) {
         _PyJitRef direct_res = _PyJIT_NO_REF;
         int drc = _PyMethodJit_TryInlineDirectOp(be, op->op, args, n, &direct_res);
@@ -700,32 +700,38 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
             iwc->val_recipe[op->dst] = -1;
             return ic->m->failed ? -1 : 0;
         }
-        if (owned) {
-            MJInlineSite site = iwc_site(iwc);
-            uint8_t res_rep = _PyJIT_REP_WORD;
-            if (_PyMethodJit_CanInlineSplitStrOp(&site, be, op->op, args, n, &res_rep)) {
-                int16_t res_slot = iwc->val_tpl[op->dst] >= 0
+    }
+    if (owned) {
+        MJInlineSite site = iwc_site(iwc);
+        uint8_t res_rep = op->dst == _PyTRACE_TPL_NO_VALUE
+            ? _PyJIT_REP_NONE : _PyJIT_REP_WORD;
+        if (_PyMethodJit_CanInlineSplitStrOp(&site, be, op->op, args, n, &res_rep)) {
+            int16_t res_slot = -1;
+            if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+                res_slot = iwc->val_tpl[op->dst] >= 0
                     ? iwc->val_tpl[op->dst] : inl_alloc_tpl(ic);
-                int32_t cont_bid = _PyMethodJit_NewBlock(ic->m, -1, 0);
-                if (cont_bid < 0) {
-                    return -1;
-                }
-                iwc_spill_live_vals(iwc, be);
-                int src = _PyMethodJit_EmitInlineSplitStrOp(
-                    &site, be, op->op, args, n, res_slot, cont_bid);
-                if (src < 0) {
-                    return -1;
-                }
-                if (src > 0) {
-                    MJEbbState *ebb = be->ebb;
-                    _PyMethodJit_BeInit(be, ic->m, cont_bid, ic->root_call_w,
-                                        MJ_FRAME_LIVE, ebb);
-                    iwc_reset_block_refs(iwc);
+            }
+            int32_t cont_bid = _PyMethodJit_NewBlock(ic->m, -1, 0);
+            if (cont_bid < 0) {
+                return -1;
+            }
+            iwc_spill_live_vals(iwc, be);
+            int src = _PyMethodJit_EmitInlineSplitStrOp(
+                &site, ic->next_tpl_slot, be, op->op, args, n, res_slot, cont_bid);
+            if (src < 0) {
+                return -1;
+            }
+            if (src > 0) {
+                MJEbbState *ebb = be->ebb;
+                _PyMethodJit_BeInit(be, ic->m, cont_bid, ic->root_call_w,
+                                    MJ_FRAME_LIVE, ebb);
+                iwc_reset_block_refs(iwc);
+                if (op->dst != _PyTRACE_TPL_NO_VALUE) {
                     iwc->cur_val[op->dst] = _PyMethodJit_BeLoadTpl(
                         be, (uint16_t)res_slot, res_rep);
                     iwc->val_recipe[op->dst] = -1;
-                    return ic->m->failed ? -1 : 0;
                 }
+                return ic->m->failed ? -1 : 0;
             }
         }
     }

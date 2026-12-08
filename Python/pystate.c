@@ -1519,6 +1519,11 @@ init_threadstate(_PyThreadStateImpl *_tstate,
     tstate->datastack_top = NULL;
     tstate->datastack_limit = NULL;
     tstate->datastack_cached_chunk = NULL;
+#ifdef Py_GIL_DISABLED
+    tstate->freelists = &_tstate->freelists;
+#else
+    tstate->freelists = &interp->object_state.freelists;
+#endif
     tstate->what_event = -1;
     tstate->dict_global_version = 0;
 

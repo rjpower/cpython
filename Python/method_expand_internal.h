@@ -6,6 +6,8 @@
 #define Py_METHOD_EXPAND_INTERNAL_H
 
 #include "pycore_attr_recipe.h"
+#include "pycore_gc.h"
+#include "pycore_interp_structs.h"
 #include "pycore_interpframe.h"
 #include "pycore_jit_ir.h"
 #include "pycore_trace.h"
@@ -220,6 +222,69 @@ mj_has_compact_ascii_layout(void)
 #endif
 }
 
+static inline int
+mj_can_inline_freelist_alloc(void)
+{
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4 && !PY_BIG_ENDIAN && !defined(Py_TRACE_REFS) && !defined(Py_STATS)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+static inline void
+be_emit_inc_reftotal(MJBlockEmit *be)
+{
+#ifdef Py_REF_DEBUG
+    _PyJitRef interp = _PyMethodJit_BeLoadAtOff(
+        be, _PyMethodJit_BeThread(be),
+        (int64_t)offsetof(PyThreadState, interp), _PyJIT_REP_PTR);
+    int64_t off = (int64_t)offsetof(PyInterpreterState, object_state.reftotal);
+    _PyJitRef tot = _PyMethodJit_BeLoadAtOff(be, interp, off, _PyJIT_REP_I64);
+    _PyJitRef next = be_arith_i64(be, _PyJIT_OP_arith_Add, tot,
+                                  _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+    _PyMethodJit_BeStoreAtOff(be, interp, off, next);
+#else
+    (void)be;
+#endif
+}
+
+/* Inline _PyObject_GC_TRACK for a fresh, untracked exact builtin container
+ * popped from a freelist (zero finalized bit, symbolic PyGC_Head offsets). */
+static inline void
+be_emit_gc_track_fresh(MJBlockEmit *be, _PyJitRef obj_ptr)
+{
+#ifndef Py_GIL_DISABLED
+    _PyJitRef gc = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj_ptr,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, -(int64_t)sizeof(PyGC_Head)));
+    _PyJitRef interp = _PyMethodJit_BeLoadAtOff(
+        be, _PyMethodJit_BeThread(be),
+        (int64_t)offsetof(PyThreadState, interp), _PyJIT_REP_PTR);
+    _PyJitRef gen0 = _PyMethodJit_BeLoadAtOff(
+        be, interp, (int64_t)offsetof(PyInterpreterState, gc.generation0),
+        _PyJIT_REP_PTR);
+    _PyJitRef last = _PyMethodJit_BeLoadAtOff(
+        be, gen0, (int64_t)offsetof(PyGC_Head, _gc_prev), _PyJIT_REP_PTR);
+    _PyMethodJit_BeStoreAtOff(
+        be, last, (int64_t)offsetof(PyGC_Head, _gc_next), gc);
+    _PyMethodJit_BeStoreAtOff(
+        be, gc, (int64_t)offsetof(PyGC_Head, _gc_prev), last);
+    _PyMethodJit_BeStoreAtOff(
+        be, gc, (int64_t)offsetof(PyGC_Head, _gc_next), gen0);
+    _PyMethodJit_BeStoreAtOff(
+        be, gen0, (int64_t)offsetof(PyGC_Head, _gc_prev), gc);
+    int64_t hs_off = (int64_t)offsetof(PyInterpreterState, gc.heap_size);
+    _PyJitRef hs = _PyMethodJit_BeLoadAtOff(be, interp, hs_off, _PyJIT_REP_I64);
+    _PyJitRef hs1 = be_arith_i64(be, _PyJIT_OP_arith_Add, hs,
+                                 _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+    _PyMethodJit_BeStoreAtOff(be, interp, hs_off, hs1);
+#else
+    (void)be;
+    (void)obj_ptr;
+#endif
+}
+
 /* Canonical AttrRecipe field order shared by method_expand.c and method_inline.c
  * (first 5 fields for shape/instance probes, all 6 for poly-method probes). */
 static const uint16_t _PyMethodJit_AttrRecipeFields[6] = {
@@ -352,6 +417,7 @@ extern int _PyMethodJit_CanInlineSplitStrOp(const MJInlineSite *site,
                                             const _PyJitRef *args, int nargs,
                                             uint8_t *out_res_rep);
 extern int _PyMethodJit_EmitInlineSplitStrOp(const MJInlineSite *site,
+                                             uint16_t *next_slot,
                                              MJBlockEmit *be, uint16_t op,
                                              const _PyJitRef *args, int nargs,
                                              int16_t res_slot, int32_t cont_bid);

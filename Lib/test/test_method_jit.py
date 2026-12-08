@@ -1581,7 +1581,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         parts = dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
         hot = int(parts["hot"].rstrip("B"))
         cold = int(parts["cold"].rstrip("B"))
-        self.assertLess(cold, 4800, f"unexpected cold bloat: {line}")
+        self.assertLess(cold, 5200, f"unexpected cold bloat: {line}")
         self.assertLess(hot + cold, 13000, f"unexpected code bloat: {line}")
 
     def test_finalizer_unwind_and_exception_in_drain_and_dealloc(self):
@@ -3848,6 +3848,244 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         self.assertTrue(any("pea_tuples=1" in l for l in call_lines), lines)
         self.assertTrue(any("pea_tuples=1" in l for l in idx_lines), lines)
 
+    def test_inlined_callee_special_fast_paths(self):
+        # Verify unified method_special.c fast paths fire inside Mode-1 inlined
+        # callees without materializing vframes, and cold fallbacks rejoin inline.
+        out = run_m8("""
+            import _testinternalcapi as capi
+
+            class A: pass
+            class B: pass
+            class C: pass
+            class D: pass
+            class SubD(D): pass
+
+            def callee(s, i, target, d, out, seen, obj):
+                ch = s[i]
+                same = (ch == target)
+                v = d[ch] if ch in d else 0
+                if same:
+                    out.append(v)
+                in_seen = ch in seen
+                is_ok = isinstance(obj, (A, B, C, D))
+                return v + (1 if in_seen else 0) + (10 if is_ok else 0)
+
+            def driver(s, target, d, seen, obj):
+                out = []
+                total = 0
+                for i in range(len(s)):
+                    total += callee(s, i, target, d, out, seen, obj)
+                return total, out
+
+            d = {"a": 3, "b": 5, "c": 7}
+            seen = {"a", "c"}
+            a_obj = A()
+            capi.set_jit_warmup(32)
+            for _ in range(80):
+                t, out = driver("abcba", "a", d, seen, a_obj)
+                assert t == (3+1+10) + (5+10) + (7+1+10) + (5+10) + (3+1+10)
+                assert out == [3, 3]
+            assert capi.jit_unit(driver.__code__) is not None
+
+            # Exercise cold fallbacks inside the inlined callee: non-ASCII str,
+            # missing dict/set keys, subclass and non-matching isinstance.
+            t2, out2 = driver("a\\u00e9z", "\\u00e9", {"a": 1, "\\u00e9": 2}, {"a"}, SubD())
+            assert t2 == (1+1+10) + (2+10) + (0+10)
+            assert out2 == [2]
+            t3, out3 = driver("ab", "b", d, seen, 123)
+            assert t3 == (3+1) + 5
+            assert out3 == [5]
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_dict_int51_ptr_store_and_isinstance4(self):
+        # Verify inline int51/ptr dict Probe-0 (small & wide dk_indices),
+        # SetItem.Dict update-existing (with refcount balance and dict watchers),
+        # and constant 4-tuple isinstance.
+        out = run_m8("""
+            import gc, weakref, _testcapi, _testinternalcapi as capi
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            class T1: pass
+            class T2: pass
+            class T3: pass
+            class T4: pass
+            class SubT4(T4): pass
+
+            def dict_ops_int(d, keys):
+                s = 0
+                for k in keys:
+                    if k in d:
+                        v = d[k]
+                        d[k] = v + 1
+                        s += v
+                return s
+
+            def dict_ops_str_update(d, val):
+                d["k1"] = val
+                d["k2"] = val
+                return d["k1"]
+
+            def dict_ops_ptr(d, k):
+                return (k in d, d[k] if k in d else -1)
+
+            def check4(x):
+                return isinstance(x, (T1, T2, T3, T4))
+
+            capi.set_jit_warmup(32)
+
+            # Small int51 dict (log2 < 8), including -1 (hash -2) and 1
+            small_d = {-1: 10, 0: 20, 1: 30, 42: 40}
+            keys_small = [-1, 0, 1, 42, 99]
+            for _ in range(80):
+                dict_ops_int(small_d, keys_small)
+            assert small_d[-1] == 90 and small_d[42] == 120
+
+            # Wide int51 dict (log2 >= 8, 2-byte dk_indices)
+            wide_d = {i: i for i in range(400)}
+            keys_wide = [0, 1, 150, 399, 500]
+            for _ in range(80):
+                dict_ops_int(wide_d, keys_wide)
+            assert wide_d[0] == 80 and wide_d[399] == 479
+
+            # Bool/float equality edge cases with int keys
+            assert dict_ops_int(small_d, [True, 0.0, 10**30]) > 0
+
+            # Pointer-hashed object keys (types)
+            ptr_d = {int: 1, str: 2, list: 3, T1: 4}
+            for _ in range(80):
+                assert dict_ops_ptr(ptr_d, int) == (True, 1)
+                assert dict_ops_ptr(ptr_d, T1) == (True, 4)
+                assert dict_ops_ptr(ptr_d, tuple) == (False, -1)
+
+            # Str SetItem.Dict update-existing: refcount parity + weakref
+            sd = {"k1": Box(1), "k2": Box(2)}
+            for i in range(80):
+                dict_ops_str_update(sd, i)
+            b = Box(77)
+            ref = weakref.ref(b)
+            dict_ops_str_update(sd, b)
+            del b
+            dict_ops_str_update(sd, 0)
+            gc.collect()
+            assert ref() is None
+
+            # Watched dict MUST fall back to C so PyDict_Watch sees modifications
+            wid = _testcapi.add_dict_watcher(0)
+            try:
+                _testcapi.watch_dict(wid, sd)
+                _testcapi.get_dict_watcher_events()
+                dict_ops_str_update(sd, 123)
+                ev = _testcapi.get_dict_watcher_events()
+                assert ev == ["mod:k1:123", "mod:k2:123"], ev
+                _testcapi.unwatch_dict(wid, sd)
+            finally:
+                _testcapi.clear_dict_watcher(wid)
+
+            # Constant 4-tuple isinstance
+            objs = [T1(), T2(), T3(), T4(), SubT4(), object(), 42]
+            for _ in range(80):
+                res = [check4(o) for o in objs]
+                assert res == [True, True, True, True, True, False, False]
+
+            for fn in (dict_ops_int, dict_ops_str_update, dict_ops_ptr, check4):
+                assert capi.jit_unit(fn.__code__) is not None
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_freelist_inline_tuple_list_alloc(self):
+        # Verify r12-direct tstate->freelists inline pop for Build.Tuple (n=0..4),
+        # TupleTrack no-counted-refs fast path, enumerate, and Build.List (n=0..4).
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as capi
+
+            class Node:
+                def __init__(self, v):
+                    self.v = v
+
+            def make_tuples(a, b, c):
+                t0 = ()
+                t1 = (a,)
+                t2 = (a, b)
+                t3 = (a, b, c)
+                t4 = (a, b, c, 99)
+                return t0, t1, t2, t3, t4
+
+            def make_lists(a, b, c, d):
+                l0 = []
+                l1 = [a]
+                l2 = [a, b]
+                l3 = [a, b, c]
+                l4 = [a, b, c, d]
+                l5 = [a, b, c, d, 5]
+                return l0, l1, l2, l3, l4, l5
+
+            def enum_sum(xs):
+                total = 0
+                for i, v in enumerate(xs):
+                    total += i + v
+                return total
+
+            capi.set_jit_warmup(32)
+            # Warmup populates freelists and compiles all three functions
+            for i in range(100):
+                t0, t1, t2, t3, t4 = make_tuples(i, i + 1, None)
+                assert t0 == () and t1 == (i,) and t2 == (i, i + 1)
+                assert t3 == (i, i + 1, None) and t4 == (i, i + 1, None, 99)
+                l0, l1, l2, l3, l4, l5 = make_lists(i, i + 1, i + 2, i + 3)
+                assert len(l0) == 0 and len(l4) == 4 and len(l5) == 5
+                assert enum_sum([10, 20, 30, 40]) == 106
+
+            for fn in (make_tuples, make_lists, enum_sum):
+                assert capi.jit_unit(fn.__code__) is not None
+
+            # Verify GC tracking invariants on inline-allocated tuples & lists
+            t0, t1, t2, t3, t4 = make_tuples(1, 2, True)
+            assert not gc.is_tracked(t0)
+            assert not gc.is_tracked(t2)
+            assert not gc.is_tracked(t3)
+
+            # Mortal non-GC string inside 2/3-tuple: falls back to TupleTrack, untracked
+            s = ("dyn_" + str(12345))
+            _, _, ts2, ts3, _ = make_tuples(s, 7, None)
+            assert not gc.is_tracked(ts2) and not gc.is_tracked(ts3)
+            assert ts2 == (s, 7) and ts3 == (s, 7, None)
+
+            # GC object inside 2/3-tuple: falls back to TupleTrack, MUST be tracked
+            n = Node(55)
+            nref = weakref.ref(n)
+            _, _, tg2, tg3, tg4 = make_tuples(n, 7, None)
+            assert gc.is_tracked(tg2) and gc.is_tracked(tg3) and gc.is_tracked(tg4)
+            del n, tg2, tg3, tg4, _
+            gc.collect()
+            assert nref() is None
+
+            # Embedded lists (n=0..4) MUST be GC-tracked and support resize past 4
+            n2 = Node(88)
+            nref2 = weakref.ref(n2)
+            l0, l1, l2, l3, l4, l5 = make_lists(n2, 2, 3, 4)
+            for lst in (l0, l1, l2, l3, l4, l5):
+                assert gc.is_tracked(lst)
+            l4.extend([10, 20, 30])
+            assert len(l4) == 7 and l4[0] is n2
+            del n2, l0, l1, l2, l3, l4, l5, lst
+            gc.collect()
+            assert nref2() is None
+
+            # Empty freelist miss path (gc.collect clears freelists!)
+            kept_t = [make_tuples(i, i + 1, i + 2) for i in range(60)]
+            kept_l = [make_lists(i, i + 1, i + 2, i + 3) for i in range(100)]
+            assert len(kept_t) == 60 and len(kept_l) == 100
+            del kept_t, kept_l
+            gc.collect()
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
 
 if __name__ == "__main__":
     unittest.main()

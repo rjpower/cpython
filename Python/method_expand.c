@@ -896,37 +896,45 @@ static int
 wc_try_inline_str_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                      const _PyJitRef *args, int n)
 {
-    if (wc->force_cold || op->dst == _PyTRACE_TPL_NO_VALUE) {
+    if (wc->force_cold) {
         return 0;
     }
-    _PyJitRef direct_res = _PyJIT_NO_REF;
-    int drc = _PyMethodJit_TryInlineDirectOp(be, op->op, args, n, &direct_res);
-    if (drc != 0) {
-        if (drc < 0) {
-            return -1;
+    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        _PyJitRef direct_res = _PyJIT_NO_REF;
+        int drc = _PyMethodJit_TryInlineDirectOp(be, op->op, args, n, &direct_res);
+        if (drc != 0) {
+            if (drc < 0) {
+                return -1;
+            }
+            wc_def_val(wc, be, op->dst, direct_res);
+            return wc->m->failed ? -1 : 1;
         }
-        wc_def_val(wc, be, op->dst, direct_res);
-        return wc->m->failed ? -1 : 1;
     }
     MJInlineSite site = mj_site_outer(wc->m, wc->w);
-    uint8_t res_rep = _PyJIT_REP_WORD;
+    uint8_t res_rep = op->dst == _PyTRACE_TPL_NO_VALUE
+        ? _PyJIT_REP_NONE : _PyJIT_REP_WORD;
     if (!_PyMethodJit_CanInlineSplitStrOp(&site, be, op->op, args, n, &res_rep)) {
         return 0;
     }
-    int16_t res_slot = wc->val_slot[op->dst] >= 0
-        ? wc->val_slot[op->dst] : alloc_tpl_slot(wc);
+    int16_t res_slot = -1;
+    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        res_slot = wc->val_slot[op->dst] >= 0
+            ? wc->val_slot[op->dst] : alloc_tpl_slot(wc);
+    }
     int32_t cont_bid = wc_split_block(wc, be);
     if (cont_bid < 0) {
         return -1;
     }
     int rc = _PyMethodJit_EmitInlineSplitStrOp(
-        &site, be, op->op, args, n, res_slot, cont_bid);
+        &site, &wc->next_slot, be, op->op, args, n, res_slot, cont_bid);
     if (rc <= 0) {
         return rc;
     }
     wc_continue_in_block(wc, be, cont_bid);
-    wc_def_val(wc, be, op->dst,
-               _PyMethodJit_BeLoadTpl(be, (uint16_t)res_slot, res_rep));
+    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        wc_def_val(wc, be, op->dst,
+                   _PyMethodJit_BeLoadTpl(be, (uint16_t)res_slot, res_rep));
+    }
     return wc->m->failed ? -1 : 1;
 }
 

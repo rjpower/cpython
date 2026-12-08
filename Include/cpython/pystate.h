@@ -5,6 +5,7 @@
 
 /* private interpreter helpers */
 
+struct _Py_freelists;
 PyAPI_FUNC(int) _PyInterpreterState_RequiresIDRef(PyInterpreterState *);
 PyAPI_FUNC(void) _PyInterpreterState_RequireIDRef(PyInterpreterState *, int);
 
@@ -208,6 +209,9 @@ struct _ts {
     PyObject **datastack_top;
     PyObject **datastack_limit;
     _PyStackChunk *datastack_cached_chunk;
+    /* Cached pointer to this thread's freelists (per-interpreter under GIL,
+     * per-thread under Py_GIL_DISABLED) for direct tstate-relative access. */
+    struct _Py_freelists *freelists;
     /* XXX signal handlers should also be here */
 
     /* The following fields are here to avoid allocation during init.

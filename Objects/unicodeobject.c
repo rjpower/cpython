@@ -10679,6 +10679,50 @@ case_operation(PyObject *self,
     return res;
 }
 
+static inline Py_ALWAYS_INLINE void
+unicode_copy_ascii_bytes(unsigned char *dst, const unsigned char *src,
+                         Py_ssize_t len)
+{
+    if (!Py_UNLIKELY(len > 16)) {
+        if (len >= 8) {
+            memcpy(dst, src, 8);
+            memcpy(dst + len - 8, src + len - 8, 8);
+        }
+        else if (len >= 4) {
+            memcpy(dst, src, 4);
+            memcpy(dst + len - 4, src + len - 4, 4);
+        }
+        else if (len >= 2) {
+            memcpy(dst, src, 2);
+            dst[len - 1] = src[len - 1];
+        }
+        else if (len == 1) {
+            dst[0] = src[0];
+        }
+        return;
+    }
+    memcpy(dst, src, (size_t)len);
+}
+
+static PyObject *
+unicode_new_ascii_slice(const unsigned char *s, Py_ssize_t len)
+{
+    if (len == 0) {
+        return _PyUnicode_GetEmpty();
+    }
+    if (len == 1) {
+        return get_latin1_char(s[0]);
+    }
+    PyObject *res = PyUnicode_New(len, 127);
+    if (Py_UNLIKELY(res == NULL)) {
+        return NULL;
+    }
+    unsigned char *dst = (unsigned char *)(((PyASCIIObject *)res) + 1);
+    unicode_copy_ascii_bytes(dst, s, len);
+    assert(_PyUnicode_CheckConsistency(res, 1));
+    return res;
+}
+
 /* Fast 2-pass exact-ASCII join directly over a PyValue array (list/tuple
  * storage), avoiding temporary PyObject ** allocation and per-element
  * INCREF/DECREF.  Returns 1 if handled (*out_res set, possibly NULL on OOM),
@@ -10749,7 +10793,7 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
         return 1;
     }
 
-    /* Pass 2: allocate output ASCII str and memcpy directly. */
+    /* Pass 2: allocate output ASCII str and copy directly (inline <= 16B). */
     PyObject *res = PyUnicode_New(sz, 127);
     if (Py_UNLIKELY(res == NULL)) {
         *out_res = NULL;
@@ -10760,10 +10804,11 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
     if (seplen == 0) {
         for (Py_ssize_t i = 0; i < seqlen; i++) {
             const PyASCIIObject *item =
-                (const PyASCIIObject *)PyValue_AsKnownObjectBorrow(vals[i]);
+                (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
             Py_ssize_t itemlen = item->length;
             if (itemlen != 0) {
-                memcpy(dst, item + 1, (size_t)itemlen);
+                unicode_copy_ascii_bytes(
+                    dst, (const unsigned char *)(item + 1), itemlen);
                 dst += itemlen;
             }
         }
@@ -10775,10 +10820,11 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
                 *dst++ = sep_ch;
             }
             const PyASCIIObject *item =
-                (const PyASCIIObject *)PyValue_AsKnownObjectBorrow(vals[i]);
+                (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
             Py_ssize_t itemlen = item->length;
             if (itemlen != 0) {
-                memcpy(dst, item + 1, (size_t)itemlen);
+                unicode_copy_ascii_bytes(
+                    dst, (const unsigned char *)(item + 1), itemlen);
                 dst += itemlen;
             }
         }
@@ -10786,14 +10832,15 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
     else {
         for (Py_ssize_t i = 0; i < seqlen; i++) {
             if (i != 0) {
-                memcpy(dst, sep_data, (size_t)seplen);
+                unicode_copy_ascii_bytes(dst, sep_data, seplen);
                 dst += seplen;
             }
             const PyASCIIObject *item =
-                (const PyASCIIObject *)PyValue_AsKnownObjectBorrow(vals[i]);
+                (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
             Py_ssize_t itemlen = item->length;
             if (itemlen != 0) {
-                memcpy(dst, item + 1, (size_t)itemlen);
+                unicode_copy_ascii_bytes(
+                    dst, (const unsigned char *)(item + 1), itemlen);
                 dst += itemlen;
             }
         }
@@ -11187,6 +11234,301 @@ PyUnicode_Splitlines(PyObject *string, int keepends)
 }
 
 static PyObject *
+unicode_split_ascii_whitespace_fast(PyObject *self, Py_ssize_t maxcount)
+{
+    assert(PyUnicode_IS_COMPACT_ASCII(self));
+    const unsigned char *s =
+        (const unsigned char *)(((const PyASCIIObject *)self) + 1);
+    Py_ssize_t len = PyUnicode_GET_LENGTH(self);
+    if (maxcount < 0) {
+        maxcount = PY_SSIZE_T_MAX;
+    }
+
+    Py_ssize_t starts[4];
+    Py_ssize_t ends[4];
+    Py_ssize_t buffered = 0;
+    PyObject *list = NULL;
+    Py_ssize_t count = 0;
+    Py_ssize_t prealloc = 0;
+    Py_ssize_t i = 0;
+
+    while (maxcount > 0) {
+        while (i < len && _Py_ascii_whitespace[s[i]]) {
+            i++;
+        }
+        if (i == len) {
+            break;
+        }
+        Py_ssize_t j = i;
+        i++;
+        while (i < len && !_Py_ascii_whitespace[s[i]]) {
+            i++;
+        }
+        maxcount--;
+        if (list == NULL) {
+            if (j == 0 && i == len && PyUnicode_CheckExact(self)) {
+                list = PyList_New(1);
+                if (list == NULL) {
+                    return NULL;
+                }
+                PyList_SET_VALUE(list, 0,
+                                 PyValue_DUP(PyValue_FromObjectBorrow(self)));
+                return list;
+            }
+            if (buffered < 4) {
+                starts[buffered] = j;
+                ends[buffered] = i;
+                buffered++;
+                continue;
+            }
+            prealloc = (maxcount >= 10) ? 16 : (6 + maxcount);
+            list = PyList_New(prealloc);
+            if (list == NULL) {
+                return NULL;
+            }
+            for (Py_ssize_t k = 0; k < 4; k++) {
+                PyObject *sub = unicode_new_ascii_slice(
+                    s + starts[k], ends[k] - starts[k]);
+                if (sub == NULL) {
+                    goto error;
+                }
+                PyList_SET_VALUE(list, k, PyValue_PrepareOwned(sub));
+            }
+            count = 4;
+        }
+        PyObject *sub = unicode_new_ascii_slice(s + j, i - j);
+        if (sub == NULL) {
+            goto error;
+        }
+        if (count < prealloc) {
+            PyList_SET_VALUE(list, count, PyValue_PrepareOwned(sub));
+        }
+        else {
+            if (_PyList_AppendTakeValue((PyListObject *)list,
+                                        PyValue_PrepareOwned(sub)) < 0) {
+                goto error;
+            }
+        }
+        count++;
+    }
+
+    if (i < len) {
+        while (i < len && _Py_ascii_whitespace[s[i]]) {
+            i++;
+        }
+        if (i < len) {
+            if (list == NULL) {
+                if (i == 0 && PyUnicode_CheckExact(self)) {
+                    list = PyList_New(1);
+                    if (list == NULL) {
+                        return NULL;
+                    }
+                    PyList_SET_VALUE(list, 0,
+                                     PyValue_DUP(PyValue_FromObjectBorrow(self)));
+                    return list;
+                }
+                if (buffered < 4) {
+                    starts[buffered] = i;
+                    ends[buffered] = len;
+                    buffered++;
+                }
+                else {
+                    list = PyList_New(5);
+                    if (list == NULL) {
+                        return NULL;
+                    }
+                    for (Py_ssize_t k = 0; k < 4; k++) {
+                        PyObject *sub = unicode_new_ascii_slice(
+                            s + starts[k], ends[k] - starts[k]);
+                        if (sub == NULL) {
+                            goto error;
+                        }
+                        PyList_SET_VALUE(list, k, PyValue_PrepareOwned(sub));
+                    }
+                    PyObject *sub = unicode_new_ascii_slice(s + i, len - i);
+                    if (sub == NULL) {
+                        goto error;
+                    }
+                    PyList_SET_VALUE(list, 4, PyValue_PrepareOwned(sub));
+                    return list;
+                }
+            }
+            else {
+                PyObject *sub = unicode_new_ascii_slice(s + i, len - i);
+                if (sub == NULL) {
+                    goto error;
+                }
+                if (count < prealloc) {
+                    PyList_SET_VALUE(list, count, PyValue_PrepareOwned(sub));
+                }
+                else {
+                    if (_PyList_AppendTakeValue((PyListObject *)list,
+                                                PyValue_PrepareOwned(sub)) < 0) {
+                        goto error;
+                    }
+                }
+                count++;
+            }
+        }
+    }
+
+    if (list == NULL) {
+        list = PyList_New(buffered);
+        if (list == NULL) {
+            return NULL;
+        }
+        for (Py_ssize_t k = 0; k < buffered; k++) {
+            PyObject *sub = unicode_new_ascii_slice(
+                s + starts[k], ends[k] - starts[k]);
+            if (sub == NULL) {
+                goto error;
+            }
+            PyList_SET_VALUE(list, k, PyValue_PrepareOwned(sub));
+        }
+        return list;
+    }
+
+    Py_SET_SIZE(list, count);
+    return list;
+
+error:
+    Py_DECREF(list);
+    return NULL;
+}
+
+static PyObject *
+unicode_split_ascii_char_fast(PyObject *self, unsigned char ch,
+                              Py_ssize_t maxcount)
+{
+    assert(PyUnicode_IS_COMPACT_ASCII(self));
+    const unsigned char *s =
+        (const unsigned char *)(((const PyASCIIObject *)self) + 1);
+    Py_ssize_t len = PyUnicode_GET_LENGTH(self);
+    if (maxcount < 0) {
+        maxcount = PY_SSIZE_T_MAX;
+    }
+
+    Py_ssize_t starts[4];
+    Py_ssize_t ends[4];
+    Py_ssize_t buffered = 0;
+    PyObject *list = NULL;
+    Py_ssize_t count = 0;
+    Py_ssize_t prealloc = 0;
+    Py_ssize_t i = 0;
+
+    while (i < len && maxcount > 0) {
+        Py_ssize_t rem = len - i;
+        Py_ssize_t j;
+        if (rem >= 32) {
+            const unsigned char *p = memchr(s + i, ch, (size_t)rem);
+            if (p == NULL) {
+                break;
+            }
+            j = p - s;
+        }
+        else {
+            j = i;
+            while (j < len && s[j] != ch) {
+                j++;
+            }
+            if (j == len) {
+                break;
+            }
+        }
+        maxcount--;
+        if (list == NULL) {
+            if (buffered < 4) {
+                starts[buffered] = i;
+                ends[buffered] = j;
+                buffered++;
+                i = j + 1;
+                continue;
+            }
+            prealloc = (maxcount >= 10) ? 16 : (6 + maxcount);
+            list = PyList_New(prealloc);
+            if (list == NULL) {
+                return NULL;
+            }
+            for (Py_ssize_t k = 0; k < 4; k++) {
+                PyObject *sub = unicode_new_ascii_slice(
+                    s + starts[k], ends[k] - starts[k]);
+                if (sub == NULL) {
+                    goto error;
+                }
+                PyList_SET_VALUE(list, k, PyValue_PrepareOwned(sub));
+            }
+            count = 4;
+        }
+        PyObject *sub = unicode_new_ascii_slice(s + i, j - i);
+        if (sub == NULL) {
+            goto error;
+        }
+        if (count < prealloc) {
+            PyList_SET_VALUE(list, count, PyValue_PrepareOwned(sub));
+        }
+        else {
+            if (_PyList_AppendTakeValue((PyListObject *)list,
+                                        PyValue_PrepareOwned(sub)) < 0) {
+                goto error;
+            }
+        }
+        count++;
+        i = j + 1;
+    }
+
+    if (list == NULL) {
+        if (buffered == 0 && PyUnicode_CheckExact(self)) {
+            list = PyList_New(1);
+            if (list == NULL) {
+                return NULL;
+            }
+            PyList_SET_VALUE(list, 0,
+                             PyValue_DUP(PyValue_FromObjectBorrow(self)));
+            return list;
+        }
+        list = PyList_New(buffered + 1);
+        if (list == NULL) {
+            return NULL;
+        }
+        for (Py_ssize_t k = 0; k < buffered; k++) {
+            PyObject *sub = unicode_new_ascii_slice(
+                s + starts[k], ends[k] - starts[k]);
+            if (sub == NULL) {
+                goto error;
+            }
+            PyList_SET_VALUE(list, k, PyValue_PrepareOwned(sub));
+        }
+        PyObject *sub = unicode_new_ascii_slice(s + i, len - i);
+        if (sub == NULL) {
+            goto error;
+        }
+        PyList_SET_VALUE(list, buffered, PyValue_PrepareOwned(sub));
+        return list;
+    }
+
+    PyObject *sub = unicode_new_ascii_slice(s + i, len - i);
+    if (sub == NULL) {
+        goto error;
+    }
+    if (count < prealloc) {
+        PyList_SET_VALUE(list, count, PyValue_PrepareOwned(sub));
+    }
+    else {
+        if (_PyList_AppendTakeValue((PyListObject *)list,
+                                    PyValue_PrepareOwned(sub)) < 0) {
+            goto error;
+        }
+    }
+    count++;
+    Py_SET_SIZE(list, count);
+    return list;
+
+error:
+    Py_DECREF(list);
+    return NULL;
+}
+
+static PyObject *
 split(PyObject *self,
       PyObject *substring,
       Py_ssize_t maxcount)
@@ -11199,6 +11541,9 @@ split(PyObject *self,
     kind1 = PyUnicode_KIND(self);
 
     if (substring == NULL) {
+        if (PyUnicode_IS_COMPACT_ASCII(self)) {
+            return unicode_split_ascii_whitespace_fast(self, maxcount);
+        }
         if (maxcount < 0) {
             maxcount = (len1 - 1) / 2 + 1;
         }
@@ -11231,18 +11576,25 @@ split(PyObject *self,
 
     kind2 = PyUnicode_KIND(substring);
     len2 = PyUnicode_GET_LENGTH(substring);
-    if (maxcount < 0) {
-        // if len2 == 0, it will raise ValueError.
-        maxcount = len2 == 0 ? 0 : (len1 / len2) + 1;
-        // handle expected overflow case: (Py_SSIZE_T_MAX / 1) + 1
-        maxcount = maxcount < 0 ? len1 : maxcount;
-    }
     if (kind1 < kind2 || len1 < len2) {
         out = PyList_New(1);
         if (out == NULL)
             return NULL;
         PyList_SET_VALUE(out, 0, PyValue_DUP(PyValue_FromObjectBorrow(self)));
         return out;
+    }
+    if (len2 == 1 &&
+        PyUnicode_IS_COMPACT_ASCII(self) &&
+        PyUnicode_IS_COMPACT_ASCII(substring)) {
+        unsigned char ch =
+            ((const unsigned char *)(((const PyASCIIObject *)substring) + 1))[0];
+        return unicode_split_ascii_char_fast(self, ch, maxcount);
+    }
+    if (maxcount < 0) {
+        // if len2 == 0, it will raise ValueError.
+        maxcount = len2 == 0 ? 0 : (len1 / len2) + 1;
+        // handle expected overflow case: (Py_SSIZE_T_MAX / 1) + 1
+        maxcount = maxcount < 0 ? len1 : maxcount;
     }
     buf1 = PyUnicode_DATA(self);
     buf2 = PyUnicode_DATA(substring);

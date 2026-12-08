@@ -85,6 +85,13 @@ typedef struct {
     int cap;
 } ExitAliases;
 
+/* Deduplicated cold flush stub for write-back pinned locals exiting a loop */
+typedef struct {
+    int tgt_label;
+    uint8_t mask;
+    int stub_label;
+} MJFlushStub;
+
 static int32_t
 block_close_ip_word(const MJBlock *b, uint32_t ins_idx)
 {
@@ -357,12 +364,103 @@ emit_cases_payload(_PyJitCodegen *c, const MJBlock *b, int ci,
 static int
 mj_op_can_reload_pinned(const _PyJitIns *ins)
 {
-    if (ins->op == _PyJIT_OP_own_Close ||
-        ins->op == _PyJIT_OP_frame_DrainFinalizers) {
+    if (ins->op == _PyJIT_OP_own_Close) {
+        return ins->imm != _PyJIT_CLOSE_NODRAIN;
+    }
+    if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
         return 1;
     }
     return _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
            mj_call_may_write_slots(ins->op);
+}
+
+static uint8_t
+mj_op_wb_flush_mask(const _PyJitIR *ir, const _PyJitIns *ins,
+                    uint8_t cur_dirty, uint8_t unc_mask)
+{
+    if (cur_dirty == 0) {
+        return 0;
+    }
+    if (ins->op == _PyJIT_OP_own_Close) {
+        if (ins->imm == _PyJIT_CLOSE_NODRAIN) {
+            return 0;
+        }
+        /* Under Py_REF_DEBUG own.Close lowers as an inline C call; in release
+         * builds the cold close stub flushes before _PyJit_DeallocAndDrain. */
+        return _PyTrace_OpRefDebugCalls(ins->op) ? cur_dirty : 0;
+    }
+    if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
+        return cur_dirty;
+    }
+    int sl = -1;
+    if (mj_is_cur_frame_slot_load(ir, ins, &sl) ||
+        mj_is_cur_frame_slot_store(ir, ins, &sl)) {
+        return 0;
+    }
+    if (ins->op == _PyJIT_OP_obj_AddressAt &&
+        ins->field == _PyJIT_FIELD_Frame_slots) {
+        return cur_dirty;
+    }
+    if (_PyJitOp_IsRawMem(ins->op) && !_PyJitOp_IsStore(ins->op)) {
+        return cur_dirty;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (info->pure || info->effects == 0) {
+        return 0;
+    }
+    if (info->reentry >= _PyJIT_REENTRY_FRAME ||
+        info->frame_args || info->binds_args || info->dead_frame ||
+        (info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame)) != 0 ||
+        ((info->effects & _PyJIT_EFFECT_writes) != 0 &&
+         _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots))) {
+        return cur_dirty;
+    }
+    if ((info->effects & _PyJIT_EFFECT_reads) != 0) {
+        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if (a[i] < ir->nins && ir->ins[a[i]].op == _PyJIT_OP_trace_Frame) {
+                return cur_dirty;
+            }
+        }
+    }
+    if ((info->effects & _PyJIT_EFFECT_allocates) != 0) {
+        return (uint8_t)(cur_dirty & ~unc_mask);
+    }
+    return 0;
+}
+
+static uint8_t
+mj_cases_wb_flush_mask(const MJBlock *b, uint8_t cur_dirty, uint8_t unc_mask)
+{
+    if (cur_dirty == 0) {
+        return 0;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[b->u.cases.call_op];
+    if (b->u.cases.drain_after ||
+        info->reentry >= _PyJIT_REENTRY_FRAME ||
+        info->frame_args || info->binds_args || info->dead_frame ||
+        (info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame)) != 0 ||
+        ((info->effects & _PyJIT_EFFECT_writes) != 0 &&
+         _PyJitOp_WritesField(b->u.cases.call_op, _PyJIT_FIELD_Frame_slots))) {
+        return cur_dirty;
+    }
+    if ((info->effects & _PyJIT_EFFECT_reads) != 0) {
+        const _PyJitIR *ir = b->ir;
+        for (int i = 0; i < b->u.cases.call_nargs; i++) {
+            _PyJitRef a = b->u.cases.call_args[i];
+            if (a < ir->nins && ir->ins[a].op == _PyJIT_OP_trace_Frame) {
+                return cur_dirty;
+            }
+        }
+    }
+    if ((info->effects & _PyJIT_EFFECT_allocates) != 0) {
+        return (uint8_t)(cur_dirty & ~unc_mask);
+    }
+    return 0;
 }
 
 /* Generic multi-way C call terminator (1..3 cases), sharing the same
@@ -370,7 +468,8 @@ mj_op_can_reload_pinned(const _PyJitIns *ins)
 static void
 emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
                       const BlockAlloc *ballocs, const MJCarry *carries,
-                      MJTrampolines *tramps, int32_t next_bid)
+                      MJTrampolines *tramps, int32_t next_bid,
+                      uint8_t cur_dirty)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[b->u.cases.call_op];
     const _PyTraceCSig *sig = &info->csig;
@@ -448,6 +547,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
 
     int need_body[MJ_MAX_CASES];
     int case_lbl[MJ_MAX_CASES];
+    uint8_t case_flush[MJ_MAX_CASES];
     for (int ci = 0; ci < b->u.cases.ncases; ci++) {
         const _PyTraceCOutcome *o = &info->outcomes[ci];
         int has_payload = (b->u.cases.payload_slot[ci] >= 0 && o->payload != _PyTRACE_PART_NONE);
@@ -464,7 +564,11 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
         }
         int has_second = (b->u.cases.second_slot[ci] >= 0);
         int has_drain = (b->u.cases.drain_after && !drain_once);
-        need_body[ci] = has_payload || has_second || has_drain;
+        uint8_t fl = (b->succ[ci] >= 0)
+            ? (uint8_t)(cur_dirty & ~m->blocks[b->succ[ci]].wb_mask)
+            : cur_dirty;
+        case_flush[ci] = fl;
+        need_body[ci] = has_payload || has_second || has_drain || (fl != 0);
         case_lbl[ci] = need_body[ci]
             ? _PyJitAsm_Label(&c->a)
             : m->blocks[b->succ[ci]].label;
@@ -489,6 +593,9 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
             }
             if (b->u.cases.drain_after && !drain_once) {
                 _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
+            }
+            if (case_flush[0] != 0) {
+                _PyMethodTarget_FlushPinnedLocals(c, m, case_flush[0]);
             }
         }
         if (b->succ[0] != next_bid) {
@@ -566,6 +673,9 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
         if (b->u.cases.drain_after && !drain_once) {
             _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
         }
+        if (case_flush[ci] != 0) {
+            _PyMethodTarget_FlushPinnedLocals(c, m, case_flush[ci]);
+        }
         int32_t tgt = b->succ[ci];
         if (!(bi == nbodies - 1 && tgt == next_bid)) {
             _PyTraceTarget_Jump(c, m->blocks[tgt].label);
@@ -608,23 +718,88 @@ mj_after_lower_pinned(_PyJitCodegen *c, const MJMethod *m,
     }
 }
 
+typedef struct {
+    MJFlushStub *stubs;
+    uint32_t nstubs;
+    uint32_t stubs_cap;
+    uint8_t *cold_wb_flush;
+    uint32_t cold_wb_cap;
+    uint8_t *divert_wb_flush;
+} MJWbEmit;
+
+static int
+mj_get_flush_stub(_PyJitCodegen *c, _PyJitZone *zone, MJWbEmit *wb,
+                  int tgt_label, uint8_t mask)
+{
+    for (uint32_t i = 0; i < wb->nstubs; i++) {
+        if (wb->stubs[i].tgt_label == tgt_label && wb->stubs[i].mask == mask) {
+            return wb->stubs[i].stub_label;
+        }
+    }
+    if (wb->nstubs == wb->stubs_cap) {
+        uint32_t want = wb->stubs_cap ? wb->stubs_cap * 2 : 16;
+        MJFlushStub *more = _PyJitZone_Grow(
+            zone, wb->stubs,
+            (size_t)wb->stubs_cap * sizeof(MJFlushStub),
+            (size_t)want * sizeof(MJFlushStub));
+        if (more == NULL) {
+            _PyJitAsm_Error(&c->a, "out of memory");
+            return tgt_label;
+        }
+        wb->stubs = more;
+        wb->stubs_cap = want;
+    }
+    int stub_lbl = _PyJitAsm_Label(&c->a);
+    wb->stubs[wb->nstubs++] = (MJFlushStub){
+        .tgt_label = tgt_label,
+        .mask = mask,
+        .stub_label = stub_lbl,
+    };
+    return stub_lbl;
+}
+
+static void
+mj_record_cold_wb_flush(_PyJitCodegen *c, _PyJitZone *zone, MJWbEmit *wb,
+                        int idx, uint8_t mask)
+{
+    if ((uint32_t)idx >= wb->cold_wb_cap) {
+        uint32_t want = wb->cold_wb_cap ? wb->cold_wb_cap * 2 : 64;
+        while (want <= (uint32_t)idx) {
+            want *= 2;
+        }
+        uint8_t *more = _PyJitZone_Grow(zone, wb->cold_wb_flush,
+                                        (size_t)wb->cold_wb_cap, (size_t)want);
+        if (more == NULL) {
+            _PyJitAsm_Error(&c->a, "out of memory");
+            return;
+        }
+        memset(more + wb->cold_wb_cap, 0, (size_t)(want - wb->cold_wb_cap));
+        wb->cold_wb_flush = more;
+        wb->cold_wb_cap = want;
+    }
+    wb->cold_wb_flush[idx] = mask;
+}
+
 static void
 emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
            const BlockAlloc *ballocs, const MJCarry *carries,
            MJTrampolines *tramps, int32_t next_bid, int inline_hot_dispatch,
            uint32_t *body_gate_off, MJSiteEmit *site_emits,
-           ExitAliases *exit_aliases)
+           ExitAliases *exit_aliases, MJWbEmit *wb)
 {
     const BlockAlloc *ba = &ballocs[b->id];
     _PyJitAsm_Bind(&c->a, b->label);
     if (b->has_body_gate && b->py_word >= 0) {
         body_gate_off[b->py_word] = c->a.len;
+        wb->divert_wb_flush[b->py_word] = b->wb_mask;
         _PyMethodTarget_EmitBodyGate(c);
     }
 
     const _PyJitIR *ir = b->ir;
     bind_block_emit(c, ir, ba);
 
+    uint8_t cur_dirty = b->wb_mask;
+    uint8_t exit_dirty[MJ_MAX_BLOCK_GUARDS];
     int first_exit = c->nexits;
     if (ir->nins > 0) {
         int need_facts = 0;
@@ -646,6 +821,14 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
             if (ba->skip != NULL && ba->skip[k]) {
                 continue;
             }
+            if (cur_dirty != 0) {
+                uint8_t fl = mj_op_wb_flush_mask(ir, &ir->ins[k], cur_dirty,
+                                                 b->wb_uncounted_mask);
+                if (fl != 0) {
+                    _PyMethodTarget_FlushPinnedLocals(c, m, fl);
+                    cur_dirty &= ~fl;
+                }
+            }
             if (b->term == MJ_TERM_BRANCH && k == ir->nins - 1 &&
                 b->u.branch.cond == k && c->uses[k] == 1 &&
                 _PyJit_Ops[ir->ins[k].op].lowering == _PyJIT_LOWER_MACHINE &&
@@ -655,12 +838,24 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
             int32_t close_ip = (ir->ins[k].op == _PyJIT_OP_own_Close)
                 ? block_close_ip_word(b, k) : -1;
             int prev_ncolds = c->ncolds;
-            if (!_PyMethodTarget_LowerOp(c, m, (_PyJitRef)k, tramps, close_ip)) {
+            int prev_nexits = c->nexits;
+            if (!_PyMethodTarget_LowerOp(c, m, b, (_PyJitRef)k, tramps,
+                                         close_ip, &cur_dirty)) {
                 _PyJitCodegen_Lower(c, (_PyJitRef)k);
                 mj_after_lower_pinned(c, m, ir, k);
             }
+            uint8_t close_fl = (ir->ins[k].op == _PyJIT_OP_own_Close &&
+                                ir->ins[k].imm == _PyJIT_CLOSE_NODRAIN)
+                ? 0 : cur_dirty;
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
                 c->colds[ci].ip_word = close_ip;
+                mj_record_cold_wb_flush(c, &m->zone, wb, ci, close_fl);
+            }
+            for (int ei = prev_nexits; ei < c->nexits; ei++) {
+                int rel = ei - first_exit;
+                if (rel >= 0 && rel < MJ_MAX_BLOCK_GUARDS) {
+                    exit_dirty[rel] = cur_dirty;
+                }
             }
         }
     }
@@ -673,50 +868,98 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
         uint16_t g = c->exits[e].snap;
         assert(g < b->nguards);
         int32_t tgt_bid = b->guard_targets[g];
-        record_exit_alias(c, &m->zone, exit_aliases, e, m->blocks[tgt_bid].label);
+        int rel = e - first_exit;
+        uint8_t ed = (rel >= 0 && rel < MJ_MAX_BLOCK_GUARDS) ? exit_dirty[rel] : cur_dirty;
+        uint8_t fl = (uint8_t)(ed & ~m->blocks[tgt_bid].wb_mask);
+        int tgt_lbl = (fl != 0)
+            ? mj_get_flush_stub(c, &m->zone, wb, m->blocks[tgt_bid].label, fl)
+            : m->blocks[tgt_bid].label;
+        record_exit_alias(c, &m->zone, exit_aliases, e, tgt_lbl);
     }
     if (c->a.failed) {
         return;
     }
 
     switch (b->term) {
-        case MJ_TERM_JUMP:
+        case MJ_TERM_JUMP: {
             emit_carry_moves(c, m, ballocs, (int32_t)b->id, b->succ[0], carries);
+            uint8_t fl = (uint8_t)(cur_dirty & ~m->blocks[b->succ[0]].wb_mask);
+            if (fl != 0) {
+                _PyMethodTarget_FlushPinnedLocals(c, m, fl);
+            }
             if (b->succ[0] != next_bid) {
                 _PyTraceTarget_Jump(c, m->blocks[b->succ[0]].label);
             }
             break;
+        }
         case MJ_TERM_BRANCH: {
             int32_t t_bid = b->succ[0];
             int32_t f_bid = b->succ[1];
+            uint8_t fl_t = (uint8_t)(cur_dirty & ~m->blocks[t_bid].wb_mask);
+            uint8_t fl_f = (uint8_t)(cur_dirty & ~m->blocks[f_bid].wb_mask);
             if (t_bid == f_bid) {
                 c->fused_value = _PyJIT_NO_REF;
                 c->fuse_want = _PyJIT_NO_REF;
+                if (fl_t != 0) {
+                    _PyMethodTarget_FlushPinnedLocals(c, m, fl_t);
+                }
                 if (t_bid != next_bid) {
                     _PyTraceTarget_Jump(c, m->blocks[t_bid].label);
                 }
             }
             else if (f_bid == next_bid) {
-                _PyTraceTarget_BranchCond(c, b->u.branch.cond, m->blocks[t_bid].label, 1);
+                int t_lbl = (fl_t != 0)
+                    ? mj_get_flush_stub(c, &m->zone, wb, m->blocks[t_bid].label, fl_t)
+                    : m->blocks[t_bid].label;
+                _PyTraceTarget_BranchCond(c, b->u.branch.cond, t_lbl, 1);
                 emit_carry_moves(c, m, ballocs, (int32_t)b->id, f_bid, carries);
+                if (fl_f != 0) {
+                    _PyMethodTarget_FlushPinnedLocals(c, m, fl_f);
+                }
             }
             else if (t_bid == next_bid) {
-                _PyTraceTarget_BranchCond(c, b->u.branch.cond, m->blocks[f_bid].label, 0);
+                int f_lbl = (fl_f != 0)
+                    ? mj_get_flush_stub(c, &m->zone, wb, m->blocks[f_bid].label, fl_f)
+                    : m->blocks[f_bid].label;
+                _PyTraceTarget_BranchCond(c, b->u.branch.cond, f_lbl, 0);
                 emit_carry_moves(c, m, ballocs, (int32_t)b->id, t_bid, carries);
+                if (fl_t != 0) {
+                    _PyMethodTarget_FlushPinnedLocals(c, m, fl_t);
+                }
             }
             else {
-                _PyTraceTarget_BranchCond(c, b->u.branch.cond, m->blocks[t_bid].label, 1);
+                int t_lbl = (fl_t != 0)
+                    ? mj_get_flush_stub(c, &m->zone, wb, m->blocks[t_bid].label, fl_t)
+                    : m->blocks[t_bid].label;
+                _PyTraceTarget_BranchCond(c, b->u.branch.cond, t_lbl, 1);
                 emit_carry_moves(c, m, ballocs, (int32_t)b->id, f_bid, carries);
+                if (fl_f != 0) {
+                    _PyMethodTarget_FlushPinnedLocals(c, m, fl_f);
+                }
                 _PyTraceTarget_Jump(c, m->blocks[f_bid].label);
             }
             break;
         }
-        case MJ_TERM_CASES:
-            emit_cases_terminator(c, m, b, ballocs, carries, tramps, next_bid);
+        case MJ_TERM_CASES: {
+            uint8_t fl_call = mj_cases_wb_flush_mask(b, cur_dirty, b->wb_uncounted_mask);
+            if (fl_call != 0) {
+                _PyMethodTarget_FlushPinnedLocals(c, m, fl_call);
+                cur_dirty &= ~fl_call;
+            }
+            emit_cases_terminator(c, m, b, ballocs, carries, tramps, next_bid, cur_dirty);
+            break;
+        }
+        case MJ_TERM_JUMP_WARM:
+            _PyMethodTarget_EmitTerminator(c, m, b, tramps, next_bid,
+                                           inline_hot_dispatch, site_emits, cur_dirty);
             break;
         default:
+            if (cur_dirty != 0) {
+                _PyMethodTarget_FlushPinnedLocals(c, m, cur_dirty);
+                cur_dirty = 0;
+            }
             _PyMethodTarget_EmitTerminator(c, m, b, tramps, next_bid,
-                                           inline_hot_dispatch, site_emits);
+                                           inline_hot_dispatch, site_emits, 0);
             break;
     }
 }
@@ -1112,6 +1355,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
             m->blocks[bi].is_cold = 1;
         }
     }
+    _PyMethodJit_AnnotateLoops(m);
     m->reachable = reachable;
 
     memset(placed, 0, (size_t)nb);
@@ -1620,14 +1864,16 @@ typedef struct {
     uint32_t loop_loads[64];
     uint32_t loop_stores[64];
     uint32_t hot_clobbers;
+    uint32_t raw_clobbers;
     uint32_t loop_clobbers;
 } MJPinScan;
 
 static void
-mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b, int is_lp)
+mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b)
 {
     const _PyJitIR *ir = b->ir;
-    uint32_t wt = is_lp ? 4u : 1u;
+    int is_lp = b->loop_depth > 0;
+    uint32_t wt = (b->loop_depth == 0) ? 1u : (b->loop_depth == 1 ? 4u : 10u);
     int is_cold_retire = (b->is_cold && b->term == MJ_TERM_CASES &&
                           b->u.cases.call_op == _PyJIT_OP_own_RetireFixed);
     int seen_depart = 0;
@@ -1686,6 +1932,7 @@ mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b, int is_lp)
         if (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
             mj_call_may_write_slots(ins->op)) {
             ps->hot_clobbers += wt;
+            ps->raw_clobbers++;
             ps->loop_clobbers += (uint32_t)is_lp;
         }
     }
@@ -1694,6 +1941,7 @@ mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b, int is_lp)
              mj_call_may_write_slots(b->u.cases.call_op)) ||
             b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
             ps->hot_clobbers += wt;
+            ps->raw_clobbers++;
             ps->loop_clobbers += (uint32_t)is_lp;
         }
         for (int s = 0; s < ps->nlocals; s++) {
@@ -1742,39 +1990,11 @@ mj_select_pinned_locals(MJEmitCtx *ec)
     }
     ps.ro_mask = mj_compute_readonly_params(m, nparams);
 
-    /* Identify hot blocks inside compact natural loops (targets of short
-     * back-edges in ec->order) so tight-loop local loads are weighted. */
-    uint8_t *in_loop = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks);
-    uint32_t *order_pos = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks * sizeof(uint32_t));
-    if (in_loop != NULL && order_pos != NULL) {
-        memset(in_loop, 0, (size_t)m->nblocks);
-        for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-            order_pos[bi] = UINT32_MAX;
-        }
-        for (uint32_t oi = 0; oi < ec->nhot; oi++) {
-            order_pos[ec->order[oi]] = oi;
-        }
-        for (uint32_t oi = 0; oi < ec->nhot; oi++) {
-            uint32_t bi = ec->order[oi];
-            int32_t succs[MJ_MAX_CASES];
-            int ns = 0;
-            _PyMethodJit_BlockSuccs(&m->blocks[bi], succs, &ns);
-            for (int i = 0; i < ns; i++) {
-                uint32_t s = (uint32_t)succs[i];
-                if (order_pos[s] <= oi && oi - order_pos[s] <= 24u) {
-                    for (uint32_t lo = order_pos[s]; lo <= oi; lo++) {
-                        in_loop[ec->order[lo]] = 1;
-                    }
-                }
-            }
-        }
-    }
-
     for (uint32_t bi = 0; bi < m->nblocks && ps.candidate != 0; bi++) {
         if (!ec->reachable[bi]) {
             continue;
         }
-        mj_scan_pinned_block(&ps, &m->blocks[bi], in_loop != NULL && in_loop[bi]);
+        mj_scan_pinned_block(&ps, &m->blocks[bi]);
     }
 
     uint64_t picked = 0;
@@ -1793,26 +2013,36 @@ mj_select_pinned_locals(MJEmitCtx *ec)
             int is_ro = (ps.ro_mask & bit) != 0;
             if (is_ro) {
                 uint32_t min_raw = (p == 2) ? 4u : 3u;
-                uint32_t min_blks = ps.loop_loads[s] >= 2u ? 1u : 2u;
-                uint32_t clob_cost = (p == 2) ? (ps.hot_clobbers * 2u + 4u)
-                                              : (ps.hot_clobbers + 1u);
-                if (ps.raw_loads[s] < min_raw || ps.hot_blocks[s] < min_blks ||
-                    ps.hot_loads[s] <= clob_cost) {
+                uint32_t min_blks = ps.loop_loads[s] >= 1u ? 1u : 2u;
+                uint32_t clob_cost = (p == 2)
+                    ? (ps.hot_clobbers * 2u + 4u)
+                    : (ps.hot_clobbers + 1u);
+                if (ps.raw_loads[s] < min_raw &&
+                    (ps.loop_loads[s] < 2u || ps.raw_clobbers > 4u)) {
+                    continue;
+                }
+                if (ps.hot_blocks[s] < min_blks || ps.hot_loads[s] <= clob_cost) {
                     continue;
                 }
             }
             else {
-                /* Mutable pinning is restricted to hot loop locals with clear
-                 * read-over-write reuse so write-through + reloads stay net win. */
-                uint32_t min_ll = (p == 2) ? 3u : 2u;
-                uint32_t margin = (p == 2) ? 4u : 2u;
-                if (ps.loop_loads[s] < min_ll ||
-                    (ps.loop_loads[s] <= ps.loop_stores[s] && ps.loop_clobbers > 0) ||
-                    ps.hot_loads[s] <= ps.hot_stores[s] + ps.hot_clobbers * 2u + margin) {
+                /* Mutable pinning uses write-back inside natural loops without
+                 * in-loop flushes; require loop usage to clearly beat both
+                 * loop-weighted and raw outer reload costs. */
+                uint32_t loop_ops = ps.loop_loads[s] + ps.loop_stores[s];
+                uint32_t benefit = ps.hot_loads[s] * 2u +
+                    (ps.loop_clobbers == 0 ? ps.hot_stores[s] : 0u);
+                uint32_t clob_cost = (p == 2)
+                    ? (ps.hot_clobbers * 2u + ps.raw_clobbers + 6u)
+                    : (ps.hot_clobbers * 2u + ps.raw_clobbers + 2u);
+                if (loop_ops < 2u || ps.loop_loads[s] < 1u ||
+                    benefit <= clob_cost) {
                     continue;
                 }
             }
-            uint32_t score = ps.hot_loads[s] * 2u - ps.hot_stores[s] + (uint32_t)is_ro;
+            uint32_t score = is_ro
+                ? (ps.hot_loads[s] * 2u + 1u)
+                : (ps.hot_loads[s] * 2u + ps.hot_stores[s]);
             if (score > best_score) {
                 best = s;
                 best_score = score;
@@ -1826,6 +2056,90 @@ mj_select_pinned_locals(MJEmitCtx *ec)
         m->pinned_reg[m->npinned_locals] = (uint8_t)reg;
         m->pinned_is_mut[m->npinned_locals] = !(ps.ro_mask & (1ULL << best));
         m->npinned_locals++;
+    }
+
+    /* Enable write-back mode on natural loops where a mutable pinned local is
+     * stored and does not require in-loop flushes (uncounted across the loop or
+     * loop has no allocating/frame-reading calls). */
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        m->blocks[bi].wb_mask = 0;
+        m->blocks[bi].wb_uncounted_mask = 0;
+    }
+    if (m->npinned_locals == 0) {
+        return;
+    }
+    uint8_t loop_wb[64] = {0};
+    uint8_t loop_unc[64];
+    uint8_t loop_flush[64] = {0};
+    memset(loop_unc, 0xFF, sizeof(loop_unc));
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        if (!ec->reachable[bi] || m->blocks[bi].is_cold) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        if (b->loop_depth == 0 || b->loop_id < 0 || b->loop_id >= 64) {
+            continue;
+        }
+        int lid = b->loop_id;
+        for (int p = 0; p < m->npinned_locals; p++) {
+            if (!m->pinned_is_mut[p]) {
+                continue;
+            }
+            if (!(b->always_uncounted_slots & (1ULL << m->pinned_slot[p]))) {
+                loop_unc[lid] &= (uint8_t)~(1u << p);
+            }
+        }
+        const _PyJitIR *ir = b->ir;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            int wslot = -1;
+            if (mj_is_cur_frame_slot_store(ir, &ir->ins[k], &wslot)) {
+                for (int p = 0; p < m->npinned_locals; p++) {
+                    if (m->pinned_is_mut[p] && wslot == m->pinned_slot[p]) {
+                        loop_wb[lid] |= (uint8_t)(1u << p);
+                    }
+                }
+            }
+        }
+    }
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        if (!ec->reachable[bi] || m->blocks[bi].is_cold) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        if (b->loop_depth == 0 || b->loop_id < 0 || b->loop_id >= 64) {
+            continue;
+        }
+        int lid = b->loop_id;
+        uint8_t cand = loop_wb[lid];
+        if (cand == 0) {
+            continue;
+        }
+        uint8_t unc = (uint8_t)(cand & loop_unc[lid]);
+        const _PyJitIR *ir = b->ir;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            loop_flush[lid] |= mj_op_wb_flush_mask(ir, &ir->ins[k], cand, unc);
+        }
+        if (b->term == MJ_TERM_CASES) {
+            loop_flush[lid] |= mj_cases_wb_flush_mask(b, cand, unc);
+        }
+        else if (b->term == MJ_TERM_EXIT_DISPATCH ||
+                 b->term == MJ_TERM_SPEND_ARGS ||
+                 b->term == MJ_TERM_ALLOC_INIT) {
+            loop_flush[lid] |= cand;
+        }
+    }
+    for (int lid = 0; lid < 64; lid++) {
+        loop_wb[lid] &= (uint8_t)~loop_flush[lid];
+    }
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        if (!ec->reachable[bi] || m->blocks[bi].is_cold) {
+            continue;
+        }
+        MJBlock *b = &m->blocks[bi];
+        if (b->loop_depth > 0 && b->loop_id >= 0 && b->loop_id < 64) {
+            b->wb_mask = loop_wb[b->loop_id];
+            b->wb_uncounted_mask = (uint8_t)(loop_wb[b->loop_id] & loop_unc[b->loop_id]);
+        }
     }
 }
 
@@ -2184,12 +2498,17 @@ mj_emit_code_streams(MJEmitCtx *ec)
         ? _PyJitZone_Alloc(&m->zone, (size_t)m->nsites * sizeof(MJSiteEmit))
         : NULL;
     uint8_t *hot_entry = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
+    MJWbEmit wb = {
+        .divert_wb_flush = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords),
+    };
     if (exit_aliases.items == NULL || ec->body_gate_off == NULL ||
         ec->divert_stub_off == NULL || ec->gate_word == NULL ||
         ec->entry_off == NULL || hot_entry == NULL ||
+        wb.divert_wb_flush == NULL ||
         (m->nsites && ec->site_emits == NULL)) {
         return -1;
     }
+    memset(wb.divert_wb_flush, 0, (size_t)m->nwords);
     for (int i = 0; i < exit_aliases.cap; i++) {
         exit_aliases.items[i] = -1;
     }
@@ -2245,7 +2564,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
         int32_t next_bid = (oi + 1 < ec->nhot) ? (int32_t)ec->order[oi + 1] : -1;
         emit_block(c, m, &m->blocks[bi], ec->ballocs, ec->carries, &tramps, next_bid,
                    inline_hot_dispatch, ec->body_gate_off, ec->site_emits,
-                   &exit_aliases);
+                   &exit_aliases, &wb);
     }
 
     /* 2b. Hot shared dispatch trampoline (when !inline_hot_dispatch and used) */
@@ -2296,13 +2615,20 @@ mj_emit_code_streams(MJEmitCtx *ec)
         uint32_t bi = ec->order[oi];
         int32_t next_bid = (oi + 1 < ec->norder) ? (int32_t)ec->order[oi + 1] : -1;
         emit_block(c, m, &m->blocks[bi], ec->ballocs, ec->carries, &tramps, next_bid,
-                   0, ec->body_gate_off, ec->site_emits, &exit_aliases);
+                   0, ec->body_gate_off, ec->site_emits, &exit_aliases, &wb);
     }
 
     /* 4. Deferred cold closes */
     bind_block_emit(c, NULL, NULL);
     if (!c->a.failed && c->ncolds > 0) {
-        _PyMethodTarget_EmitColdCloses(c, m);
+        _PyMethodTarget_EmitColdCloses(c, m, wb.cold_wb_flush);
+    }
+
+    /* 4b. Cold write-back flush stubs for loop-exiting guards and branches */
+    for (uint32_t fi = 0; fi < wb.nstubs && !c->a.failed; fi++) {
+        _PyJitAsm_Bind(&c->a, wb.stubs[fi].stub_label);
+        _PyMethodTarget_FlushPinnedLocals(c, m, wb.stubs[fi].mask);
+        _PyTraceTarget_Jump(c, wb.stubs[fi].tgt_label);
     }
 
     /* 5. Per-word cold divert stubs and merged-word gate propagation */
@@ -2310,7 +2636,8 @@ mj_emit_code_streams(MJEmitCtx *ec)
         if (ec->body_gate_off[w] == UINT32_MAX) {
             continue;
         }
-        ec->divert_stub_off[w] = _PyMethodTarget_EmitDivertStub(c, w, &tramps);
+        ec->divert_stub_off[w] = _PyMethodTarget_EmitDivertStub(
+            c, m, w, &tramps, wb.divert_wb_flush[w]);
         ec->gate_word[w] = w;
     }
     for (uint32_t w = 0; w < m->nwords && !c->a.failed; w++) {

@@ -115,6 +115,33 @@ _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c, const MJMethod *m)
 }
 
 void
+_PyMethodTarget_FlushPinnedLocals(_PyJitCodegen *c, const MJMethod *m,
+                                  uint8_t mask)
+{
+    for (int i = 0; i < m->npinned_locals; i++) {
+        if (!(mask & (1u << i))) {
+            continue;
+        }
+        int32_t disp = (int32_t)offsetof(_PyInterpreterFrame, slots) +
+                       8 * (int32_t)m->pinned_slot[i];
+        x64_store(&c->a, m->pinned_reg[i], MJ_PIN_FRAME, NO_INDEX, 1, disp, 8);
+    }
+}
+
+void
+_PyMethodTarget_LoadPinnedToLoc(_PyJitCodegen *c, const MJMethod *m,
+                                int pin_idx, _PyJitLoc dst_loc)
+{
+    assert(pin_idx >= 0 && pin_idx < m->npinned_locals);
+    if (dst_loc.where == _PyJIT_LOC_NONE) {
+        return;
+    }
+    _PyTraceTarget_Move(c, dst_loc,
+                        _PyJitLoc_Reg(_PyTRACE_GPR, m->pinned_reg[pin_idx]),
+                        _PyTRACE_GPR);
+}
+
+void
 _PyMethodTarget_SyncPinnedStore(_PyJitCodegen *c, const MJMethod *m,
                                 int pin_idx, _PyJitLoc val_loc)
 {
@@ -304,10 +331,34 @@ emit_ref_debug_close_ip(_PyJitCodegen *c, const MJMethod *m, int32_t publish_wor
 }
 
 int
-_PyMethodTarget_LowerOp(_PyJitCodegen *c, const MJMethod *m, _PyJitRef k,
-                        MJTrampolines *tramps, int32_t close_ip_word)
+_PyMethodTarget_LowerOp(_PyJitCodegen *c, const MJMethod *m,
+                        const MJBlock *b, _PyJitRef k,
+                        MJTrampolines *tramps, int32_t close_ip_word,
+                        uint8_t *cur_dirty)
 {
     const _PyJitIns *ins = &c->ir->ins[k];
+    if (m->npinned_locals > 0) {
+        int slot = -1;
+        if (mj_is_cur_frame_slot_load(c->ir, ins, &slot)) {
+            for (int p = 0; p < m->npinned_locals; p++) {
+                if (slot == m->pinned_slot[p]) {
+                    _PyMethodTarget_LoadPinnedToLoc(c, m, p, c->cur[k]);
+                    _PyJitCodegen_Define(c, k);
+                    return 1;
+                }
+            }
+        }
+        else if (b->wb_mask != 0 && mj_is_cur_frame_slot_store(c->ir, ins, &slot)) {
+            for (int p = 0; p < m->npinned_locals; p++) {
+                if (slot == m->pinned_slot[p] && (b->wb_mask & (1u << p))) {
+                    _PyJitRef vr = _PyJitIR_Operands(c->ir, ins)[1];
+                    _PyMethodTarget_SyncPinnedStore(c, m, p, c->cur[vr]);
+                    *cur_dirty |= (uint8_t)(1u << p);
+                    return 1;
+                }
+            }
+        }
+    }
     if (ins->op == _PyJIT_OP_own_Close) {
         emit_ref_debug_close_ip(c, m, close_ip_word);
         return 0;
@@ -489,7 +540,8 @@ emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
 }
 
 void
-_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m)
+_PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
+                               const uint8_t *cold_wb_flush)
 {
     if (c->ncolds == 0) {
         return;
@@ -508,6 +560,9 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m)
             int32_t pw = cc->ip_word;
             assert(cc->exit < 0);
             _PyJitAsm_Bind(&c->a, cc->label);
+            if (!cc->nodrain && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
+                _PyMethodTarget_FlushPinnedLocals(c, m, cold_wb_flush[i]);
+            }
             if (cc->reg != R10) {
                 x64_mov_rr(&c->a, R10, cc->reg);
             }
@@ -515,7 +570,9 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m)
                 mov_word_idx(&c->a, R11, (uint32_t)pw);
             }
             x64_call_abs(&c->a, global_fn[cc->nodrain != 0][pw >= 0]);
-            _PyMethodTarget_ReloadPinnedLocals(c, m);
+            if (!cc->nodrain) {
+                _PyMethodTarget_ReloadPinnedLocals(c, m);
+            }
             x64_jmp(&c->a, cc->back);
         }
         return;
@@ -548,6 +605,9 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m)
         }
         assert(cc->exit < 0);
         _PyJitAsm_Bind(&c->a, cc->label);
+        if (!cc->nodrain && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
+            _PyMethodTarget_FlushPinnedLocals(c, m, cold_wb_flush[i]);
+        }
         if (cc->reg != R10) {
             x64_mov_rr(&c->a, R10, cc->reg);
         }
@@ -555,7 +615,9 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m)
             mov_word_idx(&c->a, R11, (uint32_t)pw);
         }
         x64_call_rel32_label(&c->a, *target_lbl);
-        _PyMethodTarget_ReloadPinnedLocals(c, m);
+        if (!cc->nodrain) {
+            _PyMethodTarget_ReloadPinnedLocals(c, m);
+        }
         x64_jmp(&c->a, cc->back);
     }
     if (shared_drain >= 0 && !c->a.failed) {
@@ -778,7 +840,7 @@ void
 _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                const MJBlock *b, MJTrampolines *tramps,
                                int32_t next_bid, int inline_hot_dispatch,
-                               MJSiteEmit *site_emits)
+                               MJSiteEmit *site_emits, uint8_t cur_dirty)
 {
     switch (b->term) {
         case MJ_TERM_JUMP_WARM: {
@@ -786,6 +848,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             se->word = b->u.jump_warm.word;
             se->target = b->u.jump_warm.target;
             se->target_bid = b->succ[0];
+            se->wb_flush = cur_dirty;
             se->poll_lbl = _PyJitAsm_Label(&c->a);
             se->hot_lbl = _PyJitAsm_Label(&c->a);
             /* 1. Poll check directly on pinned tstate */
@@ -805,6 +868,10 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             x64_dec_mem32(&c->a, R11, 0);
             x64_jcc(&c->a, CC_E, se->hot_lbl);
             /* 4. Loop backedge jump */
+            uint8_t fl_back = (uint8_t)(cur_dirty & ~m->blocks[b->succ[0]].wb_mask);
+            if (fl_back != 0) {
+                _PyMethodTarget_FlushPinnedLocals(c, m, fl_back);
+            }
             if (b->succ[0] != next_bid) {
                 x64_jmp(&c->a, m->blocks[b->succ[0]].label);
             }
@@ -1041,10 +1108,14 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
 /* ---- Divert stubs, OSR site stubs, trampolines, external entries ------- */
 
 uint32_t
-_PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, uint32_t word,
-                               MJTrampolines *tramps)
+_PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, const MJMethod *m,
+                               uint32_t word, MJTrampolines *tramps,
+                               uint8_t wb_flush)
 {
     uint32_t off = c->a.len;
+    if (wb_flush != 0) {
+        _PyMethodTarget_FlushPinnedLocals(c, m, wb_flush);
+    }
     mov_word_idx(&c->a, R10, word);
     tramps->used |= MJ_TRAMP_DIVERTED;
     x64_jmp(&c->a, tramps->tramp_diverted);
@@ -1058,6 +1129,9 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
 {
     /* Poll slow path: run Jump.Warm in evaluator */
     _PyJitAsm_Bind(&c->a, se->poll_lbl);
+    if (se->wb_flush != 0) {
+        _PyMethodTarget_FlushPinnedLocals(c, m, se->wb_flush);
+    }
     mov_word_idx(&c->a, R10, se->word);
     tramps->used |= MJ_TRAMP_INTERPRET;
     x64_jmp(&c->a, tramps->tramp_interpret);
@@ -1081,6 +1155,9 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
                                    &TRACE_HOT_SIG, args, NULL, &layout);
         x64_test_r_width(&c->a, RAX, 4);
         x64_jcc(&c->a, CC_E, m->blocks[se->target_bid].label);
+        if (se->wb_flush != 0) {
+            _PyMethodTarget_FlushPinnedLocals(c, m, se->wb_flush);
+        }
         int enter_lbl = _PyJitAsm_Label(&c->a);
         x64_cmp_r_imm(&c->a, RAX, 4, _PyTRACE_ENTER);
         x64_jcc(&c->a, CC_E, enter_lbl);
@@ -1104,6 +1181,9 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
         emit_mj_epilogue_cfi_restore(c);
     }
     else {
+        if (se->wb_flush != 0) {
+            _PyMethodTarget_FlushPinnedLocals(c, m, se->wb_flush);
+        }
         mov_word_idx(&c->a, R10, se->target);
         x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)m->unit->sites[site_idx].slot);
         tramps->used |= MJ_TRAMP_TRACE_HOT;
@@ -1111,6 +1191,9 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
     }
     /* OSR trampoline: pop method-JIT frame and jump via patchable rel32 */
     se->tramp_off = c->a.len;
+    if (se->wb_flush != 0) {
+        _PyMethodTarget_FlushPinnedLocals(c, m, se->wb_flush);
+    }
     x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
     x64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
     x64_mov_imm(&c->a, TAIL_ARG(2), (int64_t)(uintptr_t)&m->words[se->target]);

@@ -98,10 +98,9 @@ static inline int
 mj_call_may_write_slots(uint16_t op)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+    if (info->reentry >= _PyJIT_REENTRY_PYTHON ||
         info->binds_args || info->dead_frame ||
         (info->effects & (_PyJIT_EFFECT_runs_python |
-                          _PyJIT_EFFECT_releases |
                           _PyJIT_EFFECT_polls |
                           _PyJIT_EFFECT_switches_frame)) != 0) {
         return 1;
@@ -212,6 +211,11 @@ typedef struct {
     uint8_t is_cold;
     uint8_t has_body_gate;
     uint8_t no_ext_entry;
+    uint8_t loop_depth;
+    int16_t loop_id;
+    uint8_t wb_mask;
+    uint8_t wb_uncounted_mask;
+    uint64_t always_uncounted_slots;
 
     /* Block-local linear SSA IR (allocated in MJMethod.zone) */
     _PyJitIR *ir;
@@ -635,6 +639,7 @@ extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
                                              uint32_t *bfs_q);
 extern void _PyMethodJit_ThreadAndDedupCFG(MJMethod *m);
 extern int _PyMethodJit_OptimizeCFG(MJMethod *m);
+extern void _PyMethodJit_AnnotateLoops(MJMethod *m);
 extern void _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone,
                                              const _PyJitIR *ir,
                                              uint8_t **skip_ptr);
@@ -681,12 +686,19 @@ typedef struct {
     uint32_t word;
     uint32_t target;
     int32_t target_bid;
+    uint8_t wb_flush;
 } MJSiteEmit;
 
 extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);
 extern int _PyMethodTarget_PinLocalReg(int pin_idx);
 extern void _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c,
                                                const MJMethod *m);
+extern void _PyMethodTarget_FlushPinnedLocals(_PyJitCodegen *c,
+                                              const MJMethod *m,
+                                              uint8_t mask);
+extern void _PyMethodTarget_LoadPinnedToLoc(_PyJitCodegen *c,
+                                            const MJMethod *m,
+                                            int pin_idx, _PyJitLoc dst_loc);
 extern void _PyMethodTarget_SyncPinnedStore(_PyJitCodegen *c,
                                             const MJMethod *m,
                                             int pin_idx, _PyJitLoc val_loc);
@@ -705,21 +717,26 @@ extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
                                          _PyJitLoc src, int cls, int width,
                                          int is_signed, int deref);
 extern int _PyMethodTarget_LowerOp(_PyJitCodegen *c, const MJMethod *m,
-                                   _PyJitRef k, MJTrampolines *tramps,
-                                   int32_t close_ip_word);
+                                   const MJBlock *b, _PyJitRef k,
+                                   MJTrampolines *tramps,
+                                   int32_t close_ip_word,
+                                   uint8_t *cur_dirty);
 extern void _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c,
                                            MJTrampolines *tramps,
                                            int preserve_ret);
 extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                                            const MJBlock *b, MJTrampolines *tramps,
                                            int32_t next_bid, int inline_hot_dispatch,
-                                           MJSiteEmit *site_emits);
+                                           MJSiteEmit *site_emits,
+                                           uint8_t cur_dirty);
 extern void _PyMethodTarget_FiniSharedDealloc(void);
-extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m);
+extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
+                                           const uint8_t *cold_wb_flush);
 extern void _PyMethodTarget_EmitDispatchTrampoline(_PyJitCodegen *c,
                                                    const MJTrampolines *tramps);
-extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, uint32_t word,
-                                               MJTrampolines *tramps);
+extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, const MJMethod *m,
+                                               uint32_t word, MJTrampolines *tramps,
+                                               uint8_t wb_flush);
 extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
                                              uint32_t site_idx, MJSiteEmit *se,
                                              MJTrampolines *tramps);

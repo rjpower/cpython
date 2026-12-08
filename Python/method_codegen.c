@@ -2559,26 +2559,19 @@ mj_emit_code_streams(MJEmitCtx *ec)
         shared_prologue_emitted = 1;
     }
 
-    /* 2. Hot blocks */
-    for (uint32_t oi = 0; oi < ec->nhot && !c->a.failed; oi++) {
-        uint32_t bi = ec->order[oi];
-        int32_t next_bid = (oi + 1 < ec->nhot) ? (int32_t)ec->order[oi + 1] : -1;
-        emit_block(c, m, &m->blocks[bi], ec->ballocs, ec->carries, &tramps, next_bid,
-                   inline_hot_dispatch, ec->body_gate_off, ec->site_emits,
-                   &exit_aliases, &wb);
+    /* 1b. Precompute hot external resume entries (post-call, post-yield/send,
+     * Resume, post-unlowered, and OSR loop-exit leaders) so returning from
+     * Python calls or resuming generators stays on hot pages.  When a hot
+     * resume block is not fallen into by the preceding hot block in layout
+     * order and inline_rest_prologues holds, emit its external entry directly
+     * ahead of the block so returns fall straight through without a jump. */
+    int32_t *block_hot_word = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
+    if (block_hot_word == NULL) {
+        return -1;
     }
-
-    /* 2b. Hot shared dispatch trampoline (when !inline_hot_dispatch and used) */
-    bind_block_emit(c, NULL, NULL);
-    int hot_dispatched = 0;
-    if (!c->a.failed && !inline_hot_dispatch && (tramps.used & MJ_TRAMP_DISPATCH)) {
-        _PyMethodTarget_EmitDispatchTrampoline(c, &tramps);
-        hot_dispatched = 1;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        block_hot_word[bi] = -1;
     }
-
-    /* 2c. Hot external resume entries (post-call, post-yield/send, Resume,
-     * post-unlowered, and OSR loop-exit leaders) so returning from Python calls
-     * or resuming generators stays on hot pages. */
     int has_hot_entries = 0;
     int prev_resumes_next = 0;
     for (uint32_t w = 0; w < m->nwords; w++) {
@@ -2593,9 +2586,49 @@ mj_emit_code_streams(MJEmitCtx *ec)
             if (ext_resume || (m->nsites > 0 && m->winfo[w].is_leader)) {
                 hot_entry[w] = 1;
                 has_hot_entries = 1;
+                int h = m->winfo[w].handler;
+                if (ext_resume && block_hot_word[eb] < 0 &&
+                    m->blocks[eb].term != MJ_TERM_GEN_SUSPEND &&
+                    h != ROP_HANDLER_Resume_Poll &&
+                    h != ROP_HANDLER_Resume_Warm) {
+                    block_hot_word[eb] = (int32_t)w;
+                }
             }
         }
     }
+
+    /* 2. Hot blocks */
+    for (uint32_t oi = 0; oi < ec->nhot && !c->a.failed; oi++) {
+        uint32_t bi = ec->order[oi];
+        if (oi > 0 && inline_rest_prologues && block_hot_word[bi] >= 0) {
+            const MJBlock *prev = &m->blocks[ec->order[oi - 1]];
+            int prev_falls_to_bi =
+                prev->succ[0] == (int32_t)bi ||
+                prev->succ[1] == (int32_t)bi ||
+                (prev->term == MJ_TERM_CASES && prev->u.cases.ncases > 2 &&
+                 prev->succ[2] == (int32_t)bi);
+            if (!prev_falls_to_bi) {
+                uint32_t hw = (uint32_t)block_hot_word[bi];
+                bind_block_emit(c, NULL, NULL);
+                ec->entry_off[hw] = _PyMethodTarget_EmitW0InlineEntry(
+                    c, m, needs_prologue ? 2 : 0);
+            }
+        }
+        int32_t next_bid = (oi + 1 < ec->nhot) ? (int32_t)ec->order[oi + 1] : -1;
+        emit_block(c, m, &m->blocks[bi], ec->ballocs, ec->carries, &tramps, next_bid,
+                   inline_hot_dispatch, ec->body_gate_off, ec->site_emits,
+                   &exit_aliases, &wb);
+    }
+
+    /* 2b. Hot shared dispatch trampoline (when !inline_hot_dispatch and used) */
+    bind_block_emit(c, NULL, NULL);
+    int hot_dispatched = 0;
+    if (!c->a.failed && !inline_hot_dispatch && (tramps.used & MJ_TRAMP_DISPATCH)) {
+        _PyMethodTarget_EmitDispatchTrampoline(c, &tramps);
+        hot_dispatched = 1;
+    }
+
+    /* 2c. Remaining hot external resume entries not inlined in section 2. */
     if (!c->a.failed && has_hot_entries) {
         _PyMethodTarget_EmitExternalEntries(c, m, &tramps, needs_prologue,
                                             w0_inline, inline_rest_prologues,

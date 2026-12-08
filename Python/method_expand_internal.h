@@ -182,6 +182,58 @@ op_splits_push_head(uint16_t op)
 #endif
 }
 
+/* Inline _PyThreadState_PushFrameUncheckedFrom(tstate, nslots, skip_slots)
+ * when frame.Space has already verified headroom and nslots is small. */
+static inline _PyJitRef
+be_emit_inline_frame_allocate(MJBlockEmit *be, _PyJitRef tstate,
+                              int nslots, int skip_slots)
+{
+    static_assert(offsetof(_PyInterpreterFrame, slots) == 64,
+                  "inline frame.Allocate assumes 64-byte frame header");
+    static_assert(sizeof(PyValue) == 8,
+                  "inline frame.Allocate assumes 8-byte PyValue");
+    _PyJitRef child = _PyMethodJit_BeLoadAtOff(
+        be, tstate, (int64_t)offsetof(PyThreadState, datastack_top),
+        _PyJIT_REP_PTR);
+    int64_t bytes = (int64_t)offsetof(_PyInterpreterFrame, slots) +
+                    (int64_t)nslots * (int64_t)sizeof(PyValue);
+    _PyJitRef next_top = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, child,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, bytes));
+    _PyMethodJit_BeInitField(be, tstate, _PyJIT_FIELD_Thread_datastack_top,
+                             -1, next_top);
+    if (skip_slots < nslots) {
+        _PyJitRef zword = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
+        for (int s = skip_slots; s < nslots; s++) {
+            int64_t off = (int64_t)offsetof(_PyInterpreterFrame, slots) +
+                          (int64_t)s * (int64_t)sizeof(PyValue);
+            _PyMethodJit_BeStoreAtOff(be, child, off, zword);
+        }
+    }
+    return child;
+}
+
+static inline int
+mj_baked_callee_scalar(const _PyFbCallee *ce, uint16_t field, int64_t *out)
+{
+    switch (field) {
+        case _PyJIT_FIELD_Callee_nslots:
+            *out = (int64_t)ce->nslots;
+            return 1;
+        case _PyJIT_FIELD_Callee_first:
+            *out = (int64_t)ce->first;
+            return 1;
+        case _PyJIT_FIELD_Callee_operands:
+            *out = (int64_t)ce->operands;
+            return 1;
+        case _PyJIT_FIELD_Callee_self_present:
+            *out = (int64_t)ce->self_present;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 /* Compact typed IR-builder helpers shared by method_expand.c and
  * method_special.c to keep inline fast paths concise and readable. */
 static inline _PyJitRef

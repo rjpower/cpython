@@ -239,6 +239,31 @@ uint32_t
 _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, const MJMethod *m,
                                   int needs_prologue)
 {
+    /* needs_prologue == 2: mid-body inline hot resume entry (c->npushes == 0,
+     * resets CFA to entry rule across endbr64 + sub rsp, then restores body CFA). */
+    if (needs_prologue == 2) {
+        assert(c->npushes == 0);
+        uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES;
+        if (c->frame_size > 0) {
+            x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, above);
+        }
+        uint32_t off = c->a.len;
+        x64_endbr64(&c->a);
+        uint32_t after_endbr = c->a.len;
+        if (c->frame_size > 0) {
+            x64_sub_imm(&c->a, RSP, (int32_t)c->frame_size);
+            x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, above + c->frame_size);
+        }
+        x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
+        x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
+        _PyMethodTarget_ReloadPinnedLocals(c, m);
+        uint32_t after = c->a.len - after_endbr;
+        while (after < X64_NOP5_SIZE) {
+            x64_nop1(&c->a);
+            after++;
+        }
+        return off;
+    }
     uint32_t off = c->a.len;
     x64_endbr64(&c->a);
     uint32_t after_endbr = c->a.len;
@@ -1096,7 +1121,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
                     _PyTraceTarget_Move(c, gpr_loc(t2), lp, _PyTRACE_GPR);
                 }
             }
-            if (!b->is_cold && inline_hot_dispatch) {
+            if (!b->is_cold && (inline_hot_dispatch || b->u.dispatch.entry_zero)) {
                 emit_dispatch_body(c, b->u.dispatch.entry_zero);
             }
             else {
@@ -1264,7 +1289,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
         if (!*shared_prologue_emitted && !inline_rest_prologues) {
             int need_sp = 0;
             for (uint32_t w = 0; w < m->nwords; w++) {
-                if (w == 0 && w0_inline) {
+                if ((w == 0 && w0_inline) || entry_off[w] != UINT32_MAX) {
                     continue;
                 }
                 if ((hot_entry != NULL && hot_entry[w] != 0) != (hot_pass != 0)) {
@@ -1286,7 +1311,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
     }
     uint32_t interpret_stub_off = UINT32_MAX;
     for (uint32_t w = 0; w < m->nwords && !c->a.failed; w++) {
-        if (w == 0 && w0_inline) {
+        if ((w == 0 && w0_inline) || entry_off[w] != UINT32_MAX) {
             continue;
         }
         if ((hot_entry != NULL && hot_entry[w] != 0) != (hot_pass != 0)) {

@@ -613,28 +613,104 @@ wc_resolve_edge(WordCtx *wc, MJBlockEmit *cur_be, int inline_moves, int edge_idx
     return target_bid;
 }
 
+/* Return the Call feedback entry when Call.Exact / Call.BoundExact has a valid
+ * monomorphic function version and executing copy that can be baked safely
+ * behind its func_version guard. */
+static const _PyFbCall *
+wc_baked_exact_call(const WordCtx *wc)
+{
+    if (wc->force_cold) {
+        return NULL;
+    }
+    int h = wc->m->winfo[wc->w].handler;
+    if (h != ROP_HANDLER_Call_Exact && h != ROP_HANDLER_Call_BoundExact) {
+        return NULL;
+    }
+    const _PyFbHeader *fh = word_fb_entry(wc);
+    if (fh == NULL || fh->kind != FB_CALL) {
+        return NULL;
+    }
+    const _PyFbCall *cfb = (const _PyFbCall *)fh;
+    if (!_PyFunction_IsVersionValid(cfb->func_version) ||
+        cfb->callee.exec == NULL) {
+        return NULL;
+    }
+    return cfb;
+}
+
 /* Inline frame.PushHead(child, ce) (_PyRop_PushHead -> _PyFrame_InitPushHead):
- * 4 fixed-offset stores into child, avoiding a C call on every exact call. */
+ * fixed-offset stores into child, avoiding a C call on every exact call.
+ * When func_version is baked, code and words are compile-time constants;
+ * otherwise words is computed as exec + sizeof(_PyCodeExec) without a load.
+ * Also collapses adjacent depth(4B) + return_slot(2B=0) + owner(1B=0) +
+ * flags(1B=0) into one 64-bit store at offsetof(depth). */
 static int
 wc_expand_push_head(WordCtx *wc, MJBlockEmit *be, _PyJitRef child, _PyJitRef ce)
 {
     static_assert(offsetof(_PyInterpreterFrame, flags) ==
                   offsetof(_PyInterpreterFrame, owner) + 1,
                   "PushHead inline requires flags immediately after owner");
-    _PyJitRef exec = _PyMethodJit_BeLoadAtOff(
-        be, ce, (int64_t)offsetof(_PyFbCallee, exec), _PyJIT_REP_PTR);
-    _PyJitRef code = _PyMethodJit_BeLoadAtOff(
-        be, exec, (int64_t)offsetof(_PyCodeExec, code), _PyJIT_REP_PTR);
-    _PyJitRef words = _PyMethodJit_BeLoadAtOff(
-        be, exec, (int64_t)offsetof(_PyCodeExec, words), _PyJIT_REP_PTR);
+    _PyJitRef code;
+    _PyJitRef words;
+    const _PyFbCall *baked = wc_baked_exact_call(wc);
+    if (baked != NULL) {
+        const _PyCodeExec *ex = baked->callee.exec;
+        code = _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)ex->code);
+        words = _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)ex->words);
+    }
+    else {
+        _PyJitRef exec = _PyMethodJit_BeLoadAtOff(
+            be, ce, (int64_t)offsetof(_PyFbCallee, exec), _PyJIT_REP_PTR);
+        code = _PyMethodJit_BeLoadAtOff(
+            be, exec, (int64_t)offsetof(_PyCodeExec, code), _PyJIT_REP_PTR);
+        words = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, exec,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)sizeof(_PyCodeExec)));
+    }
     _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_executable, -1, code);
     _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_instr_ptr, -1, words);
     _PyMethodJit_BeStoreAtOff(be, child, (int64_t)offsetof(_PyInterpreterFrame, ir_words), words);
-    /* owner = FRAME_OWNED_BY_THREAD (1B), flags = 0 (1B) in one 2-byte store. */
-    uint16_t packed = (uint16_t)(uint8_t)FRAME_OWNED_BY_THREAD;
-    _PyJitRef p_args[2] = {child, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)packed)};
-    (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_mem_Store16, _PyJIT_REP_NONE, 0,
-                                (int64_t)offsetof(_PyInterpreterFrame, owner), p_args, 2);
+    int collapsed_owner = 0;
+#if !defined(Py_GIL_DISABLED) && !defined(WORDS_BIGENDIAN)
+    static_assert(offsetof(_PyInterpreterFrame, depth) == 56,
+                  "PushHead store collapse requires depth at offset 56");
+    static_assert(sizeof(((_PyInterpreterFrame *)0)->depth) == 4,
+                  "PushHead store collapse requires 4-byte depth");
+    static_assert(offsetof(_PyInterpreterFrame, return_slot) == 60,
+                  "PushHead store collapse requires return_slot at offset 60");
+    static_assert(offsetof(_PyInterpreterFrame, owner) == 62,
+                  "PushHead store collapse requires owner at offset 62");
+    static_assert(offsetof(_PyInterpreterFrame, flags) == 63,
+                  "PushHead store collapse requires flags at offset 63");
+    static_assert(FRAME_OWNED_BY_THREAD == 0,
+                  "PushHead store collapse requires FRAME_OWNED_BY_THREAD == 0");
+    /* Upgrade the preceding Frame.depth 32-bit InitField on child to a 64-bit
+     * store of the non-negative I64 (parent->depth + 1), zeroing return_slot,
+     * owner (= FRAME_OWNED_BY_THREAD), and flags in the same store. */
+    _PyJitIR *ir = be_block(be)->ir;
+    for (uint32_t k = ir->nins; k > 0; k--) {
+        _PyJitIns *ins = &ir->ins[k - 1];
+        if (ins->op == _PyJIT_OP_obj_InitField &&
+            ins->field == _PyJIT_FIELD_Frame_depth && ins->nargs == 2) {
+            _PyJitRef *a = &ir->operands[ins->args];
+            if (a[0] == child && a[1] < ir->nins &&
+                ir->ins[a[1]].rep == _PyJIT_REP_I64) {
+                ins->op = _PyJIT_OP_mem_Store64;
+                ins->field = _PyJIT_FIELD_COUNT;
+                ins->imm = (int64_t)offsetof(_PyInterpreterFrame, depth);
+                collapsed_owner = 1;
+            }
+            break;
+        }
+    }
+#endif
+    if (!collapsed_owner) {
+        /* owner = FRAME_OWNED_BY_THREAD (1B), flags = 0 (1B) in one 2-byte store. */
+        uint16_t packed = (uint16_t)(uint8_t)FRAME_OWNED_BY_THREAD;
+        _PyJitRef p_args[2] = {child, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)packed)};
+        (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_mem_Store16, _PyJIT_REP_NONE, 0,
+                                    (int64_t)offsetof(_PyInterpreterFrame, owner), p_args, 2);
+    }
     if (be_emit_push_head_stats(wc, be) < 0) {
         return -1;
     }
@@ -939,6 +1015,50 @@ wc_try_inline_str_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
 }
 
 static int
+wc_try_expand_exact_call_op(WordCtx *wc, MJBlockEmit *be,
+                            const _PyTraceTplOp *op, const _PyJitRef *args,
+                            int n)
+{
+    if (be_block(be)->is_cold || op->dst == _PyTRACE_TPL_NO_VALUE) {
+        return 0;
+    }
+    if (op->op == _PyJIT_OP_obj_LoadField) {
+        const _PyFbCall *baked = wc_baked_exact_call(wc);
+        int64_t cval = 0;
+        if (baked != NULL &&
+            mj_baked_callee_scalar(&baked->callee, op->aux, &cval)) {
+            wc_def_val(wc, be, op->dst, _PyMethodJit_BeConst(be, op->rep, cval));
+            return wc->m->failed ? -1 : 1;
+        }
+        return 0;
+    }
+    if (op->op == _PyJIT_OP_frame_Allocate && n == 2) {
+        const _PyJitIR *ir = be_block(be)->ir;
+        if (args[1] < ir->nins && ir->ins[args[1]].op == _PyJIT_OP_trace_Const) {
+            int64_t nslots = ir->ins[args[1]].imm;
+            if (nslots >= 0 && nslots <= 12) {
+                int skip = 0;
+                const _PyFbCall *baked = wc_baked_exact_call(wc);
+                if (baked != NULL) {
+                    int h = wc->m->winfo[wc->w].handler;
+                    int filled = (int)baked->callee.operands +
+                                 (h == ROP_HANDLER_Call_BoundExact ? 1 : 0);
+                    if (filled >= 0 && filled <= (int)nslots) {
+                        skip = filled;
+                    }
+                }
+                _PyJitRef child = be_emit_inline_frame_allocate(
+                    be, args[0], (int)nslots, skip);
+                wc_def_val(wc, be, op->dst, child);
+                wc->had_effect = 1;
+                return wc->m->failed ? -1 : 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int
 wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
              const _PyTraceTplOp *next_op)
 {
@@ -986,6 +1106,11 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         op->dst != _PyTRACE_TPL_NO_VALUE) {
         wc_def_val(wc, be, op->dst, args[0]);
         return wc->m->failed ? -1 : 0;
+    }
+
+    int ex_rc = wc_try_expand_exact_call_op(wc, be, op, args, n);
+    if (ex_rc != 0) {
+        return ex_rc < 0 ? -1 : 0;
     }
 
     if (_PyMethodJit_OpInlinesCall(op->op)) {
@@ -1164,6 +1289,14 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
         return -1;
     }
 
+    if (!guarded && op->aux == _PyJIT_FIELD_CallEntry_func_version) {
+        const _PyFbCall *baked = wc_baked_exact_call(wc);
+        if (baked != NULL) {
+            wc_def_val(wc, be, op->dst,
+                       _PyMethodJit_BeConst(be, op->rep, (int64_t)baked->func_version));
+            return wc->m->failed ? -1 : 0;
+        }
+    }
     _PyJitRef base = wc_arg_ref(wc, be, a, _PyJIT_REP_PTR);
     if (wc->m->failed) {
         return -1;
@@ -2657,11 +2790,22 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             /* Publish caller's instr_ptr before switching to child frame */
             _PyMethodJit_BePublishIp(be);
             _PyJitRef child = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
+            int h = m->winfo[w].handler;
+            uint8_t is_entry_zero = (
+                h == ROP_HANDLER_Call_Exact ||
+                h == ROP_HANDLER_Call_BoundExact ||
+                h == ROP_HANDLER_Call_PolyExact ||
+                h == ROP_HANDLER_Call_Init ||
+                h == ROP_HANDLER_Call_PyGeneral ||
+                h == ROP_HANDLER_Call_BoundGeneral ||
+                h == ROP_HANDLER_CallKw_Plan ||
+                h == ROP_HANDLER_CallKw_BoundMethod ||
+                h == ROP_HANDLER_CallEx_Py) ? 1 : 0;
             MJBlock *b = be_block(be);
             b->term = MJ_TERM_EXIT_DISPATCH;
             b->u.dispatch.frame = child;
-            b->u.dispatch.pc = _PyJIT_NO_REF;  // load child->instr_ptr
-            b->u.dispatch.entry_zero = 0;
+            b->u.dispatch.pc = _PyJIT_NO_REF;  // load child->instr_ptr (or ir_words)
+            b->u.dispatch.entry_zero = is_entry_zero;
             return 0;
         }
         case _PyTRACE_TPL_EXIT_RETURN: {

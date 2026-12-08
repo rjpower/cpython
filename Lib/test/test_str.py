@@ -571,6 +571,43 @@ class StrTest(string_tests.StringLikeTest,
         self.checkraises(TypeError, ' ', 'join', [1, 2, 3])
         self.checkraises(TypeError, ' ', 'join', ['1', '2', 3])
 
+        # Exact-ASCII fast path and fallback edge cases (list, tuple, generator,
+        # empty/1-char/multi-char separators, str subclasses, non-ASCII, freelist sizes)
+        class SubStr(str):
+            pass
+
+        for container in (list, tuple, iter):
+            self.assertEqual(''.join(container([])), '')
+            self.assertEqual(','.join(container([])), '')
+            self.assertEqual(''.join(container(['', '', ''])), '')
+            self.assertEqual(''.join(container(['a', '', 'bc', '', 'def'])), 'abcdef')
+            self.assertEqual(','.join(container(['a', '', 'bc', 'def'])), 'a,,bc,def')
+            self.assertEqual('::'.join(container(['a', 'bc', 'def'])), 'a::bc::def')
+            self.assertEqual(''.join(container(['a', '\u00e9', 'b'])), 'a\u00e9b')
+            self.assertEqual('\u00e9'.join(container(['a', 'b', 'c'])), 'a\u00e9b\u00e9c')
+            self.assertEqual(''.join(container(['a', '\U0001f600', 'b'])), 'a\U0001f600b')
+            s_exact = 'hello'
+            self.assertIs(''.join(container([s_exact])), s_exact)
+            s_sub = SubStr('hello')
+            res_sub = ''.join(container([s_sub]))
+            self.assertEqual(res_sub, 'hello')
+            self.assertIs(type(res_sub), str)
+            res_sub2 = SubStr(',').join(container([SubStr('a'), 'b']))
+            self.assertEqual(res_sub2, 'a,b')
+            self.assertIs(type(res_sub2), str)
+            with self.assertRaisesRegex(TypeError, 'sequence item 2: expected str instance, int found'):
+                ''.join(container(['a', 'b', 42]))
+            with self.assertRaisesRegex(TypeError, 'sequence item 1: expected str instance, float found'):
+                ','.join(container(['a', 1.5, 'b']))
+
+        # Exercise short-ASCII freelist size classes (1..15, 16..31) and >=32
+        for n in range(1, 40):
+            parts = ['x'] * n
+            for _ in range(8):
+                joined = ''.join(parts)
+                self.assertEqual(len(joined), n)
+                self.assertEqual(joined, 'x' * n)
+
     @unittest.skipIf(sys.maxsize > 2**32,
         'needs too much memory on a 64-bit platform')
     def test_join_overflow(self):

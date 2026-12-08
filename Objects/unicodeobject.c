@@ -44,6 +44,7 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 #include "pycore_borrow.h"        // _PyBorrowScope_Enter()
 #include "pycore_bytesobject.h"   // _PyBytes_RepeatBuffer()
 #include "pycore_ceval.h"         // _PyEval_GetBuiltin()
+#include "pycore_list.h"          // _PyList_ITEMS()
 #include "pycore_long_value.h"    // _PyValue_AsLong()
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
 #include "pycore_value_call.h"    // _PyValue_VectorcallThunk()
@@ -1385,6 +1386,22 @@ _PyUnicode_Dump(PyObject *op)
 #endif
 
 
+/* Initialize a freshly allocated or freelist-popped exact PyUnicodeObject.
+ * PyUnicode_Type is statically immortal (not a heap type), so bypass
+ * _Py_INCREF_TYPE(&PyUnicode_Type) on every string allocation. */
+static inline void
+unicode_init_object(PyObject *op)
+{
+    assert(op != NULL);
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    assert(((uintptr_t)op >> 48) == 0);
+#endif
+    assert(!_PyType_HasFeature(&PyUnicode_Type, Py_TPFLAGS_HEAPTYPE));
+    assert(_Py_IsImmortal(&PyUnicode_Type));
+    Py_SET_TYPE(op, &PyUnicode_Type);
+    _Py_NewReferenceKnownGC(op, false);
+}
+
 PyObject *
 PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
 {
@@ -1396,33 +1413,32 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
 #if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
     if (maxchar < 128 && (size_t)(size - 1) < 31) {
         struct _Py_freelists *freelists = _Py_freelists_GET();
+        struct _Py_freelist *fl;
+        size_t alloc_size;
         uint16_t fl_tag;
-        PyObject *short_obj;
         if (size <= 15) {
+            fl = &freelists->ascii_48;
+            alloc_size = 48;
             fl_tag = _Py_UNICODE_FL_48;
-            short_obj = (PyObject *)_PyFreeList_PopMem(&freelists->ascii_48);
-            if (short_obj == NULL) {
-                short_obj = (PyObject *)PyObject_Malloc(48);
-                if (short_obj == NULL) {
-                    return PyErr_NoMemory();
-                }
-            }
         }
         else {
+            fl = &freelists->ascii_64;
+            alloc_size = 64;
             fl_tag = _Py_UNICODE_FL_64;
-            short_obj = (PyObject *)_PyFreeList_PopMem(&freelists->ascii_64);
-            if (short_obj == NULL) {
-                short_obj = (PyObject *)PyObject_Malloc(64);
-                if (short_obj == NULL) {
-                    return PyErr_NoMemory();
-                }
+        }
+        PyObject *short_obj = (PyObject *)_PyFreeList_PopMem(fl);
+        if (Py_UNLIKELY(short_obj == NULL)) {
+            short_obj = (PyObject *)PyObject_Malloc(alloc_size);
+            if (Py_UNLIKELY(short_obj == NULL)) {
+                return PyErr_NoMemory();
             }
         }
-        _PyObject_InitKnownGC(short_obj, &PyUnicode_Type, false);
+        unicode_init_object(short_obj);
+        assert(short_obj->ob_flags == 0);
+        short_obj->ob_flags = (uint16_t)(
+            _PyUnicode_STATE_PACK(0, PyUnicode_1BYTE_KIND, 1, 1) | fl_tag);
         _PyUnicode_LENGTH(short_obj) = size;
         _PyUnicode_HASH(short_obj) = -1;
-        unicode_init_state(short_obj, PyUnicode_1BYTE_KIND, 1, 1);
-        short_obj->ob_flags |= fl_tag;
         ((char *)(((PyASCIIObject *)short_obj) + 1))[size] = 0;
 #ifdef Py_DEBUG
         unicode_fill_invalid(short_obj, 0);
@@ -1483,7 +1499,7 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
     if (obj == NULL) {
         return PyErr_NoMemory();
     }
-    _PyObject_InitKnownGC(obj, &PyUnicode_Type, false);
+    unicode_init_object(obj);
 
     unicode = (PyCompactUnicodeObject *)obj;
     if (is_ascii)
@@ -10663,6 +10679,131 @@ case_operation(PyObject *self,
     return res;
 }
 
+/* Fast 2-pass exact-ASCII join directly over a PyValue array (list/tuple
+ * storage), avoiding temporary PyObject ** allocation and per-element
+ * INCREF/DECREF.  Returns 1 if handled (*out_res set, possibly NULL on OOM),
+ * or 0 to fall back to the general path (non-ASCII, str subclasses, overflow,
+ * or non-str items). */
+static int
+unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
+                               Py_ssize_t seqlen, PyObject **out_res)
+{
+    if (seqlen == 0) {
+        *out_res = _PyUnicode_GetEmpty();
+        return 1;
+    }
+    if (seqlen == 1) {
+        PyValue v0 = vals[0];
+        if (PyValue_IsObject(v0)) {
+            PyObject *item0 = PyValue_AsKnownObjectBorrow(v0);
+            if (PyUnicode_CheckExact(item0)) {
+                *out_res = Py_NewRef(item0);
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    const unsigned char *sep_data;
+    Py_ssize_t seplen;
+    if (separator == NULL) {
+        sep_data = (const unsigned char *)" ";
+        seplen = 1;
+    }
+    else {
+        if (Py_UNLIKELY(!PyUnicode_CheckExact(separator) ||
+                        !PyUnicode_IS_COMPACT_ASCII(separator))) {
+            return 0;
+        }
+        seplen = PyUnicode_GET_LENGTH(separator);
+        sep_data = (const unsigned char *)(((const PyASCIIObject *)separator) + 1);
+    }
+
+    /* Pass 1: verify all items are exact compact ASCII str and sum lengths. */
+    Py_ssize_t sz = 0;
+    for (Py_ssize_t i = 0; i < seqlen; i++) {
+        PyValue v = vals[i];
+        if (Py_UNLIKELY(!PyValue_IsObject(v))) {
+            return 0;
+        }
+        PyObject *item = PyValue_AsKnownObjectBorrow(v);
+        if (Py_UNLIKELY(!PyUnicode_CheckExact(item) ||
+                        !PyUnicode_IS_COMPACT_ASCII(item))) {
+            return 0;
+        }
+        Py_ssize_t itemlen = PyUnicode_GET_LENGTH(item);
+        if (Py_UNLIKELY(itemlen > PY_SSIZE_T_MAX - sz)) {
+            return 0;
+        }
+        sz += itemlen;
+    }
+    if (seplen != 0) {
+        Py_ssize_t nseps = seqlen - 1;
+        if (Py_UNLIKELY(seplen > (PY_SSIZE_T_MAX - sz) / nseps)) {
+            return 0;
+        }
+        sz += nseps * seplen;
+    }
+    if (sz == 0) {
+        *out_res = _PyUnicode_GetEmpty();
+        return 1;
+    }
+
+    /* Pass 2: allocate output ASCII str and memcpy directly. */
+    PyObject *res = PyUnicode_New(sz, 127);
+    if (Py_UNLIKELY(res == NULL)) {
+        *out_res = NULL;
+        return 1;
+    }
+    assert(PyUnicode_IS_COMPACT_ASCII(res));
+    unsigned char *dst = (unsigned char *)(((PyASCIIObject *)res) + 1);
+    if (seplen == 0) {
+        for (Py_ssize_t i = 0; i < seqlen; i++) {
+            const PyASCIIObject *item =
+                (const PyASCIIObject *)PyValue_AsKnownObjectBorrow(vals[i]);
+            Py_ssize_t itemlen = item->length;
+            if (itemlen != 0) {
+                memcpy(dst, item + 1, (size_t)itemlen);
+                dst += itemlen;
+            }
+        }
+    }
+    else if (seplen == 1) {
+        unsigned char sep_ch = sep_data[0];
+        for (Py_ssize_t i = 0; i < seqlen; i++) {
+            if (i != 0) {
+                *dst++ = sep_ch;
+            }
+            const PyASCIIObject *item =
+                (const PyASCIIObject *)PyValue_AsKnownObjectBorrow(vals[i]);
+            Py_ssize_t itemlen = item->length;
+            if (itemlen != 0) {
+                memcpy(dst, item + 1, (size_t)itemlen);
+                dst += itemlen;
+            }
+        }
+    }
+    else {
+        for (Py_ssize_t i = 0; i < seqlen; i++) {
+            if (i != 0) {
+                memcpy(dst, sep_data, (size_t)seplen);
+                dst += seplen;
+            }
+            const PyASCIIObject *item =
+                (const PyASCIIObject *)PyValue_AsKnownObjectBorrow(vals[i]);
+            Py_ssize_t itemlen = item->length;
+            if (itemlen != 0) {
+                memcpy(dst, item + 1, (size_t)itemlen);
+                dst += itemlen;
+            }
+        }
+    }
+    assert(dst == (unsigned char *)(((PyASCIIObject *)res) + 1) + sz);
+    assert(_PyUnicode_CheckConsistency(res, 1));
+    *out_res = res;
+    return 1;
+}
+
 PyObject *
 PyUnicode_Join(PyObject *separator, PyObject *seq)
 {
@@ -10678,6 +10819,27 @@ PyUnicode_Join(PyObject *separator, PyObject *seq)
         }
         return NULL;
     }
+
+    int tried_fast = 0;
+    if (PyList_CheckExact(seq)) {
+        int handled;
+        Py_BEGIN_CRITICAL_SECTION(seq);
+        handled = unicode_join_values_ascii_fast(
+            separator, _PyList_ITEMS(seq), PyList_GET_SIZE(seq), &res);
+        Py_END_CRITICAL_SECTION();
+        if (handled) {
+            return res;
+        }
+        tried_fast = 1;
+    }
+    else if (PyTuple_CheckExact(seq)) {
+        if (unicode_join_values_ascii_fast(
+                separator, _PyTuple_ITEMS(seq), PyTuple_GET_SIZE(seq), &res)) {
+            return res;
+        }
+        tried_fast = 1;
+    }
+
     fseq = _PyValue_SequenceFast(PyValue_FromObjectBorrow(seq), "can only join an iterable");
     if (fseq == NULL) {
         return NULL;
@@ -10685,42 +10847,47 @@ PyUnicode_Join(PyObject *separator, PyObject *seq)
 
     Py_BEGIN_CRITICAL_SECTION_SEQUENCE_FAST(seq);
 
-    /* Items are stored as values that may have no object form, so collect
-       owned references for _PyUnicode_JoinArray(). */
     seqlen = PySequence_Fast_GET_SIZE(fseq);
-    items = PyMem_New(PyObject *, seqlen ? seqlen : 1);
-    if (items == NULL) {
-        PyErr_NoMemory();
-    }
-    else {
-        Py_ssize_t n = 0;
-        while (n < seqlen) {
-            if (PyList_Check(fseq)) {
-                PyValue iv = PyList_GetValue(fseq, n);
-                items[n] = PyValue_IsNull(iv)
-                               ? NULL
-                               : _PyValue_AsObjectAt(iv, BOX_SITE_LIST);
-                PyValue_XCLOSE(iv);
-            }
-            else {
-                PyValue iv = PyTuple_GetValue(fseq, n);
-                items[n] = PyValue_IsNull(iv)
-                               ? NULL
-                               : _PyValue_AsObjectAt(iv, BOX_SITE_TUPLE);
-                PyValue_XCLOSE(iv);
-            }
-            if (items[n] == NULL) {
-                break;
-            }
-            n++;
+    const PyValue *fvals = PyList_Check(fseq)
+        ? _PyList_ITEMS(fseq)
+        : _PyTuple_ITEMS(fseq);
+    if (tried_fast || !unicode_join_values_ascii_fast(separator, fvals, seqlen, &res)) {
+        /* Items are stored as values that may have no object form, so collect
+           owned references for _PyUnicode_JoinArray(). */
+        items = PyMem_New(PyObject *, seqlen ? seqlen : 1);
+        if (items == NULL) {
+            PyErr_NoMemory();
         }
-        if (n == seqlen) {
-            res = _PyUnicode_JoinArray(separator, items, seqlen);
+        else {
+            Py_ssize_t n = 0;
+            while (n < seqlen) {
+                if (PyList_Check(fseq)) {
+                    PyValue iv = PyList_GetValue(fseq, n);
+                    items[n] = PyValue_IsNull(iv)
+                                   ? NULL
+                                   : _PyValue_AsObjectAt(iv, BOX_SITE_LIST);
+                    PyValue_XCLOSE(iv);
+                }
+                else {
+                    PyValue iv = PyTuple_GetValue(fseq, n);
+                    items[n] = PyValue_IsNull(iv)
+                                   ? NULL
+                                   : _PyValue_AsObjectAt(iv, BOX_SITE_TUPLE);
+                    PyValue_XCLOSE(iv);
+                }
+                if (items[n] == NULL) {
+                    break;
+                }
+                n++;
+            }
+            if (n == seqlen) {
+                res = _PyUnicode_JoinArray(separator, items, seqlen);
+            }
+            while (--n >= 0) {
+                Py_DECREF(items[n]);
+            }
+            PyMem_Free(items);
         }
-        while (--n >= 0) {
-            Py_DECREF(items[n]);
-        }
-        PyMem_Free(items);
     }
 
     Py_END_CRITICAL_SECTION_SEQUENCE_FAST();
@@ -12968,6 +13135,10 @@ static PyValue
 unicode_join_impl(PyObject *self, PyValueBorrow iterable)
 /*[clinic end generated code: output=12b1059667be9314 input=fd330a11ee845fb2]*/
 {
+    if (PyValue_IsObject(iterable)) {
+        PyObject *res = PyUnicode_Join(self, PyValue_AsKnownObjectBorrow(iterable));
+        return _PyValue_FromObjectResult(res);
+    }
     PyObject *iterable_obj = _PyValue_AsObjectAt(iterable, BOX_SITE_PARSER);
     if (iterable_obj == NULL) {
         return PyValue_NULL;

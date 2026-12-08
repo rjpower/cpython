@@ -7740,11 +7740,88 @@ type_lookup_uncached_cold(PyTypeObject *tp, PyObject *name)
     return owner;
 }
 
+#ifndef Py_GIL_DISABLED
+static Py_NO_INLINE _Py_COLD_FUNCTION uint64_t
+type_init_pytype_data_descr_bloom(PyInterpreterState *interp)
+{
+    if (!_PyType_IsReady(&PyType_Type) || !_PyType_IsReady(&PyBaseObject_Type)) {
+        return UINT64_MAX;
+    }
+    PyTypeObject *bases[2] = {&PyType_Type, &PyBaseObject_Type};
+    uint64_t b0 = 0, b1 = 0, b2 = 0;
+    for (size_t i = 0; i < 2; i++) {
+        PyObject *dict = lookup_tp_dict(bases[i]);
+        if (dict == NULL || !PyDict_CheckExact(dict)) {
+            return UINT64_MAX;
+        }
+        Py_ssize_t pos = 0;
+        PyValueBorrow key_v, val_v;
+        while (_PyDict_NextBorrowed(dict, &pos, &key_v, &val_v)) {
+            if (!PyValue_IsObject(val_v)) {
+                continue;
+            }
+            PyTypeObject *vtp = Py_TYPE(PyValue_AsKnownObjectBorrow(val_v));
+            if (vtp->tp_descr_get == NULL || vtp->tp_descr_set == NULL) {
+                continue;
+            }
+            if (!PyValue_IsObject(key_v)) {
+                b0 = b1 = b2 = UINT64_MAX;
+                break;
+            }
+            PyObject *key = PyValue_AsKnownObjectBorrow(key_v);
+            if (!PyUnicode_CheckExact(key)) {
+                b0 = b1 = b2 = UINT64_MAX;
+                break;
+            }
+            Py_hash_t h = PyUnstable_Unicode_GET_CACHED_HASH(key);
+            if (h == -1) {
+                b0 = b1 = b2 = UINT64_MAX;
+                break;
+            }
+            b0 |= UINT64_C(1) << ((unsigned)h & 63u);
+            b1 |= UINT64_C(1) << (((unsigned)h >> 6) & 63u);
+            b2 |= UINT64_C(1) << (((unsigned)h >> 12) & 63u);
+        }
+    }
+    if (b0 == 0) {
+        b0 = b1 = b2 = UINT64_MAX;
+    }
+    interp->types.pytype_data_descr_bloom0 = b0;
+    interp->types.pytype_data_descr_bloom1 = b1;
+    interp->types.pytype_data_descr_bloom2 = b2;
+    return b0;
+}
+
+static inline int
+type_name_may_be_pytype_data_descr(PyInterpreterState *interp, PyObject *name)
+{
+    uint64_t b0 = interp->types.pytype_data_descr_bloom0;
+    if (Py_UNLIKELY(b0 == 0)) {
+        b0 = type_init_pytype_data_descr_bloom(interp);
+    }
+    Py_hash_t h = PyUnstable_Unicode_GET_CACHED_HASH(name);
+    if (Py_UNLIKELY(h == -1)) {
+        return 1;
+    }
+    if ((b0 & (UINT64_C(1) << ((unsigned)h & 63u))) == 0) {
+        return 0;
+    }
+    if ((interp->types.pytype_data_descr_bloom1 &
+         (UINT64_C(1) << (((unsigned)h >> 6) & 63u))) == 0)
+    {
+        return 0;
+    }
+    return (interp->types.pytype_data_descr_bloom2 &
+            (UINT64_C(1) << (((unsigned)h >> 12) & 63u))) != 0;
+}
+#endif
+
 _Py_NO_STACK_PROTECTOR PyValue
 _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                        int *suppress_missing_attribute)
 {
-    if (__builtin_expect(!PyUnicode_CheckExact(name), 0) && !PyUnicode_Check(name)) {
+    int exact_unicode = PyUnicode_CheckExact(name);
+    if (__builtin_expect(!exact_unicode, 0) && !PyUnicode_Check(name)) {
         PyErr_Format(PyExc_TypeError,
                      "attribute name must be string, not '%.200s'",
                      Py_TYPE(name)->tp_name);
@@ -7774,55 +7851,70 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
     descrgetfunc meta_get = NULL;
     PyInterpreterState *interp = _PyInterpreterState_GET();
 
-    _PyTypeCacheResult meta_hit;
-    unsigned int meta_ver = FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
-    if (!Py_UNLIKELY(meta_ver == 0 ||
-                     !_PyTypeCache_L1Lookup(interp, meta_ver, name, &meta_hit)))
+    int meta_looked_up = 0;
+    PyValueBorrow meta_attr = PyValue_Borrow(PyValue_NULL);
+    uint8_t meta_dk = _Py_TYPECACHE_DESCR_NONE;
+
+#ifndef Py_GIL_DISABLED
+    /* PyType_Type is immutable: when `name` is rejected by the 3x64-bit
+     * partitioned bloom filter of PyType_Type data descriptors (~98% of all
+     * lookups, including __repr__/__init__), skip the first L1 probe on
+     * PyType_Type and only fall back to it if `type` misses. */
+    if (Py_UNLIKELY(metatype != &PyType_Type || !exact_unicode ||
+                    type_name_may_be_pytype_data_descr(interp, name)))
+#endif
     {
-        OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
-        OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-    }
-    else if (meta_ver != 0) {
-        meta_hit = _PyTypeCache_LookupSlow(metatype, name);
-    }
-    else {
-        meta_hit = (_PyTypeCacheResult){0, 0, 0, 0, PyValue_Borrow(PyValue_NULL)};
-    }
-    PyValueBorrow meta_attr = meta_hit.value;
-    uint8_t meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_hit.inst_kind);
-    if (__builtin_expect(meta_hit.version == 0, 0)) {
-        metatype_owner = Py_NewRef((PyObject *)metatype);
-        meta_owner = type_lookup_uncached_cold(metatype, name);
-        meta_attr = PyValue_Borrow(meta_owner);
-        meta_dk = _Py_TYPECACHE_DESCR_UNKNOWN;
-    }
-    /* Skip loading tp_descr_get / tp_descr_set when meta_attr is known to be
-     * absent or a non-data descriptor (NONE, FUNC, METHOD, WrapperDescr). */
-    if (meta_dk == _Py_TYPECACHE_DESCR_DATA ||
-        (meta_dk == _Py_TYPECACHE_DESCR_UNKNOWN && PyValue_IsObject(meta_attr)))
-    {
-        PyObject *meta_obj = _PyValue_AsKnownObjectBorrowPointer(meta_attr);
-        PyTypeObject *meta_tp = Py_TYPE(meta_obj);
-        if (meta_tp != &PyWrapperDescr_Type && meta_tp != &PyMethodDescr_Type) {
-            meta_get = meta_tp->tp_descr_get;
-            if (meta_get != NULL &&
-                (meta_dk == _Py_TYPECACHE_DESCR_DATA || meta_tp->tp_descr_set != NULL))
-            {
-                if (metatype_owner == NULL) {
-                    metatype_owner = Py_NewRef((PyObject *)metatype);
-                }
-                if (PyValue_IsNull(meta_owner)) {
-                    meta_owner = PyValue_DUP(meta_attr);
-                }
-                if (__builtin_expect(!_PyType_IsReady(type), 0)) {
-                    if (PyType_Ready(type) < 0) {
-                        goto done;
+        meta_looked_up = 1;
+        _PyTypeCacheResult meta_hit;
+        unsigned int meta_ver = FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
+        if (!Py_UNLIKELY(meta_ver == 0 ||
+                         !_PyTypeCache_L1Lookup(interp, meta_ver, name, &meta_hit)))
+        {
+            OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
+            OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
+        }
+        else if (meta_ver != 0) {
+            meta_hit = _PyTypeCache_LookupSlow(metatype, name);
+        }
+        else {
+            meta_hit = (_PyTypeCacheResult){0, 0, 0, 0, PyValue_Borrow(PyValue_NULL)};
+        }
+        meta_attr = meta_hit.value;
+        meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_hit.inst_kind);
+        if (__builtin_expect(meta_hit.version == 0, 0)) {
+            metatype_owner = Py_NewRef((PyObject *)metatype);
+            meta_owner = type_lookup_uncached_cold(metatype, name);
+            meta_attr = PyValue_Borrow(meta_owner);
+            meta_dk = _Py_TYPECACHE_DESCR_UNKNOWN;
+        }
+        /* Skip loading tp_descr_get / tp_descr_set when meta_attr is known to be
+         * absent or a non-data descriptor (NONE, FUNC, METHOD, WrapperDescr). */
+        if (meta_dk == _Py_TYPECACHE_DESCR_DATA ||
+            (meta_dk == _Py_TYPECACHE_DESCR_UNKNOWN && PyValue_IsObject(meta_attr)))
+        {
+            PyObject *meta_obj = _PyValue_AsKnownObjectBorrowPointer(meta_attr);
+            PyTypeObject *meta_tp = Py_TYPE(meta_obj);
+            if (meta_tp != &PyWrapperDescr_Type && meta_tp != &PyMethodDescr_Type) {
+                meta_get = meta_tp->tp_descr_get;
+                if (meta_get != NULL &&
+                    (meta_dk == _Py_TYPECACHE_DESCR_DATA || meta_tp->tp_descr_set != NULL))
+                {
+                    if (metatype_owner == NULL) {
+                        metatype_owner = Py_NewRef((PyObject *)metatype);
                     }
+                    if (PyValue_IsNull(meta_owner)) {
+                        meta_owner = PyValue_DUP(meta_attr);
+                    }
+                    if (__builtin_expect(!_PyType_IsReady(type), 0)) {
+                        if (PyType_Ready(type) < 0) {
+                            goto done;
+                        }
+                    }
+                    result = _PyValue_DescrGet(
+                        meta_obj, PyValue_FromObjectBorrow((PyObject *)type),
+                        metatype);
+                    goto done;
                 }
-                result = _PyValue_DescrGet(
-                    meta_obj, PyValue_FromObjectBorrow((PyObject *)type),
-                    metatype);
-                goto done;
             }
         }
     }
@@ -7925,6 +8017,33 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
         result = PyValue_IsNull(attr_owner) ? PyValue_DUP(attr_val) : attr_owner;
         attr_owner = PyValue_NULL;
         goto done;
+    }
+
+    if (!meta_looked_up) {
+        _PyTypeCacheResult meta_hit;
+        unsigned int meta_ver = FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
+        if (!Py_UNLIKELY(meta_ver == 0 ||
+                         !_PyTypeCache_L1Lookup(interp, meta_ver, name, &meta_hit)))
+        {
+            OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
+            OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
+        }
+        else if (meta_ver != 0) {
+            meta_hit = _PyTypeCache_LookupSlow(metatype, name);
+        }
+        else {
+            meta_hit = (_PyTypeCacheResult){0, 0, 0, 0, PyValue_Borrow(PyValue_NULL)};
+        }
+        meta_attr = meta_hit.value;
+        meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_hit.inst_kind);
+        if (__builtin_expect(meta_hit.version == 0, 0)) {
+            if (metatype_owner == NULL) {
+                metatype_owner = Py_NewRef((PyObject *)metatype);
+            }
+            meta_owner = type_lookup_uncached_cold(metatype, name);
+            meta_attr = PyValue_Borrow(meta_owner);
+            meta_dk = _Py_TYPECACHE_DESCR_UNKNOWN;
+        }
     }
 
     if (!PyValue_IsNull(meta_attr)) {

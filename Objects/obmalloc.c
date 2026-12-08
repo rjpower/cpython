@@ -291,12 +291,10 @@ static Py_ssize_t mi_unheaped_allocs = 0;
 static inline mi_heap_t *
 _PyMem_MiHeap(void)
 {
-    _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
-    if (tstate != NULL && tstate->mimalloc.current_object_heap != NULL) {
-        mi_heap_t *heap = &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM];
-        if (heap->thread_id == _mi_thread_id()) {
-            return heap;
-        }
+    mi_heap_t *heaps = _Py_tss_mi_heaps;
+    if (!Py_UNLIKELY(heaps == NULL)) {
+        assert(heaps[_Py_MIMALLOC_HEAP_MEM].thread_id == _mi_prim_thread_id());
+        return &heaps[_Py_MIMALLOC_HEAP_MEM];
     }
     return mi_prim_get_default_heap();
 }
@@ -361,18 +359,22 @@ _PyMem_MiUnheapedAllocs(void)
 // to one OS thread is attached in another (mimalloc heaps are thread-local);
 // those blocks go to mimalloc's default heap and are invisible to the
 // verifier, which reports how many there were.
+static Py_NO_INLINE _Py_COLD_FUNCTION mi_heap_t *
+_PyObject_MiHeapSlow(void)
+{
+    _Py_atomic_add_ssize(&mi_unheaped_allocs, 1);
+    return mi_prim_get_default_heap();
+}
+
 static inline mi_heap_t *
 _PyObject_MiHeap(void)
 {
-    _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
-    if (tstate != NULL) {
-        mi_heap_t *heap = tstate->mimalloc.current_object_heap;
-        if (heap != NULL && heap->thread_id == _mi_thread_id()) {
-            return heap;
-        }
+    mi_heap_t *heap = _Py_tss_object_heap;
+    if (!Py_UNLIKELY(heap == NULL)) {
+        assert(heap->thread_id == _mi_prim_thread_id());
+        return heap;
     }
-    _Py_atomic_add_ssize(&mi_unheaped_allocs, 1);
-    return mi_prim_get_default_heap();
+    return _PyObject_MiHeapSlow();
 }
 #endif
 
@@ -401,9 +403,15 @@ _PyObject_MallocWithTypeHooked(PyTypeObject *tp, size_t size)
         return PyObject_Malloc(size);
     }
     struct _mimalloc_thread_state *m = &tstate->mimalloc;
-    m->current_object_heap = _PyObject_GetAllocationHeap(tstate, tp);
+    mi_heap_t *target = _PyObject_GetAllocationHeap(tstate, tp);
+    mi_heap_t *saved_tss = _Py_tss_object_heap;
+    m->current_object_heap = target;
+    if (saved_tss != NULL) {
+        _Py_tss_object_heap = target;
+    }
     void *mem = PyObject_Malloc(size);
     m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_OBJECT];
+    _Py_tss_object_heap = saved_tss;
     return mem;
 }
 #endif

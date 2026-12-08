@@ -89,6 +89,11 @@ _Py_thread_local PyThreadState *_Py_tss_gilstate = NULL;
    and is same as tstate->interp. */
 _Py_thread_local PyInterpreterState *_Py_tss_interp = NULL;
 
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+_Py_thread_local mi_heap_t *_Py_tss_object_heap = NULL;
+_Py_thread_local mi_heap_t *_Py_tss_mi_heaps = NULL;
+#endif
+
 static inline PyThreadState *
 current_fast_get(void)
 {
@@ -102,6 +107,18 @@ current_fast_set(_PyRuntimeState *Py_UNUSED(runtime), PyThreadState *tstate)
     _Py_tss_tstate = tstate;
     assert(tstate->interp != NULL);
     _Py_tss_interp = tstate->interp;
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    mi_heap_t *obj_heap = tstate_impl->mimalloc.current_object_heap;
+    if (obj_heap != NULL && obj_heap->thread_id == _mi_prim_thread_id()) {
+        _Py_tss_object_heap = obj_heap;
+        _Py_tss_mi_heaps = &tstate_impl->mimalloc.heaps[0];
+    }
+    else {
+        _Py_tss_object_heap = NULL;
+        _Py_tss_mi_heaps = NULL;
+    }
+#endif
 }
 
 static inline void
@@ -109,6 +126,10 @@ current_fast_clear(_PyRuntimeState *Py_UNUSED(runtime))
 {
     _Py_tss_tstate = NULL;
     _Py_tss_interp = NULL;
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    _Py_tss_object_heap = NULL;
+    _Py_tss_mi_heaps = NULL;
+#endif
 }
 
 #define tstate_verify_not_active(tstate) \
@@ -3334,6 +3355,13 @@ tstate_mimalloc_bind(PyThreadState *tstate)
     // _PyObject_GC_New() and similar functions temporarily override this to
     // use one of the GC heaps.
     mts->current_object_heap = &mts->heaps[_Py_MIMALLOC_HEAP_OBJECT];
+
+#ifndef Py_GIL_DISABLED
+    if (tstate == current_fast_get()) {
+        _Py_tss_object_heap = mts->current_object_heap;
+        _Py_tss_mi_heaps = &mts->heaps[0];
+    }
+#endif
 
     _Py_atomic_store_int(&mts->initialized, 1);
 #endif

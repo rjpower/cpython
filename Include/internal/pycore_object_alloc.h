@@ -15,18 +15,23 @@ extern "C" {
 
 #ifdef WITH_MIMALLOC
 static inline mi_heap_t *
-_PyObject_GetAllocationHeap(_PyThreadStateImpl *tstate, PyTypeObject *tp)
+_PyObject_GetAllocationHeapFromHeaps(mi_heap_t *heaps, PyTypeObject *tp)
 {
-    struct _mimalloc_thread_state *m = &tstate->mimalloc;
     if (_PyType_HasFeature(tp, Py_TPFLAGS_PREHEADER)) {
-        return &m->heaps[_Py_MIMALLOC_HEAP_GC_PRE];
+        return &heaps[_Py_MIMALLOC_HEAP_GC_PRE];
     }
     else if (_PyType_IS_GC(tp)) {
-        return &m->heaps[_Py_MIMALLOC_HEAP_GC];
+        return &heaps[_Py_MIMALLOC_HEAP_GC];
     }
     else {
-        return &m->heaps[_Py_MIMALLOC_HEAP_OBJECT];
+        return &heaps[_Py_MIMALLOC_HEAP_OBJECT];
     }
+}
+
+static inline mi_heap_t *
+_PyObject_GetAllocationHeap(_PyThreadStateImpl *tstate, PyTypeObject *tp)
+{
+    return _PyObject_GetAllocationHeapFromHeaps(tstate->mimalloc.heaps, tp);
 }
 #endif
 
@@ -52,6 +57,16 @@ _PyObject_MallocWithType(PyTypeObject *tp, size_t size)
 {
 #ifdef WITH_MIMALLOC
 #  ifndef Py_GIL_DISABLED
+#    ifndef Py_BUILD_CORE_MODULE
+    if (!Py_UNLIKELY(_PyRuntime.allocators.standard.obj.malloc != _PyObject_MiMalloc)) {
+        mi_heap_t *heaps = _Py_tss_mi_heaps;
+        if (!Py_UNLIKELY(heaps == NULL)) {
+            mi_heap_t *heap = _PyObject_GetAllocationHeapFromHeaps(heaps, tp);
+            assert(heap->thread_id == _mi_prim_thread_id());
+            return mi_heap_malloc(heap, size);
+        }
+    }
+#    else
     if (_PyRuntime.allocators.standard.obj.malloc == _PyObject_MiMalloc) {
         _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
         // An unbound thread state has zeroed heaps, which no thread owns.
@@ -62,6 +77,7 @@ _PyObject_MallocWithType(PyTypeObject *tp, size_t size)
             }
         }
     }
+#    endif
     return _PyObject_MallocWithTypeHooked(tp, size);
 #  else
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
@@ -87,11 +103,21 @@ _PyObject_ReallocWithType(PyTypeObject *tp, void *ptr, size_t size)
     }
 #  endif
     struct _mimalloc_thread_state *m = &tstate->mimalloc;
-    m->current_object_heap = _PyObject_GetAllocationHeap(tstate, tp);
+    mi_heap_t *target = _PyObject_GetAllocationHeap(tstate, tp);
+    m->current_object_heap = target;
+#  if !defined(Py_GIL_DISABLED) && !defined(Py_BUILD_CORE_MODULE)
+    mi_heap_t *saved_tss = _Py_tss_object_heap;
+    if (saved_tss != NULL) {
+        _Py_tss_object_heap = target;
+    }
+#  endif
 #endif
     void *mem = PyObject_Realloc(ptr, size);
 #ifdef WITH_MIMALLOC
     m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_OBJECT];
+#  if !defined(Py_GIL_DISABLED) && !defined(Py_BUILD_CORE_MODULE)
+    _Py_tss_object_heap = saved_tss;
+#  endif
 #endif
     return mem;
 }

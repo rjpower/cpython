@@ -26,6 +26,10 @@ PyAPI_FUNC(PyObject *) _PyList_GetItemRef(PyListObject *, Py_ssize_t i);
 
 #define _PyList_ITEMS(op) _Py_RVALUE(_PyList_CAST(op)->ob_item)
 
+/* Capacity of the inline item array embedded in _PyEmbeddedListObject on
+   64-bit GIL builds (see Objects/listobject.c). */
+#define _Py_LIST_EMBEDDED_CAPACITY 4
+
 /* A borrow rooted by the list. Retain it (PyValue_DUP()) before a mutation
    can remove its owner. Internal, like every function that returns a
    PyValueBorrow: the operations that read or retain one are internal. */

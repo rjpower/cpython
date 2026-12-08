@@ -88,13 +88,13 @@ _PyTypeCache_L1SetIndex(unsigned int version, PyObject *name)
 }
 
 #ifndef Py_GIL_DISABLED
-static inline bool
-_PyTypeCache_L1Lookup(PyInterpreterState *interp, unsigned int version,
-                      PyObject *name, _PyTypeCacheResult *out)
+static inline const struct _type_cache_l1_entry *
+_PyTypeCache_L1LookupEntry(PyInterpreterState *interp, unsigned int version,
+                           PyObject *name)
 {
     struct _type_cache_l1_entry *l1 = interp->types.type_cache_l1;
     if (l1 == NULL) {
-        return false;
+        return NULL;
     }
     const struct _type_cache_l1_entry *set =
         &l1[_PyTypeCache_L1SetIndex(version, name) * _Py_TYPECACHE_L1_WAYS];
@@ -102,12 +102,24 @@ _PyTypeCache_L1Lookup(PyInterpreterState *interp, unsigned int version,
     if (!__builtin_expect(entry->version_tag == version && entry->name == name, 1)) {
         entry = set + 1;
         if (!(entry->version_tag == version && entry->name == name)) {
-            return false;
+            return NULL;
         }
     }
     /* Every L1 entry was inserted from a live L2 table at `version`,
      * which owns a strong reference to an interned exact str `name`. */
     assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+    return entry;
+}
+
+static inline bool
+_PyTypeCache_L1Lookup(PyInterpreterState *interp, unsigned int version,
+                      PyObject *name, _PyTypeCacheResult *out)
+{
+    const struct _type_cache_l1_entry *entry =
+        _PyTypeCache_L1LookupEntry(interp, version, name);
+    if (entry == NULL) {
+        return false;
+    }
     *out = (_PyTypeCacheResult){
         .version = version,
         .inst_basicsize = entry->inst_basicsize,

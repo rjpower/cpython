@@ -80,6 +80,17 @@ struct _mimalloc_thread_state {
     int initialized;
     struct llist_node page_list;
 };
+
+#if !defined(Py_GIL_DISABLED) && !defined(Py_BUILD_CORE_MODULE)
+/* Thread-local fast pointers to the attached thread state's mimalloc heaps
+   when bound to the current OS thread (NULL if detached, unbound, or
+   attached on a foreign OS thread). Maintained by Python/pystate.c on
+   attach/detach/bind and temporarily updated by _PyObject_MallocWithTypeHooked
+   / _PyObject_ReallocWithType so _PyObject_MiMalloc and _PyMem_MiMalloc need
+   only a single TLS load + NULL check on the hot path. */
+extern _Py_thread_local mi_heap_t *_Py_tss_object_heap;
+extern _Py_thread_local mi_heap_t *_Py_tss_mi_heaps;
+#endif
 #endif
 
 #endif // Py_INTERNAL_MIMALLOC_H

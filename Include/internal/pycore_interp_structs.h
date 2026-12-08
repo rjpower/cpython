@@ -720,6 +720,14 @@ struct types_state {
      * interpreter; type_cache_l1_raw holds the unaligned allocation for free. */
     struct _type_cache_l1_entry *type_cache_l1;
     void *type_cache_l1_raw;
+
+    /* 3x64-bit partitioned Bloom filter (~2% FP) over data-descriptor names on
+     * PyType_Type (including object.__class__). Zero until initialized once
+     * PyType_Type is ready; lets _Py_type_getattro_impl skip the redundant L1
+     * probe on PyType_Type in 4-10 instructions with zero string-data loads. */
+    uint64_t pytype_data_descr_bloom0;
+    uint64_t pytype_data_descr_bloom1;
+    uint64_t pytype_data_descr_bloom2;
 };
 
 struct _warnings_runtime_state {

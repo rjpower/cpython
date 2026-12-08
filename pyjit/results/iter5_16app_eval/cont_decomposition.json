@@ -1,0 +1,322 @@
+{
+  "mean_irred_c_floor": 8.968,
+  "mean_avoid_cont_op": 17.503,
+  "per_app_irred": {
+    "sqlalchemy_declarative": 7.19,
+    "mako": 30.03,
+    "django_template": 4.98,
+    "dulwich_log": 12.56,
+    "tomli_loads": 5.98,
+    "sympy_expand": 2.29,
+    "docutils": 14.03,
+    "sqlglot_optimize": 2.8,
+    "argparse_many_optionals": 4.51,
+    "pprint_pformat": 5.31
+  },
+  "per_app_avoid_cont": {
+    "sqlalchemy_declarative": 16.74,
+    "mako": 19.53,
+    "django_template": 13.59,
+    "dulwich_log": 13.26,
+    "tomli_loads": 24.03,
+    "sympy_expand": 21.08,
+    "docutils": 15.32,
+    "sqlglot_optimize": 17.33,
+    "argparse_many_optionals": 8.38,
+    "pprint_pformat": 25.77
+  },
+  "avoid_cont_subcats": {
+    "dict_hash_lookup": 5.182,
+    "str_vm_ops": 3.505,
+    "list_tuple_deque": 3.189,
+    "vm_op_dispatch": 2.721,
+    "type_isinstance": 1.065,
+    "other_cont_vm": 0.9,
+    "set_hash_lookup": 0.818,
+    "int_float_ops": 0.123
+  },
+  "top_irred_syms": [
+    [
+      "replace",
+      1.347
+    ],
+    [
+      "unicode_replace",
+      1.152
+    ],
+    [
+      "sre_ucs1_match",
+      0.746
+    ],
+    [
+      "_PyLong_ValueRepr",
+      0.363
+    ],
+    [
+      "siphash13",
+      0.247
+    ],
+    [
+      "inflate [libz.so.1.3.1]",
+      0.194
+    ],
+    [
+      "_PyUnicode_JoinArray.part.0",
+      0.146
+    ],
+    [
+      "0x00000000001984f6 [libc.so.6]",
+      0.144
+    ],
+    [
+      "_copy_characters.constprop.0.isra.0",
+      0.143
+    ],
+    [
+      "_PyUnicode_FromASCII",
+      0.143
+    ],
+    [
+      "list_sort_impl",
+      0.13
+    ],
+    [
+      "0x000000000019846d [libc.so.6]",
+      0.098
+    ],
+    [
+      "0x00000000001979e2 [libc.so.6]",
+      0.098
+    ],
+    [
+      "sre_ucs4_match",
+      0.096
+    ],
+    [
+      "0x0000000000197af5 [libc.so.6]",
+      0.093
+    ],
+    [
+      "0x00000000001975f3 [libc.so.6]",
+      0.089
+    ],
+    [
+      "pthread_self [libc.so.6]",
+      0.078
+    ],
+    [
+      "0x00000000000035ec [libz.so.1.3.1]",
+      0.077
+    ],
+    [
+      "sqlite3VdbeExec [libsqlite3.so.0.8.6]",
+      0.075
+    ],
+    [
+      "PyUnicode_Substring",
+      0.07
+    ],
+    [
+      "0x000000000019845a [libc.so.6]",
+      0.068
+    ],
+    [
+      "0x0000000000004a2d [libz.so.1.3.1]",
+      0.067
+    ],
+    [
+      "0x000000000019a7e1 [libc.so.6]",
+      0.066
+    ],
+    [
+      "_sre_SRE_Pattern_prefixmatch",
+      0.064
+    ],
+    [
+      "0x00000000001984ce [libc.so.6]",
+      0.062
+    ],
+    [
+      "0x0000000000197a99 [libc.so.6]",
+      0.061
+    ],
+    [
+      "sre_search",
+      0.058
+    ],
+    [
+      "0x0000000000197aa6 [libc.so.6]",
+      0.05
+    ],
+    [
+      "0x00000000001979b0 [libc.so.6]",
+      0.049
+    ],
+    [
+      "0x0000000000197a86 [libc.so.6]",
+      0.048
+    ]
+  ],
+  "top_avoid_syms": [
+    [
+      "unicode_join_values_ascii_fast",
+      0.754
+    ],
+    [
+      "unicodekeys_lookup_unicode",
+      0.701
+    ],
+    [
+      "dict_lookup_general",
+      0.537
+    ],
+    [
+      "_Py_dict_lookup",
+      0.444
+    ],
+    [
+      "_PyRop_UnicodeAsciiChar",
+      0.421
+    ],
+    [
+      "insertdict",
+      0.37
+    ],
+    [
+      "deque_append",
+      0.342
+    ],
+    [
+      "_PyRop_Bind_builtins_isinstance",
+      0.327
+    ],
+    [
+      "_PyRop_EqualStrings",
+      0.324
+    ],
+    [
+      "dequeiter_next_value",
+      0.309
+    ],
+    [
+      "_PyValue_Hash",
+      0.309
+    ],
+    [
+      "_PyRop_TupleTrack",
+      0.306
+    ],
+    [
+      "_PyDict_GetValue",
+      0.298
+    ],
+    [
+      "_PyUnicode_FormatValue",
+      0.29
+    ],
+    [
+      "_PyValue_Str",
+      0.24
+    ],
+    [
+      "set_lookkey",
+      0.235
+    ],
+    [
+      "PyValue_FromObjectBorrow",
+      0.204
+    ],
+    [
+      "_PyTuple_FromValueArray.part.0",
+      0.203
+    ],
+    [
+      "_PyRop_DictItemsStep",
+      0.2
+    ],
+    [
+      "_Py_dict_lookup_threadsafe_value",
+      0.193
+    ],
+    [
+      "_PyType_HasPlainInstanceCheck",
+      0.188
+    ],
+    [
+      "_PyObject_ValueIdentity",
+      0.185
+    ],
+    [
+      "insertdict_general",
+      0.181
+    ],
+    [
+      "_PySet_Contains",
+      0.176
+    ],
+    [
+      "dict_get_value_status",
+      0.175
+    ],
+    [
+      "PyType_IsSubtype",
+      0.169
+    ],
+    [
+      "_PyObject_ValueStr",
+      0.166
+    ],
+    [
+      "builtin_issubclass",
+      0.16
+    ],
+    [
+      "_PyValue_IterNext",
+      0.146
+    ],
+    [
+      "_PyValue_IsTrueSlow",
+      0.142
+    ],
+    [
+      "dict_lookup_value",
+      0.13
+    ],
+    [
+      "_PyDict_LoadBuiltinsFromGlobals",
+      0.13
+    ],
+    [
+      "list_iteritem",
+      0.128
+    ],
+    [
+      "_PyUnicode_FromUCS4.part.0",
+      0.127
+    ],
+    [
+      "PySlice_AdjustIndices",
+      0.124
+    ],
+    [
+      "_PyValue_GetIter",
+      0.122
+    ],
+    [
+      "setitem_take2_lock_held",
+      0.122
+    ],
+    [
+      "object_issubclass",
+      0.121
+    ],
+    [
+      "set_contains_borrowed_slow",
+      0.117
+    ],
+    [
+      "list_extend_iter_lock_held",
+      0.116
+    ]
+  ]
+}

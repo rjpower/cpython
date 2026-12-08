@@ -1,0 +1,2077 @@
+{
+  "apps8_for_mean": [
+    "django_template",
+    "dulwich_log",
+    "sqlalchemy_declarative",
+    "sympy_expand",
+    "docutils",
+    "sqlglot_optimize",
+    "argparse_many_optionals",
+    "pprint_pformat"
+  ],
+  "mean_share_of_jitm_8apps": {
+    "reg_alu_mov": 20.99,
+    "guard_branch_alu": 31.68,
+    "frame_slot_rw": 15.24,
+    "rc_own_dup_close": 5.93,
+    "obj_heap_mem": 10.39,
+    "fb_or_const_load": 1.68,
+    "stack_spill_tpl": 3.86,
+    "call_dispatch_tstate": 8.66,
+    "frame_header_rw": 0.51,
+    "c_helper_call": 1.07
+  },
+  "mean_pct_of_total_8apps": {
+    "reg_alu_mov": 3.525,
+    "guard_branch_alu": 4.464,
+    "frame_slot_rw": 2.089,
+    "rc_own_dup_close": 0.642,
+    "obj_heap_mem": 1.344,
+    "fb_or_const_load": 0.274,
+    "stack_spill_tpl": 0.619,
+    "call_dispatch_tstate": 1.458,
+    "frame_header_rw": 0.079,
+    "c_helper_call": 0.183
+  },
+  "per_app": {
+    "sqlalchemy_declarative": {
+      "jitm_pct_total": 13.05,
+      "coverage_pct": 67.7,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 22.75,
+        "guard_branch_alu": 26.32,
+        "frame_slot_rw": 19.49,
+        "rc_own_dup_close": 3.21,
+        "obj_heap_mem": 10.29,
+        "fb_or_const_load": 1.59,
+        "stack_spill_tpl": 6.56,
+        "call_dispatch_tstate": 7.59,
+        "frame_header_rw": 1.1,
+        "c_helper_call": 1.1
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 2.01,
+        "guard_branch_alu": 2.326,
+        "frame_slot_rw": 1.722,
+        "rc_own_dup_close": 0.284,
+        "obj_heap_mem": 0.909,
+        "fb_or_const_load": 0.14,
+        "stack_spill_tpl": 0.579,
+        "call_dispatch_tstate": 0.671,
+        "frame_header_rw": 0.097,
+        "c_helper_call": 0.097
+      },
+      "ip_stores_top40": 572,
+      "retpc_stores_top40": 176,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:_instance_processor.<locals>._instance:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py",
+          "size": 19442,
+          "pct_total": 0.807,
+          "pct_jitm": 6.19
+        },
+        {
+          "name": "py::jit:BaseRow.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/row.py",
+          "size": 4638,
+          "pct_total": 0.666,
+          "pct_jitm": 5.1
+        },
+        {
+          "name": "py::jit:HasCacheKey._gen_cache_key:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/sql/traversals.py",
+          "size": 21104,
+          "pct_total": 0.622,
+          "pct_jitm": 4.77
+        },
+        {
+          "name": "py::jit:InstanceState.dict:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/state.py",
+          "size": 2353,
+          "pct_total": 0.475,
+          "pct_jitm": 3.64
+        },
+        {
+          "name": "py::jit:InstanceState.unloaded:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/state.py",
+          "size": 2807,
+          "pct_total": 0.332,
+          "pct_jitm": 2.55
+        },
+        {
+          "name": "py::jit:SessionTransaction.commit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/session.py",
+          "size": 14717,
+          "pct_total": 0.298,
+          "pct_jitm": 2.28
+        },
+        {
+          "name": "py::jit:_row_as_tuple.<locals>.<lambda>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/result.py",
+          "size": 2221,
+          "pct_total": 0.29,
+          "pct_jitm": 2.22
+        },
+        {
+          "name": "py::jit:find_cycles:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/util/topological.py",
+          "size": 11540,
+          "pct_total": 0.287,
+          "pct_jitm": 2.2
+        },
+        {
+          "name": "py::jit:DefaultExecutionContext._init_compiled:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/default.py",
+          "size": 24335,
+          "pct_total": 0.286,
+          "pct_jitm": 2.2
+        },
+        {
+          "name": "py::jit:BaseRow._get_by_int_impl:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/row.py",
+          "size": 762,
+          "pct_total": 0.234,
+          "pct_jitm": 1.8
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:_instance_processor.<locals>._instance:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py",
+          "fn_pct_total": 0.807,
+          "window_pct_fn": 11.86,
+          "lines": [
+            "   0.00%  +4b66: mov      r13,rsi",
+            "   0.00%  +4b69: jmp      0x61e9174f7a43",
+            "   0.00%  +4b6e: endbr64  ",
+            "   0.00%  +4b72: sub      rsp,0xf8",
+            "   0.00%  +4b79: mov      r12,rdi",
+            "   0.00%  +4b7c: mov      r13,rsi",
+            "   0.00%  +4b7f: jmp      0x61e9174f74bf",
+            "  11.86%  +4b84: endbr64  ",
+            "   0.00%  +4b88: sub      rsp,0xf8",
+            "   0.00%  +4b8f: mov      r12,rdi",
+            "   0.00%  +4b92: mov      r13,rsi",
+            "   0.00%  +4b95: jmp      0x61e9174f8439",
+            "   0.00%  +4b9a: endbr64  ",
+            "   0.00%  +4b9e: sub      rsp,0xf8",
+            "   0.00%  +4ba5: mov      r12,rdi",
+            "   0.00%  +4ba8: mov      r13,rsi",
+            "   0.00%  +4bab: jmp      0x61e9174f8ea0",
+            "   0.00%  +4bb0: endbr64  ",
+            "   0.00%  +4bb4: sub      rsp,0xf8"
+          ]
+        },
+        {
+          "fn": "py::jit:BaseRow.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/row.py",
+          "fn_pct_total": 0.666,
+          "window_pct_fn": 14.05,
+          "lines": [
+            "   0.00%  +03fe: sar      rsi,0xa",
+            "   0.00%  +0402: and      rsi,0x3f",
+            "   0.00%  +0406: mov      r10d,0x1",
+            "   0.00%  +040c: mov      rcx,rsi",
+            "   0.00%  +040f: shl      r10,cl",
+            "   0.00%  +0412: mov      rcx,r10",
+            "   0.00%  +0415: mov      rsi,QWORD PTR [rax+0x58]",
+            "  14.05%  +0419: or       rsi,rcx",
+            "   0.00%  +041c: mov      QWORD PTR [rax+0x58],rsi",
+            "   0.00%  +0420: mov      rax,rdx",
+            "   0.00%  +0423: mov      rcx,QWORD PTR [r13+0xb0]",
+            "   0.00%  +042a: mov      QWORD PTR [r13+0xb0],rax",
+            "   0.00%  +0431: test     rcx,rcx",
+            "   0.00%  +0434: je       0x61e917491447",
+            "   0.00%  +0436: test     QWORD PTR [rip+0x1ff5b68b],rcx",
+            "   0.00%  +043d: jne      0x61e917491447",
+            "   0.00%  +043f: dec      DWORD PTR [rcx]",
+            "   0.00%  +0441: je       0x61e9373ec57a",
+            "   0.00%  +0447: nop      DWORD PTR [rax+rax*1+0x0]"
+          ]
+        },
+        {
+          "fn": "py::jit:HasCacheKey._gen_cache_key:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/sql/traversals.py",
+          "fn_pct_total": 0.622,
+          "window_pct_fn": 22.8,
+          "lines": [
+            "   0.00%  +0f4c: mov      rcx,QWORD PTR [rcx+0x10]",
+            "   0.00%  +0f50: cmp      rdx,rcx",
+            "   0.00%  +0f53: jae      0x61e9174d0776",
+            "   0.00%  +0f59: mov      rcx,rdx",
+            "   0.00%  +0f5c: and      rax,0xfffffffffffffffe",
+            "   0.00%  +0f60: mov      r10,QWORD PTR [rax+0x18]",
+            "   0.00%  +0f64: mov      rax,QWORD PTR [r10+rcx*8]",
+            "  15.25%  +0f68: mov      rdx,rax",
+            "   0.00%  +0f6b: test     rdx,rdx",
+            "   0.00%  +0f6e: je       0x61e9174ccf7b",
+            "   0.00%  +0f70: test     QWORD PTR [rip+0x1fcde101],rdx",
+            "   0.00%  +0f77: jne      0x61e9174ccf7b",
+            "   0.00%  +0f79: inc      DWORD PTR [rdx]",
+            "   7.55%  +0f7b: add      rcx,0x1",
+            "   0.00%  +0f7f: shl      rcx,0x10",
+            "   0.00%  +0f83: shr      rcx,0x10",
+            "   0.00%  +0f87: movabs   r11,0x1000000000000",
+            "   0.00%  +0f8e: 00       ",
+            "   0.00%  +0f91: or       rcx,r11"
+          ]
+        }
+      ]
+    },
+    "django_template": {
+      "jitm_pct_total": 19.38,
+      "coverage_pct": 100.0,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 19.86,
+        "guard_branch_alu": 35.52,
+        "frame_slot_rw": 13.08,
+        "rc_own_dup_close": 1.62,
+        "obj_heap_mem": 6.55,
+        "fb_or_const_load": 0.54,
+        "stack_spill_tpl": 2.17,
+        "call_dispatch_tstate": 20.11,
+        "frame_header_rw": 0.0,
+        "c_helper_call": 0.54
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 3.849,
+        "guard_branch_alu": 6.884,
+        "frame_slot_rw": 2.535,
+        "rc_own_dup_close": 0.315,
+        "obj_heap_mem": 1.269,
+        "fb_or_const_load": 0.106,
+        "stack_spill_tpl": 0.42,
+        "call_dispatch_tstate": 3.896,
+        "frame_header_rw": 0.0,
+        "c_helper_call": 0.106
+      },
+      "ip_stores_top40": 144,
+      "retpc_stores_top40": 68,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:ForNode.render:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaulttags.py",
+          "size": 14555,
+          "pct_total": 2.739,
+          "pct_jitm": 14.13
+        },
+        {
+          "name": "py::jit:keep_lazy.<locals>.decorator.<locals>.wrapper:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/functional.py",
+          "size": 4171,
+          "pct_total": 2.005,
+          "pct_jitm": 10.35
+        },
+        {
+          "name": "py::jit:Variable._resolve_lookup:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "size": 2904,
+          "pct_total": 1.803,
+          "pct_jitm": 9.3
+        },
+        {
+          "name": "py::jit:render_value_in_context:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "size": 5245,
+          "pct_total": 1.679,
+          "pct_jitm": 8.67
+        },
+        {
+          "name": "py::jit:stringfilter.<locals>._dec:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaultfilters.py",
+          "size": 2870,
+          "pct_total": 1.272,
+          "pct_jitm": 6.56
+        },
+        {
+          "name": "py::jit:FilterExpression.resolve:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "size": 6763,
+          "pct_total": 1.271,
+          "pct_jitm": 6.56
+        },
+        {
+          "name": "py::jit:BaseContext.__getitem__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/context.py",
+          "size": 3020,
+          "pct_total": 1.266,
+          "pct_jitm": 6.53
+        },
+        {
+          "name": "py::jit:escape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/html.py",
+          "size": 1703,
+          "pct_total": 1.063,
+          "pct_jitm": 5.49
+        },
+        {
+          "name": "py::jit:escape:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/html/__init__.py",
+          "size": 3648,
+          "pct_total": 1.055,
+          "pct_jitm": 5.44
+        },
+        {
+          "name": "py::jit:VariableNode.render:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "size": 1507,
+          "pct_total": 0.954,
+          "pct_jitm": 4.92
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:ForNode.render:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaulttags.py",
+          "fn_pct_total": 2.739,
+          "window_pct_fn": 7.71,
+          "lines": [
+            "   0.00%  +25fa: mov      r11,rdx",
+            "   0.00%  +25fd: shr      r11,0x30",
+            "   0.00%  +2601: jne      0x60c1a15eaef3",
+            "   0.00%  +2607: mov      rsi,rdx",
+            "   0.00%  +260a: and      rsi,0xfffffffffffffffe",
+            "   0.00%  +260e: mov      rsi,QWORD PTR [rsi+0x8]",
+            "   0.00%  +2612: mov      esi,DWORD PTR [rsi+0x180]",
+            "   7.71%  +2618: cmp      rsi,rax",
+            "   0.00%  +261b: jne      0x60c1a15eaef3",
+            "   0.00%  +2621: mov      rcx,QWORD PTR [rcx]",
+            "   0.00%  +2624: mov      rax,rcx",
+            "   0.00%  +2627: test     rax,rax",
+            "   0.00%  +262a: je       0x60c181828637",
+            "   0.00%  +262c: test     QWORD PTR [rip+0x1fdc3ebd],rax",
+            "   0.00%  +2633: jne      0x60c181828637",
+            "   0.00%  +2635: inc      DWORD PTR [rax]",
+            "   0.00%  +2637: mov      rcx,rdx",
+            "   0.00%  +263a: test     cl,0x1",
+            "   0.00%  +263d: jne      0x60c181828641"
+          ]
+        },
+        {
+          "fn": "py::jit:keep_lazy.<locals>.decorator.<locals>.wrapper:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/utils/functional.py",
+          "fn_pct_total": 2.005,
+          "window_pct_fn": 10.67,
+          "lines": [
+            "   0.00%  +0251: 00       ",
+            "   0.00%  +0254: movzx    eax,BYTE PTR [r10]",
+            "   0.00%  +0258: test     rax,rax",
+            "   0.00%  +025b: je       0x60c1a17ee0ef",
+            "   0.00%  +0261: movabs   rax,0x4dac6345980",
+            "   0.00%  +0268: 00       ",
+            "   0.00%  +026b: inc      DWORD PTR [rax]",
+            "  10.67%  +026d: mov      QWORD PTR [r13+0x70],rax",
+            "   0.00%  +0271: movabs   r10,0x4dac8c30088",
+            "   0.00%  +0278: 00       ",
+            "   0.00%  +027b: mov      eax,DWORD PTR [r10+0x10]",
+            "   0.00%  +027f: mov      ecx,DWORD PTR [r10+0x14]",
+            "   0.00%  +0283: or       rax,rcx",
+            "   0.00%  +0286: test     rax,rax",
+            "   0.00%  +0289: je       0x60c1a17ee17d",
+            "   0.00%  +028f: mov      eax,DWORD PTR [r10+0x18]",
+            "   0.00%  +0293: mov      edx,DWORD PTR [r10+0x1c]",
+            "   0.00%  +0297: lea      rdx,[r10+0x28]",
+            "   0.00%  +029b: mov      rdx,QWORD PTR [r13+0x70]"
+          ]
+        },
+        {
+          "fn": "py::jit:Variable._resolve_lookup:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py",
+          "fn_pct_total": 1.803,
+          "window_pct_fn": 17.73,
+          "lines": [
+            "  17.73%  +0000: endbr64  ",
+            "   0.00%  +0004: sub      rsp,0x58",
+            "   0.00%  +0008: mov      r12,rdi",
+            "   0.00%  +000b: mov      r13,rsi",
+            "   0.00%  +000e: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +0013: movsxd   rax,DWORD PTR [r12+0x38]",
+            "   0.00%  +0018: movsxd   rcx,DWORD PTR [r13+0x38]",
+            "   0.00%  +001c: cmp      rcx,rax",
+            "   0.00%  +001f: jg       0x60c1a17ed000",
+            "   0.00%  +0025: mov      rax,QWORD PTR [r13+0x20]",
+            "   0.00%  +0029: mov      QWORD PTR [r13+0x30],rax",
+            "   0.00%  +002d: mov      WORD PTR [r13+0x3c],0x0"
+          ]
+        }
+      ]
+    },
+    "dulwich_log": {
+      "jitm_pct_total": 20.87,
+      "coverage_pct": 94.9,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 24.52,
+        "guard_branch_alu": 25.5,
+        "frame_slot_rw": 11.27,
+        "rc_own_dup_close": 4.4,
+        "obj_heap_mem": 10.25,
+        "fb_or_const_load": 2.44,
+        "stack_spill_tpl": 3.42,
+        "call_dispatch_tstate": 14.28,
+        "frame_header_rw": 1.46,
+        "c_helper_call": 2.46
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 4.857,
+        "guard_branch_alu": 5.051,
+        "frame_slot_rw": 2.234,
+        "rc_own_dup_close": 0.872,
+        "obj_heap_mem": 2.03,
+        "fb_or_const_load": 0.483,
+        "stack_spill_tpl": 0.678,
+        "call_dispatch_tstate": 2.829,
+        "frame_header_rw": 0.29,
+        "c_helper_call": 0.487
+      },
+      "ip_stores_top40": 175,
+      "retpc_stores_top40": 92,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:_CommitTimeQueue._push:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          "size": 9342,
+          "pct_total": 1.251,
+          "pct_jitm": 6.0
+        },
+        {
+          "name": "py::jit:_CommitTimeQueue.next:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          "size": 11353,
+          "pct_total": 1.072,
+          "pct_jitm": 5.14
+        },
+        {
+          "name": "py::jit:parse_commit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 7907,
+          "pct_total": 1.071,
+          "pct_jitm": 5.13
+        },
+        {
+          "name": "py::jit:parse_time_entry:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 4313,
+          "pct_total": 1.068,
+          "pct_jitm": 5.12
+        },
+        {
+          "name": "py::jit:_parse_message:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 6500,
+          "pct_total": 0.97,
+          "pct_jitm": 4.65
+        },
+        {
+          "name": "py::jit:unpack_object:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          "size": 9918,
+          "pct_total": 0.97,
+          "pct_jitm": 4.65
+        },
+        {
+          "name": "py::jit:read_zlib_chunks:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/pack.py",
+          "size": 6196,
+          "pct_total": 0.776,
+          "pct_jitm": 3.72
+        },
+        {
+          "name": "py::jit:ShaFile.id:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 2401,
+          "pct_total": 0.683,
+          "pct_jitm": 3.28
+        },
+        {
+          "name": "py::jit:PackBasedObjectStore.get_raw:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/object_store.py",
+          "size": 7583,
+          "pct_total": 0.683,
+          "pct_jitm": 3.27
+        },
+        {
+          "name": "py::jit:ShaFile.set_raw_chunks:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "size": 2022,
+          "pct_total": 0.681,
+          "pct_jitm": 3.26
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:_CommitTimeQueue._push:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          "fn_pct_total": 1.251,
+          "window_pct_fn": 23.15,
+          "lines": [
+            "   0.00%  +1622: mov      r11,rax",
+            "   0.00%  +1625: shr      r11,0x30",
+            "   0.00%  +1629: jne      0x56ea3a5da5e5",
+            "   0.00%  +162f: mov      rsi,rax",
+            "   0.00%  +1632: and      rsi,0xfffffffffffffffe",
+            "   0.00%  +1636: mov      rsi,QWORD PTR [rsi+0x8]",
+            "   0.00%  +163a: mov      esi,DWORD PTR [rsi+0x180]",
+            "  15.43%  +1640: cmp      rsi,rcx",
+            "   0.00%  +1643: jne      0x56ea3a5da5e5",
+            "   0.00%  +1649: mov      rdx,QWORD PTR [rdx]",
+            "   0.00%  +164c: mov      rcx,rdx",
+            "   0.00%  +164f: test     rcx,rcx",
+            "   0.00%  +1652: je       0x56ea1a84865f",
+            "   0.00%  +1654: test     QWORD PTR [rip+0x1fd92d25],rcx",
+            "   0.00%  +165b: jne      0x56ea1a84865f",
+            "   0.00%  +165d: inc      DWORD PTR [rcx]",
+            "   0.00%  +165f: mov      rdx,QWORD PTR [r13+0x80]",
+            "   7.72%  +1666: mov      QWORD PTR [r13+0x78],rcx",
+            "   0.00%  +166a: mov      QWORD PTR [r13+0x80],rax"
+          ]
+        },
+        {
+          "fn": "py::jit:_CommitTimeQueue.next:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py",
+          "fn_pct_total": 1.072,
+          "window_pct_fn": 9.57,
+          "lines": [
+            "   0.00%  +2b78: jmp      0x56ea1a8629bd",
+            "   0.00%  +2b7d: endbr64  ",
+            "   0.00%  +2b81: sub      rsp,0x108",
+            "   0.00%  +2b88: mov      r12,rdi",
+            "   0.00%  +2b8b: mov      r13,rsi",
+            "   0.00%  +2b8e: jmp      0x56ea1a862a8d",
+            "   0.00%  +2b93: endbr64  ",
+            "   9.57%  +2b97: sub      rsp,0x108",
+            "   0.00%  +2b9e: mov      r12,rdi",
+            "   0.00%  +2ba1: mov      r13,rsi",
+            "   0.00%  +2ba4: jmp      0x56ea1a862d22",
+            "   0.00%  +2ba9: endbr64  ",
+            "   0.00%  +2bad: sub      rsp,0x108",
+            "   0.00%  +2bb4: mov      r12,rdi",
+            "   0.00%  +2bb7: mov      r13,rsi",
+            "   0.00%  +2bba: jmp      0x56ea1a862fd6",
+            "   0.00%  +2bbf: endbr64  ",
+            "   0.00%  +2bc3: sub      rsp,0x108",
+            "   0.00%  +2bca: mov      r12,rdi"
+          ]
+        },
+        {
+          "fn": "py::jit:parse_commit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py",
+          "fn_pct_total": 1.071,
+          "window_pct_fn": 18.21,
+          "lines": [
+            "   0.00%  +06dd: 00       ",
+            "   0.00%  +06e1: mov      rdx,QWORD PTR [r13+0x90]",
+            "   0.00%  +06e8: mov      rsi,QWORD PTR [rax]",
+            "   0.00%  +06eb: mov      rdi,rsi",
+            "   0.00%  +06ee: test     rdi,rdi",
+            "   0.00%  +06f1: je       0x56ea1a8076fe",
+            "   0.00%  +06f3: test     QWORD PTR [rip+0x1fdf4de6],rdi",
+            "  18.21%  +06fa: jne      0x56ea1a8076fe",
+            "   0.00%  +06fc: inc      DWORD PTR [rdi]",
+            "   0.00%  +06fe: mov      QWORD PTR [r13+0x90],rdi",
+            "   0.00%  +0705: mov      rsi,QWORD PTR [r13+0x98]",
+            "   0.00%  +070c: mov      rax,QWORD PTR [rax+0x8]",
+            "   0.00%  +0710: mov      rdi,rax",
+            "   0.00%  +0713: test     rdi,rdi",
+            "   0.00%  +0716: je       0x56ea1a807723",
+            "   0.00%  +0718: test     QWORD PTR [rip+0x1fdf4dc1],rdi",
+            "   0.00%  +071f: jne      0x56ea1a807723",
+            "   0.00%  +0721: inc      DWORD PTR [rdi]",
+            "   0.00%  +0723: mov      QWORD PTR [r13+0x98],rdi"
+          ]
+        }
+      ]
+    },
+    "tomli_loads": {
+      "jitm_pct_total": 32.6,
+      "coverage_pct": 100.0,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 21.96,
+        "guard_branch_alu": 33.64,
+        "frame_slot_rw": 14.73,
+        "rc_own_dup_close": 4.71,
+        "obj_heap_mem": 11.24,
+        "fb_or_const_load": 0.49,
+        "stack_spill_tpl": 4.49,
+        "call_dispatch_tstate": 6.89,
+        "frame_header_rw": 0.71,
+        "c_helper_call": 1.12
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 7.159,
+        "guard_branch_alu": 10.967,
+        "frame_slot_rw": 4.803,
+        "rc_own_dup_close": 1.535,
+        "obj_heap_mem": 3.666,
+        "fb_or_const_load": 0.16,
+        "stack_spill_tpl": 1.465,
+        "call_dispatch_tstate": 2.247,
+        "frame_header_rw": 0.232,
+        "c_helper_call": 0.366
+      },
+      "ip_stores_top40": 229,
+      "retpc_stores_top40": 88,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:Flags.is_:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 8217,
+          "pct_total": 5.057,
+          "pct_jitm": 15.51
+        },
+        {
+          "name": "py::jit:key_value_rule:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 9063,
+          "pct_total": 5.022,
+          "pct_jitm": 15.4
+        },
+        {
+          "name": "py::jit:NestedDict.get_or_create_nest:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 4174,
+          "pct_total": 3.631,
+          "pct_jitm": 11.14
+        },
+        {
+          "name": "py::jit:skip_chars:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 1911,
+          "pct_total": 2.931,
+          "pct_jitm": 8.99
+        },
+        {
+          "name": "py::jit:parse_value:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 11978,
+          "pct_total": 2.044,
+          "pct_jitm": 6.27
+        },
+        {
+          "name": "py::jit:loads:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 12052,
+          "pct_total": 1.969,
+          "pct_jitm": 6.04
+        },
+        {
+          "name": "py::jit:parse_key_value_pair:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 3383,
+          "pct_total": 1.53,
+          "pct_jitm": 4.69
+        },
+        {
+          "name": "py::jit:parse_key:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 4893,
+          "pct_total": 1.528,
+          "pct_jitm": 4.69
+        },
+        {
+          "name": "py::jit:parse_basic_str:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 3946,
+          "pct_total": 1.354,
+          "pct_jitm": 4.15
+        },
+        {
+          "name": "py::jit:parse_key_part:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "size": 2276,
+          "pct_total": 1.231,
+          "pct_jitm": 3.78
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:Flags.is_:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "fn_pct_total": 5.057,
+          "window_pct_fn": 5.49,
+          "lines": [
+            "   0.45%  +0f2d: je       0x5b63d5dfb80b",
+            "   0.00%  +0f33: mov      rcx,rax",
+            "   0.00%  +0f36: test     rcx,rcx",
+            "   0.00%  +0f39: je       0x5b63b6008f46",
+            "   0.00%  +0f3b: test     QWORD PTR [rip+0x1fdf3bbe],rcx",
+            "   0.00%  +0f42: jne      0x5b63b6008f46",
+            "   0.00%  +0f44: inc      DWORD PTR [rcx]",
+            "   5.04%  +0f46: mov      rax,QWORD PTR [r13+0x58]",
+            "   0.00%  +0f4a: mov      QWORD PTR [r13+0x58],rcx",
+            "   0.00%  +0f4e: test     rax,rax",
+            "   0.00%  +0f51: je       0x5b63b6008f64",
+            "   0.00%  +0f53: test     QWORD PTR [rip+0x1fdf3ba6],rax",
+            "   0.00%  +0f5a: jne      0x5b63b6008f64",
+            "   0.00%  +0f5c: dec      DWORD PTR [rax]",
+            "   0.00%  +0f5e: je       0x5b63d5dfc4c4",
+            "   0.00%  +0f64: test     QWORD PTR [r12+0x18],0x7ff",
+            "   0.00%  +0f6b: 00       ",
+            "   0.00%  +0f6d: jne      0x5b63d5dfc87d",
+            "   0.00%  +0f73: nop      DWORD PTR [rax+rax*1+0x0]"
+          ]
+        },
+        {
+          "fn": "py::jit:key_value_rule:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "fn_pct_total": 5.022,
+          "window_pct_fn": 4.53,
+          "lines": [
+            "   0.00%  +2283: mov      r13,rsi",
+            "   0.00%  +2286: jmp      0x5b63b60300db",
+            "   1.36%  +228b: endbr64  ",
+            "   0.00%  +228f: sub      rsp,0xa8",
+            "   0.00%  +2296: mov      r12,rdi",
+            "   0.00%  +2299: mov      r13,rsi",
+            "   0.00%  +229c: jmp      0x5b63b6030303",
+            "   3.17%  +22a1: endbr64  ",
+            "   0.00%  +22a5: sub      rsp,0xa8",
+            "   0.00%  +22ac: mov      r12,rdi",
+            "   0.00%  +22af: mov      r13,rsi",
+            "   0.00%  +22b2: jmp      0x5b63b6030d3d",
+            "   0.00%  +22b7: endbr64  ",
+            "   0.00%  +22bb: sub      rsp,0xa8",
+            "   0.00%  +22c2: mov      r12,rdi",
+            "   0.00%  +22c5: mov      r13,rsi",
+            "   0.00%  +22c8: jmp      0x5b63b6030dd8",
+            "   0.00%  +22cd: endbr64  ",
+            "   0.00%  +22d1: sub      rsp,0xa8"
+          ]
+        },
+        {
+          "fn": "py::jit:NestedDict.get_or_create_nest:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py",
+          "fn_pct_total": 3.631,
+          "window_pct_fn": 10.71,
+          "lines": [
+            "   0.00%  +0478: mov      rax,QWORD PTR [rsp+0x38]",
+            "   0.00%  +047d: mov      rcx,rax",
+            "   0.00%  +0480: test     rcx,rcx",
+            "   0.00%  +0483: je       0x5b63b6006490",
+            "   0.00%  +0485: test     QWORD PTR [rip+0x1fdf7d1c],rcx",
+            "   0.63%  +048c: jne      0x5b63b6006490",
+            "   0.65%  +048e: inc      DWORD PTR [rcx]",
+            "   9.43%  +0490: mov      rax,QWORD PTR [r13+0x58]",
+            "   0.00%  +0494: mov      QWORD PTR [r13+0x58],rcx",
+            "   0.00%  +0498: test     rax,rax",
+            "   0.00%  +049b: je       0x5b63b60064ae",
+            "   0.00%  +049d: test     QWORD PTR [rip+0x1fdf7d04],rax",
+            "   0.00%  +04a4: jne      0x5b63b60064ae",
+            "   0.00%  +04a6: dec      DWORD PTR [rax]",
+            "   0.00%  +04a8: je       0x5b63d5dfdd4f",
+            "   0.00%  +04ae: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +04b3: mov      rax,QWORD PTR [r13+0x50]",
+            "   0.00%  +04b7: mov      r10,rax",
+            "   0.00%  +04ba: or       r10,0x20"
+          ]
+        }
+      ]
+    },
+    "sympy_expand": {
+      "jitm_pct_total": 16.76,
+      "coverage_pct": 91.4,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 25.35,
+        "guard_branch_alu": 30.34,
+        "frame_slot_rw": 14.09,
+        "rc_own_dup_close": 5.42,
+        "obj_heap_mem": 8.35,
+        "fb_or_const_load": 2.25,
+        "stack_spill_tpl": 4.6,
+        "call_dispatch_tstate": 7.69,
+        "frame_header_rw": 0.78,
+        "c_helper_call": 1.12
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 3.881,
+        "guard_branch_alu": 4.646,
+        "frame_slot_rw": 2.157,
+        "rc_own_dup_close": 0.83,
+        "obj_heap_mem": 1.279,
+        "fb_or_const_load": 0.345,
+        "stack_spill_tpl": 0.705,
+        "call_dispatch_tstate": 1.178,
+        "frame_header_rw": 0.12,
+        "c_helper_call": 0.171
+      },
+      "ip_stores_top40": 376,
+      "retpc_stores_top40": 137,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:Expr._expand_hint:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/expr.py",
+          "size": 8261,
+          "pct_total": 2.14,
+          "pct_jitm": 12.77
+        },
+        {
+          "name": "py::jit:Basic.compare:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          "size": 11469,
+          "pct_total": 1.615,
+          "pct_jitm": 9.64
+        },
+        {
+          "name": "py::jit:Mul.flatten:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py",
+          "size": 45834,
+          "pct_total": 1.256,
+          "pct_jitm": 7.49
+        },
+        {
+          "name": "py::jit:Mul.flatten.<locals>._gather:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py",
+          "size": 13531,
+          "pct_total": 1.119,
+          "pct_jitm": 6.68
+        },
+        {
+          "name": "py::jit:AssocOp.__new__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/operations.py",
+          "size": 13114,
+          "pct_total": 0.609,
+          "pct_jitm": 3.64
+        },
+        {
+          "name": "py::jit:sympify:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/sympify.py",
+          "size": 11215,
+          "pct_total": 0.591,
+          "pct_jitm": 3.53
+        },
+        {
+          "name": "py::jit:fraction:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/simplify/radsimp.py",
+          "size": 9793,
+          "pct_total": 0.541,
+          "pct_jitm": 3.23
+        },
+        {
+          "name": "py::jit:Float.__new__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/numbers.py",
+          "size": 6193,
+          "pct_total": 0.518,
+          "pct_jitm": 3.09
+        },
+        {
+          "name": "py::jit:Basic.args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          "size": 597,
+          "pct_total": 0.517,
+          "pct_jitm": 3.08
+        },
+        {
+          "name": "py::jit:__cacheit.<locals>.func_wrapper.<locals>.wrapper:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/cache.py",
+          "size": 1373,
+          "pct_total": 0.512,
+          "pct_jitm": 3.06
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:Expr._expand_hint:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/expr.py",
+          "fn_pct_total": 2.14,
+          "window_pct_fn": 9.21,
+          "lines": [
+            "   0.00%  +0d5c: mov      rax,QWORD PTR [rax+rcx*8+0x20]",
+            "   1.15%  +0d61: mov      rdx,rax",
+            "   0.00%  +0d64: test     rdx,rdx",
+            "   0.00%  +0d67: je       0x55f7468f2d74",
+            "   0.00%  +0d69: test     QWORD PTR [rip+0x1fc62a10],rdx",
+            "   0.00%  +0d70: jne      0x55f7468f2d74",
+            "   0.00%  +0d72: inc      DWORD PTR [rdx]",
+            "   8.06%  +0d74: add      rcx,0x1",
+            "   0.00%  +0d78: shl      rcx,0x10",
+            "   0.00%  +0d7c: shr      rcx,0x10",
+            "   0.00%  +0d80: movabs   r11,0x1000000000000",
+            "   0.00%  +0d87: 00       ",
+            "   0.00%  +0d8a: or       rcx,r11",
+            "   0.00%  +0d8d: mov      rax,QWORD PTR [r13+0x70]",
+            "   0.00%  +0d91: mov      rsi,QWORD PTR [r13+0xa8]",
+            "   0.00%  +0d98: mov      QWORD PTR [r13+0x70],rdx",
+            "   0.00%  +0d9c: mov      QWORD PTR [r13+0xa8],rcx",
+            "   0.00%  +0da3: test     rax,rax",
+            "   0.00%  +0da6: je       0x55f7468f2db9"
+          ]
+        },
+        {
+          "fn": "py::jit:Basic.compare:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py",
+          "fn_pct_total": 1.615,
+          "window_pct_fn": 4.57,
+          "lines": [
+            "   0.00%  +1682: cmp      rax,r11",
+            "   0.00%  +1685: jne      0x55f76653d076",
+            "   0.00%  +168b: movabs   r10,0x3ef9e106120",
+            "   0.00%  +1692: 00       ",
+            "   0.00%  +1695: movzx    eax,BYTE PTR [r10]",
+            "   0.00%  +1699: test     rax,rax",
+            "   0.00%  +169c: je       0x55f76653d076",
+            "   3.05%  +16a2: movabs   rax,0x3efa1dd3700",
+            "   0.00%  +16a9: 00       ",
+            "   0.00%  +16ac: inc      DWORD PTR [rax]",
+            "   1.52%  +16ae: mov      QWORD PTR [r13+0xd0],rax",
+            "   0.00%  +16b5: mov      rax,QWORD PTR [r13+0xb8]",
+            "   0.00%  +16bc: movabs   r10,0x3efa1761070",
+            "   0.00%  +16c3: 00       ",
+            "   0.00%  +16c6: mov      rcx,QWORD PTR [r10+0x20]",
+            "   0.00%  +16ca: mov      r11,rax",
+            "   0.00%  +16cd: shr      r11,0x30",
+            "   0.00%  +16d1: jne      0x55f76653d107",
+            "   0.00%  +16d7: and      rax,0xfffffffffffffffe"
+          ]
+        },
+        {
+          "fn": "py::jit:Mul.flatten:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py",
+          "fn_pct_total": 1.256,
+          "window_pct_fn": 3.93,
+          "lines": [
+            "   0.00%  +36ee: jne      0x55f746913ef0",
+            "   0.00%  +36f4: mov      QWORD PTR [r13+0x230],0x0",
+            "   0.00%  +36fb: 00       ",
+            "   0.00%  +36ff: jmp      0x55f74690d281",
+            "   0.00%  +3704: movabs   rax,0x3efa1f94700",
+            "   0.00%  +370b: 00       ",
+            "   0.00%  +370e: inc      DWORD PTR [rax]",
+            "   3.93%  +3710: mov      QWORD PTR [r13+0x220],0x0",
+            "   0.00%  +3717: 00       ",
+            "   0.00%  +371b: movabs   r11,0x3efa0ba6248",
+            "   0.00%  +3722: 00       ",
+            "   0.00%  +3725: mov      QWORD PTR [r13+0x20],r11",
+            "   0.00%  +3729: mov      rdi,r13",
+            "   0.00%  +372c: mov      r8d,0x0",
+            "   0.00%  +3732: mov      ecx,0x0",
+            "   0.00%  +3737: mov      edx,0x0",
+            "   0.00%  +373c: mov      rsi,rax",
+            "   0.00%  +373f: call     0x55f7461264e0",
+            "   0.00%  +3744: test     BYTE PTR [r12+0x19],0x2"
+          ]
+        }
+      ]
+    },
+    "docutils": {
+      "jitm_pct_total": 13.74,
+      "coverage_pct": 67.6,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 23.26,
+        "guard_branch_alu": 37.06,
+        "frame_slot_rw": 14.88,
+        "rc_own_dup_close": 4.11,
+        "obj_heap_mem": 6.84,
+        "fb_or_const_load": 1.46,
+        "stack_spill_tpl": 3.34,
+        "call_dispatch_tstate": 7.91,
+        "frame_header_rw": 0.42,
+        "c_helper_call": 0.73
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 2.16,
+        "guard_branch_alu": 3.443,
+        "frame_slot_rw": 1.382,
+        "rc_own_dup_close": 0.381,
+        "obj_heap_mem": 0.636,
+        "fb_or_const_load": 0.136,
+        "stack_spill_tpl": 0.31,
+        "call_dispatch_tstate": 0.735,
+        "frame_header_rw": 0.039,
+        "c_helper_call": 0.068
+      },
+      "ip_stores_top40": 348,
+      "retpc_stores_top40": 102,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:State.make_transition:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "size": 4091,
+          "pct_total": 0.644,
+          "pct_jitm": 4.69
+        },
+        {
+          "name": "py::jit:StateMachine.check_line:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "size": 5248,
+          "pct_total": 0.569,
+          "pct_jitm": 4.14
+        },
+        {
+          "name": "py::jit:Node._fast_findall:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 2921,
+          "pct_total": 0.549,
+          "pct_jitm": 4.0
+        },
+        {
+          "name": "py::jit:NodeVisitor.dispatch_visit:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 4054,
+          "pct_total": 0.542,
+          "pct_jitm": 3.94
+        },
+        {
+          "name": "py::jit:Node.walkabout:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 8632,
+          "pct_total": 0.465,
+          "pct_jitm": 3.38
+        },
+        {
+          "name": "py::jit:RSTState.runtime_init:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/states.py",
+          "size": 6104,
+          "pct_total": 0.44,
+          "pct_jitm": 3.2
+        },
+        {
+          "name": "py::jit:Element.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "size": 10367,
+          "pct_total": 0.415,
+          "pct_jitm": 3.02
+        },
+        {
+          "name": "py::jit:State.add_transitions:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "size": 3918,
+          "pct_total": 0.382,
+          "pct_jitm": 2.78
+        },
+        {
+          "name": "py::jit:State.make_transitions:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "size": 5626,
+          "pct_total": 0.347,
+          "pct_jitm": 2.52
+        },
+        {
+          "name": "py::jit:HTMLTranslator.starttag:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/writers/_html_base.py",
+          "size": 30257,
+          "pct_total": 0.331,
+          "pct_jitm": 2.41
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:State.make_transition:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "fn_pct_total": 0.644,
+          "window_pct_fn": 10.52,
+          "lines": [
+            "   0.00%  +06a3: je       0x6465771e5e0a",
+            "   0.00%  +06a9: movabs   r10,0x64654feddba8",
+            "   0.00%  +06b0: 00       ",
+            "   0.00%  +06b3: mov      rdx,QWORD PTR [r10]",
+            "   0.00%  +06b6: test     rdx,rdx",
+            "   0.00%  +06b9: jne      0x6465771e5e0a",
+            "   0.00%  +06bf: mov      rdx,QWORD PTR [rcx]",
+            "   9.01%  +06c2: mov      QWORD PTR [rax+0x50],rdx",
+            "   0.00%  +06c6: mov      rdx,QWORD PTR [rax+0x58]",
+            "   0.00%  +06ca: sub      rdx,0x1",
+            "   0.00%  +06ce: mov      QWORD PTR [rax+0x58],rdx",
+            "   0.00%  +06d2: movabs   r11,0x20000000000001",
+            "   0.00%  +06d9: 00       ",
+            "   0.00%  +06dc: mov      QWORD PTR [rcx],r11",
+            "   0.00%  +06df: mov      QWORD PTR [rcx+0x18],0xffffffffffffffff",
+            "   0.00%  +06e7: mov      rax,rcx",
+            "   0.00%  +06ea: mov      rcx,rax",
+            "   1.52%  +06ed: and      rcx,0xfffffffffffffffe",
+            "   0.00%  +06f1: mov      rdx,QWORD PTR [rcx+0x10]"
+          ]
+        },
+        {
+          "fn": "py::jit:StateMachine.check_line:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py",
+          "fn_pct_total": 0.569,
+          "window_pct_fn": 11.75,
+          "lines": [
+            "   0.00%  +05e4: mov      rax,QWORD PTR [rsp+0x38]",
+            "   0.00%  +05e9: mov      rcx,rax",
+            "   0.00%  +05ec: test     rcx,rcx",
+            "   0.00%  +05ef: je       0x6465574fd5fc",
+            "   0.00%  +05f1: test     QWORD PTR [rip+0x1fc4cb40],rcx",
+            "   0.00%  +05f8: jne      0x6465574fd5fc",
+            "   0.00%  +05fa: inc      DWORD PTR [rcx]",
+            "  11.75%  +05fc: mov      rax,QWORD PTR [r13+0xa8]",
+            "   0.00%  +0603: mov      QWORD PTR [r13+0xa8],rcx",
+            "   0.00%  +060a: test     rax,rax",
+            "   0.00%  +060d: je       0x6465574fd620",
+            "   0.00%  +060f: test     QWORD PTR [rip+0x1fc4cb22],rax",
+            "   0.00%  +0616: jne      0x6465574fd620",
+            "   0.00%  +0618: dec      DWORD PTR [rax]",
+            "   0.00%  +061a: je       0x646577149c4a",
+            "   0.00%  +0620: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +0625: mov      rax,QWORD PTR [r13+0xa8]",
+            "   0.00%  +062c: mov      r11,rax",
+            "   0.00%  +062f: shr      r11,0x30"
+          ]
+        },
+        {
+          "fn": "py::jit:Node._fast_findall:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py",
+          "fn_pct_total": 0.549,
+          "window_pct_fn": 21.01,
+          "lines": [
+            "   0.00%  +0298: 9e       ",
+            "   1.77%  +029b: imul     rsi,r11",
+            "   3.55%  +029f: sar      rsi,0x35",
+            "   0.00%  +02a3: and      esi,0x7ff",
+            "   1.78%  +02a9: shl      rsi,0x6",
+            "   0.00%  +02ad: lea      rdx,[rdx+rsi*1]",
+            "   1.64%  +02b1: mov      ecx,DWORD PTR [rdx]",
+            "  12.27%  +02b3: cmp      rcx,rax",
+            "   0.00%  +02b6: jne      0x6465773ff25f",
+            "   0.00%  +02bc: mov      rax,QWORD PTR [rdx+0x8]",
+            "   0.00%  +02c0: movabs   r11,0x29bbe061a20",
+            "   0.00%  +02c7: 00       ",
+            "   0.00%  +02ca: cmp      rax,r11",
+            "   0.00%  +02cd: jne      0x6465773ff25f",
+            "   0.00%  +02d3: movzx    eax,BYTE PTR [rdx+0x6]",
+            "   0.00%  +02d7: cmp      rax,0x5",
+            "   0.00%  +02db: jne      0x6465773ff25f",
+            "   0.00%  +02e1: movzx    eax,WORD PTR [rdx+0x4]",
+            "   0.00%  +02e5: lea      rbx,[rbx+rax*1]"
+          ]
+        }
+      ]
+    },
+    "sqlglot_optimize": {
+      "jitm_pct_total": 14.78,
+      "coverage_pct": 97.0,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 23.95,
+        "guard_branch_alu": 28.47,
+        "frame_slot_rw": 17.51,
+        "rc_own_dup_close": 2.94,
+        "obj_heap_mem": 9.64,
+        "fb_or_const_load": 3.49,
+        "stack_spill_tpl": 5.73,
+        "call_dispatch_tstate": 6.78,
+        "frame_header_rw": 0.0,
+        "c_helper_call": 1.5
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 3.432,
+        "guard_branch_alu": 4.081,
+        "frame_slot_rw": 2.509,
+        "rc_own_dup_close": 0.421,
+        "obj_heap_mem": 1.382,
+        "fb_or_const_load": 0.5,
+        "stack_spill_tpl": 0.821,
+        "call_dispatch_tstate": 0.971,
+        "frame_header_rw": 0.0,
+        "c_helper_call": 0.215
+      },
+      "ip_stores_top40": 205,
+      "retpc_stores_top40": 87,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:_norm_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 6583,
+          "pct_total": 2.684,
+          "pct_jitm": 18.16
+        },
+        {
+          "name": "py::jit:Expression.__hash__.<locals>.<genexpr>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 2352,
+          "pct_total": 1.264,
+          "pct_jitm": 8.55
+        },
+        {
+          "name": "py::jit:Expression.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 3734,
+          "pct_total": 1.242,
+          "pct_jitm": 8.41
+        },
+        {
+          "name": "py::jit:Generator.sql:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/generator.py",
+          "size": 8276,
+          "pct_total": 1.223,
+          "pct_jitm": 8.28
+        },
+        {
+          "name": "py::jit:ensure_list:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/helper.py",
+          "size": 2728,
+          "pct_total": 0.739,
+          "pct_jitm": 5.0
+        },
+        {
+          "name": "py::jit:Expression.flatten.<locals>.<lambda>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 1641,
+          "pct_total": 0.585,
+          "pct_jitm": 3.96
+        },
+        {
+          "name": "py::jit:Identifier.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 2386,
+          "pct_total": 0.437,
+          "pct_jitm": 2.96
+        },
+        {
+          "name": "py::jit:Literal.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 2394,
+          "pct_total": 0.414,
+          "pct_jitm": 2.8
+        },
+        {
+          "name": "py::jit:absorb_and_eliminate:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/optimizer/simplify.py",
+          "size": 20549,
+          "pct_total": 0.414,
+          "pct_jitm": 2.8
+        },
+        {
+          "name": "py::jit:Expression.this:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "size": 1130,
+          "pct_total": 0.402,
+          "pct_jitm": 2.72
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:_norm_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "fn_pct_total": 2.684,
+          "window_pct_fn": 7.99,
+          "lines": [
+            "   0.00%  +04b8: jg       0x5f3a558324c3",
+            "   0.00%  +04be: jmp      0x5f3a755fb318",
+            "   0.00%  +04c3: mov      QWORD PTR [rsp+0x30],rdx",
+            "   0.00%  +04c8: jmp      0x5f3a5583365e",
+            "   0.00%  +04cd: mov      QWORD PTR [rsp+0x38],rdx",
+            "   0.00%  +04d2: mov      rax,QWORD PTR [r13+0x90]",
+            "   0.00%  +04d9: mov      rcx,QWORD PTR [rsp+0x38]",
+            "   7.99%  +04de: mov      QWORD PTR [r13+0x90],rcx",
+            "   0.00%  +04e5: test     rax,rax",
+            "   0.00%  +04e8: je       0x5f3a558324fb",
+            "   0.00%  +04ea: test     QWORD PTR [rip+0x1fdca0bf],rax",
+            "   0.00%  +04f1: jne      0x5f3a558324fb",
+            "   0.00%  +04f3: dec      DWORD PTR [rax]",
+            "   0.00%  +04f5: je       0x5f3a755fbde4",
+            "   0.00%  +04fb: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +0500: mov      rax,QWORD PTR [r13+0x90]",
+            "   0.00%  +0507: mov      r11,rax",
+            "   0.00%  +050a: shr      r11,0x30",
+            "   0.00%  +050e: jne      0x5f3a755fb32e"
+          ]
+        },
+        {
+          "fn": "py::jit:Expression.__hash__.<locals>.<genexpr>:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "fn_pct_total": 1.264,
+          "window_pct_fn": 17.23,
+          "lines": [
+            "   0.00%  +0106: jg       0x5f3a55831111",
+            "   0.00%  +010c: jmp      0x5f3a757f6029",
+            "   0.00%  +0111: mov      QWORD PTR [rsp+0x30],rdx",
+            "   0.00%  +0116: jmp      0x5f3a558317d2",
+            "   0.00%  +011b: mov      QWORD PTR [rsp+0x38],rdx",
+            "   0.00%  +0120: mov      rax,QWORD PTR [r13+0x70]",
+            "   0.00%  +0124: mov      rcx,QWORD PTR [rsp+0x38]",
+            "  17.23%  +0129: mov      QWORD PTR [r13+0x70],rcx",
+            "   0.00%  +012d: test     rax,rax",
+            "   0.00%  +0130: je       0x5f3a55831143",
+            "   0.00%  +0132: test     QWORD PTR [rip+0x1ffc5567],rax",
+            "   0.00%  +0139: jne      0x5f3a55831143",
+            "   0.00%  +013b: dec      DWORD PTR [rax]",
+            "   0.00%  +013d: je       0x5f3a757f63bb",
+            "   0.00%  +0143: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +0148: mov      rax,QWORD PTR [r13+0x70]",
+            "   0.00%  +014c: mov      r11,rax",
+            "   0.00%  +014f: shr      r11,0x30",
+            "   0.00%  +0153: jne      0x5f3a757f603f"
+          ]
+        },
+        {
+          "fn": "py::jit:Expression.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py",
+          "fn_pct_total": 1.242,
+          "window_pct_fn": 16.34,
+          "lines": [
+            "   0.00%  +0126: mov      rcx,QWORD PTR [rcx]",
+            "   0.00%  +0129: mov      rax,rcx",
+            "   0.00%  +012c: test     rax,rax",
+            "   0.00%  +012f: je       0x5f3a5583413c",
+            "   0.00%  +0131: test     QWORD PTR [rip+0x1ffc1a08],rax",
+            "   0.00%  +0138: jne      0x5f3a5583413c",
+            "   0.00%  +013a: inc      DWORD PTR [rax]",
+            "  16.34%  +013c: mov      rcx,QWORD PTR [r13+0x60]",
+            "   0.00%  +0140: mov      QWORD PTR [r13+0x60],rax",
+            "   0.00%  +0144: test     rcx,rcx",
+            "   0.00%  +0147: je       0x5f3a5583415a",
+            "   0.00%  +0149: test     QWORD PTR [rip+0x1ffc19f0],rcx",
+            "   0.00%  +0150: jne      0x5f3a5583415a",
+            "   0.00%  +0152: dec      DWORD PTR [rcx]",
+            "   0.00%  +0154: je       0x5f3a757f5722",
+            "   0.00%  +015a: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +015f: mov      rax,QWORD PTR [r13+0x10]",
+            "   0.00%  +0163: mov      rcx,QWORD PTR [rax+0x10]",
+            "   0.00%  +0167: movabs   r11,0x3d036653030"
+          ]
+        }
+      ]
+    },
+    "argparse_many_optionals": {
+      "jitm_pct_total": 2.07,
+      "coverage_pct": 100.0,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 0.0,
+        "guard_branch_alu": 40.45,
+        "frame_slot_rw": 18.21,
+        "rc_own_dup_close": 20.02,
+        "obj_heap_mem": 21.32,
+        "fb_or_const_load": 0.0,
+        "stack_spill_tpl": 0.0,
+        "call_dispatch_tstate": 0.0,
+        "frame_header_rw": 0.0,
+        "c_helper_call": 0.0
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 0.0,
+        "guard_branch_alu": 0.836,
+        "frame_slot_rw": 0.377,
+        "rc_own_dup_close": 0.414,
+        "obj_heap_mem": 0.441,
+        "fb_or_const_load": 0.0,
+        "stack_spill_tpl": 0.0,
+        "call_dispatch_tstate": 0.0,
+        "frame_header_rw": 0.0,
+        "c_helper_call": 0.0
+      },
+      "ip_stores_top40": 29,
+      "retpc_stores_top40": 13,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:_ActionsContainer._add_action:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 4865,
+          "pct_total": 0.446,
+          "pct_jitm": 21.56
+        },
+        {
+          "name": "py::jit:_ActionsContainer.register:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 2053,
+          "pct_total": 0.441,
+          "pct_jitm": 21.32
+        },
+        {
+          "name": "py::jit:ArgumentParser._parse_known_args.<locals>.consume_positionals:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "size": 8873,
+          "pct_total": 0.414,
+          "pct_jitm": 20.02
+        },
+        {
+          "name": "py::jit:join:<frozen posixpath>",
+          "size": 5224,
+          "pct_total": 0.39,
+          "pct_jitm": 18.89
+        },
+        {
+          "name": "py::jit:find:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/gettext.py",
+          "size": 9967,
+          "pct_total": 0.377,
+          "pct_jitm": 18.21
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:_ActionsContainer._add_action:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "fn_pct_total": 0.446,
+          "window_pct_fn": 100.0,
+          "lines": [
+            "   0.00%  +0056: and      eax,0x1ff",
+            "   0.00%  +005b: cmp      rax,0xfc",
+            "   0.00%  +0062: jne      0x58bb7bc102a0",
+            "   0.00%  +0068: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +006d: movabs   r10,0x4a8e5425a20",
+            "   0.00%  +0074: 00       ",
+            "   0.00%  +0077: mov      eax,DWORD PTR [r10+0x10]",
+            "  100.00%  +007b: test     rax,rax",
+            "   0.00%  +007e: je       0x58bb9bbf9013",
+            "   0.00%  +0084: lea      rcx,[r10+0x28]",
+            "   0.00%  +0088: mov      rdx,QWORD PTR [r13+0x40]",
+            "   0.00%  +008c: mov      r11,rdx",
+            "   0.00%  +008f: shr      r11,0x30",
+            "   0.00%  +0093: jne      0x58bb9bbf9013",
+            "   0.00%  +0099: mov      rsi,rdx",
+            "   0.00%  +009c: and      rsi,0xfffffffffffffffe",
+            "   0.00%  +00a0: mov      rdi,QWORD PTR [rsi+0x8]",
+            "   0.00%  +00a4: mov      r8d,DWORD PTR [rdi+0x180]",
+            "   0.00%  +00ab: cmp      r8,rax"
+          ]
+        },
+        {
+          "fn": "py::jit:_ActionsContainer.register:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "fn_pct_total": 0.441,
+          "window_pct_fn": 100.0,
+          "lines": [
+            "   0.00%  +005b: jne      0x58bb7bc0c7cd",
+            "   0.00%  +0061: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +0066: mov      rax,QWORD PTR [r13+0x40]",
+            "   0.00%  +006a: mov      r11,rax",
+            "   0.00%  +006d: shr      r11,0x30",
+            "   0.00%  +0071: jne      0x58bb9bbf7013",
+            "   0.00%  +0077: and      rax,0xfffffffffffffffe",
+            "  100.00%  +007b: mov      rdx,QWORD PTR [rax+0x8]",
+            "   0.00%  +007f: mov      ecx,DWORD PTR [rdx+0x180]",
+            "   0.00%  +0085: test     rcx,rcx",
+            "   0.00%  +0088: je       0x58bb9bbf7013",
+            "   0.00%  +008e: movabs   r10,0x4a8e42fd000",
+            "   0.00%  +0095: 00       ",
+            "   0.00%  +0098: mov      esi,DWORD PTR [r10+0xc]",
+            "   0.00%  +009c: test     rsi,rsi",
+            "   0.00%  +009f: je       0x58bb9bbf7013",
+            "   0.00%  +00a5: mov      rdi,QWORD PTR [r10+0xe0]",
+            "   0.00%  +00ac: sub      rsi,0x78",
+            "   0.00%  +00b0: lea      rdi,[rdi+rsi*1]"
+          ]
+        },
+        {
+          "fn": "py::jit:ArgumentParser._parse_known_args.<locals>.consume_positionals:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py",
+          "fn_pct_total": 0.414,
+          "window_pct_fn": 100.0,
+          "lines": [
+            "   0.00%  +12ff: mov      QWORD PTR [r13+0xf0],0x0",
+            "   0.00%  +1306: 00       ",
+            "   0.00%  +130a: mov      rdi,QWORD PTR [r13+0xf8]",
+            "   0.00%  +1311: mov      QWORD PTR [r13+0xf8],0x0",
+            "   0.00%  +1318: 00       ",
+            "   0.00%  +131c: test     rdi,rdi",
+            "   0.00%  +131f: je       0x58bb7bc0a332",
+            "  100.00%  +1321: test     QWORD PTR [rip+0x1fdf0300],rdi",
+            "   0.00%  +1328: jne      0x58bb7bc0a332",
+            "   0.00%  +132a: dec      DWORD PTR [rdi]",
+            "   0.00%  +132c: je       0x58bb9b9f9e4a",
+            "   0.00%  +1332: test     rsi,rsi",
+            "   0.00%  +1335: je       0x58bb7bc0a348",
+            "   0.00%  +1337: test     QWORD PTR [rip+0x1fdf02ea],rsi",
+            "   0.00%  +133e: jne      0x58bb7bc0a348",
+            "   0.00%  +1340: dec      DWORD PTR [rsi]",
+            "   0.00%  +1342: je       0x58bb9b9f9e57",
+            "   0.00%  +1348: test     rdx,rdx",
+            "   0.00%  +134b: je       0x58bb7bc0a35e"
+          ]
+        }
+      ]
+    },
+    "pprint_pformat": {
+      "jitm_pct_total": 28.39,
+      "coverage_pct": 100.0,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 28.22,
+        "guard_branch_alu": 29.76,
+        "frame_slot_rw": 13.36,
+        "rc_own_dup_close": 5.69,
+        "obj_heap_mem": 9.88,
+        "fb_or_const_load": 1.7,
+        "stack_spill_tpl": 5.05,
+        "call_dispatch_tstate": 4.89,
+        "frame_header_rw": 0.31,
+        "c_helper_call": 1.13
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 8.012,
+        "guard_branch_alu": 8.448,
+        "frame_slot_rw": 3.794,
+        "rc_own_dup_close": 1.617,
+        "obj_heap_mem": 2.804,
+        "fb_or_const_load": 0.482,
+        "stack_spill_tpl": 1.435,
+        "call_dispatch_tstate": 1.387,
+        "frame_header_rw": 0.089,
+        "c_helper_call": 0.321
+      },
+      "ip_stores_top40": 104,
+      "retpc_stores_top40": 24,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 29875,
+          "pct_total": 20.975,
+          "pct_jitm": 73.89
+        },
+        {
+          "name": "py::jit:PrettyPrinter.format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 1218,
+          "pct_total": 3.464,
+          "pct_jitm": 12.2
+        },
+        {
+          "name": "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py.cold",
+          "size": 23080,
+          "pct_total": 2.137,
+          "pct_jitm": 7.53
+        },
+        {
+          "name": "py::jit:_safe_tuple:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 1808,
+          "pct_total": 0.76,
+          "pct_jitm": 2.68
+        },
+        {
+          "name": "py::jit:_safe_key.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 619,
+          "pct_total": 0.386,
+          "pct_jitm": 1.36
+        },
+        {
+          "name": "py::jit:PrettyPrinter._format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 7225,
+          "pct_total": 0.168,
+          "pct_jitm": 0.59
+        },
+        {
+          "name": "py::jit:PrettyPrinter._format_items:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 6981,
+          "pct_total": 0.161,
+          "pct_jitm": 0.57
+        },
+        {
+          "name": "py::jit:_safe_key.__lt__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 761,
+          "pct_total": 0.096,
+          "pct_jitm": 0.34
+        },
+        {
+          "name": "py::jit:PrettyPrinter._format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py.cold",
+          "size": 5840,
+          "pct_total": 0.073,
+          "pct_jitm": 0.26
+        },
+        {
+          "name": "py::jit:PrettyPrinter._repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "size": 2378,
+          "pct_total": 0.072,
+          "pct_jitm": 0.25
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "fn_pct_total": 20.975,
+          "window_pct_fn": 2.12,
+          "lines": [
+            "   0.00%  +1c1c: test     ecx,0x400",
+            "   0.00%  +1c22: je       0x56c939debc16",
+            "   0.18%  +1c28: test     al,0x20",
+            "   0.00%  +1c2a: jne      0x56c939debc08",
+            "   0.08%  +1c30: mov      rax,QWORD PTR [rsp+0x90]",
+            "   0.15%  +1c38: mov      rax,QWORD PTR [rax+0x18]",
+            "   0.00%  +1c3c: mov      QWORD PTR [rsp+0x70],rax",
+            "   1.26%  +1c41: mov      rax,QWORD PTR [rsp+0x98]",
+            "   0.00%  +1c49: mov      rax,QWORD PTR [rax+0x8]",
+            "   0.04%  +1c4d: mov      rcx,QWORD PTR [r13+0x48]",
+            "   0.08%  +1c51: mov      rdx,QWORD PTR [rsp+0x70]",
+            "   0.29%  +1c56: movabs   r11,0x5162297ef30",
+            "   0.00%  +1c5d: 00       ",
+            "   0.00%  +1c60: mov      QWORD PTR [r13+0x20],r11",
+            "   0.00%  +1c64: mov      QWORD PTR [rsp],rcx",
+            "   0.00%  +1c68: mov      rdi,rdx",
+            "   0.00%  +1c6b: lea      rsi,[rsp]",
+            "   0.00%  +1c6f: mov      edx,0x1",
+            "   0.04%  +1c74: mov      ecx,0x0"
+          ]
+        },
+        {
+          "fn": "py::jit:PrettyPrinter.format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py",
+          "fn_pct_total": 3.464,
+          "window_pct_fn": 12.95,
+          "lines": [
+            "   0.00%  +024b: jne      0x56c91a014d6f",
+            "   0.00%  +024d: inc      DWORD PTR [rdx]",
+            "   0.23%  +024f: mov      QWORD PTR [rax+0x60],rdx",
+            "   0.00%  +0253: mov      rax,QWORD PTR [rsp]",
+            "   0.00%  +0257: mov      rcx,QWORD PTR [rsp+0x8]",
+            "   1.17%  +025c: mov      rcx,QWORD PTR [rcx]",
+            "   4.85%  +025f: mov      rdx,QWORD PTR [rcx+0x8]",
+            "   6.02%  +0263: mov      rcx,QWORD PTR [rcx]",
+            "   0.22%  +0266: mov      QWORD PTR [rax],rdx",
+            "   0.23%  +0269: mov      QWORD PTR [rax+0x20],rcx",
+            "   0.22%  +026d: mov      QWORD PTR [rax+0x28],rcx",
+            "   0.00%  +0271: mov      WORD PTR [rax+0x3e],0x0",
+            "   0.00%  +0277: mov      WORD PTR [r13+0x3c],0x6",
+            "   0.00%  +027e: movabs   r11,0x516232da438",
+            "   0.00%  +0285: 00       ",
+            "   0.00%  +0288: mov      QWORD PTR [r13+0x30],r11",
+            "   0.00%  +028c: mov      QWORD PTR [r12+0x48],rax",
+            "   0.00%  +0291: movabs   r11,0x516232da420",
+            "   0.00%  +0298: 00       "
+          ]
+        },
+        {
+          "fn": "py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py.cold",
+          "fn_pct_total": 2.137,
+          "window_pct_fn": 25.84,
+          "lines": [
+            "   0.00%  +4f1d: jmp      0x56c939df0160",
+            "   0.00%  +4f22: mov      r10d,0xe3",
+            "   0.00%  +4f28: jmp      0x56c939df0160",
+            "   0.00%  +4f2d: mov      r10d,0xe8",
+            "   0.00%  +4f33: jmp      0x56c939df0160",
+            "   0.00%  +4f38: mov      r10d,0xe9",
+            "   3.79%  +4f3e: jmp      0x56c939df0160",
+            "  15.72%  +4f43: mov      r10d,0xec",
+            "   0.76%  +4f49: jmp      0x56c939df0160",
+            "   5.57%  +4f4e: mov      r10d,0xee",
+            "   0.00%  +4f54: jmp      0x56c939df0160",
+            "   0.00%  +4f59: mov      r10d,0xf3",
+            "   0.00%  +4f5f: jmp      0x56c939df0160",
+            "   0.00%  +4f64: mov      r10d,0xf4",
+            "   0.00%  +4f6a: jmp      0x56c939df0160",
+            "   0.00%  +4f6f: mov      r10d,0xf5",
+            "   0.00%  +4f75: jmp      0x56c939df0160",
+            "   0.00%  +4f7a: mov      r10d,0xf9",
+            "   0.00%  +4f80: jmp      0x56c939df0160"
+          ]
+        }
+      ]
+    },
+    "networkx_k_core": {
+      "jitm_pct_total": 13.79,
+      "coverage_pct": 100.0,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 27.55,
+        "guard_branch_alu": 21.55,
+        "frame_slot_rw": 31.43,
+        "rc_own_dup_close": 4.64,
+        "obj_heap_mem": 5.97,
+        "fb_or_const_load": 0.43,
+        "stack_spill_tpl": 4.25,
+        "call_dispatch_tstate": 3.13,
+        "frame_header_rw": 0.6,
+        "c_helper_call": 0.45
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 3.8,
+        "guard_branch_alu": 2.972,
+        "frame_slot_rw": 4.335,
+        "rc_own_dup_close": 0.641,
+        "obj_heap_mem": 0.824,
+        "fb_or_const_load": 0.06,
+        "stack_spill_tpl": 0.586,
+        "call_dispatch_tstate": 0.432,
+        "frame_header_rw": 0.083,
+        "c_helper_call": 0.062
+      },
+      "ip_stores_top40": 234,
+      "retpc_stores_top40": 62,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:core_number:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/algorithms/core.py",
+          "size": 21738,
+          "pct_total": 6.65,
+          "pct_jitm": 48.21
+        },
+        {
+          "name": "py::jit:DegreeView.__iter__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/classes/reportviews.py",
+          "size": 4695,
+          "pct_total": 1.443,
+          "pct_jitm": 10.46
+        },
+        {
+          "name": "py::jit:parse_adjlist:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/readwrite/adjlist.py",
+          "size": 7390,
+          "pct_total": 1.059,
+          "pct_jitm": 7.68
+        },
+        {
+          "name": "py::jit:Graph.add_edges_from:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/classes/graph.py",
+          "size": 11791,
+          "pct_total": 1.046,
+          "pct_jitm": 7.58
+        },
+        {
+          "name": "py::jit:Graph.add_nodes_from:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/classes/graph.py",
+          "size": 8777,
+          "pct_total": 0.749,
+          "pct_jitm": 5.43
+        },
+        {
+          "name": "py::jit:Graph.add_node:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/classes/graph.py",
+          "size": 5864,
+          "pct_total": 0.489,
+          "pct_jitm": 3.55
+        },
+        {
+          "name": "py::jit:Graph.neighbors:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/classes/graph.py",
+          "size": 1554,
+          "pct_total": 0.447,
+          "pct_jitm": 3.24
+        },
+        {
+          "name": "py::jit:DegreeView.__iter__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/classes/reportviews.py",
+          "size": 4779,
+          "pct_total": 0.374,
+          "pct_jitm": 2.71
+        },
+        {
+          "name": "py::jit:_clear_cache:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/utils/misc.py",
+          "size": 1300,
+          "pct_total": 0.322,
+          "pct_jitm": 2.33
+        },
+        {
+          "name": "py::jit:GzipFile.readline:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/gzip.py",
+          "size": 1685,
+          "pct_total": 0.288,
+          "pct_jitm": 2.09
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:core_number:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/algorithms/core.py",
+          "fn_pct_total": 6.65,
+          "window_pct_fn": 29.62,
+          "lines": [
+            "   0.00%  +29bc: mov      rax,QWORD PTR [r10+rcx*8]",
+            "   7.89%  +29c0: mov      rdx,rax",
+            "   0.00%  +29c3: test     rdx,rdx",
+            "   0.00%  +29c6: je       0x5676494809d3",
+            "   0.00%  +29c8: test     QWORD PTR [rip+0x1fd2b931],rdx",
+            "   0.00%  +29cf: jne      0x5676494809d3",
+            "   0.32%  +29d1: inc      DWORD PTR [rdx]",
+            "  21.42%  +29d3: add      rcx,0x1",
+            "   0.00%  +29d7: shl      rcx,0x10",
+            "   0.00%  +29db: shr      rcx,0x10",
+            "   0.00%  +29df: movabs   r11,0x1000000000000",
+            "   0.00%  +29e6: 00       ",
+            "   0.00%  +29e9: or       rcx,r11",
+            "   0.00%  +29ec: mov      rax,QWORD PTR [r13+0xa0]",
+            "   0.00%  +29f3: mov      rsi,QWORD PTR [r13+0xe0]",
+            "   0.00%  +29fa: mov      QWORD PTR [r13+0xa0],rdx",
+            "   0.00%  +2a01: mov      QWORD PTR [r13+0xe0],rcx",
+            "   0.00%  +2a08: test     rax,rax",
+            "   0.00%  +2a0b: je       0x567649480a1e"
+          ]
+        },
+        {
+          "fn": "py::jit:DegreeView.__iter__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/classes/reportviews.py",
+          "fn_pct_total": 1.443,
+          "window_pct_fn": 31.33,
+          "lines": [
+            "   0.00%  +088f: test     rdx,rdx",
+            "   0.00%  +0892: je       0x5676693e6499",
+            "   0.00%  +0898: mov      rcx,QWORD PTR [rax+0x28]",
+            "   0.00%  +089c: test     rcx,rcx",
+            "   0.00%  +089f: jne      0x5676693e6499",
+            "   0.00%  +08a5: mov      rax,QWORD PTR [rax+0x20]",
+            "   0.00%  +08a9: movzx    ecx,BYTE PTR [rax+0xa]",
+            "  31.33%  +08ad: cmp      rcx,0x1",
+            "   0.00%  +08b1: jne      0x5676693e6499",
+            "   0.00%  +08b7: movzx    edx,BYTE PTR [rax+0x8]",
+            "   0.00%  +08bb: cmp      rdx,0x8",
+            "   0.00%  +08bf: jae      0x5676693e6499",
+            "   0.00%  +08c5: mov      r8d,0x1",
+            "   0.00%  +08cb: mov      rcx,rdx",
+            "   0.00%  +08ce: shl      r8,cl",
+            "   0.00%  +08d1: mov      rcx,r8",
+            "   0.00%  +08d4: sub      rcx,0x1",
+            "   0.00%  +08d8: and      rcx,rdi",
+            "   0.00%  +08db: movzx    edx,BYTE PTR [rax+rcx*1+0x20]"
+          ]
+        },
+        {
+          "fn": "py::jit:parse_adjlist:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/readwrite/adjlist.py",
+          "fn_pct_total": 1.059,
+          "window_pct_fn": 4.36,
+          "lines": [
+            "   0.00%  +11a9: mov      rcx,QWORD PTR [rcx]",
+            "   0.00%  +11ac: mov      rax,rcx",
+            "   0.00%  +11af: test     rax,rax",
+            "   0.00%  +11b2: je       0x5676494411bf",
+            "   0.00%  +11b4: test     QWORD PTR [rip+0x1fd96035],rax",
+            "   0.00%  +11bb: jne      0x5676494411bf",
+            "   0.00%  +11bd: inc      DWORD PTR [rax]",
+            "   4.36%  +11bf: mov      rcx,rdx",
+            "   0.00%  +11c2: test     cl,0x1",
+            "   0.00%  +11c5: jne      0x5676494411c9",
+            "   0.00%  +11c7: inc      DWORD PTR [rcx]",
+            "   0.00%  +11c9: mov      QWORD PTR [r13+0xd8],rax",
+            "   0.00%  +11d0: mov      QWORD PTR [r13+0xe0],rcx",
+            "   0.00%  +11d7: mov      rax,QWORD PTR [r13+0x80]",
+            "   0.00%  +11de: mov      rcx,rax",
+            "   0.00%  +11e1: test     rcx,rcx",
+            "   0.00%  +11e4: je       0x5676494411f1",
+            "   0.00%  +11e6: test     QWORD PTR [rip+0x1fd96003],rcx",
+            "   0.00%  +11ed: jne      0x5676494411f1"
+          ]
+        }
+      ]
+    },
+    "hexiom": {
+      "jitm_pct_total": 15.78,
+      "coverage_pct": 100.0,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 33.8,
+        "guard_branch_alu": 28.62,
+        "frame_slot_rw": 14.25,
+        "rc_own_dup_close": 1.81,
+        "obj_heap_mem": 8.98,
+        "fb_or_const_load": 0.0,
+        "stack_spill_tpl": 1.8,
+        "call_dispatch_tstate": 10.75,
+        "frame_header_rw": 0.0,
+        "c_helper_call": 0.0
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 5.334,
+        "guard_branch_alu": 4.515,
+        "frame_slot_rw": 2.248,
+        "rc_own_dup_close": 0.285,
+        "obj_heap_mem": 1.417,
+        "fb_or_const_load": 0.0,
+        "stack_spill_tpl": 0.283,
+        "call_dispatch_tstate": 1.696,
+        "frame_header_rw": 0.0,
+        "c_helper_call": 0.0
+      },
+      "ip_stores_top40": 52,
+      "retpc_stores_top40": 25,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:constraint_pass:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 32798,
+          "pct_total": 4.805,
+          "pct_jitm": 30.45
+        },
+        {
+          "name": "py::jit:constraint_pass.<locals>.<genexpr>:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 1205,
+          "pct_total": 4.791,
+          "pct_jitm": 30.36
+        },
+        {
+          "name": "py::jit:Done.remove_unfixed:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 3803,
+          "pct_total": 1.136,
+          "pct_jitm": 7.2
+        },
+        {
+          "name": "py::jit:solved:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 14651,
+          "pct_total": 1.118,
+          "pct_jitm": 7.08
+        },
+        {
+          "name": "py::jit:Done.remove:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 2343,
+          "pct_total": 0.85,
+          "pct_jitm": 5.39
+        },
+        {
+          "name": "py::jit:Done.clone:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 4195,
+          "pct_total": 0.845,
+          "pct_jitm": 5.35
+        },
+        {
+          "name": "py::jit:Pos.clone:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 2775,
+          "pct_total": 0.568,
+          "pct_jitm": 3.6
+        },
+        {
+          "name": "py::jit:Done.__getitem__:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 802,
+          "pct_total": 0.566,
+          "pct_jitm": 3.58
+        },
+        {
+          "name": "py::jit:constraint_pass.<locals>.<genexpr>:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py.cold",
+          "size": 736,
+          "pct_total": 0.284,
+          "pct_jitm": 1.8
+        },
+        {
+          "name": "py::jit:Done.next_cell_first:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 3333,
+          "pct_total": 0.283,
+          "pct_jitm": 1.79
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:constraint_pass:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "fn_pct_total": 4.805,
+          "window_pct_fn": 5.94,
+          "lines": [
+            "   0.00%  +778d: test     QWORD PTR [rip+0x1fd8ac6c],rcx",
+            "   0.00%  +7794: jne      0x5ee77705079e",
+            "   0.00%  +7796: dec      DWORD PTR [rcx]",
+            "   0.00%  +7798: je       0x5ee796dd9de4",
+            "   0.00%  +779e: jmp      0x5ee77704ba95",
+            "   0.00%  +77a3: movabs   rax,0x5ee76d736d81",
+            "   0.00%  +77aa: 00       ",
+            "   5.94%  +77ad: mov      rcx,QWORD PTR [r13+0x108]",
+            "   0.00%  +77b4: mov      QWORD PTR [r13+0x108],0x0",
+            "   0.00%  +77bb: 00       ",
+            "   0.00%  +77bf: mov      rdx,QWORD PTR [r13+0x110]",
+            "   0.00%  +77c6: mov      QWORD PTR [r13+0x110],0x0",
+            "   0.00%  +77cd: 00       ",
+            "   0.00%  +77d1: test     rcx,rcx",
+            "   0.00%  +77d4: je       0x5ee7770507e7",
+            "   0.00%  +77d6: test     QWORD PTR [rip+0x1fd8ac23],rcx",
+            "   0.00%  +77dd: jne      0x5ee7770507e7",
+            "   0.00%  +77df: dec      DWORD PTR [rcx]",
+            "   0.00%  +77e1: je       0x5ee796dd9df1"
+          ]
+        },
+        {
+          "fn": "py::jit:constraint_pass.<locals>.<genexpr>:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "fn_pct_total": 4.791,
+          "window_pct_fn": 23.29,
+          "lines": [
+            "   0.00%  +0205: jne      0x5ee777014d2f",
+            "   0.00%  +0207: dec      DWORD PTR [rax]",
+            "   0.00%  +0209: je       0x5ee796ffcd58",
+            "   0.00%  +020f: movabs   r11,0xfff8000000000001",
+            "   0.00%  +0216: ff       ",
+            "   0.00%  +0219: mov      QWORD PTR [r13+0x70],r11",
+            "   0.00%  +021d: mov      rax,QWORD PTR [r13+0x70]",
+            "  23.29%  +0221: mov      QWORD PTR [r13+0x70],0x0",
+            "   0.00%  +0229: movabs   r11,0x384b02dbc38",
+            "   0.00%  +0230: 00       ",
+            "   0.00%  +0233: mov      QWORD PTR [r13+0x20],r11",
+            "   0.00%  +0237: mov      rdi,r12",
+            "   0.00%  +023a: mov      rcx,rax",
+            "   0.00%  +023d: mov      rsi,r13",
+            "   0.00%  +0240: movabs   rdx,0x384b02dbc40",
+            "   0.00%  +0247: 00       ",
+            "   0.00%  +024a: mov      r8d,0x10003",
+            "   0.00%  +0250: call     0x5ee76d0681d0",
+            "   0.00%  +0255: mov      rsi,rax"
+          ]
+        },
+        {
+          "fn": "py::jit:Done.remove_unfixed:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "fn_pct_total": 1.136,
+          "window_pct_fn": 25.12,
+          "lines": [
+            "   0.00%  +030f: jne      0x5ee77702a319",
+            "   0.00%  +0311: dec      DWORD PTR [rcx]",
+            "   0.00%  +0313: je       0x5ee796ffb605",
+            "   0.00%  +0319: nop      DWORD PTR [rax+rax*1+0x0]",
+            "   0.00%  +031e: mov      rbx,QWORD PTR [r13+0x68]",
+            "   0.00%  +0322: mov      rdi,rbx",
+            "   0.00%  +0325: call     0x5ee76d2f8860",
+            "  25.12%  +032a: movzx    eax,al",
+            "   0.00%  +032d: test     rax,rax",
+            "   0.00%  +0330: je       0x5ee796ffb1fa",
+            "   0.00%  +0336: and      rbx,0xfffffffffffffffe",
+            "   0.00%  +033a: mov      QWORD PTR [rsp+0x38],rbx",
+            "   0.00%  +033f: mov      rax,QWORD PTR [rbx+0x20]",
+            "   0.00%  +0343: mov      QWORD PTR [rsp+0x40],rax",
+            "   0.00%  +0348: mov      r11d,0x0",
+            "   0.00%  +034e: mov      r10,r11",
+            "   0.00%  +0351: cmp      r10,rax",
+            "   0.00%  +0354: jge      0x5ee77702ad66",
+            "   0.00%  +035a: mov      rax,rbx"
+          ]
+        }
+      ]
+    },
+    "hexiom_off": {
+      "jitm_pct_total": 20.58,
+      "coverage_pct": 100.0,
+      "cat_share_of_jitm": {
+        "reg_alu_mov": 27.75,
+        "guard_branch_alu": 33.09,
+        "frame_slot_rw": 19.02,
+        "rc_own_dup_close": 2.92,
+        "obj_heap_mem": 7.22,
+        "fb_or_const_load": 1.49,
+        "stack_spill_tpl": 5.53,
+        "call_dispatch_tstate": 1.48,
+        "frame_header_rw": 1.49,
+        "c_helper_call": 0.0
+      },
+      "cat_pct_of_total": {
+        "reg_alu_mov": 5.713,
+        "guard_branch_alu": 6.811,
+        "frame_slot_rw": 3.916,
+        "rc_own_dup_close": 0.602,
+        "obj_heap_mem": 1.486,
+        "fb_or_const_load": 0.306,
+        "stack_spill_tpl": 1.139,
+        "call_dispatch_tstate": 0.305,
+        "frame_header_rw": 0.306,
+        "c_helper_call": 0.0
+      },
+      "ip_stores_top40": 53,
+      "retpc_stores_top40": 31,
+      "zero_dups_top40": 0,
+      "top_fns": [
+        {
+          "name": "py::jit:constraint_pass:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 32798,
+          "pct_total": 11.139,
+          "pct_jitm": 54.12
+        },
+        {
+          "name": "py::jit:solved:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 14651,
+          "pct_total": 2.99,
+          "pct_jitm": 14.53
+        },
+        {
+          "name": "py::jit:constraint_pass.<locals>.<genexpr>:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 1205,
+          "pct_total": 2.696,
+          "pct_jitm": 13.1
+        },
+        {
+          "name": "py::jit:Done.__getitem__:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 802,
+          "pct_total": 0.871,
+          "pct_jitm": 4.23
+        },
+        {
+          "name": "py::jit:Done.remove:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 2343,
+          "pct_total": 0.612,
+          "pct_jitm": 2.97
+        },
+        {
+          "name": "py::jit:Done.already_done:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 1197,
+          "pct_total": 0.577,
+          "pct_jitm": 2.8
+        },
+        {
+          "name": "py::jit:find_moves:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 6554,
+          "pct_total": 0.575,
+          "pct_jitm": 2.79
+        },
+        {
+          "name": "py::jit:Done.remove_unfixed:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 3803,
+          "pct_total": 0.306,
+          "pct_jitm": 1.49
+        },
+        {
+          "name": "py::jit:solved:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py.cold",
+          "size": 8440,
+          "pct_total": 0.306,
+          "pct_jitm": 1.49
+        },
+        {
+          "name": "py::jit:solve_step:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "size": 8951,
+          "pct_total": 0.281,
+          "pct_jitm": 1.37
+        }
+      ],
+      "hot_windows": [
+        {
+          "fn": "py::jit:constraint_pass:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "fn_pct_total": 11.139,
+          "window_pct_fn": 8.23,
+          "lines": [
+            "   0.00%  +37f5: shl      rax,0xd",
+            "   0.00%  +37f9: sar      rax,0xd",
+            "   0.00%  +37fd: lea      r11,[rax+rcx*1]",
+            "   0.00%  +3801: test     rax,rax",
+            "   0.00%  +3804: cmovs    rax,r11",
+            "   0.00%  +3808: mov      r10,QWORD PTR [rsi+0x18]",
+            "   0.00%  +380c: mov      rsi,QWORD PTR [r10+rax*8]",
+            "   8.23%  +3810: mov      rax,rsi",
+            "   0.00%  +3813: test     rax,rax",
+            "   0.00%  +3816: je       0x63c2a543e823",
+            "   0.00%  +3818: test     QWORD PTR [rip+0x1fda6be1],rax",
+            "   0.00%  +381f: jne      0x63c2a543e823",
+            "   0.00%  +3821: inc      DWORD PTR [rax]",
+            "   0.00%  +3823: mov      QWORD PTR [r13+0x128],0x0",
+            "   0.00%  +382a: 00       ",
+            "   0.00%  +382e: mov      rcx,QWORD PTR [r13+0xa0]",
+            "   0.00%  +3835: mov      QWORD PTR [r13+0xa0],rax",
+            "   0.00%  +383c: test     rcx,rcx",
+            "   0.00%  +383f: je       0x63c2a543e852"
+          ]
+        },
+        {
+          "fn": "py::jit:solved:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "fn_pct_total": 2.99,
+          "window_pct_fn": 10.25,
+          "lines": [
+            "   0.00%  +0e39: test     rcx,rcx",
+            "   0.00%  +0e3c: jne      0x63c2a543658a",
+            "   0.00%  +0e42: mov      QWORD PTR [r13+0xd8],0x0",
+            "   0.00%  +0e49: 00       ",
+            "   0.00%  +0e4d: mov      rax,QWORD PTR [r12+0x10]",
+            "   0.00%  +0e52: mov      r11d,0xa",
+            "   0.00%  +0e58: mov      rax,QWORD PTR [rax+r11*8+0x1f6c0]",
+            "  10.25%  +0e60: mov      rcx,QWORD PTR [r13+0x78]",
+            "   0.00%  +0e64: mov      QWORD PTR [r13+0x78],rax",
+            "   0.00%  +0e68: test     rcx,rcx",
+            "   0.00%  +0e6b: je       0x63c2a5433e7e",
+            "   0.00%  +0e6d: test     QWORD PTR [rip+0x1fdb7594],rcx",
+            "   0.00%  +0e74: jne      0x63c2a5433e7e",
+            "   0.00%  +0e76: dec      DWORD PTR [rcx]",
+            "   0.00%  +0e78: je       0x63c2c51ea5c9",
+            "   0.00%  +0e7e: test     QWORD PTR [r12+0x18],0x7ff",
+            "   0.00%  +0e85: 00       ",
+            "   0.00%  +0e87: jne      0x63c2c51eb06b",
+            "   0.00%  +0e8d: nop      DWORD PTR [rax+rax*1+0x0]"
+          ]
+        },
+        {
+          "fn": "py::jit:constraint_pass.<locals>.<genexpr>:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py",
+          "fn_pct_total": 2.696,
+          "window_pct_fn": 32.24,
+          "lines": [
+            "   0.00%  +0205: jne      0x63c2a5414d2f",
+            "   0.00%  +0207: dec      DWORD PTR [rax]",
+            "   0.00%  +0209: je       0x63c2c53fcd58",
+            "  11.30%  +020f: movabs   r11,0xfff8000000000001",
+            "   0.00%  +0216: ff       ",
+            "   0.00%  +0219: mov      QWORD PTR [r13+0x70],r11",
+            "   0.00%  +021d: mov      rax,QWORD PTR [r13+0x70]",
+            "  20.94%  +0221: mov      QWORD PTR [r13+0x70],0x0",
+            "   0.00%  +0229: movabs   r11,0x3741a2dbbb8",
+            "   0.00%  +0230: 00       ",
+            "   0.00%  +0233: mov      QWORD PTR [r13+0x20],r11",
+            "   0.00%  +0237: mov      rdi,r12",
+            "   0.00%  +023a: mov      rcx,rax",
+            "   0.00%  +023d: mov      rsi,r13",
+            "   0.00%  +0240: movabs   rdx,0x3741a2dbbc0",
+            "   0.00%  +0247: 00       ",
+            "   0.00%  +024a: mov      r8d,0x10003",
+            "   0.00%  +0250: call     0x63c2a4b641d0",
+            "   0.00%  +0255: mov      rsi,rax"
+          ]
+        }
+      ]
+    }
+  }
+}

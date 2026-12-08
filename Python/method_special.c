@@ -3679,7 +3679,7 @@ _PyMethodJit_TryInlineDirectOp(MJBlockEmit *be, uint16_t op,
     return 0;
 }
 
-/* ---- r12-direct tstate->freelists inline allocation pops --------------- */
+/* ---- tstate->freelists inline allocation pops -------------------------- */
 
 #define MJ_LIST_EMBEDDED_CAPACITY 4
 
@@ -3720,65 +3720,27 @@ try_inline_alloc_tuple(const MJInlineSite *site, MJBlockEmit *be,
                        const _PyJitRef *args, int32_t ok_bid,
                        int16_t ok_pslot, int32_t err_bid)
 {
-    if (!mj_can_inline_freelist_alloc() || ok_pslot < 0 ||
-        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 8) {
+    (void)err_bid;
+    if (!mj_can_inline_freelist_alloc() || ok_pslot < 0) {
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
     if (args[0] >= ir->nins || ir->ins[args[0]].op != _PyJIT_OP_trace_Const) {
         return 0;
     }
-    int64_t n = ir->ins[args[0]].imm;
-    if (n != 0 && n != 2 && n != 3) {
+    /* Inline only the empty-tuple singleton during expansion; 2- and 3-tuple
+     * allocations stay canonical through PEA (mj_sink_non_escaping_tuples)
+     * and surviving escaping allocations are lowered post-PEA by
+     * _PyMethodJit_LowerInlineTupleOps(). */
+    if (ir->ins[args[0]].imm != 0) {
         return 0;
     }
     MJMethod *m = site->m;
-    if (n == 0) {
-        int64_t empty_word = (int64_t)_PyValue_Word(
-            PyValue_FromObjectBorrow((PyObject *)&_Py_SINGLETON(tuple_empty)));
-        _PyMethodJit_BeStoreTpl(
-            be, (uint16_t)ok_pslot,
-            _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, empty_word));
-        be_block(be)->term = MJ_TERM_JUMP;
-        be_block(be)->succ[0] = ok_bid;
-        return m->failed ? -1 : 1;
-    }
-
-    int32_t slow_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    if (slow_bid < 0) {
-        return -1;
-    }
-    MJBlockEmit sbe;
-    _PyMethodJit_BeInit(&sbe, m, slow_bid, site->py_word, be->frame_phase, NULL);
-    MJBlock *sb = &m->blocks[slow_bid];
-    sb->term = MJ_TERM_CASES;
-    sb->u.cases.call_op = _PyJIT_OP_obj_AllocTuple;
-    sb->u.cases.call_nargs = 1;
-    sb->u.cases.ncases = 2;
-    sb->u.cases.drain_after = 0;
-    sb->u.cases.call_out_slot = _PyJIT_NO_REF;
-    sb->u.cases.call_args[0] = _PyMethodJit_BeConst(&sbe, _PyJIT_REP_SIZE, n);
-    sb->succ[0] = ok_bid;
-    sb->succ[1] = err_bid;
-    sb->u.cases.payload_slot[0] = ok_pslot;
-    sb->u.cases.payload_slot[1] = -1;
-    sb->u.cases.second_slot[0] = -1;
-    sb->u.cases.second_slot[1] = -1;
-
-    size_t fl_off = offsetof(struct _Py_freelists, tuples) +
-                    (size_t)(n - 1) * sizeof(struct _Py_freelist);
-    _PyJitRef tup = be_emit_freelist_pop(be, fl_off, slow_bid);
-    if (tup == _PyJIT_NO_REF) {
-        return -1;
-    }
-    int64_t rc_full = (int64_t)1 | ((int64_t)_Py_OBJ_HAVE_GC << 48);
-    _PyMethodJit_BeStoreAtOff(
-        be, tup, (int64_t)offsetof(PyObject, ob_refcnt_full),
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, rc_full));
-    _PyMethodJit_BeStoreAtOff(
-        be, tup, (int64_t)offsetof(PyTupleObject, ob_hash),
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, -1));
-    _PyMethodJit_BeStoreTpl(be, (uint16_t)ok_pslot, tup);
+    int64_t empty_word = (int64_t)_PyValue_Word(
+        PyValue_FromObjectBorrow((PyObject *)&_Py_SINGLETON(tuple_empty)));
+    _PyMethodJit_BeStoreTpl(
+        be, (uint16_t)ok_pslot,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, empty_word));
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = ok_bid;
     return m->failed ? -1 : 1;
@@ -3867,64 +3829,421 @@ try_inline_build_list(const MJInlineSite *site, uint16_t *next_slot,
     return m->failed ? -1 : 1;
 }
 
-static int
-tuple_track_static_size(const MJInlineSite *site)
+/* ---- Post-PEA inline lowering for escaping 2/3-tuple alloc & track ----- */
+
+static void
+mark_term_live_refs(const MJBlock *b, uint32_t limit, uint8_t *live)
 {
-    if (site->handler == ROP_HANDLER_Build_Tuple) {
-        int n = (int)IR_B(site->words[site->word_idx]);
-        if (n == 2 || n == 3) {
-            return n;
-        }
+    #define MARK_R(r) do { if ((r) < limit) { live[(r)] = 1; } } while (0)
+    switch (b->term) {
+        case MJ_TERM_BRANCH:
+            MARK_R(b->u.branch.cond);
+            break;
+        case MJ_TERM_CASES:
+            for (int i = 0; i < b->u.cases.call_nargs; i++) {
+                MARK_R(b->u.cases.call_args[i]);
+            }
+            if (b->u.cases.call_out_slot != _PyJIT_NO_REF) {
+                MARK_R(b->u.cases.call_out_slot);
+            }
+            break;
+        case MJ_TERM_TAKE_ARGS:
+            MARK_R(b->u.take_args.child);
+            MARK_R(b->u.take_args.dst_off);
+            MARK_R(b->u.take_args.first);
+            MARK_R(b->u.take_args.count);
+            break;
+        case MJ_TERM_ALLOC_INIT:
+            MARK_R(b->u.alloc_init.cls);
+            break;
+        case MJ_TERM_GEN_SUSPEND:
+            MARK_R(b->u.gen_suspend.value);
+            break;
+        case MJ_TERM_GEN_RETURN:
+            MARK_R(b->u.gen_return.value);
+            break;
+        case MJ_TERM_EXIT_DISPATCH:
+            MARK_R(b->u.dispatch.frame);
+            if (b->u.dispatch.pc != _PyJIT_NO_REF) {
+                MARK_R(b->u.dispatch.pc);
+            }
+            break;
+        default:
+            break;
     }
-    else if (site->handler == ROP_HANDLER_ForIter_Slot) {
-        return 2;
-    }
-    return 0;
+    #undef MARK_R
 }
 
-/* Inline fast path for obj.TupleTrack on 2- and 3-tuples: when every item is
- * inline (not a heap/immortal object, !val.IsObject), mark
- * _Py_OBJ_NO_COUNTED_REFS and skip _PyRop_TupleTrack / GC tracking. */
-static int
-emit_inline_tuple_track(const MJInlineSite *site, uint16_t *next_slot,
-                        MJBlockEmit *be, _PyJitRef tv, int n, int32_t cont_bid)
+static void
+remap_term_live_refs(MJBlock *b, const _PyJitRef *map, uint32_t old_nins)
 {
-    MJMethod *m = site->m;
-    int16_t tv_slot = special_alloc_tpl(m, next_slot);
-    _PyMethodJit_BeStoreTpl(be, (uint16_t)tv_slot, tv);
+    #define REMAP_R(r) do { if ((r) < old_nins) { (r) = map[(r)]; } } while (0)
+    switch (b->term) {
+        case MJ_TERM_BRANCH:
+            REMAP_R(b->u.branch.cond);
+            break;
+        case MJ_TERM_CASES:
+            for (int i = 0; i < b->u.cases.call_nargs; i++) {
+                REMAP_R(b->u.cases.call_args[i]);
+            }
+            if (b->u.cases.call_out_slot != _PyJIT_NO_REF) {
+                REMAP_R(b->u.cases.call_out_slot);
+            }
+            break;
+        case MJ_TERM_TAKE_ARGS:
+            REMAP_R(b->u.take_args.child);
+            REMAP_R(b->u.take_args.dst_off);
+            REMAP_R(b->u.take_args.first);
+            REMAP_R(b->u.take_args.count);
+            break;
+        case MJ_TERM_ALLOC_INIT:
+            REMAP_R(b->u.alloc_init.cls);
+            break;
+        case MJ_TERM_GEN_SUSPEND:
+            REMAP_R(b->u.gen_suspend.value);
+            break;
+        case MJ_TERM_GEN_RETURN:
+            REMAP_R(b->u.gen_return.value);
+            break;
+        case MJ_TERM_EXIT_DISPATCH:
+            REMAP_R(b->u.dispatch.frame);
+            if (b->u.dispatch.pc != _PyJIT_NO_REF) {
+                REMAP_R(b->u.dispatch.pc);
+            }
+            break;
+        default:
+            break;
+    }
+    #undef REMAP_R
+}
+
+static int
+lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
+{
+    MJBlock *b = &m->blocks[bi];
+    if (b->is_cold || b->term != MJ_TERM_CASES ||
+        b->u.cases.call_op != _PyJIT_OP_obj_AllocTuple ||
+        b->u.cases.ncases != 2 || b->u.cases.call_nargs != 1 ||
+        b->u.cases.drain_after || b->u.cases.payload_slot[0] < 0 ||
+        b->nguards >= MJ_MAX_BLOCK_GUARDS - 8 ||
+        b->ir->nins >= _PyJIT_MAX_INS - 32) {
+        return 0;
+    }
+    _PyJitRef nref = b->u.cases.call_args[0];
+    if (nref >= b->ir->nins || b->ir->ins[nref].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t n = b->ir->ins[nref].imm;
+    if (n != 2 && n != 3) {
+        return 0;
+    }
+    int32_t ok_bid = b->succ[0];
+    int32_t err_bid = b->succ[1];
+    int16_t ok_pslot = b->u.cases.payload_slot[0];
+    int32_t py_word = b->py_word;
+
     int32_t slow_bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (slow_bid < 0) {
         return -1;
     }
     MJBlockEmit sbe;
-    _PyMethodJit_BeInit(&sbe, m, slow_bid, site->py_word, be->frame_phase, NULL);
-    _PyJitRef stv = _PyMethodJit_BeLoadTpl(&sbe, (uint16_t)tv_slot, _PyJIT_REP_PTR);
+    _PyMethodJit_BeInit(&sbe, m, slow_bid, py_word >= 0 ? (uint32_t)py_word : 0,
+                        MJ_FRAME_LIVE, NULL);
+    MJBlock *sb = &m->blocks[slow_bid];
+    sb->term = MJ_TERM_CASES;
+    sb->u.cases.call_op = _PyJIT_OP_obj_AllocTuple;
+    sb->u.cases.call_nargs = 1;
+    sb->u.cases.ncases = 2;
+    sb->u.cases.drain_after = 0;
+    sb->u.cases.call_out_slot = _PyJIT_NO_REF;
+    sb->u.cases.call_args[0] = _PyMethodJit_BeConst(&sbe, _PyJIT_REP_SIZE, n);
+    sb->succ[0] = ok_bid;
+    sb->succ[1] = err_bid;
+    sb->u.cases.payload_slot[0] = ok_pslot;
+    sb->u.cases.payload_slot[1] = -1;
+    sb->u.cases.second_slot[0] = -1;
+    sb->u.cases.second_slot[1] = -1;
+
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, (int32_t)bi, py_word >= 0 ? (uint32_t)py_word : 0,
+                        MJ_FRAME_LIVE, NULL);
+    size_t fl_off = offsetof(struct _Py_freelists, tuples) +
+                    (size_t)(n - 1) * sizeof(struct _Py_freelist);
+    _PyJitRef tup = be_emit_freelist_pop(&be, fl_off, slow_bid);
+    if (tup == _PyJIT_NO_REF) {
+        return -1;
+    }
+    int64_t rc_full = (int64_t)1 | ((int64_t)_Py_OBJ_HAVE_GC << 48);
+    _PyMethodJit_BeStoreAtOff(
+        &be, tup, (int64_t)offsetof(PyObject, ob_refcnt_full),
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, rc_full));
+    _PyMethodJit_BeStoreAtOff(
+        &be, tup, (int64_t)offsetof(PyTupleObject, ob_hash),
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, -1));
+    _PyMethodJit_BeStoreTpl(&be, (uint16_t)ok_pslot, tup);
+    MJBlock *nb = &m->blocks[bi];
+    nb->term = MJ_TERM_JUMP;
+    nb->succ[0] = ok_bid;
+    nb->succ[1] = -1;
+    return m->failed ? -1 : 1;
+}
+
+static int
+lower_post_pea_tuple_track(MJMethod *m, uint32_t bi)
+{
+    MJBlock *b = &m->blocks[bi];
+    if (b->is_cold || b->nguards >= MJ_MAX_BLOCK_GUARDS - 8) {
+        return 0;
+    }
+    _PyJitIR *ir = b->ir;
+    uint32_t old_nins = ir->nins;
+    int32_t k_track = -1;
+    for (uint32_t k = 0; k < old_nins; k++) {
+        if (ir->ins[k].op == _PyJIT_OP_obj_TupleTrack && ir->ins[k].nargs == 1 &&
+            ir->ins[k].snap == _PyJIT_NO_SNAP) {
+            k_track = (int32_t)k;
+            break;
+        }
+    }
+    if (k_track < 0) {
+        return 0;
+    }
+    _PyJitRef tv = _PyJitIR_Operands(ir, &ir->ins[k_track])[0];
+    if (tv >= (uint32_t)k_track) {
+        return 0;
+    }
+    /* Match 2- and 3-tuples whose items were initialized in this block. */
+    _PyJitRef item_ref[3] = {_PyJIT_NO_REF, _PyJIT_NO_REF, _PyJIT_NO_REF};
+    uint32_t seen_mask = 0;
+    for (uint32_t k = 0; k < (uint32_t)k_track; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_obj_InitField &&
+            ins->field == _PyJIT_FIELD_Tuple_items && ins->nargs == 2) {
+            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+            if (a[0] == tv) {
+                if (ins->imm < 0 || ins->imm >= 3 ||
+                    a[1] >= (uint32_t)k_track ||
+                    ir->ins[a[1]].rep != _PyJIT_REP_WORD) {
+                    return 0;
+                }
+                seen_mask |= (1u << (uint32_t)ins->imm);
+                item_ref[ins->imm] = a[1];
+            }
+        }
+    }
+    int n = (seen_mask == 0x3u) ? 2 : (seen_mask == 0x7u) ? 3 : 0;
+    if (n == 0) {
+        return 0;
+    }
+    if ((uint32_t)k_track + 32 >= _PyJIT_MAX_INS) {
+        return 0;
+    }
+
+    uint8_t live_stack[256];
+    _PyJitRef map_stack[256];
+    int16_t spill_stack[256];
+    uint8_t *live = old_nins <= 256 ? live_stack
+        : _PyJitZone_Alloc(&m->zone, old_nins);
+    _PyJitRef *map = old_nins <= 256 ? map_stack
+        : _PyJitZone_Alloc(&m->zone, old_nins * sizeof(_PyJitRef));
+    int16_t *spill_slot = old_nins <= 256 ? spill_stack
+        : _PyJitZone_Alloc(&m->zone, old_nins * sizeof(int16_t));
+    if (live == NULL || map == NULL || spill_slot == NULL) {
+        return -1;
+    }
+    memset(live, 0, old_nins);
+    for (uint32_t k = (uint32_t)k_track + 1; k < old_nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if (a[i] < (uint32_t)k_track) {
+                live[a[i]] = 1;
+            }
+        }
+        if (ins->keeper != _PyJIT_NO_REF && ins->keeper < (uint32_t)k_track) {
+            live[ins->keeper] = 1;
+        }
+    }
+    mark_term_live_refs(b, (uint32_t)k_track, live);
+
+    uint32_t nspills = 0;
+    for (uint32_t r = 0; r < (uint32_t)k_track; r++) {
+        spill_slot[r] = -1;
+        if (!live[r] || _PyJitOp_IsBlockPrelude(ir->ins[r].op)) {
+            continue;
+        }
+        uint8_t rep = ir->ins[r].rep;
+        if (rep == _PyJIT_REP_F64 || rep == _PyJIT_REP_NONE ||
+            rep == _PyJIT_REP_ANY) {
+            return 0;
+        }
+        nspills++;
+    }
+    if (m->max_tpl_slots + nspills + 1 > 64 ||
+        (uint32_t)k_track + nspills + 24 >= _PyJIT_MAX_INS) {
+        return 0;
+    }
+
+    int32_t py_word = b->py_word;
+    int32_t cont_bid = _PyMethodJit_NewBlock(m, py_word, 0);
+    int32_t slow_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (cont_bid < 0 || slow_bid < 0) {
+        return -1;
+    }
+    /* Re-fetch after _PyMethodJit_NewBlock (may realloc m->blocks). */
+    b = &m->blocks[bi];
+    ir = b->ir;
+    MJBlock *cont = &m->blocks[cont_bid];
+    cont->no_ext_entry = 1;
+
+    uint16_t tv_slot = (uint16_t)(m->max_tpl_slots++);
+    for (uint32_t r = 0; r < (uint32_t)k_track; r++) {
+        if (!live[r] || _PyJitOp_IsBlockPrelude(ir->ins[r].op)) {
+            continue;
+        }
+        spill_slot[r] = (int16_t)(m->max_tpl_slots++);
+    }
+
+    /* Populate cont_bid with rematerialized/reloaded live refs + suffix IR. */
+    MJBlockEmit cbe;
+    _PyMethodJit_BeInit(&cbe, m, cont_bid, py_word >= 0 ? (uint32_t)py_word : 0,
+                        MJ_FRAME_LIVE, NULL);
+    for (uint32_t k = 0; k < old_nins; k++) {
+        map[k] = _PyJIT_NO_REF;
+    }
+    for (uint32_t r = 0; r < (uint32_t)k_track; r++) {
+        if (!live[r]) {
+            continue;
+        }
+        const _PyJitIns *ri = &ir->ins[r];
+        if (_PyJitOp_IsBlockPrelude(ri->op)) {
+            map[r] = _PyJitIR_Emit(cont->ir, ri, NULL);
+            if (map[r] == _PyJIT_NO_REF) {
+                m->failed = 1;
+                return -1;
+            }
+        }
+        else {
+            map[r] = _PyMethodJit_BeLoadTpl(&cbe, (uint16_t)spill_slot[r], ri->rep);
+        }
+    }
+    for (uint32_t k = (uint32_t)k_track + 1; k < old_nins; k++) {
+        _PyJitIns ci = ir->ins[k];
+        const _PyJitRef *sa = _PyJitIR_Operands(ir, &ir->ins[k]);
+        _PyJitRef na[_PyJIT_MAX_ARGS];
+        for (int i = 0; i < ci.nargs; i++) {
+            na[i] = sa[i] < old_nins ? map[sa[i]] : sa[i];
+        }
+        if (ci.keeper != _PyJIT_NO_REF && ci.keeper < old_nins) {
+            ci.keeper = map[ci.keeper];
+        }
+        if (ci.snap != _PyJIT_NO_SNAP) {
+            int ng = _PyMethodJit_AddGuard(m, cont, b->guard_targets[ci.snap]);
+            if (ng < 0) {
+                return -1;
+            }
+            ci.snap = (uint16_t)ng;
+        }
+        _PyJitRef nr = _PyJitIR_Emit(cont->ir, &ci, ci.nargs ? na : NULL);
+        if (nr == _PyJIT_NO_REF) {
+            m->failed = 1;
+            return -1;
+        }
+        map[k] = nr;
+    }
+    cont->term = b->term;
+    cont->u = b->u;
+    for (int i = 0; i < MJ_MAX_CASES; i++) {
+        cont->succ[i] = b->succ[i];
+    }
+    remap_term_live_refs(cont, map, old_nins);
+
+    /* Build cold slow_bid: call obj.TupleTrack and jump to cont_bid. */
+    MJBlockEmit sbe;
+    _PyMethodJit_BeInit(&sbe, m, slow_bid, py_word >= 0 ? (uint32_t)py_word : 0,
+                        MJ_FRAME_LIVE, NULL);
+    _PyJitRef stv = _PyMethodJit_BeLoadTpl(&sbe, tv_slot, _PyJIT_REP_PTR);
     _PyJitRef sargs[1] = {stv};
     (void)_PyMethodJit_BeEmitOp(&sbe, _PyJIT_OP_obj_TupleTrack,
                                 _PyJIT_REP_NONE, 0, 0, sargs, 1);
     m->blocks[slow_bid].term = MJ_TERM_JUMP;
     m->blocks[slow_bid].succ[0] = cont_bid;
 
-    _PyJitRef bfalse = _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0);
+    /* Compact prefix guards on b, truncate b->ir at k_track (leaving
+     * ir->noperands untouched so prefix operand slices stay valid). */
+    int32_t old_guards[MJ_MAX_BLOCK_GUARDS];
+    uint16_t old_nguards = b->nguards;
+    if (old_nguards > 0) {
+        memcpy(old_guards, b->guard_targets, (size_t)old_nguards * sizeof(int32_t));
+    }
+    uint16_t new_nguards = 0;
+    for (uint32_t k = 0; k < (uint32_t)k_track; k++) {
+        if (ir->ins[k].snap != _PyJIT_NO_SNAP) {
+            int32_t tgt = old_guards[ir->ins[k].snap];
+            b->guard_targets[new_nguards] = tgt;
+            ir->ins[k].snap = new_nguards++;
+        }
+    }
+    b->nguards = new_nguards;
+    ir->nins = (uint32_t)k_track;
+
+    /* Emit live spills, tv_slot spill, inline all-non-object checks, and
+     * _Py_OBJ_NO_COUNTED_REFS store on the fast path of b. */
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, (int32_t)bi, py_word >= 0 ? (uint32_t)py_word : 0,
+                        MJ_FRAME_LIVE, NULL);
+    for (uint32_t r = 0; r < (uint32_t)k_track; r++) {
+        if (spill_slot[r] >= 0) {
+            _PyMethodJit_BeStoreTpl(&be, (uint16_t)spill_slot[r], (_PyJitRef)r);
+        }
+    }
+    _PyMethodJit_BeStoreTpl(&be, tv_slot, tv);
+    _PyJitRef bfalse = _PyMethodJit_BeConst(&be, _PyJIT_REP_BOOL, 0);
     for (int k = 0; k < n; k++) {
-        int64_t off = (int64_t)(offsetof(PyTupleObject, ob_item) +
-                                (size_t)k * sizeof(PyValue));
-        _PyJitRef item = _PyMethodJit_BeLoadAtOff(be, tv, off, _PyJIT_REP_WORD);
         _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-            be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, item);
-        if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, is_obj, bfalse, slow_bid) < 0) {
+            &be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, item_ref[k]);
+        if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, is_obj, bfalse, slow_bid) < 0) {
             return -1;
         }
     }
     _PyJitRef flags_val = _PyMethodJit_BeConst(
-        be, _PyJIT_REP_I64, (int64_t)(_Py_OBJ_HAVE_GC | _Py_OBJ_NO_COUNTED_REFS));
+        &be, _PyJIT_REP_I64, (int64_t)(_Py_OBJ_HAVE_GC | _Py_OBJ_NO_COUNTED_REFS));
     _PyJitRef sa[2] = {tv, flags_val};
     (void)_PyMethodJit_BeEmitOp(
-        be, _PyJIT_OP_mem_Store16, _PyJIT_REP_NONE, 0,
+        &be, _PyJIT_OP_mem_Store16, _PyJIT_REP_NONE, 0,
         (int64_t)offsetof(PyObject, ob_flags), sa, 2);
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = cont_bid;
+    MJBlock *nb = &m->blocks[bi];
+    nb->term = MJ_TERM_JUMP;
+    nb->succ[0] = cont_bid;
+    nb->succ[1] = -1;
     return m->failed ? -1 : 1;
+}
+
+int
+_PyMethodJit_LowerInlineTupleOps(MJMethod *m)
+{
+    if (!mj_can_inline_freelist_alloc() || m->nblocks == 0) {
+        return 0;
+    }
+    int changed = 0;
+    uint32_t limit = m->nblocks * 4 + 64;
+    for (uint32_t bi = 0; bi < m->nblocks && bi < limit; bi++) {
+        int r1 = lower_post_pea_alloc_tuple(m, bi);
+        if (r1 < 0) {
+            return -1;
+        }
+        if (r1 > 0) {
+            changed = 1;
+        }
+        int r2 = lower_post_pea_tuple_track(m, bi);
+        if (r2 < 0) {
+            return -1;
+        }
+        if (r2 > 0) {
+            changed = 1;
+        }
+    }
+    return changed;
 }
 
 int
@@ -3935,13 +4254,6 @@ _PyMethodJit_CanInlineSplitStrOp(const MJInlineSite *site,
 {
     if (be_block((MJBlockEmit *)be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
-    }
-    if (op == _PyJIT_OP_obj_TupleTrack && nargs == 1) {
-        if (!mj_can_inline_freelist_alloc() || tuple_track_static_size(site) == 0) {
-            return 0;
-        }
-        *out_res_rep = _PyJIT_REP_NONE;
-        return 1;
     }
     if (!mj_has_compact_ascii_layout()) {
         return 0;
@@ -3977,13 +4289,7 @@ _PyMethodJit_EmitInlineSplitStrOp(const MJInlineSite *site, uint16_t *next_slot,
                                   const _PyJitRef *args, int nargs,
                                   int16_t res_slot, int32_t cont_bid)
 {
-    if (op == _PyJIT_OP_obj_TupleTrack && nargs == 1) {
-        int n = tuple_track_static_size(site);
-        if (n > 0) {
-            return emit_inline_tuple_track(site, next_slot, be, args[0], n, cont_bid);
-        }
-        return 0;
-    }
+    (void)next_slot;
     if (op == _PyJIT_OP_obj_UnicodeAsciiChar && nargs == 2) {
         return emit_inline_unicode_ascii_char(site, be, args, res_slot, cont_bid);
     }

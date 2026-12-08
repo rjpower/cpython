@@ -138,8 +138,8 @@ mj_hash_empty_exit(const MJBlock *b)
 {
     uint64_t h = (uint64_t)b->term * 0x9e3779b97f4a7c15ULL;
     if (b->term == MJ_TERM_EXIT_RAISE) {
-        h ^= ((uint64_t)b->u.exit_raise.word << 32) |
-             (uint64_t)b->u.exit_raise.entry ^
+        h ^= (((uint64_t)b->u.exit_raise.word << 32) |
+              (uint64_t)b->u.exit_raise.entry) ^
              ((uint64_t)b->u.exit_raise.use_frame_ip << 63);
     }
     else {
@@ -7074,6 +7074,15 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         dt_valid = 0;
     }
 
+    int tuple_lowered = _PyMethodJit_LowerInlineTupleOps(m);
+    if (tuple_lowered < 0) {
+        return -1;
+    }
+    if (tuple_lowered) {
+        folded = 1;
+        dt_valid = 0;
+    }
+
     /* Stage 2: Dominator-scoped multi-block virtual temps & dead-local moves */
     int reg_changed = 0;
     int move_changed = 0;
@@ -7123,7 +7132,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
             }
         }
     }
-    if (rc_elided || dom_opt || pea_changed || reg_changed || move_changed) {
+    if (rc_elided || dom_opt || pea_changed || tuple_lowered || reg_changed || move_changed) {
         _PyMethodJit_ThreadAndDedupCFG(m);
         _PyMethodJit_Verify(m);
     }

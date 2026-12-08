@@ -652,6 +652,7 @@ extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
                                              uint32_t *bfs_q);
 extern void _PyMethodJit_ThreadAndDedupCFG(MJMethod *m);
 extern int _PyMethodJit_OptimizeCFG(MJMethod *m);
+extern int _PyMethodJit_LowerInlineTupleOps(MJMethod *m);
 extern void _PyMethodJit_AnnotateLoops(MJMethod *m);
 extern void _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone,
                                              const _PyJitIR *ir,

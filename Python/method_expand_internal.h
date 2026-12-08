@@ -225,7 +225,7 @@ mj_has_compact_ascii_layout(void)
 static inline int
 mj_can_inline_freelist_alloc(void)
 {
-#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4 && !PY_BIG_ENDIAN && !defined(Py_TRACE_REFS) && !defined(Py_STATS)
+#if !defined(Py_TRACE_REFS) && !defined(Py_STATS)
     return 1;
 #else
     return 0;
@@ -250,11 +250,64 @@ be_emit_inc_reftotal(MJBlockEmit *be)
 }
 
 /* Inline _PyObject_GC_TRACK for a fresh, untracked exact builtin container
- * popped from a freelist (zero finalized bit, symbolic PyGC_Head offsets). */
+ * popped from a freelist (zero finalized bit). */
 static inline void
 be_emit_gc_track_fresh(MJBlockEmit *be, _PyJitRef obj_ptr)
 {
-#ifndef Py_GIL_DISABLED
+#ifdef _Py_NO_GC_HEAD
+    _PyJitRef track_args[2] = {
+        obj_ptr,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_PyGC_BITS_TRACKED),
+    };
+    (void)_PyMethodJit_BeEmitOp(
+        be, _PyJIT_OP_mem_Store8, _PyJIT_REP_NONE, 0,
+        (int64_t)offsetof(PyObject, ob_gc_bits), track_args, 2);
+    /* Mirror _PyObject_GC_TRACK's mimalloc 1 KiB gen0 card mark inline:
+     *   seg    = (op - 1) & ~MI_SEGMENT_MASK
+     *   diff   = op - seg
+     *   slice0 = &seg->slices[diff >> MI_SEGMENT_SLICE_SHIFT]
+     *   page   = (uint8_t *)slice0 - slice0->slice_offset
+     *   page->py_gen0_cards |= 1ULL << ((diff >> (MI_SMALL_PAGE_SHIFT - 6)) & 63) */
+    _PyJitRef op_m1 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Sub, _PyJIT_REP_PTR, obj_ptr,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+    _PyJitRef seg = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_PTR, op_m1,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)(~MI_SEGMENT_MASK)));
+    _PyJitRef diff = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Sub, _PyJIT_REP_PTR, obj_ptr, seg);
+    _PyJitRef idx = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Shr, _PyJIT_REP_PTR, diff,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)MI_SEGMENT_SLICE_SHIFT));
+    _PyJitRef slice_off = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Mul, _PyJIT_REP_PTR, idx,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)sizeof(mi_slice_t)));
+    _PyJitRef slices_base = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, seg,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                             (int64_t)offsetof(mi_segment_t, slices)));
+    _PyJitRef slice0 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, slices_base, slice_off);
+    _PyJitRef page_off = _PyMethodJit_BeEmitOp(
+        be, _PyJIT_OP_mem_Load32, _PyJIT_REP_I64, 0,
+        (int64_t)offsetof(mi_slice_t, slice_offset), &slice0, 1);
+    _PyJitRef page = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Sub, _PyJIT_REP_PTR, slice0, page_off);
+    _PyJitRef card_sh = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Shr, _PyJIT_REP_PTR, diff,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                             (int64_t)(MI_SMALL_PAGE_SHIFT - 6)));
+    _PyJitRef card_idx = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_PTR, card_sh,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 63));
+    _PyJitRef card_bit = be_arith_i64(
+        be, _PyJIT_OP_arith_Shl,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1), card_idx);
+    int64_t cards_off = (int64_t)offsetof(mi_page_t, py_gen0_cards);
+    _PyJitRef cards = _PyMethodJit_BeLoadAtOff(be, page, cards_off, _PyJIT_REP_I64);
+    _PyJitRef cards_new = be_arith_i64(be, _PyJIT_OP_arith_Or, cards, card_bit);
+    _PyMethodJit_BeStoreAtOff(be, page, cards_off, cards_new);
+#else
     _PyJitRef gc = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj_ptr,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, -(int64_t)sizeof(PyGC_Head)));
@@ -279,9 +332,6 @@ be_emit_gc_track_fresh(MJBlockEmit *be, _PyJitRef obj_ptr)
     _PyJitRef hs1 = be_arith_i64(be, _PyJIT_OP_arith_Add, hs,
                                  _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
     _PyMethodJit_BeStoreAtOff(be, interp, hs_off, hs1);
-#else
-    (void)be;
-    (void)obj_ptr;
 #endif
 }
 

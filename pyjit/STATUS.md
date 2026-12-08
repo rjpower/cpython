@@ -2,27 +2,30 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `8181b7b66f6`, 2026-12-07** (local tag
-`pyjit-golden-20261207-iter3-lint0-tracefix-inline2-mjopt-runtime`; **Iteration
-3 Complete** — P0 `jit_memory.c` THP W^X hardening + 16 KiB small-app THP (2 MiB
-THP now active on 10/10 apps; `pprint` iTLB MPKI −94%), `method_inline.c` split
-into `plan`/`vframe`/`call` TUs + `MJBlock` tagged terminators + unified
-`method_ebb.c` folds/cacheability (**`lint_static.py --strict = 0`**), Trace-JIT
-policy fixes recovering all 4 regressed kernels (`nbody` −28%, `deltablue` −28%,
-`richards` −20%, `deepcopy_memo` −20%; `mako` −9.1%), P0 `PyThreadState`
-`gc_dealloc_depth` + inline `_Py_NewReferenceKnownGC` (−100% `_Py_NewReference`)
-+ branchless leaf `_PySet_Contains` (−64%) + inline 1-probe `unicodekeys` (−50%)
-+ streamlined `tuple`/`getattr`, Method-JIT borrowed-RC elision + read-only
-local pinning + inline `isinstance`/`set`/L1-attr IR, and inlining expansion to
-kwargs/closures/`Call.Generic`/depth-2 Mode-1 (**21.8% of all PyCalls = 25× over
-Stage 6**); **`0.743×` (−25.7% / 1.35×)** on the 8 core apps, **`0.806×`
-(−19.4% / 1.24×; `0.808×` vs `golden87`, −11.0% vs Stage 6)** across the full
-14/16-app real-world suite (`pyflate` `0.564×` −23.5%, `django` `0.780×` −7.4%,
-`pprint` `0.783×`), & **`0.495×` (`2.02×` faster — crossed 2×!; `0.586×` /
-1.71× excl. `unpack_sequence`)** on 29 canonical kernels vs upstream CPython;
-forge `release`/`asserts`/`clang` `751/751` × 3 + local `clang-asserts`
-`754/755` (0 PyJIT failures) + `4/4` container-excluded).
-It fast-forwards from iter2-thp-trace-inline-gen (`737b5c82e7d`, local tag
+**Selected: `pyjit/golden` at `282245fc07b`, 2026-12-07** (local tag
+`pyjit-golden-20261207-iter4-wholefn-layout-compile-containers`; **Iteration 4
+Complete** — Bug #1 cured (`tomli_loads` `ir_tail_*` `12.88% → 0.44%`, 0 hot
+compile failures across all 13 apps), `Tools/gdb/libpython.py` compact-ASCII
+fix, `Python/method_opt.c` split + Hydrogen Pass #4 (**`lint_static.py --strict
+= 0`**), Bug #2 direct-TLS `py_dealloc_gc` (−65%), compact shaped instances
+(−16B across all 0..5-attr classes + 3-bucket freelist), embedded 4-elem small
+lists (−77% `PyList_New`), 48B/64B short ASCII freelists, Compiler Throughput
+Diet (−45.1% flat compile time, −11.9% startup+compile, 270/270 byte-identical),
+Whole-Fn Method-JIT Optimization (dom-tree facts/guards, whole-method frame
+liveness + multi-block virtual-temp/borrowed-RC + dead-local moves, 3-reg
+`RBX/R14/R15` write-through mutable loop pinning + multi-pred Phi-Carry), and
+Inline Method-JIT `GetItem.Dict`/`Contains.Dict`, `List.Append`, short ASCII
+`EqualStrings`/`GetItem.Str`, and `GetMethod`/Type L1; **`0.714×` (−28.6% /
+1.40×; `tomli_loads` `0.444×` = 2.25×)** on the 8 core apps, **`0.776×`
+(−22.4% / 1.29×; `0.784×` vs `golden87`, −14.3% vs Stage 6)** across the full
+14/16-app real-world suite (`pyflate` `0.541×`, `django` `0.755×`, `pprint`
+`0.758×`, `html5lib` `0.760×`, `sqlglot` `0.772×`, `bpe` `0.903×`, `dulwich`
+`0.907×`, `sympy` `0.938×`), & **`0.480×` (`2.08×` faster — ALL 29/29 kernels
+`< 1.0×`!; `0.568×` / 1.76× excl. `unpack_sequence`)** on 29 canonical kernels
+vs upstream CPython; **2,996/2,996** (`749/749 × 4` across GCC/Clang
+release+asserts) 100% green).
+It fast-forwards from iter3-lint0-tracefix-inline2-mjopt-runtime (`8181b7b66f6`, local tag
+`pyjit-golden-20261207-iter3-lint0-tracefix-inline2-mjopt-runtime`), iter2-thp-trace-inline-gen (`737b5c82e7d`, local tag
 `pyjit-golden-20261207-iter2-thp-trace-inline-gen`), iter1-hygiene-codesize-runtime (`7ccbe7f3868`, local tag
 `pyjit-golden-20261206-iter1-hygiene-codesize-runtime`), stage6-3-direct-ccalls-trace-hygiene (`b4b765622bc`, tag
 `pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`),

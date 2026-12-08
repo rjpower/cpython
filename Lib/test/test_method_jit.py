@@ -3749,6 +3749,105 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_pea_temp_tuple_sinking_and_cold_materialization(self):
+        # Verify Partial Escape Analysis (PEA) temp-tuple sinking across
+        # inlined callees, constant tuple indexing, heap object refcounts,
+        # and cold guard-miss materialization (finalizer drain exit).
+        import gc, sys, weakref
+        import _testinternalcapi as capi
+
+        log = []
+
+        class Box:
+            def __init__(self, v):
+                self.v = v
+
+        class Finalizer:
+            def __del__(self):
+                log.append("del")
+
+        def pair_arith(a, b):
+            return (a + 1, b + 2)
+
+        def call_unpack_loop(n):
+            s = 0
+            for i in range(n):
+                a, b = pair_arith(i, i * 2)
+                s += a + b
+            return s
+
+        def tuple_index_temp(a, b):
+            return (a + 1, b + 2)[0] + (a + 3, b + 4)[1]
+
+        def pair_with_tmp(x, y, obj):
+            tmp = obj
+            return (x, y)
+
+        def caller_with_del(x, y, obj):
+            a, b = pair_with_tmp(x, y, obj)
+            return (a, b)
+
+        b1, b2 = Box(10), Box(20)
+        for _ in range(50):
+            self.assertEqual(call_unpack_loop(5), 45)
+            self.assertEqual(tuple_index_temp(3, 4), 12)
+            self.assertEqual(caller_with_del(b1, b2, 0), (b1, b2))
+
+        for fn in (call_unpack_loop, tuple_index_temp, caller_with_del):
+            self.assertTrue(capi.jit_compile(fn.__code__))
+
+        self.assertEqual(call_unpack_loop(5), 45)
+        self.assertEqual(call_unpack_loop(0), 0)
+        self.assertEqual(tuple_index_temp(3, 4), 12)
+        self.assertEqual(tuple_index_temp(1.5, 2.5), 9.0)
+
+        rc1, rc2 = sys.getrefcount(b1), sys.getrefcount(b2)
+        self.assertEqual(caller_with_del(b1, b2, 0), (b1, b2))
+        self.assertEqual(log, [])
+        # Trigger cold guard-miss tuple materialization via pending __del__.
+        self.assertEqual(caller_with_del(b1, b2, Finalizer()), (b1, b2))
+        self.assertEqual(log, ["del"])
+        self.assertEqual((sys.getrefcount(b1), sys.getrefcount(b2)), (rc1, rc2))
+
+        w1, w2 = weakref.ref(b1), weakref.ref(b2)
+        del b1, b2
+        gc.collect()
+        self.assertIsNone(w1())
+        self.assertIsNone(w2())
+
+        # Also verify PEA actually fires (pea_tuples >= 1) in method summary.
+        res = script_helper.assert_python_ok(
+            "-c",
+            textwrap.dedent("""
+                import _testinternalcapi as capi
+                def pair(a, b):
+                    return (a + 1, b + 2)
+                def call_unpack(n):
+                    s = 0
+                    for i in range(n):
+                        a, b = pair(i, i * 2)
+                        s += a + b
+                    return s
+                def idx_temp(a, b):
+                    return (a + 1, b + 2)[0] + (a + 3, b + 4)[1]
+                for _ in range(50):
+                    assert call_unpack(5) == 45
+                    assert idx_temp(3, 4) == 12
+                assert capi.jit_compile(call_unpack.__code__)
+                assert capi.jit_compile(idx_temp.__code__)
+                assert call_unpack(5) == 45
+                assert idx_temp(3, 4) == 12
+            """),
+            PYTHON_JIT="on",
+            PYTHON_TRACE="off",
+            PYTHON_METHOD_DUMP="summary",
+        )
+        lines = (res.out.decode() + res.err.decode()).splitlines()
+        call_lines = [l for l in lines if "call_unpack" in l]
+        idx_lines = [l for l in lines if "idx_temp" in l]
+        self.assertTrue(any("pea_tuples=1" in l for l in call_lines), lines)
+        self.assertTrue(any("pea_tuples=1" in l for l in idx_lines), lines)
+
 
 if __name__ == "__main__":
     unittest.main()

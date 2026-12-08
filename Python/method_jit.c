@@ -952,9 +952,10 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m)
         }
     }
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_SUMMARY,
-                 "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u\n",
+                 "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u pea_tuples=%u\n",
                  m->code, m->nwords, nlowered, nheads, nreach, nhot_blk, ncold_blk,
-                 m->unit->hot_bytes, m->unit->cold_bytes, m->unit->miss_copies, m->nsites);
+                 m->unit->hot_bytes, m->unit->cold_bytes, m->unit->miss_copies, m->nsites,
+                 m->pea_tuples_sunk);
 
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_ALL,
                  "  code=[%p, %p) cold=[%p, %p) frame_size=%u max_tpl_slots=%u\n",

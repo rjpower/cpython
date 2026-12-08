@@ -2747,6 +2747,7 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     meta->globals_cell = m->globals_cell;
     meta->builtins_cell = m->builtins_cell;
     meta->mat_chains = m->mat_chains;
+    meta->pea_tuples_sunk = m->pea_tuples_sunk;
     ec->body_gate_off = NULL;
     ec->divert_stub_off = NULL;
     ec->gate_word = NULL;

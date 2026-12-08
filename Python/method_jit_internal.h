@@ -355,6 +355,7 @@ typedef struct {
     MJDictCell *globals_cell;   // watched f_globals cell (or NULL)
     MJDictCell *builtins_cell;  // watched f_builtins cell (or NULL)
     MJMatChain *mat_chains;     // nested Mode-1 materialization chains (or NULL)
+    uint32_t pea_tuples_sunk;   // non-escaping temp tuples sunk by PEA
 } MJUnitMeta;
 
 /* Per-word compilation plan (populated once by Python/method_plan.c) */
@@ -424,6 +425,8 @@ typedef struct {
     uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
     uint8_t pinned_reg[MJ_MAX_PINNED_LOCALS];
     uint8_t pinned_is_mut[MJ_MAX_PINNED_LOCALS];
+
+    uint32_t pea_tuples_sunk;
 
     int failed;
 } MJMethod;

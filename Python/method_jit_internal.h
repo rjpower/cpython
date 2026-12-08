@@ -2,8 +2,8 @@
  * method JIT (Python/method_jit.c, Python/method_plan.c, Python/method_ebb.c,
  * Python/method_special.c, Python/method_tpl_analyze.c, Python/method_expand.c,
  * Python/method_inline_plan.c, Python/method_inline_vframe.c,
- * Python/method_inline_call.c, Python/method_opt.c, Python/method_codegen.c,
- * Python/method_x64.c). */
+ * Python/method_inline_call.c, Python/method_opt.c, Python/method_pea.c,
+ * Python/method_codegen.c, Python/method_x64.c). */
 
 #ifndef Py_METHOD_JIT_INTERNAL_H
 #define Py_METHOD_JIT_INTERNAL_H
@@ -327,6 +327,103 @@ typedef struct {
     int label;                  // _PyJitCodegen label for block start
 } MJBlock;
 
+#define MJ_MAX_TERM_REFS (_PyJIT_MAX_ARGS + 2)
+
+/* Collect pointers to every live SSA _PyJitRef slot owned by b's terminator.
+ * Single source of truth across method_opt.c and method_pea.c so no pass can
+ * silently omit a terminator kind (such as MJ_TERM_ALLOC_INIT). */
+static inline int
+mj_block_term_refs(MJBlock *b, _PyJitRef **out)
+{
+    int n = 0;
+    switch (b->term) {
+        case MJ_TERM_BRANCH:
+            out[n++] = &b->u.branch.cond;
+            break;
+        case MJ_TERM_CASES:
+            for (int i = 0; i < b->u.cases.call_nargs; i++) {
+                out[n++] = &b->u.cases.call_args[i];
+            }
+            if (b->u.cases.call_out_slot != _PyJIT_NO_REF) {
+                out[n++] = &b->u.cases.call_out_slot;
+            }
+            break;
+        case MJ_TERM_TAKE_ARGS:
+            out[n++] = &b->u.take_args.child;
+            out[n++] = &b->u.take_args.dst_off;
+            out[n++] = &b->u.take_args.first;
+            out[n++] = &b->u.take_args.count;
+            break;
+        case MJ_TERM_ALLOC_INIT:
+            out[n++] = &b->u.alloc_init.cls;
+            break;
+        case MJ_TERM_GEN_SUSPEND:
+            out[n++] = &b->u.gen_suspend.value;
+            break;
+        case MJ_TERM_GEN_RETURN:
+            out[n++] = &b->u.gen_return.value;
+            break;
+        case MJ_TERM_EXIT_DISPATCH:
+            out[n++] = &b->u.dispatch.frame;
+            if (b->u.dispatch.pc != _PyJIT_NO_REF) {
+                out[n++] = &b->u.dispatch.pc;
+            }
+            break;
+        default:
+            break;
+    }
+    return n;
+}
+
+static inline void
+mj_erase_ins(_PyJitIR *ir, uint32_t k)
+{
+    ir->ins[k] = (_PyJitIns){
+        .op = _PyJIT_OP_trace_Const,
+        .rep = _PyJIT_REP_I64,
+        .nargs = 0,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP,
+        .imm = 0,
+    };
+}
+
+static inline int
+mj_ref_used_by_term(const MJBlock *b, _PyJitRef r)
+{
+    _PyJitRef *refs[MJ_MAX_TERM_REFS];
+    int n = mj_block_term_refs((MJBlock *)b, refs);
+    for (int i = 0; i < n; i++) {
+        if (*refs[i] == r) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static inline void
+mj_replace_ref(MJBlock *b, _PyJitRef old_r, _PyJitRef new_r)
+{
+    _PyJitIR *ir = b->ir;
+    for (uint32_t k = (uint32_t)old_r + 1; k < ir->nins; k++) {
+        _PyJitIns *ins = &ir->ins[k];
+        _PyJitRef *args = &ir->operands[ins->args];
+        for (int i = 0; i < ins->nargs; i++) {
+            if (args[i] == old_r) {
+                args[i] = new_r;
+            }
+        }
+    }
+    _PyJitRef *refs[MJ_MAX_TERM_REFS];
+    int n = mj_block_term_refs(b, refs);
+    for (int i = 0; i < n; i++) {
+        if (*refs[i] == old_r) {
+            *refs[i] = new_r;
+        }
+    }
+}
+
 #define MJ_DICT_CELL_INLINE_HASHES 4
 
 struct MJWatchedDict;
@@ -346,13 +443,6 @@ typedef struct MJDictCell {
     struct MJDictCell *next;
 } MJDictCell;
 
-/* Compact sorted cold side-table entry mapping a hot code offset to its
- * owning Python IR word index for lazy frame->instr_ptr recovery. */
-typedef struct {
-    uint32_t pc_off;
-    uint32_t py_word;
-} MJPcWord;
-
 /* Attached to unit->method_meta for diversion on word specialization changes */
 typedef struct {
     uint32_t nwords;
@@ -362,8 +452,6 @@ typedef struct {
     MJDictCell *globals_cell;   // watched f_globals cell (or NULL)
     MJDictCell *builtins_cell;  // watched f_builtins cell (or NULL)
     MJMatChain *mat_chains;     // nested Mode-1 materialization chains (or NULL)
-    MJPcWord *pc_words;         // sorted hot pc_off -> py_word table (or NULL)
-    uint32_t npc_words;
     uint32_t pea_tuples_sunk;   // non-escaping temp tuples sunk by PEA
 } MJUnitMeta;
 
@@ -524,7 +612,6 @@ extern int32_t _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_co
 extern int _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block);
 extern int32_t _PyMethodJit_GetMissBlock(MJMethod *m, uint32_t w);
 extern int32_t _PyMethodJit_GetInterpretBlock(MJMethod *m, uint32_t w);
-extern int32_t _PyMethodJit_LookupPcWord(const _PyJitUnit *unit, const void *pc);
 static inline int
 _PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i)
 {
@@ -644,7 +731,55 @@ extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
 extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
 
-/* Stage 1.5 (method_opt.c): CFG/IR optimization passes */
+/* Stage 1.5 (method_opt.c & method_pea.c): CFG/IR optimization & PEA passes */
+#define MJ_MAX_GUARD_FIXUPS 64
+#define MJ_DOM_MAX_SLOTS    64
+#define MJ_DOM_MAX_LOOPS    64
+
+typedef struct {
+    uint32_t nb;
+    uint32_t root;
+    uint8_t *reach;
+    uint8_t *is_must_ext;
+    uint8_t *is_cold_rejoin;
+    uint8_t *is_jw_hdr;
+    uint32_t *pred_off;
+    uint32_t *pred_edges;
+    int32_t *rpo_idx;
+    uint32_t *rpo_order;
+    uint32_t nrpo;
+    int32_t *idom;
+    int32_t *loop_hdr;
+    int16_t *loop_id_of_hdr;
+    uint64_t *blk_writes_slot;
+    uint8_t *blk_may_mutate_heap;
+    uint64_t loop_writes_slot[MJ_DOM_MAX_LOOPS];
+    uint8_t loop_may_mutate_heap[MJ_DOM_MAX_LOOPS];
+    uint32_t nloops;
+} MJDomTree;
+
+static inline int
+mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
+{
+    int32_t cur = (int32_t)b;
+    while (cur >= 0 && cur != (int32_t)a && cur != (int32_t)dt->root) {
+        int32_t next = dt->idom[cur];
+        if (next == cur) {
+            return 0;
+        }
+        cur = next;
+    }
+    return cur == (int32_t)a;
+}
+
+extern int _PyMethodJit_DomBuild(MJMethod *m, MJDomTree *dt, int need_idom);
+extern int _PyMethodJit_OpCanWriteFrameSlots(const _PyJitIns *ins);
+extern int _PyMethodJit_InsCanObserveFrameSlots(const _PyJitIR *ir,
+                                                const _PyJitIns *ins);
+extern int _PyMethodJit_RefOnlyUsedBy(const MJBlock *b, _PyJitRef r,
+                                      uint32_t only_k);
+extern int _PyMethodJit_SinkNonEscapingTuples(MJMethod *m,
+                                              const MJDomTree *in_dt);
 extern void _PyMethodJit_BlockSuccs(const MJBlock *b,
                                     int32_t out[MJ_MAX_CASES], int *nout);
 extern void _PyMethodJit_ComputeReachability(const MJMethod *m,

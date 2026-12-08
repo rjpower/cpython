@@ -4087,5 +4087,92 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_post_pea_tuple_track_with_trailing_guard(self):
+        # Regression test for Iter 5 sqlglot/chaos compile failure:
+        # lower_post_pea_tuple_track splits a block with trailing guards and
+        # must keep b->nguards == b->ir->nsnaps so subsequent guards compile.
+        out = run_m8("""
+            import _testinternalcapi as capi
+
+            class Box:
+                def __init__(self, x):
+                    self.x = x
+
+            def build_pair_then_guard(box, a, b):
+                pair = (a, b)
+                # Guarded attribute load in same EBB after TupleTrack
+                v = box.x
+                return pair, v
+
+            box = Box(7)
+            for i in range(1500):
+                p, v = build_pair_then_guard(box, i, i + 1)
+                assert p == (i, i + 1) and v == 7
+            u = capi.jit_unit(build_pair_then_guard.__code__)
+            assert u is not None and u["published"], u
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_inline_int51_dict_probe1_collision_and_soundness(self):
+        # Regression test for Iter 5 deepcopy_memo int51 probe-1 collision path
+        # (16B-aligned pointer ids collide at slot 0 on probe-0, hit/miss at probe-1)
+        # plus soundness with float/bool/custom-eq equal-hash keys at slot 0.
+        out = run_m8("""
+            import _testinternalcapi as capi
+
+            def lookup_memo(memo, k):
+                if k in memo:
+                    return memo[k]
+                return -1
+
+            # 16-byte aligned int51 keys all hash to slot 0 (k & 7 == 0)
+            k0, k1, k2 = 0x40000010, 0x40000020, 0x40000040
+            k_miss = 0x40000060
+            memo = {k0: 100, k1: 200, k2: 300}
+            for _ in range(400):
+                assert lookup_memo(memo, k0) == 100
+                assert lookup_memo(memo, k1) == 200
+                assert lookup_memo(memo, k2) == 300
+                assert lookup_memo(memo, k_miss) == -1
+                assert lookup_memo(memo, -1) == -1
+
+            # Soundness: float 1.0 at probe-0 has same hash as int 1
+            fdict = {1.0: "float_one", 9: "nine"}
+            assert lookup_memo(fdict, 1) == "float_one"
+            assert lookup_memo(fdict, 9) == "nine"
+            assert lookup_memo(fdict, 17) == -1
+
+            # Soundness: custom __eq__ with colliding hash
+            class EqOne:
+                def __hash__(self):
+                    return 1
+                def __eq__(self, other):
+                    return other == 1
+            cdict = {EqOne(): "custom_one", 9: "nine"}
+            assert lookup_memo(cdict, 1) == "custom_one"
+            assert lookup_memo(cdict, 9) == "nine"
+
+            # Negative int51 colliding keys (verify SAR vs SHR soundness)
+            ndict = {-8: "m8", -16: "m16", -24: "m24", -2: "m2"}
+            assert lookup_memo(ndict, -8) == "m8"
+            assert lookup_memo(ndict, -16) == "m16"
+            assert lookup_memo(ndict, -24) == "m24"
+            assert lookup_memo(ndict, -2) == "m2"
+            assert lookup_memo(ndict, -32) == -1
+
+            # Wide 2-byte index dict (dk_log2_size >= 8) with colliding keys
+            wdict = {i * 256: i for i in range(180)}
+            assert lookup_memo(wdict, 0) == 0
+            assert lookup_memo(wdict, 256) == 1
+            assert lookup_memo(wdict, 512) == 2
+            assert lookup_memo(wdict, 256 * 200) == -1
+
+            u = capi.jit_unit(lookup_memo.__code__)
+            assert u is not None and u["published"], u
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 if __name__ == "__main__":
     unittest.main()

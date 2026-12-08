@@ -438,7 +438,7 @@ _PyMethodJit_NeedsIpBeforeCall(int op)
     /* Calls that can reenter Python, poll, switch frames, or inspect the
      * caller's frame window require frame->instr_ptr published beforehand.
      * Pure C allocating/raising helpers publish instr_ptr lazily on the cold
-     * EXIT_RAISE trampoline (and map hot PCs via MJUnitMeta.pc_words). */
+     * EXIT_RAISE trampoline. */
     if (info->reentry >= _PyJIT_REENTRY_FRAME) {
         return 1;
     }

@@ -686,9 +686,6 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
     }
 }
 
-static int mj_is_cur_frame_slot_store(const _PyJitIR *ir, const _PyJitIns *ins,
-                                      int *out_slot);
-
 static void
 mj_after_lower_pinned(_PyJitCodegen *c, const MJMethod *m,
                       const _PyJitIR *ir, uint32_t k)
@@ -1279,8 +1276,6 @@ typedef struct {
     uint32_t *gate_word;
     uint32_t *entry_off;
     MJSiteEmit *site_emits;
-    MJPcWord *pc_words;
-    uint32_t npc_words;
     uint32_t hot_bytes;
     uint32_t cold_bytes;
 } MJEmitCtx;
@@ -1782,6 +1777,21 @@ mj_carry_dst_ok(const MJMethod *m, const _PyJitIR *ir, const BlockAlloc *ba,
 
 /* Select up to MJ_MAX_PINNED_LOCALS hot read-only parameters to pin in
  * callee-saved GPRs across the entire compiled method. */
+static int
+mj_src_operand_preserved(const _PyIRFormat *fmt, int f)
+{
+    for (uint32_t e = 0; e < 3; e++) {
+        if (!(fmt->normal & (1u << e))) {
+            continue;
+        }
+        uint32_t st = (fmt->edges >> (2u * (_PyIR_HOMES * e + (uint32_t)f))) & 3u;
+        if (st != _PyIR_HOME_PRESERVE) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static uint64_t
 mj_compute_readonly_params(const MJMethod *m, int nparams)
 {
@@ -1818,21 +1828,9 @@ mj_compute_readonly_params(const MJMethod *m, int nparams)
                     }
                 }
             }
-            else if (r >= _PyIR_ROLE_SRC) {
-                int preserved = 1;
-                for (uint32_t e = 0; e < 3; e++) {
-                    if (!(fmt->normal & (1u << e))) {
-                        continue;
-                    }
-                    uint32_t st = (fmt->edges >> (2u * (_PyIR_HOMES * e + (uint32_t)f))) & 3u;
-                    if (st != _PyIR_HOME_PRESERVE) {
-                        preserved = 0;
-                        break;
-                    }
-                }
-                if (!preserved && fields[f] < nparams) {
-                    ro &= ~(1ULL << fields[f]);
-                }
+            else if (r >= _PyIR_ROLE_SRC && fields[f] < nparams &&
+                     !mj_src_operand_preserved(fmt, f)) {
+                ro &= ~(1ULL << fields[f]);
             }
         }
         if (fmt->operands == _PyIR_OPERANDS_SPANS) {
@@ -1840,12 +1838,13 @@ mj_compute_readonly_params(const MJMethod *m, int nparams)
             for (int k = 0; k < nspans; k++) {
                 int first = 0, is_src = 1;
                 int cnt = _PyIR_SpanBounds(&words[u], handler, k, &first, &is_src);
-                if (!is_src) {
-                    for (int j = 0; j < cnt; j++) {
-                        int s = _PyIR_SpanElement(&words[u], handler, first + j);
-                        if (s < nparams) {
-                            ro &= ~(1ULL << s);
-                        }
+                if (is_src) {
+                    continue;
+                }
+                for (int j = 0; j < cnt; j++) {
+                    int s = _PyIR_SpanElement(&words[u], handler, first + j);
+                    if (s < nparams) {
+                        ro &= ~(1ULL << s);
                     }
                 }
             }
@@ -2070,16 +2069,16 @@ mj_select_pinned_locals(MJEmitCtx *ec)
     if (m->npinned_locals == 0) {
         return;
     }
-    uint8_t loop_wb[64] = {0};
-    uint8_t loop_unc[64];
-    uint8_t loop_flush[64] = {0};
+    uint8_t loop_wb[MJ_DOM_MAX_LOOPS] = {0};
+    uint8_t loop_unc[MJ_DOM_MAX_LOOPS];
+    uint8_t loop_flush[MJ_DOM_MAX_LOOPS] = {0};
     memset(loop_unc, 0xFF, sizeof(loop_unc));
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
         if (!ec->reachable[bi] || m->blocks[bi].is_cold) {
             continue;
         }
         const MJBlock *b = &m->blocks[bi];
-        if (b->loop_depth == 0 || b->loop_id < 0 || b->loop_id >= 64) {
+        if (b->loop_depth == 0 || b->loop_id < 0 || b->loop_id >= MJ_DOM_MAX_LOOPS) {
             continue;
         }
         int lid = b->loop_id;
@@ -2108,7 +2107,7 @@ mj_select_pinned_locals(MJEmitCtx *ec)
             continue;
         }
         const MJBlock *b = &m->blocks[bi];
-        if (b->loop_depth == 0 || b->loop_id < 0 || b->loop_id >= 64) {
+        if (b->loop_depth == 0 || b->loop_id < 0 || b->loop_id >= MJ_DOM_MAX_LOOPS) {
             continue;
         }
         int lid = b->loop_id;
@@ -2130,7 +2129,7 @@ mj_select_pinned_locals(MJEmitCtx *ec)
             loop_flush[lid] |= cand;
         }
     }
-    for (int lid = 0; lid < 64; lid++) {
+    for (int lid = 0; lid < MJ_DOM_MAX_LOOPS; lid++) {
         loop_wb[lid] &= (uint8_t)~loop_flush[lid];
     }
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
@@ -2138,7 +2137,7 @@ mj_select_pinned_locals(MJEmitCtx *ec)
             continue;
         }
         MJBlock *b = &m->blocks[bi];
-        if (b->loop_depth > 0 && b->loop_id >= 0 && b->loop_id < 64) {
+        if (b->loop_depth > 0 && b->loop_id >= 0 && b->loop_id < MJ_DOM_MAX_LOOPS) {
             b->wb_mask = loop_wb[b->loop_id];
             b->wb_uncounted_mask = (uint8_t)(loop_wb[b->loop_id] & loop_unc[b->loop_id]);
         }
@@ -2561,37 +2560,12 @@ mj_emit_code_streams(MJEmitCtx *ec)
     }
 
     /* 2. Hot blocks */
-    MJPcWord *pc_tmp = (ec->nhot > 0)
-        ? _PyJitZone_Alloc(&m->zone, (size_t)ec->nhot * sizeof(MJPcWord))
-        : NULL;
-    uint32_t npc = 0;
-    uint32_t last_pw = UINT32_MAX;
     for (uint32_t oi = 0; oi < ec->nhot && !c->a.failed; oi++) {
         uint32_t bi = ec->order[oi];
         int32_t next_bid = (oi + 1 < ec->nhot) ? (int32_t)ec->order[oi + 1] : -1;
-        if (pc_tmp != NULL && m->blocks[bi].py_word >= 0) {
-            uint32_t pw = (uint32_t)m->blocks[bi].py_word;
-            if (pw != last_pw) {
-                if (npc > 0 && pc_tmp[npc - 1].pc_off == c->a.len) {
-                    pc_tmp[npc - 1].py_word = pw;
-                }
-                else {
-                    pc_tmp[npc++] = (MJPcWord){.pc_off = c->a.len, .py_word = pw};
-                }
-                last_pw = pw;
-            }
-        }
         emit_block(c, m, &m->blocks[bi], ec->ballocs, ec->carries, &tramps, next_bid,
                    inline_hot_dispatch, ec->body_gate_off, ec->site_emits,
                    &exit_aliases, &wb);
-    }
-    if (!c->a.failed && npc > 0) {
-        ec->pc_words = PyMem_RawMalloc((size_t)npc * sizeof(MJPcWord));
-        if (ec->pc_words == NULL) {
-            return -1;
-        }
-        memcpy(ec->pc_words, pc_tmp, (size_t)npc * sizeof(MJPcWord));
-        ec->npc_words = npc;
     }
 
     /* 2b. Hot shared dispatch trampoline (when !inline_hot_dispatch and used) */
@@ -2774,14 +2748,10 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     meta->globals_cell = m->globals_cell;
     meta->builtins_cell = m->builtins_cell;
     meta->mat_chains = m->mat_chains;
-    meta->pc_words = ec->pc_words;
-    meta->npc_words = ec->npc_words;
     meta->pea_tuples_sunk = m->pea_tuples_sunk;
     ec->body_gate_off = NULL;
     ec->divert_stub_off = NULL;
     ec->gate_word = NULL;
-    ec->pc_words = NULL;
-    ec->npc_words = 0;
     m->globals_cell = NULL;
     m->builtins_cell = NULL;
     m->mat_chains = NULL;
@@ -2805,7 +2775,6 @@ _PyMethodJit_EmitMethod(MJMethod *m)
         PyMem_RawFree(ec.body_gate_off);
         PyMem_RawFree(ec.divert_stub_off);
         PyMem_RawFree(ec.gate_word);
-        PyMem_RawFree(ec.pc_words);
         return -1;
     }
     return 0;

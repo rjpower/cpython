@@ -3846,7 +3846,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         call_lines = [l for l in lines if "call_unpack" in l]
         idx_lines = [l for l in lines if "idx_temp" in l]
         self.assertTrue(any("pea_tuples=1" in l for l in call_lines), lines)
-        self.assertTrue(any("pea_tuples=1" in l for l in idx_lines), lines)
+        self.assertTrue(any("pea_tuples=2" in l for l in idx_lines), lines)
 
     def test_inlined_callee_special_fast_paths(self):
         # Verify unified method_special.c fast paths fire inside Mode-1 inlined

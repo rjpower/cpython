@@ -742,6 +742,10 @@ typedef struct {
     uint8_t *reach;
     uint8_t *is_must_ext;
     uint8_t *is_cold_rejoin;
+    uint8_t *cold_rejoin_safe;
+    uint8_t *cold_rejoin_from_out;
+    uint64_t *cold_kill_slots;
+    uint8_t *cold_kill_heap;
     uint8_t *is_jw_hdr;
     uint32_t *pred_off;
     uint32_t *pred_edges;
@@ -788,6 +792,8 @@ extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
 extern void _PyMethodJit_ThreadAndDedupCFG(MJMethod *m);
 extern int _PyMethodJit_OptimizeCFG(MJMethod *m);
 extern int _PyMethodJit_LowerInlineTupleOps(MJMethod *m);
+extern void _PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid,
+                                       int32_t host_bid);
 extern void _PyMethodJit_AnnotateLoops(MJMethod *m);
 extern void _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone,
                                              const _PyJitIR *ir,

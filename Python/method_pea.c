@@ -1092,8 +1092,8 @@ mj_pea_remap_term_refs(MJBlock *b, const _PyJitRef *map, uint32_t old_nins)
 
 /* Hoist a body gate from src_bid to host_bid so diversion remains sound when
  * src_bid loses external entry or gets cloned. Clears stale winfo on old_gw. */
-static void
-mj_hoist_body_gate(MJMethod *m, uint32_t src_bid, int32_t host_bid)
+void
+_PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid, int32_t host_bid)
 {
     if (host_bid < 0 || src_bid >= m->nblocks ||
         (uint32_t)host_bid >= m->nblocks || src_bid == (uint32_t)host_bid) {
@@ -1216,7 +1216,7 @@ mj_pea_commit_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *elem_tpl,
     }
     if (rb->bid != ctx->init_bid && b->py_word >= 0) {
         b->no_ext_entry = 1;
-        mj_hoist_body_gate(m, rb->bid, ctx->gate_host_bid);
+        _PyMethodJit_HoistBodyGate(m, rb->bid, ctx->gate_host_bid);
     }
 
     for (uint32_t k = rb->start_k; k < nins; k++) {
@@ -1481,7 +1481,7 @@ mj_pea_commit(MJPeaCtx *ctx)
         if (clone_bid < 0) {
             return -1;
         }
-        mj_hoist_body_gate(m, src_bid, ctx->gate_host_bid);
+        _PyMethodJit_HoistBodyGate(m, src_bid, ctx->gate_host_bid);
         for (int i = 0; i < ctx->nblks; i++) {
             if (i == ctx->clone_blk_idx) {
                 continue;

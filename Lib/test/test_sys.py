@@ -2090,6 +2090,54 @@ class SizeofTest(unittest.TestCase):
             __slots__ = 'a', 'b', 'c'
         check(OD(x=[]), OrderedDict(x=[]), '3P')
 
+    def test_inline_instance_layout_and_4attr_64b(self):
+        # Verify out-of-line MANAGED_WEAKREF preheader sizing:
+        # pure-Python heap types get an 8B MANAGED_DICT preheader (so steady-state
+        # 4-attr shaped instances fit in a 64B bucket / single cache line), while
+        # C-extension subtypes with tp_basicsize > sizeof(PyObject) keep 16B
+        # alignment preheaders.
+        class PurePy:
+            def __init__(self):
+                self.a = 1
+                self.b = 2
+                self.c = 3
+                self.d = 4
+
+        if PurePy.__weakrefoffset__ != -1:
+            return
+
+        # 16B PyObject + 8B MANAGED_DICT preheader = 24B
+        self.assertEqual(sys.getsizeof(PurePy()), 3 * self.P)
+
+        # C-extension subtype keeps 16B alignment preheader
+        class SubInt(int):
+            pass
+        self.assertEqual(sys.getsizeof(SubInt(1)), sys.getsizeof(1) + 2 * self.P)
+
+        # Verify steady-state 4-attr pure-Python instances allocate in the 64B
+        # bucket (after warming past shared-keys slack countdown = 512).
+        import tracemalloc
+        if not tracemalloc.is_tracing():
+            # Warm past dsk_slack_countdown (512) and drain freelist
+            warm = [PurePy() for _ in range(600)]
+            tracemalloc.start()
+            try:
+                # Preallocate container before measuring so only PurePy()
+                # allocations occur between c1 and c2.
+                objs = [None] * 200
+                c1, _ = tracemalloc.get_traced_memory()
+                for i in range(200):
+                    objs[i] = PurePy()
+                c2, _ = tracemalloc.get_traced_memory()
+                # Each steady-state 4-attr instance fits in the 64B bucket (1 cache line).
+                per_inst = (c2 - c1) / 200
+                self.assertGreater(per_inst, 0)
+                self.assertLessEqual(per_inst, 64.0)
+                del objs
+            finally:
+                tracemalloc.stop()
+            del warm
+
     def test_pythontypes(self):
         # check all types defined in Python/
         size = test.support.calcobjsize
@@ -2097,7 +2145,8 @@ class SizeofTest(unittest.TestCase):
         check = self.check_sizeof
         # _ast.AST
         import _ast
-        check(_ast.Module(), size('3P'))
+        ast_extra = 'P' if _ast.Module.__weakrefoffset__ == -1 else '3P'
+        check(_ast.Module(), size(ast_extra))
         try:
             raise TypeError
         except TypeError as e:

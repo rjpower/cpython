@@ -2523,6 +2523,205 @@ OK
 
 """
 
+class OutOfLineManagedWeakrefTestCase(unittest.TestCase):
+    """Tests exercising out-of-line MANAGED_WEAKREF across pure-Python heap
+    types, C-extension subtypes, re-entrant callbacks, table growth/churn, and
+    cyclic GC collection."""
+
+    def test_pure_python_and_c_subtypes_lifecycle(self):
+        class PureLeaf:
+            def __init__(self, x):
+                self.a = x
+                self.b = x + 1
+                self.c = x + 2
+                self.d = x + 3
+
+        class PureSlotted:
+            __slots__ = ('a', '__weakref__')
+            def __init__(self, x):
+                self.a = x
+
+        class SubFloat(float):
+            pass
+
+        class SubList(list):
+            pass
+
+        class SubDict(dict):
+            pass
+
+        class SubSet(set):
+            pass
+
+        for factory in (
+            lambda: PureLeaf(1),
+            lambda: PureSlotted(2),
+            lambda: SubFloat(3.5),
+            lambda: SubList([1, 2, 3]),
+            lambda: SubDict(k=1),
+            lambda: SubSet({1, 2}),
+        ):
+            obj = factory()
+            has_wr_descr = hasattr(type(obj), '__weakref__')
+            self.assertEqual(weakref.getweakrefcount(obj), 0)
+            self.assertEqual(weakref.getweakrefs(obj), [])
+            if has_wr_descr:
+                self.assertIsNone(obj.__weakref__)
+
+            r1 = weakref.ref(obj)
+            r2 = weakref.ref(obj)
+            self.assertIs(r1, r2)
+            if has_wr_descr:
+                self.assertIs(obj.__weakref__, r1)
+            self.assertEqual(weakref.getweakrefcount(obj), 1)
+            self.assertEqual(weakref.getweakrefs(obj), [r1])
+
+            fired = []
+            r3 = weakref.ref(obj, lambda ref: fired.append(('cb1', ref())))
+            r4 = weakref.ref(obj, lambda ref: fired.append(('cb2', ref())))
+            self.assertEqual(weakref.getweakrefcount(obj), 3)
+            self.assertEqual(len(weakref.getweakrefs(obj)), 3)
+
+            # Delete middle/head refs before target dies
+            del r3
+            self.assertEqual(weakref.getweakrefcount(obj), 2)
+            del r1, r2
+            self.assertEqual(weakref.getweakrefcount(obj), 1)
+            if has_wr_descr:
+                self.assertIs(obj.__weakref__, r4)
+
+            del obj
+            gc_collect()
+            self.assertIsNone(r4())
+            self.assertEqual(fired, [('cb2', None)])
+
+    def test_table_growth_and_backward_shift_churn(self):
+        class Node:
+            def __init__(self, v):
+                self.v = v
+
+        # Force multiple table resizes and heavy backward-shift deletions.
+        objs = [Node(i) for i in range(500)]
+        refs = [weakref.ref(o) for o in objs]
+        for o, r in zip(objs, refs):
+            self.assertIs(r(), o)
+            self.assertEqual(weakref.getweakrefcount(o), 1)
+
+        # Delete every other ref while targets stay alive (exercises backward-shift delete)
+        for i in range(0, len(refs), 2):
+            refs[i] = None
+        gc_collect()
+        for i, o in enumerate(objs):
+            if i % 2 == 0:
+                self.assertEqual(weakref.getweakrefcount(o), 0)
+                self.assertIsNone(o.__weakref__)
+            else:
+                self.assertEqual(weakref.getweakrefcount(o), 1)
+                self.assertIs(refs[i](), o)
+
+        # Kill remaining targets and verify remaining refs die cleanly
+        del o, objs
+        gc_collect()
+        for i, r in enumerate(refs):
+            if r is not None:
+                self.assertIsNone(r())
+
+    def test_reentrant_callbacks_and_many_callbacks(self):
+        class Box:
+            def __init__(self, v):
+                self.v = v
+
+        kept_objs = []
+        kept_refs = []
+        events = []
+
+        def make_cb(idx):
+            def cb(dead_ref):
+                self.assertIsNone(dead_ref())
+                events.append(idx)
+                # Mutate & grow interp->weakrefs re-entrantly during clearing!
+                for j in range(10):
+                    o = Box(idx * 100 + j)
+                    kept_objs.append(o)
+                    kept_refs.append(weakref.ref(o))
+                if idx % 3 == 0:
+                    gc.collect()
+            return cb
+
+        target = Box(0)
+        # > 8 callbacks to exercise overflow beyond stack_buf[8]
+        cbs = [weakref.ref(target, make_cb(i)) for i in range(20)]
+        self.assertEqual(weakref.getweakrefcount(target), 20)
+        del target
+        gc_collect()
+        self.assertEqual(len(events), 20)
+        self.assertEqual(set(events), set(range(20)))
+        for r in cbs:
+            self.assertIsNone(r())
+        for o, r in zip(kept_objs, kept_refs):
+            self.assertIs(r(), o)
+
+    def test_weakref_created_during_del_fires_callback(self):
+        post_refs = []
+        post_fired = []
+
+        class WithDel:
+            def __del__(self):
+                # Creating a weakref during __del__ (tp_finalize) runs before
+                # PyObject_ClearWeakRefs in subtype_dealloc, so it is cleared
+                # and its callback fires once finalization finishes.
+                post_refs.append(weakref.ref(self, lambda r: post_fired.append(r)))
+
+        x = WithDel()
+        del x
+        gc_collect()
+        self.assertEqual(len(post_refs), 1)
+        self.assertIsNone(post_refs[0]())
+        self.assertEqual(post_fired, post_refs)
+
+    def test_gc_cycles_pure_and_c_subtypes(self):
+        class PureCycle:
+            def __init__(self):
+                self.a = 1
+                self.b = 2
+                self.c = 3
+                self.d = None
+
+        class SubListCycle(list):
+            pass
+
+        class SubDictCycle(dict):
+            pass
+
+        fired = []
+
+        # Pure-Python cycle
+        p1, p2 = PureCycle(), PureCycle()
+        p1.d = p2
+        p2.d = p1
+        rp1 = weakref.ref(p1, lambda r: fired.append('pure'))
+        rp2 = weakref.ref(p2)
+
+        # C-extension subtype cycles
+        l1, l2 = SubListCycle(), SubListCycle()
+        l1.append(l2)
+        l2.append(l1)
+        rl1 = weakref.ref(l1, lambda r: fired.append('sublist'))
+
+        d1, d2 = SubDictCycle(), SubDictCycle()
+        d1['other'] = d2
+        d2['other'] = d1
+        rd1 = weakref.ref(d1, lambda r: fired.append('subdict'))
+
+        del p1, p2, l1, l2, d1, d2
+        gc.collect()
+        self.assertIsNone(rp1())
+        self.assertIsNone(rp2())
+        self.assertIsNone(rl1())
+        self.assertIsNone(rd1())
+        self.assertEqual(set(fired), {'pure', 'sublist', 'subdict'})
+
+
 __test__ = {'libreftest' : libreftest}
 
 def load_tests(loader, tests, pattern):

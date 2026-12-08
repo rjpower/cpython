@@ -192,10 +192,8 @@ extend_carry_edge_uses(_PyJitCodegen *c, uint32_t nins, int32_t src_bid,
 }
 
 static void
-extend_term_uses(_PyJitCodegen *c, const MJBlock *b, const MJCarry *carries,
-                 const int32_t *next_in_order)
+extend_term_uses(_PyJitCodegen *c, const MJBlock *b, const MJCarry *carries)
 {
-    (void)next_in_order;
     uint32_t nins = b->ir->nins;
     switch (b->term) {
         case MJ_TERM_JUMP:
@@ -357,22 +355,6 @@ emit_cases_payload(_PyJitCodegen *c, const MJBlock *b, int ci,
 }
 
 static int
-mj_call_may_clobber_pinned(uint16_t op)
-{
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
-        info->binds_args || info->dead_frame ||
-        (info->effects & (_PyJIT_EFFECT_runs_python |
-                          _PyJIT_EFFECT_releases |
-                          _PyJIT_EFFECT_polls |
-                          _PyJIT_EFFECT_switches_frame)) != 0) {
-        return 1;
-    }
-    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
-           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
-}
-
-static int
 mj_op_can_reload_pinned(const _PyJitIns *ins)
 {
     if (ins->op == _PyJIT_OP_own_Close ||
@@ -380,7 +362,7 @@ mj_op_can_reload_pinned(const _PyJitIns *ins)
         return 1;
     }
     return _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
-           mj_call_may_clobber_pinned(ins->op);
+           mj_call_may_write_slots(ins->op);
 }
 
 /* Generic multi-way C call terminator (1..3 cases), sharing the same
@@ -431,7 +413,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m, const MJBlock *b,
         }
     }
     _PyJitCodegen_EmitHonestyLeave(c, info);
-    if (m->npinned_locals > 0 && mj_call_may_clobber_pinned(b->u.cases.call_op)) {
+    if (m->npinned_locals > 0 && mj_call_may_write_slots(b->u.cases.call_op)) {
         _PyMethodTarget_ReloadPinnedLocals(c, m);
     }
 
@@ -618,7 +600,7 @@ mj_after_lower_pinned(_PyJitCodegen *c, const MJMethod *m,
     }
     uint16_t op = ins->op;
     if ((_PyJit_Ops[op].lowering == _PyJIT_LOWER_CALL &&
-         mj_call_may_clobber_pinned(op)) ||
+         mj_call_may_write_slots(op)) ||
         (_PyTrace_OpRefDebugCalls(op) &&
          op == _PyJIT_OP_own_Close &&
          ins->imm != _PyJIT_CLOSE_NODRAIN)) {
@@ -1014,41 +996,6 @@ mj_ensure_skip(_PyJitZone *zone, BlockAlloc *ba, uint32_t nins)
         }
     }
     return ba->skip;
-}
-
-#define MJ_DEAD_STORE_SLOTS 128
-
-static int
-mj_is_cur_frame_slot_store(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
-{
-    if (!_PyJitOp_IsFieldOp(ins->op) || !_PyJitOp_IsStore(ins->op) ||
-        ins->rep != _PyJIT_REP_NONE ||
-        ins->field != _PyJIT_FIELD_Frame_slots ||
-        ins->nargs != 2 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
-        return 0;
-    }
-    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
-        return 0;
-    }
-    *out_slot = (int)ins->imm;
-    return 1;
-}
-
-static int
-mj_is_cur_frame_slot_load(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
-{
-    if (ins->op != _PyJIT_OP_obj_LoadField ||
-        ins->field != _PyJIT_FIELD_Frame_slots ||
-        ins->nargs != 1 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
-        return 0;
-    }
-    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
-        return 0;
-    }
-    *out_slot = (int)ins->imm;
-    return 1;
 }
 
 /* ---- Whole-method emission phases & driver ----------------------------- */
@@ -1737,14 +1684,14 @@ mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b, int is_lp)
             seen_in_blk |= (1ULL << slot);
         }
         if (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
-            mj_call_may_clobber_pinned(ins->op)) {
+            mj_call_may_write_slots(ins->op)) {
             ps->hot_clobbers += wt;
             ps->loop_clobbers += (uint32_t)is_lp;
         }
     }
     if (!b->is_cold) {
         if ((b->term == MJ_TERM_CASES &&
-             mj_call_may_clobber_pinned(b->u.cases.call_op)) ||
+             mj_call_may_write_slots(b->u.cases.call_op)) ||
             b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
             ps->hot_clobbers += wt;
             ps->loop_clobbers += (uint32_t)is_lp;
@@ -2137,7 +2084,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
 
         bind_block_alloc(c, ir, ba);
         _PyTraceAlloc_Intervals(c);
-        extend_term_uses(c, b, ec->carries, ec->next_in_order);
+        extend_term_uses(c, b, ec->carries);
         _PyTraceAlloc_Allocate(c);
         if (c->a.failed) {
             return -1;
@@ -2311,23 +2258,16 @@ mj_emit_code_streams(MJEmitCtx *ec)
         if (!m->winfo[w].is_head) {
             continue;
         }
-        uint16_t h = m->winfo[w].handler;
-        int fam = _PyIR_HandlerFamily[h];
+        int ext_resume = _PyMethodJit_WordNeedsExternalEntry(
+            m, w, &prev_resumes_next);
+        int32_t eb = m->winfo[w].entry_block;
         if (!(w == 0 && w0_inline) && m->winfo[w].lowered &&
-            m->winfo[w].entry_block >= 0 &&
-            !m->blocks[m->winfo[w].entry_block].is_cold &&
-            !m->blocks[m->winfo[w].entry_block].no_ext_entry) {
-            if (fam == IR_FAMILY_Resume || prev_resumes_next ||
-                (m->nsites > 0 && m->winfo[w].is_leader)) {
+            eb >= 0 && !m->blocks[eb].is_cold && !m->blocks[eb].no_ext_entry) {
+            if (ext_resume || (m->nsites > 0 && m->winfo[w].is_leader)) {
                 hot_entry[w] = 1;
                 has_hot_entries = 1;
             }
         }
-        prev_resumes_next =
-            !m->winfo[w].lowered ||
-            ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0) ||
-            fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
-            fam == IR_FAMILY_Send;
     }
     if (!c->a.failed && has_hot_entries) {
         _PyMethodTarget_EmitExternalEntries(c, m, &tramps, needs_prologue,

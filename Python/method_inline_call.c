@@ -1183,15 +1183,26 @@ inl_emit_call_arm(MJMethod *m, uint32_t w, MJInlinePlan *plan,
 /* ---- Public entry points called from method_expand.c / method_special.c */
 
 int
+_PyMethodInline_IsCandidateHandler(uint16_t handler)
+{
+    switch (handler) {
+        case ROP_HANDLER_Call_Exact:
+        case ROP_HANDLER_Call_BoundExact:
+        case ROP_HANDLER_Call_Init:
+        case ROP_HANDLER_Call_PyGeneral:
+        case ROP_HANDLER_CallKw_Plan:
+        case ROP_HANDLER_Call_Generic:
+        case ROP_HANDLER_Call_BoundGeneral:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+int
 _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_be)
 {
-    if (handler != ROP_HANDLER_Call_Exact &&
-        handler != ROP_HANDLER_Call_BoundExact &&
-        handler != ROP_HANDLER_Call_Init &&
-        handler != ROP_HANDLER_Call_PyGeneral &&
-        handler != ROP_HANDLER_CallKw_Plan &&
-        handler != ROP_HANDLER_Call_Generic &&
-        handler != ROP_HANDLER_Call_BoundGeneral) {
+    if (!_PyMethodInline_IsCandidateHandler((uint16_t)handler)) {
         return 0;
     }
     if (!(m->code->co_flags & CO_OPTIMIZED) ||

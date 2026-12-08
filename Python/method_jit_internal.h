@@ -92,6 +92,57 @@ _PyMethodJit_OpInlinesCall(uint16_t op)
     }
 }
 
+#define MJ_DEAD_STORE_SLOTS 128
+
+static inline int
+mj_call_may_write_slots(uint16_t op)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+        info->binds_args || info->dead_frame ||
+        (info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_releases |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame)) != 0) {
+        return 1;
+    }
+    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
+           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
+}
+
+static inline int
+mj_is_cur_frame_slot_store(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
+{
+    if (!_PyJitOp_IsFieldOp(ins->op) || !_PyJitOp_IsStore(ins->op) ||
+        ins->rep != _PyJIT_REP_NONE ||
+        ins->field != _PyJIT_FIELD_Frame_slots ||
+        ins->nargs != 2 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
+        return 0;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
+        return 0;
+    }
+    *out_slot = (int)ins->imm;
+    return 1;
+}
+
+static inline int
+mj_is_cur_frame_slot_load(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
+{
+    if (ins->op != _PyJIT_OP_obj_LoadField ||
+        ins->field != _PyJIT_FIELD_Frame_slots ||
+        ins->nargs != 1 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
+        return 0;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
+        return 0;
+    }
+    *out_slot = (int)ins->imm;
+    return 1;
+}
+
 typedef enum {
     MJ_TERM_NONE = 0,
     MJ_TERM_JUMP,            // unconditional jump to succ[0]
@@ -462,6 +513,24 @@ _PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i)
 {
     return _PyIR_StaticTarget(words, i);
 }
+
+/* Advance *prev_resumes_next across head word w and return whether w can be
+ * entered externally via resume/return/post-unlowered dispatch. */
+static inline int
+_PyMethodJit_WordNeedsExternalEntry(const MJMethod *m, uint32_t w,
+                                    int *prev_resumes_next)
+{
+    const MJWordInfo *wi = &m->winfo[w];
+    uint16_t h = wi->handler;
+    int fam = _PyIR_HandlerFamily[h];
+    int needs = (fam == IR_FAMILY_Resume) || *prev_resumes_next;
+    *prev_resumes_next =
+        !wi->lowered ||
+        ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0) ||
+        fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
+        fam == IR_FAMILY_Send;
+    return needs;
+}
 #ifndef NDEBUG
 extern void _PyMethodJit_Verify(const MJMethod *m);
 #else
@@ -553,6 +622,7 @@ extern int _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler,
                                            uint32_t ebb_next_w, int *out_ebb_continued);
 
 /* Small-callee inliner (method_inline_{plan,vframe,call}.c) */
+extern int _PyMethodInline_IsCandidateHandler(uint16_t handler);
 extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
 extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);

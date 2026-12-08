@@ -2410,11 +2410,13 @@ _PyMethodJit_TryInlineDictContains(MJMethod *m, uint32_t w, MJBlockEmit *be,
     return m->failed ? -1 : 1;
 }
 
-/* Shared inline store of an owned PyValue into an exact PyListObject when
- * ob_size < allocated; jumps to grow_bid when reallocation is needed. */
+/* Shared inline store of a PyValue into an exact PyListObject when
+ * ob_size < allocated; jumps to grow_bid when reallocation is needed.
+ * When dup_item is non-zero, dups item AFTER the capacity guard so the
+ * fallback path borrows untouched homes. */
 static int
-be_emit_list_append_store(MJBlockEmit *be, _PyJitRef lo, _PyJitRef item_owned,
-                          int32_t grow_bid)
+be_emit_list_append_store(MJBlockEmit *be, _PyJitRef lo, _PyJitRef item,
+                          int dup_item, int32_t grow_bid)
 {
     _PyJitRef n = _PyMethodJit_BeLoadAtOff(
         be, lo, (int64_t)offsetof(PyVarObject, ob_size), _PyJIT_REP_I64);
@@ -2425,8 +2427,9 @@ be_emit_list_append_store(MJBlockEmit *be, _PyJitRef lo, _PyJitRef item_owned,
     }
     _PyJitRef items = _PyMethodJit_BeLoadFieldCached(
         be, lo, _PyJIT_FIELD_List_items, _PyJIT_REP_PTR, -1);
+    _PyJitRef stored = dup_item ? _PyMethodJit_BeDup(be, item) : item;
     _PyJitRef dst = be_ptr_at_indexed_off(be, items, n, 3, 0);
-    _PyMethodJit_BeStoreAtOff(be, dst, 0, item_owned);
+    _PyMethodJit_BeStoreAtOff(be, dst, 0, stored);
     _PyJitRef next_n = be_arith_i64(
         be, _PyJIT_OP_arith_Add, n, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
     _PyMethodJit_BeStoreAtOff(
@@ -2500,23 +2503,9 @@ _PyMethodJit_TryInlineListAppendMethod(MJMethod *m, uint32_t w, MJBlockEmit *be,
                      miss_bid) < 0) {
         return -1;
     }
-    /* Guard n < alloc BEFORE duping item so fallback borrows untouched homes. */
-    _PyJitRef n = _PyMethodJit_BeLoadAtOff(
-        be, lo, (int64_t)offsetof(PyVarObject, ob_size), _PyJIT_REP_I64);
-    _PyJitRef alloc = _PyMethodJit_BeLoadAtOff(
-        be, lo, (int64_t)offsetof(PyListObject, allocated), _PyJIT_REP_I64);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Lt, n, alloc, fallback_bid) < 0) {
+    if (be_emit_list_append_store(be, lo, item_v, 1, fallback_bid) < 0) {
         return -1;
     }
-    _PyJitRef items = _PyMethodJit_BeLoadFieldCached(
-        be, lo, _PyJIT_FIELD_List_items, _PyJIT_REP_PTR, -1);
-    _PyJitRef dup = _PyMethodJit_BeDup(be, item_v);
-    _PyJitRef dst = be_ptr_at_indexed_off(be, items, n, 3, 0);
-    _PyMethodJit_BeStoreAtOff(be, dst, 0, dup);
-    _PyJitRef next_n = be_arith_i64(
-        be, _PyJIT_OP_arith_Add, n, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    _PyMethodJit_BeStoreAtOff(
-        be, lo, (int64_t)offsetof(PyVarObject, ob_size), next_n);
     _PyMethodJit_BeStoreTpl(
         be, (uint16_t)ok_pslot,
         _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(PyValue_None)));
@@ -2565,7 +2554,7 @@ _PyMethodJit_TryInlineListAppend(MJMethod *m, uint32_t w, uint16_t *next_slot,
 
     _PyJitRef lo = _PyMethodJit_BeEmitUnary(
         be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, args[0]);
-    if (be_emit_list_append_store(be, lo, args[1], fallback_bid) < 0) {
+    if (be_emit_list_append_store(be, lo, args[1], 0, fallback_bid) < 0) {
         return -1;
     }
     be_block(be)->term = MJ_TERM_JUMP;

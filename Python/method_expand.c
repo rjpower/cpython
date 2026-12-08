@@ -3174,13 +3174,7 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             MJBlockEmit ebb_be;
             _PyMethodJit_BeInit(&ebb_be, m, ebb_bid, w, MJ_FRAME_LIVE, ebb);
             int inlined = 0;
-            if (h == ROP_HANDLER_Call_Exact ||
-                h == ROP_HANDLER_Call_BoundExact ||
-                h == ROP_HANDLER_Call_Init ||
-                h == ROP_HANDLER_Call_PyGeneral ||
-                h == ROP_HANDLER_CallKw_Plan ||
-                h == ROP_HANDLER_Call_Generic ||
-                h == ROP_HANDLER_Call_BoundGeneral) {
+            if (_PyMethodInline_IsCandidateHandler(h)) {
                 inlined = _PyMethodJit_TryInlineCall(m, w, h, &ebb_be);
                 if (inlined < 0) {
                     return -1;

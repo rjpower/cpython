@@ -684,8 +684,7 @@ plan_ebb_groups(MJMethod *m)
         if (_PyMethodPlan_SpecialHandler(h) != MJ_SPECIAL_NONE) {
             continue;
         }
-        if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact ||
-            h == ROP_HANDLER_Call_Init || h == ROP_HANDLER_Call_PyGeneral) {
+        if (_PyMethodInline_IsCandidateHandler(h)) {
             continue;
         }
         if (!tpl_can_fallthrough_ebb(template_of(h))) {

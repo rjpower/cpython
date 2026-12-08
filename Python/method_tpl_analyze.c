@@ -366,8 +366,7 @@ typedef struct {
     TplFullVariant full[2];
 } TplAnalyzeEntry;
 
-static TplAnalyzeEntry tpl_analyze_cache[ROP_NUM_ARMS];
-static int tpl_analyze_ready[ROP_NUM_ARMS];
+static TplAnalyzeEntry *tpl_analyze_cache[ROP_NUM_ARMS];
 static PyMutex tpl_analyze_mutex = {0};
 
 static const TplAnalyzeEntry *tpl_analyze_cache_get(const _PyTraceTpl *t);
@@ -1868,16 +1867,24 @@ tpl_analyze_cache_get(const _PyTraceTpl *t)
     if (tid < 0 || tid >= ROP_NUM_ARMS) {
         return NULL;
     }
-    if (_Py_atomic_load_int_acquire(&tpl_analyze_ready[tid])) {
-        return &tpl_analyze_cache[tid];
+    const TplAnalyzeEntry *ce = (const TplAnalyzeEntry *)
+        _Py_atomic_load_ptr_acquire(&tpl_analyze_cache[tid]);
+    if (ce != NULL) {
+        return ce;
     }
     PyMutex_Lock(&tpl_analyze_mutex);
-    if (!_Py_atomic_load_int_relaxed(&tpl_analyze_ready[tid])) {
-        tpl_analyze_cache_build(&tpl_analyze_cache[tid], t, (int)tid);
-        _Py_atomic_store_int_release(&tpl_analyze_ready[tid], 1);
+    ce = (const TplAnalyzeEntry *)
+        _Py_atomic_load_ptr_relaxed(&tpl_analyze_cache[tid]);
+    if (ce == NULL) {
+        TplAnalyzeEntry *entry = PyMem_RawCalloc(1, sizeof(TplAnalyzeEntry));
+        if (entry != NULL) {
+            tpl_analyze_cache_build(entry, t, (int)tid);
+            _Py_atomic_store_ptr_release(&tpl_analyze_cache[tid], entry);
+            ce = entry;
+        }
     }
     PyMutex_Unlock(&tpl_analyze_mutex);
-    return &tpl_analyze_cache[tid];
+    return ce;
 }
 
 static int

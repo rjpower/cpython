@@ -133,13 +133,71 @@ mj_thread_empty_jumps(MJMethod *m)
     }
 }
 
+static inline uint64_t
+mj_hash_empty_exit(const MJBlock *b)
+{
+    uint64_t h = (uint64_t)b->term * 0x9e3779b97f4a7c15ULL;
+    if (b->term == MJ_TERM_EXIT_RAISE) {
+        h ^= ((uint64_t)b->u.exit_raise.word << 32) |
+             (uint64_t)b->u.exit_raise.entry ^
+             ((uint64_t)b->u.exit_raise.use_frame_ip << 63);
+    }
+    else {
+        h ^= (uint64_t)b->u.exit.word;
+    }
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return h;
+}
+
 static void
 mj_dedup_empty_exits(MJMethod *m)
 {
     uint32_t nb = m->nblocks;
+    uint32_t ncand = 0;
+    uint32_t nredir = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        const MJBlock *b = &m->blocks[bi];
+        if (b->ir->nins != 0 || b->has_body_gate) {
+            continue;
+        }
+        if (b->term == MJ_TERM_EXIT_REDIRECT) {
+            nredir++;
+        }
+        else if (b->term == MJ_TERM_EXIT_RAISE ||
+                 b->term == MJ_TERM_EXIT_MISS ||
+                 b->term == MJ_TERM_EXIT_INTERPRET) {
+            ncand++;
+        }
+    }
+    if (ncand <= 1 && nredir <= 1) {
+        return;
+    }
     int32_t *remap = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
     if (remap == NULL) {
         return;
+    }
+    int32_t ht_stack[256];
+    int32_t *ht = NULL;
+    uint32_t ht_mask = 0;
+    if (ncand >= 2) {
+        uint32_t ht_cap = 16;
+        uint32_t need = (ncand <= (UINT32_MAX >> 2)) ? (ncand * 2u) : ncand;
+        while (ht_cap < need && ht_cap < (1u << 30)) {
+            ht_cap <<= 1;
+        }
+        if (ht_cap <= 256) {
+            ht = ht_stack;
+        }
+        else {
+            ht = _PyJitZone_Alloc(&m->zone, (size_t)ht_cap * sizeof(int32_t));
+            if (ht == NULL) {
+                return;
+            }
+        }
+        memset(ht, 0xFF, (size_t)ht_cap * sizeof(int32_t));
+        ht_mask = ht_cap - 1u;
     }
     int32_t canon_redirect = -1;
     int changed = 0;
@@ -158,27 +216,31 @@ mj_dedup_empty_exits(MJMethod *m)
                 changed = 1;
             }
         }
-        else if (b->term == MJ_TERM_EXIT_RAISE ||
-                 b->term == MJ_TERM_EXIT_MISS ||
-                 b->term == MJ_TERM_EXIT_INTERPRET) {
-            for (uint32_t prev = 0; prev < bi; prev++) {
-                if (remap[prev] != (int32_t)prev) {
-                    continue;
-                }
-                const MJBlock *p = &m->blocks[prev];
-                if (p->ir->nins != 0 || p->has_body_gate || p->term != b->term) {
-                    continue;
-                }
-                int same = (b->term == MJ_TERM_EXIT_RAISE)
-                    ? (p->u.exit_raise.word == b->u.exit_raise.word &&
-                       p->u.exit_raise.entry == b->u.exit_raise.entry &&
-                       p->u.exit_raise.use_frame_ip == b->u.exit_raise.use_frame_ip)
-                    : (p->u.exit.word == b->u.exit.word);
-                if (same) {
-                    remap[bi] = (int32_t)prev;
-                    changed = 1;
+        else if (ht != NULL &&
+                 (b->term == MJ_TERM_EXIT_RAISE ||
+                  b->term == MJ_TERM_EXIT_MISS ||
+                  b->term == MJ_TERM_EXIT_INTERPRET)) {
+            uint32_t slot = (uint32_t)mj_hash_empty_exit(b) & ht_mask;
+            for (;;) {
+                int32_t prev = ht[slot];
+                if (prev < 0) {
+                    ht[slot] = (int32_t)bi;
                     break;
                 }
+                const MJBlock *p = &m->blocks[prev];
+                if (p->term == b->term) {
+                    int same = (b->term == MJ_TERM_EXIT_RAISE)
+                        ? (p->u.exit_raise.word == b->u.exit_raise.word &&
+                           p->u.exit_raise.entry == b->u.exit_raise.entry &&
+                           p->u.exit_raise.use_frame_ip == b->u.exit_raise.use_frame_ip)
+                        : (p->u.exit.word == b->u.exit.word);
+                    if (same) {
+                        remap[bi] = prev;
+                        changed = 1;
+                        break;
+                    }
+                }
+                slot = (slot + 1u) & ht_mask;
             }
         }
     }
@@ -387,8 +449,6 @@ mj_fold_const_tpl_jumps(MJMethod *m)
 
 /* ---- Frame-slot helpers & dead/redundant store elimination ------------- */
 
-#define MJ_DEAD_STORE_SLOTS 128
-
 static uint8_t *
 mj_ensure_skip_buf(_PyJitZone *zone, uint8_t **skip_ptr, uint32_t nins)
 {
@@ -399,39 +459,6 @@ mj_ensure_skip_buf(_PyJitZone *zone, uint8_t **skip_ptr, uint32_t nins)
         }
     }
     return *skip_ptr;
-}
-
-static int
-mj_is_cur_frame_slot_store(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
-{
-    if (!_PyJitOp_IsFieldOp(ins->op) || !_PyJitOp_IsStore(ins->op) ||
-        ins->rep != _PyJIT_REP_NONE ||
-        ins->field != _PyJIT_FIELD_Frame_slots ||
-        ins->nargs != 2 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
-        return 0;
-    }
-    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
-        return 0;
-    }
-    *out_slot = (int)ins->imm;
-    return 1;
-}
-
-static int
-mj_is_cur_frame_slot_load(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
-{
-    if (ins->op != _PyJIT_OP_obj_LoadField ||
-        ins->field != _PyJIT_FIELD_Frame_slots ||
-        ins->nargs != 1 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
-        return 0;
-    }
-    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
-        return 0;
-    }
-    *out_slot = (int)ins->imm;
-    return 1;
 }
 
 static int
@@ -1654,7 +1681,6 @@ typedef struct {
     uint8_t *is_must_ext;
     uint32_t *pred_off;
     uint32_t *pred_edges;
-    uint8_t *pred_is_guard;
     int32_t *rpo_idx;
     uint32_t *rpo_order;
     uint32_t nrpo;
@@ -1691,22 +1717,6 @@ mj_call_may_mutate_heap(uint16_t op)
                              _PyJIT_EFFECT_polls |
                              _PyJIT_EFFECT_switches_frame)) != 0 ||
            info->reentry >= _PyJIT_REENTRY_DRAINS;
-}
-
-static int
-mj_call_may_write_slots(uint16_t op)
-{
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
-        info->binds_args || info->dead_frame ||
-        (info->effects & (_PyJIT_EFFECT_runs_python |
-                          _PyJIT_EFFECT_releases |
-                          _PyJIT_EFFECT_polls |
-                          _PyJIT_EFFECT_switches_frame)) != 0) {
-        return 1;
-    }
-    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
-           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
 }
 
 static void
@@ -1836,20 +1846,15 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint8_t *is_must_e
         if (!m->winfo[w].is_head) {
             continue;
         }
-        uint16_t h = m->winfo[w].handler;
-        int fam = _PyIR_HandlerFamily[h];
+        int ext_resume = _PyMethodJit_WordNeedsExternalEntry(
+            m, w, &prev_resumes_next);
         int32_t eb = m->winfo[w].entry_block;
         if (m->winfo[w].lowered && eb >= 0 && (uint32_t)eb < nb && reach[eb]) {
-            if (w == 0 || m->winfo[w].is_exc_handler || fam == IR_FAMILY_Resume ||
-                prev_resumes_next || m->blocks[eb].is_cold) {
+            if (w == 0 || m->winfo[w].is_exc_handler || ext_resume ||
+                m->blocks[eb].is_cold) {
                 is_must_ext[eb] = 1;
             }
         }
-        prev_resumes_next =
-            !m->winfo[w].lowered ||
-            ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0) ||
-            fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
-            fam == IR_FAMILY_Send;
     }
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!reach[bi]) {
@@ -2021,10 +2026,8 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt)
     }
     dt->pred_off = _PyJitZone_Alloc(&m->zone, (size_t)(nb + 2) * sizeof(uint32_t));
     dt->pred_edges = _PyJitZone_Alloc(&m->zone, (size_t)(total + 1) * sizeof(uint32_t));
-    dt->pred_is_guard = _PyJitZone_Alloc(&m->zone, (size_t)(total + 1));
     uint32_t *cur = _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(uint32_t));
-    if (dt->pred_off == NULL || dt->pred_edges == NULL ||
-        dt->pred_is_guard == NULL || cur == NULL) {
+    if (dt->pred_off == NULL || dt->pred_edges == NULL || cur == NULL) {
         return -1;
     }
     uint32_t acc = 0;
@@ -2041,7 +2044,6 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt)
         if (dt->is_must_ext[bi]) {
             uint32_t pos = cur[bi]++;
             dt->pred_edges[pos] = dt->root;
-            dt->pred_is_guard[pos] = 0;
         }
         const MJBlock *b = &m->blocks[bi];
         int32_t succs[MJ_MAX_CASES];
@@ -2051,7 +2053,6 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt)
             if (!m->blocks[succs[i]].is_cold) {
                 uint32_t pos = cur[succs[i]]++;
                 dt->pred_edges[pos] = bi;
-                dt->pred_is_guard[pos] = 0;
             }
         }
     }

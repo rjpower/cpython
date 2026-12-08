@@ -1134,7 +1134,8 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
                     continue;
                 }
                 if (m->winfo[w].is_head && m->winfo[w].lowered &&
-                    m->winfo[w].entry_block >= 0) {
+                    m->winfo[w].entry_block >= 0 &&
+                    !m->blocks[m->winfo[w].entry_block].no_ext_entry) {
                     need_sp = 1;
                     break;
                 }

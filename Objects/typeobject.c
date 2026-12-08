@@ -3103,6 +3103,7 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
 
     const size_t presize = _PyType_PreHeaderSize(type);
     uint8_t alloc_bucket = 0;
+    bool from_freelist = false;
     char *alloc = NULL;
     if (type->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
         assert(type->tp_itemsize == 0);
@@ -3114,7 +3115,10 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
             size_t bucket_bytes = 64 + (size_t)bucket * 16;
             alloc_bucket = (uint8_t)(bucket + 1);
             alloc = _Py_FREELIST_POP_MEM(inline_instances[bucket]);
-            if (alloc == NULL) {
+            if (alloc != NULL) {
+                from_freelist = true;
+            }
+            else {
                 alloc = _PyObject_MallocWithType(type, bucket_bytes);
                 if (alloc == NULL) {
                     return PyErr_NoMemory();
@@ -3135,7 +3139,7 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
         ((PyObject **)alloc)[1] = NULL;
     }
     bool is_gc = PyType_IS_GC(type) != 0;
-    if (is_gc) {
+    if (is_gc && !from_freelist) {
         _PyObject_GC_Link(obj);
     }
     if (type->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
@@ -3452,10 +3456,20 @@ subtype_inline_leaf_dealloc(PyObject *self)
 #ifndef Py_GIL_DISABLED
     if (alloc_bucket != 0) {
         assert(alloc_bucket <= _PY_INLINE_INST_NUM_BUCKETS);
-        assert(_PyType_PreHeaderSize(type) == sizeof(PyGC_Head) + 2 * sizeof(PyObject *));
-        char *alloc = (char *)self - (sizeof(PyGC_Head) + 2 * sizeof(PyObject *));
-        _PyFreeList_Free(&_Py_freelists_GET()->inline_instances[alloc_bucket - 1],
-                         alloc, Py_inline_instances_MAXFREELIST, PyObject_Free);
+        const size_t presize = _PyType_PreHeaderSize(type);
+        char *alloc = (char *)self - presize;
+        struct _Py_freelist *fl = &_Py_freelists_GET()->inline_instances[alloc_bucket - 1];
+        if (fl->size < Py_inline_instances_MAXFREELIST && fl->size >= 0) {
+#  if SIZEOF_VOID_P > 4
+            // Clear ob_flags (_Py_OBJ_HAVE_GC) and GC bits so heap scans skip
+            // cached freelist blocks.
+            self->ob_refcnt_full = 0;
+#  endif
+            _PyFreeList_Push(fl, alloc, Py_inline_instances_MAXFREELIST);
+        }
+        else {
+            PyObject_GC_Del(self);
+        }
     }
     else
 #endif

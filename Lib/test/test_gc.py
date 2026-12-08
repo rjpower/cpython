@@ -1314,6 +1314,27 @@ class GCTests(unittest.TestCase):
         del l
         self.assertEqual(count, _testinternalcapi.get_tracked_heap_size())
 
+    @requires_gil_enabled('need generational GC')
+    @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
+    def test_inline_instance_freelist_gen0_count(self):
+        # Short-lived shaped inline-values instances popped from and pushed to
+        # the inline_instances freelist must not leak gc.get_count()[0].
+        class Point:
+            def __init__(self, x, y, z):
+                self.x = x
+                self.y = y
+                self.z = z
+
+        # Warm up shape and freelist
+        for _ in range(10):
+            Point(1, 2, 3)
+        gc.collect()
+        before = gc.get_count()[0]
+        for i in range(5000):
+            Point(i, i + 1, i + 2)
+        after = gc.get_count()[0]
+        self.assertLess(after - before, 100)
+
 
 class GCCallbackTests(unittest.TestCase):
     def setUp(self):

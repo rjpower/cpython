@@ -1151,9 +1151,7 @@ lookdict_index(PyDictKeysObject *k, Py_hash_t hash, Py_ssize_t index)
     Py_UNREACHABLE();
 }
 
-/* key is a pointer to the key as its comparison reads it: a PyValueBorrow for
-   the generic ones, the PyObject * of an exact str for compare_unicode_unicode,
-   which then needs no decode. */
+/* key is a pointer to the PyValueBorrow key read by the comparison callback. */
 static inline Py_ALWAYS_INLINE Py_ssize_t
 do_lookup(PyDictObject *mp, PyDictKeysObject *dk, const void *key, Py_hash_t hash,
           int (*check_lookup)(PyDictObject *, PyDictKeysObject *, void *, Py_ssize_t ix, const void *key, Py_hash_t))
@@ -1234,50 +1232,225 @@ unicodekeys_lookup_generic(PyDictObject *mp, PyDictKeysObject* dk, PyValueBorrow
     return do_lookup(mp, dk, &key, hash, compare_unicode_generic);
 }
 
-static inline int
-compare_unicode_unicode(PyDictObject *mp, PyDictKeysObject *dk,
-                        void *ep0, Py_ssize_t ix, const void *key_ptr, Py_hash_t hash)
+#if defined(__GNUC__) || defined(__clang__)
+#  define DICT_PREFETCH_READ(addr) __builtin_prefetch((addr), 0, 1)
+#else
+#  define DICT_PREFETCH_READ(addr) ((void)0)
+#endif
+
+static Py_NO_INLINE int
+dict_unicode_eq(PyObject *str1, PyObject *str2)
 {
-    PyDictUnicodeEntry *ep = &((PyDictUnicodeEntry *)ep0)[ix];
-    PyObject *key_object = (PyObject *)key_ptr;
-    PyObject *ep_key = FT_ATOMIC_LOAD_PTR_CONSUME(ep->me_key);
-    assert(ep_key != NULL);
-    assert(PyUnicode_CheckExact(ep_key));
-    if (ep_key == key_object ||
-            (unicode_get_hash(ep_key) == hash && unicode_eq(ep_key, key_object))) {
-        return 1;
+    return unicode_eq(str1, str2);
+}
+
+static Py_NO_INLINE Py_ssize_t _Py_HOT_FUNCTION
+unicodekeys_lookup_unicode_probe1_u8(PyDictKeysObject *dk, PyObject *key,
+                                     Py_hash_t hash, size_t i, size_t perturb)
+{
+    const int8_t *indices = (const int8_t *)dk->dk_indices;
+    PyDictUnicodeEntry *ep0 = DK_UNICODE_ENTRIES(dk);
+    size_t mask = DK_MASK(dk);
+    for (;;) {
+        Py_ssize_t ix = indices[i];
+        assert(ix >= DKIX_DUMMY);
+        if (ix >= 0) {
+            PyObject *ep_key = FT_ATOMIC_LOAD_PTR_CONSUME(ep0[ix].me_key);
+            assert(ep_key != NULL);
+            assert(PyUnicode_CheckExact(ep_key));
+            if (ep_key == key ||
+                (unicode_get_hash(ep_key) == hash && dict_unicode_eq(ep_key, key))) {
+                return ix;
+            }
+        }
+        else if (ix == DKIX_EMPTY) {
+            return DKIX_EMPTY;
+        }
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
     }
-    return 0;
+}
+
+static Py_NO_INLINE Py_ssize_t _Py_HOT_FUNCTION
+unicodekeys_lookup_unicode_probe1_u16(PyDictKeysObject *dk, PyObject *key,
+                                      Py_hash_t hash, size_t i, size_t perturb)
+{
+    const int16_t *indices = (const int16_t *)dk->dk_indices;
+    PyDictUnicodeEntry *ep0 = DK_UNICODE_ENTRIES(dk);
+    size_t mask = DK_MASK(dk);
+    for (;;) {
+        Py_ssize_t ix = indices[i];
+        assert(ix >= DKIX_DUMMY);
+        if (ix >= 0) {
+            PyObject *ep_key = FT_ATOMIC_LOAD_PTR_CONSUME(ep0[ix].me_key);
+            assert(ep_key != NULL);
+            assert(PyUnicode_CheckExact(ep_key));
+            if (ep_key == key ||
+                (unicode_get_hash(ep_key) == hash && dict_unicode_eq(ep_key, key))) {
+                return ix;
+            }
+        }
+        else if (ix == DKIX_EMPTY) {
+            return DKIX_EMPTY;
+        }
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
+    }
+}
+
+static Py_NO_INLINE Py_ssize_t _Py_HOT_FUNCTION
+unicodekeys_lookup_unicode_probe1_u32(PyDictKeysObject *dk, PyObject *key,
+                                      Py_hash_t hash, size_t i, size_t perturb)
+{
+    const int32_t *indices = (const int32_t *)dk->dk_indices;
+    PyDictUnicodeEntry *ep0 = DK_UNICODE_ENTRIES(dk);
+    size_t mask = DK_MASK(dk);
+    for (;;) {
+        Py_ssize_t ix = indices[i];
+        assert(ix >= DKIX_DUMMY);
+        if (ix >= 0) {
+            size_t next_perturb = perturb >> PERTURB_SHIFT;
+            size_t next_i = mask & (i * 5 + next_perturb + 1);
+            DICT_PREFETCH_READ(&indices[next_i]);
+            PyObject *ep_key = FT_ATOMIC_LOAD_PTR_CONSUME(ep0[ix].me_key);
+            assert(ep_key != NULL);
+            assert(PyUnicode_CheckExact(ep_key));
+            if (ep_key == key ||
+                (unicode_get_hash(ep_key) == hash && dict_unicode_eq(ep_key, key))) {
+                return ix;
+            }
+            perturb = next_perturb;
+            i = next_i;
+            continue;
+        }
+        if (ix == DKIX_EMPTY) {
+            return DKIX_EMPTY;
+        }
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
+    }
+}
+
+#if SIZEOF_VOID_P > 4
+static Py_NO_INLINE Py_ssize_t
+unicodekeys_lookup_unicode_probe1_u64(PyDictKeysObject *dk, PyObject *key,
+                                      Py_hash_t hash, size_t i, size_t perturb)
+{
+    const int64_t *indices = (const int64_t *)dk->dk_indices;
+    PyDictUnicodeEntry *ep0 = DK_UNICODE_ENTRIES(dk);
+    size_t mask = DK_MASK(dk);
+    for (;;) {
+        Py_ssize_t ix = indices[i];
+        assert(ix >= DKIX_DUMMY);
+        if (ix >= 0) {
+            size_t next_perturb = perturb >> PERTURB_SHIFT;
+            size_t next_i = mask & (i * 5 + next_perturb + 1);
+            DICT_PREFETCH_READ(&indices[next_i]);
+            PyObject *ep_key = FT_ATOMIC_LOAD_PTR_CONSUME(ep0[ix].me_key);
+            assert(ep_key != NULL);
+            assert(PyUnicode_CheckExact(ep_key));
+            if (ep_key == key ||
+                (unicode_get_hash(ep_key) == hash && dict_unicode_eq(ep_key, key))) {
+                return ix;
+            }
+            perturb = next_perturb;
+            i = next_i;
+            continue;
+        }
+        if (ix == DKIX_EMPTY) {
+            return DKIX_EMPTY;
+        }
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
+    }
+}
+#endif
+
+static inline Py_ALWAYS_INLINE Py_ssize_t
+unicodekeys_lookup_unicode_probe1_dispatch(PyDictKeysObject *dk, PyObject *key,
+                                           Py_hash_t hash, int log2size,
+                                           size_t i1, size_t perturb1)
+{
+    if (!Py_UNLIKELY(log2size >= 8)) {
+        return unicodekeys_lookup_unicode_probe1_u8(dk, key, hash, i1, perturb1);
+    }
+    if (log2size < 16) {
+        return unicodekeys_lookup_unicode_probe1_u16(dk, key, hash, i1, perturb1);
+    }
+#if SIZEOF_VOID_P > 4
+    if (Py_UNLIKELY(log2size >= 32)) {
+        return unicodekeys_lookup_unicode_probe1_u64(dk, key, hash, i1, perturb1);
+    }
+#endif
+    return unicodekeys_lookup_unicode_probe1_u32(dk, key, hash, i1, perturb1);
+}
+
+/* Inline Probe-0 fast path for exact str in a Unicode/split dict keys table:
+ * resolves first-probe empty misses, pointer-identical hits, and equal-string
+ * hits inline, then dispatches directly to width-specialized probe-1+ helpers
+ * with zero duplicate Probe 0 and zero per-iteration width switch. */
+static inline Py_ALWAYS_INLINE Py_ssize_t
+unicodekeys_lookup_unicode_fast(PyDictKeysObject *dk, PyObject *key,
+                                Py_hash_t hash)
+{
+    assert(PyUnicode_CheckExact(key));
+    int log2size = DK_LOG_SIZE(dk);
+    size_t mask = ((size_t)1 << log2size) - 1;
+    size_t i = (size_t)hash & mask;
+    Py_ssize_t ix;
+    if (!Py_UNLIKELY(log2size >= 8)) {
+        ix = LOAD_INDEX(dk, 8, i);
+    }
+    else if (log2size < 16) {
+        ix = LOAD_INDEX(dk, 16, i);
+    }
+#if SIZEOF_VOID_P > 4
+    else if (Py_UNLIKELY(log2size >= 32)) {
+        ix = LOAD_INDEX(dk, 64, i);
+    }
+#endif
+    else {
+        ix = LOAD_INDEX(dk, 32, i);
+    }
+    assert(ix >= DKIX_DUMMY);
+    if (ix == DKIX_EMPTY) {
+        return DKIX_EMPTY;
+    }
+    PyObject *ep_key = NULL;
+    if (ix >= 0) {
+        PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(dk)[ix];
+        ep_key = FT_ATOMIC_LOAD_PTR_CONSUME(ep->me_key);
+        if (ep_key == key) {
+            return ix;
+        }
+    }
+    size_t perturb = (size_t)hash >> PERTURB_SHIFT;
+    size_t i1 = mask & (i * 5 + perturb + 1);
+    if (ep_key != NULL) {
+        if (Py_UNLIKELY(log2size >= 16)) {
+#if SIZEOF_VOID_P > 4
+            if (Py_UNLIKELY(log2size >= 32)) {
+                DICT_PREFETCH_READ(&((const int64_t *)dk->dk_indices)[i1]);
+            }
+            else
+#endif
+            {
+                DICT_PREFETCH_READ(&((const int32_t *)dk->dk_indices)[i1]);
+            }
+        }
+        if (unicode_get_hash(ep_key) == hash && dict_unicode_eq(ep_key, key)) {
+            return ix;
+        }
+    }
+    return unicodekeys_lookup_unicode_probe1_dispatch(
+        dk, key, hash, log2size, i1, perturb);
 }
 
 static Py_ssize_t _Py_HOT_FUNCTION
 unicodekeys_lookup_unicode(PyDictKeysObject* dk, PyObject *key, Py_hash_t hash)
 {
     assert(PyUnicode_CheckExact(key));
-    return do_lookup(NULL, dk, key, hash, compare_unicode_unicode);
-}
-
-/* Inline 1-probe fast path for exact str in a Unicode/split dict keys table:
- * resolves first-probe empty misses and pointer-identical hits without a call
- * or stack frame, falling back to unicodekeys_lookup_unicode() on collision or
- * non-identical equal strings. */
-static inline Py_ALWAYS_INLINE Py_ssize_t
-unicodekeys_lookup_unicode_fast(PyDictKeysObject *dk, PyObject *key,
-                                Py_hash_t hash)
-{
-    assert(PyUnicode_CheckExact(key));
-    size_t i = (size_t)hash & DK_MASK(dk);
-    Py_ssize_t ix = dictkeys_get_index(dk, i);
-    if (ix == DKIX_EMPTY) {
-        return DKIX_EMPTY;
-    }
-    if (ix >= 0) {
-        PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(dk)[ix];
-        if (FT_ATOMIC_LOAD_PTR_CONSUME(ep->me_key) == key) {
-            return ix;
-        }
-    }
-    return unicodekeys_lookup_unicode(dk, key, hash);
+    return unicodekeys_lookup_unicode_fast(dk, key, hash);
 }
 
 #ifndef Py_GIL_DISABLED
@@ -1324,15 +1497,9 @@ _PyDict_TryGetFastBorrow(PyValueBorrow container, PyValueBorrow key)
         }
         Py_hash_t hash = unicode_get_or_compute_hash_noreentry(key_obj);
         if (keys->dk_kind != DICT_KEYS_GENERAL) {
-            Py_ssize_t ix = dictkeys_get_index(keys, (size_t)hash & DK_MASK(keys));
-            if (ix == DKIX_EMPTY) {
+            Py_ssize_t ix = unicodekeys_lookup_unicode_fast(keys, key_obj, hash);
+            if (ix < 0) {
                 return PyValue_Borrow(PyValue_NULL);
-            }
-            if (ix < 0 || DK_UNICODE_ENTRIES(keys)[ix].me_key != key_obj) {
-                ix = unicodekeys_lookup_unicode(keys, key_obj, hash);
-                if (ix < 0) {
-                    return PyValue_Borrow(PyValue_NULL);
-                }
             }
             assert(ix < keys->dk_nentries);
             PyValue val = dict->ma_values != NULL
@@ -1566,8 +1733,8 @@ When the key isn't found a DKIX_EMPTY is returned.
    run Python code that changes the table, and then the lookup starts again
    from _Py_dict_lookup(). */
 static Py_NO_INLINE Py_ssize_t
-dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
-                    PyValueBorrow *value_addr)
+dict_lookup_general_slow(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
+                         PyValueBorrow *value_addr)
 {
     PyDictKeysObject *dk = mp->ma_keys;
     DictKeysKind kind = dk->dk_kind;
@@ -1613,6 +1780,71 @@ dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
     return ix;
 }
 
+static Py_NO_INLINE Py_ssize_t _Py_HOT_FUNCTION
+dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
+                    PyValueBorrow *value_addr)
+{
+    PyDictKeysObject *dk = mp->ma_keys;
+    if (dk->dk_kind == DICT_KEYS_GENERAL) {
+        size_t i = (size_t)hash & DK_MASK(dk);
+        Py_ssize_t ix = dictkeys_get_index(dk, i);
+        if (ix == DKIX_EMPTY) {
+            *value_addr = PyValue_Borrow(PyValue_NULL);
+            return DKIX_EMPTY;
+        }
+        if (ix >= 0) {
+            PyDictKeyEntry *ep = &DK_ENTRIES(dk)[ix];
+            if (PyValue_Is(ep->me_key, key)) {
+                *value_addr = PyValue_Borrow(ep->me_value);
+                return ix;
+            }
+        }
+    }
+    return dict_lookup_general_slow(mp, key, hash, value_addr);
+}
+
+static Py_NO_INLINE Py_ssize_t _Py_HOT_FUNCTION
+dict_lookup_unicode_miss(PyDictObject *mp, PyObject *key_obj, Py_hash_t hash,
+                         size_t i, Py_ssize_t ix, PyValueBorrow *value_addr)
+{
+    PyDictKeysObject *dk = mp->ma_keys;
+    int log2size = DK_LOG_SIZE(dk);
+    size_t mask = ((size_t)1 << log2size) - 1;
+    size_t perturb = (size_t)hash >> PERTURB_SHIFT;
+    size_t i1 = mask & (i * 5 + perturb + 1);
+    if (ix >= 0) {
+        if (Py_UNLIKELY(log2size >= 16)) {
+#if SIZEOF_VOID_P > 4
+            if (Py_UNLIKELY(log2size >= 32)) {
+                DICT_PREFETCH_READ(&((const int64_t *)dk->dk_indices)[i1]);
+            }
+            else
+#endif
+            {
+                DICT_PREFETCH_READ(&((const int32_t *)dk->dk_indices)[i1]);
+            }
+        }
+        PyObject *ep_key = FT_ATOMIC_LOAD_PTR_CONSUME(DK_UNICODE_ENTRIES(dk)[ix].me_key);
+        if (unicode_get_hash(ep_key) == hash && dict_unicode_eq(ep_key, key_obj)) {
+            goto found;
+        }
+    }
+    ix = unicodekeys_lookup_unicode_probe1_dispatch(
+        dk, key_obj, hash, log2size, i1, perturb);
+    if (ix < 0) {
+        *value_addr = PyValue_Borrow(PyValue_NULL);
+        return ix;
+    }
+found:
+    if (dk->dk_kind == DICT_KEYS_SPLIT) {
+        *value_addr = PyValue_Borrow(mp->ma_values->values[ix]);
+    }
+    else {
+        *value_addr = PyValue_Borrow(DK_UNICODE_ENTRIES(dk)[ix].me_value);
+    }
+    return ix;
+}
+
 static inline Py_ALWAYS_INLINE Py_ssize_t
 dict_lookup_inline(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
                    PyValueBorrow *value_addr)
@@ -1624,18 +1856,24 @@ dict_lookup_inline(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
         return dict_lookup_general(mp, key, hash, value_addr);
     }
     /* An exact str in a table of str keys: no comparison can run Python. */
-    Py_ssize_t ix = unicodekeys_lookup_unicode_fast(
-        dk, _PyValue_AsKnownObjectBorrowPointer(key), hash);
-    if (ix < 0) {
+    PyObject *key_obj = _PyValue_AsKnownObjectBorrowPointer(key);
+    size_t i = (size_t)hash & DK_MASK(dk);
+    Py_ssize_t ix = dictkeys_get_index(dk, i);
+    if (ix == DKIX_EMPTY) {
         *value_addr = PyValue_Borrow(PyValue_NULL);
+        return DKIX_EMPTY;
     }
-    else if (kind == DICT_KEYS_SPLIT) {
-        *value_addr = PyValue_Borrow(mp->ma_values->values[ix]);
+    if (ix >= 0 &&
+        FT_ATOMIC_LOAD_PTR_CONSUME(DK_UNICODE_ENTRIES(dk)[ix].me_key) == key_obj) {
+        if (kind == DICT_KEYS_SPLIT) {
+            *value_addr = PyValue_Borrow(mp->ma_values->values[ix]);
+        }
+        else {
+            *value_addr = PyValue_Borrow(DK_UNICODE_ENTRIES(dk)[ix].me_value);
+        }
+        return ix;
     }
-    else {
-        *value_addr = PyValue_Borrow(DK_UNICODE_ENTRIES(dk)[ix].me_value);
-    }
-    return ix;
+    return dict_lookup_unicode_miss(mp, key_obj, hash, i, ix, value_addr);
 }
 
 Py_ssize_t

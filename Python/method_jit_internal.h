@@ -680,6 +680,7 @@ typedef struct {
     uint32_t jump_off;
     uint32_t word;
     uint32_t target;
+    int32_t target_bid;
 } MJSiteEmit;
 
 extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);

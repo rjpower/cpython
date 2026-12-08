@@ -2061,6 +2061,13 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
             b->term == MJ_TERM_GEN_SUSPEND || b->term == MJ_TERM_GEN_RETURN) {
             has_any_call = 1;
         }
+        if (b->term == MJ_TERM_JUMP_WARM && b->succ[0] >= 0 &&
+            m->blocks[b->succ[0]].no_ext_entry) {
+            has_any_call = 1;
+            if (ec->max_area < 8) {
+                ec->max_area = 8;
+            }
+        }
         if (b->term == MJ_TERM_CASES) {
             has_any_call = 1;
             if (mj_account_call_sizing(ec, b->u.cases.call_op, 1) < 0) {

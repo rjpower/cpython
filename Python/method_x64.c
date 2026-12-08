@@ -64,6 +64,11 @@ static const _PyTraceCSig GEN_RETURN_SIG = {
     4, 1, {_PyTRACE_CS_PTR},
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}
 };
+static const _PyTraceCSig TRACE_HOT_SIG = {
+    5, 1, {_PyTRACE_CS_INT(4, 1)},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
+     _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
+};
 
 uint32_t
 _PyMethodTarget_MinHelperOutBytes(void)
@@ -75,14 +80,15 @@ _PyMethodTarget_MinHelperOutBytes(void)
     uint32_t mat_out = _PyJitCodegen_SigOutBytes(&MATERIALIZE_SIG);
     uint32_t sus_out = _PyJitCodegen_SigOutBytes(&GEN_SUSPEND_SIG);
     uint32_t ret_out = _PyJitCodegen_SigOutBytes(&GEN_RETURN_SIG);
+    uint32_t hot_out = _PyJitCodegen_SigOutBytes(&TRACE_HOT_SIG);
     if (drain_out == UINT32_MAX || take_out == UINT32_MAX ||
         spend_out == UINT32_MAX || alloc_out == UINT32_MAX ||
         mat_out == UINT32_MAX || sus_out == UINT32_MAX ||
-        ret_out == UINT32_MAX) {
+        ret_out == UINT32_MAX || hot_out == UINT32_MAX) {
         return UINT32_MAX;
     }
     uint32_t m1 = Py_MAX(drain_out, Py_MAX(take_out, spend_out));
-    uint32_t m2 = Py_MAX(alloc_out, Py_MAX(mat_out, Py_MAX(sus_out, ret_out)));
+    uint32_t m2 = Py_MAX(alloc_out, Py_MAX(mat_out, Py_MAX(sus_out, Py_MAX(ret_out, hot_out))));
     return Py_MAX(m1, m2);
 }
 
@@ -779,6 +785,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             MJSiteEmit *se = &site_emits[b->u.jump_warm.site_idx];
             se->word = b->u.jump_warm.word;
             se->target = b->u.jump_warm.target;
+            se->target_bid = b->succ[0];
             se->poll_lbl = _PyJitAsm_Label(&c->a);
             se->hot_lbl = _PyJitAsm_Label(&c->a);
             /* 1. Poll check directly on pinned tstate */
@@ -1056,10 +1063,52 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
     x64_jmp(&c->a, tramps->tramp_interpret);
     /* TraceHot slow path */
     _PyJitAsm_Bind(&c->a, se->hot_lbl);
-    mov_word_idx(&c->a, R10, se->target);
-    x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)m->unit->sites[site_idx].slot);
-    tramps->used |= MJ_TRAMP_TRACE_HOT;
-    x64_jmp(&c->a, tramps->tramp_trace_hot);
+    if (se->target_bid >= 0 && m->blocks[se->target_bid].no_ext_entry) {
+        /* Target loop header carries cross-block pre-loop facts (no_ext_entry):
+         * call _PyTrace_Hot in-frame so _PyTRACE_RESUME returns straight to the
+         * compiled loop header without falling back to the interpreter. */
+        static_assert(_PyTRACE_RESUME == 0,
+                      "in-frame TraceHot check assumes _PyTRACE_RESUME == 0");
+        _PyTraceCallArg args[5] = {
+            value_arg(gpr_loc(MJ_PIN_TSTATE)),
+            value_arg(gpr_loc(MJ_PIN_FRAME)),
+            {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[se->target]},
+            {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)m->unit->sites[site_idx].slot},
+            {_PyTRACE_SRC_STACK_ADDR, {0}, (int64_t)c->area_off},
+        };
+        _PyTraceCallLayout layout;
+        (void)_PyJitCodegen_Call(c, (const void *)_PyTrace_Hot,
+                                   &TRACE_HOT_SIG, args, NULL, &layout);
+        x64_test_r_width(&c->a, RAX, 4);
+        x64_jcc(&c->a, CC_E, m->blocks[se->target_bid].label);
+        int enter_lbl = _PyJitAsm_Label(&c->a);
+        x64_cmp_r_imm(&c->a, RAX, 4, _PyTRACE_ENTER);
+        x64_jcc(&c->a, CC_E, enter_lbl);
+        x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
+        x64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
+        x64_mov_imm(&c->a, TAIL_ARG(2), (int64_t)(uintptr_t)&m->words[se->target]);
+        mov_word_idx(&c->a, TAIL_ARG(3), 0);
+        emit_mj_epilogue(c);
+        x64_jmp_abs(&c->a, (const void *)_PyEval_EnterObserving);
+        emit_mj_epilogue_cfi_restore(c);
+        _PyJitAsm_Bind(&c->a, enter_lbl);
+        x64_load(&c->a, R10, RSP, NO_INDEX, 1, (int32_t)c->area_off, 8, 0);
+        x64_load(&c->a, R10, R10, NO_INDEX, 1,
+                 (int32_t)offsetof(_PyTrace, entry), 8, 0);
+        x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
+        x64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
+        x64_mov_imm(&c->a, TAIL_ARG(2), (int64_t)(uintptr_t)&m->words[se->target]);
+        mov_word_idx(&c->a, TAIL_ARG(3), 0);
+        emit_mj_epilogue(c);
+        x64_jmp_reg(&c->a, R10);
+        emit_mj_epilogue_cfi_restore(c);
+    }
+    else {
+        mov_word_idx(&c->a, R10, se->target);
+        x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)m->unit->sites[site_idx].slot);
+        tramps->used |= MJ_TRAMP_TRACE_HOT;
+        x64_jmp(&c->a, tramps->tramp_trace_hot);
+    }
     /* OSR trampoline: pop method-JIT frame and jump via patchable rel32 */
     se->tramp_off = c->a.len;
     x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);

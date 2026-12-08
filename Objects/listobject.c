@@ -3153,7 +3153,7 @@ _PyList_AsTupleAndClear(PyListObject *self)
 #if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
     if (list_items_are_inline(self, items)) {
         assert(size <= LIST_EMBEDDED_CAPACITY);
-        PyValue saved[LIST_EMBEDDED_CAPACITY];
+        PyValue saved[LIST_EMBEDDED_CAPACITY] = {0};
         for (Py_ssize_t i = 0; i < size; i++) {
             saved[i] = items[i];
         }

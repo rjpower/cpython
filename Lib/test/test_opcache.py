@@ -2264,15 +2264,16 @@ class TestSpecializer(TestBase):
         self.assert_specialized(list_append, "Call.BoundMethod2")
 
         refcount = sys.getrefcount(item) if not Py_GC else None
-        # An empty list has no spare capacity, so append() must resize it.
-        lst = []
+        # A 4-element list fills the inline embedded capacity with no spare
+        # slots, so append() must allocate to resize it.
+        lst = [0, 1, 2, 3]
         with self.assertRaises(MemoryError):
             _testcapi.set_nomemory(0)
             try:
                 list_append(lst, holder)
             finally:
                 _testcapi.remove_mem_hooks()
-        self.assertEqual(lst, [])
+        self.assertEqual(lst, [0, 1, 2, 3])
         if not Py_GC:
             self.assertEqual(sys.getrefcount(item), refcount)
 

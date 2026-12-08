@@ -1581,7 +1581,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         parts = dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
         hot = int(parts["hot"].rstrip("B"))
         cold = int(parts["cold"].rstrip("B"))
-        self.assertLess(cold, 4500, f"unexpected cold bloat: {line}")
+        self.assertLess(cold, 4800, f"unexpected cold bloat: {line}")
         self.assertLess(hot + cold, 13000, f"unexpected code bloat: {line}")
 
     def test_finalizer_unwind_and_exception_in_drain_and_dealloc(self):

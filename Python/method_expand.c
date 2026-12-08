@@ -435,16 +435,14 @@ _PyMethodJit_NeedsIpBeforeCall(int op)
     if (info->pure) {
         return 0;
     }
-    /* Calls that can reenter Python, poll, switch frames, raise, allocate
-     * (GC/finalizers), or read the caller's frame window require frame->instr_ptr
-     * published beforehand.  (frame.DrainFinalizers after frame retirement is
-     * skipped automatically by mj_frame_publish_ip's MJ_FRAME_RETIRED state.) */
+    /* Calls that can reenter Python, poll, switch frames, or inspect the
+     * caller's frame window require frame->instr_ptr published beforehand.
+     * Pure C allocating/raising helpers publish instr_ptr lazily on the cold
+     * EXIT_RAISE trampoline (and map hot PCs via MJUnitMeta.pc_words). */
     if (info->reentry >= _PyJIT_REENTRY_FRAME) {
         return 1;
     }
-    if ((info->effects & (_PyJIT_EFFECT_allocates |
-                          _PyJIT_EFFECT_raises |
-                          _PyJIT_EFFECT_runs_python |
+    if ((info->effects & (_PyJIT_EFFECT_runs_python |
                           _PyJIT_EFFECT_polls |
                           _PyJIT_EFFECT_switches_frame)) != 0) {
         return 1;

@@ -777,6 +777,10 @@ emit_tramp_raise(_PyJitCodegen *c, const MJTrampolines *tramps)
     if (tramps->used & MJ_TRAMP_RAISE) {
         _PyJitAsm_Bind(&c->a, tramps->tramp_raise);
     }
+    /* Publish frame->instr_ptr lazily on the cold error path so non-Python
+     * allocating/raising C calls need zero hot-path instr_ptr stores. */
+    x64_store(&c->a, R10, MJ_PIN_FRAME, NO_INDEX, 1,
+              (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
     x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
     x64_mov_rr(&c->a, TAIL_ARG(1), MJ_PIN_FRAME);
     x64_load(&c->a, RAX, TAIL_ARG(0), NO_INDEX, 1,

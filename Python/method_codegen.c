@@ -1279,6 +1279,8 @@ typedef struct {
     uint32_t *gate_word;
     uint32_t *entry_off;
     MJSiteEmit *site_emits;
+    MJPcWord *pc_words;
+    uint32_t npc_words;
     uint32_t hot_bytes;
     uint32_t cold_bytes;
 } MJEmitCtx;
@@ -2559,12 +2561,37 @@ mj_emit_code_streams(MJEmitCtx *ec)
     }
 
     /* 2. Hot blocks */
+    MJPcWord *pc_tmp = (ec->nhot > 0)
+        ? _PyJitZone_Alloc(&m->zone, (size_t)ec->nhot * sizeof(MJPcWord))
+        : NULL;
+    uint32_t npc = 0;
+    uint32_t last_pw = UINT32_MAX;
     for (uint32_t oi = 0; oi < ec->nhot && !c->a.failed; oi++) {
         uint32_t bi = ec->order[oi];
         int32_t next_bid = (oi + 1 < ec->nhot) ? (int32_t)ec->order[oi + 1] : -1;
+        if (pc_tmp != NULL && m->blocks[bi].py_word >= 0) {
+            uint32_t pw = (uint32_t)m->blocks[bi].py_word;
+            if (pw != last_pw) {
+                if (npc > 0 && pc_tmp[npc - 1].pc_off == c->a.len) {
+                    pc_tmp[npc - 1].py_word = pw;
+                }
+                else {
+                    pc_tmp[npc++] = (MJPcWord){.pc_off = c->a.len, .py_word = pw};
+                }
+                last_pw = pw;
+            }
+        }
         emit_block(c, m, &m->blocks[bi], ec->ballocs, ec->carries, &tramps, next_bid,
                    inline_hot_dispatch, ec->body_gate_off, ec->site_emits,
                    &exit_aliases, &wb);
+    }
+    if (!c->a.failed && npc > 0) {
+        ec->pc_words = PyMem_RawMalloc((size_t)npc * sizeof(MJPcWord));
+        if (ec->pc_words == NULL) {
+            return -1;
+        }
+        memcpy(ec->pc_words, pc_tmp, (size_t)npc * sizeof(MJPcWord));
+        ec->npc_words = npc;
     }
 
     /* 2b. Hot shared dispatch trampoline (when !inline_hot_dispatch and used) */
@@ -2747,10 +2774,14 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     meta->globals_cell = m->globals_cell;
     meta->builtins_cell = m->builtins_cell;
     meta->mat_chains = m->mat_chains;
+    meta->pc_words = ec->pc_words;
+    meta->npc_words = ec->npc_words;
     meta->pea_tuples_sunk = m->pea_tuples_sunk;
     ec->body_gate_off = NULL;
     ec->divert_stub_off = NULL;
     ec->gate_word = NULL;
+    ec->pc_words = NULL;
+    ec->npc_words = 0;
     m->globals_cell = NULL;
     m->builtins_cell = NULL;
     m->mat_chains = NULL;
@@ -2774,6 +2805,7 @@ _PyMethodJit_EmitMethod(MJMethod *m)
         PyMem_RawFree(ec.body_gate_off);
         PyMem_RawFree(ec.divert_stub_off);
         PyMem_RawFree(ec.gate_word);
+        PyMem_RawFree(ec.pc_words);
         return -1;
     }
     return 0;

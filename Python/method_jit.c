@@ -668,9 +668,42 @@ _PyMethodJit_FreeUnit(_PyJitUnit *unit)
         PyMem_RawFree(meta->body_gate_off);
         PyMem_RawFree(meta->divert_stub_off);
         PyMem_RawFree(meta->gate_word);
+        PyMem_RawFree(meta->pc_words);
         PyMem_RawFree(meta);
         unit->method_meta = NULL;
     }
+}
+
+int32_t
+_PyMethodJit_LookupPcWord(const _PyJitUnit *unit, const void *pc)
+{
+    if (unit == NULL || unit->code.start == NULL || pc == NULL) {
+        return -1;
+    }
+    const uint8_t *p = (const uint8_t *)pc;
+    if (p < unit->code.start || p >= unit->code.start + unit->hot_bytes) {
+        return -1;
+    }
+    const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
+    if (meta == NULL || meta->pc_words == NULL || meta->npc_words == 0) {
+        return -1;
+    }
+    uint32_t off = (uint32_t)(p - unit->code.start);
+    const MJPcWord *tbl = meta->pc_words;
+    if (off < tbl[0].pc_off) {
+        return -1;
+    }
+    uint32_t lo = 0, hi = meta->npc_words;
+    while (lo + 1 < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1);
+        if (tbl[mid].pc_off <= off) {
+            lo = mid;
+        }
+        else {
+            hi = mid;
+        }
+    }
+    return (int32_t)tbl[lo].py_word;
 }
 
 /* ---- CFG construction helpers ------------------------------------------ */

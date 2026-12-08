@@ -346,6 +346,13 @@ typedef struct MJDictCell {
     struct MJDictCell *next;
 } MJDictCell;
 
+/* Compact sorted cold side-table entry mapping a hot code offset to its
+ * owning Python IR word index for lazy frame->instr_ptr recovery. */
+typedef struct {
+    uint32_t pc_off;
+    uint32_t py_word;
+} MJPcWord;
+
 /* Attached to unit->method_meta for diversion on word specialization changes */
 typedef struct {
     uint32_t nwords;
@@ -355,6 +362,8 @@ typedef struct {
     MJDictCell *globals_cell;   // watched f_globals cell (or NULL)
     MJDictCell *builtins_cell;  // watched f_builtins cell (or NULL)
     MJMatChain *mat_chains;     // nested Mode-1 materialization chains (or NULL)
+    MJPcWord *pc_words;         // sorted hot pc_off -> py_word table (or NULL)
+    uint32_t npc_words;
     uint32_t pea_tuples_sunk;   // non-escaping temp tuples sunk by PEA
 } MJUnitMeta;
 
@@ -515,6 +524,7 @@ extern int32_t _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_co
 extern int _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block);
 extern int32_t _PyMethodJit_GetMissBlock(MJMethod *m, uint32_t w);
 extern int32_t _PyMethodJit_GetInterpretBlock(MJMethod *m, uint32_t w);
+extern int32_t _PyMethodJit_LookupPcWord(const _PyJitUnit *unit, const void *pc);
 static inline int
 _PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i)
 {

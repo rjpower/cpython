@@ -608,27 +608,31 @@ static void
 list_dealloc(PyObject *self)
 {
     PyListObject *op = (PyListObject *)self;
-    Py_ssize_t i;
     _PyObject_GC_UnTrackIfTracked(op);
-    if (op->ob_item != NULL) {
+    PyValue *items = op->ob_item;
+    if (items != NULL) {
         /* Do it backwards, for Christian Tismer.
            There's a simple test case where somehow this reduces
            thrashing when a *very* large list is created and
            immediately deleted. */
-        i = Py_SIZE(op);
+        Py_ssize_t i = Py_SIZE(op);
         while (--i >= 0) {
-            PyValue_XCLOSE(op->ob_item[i]);
-        }
-        if (!list_items_are_inline(op, op->ob_item)) {
-            free_list_items(op->ob_item, false);
+            PyValue_XCLOSE(items[i]);
         }
         op->ob_item = NULL;
     }
     if (list_is_embedded(op)) {
         assert(PyList_CheckExact(op));
+        if (items != NULL && !list_items_are_inline(op, items)) {
+            free_list_items(items, false);
+        }
         _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+        return;
     }
-    else if (PyList_CheckExact(op)) {
+    if (items != NULL) {
+        free_list_items(items, false);
+    }
+    if (PyList_CheckExact(op)) {
         _Py_FREELIST_FREE(lists, op, PyObject_GC_Del);
     }
     else {
@@ -1214,58 +1218,40 @@ list_append_impl(PyListObject *self, PyValueBorrow object)
     return PyValue_None;
 }
 
+/* Direct extend from a distinct exact list or tuple's PyValue array.
+ * Destination growth only allocates memory and never executes Python code,
+ * so the distinct source array remains valid across resize without copying
+ * into a temporary tuple snapshot. */
 static int
-list_extend_fast_values(PyListObject *self, PyObject *iterable)
+list_extend_from_values(PyListObject *self, const PyValue *src, Py_ssize_t n)
 {
-    Py_ssize_t n = PySequence_Fast_GET_SIZE(iterable);
     if (n == 0) {
-        /* short circuit when iterable is empty */
         return 0;
     }
 
     Py_ssize_t m = Py_SIZE(self);
-    // It should not be possible to allocate a list large enough to cause
-    // an overflow on any relevant platform.
-    assert(m < PY_SSIZE_T_MAX - n);
+    assert(m <= PY_SSIZE_T_MAX - n);
+    Py_ssize_t newsize = m + n;
     if (self->ob_item == NULL) {
+        assert(m == 0);
         if (list_preallocate_exact(self, n) < 0) {
             return -1;
         }
         Py_SET_SIZE(self, n);
     }
-    else if (list_resize(self, m + n) < 0) {
+    else if (self->allocated >= newsize) {
+        Py_SET_SIZE(self, newsize);
+    }
+    else if (py_list_resize(self, newsize) < 0) {
         return -1;
     }
 
-    // note that we may still have self == iterable here for the
-    // situation a.extend(a), but the following code works
-    // in that case too.  Just make sure to resize self
-    // before calling PySequence_Fast_ITEMS.
-    //
-    // populate the end of self with iterable's items.
-    PyValue *src = PyList_Check(iterable) ? _PyList_ITEMS(iterable) : _PyTuple_ITEMS(iterable);
     PyValue *dest = self->ob_item + m;
     for (Py_ssize_t i = 0; i < n; i++) {
-        PyValueBorrow value = PyValue_Borrow(src[i]);
-        dest[i] = PyValue_DUP(value);
+        dest[i] = PyValue_DUP(PyValue_Borrow(src[i]));
         _PyValue_CheckHome(dest[i]);
     }
     return 0;
-}
-
-static int
-list_extend_fast(PyListObject *self, PyObject *iterable)
-{
-    /* A mutable source array cannot remain borrowed across destination
-       allocation. The tuple snapshot owns its values throughout resizing. */
-    PyObject *snapshot = PyList_Check(iterable) ?
-        PyList_AsTuple(iterable) : Py_NewRef(iterable);
-    if (snapshot == NULL) {
-        return -1;
-    }
-    int result = list_extend_fast_values(self, snapshot);
-    Py_DECREF(snapshot);
-    return result;
 }
 
 static int
@@ -1333,19 +1319,6 @@ list_extend_iter_lock_held(PyListObject *self, PyObject *iterable)
 }
 
 static int
-list_extend_lock_held(PyListObject *self, PyObject *iterable)
-{
-    PyObject *seq = _PyValue_SequenceFast(PyValue_FromObjectBorrow(iterable), "argument must be iterable");
-    if (!seq) {
-        return -1;
-    }
-
-    int res = list_extend_fast(self, seq);
-    Py_DECREF(seq);
-    return res;
-}
-
-static int
 list_extend_set(PyListObject *self, PySetObject *other)
 {
     return list_extend_iter_lock_held(self, (PyObject *)other);
@@ -1354,8 +1327,6 @@ list_extend_set(PyListObject *self, PySetObject *other)
 static int
 _list_extend(PyListObject *self, PyObject *iterable)
 {
-    // Special case:
-    // lists and tuples which can use PySequence_Fast ops
     int res = -1;
     if ((PyObject *)self == iterable) {
         Py_BEGIN_CRITICAL_SECTION(self);
@@ -1364,12 +1335,14 @@ _list_extend(PyListObject *self, PyObject *iterable)
     }
     else if (PyList_CheckExact(iterable)) {
         Py_BEGIN_CRITICAL_SECTION2(self, iterable);
-        res = list_extend_lock_held(self, iterable);
+        res = list_extend_from_values(
+            self, _PyList_ITEMS(iterable), PyList_GET_SIZE(iterable));
         Py_END_CRITICAL_SECTION2();
     }
     else if (PyTuple_CheckExact(iterable)) {
         Py_BEGIN_CRITICAL_SECTION(self);
-        res = list_extend_lock_held(self, iterable);
+        res = list_extend_from_values(
+            self, _PyTuple_ITEMS(iterable), PyTuple_GET_SIZE(iterable));
         Py_END_CRITICAL_SECTION();
     }
     else if (PyAnySet_CheckExact(iterable)) {
@@ -1484,9 +1457,20 @@ list_pop_impl(PyListObject *self, Py_ssize_t index)
 /*[clinic end generated code: output=90235cdbb2c53f2c input=c269141068ae4b8f]*/
 {
     Py_ssize_t size = Py_SIZE(self);
-    if (size == 0) {
+    if (Py_UNLIKELY(size == 0)) {
         PyErr_SetString(PyExc_IndexError, "pop from empty list");
         return PyValue_NULL;
+    }
+    if (!Py_UNLIKELY(index != -1)) {
+        Py_ssize_t newsize = size - 1;
+        PyValue removed = self->ob_item[newsize];  // move: 0 RC traffic
+        Py_SET_SIZE(self, newsize);
+        Py_ssize_t allocated = self->allocated;
+        if (Py_UNLIKELY(newsize < (allocated >> 1) &&
+                        allocated > LIST_SMALL_ALLOCATED)) {
+            py_list_resize(self, newsize);
+        }
+        return removed;
     }
     if (index < 0) {
         index += size;

@@ -816,6 +816,28 @@ gather_gen0_block(struct gc_gather_args *a, uint8_t *block, bool *found_gen0)
     return true;
 }
 
+static inline bool
+gc_card_block_range(const uint8_t *page_base, const uint8_t *first_op,
+                    unsigned card_idx, size_t bsize, size_t capacity,
+                    size_t *out_start, size_t *out_end)
+{
+    const size_t card_size = MI_SMALL_PAGE_SIZE / 64;
+    const uint8_t *lo = page_base + (size_t)card_idx * card_size;
+    const uint8_t *hi = lo + card_size;
+    if (hi <= first_op) {
+        return false;
+    }
+    size_t i_start = (lo <= first_op) ? 0
+                     : ((size_t)(lo - first_op) + bsize - 1) / bsize;
+    size_t i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
+    if (i_end > capacity) {
+        i_end = capacity;
+    }
+    *out_start = i_start;
+    *out_end = i_end;
+    return i_start < i_end;
+}
+
 static bool
 gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
                     size_t bsize, const uintptr_t *free_map, void *arg)
@@ -831,7 +853,6 @@ gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
             const uint8_t *page_base =
                 (const uint8_t *)((uintptr_t)pstart & ~(uintptr_t)(MI_SMALL_PAGE_SIZE - 1));
             const uint8_t *first_op = pstart + offset;
-            const size_t card_size = MI_SMALL_PAGE_SIZE / 64;
 
 #ifdef Py_DEBUG
             // Assert every skipped 1 KiB card contains zero live tracked gen0 objects.
@@ -839,16 +860,10 @@ gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
             while (skipped != 0) {
                 unsigned c = (unsigned)__builtin_ctzll(skipped);
                 skipped &= skipped - 1;
-                const uint8_t *lo = page_base + (size_t)c * card_size;
-                const uint8_t *hi = lo + card_size;
-                if (hi <= first_op) {
+                size_t i_start, i_end;
+                if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
+                                         &i_start, &i_end)) {
                     continue;
-                }
-                size_t i_start = (lo <= first_op) ? 0
-                                 : ((size_t)(lo - first_op) + bsize - 1) / bsize;
-                size_t i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
-                if (i_end > capacity) {
-                    i_end = capacity;
                 }
                 for (size_t i = i_start; i < i_end; i++) {
                     if (free_map != NULL &&
@@ -882,16 +897,10 @@ gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
                 while (cards != 0) {
                     unsigned c = (unsigned)__builtin_ctzll(cards);
                     cards &= cards - 1;
-                    const uint8_t *lo = page_base + (size_t)c * card_size;
-                    const uint8_t *hi = lo + card_size;
-                    if (hi <= first_op) {
+                    size_t i_start, i_end;
+                    if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
+                                             &i_start, &i_end)) {
                         continue;
-                    }
-                    size_t i_start = (lo <= first_op) ? 0
-                                     : ((size_t)(lo - first_op) + bsize - 1) / bsize;
-                    size_t i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
-                    if (i_end > capacity) {
-                        i_end = capacity;
                     }
                     uint8_t *blk = pstart + i_start * bsize;
                     for (size_t i = i_start; i < i_end; i++, blk += bsize) {
@@ -905,16 +914,10 @@ gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
                 while (cards != 0) {
                     unsigned c = (unsigned)__builtin_ctzll(cards);
                     cards &= cards - 1;
-                    const uint8_t *lo = page_base + (size_t)c * card_size;
-                    const uint8_t *hi = lo + card_size;
-                    if (hi <= first_op) {
+                    size_t i_start, i_end;
+                    if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
+                                             &i_start, &i_end)) {
                         continue;
-                    }
-                    size_t i_start = (lo <= first_op) ? 0
-                                     : ((size_t)(lo - first_op) + bsize - 1) / bsize;
-                    size_t i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
-                    if (i_end > capacity) {
-                        i_end = capacity;
                     }
                     uint8_t *blk = pstart + i_start * bsize;
                     for (size_t i = i_start; i < i_end; i++, blk += bsize) {

@@ -207,7 +207,7 @@ be_pow2_mask_slot(MJBlockEmit *be, _PyJitRef log2, _PyJitRef hash,
     _PyJitRef size = be_arith_i64(be, _PyJIT_OP_arith_Shl, one, log2);
     _PyJitRef mask = be_arith_i64(be, _PyJIT_OP_arith_Sub, size, one);
     *out_size = size;
-    return be_arith_i64(be, _PyJIT_OP_arith_And, hash, mask);
+    return be_arith_i64(be, _PyJIT_OP_arith_And, mask, hash);
 }
 
 static inline int

@@ -133,19 +133,6 @@ wc_edge_active(const WordCtx *wc, int bi, const _PyTraceTplOp *op, int ei)
 
 /* Build-mode-specific inline helpers isolated as clean stubs. */
 static inline void
-be_init_debug_frame_fields(MJBlockEmit *be, _PyJitRef child)
-{
-#ifdef Py_DEBUG
-    _PyJitRef args[2] = {child, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0)};
-    (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_mem_Store8, _PyJIT_REP_NONE, 0,
-                                (int64_t)offsetof(_PyInterpreterFrame, lltrace), args, 2);
-#else
-    (void)be;
-    (void)child;
-#endif
-}
-
-static inline void
 be_debug_clear_retiring_slot(MJBlockEmit *be, int slot)
 {
 #ifndef NDEBUG

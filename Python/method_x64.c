@@ -184,10 +184,11 @@ static inline void
 emit_dispatch_lltrace_guard(_PyJitCodegen *c)
 {
 #ifdef Py_DEBUG
-    static_assert(sizeof(((_PyInterpreterFrame *)0)->lltrace) == 1,
-                  "method-JIT lltrace guard assumes 1-byte lltrace field");
+    static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == 1,
+                  "method-JIT lltrace guard assumes 1-byte flags field");
     x64_test_mem8_imm(&c->a, TAIL_ARG(1),
-                      (int32_t)offsetof(_PyInterpreterFrame, lltrace), 0xFF);
+                      (int32_t)offsetof(_PyInterpreterFrame, flags),
+                      _PyFRAME_F_LLTRACE);
     x64_jcc_abs(&c->a, CC_NE, (const void *)_PyEval_JitDispatch);
 #else
     (void)c;

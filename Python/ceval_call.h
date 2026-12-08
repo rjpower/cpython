@@ -710,10 +710,7 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
     }
     if (bits & _Py_CALL_BIND_VIRTUAL_KWARGS) {
-        /* A simple plan has no *args (which makes it general) and is never
-         * new: the slot follows the keyword-only parameters */
-        target->pending_kwargs = (uint16_t)(argcount + code->co_kwonlyargcount +
-            ((bits & _Py_CALL_BIND_VARARGS) != 0));
+        _PyFrame_SetPendingKwargs(target);
     }
     if (kwcount) {
         CALL_STAT_INC(keyword_plan_hits);
@@ -892,8 +889,14 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
         for (Py_ssize_t i = 0; i < nargs; i++) {
             frame->slots[i] = PyValue_DUP(vector_arg(args, i, objects));
         }
-        _PyFrame_InitEntry(frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(func)),
-                           locals, exec);
+        if (_PyFrame_InitEntry(frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(func)),
+                               locals, exec) < 0)
+        {
+            _PyFrame_ClearExceptCode(frame, _PyFrame_NumSlots(frame));
+            _PyThreadState_PopFrame(tstate, frame);
+            eval_datastack_assert_restored(tstate, mark);
+            return PyValue_NULL;
+        }
     }
     else {
         _PyBound bound = _PyEval_vector_bind(tstate, func, locals, args, objects,

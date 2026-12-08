@@ -104,9 +104,9 @@ _PyFrame_InitIRInstrPtr(_PyInterpreterFrame *frame, PyCodeObject *code)
 static inline PyCodeObject* _Py_NO_SANITIZE_THREAD
 _PyFrame_SafeGetCode(_PyInterpreterFrame *f)
 {
-    // globals and the function may be NULL on a legit frame, but it's
-    // unlikely.  It's more likely that it's a sign of an invalid frame.
-    if (f->f_globals == NULL || f->f_funcobj == NULL) {
+    // The function may be NULL on a legit sentinel frame, but it's
+    // more likely that it's a sign of an invalid frame.
+    if (f->f_funcobj == NULL) {
         return NULL;
     }
 
@@ -204,6 +204,80 @@ static inline void _PyFrame_ReleaseThreadCode(_PyInterpreterFrame *f) {
 static inline PyObject *_PyFrame_GetBuiltins(_PyInterpreterFrame *f) {
     return _PyFrame_GetFunction(f)->func_builtins;
 }
+
+/* The globals of a frame: its function's (NULL only for sentinel or cleared
+ * frames whose f_funcobj is NULL). */
+static inline PyObject *_PyFrame_GetGlobals(const _PyInterpreterFrame *f) {
+    return f->f_funcobj != NULL ? f->f_funcobj->func_globals : NULL;
+}
+
+/* The locals mapping for a non-optimized frame (stored on PyFrameObject),
+ * or NULL when none is attached. */
+PyAPI_FUNC(PyObject *) _PyFrame_GetLocalsObj(const _PyInterpreterFrame *frame);
+PyAPI_FUNC(int) _PyFrame_SetLocalsSlow(_PyInterpreterFrame *frame, PyObject *locals);
+
+static inline int
+_PyFrame_SetLocals(_PyInterpreterFrame *frame, PyObject *locals)
+{
+    if (locals == NULL) {
+        return 0;
+    }
+    return _PyFrame_SetLocalsSlow(frame, locals);
+}
+
+static inline bool
+_PyFrame_HasPendingKwargs(const _PyInterpreterFrame *f)
+{
+    return (f->flags & _PyFRAME_F_PENDING_KWARGS) != 0;
+}
+
+static inline uint16_t
+_PyFrame_PendingKwargsSlot(const _PyInterpreterFrame *f)
+{
+    PyCodeObject *co = _PyFrame_GetCode((_PyInterpreterFrame *)f);
+    return (uint16_t)(co->co_argcount + co->co_kwonlyargcount +
+                      ((co->co_flags & CO_VARARGS) != 0));
+}
+
+static inline void
+_PyFrame_SetPendingKwargs(_PyInterpreterFrame *f)
+{
+    f->flags |= _PyFRAME_F_PENDING_KWARGS;
+}
+
+static inline void
+_PyFrame_ClearPendingKwargs(_PyInterpreterFrame *f)
+{
+    f->flags &= (uint8_t)~_PyFRAME_F_PENDING_KWARGS;
+}
+
+#ifdef Py_DEBUG
+static inline bool
+_PyFrame_HasLLTrace(const _PyInterpreterFrame *f)
+{
+    return (f->flags & _PyFRAME_F_LLTRACE) != 0;
+}
+
+static inline bool
+_PyFrame_HasLLTraceFull(const _PyInterpreterFrame *f)
+{
+    return (f->flags & _PyFRAME_F_LLTRACE_FULL) != 0;
+}
+
+static inline void
+_PyFrame_SetLLTrace(_PyInterpreterFrame *f, int lltrace)
+{
+    uint8_t bits = 0;
+    if (lltrace > 0) {
+        bits |= _PyFRAME_F_LLTRACE;
+        if (lltrace >= 5) {
+            bits |= _PyFRAME_F_LLTRACE_FULL;
+        }
+    }
+    f->flags = (uint8_t)((f->flags & (uint8_t)~(_PyFRAME_F_LLTRACE |
+                                                _PyFRAME_F_LLTRACE_FULL)) | bits);
+}
+#endif
 
 static inline PyValue *_PyFrame_Stackbase(_PyInterpreterFrame *f) {
     return f->slots + _PyFrame_Exec(f)->nfixed;
@@ -434,8 +508,6 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     // and coroutines:
     dest->previous = NULL;
     dest->f_funcobj = src->f_funcobj;
-    dest->f_globals = src->f_globals;
-    dest->f_locals = src->f_locals;
     dest->frame_obj = src->frame_obj;
     dest->instr_ptr = src->instr_ptr;
     dest->ir_words = src->ir_words;
@@ -444,16 +516,13 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
 #endif
     dest->return_slot = src->return_slot;
     dest->return_pc = src->return_pc;
-    dest->pending_kwargs = src->pending_kwargs;
-    /* The copy has not run in a unit */
-    /* Copy/takeover has a different lifecycle until a supported producer
-     * publishes its exact site/phase. */
-    // dest's owner counts its code
-    dest->flags = 0;
-    dest->disturbed = src->disturbed;
+    /* The copy has not run in a unit; dest's owner counts its code.
+     * Preserve pending_kwargs, disturbed, and debug lltrace bits. */
+    uint8_t keep = _PyFRAME_F_PENDING_KWARGS | _PyFRAME_F_DISTURBED;
 #ifdef Py_DEBUG
-    dest->lltrace = src->lltrace;
+    keep |= _PyFRAME_F_LLTRACE | _PyFRAME_F_LLTRACE_FULL;
 #endif
+    dest->flags = (uint8_t)(src->flags & keep);
 }
 
 /* Move the slots of src, the frame that departs, to dest. */
@@ -543,7 +612,7 @@ _PyFrame_InitImage(_PyInterpreterFrame *frame, PyCodeObject *code,
     (void)code;
     frame->return_pc = frame->instr_ptr;
     frame->return_slot = 0;
-    frame->disturbed = 0;
+    frame->flags &= (uint8_t)~_PyFRAME_F_DISTURBED;
 
     // The constant slots, which are NULL: copy the image
     if (exec->nconst) {
@@ -562,21 +631,17 @@ static inline Py_ALWAYS_INLINE void
 _PyFrame_InitPushHead(_PyInterpreterFrame *frame, PyFunctionObject *func,
                       const _PyCodeExec *exec)
 {
-    frame->f_globals = func->func_globals;
+    (void)func;
     // Borrowed from the function unless the frame comes to own it: an owner
     // other than the thread counts it
     frame->f_executable = exec->code;
     frame->owner = FRAME_OWNED_BY_THREAD;
     _PyFrame_InitIRInstrPtrExec(frame, exec);
-    frame->pending_kwargs = IR_NO_DST;
     frame->flags = 0;
-#ifdef Py_DEBUG
-    frame->lltrace = 0;
-#endif
 }
 
 /* The header of a frame of exec's code that the push writes: the links, the
- * function (func, moved in), no locals and no frame object, and the push's
+ * function (func, moved in), no frame object, and the push's
  * head (_PyFrame_InitPushHead).  The frame is unstarted, at its Start word,
  * which writes the rest (frame.InitImage) when an arm enters it (py.Start).
  * previous is NULL for a frame that the evaluator's entry links, which
@@ -589,14 +654,13 @@ _PyFrame_InitPushed(_PyInterpreterFrame *frame, _PyInterpreterFrame *previous,
     frame->previous = previous;
     frame->depth = previous == NULL ? 0 : previous->depth + 1;
     frame->f_funcobj = func_obj;
-    frame->f_locals = NULL;
     frame->frame_obj = NULL;
     _PyFrame_InitPushHead(frame, func_obj, exec);
 }
 
 /* _PyFrame_Initialize() given exec, code's executing copy: the whole
  * header, with the frame past its Start word (_PyIR_StartWords) */
-static inline Py_ALWAYS_INLINE void
+static inline Py_ALWAYS_INLINE int
 _PyFrame_InitializeExec(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
     PyObject *locals, PyCodeObject *code, const _PyCodeExec *exec,
@@ -605,13 +669,13 @@ _PyFrame_InitializeExec(
     assert(exec == code->_co_exec);
     (void)tstate;
     _PyFrame_InitPushed(frame, previous, func, exec);
-    frame->f_locals = locals;
     frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
     _PyFrame_InitImage(frame, code, exec);
+    return _PyFrame_SetLocals(frame, locals);
 }
 
 /* Consumes func and locals. The caller supplies initialized value storage. */
-static inline Py_ALWAYS_INLINE void
+static inline Py_ALWAYS_INLINE int
 _PyFrame_Initialize(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
     PyObject *locals, PyCodeObject *code,
@@ -620,8 +684,8 @@ _PyFrame_Initialize(
     const _PyCodeExec *exec =
         (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
     assert(exec != NULL);
-    _PyFrame_InitializeExec(tstate, frame, func, locals, code, exec,
-                            previous);
+    return _PyFrame_InitializeExec(tstate, frame, func, locals, code, exec,
+                                   previous);
 }
 
 /* The free variables of a frame that is about to run: a new owner of each of
@@ -658,10 +722,11 @@ _PyFrame_GetLocalsArray(_PyInterpreterFrame *frame)
 static inline bool
 _PyFrame_TakeDisturbed(_PyInterpreterFrame *frame)
 {
-    if (_Py_atomic_load_uint8_relaxed(&frame->disturbed) == 0) {
+    if ((_Py_atomic_load_uint8_relaxed(&frame->flags) & _PyFRAME_F_DISTURBED) == 0) {
         return false;
     }
-    return _Py_atomic_exchange_uint8(&frame->disturbed, 0) != 0;
+    return (_Py_atomic_and_uint8(&frame->flags, (uint8_t)~_PyFRAME_F_DISTURBED)
+            & _PyFRAME_F_DISTURBED) != 0;
 }
 
 /* Determine whether a frame is incomplete.
@@ -830,7 +895,6 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
         _PyFrame_ZeroConstSlots(consts, exec->nconst);
     }
     _PyFrame_ClearRange(locals, consts);
-    Py_CLEAR(frame->f_locals);
 }
 
 /* Retire the owners of an unlinked frame as upstream's
@@ -1081,7 +1145,7 @@ _PyRop_frame_InitImage(_PyInterpreterFrame *frame)
  * none, which its return's fixed retire relies on (_PyRop_RetireFixed).
  * The evaluator's entry compares its depth with the recursion limit
  * (IR_START_FRAME). */
-static inline Py_ALWAYS_INLINE void
+static inline Py_ALWAYS_INLINE int
 _PyFrame_InitEntry(_PyInterpreterFrame *frame, _PyInterpreterFrame *previous,
                    PyValue func, PyObject *locals, const _PyCodeExec *exec)
 {
@@ -1090,9 +1154,9 @@ _PyFrame_InitEntry(_PyInterpreterFrame *frame, _PyInterpreterFrame *previous,
         locals = NULL;
     }
     _PyFrame_InitPushed(frame, previous, func, exec);
-    frame->f_locals = locals;
     frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
     _PyRop_frame_InitImage(frame);
+    return _PyFrame_SetLocals(frame, locals);
 }
 
 /* Push and build a frame of exec's code under prev, as the caller's push and

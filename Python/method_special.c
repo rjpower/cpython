@@ -124,13 +124,6 @@ expand_start_frame(MJMethod *m, uint32_t w)
             .field = _PyJIT_FIELD_Frame_return_slot, .imm = -1,
         };
         (void)_PyMethodJit_BeEmit(&be, &ins_rs, a_rs);
-        _PyJitRef a_dist[2] = {frame, zero};
-        _PyJitIns ins_dist = {
-            .op = _PyJIT_OP_obj_InitField, .rep = _PyJIT_REP_NONE, .nargs = 2,
-            .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
-            .field = _PyJIT_FIELD_Frame_disturbed, .imm = -1,
-        };
-        (void)_PyMethodJit_BeEmit(&be, &ins_dist, a_dist);
         for (uint16_t ci = 0; ci < m->exec->nconst; ci++) {
             PyValueBorrow cv = m->exec->const_image[ci];
             _PyJitRef v = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(cv));

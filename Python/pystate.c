@@ -1498,18 +1498,12 @@ init_threadstate(_PyThreadStateImpl *_tstate,
     _tstate->base_frame.depth = 0;
     _tstate->base_frame.f_executable = NULL;
     _tstate->base_frame.f_funcobj = NULL;
-    _tstate->base_frame.f_globals = NULL;
-    _tstate->base_frame.f_locals = NULL;
     _tstate->base_frame.frame_obj = NULL;
     _tstate->base_frame.instr_ptr = NULL;
     _tstate->base_frame.return_slot = 0;
     _tstate->base_frame.return_pc = NULL;
-    _tstate->base_frame.pending_kwargs = IR_NO_DST;
     _tstate->base_frame.owner = FRAME_OWNED_BY_INTERPRETER;
-    _tstate->base_frame.disturbed = 0;
-#ifdef Py_DEBUG
-    _tstate->base_frame.lltrace = 0;
-#endif
+    _tstate->base_frame.flags = 0;
 #ifdef Py_GIL_DISABLED
     _tstate->base_frame.tlbc_index = 0;
 #endif

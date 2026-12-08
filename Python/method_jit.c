@@ -1338,9 +1338,9 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     m.unit = unit;
     m.words = exec->words;
     m.nwords = exec->nwords;
-    if (evaluating != NULL && evaluating->f_globals != NULL &&
-        PyDict_CheckExact(evaluating->f_globals)) {
-        m.compile_globals = evaluating->f_globals;
+    if (evaluating != NULL && _PyFrame_GetGlobals(evaluating) != NULL &&
+        PyDict_CheckExact(_PyFrame_GetGlobals(evaluating))) {
+        m.compile_globals = _PyFrame_GetGlobals(evaluating);
         if (evaluating->f_funcobj != NULL &&
             PyFunction_Check(evaluating->f_funcobj)) {
             PyObject *b = ((PyFunctionObject *)evaluating->f_funcobj)->func_builtins;

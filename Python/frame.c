@@ -35,13 +35,49 @@ int
 _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg)
 {
     Py_VISIT(frame->frame_obj);
-    Py_VISIT(frame->f_locals);
     Py_VISIT(frame->f_funcobj);
     // A thread frame borrows its code unless it owns it
     if (frame->owner != FRAME_OWNED_BY_THREAD || _PyFrame_OwnsCode(frame)) {
         Py_VISIT(frame->f_executable);
     }
     return _PyGC_VisitFrameStack(frame, visit, arg);
+}
+
+static inline PyFrameObject *
+frame_get_obj(const _PyInterpreterFrame *frame)
+{
+    if (frame->owner == FRAME_OWNED_BY_FRAME_OBJECT) {
+        return (PyFrameObject *)((char *)frame - offsetof(PyFrameObject, _f_frame_data));
+    }
+    return frame->frame_obj;
+}
+
+PyObject *
+_PyFrame_GetLocalsObj(const _PyInterpreterFrame *frame)
+{
+    PyFrameObject *f = frame_get_obj(frame);
+    return f != NULL ? f->f_locals : NULL;
+}
+
+int
+_PyFrame_SetLocalsSlow(_PyInterpreterFrame *frame, PyObject *locals)
+{
+    assert(locals != NULL);
+    PyFrameObject *f = frame_get_obj(frame);
+    if (f == NULL) {
+        f = _PyFrame_MakeAndSetFrameObject(frame);
+        if (f == NULL) {
+            Py_DECREF(locals);
+            return -1;
+        }
+    }
+    assert(f->f_locals == NULL);
+    f->f_locals = locals;
+    if (!_PyObject_GC_IS_TRACKED((PyObject *)f)) {
+        _PyObject_GC_TRACK((PyObject *)f);
+    }
+    _PyFrame_SetCold(frame);
+    return 0;
 }
 
 PyFrameObject *
@@ -87,10 +123,10 @@ _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
 int
 _PyFrame_MaterializeKwargs(_PyInterpreterFrame *frame)
 {
-    uint16_t slot = frame->pending_kwargs;
-    if (slot == IR_NO_DST) {
+    if (!_PyFrame_HasPendingKwargs(frame)) {
         return 0;
     }
+    uint16_t slot = _PyFrame_PendingKwargsSlot(frame);
     assert(slot < _PyFrame_Exec(frame)->nfixed);
     assert(PyValue_IsNull(frame->slots[slot]));
     /* As for frame-object allocation above, GC is scheduled, not run here.
@@ -100,7 +136,7 @@ _PyFrame_MaterializeKwargs(_PyInterpreterFrame *frame)
         return -1;
     }
     frame->slots[slot] = PyValue_FromObjectSteal(dict);
-    frame->pending_kwargs = IR_NO_DST;
+    _PyFrame_ClearPendingKwargs(frame);
     return 0;
 }
 

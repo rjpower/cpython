@@ -136,9 +136,9 @@ macro frame.RecursionBudget(%t: Thread, %f: Frame)
 // (py.Start, which writes the rest of the header)
 extern frame.PushHead(%c: NewFrame, %ce: Obj<Callee>)
   -> Unit
-  effects(writes(Frame.globals, Frame.executable))
+  effects(writes(Frame.executable))
   borrows(c)
-  inits(Frame.globals, Frame.executable)
+  inits(Frame.executable)
   c _PyRop_PushHead as unit inline
   evidence(
     review: "P4. pycore_interpframe.h _PyFrame_InitializeUnstarted, as _PyFrame_PushUnchecked"
@@ -154,7 +154,7 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
   effects(reads(Callee.nslots, Callee.first, Callee.operands, Frame.depth),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals, Frame.depth))
+                 Frame.depth))
   feedback(read(entry.callee))
   spends(fn, a)
   requires(obj.IsExact(fn, function), frame.Space(t, fb))
@@ -170,7 +170,6 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   %c_depth = arith.Add %deeper, 0 : I32
   obj.InitField %c, Frame.depth, %c_depth
   obj.InitField %c, Frame.funcobj, %func
-  obj.InitField %c, Frame.locals, 0
   obj.InitField %c, Frame.frame_obj, 0
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
@@ -249,7 +248,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self,
                 Frame.depth),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals, Frame.depth),
+                 Frame.depth),
           releases(nodrain))
   feedback(read(entry.callee))
   spends(fn, a)
@@ -272,7 +271,6 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   %c_depth = arith.Add %deeper, 0 : I32
   obj.InitField %c, Frame.depth, %c_depth
   obj.InitField %c, Frame.funcobj, %func
-  obj.InitField %c, Frame.locals, 0
   obj.InitField %c, Frame.frame_obj, 0
   obj.InitField %c, Frame.slots[0], %receiver
   own.ReleaseCallable %f, fn, a : Unit
@@ -303,8 +301,7 @@ extern call.PushPolyExact(%t: Thread, %f: Frame, %func: O, a: Args, %ce: Obj<Cal
   -> NewFrame
   effects(reads(Callee.nslots, Callee.first, Callee.operands, Frame.depth),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals, Frame.depth, Frame.previous, Frame.funcobj, Frame.locals,
-                 Frame.frame_obj))
+                 Frame.depth, Frame.previous, Frame.funcobj, Frame.frame_obj))
   spends(a)
   c _PyRop_PushPolyExact as handle
   evidence(
@@ -319,8 +316,7 @@ extern call.PushPolyBoundExact(%t: Thread, %f: Frame, %fn: O, a: Args, %ce: Obj<
   effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self,
                 Frame.depth),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals, Frame.depth, Frame.previous, Frame.funcobj, Frame.locals,
-                 Frame.frame_obj),
+                 Frame.depth, Frame.previous, Frame.funcobj, Frame.frame_obj),
           releases(nodrain))
   spends(a)
   c _PyRop_PushPolyBoundExact as handle

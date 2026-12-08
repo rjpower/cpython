@@ -5129,7 +5129,7 @@ static PyObject *
 frame_has_virtual_kwargs(PyObject *self, PyObject *Py_UNUSED(args))
 {
     _PyInterpreterFrame *frame = _PyThreadState_GET()->current_frame;
-    return PyBool_FromLong(frame != NULL && frame->pending_kwargs != IR_NO_DST);
+    return PyBool_FromLong(frame != NULL && _PyFrame_HasPendingKwargs(frame));
 }
 
 static PyObject *

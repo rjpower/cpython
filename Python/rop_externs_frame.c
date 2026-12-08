@@ -198,7 +198,7 @@ _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
 {
     PyObject *codeobj = PyValue_AsKnownObjectBorrow(code);
     PyFunctionObject *func_obj = (PyFunctionObject *)
-        PyFunction_New(codeobj, frame->f_globals);
+        PyFunction_New(codeobj, _PyFrame_GetGlobals(frame));
     if (func_obj == NULL) {
         // Close the owners with the exception set aside
         PyObject *exc = PyErr_GetRaisedException();
@@ -296,7 +296,7 @@ _PyRop_LoadFromDict(PyThreadState *tstate, _PyInterpreterFrame *frame,
 int
 _PyRop_SetupAnnotations(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
-    PyObject *locals = frame->f_locals;
+    PyObject *locals = _PyFrame_GetLocalsObj(frame);
     if (locals == NULL) {
         _PyErr_Format(tstate, PyExc_SystemError,
                       "no locals found when setting up annotations");
@@ -335,15 +335,17 @@ _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
     int ilevel = value_import_level(level);
     PyObject *res_o = NULL;
     if (ilevel != -1 || !_PyErr_Occurred(tstate)) {
+        PyObject *globals = _PyFrame_GetGlobals(frame);
+        PyObject *locals = _PyFrame_GetLocalsObj(frame);
         if (kind != ROP_IMPORTKIND_IMPORT_EAGER) {
             res_o = _PyEval_LazyImportName(tstate, _PyFrame_GetBuiltins(frame),
-                                           frame->f_globals, frame->f_locals,
+                                           globals, locals,
                                            name, fromlist_o, ilevel,
                                            kind == ROP_IMPORTKIND_IMPORT_LAZY);
         }
         else {
             res_o = _PyEval_ImportName(tstate, _PyFrame_GetBuiltins(frame),
-                                       frame->f_globals, frame->f_locals,
+                                       globals, locals,
                                        name, fromlist_o, ilevel);
         }
     }

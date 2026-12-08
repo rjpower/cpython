@@ -424,7 +424,6 @@ _PyRop_PushPolyExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     c->depth = frame->depth + 1;
     PyFunctionObject *fobj = (PyFunctionObject *)_PyValue_ObjectOwnerSteal(func);
     c->f_funcobj = fobj;
-    c->f_locals = NULL;
     c->frame_obj = NULL;
     call_take_operands(_PyFrame_Slots(frame), head, first, operands, &c->slots[0]);
     CALL_STAT_INC(frames_pushed);
@@ -452,7 +451,6 @@ _PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     c->depth = frame->depth + 1;
     PyFunctionObject *fobj = (PyFunctionObject *)PyValue_AsKnownObjectSteal(func);
     c->f_funcobj = fobj;
-    c->f_locals = NULL;
     c->frame_obj = NULL;
     c->slots[0] = receiver;
     _PyValue_CheckHome(c->slots[0]);

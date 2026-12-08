@@ -1088,8 +1088,15 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
         PyErr_NoMemory();
         goto fail;
     }
-    _PyFrame_InitEntry(frame, previous, func, locals,
-                       (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
+    if (_PyFrame_InitEntry(frame, previous, func, locals,
+                           (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec)) < 0)
+    {
+        bound_close_arguments(NULL, args, argcount, kwnames);
+        assert(frame->owner == FRAME_OWNED_BY_THREAD);
+        _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+        (void)clear_thread_frame(tstate, frame, PyValue_NULL);
+        return (_PyBound){NULL, NULL};
+    }
     if (initialize_locals(tstate, func_obj, code, frame->slots, args, argcount, kwnames)) {
         assert(frame->owner == FRAME_OWNED_BY_THREAD);
         _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
@@ -1496,7 +1503,7 @@ call_bind_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     if (Py_UNLIKELY(bits & _Py_CALL_BIND_VIRTUAL_KWARGS)) {
         assert(!(bits & _Py_CALL_BIND_VARARGS));
-        target->pending_kwargs = (uint16_t)(code->co_argcount + code->co_kwonlyargcount);
+        _PyFrame_SetPendingKwargs(target);
     }
     call_commit(tstate, frame, head, target);
     if (lead) {

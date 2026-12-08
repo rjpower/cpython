@@ -7836,27 +7836,27 @@ _PyJitB_frame_LoadName(_PyJitRef t, _PyJitRef fr, _PyJitRef n, int64_t ncase)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_LoadName, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, fr, n}};
 }
 
-typedef struct { _PyJitRef t; } _PyJitV_frame_NoLocals;
-static inline _PyJitV_frame_NoLocals
-_PyJitV_frame_NoLocals_from(const _PyJitIns *ins, const _PyJitRef *x)
+typedef struct { _PyJitRef t; _PyJitRef fr; int64_t ncase; } _PyJitV_frame_LoadLocals;
+static inline _PyJitV_frame_LoadLocals
+_PyJitV_frame_LoadLocals_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
-    _PyJitView_Check(ins, _PyJIT_OP_frame_NoLocals, 1, 1);
-    return (_PyJitV_frame_NoLocals){x[0]};
+    _PyJitView_Check(ins, _PyJIT_OP_frame_LoadLocals, 2, 2);
+    return (_PyJitV_frame_LoadLocals){x[0], x[1], ins->imm};
 }
-static inline _PyJitV_frame_NoLocals
-_PyJitV_frame_NoLocals_in(const _PyJitIR *ir, const _PyJitIns *ins)
+static inline _PyJitV_frame_LoadLocals
+_PyJitV_frame_LoadLocals_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_frame_NoLocals_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_frame_LoadLocals_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyJitV_frame_NoLocals
-_PyJitV_frame_NoLocals_of(const _PyJitIR *ir, uint32_t k)
+static inline _PyJitV_frame_LoadLocals
+_PyJitV_frame_LoadLocals_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_frame_NoLocals_in(ir, &ir->ins[k]);
+    return _PyJitV_frame_LoadLocals_in(ir, &ir->ins[k]);
 }
 static inline _PyJitNode
-_PyJitB_frame_NoLocals(_PyJitRef t)
+_PyJitB_frame_LoadLocals(_PyJitRef t, _PyJitRef fr, int64_t ncase)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_NoLocals, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {t}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_LoadLocals, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 2}, .args = {t, fr}};
 }
 
 typedef struct { _PyJitRef t; _PyJitRef fr; int64_t ncase; } _PyJitV_frame_LoadBuildClass;

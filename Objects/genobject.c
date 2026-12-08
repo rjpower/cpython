@@ -262,7 +262,7 @@ _PyGen_TryCloseClearedNoReentry(PyObject *self)
     }
     /* The retirement has cleared the rest of the frame, which the generator
      * linked to nothing. */
-    assert(frame->frame_obj == NULL && frame->f_locals == NULL &&
+    assert(frame->frame_obj == NULL &&
            frame->previous == NULL &&
            gen->gi_exc_state.previous_item == NULL);
     PyCodeObject *code = frame->f_executable;
@@ -1311,7 +1311,16 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
     }
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     memset(frame->slots, 0, (size_t)nslots * sizeof(PyValue));
-    _PyFrame_Initialize(tstate, frame, function, locals, code, NULL);
+    if (_PyFrame_Initialize(tstate, frame, function, locals, code, NULL) < 0) {
+        frame->owner = FRAME_OWNED_BY_GENERATOR;
+        Py_INCREF(code);
+        gen->gi_frame_state = FRAME_CLEARED;
+        _PyFrame_ClearSlots(frame, nslots);
+        Py_CLEAR(frame->f_funcobj);
+        _PyObject_GC_TRACK(gen);
+        Py_DECREF(gen);
+        return NULL;
+    }
     frame->owner = FRAME_OWNED_BY_GENERATOR;
     Py_INCREF(code);
     // The first send resumes after RETURN_GENERATOR, the word before the

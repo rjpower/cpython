@@ -392,7 +392,7 @@
 #define PRE_DISPATCH_GOTO() \
     assert(frame == tstate->current_frame); \
     assert(IR_EXECUTING_COPY_OK(frame)); \
-    if (frame->lltrace >= 5) { \
+    if (_PyFrame_HasLLTraceFull(frame)) { \
         lltrace_instruction(frame, next_instr, opcode); }
 #else
 #define PRE_DISPATCH_GOTO() ((void)0)
@@ -402,7 +402,7 @@
 #define LLTRACE_RESUME_FRAME() \
 do { \
     int lltrace = maybe_lltrace_resume_frame(frame, GLOBALS()); \
-    frame->lltrace = lltrace; \
+    _PyFrame_SetLLTrace(frame, lltrace); \
 } while (0)
 #else
 #define LLTRACE_RESUME_FRAME() ((void)0)
@@ -549,9 +549,9 @@ _PyRop_EntersBelow(_PyInterpreterFrame *new_frame, _PyInterpreterFrame *frame)
 
 
 
-#define GLOBALS() frame->f_globals
+#define GLOBALS() _PyFrame_GetGlobals(frame)
 #define BUILTINS() _PyFrame_GetBuiltins(frame)
-#define LOCALS() frame->f_locals
+#define LOCALS() _PyFrame_GetLocalsObj(frame)
 
 #if defined(WITH_DTRACE) && !defined(Py_BUILD_CORE_MODULE)
 static void dtrace_function_entry(_PyInterpreterFrame *);
@@ -843,7 +843,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
         if (lltrace < 0) { \
             PROCESS_ERROR_AT(EXIT, 0, frame->instr_ptr); \
         } \
-        frame->lltrace = lltrace; \
+        _PyFrame_SetLLTrace(frame, lltrace); \
         assert(!_PyErr_Occurred(tstate)); \
     } while (0)
 #else
@@ -915,7 +915,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
         } \
     } while (0)
 #ifdef Py_DEBUG
-#  define IR_JIT_TRACED() (frame->lltrace >= 5)
+#  define IR_JIT_TRACED() _PyFrame_HasLLTraceFull(frame)
 #else
 #  define IR_JIT_TRACED() 0
 #endif

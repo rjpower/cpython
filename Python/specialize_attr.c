@@ -1517,7 +1517,7 @@ _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
                    _PyFbGlobal *fb, PyObject *name, _PyGlobalRecipe *recipe)
 {
     (void)site;
-    PyObject *globals = frame->f_globals;
+    PyObject *globals = _PyFrame_GetGlobals(frame);
     PyObject *builtins = _PyFrame_GetBuiltins(frame);
     int result;
 #ifdef Py_GIL_DISABLED

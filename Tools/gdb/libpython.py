@@ -1160,7 +1160,9 @@ class PyFramePtr:
         return convert(self._gdbval[name])
 
     def _f_globals(self):
-        return self._f_special("f_globals")
+        # The frame's function holds them
+        func = self._gdbval["f_funcobj"]
+        return PyObjectPtr.from_pyobject_ptr(func.dereference()["func_globals"])
 
     def _f_builtins(self):
         # The frame's function holds them

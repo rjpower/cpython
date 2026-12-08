@@ -614,24 +614,13 @@ wc_resolve_edge(WordCtx *wc, MJBlockEmit *cur_be, int inline_moves, int edge_idx
 }
 
 /* Inline frame.PushHead(child, ce) (_PyRop_PushHead -> _PyFrame_InitPushHead):
- * 7 fixed-offset stores into child, avoiding a C call on every exact call. */
+ * 4 fixed-offset stores into child, avoiding a C call on every exact call. */
 static int
 wc_expand_push_head(WordCtx *wc, MJBlockEmit *be, _PyJitRef child, _PyJitRef ce)
 {
-    static_assert(offsetof(_PyInterpreterFrame, owner) ==
-                  offsetof(_PyInterpreterFrame, pending_kwargs) + 2,
-                  "PushHead inline requires owner immediately after pending_kwargs");
     static_assert(offsetof(_PyInterpreterFrame, flags) ==
-                  offsetof(_PyInterpreterFrame, pending_kwargs) + 3,
+                  offsetof(_PyInterpreterFrame, owner) + 1,
                   "PushHead inline requires flags immediately after owner");
-    static_assert(offsetof(_PyInterpreterFrame, disturbed) ==
-                  offsetof(_PyInterpreterFrame, pending_kwargs) + 4,
-                  "PushHead inline requires flags byte between owner and disturbed");
-    _PyJitRef func = _PyMethodJit_BeLoadFieldCached(
-        be, child, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
-    _PyJitRef globals = _PyMethodJit_BeLoadFieldCached(
-        be, func, _PyJIT_FIELD_Function_globals, _PyJIT_REP_PTR, -1);
-    _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_globals, -1, globals);
     _PyJitRef exec = _PyMethodJit_BeLoadAtOff(
         be, ce, (int64_t)offsetof(_PyFbCallee, exec), _PyJIT_REP_PTR);
     _PyJitRef code = _PyMethodJit_BeLoadAtOff(
@@ -641,14 +630,11 @@ wc_expand_push_head(WordCtx *wc, MJBlockEmit *be, _PyJitRef child, _PyJitRef ce)
     _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_executable, -1, code);
     _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_instr_ptr, -1, words);
     _PyMethodJit_BeStoreAtOff(be, child, (int64_t)offsetof(_PyInterpreterFrame, ir_words), words);
-    /* pending_kwargs = IR_NO_DST (2B), owner = FRAME_OWNED_BY_THREAD (1B),
-     * flags = 0 (1B) in one 4-byte store. */
-    uint32_t packed = (uint32_t)(uint16_t)IR_NO_DST |
-                      ((uint32_t)(uint8_t)FRAME_OWNED_BY_THREAD << 16);
-    _PyMethodJit_BeStoreU32At(be, child,
-                              (int64_t)offsetof(_PyInterpreterFrame, pending_kwargs),
-                              _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)packed));
-    be_init_debug_frame_fields(be, child);
+    /* owner = FRAME_OWNED_BY_THREAD (1B), flags = 0 (1B) in one 2-byte store. */
+    uint16_t packed = (uint16_t)(uint8_t)FRAME_OWNED_BY_THREAD;
+    _PyJitRef p_args[2] = {child, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)packed)};
+    (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_mem_Store16, _PyJIT_REP_NONE, 0,
+                                (int64_t)offsetof(_PyInterpreterFrame, owner), p_args, 2);
     if (be_emit_push_head_stats(wc, be) < 0) {
         return -1;
     }
@@ -2293,8 +2279,10 @@ _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
     MJEbbState *ebb = be->ebb;
     _PyJitRef frame = _PyMethodJit_BeFrame(be);
     if (ebb == NULL || !ebb->globals_checked) {
+        _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
+            be, frame, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
         _PyJitRef fg = _PyMethodJit_BeLoadFieldCached(
-            be, frame, _PyJIT_FIELD_Frame_globals, _PyJIT_REP_PTR, -1);
+            be, fn, _PyJIT_FIELD_Function_globals, _PyJIT_REP_PTR, -1);
         _PyJitRef eq = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             fg, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,

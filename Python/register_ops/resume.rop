@@ -226,8 +226,8 @@ point py.Start.Failed(current, site, pending) keep() spent() defs();
 // (_PyFrame_InitEntry).
 extern frame.InitImage(%f: Frame)
   -> Unit
-  effects(writes(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots))
-  inits(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots)
+  effects(writes(Frame.return_slot, Frame.return_pc, Frame.flags, Frame.slots))
+  inits(Frame.return_slot, Frame.return_pc, Frame.flags, Frame.slots)
   c _PyRop_frame_InitImage as unit inline
   evidence(
     review: "P4. pycore_interpframe.h _PyFrame_InitImage and _PyFrame_CopyFreeVars; the"
@@ -274,7 +274,7 @@ extern frame.StartEntry(%t: Thread, %f: Frame, %h: Head)
     contract: "Loads and compares: no failure, no callback.");
 
 arm py.Start.Frame inline
-  effects(reads, raises, writes(Frame.return_slot, Frame.return_pc, Frame.disturbed,
+  effects(reads, raises, writes(Frame.return_slot, Frame.return_pc, Frame.flags,
                                 Frame.slots, Thread.depth_soft))
   feedback()
   exits(next, jump, unwind)
@@ -299,7 +299,7 @@ arm py.Start.Frame inline
 // A code whose instrumentation is stale, or that is observed: the entry
 // RESUME always runs
 arm py.Start.Resume split
-  effects(reads, raises, writes(Frame.return_slot, Frame.return_pc, Frame.disturbed,
+  effects(reads, raises, writes(Frame.return_slot, Frame.return_pc, Frame.flags,
                                 Frame.slots, Thread.depth_soft))
   feedback()
   exits(next, unwind)

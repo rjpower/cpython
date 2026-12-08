@@ -385,7 +385,7 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     assert(tstate->current_frame != dying);
     assert(_PyDataStack_Address(dying->slots + _PyFrame_NumSlots(dying)) == tstate->datastack_top);
     assert(_PyRop_FrameUnobserved(tstate, dying));
-    assert(dying->f_locals == NULL);
+    assert(_PyFrame_GetLocalsObj(dying) == NULL);
     // Not cold: the code is borrowed
     assert(!_PyFrame_OwnsCode(dying));
     PyValue *locals = dying->slots;
@@ -482,7 +482,7 @@ PyAPI_FUNC(PyValue) _PyRop_IntrinsicAttr(PyThreadState *tstate, uint32_t id, PyV
 /* namespaces.rop */
 PyAPI_FUNC(PyValue) _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                     uint16_t index);
-PyAPI_FUNC(void) _PyRop_NoLocals(PyThreadState *tstate);
+PyAPI_FUNC(PyValue) _PyRop_LoadLocals(PyThreadState *tstate, _PyInterpreterFrame *frame);
 PyAPI_FUNC(PyValue) _PyRop_LoadBuildClass(PyThreadState *tstate, _PyInterpreterFrame *frame);
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDict(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                                PyValueBorrow mapping, uint16_t index);
@@ -593,7 +593,7 @@ _PyRop_ChainSend(PyThreadState *tstate, _PyInterpreterFrame *level,
         return NULL;
     }
 #ifdef Py_DEBUG
-    if (level->lltrace) {
+    if (_PyFrame_HasLLTrace(level)) {
         return NULL;
     }
 #endif

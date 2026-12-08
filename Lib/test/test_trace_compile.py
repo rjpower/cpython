@@ -1161,7 +1161,7 @@ class ReentryClassTests(unittest.TestCase):
         after = text[call:]
         self.assertRegex(after, r"obj\.LoadField Thread\.eval_breaker %0 #-1; "
                                 r"(%\d+ = trace\.Const #512; )?%\d+ = arith\.And")
-        self.assertRegex(after, r"Frame\.disturbed[^\[]*trace\.Guard %\d+ \[cont ")
+        self.assertRegex(after, r"Frame\.flags[^\[]*trace\.Guard %\d+ \[cont ")
         # The second read of h.x loads again: the call may have written it
         self.assertTrue([ins for ins in self.second_read(dump) if "obj.LoadField" in ins])
 

@@ -1275,7 +1275,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 continue;
             }
 #ifdef Py_DEBUG
-            if (frame->lltrace >= 5) {
+            if (_PyFrame_HasLLTraceFull(frame)) {
                 lltrace_resume_frame(frame);
             }
 #endif
@@ -1456,10 +1456,8 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
 
     entry->stack[0] = PyValue_NULL;
 #if defined(Py_DEBUG)
-    /* Set these to invalid but identifiable values for debugging. */
-    entry->frame.f_locals = (PyObject*)0xaaa1;
+    /* Set this to an invalid but identifiable value for debugging. */
     entry->frame.frame_obj = (PyFrameObject*)0xaaa2;
-    entry->frame.f_globals = (PyObject*)0xaaa3;
 #endif
     entry->frame.f_executable = NULL;
     entry->frame.f_funcobj = NULL;
@@ -1467,14 +1465,10 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     entry->frame.instr_ptr = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     entry->frame.ir_words = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
-    entry->frame.disturbed = 0;
+    entry->frame.flags = 0;
     /* What the frame returns or yields lands in entry->stack[0] */
     entry->frame.return_slot = 1;
     entry->frame.return_pc = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
-    entry->frame.pending_kwargs = IR_NO_DST;
-#ifdef Py_DEBUG
-    entry->frame.lltrace = 0;
-#endif
     /* Push frame */
     entry->frame.previous = tstate->current_frame;
     entry->frame.depth = _PyThreadState_FrameDepth(tstate);
@@ -2154,7 +2148,7 @@ _PyEval_GetGlobals(PyThreadState *tstate)
     if (current_frame == NULL) {
         return NULL;
     }
-    return current_frame->f_globals;
+    return _PyFrame_GetGlobals(current_frame);
 }
 
 PyObject *
@@ -2298,7 +2292,7 @@ PyObject* PyEval_GetFrameGlobals(void)
     if (current_frame == NULL) {
         return NULL;
     }
-    return Py_XNewRef(current_frame->f_globals);
+    return Py_XNewRef(_PyFrame_GetGlobals(current_frame));
 }
 
 PyObject* PyEval_GetFrameBuiltins(void)
@@ -2544,7 +2538,7 @@ static int
 is_lazy_import_module_level(void)
 {
     _PyInterpreterFrame *frame = _PyEval_GetFrame();
-    return frame != NULL && frame->f_globals == frame->f_locals;
+    return frame != NULL && _PyFrame_GetGlobals(frame) == _PyFrame_GetLocalsObj(frame);
 }
 
 PyObject *
@@ -3283,7 +3277,7 @@ PyObject *
 Py_NO_INLINE PyValue
 _PyEval_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *name)
 {
-    PyObject *namespace = frame->f_locals;
+    PyObject *namespace = _PyFrame_GetLocalsObj(frame);
     if (namespace == NULL) {
         _PyErr_SetString(tstate, PyExc_SystemError, "no locals found");
         return PyValue_NULL;
@@ -3292,7 +3286,7 @@ _PyEval_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *na
     if (found.status != 0) {
         return found.value;
     }
-    namespace = frame->f_globals;
+    namespace = _PyFrame_GetGlobals(frame);
     found.status = _PyDict_GetValue((PyDictObject *)namespace,
                                     PyValue_FromObjectBorrow(name),
                                     &found.value);

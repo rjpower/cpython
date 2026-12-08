@@ -382,7 +382,7 @@ frame_write_home(PyFrameObject *f, PyValue *home, PyObject *value)
     if (waiting) {
         /* After the home store: compiled code that sees the bit rereads
          * the home */
-        _Py_atomic_store_uint8_release(&f->f_frame->disturbed, 1);
+        _Py_atomic_or_uint8(&f->f_frame->flags, _PyFRAME_F_DISTURBED);
     }
     /* The home's write is done before a finalizer can look at the frame */
     PyValue_XCLOSE(old);
@@ -1223,16 +1223,19 @@ frame_locals_get_impl(PyFrameObject *self)
     PyCodeObject *co = _PyFrame_GetCode(self->f_frame);
 
     if (!(co->co_flags & CO_OPTIMIZED) && !_PyFrame_HasHiddenLocals(self->f_frame)) {
-        if (self->f_frame->f_locals == NULL) {
+        if (self->f_locals == NULL) {
             // We found cases when f_locals is NULL for non-optimized code.
             // We fill the f_locals with an empty dict to avoid crash until
             // we find the root cause.
-            self->f_frame->f_locals = PyDict_New();
-            if (self->f_frame->f_locals == NULL) {
+            self->f_locals = PyDict_New();
+            if (self->f_locals == NULL) {
                 return NULL;
             }
+            if (!_PyObject_GC_IS_TRACKED((PyObject *)self)) {
+                _PyObject_GC_TRACK((PyObject *)self);
+            }
         }
-        return Py_NewRef(self->f_frame->f_locals);
+        return Py_NewRef(self->f_locals);
     }
 
     return _PyFrameLocalsProxy_New(self);
@@ -1319,7 +1322,7 @@ static PyObject *
 frame_globals_get_impl(PyFrameObject *self)
 /*[clinic end generated code: output=7758788c32885528 input=7fff7241357d314d]*/
 {
-    PyObject *globals = self->f_frame->f_globals;
+    PyObject *globals = _PyFrame_GetGlobals(self->f_frame);
     if (globals == NULL) {
         globals = Py_None;
     }
@@ -2007,7 +2010,6 @@ frame_dealloc_owned(PyFrameObject *f, _PyInterpreterFrame *frame,
     assert(frame->frame_obj == NULL);
     FT_CLEAR_WEAKREFS((PyObject *)f, f->f_weakreflist);
     Py_CLEAR(frame->f_funcobj);
-    Py_CLEAR(frame->f_locals);
     _PyFrame_ClearLocals(frame);
     for (size_t i = 0; i < nobservers; i++) {
         Py_CLEAR(observers[i]);
@@ -2030,11 +2032,12 @@ frame_dealloc(PyObject *op)
      * bindings. Move metadata owners to actual native workspace before any
      * callback; the untracked object's fields are not conservative roots. */
     PyObject *observers[] = {
-        (PyObject *)f->f_back, f->f_trace, f->f_extra_locals,
+        (PyObject *)f->f_back, f->f_trace, f->f_locals, f->f_extra_locals,
         f->f_locals_cache,
     };
     f->f_back = NULL;
     f->f_trace = NULL;
+    f->f_locals = NULL;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
     _PyFrameParked *parked = f->f_parked;
@@ -2066,6 +2069,7 @@ frame_traverse(PyObject *op, visitproc visit, void *arg)
     PyFrameObject *f = PyFrameObject_CAST(op);
     Py_VISIT(f->f_back);
     Py_VISIT(f->f_trace);
+    Py_VISIT(f->f_locals);
     Py_VISIT(f->f_extra_locals);
     Py_VISIT(f->f_locals_cache);
     if (f->f_parked != NULL) {
@@ -2086,6 +2090,7 @@ frame_tp_clear(PyObject *op)
     PyFrameObject *f = PyFrameObject_CAST(op);
     f->f_line_next = -1;
     Py_CLEAR(f->f_trace);
+    Py_CLEAR(f->f_locals);
     Py_CLEAR(f->f_extra_locals);
     Py_CLEAR(f->f_locals_cache);
     _PyFrame_CloseParked(_PyFrame_TakeParked(f));
@@ -2201,7 +2206,7 @@ PyTypeObject PyFrame_Type = {
 
 static void
 init_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
-           PyFunctionObject *func, PyObject *locals)
+           PyFunctionObject *func)
 {
     PyCodeObject *code = (PyCodeObject *)func->func_code;
     /* This is the direct heap initializer. Escape/generator destinations
@@ -2209,8 +2214,10 @@ init_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (int i = 0; i < _PyFrame_NumSlotsForCodeObject(code); i++) {
         frame->slots[i] = PyValue_NULL;
     }
-    _PyFrame_Initialize(tstate, frame, PyValue_DUP(PyValue_FromObjectBorrow(func)),
-                        Py_XNewRef(locals), code, NULL);
+    int rc = _PyFrame_Initialize(tstate, frame, PyValue_DUP(PyValue_FromObjectBorrow(func)),
+                                 NULL, code, NULL);
+    assert(rc == 0);
+    (void)rc;
 }
 
 PyFrameObject*
@@ -2233,6 +2240,7 @@ _PyFrame_New_NoTrack(PyCodeObject *code)
     f->f_line_previous = -1;
     f->f_line_epoch = 0;
     f->f_lineno_generation = 0;
+    f->f_locals = NULL;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
     f->f_parked = NULL;
@@ -2273,9 +2281,10 @@ PyFrame_New(PyThreadState *tstate, PyCodeObject *code,
         Py_DECREF(func);
         return NULL;
     }
-    init_frame(tstate, (_PyInterpreterFrame *)f->_f_frame_data, func, locals);
+    init_frame(tstate, (_PyInterpreterFrame *)f->_f_frame_data, func);
     f->f_frame = (_PyInterpreterFrame *)f->_f_frame_data;
     f->f_frame->owner = FRAME_OWNED_BY_FRAME_OBJECT;
+    f->f_locals = Py_XNewRef(locals);
     Py_INCREF(f->f_frame->f_executable);
     // This frame needs to be "complete", so pretend that the first RESUME ran:
     f->f_frame->instr_ptr = f->f_frame->ir_words + _PyCode_FirstTraceable(code) + 1;
@@ -2377,26 +2386,25 @@ _PyFrame_HasHiddenLocals(_PyInterpreterFrame *frame)
 PyObject *
 _PyFrame_GetLocals(_PyInterpreterFrame *frame)
 {
-    // We should try to avoid creating the FrameObject if possible.
-    // So we check if the frame is a module or class level scope
+    PyFrameObject *f = _PyFrame_GetFrameObject(frame);
+    if (f == NULL) {
+        return NULL;
+    }
     PyCodeObject *co = _PyFrame_GetCode(frame);
-
     if (!(co->co_flags & CO_OPTIMIZED) && !_PyFrame_HasHiddenLocals(frame)) {
-        if (frame->f_locals == NULL) {
+        if (f->f_locals == NULL) {
             // We found cases when f_locals is NULL for non-optimized code.
             // We fill the f_locals with an empty dict to avoid crash until
             // we find the root cause.
-            frame->f_locals = PyDict_New();
-            if (frame->f_locals == NULL) {
+            f->f_locals = PyDict_New();
+            if (f->f_locals == NULL) {
                 return NULL;
             }
+            if (!_PyObject_GC_IS_TRACKED((PyObject *)f)) {
+                _PyObject_GC_TRACK((PyObject *)f);
+            }
         }
-        return Py_NewRef(frame->f_locals);
-    }
-
-    PyFrameObject* f = _PyFrame_GetFrameObject(frame);
-    if (f == NULL) {
-        return NULL;
+        return Py_NewRef(f->f_locals);
     }
 
     return _PyFrameLocalsProxy_New(f);

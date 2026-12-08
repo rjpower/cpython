@@ -19372,7 +19372,6 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             push_exact4_c_depth = ((int32_t)((uint64_t)(push_exact4_deeper) + (uint64_t)(0)));
             ((_PyInterpreterFrame *)(push_exact4_c))->depth = push_exact4_c_depth;
             ((_PyInterpreterFrame *)(push_exact4_c))->f_funcobj = (PyFunctionObject *)(_PyValue_ObjectOwnerSteal(push_exact4_func));
-            ((_PyInterpreterFrame *)(push_exact4_c))->f_locals = NULL;
             ((_PyInterpreterFrame *)(push_exact4_c))->frame_obj = NULL;
             push_exact4_first = ((_PyFbCallee *)(push_exact4_ce))->first;
             push_exact4_count = ((_PyFbCallee *)(push_exact4_ce))->operands;
@@ -19557,7 +19556,6 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             push_bound_exact5_c_depth = ((int32_t)((uint64_t)(push_bound_exact5_deeper) + (uint64_t)(0)));
             ((_PyInterpreterFrame *)(push_bound_exact5_c))->depth = push_bound_exact5_c_depth;
             ((_PyInterpreterFrame *)(push_bound_exact5_c))->f_funcobj = (PyFunctionObject *)(PyValue_AsKnownObjectSteal(push_bound_exact5_func));
-            ((_PyInterpreterFrame *)(push_bound_exact5_c))->f_locals = NULL;
             ((_PyInterpreterFrame *)(push_bound_exact5_c))->frame_obj = NULL;
             ((_PyInterpreterFrame *)(push_bound_exact5_c))->slots[0] = push_bound_exact5_receiver;
             _PyValue_CheckHome(((_PyInterpreterFrame *)(push_bound_exact5_c))->slots[0]);
@@ -46307,6 +46305,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             bool admitted_global_module6_live;
             uint32_t admitted_global_module6_entry_index;
             _PyGlobalRecipe admitted_global_module6_r;
+            PyFunctionObject * global_slot1_func;
             PyDictObject * global_slot1_globals;
             uint32_t global_slot1_v;
             uint32_t global_slot1_i;
@@ -46337,7 +46336,8 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             admitted_global_module6_entry_index = (((_PyFbGlobal *)IR_FB(IR_C(ir_word))))->index;
             admitted_global_module6_r = ((_PyGlobalRecipe){.globals_version = admitted_global_module6_gv, .index = admitted_global_module6_entry_index});
             r = admitted_global_module6_r;
-            global_slot1_globals = ((PyDictObject *)(((_PyInterpreterFrame *)(frame))->f_globals));
+            global_slot1_func = ((_PyInterpreterFrame *)(frame))->f_funcobj;
+            global_slot1_globals = ((PyDictObject *)(((PyFunctionObject *)(global_slot1_func))->func_globals));
             global_slot1_v = (r).globals_version;
             global_slot1_i = (r).index;
             versioned_value2_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(global_slot1_globals))->ma_keys);
@@ -46388,6 +46388,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             bool admitted_global_module6_live;
             uint32_t admitted_global_module6_entry_index;
             _PyGlobalRecipe admitted_global_module6_r;
+            PyFunctionObject * global_slot1_func;
             PyDictObject * global_slot1_globals;
             uint32_t global_slot1_v;
             uint32_t global_slot1_i;
@@ -46418,7 +46419,8 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             admitted_global_module6_entry_index = (((_PyFbGlobal *)IR_FB(IR_C(ir_word))))->index;
             admitted_global_module6_r = ((_PyGlobalRecipe){.globals_version = admitted_global_module6_gv, .index = admitted_global_module6_entry_index});
             r = admitted_global_module6_r;
-            global_slot1_globals = ((PyDictObject *)(((_PyInterpreterFrame *)(frame))->f_globals));
+            global_slot1_func = ((_PyInterpreterFrame *)(frame))->f_funcobj;
+            global_slot1_globals = ((PyDictObject *)(((PyFunctionObject *)(global_slot1_func))->func_globals));
             global_slot1_v = (r).globals_version;
             global_slot1_i = (r).index;
             versioned_value2_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(global_slot1_globals))->ma_keys);
@@ -46476,6 +46478,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             bool admitted_global_builtin9_both;
             uint32_t admitted_global_builtin9_entry_index;
             _PyGlobalRecipe admitted_global_builtin9_r;
+            PyFunctionObject * globals_current1_func;
             PyDictObject * globals_current1_globals;
             PyDictKeysObject * globals_current1_k;
             uint32_t globals_current1_v;
@@ -46524,7 +46527,8 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             admitted_global_builtin9_entry_index = (((_PyFbGlobal *)IR_FB(IR_C(ir_word))))->index;
             admitted_global_builtin9_r = ((_PyGlobalRecipe){.globals_version = admitted_global_builtin9_gv, .builtins_version = admitted_global_builtin9_bv, .index = admitted_global_builtin9_entry_index});
             r = admitted_global_builtin9_r;
-            globals_current1_globals = ((PyDictObject *)(((_PyInterpreterFrame *)(frame))->f_globals));
+            globals_current1_func = ((_PyInterpreterFrame *)(frame))->f_funcobj;
+            globals_current1_globals = ((PyDictObject *)(((PyFunctionObject *)(globals_current1_func))->func_globals));
             globals_current1_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(globals_current1_globals))->ma_keys);
             globals_current1_v = (r).globals_version;
             keys_current8_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(globals_current1_k))->dk_version);
@@ -46597,6 +46601,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             bool admitted_global_builtin9_both;
             uint32_t admitted_global_builtin9_entry_index;
             _PyGlobalRecipe admitted_global_builtin9_r;
+            PyFunctionObject * globals_current1_func;
             PyDictObject * globals_current1_globals;
             PyDictKeysObject * globals_current1_k;
             uint32_t globals_current1_v;
@@ -46645,7 +46650,8 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             admitted_global_builtin9_entry_index = (((_PyFbGlobal *)IR_FB(IR_C(ir_word))))->index;
             admitted_global_builtin9_r = ((_PyGlobalRecipe){.globals_version = admitted_global_builtin9_gv, .builtins_version = admitted_global_builtin9_bv, .index = admitted_global_builtin9_entry_index});
             r = admitted_global_builtin9_r;
-            globals_current1_globals = ((PyDictObject *)(((_PyInterpreterFrame *)(frame))->f_globals));
+            globals_current1_func = ((_PyInterpreterFrame *)(frame))->f_funcobj;
+            globals_current1_globals = ((PyDictObject *)(((PyFunctionObject *)(globals_current1_func))->func_globals));
             globals_current1_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(globals_current1_globals))->ma_keys);
             globals_current1_v = (r).globals_version;
             keys_current8_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(globals_current1_k))->dk_version);
@@ -46740,29 +46746,6 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
             PROCESS_ERROR_AT(RAISE, 145, this_instr);
         }
 
-IR_OUTLINED_FN(Cold_NamespaceRead_Locals_load_locals1_Missing);
-
-IR_OUTLINED_FN(Cold_NamespaceRead_Locals_load_locals1_Missing) {
-    // NamespaceRead.Locals: the cold region from rop_NamespaceRead_Locals_load_locals1_Missing
-    int opcode = ROP_HANDLER_NamespaceRead_Locals;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyObject * load_locals1_l;
-    bool load_locals1_have;
-    PyValueBorrow load_locals1_w;
-    PyValue load_locals1_z;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue z;
-    goto rop_NamespaceRead_Locals_load_locals1_Missing;
-    rop_NamespaceRead_Locals_load_locals1_Missing:
-    IR_PUBLISH_IP();
-    _PyRop_Extern(_PyHonesty_PYTHON, "frame.NoLocals", _PyRop_NoLocals(tstate));
-    PROCESS_ERROR_AT(RAISE, 145, this_instr);
-}
-
         TARGET(NamespaceRead_Locals) {
             // NamespaceRead.Locals (shared)
             int opcode = ROP_HANDLER_NamespaceRead_Locals;
@@ -46772,32 +46755,26 @@ IR_OUTLINED_FN(Cold_NamespaceRead_Locals_load_locals1_Missing) {
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_NamespaceRead_Locals);
-            PyObject * load_locals1_l;
-            bool load_locals1_have;
-            PyValueBorrow load_locals1_w;
-            PyValue load_locals1_z;
+            PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            load_locals1_l = ((_PyInterpreterFrame *)(frame))->f_locals;
-            load_locals1_have = (load_locals1_l != 0);
-            if (Py_UNLIKELY(!(load_locals1_have))) {
-                goto rop_NamespaceRead_Locals_load_locals1_Missing;
+            IR_PUBLISH_IP();
+            ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "frame.LoadLocals", _PyRop_LoadLocals(tstate, frame));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+                goto rop_NamespaceRead_Locals_Failed;
             }
-            load_locals1_w = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromObject", PyValue_FromObjectBorrow(load_locals1_l));
-            load_locals1_z = PyValue_DUP(load_locals1_w);
-            z = load_locals1_z;
+            z = ret1;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_NamespaceRead_Locals_Tail0_0);
             DISPATCH();
             rop_NamespaceRead_Locals_Tail0_0:
-            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_NamespaceRead_Locals_load_locals1_Missing:
-            IR_OUTLINE_GOTO(Cold_NamespaceRead_Locals_load_locals1_Missing);
+            rop_NamespaceRead_Locals_Failed:
+            PROCESS_ERROR_AT(RAISE, 145, this_instr);
         }
 
         TARGET(NamespaceRead_BuildClass) {

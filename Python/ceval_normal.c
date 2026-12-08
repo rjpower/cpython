@@ -250,10 +250,15 @@ _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return _PyEval_LoadName(tstate, frame, _PyRop_NameAt(frame, index));
 }
 
-void
-_PyRop_NoLocals(PyThreadState *tstate)
+PyValue
+_PyRop_LoadLocals(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
-    _PyErr_SetString(tstate, PyExc_SystemError, "no locals found");
+    PyObject *locals = _PyFrame_GetLocalsObj(frame);
+    if (locals == NULL) {
+        _PyErr_SetString(tstate, PyExc_SystemError, "no locals found");
+        return PyValue_NULL;
+    }
+    return PyValue_DUP(PyValue_FromObjectBorrow(locals));
 }
 
 PyValue
@@ -277,7 +282,7 @@ PyValue
 _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint16_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
-    return value_load_global(frame->f_globals, _PyFrame_GetBuiltins(frame), name);
+    return value_load_global(_PyFrame_GetGlobals(frame), _PyFrame_GetBuiltins(frame), name);
 }
 
 /* A NULL value deletes: _PyEval_StoreName's convention */
@@ -287,7 +292,7 @@ _PyRop_StoreName(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     int error = _PyEval_StoreName(tstate, PyValue_Borrow(v), name,
-                                  frame->f_locals);
+                                  _PyFrame_GetLocalsObj(frame));
     PyValue_XCLOSE(v);
     return error ? -1 : 0;
 }
@@ -304,7 +309,7 @@ _PyRop_StoreGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    uint16_t index, PyValue v)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
-    int err = PyDict_SetValue(frame->f_globals, PyValue_FromObjectBorrow(name),
+    int err = PyDict_SetValue(_PyFrame_GetGlobals(frame), PyValue_FromObjectBorrow(name),
                               PyValue_Borrow(v));
     PyValue_XCLOSE(v);
     return err < 0 ? -1 : 0;
@@ -315,7 +320,7 @@ _PyRop_DeleteGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     uint16_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
-    int err = PyDict_PopValue(frame->f_globals, PyValue_FromObjectBorrow(name),
+    int err = PyDict_PopValue(_PyFrame_GetGlobals(frame), PyValue_FromObjectBorrow(name),
                               NULL);
     if (err == 0) {
         _PyEval_FormatExcCheckArg(tstate, PyExc_NameError, NAME_ERROR_MSG,
@@ -495,19 +500,19 @@ _PyRop_PushPythonHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
 bool
 _PyRop_KwargsPending(_PyInterpreterFrame *frame)
 {
-    return frame->pending_kwargs != IR_NO_DST;
+    return _PyFrame_HasPendingKwargs(frame);
 }
 
 PyValue
 _PyRop_NewKwargs(_PyInterpreterFrame *frame)
 {
-    assert(frame->pending_kwargs != IR_NO_DST);
-    assert(PyValue_IsNull(_PyFrame_Slots(frame)[frame->pending_kwargs]));
+    assert(_PyFrame_HasPendingKwargs(frame));
+    assert(PyValue_IsNull(_PyFrame_Slots(frame)[_PyFrame_PendingKwargsSlot(frame)]));
     PyObject *dict = PyDict_New();
     if (dict == NULL) {
         return PyValue_NULL;
     }
-    frame->pending_kwargs = IR_NO_DST;
+    _PyFrame_ClearPendingKwargs(frame);
     return PyValue_FromObjectSteal(dict);
 }
 

@@ -580,13 +580,19 @@ _PyTraceState_AfterPython(compiler *c, uint16_t snap)
         }
         _PyJitRef d = emit_node(c, _PyJitB_obj_LoadField(c->fs->lv[lev].frame,
                                                              _PyJIT_NO_REF,
-                                                             _PyJIT_FIELD_Frame_disturbed, 0),
+                                                             _PyJIT_FIELD_Frame_flags, 0),
                                   _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
+        _PyJitRef mask = konst(c, c->ir->ins[d].rep, _PyFRAME_F_DISTURBED);
+        _PyJitRef bit = emit_node(c, _PyJitB_arith_And(d, mask), _PyJIT_REP_NONE, 0,
+                                  _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
         _PyJitRef zero = konst(c, c->ir->ins[d].rep, 0);
-        _PyJitRef test = emit_node(c, _PyJitB_arith_Eq(d, zero), _PyJIT_REP_NONE, 0,
+        _PyJitRef test = emit_node(c, _PyJitB_arith_Eq(bit, zero), _PyJIT_REP_NONE, 0,
                                      _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;

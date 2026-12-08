@@ -21,8 +21,14 @@ extern "C" {
 #endif
 
 /* _PyInterpreterFrame.flags bits */
-#define _PyFRAME_F_COLD      (1u << 0)
-#define _PyFRAME_F_OWNS_CODE (1u << 1)
+#define _PyFRAME_F_COLD           (1u << 0)
+#define _PyFRAME_F_OWNS_CODE      (1u << 1)
+#define _PyFRAME_F_PENDING_KWARGS (1u << 2)
+#define _PyFRAME_F_DISTURBED      (1u << 3)
+#ifdef Py_DEBUG
+#define _PyFRAME_F_LLTRACE        (1u << 4)
+#define _PyFRAME_F_LLTRACE_FULL   (1u << 5)
+#endif
 
 enum _frameowner {
     FRAME_OWNED_BY_THREAD = 0,
@@ -37,13 +43,13 @@ struct _PyInterpreterFrame {
      * or a frame object's frame owns it. */
     PyCodeObject *f_executable;
     struct _PyInterpreterFrame *previous;
-    /* Strong reference, NULL for interpreter entry and trampoline frames. */
+    /* Strong reference, NULL for interpreter entry and trampoline frames.
+     * Globals and builtins are read through f_funcobj. */
     PyFunctionObject *f_funcobj;
-    /* Borrowed from f_funcobj, which the caller writes too; the builtins
-     * are read through f_funcobj (_PyFrame_GetBuiltins()) */
-    PyObject *f_globals; /* Borrowed reference. Only valid if not on C stack */
-    PyObject *f_locals; /* Strong reference, may be NULL. Only valid if not on C stack */
-    PyFrameObject *frame_obj; /* Strong reference, may be NULL. Only valid if not on C stack */
+    /* Strong reference, may be NULL. Only valid if not on C stack.
+     * For non-optimized frames with a locals mapping, f_locals lives on the
+     * frame object (with _PyFRAME_F_COLD set). */
+    PyFrameObject *frame_obj;
     _PyInstr *instr_ptr; /* Instruction currently executing (or about to begin) */
     /* Word 0 of the executing copy that instr_ptr points into: the base of
      * jump targets and, at fixed negative offsets, of feedback entries
@@ -65,25 +71,18 @@ struct _PyInterpreterFrame {
      * generator the slot of the value it yielded, where the value sent in
      * goes. */
     uint16_t return_slot;
-    /* Virtual empty **kwargs local, or IR_NO_DST when no binding is pending. */
-    uint16_t pending_kwargs;
     char owner;
-    /* _PyFRAME_F_COLD: rare retirement (frame object or owns_code), tested
+    /* Packed frame flags:
+     * _PyFRAME_F_COLD: rare retirement (frame object or owns_code), tested
      * alone on plain return (_PyRop_FrameUnobserved).
      * _PyFRAME_F_OWNS_CODE: thread frame owns a reference to f_executable
-     * (set by func_set_code while running). */
+     * (set by func_set_code while running).
+     * _PyFRAME_F_PENDING_KWARGS: virtual empty **kwargs dict pending in
+     * _PyFrame_PendingKwargsSlot(f).
+     * _PyFRAME_F_DISTURBED: a write through frame-locals proxy modified a
+     * home while waiting on an operation (set atomically).
+     * _PyFRAME_F_LLTRACE / _PyFRAME_F_LLTRACE_FULL (Py_DEBUG): lltrace active. */
     uint8_t flags;
-    /* Set when a write through the frame-locals proxy changes a home while
-     * the frame waits on an operation (its old owner is parked on the frame
-     * object).  The interpreter never reads it; compiled code that keeps
-     * homes in registers across a call tests it after the call, and clears
-     * it when it rereads the homes.  Another thread sets it, so it has a
-     * byte of its own and is accessed atomically once the frame is
-     * visible to others. */
-    uint8_t disturbed;
-#ifdef Py_DEBUG
-    uint8_t lltrace;
-#endif
     /* Slot 0: co_nlocalsplus locals, cells and free variables, then
      * co_stacksize temporaries.  Every slot holds a value or NULL; a
      * temporary that no instruction has written or that an instruction
@@ -93,7 +92,7 @@ struct _PyInterpreterFrame {
 };
 
 #if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
-static_assert(offsetof(_PyInterpreterFrame, slots) == 88,
+static_assert(offsetof(_PyInterpreterFrame, slots) == 64,
               "the frame header must keep its fixed size");
 #endif
 

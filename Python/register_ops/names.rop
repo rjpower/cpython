@@ -101,11 +101,12 @@ macro fb.AdmittedGlobalBuiltin(%f: Fb<Global>)
 // The keys of the frame's globals have the recipe's version
 macro frame.GlobalsCurrent(%fr: Frame, %r: Recipe<Global>)
   -> Bool
-  effects(reads(Frame.globals, Dict.keys, DictKeys.version))
+  effects(reads(Frame.funcobj, Function.globals, Dict.keys, DictKeys.version))
   feedback()
 {
 ^entry:
-  %globals = obj.LoadField %fr, Frame.globals : Obj<Dict>
+  %func = obj.LoadField %fr, Frame.funcobj : Obj<Function>
+  %globals = obj.LoadField %func, Function.globals : Obj<Dict>
   %k = obj.LoadField %globals, Dict.keys : Obj<DictKeys>
   %v = fb.Load %r, globals_version : U32
   %keys_current = obj.KeysCurrent %k, %v : Bool
@@ -116,12 +117,13 @@ macro frame.GlobalsCurrent(%fr: Frame, %r: Recipe<Global>)
 // recipe's version
 macro frame.GlobalSlot(%fr: Frame, %r: Recipe<Global>)
   cases(hit(%value: B), cold absent())
-  effects(reads(Frame.globals, Dict.keys, DictKeys.version, DictKeys.nentries,
-                DictKeys.index_bytes, UnicodeEntry.value))
+  effects(reads(Frame.funcobj, Function.globals, Dict.keys, DictKeys.version,
+                DictKeys.nentries, DictKeys.index_bytes, UnicodeEntry.value))
   feedback()
 {
 ^entry:
-  %globals = obj.LoadField %fr, Frame.globals : Obj<Dict>
+  %func = obj.LoadField %fr, Frame.funcobj : Obj<Function>
+  %globals = obj.LoadField %func, Function.globals : Obj<Dict>
   %v = fb.Load %r, globals_version : U32
   %i = fb.Load %r, index : U32
   obj.VersionedValue %globals, %v, %i -> hit ^Found, cold absent ^Absent

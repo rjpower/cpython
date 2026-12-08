@@ -674,8 +674,9 @@ fast_emit_lltrace_guard(_PyJitAsm *a, uint32_t out_bytes, uint8_t *slow_stub)
 {
 #ifdef Py_DEBUG
     x64_load(a, R11, RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_FRAME), 8, 0);
-    x64_cmp_mem8_imm(a, R11, (int32_t)offsetof(_PyInterpreterFrame, lltrace), 5);
-    x64_jcc_abs(a, CC_GE, slow_stub);
+    x64_test_mem8_imm(a, R11, (int32_t)offsetof(_PyInterpreterFrame, flags),
+                      _PyFRAME_F_LLTRACE_FULL);
+    x64_jcc_abs(a, CC_NE, slow_stub);
 #else
     (void)a;
     (void)out_bytes;

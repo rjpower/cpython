@@ -244,14 +244,6 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->f_funcobj) == sizeof(PyFunction
               "layout Frame.funcobj: _PyInterpreterFrame.f_funcobj is not the size of PyFunctionObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_funcobj, PyFunctionObject *: 1, const PyFunctionObject *: 1, default: 0),
               "layout Frame.funcobj: _PyInterpreterFrame.f_funcobj is not PyFunctionObject *");
-static_assert(sizeof(((_PyInterpreterFrame *)0)->f_globals) == sizeof(PyObject *),
-              "layout Frame.globals: _PyInterpreterFrame.f_globals is not the size of PyObject *");
-static_assert(_Generic(((_PyInterpreterFrame *)0)->f_globals, PyObject *: 1, const PyObject *: 1, default: 0),
-              "layout Frame.globals: _PyInterpreterFrame.f_globals is not PyObject *");
-static_assert(sizeof(((_PyInterpreterFrame *)0)->f_locals) == sizeof(PyObject *),
-              "layout Frame.locals: _PyInterpreterFrame.f_locals is not the size of PyObject *");
-static_assert(_Generic(((_PyInterpreterFrame *)0)->f_locals, PyObject *: 1, const PyObject *: 1, default: 0),
-              "layout Frame.locals: _PyInterpreterFrame.f_locals is not PyObject *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->frame_obj) == sizeof(void *),
               "layout Frame.frame_obj: _PyInterpreterFrame.frame_obj is a pointer");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->return_slot) == sizeof(uint16_t),
@@ -262,10 +254,10 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->return_pc) == sizeof(_PyInstr *
               "layout Frame.return_pc: _PyInterpreterFrame.return_pc is not the size of _PyInstr *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->return_pc, _PyInstr *: 1, default: 0),
               "layout Frame.return_pc: _PyInterpreterFrame.return_pc is not _PyInstr *");
-static_assert(sizeof(((_PyInterpreterFrame *)0)->disturbed) == sizeof(uint8_t),
-              "layout Frame.disturbed: _PyInterpreterFrame.disturbed is not the size of uint8_t");
-static_assert(_Generic(((_PyInterpreterFrame *)0)->disturbed, uint8_t: 1, default: 0),
-              "layout Frame.disturbed: _PyInterpreterFrame.disturbed is not uint8_t");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == sizeof(uint8_t),
+              "layout Frame.flags: _PyInterpreterFrame.flags is not the size of uint8_t");
+static_assert(_Generic(((_PyInterpreterFrame *)0)->flags, uint8_t: 1, default: 0),
+              "layout Frame.flags: _PyInterpreterFrame.flags is not uint8_t");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->depth) == sizeof(int32_t),
               "layout Frame.depth: _PyInterpreterFrame.depth is not the size of int32_t");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->depth, int32_t: 1, default: 0),
@@ -1112,8 +1104,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyGlobal_Classify), int 
               "extern fb.ClassifyGlobal: _PyGlobal_Classify has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadName), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t)),
               "extern frame.LoadName: _PyRop_LoadName has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NoLocals), void (*)(PyThreadState *)),
-              "extern frame.NoLocals: _PyRop_NoLocals has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadLocals), PyValue (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.LoadLocals: _PyRop_LoadLocals has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadBuildClass), PyValue (*)(PyThreadState *, _PyInterpreterFrame *)),
               "extern frame.LoadBuildClass: _PyRop_LoadBuildClass has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadFromDict), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, uint16_t)),

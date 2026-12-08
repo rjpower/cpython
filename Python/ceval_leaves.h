@@ -186,7 +186,7 @@ static inline Py_ALWAYS_INLINE int
 _PyFrame_HasLltrace(const _PyInterpreterFrame *frame)
 {
 #ifdef Py_DEBUG
-    return frame->lltrace != 0;
+    return _PyFrame_HasLLTrace(frame);
 #else
     (void)frame;
     return 0;

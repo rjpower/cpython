@@ -105,7 +105,7 @@ static inline int
 frame_lltraced(const _PyInterpreterFrame *frame)
 {
 #ifdef Py_DEBUG
-    return frame->lltrace >= 5;
+    return _PyFrame_HasLLTraceFull(frame);
 #else
     (void)frame;
     return 0;

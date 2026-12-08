@@ -230,12 +230,10 @@ static const _RopMember rop_members[] = {
     {"Frame.instr_ptr", (int64_t)offsetof(_PyInterpreterFrame, instr_ptr), (int64_t)sizeof(((_PyInterpreterFrame *)0)->instr_ptr)},
     {"Frame.slots", (int64_t)offsetof(_PyInterpreterFrame, slots), (int64_t)sizeof(((_PyInterpreterFrame *)0)->slots)},
     {"Frame.funcobj", (int64_t)offsetof(_PyInterpreterFrame, f_funcobj), (int64_t)sizeof(((_PyInterpreterFrame *)0)->f_funcobj)},
-    {"Frame.globals", (int64_t)offsetof(_PyInterpreterFrame, f_globals), (int64_t)sizeof(((_PyInterpreterFrame *)0)->f_globals)},
-    {"Frame.locals", (int64_t)offsetof(_PyInterpreterFrame, f_locals), (int64_t)sizeof(((_PyInterpreterFrame *)0)->f_locals)},
     {"Frame.frame_obj", (int64_t)offsetof(_PyInterpreterFrame, frame_obj), (int64_t)sizeof(((_PyInterpreterFrame *)0)->frame_obj)},
     {"Frame.return_slot", (int64_t)offsetof(_PyInterpreterFrame, return_slot), (int64_t)sizeof(((_PyInterpreterFrame *)0)->return_slot)},
     {"Frame.return_pc", (int64_t)offsetof(_PyInterpreterFrame, return_pc), (int64_t)sizeof(((_PyInterpreterFrame *)0)->return_pc)},
-    {"Frame.disturbed", (int64_t)offsetof(_PyInterpreterFrame, disturbed), (int64_t)sizeof(((_PyInterpreterFrame *)0)->disturbed)},
+    {"Frame.flags", (int64_t)offsetof(_PyInterpreterFrame, flags), (int64_t)sizeof(((_PyInterpreterFrame *)0)->flags)},
     {"Frame.depth", (int64_t)offsetof(_PyInterpreterFrame, depth), (int64_t)sizeof(((_PyInterpreterFrame *)0)->depth)},
     {"Thread.interp", (int64_t)offsetof(PyThreadState, interp), (int64_t)sizeof(((PyThreadState *)0)->interp)},
     {"Thread.datastack_top", (int64_t)offsetof(PyThreadState, datastack_top), (int64_t)sizeof(((PyThreadState *)0)->datastack_top)},
@@ -3978,10 +3976,14 @@ static int rop_leaf_316(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_317(const uint64_t *in, uint64_t *out)
 {
-    _PyRop_Extern(_PyHonesty_PYTHON, "frame.NoLocals", _PyRop_NoLocals((PyThreadState *)(uintptr_t)in[0]));
-    if (1) {
-        out[0] = 0;
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "frame.LoadLocals", _PyRop_LoadLocals((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
+    if ((r).bits != 0) {
+        out[0] = (uint64_t)(r).bits;
         return 0;
+    }
+    if ((r).bits == 0) {
+        out[0] = 0;
+        return 1;
     }
     return -1;
 }
@@ -5315,7 +5317,7 @@ static const _RopLeaf rop_leaves[] = {
     {"frame.LoadGlobal", rop_leaf_314, 2},
     {"fb.ClassifyGlobal", rop_leaf_315, 4},
     {"frame.LoadName", rop_leaf_316, 3},
-    {"frame.NoLocals", rop_leaf_317, 1},
+    {"frame.LoadLocals", rop_leaf_317, 2},
     {"frame.LoadBuildClass", rop_leaf_318, 2},
     {"frame.LoadFromDict", rop_leaf_319, 4},
     {"frame.GlobalOrBuiltinValue", rop_leaf_320, 2},

@@ -2898,20 +2898,25 @@ mj_dom_check_or_record_eq(MJDomBlockState *st, _PyJitRef lhs, int64_t imm,
     if (base >= ir->nins) {
         return 0;
     }
-    if (li->field == _PyJIT_FIELD_Frame_globals &&
-        ir->ins[base].op == _PyJIT_OP_trace_Frame &&
+    if (li->field == _PyJIT_FIELD_Function_globals &&
         st->m->compile_globals != NULL &&
         (uintptr_t)imm == (uintptr_t)st->m->compile_globals) {
-        if (!record) {
-            if (st->cur.globals_checked) {
-                *out_from_in = st->in_gchk;
-                return 1;
+        const _PyJitIns *bi = &ir->ins[base];
+        if (bi->op == _PyJIT_OP_obj_LoadField &&
+            bi->field == _PyJIT_FIELD_Frame_funcobj && bi->nargs == 1 &&
+            _PyJitIR_Operands(ir, bi)[0] < ir->nins &&
+            ir->ins[_PyJitIR_Operands(ir, bi)[0]].op == _PyJIT_OP_trace_Frame) {
+            if (!record) {
+                if (st->cur.globals_checked) {
+                    *out_from_in = st->in_gchk;
+                    return 1;
+                }
+                return 0;
             }
+            st->cur.globals_checked = 1;
+            st->in_gchk = 0;
             return 0;
         }
-        st->cur.globals_checked = 1;
-        st->in_gchk = 0;
-        return 0;
     }
     if (li->field == _PyJIT_FIELD_Function_builtins &&
         st->m->compile_builtins != NULL &&
@@ -3422,8 +3427,10 @@ mj_dom_emit_fact_guards(MJBlockEmit *be, const MJDomFacts *f, int32_t bail_bid)
     _PyJitRef frame = _PyMethodJit_BeFrame(be);
 
     if (f->globals_checked && m->compile_globals != NULL) {
+        _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
+            be, frame, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
         _PyJitRef g = _PyMethodJit_BeLoadFieldCached(
-            be, frame, _PyJIT_FIELD_Frame_globals, _PyJIT_REP_PTR, -1);
+            be, fn, _PyJIT_FIELD_Function_globals, _PyJIT_REP_PTR, -1);
         _PyJitRef want = _PyMethodJit_BeConst(
             be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->compile_globals);
         _PyJitRef ok = _PyMethodJit_BeEmitBinop(
@@ -3732,11 +3739,16 @@ mj_licm_record_guard(const MJMethod *m, const _PyJitIR *ir, uint32_t guard_k,
     if (base >= lhs) {
         return;
     }
-    if (li->field == _PyJIT_FIELD_Frame_globals &&
-        ir->ins[base].op == _PyJIT_OP_trace_Frame &&
+    if (li->field == _PyJIT_FIELD_Function_globals &&
         m->compile_globals != NULL &&
-        (uintptr_t)imm == (uintptr_t)m->compile_globals && !hf->globals_checked) {
-        hoist_f->globals_checked = 1;
+        (uintptr_t)imm == (uintptr_t)m->compile_globals &&
+        ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
+        ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
+        ir->ins[base].nargs == 1 && !hf->globals_checked) {
+        _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
+        if (fr < base && ir->ins[fr].op == _PyJIT_OP_trace_Frame) {
+            hoist_f->globals_checked = 1;
+        }
         return;
     }
     if (li->field == _PyJIT_FIELD_Function_builtins &&

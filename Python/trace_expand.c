@@ -16,6 +16,7 @@
 #include "pycore_ceval.h"         // IR_COMPLETE_HEAD
 #include "pycore_frame.h"
 #include "pycore_object.h"
+#include "pycore_setobject.h"     // _PySet_Dummy
 
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
@@ -923,6 +924,260 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
     return take_edge(c, op->aux + chosen, _PyJIT_NO_REF, block);
 }
 
+#if SIZEOF_VOID_P > 4 && defined(_Py_COMPACT_ASCII_OBJECT)
+/* Inline obj.SetContains for 1-char compact-ASCII bitmap sets/frozensets
+ * (SET_ASCII_MASK128 in so->smalltable[0..1] or SET_ASCII_MASK64 in so->finger).
+ * All set-side loads & guards use pure mem.Load* ops on `so` so trace_fold's
+ * peeled-loop invariant analysis hoists them completely out of loops with no
+ * heap writes.  Returns 1 if inlined, 0 to fall back to the C call, -1 on error. */
+static int
+try_inline_set_contains(compiler *c, const _PyTraceTplOp *op,
+                        _PyJitRef set_v, _PyJitRef key_v, int chosen)
+{
+    if (chosen != 0 && chosen != 1) {
+        return 0;
+    }
+    if (c->w.effect) {
+        return 0;
+    }
+    /* Avoid re-speculating on the entry word of a side trace (which may have
+     * exited because the set was not ASCII-bitmap-ready or the key was not
+     * 1-char compact ASCII). */
+    if (c->lp.side && c->w.k == 0) {
+        return 0;
+    }
+
+    const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
+    uint32_t at = c->ir->nins;
+    int key_is_ascii_char = (key_v < at &&
+        (c->ir->ins[key_v].op == _PyJIT_OP_obj_UnicodeAsciiChar ||
+         c->ir->ins[key_v].op == _PyJIT_OP_obj_AsciiChar) &&
+        _PyJitFacts_Decide(facts, _PyTRACE_FACT_PRESENT, NULL, key_v, at) == 1);
+    int key_is_exact_str = key_is_ascii_char ||
+        (_PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyUnicode_Type, key_v, at) == 1);
+
+    if (!key_is_exact_str) {
+        PyTypeObject *ktp = logged_pytype(c, key_v);
+        if (ktp != &PyUnicode_Type) {
+            return 0;
+        }
+    }
+
+    int have_const_mask = 0;
+    uint64_t const_m0 = 0, const_m1 = 0;
+    if (is_const(c, set_v) && c->ir->ins[set_v].rep == _PyJIT_REP_WORD) {
+        uint64_t bits = (uint64_t)const_value(c, set_v);
+        PyValue sv;
+        memcpy(&sv, &bits, sizeof(sv));
+        if (PyValue_IsObject(sv)) {
+            PyObject *so_obj = PyValue_AsKnownObjectBorrow(sv);
+            if (PyFrozenSet_CheckExact(so_obj)) {
+                PySetObject *so = (PySetObject *)so_obj;
+                if (so->used <= 0 || so->used > 128) {
+                    return 0;
+                }
+                uint64_t m0 = 0, m1 = 0;
+                int all_ascii = 1;
+                setentry *entry = so->table;
+                setentry *limit = entry + so->mask;
+                for (; entry <= limit; entry++) {
+                    PyValue k = entry->key;
+                    if (_PyValue_Word(k) == 0 ||
+                        (PyValue_IsPointerSpace(k) &&
+                         _PyValue_AsKnownObjectBorrowPointer(k) == _PySet_Dummy)) {
+                        continue;
+                    }
+                    if (!PyValue_IsPointerSpace(k)) {
+                        all_ascii = 0;
+                        break;
+                    }
+                    PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(k);
+                    if (!PyUnicode_CheckExact(ko) ||
+                        PyUnicode_GET_LENGTH(ko) != 1 ||
+                        !PyUnicode_IS_COMPACT_ASCII(ko)) {
+                        all_ascii = 0;
+                        break;
+                    }
+                    unsigned int ch = PyUnicode_1BYTE_DATA(ko)[0];
+                    if (ch < 64) {
+                        m0 |= UINT64_C(1) << ch;
+                    }
+                    else {
+                        m1 |= UINT64_C(1) << (ch - 64);
+                    }
+                }
+                if (!all_ascii) {
+                    return 0;
+                }
+                have_const_mask = 1;
+                const_m0 = m0;
+                const_m1 = m1;
+            }
+            else if (PySet_CheckExact(so_obj)) {
+                uint16_t st = so_obj->ob_flags & _Py_SET_ASCII_STATE_MASK;
+                if (st == (uint16_t)(1u << _Py_SET_ASCII_STATE_SHIFT)) {
+                    return 0;
+                }
+            }
+        }
+    }
+    else if (!key_is_ascii_char) {
+        if (is_const(c, key_v) && c->ir->ins[key_v].rep == _PyJIT_REP_WORD) {
+            uint64_t kbits = (uint64_t)const_value(c, key_v);
+            PyValue kv;
+            memcpy(&kv, &kbits, sizeof(kv));
+            if (!PyValue_IsObject(kv)) {
+                return 0;
+            }
+            PyObject *ko = PyValue_AsKnownObjectBorrow(kv);
+            if (!PyUnicode_CheckExact(ko) || PyUnicode_GET_LENGTH(ko) != 1 ||
+                !PyUnicode_IS_COMPACT_ASCII(ko)) {
+                return 0;
+            }
+        }
+        else {
+            const _PyTraceFact *kf = logged_fact_of(c, key_v);
+            if (kf == NULL || kf->tag != _PyTrace_TAG_IMMORTAL) {
+                return 0;
+            }
+        }
+    }
+
+    uint32_t word = c->w.entry->word;
+
+    /* 1. Guard set/frozenset ASCII bitmap state (skipped for constant frozenset). */
+    _PyJitRef so = _PyJIT_NO_REF;
+    if (!have_const_mask) {
+        so = emit_node(c, _PyJitB_val_AsObject(set_v),
+                       _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef sflags = emit_node(
+            c, _PyJitB_mem_Load16(so, (int64_t)offsetof(PyObject, ob_flags)),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef state = emit_node(
+            c, _PyJitB_arith_And(
+                sflags, konst(c, _PyJIT_REP_I64, (int64_t)_Py_SET_ASCII_STATE_MASK)),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef is_m128 = emit_node(
+            c, _PyJitB_arith_Eq(
+                state, konst(c, _PyJIT_REP_I64,
+                             (int64_t)(3u << _Py_SET_ASCII_STATE_SHIFT))),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (_PyTraceExpand_GuardWith(c, is_m128, 1, 0) < 0) {
+            return -1;
+        }
+    }
+
+    /* 2. Guard key_v is an exact 1-char compact-ASCII PyUnicodeObject. */
+    if (_PyJitFacts_Decide(_PyTraceEmit_Facts(c->em), _PyTRACE_FACT_OBJECT,
+                           NULL, key_v, c->ir->nins) != 1) {
+        if (_PyTraceExpand_KindGuard(c, key_v, _PyTRACE_KIND_OBJECT, word) < 0) {
+            return -1;
+        }
+    }
+    _PyJitRef ko = emit_node(c, _PyJitB_val_AsObject(key_v),
+                             _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (!key_is_exact_str) {
+        _PyJitRef ktp = emit_node(
+            c, _PyJitB_obj_LoadField(ko, _PyJIT_NO_REF, _PyJIT_FIELD_Object_type, -1),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef is_str = emit_node(
+            c, _PyJitB_arith_Eq(
+                ktp, konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyUnicode_Type)),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (_PyTraceExpand_GuardWith(c, is_str, 1, 0) < 0) {
+            return -1;
+        }
+    }
+    if (!key_is_ascii_char) {
+        _PyJitRef klen = emit_node(
+            c, _PyJitB_mem_Load64(ko, (int64_t)offsetof(PyASCIIObject, length)),
+            _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef len1 = emit_node(
+            c, _PyJitB_arith_Eq(klen, konst(c, _PyJIT_REP_I64, 1)),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (_PyTraceExpand_GuardWith(c, len1, 1, 0) < 0) {
+            return -1;
+        }
+
+        _PyJitRef kflags = emit_node(
+            c, _PyJitB_mem_Load16(ko, (int64_t)offsetof(PyASCIIObject, ob_base.ob_flags)),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef kmasked = emit_node(
+            c, _PyJitB_arith_And(
+                kflags, konst(c, _PyJIT_REP_I64, _PyUnicode_STATE_COMPACT_ASCII_MASK)),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef is_ca = emit_node(
+            c, _PyJitB_arith_Eq(
+                kmasked, konst(c, _PyJIT_REP_I64, _PyUnicode_STATE_COMPACT_ASCII_MASK)),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (_PyTraceExpand_GuardWith(c, is_ca, 1, 0) < 0) {
+            return -1;
+        }
+    }
+
+    /* 3. Probe the 128-bit bitmap branchlessly. */
+    _PyJitRef ch = emit_node(
+        c, _PyJitB_mem_Load8(ko, (int64_t)sizeof(PyASCIIObject)),
+        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef hi = emit_node(
+        c, _PyJitB_arith_Shr(ch, konst(c, _PyJIT_REP_I64, 6)),
+        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef bword;
+    if (have_const_mask) {
+        _PyJitRef w0 = konst(c, _PyJIT_REP_I64, (int64_t)const_m0);
+        if (const_m1 == 0) {
+            _PyJitRef sel = emit_node(
+                c, _PyJitB_arith_Sub(hi, konst(c, _PyJIT_REP_I64, 1)),
+                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            bword = emit_node(
+                c, _PyJitB_arith_And(w0, sel),
+                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        }
+        else {
+            _PyJitRef sel = emit_node(
+                c, _PyJitB_arith_Sub(konst(c, _PyJIT_REP_I64, 0), hi),
+                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            _PyJitRef diff = konst(c, _PyJIT_REP_I64, (int64_t)(const_m0 ^ const_m1));
+            _PyJitRef masked_diff = emit_node(
+                c, _PyJitB_arith_And(diff, sel),
+                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            bword = emit_node(
+                c, _PyJitB_arith_Xor(w0, masked_diff),
+                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        }
+    }
+    else {
+        _PyJitRef woff = emit_node(
+            c, _PyJitB_arith_Shl(hi, konst(c, _PyJIT_REP_I64, 3)),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef wptr = emit_node(
+            c, _PyJitB_obj_AddressAt(so, woff),
+            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        bword = emit_node(
+            c, _PyJitB_mem_Load64(wptr, (int64_t)offsetof(PySetObject, smalltable)),
+            _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    }
+    _PyJitRef bit = emit_node(
+        c, _PyJitB_arith_And(ch, konst(c, _PyJIT_REP_I64, 63)),
+        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef shifted = emit_node(
+        c, _PyJitB_arith_Shr(bword, bit),
+        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef hit = emit_node(
+        c, _PyJitB_arith_And(shifted, konst(c, _PyJIT_REP_I64, 1)),
+        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef match = (chosen == 0)
+        ? emit_node(c, _PyJitB_arith_Ne(hit, konst(c, _PyJIT_REP_I64, 0)),
+                    _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP)
+        : emit_node(c, _PyJitB_arith_Eq(hit, konst(c, _PyJIT_REP_I64, 0)),
+                    _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (_PyTraceExpand_GuardWith(c, match, 1, 0) < 0) {
+        return -1;
+    }
+    return failed(c) ? -1 : 1;
+}
+#endif
+
 static int
 expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
 {
@@ -959,6 +1214,17 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         if (chosen >= info->ncases) {
             return refuse(c, "%s has no case %d", info->name, chosen);
         }
+#if SIZEOF_VOID_P > 4 && defined(_Py_COMPACT_ASCII_OBJECT)
+        if (op->op == _PyJIT_OP_obj_SetContains && n == 2) {
+            int inl = try_inline_set_contains(c, op, args[0], args[1], chosen);
+            if (inl < 0) {
+                return -1;
+            }
+            if (inl > 0) {
+                return take_edge(c, op->aux + chosen, _PyJIT_NO_REF, block);
+            }
+        }
+#endif
         /* A row that runs Python, and a call after one, after the word's
            effects or with a post-action case it does not follow, leave by
            the cases they do not follow through a continuation (Calls into

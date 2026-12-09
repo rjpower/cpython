@@ -815,6 +815,189 @@ class TestMethodJitRegallocV2(unittest.TestCase):
         self.assertTrue(check_seq("magic", CustomSeq()))
         self.assertFalse(check_seq("other", CustomSeq()))
 
+    def test_consecutive_leaf_calls_dom_opt_and_fallback(self):
+        # Large enough to avoid inlining while staying eligible for leaf_entry
+        # (pure arithmetic/branches, <= MJ_LEAF_MAX_WORDS).
+        def leaf_fn(x):
+            a = x + 1
+            b = a * 3
+            if b > 50:
+                b = b - 7
+            else:
+                b = b + 5
+            c = (b ^ 13) + a
+            if c > 100:
+                c = c - 19
+            else:
+                c = c + 11
+            return c + x
+
+        def call_twice(fn, x, y):
+            r1 = fn(x)
+            r2 = fn(y)
+            return r1 + r2
+
+        # Warm leaf_fn first so jit_leaf_entry is installed before call_twice
+        # compiles to Tier 2 and emits consecutive leaf_call terminators.
+        for i in range(400):
+            leaf_fn(i)
+        for i in range(400):
+            got = call_twice(leaf_fn, i, i + 1)
+            self.assertEqual(got, leaf_fn(i) + leaf_fn(i + 1))
+
+        # Trigger fallback on second call (non-int triggers bailout inside leaf_fn).
+        with self.assertRaises(TypeError):
+            call_twice(leaf_fn, 5, "bad")
+        # Trigger guard fallback with a different callable.
+        self.assertEqual(call_twice(lambda v: v * 2, 3, 4), 14)
+
+    def test_builtin_issubclass_and_getattr_intrinsics(self):
+        class Base:
+            x = 10
+            def __init__(self, v):
+                self.v = v
+
+        class Sub(Base):
+            pass
+
+        class SubSub(Sub):
+            pass
+
+        class Meta(type):
+            def __subclasscheck__(cls, sub):
+                return sub is int
+
+        class VirtualBase(metaclass=Meta):
+            pass
+
+        class DynAttr:
+            def __getattr__(self, name):
+                return f"dyn:{name}"
+
+        def check_sub(a, b):
+            return issubclass(a, b)
+
+        def get_repr_attr(t):
+            return getattr(t, "__repr__", None)
+
+        def get_v_default(o):
+            return getattr(o, "v", -1)
+
+        def get_v_strict(o):
+            return getattr(o, "v")
+
+        for _ in range(400):
+            self.assertTrue(check_sub(Sub, Base))
+            self.assertTrue(check_sub(SubSub, Base))
+            self.assertTrue(check_sub(Base, Base))
+            self.assertFalse(check_sub(Base, Sub))
+            self.assertFalse(check_sub(str, int))
+            self.assertTrue(check_sub(bool, int))
+            self.assertIs(get_repr_attr(dict), dict.__repr__)
+            self.assertIs(get_repr_attr(list), list.__repr__)
+            self.assertIs(get_repr_attr(tuple), tuple.__repr__)
+            self.assertIs(get_repr_attr(int), int.__repr__)
+            self.assertEqual(get_v_default(Base(42)), 42)
+            self.assertEqual(get_v_strict(Base(7)), 7)
+
+        # Fallbacks: tuple classinfo, custom metaclass __subclasscheck__, TypeError.
+        self.assertTrue(check_sub(Sub, (int, Base)))
+        self.assertFalse(check_sub(str, (int, Base)))
+        self.assertTrue(check_sub(int, VirtualBase))
+        self.assertFalse(check_sub(str, VirtualBase))
+        with self.assertRaises(TypeError):
+            check_sub(123, Base)
+        with self.assertRaises(TypeError):
+            check_sub(Base, 123)
+
+        # getattr fallbacks: missing attr default, AttributeError, __getattr__, non-obj.
+        self.assertEqual(get_v_default(object()), -1)
+        self.assertEqual(get_v_default(42), -1)
+        self.assertEqual(get_v_default(DynAttr()), "dyn:v")
+        with self.assertRaises(AttributeError):
+            get_v_strict(object())
+
+    def test_call_poly_exact_inline_pic_and_fallbacks(self):
+        class A:
+            def __init__(self, x):
+                self.x = x
+            def compute(self, y):
+                return self.x + y
+
+        class B(A):
+            def compute(self, y):
+                return self.x * y
+
+        class C(A):
+            def compute(self, y):
+                return self.x - y
+
+        class D(A):
+            def compute(self, y):
+                return self.x + y * 2
+
+        class E(A):
+            def compute(self, y):
+                return self.x + y * 3
+
+        def dispatch(obj, y):
+            return obj.compute(y)
+
+        objs = [A(10), B(10), C(10), D(10)]
+        for _ in range(400):
+            got = [dispatch(o, 3) for o in objs]
+        self.assertEqual(got, [13, 30, 7, 16])
+
+        # 5th callee falls back cleanly to slow PolyProbe / miss path.
+        self.assertEqual(dispatch(E(10), 3), 19)
+
+        # Replacing __code__ invalidates func_version and falls back cleanly.
+        orig_code = A.compute.__code__
+        try:
+            A.compute.__code__ = (lambda self, y: self.x + y + 100).__code__
+            self.assertEqual(dispatch(A(10), 3), 113)
+        finally:
+            A.compute.__code__ = orig_code
+        self.assertEqual(dispatch(A(10), 3), 13)
+
+    def test_typed_tuple_close_and_trace_set_contains(self):
+        chars = frozenset("abcde\n\t")
+        dyn_chars = set("xyz0123456789")
+
+        def count_hits(s):
+            n = 0
+            for ch in s:
+                if ch in chars:
+                    n += 1
+                if ch in dyn_chars:
+                    n += 2
+            return n
+
+        sample = "abcde\n\tzzz0123hello world!" * 20
+        expected = sum((1 if ch in chars else 0) + (2 if ch in dyn_chars else 0)
+                       for ch in sample)
+        for _ in range(50):
+            self.assertEqual(count_hits(sample), expected)
+        # Non-ASCII key exercises guard exit cleanly.
+        self.assertEqual(count_hits("a\u00e9x\u2603"), 3)
+        # Mutating dynamic set invalidates / updates bitmap properly.
+        dyn_chars.add("!")
+        self.assertEqual(count_hits("a!"), 3)
+
+        # Exercise 2-tuple closes with uncounted, counted, and aliased elements.
+        def churn_tuples(n):
+            acc = 0
+            box = [1, 2]
+            for i in range(n):
+                t_int = (i, i + 1)
+                t_same = (box, box)
+                t_mix = (box, i)
+                acc += t_int[0] + t_same[0][0] + t_mix[1]
+            return acc
+
+        for _ in range(50):
+            self.assertEqual(churn_tuples(100), 10000)
+
 
 if __name__ == "__main__":
     unittest.main()

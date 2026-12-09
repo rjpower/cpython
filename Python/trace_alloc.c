@@ -830,11 +830,17 @@ _PyTraceAlloc_Allocate(_PyJitCodegen *c)
 
     if (clob0 != 0 || clob1 != 0) {
         alloc_setup_fixed(s, clob0, clob1);
+        if (c->a.failed) {
+            return;
+        }
     }
 
     int has_calls = (ncalls > 0);
     if (has_calls) {
         alloc_setup_calls(s);
+        if (c->a.failed) {
+            return;
+        }
     }
     else {
         c->holds = NULL;
@@ -862,6 +868,9 @@ _PyTraceAlloc_Allocate(_PyJitCodegen *c)
 #define SPILL(v) do {                                    \
         if (s->spill_head == NULL) {                     \
             alloc_init_spills(s);                        \
+            if (c->a.failed) {                           \
+                return;                                  \
+            }                                            \
         }                                                \
         uint32_t end_ = c->end[v] < n ? c->end[v] : n;   \
         s->spill_next[v] = s->spill_head[end_];          \

@@ -453,11 +453,11 @@ static PyValue
 deque_append_impl(dequeobject *deque, PyValueBorrow item)
 /*[clinic end generated code: output=28b9dfcb019ebb74 input=b0eeeb09b9f5cf18]*/
 {
-    PyValue owned = PyValue_DUP(item);
     Py_ssize_t ridx = deque->rightindex;
     if (Py_UNLIKELY(ridx == BLOCKLEN - 1)) {
-        return deque_append_newblock_none(deque, owned);
+        return deque_append_newblock_none(deque, PyValue_DUP(item));
     }
+    PyValue owned = PyValue_DUP(item);
     Py_ssize_t len = Py_SIZE(deque) + 1;
     Py_SET_SIZE(deque, len);
     ridx++;
@@ -3108,6 +3108,234 @@ static struct PyMethodDef collections_methods[] = {
     }                                                               \
 } while (0)
 
+extern int (*_PyUnicode_JoinDequeFast)(PyObject *, PyObject *, PyObject **);
+
+static inline void
+deque_join_copy_ascii(unsigned char *dst, const unsigned char *src, Py_ssize_t len)
+{
+    if (len <= 16) {
+        if (len >= 8) {
+            memcpy(dst, src, 8);
+            memcpy(dst + len - 8, src + len - 8, 8);
+        }
+        else if (len >= 4) {
+            memcpy(dst, src, 4);
+            memcpy(dst + len - 4, src + len - 4, 4);
+        }
+        else if (len >= 2) {
+            memcpy(dst, src, 2);
+            dst[len - 1] = src[len - 1];
+        }
+        else if (len == 1) {
+            dst[0] = src[0];
+        }
+        return;
+    }
+    memcpy(dst, src, (size_t)len);
+}
+
+/* Direct 2-pass exact-ASCII join over collections.deque blocks, bypassing
+ * PySequence_Fast's list materialization, dequeiter_next_value, and per-item
+ * INCREF/DECREF. Works across subinterpreters via tp_iter + tp_base identity. */
+static int
+deque_join_ascii_fast(PyObject *separator, PyObject *seq, PyObject **out_res)
+{
+    PyTypeObject *tp = Py_TYPE(seq);
+    if (tp->tp_iter != deque_iter || tp->tp_base != &PyBaseObject_Type) {
+        return 0;
+    }
+    dequeobject *deque = (dequeobject *)seq;
+    int handled = 0;
+    Py_BEGIN_CRITICAL_SECTION(deque);
+    Py_ssize_t seqlen = Py_SIZE(deque);
+    if (seqlen == 0) {
+        *out_res = PyUnicode_New(0, 0);
+        handled = 1;
+        goto done;
+    }
+    if (seqlen == 1) {
+        PyValue v0 = deque->leftblock->data[deque->leftindex];
+        if (PyValue_IsObject(v0)) {
+            PyObject *item0 = PyValue_AsKnownObjectBorrow(v0);
+            if (PyUnicode_CheckExact(item0)) {
+                *out_res = Py_NewRef(item0);
+                handled = 1;
+            }
+        }
+        goto done;
+    }
+
+    const unsigned char *sep_data;
+    Py_ssize_t seplen;
+    if (separator == NULL) {
+        sep_data = (const unsigned char *)" ";
+        seplen = 1;
+    }
+    else {
+        if (Py_UNLIKELY(!PyUnicode_CheckExact(separator) ||
+                        !PyUnicode_IS_COMPACT_ASCII(separator))) {
+            goto done;
+        }
+        seplen = PyUnicode_GET_LENGTH(separator);
+        sep_data = (const unsigned char *)(((const PyASCIIObject *)separator) + 1);
+    }
+
+    /* Pass 1: verify all items are exact compact ASCII str and sum lengths. */
+    Py_ssize_t sz = 0;
+    block *b = deque->leftblock;
+    Py_ssize_t idx = deque->leftindex;
+    Py_ssize_t rem = seqlen;
+    while (rem > 0) {
+        Py_ssize_t chunk = BLOCKLEN - idx;
+        if (chunk > rem) {
+            chunk = rem;
+        }
+        const PyValue *vals = b->data + idx;
+        for (Py_ssize_t i = 0; i < chunk; i++) {
+            if (i + 4 < chunk && PyValue_IsObject(vals[i + 4])) {
+                __builtin_prefetch(PyValue_AsKnownObjectBorrow(vals[i + 4]), 0, 3);
+            }
+            PyValue v = vals[i];
+            if (Py_UNLIKELY(!PyValue_IsObject(v))) {
+                goto done;
+            }
+            PyObject *item = PyValue_AsKnownObjectBorrow(v);
+            if (Py_UNLIKELY(!PyUnicode_CheckExact(item) ||
+                            !PyUnicode_IS_COMPACT_ASCII(item))) {
+                goto done;
+            }
+            Py_ssize_t itemlen = PyUnicode_GET_LENGTH(item);
+            if (Py_UNLIKELY(itemlen > PY_SSIZE_T_MAX - sz)) {
+                goto done;
+            }
+            sz += itemlen;
+        }
+        rem -= chunk;
+        b = b->rightlink;
+        idx = 0;
+    }
+    if (seplen != 0) {
+        Py_ssize_t nseps = seqlen - 1;
+        if (Py_UNLIKELY(seplen > (PY_SSIZE_T_MAX - sz) / nseps)) {
+            goto done;
+        }
+        sz += nseps * seplen;
+    }
+    if (sz == 0) {
+        *out_res = PyUnicode_New(0, 0);
+        handled = 1;
+        goto done;
+    }
+
+    /* Pass 2: allocate output ASCII str and copy directly from deque blocks. */
+    PyObject *res = PyUnicode_New(sz, 127);
+    if (Py_UNLIKELY(res == NULL)) {
+        *out_res = NULL;
+        handled = 1;
+        goto done;
+    }
+    unsigned char *dst = (unsigned char *)(((PyASCIIObject *)res) + 1);
+    b = deque->leftblock;
+    idx = deque->leftindex;
+    rem = seqlen;
+    if (seplen == 0) {
+        while (rem > 0) {
+            Py_ssize_t chunk = BLOCKLEN - idx;
+            if (chunk > rem) {
+                chunk = rem;
+            }
+            const PyValue *vals = b->data + idx;
+            for (Py_ssize_t i = 0; i < chunk; i++) {
+                if (i + 4 < chunk) {
+                    __builtin_prefetch(
+                        _PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                const PyASCIIObject *item =
+                    (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = item->length;
+                if (itemlen != 0) {
+                    deque_join_copy_ascii(
+                        dst, (const unsigned char *)(item + 1), itemlen);
+                    dst += itemlen;
+                }
+            }
+            rem -= chunk;
+            b = b->rightlink;
+            idx = 0;
+        }
+    }
+    else if (seplen == 1) {
+        unsigned char sep_ch = sep_data[0];
+        int first = 1;
+        while (rem > 0) {
+            Py_ssize_t chunk = BLOCKLEN - idx;
+            if (chunk > rem) {
+                chunk = rem;
+            }
+            const PyValue *vals = b->data + idx;
+            for (Py_ssize_t i = 0; i < chunk; i++) {
+                if (i + 4 < chunk) {
+                    __builtin_prefetch(
+                        _PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                if (!first) {
+                    *dst++ = sep_ch;
+                }
+                first = 0;
+                const PyASCIIObject *item =
+                    (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = item->length;
+                if (itemlen != 0) {
+                    deque_join_copy_ascii(
+                        dst, (const unsigned char *)(item + 1), itemlen);
+                    dst += itemlen;
+                }
+            }
+            rem -= chunk;
+            b = b->rightlink;
+            idx = 0;
+        }
+    }
+    else {
+        int first = 1;
+        while (rem > 0) {
+            Py_ssize_t chunk = BLOCKLEN - idx;
+            if (chunk > rem) {
+                chunk = rem;
+            }
+            const PyValue *vals = b->data + idx;
+            for (Py_ssize_t i = 0; i < chunk; i++) {
+                if (i + 4 < chunk) {
+                    __builtin_prefetch(
+                        _PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                if (!first) {
+                    deque_join_copy_ascii(dst, sep_data, seplen);
+                    dst += seplen;
+                }
+                first = 0;
+                const PyASCIIObject *item =
+                    (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = item->length;
+                if (itemlen != 0) {
+                    deque_join_copy_ascii(
+                        dst, (const unsigned char *)(item + 1), itemlen);
+                    dst += itemlen;
+                }
+            }
+            rem -= chunk;
+            b = b->rightlink;
+            idx = 0;
+        }
+    }
+    assert(dst == (unsigned char *)(((PyASCIIObject *)res) + 1) + sz);
+    *out_res = res;
+    handled = 1;
+done:
+    Py_END_CRITICAL_SECTION();
+    return handled;
+}
+
 static int
 collections_exec(PyObject *module) {
     collections_state *state = get_module_state(module);
@@ -3120,6 +3348,8 @@ collections_exec(PyObject *module) {
     if (PyModule_AddType(module, &PyODict_Type) < 0) {
         return -1;
     }
+
+    _PyUnicode_JoinDequeFast = deque_join_ascii_fast;
 
     return 0;
 }

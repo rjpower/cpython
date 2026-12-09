@@ -534,14 +534,26 @@ PyList_Insert(PyObject *op, Py_ssize_t where, PyObject *newitem)
 }
 
 /* The input owner is consumed on both outcomes. */
+static Py_NO_INLINE _Py_COLD_FUNCTION int
+list_append_grow_slow(PyListObject *self, PyValue value)
+{
+    Py_ssize_t n = Py_SIZE(self);
+    if (list_resize(self, n + 1) < 0) {
+        PyValue_CLOSE(value);
+        return -1;
+    }
+    self->ob_item[n] = value;
+    _PyValue_CheckHome(value);
+    return 0;
+}
+
 int
 _PyList_AppendTakeValue(PyListObject *self, PyValue value)
 {
     assert(PyValue_IsLanguageValue(value));
     Py_ssize_t n = Py_SIZE(self);
-    if (self->allocated <= n && list_resize(self, n + 1) < 0) {
-        PyValue_CLOSE(value);
-        return -1;
+    if (Py_UNLIKELY(self->allocated <= n)) {
+        return list_append_grow_slow(self, value);
     }
     self->ob_item[n] = value;
     _PyValue_CheckHome(value);
@@ -1237,9 +1249,17 @@ static PyValue
 list_append_impl(PyListObject *self, PyValueBorrow object)
 /*[clinic end generated code: output=38b34857e87940d4 input=122b0853de54004f]*/
 {
-    if (_PyList_AppendTakeValue(self, PyValue_DUP(object)) < 0) {
-        return PyValue_NULL;
+    PyValue owned = PyValue_DUP(object);
+    Py_ssize_t n = Py_SIZE(self);
+    if (Py_UNLIKELY(self->allocated <= n)) {
+        if (list_append_grow_slow(self, owned) < 0) {
+            return PyValue_NULL;
+        }
+        return PyValue_None;
     }
+    self->ob_item[n] = owned;
+    _PyValue_CheckHome(owned);
+    Py_SET_SIZE(self, n + 1);
     return PyValue_None;
 }
 

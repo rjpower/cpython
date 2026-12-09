@@ -4166,13 +4166,34 @@ object_issubclass(PyThreadState *tstate, PyObject *derived, PyObject *cls)
     }
 
     if (PyTuple_Check(cls)) {
+        Py_ssize_t n = PyTuple_GET_SIZE(cls);
+        Py_ssize_t i = 0;
+        if (PyTuple_CheckExact(cls) && PyType_Check(derived)) {
+            PyTypeObject *derived_tp = (PyTypeObject *)derived;
+            for (; i < n; ++i) {
+                PyValueBorrow tv = PyTuple_GET_VALUE(cls, i);
+                if (!PyValue_IsObject(tv)) {
+                    break;
+                }
+                PyObject *item = PyValue_AsKnownObjectBorrow(tv);
+                if (!PyType_CheckExact(item)) {
+                    break;
+                }
+                if (derived == item ||
+                    _PyType_IsSubtypeFast(derived_tp, (PyTypeObject *)item)) {
+                    return 1;
+                }
+            }
+            if (i == n) {
+                return 0;
+            }
+        }
 
         if (_Py_EnterRecursiveCallTstate(tstate, " in __subclasscheck__")) {
             return -1;
         }
-        Py_ssize_t n = PyTuple_GET_SIZE(cls);
         int r = 0;
-        for (Py_ssize_t i = 0; i < n; ++i) {
+        for (; i < n; ++i) {
             PyObject *item = _PyValue_AsObjectAt(PyTuple_GET_VALUE(cls, i), BOX_SITE_TUPLE);
             if (item == NULL) {
                 Py_CLEAR(item);

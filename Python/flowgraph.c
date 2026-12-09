@@ -4478,8 +4478,6 @@ typedef struct {
     cfg_instr instrs_buf[LOWER_INSTRS_STACK];
     basicblock *blocks_heap;
     cfg_instr *instrs_heap;
-    int nblocks;
-    int total_instrs;
     int nhandlers;
     int saw_nop;
     int saw_to_bool;
@@ -4922,8 +4920,6 @@ decode_code(PyCodeObject *co, cfg_builder *g, lower_arena *arena)
             i->i_target = target;
         }
     }
-    arena->nblocks = nblocks;
-    arena->total_instrs = total_instrs;
     arena->nhandlers = nhandlers;
     arena->saw_nop = saw_nop;
     arena->saw_to_bool = saw_to_bool;
@@ -4942,8 +4938,7 @@ done:
  * with jump targets and exception handlers as block indices. */
 static int
 cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
-              int nblocks_hint, int nops_hint, int nhandlers,
-              _PyRegCfg **result)
+              int nhandlers, _PyRegCfg **result)
 {
     int nblocks = 0;
     int total_ops = 0;
@@ -4952,8 +4947,6 @@ cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
         b->b_predecessors = nblocks++;
         total_ops += b->b_iused;
     }
-    (void)nblocks_hint;
-    (void)nops_hint;
     uint8_t is_handler_buf[128];
     uint8_t *is_handler = NULL;
     if (nhandlers > 0) {
@@ -5108,8 +5101,7 @@ _PyCfg_LowerCode(PyCodeObject *co, _PyRegCfg **result)
     }
     assert(no_redundant_nops(&g));
     if (cfg_to_regcfg(&g, co->co_nlocalsplus, stackdepth,
-                      arena.nblocks, arena.total_instrs, arena.nhandlers,
-                      &cfg) < 0)
+                      arena.nhandlers, &cfg) < 0)
     {
         goto done;
     }

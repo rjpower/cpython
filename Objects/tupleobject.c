@@ -453,7 +453,7 @@ tuple_dealloc(PyObject *self)
     return;
 
 push_exact_fl:
-    if (!_Py_FREELIST_PUSH(tuples[n - 1], op, Py_tuple_MAXFREELIST)) {
+    if (Py_UNLIKELY(!_Py_FREELIST_PUSH(tuples[n - 1], op, Py_tuple_MAXFREELIST))) {
         PyTuple_Type.tp_free((PyObject *)op);
     }
 }

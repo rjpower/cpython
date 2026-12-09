@@ -7,94 +7,13 @@
 #include "pycore_opcode_utils.h"    // IS_BACKWARDS_JUMP_OPCODE
 #include "pycore_opcode_metadata.h" // _PyOpcode_num_popped
 #include "pycore_regcfg.h"          // _PyRegCfg
+#include "regcfg_internal.h"        // _PyRegCfg_OpSlotsInline
 #include "pycore_rop_metadata.h"    // ROP_OP_Call_Generic, ROP_FIRST_HANDLER
 #include "pycore_symtable.h"        // _Py_SourceLocation
 #include "pycore_tuple.h"           // PyTuple_GET_VALUE()
 #include "pycore_value.h"           // Canonical constant representation
 
 #include <stdbool.h>
-
-// The CFG names an arm by its tagged ROP_OP_ number, not its handler id
-#undef ROP_ARM
-#define ROP_ARM(name) ROP_OP_##name
-
-#undef SUCCESS
-#undef ERROR
-#define SUCCESS 0
-#define ERROR -1
-
-#define RETURN_IF_ERROR(X)  \
-    if ((X) < 0) {          \
-        return ERROR;       \
-    }
-
-/* Inline slot extraction for assembler encoding (avoids an external call to
- * _PyRegCfg_OpSlots and a redundant format lookup per op). */
-static inline void
-ir_op_slots(const _PyRegCfg *cfg, const _PyRegOp *op, _PyRegSlots *slots)
-{
-    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
-    const int *in = _PyReg_IN(cfg, op);
-    const int *out = _PyReg_OUT(cfg, op);
-    int nl = cfg->nlocalsplus;
-    int top = nl + op->depth;
-    slots->in[0] = 0;
-    slots->in[1] = 0;
-    slots->in[2] = 0;
-    slots->in[3] = 0;
-    slots->out[1] = 0;
-    if (ROP_CFG_IS_ARM(op->opcode) && op->nout > 1) {
-        slots->out[1] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
-                    : _PyRegCfg_Slot(cfg, out[1]);
-    }
-    if (fmt->flags & _PyStack_WINDOW) {
-        slots->base = op->nread > 0 ? _PyRegCfg_Slot(cfg, in[0]) : op->base;
-        int first = op->nread - fmt->ninputs;
-        for (int k = 0; k < fmt->ninputs && k < 4; k++) {
-            slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
-        }
-        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
-                   : op->dst >= 0 ? op->dst : slots->base + fmt->dst;
-        return;
-    }
-    slots->base = top - op->npop;
-    if (_PyIR_CALL_SHAPED(fmt->operands)) {
-        slots->in[0] = _PyRegCfg_Slot(cfg, in[0]);
-        if (op->flags & _PyReg_DISCARD) {
-            slots->out[0] = IR_NO_DST;
-        }
-        else if (op->dst >= 0) {
-            slots->out[0] = op->dst;
-        }
-        else {
-            slots->out[0] = _PyRegCfg_Slot(cfg, out[0]);
-        }
-        return;
-    }
-    int first = op->nread - fmt->ninputs;
-    for (int k = 0; k < fmt->ninputs && k < 4; k++) {
-        slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
-    }
-    if (fmt->operands == _PyIR_OPERANDS_SPANS) {
-        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
-                      : op->dst >= 0 ? op->dst
-                      : op->nout > 0 ? _PyRegCfg_Slot(cfg, out[0]) : 0;
-        return;
-    }
-    if (op->flags & _PyReg_DISCARD) {
-        slots->out[0] = IR_NO_DST;
-    }
-    else if (op->dst >= 0) {
-        slots->out[0] = op->dst;
-    }
-    else if (fmt->dst == _PyStack_NO_DST) {
-        slots->out[0] = 0;
-    }
-    else {
-        int j = Py_MAX(op->npop + fmt->dst, 0);
-        slots->out[0] = j < op->nout ? _PyRegCfg_Slot(cfg, out[j]) : top + fmt->dst;
-    }
-}
 
 /* The IR assembler lowers the ops of the register CFG (Python/regcfg.c),
  * whose slots compaction has assigned, to the _PyCodeIR of a code object.
@@ -691,7 +610,7 @@ encode_spans(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
     }
     span_elems(cfg, op, counts, elems);
     _PyRegSlots slots;
-    ir_op_slots(cfg, op, &slots);
+    _PyRegCfg_OpSlotsInline(cfg, op, &slots);
     uint32_t fields[4];
     int c = 0, e = 0, fixed_in = 0, ndst = 0;
     for (int f = 0; f < 4; f++) {
@@ -1538,11 +1457,11 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
        int reachable, _PyIRWord *word)
 {
     _PyRegSlots slots;
-    ir_op_slots(cfg, op, &slots);
+    _PyRegCfg_OpSlotsInline(cfg, op, &slots);
     if ((IS_SEND(op) || IS_CLEANUP_THROW(op)) && op->completion) {
         _PyRegOp *comp = &cfg->ops[op->completion - 1];
         _PyRegSlots completed;
-        ir_op_slots(cfg, comp, &completed);
+        _PyRegCfg_OpSlotsInline(cfg, comp, &completed);
         slots.out[0] = completed.out[0];
     }
     int oparg = handler_oparg(cfg, op, fmt);

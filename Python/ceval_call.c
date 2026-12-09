@@ -2,6 +2,11 @@
  * frame clear and pop (declared in ceval_call.h) */
 
 #include "ceval_shared.h"
+#include "ceval_tail.h"
+#include "pycore_descrobject.h"
+#include "pycore_methodobject.h"
+
+extern const _PyInstr *_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
 
 #if defined(__has_attribute) && __has_attribute(no_stack_protector)
 #  define CALL_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
@@ -1675,6 +1680,51 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
         small[0] = receiver;
     }
     CALL_NATIVE_GATHER(head, slots, first, operands - first, small + lead);
+    if (PyValue_IsObject(callable)) {
+        PyObject *cobj = PyValue_AsKnownObjectBorrow(callable);
+        PyTypeObject *ctp = Py_TYPE(cobj);
+        if (ctp == &PyCFunction_Type) {
+            PyMethodDef *ml = ((PyCFunctionObject *)cobj)->m_ml;
+            int flags = ml->ml_flags & (METH_VALUE | METH_VARARGS | METH_FASTCALL |
+                                        METH_NOARGS | METH_O | METH_KEYWORDS | METH_METHOD);
+            if ((flags == (METH_VALUE | METH_O) && nargs == 1) ||
+                (flags == (METH_VALUE | METH_NOARGS) && nargs == 0) ||
+                flags == METH_VALUE ||
+                flags == (METH_VALUE | METH_KEYWORDS))
+            {
+                if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                        tstate, " while calling a Python object"))) {
+                    return PyValue_NULL;
+                }
+                _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))ml->ml_meth;
+                PyValue res = meth(_PyCFunction_GET_SELF_VALUE(cobj), small, nargs, NULL);
+                _Py_LeaveRecursiveCallTstate(tstate);
+                return res;
+            }
+        }
+        else if (ctp == &PyMethodDescr_Type && nargs >= 1) {
+            PyMethodDescrObject *descr = (PyMethodDescrObject *)cobj;
+            if (PyValue_TYPE(small[0]) == descr->d_common.d_type) {
+                PyMethodDef *ml = descr->d_method;
+                int flags = ml->ml_flags & (METH_VALUE | METH_VARARGS | METH_FASTCALL |
+                                            METH_NOARGS | METH_O | METH_KEYWORDS | METH_METHOD);
+                if ((flags == (METH_VALUE | METH_O) && nargs == 2) ||
+                    (flags == (METH_VALUE | METH_NOARGS) && nargs == 1) ||
+                    flags == METH_VALUE ||
+                    flags == (METH_VALUE | METH_KEYWORDS))
+                {
+                    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                            tstate, " while calling a Python object"))) {
+                        return PyValue_NULL;
+                    }
+                    _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))ml->ml_meth;
+                    PyValue res = meth(PyValue_Borrow(small[0]), small + 1, nargs - 1, NULL);
+                    _Py_LeaveRecursiveCallTstate(tstate);
+                    return res;
+                }
+            }
+        }
+    }
     return _PyValue_VectorcallTstate(tstate, callable, small, (size_t)nargs, NULL);
 }
 
@@ -2082,6 +2132,91 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                        nargsf, kwnames);
 }
 
+#if defined(_PY_JIT_SUPPORTED) && !defined(Py_DEBUG)
+static Py_NO_INLINE PyValue
+ir_call_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  _PyInstr *next_instr, _PyIRTailFn entry_fn)
+{
+    return entry_fn(tstate, frame, next_instr, 0);
+}
+
+/* Direct C->JIT entry for _PyEval_VectorValue when the target code has a live
+ * compiled Start.Frame entry at word 0: sets up the activation and entry frame
+ * without bouncing through _PyEval_EvalFrameLoop -> ir_evaluate ->
+ * ir_tail_start_frame (eliminating the rejoin_bits chase). */
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
+eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyIRTailFn entry_fn)
+{
+    _Py_EnsureTstateNotNULL(tstate);
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
+    EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
+    CALL_STAT_INC(pyeval_calls);
+    tstate->interp->ceval.jit_handoffs++;
+
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+    PyObject **outer_floor = borrow->eval_floor;
+    int outer_request = _Py_eval_breaker_bit_is_set(tstate,
+                                                    _PY_BORROW_RELEASE_BIT);
+    PyObject **floor = borrow->top;
+    borrow->eval_floor = floor;
+    int outer_in_call = borrow->in_call;
+    borrow->in_call = 0;
+
+    _PyEvalActivation activation;
+    activation.previous = tstate_impl->eval_activation;
+    activation.source_error_frame = NULL;
+    activation.source_error_handler = (_PyExceptionHandler){0};
+    activation.observer_context = NULL;
+    activation.jit_departing = tstate_impl->jit_departing;
+    tstate_impl->jit_departing = 0;
+#ifdef Py_STATS
+    activation.last_handler = 0;
+#endif
+    tstate_impl->eval_activation = &activation;
+
+    _PyEntryFrame *entry = &activation.entry;
+    entry->stack[0] = PyValue_NULL;
+    entry->frame.f_executable = NULL;
+    entry->frame.f_funcobj = NULL;
+    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
+    entry->frame.instr_ptr = tramp;
+    entry->frame.ir_words = tramp;
+    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
+    entry->frame.flags = 0;
+    entry->frame.return_slot = 1;
+    entry->frame.return_pc = tramp;
+    entry->frame.previous = tstate->current_frame;
+    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+    frame->previous = &entry->frame;
+    frame->depth = entry->frame.depth + 1;
+    tstate->current_frame = frame;
+
+    PyValue result = ir_call_jit_entry(tstate, frame, frame->instr_ptr, entry_fn);
+
+    assert(tstate_impl->eval_activation == &activation);
+    assert(tstate_impl->trace_activation != &activation);
+    tstate_impl->eval_activation = activation.previous;
+    tstate_impl->jit_departing = activation.jit_departing;
+    if (Py_UNLIKELY(activation.previous == NULL &&
+                    (tstate->interp->ceval.jit_dead != NULL ||
+                     (tstate->interp->ceval.trace != NULL &&
+                      tstate->interp->ceval.trace->dead != NULL))))
+    {
+        _PyJit_Reclaim(tstate->interp);
+    }
+    assert(borrow->eval_floor == floor);
+    _PyBorrowScope_Exit(tstate, floor);
+    borrow->eval_floor = outer_floor;
+    borrow->in_call = outer_in_call;
+    if (Py_UNLIKELY(outer_request && outer_floor != NULL && borrow->top != outer_floor)) {
+        _PyBorrow_RequestRelease(tstate);
+    }
+    return result;
+}
+#endif
+
 /* The value vectorcall of a Python function (func_value_vectorcall). */
 Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
 _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
@@ -2125,6 +2260,39 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
             }
         }
     }
+#if defined(_PY_JIT_SUPPORTED) && !defined(Py_DEBUG)
+    if (exec->jit_entries != NULL &&
+        exec->jit_unit != NULL &&
+        _PyJitUnit_CanRejoin(exec->jit_unit, 0) &&
+        exec->observe == NULL &&
+        tstate->interp->eval_frame == NULL &&
+        !((_PyThreadStateImpl *)tstate)->trace_recording &&
+        (code->co_flags & CO_OPTIMIZED) != 0 &&
+        _PyIR_IsStartWord(exec->words[0]))
+    {
+        if ((int)nargs == exec->const_first && (exec->nconst & 1)) {
+            /* PushFrameUncheckedFrom rounded nconst up to a pair for
+             * _PyFrame_CopyConstSlots, whereas JIT Start.Frame stores only
+             * nconst slots; zero the trailing slot so it cannot hold stale
+             * datastack bits on frame retirement. */
+            frame->slots[exec->const_first + exec->nconst] = PyValue_NULL;
+        }
+        _PyFrame_InitPushed(frame, NULL,
+                            PyValue_DUP(PyValue_FromObjectBorrow(function)),
+                            exec);
+        if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(tstate, ""))) {
+            _PyRop_frame_InitImage(frame);
+            _PyEval_FrameClearAndPop(tstate, frame);
+            eval_datastack_assert_restored(tstate, mark);
+            return PyValue_NULL;
+        }
+        EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
+        PyValue result = eval_vector_jit_direct(
+            tstate, frame, (_PyIRTailFn)exec->jit_entries[0]);
+        eval_datastack_assert_restored(tstate, mark);
+        return result;
+    }
+#endif
     if (Py_UNLIKELY(_PyFrame_InitEntry(frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(function)),
                                        function_locals(function), exec) < 0))
     {

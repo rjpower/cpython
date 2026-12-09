@@ -8195,8 +8195,47 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
             PyInterpreterState *interp = _PyInterpreterState_GET();
             PyTypeObject *metatype = Py_TYPE(type);
             int meta_clear = 0;
+            PyValueBorrow meta_plain_val = PyValue_Borrow(PyValue_NULL);
             if (!Py_UNLIKELY(metatype != &PyType_Type)) {
-                meta_clear = !type_name_may_be_pytype_data_descr(interp, name);
+                if (!type_name_may_be_pytype_data_descr(interp, name)) {
+                    meta_clear = 1;
+                }
+                else {
+                    unsigned int meta_ver =
+                        FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
+                    _PyTypeCacheResult meta_hit;
+                    if (meta_ver != 0 &&
+                        _PyTypeCache_L1Lookup(interp, meta_ver, name, &meta_hit))
+                    {
+                        OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
+                        OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
+                        uint8_t meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_hit.inst_kind);
+                        if (meta_dk == _Py_TYPECACHE_DESCR_DATA &&
+                            PyValue_IsObject(meta_hit.value))
+                        {
+                            PyObject *mo = _PyValue_AsKnownObjectBorrowPointer(meta_hit.value);
+                            if (Py_IS_TYPE(mo, &PyGetSetDescr_Type)) {
+                                getter g = ((PyGetSetDescrObject *)mo)->d_getset->get;
+                                if (g == type_name || g == type_get_mro ||
+                                    g == type_qualname || g == type_get_bases ||
+                                    g == type_dict)
+                                {
+                                    return _PyValue_FromObjectResult(g((PyObject *)type, NULL));
+                                }
+                            }
+                        }
+                        else if (PyValue_IsNull(meta_hit.value) ||
+                                 meta_dk == _Py_TYPECACHE_DESCR_NONE ||
+                                 meta_dk == _Py_TYPECACHE_DESCR_FUNC ||
+                                 meta_dk == _Py_TYPECACHE_DESCR_METHOD)
+                        {
+                            meta_clear = 1;
+                            if (meta_dk == _Py_TYPECACHE_DESCR_NONE) {
+                                meta_plain_val = meta_hit.value;
+                            }
+                        }
+                    }
+                }
             }
             else if (!Py_UNLIKELY(metatype == NULL)) {
                 unsigned int meta_ver =
@@ -8214,6 +8253,23 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                         meta_dk == _Py_TYPECACHE_DESCR_METHOD)
                     {
                         meta_clear = 1;
+                        if (meta_dk == _Py_TYPECACHE_DESCR_NONE) {
+                            meta_plain_val = meta_hit.value;
+                        }
+                    }
+                    else if (meta_dk == _Py_TYPECACHE_DESCR_DATA &&
+                             PyValue_IsObject(meta_hit.value))
+                    {
+                        PyObject *mo = _PyValue_AsKnownObjectBorrowPointer(meta_hit.value);
+                        if (Py_IS_TYPE(mo, &PyGetSetDescr_Type)) {
+                            getter g = ((PyGetSetDescrObject *)mo)->d_getset->get;
+                            if (g == type_name || g == type_get_mro ||
+                                g == type_qualname || g == type_get_bases ||
+                                g == type_dict)
+                            {
+                                return _PyValue_FromObjectResult(g((PyObject *)type, NULL));
+                            }
+                        }
                     }
                 }
             }
@@ -8233,8 +8289,8 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                             return PyValue_DUP(attr_val);
                         }
                         if (PyValue_IsObject(attr_val)) {
-                            PyTypeObject *attr_tp = Py_TYPE(
-                                _PyValue_AsKnownObjectBorrowPointer(attr_val));
+                            PyObject *attr_obj = _PyValue_AsKnownObjectBorrowPointer(attr_val);
+                            PyTypeObject *attr_tp = Py_TYPE(attr_obj);
                             if (attr_tp == &PyWrapperDescr_Type ||
                                 attr_tp == &PyMethodDescr_Type ||
                                 attr_tp == &PyFunction_Type ||
@@ -8243,7 +8299,16 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                             {
                                 return PyValue_DUP(attr_val);
                             }
+                            if (attr_tp == &PyStaticMethod_Type) {
+                                PyObject *callable = _PyStaticMethod_GetFunc(attr_obj);
+                                if (callable != NULL) {
+                                    return PyValue_DUP(PyValue_FromObjectBorrow(callable));
+                                }
+                            }
                         }
+                    }
+                    else if (!PyValue_IsNull(meta_plain_val)) {
+                        return PyValue_DUP(meta_plain_val);
                     }
                 }
             }

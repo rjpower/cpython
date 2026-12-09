@@ -853,8 +853,8 @@ PyObject_Repr(PyObject *v)
     return (_PyValue_Repr)(_Py_VALUE_ARG(v));
 }
 
-PyObject *
-(_PyValue_Str)(PyValueBorrow v)
+static Py_NO_INLINE PyObject *
+value_str_slow(PyValueBorrow v)
 {
     PyObject *res;
     if (PyErr_CheckSignals())
@@ -895,6 +895,21 @@ PyObject *
     }
     assert(_PyUnicode_CheckConsistency(res, 1));
     return res;
+}
+
+PyObject *
+(_PyValue_Str)(PyValueBorrow v)
+{
+    if (PyValue_IsObject(v)) {
+        PyObject *o = PyValue_AsKnownObjectBorrow(v);
+        if (Py_IS_TYPE(o, &PyUnicode_Type)) {
+            return Py_NewRef(o);
+        }
+    }
+    else if (PyValue_IsInlineInt(v)) {
+        return _PyLong_ValueRepr(v);
+    }
+    return value_str_slow(v);
 }
 
 PyObject *
@@ -4461,14 +4476,23 @@ _Py_Dealloc(PyObject *op)
 {
 #if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS)
     PyTypeObject *type = Py_TYPE(op);
-    if (!Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
 #if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
-        if ((op->ob_flags & (_Py_OBJ_HAVE_GC | _Py_OBJ_NO_COUNTED_REFS))
+    uint16_t flags = op->ob_flags;
+    destructor dealloc = type->tp_dealloc;
+    if (!Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
+        if ((flags & (_Py_OBJ_HAVE_GC | _Py_OBJ_NO_COUNTED_REFS))
             != _Py_OBJ_HAVE_GC)
+        {
+            dealloc(op);
+            return;
+        }
+        py_dealloc_gc(op, type);
+        return;
+    }
 #else
+    if (!Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
         if (_PyObject_HasNoCountedRefs(op) ||
             !(type->tp_flags & Py_TPFLAGS_HAVE_GC))
-#endif
         {
             type->tp_dealloc(op);
             return;
@@ -4476,6 +4500,7 @@ _Py_Dealloc(PyObject *op)
         py_dealloc_gc(op, type);
         return;
     }
+#endif
 #endif
     // Reftracer set or debug builds.
     py_dealloc(op);

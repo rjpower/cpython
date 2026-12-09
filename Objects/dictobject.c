@@ -707,6 +707,18 @@ commit_embedded_split_add(PyDictValues *values, uint8_t next_shape)
 }
 #endif
 
+#ifdef Py_SHAPES
+static Py_NO_INLINE int
+get_index_from_order_embedded(PyDictObject *mp, Py_ssize_t i)
+{
+    uint8_t order[SHARED_KEYS_MAX_SIZE];
+    int len = reconstruct_embedded_order(mp->ma_keys, mp->ma_values, order);
+    assert(i < len);
+    (void)len;
+    return order[i];
+}
+#endif
+
 static inline int
 get_index_from_order(PyDictObject *mp, Py_ssize_t i)
 {
@@ -714,11 +726,7 @@ get_index_from_order(PyDictObject *mp, Py_ssize_t i)
     assert(i < mp->ma_values->size);
 #ifdef Py_SHAPES
     if (mp->ma_values->embedded) {
-        uint8_t order[SHARED_KEYS_MAX_SIZE];
-        int len = reconstruct_embedded_order(mp->ma_keys, mp->ma_values, order);
-        assert(i < len);
-        (void)len;
-        return order[i];
+        return get_index_from_order_embedded(mp, i);
     }
 #endif
     uint8_t *array = get_insertion_order_array(mp->ma_values);
@@ -1573,18 +1581,15 @@ dict_try_get_fast_borrow_str_slow(PyDictObject *dict, PyDictKeysObject *keys,
 }
 
 static Py_NO_INLINE PyValueBorrow
-dict_try_get_fast_borrow_int(PyDictObject *dict, PyDictKeysObject *keys,
-                             PyValueBorrow key)
+dict_try_get_fast_borrow_int_miss(PyDictKeysObject *keys, PyValueBorrow key,
+                                  Py_hash_t hash, size_t i)
 {
-    if (Py_UNLIKELY(keys->dk_kind != DICT_KEYS_GENERAL || dict->ma_values != NULL)) {
-        return PyValue_Borrow(PyValue_NULL);
-    }
-    Py_hash_t hash = _PyLong_WordHash(PyValue_InlineInt64(key));
     size_t mask = DK_MASK(keys);
     size_t perturb = (size_t)hash;
-    size_t i = (size_t)hash & mask;
     PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
     for (;;) {
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
         Py_ssize_t index = dictkeys_get_index(keys, i);
         if (index >= 0) {
             assert(index < keys->dk_nentries);
@@ -1602,8 +1607,6 @@ dict_try_get_fast_borrow_int(PyDictObject *dict, PyDictKeysObject *keys,
         else if (index == DKIX_EMPTY) {
             return PyValue_Borrow(PyValue_NULL);
         }
-        perturb >>= PERTURB_SHIFT;
-        i = mask & (i * 5 + perturb + 1);
     }
 }
 #endif
@@ -1658,7 +1661,28 @@ _PyDict_TryGetFastBorrow(PyValueBorrow container, PyValueBorrow key)
     }
 
     if (PyValue_IsInlineInt(key)) {
-        return dict_try_get_fast_borrow_int(dict, keys, key);
+        if (Py_UNLIKELY(keys->dk_kind != DICT_KEYS_GENERAL || dict->ma_values != NULL)) {
+            return PyValue_Borrow(PyValue_NULL);
+        }
+        Py_hash_t hash = _PyLong_WordHash(PyValue_InlineInt64(key));
+        size_t i = (size_t)hash & DK_MASK(keys);
+        Py_ssize_t ix = dictkeys_get_index(keys, i);
+        if (ix == DKIX_EMPTY) {
+            return PyValue_Borrow(PyValue_NULL);
+        }
+        if (ix >= 0) {
+            assert(ix < keys->dk_nentries);
+            PyDictKeyEntry *entry = &DK_ENTRIES(keys)[ix];
+            if (_PyValue_IsSameWord(entry->me_key, key)) {
+                PyValue val = entry->me_value;
+                assert(PyValue_IsNull(val) || _PyValue_IsHome(val));
+                return PyValue_Borrow(val);
+            }
+            if (entry->me_hash == hash && !PyValue_IsInlineInt(entry->me_key)) {
+                return PyValue_Borrow(PyValue_NULL);
+            }
+        }
+        return dict_try_get_fast_borrow_int_miss(keys, key, hash, i);
     }
 
     return PyValue_Borrow(PyValue_NULL);
@@ -2518,6 +2542,65 @@ insertdict_general(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
     return status;
 }
 
+static inline Py_ALWAYS_INLINE int
+insertdict_inline_int_key(PyDictObject *mp, PyValue key, Py_hash_t hash,
+                          PyValue value)
+{
+    PyDictKeysObject *keys = mp->ma_keys;
+    if (!PyValue_IsInlineInt(key) || keys->dk_kind != DICT_KEYS_GENERAL
+        || mp->ma_values != NULL
+        || (mp->_ma_watcher_tag & DICT_WATCHER_MASK))
+    {
+        return 0;
+    }
+    PyDictKeyEntry *entries = DK_ENTRIES(keys);
+    const size_t mask = DK_MASK(keys);
+    size_t i = (size_t)hash & mask;
+    Py_ssize_t ix0 = dictkeys_get_index(keys, i);
+    if (ix0 == DKIX_EMPTY) {
+        if (Py_UNLIKELY(keys->dk_usable <= 0)) {
+            return 0;
+        }
+        insert_combined_dict(mp, hash, (Py_ssize_t)i, key, value);
+        return 1;
+    }
+    if (ix0 >= 0 && _PyValue_IsSameWord(entries[ix0].me_key, key)) {
+        replace_value(mp, PyValue_Borrow(key), ix0,
+                      PyValue_Borrow(entries[ix0].me_value), value);
+        return 1;
+    }
+    Py_ssize_t free_slot = -1;
+    for (size_t perturb = (size_t)hash;;) {
+        Py_ssize_t ix = dictkeys_get_index(keys, i);
+        if (ix >= 0) {
+            if (_PyValue_IsSameWord(entries[ix].me_key, key)) {
+                replace_value(mp, PyValue_Borrow(key), ix,
+                              PyValue_Borrow(entries[ix].me_value), value);
+                return 1;
+            }
+            if (entries[ix].me_hash == hash && !PyValue_IsInlineInt(entries[ix].me_key)) {
+                /* May match float/bool/custom __eq__; defer to general path. */
+                return 0;
+            }
+        }
+        else {
+            if (free_slot < 0) {
+                free_slot = (Py_ssize_t)i;
+            }
+            if (ix == DKIX_EMPTY) {
+                break;
+            }
+        }
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
+    }
+    if (Py_UNLIKELY(keys->dk_usable <= 0)) {
+        return 0;
+    }
+    insert_combined_dict(mp, hash, free_slot, key, value);
+    return 1;
+}
+
 static int
 insertdict(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
 {
@@ -2526,6 +2609,9 @@ insertdict(PyDictObject *mp, PyValue key, Py_hash_t hash, PyValue value)
     int fast = insertdict_unicode_key(mp, key, hash, value);
     if (fast != 0) {
         return fast < 0 ? -1 : 0;
+    }
+    if (insertdict_inline_int_key(mp, key, hash, value)) {
+        return 0;
     }
     return insertdict_general(mp, key, hash, value);
 }
@@ -3334,12 +3420,21 @@ setitem_take2_lock_held(PyDictObject *mp, PyValue key, PyValue value)
 {
     assert(PyValue_IsLanguageValue(key) && PyValue_IsLanguageValue(value));
     assert(PyAnyDict_Check(mp));
-    /* An exact str has its hash cached or computed by its own type. */
-    Py_hash_t hash = value_is_exact_unicode(key)
-        ? hash_unicode_key(PyValue_AsKnownObjectBorrow(key))
-        : _PyValue_Hash(key);
-    if (hash == -1) {
-        return setitem_unhashable(mp, key, value);
+    Py_hash_t hash;
+    if (value_is_exact_unicode(key)) {
+        hash = hash_unicode_key(PyValue_AsKnownObjectBorrow(key));
+        if (Py_UNLIKELY(hash == -1)) {
+            return setitem_unhashable(mp, key, value);
+        }
+    }
+    else if (PyValue_IsInlineInt(key)) {
+        hash = _PyLong_WordHash(PyValue_InlineInt64(key));
+    }
+    else {
+        hash = _PyValue_Hash(key);
+        if (hash == -1) {
+            return setitem_unhashable(mp, key, value);
+        }
     }
     return setitem_take2_lock_held_known_hash(mp, key, value, hash);
 }
@@ -3386,6 +3481,43 @@ int
 {
     assert(PyDict_Check(mp));
     assert(PyValue_IsLanguageValue(key) && PyValue_IsLanguageValue(value));
+#ifndef Py_GIL_DISABLED
+    if (!Py_UNLIKELY((mp->_ma_watcher_tag & DICT_WATCHER_MASK) != 0 ||
+                     mp->ma_values != NULL)) {
+        PyDictKeysObject *keys = mp->ma_keys;
+        if (PyValue_IsInlineInt(key)) {
+            if (keys->dk_kind == DICT_KEYS_GENERAL) {
+                Py_hash_t hash = _PyLong_WordHash(PyValue_InlineInt64(key));
+                size_t i = (size_t)hash & DK_MASK(keys);
+                Py_ssize_t ix0 = dictkeys_get_index(keys, i);
+                if (ix0 >= 0) {
+                    PyDictKeyEntry *ep = &DK_ENTRIES(keys)[ix0];
+                    if (_PyValue_IsSameWord(ep->me_key, key)) {
+                        replace_value(mp, key, ix0, PyValue_Borrow(ep->me_value),
+                                      PyValue_DUP(value));
+                        return 0;
+                    }
+                }
+            }
+        }
+        else if (value_is_exact_unicode(key) && DK_IS_UNICODE(keys)) {
+            PyObject *key_obj = PyValue_AsKnownObjectBorrow(key);
+            Py_hash_t hash = unicode_get_hash(key_obj);
+            if (!Py_UNLIKELY(hash == -1)) {
+                size_t i = (size_t)hash & DK_MASK(keys);
+                Py_ssize_t ix0 = dictkeys_get_index(keys, i);
+                if (ix0 >= 0) {
+                    PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(keys)[ix0];
+                    if (ep->me_key == key_obj) {
+                        replace_value(mp, key, ix0, PyValue_Borrow(ep->me_value),
+                                      PyValue_DUP(value));
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
+#endif
     return _PyDict_SetValue_Take2(mp, PyValue_DUP(key), PyValue_DUP(value));
 }
 
@@ -6690,6 +6822,27 @@ static PyMethodDef dictiter_methods[] = {
 
 static bool acquire_iter_result(PyObject *result);
 
+static Py_NO_INLINE _Py_COLD_FUNCTION int
+dictiter_size_changed_err(dictiterobject *di)
+{
+    PyErr_SetString(PyExc_RuntimeError,
+                    "dictionary changed size during iteration");
+    di->di_used = -1;
+    return -1;
+}
+
+static Py_NO_INLINE int
+dictiter_exhausted_cold(dictiterobject *di, PyDictObject *d, int status)
+{
+    if (status < 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "dictionary keys changed during iteration");
+    }
+    di->di_dict = NULL;
+    Py_XDECREF((PyObject *)d);
+    return status;
+}
+
 /* Advance di over d: return 1 with the next entry, 0 at the end (where di
  * releases d) or -1 with an exception set. Each iterator type's slot inlines
  * it with its direction and the entry parts it takes constant. */
@@ -6697,25 +6850,21 @@ static inline Py_ALWAYS_INLINE int
 dictiter_capture(PyDictObject *d, dictiterobject *di, int reverse,
                   PyValue *out_key, PyValue *out_value)
 {
-    int status = 0;
     if (out_key != NULL) {
         *out_key = PyValue_NULL;
     }
     if (out_value != NULL) {
         *out_value = PyValue_NULL;
     }
-    if (di->di_used != d->ma_used) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "dictionary changed size during iteration");
-        di->di_used = -1;
-        return -1;
+    if (Py_UNLIKELY(di->di_used != d->ma_used)) {
+        return dictiter_size_changed_err(di);
     }
     Py_ssize_t i = di->di_pos;
     PyValueBorrow key = PyValue_Borrow(PyValue_NULL);
     PyValueBorrow value = PyValue_Borrow(PyValue_NULL);
-    if (_PyDict_HasSplitTable(d)) {
+    if (Py_UNLIKELY(_PyDict_HasSplitTable(d))) {
         if (i < 0 || i >= d->ma_used) {
-            goto exhausted;
+            return dictiter_exhausted_cold(di, d, 0);
         }
         int index = get_index_from_order(d, i);
         if (out_key != NULL) {
@@ -6725,37 +6874,41 @@ dictiter_capture(PyDictObject *d, dictiterobject *di, int reverse,
         assert(!PyValue_IsNull(value));
     }
     else {
-        Py_ssize_t n = d->ma_keys->dk_nentries;
-        while (i >= 0 && i < n) {
-            if (DK_IS_UNICODE(d->ma_keys)) {
-                PyDictUnicodeEntry *entry = &DK_UNICODE_ENTRIES(d->ma_keys)[i];
-                value = PyValue_Borrow(entry->me_value);
+        PyDictKeysObject *dk = d->ma_keys;
+        Py_ssize_t n = dk->dk_nentries;
+        Py_ssize_t step = reverse ? -1 : 1;
+        if (DK_IS_UNICODE(dk)) {
+            PyDictUnicodeEntry *ep0 = DK_UNICODE_ENTRIES(dk);
+            while (i >= 0 && i < n) {
+                value = PyValue_Borrow(ep0[i].me_value);
                 if (!PyValue_IsNull(value)) {
                     if (out_key != NULL) {
-                        key = _PyValue_PointerBorrow(entry->me_key);
+                        key = _PyValue_PointerBorrow(ep0[i].me_key);
                     }
                     break;
                 }
+                i += step;
             }
-            else {
-                PyDictKeyEntry *entry = &DK_ENTRIES(d->ma_keys)[i];
-                value = PyValue_Borrow(entry->me_value);
+        }
+        else {
+            PyDictKeyEntry *ep0 = DK_ENTRIES(dk);
+            while (i >= 0 && i < n) {
+                value = PyValue_Borrow(ep0[i].me_value);
                 if (!PyValue_IsNull(value)) {
-                    key = PyValue_Borrow(entry->me_key);
+                    if (out_key != NULL) {
+                        key = PyValue_Borrow(ep0[i].me_key);
+                    }
                     break;
                 }
+                i += step;
             }
-            i += reverse ? -1 : 1;
         }
-        if (i < 0 || i >= n) {
-            goto exhausted;
+        if (Py_UNLIKELY(i < 0 || i >= n)) {
+            return dictiter_exhausted_cold(di, d, 0);
         }
     }
-    if (di->len == 0) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "dictionary keys changed during iteration");
-        status = -1;
-        goto exhausted;
+    if (Py_UNLIKELY(di->len == 0)) {
+        return dictiter_exhausted_cold(di, d, -1);
     }
     if (out_key != NULL) {
         *out_key = PyValue_DUP(key);
@@ -6766,10 +6919,6 @@ dictiter_capture(PyDictObject *d, dictiterobject *di, int reverse,
     di->di_pos = i + (reverse ? -1 : 1);
     di->len--;
     return 1;
-exhausted:
-    di->di_dict = NULL;
-    Py_XDECREF((PyObject *)d);
-    return status;
 }
 
 static PyValue

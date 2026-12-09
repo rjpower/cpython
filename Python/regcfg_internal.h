@@ -202,6 +202,13 @@ _PyRegCfg_OpSlotsWithFmt(const _PyRegCfg *cfg, const _PyRegOp *op,
     }
 }
 
+static inline void
+_PyRegCfg_OpSlotsInline(const _PyRegCfg *cfg, const _PyRegOp *op,
+                        _PyRegSlots *slots)
+{
+    _PyRegCfg_OpSlotsWithFmt(cfg, op, _PyRegCfg_FormatOf(op->opcode), slots);
+}
+
 /* Python/regcfg_translate.c */
 int _PyRegCfg_Translate(_PyRegCfg *cfg);
 int _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr);

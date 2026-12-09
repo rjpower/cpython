@@ -28,6 +28,7 @@
 #include "pycore_value_ops.h"     // _PyValue_IterStep()
 #include "pycore_value_slots.h"   // _Py_VALUE_THUNK_ITERNEXT()
 #include "pycore_tuple.h"         // _PyTuple_Recycle()
+#include "pycore_typeobject.h"    // _PyType_IsSubtypeFast()
 #include "pycore_value_api.h"     // _PyValue_FromObjectKnown()
 
 #include "clinic/bltinmodule.c.h"
@@ -3536,6 +3537,26 @@ builtin_issubclass_impl(PyObject *module, PyValueBorrow cls,
 /*[clinic end generated code: output=ae66cc1a219f2dd1 input=a91ce96345a6705d]*/
 {
     int retval;
+
+    if (!Py_UNLIKELY(!PyValue_IsObject(cls) || !PyValue_IsObject(class_or_tuple))) {
+        PyObject *cls_o = PyValue_AsKnownObjectBorrow(cls);
+        PyObject *cot_o = PyValue_AsKnownObjectBorrow(class_or_tuple);
+        if (PyType_CheckExact(cot_o)) {
+            if (cls_o == cot_o) {
+                return PyValue_True;
+            }
+            if (PyType_Check(cls_o)) {
+                return PyValue_FromBool(
+                    _PyType_IsSubtypeFast((PyTypeObject *)cls_o,
+                                          (PyTypeObject *)cot_o));
+            }
+        }
+        retval = PyObject_IsSubclass(cls_o, cot_o);
+        if (retval < 0) {
+            return PyValue_NULL;
+        }
+        return PyValue_FromBool(retval);
+    }
 
     PyObject *cls_o = _PyValue_AsObjectAt(cls, BOX_SITE_PARSER);
     if (cls_o == NULL) {

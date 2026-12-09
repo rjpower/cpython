@@ -505,6 +505,7 @@ iwc_init(InlWordCtx *iwc, MJInlineCtx *ic, uint32_t cw, int eff_h)
     iwc->wlen = plan->wlen[cw];
     iwc->tpl = template_of(eff_h);
     iwc->fb = NULL;
+    iwc->did_close = 0;
     iwc->nrecipes = 0;
     iwc->nitems_old = 0;
     tpl_init_consts(iwc->consts);
@@ -592,7 +593,13 @@ inl_word_needs_vframe_drain(uint16_t eh)
         return 0;
     }
     int fam = _PyRop_Arms[eh - ROP_FIRST_HANDLER].family;
-    return fam == ROP_FAMILY_AttrWrite || fam == ROP_FAMILY_SetItem;
+    return fam == ROP_FAMILY_AttrWrite ||
+           fam == ROP_FAMILY_SetItem ||
+           fam == ROP_FAMILY_DelItem ||
+           fam == ROP_FAMILY_SliceWrite ||
+           fam == ROP_FAMILY_LocalDelete ||
+           fam == ROP_FAMILY_CellStore ||
+           fam == ROP_FAMILY_CellDelete;
 }
 
 static int

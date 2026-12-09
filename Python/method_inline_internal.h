@@ -33,11 +33,20 @@ static_assert(MJ_INLINE_REF_VFRAME < _PyTRACE_RULE_RETRY,
               "MJ_INLINE_REF_VFRAME must not overlap pass sentinels");
 
 typedef enum {
-    MJ_INL_EXACT = 0,
-    MJ_INL_BOUND = 1,
-    MJ_INL_INIT  = 2,
-    MJ_INL_PLAN  = 3,
+    MJ_INL_EXACT    = 0,
+    MJ_INL_BOUND    = 1,
+    MJ_INL_INIT     = 2,
+    MJ_INL_PLAN     = 3,
+    MJ_INL_BINARY   = 4,
+    MJ_INL_PROPERTY = 5,
+    MJ_INL_GETITEM  = 6,
 } MJInlineCallKind;
+
+static inline int
+inl_call_kind_is_noncall(MJInlineCallKind k)
+{
+    return k == MJ_INL_BINARY || k == MJ_INL_PROPERTY || k == MJ_INL_GETITEM;
+}
 
 typedef struct {
     uint32_t w;
@@ -52,7 +61,12 @@ typedef struct {
     const _PyCodeExec *exec;
     PyCodeObject *code;
     uint32_t func_version;
-    uint32_t type_version;      /* Call.Init class tp_version_tag */
+    uint32_t type_version;      /* Call.Init / Binary / Property / GetItem type version */
+    uint32_t rhs_version;       /* Binary/Add.PyMethod rhs tp_version_tag */
+    uint8_t rhs_kind;           /* Binary/Add.PyMethod rhs_kind (0=obj, 1=int, 2=float) */
+    uint8_t bin_op;             /* Binary/Add.PyMethod NB_* op */
+    uint8_t is_add;             /* 1 for Add.PyMethod, 0 for Binary.PyMethod */
+    const void *fb_ptr;         /* Binary/Add.PyMethod or GetAttr.Property feedback entry */
     MJInlineCallKind call_kind;
     uint8_t use_owned;          /* 0=Mode 0 pure/2PC, 1=Mode 1 owned+materialize */
     uint8_t self_present;
@@ -236,7 +250,7 @@ extern int _PyMethodInline_TplBlockIsCleanRaise(const _PyTraceTpl *t,
 extern int _PyMethodInline_AnalyzeCalleeFromParts(
     const _PyIRWord *caller_words, uint32_t call_w, int call_handler,
     uint32_t fver, uint32_t type_ver, const _PyFbCallee *ce,
-    const _PyBindPlan *bp, int depth, int allow_owned,
+    const _PyBindPlan *bp, const void *fb_ptr, int depth, int allow_owned,
     const _PyCodeExec *const *ancestors, MJInlinePlan *plan);
 extern int _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words,
                                          uint32_t call_w, int call_handler,

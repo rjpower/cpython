@@ -912,6 +912,516 @@ class TestDepth2CallInitPea(unittest.TestCase):
             self.assertIn("__init__", frames)
         raise_flag = False
 
+    def test_pea2a_ephemeral_heap_type_lifetime(self):
+        # P0-3 regression: ephemeral heap type with refcnt == 1 at Call.Init
+        # must stay alive across PEA-2A virtual instance lifetime (hot sunk
+        # path AND cold materialization path) and be collected afterwards.
+        out, err = run_dump(
+            """
+            import gc, sys, weakref
+
+            def init_fn(self, x, y):
+                self.x = x
+                self.y = y
+
+            def use_sunk(box, x, y):
+                p = box.pop()(x, y)
+                p.x = p.x + 1
+                return p.x + p.y
+
+            C = type("EphemeralHot", (), {"__init__": init_fn})
+            wr = weakref.ref(C)
+            for i in range(3500):
+                box = [C]
+                assert use_sunk(box, i, i + 1) == 2 * i + 2
+            box = [C]
+            del C
+            gc.collect()
+            # C now has refcnt == 1 inside box[0]; hot sunk path must keep it alive.
+            assert use_sunk(box, 10, 20) == 31
+            gc.collect()
+            assert wr() is None
+
+            seen = []
+
+            class Trigger:
+                def __add__(self, other):
+                    p = sys._getframe(1).f_locals["p"]
+                    seen.append((type(p).__name__, p.x, p.y))
+                    return 100
+
+            def use_mat(box, x, y):
+                p = box.pop()(x, y)
+                p.x = p.x + 1
+                return p.x + p.y
+
+            C2 = type("EphemeralMat", (), {"__init__": init_fn})
+            wr2 = weakref.ref(C2)
+            for i in range(3500):
+                box = [C2]
+                assert use_mat(box, i, i + 1) == 2 * i + 2
+            box = [C2]
+            del C2
+            gc.collect()
+            # Cold guard-miss materialization (Add.Int miss on Trigger) must
+            # allocate a real C2 instance while C2 stays alive via cls_tpl.
+            assert use_mat(box, Trigger(), 11) == 111
+            assert len(seen) == 1 and seen[0][0] == "EphemeralMat" and seen[0][2] == 11
+            seen.clear()
+            gc.collect()
+            assert wr2() is None
+            print("OK")
+            """,
+            dump="summary",
+        )
+        self.assertEqual(out, "OK")
+        lines = err.splitlines()
+        self.assertTrue(
+            any("use_sunk " in l and "pea_tuples=1" in l for l in lines),
+            f"expected PEA-2A on use_sunk:\n{err}",
+        )
+        self.assertTrue(
+            any("use_mat " in l and "pea_tuples=1" in l for l in lines),
+            f"expected PEA-2A on use_mat:\n{err}",
+        )
+
+
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestDunderAndDescriptorInlining(unittest.TestCase):
+
+    def test_binary_and_add_pymethod_inlining_and_pea(self):
+        out, err = run_dump(
+            """
+            class Vec:
+                def __init__(self, x, y, z):
+                    self.x = x
+                    self.y = y
+                    self.z = z
+
+                def mustBeVec(self):
+                    return self
+
+                def dot(self, other):
+                    other.mustBeVec()
+                    return self.x * other.x + self.y * other.y + self.z * other.z
+
+                def scale(self, f):
+                    return Vec(f * self.x, f * self.y, f * self.z)
+
+                def __sub__(self, other):
+                    other.mustBeVec()
+                    return Vec(self.x - other.x, self.y - other.y, self.z - other.z)
+
+                def __add__(self, k):
+                    return self.x + self.y + self.z + k
+
+                def __mul__(self, f):
+                    return self.x * f + self.y * f + self.z * f
+
+            def reflect(v, n):
+                d = n.scale(v.dot(n))
+                return v - d.scale(2.0)
+
+            def add_int_and_mul_float(v, k, f):
+                return (v + k) + (v * f)
+
+            v = Vec(1.0, 2.0, 3.0)
+            n = Vec(0.0, 1.0, 0.0)
+            for _ in range(3500):
+                r = reflect(v, n)
+                assert r.x == 1.0 and r.y == -2.0 and r.z == 3.0
+                assert add_int_and_mul_float(v, 4, 0.5) == 13.0
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertIn("kind=4", err)
+        self.assertIn("Vec.__sub__", err)
+        self.assertIn("Vec.__add__", err)
+        self.assertIn("Vec.__mul__", err)
+
+        out2, err2 = run_dump(
+            """
+            class Vec:
+                def __init__(self, x, y, z):
+                    self.x = x
+                    self.y = y
+                    self.z = z
+
+                def mustBeVec(self):
+                    return self
+
+                def dot(self, other):
+                    other.mustBeVec()
+                    return self.x * other.x + self.y * other.y + self.z * other.z
+
+                def scale(self, f):
+                    return Vec(f * self.x, f * self.y, f * self.z)
+
+                def __sub__(self, other):
+                    other.mustBeVec()
+                    return Vec(self.x - other.x, self.y - other.y, self.z - other.z)
+
+            def reflect(v, n):
+                d = n.scale(v.dot(n))
+                return v - d.scale(2.0)
+
+            v = Vec(1.0, 2.0, 3.0)
+            n = Vec(0.0, 1.0, 0.0)
+            for _ in range(3500):
+                r = reflect(v, n)
+                assert r.x == 1.0 and r.y == -2.0 and r.z == 3.0
+            print("OK")
+            """,
+            dump="summary",
+        )
+        self.assertEqual(out2, "OK")
+        self.assertTrue(
+            any("reflect " in l and "pea_tuples=1" in l for l in err2.splitlines()),
+            f"expected PEA-2A on reflect:\n{err2}",
+        )
+
+    def test_binary_notimplemented_reflection_errors_and_refcounts(self):
+        import traceback
+
+        class Payload:
+            pass
+
+        class LeftPure:
+            def __init__(self, v):
+                self.v = v
+
+            def __add__(self, other):
+                if other is None:
+                    return NotImplemented
+                return self.v + other.v
+
+            def __sub__(self, other):
+                if other is None:
+                    return NotImplemented
+                return self.v - other.v
+
+        class RightReflect:
+            def __init__(self, v):
+                self.v = v
+
+            def __radd__(self, other):
+                return other.v * 100 + self.v
+
+            def __rsub__(self, other):
+                return other.v * 100 - self.v
+
+        class LeftMode1:
+            def __init__(self, v, log):
+                self.v = v
+                self.log = log
+
+            def __sub__(self, other):
+                self.log.append(1)
+                if type(other) is RightReflect or other is None:
+                    return NotImplemented
+                if other.v < 0:
+                    raise ValueError("neg")
+                return self.v - other.v
+
+            def __add__(self, other):
+                self.log.append(1)
+                if type(other) is RightReflect or other is None:
+                    return NotImplemented
+                return self.v + other.v
+
+        def run_pure(a, b):
+            return (a + b) + (a - b)
+
+        def run_mode1_sub(a, b):
+            return a - b
+
+        def run_mode1_add(a, b):
+            return a + b
+
+        def run_temp_sub(log, x, y):
+            return LeftMode1(x, log) - LeftMode1(y, log)
+
+        log = []
+        lp1, lp2 = LeftPure(10), LeftPure(3)
+        lm1, lm2 = LeftMode1(20, log), LeftMode1(5, log)
+        rr = RightReflect(7)
+        p_none = Payload()
+
+        rc_lm1 = sys.getrefcount(lm1)
+        rc_rr = sys.getrefcount(rr)
+
+        for _ in range(3500):
+            self.assertEqual(run_pure(lp1, lp2), 20)
+            self.assertEqual(run_mode1_sub(lm1, lm2), 15)
+            self.assertEqual(run_mode1_add(lm1, lm2), 25)
+            self.assertEqual(run_temp_sub(log, 9, 4), 5)
+
+        # NotImplemented -> reflected __rsub__ / __radd__
+        self.assertEqual(run_mode1_sub(lm1, rr), 1993)
+        self.assertEqual(run_mode1_add(lm1, rr), 2007)
+
+        # Both return NotImplemented -> TypeError (no leak)
+        with self.assertRaises(TypeError):
+            run_mode1_sub(lm1, None)
+        with self.assertRaises(TypeError):
+            run_mode1_add(lm1, None)
+        with self.assertRaises(TypeError):
+            run_pure(lp1, None)
+
+        # Exception inside Mode-1 dunder -> full traceback
+        try:
+            run_mode1_sub(lm1, LeftMode1(-1, log))
+            self.fail("expected ValueError")
+        except ValueError as exc:
+            self.assertEqual(str(exc), "neg")
+            frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+            self.assertIn("run_mode1_sub", frames)
+            self.assertIn("__sub__", frames)
+
+        # Monkey-patch guard miss
+        orig_sub = LeftPure.__sub__
+        try:
+            LeftPure.__sub__ = lambda self, other: 999
+            self.assertEqual(run_pure(lp1, lp2), 13 + 999)
+        finally:
+            LeftPure.__sub__ = orig_sub
+
+        # Guard miss on different type
+        with self.assertRaises(AttributeError):
+            run_mode1_sub(lm1, p_none)
+
+        self.assertEqual(sys.getrefcount(lm1), rc_lm1)
+        self.assertEqual(sys.getrefcount(rr), rc_rr)
+
+    def test_property_and_getitem_inlining(self):
+        import traceback
+
+        out, err = run_dump(
+            """
+            class Box:
+                def __init__(self, x, items):
+                    self._x = x
+                    self._items = items
+
+                @property
+                def val(self):
+                    return self._x
+
+                @property
+                def doubled(self):
+                    return self.val + self.val
+
+                def __getitem__(self, idx):
+                    return self._items[idx]
+
+            def read_props_and_item(b, idx):
+                return b.val + b.doubled + b[idx]
+
+            b = Box(7, [10, 20, 30])
+            for i in range(3500):
+                assert read_props_and_item(b, i % 3) == 21 + (i % 3 + 1) * 10
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertIn("kind=5", err)
+        self.assertIn("kind=6", err)
+
+        # Correctness, guard misses, mutations, exceptions, and refcounts
+        boom = False
+
+        class Container:
+            def __init__(self, x, data, log):
+                self._x = x
+                self._data = data
+                self._log = log
+
+            @property
+            def val(self):
+                return self._x
+
+            @property
+            def logged_val(self):
+                self._log.append(1)
+                if boom:
+                    raise RuntimeError("prop-boom")
+                return self._x + 1
+
+            def __getitem__(self, key):
+                self._log.append(2)
+                return self._data[key]
+
+        class Sub(Container):
+            @property
+            def val(self):
+                return self._x * 10
+
+        def use_all(c, k):
+            return c.val + c.logged_val + c[k]
+
+        log = []
+        c = Container(5, {"a": 100, "b": 200}, log)
+        sub = Sub(5, {"a": 100}, log)
+        k = "a"
+        rc_c = sys.getrefcount(c)
+        rc_k = sys.getrefcount(k)
+
+        for _ in range(3500):
+            self.assertEqual(use_all(c, k), 5 + 6 + 100)
+
+        # Subclass override guard miss
+        self.assertEqual(use_all(sub, "a"), 50 + 6 + 100)
+
+        # KeyError inside inlined __getitem__ -> traceback
+        try:
+            use_all(c, "missing")
+            self.fail("expected KeyError")
+        except KeyError as exc:
+            frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+            self.assertIn("use_all", frames)
+            self.assertIn("__getitem__", frames)
+
+        # Exception inside Mode-1 property -> traceback
+        boom = True
+        try:
+            use_all(c, "a")
+            self.fail("expected RuntimeError")
+        except RuntimeError as exc:
+            self.assertEqual(str(exc), "prop-boom")
+            frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+            self.assertIn("use_all", frames)
+            self.assertIn("logged_val", frames)
+        finally:
+            boom = False
+
+        # Property & __getitem__ monkey-patch guard miss
+        orig_val = Container.val
+        orig_gi = Container.__getitem__
+        try:
+            Container.val = property(lambda self: self._x * 3)
+            Container.__getitem__ = lambda self, key: 777
+            self.assertEqual(use_all(c, "a"), 15 + 6 + 777)
+        finally:
+            Container.val = orig_val
+            Container.__getitem__ = orig_gi
+
+        self.assertEqual(sys.getrefcount(c), rc_c)
+        self.assertEqual(sys.getrefcount(k), rc_k)
+
+    def test_depth1_leaf_loop_inlining_and_materialization(self):
+        import traceback
+
+        out, err = run_dump(
+            """
+            class Node:
+                def __init__(self, v, nxt=None):
+                    self.v = v
+                    self.nxt = nxt
+
+            def walk_tail(head):
+                cur = head
+                total = 0
+                while cur is not None:
+                    total += cur.v
+                    cur = cur.nxt
+                return total
+
+            def mid_walk(head, bias):
+                return walk_tail(head) + bias
+
+            def outer_walk(head):
+                return mid_walk(head, 5)
+
+            h = Node(1, Node(2, Node(3, Node(4))))
+            for _ in range(3500):
+                assert outer_walk(h) == 15
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertTrue(
+            any("outer_walk " in l and "-> mid_walk" in l and "depth=2" in l
+                for l in err.splitlines()),
+            f"expected depth-2 leaf-loop inlining in outer_walk:\n{err}",
+        )
+
+        # Materialization on exception inside depth-1 leaf loop -> 3-frame traceback
+        class Node:
+            def __init__(self, v, nxt=None):
+                self.v = v
+                self.nxt = nxt
+
+        def walk_tail(head):
+            cur = head
+            total = 0
+            while cur is not None:
+                total += cur.v
+                cur = cur.nxt
+            return total
+
+        def mid_walk(head, bias):
+            return walk_tail(head) + bias
+
+        def outer_walk(head):
+            return mid_walk(head, 5)
+
+        good = Node(1, Node(2, Node(3)))
+        for _ in range(3500):
+            self.assertEqual(outer_walk(good), 11)
+
+        bad = Node(1, Node("not-an-int", Node(3)))
+        try:
+            outer_walk(bad)
+            self.fail("expected TypeError")
+        except TypeError as exc:
+            frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+            self.assertIn("outer_walk", frames)
+            self.assertIn("mid_walk", frames)
+            self.assertIn("walk_tail", frames)
+
+    def test_pea2a_alias_cold_materialization_and_refcounts(self):
+        class Payload:
+            pass
+
+        class Vec2:
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+            def sum_with(self, other):
+                return self.x + other.x + self.y + other.y
+
+            def __sub__(self, other):
+                return Vec2(self.x - other.x, self.y - other.y)
+
+        class Trigger:
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+        def compute(a, b, c):
+            r = a - b
+            s = r.sum_with(c)
+            r = None
+            return s
+
+        a, b, c = Vec2(10, 20), Vec2(3, 5), Vec2(1, 2)
+        rc_a = sys.getrefcount(a)
+        rc_b = sys.getrefcount(b)
+        rc_c = sys.getrefcount(c)
+        for _ in range(3500):
+            self.assertEqual(compute(a, b, c), 25)
+
+        # Guard-miss inside inlined r.sum_with(c) while alias of r is live
+        self.assertEqual(compute(a, b, Trigger(100, 200)), 322)
+        self.assertEqual(sys.getrefcount(a), rc_a)
+        self.assertEqual(sys.getrefcount(b), rc_b)
+        self.assertEqual(sys.getrefcount(c), rc_c)
+
 
 if __name__ == "__main__":
     unittest.main()

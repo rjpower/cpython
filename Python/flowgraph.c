@@ -769,17 +769,27 @@ copy_except_stack(struct _PyCfgExceptStack *stack) {
 }
 
 static basicblock**
-make_cfg_traversal_stack(basicblock *entryblock) {
+make_cfg_traversal_stack_buf(basicblock *entryblock, basicblock **buf,
+                             int buf_cap)
+{
     int nblocks = 0;
     for (basicblock *b = entryblock; b != NULL; b = b->b_next) {
         b->b_visited = 0;
         nblocks++;
+    }
+    if (nblocks <= buf_cap) {
+        return buf;
     }
     basicblock **stack = (basicblock **)PyMem_Malloc(sizeof(basicblock *) * nblocks);
     if (!stack) {
         PyErr_NoMemory();
     }
     return stack;
+}
+
+static basicblock**
+make_cfg_traversal_stack(basicblock *entryblock) {
+    return make_cfg_traversal_stack_buf(entryblock, NULL, 0);
 }
 
 /* Compute the stack effects of opcode with argument oparg.
@@ -851,7 +861,8 @@ calculate_stackdepth(cfg_builder *g)
     for (basicblock *b = entryblock; b != NULL; b = b->b_next) {
         b->b_startdepth = INT_MIN;
     }
-    basicblock **stack = make_cfg_traversal_stack(entryblock);
+    basicblock *stack_buf[128];
+    basicblock **stack = make_cfg_traversal_stack_buf(entryblock, stack_buf, 128);
     if (!stack) {
         return ERROR;
     }
@@ -923,7 +934,9 @@ calculate_stackdepth(cfg_builder *g)
     }
     stackdepth = maxdepth;
 error:
-    PyMem_Free(stack);
+    if (stack != stack_buf) {
+        PyMem_Free(stack);
+    }
     return stackdepth;
 }
 
@@ -2850,9 +2863,10 @@ remove_redundant_nops_and_jumps(cfg_builder *g)
  * before a conditional jump goes, and a UNARY_NOT before it inverts it.
  * This runs after the peepholes, which fold TO_BOOL into the instruction
  * that produces its value where they can. */
-static void
+static int
 fold_truth_tests(basicblock *entryblock)
 {
+    int inserted_nop = 0;
     for (basicblock *b = entryblock; b != NULL; b = b->b_next) {
         cfg_instr *jump = basicblock_last_instr(b);
         if (jump == NULL ||
@@ -2870,6 +2884,7 @@ fold_truth_tests(basicblock *entryblock)
                 break;
             }
             INSTR_SET_OP0(inst, NOP);
+            inserted_nop = 1;
         }
     }
     // UNARY_NOT tests the truth of any value, as the jumps do
@@ -2879,9 +2894,11 @@ fold_truth_tests(basicblock *entryblock)
                 && b->b_instr[i + 1].i_opcode == UNARY_NOT)
             {
                 INSTR_SET_OP0(&b->b_instr[i], NOP);
+                inserted_nop = 1;
             }
         }
     }
+    return inserted_nop;
 }
 
 /* Perform optimizations on a control flow graph.
@@ -2980,6 +2997,7 @@ typedef struct {
     ref *refs;
     Py_ssize_t size;
     Py_ssize_t capacity;
+    ref *inline_buf;
 } ref_stack;
 
 static int
@@ -2987,7 +3005,16 @@ ref_stack_push(ref_stack *stack, ref r)
 {
     if (stack->size == stack->capacity) {
         Py_ssize_t new_cap = Py_MAX(32, stack->capacity * 2);
-        ref *refs = PyMem_Realloc(stack->refs, sizeof(*stack->refs) * new_cap);
+        ref *refs;
+        if (stack->inline_buf != NULL && stack->refs == stack->inline_buf) {
+            refs = PyMem_Malloc(sizeof(*stack->refs) * new_cap);
+            if (refs != NULL && stack->size > 0) {
+                memcpy(refs, stack->refs, sizeof(*stack->refs) * stack->size);
+            }
+        }
+        else {
+            refs = PyMem_Realloc(stack->refs, sizeof(*stack->refs) * new_cap);
+        }
         if (refs == NULL) {
             PyErr_NoMemory();
             return -1;
@@ -3035,7 +3062,7 @@ ref_stack_clear(ref_stack *stack)
 static void
 ref_stack_fini(ref_stack *stack)
 {
-    if (stack->refs != NULL) {
+    if (stack->refs != NULL && stack->refs != stack->inline_buf) {
         PyMem_Free(stack->refs);
     }
     stack->refs = NULL;
@@ -3125,19 +3152,25 @@ static int
 optimize_load_fast(cfg_builder *g)
 {
     int status;
-    ref_stack refs = {0};
+    ref refs_buf[64];
+    ref_stack refs = {
+        .refs = refs_buf, .size = 0, .capacity = 64, .inline_buf = refs_buf,
+    };
     int max_instrs = 0;
     basicblock *entryblock = g->g_entryblock;
     for (basicblock *b = entryblock; b != NULL; b = b->b_next) {
         max_instrs = Py_MAX(max_instrs, b->b_iused);
     }
-    size_t instr_flags_size = max_instrs * sizeof(uint8_t);
-    uint8_t *instr_flags = PyMem_Malloc(instr_flags_size);
+    uint8_t instr_flags_buf[256];
+    uint8_t *instr_flags = max_instrs <= 256
+        ? instr_flags_buf
+        : PyMem_Malloc((size_t)max_instrs * sizeof(uint8_t));
     if (instr_flags == NULL) {
         PyErr_NoMemory();
         return ERROR;
     }
-    basicblock **blocks = make_cfg_traversal_stack(entryblock);
+    basicblock *blocks_buf[128];
+    basicblock **blocks = make_cfg_traversal_stack_buf(entryblock, blocks_buf, 128);
     if (blocks == NULL) {
         status = ERROR;
         goto done;
@@ -3407,8 +3440,12 @@ optimize_load_fast(cfg_builder *g)
 
 done:
     ref_stack_fini(&refs);
-    PyMem_Free(instr_flags);
-    PyMem_Free(blocks);
+    if (instr_flags != instr_flags_buf) {
+        PyMem_Free(instr_flags);
+    }
+    if (blocks != blocks_buf) {
+        PyMem_Free(blocks);
+    }
     return status;
 }
 
@@ -4429,25 +4466,38 @@ lowering_error(PyCodeObject *co, const char *what)
     return ERROR;
 }
 
+enum {
+    LOWER_UNITS_STACK = 128,
+    LOWER_BLOCKS_STACK = 32,
+    LOWER_INSTRS_STACK = 160,
+    LOWER_HANDLERS_STACK = 32,
+};
+
+typedef struct {
+    basicblock blocks_buf[LOWER_BLOCKS_STACK];
+    cfg_instr instrs_buf[LOWER_INSTRS_STACK];
+    basicblock *blocks_heap;
+    cfg_instr *instrs_heap;
+    int nblocks;
+    int total_instrs;
+    int nhandlers;
+    int saw_nop;
+    int saw_to_bool;
+    int saw_unary_not;
+    int saw_load_fast;
+} lower_arena;
+
 /* The instructions of co, decoded, in order of unit */
 static int
-decode_instructions(PyCodeObject *co, decoded_instr **instrs, int *ninstrs,
-                    int **instr_of_unit)
+decode_instructions(PyCodeObject *co, decoded_instr *array, int *index,
+                    int *ninstrs)
 {
     int units = (int)Py_SIZE(co);
     const _Py_CODEUNIT *code = _PyCode_CODE(co);
-    decoded_instr *array = PyMem_Calloc(Py_MAX(units, 1), sizeof(decoded_instr));
-    int *index = PyMem_Malloc(Py_MAX(units, 1) * sizeof(int));
-    if (array == NULL || index == NULL) {
-        PyMem_Free(array);
-        PyMem_Free(index);
-        PyErr_NoMemory();
-        return ERROR;
+    if (units > 0) {
+        memset(index, 0xFF, (size_t)units * sizeof(int));
     }
     int n = 0;
-    for (int i = 0; i < units; i++) {
-        index[i] = -1;
-    }
     int i = 0;
     while (i < units) {
         int oparg = 0;
@@ -4457,7 +4507,7 @@ decode_instructions(PyCodeObject *co, decoded_instr **instrs, int *ninstrs,
             i++;
         }
         if (i >= units) {
-            goto malformed;
+            return lowering_error(co, "an instruction does not decode");
         }
         int opcode = code[i].op.code;
         oparg |= code[i].op.arg;
@@ -4467,14 +4517,12 @@ decode_instructions(PyCodeObject *co, decoded_instr **instrs, int *ninstrs,
             _PyOpcode_Deopt[opcode] != opcode ||
             opcode >= MIN_INSTRUMENTED_OPCODE)
         {
-            PyMem_Free(array);
-            PyMem_Free(index);
             PyErr_Format(PyExc_SystemError, "unknown opcode %d", opcode);
             return ERROR;
         }
         int next = i + 1 + _PyOpcode_Caches[opcode];
         if (next > units) {
-            goto malformed;
+            return lowering_error(co, "an instruction does not decode");
         }
         decoded_instr *d = &array[n];
         d->opcode = opcode;
@@ -4488,14 +4536,8 @@ decode_instructions(PyCodeObject *co, decoded_instr **instrs, int *ninstrs,
         index[start] = n++;
         i = next;
     }
-    *instrs = array;
     *ninstrs = n;
-    *instr_of_unit = index;
     return SUCCESS;
-malformed:
-    PyMem_Free(array);
-    PyMem_Free(index);
-    return lowering_error(co, "an instruction does not decode");
 }
 
 /* The unit that the jump d goes to, as the assembler computed its oparg
@@ -4551,16 +4593,24 @@ decode_locations(PyCodeObject *co, decoded_instr *instrs, int ninstrs)
  * list the handlers */
 static int
 decode_exceptions(PyCodeObject *co, decoded_instr *instrs, int ninstrs,
-                  const int *instr_of_unit, handler_info **handlers,
+                  const int *instr_of_unit, handler_info *handlers_buf,
+                  int handlers_buf_cap, handler_info **handlers,
                   int *nhandlers)
 {
+    Py_ssize_t tbl_size = PyBytes_GET_SIZE(co->co_exceptiontable);
+    if (tbl_size == 0) {
+        *handlers = handlers_buf;
+        *nhandlers = 0;
+        return SUCCESS;
+    }
     const unsigned char *cursor =
         (const unsigned char *)PyBytes_AS_STRING(co->co_exceptiontable);
-    const unsigned char *end = cursor + PyBytes_GET_SIZE(co->co_exceptiontable);
+    const unsigned char *end = cursor + tbl_size;
     int units = (int)Py_SIZE(co);
     int nentries = 0;
-    handler_info *list = PyMem_Calloc(
-        Py_MAX(PyBytes_GET_SIZE(co->co_exceptiontable), 1), sizeof(handler_info));
+    handler_info *list = tbl_size <= handlers_buf_cap
+        ? handlers_buf
+        : PyMem_Malloc((size_t)tbl_size * sizeof(handler_info));
     if (list == NULL) {
         PyErr_NoMemory();
         return ERROR;
@@ -4573,7 +4623,9 @@ decode_exceptions(PyCodeObject *co, decoded_instr *instrs, int ninstrs,
             entry.end > units || entry.target >= units ||
             instr_of_unit[entry.target] < 0)
         {
-            PyMem_Free(list);
+            if (list != handlers_buf) {
+                PyMem_Free(list);
+            }
             return lowering_error(co, "the exception table does not decode");
         }
         // The fields hold the depth and the lasti flag
@@ -4640,31 +4692,51 @@ same_span(location a, location b)
 }
 
 static int
-decode_code(PyCodeObject *co, cfg_builder *g)
+decode_code(PyCodeObject *co, cfg_builder *g, lower_arena *arena)
 {
-    decoded_instr *instrs = NULL;
-    int *instr_of_unit = NULL;
-    handler_info *handlers = NULL;
-    basicblock **block_of_unit = NULL;
-    uint8_t *leader = NULL;
-    int ninstrs, nhandlers = 0;
-    int res = ERROR;
+    decoded_instr instrs_buf[LOWER_UNITS_STACK];
+    int instr_of_unit_buf[LOWER_UNITS_STACK];
+    uint8_t leader_buf[LOWER_UNITS_STACK];
+    basicblock *block_of_unit_buf[LOWER_UNITS_STACK];
+    handler_info handlers_buf[LOWER_HANDLERS_STACK];
+
     int units = (int)Py_SIZE(co);
-    RETURN_IF_ERROR(decode_instructions(co, &instrs, &ninstrs, &instr_of_unit));
-    if (decode_locations(co, instrs, ninstrs) < 0 ||
-        decode_exceptions(co, instrs, ninstrs, instr_of_unit, &handlers,
-                          &nhandlers) < 0)
+    int nslots_u = Py_MAX(units, 1);
+    decoded_instr *instrs = instrs_buf;
+    int *instr_of_unit = instr_of_unit_buf;
+    uint8_t *leader = leader_buf;
+    basicblock **block_of_unit = block_of_unit_buf;
+    char *unit_slab = NULL;
+    if (nslots_u > LOWER_UNITS_STACK) {
+        size_t sz_instrs = (size_t)nslots_u * sizeof(decoded_instr);
+        size_t sz_bou = (size_t)nslots_u * sizeof(basicblock *);
+        size_t sz_iou = (size_t)nslots_u * sizeof(int);
+        size_t sz_ldr = (size_t)nslots_u;
+        unit_slab = PyMem_Malloc(sz_instrs + sz_bou + sz_iou + sz_ldr);
+        if (unit_slab == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        instrs = (decoded_instr *)unit_slab;
+        block_of_unit = (basicblock **)(unit_slab + sz_instrs);
+        instr_of_unit = (int *)(unit_slab + sz_instrs + sz_bou);
+        leader = (uint8_t *)(unit_slab + sz_instrs + sz_bou + sz_iou);
+    }
+
+    handler_info *handlers = handlers_buf;
+    int ninstrs = 0, nhandlers = 0;
+    int res = ERROR;
+    if (decode_instructions(co, instrs, instr_of_unit, &ninstrs) < 0 ||
+        decode_locations(co, instrs, ninstrs) < 0 ||
+        decode_exceptions(co, instrs, ninstrs, instr_of_unit,
+                          handlers_buf, LOWER_HANDLERS_STACK,
+                          &handlers, &nhandlers) < 0)
     {
         goto done;
     }
     // The leaders: the entry, the targets and the instruction after each
     // terminator, which follows its NOT_TAKEN
-    leader = PyMem_Calloc(Py_MAX(units, 1), 1);
-    block_of_unit = PyMem_Calloc(Py_MAX(units, 1), sizeof(basicblock *));
-    if (leader == NULL || block_of_unit == NULL) {
-        PyErr_NoMemory();
-        goto done;
-    }
+    memset(leader, 0, (size_t)nslots_u);
     leader[0] = 1;
     for (int k = 0; k < ninstrs; k++) {
         decoded_instr *d = &instrs[k];
@@ -4696,31 +4768,102 @@ decode_code(PyCodeObject *co, cfg_builder *g)
     for (int h = 0; h < nhandlers; h++) {
         leader[handlers[h].unit] = 1;
     }
-    // The blocks, in order
-    basicblock *current = g->g_entryblock;
-    block_of_unit[0] = current;
+
+    // Count exact block count and allocate blocks in one contiguous array
+    int nblocks = 1;
     for (int k = 0; k < ninstrs; k++) {
         int unit = instrs[k].start;
         if (leader[unit] && unit != 0) {
-            basicblock *b = cfg_builder_new_block(g);
-            if (b == NULL) {
-                goto done;
-            }
-            current->b_next = b;
-            current = b;
+            nblocks++;
+        }
+    }
+    basicblock *blocks;
+    if (nblocks <= LOWER_BLOCKS_STACK) {
+        blocks = arena->blocks_buf;
+    }
+    else {
+        blocks = PyMem_Malloc((size_t)nblocks * sizeof(basicblock));
+        if (blocks == NULL) {
+            PyErr_NoMemory();
+            goto done;
+        }
+        arena->blocks_heap = blocks;
+    }
+    memset(blocks, 0, (size_t)nblocks * sizeof(basicblock));
+    for (int b = 0; b < nblocks; b++) {
+        blocks[b].b_label = NO_LABEL;
+        blocks[b].b_handler_depth = -1;
+        blocks[b].b_list = b > 0 ? &blocks[b - 1] : NULL;
+        blocks[b].b_next = b + 1 < nblocks ? &blocks[b + 1] : NULL;
+    }
+    g->g_entryblock = &blocks[0];
+    g->g_curblock = &blocks[nblocks - 1];
+    g->g_block_list = &blocks[nblocks - 1];
+    g->g_current_label = NO_LABEL;
+
+    // Map units to blocks and count exact instructions per block
+    int is_generator = (co->co_flags &
+                        (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
+    int in_generator_prefix = is_generator;
+    int total_instrs = 0;
+    basicblock *current = &blocks[0];
+    block_of_unit[0] = current;
+    for (int k = 0; k < ninstrs; k++) {
+        decoded_instr *d = &instrs[k];
+        int unit = d->start;
+        if (leader[unit] && unit != 0) {
+            current++;
         }
         block_of_unit[unit] = current;
+        if (d->opcode == NOT_TAKEN) {
+            continue;
+        }
+        if (in_generator_prefix) {
+            if (d->opcode == MAKE_CELL || d->opcode == COPY_FREE_VARS) {
+                continue;
+            }
+            in_generator_prefix = 0;
+        }
+        int n = (d->opcode == LOAD_FAST_LOAD_FAST ||
+                 d->opcode == LOAD_FAST_BORROW_LOAD_FAST_BORROW ||
+                 d->opcode == STORE_FAST_LOAD_FAST ||
+                 d->opcode == STORE_FAST_STORE_FAST) ? 2 : 1;
+        current->b_ialloc += n;
+        total_instrs += n;
     }
     for (int h = 0; h < nhandlers; h++) {
         basicblock *b = block_of_unit[handlers[h].unit];
         b->b_handler_depth = handlers[h].depth + 1 + handlers[h].lasti;
         b->b_preserve_lasti = handlers[h].lasti;
     }
-    // The instructions
-    int is_generator = (co->co_flags &
-                        (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
-    int in_generator_prefix = is_generator;
+
+    // Allocate all cfg_instr entries in one contiguous array (stack or 1 heap slab)
+    cfg_instr *instr_pool = NULL;
+    if (total_instrs > 0) {
+        if (total_instrs <= LOWER_INSTRS_STACK) {
+            instr_pool = arena->instrs_buf;
+        }
+        else {
+            instr_pool = PyMem_Malloc((size_t)total_instrs * sizeof(cfg_instr));
+            if (instr_pool == NULL) {
+                PyErr_NoMemory();
+                goto done;
+            }
+            arena->instrs_heap = instr_pool;
+        }
+        int offset = 0;
+        for (int b = 0; b < nblocks; b++) {
+            if (blocks[b].b_ialloc > 0) {
+                blocks[b].b_instr = instr_pool + offset;
+                offset += blocks[b].b_ialloc;
+            }
+        }
+    }
+
+    // Populate instructions and track pass-skip flags
+    in_generator_prefix = is_generator;
     int after_return_generator = 0;
+    int saw_nop = 0, saw_to_bool = 0, saw_unary_not = 0, saw_load_fast = 0;
     for (int k = 0; k < ninstrs; k++) {
         decoded_instr *d = &instrs[k];
         basicblock *b = block_of_unit[d->start];
@@ -4735,6 +4878,8 @@ decode_code(PyCodeObject *co, cfg_builder *g)
         }
         int opcodes[2], opargs[2];
         int n = split_instruction(d, opcodes, opargs);
+        basicblock *except = d->handler >= 0 ? block_of_unit[d->handler] : NULL;
+        basicblock *target = d->target >= 0 ? block_of_unit[d->target] : NULL;
         for (int j = 0; j < n; j++) {
             int opcode = opcodes[j];
             int oparg = opargs[j];
@@ -4750,12 +4895,20 @@ decode_code(PyCodeObject *co, cfg_builder *g)
             else if (opcode == JUMP_BACKWARD_NO_INTERRUPT) {
                 opcode = JUMP_NO_INTERRUPT;
             }
-            basicblock *except = d->handler >= 0
-                ? block_of_unit[d->handler] : NULL;
-            int off = basicblock_next_instr(b);
-            if (off < 0) {
-                goto done;
+            else if (opcode == NOP) {
+                saw_nop = 1;
             }
+            else if (opcode == TO_BOOL) {
+                saw_to_bool = 1;
+            }
+            else if (opcode == UNARY_NOT) {
+                saw_unary_not = 1;
+            }
+            else if (opcode == LOAD_FAST) {
+                saw_load_fast = 1;
+            }
+            int off = b->b_iused++;
+            assert(off < b->b_ialloc);
             cfg_instr *i = &b->b_instr[off];
             i->i_opcode = opcode;
             i->i_oparg = oparg;
@@ -4766,16 +4919,22 @@ decode_code(PyCodeObject *co, cfg_builder *g)
                           !(off > 0 && same_span(b->b_instr[off - 1].i_loc, loc));
             i->i_srcoff = d->unit;
             i->i_except = except;
-            i->i_target = d->target >= 0 ? block_of_unit[d->target] : NULL;
+            i->i_target = target;
         }
     }
+    arena->nblocks = nblocks;
+    arena->total_instrs = total_instrs;
+    arena->nhandlers = nhandlers;
+    arena->saw_nop = saw_nop;
+    arena->saw_to_bool = saw_to_bool;
+    arena->saw_unary_not = saw_unary_not;
+    arena->saw_load_fast = saw_load_fast;
     res = SUCCESS;
 done:
-    PyMem_Free(leader);
-    PyMem_Free(instrs);
-    PyMem_Free(instr_of_unit);
-    PyMem_Free(handlers);
-    PyMem_Free(block_of_unit);
+    if (handlers != handlers_buf) {
+        PyMem_Free(handlers);
+    }
+    PyMem_Free(unit_slab);
     return res;
 }
 
@@ -4783,43 +4942,83 @@ done:
  * with jump targets and exception handlers as block indices. */
 static int
 cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
+              int nblocks_hint, int nops_hint, int nhandlers,
               _PyRegCfg **result)
 {
     int nblocks = 0;
+    int total_ops = 0;
     for (basicblock *b = g->g_entryblock; b != NULL; b = b->b_next) {
         // b_predecessors is not needed any more: it numbers the blocks
         b->b_predecessors = nblocks++;
+        total_ops += b->b_iused;
     }
-    uint8_t *is_handler = PyMem_Calloc(Py_MAX(nblocks, 1), 1);
-    if (is_handler == NULL) {
-        PyErr_NoMemory();
-        return ERROR;
-    }
-    for (basicblock *b = g->g_entryblock; b != NULL; b = b->b_next) {
-        for (int i = 0; i < b->b_iused; i++) {
-            basicblock *h = b->b_instr[i].i_except;
-            if (h != NULL) {
-                is_handler[h->b_predecessors] = 1;
+    (void)nblocks_hint;
+    (void)nops_hint;
+    uint8_t is_handler_buf[128];
+    uint8_t *is_handler = NULL;
+    if (nhandlers > 0) {
+        if (nblocks <= 128) {
+            is_handler = is_handler_buf;
+            memset(is_handler, 0, (size_t)nblocks);
+        }
+        else {
+            is_handler = PyMem_Calloc(Py_MAX(nblocks, 1), 1);
+            if (is_handler == NULL) {
+                PyErr_NoMemory();
+                return ERROR;
+            }
+        }
+        for (basicblock *b = g->g_entryblock; b != NULL; b = b->b_next) {
+            for (int i = 0; i < b->b_iused; i++) {
+                basicblock *h = b->b_instr[i].i_except;
+                if (h != NULL) {
+                    is_handler[h->b_predecessors] = 1;
+                }
             }
         }
     }
     _PyRegCfg *cfg = _PyRegCfg_New(nlocalsplus, maxdepth);
     if (cfg == NULL) {
-        PyMem_Free(is_handler);
+        if (is_handler != NULL && is_handler != is_handler_buf) {
+            PyMem_Free(is_handler);
+        }
         return ERROR;
     }
-    for (basicblock *b = g->g_entryblock; b != NULL; b = b->b_next) {
-        int handler_depth = is_handler[b->b_predecessors] ? b->b_startdepth : -1;
-        if (_PyRegCfg_AddBlock(cfg, handler_depth, b->b_preserve_lasti,
-                               b->b_startdepth) < 0)
-        {
+    if (nblocks > 0) {
+        cfg->blocks = PyMem_Malloc((size_t)nblocks * sizeof(_PyRegBlock));
+        if (cfg->blocks == NULL) {
+            PyErr_NoMemory();
             goto error;
         }
+        cfg->ablocks = nblocks;
+    }
+    if (total_ops > 0) {
+        cfg->ops = PyMem_Calloc((size_t)total_ops, sizeof(_PyRegOp));
+        if (cfg->ops == NULL) {
+            PyErr_NoMemory();
+            goto error;
+        }
+        cfg->aops = total_ops;
+    }
+    for (basicblock *b = g->g_entryblock; b != NULL; b = b->b_next) {
+        int self = cfg->nblocks++;
+        int handler_depth = (is_handler != NULL && is_handler[b->b_predecessors])
+            ? b->b_startdepth : -1;
+        _PyRegBlock *rb = &cfg->blocks[self];
+        *rb = (_PyRegBlock){
+            .start = cfg->nops,
+            .end = cfg->nops,
+            .startdepth = handler_depth,
+            .word = b->b_startdepth,
+            .is_handler = handler_depth >= 0,
+            .preserve_lasti = b->b_preserve_lasti != 0,
+        };
         for (int i = 0; i < b->b_iused; i++) {
             cfg_instr *instr = &b->b_instr[i];
-            int target = HAS_TARGET(instr->i_opcode)
+            int opcode = instr->i_opcode;
+            int target = (instr->i_target != NULL && HAS_TARGET(opcode))
                 ? instr->i_target->b_predecessors : -1;
-            if (instr->i_opcode == CLEANUP_THROW) {
+            if (opcode == CLEANUP_THROW) {
                 // The stack bytecode continues at the END_SEND after it,
                 // directly or by the jump that follows.  The word of the
                 // register IR names that exit and has no successor else.
@@ -4835,24 +5034,45 @@ cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
                 }
                 target = exit->b_predecessors;
             }
+            if (opcode == JUMP) {
+                opcode = target > self ? JUMP_FORWARD : JUMP_BACKWARD;
+            }
+            else if (opcode == JUMP_NO_INTERRUPT) {
+                opcode = target > self ? JUMP_FORWARD : JUMP_BACKWARD_NO_INTERRUPT;
+            }
+            assert(!IS_PSEUDO_INSTR(opcode));
             int except = instr->i_except != NULL
                 ? instr->i_except->b_predecessors : -1;
-            if (_PyRegCfg_AddInstr(cfg, instr->i_opcode, instr->i_oparg,
-                                   instr->i_loc, instr->i_srcoff, target,
-                                   except) < 0)
-            {
-                goto error;
-            }
+            assert(cfg->nops < cfg->aops);
+            _PyRegOp *op = &cfg->ops[cfg->nops++];
+            // cfg->ops is zero-initialized by PyMem_Calloc above
+            op->opcode = opcode;
+            op->oparg = instr->i_oparg;
+            op->dst = -1;
+            op->target = (target >= 0 &&
+                          (_PyRegCfg_FormatOf(opcode)->flags
+                           & (_PyIR_JUMPS | _PyIR_FORWARD))) ? target : -1;
+            op->except = except;
+            op->depth = -1;
             if (instr->i_source) {
-                cfg->ops[cfg->nops - 1].flags |= _PyReg_SOURCE_ORIGIN;
+                op->flags = _PyReg_SOURCE_ORIGIN;
             }
+            op->reader = -1;
+            op->loc = instr->i_loc;
+            op->srcoff = instr->i_srcoff;
+            op->fb = -1;
         }
+        rb->end = cfg->nops;
     }
-    PyMem_Free(is_handler);
+    if (is_handler != NULL && is_handler != is_handler_buf) {
+        PyMem_Free(is_handler);
+    }
     *result = cfg;
     return SUCCESS;
 error:
-    PyMem_Free(is_handler);
+    if (is_handler != NULL && is_handler != is_handler_buf) {
+        PyMem_Free(is_handler);
+    }
     _PyRegCfg_Free(cfg);
     return ERROR;
 }
@@ -4861,28 +5081,36 @@ int
 _PyCfg_LowerCode(PyCodeObject *co, _PyRegCfg **result)
 {
     *result = NULL;
-    cfg_builder *g = _PyCfgBuilder_New();
-    if (g == NULL) {
-        return ERROR;
-    }
+    cfg_builder g = {0};
+    lower_arena arena;
+    arena.blocks_heap = NULL;
+    arena.instrs_heap = NULL;
     _PyRegCfg *cfg = NULL;
     int res = ERROR;
-    if (decode_code(co, g) < 0) {
+    if (decode_code(co, &g, &arena) < 0) {
         goto done;
     }
     /* The passes that the compiler runs for the register IR alone, on the
      * stack bytecode as it was before upstream's passes inserted the TO_BOOL
      * before a truth test and fused and borrowed the loads. */
-    fold_truth_tests(g->g_entryblock);
-    int stackdepth = calculate_stackdepth(g);
+    if (arena.saw_to_bool || arena.saw_unary_not) {
+        arena.saw_nop |= fold_truth_tests(g.g_entryblock);
+    }
+    int stackdepth = calculate_stackdepth(&g);
     if (stackdepth < 0) {
         goto done;
     }
-    if (optimize_load_fast(g) < 0 || remove_redundant_nops(g) < 0) {
+    if (arena.saw_load_fast && optimize_load_fast(&g) < 0) {
         goto done;
     }
-    assert(no_redundant_nops(g));
-    if (cfg_to_regcfg(g, co->co_nlocalsplus, stackdepth, &cfg) < 0) {
+    if (arena.saw_nop && remove_redundant_nops(&g) < 0) {
+        goto done;
+    }
+    assert(no_redundant_nops(&g));
+    if (cfg_to_regcfg(&g, co->co_nlocalsplus, stackdepth,
+                      arena.nblocks, arena.total_instrs, arena.nhandlers,
+                      &cfg) < 0)
+    {
         goto done;
     }
     int flags = co->co_flags;
@@ -4907,7 +5135,8 @@ _PyCfg_LowerCode(PyCodeObject *co, _PyRegCfg **result)
     res = SUCCESS;
 done:
     _PyRegCfg_Free(cfg);
-    _PyCfgBuilder_Free(g);
+    PyMem_Free(arena.instrs_heap);
+    PyMem_Free(arena.blocks_heap);
     return res;
 }
 

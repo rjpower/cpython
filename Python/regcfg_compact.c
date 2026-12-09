@@ -42,6 +42,7 @@ slot_error(const _PyRegOp *op, const char *what)
 
 typedef struct {
     int *occ;               // per slot less nlocalsplus, its register or -1
+    uint64_t occ_mask;      // bit s set iff slot s (< 64) is occupied
     int cap;                // the slots that occ has room for; later ones are free
     int top;                // the slots from top up are free
     int nocc;               // occupied slots in 0 .. top - 1 (nocc == top => no holes)
@@ -50,6 +51,7 @@ typedef struct {
     int max_slots;          // cached interp->ceval.jit_config.regcfg_max_slots
     int lenient;            // unreachable code, which never runs
     int has_canon_defs;     // whether current region defines any canonical param
+    int take_built;         // 1 once take[] has been populated
     int occ_heap;           // 1 if occ is heap-allocated
     int take_heap;          // 1 if take is heap-allocated
     int slot_cap;           // allocated capacity of cfg->slot
@@ -113,12 +115,20 @@ occ_free(occupancy *o, int s, int v)
 {
     if (occ_at(o, s) == v) {
         o->occ[s] = -1;
+        if ((unsigned)s < 64) {
+            o->occ_mask &= ~(1ULL << s);
+        }
         o->nocc--;
         if (v < o->fresh0) {
             o->ncanon_occ--;
         }
-        while (o->top > 0 && o->occ[o->top - 1] < 0) {
-            o->top--;
+        if (o->top <= 64) {
+            o->top = o->occ_mask ? (64 - __builtin_clzll(o->occ_mask)) : 0;
+        }
+        else {
+            while (o->top > 0 && o->occ[o->top - 1] < 0) {
+                o->top--;
+            }
         }
         assert(o->nocc >= 0 && o->nocc <= o->top);
         assert(o->ncanon_occ >= 0 && o->ncanon_occ <= o->nocc);
@@ -163,12 +173,53 @@ occ_take(occupancy *o, int s, int v, const _PyRegOp *op)
         }
     }
     o->occ[s] = v;
+    if ((unsigned)s < 64) {
+        o->occ_mask |= (1ULL << s);
+    }
     if (s + 1 > o->top) {
         o->top = s + 1;
     }
     assert(o->nocc >= 0 && o->nocc <= o->top);
     assert(o->ncanon_occ >= 0 && o->ncanon_occ <= o->nocc);
     return SUCCESS;
+}
+
+static void
+ensure_take(const _PyRegCfg *cfg, occupancy *o)
+{
+    if (o->take_built) {
+        return;
+    }
+    int fresh0 = o->fresh0;
+    int nfresh = cfg->nvregs - fresh0;
+    if (nfresh > 0) {
+        memset(o->take, 0xFF, (size_t)nfresh * sizeof(int));
+    }
+    const _PyRegOp *const ops = cfg->ops;
+    const int *const operands0 = cfg->operands;
+    for (int i = 0; i < cfg->nops; i++) {
+        const _PyRegOp *op = &ops[i];
+        if (op->opcode == _PyReg_DEAD) {
+            continue;
+        }
+        const int *in = &operands0[op->in];
+        int nin = op->nread + op->nimplicit;
+        for (int k = 0; k < nin; k++) {
+            if (in[k] >= fresh0) {
+                o->take[in[k] - fresh0] = i;
+            }
+        }
+        if (op->nstage > 0) {
+            const int *stage = &operands0[op->stage];
+            for (int q = 0; q < op->nstage; q++) {
+                int v = stage[2 * q];
+                if (v >= fresh0) {
+                    o->take[v - fresh0] = i;
+                }
+            }
+        }
+    }
+    o->take_built = 1;
 }
 
 /* Whether a parameter whose home is slot s is defined after op i and
@@ -199,6 +250,7 @@ canon_defined(const _PyRegCfg *cfg, const occupancy *o, int s, int i,
 static inline int
 take_of(const _PyRegCfg *cfg, const occupancy *o, int v)
 {
+    assert(o->take_built);
     return v >= _PyReg_FRESH0(cfg) ? o->take[v - _PyReg_FRESH0(cfg)] : INT_MAX;
 }
 
@@ -216,7 +268,9 @@ fresh_conflict(_PyRegCfg *cfg, occupancy *o, const _PyRegOp *op, int i,
         if (out[j] < nl || _PyReg_IS_CANON(cfg, out[j])) {
             continue;
         }
-        if (canon_defined(cfg, o, s, i, take_of(cfg, o, out[j]))) {
+        if (o->has_canon_defs &&
+            canon_defined(cfg, o, s, i, take_of(cfg, o, out[j])))
+        {
             return 1;
         }
         if (!strict) {
@@ -350,6 +404,7 @@ static int
 add_stage(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i, int v,
           int take_here, int *x)
 {
+    ensure_take(cfg, o);
     int nl = cfg->nlocalsplus;
     if (v < _PyReg_FRESH0(cfg) && !take_here) {
         // An edge after the op would find the parameter gone
@@ -514,6 +569,7 @@ outputs_blocked(_PyRegCfg *cfg, occupancy *o, const _PyRegOp *op)
 static int
 defer_outputs(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i)
 {
+    ensure_take(cfg, o);
     int next = i + 1;
     while (next < o->region_end && cfg->ops[next].opcode == _PyReg_DEAD) {
         next++;
@@ -574,7 +630,8 @@ place_evicted(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op,
                 continue;
             }
             int clash = occ_at(o, s - nl) >= 0
-                || canon_defined(cfg, o, s, i, take_of(cfg, o, x));
+                || (o->has_canon_defs &&
+                    canon_defined(cfg, o, s, i, take_of(cfg, o, x)));
             const int *in = _PyReg_IN(cfg, op);
             for (int k = 0; k < op->nread && !clash; k++) {
                 clash = in[k] >= nl && _PyRegCfg_Slot(cfg, in[k]) == s;
@@ -618,7 +675,8 @@ window_vacant(_PyRegCfg *cfg, occupancy *o, const _PyRegOp *op,
         if (v >= 0 && !passed) {
             return 0;
         }
-        if (j < op->nout && out[j] >= _PyReg_FRESH0(cfg) &&
+        if (o->has_canon_defs &&
+            j < op->nout && out[j] >= _PyReg_FRESH0(cfg) &&
             canon_defined(cfg, o, s + j, i, take_of(cfg, o, out[j])))
         {
             return 0;
@@ -706,8 +764,12 @@ reuse_slot(_PyRegCfg *cfg, occupancy *o, const _PyRegOp *op, int i,
     }
     int nl = cfg->nlocalsplus;
     int v = _PyReg_OUT(cfg, op)[through];
+    if (v < o->fresh0) {
+        return -1;
+    }
+    ensure_take(cfg, o);
     int take = take_of(cfg, o, v);
-    if (v < _PyReg_FRESH0(cfg) || take <= i || take >= o->region_end ||
+    if (take <= i || take >= o->region_end ||
         (cfg->ops[take].flags & _PyReg_JUMP_OUTPUT))
     {
         return -1;
@@ -724,6 +786,24 @@ reuse_slot(_PyRegCfg *cfg, occupancy *o, const _PyRegOp *op, int i,
         if (u->opcode != _PyReg_DEAD && u->except >= 0) {
             floor = Py_MAX(floor, _PyRegCfg_HandlerBase(cfg, u->except));
         }
+    }
+    if (o->top <= 64) {
+        if (floor >= o->top) {
+            return -1;
+        }
+        uint64_t top_mask = o->top == 64 ? ~0ULL : ((1ULL << o->top) - 1);
+        uint64_t floor_mask = floor == 0 ? ~0ULL : ~((1ULL << floor) - 1);
+        uint64_t free_bits = (~o->occ_mask) & top_mask & floor_mask;
+        while (free_bits) {
+            int s = __builtin_ctzll(free_bits);
+            free_bits &= free_bits - 1;
+            if (!canon_defined(cfg, o, nl + s, i, o->region_end) &&
+                !fresh_conflict(cfg, o, op, i, nl + s - through, through, 1))
+            {
+                return nl + s;
+            }
+        }
+        return -1;
     }
     for (int s = floor; s < o->top; s++) {
         if (occ_at(o, s) < 0 &&
@@ -785,114 +865,14 @@ compact_update_ntemps_fallback(_PyRegCfg *cfg, const _PyRegOp *op,
     }
 }
 
-static int
-compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i)
+static Py_NO_INLINE int
+compact_op_slow(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op,
+                const _PyStackFormat *fmt, int i, int top_before)
 {
     int nl = cfg->nlocalsplus;
-    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
     int *in = _PyReg_IN(cfg, op);
     int *out = _PyReg_OUT(cfg, op);
-    int nin = op->nread + op->nimplicit;
     int window = (fmt->flags & _PyStack_WINDOW) != 0;
-    // A window without inputs starts at the stack top, above the values a
-    // raise leaves for the unwinder
-    int top_before = o->top;
-    // The staging moves of an earlier compaction take their sources
-    if (op->nstage > 0) {
-        const int *stage = &cfg->operands[op->stage];
-        for (int q = 0; q < op->nstage; q++) {
-            int v = stage[2 * q];
-            if (v >= nl && _PyRegCfg_Slot(cfg, v) >= nl) {
-                occ_free(o, _PyRegCfg_Slot(cfg, v) - nl, v);
-            }
-        }
-    }
-    // Inputs that the op takes free their slots: the popped ones, and
-    // those a raise leaves for the unwinder, but not its recipe's.  A
-    // value that is no longer read but not yet taken still holds its slot,
-    // as in a loop that never exits.  A move takes its sources.
-    int free_start = op->nread - op->npop;
-    int free_end = nin - op->nrecipe;
-    if (op->nout == 0) {
-        for (int k = free_start; k < free_end; k++) {
-            int v = in[k];
-            if (v >= nl) {
-                int sv = _PyRegCfg_Slot(cfg, v);
-                if (sv >= nl) {
-                    occ_free(o, sv - nl, v);
-                }
-            }
-        }
-    }
-    else {
-        for (int k = free_start; k < free_end; k++) {
-            int v = in[k];
-            if (v < nl) {
-                continue;
-            }
-            int sv = _PyRegCfg_Slot(cfg, v);
-            if (sv < nl) {
-                continue;
-            }
-            int passed = 0;
-            for (int j = 0; j < op->nout; j++) {
-                passed |= out[j] == v;
-            }
-            if (!passed) {
-                occ_free(o, sv - nl, v);
-            }
-        }
-    }
-
-    /* Fast path for common single-output register-style ops (Const, LocalRead,
-     * binary/attr/call ops) with no staging, no canonical conflicts, and no
-     * occupancy holes below top. */
-    if (!window && !(op->flags & _PyReg_MOVES) && op->nstage == 0 &&
-        op->nout == 1 && !o->has_canon_defs && o->nocc == o->top &&
-        out[0] >= o->fresh0 && _PyRegOp_Through(op, fmt) == 0)
-    {
-        int dst = nl + o->top;
-        if (fmt->operands == _PyIR_OPERANDS_NONE && op->nread > 0) {
-            int bump = 0;
-            int pos = op->depth - op->npop;
-            for (int k = 0; k < op->nread; k++) {
-                int pin = op->depth - op->nread + k;
-                if (in[k] >= nl && pin != pos && _PyRegCfg_Slot(cfg, in[k]) == dst) {
-                    bump = 1;
-                    break;
-                }
-            }
-            if (bump) {
-                int own = pos - (op->depth - op->nread);
-                if (own >= 0 && own < op->nread && in[own] >= nl &&
-                    own >= op->nread - op->npop &&
-                    occ_at(o, _PyRegCfg_Slot(cfg, in[own]) - nl) < 0)
-                {
-                    dst = _PyRegCfg_Slot(cfg, in[own]);
-                }
-                else {
-                    int high = dst;
-                    for (int k = 0; k < op->nread; k++) {
-                        if (in[k] >= nl) {
-                            high = Py_MAX(high, _PyRegCfg_Slot(cfg, in[k]) + 1);
-                        }
-                    }
-                    dst = high;
-                }
-            }
-        }
-        int v = out[0];
-        RETURN_IF_ERROR(assign(cfg, o, v, dst, op));
-        cfg->ntemps = Py_MAX(cfg->ntemps, dst - nl + 1);
-        if (o->lenient) {
-            compact_update_ntemps_fallback(cfg, op, fmt, nl, 1);
-        }
-        if (op->dst >= 0 || (op->flags & (_PyReg_JUMP_OUTPUT | _PyReg_DISCARD))) {
-            return SUCCESS;
-        }
-        return occ_take(o, dst - nl, v, op);
-    }
-
     int stored = window ? fmt->dst : _PyRegOp_Through(op, fmt);
     if (o->ncanon_occ > 0 && op->nout > 0 && !(op->flags & _PyReg_MOVES) &&
         outputs_blocked(cfg, o, op))
@@ -1051,6 +1031,153 @@ compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i)
     return SUCCESS;
 }
 
+static inline int
+compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i)
+{
+    int nl = cfg->nlocalsplus;
+    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+    int *in = _PyReg_IN(cfg, op);
+    int *out = _PyReg_OUT(cfg, op);
+    int nin = op->nread + op->nimplicit;
+    int window = (fmt->flags & _PyStack_WINDOW) != 0;
+    // A window without inputs starts at the stack top, above the values a
+    // raise leaves for the unwinder
+    int top_before = o->top;
+    // The staging moves of an earlier compaction take their sources
+    if (op->nstage > 0) {
+        const int *stage = &cfg->operands[op->stage];
+        for (int q = 0; q < op->nstage; q++) {
+            int v = stage[2 * q];
+            if (v >= nl && _PyRegCfg_Slot(cfg, v) >= nl) {
+                occ_free(o, _PyRegCfg_Slot(cfg, v) - nl, v);
+            }
+        }
+    }
+    // Inputs that the op takes free their slots: the popped ones, and
+    // those a raise leaves for the unwinder, but not its recipe's.  A
+    // value that is no longer read but not yet taken still holds its slot,
+    // as in a loop that never exits.  A move takes its sources.
+    int free_start = op->nread - op->npop;
+    int free_end = nin - op->nrecipe;
+    if (free_start < free_end) {
+        if (op->nout == 0) {
+            for (int k = free_start; k < free_end; k++) {
+                int v = in[k];
+                if (v >= nl) {
+                    int sv = _PyRegCfg_Slot(cfg, v);
+                    if (sv >= nl) {
+                        occ_free(o, sv - nl, v);
+                    }
+                }
+            }
+        }
+        else {
+            for (int k = free_start; k < free_end; k++) {
+                int v = in[k];
+                if (v < nl) {
+                    continue;
+                }
+                int sv = _PyRegCfg_Slot(cfg, v);
+                if (sv < nl) {
+                    continue;
+                }
+                int passed = 0;
+                for (int j = 0; j < op->nout; j++) {
+                    passed |= out[j] == v;
+                }
+                if (!passed) {
+                    occ_free(o, sv - nl, v);
+                }
+            }
+        }
+    }
+
+    if (!window && !(op->flags & _PyReg_MOVES) && op->nstage == 0) {
+        /* Fast path for zero-output ops (StoreLocal, Return, Jump, Retire,
+         * TestBranch, StoreAttr, StoreSubscr, Resume, ...) and single-output
+         * ops whose sole output is a local. */
+        if (op->nout == 0 || (op->nout == 1 && out[0] < nl)) {
+            if (o->lenient || fmt->dst != _PyStack_NO_DST) {
+                compact_update_ntemps_fallback(cfg, op, fmt, nl, o->lenient);
+            }
+            return SUCCESS;
+        }
+        /* Fast path for common single-output register-style ops (Const,
+         * LocalRead, binary/attr/call ops) with no canonical conflicts and no
+         * occupancy holes below top. */
+        if (op->nout == 1 && !o->has_canon_defs && o->nocc == o->top &&
+            out[0] >= o->fresh0 && _PyRegOp_Through(op, fmt) == 0)
+        {
+            int dst = nl + o->top;
+            if (op->nread > 0 && fmt->operands == _PyIR_OPERANDS_NONE) {
+                int bump = 0;
+                int pos = op->depth - op->npop;
+                for (int k = 0; k < op->nread; k++) {
+                    int pin = op->depth - op->nread + k;
+                    if (in[k] >= nl && pin != pos &&
+                        _PyRegCfg_Slot(cfg, in[k]) == dst)
+                    {
+                        bump = 1;
+                        break;
+                    }
+                }
+                if (bump) {
+                    int own = pos - (op->depth - op->nread);
+                    if (own >= 0 && own < op->nread && in[own] >= nl &&
+                        own >= op->nread - op->npop &&
+                        occ_at(o, _PyRegCfg_Slot(cfg, in[own]) - nl) < 0)
+                    {
+                        dst = _PyRegCfg_Slot(cfg, in[own]);
+                    }
+                    else {
+                        int high = dst;
+                        for (int k = 0; k < op->nread; k++) {
+                            if (in[k] >= nl) {
+                                high = Py_MAX(high, _PyRegCfg_Slot(cfg, in[k]) + 1);
+                            }
+                        }
+                        dst = high;
+                    }
+                }
+            }
+            int v = out[0];
+            int idx = cfg->ncanon + (v - o->fresh0);
+            int *slot_p = &cfg->slot[idx];
+            int cur = *slot_p;
+            if (cur < 0) {
+                *slot_p = dst;
+            }
+            else if (cur != dst && !o->lenient) {
+                return slot_error(op, "a temporary in two slots");
+            }
+            else {
+                *slot_p = dst;
+            }
+            int rel = dst - nl;
+            cfg->ntemps = Py_MAX(cfg->ntemps, rel + 1);
+            if (o->lenient) {
+                compact_update_ntemps_fallback(cfg, op, fmt, nl, 1);
+            }
+            if (op->dst >= 0 || (op->flags & (_PyReg_JUMP_OUTPUT | _PyReg_DISCARD))) {
+                return SUCCESS;
+            }
+            if (rel == o->top && rel < o->cap && rel < o->max_slots) {
+                assert(o->occ[rel] < 0);
+                o->occ[rel] = v;
+                if ((unsigned)rel < 64) {
+                    o->occ_mask |= (1ULL << rel);
+                }
+                o->nocc++;
+                o->top = rel + 1;
+                return SUCCESS;
+            }
+            return occ_take(o, rel, v, op);
+        }
+    }
+
+    return compact_op_slow(cfg, o, op, fmt, i, top_before);
+}
+
 /* A folded load under a temporary that its reader also reads keeps its
  * slot until the reader runs.  A handler may write an output only to the
  * slot of the input at the output's own stack position, or to a slot no
@@ -1189,7 +1316,7 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
     int chead_heap = (cfg->ncanon > COMPACT_CANON_STACK);
     int *canon_head = chead_heap
         ? PyMem_Malloc((size_t)cfg->ncanon * sizeof(int)) : canon_head_buf;
-    int cent_heap = (cfg->noperands > COMPACT_CENT_STACK);
+    int cent_heap = (cfg->ncanon > 0 && cfg->noperands > COMPACT_CENT_STACK);
     int *canon_op = cent_heap
         ? PyMem_Malloc((size_t)cfg->noperands * sizeof(int)) : canon_op_buf;
     int *canon_next = cent_heap
@@ -1214,42 +1341,18 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
     }
     if (nfresh > 0) {
         memset(cfg->slot + cfg->ncanon, 0xFF, (size_t)nfresh * sizeof(int));
-        memset(take, 0xFF, (size_t)nfresh * sizeof(int));
     }
     memset(occ, 0xFF, (size_t)cap * sizeof(int));
     cfg->ntemps = 0;
 
     _PyRegOp *const ops = cfg->ops;
-    const int *const operands0 = cfg->operands;
-    for (int i = 0; i < cfg->nops; i++) {
-        _PyRegOp *op = &ops[i];
-        if (op->opcode == _PyReg_DEAD) {
-            continue;
-        }
-        const int *in = &operands0[op->in];
-        int nin = op->nread + op->nimplicit;
-        for (int k = 0; k < nin; k++) {
-            if (in[k] >= fresh0) {
-                take[in[k] - fresh0] = i;
-            }
-        }
-        if (op->nstage > 0) {
-            const int *stage = &operands0[op->stage];
-            for (int q = 0; q < op->nstage; q++) {
-                int v = stage[2 * q];
-                if (v >= fresh0) {
-                    take[v - fresh0] = i;
-                }
-            }
-        }
-    }
     PyInterpreterState *interp = _PyInterpreterState_GET();
     int max_slots = interp != NULL
                     ? interp->ceval.jit_config.regcfg_max_slots : IR_MAX_SLOTS;
     occupancy o = {
-        .occ = occ, .cap = cap, .top = 0, .nocc = 0, .ncanon_occ = 0,
-        .fresh0 = fresh0, .max_slots = max_slots,
-        .occ_heap = occ_heap, .take_heap = take_heap,
+        .occ = occ, .occ_mask = 0, .cap = cap, .top = 0, .nocc = 0,
+        .ncanon_occ = 0, .fresh0 = fresh0, .max_slots = max_slots,
+        .take_built = 0, .occ_heap = occ_heap, .take_heap = take_heap,
         .slot_cap = slot_cap, .take_cap = take_cap,
         .reserved = reserved, .take = take, .canon_head = canon_head,
         .canon_op = canon_op, .canon_next = canon_next,
@@ -1268,32 +1371,42 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
             }
             o.region_end = cfg->blocks[last].end;
             int nentries = 0;
-            if (cfg->ncanon > 0) {
-                memset(canon_head, 0xFF, (size_t)cfg->ncanon * sizeof(int));
+            if (ncanon_u > 0) {
                 const int *opnds = cfg->operands;
-                for (int i = cfg->blocks[last].end - 1; i >= blk->start; i--) {
-                    _PyRegOp *op = &ops[i];
+                int reg_start = blk->start;
+                int reg_end = cfg->blocks[last].end;
+                _PyRegOp *op = &ops[reg_end - 1];
+                for (int i = reg_end - 1; i >= reg_start; i--, op--) {
                     if (op->opcode == _PyReg_DEAD) {
                         continue;
                     }
-                    const int *in = &opnds[op->in];
-                    const int *out = &opnds[op->out];
-                    for (int j = 0; j < op->nout; j++) {
-                        int v = out[j];
-                        unsigned cidx = (unsigned)(v - nl);
-                        if (cidx >= ncanon_u) {
-                            continue;
-                        }
-                        int passed = 0;
-                        int nin = op->nread + op->nimplicit;
-                        for (int k = 0; k < nin; k++) {
-                            passed |= in[k] == v;
-                        }
-                        int h = canon_head[cidx];
-                        if (!passed && (h < 0 || canon_op[h] != i)) {
-                            canon_op[nentries] = i;
-                            canon_next[nentries] = h;
-                            canon_head[cidx] = nentries++;
+                    int nout = op->nout;
+                    if (nout > 0) {
+                        const int *out = &opnds[op->out];
+                        for (int j = 0; j < nout; j++) {
+                            int v = out[j];
+                            unsigned cidx = (unsigned)(v - nl);
+                            if (cidx >= ncanon_u) {
+                                continue;
+                            }
+                            const int *in = &opnds[op->in];
+                            int passed = 0;
+                            int nin = op->nread + op->nimplicit;
+                            for (int k = 0; k < nin; k++) {
+                                passed |= in[k] == v;
+                            }
+                            if (!passed) {
+                                if (nentries == 0) {
+                                    memset(canon_head, 0xFF,
+                                           (size_t)cfg->ncanon * sizeof(int));
+                                }
+                                int h = canon_head[cidx];
+                                if (h < 0 || canon_op[h] != i) {
+                                    canon_op[nentries] = i;
+                                    canon_next[nentries] = h;
+                                    canon_head[cidx] = nentries++;
+                                }
+                            }
                         }
                     }
                     // A deferred output's staging move defines its parameter
@@ -1304,6 +1417,10 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
                             unsigned cidx = (unsigned)(v - nl);
                             if (cidx >= ncanon_u) {
                                 continue;
+                            }
+                            if (nentries == 0) {
+                                memset(canon_head, 0xFF,
+                                       (size_t)cfg->ncanon * sizeof(int));
                             }
                             int h = canon_head[cidx];
                             if (h < 0 || canon_op[h] != i) {
@@ -1316,12 +1433,16 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
                 }
             }
             o.has_canon_defs = (nentries > 0);
+            if (o.has_canon_defs && !o.take_built) {
+                ensure_take(cfg, &o);
+            }
             if (o.top > 0) {
                 memset(o.occ, 0xFF, (size_t)o.top * sizeof(int));
             }
             // The stack at a region's entry is canonical, and every value
             // on it holds its slot until an op takes it
             o.top = 0;
+            o.occ_mask = 0;
             o.nocc = 0;
             o.ncanon_occ = 0;
             o.nreserved = 0;
@@ -1332,6 +1453,8 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
                         o.occ[k] = nl + k;
                     }
                     o.top = blk->startdepth;
+                    o.occ_mask = blk->startdepth >= 64
+                        ? ~0ULL : ((1ULL << blk->startdepth) - 1);
                     o.nocc = blk->startdepth;
                     o.ncanon_occ = blk->startdepth;
                 }
@@ -1516,7 +1639,8 @@ _PyRegCfg_SequenceMoves(int n, int *src, int *dst, int *scratch, int *cyc,
 int
 _PyRegCfg_SequenceRecipe(int n, const int *from, const int *home, int32_t *out)
 {
-    int *buf = PyMem_Malloc(8 * (size_t)n * sizeof(int));
+    int buf_stack[8 * 16];
+    int *buf = n <= 16 ? buf_stack : PyMem_Malloc(8 * (size_t)n * sizeof(int));
     if (buf == NULL) {
         PyErr_NoMemory();
         return -1;
@@ -1557,7 +1681,9 @@ _PyRegCfg_SequenceRecipe(int n, const int *from, const int *home, int32_t *out)
         }
     }
     out[nrel_at] = nrel;
-    PyMem_Free(buf);
+    if (buf != buf_stack) {
+        PyMem_Free(buf);
+    }
     return at;
 }
 

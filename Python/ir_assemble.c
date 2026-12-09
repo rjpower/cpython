@@ -28,6 +28,74 @@
         return ERROR;       \
     }
 
+/* Inline slot extraction for assembler encoding (avoids an external call to
+ * _PyRegCfg_OpSlots and a redundant format lookup per op). */
+static inline void
+ir_op_slots(const _PyRegCfg *cfg, const _PyRegOp *op, _PyRegSlots *slots)
+{
+    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+    const int *in = _PyReg_IN(cfg, op);
+    const int *out = _PyReg_OUT(cfg, op);
+    int nl = cfg->nlocalsplus;
+    int top = nl + op->depth;
+    slots->in[0] = 0;
+    slots->in[1] = 0;
+    slots->in[2] = 0;
+    slots->in[3] = 0;
+    slots->out[1] = 0;
+    if (ROP_CFG_IS_ARM(op->opcode) && op->nout > 1) {
+        slots->out[1] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                    : _PyRegCfg_Slot(cfg, out[1]);
+    }
+    if (fmt->flags & _PyStack_WINDOW) {
+        slots->base = op->nread > 0 ? _PyRegCfg_Slot(cfg, in[0]) : op->base;
+        int first = op->nread - fmt->ninputs;
+        for (int k = 0; k < fmt->ninputs && k < 4; k++) {
+            slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
+        }
+        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                   : op->dst >= 0 ? op->dst : slots->base + fmt->dst;
+        return;
+    }
+    slots->base = top - op->npop;
+    if (_PyIR_CALL_SHAPED(fmt->operands)) {
+        slots->in[0] = _PyRegCfg_Slot(cfg, in[0]);
+        if (op->flags & _PyReg_DISCARD) {
+            slots->out[0] = IR_NO_DST;
+        }
+        else if (op->dst >= 0) {
+            slots->out[0] = op->dst;
+        }
+        else {
+            slots->out[0] = _PyRegCfg_Slot(cfg, out[0]);
+        }
+        return;
+    }
+    int first = op->nread - fmt->ninputs;
+    for (int k = 0; k < fmt->ninputs && k < 4; k++) {
+        slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
+    }
+    if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                      : op->dst >= 0 ? op->dst
+                      : op->nout > 0 ? _PyRegCfg_Slot(cfg, out[0]) : 0;
+        return;
+    }
+    if (op->flags & _PyReg_DISCARD) {
+        slots->out[0] = IR_NO_DST;
+    }
+    else if (op->dst >= 0) {
+        slots->out[0] = op->dst;
+    }
+    else if (fmt->dst == _PyStack_NO_DST) {
+        slots->out[0] = 0;
+    }
+    else {
+        int j = Py_MAX(op->npop + fmt->dst, 0);
+        slots->out[0] = j < op->nout ? _PyRegCfg_Slot(cfg, out[j]) : top + fmt->dst;
+    }
+}
+
 /* The IR assembler lowers the ops of the register CFG (Python/regcfg.c),
  * whose slots compaction has assigned, to the _PyCodeIR of a code object.
  * It sets each op's handler, the generic one before relaxation; its feedback
@@ -37,11 +105,18 @@
 
 #define ALIGN8(N) (((N) + 7) & ~(size_t)7)
 
-/* A growing byte array of scratch memory */
+enum {
+    ASM_WORDS_STACK = 256,
+    ASM_FB_STACK = 64,
+    ASM_EXC_STACK = 128,
+};
+
+/* A growing byte array of scratch memory, optionally backed by a stack buffer */
 typedef struct {
     uint8_t *data;
     size_t size;
     size_t alloc;
+    uint8_t *inline_buf;
 } buffer;
 
 struct assembler {
@@ -54,7 +129,28 @@ struct assembler {
     buffer a_positions;        /* the position of each */
     buffer a_recipes;          /* the ingress recipes, int32_t entries */
     uint32_t *a_pcmap;
+    _PyIRWord a_words_buf[ASM_WORDS_STACK];
+    uint32_t a_fbinit_buf[ASM_FB_STACK];
+    uint32_t a_pcmap_buf[ASM_WORDS_STACK];
+    uint8_t a_exc_buf[ASM_EXC_STACK];
 };
+
+static inline void
+assemble_init(struct assembler *a)
+{
+    a->a_nwords = 0;
+    a->a_nfb = 0;
+    a->a_fbinit = NULL;
+    a->a_words = NULL;
+    a->a_pcmap = NULL;
+    a->a_exceptions = (buffer){
+        .data = a->a_exc_buf, .size = 0, .alloc = ASM_EXC_STACK,
+        .inline_buf = a->a_exc_buf,
+    };
+    a->a_records = (buffer){0};
+    a->a_positions = (buffer){0};
+    a->a_recipes = (buffer){0};
+}
 
 static int
 buffer_reserve(buffer *b, size_t extra)
@@ -63,7 +159,16 @@ buffer_reserve(buffer *b, size_t extra)
         return SUCCESS;
     }
     size_t alloc = Py_MAX(b->alloc * 2, b->size + extra);
-    uint8_t *data = PyMem_Realloc(b->data, alloc);
+    uint8_t *data;
+    if (b->inline_buf != NULL && b->data == b->inline_buf) {
+        data = PyMem_Malloc(alloc);
+        if (data != NULL && b->size > 0) {
+            memcpy(data, b->data, b->size);
+        }
+    }
+    else {
+        data = PyMem_Realloc(b->data, alloc);
+    }
     if (data == NULL) {
         PyErr_NoMemory();
         return ERROR;
@@ -82,16 +187,30 @@ buffer_write(buffer *b, const void *bytes, size_t n)
     return SUCCESS;
 }
 
+static inline void
+buffer_free(buffer *b)
+{
+    if (b->data != b->inline_buf) {
+        PyMem_Free(b->data);
+    }
+}
+
 static void
 assemble_free(struct assembler *a)
 {
-    PyMem_Free(a->a_fbinit);
-    PyMem_Free(a->a_words);
-    PyMem_Free(a->a_exceptions.data);
-    PyMem_Free(a->a_records.data);
-    PyMem_Free(a->a_positions.data);
-    PyMem_Free(a->a_recipes.data);
-    PyMem_Free(a->a_pcmap);
+    if (a->a_fbinit != a->a_fbinit_buf) {
+        PyMem_Free(a->a_fbinit);
+    }
+    if (a->a_words != a->a_words_buf) {
+        PyMem_Free(a->a_words);
+    }
+    buffer_free(&a->a_exceptions);
+    buffer_free(&a->a_records);
+    buffer_free(&a->a_positions);
+    buffer_free(&a->a_recipes);
+    if (a->a_pcmap != a->a_pcmap_buf) {
+        PyMem_Free(a->a_pcmap);
+    }
 }
 
 
@@ -143,11 +262,19 @@ assemble_recipe(struct assembler *a, _PyRegCfg *cfg, const _PyRegOp *op,
     if (op->nrecipe == 0) {
         return SUCCESS;
     }
-    int *pairs = PyMem_Malloc(2 * (size_t)op->nrecipe * sizeof(int));
-    int32_t *entry = PyMem_Malloc((4 * (size_t)op->nrecipe + 3) * sizeof(int32_t));
+    int pairs_buf[32];
+    int32_t entry_buf[67];
+    int *pairs = op->nrecipe <= 16
+        ? pairs_buf : PyMem_Malloc(2 * (size_t)op->nrecipe * sizeof(int));
+    int32_t *entry = op->nrecipe <= 16
+        ? entry_buf : PyMem_Malloc((4 * (size_t)op->nrecipe + 3) * sizeof(int32_t));
     if (entry == NULL || pairs == NULL) {
-        PyMem_Free(pairs);
-        PyMem_Free(entry);
+        if (pairs != pairs_buf) {
+            PyMem_Free(pairs);
+        }
+        if (entry != entry_buf) {
+            PyMem_Free(entry);
+        }
         PyErr_NoMemory();
         return ERROR;
     }
@@ -193,8 +320,12 @@ assemble_recipe(struct assembler *a, _PyRegCfg *cfg, const _PyRegOp *op,
     res = buffer_write(&a->a_recipes, entry, size);
     *index = res == SUCCESS ? (int)count + 1 : 0;
 done:
-    PyMem_Free(pairs);
-    PyMem_Free(entry);
+    if (pairs != pairs_buf) {
+        PyMem_Free(pairs);
+    }
+    if (entry != entry_buf) {
+        PyMem_Free(entry);
+    }
     return res;
 }
 
@@ -336,7 +467,8 @@ assemble_source_map(struct assembler *a, _PyRegCfg *cfg)
         }
     }
     for (int b = 0; b < cfg->nblocks; b++) {
-        for (int i = cfg->blocks[b].start; i < cfg->blocks[b].end; i++) {
+        _PyRegBlock *blk = &cfg->blocks[b];
+        for (int i = blk->start; i < blk->end; i++) {
             _PyRegOp *op = &cfg->ops[i];
             if (!op->nwords) {
                 continue;
@@ -344,44 +476,23 @@ assemble_source_map(struct assembler *a, _PyRegCfg *cfg)
             const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
             if (op->target >= 0 && !(fmt->flags & _PyIR_NAMES_TARGET)) {
                 int target = op->target;
-                RETURN_IF_ERROR(
-                    assemble_source_edge(a, cfg, op->word, _PyIR_EDGE_TAKEN,
-                                         target, cfg->blocks[target].start));
+                int tstart = cfg->blocks[target].start;
+                if (!(tstart < cfg->blocks[target].end &&
+                      cfg->ops[tstart].nwords))
+                {
+                    RETURN_IF_ERROR(
+                        assemble_source_edge(a, cfg, op->word, _PyIR_EDGE_TAKEN,
+                                             target, tstart));
+                }
             }
             if (!_PyRegOp_EndsFlow(op->opcode)) {
-                RETURN_IF_ERROR(
-                    assemble_source_edge(a, cfg, op->word,
-                                         _PyIR_EDGE_FALLTHROUGH, b,
-                                         i + 1));
+                if (!(i + 1 < blk->end && cfg->ops[i + 1].nwords)) {
+                    RETURN_IF_ERROR(
+                        assemble_source_edge(a, cfg, op->word,
+                                             _PyIR_EDGE_FALLTHROUGH, b,
+                                             i + 1));
+                }
             }
-        }
-    }
-    return SUCCESS;
-}
-
-/* The code-unit offset in co_code that each word stands for: the offset of
- * its op, which for a load or store that its consumer or producer absorbed
- * is the offset of the instruction that does the work. */
-static int
-assemble_pcmap(struct assembler *a, _PyRegCfg *cfg)
-{
-    a->a_pcmap = PyMem_Malloc(Py_MAX(a->a_nwords, 1) * sizeof(uint32_t));
-    if (a->a_pcmap == NULL) {
-        PyErr_NoMemory();
-        return ERROR;
-    }
-    a->a_pcmap[0] = 0;
-    for (int i = 0; i < cfg->nops; i++) {
-        _PyRegOp *op = &cfg->ops[i];
-        for (int w = 0; w < op->nwords; w++) {
-            a->a_pcmap[op->word + w] = (uint32_t)op->srcoff;
-        }
-    }
-    // The Start word's location is the first word's instruction
-    for (int i = 0; i < cfg->nops; i++) {
-        if (cfg->ops[i].nwords) {
-            a->a_pcmap[0] = (uint32_t)cfg->ops[i].srcoff;
-            break;
         }
     }
     return SUCCESS;
@@ -566,19 +677,21 @@ span_word_count(const _PyIRFormat *fmt, int nelems)
 }
 
 static int
-encode_spans(_PyRegCfg *cfg, _PyRegOp *op, _PyIRWord *words)
+encode_spans(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
+             _PyIRWord *words)
 {
-    const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
     int n = span_nelems(cfg, op);
     int counts[2] = {0, 0};
-    int *elems = PyMem_Malloc(Py_MAX(n, 1) * sizeof(int));
+    int elems_buf[32];
+    int *elems = n <= 32 ? elems_buf
+                         : PyMem_Malloc(Py_MAX(n, 1) * sizeof(int));
     if (elems == NULL) {
         PyErr_NoMemory();
         return ERROR;
     }
     span_elems(cfg, op, counts, elems);
     _PyRegSlots slots;
-    _PyRegCfg_OpSlots(cfg, op, &slots);
+    ir_op_slots(cfg, op, &slots);
     uint32_t fields[4];
     int c = 0, e = 0, fixed_in = 0, ndst = 0;
     for (int f = 0; f < 4; f++) {
@@ -614,7 +727,9 @@ encode_spans(_PyRegCfg *cfg, _PyRegOp *op, _PyIRWord *words)
         words[1 + fmt->fixed_words + w] = IR_WORD(IR_OPERANDS, fields[0],
                                                   fields[1], fields[2], fields[3]);
     }
-    PyMem_Free(elems);
+    if (elems != elems_buf) {
+        PyMem_Free(elems);
+    }
     return SUCCESS;
 }
 
@@ -670,10 +785,9 @@ jump_target(_PyRegCfg *cfg, _PyRegOp *op)
 /* The oparg that the handlers of op read: the word index of the target of
  * a jump, the distance from the next word to the exit of FOR_ITER and
  * SEND, otherwise the oparg of the stack instruction. */
-static int
-handler_oparg(_PyRegCfg *cfg, _PyRegOp *op)
+static inline int
+handler_oparg(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt)
 {
-    const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
     if (fmt->flags & _PyIR_JUMPS) {
         return jump_target(cfg, op);
     }
@@ -710,20 +824,37 @@ enum {
 static int
 mark_loops(_PyRegCfg *cfg, char *in_loop)
 {
+    enum {
+        LOOP_BLK_STACK = 128,
+        LOOP_PRED_STACK = 256,
+    };
+    int start_buf[LOOP_BLK_STACK + 2];
+    int fill_buf[LOOP_BLK_STACK + 1];
+    int seen_buf[LOOP_BLK_STACK + 1];
+    int stack_buf[LOOP_BLK_STACK + 1];
+    char blk_buf[LOOP_BLK_STACK + 1];
+    int pred_buf[LOOP_PRED_STACK];
+
     int n = cfg->nblocks;
-    // Predecessors in compressed form: pred[start[b] .. start[b + 1] - 1]
-    int *start = PyMem_Calloc(n + 2, sizeof(int));
-    int *fill = PyMem_Calloc(n + 1, sizeof(int));
-    int *seen = PyMem_Calloc(n + 1, sizeof(int));
-    int *stack = PyMem_Calloc(n + 1, sizeof(int));
+    int blk_heap = (n > LOOP_BLK_STACK);
+    int *start = blk_heap ? PyMem_Calloc(n + 2, sizeof(int)) : start_buf;
+    int *fill = blk_heap ? PyMem_Malloc((size_t)(n + 1) * sizeof(int)) : fill_buf;
+    int *seen = blk_heap ? PyMem_Calloc(n + 1, sizeof(int)) : seen_buf;
+    int *stack = blk_heap ? PyMem_Malloc((size_t)(n + 1) * sizeof(int)) : stack_buf;
     int *pred = NULL;
-    char *blk_in_loop = PyMem_Calloc(n + 1, 1);
+    int pred_heap = 0;
+    char *blk_in_loop = blk_heap ? PyMem_Calloc(n + 1, 1) : blk_buf;
     int res = ERROR;
     if (start == NULL || fill == NULL || seen == NULL || stack == NULL
         || blk_in_loop == NULL)
     {
         PyErr_NoMemory();
         goto done;
+    }
+    if (!blk_heap) {
+        memset(start, 0, (size_t)(n + 2) * sizeof(int));
+        memset(seen, 0, (size_t)(n + 1) * sizeof(int));
+        memset(blk_in_loop, 0, (size_t)(n + 1));
     }
     for (int pass = 0; pass < 2; pass++) {
         for (int b = 0; b < n; b++) {
@@ -751,12 +882,18 @@ mark_loops(_PyRegCfg *cfg, char *in_loop)
             for (int b = 0; b < n; b++) {
                 start[b + 1] += start[b];
             }
-            pred = PyMem_Malloc((start[n] + 1) * sizeof(int));
-            if (pred == NULL) {
-                PyErr_NoMemory();
-                goto done;
+            if (start[n] + 1 <= LOOP_PRED_STACK) {
+                pred = pred_buf;
             }
-            memcpy(fill, start, n * sizeof(int));
+            else {
+                pred_heap = 1;
+                pred = PyMem_Malloc((size_t)(start[n] + 1) * sizeof(int));
+                if (pred == NULL) {
+                    PyErr_NoMemory();
+                    goto done;
+                }
+            }
+            memcpy(fill, start, (size_t)n * sizeof(int));
         }
     }
     int stamp = 0;
@@ -787,18 +924,24 @@ mark_loops(_PyRegCfg *cfg, char *in_loop)
         }
     }
     for (int b = 0; b < n; b++) {
-        for (int i = cfg->blocks[b].start; i < cfg->blocks[b].end; i++) {
-            in_loop[i] = blk_in_loop[b];
+        char flag = blk_in_loop[b];
+        int end = cfg->blocks[b].end;
+        for (int i = cfg->blocks[b].start; i < end; i++) {
+            in_loop[i] = flag;
         }
     }
     res = SUCCESS;
 done:
-    PyMem_Free(blk_in_loop);
-    PyMem_Free(fill);
-    PyMem_Free(start);
-    PyMem_Free(seen);
-    PyMem_Free(stack);
-    PyMem_Free(pred);
+    if (blk_heap) {
+        PyMem_Free(blk_in_loop);
+        PyMem_Free(fill);
+        PyMem_Free(start);
+        PyMem_Free(seen);
+        PyMem_Free(stack);
+    }
+    if (pred_heap) {
+        PyMem_Free(pred);
+    }
     return res;
 }
 
@@ -861,9 +1004,11 @@ completion_error(_PyRegCfg *cfg, _PyRegOp *op, const char *detail)
 static int
 lower_completions(_PyRegCfg *cfg)
 {
+    int any_completion = 0;
     for (int i = 0; i < cfg->nops; i++) {
         _PyRegOp *op = &cfg->ops[i];
         if (IS_FOR_ITER(op) || IS_SEND(op)) {
+            any_completion = 1;
             int target = next_frontend_op(cfg, cfg->blocks[op->target].start, 0);
             int expected = IS_FOR_ITER(op) ? END_FOR : END_SEND;
             if (target < 0 || cfg->ops[target].opcode != expected || op->nout != 3) {
@@ -890,6 +1035,7 @@ lower_completions(_PyRegCfg *cfg)
             }
         }
         else if (IS_CLEANUP_THROW(op)) {
+            any_completion = 1;
             int target = op->target < 0 ? -1
                 : next_frontend_op(cfg, cfg->blocks[op->target].start, 0);
             if (target < 0 || cfg->ops[target].opcode != END_SEND ||
@@ -924,6 +1070,9 @@ lower_completions(_PyRegCfg *cfg)
                 return completion_error(cfg, op, "initial resume input is consumed");
             }
         }
+    }
+    if (!any_completion) {
+        return SUCCESS;
     }
     /* Every entry into a removed completion block must have completed the
      * same operation already. Other iterator pops (e.g. any/all early exit)
@@ -999,12 +1148,19 @@ lower_completions(_PyRegCfg *cfg)
 
 /* Choose the handlers. */
 static int
-choose_handlers(_PyRegCfg *cfg, PyObject *consts)
+choose_handlers(_PyRegCfg *cfg, PyObject *consts,
+                int *has_source_only, int *has_delegated, int *has_except)
 {
     RETURN_IF_ERROR(lower_completions(cfg));
+    int src_only = 0;
+    int delegated = 0;
+    int any_exc = 0;
     for (int i = 0; i < cfg->nops; i++) {
         _PyRegOp *op = &cfg->ops[i];
         op->fb = -1;
+        if (op->except >= 0) {
+            any_exc = 1;
+        }
         if (op->opcode == _PyReg_DEAD) {
             op->nwords = 0;
             continue;
@@ -1019,14 +1175,24 @@ choose_handlers(_PyRegCfg *cfg, PyObject *consts)
             // No word, so no handler
             op->handler = _PyIR_NO_HANDLER;
             op->nwords = 0;
+            if ((op->flags & _PyReg_SOURCE_ORIGIN) &&
+                (op->opcode == NOP || (op->flags & _PyReg_ELIDED_NOP)))
+            {
+                src_only = 1;
+            }
             continue;
         }
-        op->handler = choose_handler(op, consts);
-        if (op->handler < 0) {
+        int h = choose_handler(op, consts);
+        if (h < 0) {
             return ERROR;
         }
-        op->nwords = 1 + _PyIR_FormatOf(op->handler)->fixed_words;
-        if (_PyIR_CALL_SHAPED(_PyIR_FormatOf(op->handler)->operands)) {
+        op->handler = h;
+        if (h == ROP_HANDLER_YieldFrom_Delegated) {
+            delegated = 1;
+        }
+        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
+        op->nwords = 1 + fmt->fixed_words;
+        if (_PyIR_CALL_SHAPED(fmt->operands)) {
             op->noperands = call_noperands(op);
             if (op->noperands > IR_FIELD_MAX) {
                 return too_large("call operands", op->noperands);
@@ -1036,14 +1202,43 @@ choose_handlers(_PyRegCfg *cfg, PyObject *consts)
             }
             op->nwords += operand_word_count(op->noperands);
         }
-        else if (_PyIR_FormatOf(op->handler)->operands == _PyIR_OPERANDS_SPANS) {
+        else if (fmt->operands == _PyIR_OPERANDS_SPANS) {
             int n = span_nelems(cfg, op);
             if (n > 2 * IR_FIELD_MAX) {
                 return too_large("parallel move", n);
             }
-            op->nwords = span_word_count(_PyIR_FormatOf(op->handler), n);
+            op->nwords = span_word_count(fmt, n);
         }
     }
+    *has_source_only = src_only;
+    *has_delegated = delegated;
+    *has_except = any_exc;
+    return SUCCESS;
+}
+
+static int
+fbinit_ensure(struct assembler *a, int *fb_cap, int needed)
+{
+    if (needed <= *fb_cap) {
+        return SUCCESS;
+    }
+    int ncap = Py_MAX(*fb_cap * 2, needed);
+    uint32_t *buf;
+    if (a->a_fbinit == a->a_fbinit_buf) {
+        buf = PyMem_Malloc((size_t)ncap * sizeof(uint32_t));
+        if (buf != NULL) {
+            memcpy(buf, a->a_fbinit_buf, (size_t)(*fb_cap) * sizeof(uint32_t));
+        }
+    }
+    else {
+        buf = PyMem_Realloc(a->a_fbinit, (size_t)ncap * sizeof(uint32_t));
+    }
+    if (buf == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    a->a_fbinit = buf;
+    *fb_cap = ncap;
     return SUCCESS;
 }
 
@@ -1057,22 +1252,111 @@ choose_handlers(_PyRegCfg *cfg, PyObject *consts)
 static int
 place_entries(struct assembler *a, _PyRegCfg *cfg, int code_flags)
 {
-    char *cls = PyMem_Calloc(cfg->nops + 1, 2);
+    if (a->a_fbinit != a->a_fbinit_buf) {
+        PyMem_Free(a->a_fbinit);
+    }
+    a->a_fbinit = a->a_fbinit_buf;
+    int fb_cap = ASM_FB_STACK;
+    int fb_ops_buf[ASM_FB_STACK];
+
+    // A module or class body runs once, and ranks no loops.
+    // A function without any backward edge has no loops either.
+    int has_back_edge = 0;
+    if (code_flags & CO_OPTIMIZED) {
+        for (int b = 0; b < cfg->nblocks && !has_back_edge; b++) {
+            const _PyRegBlock *blk = &cfg->blocks[b];
+            for (int i = blk->start; i < blk->end; i++) {
+                int t = cfg->ops[i].target;
+                if (t >= 0 && t <= b) {
+                    has_back_edge = 1;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!has_back_edge) {
+        uint32_t unit = IR_FB_FIRST_UNIT;
+        int nfb = 1;
+        for (int i = 0; i < cfg->nops; i++) {
+            _PyRegOp *op = &cfg->ops[i];
+            op->fb = -1;
+            if (op->nwords == 0) {
+                continue;
+            }
+            const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
+            if (fmt->fb == _PyIR_LOC_NONE && fmt->fixed_words == 0) {
+                continue;
+            }
+            assert(fmt->fb_size != 0 && fmt->fb_kind != FB_COUNTER);
+            uint32_t size = fmt->fb_size >> IR_FB_UNIT_SHIFT;
+            if (unit + size <= IR_FB_UNITS_MAX) {
+                int arg = 0;
+                if (fmt->imm == _PyIR_LOC_FBARG) {
+                    arg = handler_oparg(cfg, op, fmt);
+                    if (arg < 0 || arg > 0xFFFF) {
+                        return too_large("oparg", arg);
+                    }
+                }
+                RETURN_IF_ERROR(fbinit_ensure(a, &fb_cap, nfb + 1));
+                a->a_fbinit[nfb] = _PyIR_FBINIT(fmt->fb_kind, unit, arg);
+                if (nfb < ASM_FB_STACK) {
+                    fb_ops_buf[nfb] = i;
+                }
+                nfb++;
+                op->fb = (int)unit;
+                unit += size;
+                continue;
+            }
+            op->fb = IR_FB_SHARED;
+        }
+        if (nfb > 1) {
+            uint32_t total = unit;
+            uint32_t *fbinit = a->a_fbinit;
+            fbinit[0] = _PyIR_FBINIT(FB_COUNTER, IR_FB_SHARED, total);
+            int delta = IR_FB_SHARED - (int)total;
+            for (int i = 1; i < nfb; i++) {
+                uint32_t word = fbinit[i];
+                fbinit[i] = _PyIR_FBINIT(_PyIR_FBINIT_KIND(word),
+                                         _PyIR_FBINIT_FIELD(word) - total
+                                         + IR_FB_SHARED,
+                                         _PyIR_FBINIT_ARG(word));
+            }
+            if (nfb <= ASM_FB_STACK) {
+                for (int i = 1; i < nfb; i++) {
+                    cfg->ops[fb_ops_buf[i]].fb += delta;
+                }
+            }
+            else {
+                for (int i = 0; i < cfg->nops; i++) {
+                    _PyRegOp *op = &cfg->ops[i];
+                    if (op->fb > 0 && op->fb < IR_FB_SHARED) {
+                        op->fb += delta;
+                    }
+                }
+            }
+        }
+        a->a_nfb = nfb > 1 ? nfb : 0;
+        return SUCCESS;
+    }
+
+    enum { PLACE_CLS_STACK = 256 };
+    char cls_buf[(PLACE_CLS_STACK + 1) * 2];
+    int cls_heap = (cfg->nops > PLACE_CLS_STACK);
+    char *cls = cls_heap ? PyMem_Calloc(cfg->nops + 1, 2) : cls_buf;
     if (cls == NULL) {
         PyErr_NoMemory();
         return ERROR;
     }
     char *in_loop = cls + cfg->nops + 1;
-    int res = ERROR;
-    PyMem_Free(a->a_fbinit);
-    a->a_fbinit = NULL;
-    // A module or class body runs once, and ranks no loops
-    if (code_flags & CO_OPTIMIZED) {
-        if (mark_loops(cfg, in_loop) < 0) {
-            goto done;
-        }
+    if (!cls_heap) {
+        memset(in_loop, 0, (size_t)(cfg->nops + 1));
     }
-    int nsites = 0;
+    int res = ERROR;
+    if (mark_loops(cfg, in_loop) < 0) {
+        goto done;
+    }
+    int n_loop = 0, n_other = 0;
     for (int i = 0; i < cfg->nops; i++) {
         _PyRegOp *op = &cfg->ops[i];
         op->fb = -1;
@@ -1087,18 +1371,30 @@ place_entries(struct assembler *a, _PyRegCfg *cfg, int code_flags)
         }
         // Only entry 0, which the sites without an entry share, is a counter
         assert(fmt->fb_size != 0 && fmt->fb_kind != FB_COUNTER);
-        cls[i] = in_loop[i] ? FB_CLASS_LOOP : FB_CLASS_OTHER;
-        nsites++;
+        if (in_loop[i]) {
+            cls[i] = FB_CLASS_LOOP;
+            n_loop++;
+        }
+        else {
+            cls[i] = FB_CLASS_OTHER;
+            n_other++;
+        }
     }
-    a->a_fbinit = PyMem_Malloc((nsites + 1) * sizeof(uint32_t));
-    if (a->a_fbinit == NULL) {
-        PyErr_NoMemory();
+    int nsites = n_loop + n_other;
+    if (nsites == 0) {
+        a->a_nfb = 0;
+        res = SUCCESS;
+        goto done;
+    }
+    if (fbinit_ensure(a, &fb_cap, nsites + 1) < 0) {
         goto done;
     }
     uint32_t *fbinit = a->a_fbinit;
     uint32_t unit = IR_FB_FIRST_UNIT;
     int nfb = 1;
-    for (int c = 0; c < FB_NCLASSES; c++) {
+    int c_start = n_loop ? FB_CLASS_LOOP : FB_CLASS_OTHER;
+    int c_end = n_other ? FB_NCLASSES : FB_CLASS_OTHER;
+    for (int c = c_start; c < c_end; c++) {
         for (int i = 0; i < cfg->nops; i++) {
             if (cls[i] != c) {
                 continue;
@@ -1109,13 +1405,17 @@ place_entries(struct assembler *a, _PyRegCfg *cfg, int code_flags)
             if (unit + size <= IR_FB_UNITS_MAX) {
                 int arg = 0;
                 if (fmt->imm == _PyIR_LOC_FBARG) {
-                    arg = handler_oparg(cfg, op);
+                    arg = handler_oparg(cfg, op, fmt);
                     if (arg < 0 || arg > 0xFFFF) {
                         too_large("oparg", arg);
                         goto done;
                     }
                 }
-                fbinit[nfb++] = _PyIR_FBINIT(fmt->fb_kind, unit, arg);
+                fbinit[nfb] = _PyIR_FBINIT(fmt->fb_kind, unit, arg);
+                if (nfb < ASM_FB_STACK) {
+                    fb_ops_buf[nfb] = i;
+                }
+                nfb++;
                 op->fb = (int)unit;
                 unit += size;
                 continue;
@@ -1127,6 +1427,7 @@ place_entries(struct assembler *a, _PyRegCfg *cfg, int code_flags)
     if (nfb > 1) {
         uint32_t total = unit;
         fbinit[0] = _PyIR_FBINIT(FB_COUNTER, IR_FB_SHARED, total);
+        int delta = IR_FB_SHARED - (int)total;
         for (int i = 1; i < nfb; i++) {
             uint32_t word = fbinit[i];
             fbinit[i] = _PyIR_FBINIT(_PyIR_FBINIT_KIND(word),
@@ -1134,17 +1435,26 @@ place_entries(struct assembler *a, _PyRegCfg *cfg, int code_flags)
                                      + IR_FB_SHARED,
                                      _PyIR_FBINIT_ARG(word));
         }
-        for (int i = 0; i < cfg->nops; i++) {
-            _PyRegOp *op = &cfg->ops[i];
-            if (op->fb > 0 && op->fb < IR_FB_SHARED) {
-                op->fb += IR_FB_SHARED - (int)total;
+        if (nfb <= ASM_FB_STACK) {
+            for (int i = 1; i < nfb; i++) {
+                cfg->ops[fb_ops_buf[i]].fb += delta;
+            }
+        }
+        else {
+            for (int i = 0; i < cfg->nops; i++) {
+                _PyRegOp *op = &cfg->ops[i];
+                if (op->fb > 0 && op->fb < IR_FB_SHARED) {
+                    op->fb += delta;
+                }
             }
         }
     }
     a->a_nfb = nfb > 1 ? nfb : 0;
     res = SUCCESS;
 done:
-    PyMem_Free(cls);
+    if (cls_heap) {
+        PyMem_Free(cls);
+    }
     return res;
 }
 
@@ -1168,11 +1478,14 @@ layout(struct assembler *a, _PyRegCfg *cfg)
             // Jump targets would not fit
             return too_large("word count", word);
         }
+        if (word <= _PyIR_MaxForward) {
+            return SUCCESS;
+        }
         int changed = 0;
         for (int i = 0; i < cfg->nops; i++) {
             _PyRegOp *op = &cfg->ops[i];
             // A deleted or elided op has no word, and no handler to ask
-            if (word <= _PyIR_MaxForward || op->nwords == 0) {
+            if (op->nwords == 0) {
                 continue;
             }
             const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
@@ -1206,47 +1519,66 @@ layout(struct assembler *a, _PyRegCfg *cfg)
     }
 }
 
+/* The family of the arm that handler names, or -1 (an operand word's
+ * low bits are no handler) */
+static inline int
+handler_family(int handler)
+{
+    if (handler < ROP_FIRST_HANDLER || handler >= ROP_FIRST_HANDLER + ROP_NUM_ARMS) {
+        return -1;
+    }
+    assert(_PyRop_Arms[handler - ROP_FIRST_HANDLER].handler == handler);
+    return _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
+}
+
 /* The word of op.  Unreachable code never runs, and fields that do not fit
  * there become 0. */
 static int
-encode(_PyRegCfg *cfg, _PyRegOp *op, int reachable, _PyIRWord *word)
+encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
+       int reachable, _PyIRWord *word)
 {
-    const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
     _PyRegSlots slots;
-    _PyRegCfg_OpSlots(cfg, op, &slots);
+    ir_op_slots(cfg, op, &slots);
     if ((IS_SEND(op) || IS_CLEANUP_THROW(op)) && op->completion) {
+        _PyRegOp *comp = &cfg->ops[op->completion - 1];
         _PyRegSlots completed;
-        _PyRegCfg_OpSlots(cfg, &cfg->ops[op->completion - 1], &completed);
+        ir_op_slots(cfg, comp, &completed);
         slots.out[0] = completed.out[0];
     }
-    int oparg = handler_oparg(cfg, op);
-    // Every translator role's value, then a pick per field
-    int values[_PyIR_ROLE_SRC + 4] = {
-        [_PyIR_ROLE_NONE] = 0,
-        [_PyIR_ROLE_DST] = slots.out[0],
-        [_PyIR_ROLE_GROUP] = slots.base,
-        [_PyIR_ROLE_FB] = op->fb > 0 ? op->fb : IR_FB_SHARED,
-        [_PyIR_ROLE_IMM] = oparg,
-        [_PyIR_ROLE_LOCAL_IN] = oparg,
-        [_PyIR_ROLE_LOCAL_OUT] = oparg,
-        [_PyIR_ROLE_LOCAL_CLEAR] = oparg,
-        [_PyIR_ROLE_LOCAL_MOVE] = oparg,
-        [_PyIR_ROLE_CELL] = oparg,
-        [_PyIR_ROLE_SRC] = slots.in[0],
-        [_PyIR_ROLE_SRC + 1] = slots.in[1],
-        [_PyIR_ROLE_SRC + 2] = slots.in[2],
-        [_PyIR_ROLE_SRC + 3] = slots.in[3],
-    };
+    int oparg = handler_oparg(cfg, op, fmt);
     uint32_t fields[4];
     int ndst = 0;
     for (int r = 0; r < 4; r++) {
         int role = _PyRegCfg_ArmRole(fmt, r);
         assert(role < _PyIR_ROLE_SRC + 4);
-        int value = values[role];
-        if (role == _PyIR_ROLE_DST) {
-            value = slots.out[ndst++];
+        int value;
+        switch (role) {
+            case _PyIR_ROLE_NONE:
+                fields[r] = 0;
+                continue;
+            case _PyIR_ROLE_IMM:
+            case _PyIR_ROLE_LOCAL_IN:
+            case _PyIR_ROLE_LOCAL_OUT:
+            case _PyIR_ROLE_LOCAL_CLEAR:
+            case _PyIR_ROLE_LOCAL_MOVE:
+            case _PyIR_ROLE_CELL:
+                fields[r] = (uint32_t)oparg;
+                continue;
+            case _PyIR_ROLE_DST:
+                value = slots.out[ndst++];
+                break;
+            case _PyIR_ROLE_GROUP:
+                value = slots.base;
+                break;
+            case _PyIR_ROLE_FB:
+                value = op->fb > 0 ? op->fb : IR_FB_SHARED;
+                break;
+            default:
+                assert(role >= _PyIR_ROLE_SRC && role < _PyIR_ROLE_SRC + 4);
+                value = slots.in[role - _PyIR_ROLE_SRC];
+                break;
         }
-        if (!_PyIR_RoleIsImm(role) && (value < 0 || value > IR_FIELD_MAX)) {
+        if ((unsigned)value > IR_FIELD_MAX) {
             // Only unreachable code names slots past the frame, since the
             // slot count is checked first.
             assert(!reachable);
@@ -1313,7 +1645,7 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, int reachable, _PyIRWord *word)
             fields[r] = 0;
         }
     }
-    int flags = call_role_flags(op);
+    int flags = _PyIR_CALL_SHAPED(fmt->operands) ? call_role_flags(op) : 0;
     *word = IR_WORD(op->handler | flags,
                     fields[0], fields[1], fields[2], fields[3]);
     // A statically selected arm that refines a list has the length it
@@ -1333,10 +1665,12 @@ jump_word(int at, int target)
                    (distance >> 12) & IR_FIELD_MAX, 0, 0);
 }
 
-/* The words and the feedback table, in a->a_words and a->a_fbinit */
+/* The words, pcmap and the feedback table, in a->a_words, a->a_pcmap and
+ * a->a_fbinit.  Return words receive their slot layout here. */
 static int
 assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
-               int nfixed, int nslots, int code_flags)
+               int nfixed, int nslots, int code_flags,
+               int *has_source_only, int *has_delegated, int *has_except)
 {
     if (nslots > IR_MAX_SLOTS) {
         PyErr_Format(PyExc_RuntimeError,
@@ -1344,57 +1678,93 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
                      "(needs %d slots, limit %d)", nslots, IR_MAX_SLOTS);
         return ERROR;
     }
-    RETURN_IF_ERROR(choose_handlers(cfg, consts));
+    RETURN_IF_ERROR(choose_handlers(cfg, consts, has_source_only,
+                                    has_delegated, has_except));
     RETURN_IF_ERROR(place_entries(a, cfg, code_flags));
     RETURN_IF_ERROR(layout(a, cfg));
 
-    a->a_words = PyMem_Calloc(Py_MAX(a->a_nwords, 1), sizeof(_PyIRWord));
-    if (a->a_words == NULL) {
-        PyErr_NoMemory();
-        return ERROR;
+    int nwords = Py_MAX(a->a_nwords, 1);
+    if (nwords <= ASM_WORDS_STACK) {
+        a->a_words = a->a_words_buf;
+        memset(a->a_words, 0, (size_t)nwords * sizeof(_PyIRWord));
+        a->a_pcmap = a->a_pcmap_buf;
+    }
+    else {
+        a->a_words = PyMem_Calloc((size_t)nwords, sizeof(_PyIRWord));
+        a->a_pcmap = PyMem_Malloc((size_t)nwords * sizeof(uint32_t));
+        if (a->a_words == NULL || a->a_pcmap == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
     }
     _PyIRWord *words = a->a_words;
+    uint32_t *pcmap = a->a_pcmap;
     assert(_PyIR_FormatOf(ROP_HANDLER_Start_Frame)->target == _PyIR_LOC_A);
     words[0] = IR_WORD(ROP_HANDLER_Start_Frame, 1, 0, 0, 0);
+    pcmap[0] = 0;
+    int first_pcmap_set = 0;
+
+    int ret_nconst = cfg->nconst;
+    int ret_nlocals = ret_nconst > 0 ? cfg->const_first : nfixed - 1;
+    assert(ret_nlocals <= IR_FIELD_MAX && ret_nconst <= IR_FIELD_MAX);
+    _PyIRWord ret_fields = (_PyIRWord)ret_nlocals << 28 | (_PyIRWord)ret_nconst << 40;
+    _PyIRWord ret_mask = (_PyIRWord)IR_FIELD_MAX << 28 | (_PyIRWord)IR_FIELD_MAX << 40;
+
     for (int b = 0; b < cfg->nblocks; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
         for (int i = blk->start; i < blk->end; i++) {
             _PyRegOp *op = &cfg->ops[i];
-            int w = op->word;
-            if (op->nwords == 0) {
+            int nw = op->nwords;
+            if (nw == 0) {
                 continue;
             }
-            if (_PyIR_FormatOf(op->handler)->operands == _PyIR_OPERANDS_SPANS) {
-                RETURN_IF_ERROR(encode_spans(cfg, op, &words[w]));
-                if (_PyIR_FormatOf(op->handler)->fixed_words) {
+            int w = op->word;
+            uint32_t srcoff = (uint32_t)op->srcoff;
+            if (!first_pcmap_set) {
+                pcmap[0] = srcoff;
+                first_pcmap_set = 1;
+            }
+            pcmap[w] = srcoff;
+            if (nw > 1) {
+                for (int j = 1; j < nw; j++) {
+                    pcmap[w + j] = srcoff;
+                }
+            }
+            const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
+            if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+                RETURN_IF_ERROR(encode_spans(cfg, op, fmt, &words[w]));
+                if (fmt->fixed_words) {
                     // The feedback entry of a span word that has no head field
                     // left for it (SuperMethod)
                     words[w + 1] = (_PyIRWord)(op->fb > 0 ? op->fb : IR_FB_SHARED);
                 }
                 continue;
             }
-            RETURN_IF_ERROR(encode(cfg, op, blk->reachable, &words[w]));
-            if (_PyIR_CALL_SHAPED(_PyIR_FormatOf(op->handler)->operands)) {
+            RETURN_IF_ERROR(encode(cfg, op, fmt, blk->reachable, &words[w]));
+            if (handler_family(op->handler) == ROP_FAMILY_Return) {
+                words[w] = (words[w] & ~ret_mask) | ret_fields;
+            }
+            if (_PyIR_CALL_SHAPED(fmt->operands)) {
                 encode_operand_words(cfg, op, &words[w + 1]);
             }
-            else if (_PyIR_FormatOf(op->handler)->fixed_words) {
+            else if (fmt->fixed_words) {
                 // P0 of the first operand word is the feedback entry
                 words[w + 1] = (_PyIRWord)(op->fb > 0 ? op->fb : IR_FB_SHARED);
-                if (op->nwords > 1 + _PyIR_FormatOf(op->handler)->fixed_words) {
+                if (nw > 1 + fmt->fixed_words) {
                     // A relaxed branch: its fall-through word jumps over
                     // the second jump, which goes to the target
-                    int k = _PyIR_FormatOf(op->handler)->fixed_words;
+                    int k = fmt->fixed_words;
                     words[w + 1 + k] = jump_word(w + 1 + k, w + RELAXED_BRANCH_WORDS + k);
                     words[w + 2 + k] = jump_word(w + 2 + k, jump_target(cfg, op));
                 }
             }
-            else if (op->nwords > 1) {
+            else if (nw > 1) {
                 int exit = jump_target(cfg, op);
                 if (IS_FOR_ITER(op)) {
                     words[w + 1] = jump_word(w + 1, w + RELAXED_FOR_ITER_WORDS);
                     words[w + 2] = jump_word(w + 2, exit);
                 }
-                else if (_PyIR_FormatOf(op->handler)->target != _PyIR_LOC_NONE) {
+                else if (fmt->target != _PyIR_LOC_NONE) {
                     // The branch reaches the second jump; the word after the
                     // branch skips it
                     words[w + 1] = jump_word(w + 1, w + RELAXED_BRANCH_WORDS);
@@ -1501,18 +1871,6 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
     return SUCCESS;
 }
 
-/* The family of the arm that handler names, or -1 (an operand word's
- * low bits are no handler) */
-static int
-handler_family(int handler)
-{
-    if (handler < ROP_FIRST_HANDLER || handler >= ROP_FIRST_HANDLER + ROP_NUM_ARMS) {
-        return -1;
-    }
-    assert(_PyRop_Arms[handler - ROP_FIRST_HANDLER].handler == handler);
-    return _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
-}
-
 /* The shape of a delegation loop, which the chain walks of the generator
  * transfers (_PyRop_EnterChain, _PyRop_SuspendChain, Python/ceval_shared.h)
  * rely on and do not test: each chain(resume) word (YieldFrom.Delegated)
@@ -1561,30 +1919,11 @@ check_delegation_loops(const _PyIRWord *words, int nwords)
     return SUCCESS;
 }
 
-/* The slot layout that a return word carries (py.Return's nlocals and
- * nconst): the slots below the constant homes, and the constant homes,
- * which the discard slot follows.  Without constants the block is empty and
- * begins at the discard slot (make_exec, Python/ir.c). */
-static void
-set_return_layout(_PyIRWord *words, int nwords, const _PyRegCfg *cfg, int nfixed)
-{
-    int nconst = cfg->nconst;
-    int nlocals = nconst > 0 ? cfg->const_first : nfixed - 1;
-    assert(nlocals <= IR_FIELD_MAX && nconst <= IR_FIELD_MAX);
-    _PyIRWord fields = (_PyIRWord)nlocals << 28 | (_PyIRWord)nconst << 40;
-    _PyIRWord mask = (_PyIRWord)IR_FIELD_MAX << 28 | (_PyIRWord)IR_FIELD_MAX << 40;
-    for (int i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
-        if (handler_family(IR_HANDLER(words[i])) == ROP_FAMILY_Return) {
-            words[i] = (words[i] & ~mask) | fields;
-        }
-    }
-}
-
 int
 _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result)
 {
     struct assembler a;
-    memset(&a, 0, sizeof(a));
+    assemble_init(&a);
     PyObject *consts = co->co_consts;
     int res = _PyRegCfg_AssignConstSlots(cfg, consts);
     // The hidden constant slots and the discard slot are fixed, with the
@@ -1592,23 +1931,21 @@ _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result)
     int nfixed = cfg->nlocalsplus;
     // A frame has a scratch slot even where nothing is pushed
     int nslots = nfixed + Py_MAX(cfg->ntemps, 1);
+    int has_source_only = 0;
+    int has_delegated = 0;
+    int has_except = 0;
     if (res == SUCCESS) {
-        res = assemble_words(&a, cfg, consts, nfixed, nslots, co->co_flags);
+        res = assemble_words(&a, cfg, consts, nfixed, nslots, co->co_flags,
+                             &has_source_only, &has_delegated, &has_except);
     }
-    if (res == SUCCESS) {
+    if (res == SUCCESS && has_delegated) {
         res = check_delegation_loops(a.a_words, a.a_nwords);
     }
-    if (res == SUCCESS) {
-        set_return_layout(a.a_words, a.a_nwords, cfg, nfixed);
-    }
-    if (res == SUCCESS) {
+    if (res == SUCCESS && has_except) {
         res = assemble_exception_table(&a, cfg);
     }
-    if (res == SUCCESS) {
+    if (res == SUCCESS && has_source_only) {
         res = assemble_source_map(&a, cfg);
-    }
-    if (res == SUCCESS) {
-        res = assemble_pcmap(&a, cfg);
     }
     if (res == SUCCESS) {
         res = make_ir(&a, cfg, nfixed, nslots, result);

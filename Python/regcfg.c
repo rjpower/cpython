@@ -161,12 +161,14 @@ _PyRegCfg_AddBlock(_PyRegCfg *cfg, int handler_depth, int preserve_lasti,
     RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&cfg->blocks, &cfg->ablocks,
                          cfg->nblocks + 1, sizeof(_PyRegBlock)));
     _PyRegBlock *b = &cfg->blocks[cfg->nblocks++];
-    memset(b, 0, sizeof(*b));
-    b->start = b->end = cfg->nops;
-    b->startdepth = handler_depth;
-    b->is_handler = handler_depth >= 0;
-    b->preserve_lasti = preserve_lasti != 0;
-    b->word = depth_hint;   // until mark_blocks() has the depths
+    *b = (_PyRegBlock){
+        .start = cfg->nops,
+        .end = cfg->nops,
+        .startdepth = handler_depth,
+        .word = depth_hint,   // until mark_blocks() has the depths
+        .is_handler = handler_depth >= 0,
+        .preserve_lasti = preserve_lasti != 0,
+    };
     return SUCCESS;
 }
 
@@ -189,19 +191,20 @@ _PyRegCfg_AddInstr(_PyRegCfg *cfg, int opcode, int oparg,
     }
     assert(!IS_PSEUDO_INSTR(opcode));
     _PyRegOp *op = &cfg->ops[cfg->nops++];
-    memset(op, 0, sizeof(*op));
-    op->opcode = opcode;
-    op->oparg = oparg;
-    op->loc = loc;
-    op->srcoff = srcoff;
-    // The oparg names a word: the target, or for END_ASYNC_FOR the SEND
-    op->target = (_PyRegCfg_FormatOf(opcode)->flags
-                  & (_PyIR_JUMPS | _PyIR_FORWARD)) ? target : -1;
-    op->except = except;
-    op->dst = -1;
-    op->reader = -1;
-    op->depth = -1;
-    op->fb = -1;
+    *op = (_PyRegOp){
+        .opcode = opcode,
+        .oparg = oparg,
+        .dst = -1,
+        // The oparg names a word: the target, or for END_ASYNC_FOR the SEND
+        .target = (_PyRegCfg_FormatOf(opcode)->flags
+                   & (_PyIR_JUMPS | _PyIR_FORWARD)) ? target : -1,
+        .except = except,
+        .depth = -1,
+        .reader = -1,
+        .loc = loc,
+        .srcoff = srcoff,
+        .fb = -1,
+    };
     cfg->blocks[self].end = cfg->nops;
     return SUCCESS;
 }

@@ -7,6 +7,7 @@
 #include "Python.h"
 
 #include "pycore_ir.h"                // _PyIR_CALL_SHAPED()
+#include "pycore_lock.h"              // _PyOnceFlag, _PyOnceFlag_CallOnce()
 #include "pycore_opcode_metadata.h"   // _PyOpcode_num_popped()
 #include "pycore_opcode_utils.h"      // IS_TERMINATOR_OPCODE()
 #include "pycore_regcfg.h"
@@ -15,6 +16,131 @@
 #include "regcfg_internal.h"
 
 /* Translation */
+
+/* Compact L1-friendly stack-effect table initialized once from
+ * _PyOpcode_num_popped / _PyOpcode_num_pushed to avoid two external
+ * switch-table calls per bytecode op in mark_blocks() and _PyRegTr_Stack(). */
+enum {
+    SE_SLOW = 0,
+    SE_FIXED = 1,
+    SE_BIT0 = 2,
+    SE_OPARG = 3,
+    SE_OPARG2 = 4,
+};
+
+typedef struct {
+    uint8_t pop_form;
+    int8_t pop_base;
+    uint8_t push_form;
+    int8_t push_base;
+} tr_stack_effect;
+
+static tr_stack_effect tr_se_table[256];
+static _PyOnceFlag tr_se_once = {0};
+
+static void
+classify_stack_effect(int (*fn)(int, int), int op,
+                      uint8_t *form, int8_t *base)
+{
+    int v0 = fn(op, 0);
+    int v1 = fn(op, 1);
+    int v2 = fn(op, 2);
+    int v256 = fn(op, 256);
+    if (v0 < 0 || v0 > 127) {
+        *form = SE_SLOW;
+        *base = 0;
+        return;
+    }
+    if (v1 == v0 && v2 == v0 && v256 == v0) {
+        *form = SE_FIXED;
+        *base = (int8_t)v0;
+    }
+    else if (v1 == v0 + 1 && v2 == v0 && v256 == v0) {
+        *form = SE_BIT0;
+        *base = (int8_t)v0;
+    }
+    else if (v1 == v0 + 1 && v2 == v0 + 2 && v256 == v0 + 256) {
+        *form = SE_OPARG;
+        *base = (int8_t)v0;
+    }
+    else if (v1 == v0 + 2 && v2 == v0 + 4 && v256 == v0 + 512) {
+        *form = SE_OPARG2;
+        *base = (int8_t)v0;
+    }
+    else {
+        *form = SE_SLOW;
+        *base = 0;
+    }
+}
+
+static int
+init_tr_se_table(void *Py_UNUSED(arg))
+{
+    for (int op = 0; op < 256; op++) {
+        classify_stack_effect(_PyOpcode_num_popped, op,
+                              &tr_se_table[op].pop_form,
+                              &tr_se_table[op].pop_base);
+        classify_stack_effect(_PyOpcode_num_pushed, op,
+                              &tr_se_table[op].push_form,
+                              &tr_se_table[op].push_base);
+    }
+    return 0;
+}
+
+static inline int
+eval_stack_effect(uint8_t form, int8_t base, int oparg,
+                  int (*fallback)(int, int), int opcode)
+{
+    int res;
+    switch (form) {
+        case SE_FIXED:
+            res = base;
+            break;
+        case SE_BIT0:
+            res = base + (oparg & 1);
+            break;
+        case SE_OPARG:
+            res = base + oparg;
+            break;
+        case SE_OPARG2:
+            res = base + 2 * oparg;
+            break;
+        default:
+            return fallback(opcode, oparg);
+    }
+    assert(res == fallback(opcode, oparg));
+    return res;
+}
+
+static inline int
+tr_num_popped(int opcode, int oparg)
+{
+    if ((unsigned)opcode < 256) {
+        tr_stack_effect se = tr_se_table[opcode];
+        return eval_stack_effect(se.pop_form, se.pop_base, oparg,
+                                 _PyOpcode_num_popped, opcode);
+    }
+    return _PyOpcode_num_popped(opcode, oparg);
+}
+
+static inline int
+tr_num_pushed(int opcode, int oparg)
+{
+    if ((unsigned)opcode < 256) {
+        tr_stack_effect se = tr_se_table[opcode];
+        return eval_stack_effect(se.push_form, se.push_base, oparg,
+                                 _PyOpcode_num_pushed, opcode);
+    }
+    return _PyOpcode_num_pushed(opcode, oparg);
+}
+
+static inline void
+tr_note_canon(_PyRegTr *t, int k)
+{
+    if (k + 1 > t->maxpos) {
+        t->maxpos = k + 1;
+    }
+}
 
 /* The depth that the block needs at its start not to underflow, or -1 with
  * an exception set. */
@@ -40,6 +166,7 @@ unreached_depth(const _PyRegCfg *cfg, const _PyRegBlock *blk)
 static int
 mark_blocks(_PyRegCfg *cfg)
 {
+    (void)_PyOnceFlag_CallOnce(&tr_se_once, init_tr_se_table, NULL);
     int n = cfg->nblocks;
     for (int b = 0; b < n; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
@@ -107,10 +234,13 @@ mark_blocks(_PyRegCfg *cfg)
             int b = todo[--ntodo];
             _PyRegBlock *blk = &cfg->blocks[b];
             int d = depth[b];
-            for (int i = blk->start; i < blk->end; i++) {
-                _PyRegOp *op = &cfg->ops[i];
-                int popped = _PyOpcode_num_popped(op->opcode, op->oparg);
-                int pushed = _PyOpcode_num_pushed(op->opcode, op->oparg);
+            const _PyRegOp *op = &cfg->ops[blk->start];
+            const _PyRegOp *op_end = &cfg->ops[blk->end];
+            for (; op < op_end; op++) {
+                int opcode = op->opcode;
+                int oparg = op->oparg;
+                int popped = tr_num_popped(opcode, oparg);
+                int pushed = tr_num_pushed(opcode, oparg);
                 if (popped < 0 || pushed < 0 || d < popped) {
                     if (dead) {
                         break;
@@ -396,7 +526,6 @@ _PyRegTr_Push(_PyRegTr *t, int id)
         }
     }
     t->stack[t->sp++] = id;
-    t->maxpos = Py_MAX(t->maxpos, t->sp);
     t->touched = Py_MAX(t->touched, t->sp);
     return SUCCESS;
 }
@@ -509,6 +638,7 @@ rename_param(_PyRegTr *t, int k)
     }
     _PyRegCfg_RenameOps(cfg, t->ops, Py_MAX(from_op, t->region_op), t->nops,
                v, canon);
+    tr_note_canon(t, k);
     t->stack[k] = canon;
     t->held[k] = 1;
     return 1;
@@ -542,6 +672,7 @@ handler_recipe(_PyRegTr *t, int base)
         }
         t->rec[2 * t->nrec] = v;
         t->rec[2 * t->nrec + 1] = k;
+        tr_note_canon(t, k);
         t->nrec++;
     }
     return SUCCESS;
@@ -585,7 +716,9 @@ bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src)
     }
     int nrec = t->nrec;
     for (int q = 0; q < nmv; q++) {
-        t->stack[t->mv[2 * q + 1]] = _PyReg_CANON(cfg, t->mv[2 * q + 1]);
+        int pos = t->mv[2 * q + 1];
+        tr_note_canon(t, pos);
+        t->stack[pos] = _PyReg_CANON(cfg, pos);
     }
     _PyRegOp *op;
     RETURN_IF_ERROR(new_op(t, src, nmv + nrec, nmv, &op));
@@ -976,8 +1109,8 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
     _PyRegCfg *cfg = t->cfg;
     const _PyStackFormat *fmt = _PyRegCfg_FormatOf(instr->opcode);
     int window = (fmt->flags & _PyStack_WINDOW) != 0;
-    int popped = _PyOpcode_num_popped(instr->opcode, instr->oparg);
-    int pushed = _PyOpcode_num_pushed(instr->opcode, instr->oparg);
+    int popped = tr_num_popped(instr->opcode, instr->oparg);
+    int pushed = tr_num_pushed(instr->opcode, instr->oparg);
     // Every handler finds its parameters before the op can raise: renamed
     // while the region keeps stack order, else by the edge's recipe
     if (instr->except >= 0 && !t->permuted) {
@@ -1033,6 +1166,7 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
             out[j] = t->stack[base + j];
         }
         else if (jumps) {
+            tr_note_canon(t, base + j);
             out[j] = _PyReg_CANON(cfg, base + j);
         }
         else {
@@ -1314,6 +1448,9 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
                 t.free_since[k] = -1;
             }
             t.sp = 0;
+            if (blk->startdepth > 0 && blk->startdepth > t.maxpos) {
+                t.maxpos = blk->startdepth;
+            }
             for (int k = 0; err == SUCCESS && k < blk->startdepth; k++) {
                 err = _PyRegTr_Push(&t, _PyReg_CANON(cfg, k));
             }
@@ -1324,21 +1461,26 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
             err = ERROR;
         }
         blk->start = t.block_op = t.nops;
+        const _PyRegOp *src_ops = cfg->ops;
         for (int i = start; err == SUCCESS && i < end; i++) {
-            if (i + 1 < end && feeds_branch(&cfg->ops[i], &cfg->ops[i + 1])) {
+            const _PyRegOp *src = &src_ops[i];
+            int op = src->opcode;
+            if (i + 1 < end &&
+                (op == COMPARE_OP || op == IS_OP || op == CONTAINS_OP) &&
+                feeds_branch(src, src + 1))
+            {
                 int stood;
-                err = hoist_edge(&t, &cfg->ops[i], &cfg->ops[i + 1], &stood);
+                err = hoist_edge(&t, src, src + 1, &stood);
                 if (err != SUCCESS) {
                     break;
                 }
                 if (stood) {
-                    err = translate_test_branch(&t, &cfg->ops[i],
-                                                &cfg->ops[i + 1]);
+                    err = translate_test_branch(&t, src, src + 1);
                     i++;
                     continue;
                 }
             }
-            err = translate_instr(&t, &cfg->ops[i]);
+            err = translate_instr(&t, src);
         }
         if (err == SUCCESS && blk->falls_through
             && !cfg->blocks[b + 1].continued)

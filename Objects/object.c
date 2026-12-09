@@ -49,6 +49,7 @@
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_ops.h"     // _PyValue_RichCompare()
 #include "pycore_value_slots.h"   // _PyValue_AdapterBox()
+#include "pycore_wasm_trampoline.h" // descr_get_trampoline_call()
 
 
 #ifdef Py_LIMITED_API
@@ -1048,6 +1049,7 @@ _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization)
     }
     clear_freelist(&freelists->ascii_48, is_finalization, PyObject_Free);
     clear_freelist(&freelists->ascii_64, is_finalization, PyObject_Free);
+    clear_freelist(&freelists->functions, is_finalization, PyObject_GC_Del);
 }
 
 /*
@@ -1404,6 +1406,12 @@ PyObject_HashNotImplemented(PyObject *v)
 Py_hash_t
 PyObject_Hash(PyObject *v)
 {
+    if (PyUnicode_CheckExact(v)) {
+        Py_hash_t hash = _PyASCIIObject_CAST(v)->hash;
+        if (hash != -1) {
+            return hash;
+        }
+    }
     return (_PyValue_Hash)(_Py_VALUE_ARG(v));
 }
 
@@ -2572,7 +2580,8 @@ try_fast_getset_get(PyValueBorrow v, PyObject *obj, PyTypeObject *tp,
         return 1;
     }
     void *closure = gdescr->d_getset->closure;
-    *out = _PyValue_FromObjectResult(get(obj, closure));
+    *out = _PyValue_FromObjectResult(
+        descr_get_trampoline_call(get, obj, closure));
     return 1;
 }
 

@@ -300,28 +300,99 @@ _PyMem_MiHeap(void)
 }
 #endif
 
-void *
-_PyMem_MiMalloc(void *ctx, size_t size)
+static inline void *
+py_mi_heap_malloc_small_fast(mi_heap_t *heap, size_t nbytes)
+{
+#if !defined(MI_ENCODE_FREELIST) && !MI_PADDING && !MI_GUARDED && \
+    !MI_TRACK_ENABLED && (MI_DEBUG == 0) && (MI_SECURE == 0) && (MI_STAT == 0)
+    if (!Py_UNLIKELY(nbytes > MI_SMALL_SIZE_MAX)) {
+        size_t wsize = _mi_wsize_from_size(nbytes);
+        mi_page_t *page = heap->pages_free_direct[wsize];
+        mi_block_t *block = page->free;
+        if (!Py_UNLIKELY(block == NULL)) {
+            mi_block_t *next = (mi_block_t *)block->next;
+            page->free = next;
+            page->used++;
+#if defined(__GNUC__) || defined(__clang__)
+            if (next != NULL) {
+                __builtin_prefetch(next, 0, 3);
+            }
+#endif
+            return block;
+        }
+    }
+#endif
+    return mi_heap_malloc(heap, nbytes);
+}
+
+static inline void *
+py_mi_heap_calloc_small_fast(mi_heap_t *heap, size_t nelem, size_t elsize)
+{
+#if !defined(MI_ENCODE_FREELIST) && !MI_PADDING && !MI_GUARDED && \
+    !MI_TRACK_ENABLED && (MI_DEBUG == 0) && (MI_SECURE == 0) && (MI_STAT == 0)
+    if (!Py_UNLIKELY(nelem > 128 || elsize > 128)) {
+        size_t nbytes = nelem * elsize;
+        if (!Py_UNLIKELY(nbytes > MI_SMALL_SIZE_MAX)) {
+            size_t wsize = _mi_wsize_from_size(nbytes);
+            mi_page_t *page = heap->pages_free_direct[wsize];
+            mi_block_t *block = page->free;
+            if (!Py_UNLIKELY(block == NULL)) {
+                mi_block_t *next = (mi_block_t *)block->next;
+                page->free = next;
+                page->used++;
+#if defined(__GNUC__) || defined(__clang__)
+                if (next != NULL) {
+                    __builtin_prefetch(next, 0, 3);
+                }
+#endif
+                if (page->free_is_zero) {
+                    block->next = 0;
+                }
+                else {
+                    _mi_memzero_aligned(block, page->block_size);
+                }
+                return block;
+            }
+        }
+    }
+#endif
+    return mi_heap_calloc(heap, nelem, elsize);
+}
+
+static inline void *
+_PyMem_MiMallocInline(size_t size)
 {
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     mi_heap_t *heap = &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM];
-    return mi_heap_malloc(heap, size);
+    return py_mi_heap_malloc_small_fast(heap, size);
 #else
-    return mi_heap_malloc(_PyMem_MiHeap(), size);
+    return py_mi_heap_malloc_small_fast(_PyMem_MiHeap(), size);
+#endif
+}
+
+void *
+_PyMem_MiMalloc(void *ctx, size_t size)
+{
+    return _PyMem_MiMallocInline(size);
+}
+
+static inline void *
+_PyMem_MiCallocInline(size_t nelem, size_t elsize)
+{
+#ifdef Py_GIL_DISABLED
+    _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
+    mi_heap_t *heap = &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM];
+    return py_mi_heap_calloc_small_fast(heap, nelem, elsize);
+#else
+    return py_mi_heap_calloc_small_fast(_PyMem_MiHeap(), nelem, elsize);
 #endif
 }
 
 void *
 _PyMem_MiCalloc(void *ctx, size_t nelem, size_t elsize)
 {
-#ifdef Py_GIL_DISABLED
-    _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
-    mi_heap_t *heap = &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM];
-    return mi_heap_calloc(heap, nelem, elsize);
-#else
-    return mi_heap_calloc(_PyMem_MiHeap(), nelem, elsize);
-#endif
+    return _PyMem_MiCallocInline(nelem, elsize);
 }
 
 void *
@@ -386,20 +457,26 @@ _PyObject_MiMallocSlow(size_t nbytes)
 }
 #endif
 
-void *
-_PyObject_MiMalloc(void *ctx, size_t nbytes)
+static inline void *
+_PyObject_MiMallocInline(size_t nbytes)
 {
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     mi_heap_t *heap = tstate->mimalloc.current_object_heap;
-    return mi_heap_malloc(heap, nbytes);
+    return py_mi_heap_malloc_small_fast(heap, nbytes);
 #else
     mi_heap_t *heap = _Py_tss_object_heap;
     if (Py_UNLIKELY(heap == NULL)) {
         return _PyObject_MiMallocSlow(nbytes);
     }
-    return mi_heap_malloc(heap, nbytes);
+    return py_mi_heap_malloc_small_fast(heap, nbytes);
 #endif
+}
+
+void *
+_PyObject_MiMalloc(void *ctx, size_t nbytes)
+{
+    return _PyObject_MiMallocInline(nbytes);
 }
 
 #ifndef Py_GIL_DISABLED
@@ -428,8 +505,8 @@ _PyObject_MallocWithTypeHooked(PyTypeObject *tp, size_t size)
 }
 #endif
 
-void *
-_PyObject_MiCalloc(void *ctx, size_t nelem, size_t elsize)
+static inline void *
+_PyObject_MiCallocInline(size_t nelem, size_t elsize)
 {
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
@@ -437,7 +514,13 @@ _PyObject_MiCalloc(void *ctx, size_t nelem, size_t elsize)
 #else
     mi_heap_t *heap = _PyObject_MiHeap();
 #endif
-    return mi_heap_calloc(heap, nelem, elsize);
+    return py_mi_heap_calloc_small_fast(heap, nelem, elsize);
+}
+
+void *
+_PyObject_MiCalloc(void *ctx, size_t nelem, size_t elsize)
+{
+    return _PyObject_MiCallocInline(nelem, elsize);
 }
 
 
@@ -1405,7 +1488,7 @@ PyMem_Malloc(size_t size)
     void *ptr;
 #if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
     if (!Py_UNLIKELY(_PyMem.malloc != _PyMem_MiMalloc)) {
-        ptr = _PyMem_MiMalloc(NULL, size);
+        ptr = _PyMem_MiMallocInline(size);
     }
     else
 #endif
@@ -1427,7 +1510,16 @@ PyMem_Calloc(size_t nelem, size_t elsize)
     OBJECT_STAT_INC_COND(allocations_big, elsize >= 4094);
     OBJECT_STAT_INC(allocations);
     _PyReleaseCheck_BEGIN(check);
-    void *ptr = _PyMem.calloc(_PyMem.ctx, nelem, elsize);
+    void *ptr;
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    if (!Py_UNLIKELY(_PyMem.calloc != _PyMem_MiCalloc)) {
+        ptr = _PyMem_MiCallocInline(nelem, elsize);
+    }
+    else
+#endif
+    {
+        ptr = _PyMem.calloc(_PyMem.ctx, nelem, elsize);
+    }
     _PyReleaseCheck_END(check, NULL);
     return ptr;
 }
@@ -1886,7 +1978,7 @@ PyObject_Malloc(size_t size)
     void *ptr;
 #if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
     if (!Py_UNLIKELY(_PyObject.malloc != _PyObject_MiMalloc)) {
-        ptr = _PyObject_MiMalloc(NULL, size);
+        ptr = _PyObject_MiMallocInline(size);
     }
     else
 #endif
@@ -1908,7 +2000,16 @@ PyObject_Calloc(size_t nelem, size_t elsize)
     OBJECT_STAT_INC_COND(allocations_big, elsize >= 4094);
     OBJECT_STAT_INC(allocations);
     _PyReleaseCheck_BEGIN(check);
-    void *ptr = _PyObject.calloc(_PyObject.ctx, nelem, elsize);
+    void *ptr;
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    if (!Py_UNLIKELY(_PyObject.calloc != _PyObject_MiCalloc)) {
+        ptr = _PyObject_MiCallocInline(nelem, elsize);
+    }
+    else
+#endif
+    {
+        ptr = _PyObject.calloc(_PyObject.ctx, nelem, elsize);
+    }
     _PyReleaseCheck_END(check, NULL);
     return ptr;
 }

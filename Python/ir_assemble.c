@@ -25,7 +25,7 @@
 #define ALIGN8(N) (((N) + 7) & ~(size_t)7)
 
 enum {
-    ASM_WORDS_STACK = 256,
+    ASM_WORDS_STACK = 128,
     ASM_FB_STACK = 64,
     ASM_EXC_STACK = 128,
 };
@@ -41,8 +41,10 @@ typedef struct {
 struct assembler {
     int a_nwords;
     int a_nfb;                 /* feedback entries, entry 0 included */
+    int a_first_traceable;     /* first traceable resume word, or -1 */
     uint32_t *a_fbinit;        /* the feedback table, a_nfb entries */
     _PyIRWord *a_words;
+    _PyCodeIR *a_direct_ir;    /* pre-allocated _PyCodeIR when no exc/src */
     buffer a_exceptions;       /* the exception table, in word units */
     buffer a_records;          /* recovery events of the source-only spans */
     buffer a_positions;        /* the position of each */
@@ -59,8 +61,10 @@ assemble_init(struct assembler *a)
 {
     a->a_nwords = 0;
     a->a_nfb = 0;
+    a->a_first_traceable = -1;
     a->a_fbinit = NULL;
     a->a_words = NULL;
+    a->a_direct_ir = NULL;
     a->a_pcmap = NULL;
     a->a_exceptions = (buffer){
         .data = a->a_exc_buf, .size = 0, .alloc = ASM_EXC_STACK,
@@ -117,19 +121,24 @@ buffer_free(buffer *b)
 static void
 assemble_free(struct assembler *a)
 {
-    if (a->a_fbinit != a->a_fbinit_buf) {
+    if (a->a_fbinit != NULL && a->a_fbinit != a->a_fbinit_buf) {
         PyMem_Free(a->a_fbinit);
     }
-    if (a->a_words != a->a_words_buf) {
-        PyMem_Free(a->a_words);
+    if (a->a_direct_ir != NULL) {
+        PyMem_Free(a->a_direct_ir);
+    }
+    else {
+        if (a->a_words != NULL && a->a_words != a->a_words_buf) {
+            PyMem_Free(a->a_words);
+        }
+        if (a->a_pcmap != NULL && a->a_pcmap != a->a_pcmap_buf) {
+            PyMem_Free(a->a_pcmap);
+        }
     }
     buffer_free(&a->a_exceptions);
     buffer_free(&a->a_records);
     buffer_free(&a->a_positions);
     buffer_free(&a->a_recipes);
-    if (a->a_pcmap != a->a_pcmap_buf) {
-        PyMem_Free(a->a_pcmap);
-    }
 }
 
 
@@ -1603,13 +1612,45 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
     RETURN_IF_ERROR(layout(a, cfg));
 
     int nwords = Py_MAX(a->a_nwords, 1);
-    if (nwords <= ASM_WORDS_STACK) {
+    if (!*has_except && !*has_source_only) {
+        size_t snwords = (size_t)nwords;
+        size_t nfb = (size_t)a->a_nfb;
+        size_t nconst = (size_t)cfg->nconst;
+        size_t ir_size = ALIGN8(sizeof(_PyCodeIR))
+            + ALIGN8(snwords * sizeof(_PyIRWord))
+            + ALIGN8(nconst * sizeof(PyValueBorrow))
+            + ALIGN8(snwords * sizeof(uint32_t))
+            + ALIGN8(nfb * sizeof(uint32_t));
+        char *block = PyMem_Malloc(ir_size);
+        if (block == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        _PyCodeIR *ir = (_PyCodeIR *)block;
+        char *p = block + ALIGN8(sizeof(_PyCodeIR));
+        ir->words = (_PyIRWord *)p;
+        p += ALIGN8(snwords * sizeof(_PyIRWord));
+        ir->const_values = (PyValueBorrow *)p;
+        p += ALIGN8(nconst * sizeof(PyValueBorrow));
+        ir->pcmap = (uint32_t *)p;
+        p += ALIGN8(snwords * sizeof(uint32_t));
+        ir->fbinit = (uint32_t *)p;
+        p += ALIGN8(nfb * sizeof(uint32_t));
+        ir->exceptions = (uint8_t *)p;
+        ir->records = (uint8_t *)p;
+        ir->positions = (uint8_t *)p;
+        ir->recipes = (int32_t *)p;
+        ir->nbytes = (uint32_t)ir_size;
+        a->a_direct_ir = ir;
+        a->a_words = ir->words;
+        a->a_pcmap = ir->pcmap;
+    }
+    else if (nwords <= ASM_WORDS_STACK) {
         a->a_words = a->a_words_buf;
-        memset(a->a_words, 0, (size_t)nwords * sizeof(_PyIRWord));
         a->a_pcmap = a->a_pcmap_buf;
     }
     else {
-        a->a_words = PyMem_Calloc((size_t)nwords, sizeof(_PyIRWord));
+        a->a_words = PyMem_Malloc((size_t)nwords * sizeof(_PyIRWord));
         a->a_pcmap = PyMem_Malloc((size_t)nwords * sizeof(uint32_t));
         if (a->a_words == NULL || a->a_pcmap == NULL) {
             PyErr_NoMemory();
@@ -1638,6 +1679,11 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
                 continue;
             }
             int w = op->word;
+            if (a->a_first_traceable < 0 && is_resume_word(op->opcode) &&
+                (op->oparg & RESUME_OPARG_LOCATION_MASK) != RESUME_AT_GEN_EXPR_START)
+            {
+                a->a_first_traceable = w;
+            }
             uint32_t srcoff = (uint32_t)op->srcoff;
             if (!first_pcmap_set) {
                 pcmap[0] = srcoff;
@@ -1712,56 +1758,72 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
     size_t nexc = a->a_exceptions.size;
     size_t nrecords = a->a_records.size / _PyIR_RECOVERY_RECORD;
     size_t nrecipes = a->a_recipes.size / sizeof(int32_t);
-    size_t size = ALIGN8(sizeof(_PyCodeIR))
-        + ALIGN8(nwords * sizeof(_PyIRWord))
-        + ALIGN8(nconst * sizeof(PyValueBorrow))
-        + ALIGN8(nwords * sizeof(uint32_t))
-        + ALIGN8(nfb * sizeof(uint32_t))
-        + ALIGN8(nexc)
-        + ALIGN8(nrecords * _PyIR_RECOVERY_RECORD)
-        + ALIGN8(nrecords * _PyIR_POSITION_RECORD)
-        + ALIGN8(nrecipes * sizeof(int32_t));
-    char *block = PyMem_Malloc(size);
-    if (block == NULL) {
-        PyErr_NoMemory();
-        return ERROR;
+    _PyCodeIR *ir;
+    size_t size;
+    if (a->a_direct_ir != NULL) {
+        assert(nexc == 0 && nrecords == 0 && nrecipes == 0);
+        ir = a->a_direct_ir;
+        size = (size_t)ir->nbytes;
+        if (nconst) {
+            memcpy(ir->const_values, cfg->const_values,
+                   nconst * sizeof(PyValueBorrow));
+        }
+        if (nfb) {
+            memcpy(ir->fbinit, a->a_fbinit, nfb * sizeof(uint32_t));
+        }
     }
-    _PyCodeIR *ir = (_PyCodeIR *)block;
-    char *p = block + ALIGN8(sizeof(_PyCodeIR));
-    ir->words = (_PyIRWord *)p;
-    memcpy(p, a->a_words, nwords * sizeof(_PyIRWord));
-    p += ALIGN8(nwords * sizeof(_PyIRWord));
-    ir->const_values = (PyValueBorrow *)p;
-    if (nconst) {
-        memcpy(p, cfg->const_values, nconst * sizeof(PyValueBorrow));
-    }
-    p += ALIGN8(nconst * sizeof(PyValueBorrow));
-    ir->pcmap = (uint32_t *)p;
-    memcpy(p, a->a_pcmap, nwords * sizeof(uint32_t));
-    p += ALIGN8(nwords * sizeof(uint32_t));
-    ir->fbinit = (uint32_t *)p;
-    if (nfb) {
-        memcpy(p, a->a_fbinit, nfb * sizeof(uint32_t));
-    }
-    p += ALIGN8(nfb * sizeof(uint32_t));
-    ir->exceptions = (uint8_t *)p;
-    if (nexc) {
-        memcpy(p, a->a_exceptions.data, nexc);
-    }
-    p += ALIGN8(nexc);
-    ir->records = (uint8_t *)p;
-    if (nrecords) {
-        memcpy(p, a->a_records.data, nrecords * _PyIR_RECOVERY_RECORD);
-    }
-    p += ALIGN8(nrecords * _PyIR_RECOVERY_RECORD);
-    ir->positions = (uint8_t *)p;
-    if (nrecords) {
-        memcpy(p, a->a_positions.data, nrecords * _PyIR_POSITION_RECORD);
-    }
-    p += ALIGN8(nrecords * _PyIR_POSITION_RECORD);
-    ir->recipes = (int32_t *)p;
-    if (nrecipes) {
-        memcpy(p, a->a_recipes.data, nrecipes * sizeof(int32_t));
+    else {
+        size = ALIGN8(sizeof(_PyCodeIR))
+            + ALIGN8(nwords * sizeof(_PyIRWord))
+            + ALIGN8(nconst * sizeof(PyValueBorrow))
+            + ALIGN8(nwords * sizeof(uint32_t))
+            + ALIGN8(nfb * sizeof(uint32_t))
+            + ALIGN8(nexc)
+            + ALIGN8(nrecords * _PyIR_RECOVERY_RECORD)
+            + ALIGN8(nrecords * _PyIR_POSITION_RECORD)
+            + ALIGN8(nrecipes * sizeof(int32_t));
+        char *block = PyMem_Malloc(size);
+        if (block == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        ir = (_PyCodeIR *)block;
+        char *p = block + ALIGN8(sizeof(_PyCodeIR));
+        ir->words = (_PyIRWord *)p;
+        memcpy(p, a->a_words, nwords * sizeof(_PyIRWord));
+        p += ALIGN8(nwords * sizeof(_PyIRWord));
+        ir->const_values = (PyValueBorrow *)p;
+        if (nconst) {
+            memcpy(p, cfg->const_values, nconst * sizeof(PyValueBorrow));
+        }
+        p += ALIGN8(nconst * sizeof(PyValueBorrow));
+        ir->pcmap = (uint32_t *)p;
+        memcpy(p, a->a_pcmap, nwords * sizeof(uint32_t));
+        p += ALIGN8(nwords * sizeof(uint32_t));
+        ir->fbinit = (uint32_t *)p;
+        if (nfb) {
+            memcpy(p, a->a_fbinit, nfb * sizeof(uint32_t));
+        }
+        p += ALIGN8(nfb * sizeof(uint32_t));
+        ir->exceptions = (uint8_t *)p;
+        if (nexc) {
+            memcpy(p, a->a_exceptions.data, nexc);
+        }
+        p += ALIGN8(nexc);
+        ir->records = (uint8_t *)p;
+        if (nrecords) {
+            memcpy(p, a->a_records.data, nrecords * _PyIR_RECOVERY_RECORD);
+        }
+        p += ALIGN8(nrecords * _PyIR_RECOVERY_RECORD);
+        ir->positions = (uint8_t *)p;
+        if (nrecords) {
+            memcpy(p, a->a_positions.data, nrecords * _PyIR_POSITION_RECORD);
+        }
+        p += ALIGN8(nrecords * _PyIR_POSITION_RECORD);
+        ir->recipes = (int32_t *)p;
+        if (nrecipes) {
+            memcpy(p, a->a_recipes.data, nrecipes * sizeof(int32_t));
+        }
     }
     ir->nrecipes = (uint32_t)nrecipes;
     ir->nwords = (uint32_t)nwords;
@@ -1776,15 +1838,12 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
     ir->flags = cfg->virtual_kwargs ? _PyIR_CODE_VIRTUAL_KWARGS : 0;
     /* The entry RESUME starts the code's execution, past the prefix of a
      * generator */
-    ir->first_traceable = ir->nwords;
-    for (int i = 0; i < cfg->nops; i++) {
-        _PyRegOp *op = &cfg->ops[i];
-        if (op->nwords && is_resume_word(op->opcode) &&
-            (op->oparg & RESUME_OPARG_LOCATION_MASK) != RESUME_AT_GEN_EXPR_START)
-        {
-            ir->first_traceable = (uint32_t)op->word;
-            break;
-        }
+    ir->first_traceable = a->a_first_traceable >= 0
+        ? (uint32_t)a->a_first_traceable : ir->nwords;
+    if (a->a_direct_ir != NULL) {
+        a->a_direct_ir = NULL;
+        a->a_words = NULL;
+        a->a_pcmap = NULL;
     }
     *result = ir;
     return SUCCESS;

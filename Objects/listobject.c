@@ -640,6 +640,14 @@ list_dealloc(PyObject *self)
                 PyValue_XCLOSE(v1);
                 PyValue_XCLOSE(v0);
             }
+            else if (n == 3) {
+                PyValue v2 = items[2];
+                PyValue v1 = items[1];
+                PyValue v0 = items[0];
+                PyValue_XCLOSE(v2);
+                PyValue_XCLOSE(v1);
+                PyValue_XCLOSE(v0);
+            }
             else {
                 while (--n >= 0) {
                     PyValue_XCLOSE(items[n]);
@@ -664,8 +672,27 @@ list_dealloc(PyObject *self)
            immediately deleted. */
         Py_ssize_t i = Py_SIZE(op);
         op->ob_item = NULL;
-        while (--i >= 0) {
-            PyValue_XCLOSE(items[i]);
+        if (i == 1) {
+            PyValue_XCLOSE(items[0]);
+        }
+        else if (i == 2) {
+            PyValue v1 = items[1];
+            PyValue v0 = items[0];
+            PyValue_XCLOSE(v1);
+            PyValue_XCLOSE(v0);
+        }
+        else if (i == 3) {
+            PyValue v2 = items[2];
+            PyValue v1 = items[1];
+            PyValue v0 = items[0];
+            PyValue_XCLOSE(v2);
+            PyValue_XCLOSE(v1);
+            PyValue_XCLOSE(v0);
+        }
+        else {
+            while (--i >= 0) {
+                PyValue_XCLOSE(items[i]);
+            }
         }
         free_list_items(items, false);
     }

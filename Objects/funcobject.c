@@ -5,6 +5,7 @@
 #include "pycore_classobject.h"   // _PyMethod_NewValue()
 #include "pycore_code.h"          // _PyCode_VerifyStateless()
 #include "pycore_dict.h"          // _Py_INCREF_DICT()
+#include "pycore_freelist.h"      // _Py_FREELIST_POP_KNOWN_GC()
 #include "pycore_function.h"      // _PyFunction_Vectorcall
 #include "pycore_interpframe.h"   // _PyFrame_OwnCodeOfFunction()
 #include "pycore_long.h"          // _PyLong_GetOne()
@@ -146,10 +147,13 @@ _PyFunction_FromConstructor(PyFrameConstructor *constr)
         return NULL;
     }
 
-    PyFunctionObject *op = PyObject_GC_New(PyFunctionObject, &PyFunction_Type);
+    PyFunctionObject *op = _Py_FREELIST_POP_KNOWN_GC(PyFunctionObject, functions, true);
     if (op == NULL) {
-        Py_XDECREF(module);
-        return NULL;
+        op = PyObject_GC_New(PyFunctionObject, &PyFunction_Type);
+        if (op == NULL) {
+            Py_XDECREF(module);
+            return NULL;
+        }
     }
     _Py_INCREF_DICT(constr->fc_globals);
     op->func_globals = constr->fc_globals;
@@ -241,9 +245,12 @@ PyFunction_NewWithQualName(PyObject *code, PyObject *globals, PyObject *qualname
         goto error;
     }
 
-    PyFunctionObject *op = PyObject_GC_New(PyFunctionObject, &PyFunction_Type);
+    PyFunctionObject *op = _Py_FREELIST_POP_KNOWN_GC(PyFunctionObject, functions, true);
     if (op == NULL) {
-        goto error;
+        op = PyObject_GC_New(PyFunctionObject, &PyFunction_Type);
+        if (op == NULL) {
+            goto error;
+        }
     }
     /* Note: No failures from this point on, since func_dealloc() does not
        expect a partially-created object. */
@@ -1286,7 +1293,8 @@ func_dealloc(PyObject *self)
     _Py_DECREF_CODE((PyCodeObject *)op->func_code);
     Py_DECREF(op->func_name);
     Py_DECREF(op->func_qualname);
-    PyObject_GC_Del(op);
+    assert(Py_IS_TYPE(self, &PyFunction_Type));
+    _Py_FREELIST_FREE(functions, op, PyObject_GC_Del);
 }
 
 

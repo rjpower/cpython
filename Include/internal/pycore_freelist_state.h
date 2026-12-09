@@ -29,12 +29,13 @@ extern "C" {
 #  define Py_object_stack_chunks_MAXFREELIST 4
 #  define Py_unicode_writers_MAXFREELIST 1
 #  define Py_bytes_writers_MAXFREELIST 1
-#  define Py_pycfunctionobject_MAXFREELIST 16
+#  define Py_pycfunctionobject_MAXFREELIST 64
 #  define Py_pycmethodobject_MAXFREELIST 16
-#  define Py_pymethodobjects_MAXFREELIST 20
+#  define Py_pymethodobjects_MAXFREELIST 64
 #  define Py_inline_instances_MAXFREELIST 64
 #  define _PY_INLINE_INST_NUM_BUCKETS 3
 #  define Py_ascii_short_MAXFREELIST 64
+#  define Py_functions_MAXFREELIST 64
 
 // A generic freelist of either PyObjects or other data structures.
 struct _Py_freelist {
@@ -74,6 +75,7 @@ struct _Py_freelists {
     struct _Py_freelist inline_instances[_PY_INLINE_INST_NUM_BUCKETS];
     struct _Py_freelist ascii_48;
     struct _Py_freelist ascii_64;
+    struct _Py_freelist functions;
 };
 
 #ifdef __cplusplus

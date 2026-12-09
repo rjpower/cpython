@@ -1420,7 +1420,7 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
                     continue;
                 }
                 items->dests[count] = _Py_CALL_BIND_TO_KWARGS;
-                items->keys[count] = PyValue_FromObjectBorrow(ep[i].me_key);
+                items->keys[count] = _PyValue_PointerBorrow(ep[i].me_key);
                 items->values[count] = PyValue_Borrow(value);
                 count++;
             }
@@ -1435,13 +1435,25 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
             }
             PyObject *name = ep[i].me_key;
             assert(name != NULL && PyUnicode_CheckExact(name));
+            /* co_localsplusnames entries are all interned and immortal
+             * (Objects/codeobject.c:intern_strings), so their PyValue bits
+             * have bit 0 set and pointer identity suffices for interned keys. */
+            uintptr_t name_bits = (uintptr_t)name | 1u;
             int slot = first;
-            while (slot < total &&
-                   _PyValue_AsKnownObjectBorrowPointer(varnames[slot]) != name)
-            {
+            while (slot < total && varnames[slot].bits != name_bits) {
                 slot++;
             }
-            if (Py_UNLIKELY(slot == total)) {
+            if (slot < total) {
+                if (Py_UNLIKELY(slot < filled)) {
+                    return 0;
+                }
+                items->dests[count] = (uint16_t)slot;
+                items->keys[count] = PyValue_Borrow(varnames[slot]);
+                items->values[count] = PyValue_Borrow(value);
+                count++;
+                continue;
+            }
+            if (Py_UNLIKELY(PyUnicode_CHECK_INTERNED(name) == SSTATE_NOT_INTERNED)) {
                 for (slot = first; slot < total; slot++) {
                     if (_PyUnicode_Equal(
                             _PyValue_AsKnownObjectBorrowPointer(varnames[slot]),
@@ -1450,18 +1462,22 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
                         break;
                     }
                 }
-            }
-            if (slot == total) {
-                if (!has_varkw) {
-                    return 0;
+                if (slot < total) {
+                    if (Py_UNLIKELY(slot < filled)) {
+                        return 0;
+                    }
+                    items->dests[count] = (uint16_t)slot;
+                    items->keys[count] = _PyValue_PointerBorrow(name);
+                    items->values[count] = PyValue_Borrow(value);
+                    count++;
+                    continue;
                 }
-                slot = _Py_CALL_BIND_TO_KWARGS;
             }
-            else if (Py_UNLIKELY(slot < filled)) {
+            if (!has_varkw) {
                 return 0;
             }
-            items->dests[count] = (uint16_t)slot;
-            items->keys[count] = PyValue_FromObjectBorrow(name);
+            items->dests[count] = _Py_CALL_BIND_TO_KWARGS;
+            items->keys[count] = _PyValue_PointerBorrow(name);
             items->values[count] = PyValue_Borrow(value);
             count++;
         }
@@ -1745,9 +1761,11 @@ _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 static Py_NO_INLINE PyValue
 call_native_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 const _PyIRWord *head, PyValueBorrow callable,
-                 PyValue receiver, int keywords)
+                 const _PyIRWord *head, PyValueBorrow fn, int keywords)
 {
+    PyValue receiver;
+    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
+                                                &receiver);
     return call_vector_impl(tstate, frame, head, callable, receiver, keywords);
 }
 
@@ -1755,28 +1773,52 @@ Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyAPI_FUNC(PyValue)
 _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValueBorrow fn, const _PyIRWord *head)
 {
-    PyValue receiver;
-    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
-                                          &receiver);
-    int keywords = rop_call_keywords(head);
     _PyIRWord word = *head;
+    int keywords = IR_IS_KW_WORD(word);
     int operands = (int)IR_C(word);
     if (Py_UNLIKELY(keywords != 0 || operands > IR_OPERANDS_PER_WORD)) {
-        return call_native_slow(tstate, frame, head, callable, receiver, keywords);
+        return call_native_slow(tstate, frame, head, fn, keywords);
     }
     PyValue *slots = _PyFrame_Slots(frame);
-    int first = (word & IR_F_NO_SELF) == 0 &&
-        PyValue_IsNull(slots[_PyIR_CallOperand(head, 0)]);
+    int first = 0;
+    int has_self = 0;
+    if ((word & IR_F_NO_SELF) == 0) {
+        if (PyValue_IsNull(slots[_PyIR_CallOperand(head, 0)])) {
+            first = 1;
+        }
+        else if (!IR_IS_EX_WORD(word)) {
+            has_self = 1;
+        }
+    }
+    PyValue receiver = PyValue_NULL;
+    PyValueBorrow callable = fn;
+    PyObject *cobj = NULL;
+    PyTypeObject *ctp = NULL;
+    if (PyValue_IsObject(callable)) {
+        cobj = PyValue_AsKnownObjectBorrow(callable);
+        ctp = Py_TYPE(cobj);
+        if (Py_UNLIKELY(!has_self && ctp == &PyMethod_Type)) {
+            PyMethodObject *method = (PyMethodObject *)cobj;
+            receiver = method->im_self;
+            callable = PyValue_Borrow(PyValue_FromObjectBorrow(method->im_func));
+            if (PyValue_IsObject(callable)) {
+                cobj = PyValue_AsKnownObjectBorrow(callable);
+                ctp = Py_TYPE(cobj);
+            }
+            else {
+                cobj = NULL;
+                ctp = NULL;
+            }
+        }
+    }
     int lead = !PyValue_IsNull(receiver);
     int nargs = lead + operands - first;
     PyValue small[IR_OPERANDS_PER_WORD + 1];
-    if (lead) {
+    if (Py_UNLIKELY(lead)) {
         small[0] = receiver;
     }
     CALL_NATIVE_GATHER(head, slots, first, operands - first, small + lead);
-    if (PyValue_IsObject(callable)) {
-        PyObject *cobj = PyValue_AsKnownObjectBorrow(callable);
-        PyTypeObject *ctp = Py_TYPE(cobj);
+    if (cobj != NULL) {
         if (ctp == &PyCFunction_Type) {
             PyMethodDef *ml = ((PyCFunctionObject *)cobj)->m_ml;
             int flags = ml->ml_flags & (METH_VALUE | METH_VARARGS | METH_FASTCALL |

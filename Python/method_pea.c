@@ -2112,6 +2112,7 @@ typedef struct {
     const uint8_t *is_entry_blk;
 
     uint32_t prod_bid;
+    int32_t list_init_bid;
     uint32_t init_bid;
     int32_t err_bid;
     int32_t slow_bid;
@@ -2188,16 +2189,92 @@ mj_pea_list_find_slot_stores(const _PyJitIR *ir, int32_t slot_k,
 }
 
 static int
+mj_pea_list_validate_split_init(const MJPeaListCtx *ctx, uint32_t prod_bid,
+                                int32_t list_init_bid, int32_t slow_bid,
+                                int16_t ok_pslot, int32_t *out_empty_bid)
+{
+    const MJMethod *m = ctx->m;
+    const MJBlock *P = &m->blocks[prod_bid];
+    const MJBlock *LI = &m->blocks[list_init_bid];
+    if (LI->nguards != 0 || ctx->is_entry_blk[list_init_bid]) {
+        return 0;
+    }
+    int32_t empty_bid = -1;
+    for (uint16_t g = 0; g < P->nguards; g++) {
+        int32_t gt = P->guard_targets[g];
+        if (gt < 0 || gt == slow_bid || !m->blocks[gt].is_cold) {
+            continue;
+        }
+        const MJBlock *eb = &m->blocks[gt];
+        if (eb->term == MJ_TERM_JUMP && eb->succ[0] == list_init_bid) {
+            int guards_ok = 1;
+            for (uint16_t eg = 0; eg < eb->nguards; eg++) {
+                if (eb->guard_targets[eg] != slow_bid) {
+                    guards_ok = 0;
+                    break;
+                }
+            }
+            if (guards_ok) {
+                if (empty_bid >= 0 && empty_bid != gt) {
+                    return 0;
+                }
+                empty_bid = gt;
+            }
+        }
+    }
+    for (uint32_t pi = ctx->dt->pred_off[list_init_bid];
+         pi < ctx->dt->pred_off[list_init_bid + 1]; pi++) {
+        uint32_t pr = ctx->dt->pred_edges[pi];
+        if (pr != prod_bid && (empty_bid < 0 || (int32_t)pr != empty_bid)) {
+            return 0;
+        }
+    }
+    const _PyJitIR *lir = LI->ir;
+    for (uint32_t k = 0; k < lir->nins; k++) {
+        const _PyJitIns *ins = &lir->ins[k];
+        int sl = -1;
+        if (mj_is_cur_frame_slot_store(lir, ins, &sl) ||
+            ins->op == _PyJIT_OP_own_Close ||
+            ins->op == _PyJIT_OP_own_Dup ||
+            _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL ||
+            (ins->op == _PyJIT_OP_trace_TplStore && ins->imm != ok_pslot)) {
+            return 0;
+        }
+    }
+    *out_empty_bid = empty_bid;
+    return 1;
+}
+
+static int
 mj_pea_list_parse_inline_prod(MJPeaListCtx *ctx, uint32_t prod_bid)
 {
     MJMethod *m = ctx->m;
     const MJBlock *P = &m->blocks[prod_bid];
-    if (P->is_cold || P->term != MJ_TERM_BRANCH) {
+    if (P->is_cold) {
         return 0;
     }
-    int32_t ok_bid = P->succ[0];
-    int32_t gc_bid = P->succ[1];
+    int32_t list_init_bid = (int32_t)prod_bid;
+    int32_t ok_bid = -1;
+    int32_t gc_bid = -1;
+    if (P->term == MJ_TERM_BRANCH) {
+        ok_bid = P->succ[0];
+        gc_bid = P->succ[1];
+    }
+    else if (P->term == MJ_TERM_JUMP) {
+        list_init_bid = P->succ[0];
+        if (list_init_bid < 0 || (uint32_t)list_init_bid == prod_bid ||
+            m->blocks[list_init_bid].is_cold ||
+            m->blocks[list_init_bid].term != MJ_TERM_BRANCH) {
+            return 0;
+        }
+        ok_bid = m->blocks[list_init_bid].succ[0];
+        gc_bid = m->blocks[list_init_bid].succ[1];
+    }
+    else {
+        return 0;
+    }
     if (ok_bid < 0 || gc_bid < 0 || (uint32_t)ok_bid == prod_bid ||
+        ok_bid == list_init_bid ||
         m->blocks[ok_bid].is_cold || !m->blocks[gc_bid].is_cold ||
         m->blocks[gc_bid].term != MJ_TERM_JUMP ||
         m->blocks[gc_bid].succ[0] != ok_bid ||
@@ -2236,11 +2313,18 @@ mj_pea_list_parse_inline_prod(MJPeaListCtx *ctx, uint32_t prod_bid)
     if (n < 1 || n > MJ_PEA_LIST_MAX_ELEMS || ok_pslot < 0 || ok_pslot >= 64) {
         return 0;
     }
-    /* Verify ok_bid has only preds in {prod_bid, slow_bid, gc_bid}. */
+    int32_t empty_bid = -1;
+    if (list_init_bid != (int32_t)prod_bid &&
+        !mj_pea_list_validate_split_init(ctx, prod_bid, list_init_bid,
+                                         slow_bid, ok_pslot, &empty_bid)) {
+        return 0;
+    }
+    /* Verify ok_bid has only preds in {list_init_bid, slow_bid, gc_bid}. */
     for (uint32_t pi = ctx->dt->pred_off[ok_bid];
          pi < ctx->dt->pred_off[ok_bid + 1]; pi++) {
         uint32_t pr = ctx->dt->pred_edges[pi];
-        if (pr != prod_bid && (int32_t)pr != slow_bid && (int32_t)pr != gc_bid) {
+        if ((int32_t)pr != list_init_bid && (int32_t)pr != slow_bid &&
+            (int32_t)pr != gc_bid) {
             return 0;
         }
     }
@@ -2274,9 +2358,11 @@ mj_pea_list_parse_inline_prod(MJPeaListCtx *ctx, uint32_t prod_bid)
             _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL) {
             return 0;
         }
-        if (ins->snap != _PyJIT_NO_SNAP &&
-            P->guard_targets[ins->snap] != slow_bid) {
-            return 0;
+        if (ins->snap != _PyJIT_NO_SNAP) {
+            int32_t gt = P->guard_targets[ins->snap];
+            if (gt != slow_bid && (empty_bid < 0 || gt != empty_bid)) {
+                return 0;
+            }
         }
         if (ins->op == _PyJIT_OP_trace_TplStore) {
             if (ins->imm != ok_pslot) {
@@ -2289,6 +2375,7 @@ mj_pea_list_parse_inline_prod(MJPeaListCtx *ctx, uint32_t prod_bid)
         return 0;
     }
     ctx->prod_bid = prod_bid;
+    ctx->list_init_bid = (list_init_bid != (int32_t)prod_bid) ? list_init_bid : -1;
     ctx->init_bid = (uint32_t)ok_bid;
     ctx->err_bid = SB->succ[1];
     ctx->slow_bid = slow_bid;
@@ -2332,6 +2419,7 @@ mj_pea_list_parse_cases_prod(MJPeaListCtx *ctx, uint32_t prod_bid)
         return 0;
     }
     ctx->prod_bid = prod_bid;
+    ctx->list_init_bid = -1;
     ctx->init_bid = (uint32_t)ok_bid;
     ctx->err_bid = P->succ[1];
     ctx->slow_bid = -1;
@@ -2451,7 +2539,8 @@ mj_pea_list_can_enter(MJPeaListCtx *ctx, int32_t bid, int *out_need_clone)
 {
     *out_need_clone = 0;
     if (bid < 0 || (uint32_t)bid == ctx->init_bid ||
-        (uint32_t)bid == ctx->prod_bid) {
+        (uint32_t)bid == ctx->prod_bid ||
+        (ctx->list_init_bid >= 0 && bid == ctx->list_init_bid)) {
         return 0;
     }
     const MJBlock *b = &ctx->m->blocks[bid];
@@ -3057,7 +3146,8 @@ mj_pea_list_verify_region(MJPeaListCtx *ctx)
     if (ctx->init_loc_kind == MJ_PEA_LOC_TPL) {
         int16_t vt = ctx->init_loc_idx;
         for (uint32_t bi = 0; bi < nb; bi++) {
-            if (!ctx->dt->reach[bi] || bi == ctx->prod_bid) {
+            if (!ctx->dt->reach[bi] || bi == ctx->prod_bid ||
+                (ctx->list_init_bid >= 0 && (int32_t)bi == ctx->list_init_bid)) {
                 continue;
             }
             int in_reg = 0;
@@ -3477,8 +3567,8 @@ mj_pea_has_list_cand(const MJMethod *m)
             b->u.cases.call_op == _PyJIT_OP_obj_BuildList) {
             return 1;
         }
-        if (b->term == MJ_TERM_BRANCH && b->nguards >= 2 &&
-            b->succ[1] >= 0 && m->blocks[b->succ[1]].is_cold) {
+        if ((b->term == MJ_TERM_BRANCH || b->term == MJ_TERM_JUMP) &&
+            b->nguards >= 2) {
             for (uint16_t g = 0; g < b->nguards; g++) {
                 int32_t gt = b->guard_targets[g];
                 if (gt >= 0 && m->blocks[gt].is_cold &&

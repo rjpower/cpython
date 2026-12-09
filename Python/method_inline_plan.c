@@ -1761,6 +1761,20 @@ inl_compute_ro_params(MJInlinePlan *plan)
 }
 
 static int
+inl_backedge_has_active_trace(const _PyCodeExec *exec, uint32_t word)
+{
+    for (const _PyTraceEntry *e = exec->trace_entries;
+         e != NULL; e = e->code_next)
+    {
+        if (e->word == word &&
+            (e->state == _PyTRACE_COMPILED || e->state == _PyTRACE_RECORDING)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
 inl_validate_leaf_loop(const MJInlinePlan *plan, int has_non_err_mat)
 {
     const _PyCodeExec *exec = plan->exec;
@@ -1937,7 +1951,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             if (owned_mode && depth == 0 &&
                 exec->nwords <= MJ_INLINE_MAX_LOOP_WORDS &&
                 !plan->has_loop && tgt >= (int)start_w &&
-                (uint32_t)tgt < cw && plan->is_head[tgt]) {
+                (uint32_t)tgt < cw && plan->is_head[tgt] &&
+                !inl_backedge_has_active_trace(exec, cw)) {
                 plan->has_loop = 1;
                 plan->loop_hdr_w = (uint32_t)tgt;
                 plan->loop_back_w = cw;

@@ -2158,7 +2158,8 @@ _PyMethodSpecial_EmitFreelistOrMiHeapPop(MJMethod *m, uint32_t py_word,
     int32_t empty_bid = slow_bid;
 #if MJ_CAN_INLINE_MI_HEAP
     size_t wsize = (alloc_bytes + sizeof(uintptr_t) - 1) / sizeof(uintptr_t);
-    if (alloc_bytes > 0 && alloc_bytes <= MI_SMALL_SIZE_MAX &&
+    if (m->tier != MJ_TIER_BASELINE &&
+        alloc_bytes > 0 && alloc_bytes <= MI_SMALL_SIZE_MAX &&
         wsize < MI_PAGES_DIRECT && heap_id >= 0 &&
         heap_id < _Py_MIMALLOC_HEAP_COUNT)
     {

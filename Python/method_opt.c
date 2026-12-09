@@ -6256,8 +6256,8 @@ mj_scan_tuple_ops(const MJMethod *m, int *out_has_pea, int *out_has_alloc,
                  b->u.cases.call_op == _PyJIT_OP_obj_BuildList) {
             hp = 1;
         }
-        else if (!hp && b->term == MJ_TERM_BRANCH && b->nguards >= 2 &&
-                 b->succ[1] >= 0 && m->blocks[b->succ[1]].is_cold) {
+        else if (!hp && (b->term == MJ_TERM_BRANCH || b->term == MJ_TERM_JUMP) &&
+                 b->nguards >= 2) {
             for (uint16_t g = 0; g < b->nguards; g++) {
                 int32_t gt = b->guard_targets[g];
                 if (gt >= 0 && m->blocks[gt].is_cold &&

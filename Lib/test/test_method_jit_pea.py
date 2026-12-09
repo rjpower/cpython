@@ -178,7 +178,7 @@ class TestMode1Builtins(unittest.TestCase):
         # Warm up all paths so callers compile with Mode-1 builtins
         d = {"a": 10, "b": 20}
         buf = []
-        for i in range(2500):
+        for i in range(3500):
             self.assertTrue(caller_sw("hello", "he"))
             self.assertFalse(caller_sw("hello", "xx"))
             self.assertTrue(caller_ew("hello", "lo"))
@@ -229,7 +229,7 @@ class TestMode1Builtins(unittest.TestCase):
             return h_pop(lst)
 
         tmp = [1]
-        for _ in range(2500):
+        for _ in range(3500):
             tmp.append(1)
             self.assertEqual(caller_pop_only(tmp), 1)
         with self.assertRaises(IndexError):
@@ -413,7 +413,7 @@ class TestPeaPhase2Instances(unittest.TestCase):
                 w = WithDel(a)
                 return w.x + 1
 
-            for i in range(3000):
+            for i in range(3500):
                 assert use_point(i, i + 1) == 2 * i + 2
                 assert use_vec6(i) == 5 * i + 10
                 assert use_slotted(i, i + 1) == 2 * i + 1
@@ -487,10 +487,10 @@ class TestPeaPhase2Instances(unittest.TestCase):
         rc_x = sys.getrefcount(bx)
         rc_y = sys.getrefcount(by)
 
-        for i in range(3000):
+        for i in range(3500):
             self.assertEqual(use_pt(i, i + 1), 2 * i + 2)
             self.assertTrue(use_pt_obj(bx, by))
-            if i < 2995:
+            if i < 3495:
                 # Warm up without Spy so hot path specializes cleanly
                 pass
 
@@ -505,7 +505,7 @@ class TestPeaPhase2Instances(unittest.TestCase):
             p.x = b
             return p.x + p.y
 
-        for i in range(3000):
+        for i in range(3500):
             self.assertEqual(use_pt_overwrite_gen(i, i + 2), 2 * i + 4)
 
         observed.clear()
@@ -515,10 +515,10 @@ class TestPeaPhase2Instances(unittest.TestCase):
 
         # Also test direct Spy constructor inside function
         observed.clear()
-        for i in range(3000):
+        for i in range(3500):
             self.assertEqual(use_pt_overwrite_spy(i), 2 * i)
-        self.assertEqual(len(observed), 3000)
-        self.assertEqual(observed[-1], ("old", True, 2999, 2999, ["x", "y"]))
+        self.assertEqual(len(observed), 3500)
+        self.assertEqual(observed[-1], ("old", True, 3499, 3499, ["x", "y"]))
 
         # Mid-__init__ guard-miss materialization
         class CheckedPoint:
@@ -530,7 +530,7 @@ class TestPeaPhase2Instances(unittest.TestCase):
             p = CheckedPoint(a, b)
             return p.x + p.y
 
-        for i in range(3000):
+        for i in range(3500):
             self.assertEqual(use_checked(i, i), 2 * i + 1)
         self.assertEqual(use_checked(10, 10**30), 10**30 + 11)
         with self.assertRaises(TypeError):
@@ -546,7 +546,7 @@ class TestPeaPhase2Instances(unittest.TestCase):
             p = MutablePt(a, b)
             return p.x + p.y
 
-        for i in range(3000):
+        for i in range(3500):
             self.assertEqual(use_mut(i, 1), i + 1)
         MutablePt.x = property(lambda self: 1000, lambda self, v: None)
         self.assertEqual(use_mut(5, 7), 1007)
@@ -573,7 +573,7 @@ class TestPeaPhase2Lists(unittest.TestCase):
                 lst[3] = lst[0] + lst[1]
                 return lst[0] + lst[1] + lst[2] + lst[3] + len(lst)
 
-            for i in range(3000):
+            for i in range(3500):
                 assert use_lst2(i, i + 1) == 2 * i + 4
                 assert use_lst4(i, i + 1, i + 2, 0) == 5 * i + 8
             print("OK")
@@ -631,7 +631,7 @@ class TestPeaPhase2Lists(unittest.TestCase):
         rc_x = sys.getrefcount(bx)
         rc_y = sys.getrefcount(by)
 
-        for i in range(3000):
+        for i in range(3500):
             self.assertEqual(use_lst(i, i + 1), 2 * i + 4)
             self.assertTrue(use_lst_overwrite(bx, by))
             self.assertEqual(use_lst_1_to_4(i), 3 * i + 16)
@@ -658,7 +658,7 @@ class TestPeaPhase2Lists(unittest.TestCase):
             ns,
         )
         fn_gl = ns["use_global_len"]
-        for i in range(3000):
+        for i in range(3500):
             self.assertEqual(fn_gl(i, i + 1), 2 * i + 4)
         ns["len"] = lambda x: len(x) * 100 + x[0]
         self.assertEqual(fn_gl(5, 7), 6 + 7 + 206)

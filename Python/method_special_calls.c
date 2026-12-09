@@ -3933,6 +3933,9 @@ _PyMethodJit_TryInlineCasesOp(const MJInlineSite *site, uint16_t *next_slot,
     if (irc != 0) {
         return irc;
     }
+    if (site->m->tier == MJ_TIER_BASELINE) {
+        return 0;
+    }
     if (call_op == _PyJIT_OP_obj_ValueGetattr && ncases == 2 && nargs == 2) {
         return try_inline_getattr_l1(site, next_slot, be, args, fh,
                                      succ[0], pslot[0],

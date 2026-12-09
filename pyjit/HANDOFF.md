@@ -1,97 +1,63 @@
 # Integrator handoff
 
-Paths, builds, scripts and hazards for taking over today. The runtime source is
-not in this checkout; do not build here. Read [STATUS](STATUS.md) and
+Paths, builds, runtime flags, scripts, and hazards. Do not build in this docs
+checkout. Read [STATUS](STATUS.md) (for the current golden SHA/tag) and
 [PROCESS](PROCESS.md) first.
 
 ## Paths
 
-`BASE` is `/home/power/code/cpython/.worktrees/python-boil-the-ocean/build`.
-`E59` is `BASE/pyjit-link-wave1/register-semantics59`. `T` is `E59/tj95`, the
-last round's directory.
+`BASE` = `/home/power/code/cpython/.worktrees/python-boil-the-ocean/build`,
+`E59` = `BASE/pyjit-link-wave1/register-semantics59`, `T` = `E59/tj95`.
 
 | What | Where |
 | --- | --- |
-| Docs checkout (this one) | `/home/power/code/cpython/.worktrees/python-jit`, branch `weaver/python-jit`, directory `pyjit/` |
-| Runtime source, integration | `BASE/worktrees/tj95`, branch `pyjit/tj95`, at the golden `b4b765622bc` |
-| Golden branch | `pyjit/golden`; tags `pyjit-golden-*`, latest `pyjit-golden-20261206-stage6-3-direct-ccalls-trace-hygiene`. **Autonomous grind policy: local-only** (`git branch -f pyjit/golden HEAD` + local `git tag`; do **not** run `promote.py` or `git push` until re-enabled) |
-| Coding & architectural rubric | [design/coding-guide.md](design/coding-guide.md) (mandatory rules for target isolation, single-owner config/logging/policy/planner, `#ifdef` boundaries, pit-of-success builders) |
-| Lint catalog & static checker | [lint/catalog.yaml](lint/catalog.yaml) (14 `pj-*` rules across `interfaces`/`meta`/`complexity`) and [tools/lint_static.py](tools/lint_static.py) (`<2s` deterministic checks against `BASE/worktrees/tj95`) |
-| Stage 6 16-app baseline archive | [results/stage6_16app_baseline/](results/stage6_16app_baseline/cross_app_2x_amdahl_report.md) (`cross_app_2x_amdahl_report.md` + compact JSON profiles) |
-| Builds of the integration | `BASE/tj95-{release,assert,clang}` |
-| Frozen golden builds | `BASE/tj95f96g-release` (`62833e39b71`), `BASE/tj95s96g-release` (`412063ffe16`), `BASE/tj95hoist95g-release` (`1de3e678f2c`), `BASE/tj95see95g-release` (`40a050776ab`), `BASE/tj94-{release,assert,clang}` (`da295629781`; `mkbuild.sh` copies its builds from these) |
-| Timing control | `BASE/golden87-{release,assert,debug}` at `684a98eb30e`; never rebuild |
-| Library sysroot | `BASE/devlibs/root`; export `PKG_CONFIG_SYSROOT_DIR` to it for every `make` and `configure` |
-| Register families | `Python/register_ops/*.rop` in the runtime source |
-| Benchmarks | `pyjit/bench/run.py`; kernels in `pyjit/bench/internal/kernels/`; driver `pyjit/bench/internal/driver.py` |
-| Timing tools | `pyjit/tools/timing/` |
-| Module logs (extensions each build produced) | `T/bench/modules-BUILD-SHA.txt`; golden87's is `E59/jit88/bench/modules-golden87-release.txt` |
+| Docs checkout (this repo) | `/home/power/code/cpython/.worktrees/python-jit`, branch `weaver/python-jit`, `pyjit/` |
+| Runtime integration tree | `BASE/worktrees/tj95`, branch `pyjit/tj95` (golden SHA/tag in [STATUS](STATUS.md)) |
+| Main upstream checkout | `/home/power/code/cpython` |
+| Integration builds | `BASE/tj95-{release,assert,clang}` and `/tmp/tj95-clang-asserts` |
+| Active frozen baselines | `BASE/baseline-*`, `BASE/golden87-{release,assert,debug}` (`684a98eb30e`), `BASE/contract87`, `BASE/boil-7a` (never rebuild) |
+| Library sysroot | `BASE/devlibs/root` — export `PKG_CONFIG_SYSROOT_DIR` for every `make`/`configure` |
+| Register families & lint | `Python/register_ops/*.rop` (runtime); [lint/catalog.yaml](lint/catalog.yaml), [tools/lint_static.py](tools/lint_static.py) |
+| Benchmarks & results | [bench/README.md](bench/README.md) (`pyjit/bench/run.py`), `T/ho/run.py` (16 apps), [results/](results/) |
 
-A round gets its own directory under `E59` (the last was `T`): `plan.md`,
-`common.md`, `brief-UNIT.md`, `agents.tsv`, `coordinator.md` (the log), one
-directory per unit with `progress.md` and `report.md`, and `int/` and `bench/`
-for the integrator's checks. Copy `mkbuild.sh` and `int/` from the previous round and
-edit the names.
+## Runtime flags
+
+- `PYTHON_JIT=off|on|always` (or `-X jit=...`): toggle method + trace JIT (`on` is default; `always` is test-only).
+- `PYTHON_TRACE=off|on|always|exits|deopt` (default `on`), `PYTHON_TRACE_CODE_BUDGET`: control loop tracing and global trace budget.
+- `-X jit_perf_map` / `PYTHON_JIT_PERF_MAP=1`: write `/tmp/perf-PID.map` for `perf record` (do not use `-X perf`, which disables tracing).
+- `-X method_dump=summary|cfg|ir|inline|all`, `-X trace_dump=summary|passes`: compiler diagnostics.
 
 ## Scripts
 
-| Script | Use |
-| --- | --- |
-| `T/mkbuild.sh UNIT COMMIT` | Makes worktree `BASE/worktrees/tj95-UNIT` and builds `BASE/tj95UNIT-ROLE` by copying a frozen build, re-pointing it and rebuilding. `UNIT` `main` is the integration. `ROLES` picks `release assert debug clang`. Only the integrator runs it. The log is `T/mkbuild-*.log` |
-| `T/int/merge-check.sh LABEL [test modules]` | Merge check: release, assert and clang builds, smoke set, `lower_all`, magic-number guard, the named modules. Refuses a label already used. `CHECK_WT` and `CHECK_BUILDS` point it at a unit's worktree and builds. Output is `T/int/merge-LABEL/summary.txt` |
-| `E59/rir90/smoke.sh MODE` | The smoke set, run from a build directory |
-| `E59/rir90/lower_all.py` | Lowers every code object under the verifier |
-| `T/int/run-full.sh LABEL UNIT ROLE:MODE...` | Local full suites, for example `release:on assert:always`. Slow modules go first (`E59/jit88/int/slow-first.txt`). Output is `T/int/full-LABEL/rc.txt`. Prefer `iris-forge` below for large-scale sweeps when the cluster is up |
-| `pyjit/tools/forge.py` | Default PyJIT wrapper around `iris-forge` (`~/code/cpython-forge`, Marin Iris `cw-rno2a`, S3 source/build/sccache cache) and local builds. Defaults to `--workers 32`, `--repo-root BASE/worktrees/tj95`, `--configure-flag=--with-shapes --configure-flag=--with-mimalloc`, `--no-live-logs`, and omits the 4 container-broken tests (`test_socket`, `test_c_stack_unwind`, `test.test_multiprocessing_forkserver.test_misc`, `test_httplib`) on full `regrtest` suites by passing the filtered `Lib/test` list (never pass `--test-arg -x` or rely on `--ignore`, which breaks batches / exits 4). Supports `--build-type`, `--matrix all` (`release,asserts,clang,clang-asserts`), `--env`, `--rerun-failed`, `--include-container-tests`, `--dry-run`, passthrough subcommands (`status`, `results`, `build-log`), and `--local-build release\|assert\|clang` (use `--local-build release --only-container-excluded` to verify the 4 omitted tests locally in ~35s). For raw `exec`/`bench`/`profile` sweeps, pass `--runner` or use `iris-forge` directly; native `perf` counters still run locally |
-| `pyjit/tools/lint_static.py` | Fast (`<2s`) mechanical static lint checks (`--repo`, `--json`, `--strict`) paired with [lint/catalog.yaml](lint/catalog.yaml). Run in Phase 1 (`reflect & analyze`) and Phase 2 (`cleanup`) of the 4-phase loop |
-| `pyjit/tools/promote.py` | HTTPS push & golden-promotion script (**DISABLED during the autonomous Stage 7+ grind — do not run `promote.py` or `git push` until re-enabled**; use local `git branch -f pyjit/golden HEAD` + local `git tag pyjit-golden-DATE-NAME` instead) |
-| `T/ho/run.py`, `T/ho/time-ho.sh` | Runs the 16 real-world pyperformance apps (now part of the unified 45-benchmark target suite); pass `--only nbody ...` or use the 8-benchmark fast iteration core (`nbody`, `richards`, `deltablue`, `generators`, `mako`, `sqlalchemy_declarative`, `hexiom`, `dulwich_log`) |
-| `T/int/trace-census.py BUILD LABEL` | Which loops compile, which are refused and why |
-| `T/int/instr-loop.sh`, `T/int/join-counts*.sh` | Instruction counts per loop and the join's census |
-| `T/int/cpu15-tj95.sh LABEL BUILD "off on" 2` | CPU-15 timing of a build against golden87. Run through `pyjit/tools/timing/bench-run.sh`; it uses `pyjit/tools/timing/measure.py`, `E59/jit88/bench/measure_jit.py` and `E59/tj92/int/measure_trace.py` |
-| `T/int/time-j95s3.sh SHA` | A full timing session: candidate, golden, then the table. Copy it for the next round |
-| `T/int/timing-table.py LABEL GOLDEN-LABEL` | Per-kernel table over golden87 |
-
 Run host Python as `UV_CACHE_DIR=/home/power/.cache/uv uv run --no-project python -B`.
 
-## Timing
+| Script | Use |
+| --- | --- |
+| `T/mkbuild.sh UNIT COMMIT` | Creates `BASE/worktrees/tj95-UNIT` and builds `BASE/tj95UNIT-ROLE` (`ROLES` picks `release assert debug clang`). Integrator only |
+| `T/int/merge-check.sh LABEL [mods]` | Release/assert/clang builds, smoke set, `lower_all.py`, magic-number guard, named modules |
+| `E59/rir90/smoke.sh MODE`, `lower_all.py` | Smoke set (from a build dir) and verifier lowering over all code objects |
+| `pyjit/tools/forge.py` | Default `iris-forge` wrapper (`--workers 32`, `--matrix all`, `--rerun-failed`, auto-omits 4 container-broken tests; `--local-build release --only-container-excluded` verifies those 4 locally in ~35 s) |
+| `pyjit/tools/lint_static.py --strict` | `<2s` mechanical checks for the 7 static `pj-*` rules in [lint/catalog.yaml](lint/catalog.yaml) |
+| `T/int/run-full.sh` | Local full-suite fallback when forge is unavailable |
+| `T/ho/run.py`, `T/ho/time-ho.sh` | 16-app real-world suite (interleaved CPU-15 rounds) |
+| `T/int/trace-census.py BUILD LABEL` | Loop compile / refusal census across kernels |
+| `pyjit/tools/timing/bench-run.sh` | Launches timing commands in `bench.slice` (CPU 15 via `measure.py`) |
 
-1. `pyjit/tools/timing/reserve-cpus.sh on` reserves CPUs 7 and 15 (needs
-   `sudo`). `off` releases them; `status` shows the state. A reboot clears it.
-2. Launch every timing command through `pyjit/tools/timing/bench-run.sh`, from
-   the docs checkout. It runs in `bench.slice`, the only cgroup allowed on the
-   reserved CPUs.
-3. `measure.py` pins timed children to CPU 15 and waits for CPUs 4-6 and 12-14
-   to go quiet. Run nothing there meanwhile; use `CPUS=4-6,12-14 JOBS=6` for
-   suites during a timing run.
-4. Time the golden in the same session as the candidate, from a frozen build.
-   Freeze a build before the integration build moves.
+## Timing & CPU allocation
 
-## CPU allocation
-
-Units use CPUs 0-3 and 8-11. The integrator uses 4-6 and 12-14, or all fourteen when no
-timing runs. Do not run more than three smoke runs at once.
+1. `pyjit/tools/timing/reserve-cpus.sh on` reserves CPUs 7 and 15 (`sudo`; `off` releases; `status` inspects; cleared on reboot).
+2. Wrap every timing driver in `pyjit/tools/timing/bench-run.sh` from the docs checkout so children inherit `bench.slice` without stripping `PYTHON_TRACE`/`PYTHONPATH`.
+3. `measure.py` pins timed children to CPU 15 and gates on quiet neighbors (CPUs 4–6, 12–14); run nothing on those CPUs during timing (keep concurrent suites on CPUs 0–3, 8–11).
+4. Normal CPU split: units use CPUs 0–3 and 8–11; integrator uses 4–6 and 12–14 (or all 14 when no timing runs). Cap concurrent smoke runs at 3.
 
 ## Hazards
 
-- Never build, check out or rewrite a frozen build or its worktree.
-- Only the integrator runs `mkbuild.sh`, merge checks and full suites.
-- Pyc files hold stack bytecode with build-computed opcode numbers. A change of
-  numbering needs a `PYC_MAGIC_NUMBER` bump; the merge check guards it.
-- The merge check's gcc build misses clang-only attribute errors; keep the
-  clang build in it.
-- The smoke set misses text tests; `test_register_construct` and
-  `test_register_speculation` belong in it.
-- A build that fails to import `_testinternalcapi` makes the tests that need it
-  skip instead of fail. The merge check imports it first.
-- Instruction counts cannot see instruction-cache or branch-predictor effects.
-  Check a timing regression with a padding relink before blaming code.
-- `PYTHON_FOR_REGEN` in a copied build's Makefile must be
-  `uv run --no-project python -B`; `mkbuild.sh` sets it.
-- Do not run the host parser or generator suites under the debug interpreter.
-- **Local-only golden tagging during the autonomous grind**: keep all commits,
-  `pyjit/golden` fast-forwards (`git branch -f pyjit/golden HEAD`), and
-  `pyjit-golden-*` tags strictly local. Do **not** run `pyjit/tools/promote.py`
-  or `git push` until remote promotion is explicitly re-enabled.
-- Commits go to this checkout from the integrator only; units leave edits in
-  place. Never amend or rebase a pushed commit.
+- Never build, check out, or modify a frozen baseline build or worktree.
+- Only the integrator runs `mkbuild.sh`, merge checks, full suites, and commits to this docs checkout.
+- Opcode renumbering requires a `PYC_MAGIC_NUMBER` bump (guarded by `merge-check.sh`).
+- Keep Clang in every qualification sweep: GCC misses Clang-only attribute errors.
+- Always verify `import _testinternalcapi` first; if missing, tests silently skip instead of failing.
+- Keep `test_register_construct` and `test_register_speculation` in the smoke set; do not run parser/generator suites under debug builds.
+- `PYTHON_FOR_REGEN` in copied Makefiles must be `uv run --no-project python -B` (`mkbuild.sh` sets it).
+- Instruction counts miss icache/branch-predictor effects; check timing swings with a padding relink before blaming code.
+- **Local-only golden policy**: do not run `pyjit/tools/promote.py` or `git push` (see [PROCESS](PROCESS.md)); never amend or rebase pushed commits.

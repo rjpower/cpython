@@ -14,396 +14,286 @@ separates what Python requires from what this runtime chooses.
 ## One owning frame
 
 A frame (`_PyInterpreterFrame`, `Include/internal/pycore_interpframe_structs.h`)
-is a fixed header and a run of homes. Every home holds a canonical `PyValue`
-or NULL. NULL is the only mark of an empty home; no bitmap shadows it.
+is a fixed 64-byte header followed inline by its homes (`PyValue slots[]`) in a
+single-ended `[header | slots[]]` layout (`static_assert(offsetof(_PyInterpreterFrame, slots) == 64)` on 64-bit GIL builds). Every home holds a canonical
+`PyValue` or NULL; NULL is the only mark of an empty home.
 
 | State | Fields |
 | --- | --- |
-| Lifetime | `f_funcobj` (owner); `f_executable` (code) is borrowed from `f_funcobj` in thread frames unless `owns_code` is set on `__code__` reassignment (owned in generator, frame-object, and entry frames) |
-| Storage | `previous`, `base` (the homes), `owner`, `depth` (Python frames up to this one; compared with `tstate->depth_soft` at `py.Start`) |
-| Execution | `instr_ptr`, `ir_words`, `return_pc`, `return_slot` |
-| Derived caches | `f_globals` (borrowed, stored by caller); `f_builtins` is derived from `f_funcobj` (`_PyFrame_GetBuiltins()`) |
-| Dynamic bindings | `f_locals` (owner, may be NULL), `pending_kwargs` (a local index, or `IR_NO_DST`) |
-| Observation & cold path | `frame_obj` (owner, may be NULL), `cold` (frame object or `owns_code`: single test for fast retirement), `owns_code`, `disturbed` |
+| Lifetime | `f_funcobj` (owner, or borrowed when `_PyFRAME_F_BORROWED_FUNC` is set; NULL on sentinel/trampoline frames); `f_executable` (code: borrowed from `f_funcobj` in thread frames unless `_PyFRAME_F_OWNS_CODE` is set, owned in generator/frame-object/entry frames) |
+| Storage | `previous`, `owner`, `depth` (`int32_t`, Python frames up to this one; compared with `tstate->depth_soft` at `py.Start`), inline `slots[]` |
+| Execution | `instr_ptr`, `ir_words`, `return_pc`, `return_slot` (`uint16_t`) |
+| Derived & cold state | `f_globals` and `f_builtins` are read through `f_funcobj`; `f_locals` (for non-optimized frames) lives on `frame_obj` (`PyFrameObject *`, owner or NULL) with `_PyFRAME_F_COLD` set |
+| Packed flags (`uint8_t flags`) | `_PyFRAME_F_COLD` (bit 0: rare retirement — `frame_obj` or `owns_code`, tested alone on plain return), `_PyFRAME_F_OWNS_CODE` (bit 1: thread frame owns `f_executable`, set by `func_set_code`), `_PyFRAME_F_PENDING_KWARGS` (bit 2: virtual empty `**kwargs` at `_PyFrame_PendingKwargsSlot(f)`), `_PyFRAME_F_DISTURBED` (bit 3: atomic flag set on `f_locals` write to a waiting frame), `_PyFRAME_F_LLTRACE` / `_PyFRAME_F_LLTRACE_FULL` (bits 4–5, `Py_DEBUG`), `_PyFRAME_F_BORROWED_FUNC` (bit 6: thread frame borrows `f_funcobj`) |
 
-The header is 96 bytes in the GIL build; a static assert keeps it. `owner`
-says where the homes live: `FRAME_OWNED_BY_THREAD` (the thread's value stack),
-`FRAME_OWNED_BY_GENERATOR` (`gi_iframe.owned_slots`),
-`FRAME_OWNED_BY_FRAME_OBJECT` (`owned_slots` of a frame object that outlived
-its call) or `FRAME_OWNED_BY_INTERPRETER` (entry and trampoline frames). A
-frame object is optional. A thread frame that retires while its object is
-still referenced hands its homes to the object (`take_ownership`,
-`Python/frame.c`).
+`owner` identifies where the contiguous `[header | slots[]]` record lives:
+`FRAME_OWNED_BY_THREAD` (0, thread chunk), `FRAME_OWNED_BY_GENERATOR` (1,
+embedded `gi_iframe`), `FRAME_OWNED_BY_FRAME_OBJECT` (2, `_f_frame_data` of an
+escaped `PyFrameObject`), or `FRAME_OWNED_BY_INTERPRETER` (3, entry/trampoline).
+If a thread frame retires while its `frame_obj` is still referenced,
+`take_ownership` (`Python/frame.c`) moves its header and slots into the object.
 
-Homes are the slots of one frame: locals, cells, free variables, constant
-homes, then temporaries. A local stays observable after its last read, and a
-dead temporary owns its value until an operation consumes it. So owner
-occupancy, not future-read liveness, decides when a home may be reused or
-cleared. GC traversal and frame copies read the actual homes.
+**Borrowed function escape-promotion invariant.** A hot thread frame may set
+`_PyFRAME_F_BORROWED_FUNC` to borrow `f_funcobj` without an incref/decref pair
+(`_PyFrame_Traverse` skips `f_funcobj` while set; retirement clears it without
+`Py_DECREF`). Whenever a frame escapes or a caller's local holding the function
+may be overwritten (`_PyFrame_MakeAndSetFrameObject`, `_PyFrame_SetCold`,
+`_PyFrame_SetOwnsCode`, `f_locals` writes, or transfers to
+generators/tracebacks/debuggers), `_PyFrame_PromoteBorrowedFunc` /
+`_PyFrame_PromoteBorrowedAbove` promotes every borrowed thread frame from the
+top through the target by taking `Py_INCREF(f_funcobj)` and clearing
+`_PyFRAME_F_BORROWED_FUNC`. Non-thread frames never set it.
 
-### Storage frontier and thread chunks
+`slots[]` holds `co_nlocalsplus` locals, cells and free variables, then
+constant homes, the discard slot, and `co_stacksize` temporaries; owner
+occupancy, not future-read liveness, governs slot reuse and clearing.
 
-A thread's frames live in chunks (`_PyStackChunk`, `Include/cpython/pystate.h`).
-In a chunk the homes form a value stack that grows up from the start, and the
-headers form a frame stack that grows down from the end. A push fits when its
-words are fewer than the gap between `datastack_top` and `datastack_limit`;
-otherwise `push_chunk` adds a chunk.
+### Single-ended thread chunks
 
-Each chunk has one initialized frontier. Below it, unused value cells are
-NULL and live homes are canonical. A push truncates the frontier to the
-header it is about to write, fills only a newly exposed suffix with NULL
-(`_PyStackChunk_EnsureFrameStorage`; the cold `_PyStackChunk_ExtendInitialized`)
-and commits the stack ends. The commit allocates nothing, releases nothing and
-runs no Python.
-
-A departing frame stays reserved through every close, even after it is
-unlinked, and leaves NULL cells before the stack pops
-(`retire_thread_frame`, `Python/ceval_call.h`). A finalizer in the close can
-move the frontier, so a pop writes only the stack ends. A fresh chunk starts
-at its data and assumes no zeroed memory.
+Thread frames grow **upward** in `_PyStackChunk` (`Include/cpython/pystate.h`,
+`pycore_interpframe.h`) as contiguous `[header | slots[]]` records from
+`&chunk->data[0]` to `tstate->datastack_top`, bounded by `datastack_limit`. A
+push fits when `(nslots + FRAME_SPECIALS_SIZE) * sizeof(PyObject *) <
+datastack_limit - datastack_top`; otherwise `_PyThreadState_PushFrame` allocates
+a new chunk. Because popped headers may leave non-zero words where the next
+frame's `slots[]` land, `_PyThreadState_PushFrameUncheckedFrom` advances
+`datastack_top` and zeroes `slots[first..nslots-1]` inline
+(`_PyFrame_ZeroSlotsFrom`, 16-byte vector stores) with no initialized frontier;
+the caller writes `slots[0..first)` before any error, GC or exit. A departing
+frame stays reserved through every close after unlinking and leaves all
+`slots[]` NULL before `_PyThreadState_PopFrame` restores `datastack_top` (or
+calls `_PyThreadState_PopChunk` when emptying a non-root chunk).
 
 ## Calls
 
-The caller owns its call window until the callee frame is committed.
-Operands move into the callee's first locals; the callee owns them from then
-on. Ownership transfers once, at the commit, and nothing is replayed after it.
-The callable becomes the callee's function owner, positional arguments and
-receiver become its locals, missing defaults are duplicated from the defaults
-tuple, and an empty `**kwargs` becomes the pending index or an owning local.
+The caller owns its call window until the callee frame is committed. Operands
+move into the callee's first locals once at commit; nothing is replayed after.
+The callable becomes `f_funcobj`, positionals and receiver become locals,
+missing defaults are duplicated from the defaults tuple, and an empty
+`**kwargs` becomes `_PyFRAME_F_PENDING_KWARGS` or an owning local.
 
 | Arm | Admission |
 | --- | --- |
 | `py.Call.Exact`, `BoundExact`, `Init` | function or class version, exact positional shape, frame space, recursion budget |
 | `py.Call.PyGeneral`, `BoundGeneral`, `py.CallKw.Plan`, `py.CallEx.Py` | function version and the site's `_PyBindPlan` |
-| `py.Call.Generator`, `PlanGenerator`, `py.CallKw.Generator` | a generator function; no thread frame (Generators) |
-| `py.Call.BuiltinO`, `DescriptorFast`, `Bound1` and the other native arms | a guarded native callable; no frame |
-| `py.Call.Generic`, `py.CallKw.Generic`, `py.CallEx.Generic`; `py.Call.Observed` and the other observed arms | anything: the generic provider; monitored code |
+| `py.Call.Generator`, `PlanGenerator`, `py.CallKw.Generator` | generator function; no thread frame (Generators) |
+| `py.Call.BuiltinO`, `DescriptorFast`, `Bound1` and native arms | guarded native callable; no frame |
+| `py.Call.Generic`, `CallKw.Generic`, `CallEx.Generic`, `*.Observed` | generic provider; monitored code |
 
-Each guard of a specialized arm is a `cf.Check` and misses before any effect,
-with the window intact. A miss is a tail call to the family's generic arm on
-the same entry.
+Every guard of a specialized arm is a `cf.Check` that misses before any effect,
+with the window intact, tail-calling the family's generic arm on the same entry.
 
 ### Binding plans
 
-A plan (`_PyBindPlan`, `Include/internal/pycore_feedback.h`) says how a site
-fills a callee's frame: where each keyword goes, which positional and
-keyword-only homes take defaults, and whether the call needs `*args`, a new or
-pending `**kwargs`, or a generator. It follows from the code and the shape of
-the site, which the function version guards (`_PyBindPlan_Init`,
-`Python/specialize.c`). It caches destinations only; defaults and the function
-stay with the function and each call reads them.
-
-- `call_bind_core` (`Python/ceval_call.h`) runs every test and allocation
-  before the first move. A decline changes nothing and the call takes the
-  generic provider, which reports every error with its message. An allocation
-  failure leaves the operands untouched.
-- A keyword name matches a parameter by identity. A name that matches none
-  goes to `**kwargs` only if it and every parameter name are interned;
-  otherwise the site does not specialize. A plan holds at most three keywords.
+A `_PyBindPlan` (`Include/internal/pycore_feedback.h`, `_PyBindPlan_Init` in
+`Python/specialize.c`) caches destinations only (keyword positions, default
+ranges, `*args`, virtual/real `**kwargs`, generator flag); defaults stay on the
+function. `call_bind_core` (`Python/ceval_call.h`) runs all checks and
+allocations before the first move; a decline falls back to the generic provider
+with operands untouched. Keywords match by identity (at most three keywords per
+plan; extra names route to `**kwargs` only when every parameter and keyword name
+is interned).
 
 ### Pushing and starting the callee
 
-The frame header is split by who knows each value:
+Header initialization splits by who knows each value:
 
-- **Caller side:** guards (callee version, argument shape, arena room — PEP 523
-  is watched via `interp->code_execs` rather than tested per call), arena push,
-  `previous`, `f_funcobj`, `f_globals`, `depth`, operands, and caller links
+- **Caller side:** guards (callee version, argument shape, chunk space — PEP
+  523 is watched via `interp->code_execs`), frame push, `previous`, `f_funcobj`
+  (owned or `_PyFRAME_F_BORROWED_FUNC`), `depth`, operands, and caller links
   (`return_slot`, `return_pc`, `instr_ptr`). `Call.Exact`, `Call.BoundExact`
-  and `Return.Empty` are emitted per site (not outlined).
-- **Callee start (`py.Start` at word 0, entered via `exec->start`):** writes
-  the code-invariant image (`f_executable`, `ir_words`, `instr_ptr`, small
-  header flags, `f_locals`/`frame_obj`, constant image, free variables) through
-  `frame.InitImage`, makes the frame current, and checks `depth` against
-  `tstate->depth_soft` (one compare covering both recursion limits and pending
-  eval-breaker events). `_PyFrame_Materialize` shares `frame.InitImage` for
-  C entry and trace exits.
-- **Operand moves.** `own.TakeRange` moves operand `first + k` of the window
-  into callee local `k + d`. A temporary moves; a local is duplicated. Its C
-  lowering is `_PyRop_TakeRange`. `frame.SelfPresent`, `SelfAbsent` and
-  `ExactPositional` test the call word.
-- **Bound methods.** `frame.PushBoundExact` duplicates the method's function
-  and receiver. `own.ReleaseCallable` then closes the temporary method with
-  `releases(nodrain)`: `obj.NoWeakrefs` guards that it has no weakrefs, and the
-  callee counts both parts, so no finalizer runs.
-- **Classes & dunder methods.** `py.Call.Init` allocates the instance into the
+  and `Return.Empty` are emitted per site.
+- **Callee start (`py.Start` at word 0, via `exec->start`):** writes
+  code-invariant state (`return_pc`, `return_slot`, constant image, free
+  variables) through `frame.InitImage`, makes the frame current, and compares
+  `depth` with `tstate->depth_soft` (one compare covering both recursion limits
+  and pending eval-breaker events). `_PyFrame_Materialize` shares
+  `frame.InitImage` for C entry and trace exits.
+- **Operand moves.** `own.TakeRange` (`_PyRop_TakeRange`) moves temporaries and
+  duplicates locals into callee `slots[]`. For bound methods,
+  `frame.PushBoundExact` duplicates function and receiver, then
+  `own.ReleaseCallable` closes the temporary method with `releases(nodrain)`
+  under `obj.NoWeakrefs`.
+- **Classes & dunders.** `py.Call.Init` allocates the instance into the
   temporary callable's home, enters `__init__` as an exact call, and returns
   through the static completion word `Completion.Call` (`IR_COMPLETE_HEAD`),
-  which runs `py.Call.InitReturned` and re-enters the caller's compiled unit
-  with no cleanup shim frame. `py.Add.PyMethod` and `py.Binary.PyMethod` use
-  the same completion mechanism (`py.Binary.Returned`).
-- **Virtual inlined frames (traces).** In traces, exact inlined calls keep
-  their callee frames virtual (`Python/trace_vframe.c`, driven by `virtual(...)`
-  derivations in `lib/layouts.rop` and `calls.rop`). Virtual frames materialize
-  outermost first through `_PyFrame_Materialize` only before a declared escape
-  (`PYTHON`, `FRAME`, `DRAINS`) or at an exit, with hoisted depth and arena
-  room guards so exits never allocate or raise. A virtual return pops the level
-  without a frame or retirement row.
+  which runs `py.Call.InitReturned` and re-enters compiled code with no shim
+  frame. `py.Add.PyMethod` and `py.Binary.PyMethod` share this mechanism
+  (`py.Binary.Returned`).
+- **Virtual inlined frames (traces).** Traces keep exact inlined callees
+  virtual (`Python/trace_vframe.c`), materializing outermost first through
+  `_PyFrame_Materialize` only before a declared escape (`PYTHON`, `FRAME`,
+  `DRAINS`) or at an exit, with hoisted depth and chunk-space guards so exits
+  never allocate or raise.
 
 ### Return slots and continuations
 
-`return_slot` is the home of the caller that receives the result.
-`return_pc` is the real word (or `IR_COMPLETE_HEAD` for completing calls) the
-caller continues at. Keeping `return_pc` as a word pointer rather than a live
-JIT code address (`resume`, deferred by decision) ensures waiting frames never
-pin compiled units. Both are written when the call enters; `instr_ptr` stays at
-the call word. A monitoring change rewrites a waiting caller's `return_pc` to
-the switch word, and a finalizer can change the caller's tracing, so the head
-is read after anything that can run one.
+`return_slot` names the caller home that receives the result; `return_pc` is
+the word pointer (or `IR_COMPLETE_HEAD`) where the caller resumes. Keeping
+`return_pc` as a word pointer rather than a JIT code address ensures waiting
+frames never pin compiled units. Both are written on call entry while
+`instr_ptr` stays at the call word. Monitoring can rewrite a waiting caller's
+`return_pc` to `_PyEval_SwitchWord`, and a finalizer can change tracing, so
+`return_pc` is read only after any release/drain.
 
 | Arm | Selected for | Order |
 | --- | --- | --- |
-| `py.Return.Ordinary` | thread frame, live scratch or non-`CO_OPTIMIZED` locals namespace | take the result, `frame.Depart`, `own.RetireFrame`, drain finalizers, `frame.Deliver` |
-| `py.Return.Empty` | optimized thread frame, vacant scratch | `frame.Unobserved` tests `cold`; `own.RetireFixed` uses `py.Return`'s `nlocals`/`nconst` immediates to close locals/discard, zero constants, close function, and pop; `frame.Deliver`; drain if pending, then re-read `return_pc` |
-| `py.Return.Generator`, `GeneratorEmpty` | generator frame | depart, then routine `gen_return` (Generators) |
-| `py.Return.External`, `Observed` | entry frame; monitored code | the result leaves the activation; PY_RETURN first, then as above |
+| `py.Return.Ordinary` | thread frame, live scratch or non-`CO_OPTIMIZED` locals | take result, `frame.Depart`, `own.RetireFrame`, drain finalizers, `frame.Deliver` |
+| `py.Return.Empty` | optimized thread frame, vacant scratch | `frame.Unobserved` tests `_PyFRAME_F_COLD`; `own.RetireFixed` closes locals/discard, zeroes constants, clears/closes `f_funcobj`, pops; `frame.Deliver`; drain if pending, then re-read `return_pc` |
+| `py.Return.Generator`, `GeneratorEmpty` | generator frame | depart, then `gen_return` |
+| `py.Return.External`, `Observed` | entry frame; monitored code | result leaves activation; `PY_RETURN` first, then as above |
 
-`frame.Deliver` stores the result in the caller's `return_slot`, closes the
-displaced owner with `own.Close` (which drains where a count reaches zero),
-and then reads `return_pc`. The result stays owned in C across the
-retirement, so a finalizer sees a consistent caller.
+`frame.Deliver` writes the caller's `return_slot`, closes the displaced owner
+(`own.Close`, draining on zero), and then reads `return_pc`. The result stays
+owned in C across retirement so a finalizer sees a consistent caller.
 
-### Home borrows cross calls
+### Home borrows and call feedback
 
-No call is anchored. An arm reads its operands in place across a call with no
-duplicate and no close around it. A borrow of a home survives `runs_python`,
-`polls` and releases; it ends only at `switches_frame`, which leaves the frame
-(`HOME_KILLS`, `Tools/cases_generator/rop_verify.py`). This is sound because
-Python reaches a waiting frame's homes only through `f_locals`, whose writes
-park the old owner (below). A call that reads `x` while the callee rebinds `x`
-through a proxy keeps its original `x`. A failed call retires its operands
-where they stand (`own.RetireFailedArgs`).
+Arms read operands in place across calls without duplicating or closing around
+them: a home borrow survives `runs_python`, `polls` and releases, ending only
+at `switches_frame` (`HOME_KILLS`, `Tools/cases_generator/rop_verify.py`). This
+is sound because `f_locals` writes to waiting frames park old owners; failed
+calls retire operands in place (`own.RetireFailedArgs`).
 
-### Generic-site call feedback
+`py.Call.Generic` and `py.CallKw.Generic` record targets in `_PyFbCall.seen`
+(`last` un-dereferenced word, `key` = none / function version / other callable /
+`_PyFbCallKey_MEGA`, saturating `count`; target changes go out of line to
+`_PyRop_RecordCallTargetChange`). Because `seen` owns no reference, consumers
+always guard at the site.
 
-`py.Call.Generic` and `py.CallKw.Generic` record their target in
-`_PyFbCall.seen` (`pycore_feedback.h`): `last` is the callable's word,
-compared and never dereferenced; `key` is none, a function version, any other
-callable, or `_PyFbCallKey_MEGA` after a second target; `count` saturates. A
-change of target goes out of line (`_PyRop_RecordCallTargetChange`), where the
-key is derived; two closures of one code are one target. The entry holds no
-reference, so a freed callable's address can recur: the entry is a hint, and a
-consumer guards at its site. A respecialization keeps `seen`.
+## Cells and generators
 
-## Cells
+A cell's `ob_ref` holds NULL or an owning `PyValue` (`py.CellMake.Wrap`,
+`_PyFrame_CopyFreeVars`, `obj.CellGet`/`CellSwap`/`CellEmpty`, `frame.UnboundCell`).
 
-A cell is an object whose `ref` is empty or an owner. `py.CellMake.Wrap`
-moves a cell variable's binding into a new cell. A free variable's home holds
-the closure's cell, copied at frame creation (`_PyFrame_CopyFreeVars`). A
-generator makes its cells in its creation prologue. The protocol is upstream's
-(`pycore_cell.h`): a read counts the contents without a lock when no store
-raced and takes the cell's critical section otherwise; a store takes the
-section and publishes with a release store. The leaves are `obj.CellGet`,
-`CellSwap` and `CellEmpty`. An empty cell raises through `frame.UnboundCell`.
+### Generator creation, resume and chains
 
-## Generators
-
-### Creation
-
-A call of a generator, coroutine or async generator function makes the object
-with no thread frame. `_PyGen_NewCall` (`Objects/genobject.c`) allocates it
-with the frame embedded in `gi_iframe`, zeroes the homes, copies the free
-variables, sets `FRAME_CREATED`, and points `instr_ptr` at the first
-traceable word and `return_slot` at the discard slot. A coroutine's origin is
-computed before the allocation, so its failure leaves nothing to unwind.
-
-The caller then moves the function and operands into `gi_iframe.base` before
-anything can fail, run code or collect (`py.Call.Generator`, `PlanGenerator`,
-`py.CallKw.Generator`, or the generic binder). The prologue
-(`_PyEval_gen_prologue_run`) makes a cell for each cell variable and, for a
-generator expression, opens the iterator of its outermost iterable, so
-`iter()` runs at creation as the language requires. If binding or prologue
-fails, `_PyGen_DiscardCall` frees the object, which still owns the operands.
-Once a `gi_plain` generator has returned and nothing refers to it,
+Calling a generator, coroutine or async generator allocates no thread frame.
+`_PyGen_NewCall` (`Objects/genobject.c`) embeds the 64-byte header + inline
+`slots[]` in `gi_iframe`, zeroes `slots[]`, copies freevars, sets
+`FRAME_CREATED`, and sets `instr_ptr` to the first traceable word and
+`return_slot` to the discard slot (computing coroutine origin before
+allocation). The caller moves owned `f_funcobj` and operands into
+`gi_iframe.slots`, then `_PyEval_gen_prologue_run` creates cells and opens any
+outermost genexp iterator; failures free the object via `_PyGen_DiscardCall`.
+When a `gi_plain` generator returns with no remaining references,
 `_PyGen_TryCloseClearedNoReentry` frees it without a finalizer.
 
-### Resume, suspension and completion
-
 States: `FRAME_CREATED`, `FRAME_SUSPENDED`, `FRAME_SUSPENDED_YIELD_FROM`
-(the free-threaded build adds `..._LOCKED`), `FRAME_EXECUTING`,
-`FRAME_CLEARED`. A consumer claims a generator (created or suspended, to
-executing) before it links the generator's frame.
+(`..._LOCKED` on free-threaded), `FRAME_EXECUTING`, `FRAME_CLEARED`. A consumer
+claims a created/suspended generator to `FRAME_EXECUTING` before linking its
+frame:
 
 | Step | What happens |
 | --- | --- |
-| Enter | `py.Send.Gen` and `py.ForIter.Gen` guard the receiver (default eval frame, exact generator or coroutine, claimable; a created one only given None). `frame.EnterGenerator` or `EnterForGenerator` claims it, links its frame under the consumer's and hangs its exception state off `tstate->exc_info`. The value sent in goes to the generator's `return_slot`. The word enters with `frame.Enter %c resume P complete C` (resume point, completion arm) |
-| Yield | `py.Yield.Ordinary` takes the value and exits through `ROP_SUSPEND`: the generator stores its resume home in `return_slot`, gives back its exception state and recursion unit, unlinks and release-stores its state. The value goes to the consumer's `return_slot`; the consumer continues at its `return_pc` |
-| Return | `py.Return.Generator` departs, then routine `gen_return` (`Python/ceval_routines.h`) stores `FRAME_CLEARED`, restores the exception state, clears the homes and drains finalizers with the consumer current. An interpreter-owned consumer takes the value as its return value. Any other consumer runs the completion arm of its own word (`py.Send.Complete`, `py.ForIter.Complete`) in its own frame, which reports branch, raise or redirect. If a finalizer moved the consumer's `instr_ptr` or control generation, the result is a redirect |
-| Throw, close | upstream's protocol (`gen_close`, `_gen_throw`). `gi_yieldfrom` and `cr_await` read the delegated receiver from the frame (`_PyIR_DelegatedReceiverHome`) |
+| Enter | `py.Send.Gen` / `py.ForIter.Gen` guard default eval frame, exact generator/coroutine, and claimable state (created accepts only `None`). `frame.EnterGenerator` / `EnterForGenerator` claims it, links its frame, chains `gi_exc_state` onto `tstate->exc_info`, writes the sent value into `return_slot`, and enters via `frame.Enter %c resume P complete C` |
+| Yield | `py.Yield.Ordinary` exits via `ROP_SUSPEND`: saves resume home in `return_slot`, restores `exc_info` and recursion unit, unlinks and release-stores state, delivers yielded value to consumer's `return_slot`, and resumes consumer at `return_pc` |
+| Return | `py.Return.Generator` departs; `gen_return` (`Python/ceval_routines.h`) sets `FRAME_CLEARED`, restores `exc_info`, clears `slots[]`, and drains finalizers with the consumer current. Interpreter-owned consumers return the value; Python consumers run `py.Send.Complete` / `py.ForIter.Complete` (redirecting if a finalizer moved the consumer) |
+| Throw, close | Upstream `gen_close` / `_gen_throw`; `gi_yieldfrom` / `cr_await` read `_PyIR_DelegatedReceiverHome` |
 
-`SEND` carries a `SendWindow` (receiver, cursor, value); `FOR_ITER` carries
-an `IterPair` (receiver, cursor). Each consuming word declares its edges. A
-yield keeps the receiver and cursor and defines the yielded value in the
-value home; the sent value moved into the child. A completion spends the
-whole window and defines `completed`. `ForIter.Exhausted` spends the pair.
-
-A receiver that is not a claimable generator is stepped by `frame.SendStep`
-or `obj.SendVirtual` (`py.Send.Generic`, `Virtual`, `AsyncGen`).
-`py.Awaitable.Await` hands an exact coroutine that is not already delegating
-to `dst` as its own awaitable (`obj.AwaitableTransfers`).
-`py.CleanupThrow.Generic` ends a delegation that was thrown into: a
-StopIteration's value becomes `completed` and the word jumps to `done`; any
-other exception is restored and the operands stay for the unwinder.
-
-### Delegation chains
-
-`yield from` and `await` compile to a loop of four words: a `Send`, a
-`YieldFrom.Delegated` word (the `chain(resume)` word), a one-word `Resume` and
-a `Jump.Direct` back to the `Send`. The assembler checks the shape
-(`check_delegation_loops`, `Python/ir_assemble.c`) and refuses code without
-it. The shape lets one transfer move a whole chain:
-
-- **Suspend** (`_PyRop_SuspendChain`). A leaf yields to a consumer waiting at
-  a `chain(resume)` word. Instead of running that word, the walk suspends the
-  consumer too, in `FRAME_SUSPENDED_YIELD_FROM`, and goes up. The value goes
-  to the last consumer.
-- **Enter** (`_PyRop_EnterChain`). `Send.Gen` enters a receiver that resumes
-  at another `Send`. For each level the walk does what the level's start,
-  `Resume`, jump and `Send` would: recursion debit, `instr_ptr` at the `Send`,
-  `return_pc` after it, claim and link of the next receiver. It returns the
-  deepest frame.
-
-Each level still pays for its claim, links and recursion debit; the chain
-saves word dispatch and home traffic. A walk stops at a frame that is not a
-generator's, observed code, stale instrumentation, a pending event, an
-unclaimable receiver, a `Send` of another arm, debug `lltrace` and an enabled
-DTrace probe. The free-threaded build moves one level per word. Observed
-code takes the word-by-word route (observer contract).
+`SEND` carries a `SendWindow` (receiver, cursor, value) and `FOR_ITER` an
+`IterPair` (receiver, cursor); yield keeps receiver/cursor while completion
+spends the window. Non-claimable receivers use `frame.SendStep` /
+`obj.SendVirtual`. `yield from` and `await` lower to a verified four-word loop
+(`Send`, `YieldFrom.Delegated` [`chain(resume)`], `Resume`, `Jump.Direct`,
+checked by `check_delegation_loops` in `Python/ir_assemble.c`) so
+`_PyRop_SuspendChain` and `_PyRop_EnterChain` move whole chains in one transfer,
+stopping at non-generators, observed code, stale instrumentation, pending
+events, unclaimable receivers, `lltrace`, or DTrace probes.
 
 ## Deferred empty kwargs
 
-A callee whose `**kwargs` stays empty and unobserved does not allocate the
-dict. When the code qualifies (`_PyIR_CODE_VIRTUAL_KWARGS`), the plan flag
-`_Py_CALL_BIND_VIRTUAL_KWARGS` leaves the home NULL and sets `pending_kwargs`
-to its index; it is not an unbound local. The compiler inserts
-`py.MaterializeKwargs.Pending` before the first read, including reads that
-register folding would absorb (`_PyRegCfg_PrepareKwargs`). Frame-object
-publication materializes the binding first (`_PyFrame_MaterializeKwargs`), so
-locals and the debugger see a dict. Allocation failure follows the allocation
-rule in [register IR](register-ir.md#allocation-and-its-failure).
+When code qualifies (`_PyIR_CODE_VIRTUAL_KWARGS`), `_Py_CALL_BIND_VIRTUAL_KWARGS`
+leaves the `**kwargs` home NULL and sets `_PyFRAME_F_PENDING_KWARGS` (its slot
+index is computed from `co_argcount`, `co_kwonlyargcount` and `CO_VARARGS` by
+`_PyFrame_PendingKwargsSlot(f)`). The compiler inserts
+`py.MaterializeKwargs.Pending` before the first read (`_PyRegCfg_PrepareKwargs`),
+and `_PyFrame_MakeAndSetFrameObject` materializes it via
+`_PyFrame_MaterializeKwargs` before exposing a frame object.
 
 ## Frame locals
 
-Writes through `frame.f_locals` come from C code, so their target frame is
-waiting on a call, suspended or finished. `frame_write_home`
-(`Objects/frameobject.c`) is the one writer of a fast local; every
-`FrameLocalsProxy` store reaches it (`[]=`, `update`, `|=`, `setdefault`,
-`exec` into `f_locals`). A cell or free variable changes the cell's contents
-instead.
+`frame_write_home` (`Objects/frameobject.c`) is the single writer for fast
+locals through `FrameLocalsProxy` (`[]=`, `update`, `|=`, `setdefault`, `exec`
+into `f_locals`); cells/freevars update the cell instead. Writing to a frame
+promotes any `_PyFRAME_F_BORROWED_FUNC` frames above it
+(`_PyFrame_PromoteBorrowedAbove`) so rebinding a caller's local cannot drop a
+descendant's borrowed function.
 
 | Frame state | A write to a home |
 | --- | --- |
-| waiting on a call (thread-owned, or an executing generator) | stores the new value, parks the old owner in the frame object's array, sets `disturbed` and the eval-breaker bit `_PY_FRAME_PARKED_BIT` |
-| suspended, not started or finished | stores the new value and closes the old owner at once; no `disturbed` |
+| waiting on a call (thread-owned or executing generator) | stores new value, parks old owner in `frame_obj->f_parked`, atomically sets `_PyFRAME_F_DISTURBED` and `_PY_FRAME_PARKED_BIT` |
+| suspended, not started or finished | stores new value and closes old owner immediately; no `_PyFRAME_F_DISTURBED` |
 
-- Parked owners are a private array (`_PyFrameParked`, `pycore_frame.h`), not
-  a Python object: `gc.get_referents(frame)` does not show it, and
-  `tp_traverse` visits each owner. The array changes under the frame object's
-  critical section. A write that cannot grow it raises MemoryError and
-  changes nothing.
-- The frame closes its parked owners at its next poll (`_Py_HandlePending`
-  calls `_PyFrame_ClosePolledParked` between two words, before the finalizer
-  drain) or when it retires, after its own homes (`_PyFrame_ClearExceptCode`,
-  `tp_clear`, dealloc). A frame with a frame object never takes the unobserved
-  retire, so the normal path pays nothing.
-- The old owner cannot be closed at once, or earlier by a bound: a loop over
-  `g(x)` where `g` rebinds `x` borrows the value that the previous write
-  installed. The in-flight operation keeps the operand it read; the next read
-  sees the new value.
-- `disturbed` is a byte of its own, set with a release store after the park.
-  `_PyFrame_TakeDisturbed` reads it relaxed and clears it with an exchange only
-  if set. The interpreter never reads it. Compiled code that keeps homes in
-  registers tests it after each call that can run Python and clears it when it
-  rereads the homes.
-- The `f_lineno` setter does not use `frame_write_home` and does not set
-  `disturbed`; [debugger frame transfers](debugger-frame-transfers.md) owns it.
+- `f_parked` (`_PyFrameParked`, `pycore_frame.h`) is a private array visited by
+  `tp_traverse` (hidden from `gc.get_referents`), grown under the frame
+  object's critical section; OOM raises `MemoryError` without mutating state.
+- Parked owners close at the frame's next poll (`_Py_HandlePending` →
+  `_PyFrame_ClosePolledParked`, before finalizer drain) or on retirement after
+  the frame's own homes. Frames with a `frame_obj` have `_PyFRAME_F_COLD` set,
+  so fast retirement pays nothing.
+- `_PyFrame_TakeDisturbed` reads `_PyFRAME_F_DISTURBED` relaxed and clears it
+  atomically when set. Compiled code keeping homes in registers tests it after
+  any Python-capable call and reloads homes when set.
+- `f_lineno` does not use `frame_write_home` or set `_PyFRAME_F_DISTURBED`; see
+  [debugger frame transfers](debugger-frame-transfers.md).
 
 ## Refused caller jumps
 
-The `f_lineno` setter (`Objects/frameobject.c`) refuses a running frame that
-is not the innermost observed frame of the calling thread. It raises
-`ValueError` "can't jump during a call". A frame with a call in flight has a
-callee that is running or has not yet returned to it, and a frame that runs on
-another thread is the same case. The refusal comes before the setter resolves
-the frame's switch word. The setter also refuses a suspended frame. It still
-jumps the observed frame with callers above it.
-
-A waiting caller's continuation changes only through the monitoring walk,
-which rewrites its `return_pc` to the switch word. A generic arm has no
-pending-redirect state, post-call redirect check or redirect exit. A callback
-may still redirect the frame that it observes (`_PyIR_REDIRECT`).
+The `f_lineno` setter (`Objects/frameobject.c`) refuses any running frame that
+is not the innermost observed frame of the calling thread (raising `ValueError`
+"can't jump during a call") before resolving its switch word, and refuses
+suspended frames. A waiting caller's `return_pc` changes only via the
+monitoring walk (`_PyEval_RedirectFrames`).
 
 ## Finalizer queue and drain points
 
-Python never runs inside a release. A deallocation is C only: decrement,
-cascade, free. What would run Python goes to the current thread's queue
-(`pycore_finalizer_queue.h`, `Python/finalizer_queue.c`):
+Python never runs inside a release: deallocation is C-only (decrement, cascade,
+free). Python callbacks queue on the current thread (`pycore_finalizer_queue.h`,
+`Python/finalizer_queue.c`):
 
 | Entry | Pushed by | Runs |
 | --- | --- | --- |
-| finalize(object) | `PyObject_CallFinalizerFromDealloc` via `_PyFinalizerQueue_PushDying` (the object is resurrected, count held by the entry); the collector | `tp_finalize`, at most once per GC object |
-| callback(ref, fn) | `PyObject_ClearWeakRefs`; the collector | `fn(ref)` |
-| call(fn, a, b) | `_PyFinalizerQueue_PushCall`: memoryview buffer release, `_tkinter`, legacy `tp_del`, deferred unraisable reports (`_PyErr_FormatUnraisableDeferred`, from deallocators and watcher callbacks) | `fn(a, b)` |
+| `finalize(obj)` | `PyObject_CallFinalizerFromDealloc` via `_PyFinalizerQueue_PushDying` (resurrected while queued); GC | `tp_finalize`, at most once per GC object |
+| `callback(ref, fn)` | `PyObject_ClearWeakRefs`; GC | `fn(ref)` |
+| `call(fn, a, b)` | `_PyFinalizerQueue_PushCall` (memoryview release, `_tkinter`, legacy `tp_del`, `_PyErr_FormatUnraisableDeferred`) | `fn(a, b)` |
 
-With no thread state, an entry runs where it is made. Entries run in FIFO
-order, and an object's finalize entry precedes its callbacks. A drain runs
-until the queue is empty, saves and restores the thread's pending exception,
-and sends an exception from an entry to the unraisable hook. A drain point
-inside a running entry runs only what that entry queued.
+Without a thread state, entries run inline. Entries run FIFO (an object's
+`tp_finalize` precedes its weakref callbacks), saving/restoring the active
+exception and routing callback errors to the unraisable hook. A nested drain
+runs only what the running entry queued.
 
 | Drain point | Where |
 | --- | --- |
-| zero path of a close | `_PyValue_XCloseDraining`, `_PyObject_DecRefDraining`: the retire lists of `frame.Publish`, `frame.Deliver`, `own.Close`, and `close_dispatch` (the tail closes an arm parked) |
-| after a `runs_python` leaf | `ROP_LEAF_DRAIN`, where the leaf returns |
-| frame retirement | `Return.Ordinary` and `Return.Empty`; `gen_return`; the error unwinder (`_PyEval_ProcessError`) at the raise, after a handler's entry clears values, and after the scratch and the frame clear |
-| poll | a push sets `_PY_FINALIZERS_PENDING_BIT`; `_Py_HandlePending` drains after the parked-owner close |
-| explicit | `gc.collect()`, interpreter finalization, and `PyThreadState_Clear`, which drains after each clear that releases user objects, in upstream's order |
-| collector | `finalize_garbage` and the weakref pass drain in the pass, before the resurrection check |
+| Zero path of a close | `_PyValue_XCloseDraining`, `_PyObject_DecRefDraining` (`frame.Publish`, `frame.Deliver`, `own.Close`, `close_dispatch`) |
+| After `runs_python` leaf | `ROP_LEAF_DRAIN` at leaf return |
+| Frame retirement / unwind | `Return.Ordinary`, `Return.Empty`, `gen_return`, `_PyEval_ProcessError` |
+| Poll | push sets `_PY_FINALIZERS_PENDING_BIT`; `_Py_HandlePending` drains after parked-owner close |
+| Explicit / GC | `gc.collect()`, interpreter finalization, `PyThreadState_Clear`, and GC's `finalize_garbage`/weakref passes |
 
-A release that may drain is a reentry for the verifier: its kills apply after
-it, so an arm reads what it needs before it releases. A release that drains
-nothing says `releases(nodrain)` and names why (see [jit.md](jit.md)). A close
-that reaches zero deallocates in C first and drains after. `frame.Publish`
-writes the new homes, then closes its retired owners in order, so a finalizer
-sees a coherent frame.
-
-- **No room in the array.** A push from a release never runs its entry. An
-  entry that the array cannot hold goes to a spill that links through the
-  object itself and needs no memory: a dying GC object through its GC header
-  (GIL build), a cleared weak reference through `wr_next`. Any other entry goes
-  to a reserve of 64 entries, allocated with the thread state. A drain runs the
-  array, then the reserve and the spill, which is not FIFO between them.
-- **Lost entries.** If the array, spill and reserve are all full, the entry is
-  lost: it keeps its references and never runs, and the next drain reports the
-  count as an unraisable MemoryError.
-- Freeing a thread's queue hands its waiting entries to the freeing thread's
-  queue or to the interpreter as a pending call.
+A draining release is a reentry for the verifier (`releases(nodrain)` marks
+non-draining closes; see [jit.md](jit.md)). Under memory pressure, entries
+overflow to zero-allocation intrusive spills (dying GC objects and cleared
+weakrefs) or a 64-entry per-thread reserve; only if all three exhaust is an
+entry lost and reported as an unraisable `MemoryError` at the next drain.
+Freeing a thread's queue transfers waiting entries to the freeing thread or to
+interpreter pending calls.
 
 ## Boundary of the tracing JIT
 
-The tracing JIT ([jit.md](jit.md)) keeps homes in machine registers and exits
-into the frames described here. After a call that can drain or run Python, a
-trace tests `_PY_FINALIZERS_PENDING_BIT` and exits if it is set; the exit
-drains. After a call that can run Python it also tests `disturbed` of every
-frame on the stack. An exit writes the dirty homes, takes every frame's
-`disturbed` bit and continues the word in the interpreter
+Traces ([jit.md](jit.md)) keep homes in registers and exit into these frames.
+After any draining or Python-capable call, a trace tests
+`_PY_FINALIZERS_PENDING_BIT` and exits to drain if set; after a Python-capable
+call it also tests `_PyFRAME_F_DISTURBED` on every live frame. An exit flushes
+dirty homes, takes `_PyFRAME_F_DISTURBED` and resumes in the interpreter
 (`Python/trace_exit.c`).
 
 ## Known gaps
 
-- The free-threaded build does not compile (`pycore_pyvalue.h` refuses
-  `Py_GIL_DISABLED`). Its cell protocol, `disturbed` atomics, parked-array
-  locking, per-thread finalizer queues and one-level chain walks are written
-  but unexercised. `call_bind_core` and `_PyRop_PlanFits` always decline there.
-- A callee that rewrites a caller's local in a loop grows the caller's parked
-  set until the caller polls or retires.
-- A finalizer entry can be lost under memory exhaustion.
-- Chain walks pay per level. A suspended frame cannot take a debugger jump.
-
-Next steps that touch this contract:
-
-1. Recordings that survive a return. Return aborts are the largest abort
-   cause (298 in the census).
-2. Calls inlined in traces.
-3. Backlog #802: the ten rows with more than six arguments. It is blocked by
-   `own.RetireSources`, the recorder at `CallEx.Py` and the `^Prepared` edge of
-   `CallEx.NonPy`. Smaller: hoist or machine-lower `call.CalleeBound`.
+- Free-threaded builds do not compile (`pycore_pyvalue.h` rejects
+  `Py_GIL_DISABLED`); free-threaded atomics/locking paths are unexercised.
+- A callee rewriting a caller's local in a loop grows `f_parked` until the
+  caller polls or retires.
+- Finalizer entries can be lost under total memory exhaustion.
+- Delegation chain walks pay per level; suspended frames cannot take debugger
+  jumps.

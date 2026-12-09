@@ -254,6 +254,14 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     side->base.tree = root;
     side->base.owner = NULL;
     side->base.depth = (uint8_t)(parent->base.depth + 1);
+    side->base.from_peeled =
+        (parent->exits[exit].peel_incomplete || parent->base.from_peeled) ? 1 : 0;
+    if (parent->base.depth > 0) {
+        for (int w = 0; w < _PyJIT_FIELD_WORDS; w++) {
+            side->base.writes_mask[w] |= parent->base.writes_mask[w];
+        }
+        side->base.slot_writes |= parent->base.slot_writes;
+    }
     side->base.next_side = root->sides;
     root->sides = &side->base;
     root->nsides++;
@@ -263,13 +271,25 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     }
     root->evict_epoch = ++mgr->evict_epoch;
     _PyTracePolicy_ArmExits(mgr, side);
+    int can_reenter_loop = (root->loop_reentry != NULL &&
+                            !side->base.from_peeled &&
+                            (root->peel_slot_reads & side->base.slot_writes) == 0);
+    if (can_reenter_loop) {
+        for (int w = 0; w < _PyJIT_FIELD_WORDS; w++) {
+            if ((root->peel_deps[w] & side->base.writes_mask[w]) != 0) {
+                can_reenter_loop = 0;
+                break;
+            }
+        }
+    }
+    const void *reentry_target = can_reenter_loop ? root->loop_reentry : root->entry;
     size_t parent_fl_before = parent->exits[exit].fast_link.size;
     for (uint32_t e = 0; e < side->nexits; e++) {
         if (side->exits[e].end) {
-            side->exits[e].link = root->entry;
+            side->exits[e].link = reentry_target;
             side->exits[e].side_state = _PyTRACE_SIDE_LINKED;
             side->exits[e].side_count = 0;
-            _PyTraceTarget_LinkExit(mgr, side, e, root->entry);
+            _PyTraceTarget_LinkExit(mgr, side, e, reentry_target);
         }
     }
     /* Last: the parent's exit enters the side trace from now on */

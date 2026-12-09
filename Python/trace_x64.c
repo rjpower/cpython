@@ -19,6 +19,7 @@
 #include "pycore_jit_memory.h"
 #include "pycore_jit_unwind.h"      // DWRF_REG_*
 #include "pycore_tstate.h"          // _PyThreadStateImpl
+#include "pycore_jit_facts.h"
 #include "pycore_trace.h"
 #include "pycore_honesty.h"
 #include "pycore_jit_target.h"
@@ -420,11 +421,137 @@ _PyTraceTarget_Prologue(_PyJitCodegen *c)
 {
     const _PyTraceAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
     x64_endbr64(&c->a);
-    _PyJitX64_EmitPrologue(&c->a, entry_abi, c->frame_size, c->npushes, 0, 1);
+    _PyJitX64_EmitPrologue(&c->a, entry_abi, c->frame_size, c->npushes,
+                           c->kernel ? 0 : 1, 1);
     /* The entry's first two arguments: tstate and frame, or in and out */
     const uint8_t *args = entry_abi->args[_PyTRACE_GPR];
     x64_store(&c->a, args[0], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
     x64_store(&c->a, args[1], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8);
+}
+
+void
+_PyTraceTarget_ReentryPrologue(_PyJitCodegen *c)
+{
+    assert(!c->kernel);
+    const _PyTraceAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
+    x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+    x64_endbr64(&c->a);
+    _PyJitX64_EmitPrologue(&c->a, entry_abi, c->frame_size, c->npushes, 0, 1);
+    const uint8_t *args = entry_abi->args[_PyTRACE_GPR];
+    x64_store(&c->a, args[0], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
+    x64_store(&c->a, args[1], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8);
+}
+
+void
+_PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
+                              uint8_t rep, uint8_t own, uint64_t facts,
+                              int fail_label)
+{
+    /* Load canonical PyValue word from frame->slots[slot] into R11. */
+    x64_load(&c->a, R11, RSP, NO_INDEX, 1,
+             _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
+    x64_load(&c->a, R11, R11, NO_INDEX, 1,
+             (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8 * (size_t)slot), 8, 0);
+
+    if (rep == _PyJIT_REP_SCALED) {
+        x64_mov_rr(&c->a, R10, R11);
+        x64_not_r(&c->a, R10);
+        x64_shr_imm(&c->a, R10, 64 - Py_INT_SHIFT);
+        x64_jcc(&c->a, CC_NE, fail_label);
+        x64_shl_imm(&c->a, R11, Py_INT_SHIFT);
+        _PyTraceTarget_Move(c, dst, _PyJitLoc_Reg(_PyTRACE_GPR, R11), _PyTRACE_GPR);
+        return;
+    }
+    if (rep == _PyJIT_REP_F64) {
+        x64_mov_rr(&c->a, R10, R11);
+        x64_shr_imm(&c->a, R10, 49);
+        x64_sub_imm(&c->a, R10, 1);
+        x64_cmp_imm(&c->a, R10, (int32_t)((Py_INT_BASE >> 49) - 1));
+        x64_jcc(&c->a, CC_AE, fail_label);
+        x64_mov_imm(&c->a, R10, -(int64_t)Py_DOUBLE_OFFSET);
+        x64_add_rr(&c->a, R11, R10);
+        int x = dst.where == _PyJIT_LOC_FPR ? dst.reg : XMM_SCRATCH_A;
+        x64_movq_to_xmm(&c->a, x, R11);
+        if (dst.where != _PyJIT_LOC_FPR) {
+            _PyTraceTarget_Move(c, dst, _PyJitLoc_Reg(_PyTRACE_FPR, x), _PyTRACE_FPR);
+        }
+        return;
+    }
+    if (rep == _PyJIT_REP_SIZE) {
+        x64_mov_rr(&c->a, R10, R11);
+        x64_shr_imm(&c->a, R10, 48);
+        x64_cmp_imm(&c->a, R10, 1);
+        x64_jcc(&c->a, CC_NE, fail_label);
+        x64_shl_imm(&c->a, R11, 16);
+        x64_sar_imm(&c->a, R11, 16);
+        _PyTraceTarget_Move(c, dst, _PyJitLoc_Reg(_PyTRACE_GPR, R11), _PyTRACE_GPR);
+        return;
+    }
+
+    /* _PyJIT_REP_WORD: check any tag-class / uncounted facts carried by the phi. */
+    assert(rep == _PyJIT_REP_WORD);
+    if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT)) {
+        x64_mov_rr(&c->a, R10, R11);
+        x64_not_r(&c->a, R10);
+        x64_shr_imm(&c->a, R10, 64 - Py_INT_SHIFT);
+        x64_jcc(&c->a, CC_NE, fail_label);
+    }
+    else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT)) {
+        x64_mov_rr(&c->a, R10, R11);
+        x64_shr_imm(&c->a, R10, 49);
+        x64_sub_imm(&c->a, R10, 1);
+        x64_cmp_imm(&c->a, R10, (int32_t)((Py_INT_BASE >> 49) - 1));
+        x64_jcc(&c->a, CC_AE, fail_label);
+    }
+    else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX)) {
+        x64_mov_rr(&c->a, R10, R11);
+        x64_shr_imm(&c->a, R10, 48);
+        x64_cmp_imm(&c->a, R10, 1);
+        x64_jcc(&c->a, CC_NE, fail_label);
+    }
+    else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT)) {
+        x64_test_rr(&c->a, R11, R11);
+        x64_jcc(&c->a, CC_E, fail_label);
+        x64_mov_rr(&c->a, R10, R11);
+        x64_shr_imm(&c->a, R10, 48);
+        x64_jcc(&c->a, CC_NE, fail_label);
+        if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL)) {
+            x64_test_imm32(&c->a, R11, 1);
+            x64_jcc(&c->a, CC_E, fail_label);
+        }
+        else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED)) {
+            x64_test_imm32(&c->a, R11, 1);
+            x64_jcc(&c->a, CC_NE, fail_label);
+        }
+    }
+    else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_NUMBER)) {
+        x64_mov_rr(&c->a, R10, R11);
+        x64_shr_imm(&c->a, R10, 49);
+        x64_jcc(&c->a, CC_E, fail_label);
+    }
+    else {
+        if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_PRESENT)) {
+            x64_test_rr(&c->a, R11, R11);
+            x64_jcc(&c->a, CC_E, fail_label);
+        }
+        if (own == _PyJIT_OWN_UNCOUNTED ||
+            (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL))) {
+            x64_test_rr(&c->a, R11, R11);
+            uint32_t ok_null = x64_jcc_short_fwd(&c->a, CC_E);
+            x64_mov_imm(&c->a, R10, (int64_t)Py_OWNED_MASK);
+            x64_test_rr(&c->a, R11, R10);
+            x64_jcc(&c->a, CC_E, fail_label);
+            x64_patch_short_fwd(&c->a, ok_null);
+        }
+        else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED)) {
+            x64_test_rr(&c->a, R11, R11);
+            x64_jcc(&c->a, CC_E, fail_label);
+            x64_mov_imm(&c->a, R10, (int64_t)Py_OWNED_MASK);
+            x64_test_rr(&c->a, R11, R10);
+            x64_jcc(&c->a, CC_NE, fail_label);
+        }
+    }
+    _PyTraceTarget_Move(c, dst, _PyJitLoc_Reg(_PyTRACE_GPR, R11), _PyTRACE_GPR);
 }
 
 void

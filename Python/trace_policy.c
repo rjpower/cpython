@@ -935,6 +935,14 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
             info->side_count = 0;
             return 0;
         }
+        const _PyCompiledTrace *ct_root = (const _PyCompiledTrace *)root;
+        if (root->nsides >= 1 && ct_root->seen_iters == 0 &&
+            ct_root->window_exits >= 64u &&
+            iters < (uint64_t)ct_root->window_exits * 2u) {
+            info->side_state = _PyTRACE_SIDE_INELIGIBLE;
+            info->side_count = 0;
+            return 0;
+        }
         uint64_t need = (uint64_t)info->side_threshold *
                         (1u + (uint64_t)(root->nsides / 4));
         uint64_t ratio_mul = info->peeled_dup ? 200u : 400u;
@@ -1138,6 +1146,8 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
  * guard-exit thrash) and blacklists on its first retirement rather than
  * spending a second compile. */
 #define _PyTRACE_SEVERE_THRASH_ITERS 4
+#define _PyTRACE_EARLY_THRASH_WINDOW 64
+#define _PyTRACE_EARLY_THRASH_ITERS  2
 
 int
 _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
@@ -1148,7 +1158,22 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         return 0;
     }
     _PyCompiledTrace *root = (_PyCompiledTrace *)trace->base.tree;
-    if (++root->window_exits < _PyTRACE_THRASH_WINDOW) {
+    uint32_t w = ++root->window_exits;
+    int early_thrash = 0;
+    if (w == _PyTRACE_EARLY_THRASH_WINDOW && mgr->use_heat_gate &&
+        root->seen_iters == 0 && root->iterations != NULL)
+    {
+        uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
+        if ((root->base.nsides >= 1 &&
+             early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_ITERS *
+                           _PyTRACE_EARLY_THRASH_WINDOW) ||
+            (!root->base.has_inlined &&
+             early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_WINDOW))
+        {
+            early_thrash = 1;
+        }
+    }
+    if (!early_thrash && w < _PyTRACE_THRASH_WINDOW) {
         return 0;
     }
     root->window_exits = 0;
@@ -1158,12 +1183,13 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     uint64_t now = _PyTrace_TreeCompletedIterations(&root->base);
     uint64_t iterations = now - root->seen_iters;
     root->seen_iters = now;
-    if (iterations >= _PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW) {
+    if (!early_thrash &&
+        iterations >= _PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW) {
         return 0;
     }
     _PyTraceEntry *entry = root->base.owner;
     uint32_t demote_word = UINT32_MAX;
-    int demoted = find_thrashing_call_word(root, entry, &demote_word);
+    int demoted = !early_thrash ? find_thrashing_call_word(root, entry, &demote_word) : 0;
     mgr->aborts[_PyTrace_ABORT_THRASH]++;
     _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
     if (demoted) {
@@ -1176,7 +1202,9 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         return 1;
     }
     int severe = mgr->use_heat_gate &&
-                 iterations < _PyTRACE_SEVERE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
+                 (early_thrash ||
+                  root->base.nsides >= 2 ||
+                  iterations < _PyTRACE_SEVERE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW);
     if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS || severe) {
         entry->state = _PyTRACE_BLACKLISTED;
         propagate_header_retirement(interp, entry, 1);

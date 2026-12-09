@@ -1511,6 +1511,151 @@ class Stage3CleanupTests(unittest.TestCase):
         self.assertEqual(ops(out).count("obj.LoadField"), 2)
 
 
+@unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class LoopReentryTests(unittest.TestCase):
+    """Peeled root loop_reentry: side traces jump directly to trace.Loop when
+    disjoint from peel_deps/peel_slot_reads, and fall back to root->entry when
+    a peel dependency is mutated or a phi type guard fails."""
+
+    def run_reentry(self, source, mode="on"):
+        cfg = "t.trace_configure(4, 2)\n" if mode != "off" else ""
+        script = textwrap.dedent("""
+            import sys
+            import _testinternalcapi as t
+        """) + cfg + textwrap.dedent(source)
+        res = script_helper.assert_python_ok(
+            "-c", script, PYTHON_JIT="always", PYTHON_TRACE=mode, __isolated=False)
+        return ast.literal_eval(res.out.decode().splitlines()[-1])
+
+    def test_loop_reentry_50_50_branches_and_refcounts(self):
+        src = """
+            def f(xs, objs):
+                total = 0
+                ftot = 0.0
+                last = objs[0]
+                n = len(objs)
+                for i, x in enumerate(xs):
+                    if x & 1:
+                        total += x
+                        ftot += 0.5
+                    else:
+                        total += x * 3
+                        ftot += 1.25
+                        last = objs[i % n]
+                return total, ftot, last
+
+            xs = list(range(200))
+            objs = [object() for _ in range(5)]
+            before = [sys.getrefcount(o) for o in objs]
+            out = [f(xs, objs) for _ in range(6)]
+            res = [(a, b, objs.index(c)) for a, b, c in out]
+            del out
+            after = [sys.getrefcount(o) for o in objs]
+            linked = t.trace_side_stats()["exits_linked"]
+            print((res, [a - b for a, b in zip(after, before)], linked))
+        """
+        expected = self.run_reentry(src, mode="off")
+        for mode in ("on", "always", "exits"):
+            with self.subTest(mode=mode):
+                got = self.run_reentry(src, mode=mode)
+                self.assertEqual(got[0], expected[0])
+                self.assertEqual(got[1], [0] * 5)
+                if mode != "exits":
+                    self.assertGreater(got[2], 100)
+
+    def test_loop_reentry_peel_dep_mutation_fallback(self):
+        src = """
+            SCALE = 2
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            def mutate_all(n, box, data):
+                global SCALE
+                limit = 10
+                acc = 0
+                for i in range(n):
+                    # Hoisted peel deps: global SCALE, attribute box.v,
+                    # invariant local limit, and len(data).
+                    step = SCALE + box.v + limit + len(data)
+                    if i % 17 == 16:
+                        SCALE += 1
+                        box.v += 2
+                        limit += 1
+                        data.append(i)
+                        acc += step + 1000
+                    else:
+                        acc += step
+                return acc
+
+            def run_once():
+                global SCALE
+                SCALE = 2
+                return mutate_all(120, Box(3), [0, 1])
+
+            out = [run_once() for _ in range(5)]
+            print(out)
+        """
+        expected = self.run_reentry(src, mode="off")
+        for mode in ("on", "always", "exits"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_reentry(src, mode=mode), expected)
+
+    def test_loop_reentry_phi_type_change_fallback(self):
+        src = """
+            def type_flip(n, sentinel):
+                acc = 0
+                tag = sentinel
+                for i in range(n):
+                    if i == n - 10:
+                        acc = float(acc) + 0.5
+                        tag = 42
+                    elif i & 1:
+                        acc = acc + 2
+                    else:
+                        acc = acc + 1
+                return acc, tag
+
+            sentinel = object()
+            rc0 = sys.getrefcount(sentinel)
+            out = [type_flip(80, sentinel) for _ in range(5)]
+            rc1 = sys.getrefcount(sentinel)
+            print((out, rc1 - rc0))
+        """
+        expected = self.run_reentry(src, mode="off")
+        for mode in ("on", "always", "exits"):
+            with self.subTest(mode=mode):
+                got = self.run_reentry(src, mode=mode)
+                self.assertEqual(got[0], expected[0])
+                self.assertEqual(got[1], 0)
+
+    def test_loop_reentry_nested_side_writes_propagation(self):
+        src = """
+            def nested(n):
+                factor = 1
+                acc = 0
+                for i in range(n):
+                    if i % 4 == 0:
+                        acc += i * factor
+                    else:
+                        # Depth-1 side writes invariant local `factor`;
+                        # depth-2 nested side branches on i % 3 without writing `factor`.
+                        factor = 2 if (i % 8 == 1) else factor
+                        if i % 3 == 0:
+                            acc += i * factor + 7
+                        else:
+                            acc += i * factor + 3
+                return acc
+
+            print([nested(120) for _ in range(5)])
+        """
+        expected = self.run_reentry(src, mode="off")
+        for mode in ("on", "always", "exits"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_reentry(src, mode=mode), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
 

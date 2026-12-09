@@ -202,8 +202,14 @@ typedef struct _PyTrace {
     struct _PyTrace *sides;         // a root: its side traces, through next_side
     struct _PyTrace *next_side;
     _PyListNode active_node;        // a root: link in mgr->active_roots
+    const void *loop_reentry;       // peeled root: secondary entry to trace.Loop, or NULL
+    uint64_t peel_deps[_PyJIT_FIELD_WORDS];   // root: heap fields read by invariant peel slice/guards
+    uint64_t writes_mask[_PyJIT_FIELD_WORDS]; // side: heap fields written by side trace
+    uint64_t peel_slot_reads;       // root: invariant root-frame slots (0..63) read before trace.Loop
+    uint64_t slot_writes;           // side: root-frame slots (0..63) written by side trace
     uint16_t nsides;                // a root: the side traces of the tree
     uint8_t depth;                  // 0 for a root; a side trace's parent's + 1
+    uint8_t from_peeled;            // side: descends from a peeled exit of its root
     uint8_t has_inlined;            // a root: any trace in the tree has nwords > 1
     uint8_t has_mat_residual;       // a root: loop materializes a frame AND calls call.Native*
     size_t tree_code_bytes;         // a root: live code bytes of root + sides + fast-links
@@ -823,6 +829,7 @@ typedef struct {
     uint8_t end;                // a trace.Link exit
     uint8_t peeled;             // exit is before trace.Loop (peeled prefix / entry guards)
     uint8_t peeled_dup;         // peeled exit duplicating a steady-state exit at the same word
+    uint8_t peel_incomplete;    // peeled exit before the last loop-invariant peel guard
 } _PyTraceExitInfo;
 
 /* The stress state that the code reads: exits' countdown and PRNG, deopt's
@@ -877,6 +884,14 @@ extern int _PyTracePolicy_CanLinkMethodExit(const _PyTraceManager *mgr,
                                             const _PyTraceExitInfo *info);
 extern void _PyTrace_AccountExitCode(_PyTraceManager *mgr,
                                      _PyCompiledTrace *trace, size_t added);
+
+/* Secondary loop-reentry entry point helpers for peeled roots (trace_x64.c). */
+struct _PyJitCodegen;
+extern void _PyTraceTarget_ReentryPrologue(struct _PyJitCodegen *c);
+extern void _PyTraceTarget_LoadReentryPhi(struct _PyJitCodegen *c,
+                                          uint16_t slot, _PyJitLoc dst,
+                                          uint8_t rep, uint8_t own,
+                                          uint64_t facts, int fail_label);
 
 /* Compile ir, a verified trace whose root code is root and that starts at
  * word anchor of it (NULL and 0 for a kernel), under the process's stress

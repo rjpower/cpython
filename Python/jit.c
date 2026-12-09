@@ -125,6 +125,8 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
         rewrite_heads(exec, ROP_HANDLER_Resume_Warm, ROP_HANDLER_Resume_Poll);
     }
     exec->jit_entries = unit->entries;
+    exec->jit_fast_entry = unit->fast_entry;
+    exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
 }
 
 /* The newest unit of exec is invalid (retired, stale) or replaced: switches
@@ -138,6 +140,8 @@ unpublish(_PyCodeExec *exec)
         rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
     }
     exec->jit_entries = NULL;
+    exec->jit_fast_entry = NULL;
+    exec->jit_fast_entry_tuple2 = NULL;
 }
 
 /* STALE into the unit's invalid byte, RETIRED kept, and the newest unit's
@@ -599,6 +603,10 @@ _PyJit_WarmBackedge(PyThreadState *tstate, _PyInterpreterFrame *frame,
             *resume_at = next_instr;
             return _PyJit_PromoteTier2(tstate, frame);
         }
+        if (unit->tier != _PyJIT_TIER_BASELINE && unit->warm_heads &&
+            IR_HANDLER(*this_instr) == ROP_HANDLER_Resume_Warm) {
+            _PyIR_SetHandler(this_instr, ROP_HANDLER_Resume_Poll);
+        }
         uint32_t this_w = (uint32_t)(this_instr - frame->ir_words);
         uint32_t next_w = (uint32_t)(next_instr - frame->ir_words);
         if (unit->arms[this_w] == ROP_HANDLER_Jump_Warm &&
@@ -684,13 +692,23 @@ frame_running(PyInterpreterState *interp, const _PyIRWord *words,
     HEAD_LOCK(interp->runtime);
     _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
         _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
-        const _PyInterpreterFrame *f = ts->current_frame;
-        found = f != NULL && f != evaluating && f->ir_words == words;
+        for (const _PyInterpreterFrame *f = ts->current_frame;
+             f != NULL && !found; f = f->previous)
+        {
+            if (f != evaluating && f->ir_words == words) {
+                found = true;
+            }
+        }
         for (_PyEvalActivation *a = impl->eval_activation;
              a != NULL && !found; a = a->previous)
         {
-            f = a->entry.frame.previous;
-            found = f != NULL && f != evaluating && f->ir_words == words;
+            for (const _PyInterpreterFrame *f = a->entry.frame.previous;
+                 f != NULL && !found; f = f->previous)
+            {
+                if (f != evaluating && f->ir_words == words) {
+                    found = true;
+                }
+            }
         }
         if (found) {
             break;
@@ -772,6 +790,8 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
     assert(unit != NULL || exec->trace_entries == NULL);
     /* The words go with the exec: no head to give back */
     exec->jit_entries = NULL;
+    exec->jit_fast_entry = NULL;
+    exec->jit_fast_entry_tuple2 = NULL;
     exec->jit_unit = NULL;
     PyThreadState *tstate = _PyThreadState_GET();
     if (tstate != NULL && tstate->interp != NULL) {

@@ -613,6 +613,10 @@ typedef struct _PyCodeExec {
      * for; and those that words newly missing in compiled code asked for. */
     struct _PyJitUnit *jit_unit;
     const void *const *jit_entries;
+    /* Direct native call/ret entry points mirrored from jit_unit while
+     * published, else NULL (Python/jit.c). */
+    const void *jit_fast_entry;
+    const void *jit_fast_entry_tuple2;
     /* Intrusive per-code chain of trace-manager backedge entries
      * (_PyTraceEntry.code_next, Include/internal/pycore_trace.h). */
     struct _PyTraceEntry *trace_entries;

@@ -12,12 +12,16 @@
 #include "pycore_ceval.h"
 #include "pycore_code.h"
 #include "pycore_feedback.h"
+#include "pycore_function.h"
 #include "pycore_ir.h"
 #include "pycore_ir_exception.h"
 #include "pycore_jit.h"
 #include "pycore_lock.h"
 #include "pycore_method_jit.h"
+#include "pycore_pystate.h"
 #include "pycore_rop_metadata.h"
+#include "pycore_tuple.h"
+#include "pycore_value.h"
 #include "pycore_jit_ir.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -655,6 +659,12 @@ can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
     if (m->winfo[cur_w].miss_generic != 0) {
         return 0;
     }
+    if (m->can_fast_tuple2 &&
+        (m->winfo[next_w].tuple2_ret_w != UINT32_MAX ||
+         m->winfo[next_w].is_tuple2_const_ret ||
+         m->winfo[next_w].is_tuple2_unpack_ret)) {
+        return 0;
+    }
     uint16_t nh = m->winfo[next_w].handler;
     if (_PyMethodPlan_SpecialHandler(nh) != MJ_SPECIAL_NONE) {
         return 0;
@@ -684,6 +694,12 @@ plan_ebb_groups(MJMethod *m)
             continue;
         }
         uint16_t h = m->winfo[w].handler;
+        if (m->can_fast_tuple2 &&
+            (m->winfo[w].tuple2_ret_w != UINT32_MAX ||
+             m->winfo[w].is_tuple2_const_ret ||
+             m->winfo[w].is_tuple2_unpack_ret)) {
+            continue;
+        }
         if (_PyMethodPlan_SpecialHandler(h) != MJ_SPECIAL_NONE) {
             continue;
         }
@@ -899,6 +915,185 @@ plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
     }
 }
 
+static inline int
+is_tuple2_tail_call_handler(int h)
+{
+    return h == ROP_HANDLER_Call_Exact ||
+           h == ROP_HANDLER_Call_BoundExact ||
+           h == ROP_HANDLER_Call_PyGeneral ||
+           h == ROP_HANDLER_Call_BoundGeneral ||
+           h == ROP_HANDLER_CallKw_Plan ||
+           h == ROP_HANDLER_CallKw_BoundMethod;
+}
+
+/* Plan fast native call/ret ABI (fast_entry) and 2-register tuple-return
+ * unpacking (fast_entry_tuple2) eligibility before EBB grouping. */
+static void
+plan_fast_entry(MJMethod *m)
+{
+    m->can_fast_entry = 0;
+    m->can_fast_tuple2 = 0;
+    if (m->tier != MJ_TIER_OPT || m->exec == NULL || m->code == NULL ||
+        m->nwords < 2 || m->nwords > MJ_FAST_ENTRY_MAX_WORDS) {
+        return;
+    }
+    unsigned int flags = (unsigned int)m->code->co_flags;
+    if (!(flags & CO_OPTIMIZED) ||
+        (flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
+                  CO_ITERABLE_COROUTINE | CO_VARARGS | CO_VARKEYWORDS))) {
+        return;
+    }
+    if (!m->winfo[0].is_head || !m->winfo[0].lowered ||
+        m->winfo[0].handler != ROP_HANDLER_Start_Frame) {
+        return;
+    }
+
+    uint32_t nwords = m->nwords;
+    const _PyIRWord *words = m->words;
+    uint32_t nlowered_ret = 0;
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        if (len == 0) {
+            len = 1;
+        }
+        if (m->winfo[w].is_head) {
+            int h = m->winfo[w].handler;
+            int fam = _PyIR_HandlerFamily[h];
+            if (fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom) {
+                return;
+            }
+            if (fam == IR_FAMILY_Return && m->winfo[w].lowered) {
+                if (h != ROP_HANDLER_Return_Empty) {
+                    return;
+                }
+                nlowered_ret++;
+            }
+        }
+        w += len;
+    }
+    if (nlowered_ret == 0) {
+        return;
+    }
+    m->can_fast_entry = 1;
+
+    /* Check whether this function produces or forwards 2-tuples:
+     *   Case 1: Build.Tuple(2) immediately followed by Return.Empty
+     *   Case 2: Return.Empty of a constant exact 2-tuple
+     *   Case 3: Call.Exact/BoundExact (to a tuple2 callee) followed by Return.Empty
+     *   Case 4: any other Return.Empty (dynamic exact-2-tuple unpack on fast_mode==2)
+     * Enable fast_entry_tuple2 when at least one Case 1 or Case 3 exists. */
+    int nfixed = _PyCode_IRFixed(m->code);
+    uint32_t ncase1 = 0;
+    uint32_t ncase3 = 0;
+    uint32_t prev_head = UINT32_MAX;
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        if (len == 0) {
+            len = 1;
+        }
+        if (m->winfo[w].is_head) {
+            int h = m->winfo[w].handler;
+            if (h == ROP_HANDLER_Return_Empty && m->winfo[w].lowered) {
+                uint32_t ret_slot = IR_A(words[w]);
+                int matched = 0;
+                /* Case 1: immediately preceded by lowered Build.Tuple(2) */
+                if (prev_head != UINT32_MAX &&
+                    m->winfo[prev_head].lowered &&
+                    m->winfo[prev_head].handler == ROP_HANDLER_Build_Tuple &&
+                    !m->winfo[w].is_leader && !m->winfo[w].is_exc_handler &&
+                    _PyIR_FormatOf(ROP_HANDLER_Build_Tuple)->roles[0] == _PyIR_ROLE_DST) {
+                    uint32_t plen = (uint32_t)_PyIR_WordLength(words[prev_head]);
+                    int first = 0, is_src = 0;
+                    int cnt = _PyIR_SpanBounds(&words[prev_head],
+                                               ROP_HANDLER_Build_Tuple,
+                                               0, &first, &is_src);
+                    uint32_t dst_slot = IR_A(words[prev_head]);
+                    if (prev_head + plen == w && cnt == 2 && is_src &&
+                        dst_slot == ret_slot && (int)dst_slot >= nfixed &&
+                        (words[w] & IR_F_LOCAL_A) == 0) {
+                        int src0 = _PyIR_SpanElement(&words[prev_head],
+                                                     ROP_HANDLER_Build_Tuple,
+                                                     first + 0);
+                        int src1 = _PyIR_SpanElement(&words[prev_head],
+                                                     ROP_HANDLER_Build_Tuple,
+                                                     first + 1);
+                        if (src0 != src1 || src0 < nfixed) {
+                            m->winfo[prev_head].tuple2_ret_w = w;
+                            ncase1++;
+                            matched = 1;
+                        }
+                    }
+                }
+                /* Case 2: constant slot holding an exact 2-tuple */
+                if (!matched && m->exec->const_image != NULL &&
+                    ret_slot >= m->exec->const_first &&
+                    ret_slot < (uint32_t)(m->exec->const_first + m->exec->nconst)) {
+                    PyValueBorrow cv = m->exec->const_image[ret_slot - m->exec->const_first];
+                    if (PyValue_IsObject(cv)) {
+                        PyObject *obj = PyValue_AsObject(cv);
+                        if (PyTuple_CheckExact(obj) && PyTuple_GET_SIZE(obj) == 2) {
+                            m->winfo[w].is_tuple2_const_ret = 1;
+                            matched = 1;
+                        }
+                    }
+                }
+                /* Case 3: tail-delegating Python call to a tuple2 callee */
+                if (!matched && prev_head != UINT32_MAX &&
+                    m->winfo[prev_head].lowered &&
+                    is_tuple2_tail_call_handler(m->winfo[prev_head].handler) &&
+                    !m->winfo[w].is_leader && !m->winfo[w].is_exc_handler) {
+                    uint32_t plen = (uint32_t)_PyIR_WordLength(words[prev_head]);
+                    if (prev_head + plen == w &&
+                        IR_A(words[prev_head]) == ret_slot &&
+                        (int)ret_slot >= nfixed &&
+                        (words[w] & IR_F_LOCAL_A) == 0) {
+                        const _PyCodeExec *ce =
+                            _PyMethodPlan_ResolveCallExec(words, prev_head);
+                        if (ce != NULL && ce != m->exec &&
+                            _PyMethodPlan_CodeMayFastTuple2(ce)) {
+                            m->winfo[prev_head].tuple2_call_ret_w = w;
+                            ncase3++;
+                        }
+                    }
+                    /* Also attach UNPACK fallback on Return.Empty for non-tuple2 callee */
+                    m->winfo[w].is_tuple2_unpack_ret = 1;
+                    matched = 1;
+                }
+                /* Case 4: any other Return.Empty (unpacks exact 2-tuple dynamically) */
+                if (!matched) {
+                    m->winfo[w].is_tuple2_unpack_ret = 1;
+                }
+            }
+            prev_head = w;
+        }
+        w += len;
+    }
+    if (ncase1 >= 1 || ncase3 >= 1) {
+        m->can_fast_tuple2 = 1;
+        /* Share any Return.Empty body gate onto its paired Build.Tuple(2) head
+         * so diverting Return.Empty (e.g. sys.monitoring PY_RETURN) intercepts
+         * fast_entry_tuple2 before it skips Build.Tuple(2). */
+        for (uint32_t w = 0; w < nwords; w++) {
+            uint32_t rw = m->winfo[w].tuple2_ret_w;
+            if (rw != UINT32_MAX && m->winfo[rw].needs_gate) {
+                m->winfo[w].needs_gate = 1;
+                m->winfo[w].has_body_gate = 1;
+                m->winfo[w].gate_word = w;
+                m->winfo[rw].has_body_gate = 0;
+                m->winfo[rw].gate_word = w;
+            }
+        }
+    }
+    else {
+        for (uint32_t w = 0; w < nwords; w++) {
+            m->winfo[w].tuple2_ret_w = UINT32_MAX;
+            m->winfo[w].tuple2_call_ret_w = UINT32_MAX;
+            m->winfo[w].is_tuple2_const_ret = 0;
+            m->winfo[w].is_tuple2_unpack_ret = 0;
+        }
+    }
+}
+
 int
 _PyMethodPlan_Build(MJMethod *m)
 {
@@ -916,6 +1111,10 @@ _PyMethodPlan_Build(MJMethod *m)
         m->winfo[i].interpret_block = -1;
         m->winfo[i].gate_word = UINT32_MAX;
         m->winfo[i].site_idx = UINT32_MAX;
+        m->winfo[i].tuple2_ret_w = UINT32_MAX;
+        m->winfo[i].tuple2_call_ret_w = UINT32_MAX;
+        m->winfo[i].is_tuple2_const_ret = 0;
+        m->winfo[i].is_tuple2_unpack_ret = 0;
     }
     if (nwords > 0) {
         m->winfo[0].is_leader = 1;
@@ -994,8 +1193,7 @@ _PyMethodPlan_Build(MJMethod *m)
             m->winfo[w].needs_gate = gate;
             m->winfo[w].has_body_gate = gate;
             m->winfo[w].gate_word = w;
-            m->winfo[w].miss_generic = (m->tier == MJ_TIER_BASELINE)
-                ? 0 : plan_word_miss_generic(m, w);
+            m->winfo[w].miss_generic = plan_word_miss_generic(m, w);
             if (m->tier != MJ_TIER_BASELINE &&
                 _PyMethodPlan_SpecialHandler((uint16_t)h) == MJ_SPECIAL_JUMP_WARM) {
                 m->winfo[w].site_idx = m->nsites++;
@@ -1011,6 +1209,7 @@ _PyMethodPlan_Build(MJMethod *m)
         return -1;
     }
 
+    plan_fast_entry(m);
     plan_ebb_groups(m);
 
     /* Allocate entry blocks ONLY for lowered EBB heads (never for interior
@@ -1209,6 +1408,124 @@ _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m)
     m->discard_may_write = in_disc;
     m->local_may_write_done = 1;
     return 1;
+}
+
+const _PyCodeExec *
+_PyMethodPlan_ResolveCallExec(const _PyIRWord *words, uint32_t call_w)
+{
+    uint32_t fb_idx = IR_D(words[call_w]);
+    if (fb_idx == IR_FB_SHARED) {
+        return NULL;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(words, fb_idx);
+    if (fh == NULL || fh->kind != FB_CALL) {
+        return NULL;
+    }
+    const _PyFbCall *cfb = (const _PyFbCall *)fh;
+    uint32_t fver = cfb->func_version;
+    if (!_PyFunction_IsVersionValid(fver)) {
+        return NULL;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    const struct _func_version_cache_item *vslot =
+        &interp->func_state.func_version_cache[fver % FUNC_VERSION_CACHE_SIZE];
+    PyFunctionObject *live_func = vslot->func;
+    if (live_func != NULL && live_func->func_version == fver) {
+        PyObject *co = live_func->func_code;
+        return (co != NULL && PyCode_Check(co)) ? ((PyCodeObject *)co)->_co_exec : NULL;
+    }
+    if (vslot->code != NULL && PyCode_Check(vslot->code) &&
+        ((PyCodeObject *)vslot->code)->co_version == fver) {
+        return ((PyCodeObject *)vslot->code)->_co_exec;
+    }
+    int h = IR_HANDLER(words[call_w]);
+    if ((h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact) &&
+        cfb->callee.exec != NULL &&
+        _PyMethodJit_IsLiveExec(interp, cfb->callee.exec)) {
+        return cfb->callee.exec;
+    }
+    return NULL;
+}
+
+int
+_PyMethodPlan_CodeCanFastEntry(const _PyCodeExec *exec)
+{
+    if (exec == NULL || exec->code == NULL) {
+        return 0;
+    }
+    if (exec->jit_fast_entry != NULL) {
+        return 1;
+    }
+    if (exec->nwords < 2 || exec->nwords > MJ_FAST_ENTRY_MAX_WORDS) {
+        return 0;
+    }
+    unsigned int flags = (unsigned int)exec->code->co_flags;
+    if (!(flags & CO_OPTIMIZED) ||
+        (flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
+                  CO_ITERABLE_COROUTINE | CO_VARARGS | CO_VARKEYWORDS))) {
+        return 0;
+    }
+    return 1;
+}
+
+static int
+code_may_fast_tuple2_rec(const _PyCodeExec *exec, int depth)
+{
+    if (exec == NULL || exec->code == NULL) {
+        return 0;
+    }
+    if (exec->jit_fast_entry_tuple2 != NULL) {
+        return 1;
+    }
+    if (exec->jit_fast_entry != NULL) {
+        return 0;
+    }
+    if (!_PyMethodPlan_CodeCanFastEntry(exec) || exec->words == NULL) {
+        return 0;
+    }
+    const _PyIRWord *words = exec->words;
+    uint32_t nwords = exec->nwords;
+    uint32_t prev_w = UINT32_MAX;
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        if (len == 0) {
+            len = 1;
+        }
+        int h = IR_HANDLER(words[w]);
+        if (h == ROP_HANDLER_Return_Empty && prev_w != UINT32_MAX) {
+            int ph = IR_HANDLER(words[prev_w]);
+            if (ph == ROP_HANDLER_Build_Tuple) {
+                int first = 0, is_src = 0;
+                int cnt = _PyIR_SpanBounds(&words[prev_w],
+                                           ROP_HANDLER_Build_Tuple,
+                                           0, &first, &is_src);
+                if (cnt == 2 && is_src &&
+                    IR_A(words[prev_w]) == IR_A(words[w])) {
+                    return 1;
+                }
+            }
+            else if (depth < 2 &&
+                     is_tuple2_tail_call_handler(ph) &&
+                     IR_A(words[prev_w]) == IR_A(words[w]) &&
+                     (words[w] & IR_F_LOCAL_A) == 0) {
+                const _PyCodeExec *ce =
+                    _PyMethodPlan_ResolveCallExec(words, prev_w);
+                if (ce != NULL && ce != exec &&
+                    code_may_fast_tuple2_rec(ce, depth + 1)) {
+                    return 1;
+                }
+            }
+        }
+        prev_w = w;
+        w += len;
+    }
+    return 0;
+}
+
+int
+_PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec)
+{
+    return code_may_fast_tuple2_rec(exec, 0);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -793,6 +793,15 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
         wb->divert_wb_flush[b->py_word] = b->wb_mask;
         _PyMethodTarget_EmitBodyGate(c);
     }
+    if (b->fast_t2_bid >= 0 && m->has_fast_tuple2) {
+        _PyMethodTarget_EmitFastTuple2Branch(c, m, b);
+    }
+    if (b->has_fast_ret != 0 && m->has_fast_entry) {
+        _PyMethodTarget_EmitFastReturn(c, m, b);
+        if (b->has_fast_ret == 2) {
+            return;
+        }
+    }
 
     const _PyJitIR *ir = b->ir;
     bind_block_emit(c, ir, ba);
@@ -881,6 +890,13 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
 
     switch (b->term) {
         case MJ_TERM_JUMP: {
+            if (b->fast_drain_after) {
+                if (cur_dirty != 0) {
+                    _PyMethodTarget_FlushPinnedLocals(c, m, cur_dirty);
+                    cur_dirty = 0;
+                }
+                _PyMethodTarget_EmitFastDrainAndCheck(c, m, b->fast_drain_word, tramps);
+            }
             emit_carry_moves(c, m, ballocs, (int32_t)b->id, b->succ[0], carries);
             uint8_t fl = (uint8_t)(cur_dirty & ~m->blocks[b->succ[0]].wb_mask);
             if (fl != 0) {
@@ -1014,8 +1030,9 @@ mj_prune_dead_tpl_jump_blocks(MJMethod *m, const uint8_t *reachable,
             continue;
         }
         MJBlock *b = &m->blocks[bi];
-        if (b->has_body_gate || b->nguards != 0 || b->term != MJ_TERM_JUMP ||
-            b->succ[0] < 0 || b->ir->nins == 0) {
+        if (b->has_body_gate || b->nguards != 0 || b->has_fast_ret != 0 ||
+            b->fast_t2_bid >= 0 || b->fast_drain_after ||
+            b->term != MJ_TERM_JUMP || b->succ[0] < 0 || b->ir->nins == 0) {
             continue;
         }
         uint64_t succ_live = tpl_live_in[b->succ[0]];
@@ -1191,9 +1208,282 @@ typedef struct {
     uint32_t *gate_word;
     uint32_t *entry_off;
     MJSiteEmit *site_emits;
+    uint32_t fast_entry_off;
+    uint32_t fast_entry_tuple2_off;
     uint32_t hot_bytes;
     uint32_t cold_bytes;
 } MJEmitCtx;
+
+static int
+mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
+                           int16_t *fc_s0, int16_t *fc_s1)
+{
+    uint32_t call_w = m->blocks[bi].u.dispatch.call_w;
+    uint32_t ret_w = m->blocks[bi].u.dispatch.ret_w;
+    uint16_t dst_slot = m->blocks[bi].u.dispatch.dst_slot;
+    uint8_t has_u2 = m->blocks[bi].u.dispatch.has_unpack2;
+    uint32_t after_w = m->blocks[bi].u.dispatch.after_unpack_w;
+    uint16_t u_s0 = m->blocks[bi].u.dispatch.unpack_slot0;
+    uint16_t u_s1 = m->blocks[bi].u.dispatch.unpack_slot1;
+
+    int32_t ret_bid = _PyMethodJit_TargetWordBlock(m, ret_w);
+    if (ret_bid < 0) {
+        return -1;
+    }
+    int nfixed = _PyCode_IRFixed(m->code);
+    uint8_t direct_ret1 = ((int)dst_slot >= nfixed &&
+                           (m->words[call_w] & IR_F_LOCAL_A) == 0) ? 1 : 0;
+    int32_t ret1_bid;
+    if (direct_ret1) {
+        /* Temp dst_slot is guaranteed NULL and never pinned: store RAX directly
+         * in emit_fast_call_post_ret_raw with zero tpl spill/reload or Close. */
+        ret1_bid = ret_bid;
+    }
+    else {
+        if (*fc_s0 < 0) {
+            *fc_s0 = (int16_t)m->max_tpl_slots++;
+        }
+        ret1_bid = _PyMethodJit_NewBlock(m, -1, 0);
+        if (ret1_bid < 0) {
+            return -1;
+        }
+        MJBlockEmit rbe;
+        _PyMethodJit_BeInit(&rbe, m, ret1_bid, call_w, MJ_FRAME_IP_PUBLISHED, NULL);
+        _PyJitRef rv = _PyMethodJit_BeLoadTpl(&rbe, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
+        _PyJitRef old = _PyMethodJit_BeLoadHome(&rbe, dst_slot);
+        _PyMethodJit_BeStoreHome(&rbe, dst_slot, rv);
+        _PyMethodJit_BeClose(&rbe, old);
+        if (m->failed) {
+            return -1;
+        }
+        m->blocks[ret1_bid].fast_drain_after = 1;
+        m->blocks[ret1_bid].fast_drain_word = ret_w;
+        m->blocks[ret1_bid].term = MJ_TERM_JUMP;
+        m->blocks[ret1_bid].succ[0] = ret_bid;
+    }
+
+    int32_t ret2_bid = -1;
+    uint8_t direct_ret2 = 0;
+    if (has_u2) {
+        int32_t after_bid = (after_w < m->nwords && m->winfo[after_w].is_head &&
+                             m->winfo[after_w].lowered)
+            ? m->winfo[after_w].entry_block : -1;
+        if (after_bid >= 0 && !m->blocks[after_bid].is_cold &&
+            !m->blocks[after_bid].no_ext_entry) {
+            int s0_temp = ((int)u_s0 >= nfixed);
+            int s1_temp = ((int)u_s1 >= nfixed);
+            if (s0_temp && s1_temp) {
+                direct_ret2 = 1;
+                ret2_bid = after_bid;
+            }
+            else {
+                if (*fc_s0 < 0) {
+                    *fc_s0 = (int16_t)m->max_tpl_slots++;
+                }
+                if (*fc_s1 < 0) {
+                    *fc_s1 = (int16_t)m->max_tpl_slots++;
+                }
+                ret2_bid = _PyMethodJit_NewBlock(m, -1, 0);
+                if (ret2_bid < 0) {
+                    return -1;
+                }
+                MJBlockEmit ube;
+                _PyMethodJit_BeInit(&ube, m, ret2_bid, ret_w, MJ_FRAME_LIVE, NULL);
+                _PyJitRef rv0 = _PyMethodJit_BeLoadTpl(&ube, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
+                _PyJitRef rv1 = _PyMethodJit_BeLoadTpl(&ube, (uint16_t)(*fc_s1), _PyJIT_REP_WORD);
+                _PyJitRef old0 = s0_temp ? _PyJIT_NO_REF : _PyMethodJit_BeLoadHome(&ube, u_s0);
+                _PyMethodJit_BeStoreHome(&ube, u_s0, rv0);
+                _PyJitRef old1 = s1_temp ? _PyJIT_NO_REF : _PyMethodJit_BeLoadHome(&ube, u_s1);
+                _PyMethodJit_BeStoreHome(&ube, u_s1, rv1);
+                if (!s0_temp) {
+                    _PyMethodJit_BeClose(&ube, old0);
+                }
+                if (!s1_temp) {
+                    _PyMethodJit_BeClose(&ube, old1);
+                }
+                if (m->failed) {
+                    return -1;
+                }
+                m->blocks[ret2_bid].fast_drain_after = 1;
+                m->blocks[ret2_bid].fast_drain_word = after_w;
+                m->blocks[ret2_bid].term = MJ_TERM_JUMP;
+                m->blocks[ret2_bid].succ[0] = after_bid;
+            }
+            if (!direct_ret1) {
+                /* Hot unpack2 path takes ret2_bid; move fallback ret1_bid cold. */
+                m->blocks[ret1_bid].is_cold = 1;
+            }
+        }
+        else {
+            has_u2 = 0;
+        }
+    }
+
+    MJBlock *b = &m->blocks[bi];
+    b->u.dispatch.has_unpack2 = has_u2;
+    b->u.dispatch.direct_ret1 = direct_ret1;
+    b->u.dispatch.direct_ret2 = direct_ret2;
+    b->u.dispatch.ret1_bid = ret1_bid;
+    b->u.dispatch.ret2_bid = ret2_bid;
+    b->u.dispatch.ret_tpl0 = (!direct_ret1 || (has_u2 && !direct_ret2)) ? *fc_s0 : -1;
+    b->u.dispatch.ret_tpl1 = (has_u2 && !direct_ret2) ? *fc_s1 : -1;
+    return 0;
+}
+
+static int
+mj_lower_fast_calls_and_tuple2(MJMethod *m)
+{
+    uint32_t orig_nb = m->nblocks;
+    int16_t fc_s0 = -1, fc_s1 = -1;
+    for (uint32_t bi = 0; bi < orig_nb; bi++) {
+        if (m->blocks[bi].term == MJ_TERM_EXIT_DISPATCH &&
+            m->blocks[bi].u.dispatch.fast_call &&
+            !m->blocks[bi].is_cold) {
+            if (mj_build_fast_call_returns(m, bi, &fc_s0, &fc_s1) < 0) {
+                return -1;
+            }
+        }
+    }
+
+    m->has_fast_entry = 0;
+    m->has_fast_tuple2 = 0;
+    if (!m->can_fast_entry) {
+        return 0;
+    }
+    int32_t w0_eb = (m->nwords > 0 && m->winfo[0].is_head && m->winfo[0].lowered)
+        ? m->winfo[0].entry_block : -1;
+    if (w0_eb < 0 || m->blocks[w0_eb].is_cold) {
+        return 0;
+    }
+    int has_ret_blk = 0;
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        const MJBlock *b = &m->blocks[bi];
+        if (b->term == MJ_TERM_GEN_SUSPEND || b->term == MJ_TERM_GEN_RETURN) {
+            return 0;
+        }
+        if (b->has_fast_ret == 1) {
+            has_ret_blk = 1;
+        }
+    }
+    if (!has_ret_blk) {
+        return 0;
+    }
+    m->has_fast_entry = 1;
+
+    if (!m->can_fast_tuple2) {
+        return 0;
+    }
+    int all_ok = 1;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (m->winfo[w].tuple2_ret_w != UINT32_MAX ||
+            m->winfo[w].is_tuple2_const_ret ||
+            m->winfo[w].is_tuple2_unpack_ret) {
+            if (m->winfo[w].entry_block < 0) {
+                all_ok = 0;
+                break;
+            }
+        }
+    }
+    if (!all_ok) {
+        return 0;
+    }
+    int16_t t2_s0 = (int16_t)m->max_tpl_slots++;
+    int16_t t2_s1 = (int16_t)m->max_tpl_slots++;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        uint32_t rw = m->winfo[w].tuple2_ret_w;
+        int32_t t2_bid = -1;
+        if (rw != UINT32_MAX) {
+            t2_bid = _PyMethodJit_EmitTuple2FastReturn(
+                m, w, rw, MJ_T2_BUILD, t2_s0, t2_s1);
+        }
+        else if (m->winfo[w].is_tuple2_const_ret) {
+            t2_bid = _PyMethodJit_EmitTuple2FastReturn(
+                m, w, w, MJ_T2_CONST, t2_s0, t2_s1);
+        }
+        else if (m->winfo[w].is_tuple2_unpack_ret) {
+            t2_bid = _PyMethodJit_EmitTuple2FastReturn(
+                m, w, w, MJ_T2_UNPACK, t2_s0, t2_s1);
+        }
+        else {
+            continue;
+        }
+        if (t2_bid < 0) {
+            return -1;
+        }
+        int32_t eb = m->winfo[w].entry_block;
+        m->blocks[eb].fast_t2_bid = t2_bid;
+        if (m->blocks[eb].is_cold) {
+            m->blocks[t2_bid].is_cold = 1;
+        }
+    }
+    for (uint32_t bi = 0; bi < orig_nb; bi++) {
+        if (m->blocks[bi].term == MJ_TERM_EXIT_DISPATCH &&
+            m->blocks[bi].u.dispatch.fast_call &&
+            m->blocks[bi].u.dispatch.tail_tuple2 &&
+            m->blocks[bi].u.dispatch.direct_ret1 &&
+            !m->blocks[bi].is_cold) {
+            uint32_t cw = m->blocks[bi].u.dispatch.call_w;
+            uint32_t rw = m->blocks[bi].u.dispatch.ret_w;
+            int32_t tail_bid = _PyMethodJit_EmitTuple2FastReturn(
+                m, cw, rw, MJ_T2_TAIL, t2_s0, t2_s1);
+            if (tail_bid < 0) {
+                return -1;
+            }
+            MJBlock *b = &m->blocks[bi];
+            b->u.dispatch.tail_t2_bid = tail_bid;
+            b->u.dispatch.ret_tpl0 = t2_s0;
+            b->u.dispatch.ret_tpl1 = t2_s1;
+        }
+    }
+    m->has_fast_tuple2 = 1;
+    return 0;
+}
+
+static void
+mj_compute_reachability_full(const MJMethod *m, uint8_t *reachable,
+                             uint32_t *bfs_q)
+{
+    _PyMethodJit_ComputeReachability(m, reachable, bfs_q);
+    uint32_t qh = 0, qt = 0;
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        if (reachable[bi]) {
+            bfs_q[qt++] = bi;
+        }
+    }
+    while (qh < qt) {
+        uint32_t bi = bfs_q[qh++];
+        const MJBlock *b = &m->blocks[bi];
+        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
+        int32_t extra[4] = {
+            b->fast_t2_bid,
+            is_fc ? b->u.dispatch.ret1_bid : -1,
+            is_fc ? b->u.dispatch.ret2_bid : -1,
+            is_fc ? b->u.dispatch.tail_t2_bid : -1,
+        };
+        for (int i = 0; i < 4; i++) {
+            if (extra[i] >= 0 && !reachable[extra[i]]) {
+                reachable[extra[i]] = 1;
+                bfs_q[qt++] = (uint32_t)extra[i];
+            }
+        }
+        int32_t succs[MJ_MAX_CASES];
+        int ns = 0;
+        _PyMethodJit_BlockSuccs(b, succs, &ns);
+        for (int i = 0; i < ns; i++) {
+            if (!reachable[succs[i]]) {
+                reachable[succs[i]] = 1;
+                bfs_q[qt++] = (uint32_t)succs[i];
+            }
+        }
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            int32_t gt = b->guard_targets[g];
+            if (gt >= 0 && !reachable[gt]) {
+                reachable[gt] = 1;
+                bfs_q[qt++] = (uint32_t)gt;
+            }
+        }
+    }
+}
 
 /* Phase 1: simplify CFG, compute reachability & tpl liveness, propagate cold
  * blocks, and lay out greedy hot chains followed by cold blocks. */
@@ -1209,6 +1499,9 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     else {
         folded = _PyMethodJit_OptimizeCFG(m);
         if (folded < 0) {
+            return -1;
+        }
+        if (mj_lower_fast_calls_and_tuple2(m) < 0) {
             return -1;
         }
     }
@@ -1228,13 +1521,19 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
         return -1;
     }
 
-    _PyMethodJit_ComputeReachability(m, reachable, bfs_q);
+    mj_compute_reachability_full(m, reachable, bfs_q);
     if (!is_baseline) {
         mj_compute_tpl_liveness(m, reachable, tpl_live_in, tpl_live_out);
+        if (m->failed) {
+            return -1;
+        }
         if (mj_prune_dead_tpl_jump_blocks(m, reachable, tpl_live_in) || folded) {
             _PyMethodJit_ThreadAndDedupCFG(m);
-            _PyMethodJit_ComputeReachability(m, reachable, bfs_q);
+            mj_compute_reachability_full(m, reachable, bfs_q);
             mj_compute_tpl_liveness(m, reachable, tpl_live_in, tpl_live_out);
+            if (m->failed) {
+                return -1;
+            }
         }
     }
 
@@ -1268,6 +1567,20 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
             if (!m->blocks[s].is_cold && !hot_reach[s]) {
                 hot_reach[s] = 1;
                 bfs_q[qt++] = s;
+            }
+        }
+        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
+        int32_t extra_hot[4] = {
+            b->fast_t2_bid,
+            is_fc ? b->u.dispatch.ret1_bid : -1,
+            is_fc ? b->u.dispatch.ret2_bid : -1,
+            is_fc ? b->u.dispatch.tail_t2_bid : -1,
+        };
+        for (int i = 0; i < 4; i++) {
+            if (extra_hot[i] >= 0 && !m->blocks[extra_hot[i]].is_cold &&
+                !hot_reach[extra_hot[i]]) {
+                hot_reach[extra_hot[i]] = 1;
+                bfs_q[qt++] = (uint32_t)extra_hot[i];
             }
         }
     }
@@ -1305,7 +1618,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                 placed[cur] = 1;
                 order[nhot++] = (uint32_t)cur;
                 const MJBlock *cb = &m->blocks[cur];
-                if (cb->term == MJ_TERM_EXIT_DISPATCH ||
+                if ((cb->term == MJ_TERM_EXIT_DISPATCH && !cb->u.dispatch.fast_call) ||
                     cb->term == MJ_TERM_GEN_SUSPEND ||
                     cb->term == MJ_TERM_GEN_RETURN) {
                     hot_dispatch_count++;
@@ -1314,6 +1627,23 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                 if (cb->term == MJ_TERM_JUMP || cb->term == MJ_TERM_TAKE_ARGS ||
                     cb->term == MJ_TERM_SPEND_ARGS) {
                     nxt = cb->succ[0];
+                }
+                else if (cb->term == MJ_TERM_EXIT_DISPATCH && cb->u.dispatch.fast_call) {
+                    if (cb->u.dispatch.tail_tuple2 && cb->u.dispatch.tail_t2_bid >= 0 &&
+                        !m->blocks[cb->u.dispatch.tail_t2_bid].is_cold &&
+                        !placed[cb->u.dispatch.tail_t2_bid]) {
+                        nxt = cb->u.dispatch.tail_t2_bid;
+                    }
+                    else if (cb->u.dispatch.ret2_bid >= 0 &&
+                             !m->blocks[cb->u.dispatch.ret2_bid].is_cold &&
+                             !placed[cb->u.dispatch.ret2_bid]) {
+                        nxt = cb->u.dispatch.ret2_bid;
+                    }
+                    else if (cb->u.dispatch.ret1_bid >= 0 &&
+                             !m->blocks[cb->u.dispatch.ret1_bid].is_cold &&
+                             !placed[cb->u.dispatch.ret1_bid]) {
+                        nxt = cb->u.dispatch.ret1_bid;
+                    }
                 }
                 else if (cb->term == MJ_TERM_BRANCH) {
                     if (cb->succ[0] >= 0 && !m->blocks[cb->succ[0]].is_cold && !placed[cb->succ[0]]) {
@@ -1748,6 +2078,20 @@ mj_emit_plan_carries(MJEmitCtx *ec)
         }
         MJBlock *b = &m->blocks[bi];
         mj_analyze_dispatch_entry_zero(b);
+        if (b->has_fast_ret != 0 || b->fast_drain_after) {
+            plist[bi].overflow = 1;
+        }
+        if (b->fast_t2_bid >= 0) {
+            plist[b->fast_t2_bid].overflow = 1;
+        }
+        if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call) {
+            if (b->u.dispatch.ret1_bid >= 0) {
+                plist[b->u.dispatch.ret1_bid].overflow = 1;
+            }
+            if (b->u.dispatch.ret2_bid >= 0) {
+                plist[b->u.dispatch.ret2_bid].overflow = 1;
+            }
+        }
         if (b->term == MJ_TERM_CASES) {
             for (int ci = 0; ci < b->u.cases.ncases; ci++) {
                 int32_t s = b->succ[ci];
@@ -2157,7 +2501,7 @@ mj_select_pinned_locals(MJEmitCtx *ec)
             else {
                 /* Mutable pinning uses write-back inside natural loops without
                  * in-loop flushes; weight clob_cost by loop_clobbers for
-                 * zero-call inner loops so all 3 pins (R15/R14/RBX) activate. */
+                 * zero-call inner loops so all 3 pinned local slots activate. */
                 uint32_t benefit = ps.hot_loads[s] * 2u +
                     (ps.loop_clobbers == 0 ? ps.hot_stores[s] : 0u);
                 uint32_t clob_cost = loop_hot_clean
@@ -2472,6 +2816,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     c->pinned_frame = (uint8_t)(pin_frame + 1);
 
     int has_any_call = 0;
+    uint32_t used_gpr_mask = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!ec->reachable[bi]) {
             continue;
@@ -2503,7 +2848,9 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
         }
         if (b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_SPEND_ARGS ||
             b->term == MJ_TERM_ALLOC_INIT || b->term == MJ_TERM_MATERIALIZE ||
-            b->term == MJ_TERM_GEN_SUSPEND || b->term == MJ_TERM_GEN_RETURN) {
+            b->term == MJ_TERM_GEN_SUSPEND || b->term == MJ_TERM_GEN_RETURN ||
+            b->fast_drain_after ||
+            (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call)) {
             has_any_call = 1;
         }
         if (b->term == MJ_TERM_JUMP_WARM && b->succ[0] >= 0 &&
@@ -2546,6 +2893,17 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
         ba->nholds = c->nholds;
         ba->nspills = c->nspills;
         mj_bind_pinned_locals(m, ir, ba);
+        for (uint32_t k = 0; k < nins; k++) {
+            if (ba->loc[k].where == _PyJIT_LOC_GPR) {
+                used_gpr_mask |= (1u << ba->loc[k].reg);
+            }
+        }
+        for (uint32_t hi = 0; hi < ba->nholds; hi++) {
+            if (ba->holds[hi].reg >= 0 &&
+                _PyJitCodegen_Class(ir, ba->holds[hi].value) == _PyTRACE_GPR) {
+                used_gpr_mask |= (1u << ba->holds[hi].reg);
+            }
+        }
         if (c->nspills > ec->max_spills) {
             ec->max_spills = c->nspills;
         }
@@ -2571,14 +2929,37 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     }
 
     /* Compute method-wide stack frame layout */
-    int npushes = _Py_popcount32(_PyJitTarget_SavedRegs(&_PyTraceTarget_TailAbi));
+    int w0_inline = (ec->w0_entry_block >= 0 && ec->nhot > 0 &&
+                     ec->order[0] == (uint32_t)ec->w0_entry_block);
+    if (m->has_fast_entry && !w0_inline) {
+        m->has_fast_entry = 0;
+        m->has_fast_tuple2 = 0;
+    }
+    int npushes;
+    if (m->has_fast_entry) {
+        m->fast_saved_mask = _PyMethodTarget_ComputeFastSavedMask(m, used_gpr_mask);
+        npushes = _Py_popcount32(m->fast_saved_mask);
+    }
+    else {
+        m->fast_saved_mask = _PyJitTarget_SavedRegs(&_PyTraceTarget_TailAbi);
+        npushes = _Py_popcount32(m->fast_saved_mask);
+    }
     uint32_t spills_off = ec->max_out + _PyTRACE_FRAME_SPILLS;
     uint32_t area_off = spills_off + 8 * ec->max_spills;
     uint32_t slots_off = (ec->max_spills == 0 && ec->max_area == 0)
         ? ec->max_out
         : (uint32_t)_Py_SIZE_ROUND_UP(area_off + ec->max_area, 16);
     uint32_t spill_base_off = (uint32_t)_Py_SIZE_ROUND_UP(slots_off + ec->max_slots, 16);
-    uint32_t raw_frame = (uint32_t)_Py_SIZE_ROUND_UP(spill_base_off + 8 * m->max_tpl_slots, 16);
+    uint32_t tpl_end_off = spill_base_off + 8 * m->max_tpl_slots;
+    uint32_t raw_frame;
+    if (m->has_fast_entry) {
+        m->fast_mode_off = tpl_end_off;
+        raw_frame = (uint32_t)_Py_SIZE_ROUND_UP(tpl_end_off + 8, 16);
+    }
+    else {
+        m->fast_mode_off = 0;
+        raw_frame = (uint32_t)_Py_SIZE_ROUND_UP(tpl_end_off, 16);
+    }
     uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)npushes;
     uint32_t frame_size = (!has_any_call && raw_frame == 0)
         ? 0
@@ -2609,6 +2990,40 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
         }
     }
     return 0;
+}
+
+static int
+mj_compute_hot_entries(const MJMethod *m, int w0_inline,
+                       uint8_t *hot_entry, int32_t *block_hot_word)
+{
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        block_hot_word[bi] = -1;
+    }
+    int has_hot_entries = 0;
+    int prev_resumes_next = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!m->winfo[w].is_head) {
+            continue;
+        }
+        int ext_resume = _PyMethodJit_WordNeedsExternalEntry(
+            m, w, &prev_resumes_next);
+        int32_t eb = m->winfo[w].entry_block;
+        if (!(w == 0 && w0_inline) && m->winfo[w].lowered &&
+            eb >= 0 && !m->blocks[eb].is_cold && !m->blocks[eb].no_ext_entry) {
+            if (ext_resume || (m->nsites > 0 && m->winfo[w].is_leader)) {
+                hot_entry[w] = 1;
+                has_hot_entries = 1;
+                int h = m->winfo[w].handler;
+                if (ext_resume && block_hot_word[eb] < 0 &&
+                    m->blocks[eb].term != MJ_TERM_GEN_SUSPEND &&
+                    h != ROP_HANDLER_Resume_Poll &&
+                    h != ROP_HANDLER_Resume_Warm) {
+                    block_hot_word[eb] = (int32_t)w;
+                }
+            }
+        }
+    }
+    return has_hot_entries;
 }
 
 /* Phase 4: Pass 2 hot and cold code emission, stubs, trampolines, and fixups. */
@@ -2656,11 +3071,14 @@ mj_emit_code_streams(MJEmitCtx *ec)
     for (uint32_t bi = 0; bi < nb; bi++) {
         m->blocks[bi].label = ec->reachable[bi] ? _PyJitAsm_Label(&c->a) : -1;
     }
-    /* Inline direct dispatch at every hot call/return site when epilogues
-     * need no register pops (gives every call & return site its own IBP slot,
-     * eliminating shared tramp_dispatch thrashing). */
-    int inline_hot_dispatch = (m->tier != MJ_TIER_BASELINE) &&
-                              (c->npushes == 0 || ec->hot_dispatch_count == 1);
+    /* Inline direct dispatch at every hot call/return site when tail-call
+     * epilogues need no register pops (gives every call & return site its own
+     * IBP slot, eliminating shared tramp_dispatch thrashing). */
+    int inline_hot_dispatch =
+        _PyMethodTarget_CanInlineHotDispatch(c, ec->hot_dispatch_count);
+
+    ec->fast_entry_off = UINT32_MAX;
+    ec->fast_entry_tuple2_off = UINT32_MAX;
 
     MJTrampolines tramps = {
         .shared_prologue      = _PyJitAsm_Label(&c->a),
@@ -2674,20 +3092,31 @@ mj_emit_code_streams(MJEmitCtx *ec)
         .tramp_raise_word     = _PyJitAsm_Label(&c->a),
         .tramp_drain          = _PyJitAsm_Label(&c->a),
         .tramp_drain_preserve = _PyJitAsm_Label(&c->a),
+        .tramp_fast_bail      = _PyJitAsm_Label(&c->a),
+        .tramp_fast_drain     = _PyJitAsm_Label(&c->a),
+        .tramp_fast_ret_bail  = _PyJitAsm_Label(&c->a),
     };
 
     int needs_prologue = _PyMethodTarget_NeedsSharedPrologue(c, m);
     int w0_inline = (ec->w0_entry_block >= 0 && ec->nhot > 0 &&
                      ec->order[0] == (uint32_t)ec->w0_entry_block);
-    int inline_rest_prologues = (m->tier != MJ_TIER_BASELINE) &&
-                                _PyMethodTarget_CanInlineRestPrologues(c, ec->above);
+    int inline_rest_prologues =
+        _PyMethodTarget_CanInlineRestPrologues(c, ec->above);
 
     /* 1. Entry 0 direct fallthrough (or shared prologue fallback when w0 is
      * not lowered/hot). */
     int shared_prologue_emitted = 0;
     if (w0_inline) {
-        ec->entry_off[0] = _PyMethodTarget_EmitW0InlineEntry(
-            c, m, needs_prologue ? MJ_ENTRY_PROLOGUE : MJ_ENTRY_BARE);
+        if (m->has_fast_entry) {
+            _PyMethodTarget_EmitW0FastEntries(
+                c, m, m->blocks[ec->w0_entry_block].label,
+                &ec->entry_off[0], &ec->fast_entry_off,
+                &ec->fast_entry_tuple2_off);
+        }
+        else {
+            ec->entry_off[0] = _PyMethodTarget_EmitW0InlineEntry(
+                c, m, needs_prologue ? MJ_ENTRY_PROLOGUE : MJ_ENTRY_BARE);
+        }
     }
     else if (needs_prologue) {
         _PyMethodTarget_EmitSharedPrologue(c, m, tramps.shared_prologue);
@@ -2704,33 +3133,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
     if (block_hot_word == NULL) {
         return -1;
     }
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        block_hot_word[bi] = -1;
-    }
-    int has_hot_entries = 0;
-    int prev_resumes_next = 0;
-    for (uint32_t w = 0; w < m->nwords; w++) {
-        if (!m->winfo[w].is_head) {
-            continue;
-        }
-        int ext_resume = _PyMethodJit_WordNeedsExternalEntry(
-            m, w, &prev_resumes_next);
-        int32_t eb = m->winfo[w].entry_block;
-        if (!(w == 0 && w0_inline) && m->winfo[w].lowered &&
-            eb >= 0 && !m->blocks[eb].is_cold && !m->blocks[eb].no_ext_entry) {
-            if (ext_resume || (m->nsites > 0 && m->winfo[w].is_leader)) {
-                hot_entry[w] = 1;
-                has_hot_entries = 1;
-                int h = m->winfo[w].handler;
-                if (ext_resume && block_hot_word[eb] < 0 &&
-                    m->blocks[eb].term != MJ_TERM_GEN_SUSPEND &&
-                    h != ROP_HANDLER_Resume_Poll &&
-                    h != ROP_HANDLER_Resume_Warm) {
-                    block_hot_word[eb] = (int32_t)w;
-                }
-            }
-        }
-    }
+    int has_hot_entries = mj_compute_hot_entries(m, w0_inline, hot_entry, block_hot_word);
 
     /* 2. Hot blocks */
     for (uint32_t oi = 0; oi < ec->nhot && !c->a.failed; oi++) {
@@ -2741,7 +3144,11 @@ mj_emit_code_streams(MJEmitCtx *ec)
                 prev->succ[0] == (int32_t)bi ||
                 prev->succ[1] == (int32_t)bi ||
                 (prev->term == MJ_TERM_CASES && prev->u.cases.ncases > 2 &&
-                 prev->succ[2] == (int32_t)bi);
+                 prev->succ[2] == (int32_t)bi) ||
+                (prev->term == MJ_TERM_EXIT_DISPATCH && prev->u.dispatch.fast_call &&
+                 (prev->u.dispatch.ret1_bid == (int32_t)bi ||
+                  prev->u.dispatch.ret2_bid == (int32_t)bi ||
+                  prev->u.dispatch.tail_t2_bid == (int32_t)bi));
             if (!prev_falls_to_bi) {
                 uint32_t hw = (uint32_t)block_hot_word[bi];
                 bind_block_emit(c, NULL, NULL);
@@ -2759,7 +3166,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
     bind_block_emit(c, NULL, NULL);
     int hot_dispatched = 0;
     if (!c->a.failed && !inline_hot_dispatch && (tramps.used & MJ_TRAMP_DISPATCH)) {
-        _PyMethodTarget_EmitDispatchTrampoline(c, &tramps);
+        _PyMethodTarget_EmitDispatchTrampoline(c, m, &tramps);
         hot_dispatched = 1;
     }
 
@@ -2777,7 +3184,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
     /* Switch to cold stream for cold blocks, cold closes, stubs, trampolines,
      * remaining external entries, and constant pool. */
     _PyJitAsm_BeginCold(&c->a);
-    _PyMethodTarget_BeginCold(c, needs_prologue);
+    _PyMethodTarget_BeginCold(c, m, needs_prologue);
 
     /* 3. Cold blocks */
     for (uint32_t oi = ec->nhot; oi < ec->norder && !c->a.failed; oi++) {
@@ -2925,6 +3332,16 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     m->mat_chains = NULL;
     unit->method_meta = meta;
     unit->entries = (const void *const *)entries;
+    unit->fast_entry = (ec->fast_entry_off != UINT32_MAX)
+        ? (const void *)_PyJitAsm_ResolveOffset(
+            ec->fast_entry_off, ec->hot_bytes,
+            unit->code.start, unit->cold_code.start)
+        : NULL;
+    unit->fast_entry_tuple2 = (ec->fast_entry_tuple2_off != UINT32_MAX)
+        ? (const void *)_PyJitAsm_ResolveOffset(
+            ec->fast_entry_tuple2_off, ec->hot_bytes,
+            unit->code.start, unit->cold_code.start)
+        : NULL;
     unit->rejoin_bits = rejoin_bits;
     unit->hot_bytes = ec->hot_bytes;
     unit->cold_bytes = ec->cold_bytes;

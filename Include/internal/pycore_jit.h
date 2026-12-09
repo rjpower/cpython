@@ -109,11 +109,13 @@ typedef enum {
 #define _PyJIT_WARMUP_OVER          16384
 #define _PyJIT_CODE_BUDGET          (2 * 1024 * 1024)
 #define _PyJIT_COLD_BUDGET          (32 * 1024 * 1024)
-/* Two-tier Method JIT defaults: compile compact Tier-1 baseline units after
- * _PyJIT_TIER1_WARMUP events (capped at _PyJIT_TIER1_CODE_BUDGET hot bytes
- * and _PyJIT_TIER1_MAX_WORDS words), then promote hot units to Tier-2 after
+/* Two-tier Method JIT defaults: default 0 compiles directly to Tier-2 at
+ * _PyJIT_WARMUP (avoiding Tier-1->Tier-2 double-compilation and stranded
+ * Tier-1 units); explicit -X jit_tier1_warmup=N / PYTHON_JIT_TIER1_WARMUP=N
+ * enables compact Tier-1 baseline units capped at _PyJIT_TIER1_CODE_BUDGET
+ * hot bytes and _PyJIT_TIER1_MAX_WORDS words, promoting to Tier-2 after
  * _PyJIT_TIER2_PROMOTE compiled entries/backedges. */
-#define _PyJIT_TIER1_WARMUP         1024
+#define _PyJIT_TIER1_WARMUP         0
 #define _PyJIT_TIER2_PROMOTE        2048
 #define _PyJIT_TIER1_CODE_BUDGET    (1 * 1024 * 1024)
 #define _PyJIT_TIER1_MAX_WORDS      512
@@ -175,6 +177,10 @@ typedef struct _PyJitUnit {
     /* Heap-allocated dispatch pointer table (one address per word): a head
      * word's entry (in hot or cold RX code), or _PyEval_JitBadEntry. */
     const void *const *entries;
+    /* Direct native call/ret entry points for single-value and 2-tuple returns,
+     * or NULL if this unit is not eligible. */
+    const void *fast_entry;
+    const void *fast_entry_tuple2;
     /* Bitset of words whose entries[w] is a live compiled native entry
      * (lowered EBB head, not an interpret/diverted stub).  Points to
      * &rejoin_inline for nwords <= 64, or a heap buffer for larger units. */

@@ -26,6 +26,29 @@
 #define MJ_MAX_CASES 3
 /* Maximum template blocks supported by the method-JIT template expander */
 #define MJ_MAX_TPL_BLOCKS 128
+/* Maximum native C-stack depth for fast_entry calls (bounded <= 8 KiB) */
+#define MJ_FAST_CALL_MAX_DEPTH 64
+/* Maximum IR words for a fast_entry callee */
+#define MJ_FAST_ENTRY_MAX_WORDS 1024
+
+/* Cold bailout codes returned when a fast_entry callee exits abnormally */
+typedef enum {
+    MJ_BAIL_NONE      = 0,
+    MJ_BAIL_INTERPRET = 1,
+    MJ_BAIL_MISS      = 2,
+    MJ_BAIL_DIVERTED  = 3,
+    MJ_BAIL_RAISE     = 4,
+    MJ_BAIL_DISPATCH  = 5,
+    MJ_BAIL_REDIRECT  = 6,
+} MJFastBailKind;
+
+/* Modes for _PyMethodJit_EmitTuple2FastReturn */
+typedef enum {
+    MJ_T2_BUILD  = 0,  /* Build.Tuple(2) + Return.Empty */
+    MJ_T2_CONST  = 1,  /* Return.Empty of constant exact 2-tuple */
+    MJ_T2_UNPACK = 2,  /* General Return.Empty: guard exact 2-tuple, unpack, retire */
+    MJ_T2_TAIL   = 3,  /* Tail-forwarded fast_entry_tuple2: (s0,s1) already owned, retire */
+} MJTuple2RetMode;
 
 /* Method JIT compilation tier */
 typedef enum {
@@ -221,6 +244,12 @@ typedef struct {
     int16_t loop_id;
     uint8_t wb_mask;
     uint8_t wb_uncounted_mask;
+    uint8_t has_fast_ret;        /* 0=none, 1=single value, 2=2-tuple */
+    uint8_t fast_drain_after;    /* 1 => emit post-fast-call drain & check */
+    int16_t fast_ret_slot0;      /* tpl_slot for fast return value 0, or -1 */
+    int16_t fast_ret_slot1;      /* tpl_slot for fast return value 1, or -1 */
+    int32_t fast_t2_bid;         /* >= 0 => branch here on fast_mode == 2 */
+    uint32_t fast_drain_word;    /* resume word index after fast_drain_after */
     uint64_t always_uncounted_slots;
 
     /* Block-local linear SSA IR (allocated in MJMethod.zone) */
@@ -326,6 +355,22 @@ typedef struct {
             _PyJitRef frame;
             _PyJitRef pc;        // _PyJIT_NO_REF => load frame->instr_ptr
             uint8_t entry_zero;  // 1 => pc == frame->ir_words (word 0)
+            uint8_t fast_call;   // 1 => native fast_entry call site
+            uint8_t has_unpack2; // 1 => followed by 2-element Unpack of dst_slot
+            uint8_t direct_ret1; // 1 => store RAX directly to temp dst_slot
+            uint8_t direct_ret2; // 1 => store RAX/RDX directly to temp unpack slots
+            uint8_t tail_tuple2; // 1 => followed by Return.Empty of dst_slot (fast_mode==2 fwd)
+            uint32_t call_w;
+            uint32_t ret_w;
+            uint32_t after_unpack_w;
+            uint16_t dst_slot;
+            uint16_t unpack_slot0;
+            uint16_t unpack_slot1;
+            int32_t ret1_bid;
+            int32_t ret2_bid;
+            int32_t tail_t2_bid;
+            int16_t ret_tpl0;
+            int16_t ret_tpl1;
         } dispatch;
     } u;
 
@@ -478,6 +523,10 @@ typedef struct {
     int32_t interpret_block;    // cached cold INTERPRET block id for this word, or -1
     uint32_t gate_word;         // owning EBB head word whose body_gate covers this word
     uint32_t site_idx;          // index into unit->sites if Jump.Warm, else UINT32_MAX
+    uint32_t tuple2_ret_w;        // paired Return.Empty word for Build.Tuple(2), else UINT32_MAX
+    uint32_t tuple2_call_ret_w;   // paired Return.Empty word for Call.Exact/BoundExact, else UINT32_MAX
+    uint8_t is_tuple2_const_ret;  // 1 if Return.Empty returns a constant exact 2-tuple
+    uint8_t is_tuple2_unpack_ret; // 1 if Return.Empty needs dynamic 2-tuple unpack on fast_mode==2
 } MJWordInfo;
 
 /* Whole-method compilation state (allocated on stack/zone during compile) */
@@ -532,6 +581,14 @@ typedef struct {
     uint8_t pinned_is_mut[MJ_MAX_PINNED_LOCALS];
 
     uint32_t pea_tuples_sunk;
+
+    /* Fast native call/ret ABI (fast_entry & fast_entry_tuple2) */
+    uint8_t can_fast_entry;
+    uint8_t can_fast_tuple2;
+    uint8_t has_fast_entry;
+    uint8_t has_fast_tuple2;
+    uint32_t fast_saved_mask;
+    uint32_t fast_mode_off;
 
     int failed;
 } MJMethod;
@@ -612,6 +669,8 @@ typedef struct {
 } MJBlockEmit;
 
 /* Shared helpers in method_jit.c */
+extern PyValue _PyMethodJit_BoxTuple2(PyThreadState *tstate,
+                                      PyValue v0, PyValue v1);
 extern MJDictCell *_PyMethodJit_AcquireDictCell(PyInterpreterState *interp,
                                                 PyObject *dict);
 extern int _PyMethodJit_DictCellAddKey(MJDictCell *cell, Py_hash_t hash);
@@ -656,6 +715,10 @@ extern int _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int han
 extern int _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w);
 extern int _PyMethodPlan_Build(MJMethod *m);
 extern int _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m);
+extern const _PyCodeExec *_PyMethodPlan_ResolveCallExec(const _PyIRWord *words,
+                                                        uint32_t call_w);
+extern int _PyMethodPlan_CodeCanFastEntry(const _PyCodeExec *exec);
+extern int _PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec);
 
 /* Stage 1 (method_expand.c): expand CFG & EBBs */
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);
@@ -732,6 +795,10 @@ extern int _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler,
                                            int32_t entry_bid, uint8_t force_cold,
                                            int32_t raw_miss_bid, MJBlockEmit *ebb_be,
                                            uint32_t ebb_next_w, int *out_ebb_continued);
+extern int32_t _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
+                                                 uint32_t ret_w,
+                                                 MJTuple2RetMode mode,
+                                                 int16_t s0, int16_t s1);
 
 /* Small-callee inliner (method_inline_{plan,vframe,call}.c) */
 extern int _PyMethodInline_IsCandidateHandler(uint16_t handler);
@@ -827,7 +894,30 @@ enum {
     MJ_TRAMP_RAISE_WORD     = 1u << 7,
     MJ_TRAMP_DRAIN          = 1u << 8,
     MJ_TRAMP_DRAIN_PRESERVE = 1u << 9,
+    MJ_TRAMP_FAST_BAIL      = 1u << 10,
+    MJ_TRAMP_FAST_DRAIN     = 1u << 11,
+    MJ_TRAMP_FAST_RET_BAIL  = 1u << 12,
 };
+
+typedef struct {
+    int fallback_lbl;
+    int bail_lbl;
+    int try_fast1_lbl;
+    int reload_lbl;
+    int reload_back_lbl;
+    int box_t2_lbl;
+    uint32_t ret_w;
+    uint16_t dst_slot;
+    uint8_t direct_ret1;
+    int32_t ret1_bid;
+    int16_t ret_tpl0;
+} MJFastCallStub;
+
+typedef struct {
+    int stub_lbl;
+    int back_lbl;
+    uint32_t resume_w;
+} MJFastDrainStub;
 
 typedef struct {
     int shared_prologue;
@@ -841,7 +931,16 @@ typedef struct {
     int tramp_raise_word;
     int tramp_drain;
     int tramp_drain_preserve;
+    int tramp_fast_bail;
+    int tramp_fast_drain;
+    int tramp_fast_ret_bail;
     uint32_t used;
+    MJFastCallStub *fast_stubs;
+    uint32_t nfast_stubs;
+    uint32_t fast_stubs_cap;
+    MJFastDrainStub *drain_stubs;
+    uint32_t ndrain_stubs;
+    uint32_t drain_stubs_cap;
 } MJTrampolines;
 
 typedef struct {
@@ -871,6 +970,8 @@ extern void _PyMethodTarget_SyncPinnedStore(_PyJitCodegen *c,
                                             int pin_idx, _PyJitLoc val_loc);
 extern int _PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c,
                                                const MJMethod *m);
+extern int _PyMethodTarget_CanInlineHotDispatch(const _PyJitCodegen *c,
+                                                uint32_t hot_dispatch_count);
 extern int _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c,
                                                   uint32_t above);
 typedef enum {
@@ -879,12 +980,31 @@ typedef enum {
     MJ_ENTRY_MID_PROLOGUE = 2,
 } MJInlineEntryMode;
 
+extern uint32_t _PyMethodTarget_ComputeFastSavedMask(const MJMethod *m,
+                                                     uint32_t used_gpr_mask);
 extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c,
                                                   const MJMethod *m,
                                                   MJInlineEntryMode mode);
+extern void _PyMethodTarget_EmitW0FastEntries(_PyJitCodegen *c,
+                                              const MJMethod *m,
+                                              int b0_label,
+                                              uint32_t *entry0_off,
+                                              uint32_t *fast_off,
+                                              uint32_t *fast_t2_off);
 extern void _PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c,
                                                const MJMethod *m, int label);
-extern void _PyMethodTarget_BeginCold(_PyJitCodegen *c, int needs_prologue);
+extern void _PyMethodTarget_BeginCold(_PyJitCodegen *c, const MJMethod *m,
+                                      int needs_prologue);
+extern void _PyMethodTarget_EmitFastReturn(_PyJitCodegen *c,
+                                           const MJMethod *m,
+                                           const MJBlock *b);
+extern void _PyMethodTarget_EmitFastTuple2Branch(_PyJitCodegen *c,
+                                                 const MJMethod *m,
+                                                 const MJBlock *b);
+extern void _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c,
+                                                  const MJMethod *m,
+                                                  uint32_t resume_w,
+                                                  MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c);
 extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
                                          _PyJitLoc src, int cls, int width,
@@ -906,7 +1026,8 @@ extern void _PyMethodTarget_FiniSharedDealloc(void);
 extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
                                            const uint8_t *cold_wb_flush);
 extern void _PyMethodTarget_EmitDispatchTrampoline(_PyJitCodegen *c,
-                                                   const MJTrampolines *tramps);
+                                                   const MJMethod *m,
+                                                   MJTrampolines *tramps);
 extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, const MJMethod *m,
                                                uint32_t word, MJTrampolines *tramps,
                                                uint8_t wb_flush);
@@ -915,7 +1036,7 @@ extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m
                                              MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c,
                                             const MJMethod *m,
-                                            const MJTrampolines *tramps,
+                                            MJTrampolines *tramps,
                                             uint32_t above, int emit_dispatch);
 extern void _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
                                                 const MJMethod *m,

@@ -394,9 +394,11 @@ class TestMethodJitTwoTier(unittest.TestCase):
 
         for bad_args, bad_env, expected in [
             (["-X", "jit_tier1_warmup=abc"], {}, b"jit_tier1_warmup"),
+            (["-X", "jit_tier1_warmup=999999999999"], {}, b"jit_tier1_warmup"),
             (["-X", "jit_tier2_promote=0"], {}, b"jit_tier2_promote"),
             (["-X", "jit_tier1_code_budget=-1"], {}, b"jit_tier1_code_budget"),
             ([], {"PYTHON_JIT_TIER1_WARMUP": "-5"}, b"PYTHON_JIT_TIER1_WARMUP"),
+            ([], {"PYTHON_JIT_TIER1_WARMUP": "999999999999"}, b"PYTHON_JIT_TIER1_WARMUP"),
             ([], {"PYTHON_JIT_TIER2_PROMOTE": "0"}, b"PYTHON_JIT_TIER2_PROMOTE"),
             ([], {"PYTHON_JIT_TIER1_CODE_BUDGET": "12x"}, b"PYTHON_JIT_TIER1_CODE_BUDGET"),
         ]:
@@ -408,26 +410,58 @@ class TestMethodJitTwoTier(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0, (bad_args, bad_env))
             self.assertIn(expected, proc.stderr)
 
-    def test_default_thresholds_tier1_then_tier2(self):
-        script = """
+    def test_default_direct_tier2_and_optin_twotier(self):
+        # Default policy (jit_tier1_warmup=0): compiles directly to Tier-2 at 1024
+        # with zero double-compiles.
+        direct_script = """
             import _testinternalcapi as t
 
             def tt_default_fn(x):
                 return x * 5 + 7
 
             def main():
-                # 1100 calls via map (C-to-Python entry at word 2, never inlined)
-                # -> compiles Tier-1 at 1024, stays Tier-1 (< 1024 + 2048)
                 res1 = list(map(tt_default_fn, range(1100)))
                 assert res1[-1] == 1099 * 5 + 7
                 u1 = t.jit_unit(tt_default_fn.__code__)
                 assert u1 is not None and u1["published"], u1
                 assert u1["compiles"] == 1 and u1["deopts"] == 0, u1
 
-                # 2100 more calls -> promotes to Tier-2 at 1024 + 2048
                 res2 = list(map(tt_default_fn, range(2100)))
                 assert res2[-1] == 2099 * 5 + 7
                 u2 = t.jit_unit(tt_default_fn.__code__)
+                assert u2 is not None and u2["published"], u2
+                assert u2["compiles"] == 1 and u2["deopts"] == 0, u2
+                assert t.jit_stats()["dead"] == 0
+                print("OK")
+
+            main()
+        """
+        res = run_twotier(
+            direct_script,
+            extra_args=["-X", "method_dump=summary"],
+            env_extra={"PYTHON_METHOD_FILTER": "tt_default_fn"},
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        entries = parse_summary_lines(res.err.decode(), "tt_default_fn")
+        self.assertEqual([e["tier"] for e in entries], [2], entries)
+
+        # Explicit opt-in two-tier (1024 -> 2048): compiles Tier-1 then promotes to Tier-2.
+        optin_script = """
+            import _testinternalcapi as t
+
+            def tt_optin_fn(x):
+                return x * 5 + 7
+
+            def main():
+                res1 = list(map(tt_optin_fn, range(1100)))
+                assert res1[-1] == 1099 * 5 + 7
+                u1 = t.jit_unit(tt_optin_fn.__code__)
+                assert u1 is not None and u1["published"], u1
+                assert u1["compiles"] == 1 and u1["deopts"] == 0, u1
+
+                res2 = list(map(tt_optin_fn, range(2100)))
+                assert res2[-1] == 2099 * 5 + 7
+                u2 = t.jit_unit(tt_optin_fn.__code__)
                 assert u2 is not None and u2["published"], u2
                 assert u2["compiles"] == 2 and u2["deopts"] == 0, u2
                 assert t.jit_stats()["dead"] == 0
@@ -435,14 +469,16 @@ class TestMethodJitTwoTier(unittest.TestCase):
 
             main()
         """
-        res = run_twotier(
-            script,
-            extra_args=["-X", "method_dump=summary"],
-            env_extra={"PYTHON_METHOD_FILTER": "tt_default_fn"},
+        res2 = run_twotier(
+            optin_script,
+            extra_args=["-X", "method_dump=summary",
+                        "-X", "jit_tier1_warmup=1024",
+                        "-X", "jit_tier2_promote=2048"],
+            env_extra={"PYTHON_METHOD_FILTER": "tt_optin_fn"},
         )
-        self.assertEqual(res.out.decode().strip(), "OK")
-        entries = parse_summary_lines(res.err.decode(), "tt_default_fn")
-        self.assertEqual([e["tier"] for e in entries], [1, 2], entries)
+        self.assertEqual(res2.out.decode().strip(), "OK")
+        entries2 = parse_summary_lines(res2.err.decode(), "tt_optin_fn")
+        self.assertEqual([e["tier"] for e in entries2], [1, 2], entries2)
 
 
 if __name__ == "__main__":

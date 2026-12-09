@@ -319,11 +319,11 @@ init_tiering_knobs(const PyConfig *config, _PyJitConfig *cfg)
     int from_x = 0;
     int rc = read_uint64_option(config, L"jit_tier1_warmup",
                                 "PYTHON_JIT_TIER1_WARMUP",
-                                0, UINT32_MAX, &value, &from_x);
+                                0, INT32_MAX, &value, &from_x);
     if (rc < 0) {
         return _PyStatus_ERR(from_x
-            ? "-X jit_tier1_warmup: expected an integer in 0..2**32-1"
-            : "PYTHON_JIT_TIER1_WARMUP: expected an integer in 0..2**32-1");
+            ? "-X jit_tier1_warmup: expected an integer in 0..2**31-1"
+            : "PYTHON_JIT_TIER1_WARMUP: expected an integer in 0..2**31-1");
     }
     if (rc > 0 && jit_mode == _PyJIT_ON) {
         cfg->jit_tier1_warmup = (uint32_t)value;

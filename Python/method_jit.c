@@ -21,6 +21,7 @@
 #include "pycore_rop_metadata.h"
 #include "pycore_trace.h"
 #include "pycore_tstate.h"
+#include "pycore_tuple.h"
 #include "pycore_value.h"
 
 #include <stdarg.h>
@@ -31,6 +32,21 @@
 #include "method_jit_internal.h"
 
 /* ---- Runtime helpers called from method-JIT generated code ------------- */
+
+PyValue
+_PyMethodJit_BoxTuple2(PyThreadState *Py_UNUSED(tstate),
+                       PyValue v0, PyValue v1)
+{
+    PyObject *t = PyTuple_New(2);
+    if (t == NULL) {
+        PyValue_CLOSE(v0);
+        PyValue_CLOSE(v1);
+        return PyValue_NULL;
+    }
+    PyTuple_SET_VALUE(t, 0, v0);
+    PyTuple_SET_VALUE(t, 1, v1);
+    return PyValue_PrepareOwned(t);
+}
 
 void
 _PyMethodJit_TakeCallArgs(_PyInterpreterFrame *caller, _PyInterpreterFrame *child,
@@ -570,6 +586,19 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
     if (unit->rejoin_bits != NULL) {
         unit->rejoin_bits[i >> 6] &= ~((uint64_t)1 << (i & 63));
     }
+    if (i == 0 || unit->fast_entry_tuple2 != NULL) {
+        if (i == 0) {
+            unit->fast_entry = NULL;
+        }
+        unit->fast_entry_tuple2 = NULL;
+        _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
+        if (exec->jit_unit == unit) {
+            if (i == 0) {
+                exec->jit_fast_entry = NULL;
+            }
+            exec->jit_fast_entry_tuple2 = NULL;
+        }
+    }
     uint8_t *start = (uint8_t *)unit->entries[i];
     assert((unit->code.start != NULL &&
             start >= unit->code.start && start < unit->code.start + unit->code.size) ||
@@ -604,6 +633,15 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
 void
 _PyMethodJit_DivertAll(_PyJitUnit *unit)
 {
+    unit->fast_entry = NULL;
+    unit->fast_entry_tuple2 = NULL;
+    if (unit->words != NULL) {
+        _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
+        if (exec->jit_unit == unit) {
+            exec->jit_fast_entry = NULL;
+            exec->jit_fast_entry_tuple2 = NULL;
+        }
+    }
     if (unit->rejoin_bits != NULL) {
         memset(unit->rejoin_bits, 0,
                (((size_t)unit->nwords + 63u) / 64u) * sizeof(uint64_t));
@@ -700,6 +738,9 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
     b->py_word = py_word;
     b->is_cold = is_cold;
     b->label = -1;
+    b->fast_ret_slot0 = -1;
+    b->fast_ret_slot1 = -1;
+    b->fast_t2_bid = -1;
     for (int i = 0; i < MJ_MAX_CASES; i++) {
         b->succ[i] = -1;
     }

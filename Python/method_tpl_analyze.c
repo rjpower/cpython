@@ -2115,11 +2115,24 @@ mj_block_tpl_live_out(const MJBlock *b, int32_t bi,
 static inline int
 mj_block_is_zero_tpl_exit(const MJBlock *b)
 {
-    return b->ir->nins == 0 &&
+    return b->ir->nins == 0 && b->has_fast_ret == 0 &&
            (b->term == MJ_TERM_EXIT_INTERPRET ||
             b->term == MJ_TERM_EXIT_MISS ||
             b->term == MJ_TERM_EXIT_RAISE ||
             b->term == MJ_TERM_EXIT_REDIRECT);
+}
+
+static inline uint64_t
+mj_block_fast_ret_use(const MJBlock *b)
+{
+    uint64_t u = 0;
+    if (b->has_fast_ret >= 1 && b->fast_ret_slot0 >= 0 && b->fast_ret_slot0 < 64) {
+        u |= (1ULL << b->fast_ret_slot0);
+    }
+    if (b->has_fast_ret == 2 && b->fast_ret_slot1 >= 0 && b->fast_ret_slot1 < 64) {
+        u |= (1ULL << b->fast_ret_slot1);
+    }
+    return u;
 }
 
 static inline void
@@ -2211,6 +2224,7 @@ _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
         back_target = _PyJitZone_Alloc(&m->zone, (size_t)nb);
         if (blk_use == NULL || blk_kill == NULL || active == NULL ||
             blk_guard == NULL || back_target == NULL) {
+            m->failed = 1;
             return;
         }
     }
@@ -2225,6 +2239,8 @@ _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
         const MJBlock *b = &m->blocks[bi];
         uint64_t use = 0, kill = 0;
         mj_block_scan_use_kill(b->ir, &use, &kill);
+        uint64_t fr_use = mj_block_fast_ret_use(b);
+        use |= fr_use;
         blk_use[bi] = use;
         blk_kill[bi] = kill;
 
@@ -2250,7 +2266,7 @@ _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
         blk_guard[bi] = has_guard;
 
         uint64_t live_in = Py_UNLIKELY(any_gt_live)
-            ? mj_block_scan_tpl_with_guards(b, live_out, tpl_live_in)
+            ? (mj_block_scan_tpl_with_guards(b, live_out, tpl_live_in) | fr_use)
             : (use | (live_out & ~kill));
         tpl_live_in[bi] = live_in;
         if (live_in != 0 && back_target[bi]) {
@@ -2291,7 +2307,8 @@ _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
                     }
                 }
                 live_in = Py_UNLIKELY(any_gt_live)
-                    ? mj_block_scan_tpl_with_guards(b, live_out, tpl_live_in)
+                    ? (mj_block_scan_tpl_with_guards(b, live_out, tpl_live_in) |
+                       mj_block_fast_ret_use(b))
                     : (blk_use[bi] | (live_out & ~blk_kill[bi]));
             }
             else {

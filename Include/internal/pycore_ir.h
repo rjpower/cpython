@@ -575,6 +575,7 @@ typedef struct _PyCodeIR {
 #define _PyIR_CODE_VIRTUAL_KWARGS 1
 
 struct _PyTraceEntry;
+struct MJCallPatchSite;
 
 typedef struct _PyCodeExec {
     _PyIRWord *words;
@@ -618,6 +619,10 @@ typedef struct _PyCodeExec {
     const void *jit_fast_entry;
     const void *jit_fast_entry_tuple2;
     const void *jit_leaf_entry;
+    uint8_t jit_leaf_pure;
+    /* Doubly-linked list of monomorphic direct call-site patches targeting
+     * this exec's native entry points (Python/method_jit.c). */
+    struct MJCallPatchSite *jit_call_sites;
     /* Intrusive per-code chain of trace-manager backedge entries
      * (_PyTraceEntry.code_next, Include/internal/pycore_trace.h). */
     struct _PyTraceEntry *trace_entries;

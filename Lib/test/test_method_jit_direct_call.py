@@ -683,6 +683,35 @@ class TestMethodJitDirectCall(unittest.TestCase):
         finally:
             _leaf_mut_rec = orig
 
+    def test_leaf_entry_recursive_callee_saved_and_demote(self):
+        # P0-1 / P1-1b / P2-1 regression:
+        # 1. Recursive leaf_entry with live expressions across recursive calls
+        #    and mid-recursion guard bailout (overflow to big int) must preserve
+        #    all SysV callee-saved registers in both caller and recursive frames.
+        for i in range(WARM):
+            self.assertEqual(_leaf_rec_pressure_caller(i & 5, 3, 5, 7),
+                             _leaf_rec_pressure_ref(i & 5, 3, 5, 7))
+        _compile_all(_leaf_rec_pressure, _leaf_rec_pressure_caller)
+
+        self.assertEqual(_leaf_rec_pressure_caller(7, 11, 13, 17),
+                         _leaf_rec_pressure_ref(7, 11, 13, 17))
+        # Trigger small-int overflow mid-recursion -> bailout to fast_entry
+        big = (1 << 46) - 1
+        self.assertEqual(_leaf_rec_pressure_caller(6, big, 3, 5),
+                         _leaf_rec_pressure_ref(6, big, 3, 5))
+
+        # 2. Self-recursive function rejected by leaf_entry (non-leaf op on a
+        #    cold branch) must demote self-calls cleanly to fast_call instead
+        #    of bouncing to cold fallback on every call.
+        sink = []
+        for i in range(WARM):
+            self.assertEqual(_leaf_rec_rejected_demote(i & 5, False, sink),
+                             (i & 5) * ((i & 5) + 1) // 2)
+        _compile_all(_leaf_rec_rejected_demote)
+        self.assertEqual(_leaf_rec_rejected_demote(12, False, sink), 78)
+        self.assertEqual(_leaf_rec_rejected_demote(4, True, sink), 10)
+        self.assertEqual(sink, [4, 3, 2, 1])
+
     def test_inline_planned_call_defaults_and_kwdefaults(self):
         # Lever 9A-3: Call.PyGeneral & CallKw.Plan inline frame push +
         # fast_entry / fast_entry_tuple2 + dynamic __defaults__/__kwdefaults__
@@ -757,6 +786,54 @@ class TestMethodJitDirectCall(unittest.TestCase):
         gc.collect()
         self.assertIsNone(wr_arg())
         self.assertIsNone(wr_def())
+
+    def test_leaf_phase2_getitem_attr_and_one_hop_leaf_call(self):
+        # Lever 10A-4: widened leaf_entry with GetItem.Tuple/List, GetAttr,
+        # tpl_slots, 1-hop leaf -> pure-leaf calls (including counted object
+        # return refcount parity & bailout), and RetireFixed live high-water mark.
+        seq_t = (10, 20, 30, 40)
+        seq_l = [5, 15, 25, 35]
+        box = _LeafPhase2Box(7)
+        t0, t1 = _LeafPhase2Box(100), _LeafPhase2Box(200)
+        objs = (t0, t1)
+
+        for i in range(WARM):
+            a, b = _leaf_phase2_outer(seq_t, box, i & 1, objs)
+            self.assertEqual(a, seq_t[i & 1] + 8)
+            self.assertIs(b, objs[i & 1])
+        # Compile inner pure leaves first so one-hop leaf sees jit_leaf_pure=1
+        _compile_all(_leaf_phase2_pick, _leaf_phase2_attr)
+        _compile_all(_leaf_phase2_one_hop, _leaf_phase2_one_hop_obj)
+        _compile_all(_leaf_phase2_outer)
+
+        a, b = _leaf_phase2_outer(seq_t, box, 1, objs)
+        self.assertEqual(a, 28)
+        self.assertIs(b, t1)
+
+        # Bailout from 1-hop leaf on list/negative index/IndexError
+        a2, b2 = _leaf_phase2_outer(seq_l, box, -1, objs)
+        self.assertEqual(a2, 43)
+        self.assertIs(b2, t1)
+        with self.assertRaises(IndexError):
+            _leaf_phase2_outer(seq_t, box, 99, objs)
+
+        # Refcount / weakref exact death check for counted object returned through
+        # 1-hop leaf -> pure-leaf call
+        wr0 = weakref.ref(t0)
+        wr1 = weakref.ref(t1)
+        del b, b2, t0, t1, objs
+        gc.collect()
+        self.assertIsNone(wr0())
+        self.assertIsNone(wr1())
+
+        # RetireFixed live high-water mark with >16 locals (both early return
+        # with low hwm and deep return with all locals live)
+        for i in range(WARM):
+            self.assertEqual(_many_locals_retire(i, True), 4 * i + 10)
+            self.assertEqual(_many_locals_retire(i, False), (4 * i + 10) * 2 + 5)
+        _compile_all(_many_locals_retire)
+        self.assertEqual(_many_locals_retire(5, True), 30)
+        self.assertEqual(_many_locals_retire(5, False), 65)
 
 
 _LEAF_GLOBAL_BIAS = 7
@@ -855,6 +932,108 @@ def _leaf_mut_rec(n):
     if n <= 0:
         return 0
     return n + _leaf_mut_rec(n - 1)
+
+
+def _leaf_rec_pressure(n, a, b, c):
+    # High live-value pressure across two recursive calls plus arithmetic
+    # that forces holds/callee-saved registers and can bail on big-int overflow.
+    x = a + b
+    y = b + c
+    z = a + c
+    if n <= 0:
+        return x + y + z
+    r1 = _leaf_rec_pressure(n - 1, a + 1, b, c)
+    r2 = _leaf_rec_pressure(n - 2, a, b + 1, c)
+    return r1 + r2 + x - y + z
+
+
+def _leaf_rec_pressure_caller(n, a, b, c):
+    # Keep multiple local values live across the recursive leaf call to verify
+    # caller SysV callee-saved registers survive both fast return and bailout.
+    k1 = a * 2 + 1
+    k2 = b * 3 + 2
+    k3 = c * 5 + 3
+    k4 = (a + b + c) * 7
+    res = _leaf_rec_pressure(n, a, b, c)
+    return res + k1 + k2 + k3 + k4
+
+
+def _leaf_rec_pressure_ref(n, a, b, c):
+    def rec(m, u, v, w):
+        x = u + v
+        y = v + w
+        z = u + w
+        if m <= 0:
+            return x + y + z
+        return rec(m - 1, u + 1, v, w) + rec(m - 2, u, v + 1, w) + x - y + z
+    return rec(n, a, b, c) + (a * 2 + 1) + (b * 3 + 2) + (c * 5 + 3) + (a + b + c) * 7
+
+
+def _leaf_rec_rejected_demote(n, record, sink):
+    if n <= 0:
+        return 0
+    if record:
+        sink.append(n)
+    return n + _leaf_rec_rejected_demote(n - 1, record, sink)
+
+
+class _LeafPhase2Box:
+    def __init__(self, v):
+        self.v = v
+
+
+def _leaf_phase2_pick(seq, idx):
+    # Two-loop pure leaf so the inliner leaves it out-of-line and callers
+    # exercise 1-hop leaf -> pure-leaf direct calls (and tpl_slots GetItem).
+    i = 0
+    while i < 1:
+        v = seq[idx]
+        i += 1
+    j = 0
+    while j < 1:
+        j += 1
+    return v
+
+
+def _leaf_phase2_attr(obj, k):
+    i = 0
+    acc = 0
+    while i < 1:
+        acc = obj.v + k
+        i += 1
+    j = 0
+    while j < 1:
+        j += 1
+    return acc
+
+
+def _leaf_phase2_one_hop(seq, obj, idx):
+    item = _leaf_phase2_pick(seq, idx)
+    val = _leaf_phase2_attr(obj, item)
+    return val + 1
+
+
+def _leaf_phase2_one_hop_obj(seq, idx):
+    return _leaf_phase2_pick(seq, idx)
+
+
+def _leaf_phase2_outer(seq, obj, idx, objs):
+    a = _leaf_phase2_one_hop(seq, obj, idx)
+    b = _leaf_phase2_one_hop_obj(objs, idx)
+    return a, b
+
+
+def _many_locals_retire(x, early):
+    a0 = x + 1; a1 = x + 2; a2 = x + 3; a3 = x + 4
+    if early:
+        return a0 + a1 + a2 + a3
+    a4 = _LeafPhase2Box(a0); a5 = _LeafPhase2Box(a1)
+    a6 = _LeafPhase2Box(a2); a7 = _LeafPhase2Box(a3)
+    a8 = [a4, a5]; a9 = [a6, a7]; a10 = (a8, a9); a11 = a4.v + a5.v
+    a12 = a6.v + a7.v; a13 = a11 + a12; a14 = a13 * 2; a15 = a14 + 1
+    a16 = _LeafPhase2Box(a15); a17 = _LeafPhase2Box(a16.v)
+    a18 = (a16, a17); a19 = len(a18)
+    return a17.v + a19 + len(a10)
 
 
 if __name__ == "__main__":

@@ -388,33 +388,27 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     assert(_PyFrame_GetLocalsObj(dying) == NULL);
     // Not cold: the code is borrowed
     assert(!_PyFrame_OwnsCode(dying));
+    const _PyCodeExec *exec = _PyFrame_Exec(dying);
+    (void)exec;
     PyValue *locals = dying->slots;
     PyValue *consts = locals + nlocals;
     PyValue *discard = consts + nconst;
-    assert(nlocals == _PyFrame_Exec(dying)->const_first);
-    assert(nconst == _PyFrame_Exec(dying)->nconst);
-    assert(discard + 1 == locals + _PyFrame_Exec(dying)->nfixed);
+    assert(nlocals <= exec->const_first);
+    assert((uint32_t)nlocals + (uint32_t)nconst ==
+           (uint32_t)exec->const_first + (uint32_t)exec->nconst);
+    assert(discard + 1 == locals + exec->nfixed);
     // The zeroing writes the discard slot for an odd count: close it first
     _PyRop_CloseRetiringValue(discard, *discard);
 #ifndef NDEBUG
-    if (nconst) {
-        _PyFrame_ZeroConstSlots(consts, nconst);
+    for (uint16_t s = nlocals; s < exec->const_first; s++) {
+        assert(PyValue_IsNull(locals[s]));
+    }
+    if (exec->nconst) {
+        _PyFrame_ZeroConstSlots(locals + exec->const_first, exec->nconst);
     }
 #endif
-    PyValue *p = locals;
-    while (p + 4 <= consts) {
-        PyValue v0 = p[0], v1 = p[1], v2 = p[2], v3 = p[3];
-        if (_PyValue_AnyNonNull4(v0, v1, v2, v3)) {
-            _PyRop_CloseRetiringValue(p, v0);
-            _PyRop_CloseRetiringValue(p + 1, v1);
-            _PyRop_CloseRetiringValue(p + 2, v2);
-            _PyRop_CloseRetiringValue(p + 3, v3);
-        }
-        p += 4;
-    }
-    while (p < consts) {
+    for (PyValue *p = locals; p < consts; p++) {
         _PyRop_CloseRetiringValue(p, *p);
-        p++;
     }
     Py_DECREF((PyObject *)dying->f_funcobj);
     _PyThreadState_PopFrame(tstate, dying);

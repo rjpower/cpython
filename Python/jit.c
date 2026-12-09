@@ -128,6 +128,8 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
     exec->jit_fast_entry = unit->fast_entry;
     exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
     exec->jit_leaf_entry = unit->leaf_entry;
+    exec->jit_leaf_pure = unit->leaf_pure;
+    _PyMethodJit_SyncCallSites(exec);
 }
 
 /* The newest unit of exec is invalid (retired, stale) or replaced: switches
@@ -144,6 +146,8 @@ unpublish(_PyCodeExec *exec)
     exec->jit_fast_entry = NULL;
     exec->jit_fast_entry_tuple2 = NULL;
     exec->jit_leaf_entry = NULL;
+    exec->jit_leaf_pure = 0;
+    _PyMethodJit_SyncCallSites(exec);
 }
 
 /* STALE into the unit's invalid byte, RETIRED kept, and the newest unit's
@@ -353,6 +357,8 @@ release_sites(PyInterpreterState *interp, _PyJitUnit *unit)
 static void
 free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
 {
+    /* Unlink outgoing call-site patches before freeing RX code memory. */
+    _PyMethodJit_UnlinkCallSites(unit);
     /* The unwinder reads the frame to forget it: deregister before freeing */
     _PyJitUnwind_Deregister(&unit->unwind);
     _PyJitMemory_Free(&unit->code);
@@ -793,7 +799,9 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
     exec->jit_fast_entry = NULL;
     exec->jit_fast_entry_tuple2 = NULL;
     exec->jit_leaf_entry = NULL;
+    exec->jit_leaf_pure = 0;
     exec->jit_unit = NULL;
+    _PyMethodJit_DetachCallSites(exec);
     PyThreadState *tstate = _PyThreadState_GET();
     if (tstate != NULL && tstate->interp != NULL) {
         _PyMethodJit_UntrackLiveExec(tstate->interp, exec);

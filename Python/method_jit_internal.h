@@ -33,9 +33,9 @@
 /* Maximum IR words for a fast_entry callee */
 #define MJ_FAST_ENTRY_MAX_WORDS 1024
 /* Speculative frameless register-arg leaf_entry limits */
-#define MJ_LEAF_MAX_WORDS  64
-#define MJ_LEAF_MAX_LOCALS 8
-#define MJ_LEAF_MAX_SLOTS  16
+#define MJ_LEAF_MAX_WORDS  96
+#define MJ_LEAF_MAX_LOCALS 12
+#define MJ_LEAF_MAX_SLOTS  20
 #define MJ_LEAF_MAX_ARGS   4
 #define MJ_LEAF_MAX_BLOCKS 32
 #define MJ_LEAF_MAX_DEPTH  64
@@ -51,7 +51,34 @@ typedef enum {
     MJ_BAIL_DISPATCH  = 5,
     MJ_BAIL_REDIRECT  = 6,
     MJ_BAIL_OBSERVE   = 7,
+    MJ_BAIL_FALLBACK  = 8,
+    MJ_BAIL_TRY_FAST1 = 9,
 } MJFastBailKind;
+
+/* Kind of monomorphic direct call rel32 patch site */
+typedef enum {
+    MJ_CALL_PATCH_FAST1     = 0,
+    MJ_CALL_PATCH_FAST2     = 1,
+    MJ_CALL_PATCH_LEAF      = 2,
+    MJ_CALL_PATCH_LEAF_PURE = 3,
+} MJCallPatchKind;
+
+typedef struct MJCallPatchSite {
+    uint8_t *call_at;             /* 5-byte 0xE8 rel32 site in caller code */
+    const void *fallback;         /* cold fallback stub in caller cold_code */
+    _PyCodeExec *callee;          /* non-owning; NULL once detached/unlinked */
+    struct MJCallPatchSite *prev;
+    struct MJCallPatchSite *next;
+    uint8_t kind;                 /* MJCallPatchKind */
+    uint8_t linked;               /* 1 iff linked in callee->jit_call_sites */
+} MJCallPatchSite;
+
+typedef struct {
+    uint32_t call_off;            /* stream offset of 0xE8 in caller */
+    int fb_lbl;                   /* label of cold fallback stub */
+    _PyCodeExec *callee;
+    uint8_t kind;                 /* MJCallPatchKind */
+} MJCallPatchEmit;
 
 /* Modes for _PyMethodJit_EmitTuple2FastReturn */
 typedef enum {
@@ -522,6 +549,8 @@ typedef struct {
     MJDictCell *globals_cell;   // watched f_globals cell (or NULL)
     MJDictCell *builtins_cell;  // watched f_builtins cell (or NULL)
     MJMatChain *mat_chains;     // nested Mode-1 materialization chains (or NULL)
+    MJCallPatchSite *call_sites;// outgoing direct call rel32 patch sites (or NULL)
+    uint32_t ncall_sites;
     uint32_t pea_tuples_sunk;   // non-escaping temp tuples sunk by PEA
 } MJUnitMeta;
 
@@ -613,7 +642,9 @@ typedef struct {
     uint8_t can_leaf_entry;
     uint8_t has_leaf_entry;
     uint8_t leaf_is_recursive;
+    uint8_t leaf_calls_other;
     uint8_t leaf_uses_funcobj;
+    uint8_t leaf_self_rejected;
     uint8_t leaf_argc;
     uint8_t leaf_nslots;
 
@@ -701,6 +732,9 @@ extern PyValue _PyMethodJit_BoxTuple2(PyThreadState *tstate,
 extern int _PyMethodJit_FastDrain(PyThreadState *tstate,
                                   _PyInterpreterFrame *frame,
                                   const _PyIRWord *resume_pc);
+extern void _PyMethodJit_DemoteFastEntry(_PyCodeExec *exec, _PyJitUnit *unit);
+extern void _PyMethodJit_AttachCallSites(_PyJitUnit *unit,
+                                         const _PyCodeExec *self_exec);
 extern MJDictCell *_PyMethodJit_AcquireDictCell(PyInterpreterState *interp,
                                                 PyObject *dict);
 extern int _PyMethodJit_DictCellAddKey(MJDictCell *cell, Py_hash_t hash);
@@ -936,6 +970,7 @@ typedef struct {
     int reload_lbl;
     int reload_back_lbl;
     int box_t2_lbl;
+    _PyCodeExec *direct_callee;
     uint32_t ret_w;
     uint16_t dst_slot;
     uint8_t direct_ret1;
@@ -964,6 +999,9 @@ typedef struct {
     int tramp_fast_bail;
     int tramp_fast_drain;
     int tramp_fast_ret_bail;
+    int fast1_fb_ret0_lbl;
+    int fast2_fb_ret0_lbl;
+    int leaf_fb_ret0_lbl;
     int fast_entry_lbl;
     int fast_entry_body_lbl;
     int fast_entry_t2_lbl;
@@ -978,6 +1016,9 @@ typedef struct {
     MJFastDrainStub *drain_stubs;
     uint32_t ndrain_stubs;
     uint32_t drain_stubs_cap;
+    MJCallPatchEmit *call_patches;
+    uint32_t ncall_patches;
+    uint32_t call_patches_cap;
 } MJTrampolines;
 
 typedef struct {
@@ -1056,6 +1097,13 @@ extern void _PyMethodTarget_EmitLeafSelfCall(_PyJitCodegen *c,
                                              int leaf_bail_lbl,
                                              int tgt_lbl,
                                              int next_lbl);
+extern void _PyMethodTarget_EmitLeafOtherCall(_PyJitCodegen *c,
+                                              const MJMethod *m,
+                                              const MJBlock *b,
+                                              MJTrampolines *tramps,
+                                              int leaf_bail_lbl,
+                                              int tgt_lbl,
+                                              int next_lbl);
 extern void _PyMethodTarget_EmitLeafEpilogues(_PyJitCodegen *c,
                                               const MJMethod *m,
                                               uint32_t saved_mask,
@@ -1070,7 +1118,12 @@ extern void _PyMethodTarget_BeginCold(_PyJitCodegen *c, const MJMethod *m,
                                       int needs_prologue);
 extern void _PyMethodTarget_EmitFastReturn(_PyJitCodegen *c,
                                            const MJMethod *m,
-                                           const MJBlock *b);
+                                           const MJBlock *b,
+                                           MJTrampolines *tramps);
+extern const void *_PyMethodTarget_DirectCallTarget(const void *entry);
+extern int _PyMethodTarget_PatchCall5(uint8_t *call_at, const void *dest);
+extern int _PyMethodTarget_PatchCall5Unsealed(uint8_t *call_at,
+                                              const void *dest);
 extern void _PyMethodTarget_EmitFastTuple2Branch(_PyJitCodegen *c,
                                                  const MJMethod *m,
                                                  const MJBlock *b);

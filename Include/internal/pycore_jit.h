@@ -182,6 +182,7 @@ typedef struct _PyJitUnit {
     const void *fast_entry;
     const void *fast_entry_tuple2;
     const void *leaf_entry;
+    uint8_t leaf_pure;
     /* Bitset of words whose entries[w] is a live compiled native entry
      * (lowered EBB head, not an interpret/diverted stub).  Points to
      * &rejoin_inline for nwords <= 64, or a heap buffer for larger units. */
@@ -278,6 +279,11 @@ PyAPI_FUNC(void) _PyJit_Reclaim(PyInterpreterState *interp);
 
 /* Free the dead list: interp is being cleared and runs no code. */
 extern void _PyJit_FiniInterpreter(PyInterpreterState *interp);
+
+/* Direct call-site rel32 patch lifecycle (Python/method_jit.c) */
+extern void _PyMethodJit_SyncCallSites(_PyCodeExec *exec);
+extern void _PyMethodJit_DetachCallSites(_PyCodeExec *exec);
+extern void _PyMethodJit_UnlinkCallSites(_PyJitUnit *unit);
 
 /* Word instr of exec's code now names another arm (set_opcode(),
  * Python/specialize.c): its copy in every unit of the code goes to the

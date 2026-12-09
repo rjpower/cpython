@@ -1105,6 +1105,7 @@ plan_leaf_entry(MJMethod *m)
     m->can_leaf_entry = 0;
     m->has_leaf_entry = 0;
     m->leaf_is_recursive = 0;
+    m->leaf_calls_other = 0;
     m->leaf_uses_funcobj = 0;
     m->leaf_argc = 0;
     m->leaf_nslots = 0;

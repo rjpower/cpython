@@ -626,6 +626,188 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
     }
 }
 
+/* ---- Direct call rel32 site patching lifecycle ------------------------- */
+
+static const void *
+mj_call_site_target(const _PyCodeExec *exec, uint8_t kind)
+{
+    if (exec == NULL) {
+        return NULL;
+    }
+    switch ((MJCallPatchKind)kind) {
+        case MJ_CALL_PATCH_FAST1:
+            return _PyMethodTarget_DirectCallTarget(exec->jit_fast_entry);
+        case MJ_CALL_PATCH_FAST2:
+            return _PyMethodTarget_DirectCallTarget(exec->jit_fast_entry_tuple2);
+        case MJ_CALL_PATCH_LEAF:
+            return _PyMethodTarget_DirectCallTarget(exec->jit_leaf_entry);
+        case MJ_CALL_PATCH_LEAF_PURE:
+            return exec->jit_leaf_pure
+                ? _PyMethodTarget_DirectCallTarget(exec->jit_leaf_entry)
+                : NULL;
+        default:
+            return NULL;
+    }
+}
+
+void
+_PyMethodJit_AttachCallSites(_PyJitUnit *unit, const _PyCodeExec *self_exec)
+{
+    MJUnitMeta *meta = (MJUnitMeta *)unit->method_meta;
+    if (meta == NULL || meta->call_sites == NULL || meta->ncall_sites == 0) {
+        return;
+    }
+    int need_hot = 0, need_cold = 0;
+    for (uint32_t i = 0; i < meta->ncall_sites; i++) {
+        MJCallPatchSite *s = &meta->call_sites[i];
+        _PyCodeExec *callee = s->callee;
+        if (callee == NULL) {
+            continue;
+        }
+        s->prev = NULL;
+        s->next = callee->jit_call_sites;
+        if (callee->jit_call_sites != NULL) {
+            callee->jit_call_sites->prev = s;
+        }
+        callee->jit_call_sites = s;
+        s->linked = 1;
+        if (callee != self_exec && mj_call_site_target(callee, s->kind) != NULL) {
+            if (unit->code.start != NULL &&
+                s->call_at >= unit->code.start &&
+                s->call_at < unit->code.start + unit->code.size) {
+                need_hot = 1;
+            }
+            else if (unit->cold_code.start != NULL &&
+                     s->call_at >= unit->cold_code.start &&
+                     s->call_at < unit->cold_code.start + unit->cold_code.size) {
+                need_cold = 1;
+            }
+        }
+    }
+    if (need_hot && _PyJitMemory_Unseal(&unit->code) == 0) {
+        for (uint32_t i = 0; i < meta->ncall_sites; i++) {
+            MJCallPatchSite *s = &meta->call_sites[i];
+            if (s->callee == NULL || s->callee == self_exec) {
+                continue;
+            }
+            if (s->call_at >= unit->code.start &&
+                s->call_at < unit->code.start + unit->code.size) {
+                const void *tgt = mj_call_site_target(s->callee, s->kind);
+                if (tgt != NULL) {
+                    (void)_PyMethodTarget_PatchCall5Unsealed(s->call_at, tgt);
+                }
+            }
+        }
+        if (_PyJitMemory_Seal(&unit->code) < 0) {
+            Py_FatalError("method JIT: call-site attach cannot seal hot code");
+        }
+    }
+    if (need_cold && _PyJitMemory_Unseal(&unit->cold_code) == 0) {
+        for (uint32_t i = 0; i < meta->ncall_sites; i++) {
+            MJCallPatchSite *s = &meta->call_sites[i];
+            if (s->callee == NULL || s->callee == self_exec) {
+                continue;
+            }
+            if (s->call_at >= unit->cold_code.start &&
+                s->call_at < unit->cold_code.start + unit->cold_code.size) {
+                const void *tgt = mj_call_site_target(s->callee, s->kind);
+                if (tgt != NULL) {
+                    (void)_PyMethodTarget_PatchCall5Unsealed(s->call_at, tgt);
+                }
+            }
+        }
+        if (_PyJitMemory_Seal(&unit->cold_code) < 0) {
+            Py_FatalError("method JIT: call-site attach cannot seal cold code");
+        }
+    }
+}
+
+void
+_PyMethodJit_SyncCallSites(_PyCodeExec *exec)
+{
+    if (exec == NULL) {
+        return;
+    }
+    for (MJCallPatchSite *s = exec->jit_call_sites; s != NULL; s = s->next) {
+        const void *tgt = mj_call_site_target(exec, s->kind);
+        const void *dest = (tgt != NULL) ? tgt : s->fallback;
+        if (_PyMethodTarget_PatchCall5(s->call_at, dest) < 0) {
+            (void)_PyMethodTarget_PatchCall5(s->call_at, s->fallback);
+        }
+    }
+}
+
+void
+_PyMethodJit_DetachCallSites(_PyCodeExec *exec)
+{
+    if (exec == NULL) {
+        return;
+    }
+    MJCallPatchSite *s = exec->jit_call_sites;
+    exec->jit_call_sites = NULL;
+    while (s != NULL) {
+        MJCallPatchSite *next = s->next;
+        if (s->call_at != NULL && s->fallback != NULL) {
+            (void)_PyMethodTarget_PatchCall5(s->call_at, s->fallback);
+        }
+        s->callee = NULL;
+        s->prev = NULL;
+        s->next = NULL;
+        s->linked = 0;
+        s = next;
+    }
+}
+
+void
+_PyMethodJit_UnlinkCallSites(_PyJitUnit *unit)
+{
+    if (unit == NULL) {
+        return;
+    }
+    MJUnitMeta *meta = (MJUnitMeta *)unit->method_meta;
+    if (meta == NULL || meta->call_sites == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < meta->ncall_sites; i++) {
+        MJCallPatchSite *s = &meta->call_sites[i];
+        if (s->linked && s->callee != NULL) {
+            if (s->prev != NULL) {
+                s->prev->next = s->next;
+            }
+            else if (s->callee->jit_call_sites == s) {
+                s->callee->jit_call_sites = s->next;
+            }
+            if (s->next != NULL) {
+                s->next->prev = s->prev;
+            }
+        }
+        s->callee = NULL;
+        s->prev = NULL;
+        s->next = NULL;
+        s->linked = 0;
+    }
+    PyMem_RawFree(meta->call_sites);
+    meta->call_sites = NULL;
+    meta->ncall_sites = 0;
+}
+
+void
+_PyMethodJit_DemoteFastEntry(_PyCodeExec *exec, _PyJitUnit *unit)
+{
+    if (exec == NULL || unit == NULL || exec->jit_unit != unit) {
+        return;
+    }
+    exec->jit_fast_entry = NULL;
+    exec->jit_fast_entry_tuple2 = NULL;
+    exec->jit_leaf_entry = NULL;
+    exec->jit_leaf_pure = 0;
+    unit->fast_entry = NULL;
+    unit->fast_entry_tuple2 = NULL;
+    unit->leaf_entry = NULL;
+    unit->leaf_pure = 0;
+    _PyMethodJit_SyncCallSites(exec);
+}
+
 /* ---- Diversion and metadata lifecycle ---------------------------------- */
 
 int
@@ -644,6 +826,7 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
         }
         unit->fast_entry_tuple2 = NULL;
         unit->leaf_entry = NULL;
+        unit->leaf_pure = 0;
         _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
         if (exec->jit_unit == unit) {
             if (i == 0) {
@@ -651,6 +834,8 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
             }
             exec->jit_fast_entry_tuple2 = NULL;
             exec->jit_leaf_entry = NULL;
+            exec->jit_leaf_pure = 0;
+            _PyMethodJit_SyncCallSites(exec);
         }
     }
     uint8_t *start = (uint8_t *)unit->entries[i];
@@ -690,12 +875,15 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
     unit->fast_entry = NULL;
     unit->fast_entry_tuple2 = NULL;
     unit->leaf_entry = NULL;
+    unit->leaf_pure = 0;
     if (unit->words != NULL) {
         _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
         if (exec->jit_unit == unit) {
             exec->jit_fast_entry = NULL;
             exec->jit_fast_entry_tuple2 = NULL;
             exec->jit_leaf_entry = NULL;
+            exec->jit_leaf_pure = 0;
+            _PyMethodJit_SyncCallSites(exec);
         }
     }
     if (unit->rejoin_bits != NULL) {
@@ -756,6 +944,7 @@ _PyMethodJit_FreeUnit(_PyJitUnit *unit)
     unit->rejoin_bits = NULL;
     MJUnitMeta *meta = (MJUnitMeta *)unit->method_meta;
     if (meta != NULL) {
+        _PyMethodJit_UnlinkCallSites(unit);
         _PyMethodJit_ReleaseDictCell(meta->globals_cell);
         _PyMethodJit_ReleaseDictCell(meta->builtins_cell);
         mj_free_mat_chains(meta->mat_chains);
@@ -877,6 +1066,10 @@ static int
 alloc_osr_sites(MJMethod *m)
 {
     if (m->nsites == 0) {
+        return 0;
+    }
+    if (m->unit->sites != NULL) {
+        assert(m->unit->nsites == m->nsites);
         return 0;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
@@ -1049,10 +1242,10 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m)
         }
     }
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_SUMMARY,
-                 "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u pea_tuples=%u tier=%u\n",
+                 "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u pea_tuples=%u leaf=%u tier=%u\n",
                  m->code, m->nwords, nlowered, nheads, nreach, nhot_blk, ncold_blk,
                  m->unit->hot_bytes, m->unit->cold_bytes, m->unit->miss_copies, m->nsites,
-                 m->pea_tuples_sunk, (unsigned)m->tier);
+                 m->pea_tuples_sunk, (unsigned)m->has_leaf_entry, (unsigned)m->tier);
 
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_ALL,
                  "  code=[%p, %p) cold=[%p, %p) frame_size=%u max_tpl_slots=%u\n",
@@ -1397,57 +1590,68 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         }
     }
 
-    MJMethod m;
-    memset(&m, 0, sizeof(m));
-    m.code = code;
-    m.exec = exec;
-    m.unit = unit;
-    m.words = exec->words;
-    m.nwords = exec->nwords;
-    if (unit->tier == _PyJIT_TIER_BASELINE) {
-        m.tier = MJ_TIER_BASELINE;
-    }
-    else {
-        unit->tier = _PyJIT_TIER_OPT;
-        m.tier = MJ_TIER_OPT;
-    }
-    if (evaluating != NULL && _PyFrame_GetGlobals(evaluating) != NULL &&
-        PyDict_CheckExact(_PyFrame_GetGlobals(evaluating))) {
-        m.compile_globals = _PyFrame_GetGlobals(evaluating);
-        if (evaluating->f_funcobj != NULL &&
-            PyFunction_Check(evaluating->f_funcobj)) {
-            PyObject *b = ((PyFunctionObject *)evaluating->f_funcobj)->func_builtins;
-            if (b != NULL && PyDict_CheckExact(b)) {
-                m.compile_builtins = b;
+    int rc = -1;
+    int force_no_leaf = 0;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        MJMethod m;
+        memset(&m, 0, sizeof(m));
+        m.code = code;
+        m.exec = exec;
+        m.unit = unit;
+        m.words = exec->words;
+        m.nwords = exec->nwords;
+        if (unit->tier == _PyJIT_TIER_BASELINE) {
+            m.tier = MJ_TIER_BASELINE;
+        }
+        else {
+            unit->tier = _PyJIT_TIER_OPT;
+            m.tier = MJ_TIER_OPT;
+        }
+        if (evaluating != NULL && _PyFrame_GetGlobals(evaluating) != NULL &&
+            PyDict_CheckExact(_PyFrame_GetGlobals(evaluating))) {
+            m.compile_globals = _PyFrame_GetGlobals(evaluating);
+            if (evaluating->f_funcobj != NULL &&
+                PyFunction_Check(evaluating->f_funcobj)) {
+                PyObject *b = ((PyFunctionObject *)evaluating->f_funcobj)->func_builtins;
+                if (b != NULL && PyDict_CheckExact(b)) {
+                    m.compile_builtins = b;
+                }
             }
         }
-    }
-    _PyJitZone_Init(&m.zone);
+        _PyJitZone_Init(&m.zone);
 
-    int rc = -1;
-    if (_PyMethodPlan_Build(&m) < 0) {
-        goto done;
-    }
-    if (alloc_osr_sites(&m) < 0) {
-        goto done;
-    }
-    if (_PyMethodJit_ExpandMethod(&m) < 0 || m.failed) {
-        goto done;
-    }
-    _PyMethodJit_Verify(&m);
-    rc = _PyMethodJit_EmitMethod(&m);
-    if (rc == 0) {
-        PyInterpreterState *interp = _PyInterpreterState_GET();
-        if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
-            mj_dump_method(interp, &m);
+        rc = -1;
+        if (_PyMethodPlan_Build(&m) < 0) {
+            goto attempt_done;
         }
-    }
+        if (force_no_leaf) {
+            m.can_leaf_entry = 0;
+        }
+        if (alloc_osr_sites(&m) < 0) {
+            goto attempt_done;
+        }
+        if (_PyMethodJit_ExpandMethod(&m) < 0 || m.failed) {
+            goto attempt_done;
+        }
+        _PyMethodJit_Verify(&m);
+        rc = _PyMethodJit_EmitMethod(&m);
+        if (rc == 0) {
+            PyInterpreterState *interp = _PyInterpreterState_GET();
+            if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
+                mj_dump_method(interp, &m);
+            }
+        }
 
-done:
-    mj_free_mat_chains(m.mat_chains);
-    _PyMethodJit_ReleaseDictCell(m.globals_cell);
-    _PyMethodJit_ReleaseDictCell(m.builtins_cell);
-    _PyJitZone_Fini(&m.zone);
+    attempt_done:
+        mj_free_mat_chains(m.mat_chains);
+        _PyMethodJit_ReleaseDictCell(m.globals_cell);
+        _PyMethodJit_ReleaseDictCell(m.builtins_cell);
+        _PyJitZone_Fini(&m.zone);
+        if (rc == 0 || !m.leaf_self_rejected || force_no_leaf) {
+            break;
+        }
+        force_no_leaf = 1;
+    }
     return rc == 0 ? _PyMJ_COMPILE_OK : _PyMJ_COMPILE_UNCOMPILABLE;
 }
 

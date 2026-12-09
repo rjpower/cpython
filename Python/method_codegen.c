@@ -1381,7 +1381,7 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
         if (m->failed) {
             return -1;
         }
-        m->blocks[ret1_bid].fast_drain_after = 1;
+        m->blocks[ret1_bid].fast_drain_after = 0;
         m->blocks[ret1_bid].fast_drain_word = ret_w;
         m->blocks[ret1_bid].term = MJ_TERM_JUMP;
         m->blocks[ret1_bid].succ[0] = ret_bid;
@@ -1389,7 +1389,7 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
 
     int32_t ret2_bid = -1;
     uint8_t direct_ret2 = 0;
-    if (has_u2) {
+    if (has_u2 && direct_ret1) {
         int32_t after_bid = (after_w < m->nwords && m->winfo[after_w].is_head &&
                              m->winfo[after_w].lowered)
             ? m->winfo[after_w].entry_block : -1;
@@ -1429,7 +1429,7 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
                 if (m->failed) {
                     return -1;
                 }
-                m->blocks[ret2_bid].fast_drain_after = 1;
+                m->blocks[ret2_bid].fast_drain_after = 0;
                 m->blocks[ret2_bid].fast_drain_word = after_w;
                 m->blocks[ret2_bid].term = MJ_TERM_JUMP;
                 m->blocks[ret2_bid].succ[0] = after_bid;
@@ -3508,6 +3508,11 @@ mj_alloc_leaf_entry(MJEmitCtx *ec, int pin_tstate, int pin_frame,
     uint32_t leaf_tpl_off = base_off;
     uint32_t frame_data_off = leaf_tpl_off + 8u * leaf_ntpl;
     int need_hdr = uses_fn || calls_other;
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    static_assert(offsetof(_PyInterpreterFrame, f_funcobj) == 16 &&
+                  offsetof(_PyInterpreterFrame, slots) == 64,
+                  "leaf fake-frame layout assumes f_funcobj at +16 and slots at +64");
+#endif
     uint32_t lslots_off = need_hdr ? (frame_data_off + 48u) : frame_data_off;
     int32_t lr13_disp = need_hdr
         ? ((int32_t)frame_data_off - (int32_t)offsetof(_PyInterpreterFrame, f_funcobj))

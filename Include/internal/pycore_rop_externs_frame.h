@@ -410,7 +410,12 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     for (PyValue *p = locals; p < consts; p++) {
         _PyRop_CloseRetiringValue(p, *p);
     }
-    Py_DECREF((PyObject *)dying->f_funcobj);
+    if (_PyFrame_HasBorrowedFunc(dying)) {
+        dying->flags &= (uint8_t)~_PyFRAME_F_BORROWED_FUNC;
+    }
+    else {
+        Py_DECREF((PyObject *)dying->f_funcobj);
+    }
     _PyThreadState_PopFrame(tstate, dying);
 }
 

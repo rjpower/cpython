@@ -31,11 +31,65 @@ _PyFrame_ClearUpper(PyValue *begin, PyValue *end)
 }
 
 
+void
+_PyFrame_PromoteBorrowedAbove(PyThreadState *tstate, _PyInterpreterFrame *target,
+                              bool walk_other_threads)
+{
+    if (target == NULL) {
+        return;
+    }
+    if (target->owner == FRAME_OWNED_BY_FRAME_OBJECT) {
+        assert(!_PyFrame_HasBorrowedFunc(target));
+        return;
+    }
+    _PyFrame_PromoteBorrowedFunc(target);
+    if (tstate == NULL) {
+        return;
+    }
+    for (_PyInterpreterFrame *f = tstate->current_frame; f != NULL; f = f->previous) {
+        if (f->owner == FRAME_OWNED_BY_THREAD) {
+            _PyFrame_PromoteBorrowedFunc(f);
+        }
+        if (f == target) {
+            return;
+        }
+    }
+    if (walk_other_threads &&
+        (target->owner == FRAME_OWNED_BY_THREAD ||
+         target->owner == FRAME_OWNED_BY_GENERATOR)) {
+        PyInterpreterState *interp = tstate->interp;
+        HEAD_LOCK(interp->runtime);
+        _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+            if (ts == tstate) {
+                continue;
+            }
+            for (_PyInterpreterFrame *f = ts->current_frame; f != NULL; f = f->previous) {
+                if (f == target) {
+                    for (_PyInterpreterFrame *g = ts->current_frame; g != NULL; g = g->previous) {
+                        if (g->owner == FRAME_OWNED_BY_THREAD) {
+                            _PyFrame_PromoteBorrowedFunc(g);
+                        }
+                        if (g == target) {
+                            break;
+                        }
+                    }
+                    HEAD_UNLOCK(interp->runtime);
+                    return;
+                }
+            }
+        }
+        HEAD_UNLOCK(interp->runtime);
+    }
+}
+
+
 int
 _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg)
 {
     Py_VISIT(frame->frame_obj);
-    Py_VISIT(frame->f_funcobj);
+    if (!_PyFrame_HasBorrowedFunc(frame)) {
+        Py_VISIT(frame->f_funcobj);
+    }
     // A thread frame borrows its code unless it owns it
     if (frame->owner != FRAME_OWNED_BY_THREAD || _PyFrame_OwnsCode(frame)) {
         Py_VISIT(frame->f_executable);
@@ -83,6 +137,7 @@ _PyFrame_SetLocalsSlow(_PyInterpreterFrame *frame, PyObject *locals)
 PyFrameObject *
 _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
 {
+    _PyFrame_PromoteBorrowedAbove(_PyThreadState_GET(), frame, false);
     PyObject *exc = PyErr_GetRaisedException();
     if (_PyFrame_MaterializeKwargs(frame) < 0) {
         Py_XDECREF(exc);
@@ -149,6 +204,7 @@ take_ownership(PyFrameObject *f, _PyInterpreterFrame *frame)
     assert(frame->owner < FRAME_OWNED_BY_INTERPRETER);
     assert(frame->owner != FRAME_OWNED_BY_FRAME_OBJECT);
     _PyInterpreterFrame *new_frame = (_PyInterpreterFrame *)f->_f_frame_data;
+    _PyFrame_PromoteBorrowedFunc(frame);
     _PyFrame_Copy(frame, new_frame);
     // The frame object counts the code; the source frame keeps what it had
     // (a thread frame borrows it unless owns_code)
@@ -280,7 +336,13 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
         Py_DECREF(f);
     }
     _PyFrame_ClearSlots(frame, extent);
-    Py_CLEAR(frame->f_funcobj);
+    if (_PyFrame_HasBorrowedFunc(frame)) {
+        frame->flags &= (uint8_t)~_PyFRAME_F_BORROWED_FUNC;
+        frame->f_funcobj = NULL;
+    }
+    else {
+        Py_CLEAR(frame->f_funcobj);
+    }
     _PyFrame_CloseParked(parked);
 }
 
@@ -288,6 +350,7 @@ void
 _PyFrame_ClearGenerator(PyGenObject *gen, int extent)
 {
     _PyInterpreterFrame *frame = &gen->gi_iframe;
+    assert(!_PyFrame_HasBorrowedFunc(frame));
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CLEARED);
     // GH-99729: a finalizer can expose the stack, so the frame is unlinked
     assert(_PyThreadState_GET()->current_frame != frame);

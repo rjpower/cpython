@@ -409,6 +409,11 @@ can_lower_generic_handler(const MJMethod *m, uint32_t w, int generic)
             return count <= _PY_ROP_PARK;
         }
         default:
+            if (generic == ROP_HANDLER_ForIter_Generic) {
+                int tgt = _PyMethodJit_StaticTarget(m->words, w);
+                return wlen == 1 && w + 1 < m->nwords &&
+                       tgt >= 0 && (uint32_t)tgt < m->nwords;
+            }
             return _PyMethodPlan_CanLowerTemplate(m, w, generic);
     }
 }
@@ -454,6 +459,16 @@ _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
             }
             return !word_is_untouched_cold_generic(m, w, handler);
         case MJ_SPECIAL_NONE:
+            if (handler == ROP_HANDLER_ForIter_Generic) {
+                if (!can_lower_generic_handler(m, w, handler)) {
+                    return 0;
+                }
+                if (m->has_profile &&
+                    word_fb_status(m, w, adaptive_counter_warmup().value_and_backoff) == 1) {
+                    return 0;
+                }
+                return 1;
+            }
             if (!_PyMethodPlan_CanLowerTemplate(m, w, handler)) {
                 return 0;
             }
@@ -669,7 +684,8 @@ can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
     if (m->can_leaf_entry && nh == ROP_HANDLER_Return_Empty) {
         return 0;
     }
-    if (_PyMethodPlan_SpecialHandler(nh) != MJ_SPECIAL_NONE) {
+    if (_PyMethodPlan_SpecialHandler(nh) != MJ_SPECIAL_NONE ||
+        nh == ROP_HANDLER_ForIter_Generic) {
         return 0;
     }
     const _PyTraceTpl *ntpl = template_of(nh);

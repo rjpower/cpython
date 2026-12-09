@@ -166,7 +166,34 @@ static inline int _PyThreadState_FrameDepth(PyThreadState *tstate) {
     return tstate->current_frame == NULL ? 0 : tstate->current_frame->depth;
 }
 
-/* Frame flags accessors (_PyFRAME_F_COLD, _PyFRAME_F_OWNS_CODE). */
+/* Frame flags accessors (_PyFRAME_F_COLD, _PyFRAME_F_OWNS_CODE,
+ * _PyFRAME_F_BORROWED_FUNC). */
+static inline bool
+_PyFrame_HasBorrowedFunc(const _PyInterpreterFrame *f)
+{
+    return (f->flags & _PyFRAME_F_BORROWED_FUNC) != 0;
+}
+
+static inline void
+_PyFrame_PromoteBorrowedFunc(_PyInterpreterFrame *f)
+{
+    if (_PyFrame_HasBorrowedFunc(f)) {
+        assert(f->owner == FRAME_OWNED_BY_THREAD);
+        assert(f->f_funcobj != NULL);
+        Py_INCREF(f->f_funcobj);
+        f->flags &= (uint8_t)~_PyFRAME_F_BORROWED_FUNC;
+    }
+}
+
+/* Promote any _PyFRAME_F_BORROWED_FUNC thread frames from the thread's top
+ * frame down through target (inclusive) so that mutating target's locals or
+ * exposing a PyFrameObject cannot leave a descendant frame with a dangling
+ * borrowed f_funcobj.  Set walk_other_threads only when HEAD_LOCK is not held
+ * (e.g. locals-proxy writes, never inside _PyFrame_MakeAndSetFrameObject). */
+extern void _PyFrame_PromoteBorrowedAbove(PyThreadState *tstate,
+                                          _PyInterpreterFrame *target,
+                                          bool walk_other_threads);
+
 static inline bool
 _PyFrame_IsCold(const _PyInterpreterFrame *f)
 {
@@ -176,6 +203,7 @@ _PyFrame_IsCold(const _PyInterpreterFrame *f)
 static inline void
 _PyFrame_SetCold(_PyInterpreterFrame *f)
 {
+    _PyFrame_PromoteBorrowedFunc(f);
     f->flags |= _PyFRAME_F_COLD;
 }
 
@@ -188,6 +216,7 @@ _PyFrame_OwnsCode(const _PyInterpreterFrame *f)
 static inline void
 _PyFrame_SetOwnsCode(_PyInterpreterFrame *f)
 {
+    _PyFrame_PromoteBorrowedFunc(f);
     f->flags |= _PyFRAME_F_OWNS_CODE | _PyFRAME_F_COLD;
 }
 

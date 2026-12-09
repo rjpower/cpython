@@ -29,6 +29,7 @@ extern "C" {
 #define _PyFRAME_F_LLTRACE        (1u << 4)
 #define _PyFRAME_F_LLTRACE_FULL   (1u << 5)
 #endif
+#define _PyFRAME_F_BORROWED_FUNC  (1u << 6)
 
 enum _frameowner {
     FRAME_OWNED_BY_THREAD = 0,

@@ -367,6 +367,9 @@ frame_write_home(PyFrameObject *f, PyValue *home, PyObject *value)
 {
     PyValue old = *home;
     bool waiting = frame_is_waiting(f->f_frame);
+    if (waiting) {
+        _PyFrame_PromoteBorrowedAbove(_PyThreadState_GET(), f->f_frame, true);
+    }
     if (waiting && PyValue_IsObject(old)
         && !_Py_IsImmortal(PyValue_AsKnownObjectBorrow(old)))
     {
@@ -422,6 +425,9 @@ framelocalsproxy_setitem(PyObject *self, PyObject *key, PyObject *value)
             }
         }
         if (cell != NULL) {
+            if (frame_is_waiting(frame->f_frame)) {
+                _PyFrame_PromoteBorrowedAbove(_PyThreadState_GET(), frame->f_frame, true);
+            }
             PyValue replacement = value == NULL ? PyValue_NULL :
                 PyValue_XDUP(PyValue_FromObjectBorrow(value));
             _PyCell_SetValue((PyCellObject *)cell, replacement);

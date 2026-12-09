@@ -2,30 +2,41 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `8bec85b9eb5`, 2026-12-08** (local tag
-`pyjit-golden-20261208-iter5-frame64-nogchead-inline-opt2`; **Iteration 5
-Complete** — Hydrogen Pass #5 cleanups, O(N) `mj_dedup_empty_exits` (−87%),
-lazy `tpl_analyze_cache` (−3 MB BSS), `PyUnicode_New` & zero-copy ASCII
-`PyUnicode_Join` (`mako` −8.9%), 64B 1-cache-line `_PyInterpreterFrame`
-(`frame_header_rw` −71%), `_Py_NO_GC_HEAD` eliminating 16B `PyGC_Head` via
-mimalloc GC heaps + inline `ob_overflow` + 1 KiB `py_gen0_cards` + P0
-`inline_instances` `gen0.count` fix (`gc_collect_main` −89%, `PyObject_GC_UnTrack`
-−76%, 2-tuple `64→48B`), unified `method_special.c` inline fast paths into
-`method_inline_vframe.c` + inline `int51`/ptr/store Dict Probe-0 + 4-tuple
-`isinstance` (`Cont/Op` −2.02 pp) + `r12`-direct `tstate->freelists` inline
-alloc (`_PyRop_TupleAlloc` −86%, `Mem/GC` −1.33 pp), loop-header `MJDomFacts` +
-write-back loop-local pinning + dominator LICM + PEA temp-tuple sinking + lazy
-`frame->instr_ptr`; **`0.689×` (−31.1% / 1.45× — broke `<0.70×`!; `mako`
-`0.579×`, `tomli_loads` `0.450×`, `django` `0.719×`, `html5lib` `0.734×`)** on
-the 8 core apps, **`0.761×` (−23.9% / 1.31×; `0.755×` vs `golden87` across
-all 16/16 apps, −16.0% vs Stage 6)** across the full 14/16-app real-world suite
-(`networkx_k_core` −7.7% / `0.944×` vs G87, `docutils` −2.8% / `1.011×`,
-`pprint` `0.737×`, `pyflate` `0.538×`), & **`0.480×` (`2.09×` faster; `0.568×`
-excl. `unpack_sequence`; `richards` `0.245×` −9.7%)** on 29 canonical kernels
-vs upstream CPython; **`lint_static.py --strict = 0`**; 4/4 local configs
-(GCC/Clang release+asserts, ~2,996 suites) 100% green; archived in
-[results/iter5_16app_eval/README.md](results/iter5_16app_eval/README.md)).
-It fast-forwards from iter4-wholefn-layout-compile-containers (`282245fc07b`, local tag
+**Selected: `pyjit/golden` at `a1598f9c803`, 2026-12-08** (local tag
+`pyjit-golden-20261208-iter6-opt3-builtins-weakref64-dict-reentry`; **Iteration 6
+Complete** — Hydrogen Pass #6 cleanups (`mj_block_term_refs`, `method_pea.c`
+extraction, Iter 5 `sqlglot`/`chaos` `nsnaps` + `deepcopy_memo` int51 Probe-1
+fixes), Opt v3 (post-`own.Close` slot forwarding, `_PyJIT_CLOSE_NODRAIN` leaf
+types, selective cold-rejoin kill, hoisted body-gate handling, de-retagged
+`ForIter` indices, hot-word-budgeted multi-return/2-arm poly inlining
+`+28.1%` sites `572→733` + borrowed read-only args), domain-split
+`method_special_{containers,calls}.c`, compact-UCS4 `GetItem.Str` (`tomli`
+`_PyRop_UnicodeAsciiChar` −38%), baked `jit_entries[0]` tail-jump + inline
+resume/`Call.Init`, table-driven `MJBuiltinIntrinsic` (`len`/`isinstance`/
+`list.append`/`pop`/`dict.get`/`str.startswith`/`endswith`), hot-only `2 MB`
+`_PyJIT_CODE_BUDGET` + `32 MB` cold cap (`ir_tail_*` 9-app `5.70%→4.21%`,
+`docutils` `236→390` codes / `sqlalchemy` `234→382` codes), out-of-line
+`MANAGED_WEAKREF` (`_Py_MIMALLOC_HEAP_GC_PRE8`, 4-attr instances **`80B→64B`**,
+L1d MPKI down on 10/13 runs `tomli −12.3%`/`django −6.2%`/`docutils −5.7%`,
+single-TLS `_PyObject_MiMalloc` −18%, leaf `_PyObject_GenericGetAttrValue`
+−35%), width-specialized dict Probe-1+ (`unicodekeys_lookup_unicode` −89%),
+inline `≤16B` ASCII `unicode_join_values_ascii_fast` (`mako` −6.0% to `0.545×`),
+and Trace-JIT `root->loop_reentry` + early-thrash gate (`hexiom` `on/off`
+`1.109×→1.051×`); **`0.686×` (−31.4% / 1.46×; `tomli_loads` `0.436×` / 2.29×,
+`mako` `0.545×` / 1.83×, `hexiom` `0.666×`)** on the 8 core apps, **`0.7505×`
+(−25.0% / 1.33×; `0.821×` Other 8, −17.1% vs Stage 6; `chameleon` −11.4% to
+`0.847×`, `sqlglot_optimize` −6.7% to `0.751×`, `docutils` `0.998×` crossing
+`<1.00×` — 13/14 base-comparable apps now beat CPython!)** across the full
+14/16-app real-world suite, & **`0.474×` (`2.11×` faster; `0.560×` / 1.79×
+excl. `unpack_sequence`; `chaos` −18.0% to `0.466×`, `deepcopy_memo` −6.0% to
+`0.604×`, `raytrace` `0.349×`)** on 29 canonical kernels vs upstream CPython;
+**`lint_static.py --strict = 0`**; 4/4 local configs (GCC/Clang release+asserts,
+2,656+ suites + `PYTHONMALLOC=debug` + `PYTHON_JIT=always`) 100% green;
+archived in [results/iter6_16app_eval/README.md](results/iter6_16app_eval/README.md)).
+It fast-forwards from iter5-frame64-nogchead-inline-opt2 (`8bec85b9eb5`, local tag
+`pyjit-golden-20261208-iter5-frame64-nogchead-inline-opt2`; archived in
+[results/iter5_16app_eval/README.md](results/iter5_16app_eval/README.md)),
+iter4-wholefn-layout-compile-containers (`282245fc07b`, local tag
 `pyjit-golden-20261207-iter4-wholefn-layout-compile-containers`), iter3-lint0-tracefix-inline2-mjopt-runtime (`8181b7b66f6`, local tag
 `pyjit-golden-20261207-iter3-lint0-tracefix-inline2-mjopt-runtime`), iter2-thp-trace-inline-gen (`737b5c82e7d`, local tag
 `pyjit-golden-20261207-iter2-thp-trace-inline-gen`), iter1-hygiene-codesize-runtime (`7ccbe7f3868`, local tag

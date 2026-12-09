@@ -1,0 +1,4061 @@
+================ tomli_loads :: tuple_dealloc (app=2.25%, 10-app mean=1.22%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (96 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000298800 <tuple_dealloc>:
+   21.92 :   298800: endbr64
+    3.19 :   298804: test   BYTE PTR [rdi+0x6],0x10
+    0.00 :   298808: jne    2988c0 <tuple_dealloc+0xc0>
+    0.00 :   29880e: lea    rdx,[rip+0x85918b]        # af19a0 <_PyRuntime+0x1b860>
+    0.00 :   298815: mov    rax,QWORD PTR [rdi+0x10]
+    1.04 :   298819: cmp    rdi,rdx
+    0.00 :   29881c: jne    298827 <tuple_dealloc+0x27>
+    0.00 :   29881e: test   rax,rax
+    0.00 :   298821: je     298980 <tuple_dealloc+0x180>
+    0.00 :   298827: push   rbp
+    0.00 :   298828: mov    rbp,rsp
+    0.00 :   29882b: sub    rsp,0x10
+    3.16 :   29882f: movzx  edx,BYTE PTR [rdi+0x5]
+    0.00 :   298833: test   dl,0x1
+    0.00 :   298836: jne    298890 <tuple_dealloc+0x90>
+    0.00 :   298838: mov    rdx,rdi
+    0.00 :   29883b: sub    rax,0x1
+    0.00 :   29883f: js     298928 <tuple_dealloc+0x128>
+    2.14 :   298845: movabs rsi,0xffff000000000003
+    0.00 :   29884f: nop
+    0.00 :   298850: mov    rdi,QWORD PTR [rdx+rax*8+0x20]
+   13.51 :   298855: test   rdi,rdi
+    0.00 :   298858: je     298868 <tuple_dealloc+0x68>
+    4.24 :   29885a: test   rdi,rsi
+    0.00 :   29885d: jne    298868 <tuple_dealloc+0x68>
+    0.00 :   29885f: sub    DWORD PTR [rdi],0x1
+    9.31 :   298862: je     298988 <tuple_dealloc+0x188>
+    5.06 :   298868: sub    rax,0x1
+    0.00 :   29886c: jae    298850 <tuple_dealloc+0x50>
+    0.00 :   29886e: mov    rcx,QWORD PTR [rdx+0x8]
+    1.05 :   298872: lea    rsi,[rip+0x80f3a7]        # aa7c20 <PyTuple_Type>
+    0.00 :   298879: cmp    rcx,rsi
+    0.00 :   29887c: je     2988a0 <tuple_dealloc+0xa0>
+    0.00 :   29887e: mov    rax,QWORD PTR [rcx+0x140]
+    0.00 :   298885: mov    rdi,rdx
+    0.00 :   298888: leave
+    0.00 :   298889: jmp    rax
+    0.00 :   29888b: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   298890: and    edx,0x2
+    0.00 :   298893: mov    BYTE PTR [rdi+0x5],dl
+    0.00 :   298896: jmp    298838 <tuple_dealloc+0x38>
+    0.00 :   298898: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   2988a0: mov    rax,QWORD PTR [rdx+0x10]
+    1.05 :   2988a4: sub    rax,0x1
+    1.05 :   2988a8: cmp    rax,0x13
+    1.05 :   2988ac: jle    29893c <tuple_dealloc+0x13c>
+    0.00 :   2988b2: lea    rcx,[rip+0x80f367]        # aa7c20 <PyTuple_Type>
+    0.00 :   2988b9: jmp    29887e <tuple_dealloc+0x7e>
+    0.00 :   2988bb: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   2988c0: lea    rax,[rip+0x80f359]        # aa7c20 <PyTuple_Type>
+    0.00 :   2988c7: cmp    QWORD PTR [rdi+0x8],rax
+    0.00 :   2988cb: je     2988d8 <tuple_dealloc+0xd8>
+    0.00 :   2988cd: jmp    QWORD PTR [rip+0x80f48d]        # aa7d60 <PyTuple_Type+0x140>
+    0.00 :   2988d3: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   2988d8: mov    rax,QWORD PTR [rdi+0x10]
+    1.04 :   2988dc: lea    rdx,[rax-0x1]
+    0.00 :   2988e0: cmp    rdx,0x13
+    1.05 :   2988e4: jg     2988cd <tuple_dealloc+0xcd>
+    0.00 :   2988e6: mov    rdx,0xffffffffffffffe0
+    0.00 :   2988ed: shl    rax,0x4
+    0.00 :   2988f1: add    rax,QWORD PTR fs:[rdx]
+    0.00 :   2988f5: mov    rdx,QWORD PTR [rax+0x32f0]
+    1.07 :   2988fc: cmp    rdx,0x7cf
+    0.00 :   298903: ja     2988cd <tuple_dealloc+0xcd>
+    0.00 :   298905: mov    rcx,QWORD PTR [rax+0x32e8]
+    0.00 :   29890c: add    rdx,0x1
+    0.00 :   298910: mov    QWORD PTR [rdi],rcx
+    0.00 :   298913: mov    QWORD PTR [rax+0x32e8],rdi
+    2.08 :   29891a: mov    QWORD PTR [rax+0x32f0],rdx
+    0.00 :   298921: ret
+    0.00 :   298922: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   298928: mov    rcx,QWORD PTR [rdi+0x8]
+    0.00 :   29892c: lea    rsi,[rip+0x80f2ed]        # aa7c20 <PyTuple_Type>
+    0.00 :   298933: cmp    rcx,rsi
+    0.00 :   298936: jne    29887e <tuple_dealloc+0x7e>
+    0.00 :   29893c: mov    rcx,0xffffffffffffffe0
+    0.00 :   298943: shl    rax,0x4
+    0.93 :   298947: add    rax,QWORD PTR fs:[rcx]
+    9.30 :   29894b: mov    rcx,QWORD PTR [rax+0x3300]
+    9.52 :   298952: cmp    rcx,0x7cf
+    0.00 :   298959: ja     2988b2 <tuple_dealloc+0xb2>
+    0.00 :   29895f: mov    rsi,QWORD PTR [rax+0x32f8]
+    0.93 :   298966: add    rcx,0x1
+    0.00 :   29896a: mov    QWORD PTR [rdx],rsi
+    0.00 :   29896d: mov    QWORD PTR [rax+0x32f8],rdx
+    6.31 :   298974: mov    QWORD PTR [rax+0x3300],rcx
+    0.00 :   29897b: leave
+    0.00 :   29897c: ret
+    0.00 :   29897d: nop    DWORD PTR [rax]
+    0.00 :   298980: ret
+    0.00 :   298981: nop    DWORD PTR [rax+0x0]
+    0.00 :   298988: mov    QWORD PTR [rbp-0x10],rdx
+    0.00 :   29898c: mov    QWORD PTR [rbp-0x8],rax
+    0.00 :   298990: call   251860 <_Py_Dealloc>
+    0.00 :   298995: mov    rdx,QWORD PTR [rbp-0x10]
+    0.00 :   298999: mov    rax,QWORD PTR [rbp-0x8]
+    0.00 :   29899d: movabs rsi,0xffff000000000003
+    0.00 :   2989a7: jmp    298868 <tuple_dealloc+0x68>
+
+================ sqlglot_optimize :: mi_heap_malloc (app=2.13%, 10-app mean=1.04%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (20 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000002755c0 <mi_heap_malloc>:
+    0.00 :   2755c0: endbr64
+    5.17 :   2755c4: cmp    rsi,0x400
+    0.00 :   2755cb: ja     275600 <mi_heap_malloc+0x40>
+    0.00 :   2755cd: lea    rax,[rsi+0x7]
+    0.00 :   2755d1: shr    rax,0x3
+    0.00 :   2755d5: mov    rax,QWORD PTR [rdi+rax*8+0x100]
+   25.13 :   2755dd: mov    rdx,QWORD PTR [rax+0x10]
+    4.89 :   2755e1: test   rdx,rdx
+    0.00 :   2755e4: je     275610 <mi_heap_malloc+0x50>
+    0.00 :   2755e6: mov    rcx,QWORD PTR [rdx]
+   64.81 :   2755e9: add    WORD PTR [rax+0x20],0x1
+    0.00 :   2755ee: mov    QWORD PTR [rax+0x10],rcx
+    0.00 :   2755f2: mov    rax,rdx
+    0.00 :   2755f5: ret
+    0.00 :   2755f6: cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   275600: xor    r8d,r8d
+    0.00 :   275603: xor    ecx,ecx
+    0.00 :   275605: xor    edx,edx
+    0.00 :   275607: jmp    2746a0 <_mi_malloc_generic>
+    0.00 :   27560c: nop    DWORD PTR [rax+0x0]
+    0.00 :   275610: xor    r8d,r8d
+    0.00 :   275613: xor    ecx,ecx
+    0.00 :   275615: jmp    2746a0 <_mi_malloc_generic>
+
+================ mako :: mi_free_ex (app=1.40%, 10-app mean=1.01%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (15 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000276a00 <mi_free_ex>:
+    0.00 :   276a00: mov    rcx,rsi
+    0.00 :   276a03: lea    rsi,[rdi-0x1]
+    0.00 :   276a07: mov    rdx,rdi
+    0.00 :   276a0a: and    rsi,0xfffffffffe000000
+    0.00 :   276a11: jle    276a70 <mi_free_ex+0x70>
+    6.68 :   276a13: mov    rax,rdi
+    0.00 :   276a16: mov    r8,QWORD PTR [rsi+0x118]
+    0.00 :   276a1d: sub    rax,rsi
+    0.00 :   276a20: shr    rax,0x10
+    0.00 :   276a24: lea    rax,[rax+rax*2]
+    6.63 :   276a28: shl    rax,0x5
+    0.00 :   276a2c: lea    rdi,[rax+0x120]
+    0.00 :   276a33: mov    eax,DWORD PTR [rsi+rax*1+0x124]
+   20.41 :   276a3a: sub    rdi,rax
+    0.00 :   276a3d: add    rdi,rsi
+    0.00 :   276a40: test   rcx,rcx
+    0.00 :   276a43: je     276a4c <mi_free_ex+0x4c>
+    0.00 :   276a45: mov    rax,QWORD PTR [rdi+0x28]
+    0.00 :   276a49: mov    QWORD PTR [rcx],rax
+    0.00 :   276a4c: cmp    r8,QWORD PTR fs:0x0
+    0.00 :   276a55: jne    276a88 <mi_free_ex+0x88>
+    0.00 :   276a57: cmp    BYTE PTR [rdi+0xe],0x0
+   47.38 :   276a5b: jne    276a90 <mi_free_ex+0x90>
+    0.00 :   276a5d: mov    rax,QWORD PTR [rdi+0x18]
+    0.00 :   276a61: mov    QWORD PTR [rdx],rax
+    0.00 :   276a64: mov    QWORD PTR [rdi+0x18],rdx
+   18.90 :   276a68: sub    WORD PTR [rdi+0x20],0x1
+    0.00 :   276a6d: je     276a80 <mi_free_ex+0x80>
+    0.00 :   276a6f: ret
+    0.00 :   276a70: test   rcx,rcx
+    0.00 :   276a73: je     276a6f <mi_free_ex+0x6f>
+    0.00 :   276a75: mov    QWORD PTR [rcx],0x0
+    0.00 :   276a7c: ret
+    0.00 :   276a7d: nop    DWORD PTR [rax]
+    0.00 :   276a80: jmp    26fe30 <_mi_page_retire>
+    0.00 :   276a85: nop    DWORD PTR [rax]
+    0.00 :   276a88: jmp    276930 <mi_free_generic_mt>
+    0.00 :   276a8d: nop    DWORD PTR [rax]
+    0.00 :   276a90: mov    rsi,rdx
+    0.00 :   276a93: jmp    270920 <mi_free_generic_local.isra.0>
+
+================ argparse_many_optionals :: mj_dom_build (app=2.12%, 10-app mean=0.67%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (5 samples, percent: local period)
+---------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000551ee0 <mj_dom_build>:
+    0.00 :   551ee0: push   rbp
+    0.00 :   551ee1: mov    rbp,rsp
+    0.00 :   551ee4: push   r15
+    0.00 :   551ee6: push   r14
+    0.00 :   551ee8: push   r13
+    0.00 :   551eea: push   r12
+    0.00 :   551eec: push   rbx
+    0.00 :   551eed: sub    rsp,0x1000
+    0.00 :   551ef4: or     QWORD PTR [rsp],0x0
+    0.00 :   551ef9: sub    rsp,0x3f8
+    0.00 :   551f00: mov    r15d,DWORD PTR [rdi+0x78]
+    0.00 :   551f04: movd   xmm1,r15d
+    0.00 :   551f09: pshufd xmm0,xmm1,0xe0
+    0.00 :   551f0e: mov    QWORD PTR [rbp-0x1388],rsi
+    0.00 :   551f15: mov    r13,rdi
+    0.00 :   551f18: lea    rdi,[rsi+0x8]
+    0.00 :   551f1c: mov    rcx,rsi
+    0.00 :   551f1f: mov    DWORD PTR [rbp-0x1390],edx
+    0.00 :   551f25: and    rdi,0xfffffffffffffff8
+    0.00 :   551f29: sub    rcx,rdi
+    0.00 :   551f2c: add    ecx,0x2e0
+    0.00 :   551f32: mov    rax,QWORD PTR fs:0x28
+    0.00 :   551f3b: mov    QWORD PTR [rbp-0x38],rax
+    0.00 :   551f3f: xor    eax,eax
+    0.00 :   551f41: shr    ecx,0x3
+    0.00 :   551f44: mov    QWORD PTR [rsi+0x2d8],0x0
+    0.00 :   551f4f: rep stos QWORD PTR [rdi],rax
+    0.00 :   551f52: movq   QWORD PTR [rsi],xmm0
+    0.00 :   551f56: cmp    r15d,0x2
+    0.00 :   551f5a: jbe    552030 <mj_dom_build+0x150>
+    0.00 :   551f60: mov    r12d,r15d
+    0.00 :   551f63: mov    rax,QWORD PTR [r13+0x70]
+    0.00 :   551f67: xor    edx,edx
+    0.00 :   551f69: mov    rcx,r12
+    0.00 :   551f6c: shl    rcx,0x7
+    0.00 :   551f70: add    rcx,rax
+    0.00 :   551f73: xchg   ax,ax
+    0.00 :   551f75: data16 cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   551f80: cmp    BYTE PTR [rax+0x8],0x1
+    0.00 :   551f84: adc    edx,0x0
+    0.00 :   551f87: sub    rax,0xffffffffffffff80
+    0.00 :   551f8b: cmp    rcx,rax
+    0.00 :   551f8e: jne    551f80 <mj_dom_build+0xa0>
+    0.00 :   551f90: cmp    edx,0x2
+    0.00 :   551f93: jbe    552030 <mj_dom_build+0x150>
+    0.00 :   551f99: cmp    r15d,0x100
+    0.00 :   551fa0: ja     552270 <mj_dom_build+0x390>
+    0.00 :   551fa6: lea    rax,[r13+0x28]
+    0.00 :   551faa: mov    rsi,r12
+    0.00 :   551fad: mov    rdi,rax
+    0.00 :   551fb0: mov    QWORD PTR [rbp-0x1398],rax
+    0.00 :   551fb7: call   675660 <_PyJitZone_Alloc>
+    0.00 :   551fbc: mov    rdi,QWORD PTR [rbp-0x1388]
+    0.00 :   551fc3: lea    rdx,[rbp-0x1370]
+    0.00 :   551fca: mov    QWORD PTR [rdi+0x8],rax
+    0.00 :   551fce: test   rax,rax
+    0.00 :   551fd1: je     5522bd <mj_dom_build+0x3dd>
+    0.00 :   551fd7: mov    rsi,rax
+    0.00 :   551fda: mov    rdi,r13
+    0.00 :   551fdd: call   551d30 <_PyMethodJit_ComputeReachability>
+    0.00 :   551fe2: mov    rax,QWORD PTR [rbp-0x1388]
+    0.00 :   551fe9: xor    ecx,ecx
+    0.00 :   551feb: mov    rsi,QWORD PTR [rax+0x8]
+    0.00 :   551fef: xor    eax,eax
+    0.00 :   551ff1: nop    DWORD PTR [rax+0x0]
+    0.00 :   551ff5: data16 cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   552000: cmp    BYTE PTR [rsi+rax*1],0x0
+    0.00 :   552004: je     552018 <mj_dom_build+0x138>
+    0.00 :   552006: mov    rdx,rax
+    0.00 :   552009: shl    rdx,0x7
+    0.00 :   55200d: add    rdx,QWORD PTR [r13+0x70]
+    0.00 :   552011: cmp    BYTE PTR [rdx+0x8],0x1
+    0.00 :   552015: adc    ecx,0x0
+    0.00 :   552018: add    rax,0x1
+    0.00 :   55201c: cmp    rax,r12
+    0.00 :   55201f: jne    552000 <mj_dom_build+0x120>
+    0.00 :   552021: cmp    ecx,0x2
+    0.00 :   552024: ja     552060 <mj_dom_build+0x180>
+    0.00 :   552026: cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   552030: xor    eax,eax
+    0.00 :   552032: mov    rdx,QWORD PTR [rbp-0x38]
+    0.00 :   552036: sub    rdx,QWORD PTR fs:0x28
+    0.00 :   55203f: jne    55416d <mj_dom_build+0x228d>
+    0.00 :   552045: add    rsp,0x13f8
+    0.00 :   55204c: pop    rbx
+    0.00 :   55204d: pop    r12
+    0.00 :   55204f: pop    r13
+    0.00 :   552051: pop    r14
+    0.00 :   552053: pop    r15
+    0.00 :   552055: pop    rbp
+    0.00 :   552056: ret
+    0.00 :   552057: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   552060: mov    r14,QWORD PTR [rbp-0x1398]
+    0.00 :   552067: mov    rsi,r12
+    0.00 :   55206a: mov    rdi,r14
+    0.00 :   55206d: call   675660 <_PyJitZone_Alloc>
+    0.00 :   552072: mov    rbx,QWORD PTR [rbp-0x1388]
+    0.00 :   552079: mov    rsi,r12
+    0.00 :   55207c: mov    rdi,r14
+    0.00 :   55207f: mov    QWORD PTR [rbx+0x10],rax
+    0.00 :   552083: call   675660 <_PyJitZone_Alloc>
+    0.00 :   552088: mov    rsi,r12
+    0.00 :   55208b: mov    rdi,r14
+    0.00 :   55208e: mov    QWORD PTR [rbx+0x18],rax
+    0.00 :   552092: call   675660 <_PyJitZone_Alloc>
+    0.00 :   552097: mov    rdi,r14
+    0.00 :   55209a: mov    QWORD PTR [rbx+0x40],rax
+    0.00 :   55209e: lea    eax,[r15+0x1]
+    0.00 :   5520a2: lea    r15,[rax*4+0x0]
+    0.00 :   5520aa: mov    rsi,r15
+    0.00 :   5520ad: call   675660 <_PyJitZone_Alloc>
+    0.00 :   5520b2: mov    rsi,r15
+    0.00 :   5520b5: mov    rdi,r14
+    0.00 :   5520b8: mov    QWORD PTR [rbx+0x58],rax
+    0.00 :   5520bc: call   675660 <_PyJitZone_Alloc>
+    0.00 :   5520c1: mov    rsi,r15
+    0.00 :   5520c4: mov    rdi,r14
+    0.00 :   5520c7: mov    QWORD PTR [rbx+0x60],rax
+    0.00 :   5520cb: call   675660 <_PyJitZone_Alloc>
+    0.00 :   5520d0: mov    r15,QWORD PTR [rbx+0x10]
+    0.00 :   5520d4: mov    QWORD PTR [rbx+0x70],rax
+    0.00 :   5520d8: test   r15,r15
+... (2497 more lines truncated)
+
+================ dulwich_log :: _PyObject_MiMalloc (app=1.92%, 10-app mean=0.66%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (20 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000275810 <_PyObject_MiMalloc>:
+    0.00 :   275810: endbr64
+    0.00 :   275814: mov    rax,0xfffffffffffffff8
+    0.00 :   27581b: push   rbp
+    4.82 :   27581c: mov    rdi,QWORD PTR fs:[rax]
+    5.35 :   275820: mov    rbp,rsp
+    0.00 :   275823: test   rdi,rdi
+    0.00 :   275826: je     e1a3d <_PyObject_MiMalloc.cold>
+    0.00 :   27582c: cmp    rsi,0x400
+    0.00 :   275833: ja     275860 <_PyObject_MiMalloc+0x50>
+    0.00 :   275835: lea    rax,[rsi+0x7]
+    0.00 :   275839: shr    rax,0x3
+    0.00 :   27583d: mov    rax,QWORD PTR [rdi+rax*8+0x100]
+   19.96 :   275845: mov    rdx,QWORD PTR [rax+0x10]
+   10.01 :   275849: test   rdx,rdx
+    0.00 :   27584c: je     275870 <_PyObject_MiMalloc+0x60>
+    5.17 :   27584e: mov    rcx,QWORD PTR [rdx]
+   44.72 :   275851: add    WORD PTR [rax+0x20],0x1
+    0.00 :   275856: mov    QWORD PTR [rax+0x10],rcx
+    0.00 :   27585a: mov    rax,rdx
+    0.00 :   27585d: pop    rbp
+    0.00 :   27585e: ret
+    0.00 :   27585f: nop
+    0.00 :   275860: xor    r8d,r8d
+    0.00 :   275863: xor    ecx,ecx
+    0.00 :   275865: xor    edx,edx
+    5.06 :   275867: pop    rbp
+    0.00 :   275868: jmp    2746a0 <_mi_malloc_generic>
+    0.00 :   27586d: nop    DWORD PTR [rax]
+    0.00 :   275870: xor    r8d,r8d
+    4.90 :   275873: xor    ecx,ecx
+    0.00 :   275875: pop    rbp
+    0.00 :   275876: jmp    2746a0 <_mi_malloc_generic>
+
+================ argparse_many_optionals :: mj_compute_tpl_liveness (app=2.74%, 10-app mean=0.63%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (7 samples, percent: local period)
+---------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000565350 <mj_compute_tpl_liveness>:
+    0.00 :   565350: push   rbp
+    0.00 :   565351: mov    rbp,rsp
+    0.00 :   565354: push   r15
+    0.00 :   565356: push   r14
+    0.00 :   565358: push   r13
+    0.00 :   56535a: push   r12
+    0.00 :   56535c: push   rbx
+    0.00 :   56535d: mov    rbx,rsi
+    0.00 :   565360: xor    esi,esi
+    0.00 :   565362: sub    rsp,0x88
+    0.00 :   565369: mov    QWORD PTR [rbp-0x68],rdi
+    0.00 :   56536d: mov    r14d,DWORD PTR [rdi+0x78]
+    0.00 :   565371: mov    rdi,rdx
+    0.00 :   565374: mov    r13,r14
+    0.00 :   565377: mov    r12,QWORD PTR fs:0x28
+    0.00 :   565380: mov    QWORD PTR [rbp-0x38],r12
+    0.00 :   565384: mov    r12,rcx
+    0.00 :   565387: mov    QWORD PTR [rbp-0x70],rdx
+    0.00 :   56538b: lea    rdx,[r14*8+0x0]
+    0.00 :   565393: call   dfb40 <memset@plt>
+    0.00 :   565398: xor    esi,esi
+    0.00 :   56539a: lea    rdx,[r14*8+0x0]
+    0.00 :   5653a2: mov    rdi,r12
+    0.00 :   5653a5: call   dfb40 <memset@plt>
+    0.00 :   5653aa: sub    r13d,0x1
+    0.00 :   5653ae: js     565647 <mj_compute_tpl_liveness+0x2f7>
+    0.00 :   5653b4: movsxd rdx,r13d
+    0.00 :   5653b7: mov    r9,QWORD PTR [rbp-0x70]
+    0.00 :   5653bb: mov    r13d,r13d
+    0.00 :   5653be: mov    DWORD PTR [rbp-0x78],0x20
+    0.00 :   5653c5: lea    rax,[rdx*8+0x0]
+    0.00 :   5653cd: mov    QWORD PTR [rbp-0xb0],rdx
+    0.00 :   5653d4: lea    rdi,[r9+rax*1]
+    0.00 :   5653d8: add    rax,r12
+    0.00 :   5653db: mov    QWORD PTR [rbp-0x98],rax
+    0.00 :   5653e2: lea    rax,[rbx+rdx*1]
+    0.00 :   5653e6: mov    QWORD PTR [rbp-0xa8],rax
+    0.00 :   5653ed: lea    rax,[rbx+rdx*1-0x1]
+    0.00 :   5653f2: mov    QWORD PTR [rbp-0xa0],rdi
+    0.00 :   5653f9: sub    rax,r13
+    0.00 :   5653fc: mov    r13d,0x1
+    0.00 :   565402: mov    r8,rax
+    0.00 :   565405: data16 cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   565410: mov    r15,QWORD PTR [rbp-0xb0]
+    0.00 :   565417: lea    rax,[rbp-0x54]
+    0.00 :   56541b: mov    rbx,QWORD PTR [rbp-0xa8]
+    0.00 :   565422: xor    r10d,r10d
+    0.00 :   565425: mov    QWORD PTR [rbp-0x90],rax
+    0.00 :   56542c: mov    r14,QWORD PTR [rbp-0x98]
+    0.00 :   565433: mov    r12,QWORD PTR [rbp-0xa0]
+    0.00 :   56543a: shl    r15,0x7
+    0.00 :   56543e: jmp    565459 <mj_compute_tpl_liveness+0x109>
+    0.00 :   565440: sub    rbx,0x1
+    0.00 :   565444: sub    r12,0x8
+    0.00 :   565448: sub    r14,0x8
+    0.00 :   56544c: add    r15,0xffffffffffffff80
+    0.00 :   565450: cmp    rbx,r8
+    0.00 :   565453: je     565638 <mj_compute_tpl_liveness+0x2e8>
+    0.00 :   565459: cmp    BYTE PTR [rbx],0x0
+    0.00 :   56545c: je     565440 <mj_compute_tpl_liveness+0xf0>
+    0.00 :   56545e: mov    rax,QWORD PTR [rbp-0x68]
+    0.00 :   565462: mov    rdi,QWORD PTR [rax+0x70]
+    0.00 :   565466: add    rdi,r15
+    0.00 :   565469: mov    eax,DWORD PTR [rdi+0x3c]
+    0.00 :   56546c: cmp    eax,0x3
+    0.00 :   56546f: je     565670 <mj_compute_tpl_liveness+0x320>
+    0.00 :   565475: cmp    eax,0x7
+    0.00 :   565478: je     565580 <mj_compute_tpl_liveness+0x230>
+    0.00 :   56547e: cmp    eax,0x8
+    0.00 :   565481: jne    5655c0 <mj_compute_tpl_liveness+0x270>
+    0.00 :   565487: mov    rdx,QWORD PTR [rdi+0x50]
+    0.00 :   56548b: movzx  eax,WORD PTR [rdx+0x1e]
+    0.00 :   56548f: test   ax,ax
+    0.00 :   565492: je     565753 <mj_compute_tpl_liveness+0x403>
+    0.00 :   565498: movzx  ecx,WORD PTR [rdx+0x1c]
+    0.00 :   56549c: xor    edx,edx
+    0.00 :   56549e: add    eax,ecx
+    0.00 :   5654a0: mov    rsi,r13
+    0.00 :   5654a3: shl    rsi,cl
+    0.00 :   5654a6: or     rsi,rdx
+    0.00 :   5654a9: cmp    cx,0x3f
+    0.00 :   5654ad: cmovbe rdx,rsi
+    0.00 :   5654b1: add    ecx,0x1
+    0.00 :   5654b4: cmp    cx,ax
+   12.20 :   5654b7: jne    5654a0 <mj_compute_tpl_liveness+0x150>
+    0.00 :   5654b9: mov    rax,QWORD PTR [rdi+0x18]
+    0.00 :   5654bd: mov    QWORD PTR [r14],rdx
+    0.00 :   5654c0: mov    ecx,DWORD PTR [rax+0x10]
+    0.00 :   5654c3: sub    ecx,0x1
+    0.00 :   5654c6: js     56555e <mj_compute_tpl_liveness+0x20e>
+    0.00 :   5654cc: movsxd rsi,ecx
+    0.00 :   5654cf: mov    r11,QWORD PTR [rax+0x8]
+    0.00 :   5654d3: mov    ecx,ecx
+    0.00 :   5654d5: lea    rsi,[rsi+rsi*2]
+    0.00 :   5654d9: lea    rcx,[rcx+rcx*2]
+    0.00 :   5654dd: shl    rsi,0x3
+    0.00 :   5654e1: shl    rcx,0x3
+    0.00 :   5654e5: lea    rax,[r11+rsi*1]
+    0.00 :   5654e9: lea    rsi,[r11+rsi*1-0x18]
+    0.00 :   5654ee: sub    rsi,rcx
+    0.00 :   5654f1: jmp    56551a <mj_compute_tpl_liveness+0x1ca>
+    0.00 :   5654f3: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   5654f8: cmp    cx,0x28
+    0.00 :   5654fc: jne    565511 <mj_compute_tpl_liveness+0x1c1>
+    0.00 :   5654fe: mov    rcx,QWORD PTR [rax+0x10]
+    0.00 :   565502: mov    r11,rdx
+    0.00 :   565505: bts    r11,rcx
+    0.00 :   565509: cmp    rcx,0x3f
+    0.00 :   56550d: cmovbe rdx,r11
+    0.00 :   565511: sub    rax,0x18
+    0.00 :   565515: cmp    rax,rsi
+    0.00 :   565518: je     56555e <mj_compute_tpl_liveness+0x20e>
+    0.00 :   56551a: movzx  ecx,WORD PTR [rax+0x6]
+   46.57 :   56551e: cmp    cx,0xffff
+   10.56 :   565522: je     565534 <mj_compute_tpl_liveness+0x1e4>
+    0.00 :   565524: mov    r11,QWORD PTR [rdi+0x20]
+    0.00 :   565528: movsxd rcx,DWORD PTR [r11+rcx*4]
+    0.00 :   56552c: test   ecx,ecx
+    0.00 :   56552e: js     565534 <mj_compute_tpl_liveness+0x1e4>
+    0.00 :   565530: or     rdx,QWORD PTR [r9+rcx*8]
+    0.00 :   565534: movzx  ecx,WORD PTR [rax]
+    0.00 :   565537: cmp    cx,0x29
+... (146 more lines truncated)
+
+================ sympy_expand :: _Py_dict_lookup (app=1.40%, 10-app mean=0.62%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (61 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      000000000021a8c0 <_Py_dict_lookup>:
+    1.74 :   21a8c0: endbr64
+    0.00 :   21a8c4: mov    r10,rdx
+    0.00 :   21a8c7: mov    rdx,QWORD PTR [rdi+0x20]
+    6.52 :   21a8cb: mov    r9,rcx
+    0.00 :   21a8ce: movzx  r11d,BYTE PTR [rdx+0xa]
+   23.22 :   21a8d3: test   r11d,r11d
+    0.00 :   21a8d6: je     21a920 <_Py_dict_lookup+0x60>
+    0.00 :   21a8d8: movabs rcx,0xfffffffffffc
+    0.00 :   21a8e2: lea    rax,[rsi-0x3]
+    0.00 :   21a8e6: cmp    rcx,rax
+    0.00 :   21a8e9: jb     21a920 <_Py_dict_lookup+0x60>
+    0.00 :   21a8eb: test   sil,0x2
+    1.73 :   21a8ef: jne    21a920 <_Py_dict_lookup+0x60>
+    0.00 :   21a8f1: push   rbp
+    0.00 :   21a8f2: mov    rax,rsi
+    0.00 :   21a8f5: and    rax,0xfffffffffffffffe
+    1.38 :   21a8f9: mov    rcx,rax
+    0.00 :   21a8fc: mov    rbp,rsp
+    0.00 :   21a8ff: push   rbx
+    1.73 :   21a900: mov    rbx,rax
+    0.00 :   21a903: lea    rax,[rip+0x892c56]        # aad560 <PyUnicode_Type>
+    0.00 :   21a90a: cmp    QWORD PTR [rcx+0x8],rax
+    0.00 :   21a90e: je     21a930 <_Py_dict_lookup+0x70>
+    0.00 :   21a910: mov    rbx,QWORD PTR [rbp-0x8]
+    3.46 :   21a914: mov    rcx,r9
+    0.00 :   21a917: mov    rdx,r10
+    0.00 :   21a91a: leave
+    0.00 :   21a91b: jmp    e6e10 <dict_lookup_general>
+    0.00 :   21a920: mov    rcx,r9
+    0.00 :   21a923: mov    rdx,r10
+    0.00 :   21a926: jmp    e6e10 <dict_lookup_general>
+    0.00 :   21a92b: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   21a930: movzx  ecx,BYTE PTR [rdx+0x8]
+    1.19 :   21a934: mov    esi,0x1
+    3.46 :   21a939: shl    rsi,cl
+    0.00 :   21a93c: sub    rsi,0x1
+    1.45 :   21a940: and    rsi,r10
+    0.00 :   21a943: cmp    ecx,0x7
+    0.00 :   21a946: jg     21a9a2 <_Py_dict_lookup+0xe2>
+    0.00 :   21a948: movsx  r8,BYTE PTR [rdx+rsi*1+0x20]
+   12.11 :   21a94e: cmp    r8,0xffffffffffffffff
+    3.47 :   21a952: je     21a9d3 <_Py_dict_lookup+0x113>
+    0.00 :   21a954: test   r8,r8
+    1.73 :   21a957: js     21a979 <_Py_dict_lookup+0xb9>
+    0.00 :   21a959: movzx  ecx,BYTE PTR [rdx+0x9]
+    1.44 :   21a95d: mov    eax,0x1
+    0.00 :   21a962: shl    rax,cl
+    0.00 :   21a965: mov    rcx,r8
+    0.00 :   21a968: shl    rcx,0x4
+    0.00 :   21a96c: add    rax,rcx
+    0.00 :   21a96f: lea    rax,[rdx+rax*1+0x20]
+    2.56 :   21a974: cmp    QWORD PTR [rax],rbx
+   15.27 :   21a977: je     21a98c <_Py_dict_lookup+0xcc>
+    0.00 :   21a979: mov    rcx,rsi
+    3.17 :   21a97c: mov    rsi,rbx
+    0.00 :   21a97f: mov    rbx,QWORD PTR [rbp-0x8]
+    0.00 :   21a983: mov    rdx,r10
+    0.00 :   21a986: leave
+    0.00 :   21a987: jmp    e6bb0 <dict_lookup_unicode_miss>
+    0.00 :   21a98c: cmp    r11d,0x2
+    0.00 :   21a990: je     21a9bb <_Py_dict_lookup+0xfb>
+    0.00 :   21a992: mov    rax,QWORD PTR [rax+0x8]
+    0.00 :   21a996: mov    QWORD PTR [r9],rax
+    0.00 :   21a999: mov    rbx,QWORD PTR [rbp-0x8]
+    0.00 :   21a99d: mov    rax,r8
+    0.00 :   21a9a0: leave
+    1.72 :   21a9a1: ret
+    0.00 :   21a9a2: cmp    ecx,0xf
+    1.74 :   21a9a5: jg     21a9af <_Py_dict_lookup+0xef>
+    0.00 :   21a9a7: movsx  r8,WORD PTR [rdx+rsi*2+0x20]
+    5.20 :   21a9ad: jmp    21a94e <_Py_dict_lookup+0x8e>
+    0.00 :   21a9af: cmp    ecx,0x1f
+    0.00 :   21a9b2: jle    21a9c9 <_Py_dict_lookup+0x109>
+    0.00 :   21a9b4: mov    r8,QWORD PTR [rdx+rsi*8+0x20]
+    0.00 :   21a9b9: jmp    21a94e <_Py_dict_lookup+0x8e>
+    0.00 :   21a9bb: mov    rax,QWORD PTR [rdi+0x28]
+    0.00 :   21a9bf: mov    rax,QWORD PTR [rax+r8*8+0x8]
+    0.00 :   21a9c4: mov    QWORD PTR [r9],rax
+    0.00 :   21a9c7: jmp    21a999 <_Py_dict_lookup+0xd9>
+    0.00 :   21a9c9: movsxd r8,DWORD PTR [rdx+rsi*4+0x20]
+    1.07 :   21a9ce: jmp    21a94e <_Py_dict_lookup+0x8e>
+    0.00 :   21a9d3: xor    eax,eax
+    2.92 :   21a9d5: mov    QWORD PTR [r9],rax
+    1.73 :   21a9d8: jmp    21a999 <_Py_dict_lookup+0xd9>
+
+================ docutils :: _PyObject_GenericGetAttrValue (app=1.79%, 10-app mean=0.62%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (188 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000254250 <_PyObject_GenericGetAttrValue>:
+    0.00 :   254250: endbr64
+    0.54 :   254254: mov    rax,rdi
+    0.54 :   254257: shr    rax,0x30
+    0.54 :   25425b: jne    25432c <_PyObject_GenericGetAttrValue+0xdc>
+    1.08 :   254261: mov    rdx,rdi
+    0.00 :   254264: and    rdx,0xfffffffffffffffe
+    0.00 :   254268: je     25432c <_PyObject_GenericGetAttrValue+0xdc>
+    0.54 :   25426e: mov    rcx,QWORD PTR [rdx+0x8]
+    2.12 :   254272: mov    r9d,DWORD PTR [rcx+0x180]
+    6.93 :   254279: test   r9d,r9d
+    0.00 :   25427c: je     25432c <_PyObject_GenericGetAttrValue+0xdc>
+    2.14 :   254282: mov    rax,0xffffffffffffffe0
+    0.54 :   254289: mov    rax,QWORD PTR fs:[rax]
+    1.06 :   25428d: mov    r10,QWORD PTR [rax+0x1f6c0]
+    1.60 :   254294: test   r10,r10
+    0.00 :   254297: je     25432c <_PyObject_GenericGetAttrValue+0xdc>
+    0.00 :   25429d: mov    r8,rsi
+    0.00 :   2542a0: mov    eax,r9d
+    0.00 :   2542a3: shr    r8,0x4
+    0.00 :   2542a7: xor    r8,rax
+    0.00 :   2542aa: shl    rax,0x14
+    0.00 :   2542ae: xor    r8,rax
+    0.00 :   2542b1: movabs rax,0x9e3779b97f4a7c15
+    0.53 :   2542bb: imul   r8,rax
+    1.07 :   2542bf: shr    r8,0x35
+    1.54 :   2542c3: shl    r8,0x6
+    4.77 :   2542c7: add    r8,r10
+    0.00 :   2542ca: cmp    r9d,DWORD PTR [r8]
+   38.23 :   2542cd: jne    254320 <_PyObject_GenericGetAttrValue+0xd0>
+    0.00 :   2542cf: cmp    rsi,QWORD PTR [r8+0x8]
+    2.66 :   2542d3: jne    254320 <_PyObject_GenericGetAttrValue+0xd0>
+    0.00 :   2542d5: movzx  eax,BYTE PTR [r8+0x6]
+    0.53 :   2542da: cmp    al,0x5
+    0.53 :   2542dc: jne    254368 <_PyObject_GenericGetAttrValue+0x118>
+    0.00 :   2542e2: movzx  eax,WORD PTR [r8+0x4]
+    0.00 :   2542e7: add    rax,rdx
+    0.00 :   2542ea: cmp    BYTE PTR [rax+0x3],0x0
+    4.83 :   2542ee: je     254349 <_PyObject_GenericGetAttrValue+0xf9>
+    0.53 :   2542f0: movzx  r9d,BYTE PTR [r8+0x7]
+    0.00 :   2542f5: cmp    r9b,BYTE PTR [rax]
+    0.00 :   2542f8: jae    254340 <_PyObject_GenericGetAttrValue+0xf0>
+    0.00 :   2542fa: mov    rax,QWORD PTR [rax+r9*8+0x8]
+    0.54 :   2542ff: test   rax,rax
+    0.00 :   254302: je     254340 <_PyObject_GenericGetAttrValue+0xf0>
+    0.00 :   254304: movabs rdx,0xffff000000000003
+    0.00 :   25430e: test   rax,rdx
+    0.54 :   254311: jne    254338 <_PyObject_GenericGetAttrValue+0xe8>
+    0.00 :   254313: add    DWORD PTR [rax],0x1
+   12.33 :   254316: ret
+    0.00 :   254317: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   254320: cmp    r9d,DWORD PTR [r8+0x20]
+    3.69 :   254324: jne    25432c <_PyObject_GenericGetAttrValue+0xdc>
+    0.00 :   254326: cmp    QWORD PTR [r8+0x28],rsi
+    1.61 :   25432a: je     254350 <_PyObject_GenericGetAttrValue+0x100>
+    0.00 :   25432c: jmp    253dc0 <generic_getattr_value_l1miss>
+    0.00 :   254331: nop    DWORD PTR [rax+0x0]
+    0.00 :   254338: ret
+    0.00 :   254339: nop    DWORD PTR [rax+0x0]
+    0.00 :   254340: mov    rax,QWORD PTR [r8+0x10]
+    0.00 :   254344: test   rax,rax
+    0.00 :   254347: jne    254304 <_PyObject_GenericGetAttrValue+0xb4>
+    1.07 :   254349: jmp    253950 <generic_getattr_value_nonfast_entry>
+    0.00 :   25434e: xchg   ax,ax
+    0.00 :   254350: mov    rax,r8
+    0.00 :   254353: add    rax,0x20
+    0.00 :   254357: je     25432c <_PyObject_GenericGetAttrValue+0xdc>
+    0.00 :   254359: add    r8,0x20
+    0.00 :   25435d: jmp    2542d5 <_PyObject_GenericGetAttrValue+0x85>
+    0.00 :   254362: nop    WORD PTR [rax+rax*1+0x0]
+    1.57 :   254368: cmp    al,0x7
+    2.14 :   25436a: je     254340 <_PyObject_GenericGetAttrValue+0xf0>
+    0.00 :   25436c: cmp    al,0x6
+    0.00 :   25436e: jne    254349 <_PyObject_GenericGetAttrValue+0xf9>
+    0.00 :   254370: movzx  r9d,WORD PTR [r8+0x4]
+    1.07 :   254375: mov    rax,QWORD PTR [r8+0x10]
+    0.00 :   254379: cmp    BYTE PTR [rdx+r9*1+0x3],0x0
+    1.58 :   25437f: je     254349 <_PyObject_GenericGetAttrValue+0xf9>
+    0.49 :   254381: test   rax,rax
+    0.53 :   254384: jne    254304 <_PyObject_GenericGetAttrValue+0xb4>
+    0.00 :   25438a: jmp    254349 <_PyObject_GenericGetAttrValue+0xf9>
+
+================ sympy_expand :: _PyEval_VectorValue (app=1.31%, 10-app mean=0.58%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (55 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000003be5d0 <_PyEval_VectorValue>:
+    1.86 :   3be5d0: endbr64
+    1.46 :   3be5d4: push   rbp
+    1.86 :   3be5d5: mov    r9,rcx
+    0.00 :   3be5d8: mov    r11,rsi
+    0.00 :   3be5db: xor    r10d,r10d
+    0.00 :   3be5de: mov    rbp,rsp
+    0.00 :   3be5e1: push   r14
+    0.00 :   3be5e3: push   rbx
+    0.00 :   3be5e4: mov    rbx,rdi
+    0.00 :   3be5e7: sub    rsp,0x30
+    0.00 :   3be5eb: mov    rcx,QWORD PTR [rsi+0x30]
+    0.00 :   3be5ef: test   BYTE PTR [rcx+0x30],0x1
+   12.97 :   3be5f3: jne    3be609 <_PyEval_VectorValue+0x39>
+    0.00 :   3be5f5: mov    r10,QWORD PTR [rsi+0x10]
+    0.00 :   3be5f9: mov    eax,DWORD PTR [r10]
+    0.00 :   3be5fc: cmp    eax,0xbfffffff
+    0.00 :   3be601: ja     3be609 <_PyEval_VectorValue+0x39>
+    0.00 :   3be603: add    eax,0x1
+    0.00 :   3be606: mov    DWORD PTR [r10],eax
+    0.00 :   3be609: btr    r9,0x3f
+    0.00 :   3be60e: test   r8,r8
+    0.00 :   3be611: je     3be6d8 <_PyEval_VectorValue+0x108>
+    0.00 :   3be617: sub    rsp,0x8
+    0.00 :   3be61b: mov    rcx,rdx
+    0.00 :   3be61e: mov    rsi,r11
+    0.00 :   3be621: mov    rdx,r10
+    0.00 :   3be624: push   r8
+    0.00 :   3be626: mov    rdi,rbx
+    0.00 :   3be629: xor    r8d,r8d
+    0.00 :   3be62c: call   3be210 <_PyEval_vector_bind>
+    0.00 :   3be631: pop    rcx
+    0.00 :   3be632: pop    rsi
+    0.00 :   3be633: test   rdx,rdx
+    0.00 :   3be636: jne    3be9b0 <_PyEval_VectorValue+0x3e0>
+    0.00 :   3be63c: mov    rcx,rax
+    0.00 :   3be63f: test   rax,rax
+    0.00 :   3be642: je     3be6c8 <_PyEval_VectorValue+0xf8>
+    0.00 :   3be648: mov    rax,QWORD PTR [rbx+0x10]
+    0.00 :   3be64c: mov    rax,QWORD PTR [rax+0x2868]
+    1.86 :   3be653: test   rax,rax
+    0.00 :   3be656: je     3be9f8 <_PyEval_VectorValue+0x428>
+    0.00 :   3be65c: mov    r8,QWORD PTR [rbx+0x400]
+    0.00 :   3be663: xor    edx,edx
+    0.00 :   3be665: mov    rsi,rcx
+    0.00 :   3be668: mov    rdi,rbx
+    0.00 :   3be66b: mov    QWORD PTR [rbp-0x18],r8
+    0.00 :   3be66f: call   rax
+    0.00 :   3be671: mov    r8,QWORD PTR [rbp-0x18]
+    0.00 :   3be675: cmp    r8,QWORD PTR [rbx+0x400]
+    0.00 :   3be67c: je     3be691 <_PyEval_VectorValue+0xc1>
+    0.00 :   3be67e: mov    rsi,r8
+    0.00 :   3be681: mov    rdi,rbx
+    0.00 :   3be684: mov    QWORD PTR [rbp-0x18],rax
+    0.00 :   3be688: call   3a7c70 <_PyBorrowScope_Release>
+    0.00 :   3be68d: mov    rax,QWORD PTR [rbp-0x18]
+    0.00 :   3be691: test   rax,rax
+    0.00 :   3be694: je     3be9a0 <_PyEval_VectorValue+0x3d0>
+    0.00 :   3be69a: mov    rdx,QWORD PTR [rax+0x8]
+    0.00 :   3be69e: lea    rcx,[rip+0x6d8bfb]        # a972a0 <PyLong_Type>
+    0.00 :   3be6a5: cmp    rdx,rcx
+    0.00 :   3be6a8: je     3bea10 <_PyEval_VectorValue+0x440>
+    0.00 :   3be6ae: lea    rcx,[rip+0x6d412b]        # a927e0 <PyFloat_Type>
+    0.00 :   3be6b5: cmp    rdx,rcx
+    0.00 :   3be6b8: je     3bea10 <_PyEval_VectorValue+0x440>
+    0.00 :   3be6be: movsxd rdx,DWORD PTR [rax]
+    0.00 :   3be6c1: shr    rdx,0x3f
+    0.00 :   3be6c5: or     rax,rdx
+    5.56 :   3be6c8: lea    rsp,[rbp-0x10]
+    0.00 :   3be6cc: pop    rbx
+    5.55 :   3be6cd: pop    r14
+    0.00 :   3be6cf: pop    rbp
+    0.00 :   3be6d0: ret
+    0.00 :   3be6d1: nop    DWORD PTR [rax+0x0]
+    0.00 :   3be6d8: movsxd rax,DWORD PTR [rcx+0x34]
+    0.00 :   3be6dc: cmp    rax,r9
+    0.00 :   3be6df: jne    3be617 <_PyEval_VectorValue+0x47>
+    1.85 :   3be6e5: mov    r14d,DWORD PTR [rcx+0x3c]
+    0.00 :   3be6e9: test   r14d,r14d
+    0.00 :   3be6ec: jne    3be617 <_PyEval_VectorValue+0x47>
+    0.00 :   3be6f2: test   WORD PTR [rcx+0x30],0x2ac
+    0.00 :   3be6f8: jne    3be617 <_PyEval_VectorValue+0x47>
+    0.00 :   3be6fe: mov    rdi,rcx
+    0.00 :   3be701: mov    QWORD PTR [rbp-0x38],rdx
+    0.00 :   3be705: mov    QWORD PTR [rbp-0x30],r11
+    0.00 :   3be709: mov    QWORD PTR [rbp-0x28],r9
+    0.00 :   3be70d: mov    QWORD PTR [rbp-0x20],r10
+    0.00 :   3be711: mov    QWORD PTR [rbp-0x18],rcx
+    0.00 :   3be715: call   59bbb0 <_PyCode_GetExec>
+    0.00 :   3be71a: mov    rcx,QWORD PTR [rbp-0x18]
+    0.00 :   3be71e: mov    r10,QWORD PTR [rbp-0x20]
+    0.00 :   3be722: test   rax,rax
+    3.68 :   3be725: mov    r9,QWORD PTR [rbp-0x28]
+    0.00 :   3be729: mov    r11,QWORD PTR [rbp-0x30]
+    1.86 :   3be72d: mov    r8,rax
+    0.00 :   3be730: mov    rdx,QWORD PTR [rbp-0x38]
+    0.00 :   3be734: je     3beb61 <_PyEval_VectorValue+0x591>
+    0.00 :   3be73a: movsxd rdi,DWORD PTR [rcx+0x4c]
+    1.85 :   3be73e: mov    rax,QWORD PTR [rbx+0x110]
+    0.00 :   3be745: mov    rcx,QWORD PTR [rbx+0x108]
+    1.85 :   3be74c: lea    r14,[rdi*8+0x0]
+    0.00 :   3be754: mov    rsi,rdi
+    0.00 :   3be757: sub    rax,rcx
+    0.00 :   3be75a: cmp    r14,rax
+    0.00 :   3be75d: jae    3bea79 <_PyEval_VectorValue+0x4a9>
+    3.71 :   3be763: movzx  edi,WORD PTR [r8+0x3c]
+   10.27 :   3be768: sub    esi,0x8
+    0.00 :   3be76b: mov    eax,r9d
+    0.00 :   3be76e: cmp    r9d,edi
+    0.00 :   3be771: jne    3be78a <_PyEval_VectorValue+0x1ba>
+    0.00 :   3be773: movzx  edi,WORD PTR [r8+0x3e]
+    0.00 :   3be778: add    edi,0x1
+    0.00 :   3be77b: and    edi,0xfffffffe
+    0.00 :   3be77e: add    edi,r9d
+    0.00 :   3be781: cmp    WORD PTR [r8+0x3e],0x0
+    0.00 :   3be787: cmovne eax,edi
+    0.00 :   3be78a: movsxd rdi,esi
+    0.00 :   3be78d: sub    esi,eax
+    1.85 :   3be78f: lea    rdi,[rcx+rdi*8+0x40]
+    1.25 :   3be794: mov    QWORD PTR [rbx+0x108],rdi
+    0.00 :   3be79b: test   esi,esi
+    1.84 :   3be79d: jle    3be7d0 <_PyEval_VectorValue+0x200>
+    0.00 :   3be79f: cdqe
+... (307 more lines truncated)
+
+================ argparse_many_optionals :: _PyIR_Assemble (app=1.82%, 10-app mean=0.58%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (5 samples, percent: local period)
+---------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      000000000038bc90 <_PyIR_Assemble>:
+    0.00 :   38bc90: endbr64
+    0.00 :   38bc94: push   rbp
+    0.00 :   38bc95: mov    ecx,0x10
+    0.00 :   38bc9a: mov    rbp,rsp
+    0.00 :   38bc9d: push   r15
+    0.00 :   38bc9f: push   r14
+    0.00 :   38bca1: push   r13
+    0.00 :   38bca3: push   r12
+    0.00 :   38bca5: push   rbx
+    0.00 :   38bca6: mov    rbx,rdi
+    0.00 :   38bca9: lea    rdi,[rbp-0x130]
+    0.00 :   38bcb0: sub    rsp,0x218
+    0.00 :   38bcb7: mov    QWORD PTR [rbp-0x188],rsi
+    0.00 :   38bcbe: mov    QWORD PTR [rbp-0x1c0],rdx
+    0.00 :   38bcc5: mov    rax,QWORD PTR fs:0x28
+    0.00 :   38bcce: mov    QWORD PTR [rbp-0x38],rax
+    0.00 :   38bcd2: xor    eax,eax
+    0.00 :   38bcd4: mov    QWORD PTR [rbp-0x1a8],rdi
+    0.00 :   38bcdb: rep stos QWORD PTR [rdi],rax
+    0.00 :   38bcde: mov    rdi,rsi
+    0.00 :   38bce1: mov    rsi,QWORD PTR [rbx+0x18]
+    0.00 :   38bce5: call   5cb430 <_PyRegCfg_AssignConstSlots>
+    0.00 :   38bcea: mov    DWORD PTR [rbp-0x1ac],eax
+    0.00 :   38bcf0: test   eax,eax
+    0.00 :   38bcf2: je     38bdc0 <_PyIR_Assemble+0x130>
+    0.00 :   38bcf8: mov    QWORD PTR [rbp-0x150],0x0
+    0.00 :   38bd03: xor    ecx,ecx
+    0.00 :   38bd05: xor    r8d,r8d
+    0.00 :   38bd08: xor    r10d,r10d
+    0.00 :   38bd0b: mov    QWORD PTR [rbp-0x148],0x0
+    0.00 :   38bd16: mov    QWORD PTR [rbp-0x158],0x0
+    0.00 :   38bd21: mov    QWORD PTR [rbp-0x1a0],0x0
+    0.00 :   38bd2c: mov    rdi,QWORD PTR [rbp-0x1a0]
+    0.00 :   38bd33: mov    QWORD PTR [rbp-0x170],r10
+    0.00 :   38bd3a: mov    QWORD PTR [rbp-0x168],r8
+    0.00 :   38bd41: mov    QWORD PTR [rbp-0x160],rcx
+    0.00 :   38bd48: call   27bc40 <PyMem_Free>
+    0.00 :   38bd4d: mov    rdi,QWORD PTR [rbp-0x158]
+    0.00 :   38bd54: call   27bc40 <PyMem_Free>
+    0.00 :   38bd59: mov    rdi,QWORD PTR [rbp-0x170]
+    0.00 :   38bd60: call   27bc40 <PyMem_Free>
+    0.00 :   38bd65: mov    rdi,QWORD PTR [rbp-0x148]
+    0.00 :   38bd6c: call   27bc40 <PyMem_Free>
+    0.00 :   38bd71: mov    rdi,QWORD PTR [rbp-0x150]
+    0.00 :   38bd78: call   27bc40 <PyMem_Free>
+    0.00 :   38bd7d: mov    rdi,QWORD PTR [rbp-0x168]
+    0.00 :   38bd84: call   27bc40 <PyMem_Free>
+    0.00 :   38bd89: mov    rdi,QWORD PTR [rbp-0x160]
+    0.00 :   38bd90: call   27bc40 <PyMem_Free>
+    0.00 :   38bd95: mov    rax,QWORD PTR [rbp-0x38]
+    0.00 :   38bd99: sub    rax,QWORD PTR fs:0x28
+    0.00 :   38bda2: jne    390a43 <_PyIR_Assemble+0x4db3>
+    0.00 :   38bda8: mov    eax,DWORD PTR [rbp-0x1ac]
+    0.00 :   38bdae: add    rsp,0x218
+    0.00 :   38bdb5: pop    rbx
+    0.00 :   38bdb6: pop    r12
+    0.00 :   38bdb8: pop    r13
+    0.00 :   38bdba: pop    r14
+    0.00 :   38bdbc: pop    r15
+    0.00 :   38bdbe: pop    rbp
+    0.00 :   38bdbf: ret
+    0.00 :   38bdc0: mov    rcx,QWORD PTR [rbp-0x188]
+    0.00 :   38bdc7: mov    edx,0x1
+    0.00 :   38bdcc: mov    eax,DWORD PTR [rcx+0x50]
+    0.00 :   38bdcf: mov    edi,DWORD PTR [rcx]
+    0.00 :   38bdd1: test   eax,eax
+    0.00 :   38bdd3: mov    DWORD PTR [rbp-0x1d0],edi
+    0.00 :   38bdd9: cmovle eax,edx
+    0.00 :   38bddc: add    eax,edi
+    0.00 :   38bdde: mov    DWORD PTR [rbp-0x1d8],eax
+    0.00 :   38bde4: cmp    eax,0xfff
+    0.00 :   38bde9: jg     390d3b <_PyIR_Assemble+0x50ab>
+    0.00 :   38bdef: mov    eax,DWORD PTR [rbx+0x30]
+    0.00 :   38bdf2: mov    ebx,DWORD PTR [rcx+0x20]
+    0.00 :   38bdf5: mov    DWORD PTR [rbp-0x158],eax
+    0.00 :   38bdfb: test   ebx,ebx
+    0.00 :   38bdfd: jle    38c4f4 <_PyIR_Assemble+0x864>
+    0.00 :   38be03: mov    rcx,QWORD PTR [rcx+0x18]
+    0.00 :   38be07: mov    r10d,0x78
+    0.00 :   38be0d: mov    edi,0x1
+    0.00 :   38be12: mov    rsi,rcx
+    0.00 :   38be15: sub    r10,rcx
+    0.00 :   38be18: jmp    38be2f <_PyIR_Assemble+0x19f>
+    0.00 :   38be1a: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   38be20: cmp    ebx,edi
+    0.00 :   38be22: jle    38c1d6 <_PyIR_Assemble+0x546>
+    0.00 :   38be28: add    rsi,0x78
+    0.00 :   38be2c: add    edi,0x1
+    0.00 :   38be2f: mov    r9d,DWORD PTR [rsi]
+    0.00 :   38be32: cmp    r9d,0x4af
+    0.00 :   38be39: je     38bed0 <_PyIR_Assemble+0x240>
+    0.00 :   38be3f: cmp    r9d,0x507
+    0.00 :   38be46: je     38bed0 <_PyIR_Assemble+0x240>
+    0.00 :   38be4c: cmp    r9d,0x456
+    0.00 :   38be53: je     38bfef <_PyIR_Assemble+0x35f>
+    0.00 :   38be59: cmp    r9d,0x20
+    0.00 :   38be5d: je     38be68 <_PyIR_Assemble+0x1d8>
+    0.00 :   38be5f: cmp    r9d,0x503
+    0.00 :   38be66: jne    38be20 <_PyIR_Assemble+0x190>
+    0.00 :   38be68: mov    r11d,DWORD PTR [rsi+0x38]
+    0.00 :   38be6c: test   r11b,0x40
+    0.00 :   38be70: jne    38be20 <_PyIR_Assemble+0x190>
+    0.00 :   38be72: cmp    ebx,edi
+    0.00 :   38be74: jle    38bea8 <_PyIR_Assemble+0x218>
+    0.00 :   38be76: lea    rdx,[r10+rsi*1]
+    0.00 :   38be7a: mov    r8d,edi
+    0.00 :   38be7d: nop    DWORD PTR [rax]
+    0.00 :   38be80: mov    eax,DWORD PTR [rcx+rdx*1]
+    0.00 :   38be83: cmp    eax,0xffffffff
+    0.00 :   38be86: je     38be9b <_PyIR_Assemble+0x20b>
+    0.00 :   38be88: cmp    eax,0x19
+    0.00 :   38be8b: je     38be9b <_PyIR_Assemble+0x20b>
+    0.00 :   38be8d: sub    eax,0x4fb
+    0.00 :   38be92: cmp    eax,0x1
+    0.00 :   38be95: ja     38c127 <_PyIR_Assemble+0x497>
+    0.00 :   38be9b: add    r8d,0x1
+    0.00 :   38be9f: add    rdx,0x78
+    0.00 :   38bea3: cmp    r8d,ebx
+    0.00 :   38bea6: jl     38be80 <_PyIR_Assemble+0x1f0>
+    0.00 :   38bea8: cmp    r9d,0x20
+    0.00 :   38beac: jne    38be20 <_PyIR_Assemble+0x190>
+    0.00 :   38beb2: mov    rdi,QWORD PTR [rbp-0x188]
+... (4577 more lines truncated)
+
+================ argparse_many_optionals :: _PyGC_VisitDecref (app=1.70%, 10-app mean=0.56%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (5 samples, percent: local period)
+---------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000004b8e90 <_PyGC_VisitDecref>:
+    0.00 :   4b8e90: endbr64
+    0.00 :   4b8e94: test   BYTE PTR [rdi+0x5],0x4
+  100.00 :   4b8e98: je     4b8ea8 <_PyGC_VisitDecref+0x18>
+    0.00 :   4b8e9a: movzx  eax,BYTE PTR [rdi+0x4]
+    0.00 :   4b8e9e: cmp    al,0xff
+    0.00 :   4b8ea0: je     4b8eb0 <_PyGC_VisitDecref+0x20>
+    0.00 :   4b8ea2: sub    eax,0x1
+    0.00 :   4b8ea5: mov    BYTE PTR [rdi+0x4],al
+    0.00 :   4b8ea8: xor    eax,eax
+    0.00 :   4b8eaa: ret
+    0.00 :   4b8eab: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   4b8eb0: mov    rax,rsi
+    0.00 :   4b8eb3: push   rbp
+    0.00 :   4b8eb4: mov    rsi,rdi
+    0.00 :   4b8eb7: mov    rax,QWORD PTR [rax+0x8]
+    0.00 :   4b8ebb: mov    rax,QWORD PTR [rax]
+    0.00 :   4b8ebe: mov    rbp,rsp
+    0.00 :   4b8ec1: mov    rdi,rax
+    0.00 :   4b8ec4: call   QWORD PTR [rax+0x18]
+    0.00 :   4b8ec7: sub    QWORD PTR [rax+0x18],0x1
+    0.00 :   4b8ecc: xor    eax,eax
+    0.00 :   4b8ece: pop    rbp
+    0.00 :   4b8ecf: ret
+
+================ sympy_expand :: _PyType_LookupValueAndVersion (app=1.31%, 10-app mean=0.56%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (55 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000002b2b20 <_PyType_LookupValueAndVersion>:
+    1.85 :   2b2b20: endbr64
+    0.00 :   2b2b24: push   rbp
+    0.00 :   2b2b25: mov    r8,rdx
+    0.00 :   2b2b28: mov    rbp,rsp
+    0.00 :   2b2b2b: sub    rsp,0x20
+    0.00 :   2b2b2f: mov    edx,DWORD PTR [rdi+0x180]
+    3.23 :   2b2b35: test   edx,edx
+    0.00 :   2b2b37: jne    2b2b60 <_PyType_LookupValueAndVersion+0x40>
+    0.00 :   2b2b39: mov    QWORD PTR [r8],0x0
+    0.00 :   2b2b40: xor    ecx,ecx
+    0.00 :   2b2b42: lea    rax,[rip+0x7faa17]        # aad560 <PyUnicode_Type>
+    0.00 :   2b2b49: cmp    QWORD PTR [rsi+0x8],rax
+    0.00 :   2b2b4d: je     2b2c10 <_PyType_LookupValueAndVersion+0xf0>
+    0.00 :   2b2b53: leave
+    0.00 :   2b2b54: mov    rdx,r8
+    0.00 :   2b2b57: jmp    2b28b0 <type_lookup_value_uncached.constprop.0>
+    0.00 :   2b2b5c: nop    DWORD PTR [rax+0x0]
+    0.00 :   2b2b60: mov    rax,0xffffffffffffffe0
+    1.81 :   2b2b67: mov    rax,QWORD PTR fs:[rax]
+    5.55 :   2b2b6b: mov    rcx,QWORD PTR [rax+0x1f6c0]
+    0.00 :   2b2b72: test   rcx,rcx
+    0.00 :   2b2b75: je     2b2be0 <_PyType_LookupValueAndVersion+0xc0>
+    0.00 :   2b2b77: mov    rax,rsi
+    0.00 :   2b2b7a: mov    r9d,edx
+    0.00 :   2b2b7d: shr    rax,0x4
+    0.00 :   2b2b81: xor    rax,r9
+    0.00 :   2b2b84: shl    r9,0x14
+    0.00 :   2b2b88: xor    rax,r9
+    0.00 :   2b2b8b: movabs r9,0x9e3779b97f4a7c15
+    0.00 :   2b2b95: imul   rax,r9
+    1.78 :   2b2b99: shr    rax,0x35
+    0.00 :   2b2b9d: shl    rax,0x6
+    1.28 :   2b2ba1: add    rax,rcx
+    0.00 :   2b2ba4: cmp    edx,DWORD PTR [rax]
+   38.31 :   2b2ba6: jne    2b2bd0 <_PyType_LookupValueAndVersion+0xb0>
+    0.00 :   2b2ba8: cmp    rsi,QWORD PTR [rax+0x8]
+    1.85 :   2b2bac: jne    2b2bd0 <_PyType_LookupValueAndVersion+0xb0>
+    0.00 :   2b2bae: mov    rax,QWORD PTR [rax+0x10]
+    1.85 :   2b2bb2: test   rax,rax
+    0.00 :   2b2bb5: je     2b2bc9 <_PyType_LookupValueAndVersion+0xa9>
+    0.00 :   2b2bb7: movabs rcx,0xffff000000000003
+    0.00 :   2b2bc1: test   rax,rcx
+    0.00 :   2b2bc4: jne    2b2bc9 <_PyType_LookupValueAndVersion+0xa9>
+    0.00 :   2b2bc6: add    DWORD PTR [rax],0x1
+   40.64 :   2b2bc9: mov    QWORD PTR [r8],rax
+    0.00 :   2b2bcc: mov    eax,edx
+    0.00 :   2b2bce: leave
+    0.00 :   2b2bcf: ret
+    0.00 :   2b2bd0: cmp    edx,DWORD PTR [rax+0x20]
+    0.00 :   2b2bd3: jne    2b2be0 <_PyType_LookupValueAndVersion+0xc0>
+    0.00 :   2b2bd5: cmp    QWORD PTR [rax+0x28],rsi
+    1.84 :   2b2bd9: je     2b2c28 <_PyType_LookupValueAndVersion+0x108>
+    0.00 :   2b2bdb: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   2b2be0: mov    QWORD PTR [rbp-0x18],r8
+    0.00 :   2b2be4: mov    QWORD PTR [rbp-0x10],rsi
+    0.00 :   2b2be8: mov    QWORD PTR [rbp-0x8],rdi
+    0.00 :   2b2bec: call   6ac130 <_PyTypeCache_LookupSlow>
+    0.00 :   2b2bf1: mov    rdi,QWORD PTR [rbp-0x8]
+    0.00 :   2b2bf5: mov    rsi,QWORD PTR [rbp-0x10]
+    0.00 :   2b2bf9: mov    rcx,rax
+    0.00 :   2b2bfc: mov    r8,QWORD PTR [rbp-0x18]
+    0.00 :   2b2c00: mov    rax,rdx
+    0.00 :   2b2c03: test   ecx,ecx
+    0.00 :   2b2c05: mov    edx,ecx
+    0.00 :   2b2c07: je     2b2b39 <_PyType_LookupValueAndVersion+0x19>
+    0.00 :   2b2c0d: jmp    2b2bb2 <_PyType_LookupValueAndVersion+0x92>
+    0.00 :   2b2c0f: nop
+    0.00 :   2b2c10: xor    ecx,ecx
+    0.00 :   2b2c12: test   BYTE PTR [rsi+0x7],0x3
+    0.00 :   2b2c16: mov    rdx,r8
+    0.00 :   2b2c19: leave
+    0.00 :   2b2c1a: setne  cl
+    0.00 :   2b2c1d: jmp    2b28b0 <type_lookup_value_uncached.constprop.0>
+    0.00 :   2b2c22: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   2b2c28: mov    rcx,rax
+    0.00 :   2b2c2b: add    rcx,0x20
+    0.00 :   2b2c2f: je     2b2be0 <_PyType_LookupValueAndVersion+0xc0>
+    0.00 :   2b2c31: add    rax,0x20
+    0.00 :   2b2c35: jmp    2b2bae <_PyType_LookupValueAndVersion+0x8e>
+
+================ mako :: unicode_join_values_ascii_fast (app=3.87%, 10-app mean=0.55%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (41 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000002f12e0 <unicode_join_values_ascii_fast>:
+    0.00 :   2f12e0: mov    r11,rcx
+    0.00 :   2f12e3: test   rdx,rdx
+    0.00 :   2f12e6: je     2f14e0 <unicode_join_values_ascii_fast+0x200>
+    0.00 :   2f12ec: mov    r9,rsi
+    0.00 :   2f12ef: mov    r8,rdx
+    0.00 :   2f12f2: cmp    rdx,0x1
+    0.00 :   2f12f6: je     2f1498 <unicode_join_values_ascii_fast+0x1b8>
+    0.00 :   2f12fc: push   rbp
+    0.00 :   2f12fd: mov    rbp,rsp
+    0.00 :   2f1300: push   r15
+    0.00 :   2f1302: push   r14
+    0.00 :   2f1304: push   rbx
+    0.00 :   2f1305: sub    rsp,0x38
+    0.00 :   2f1309: test   rdi,rdi
+    0.00 :   2f130c: je     2f14f0 <unicode_join_values_ascii_fast+0x210>
+    0.00 :   2f1312: lea    rax,[rip+0x7bc247]        # aad560 <PyUnicode_Type>
+    0.00 :   2f1319: cmp    QWORD PTR [rdi+0x8],rax
+    0.00 :   2f131d: jne    2f14d0 <unicode_join_values_ascii_fast+0x1f0>
+    0.00 :   2f1323: movzx  eax,WORD PTR [rdi+0x6]
+    0.00 :   2f1327: not    eax
+    0.00 :   2f1329: test   ah,0x60
+    0.00 :   2f132c: jne    2f14d0 <unicode_join_values_ascii_fast+0x1f0>
+    0.00 :   2f1332: mov    rcx,QWORD PTR [rdi+0x10]
+    0.00 :   2f1336: lea    r14,[rdi+0x20]
+    0.00 :   2f133a: test   rdx,rdx
+    0.00 :   2f133d: jle    2f162c <unicode_join_values_ascii_fast+0x34c>
+    0.00 :   2f1343: movabs r10,0xfffffffffffc
+    0.00 :   2f134d: xor    esi,esi
+    0.00 :   2f134f: xor    edi,edi
+    0.00 :   2f1351: mov    rax,QWORD PTR [r9+rsi*8]
+    4.97 :   2f1355: lea    rdx,[rax-0x3]
+    0.00 :   2f1359: cmp    r10,rdx
+    4.96 :   2f135c: jb     2f14d0 <unicode_join_values_ascii_fast+0x1f0>
+    0.00 :   2f1362: test   al,0x2
+    0.00 :   2f1364: jne    2f14d0 <unicode_join_values_ascii_fast+0x1f0>
+    0.00 :   2f136a: and    rax,0xfffffffffffffffe
+    2.41 :   2f136e: lea    rdx,[rip+0x7bc1eb]        # aad560 <PyUnicode_Type>
+    0.00 :   2f1375: cmp    QWORD PTR [rax+0x8],rdx
+    7.24 :   2f1379: jne    2f14d0 <unicode_join_values_ascii_fast+0x1f0>
+    0.00 :   2f137f: movzx  edx,WORD PTR [rax+0x6]
+    0.00 :   2f1383: not    edx
+    0.00 :   2f1385: and    dh,0x60
+    0.00 :   2f1388: jne    2f14d0 <unicode_join_values_ascii_fast+0x1f0>
+   16.92 :   2f138e: movabs rbx,0x7fffffffffffffff
+    0.00 :   2f1398: mov    rax,QWORD PTR [rax+0x10]
+    2.41 :   2f139c: sub    rbx,rdi
+    0.00 :   2f139f: cmp    rbx,rax
+    2.55 :   2f13a2: jl     2f14d0 <unicode_join_values_ascii_fast+0x1f0>
+    0.00 :   2f13a8: add    rsi,0x1
+    0.00 :   2f13ac: add    rdi,rax
+    2.55 :   2f13af: cmp    r8,rsi
+    0.00 :   2f13b2: jg     2f1351 <unicode_join_values_ascii_fast+0x71>
+    0.00 :   2f13b4: movabs rax,0x7fffffffffffffff
+    0.00 :   2f13be: sub    rax,rdi
+    0.00 :   2f13c1: test   rcx,rcx
+    0.00 :   2f13c4: jne    2f1644 <unicode_join_values_ascii_fast+0x364>
+    0.00 :   2f13ca: lea    r10,[rip+0x7f3937]        # ae4d08 <_PyRuntime+0xebc8>
+    0.00 :   2f13d1: test   rdi,rdi
+    0.00 :   2f13d4: je     2f1619 <unicode_join_values_ascii_fast+0x339>
+    0.00 :   2f13da: mov    esi,0x7f
+    0.00 :   2f13df: mov    QWORD PTR [rbp-0x28],r11
+    0.00 :   2f13e3: mov    QWORD PTR [rbp-0x30],rcx
+    0.00 :   2f13e7: mov    QWORD PTR [rbp-0x38],r9
+    0.00 :   2f13eb: mov    QWORD PTR [rbp-0x40],r8
+    0.00 :   2f13ef: call   2f0f60 <PyUnicode_New.part.0>
+    0.00 :   2f13f4: mov    r11,QWORD PTR [rbp-0x28]
+    0.00 :   2f13f8: mov    rcx,QWORD PTR [rbp-0x30]
+    0.00 :   2f13fc: test   rax,rax
+    0.00 :   2f13ff: mov    r9,QWORD PTR [rbp-0x38]
+    0.00 :   2f1403: mov    r8,QWORD PTR [rbp-0x40]
+    0.00 :   2f1407: mov    r10,rax
+    0.00 :   2f140a: je     2f1699 <unicode_join_values_ascii_fast+0x3b9>
+    0.00 :   2f1410: lea    rdi,[rax+0x20]
+    0.00 :   2f1414: test   rcx,rcx
+    0.00 :   2f1417: jne    2f1522 <unicode_join_values_ascii_fast+0x242>
+    0.00 :   2f141d: lea    rcx,[r9+r8*8]
+    0.00 :   2f1421: test   r8,r8
+    0.00 :   2f1424: jg     2f145c <unicode_join_values_ascii_fast+0x17c>
+    0.00 :   2f1426: jmp    2f1619 <unicode_join_values_ascii_fast+0x339>
+    0.00 :   2f142b: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   2f1430: cmp    rdx,0x3
+    0.00 :   2f1434: jg     2f16a1 <unicode_join_values_ascii_fast+0x3c1>
+    0.00 :   2f143a: cmp    rdx,0x1
+    0.00 :   2f143e: jg     2f16b3 <unicode_join_values_ascii_fast+0x3d3>
+    0.00 :   2f1444: jne    2f144c <unicode_join_values_ascii_fast+0x16c>
+    0.00 :   2f1446: movzx  eax,BYTE PTR [rax+0x20]
+    0.00 :   2f144a: mov    BYTE PTR [rdi],al
+    0.00 :   2f144c: add    rdi,rdx
+    0.00 :   2f144f: add    r9,0x8
+    0.00 :   2f1453: cmp    rcx,r9
+    0.00 :   2f1456: je     2f1619 <unicode_join_values_ascii_fast+0x339>
+    0.00 :   2f145c: mov    rax,QWORD PTR [r9]
+    2.41 :   2f145f: and    rax,0xfffffffffffffffe
+    0.00 :   2f1463: mov    rdx,QWORD PTR [rax+0x10]
+   12.08 :   2f1467: test   rdx,rdx
+    0.00 :   2f146a: je     2f144f <unicode_join_values_ascii_fast+0x16f>
+    0.00 :   2f146c: lea    rsi,[rax+0x20]
+    0.00 :   2f1470: cmp    rdx,0x10
+    0.00 :   2f1474: jg     2f16df <unicode_join_values_ascii_fast+0x3ff>
+    0.00 :   2f147a: cmp    rdx,0x7
+   14.44 :   2f147e: jle    2f1430 <unicode_join_values_ascii_fast+0x150>
+    0.00 :   2f1480: mov    rsi,QWORD PTR [rax+0x20]
+    2.55 :   2f1484: mov    QWORD PTR [rdi],rsi
+    0.00 :   2f1487: mov    rax,QWORD PTR [rax+rdx*1+0x18]
+    2.54 :   2f148c: mov    QWORD PTR [rdi+rdx*1-0x8],rax
+    2.41 :   2f1491: jmp    2f144c <unicode_join_values_ascii_fast+0x16c>
+    0.00 :   2f1493: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   2f1498: movabs rcx,0xfffffffffffc
+    0.00 :   2f14a2: mov    r10,QWORD PTR [rsi]
+    0.00 :   2f14a5: xor    eax,eax
+    0.00 :   2f14a7: lea    rdx,[r10-0x3]
+    0.00 :   2f14ab: cmp    rcx,rdx
+    0.00 :   2f14ae: jb     2f14c7 <unicode_join_values_ascii_fast+0x1e7>
+    0.00 :   2f14b0: test   r10b,0x2
+    0.00 :   2f14b4: jne    2f14c7 <unicode_join_values_ascii_fast+0x1e7>
+    0.00 :   2f14b6: and    r10,0xfffffffffffffffe
+    0.00 :   2f14ba: lea    rdx,[rip+0x7bc09f]        # aad560 <PyUnicode_Type>
+    0.00 :   2f14c1: cmp    QWORD PTR [r10+0x8],rdx
+    0.00 :   2f14c5: je     2f1510 <unicode_join_values_ascii_fast+0x230>
+    0.00 :   2f14c7: ret
+    0.00 :   2f14c8: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   2f14d0: add    rsp,0x38
+... (423 more lines truncated)
+
+================ mako :: PyUnicode_New.part.0 (app=2.52%, 10-app mean=0.53%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (27 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000002f0f60 <PyUnicode_New.part.0>:
+    0.00 :   2f0f60: push   rbp
+    0.00 :   2f0f61: movq   xmm0,rdi
+    0.00 :   2f0f66: mov    rbp,rsp
+    0.00 :   2f0f69: push   r14
+    7.36 :   2f0f6b: push   rbx
+    3.93 :   2f0f6c: mov    rbx,rdi
+    0.00 :   2f0f6f: sub    rsp,0x40
+    0.00 :   2f0f73: movhps xmm0,QWORD PTR [rip+0x4f3a2e]        # 7e49a8 <_Py_isspace__doc__+0x2a8>
+    6.92 :   2f0f7a: cmp    esi,0x7f
+    0.00 :   2f0f7d: ja     2f1008 <PyUnicode_New.part.0+0xa8>
+    0.00 :   2f0f83: lea    rax,[rdi-0x1]
+    0.00 :   2f0f87: cmp    rax,0x1e
+    0.00 :   2f0f8b: ja     2f1110 <PyUnicode_New.part.0+0x1b0>
+    0.00 :   2f0f91: mov    rax,0xffffffffffffffe0
+    0.00 :   2f0f98: mov    rdx,QWORD PTR fs:[rax]
+    0.00 :   2f0f9c: cmp    rdi,0xf
+    0.00 :   2f0fa0: jle    2f11b0 <PyUnicode_New.part.0+0x250>
+    0.00 :   2f0fa6: add    rdx,0x35a8
+    0.00 :   2f0fad: mov    ecx,0x6480
+    0.00 :   2f0fb2: mov    edi,0x40
+    0.00 :   2f0fb7: mov    rax,QWORD PTR [rdx]
+   29.56 :   2f0fba: test   rax,rax
+    0.00 :   2f0fbd: je     2f1140 <PyUnicode_New.part.0+0x1e0>
+    0.00 :   2f0fc3: mov    rsi,QWORD PTR [rax]
+    0.00 :   2f0fc6: sub    QWORD PTR [rdx+0x8],0x1
+    0.00 :   2f0fcb: mov    QWORD PTR [rdx],rsi
+    0.00 :   2f0fce: lea    rdx,[rip+0x7bc58b]        # aad560 <PyUnicode_Type>
+    0.00 :   2f0fd5: cmp    QWORD PTR [rip+0x7e7bcb],0x0        # ad8ba8 <_PyRuntime+0x2a68>
+    0.00 :   2f0fdd: mov    QWORD PTR [rax],0x1
+    0.00 :   2f0fe4: mov    QWORD PTR [rax+0x8],rdx
+   11.08 :   2f0fe8: jne    2f1290 <PyUnicode_New.part.0+0x330>
+    0.00 :   2f0fee: mov    WORD PTR [rax+0x6],cx
+    0.00 :   2f0ff2: movups XMMWORD PTR [rax+0x10],xmm0
+    0.00 :   2f0ff6: mov    BYTE PTR [rax+rbx*1+0x20],0x0
+    3.70 :   2f0ffb: add    rsp,0x40
+    0.00 :   2f0fff: pop    rbx
+    0.00 :   2f1000: pop    r14
+    0.00 :   2f1002: pop    rbp
+    0.00 :   2f1003: ret
+    0.00 :   2f1004: nop    DWORD PTR [rax+0x0]
+    0.00 :   2f1008: cmp    esi,0xff
+    0.00 :   2f100e: ja     2f10c8 <PyUnicode_New.part.0+0x168>
+    0.00 :   2f1014: mov    ecx,0x2400
+    0.00 :   2f1019: mov    r14d,0x400
+    0.00 :   2f101f: mov    edx,0x30
+    0.00 :   2f1024: xor    esi,esi
+    0.00 :   2f1026: movabs rax,0x7fffffffffffffce
+    0.00 :   2f1030: mov    r9d,0x1
+    0.00 :   2f1036: mov    r8d,0x1
+    0.00 :   2f103c: test   rbx,rbx
+    0.00 :   2f103f: js     2f1220 <PyUnicode_New.part.0+0x2c0>
+    0.00 :   2f1045: cmp    rbx,rax
+    0.00 :   2f1048: jg     2f115d <PyUnicode_New.part.0+0x1fd>
+    0.00 :   2f104e: lea    rdi,[rbx+0x1]
+    0.00 :   2f1052: mov    DWORD PTR [rbp-0x50],ecx
+    0.00 :   2f1055: imul   rdi,r9
+    0.00 :   2f1059: mov    DWORD PTR [rbp-0x30],r8d
+    0.00 :   2f105d: mov    DWORD PTR [rbp-0x20],esi
+    0.00 :   2f1060: movaps XMMWORD PTR [rbp-0x40],xmm0
+    0.00 :   2f1064: add    rdi,rdx
+    0.00 :   2f1067: call   27c160 <PyObject_Malloc>
+    0.00 :   2f106c: mov    esi,DWORD PTR [rbp-0x20]
+    0.00 :   2f106f: mov    r8d,DWORD PTR [rbp-0x30]
+    0.00 :   2f1073: test   rax,rax
+    0.00 :   2f1076: movdqa xmm0,XMMWORD PTR [rbp-0x40]
+    0.00 :   2f107b: mov    ecx,DWORD PTR [rbp-0x50]
+    0.00 :   2f107e: je     2f115d <PyUnicode_New.part.0+0x1fd>
+    0.00 :   2f1084: lea    rdx,[rip+0x7bc4d5]        # aad560 <PyUnicode_Type>
+    0.00 :   2f108b: cmp    QWORD PTR [rip+0x7e7b15],0x0        # ad8ba8 <_PyRuntime+0x2a68>
+    0.00 :   2f1093: mov    QWORD PTR [rax],0x1
+    0.00 :   2f109a: mov    QWORD PTR [rax+0x8],rdx
+    0.00 :   2f109e: jne    2f1250 <PyUnicode_New.part.0+0x2f0>
+    0.00 :   2f10a4: test   esi,esi
+    0.00 :   2f10a6: je     2f1170 <PyUnicode_New.part.0+0x210>
+    0.00 :   2f10ac: mov    WORD PTR [rax+0x6],cx
+    0.00 :   2f10b0: movups XMMWORD PTR [rax+0x10],xmm0
+    0.00 :   2f10b4: mov    BYTE PTR [rax+rbx*1+0x20],0x0
+    0.00 :   2f10b9: add    rsp,0x40
+    0.00 :   2f10bd: pop    rbx
+    0.00 :   2f10be: pop    r14
+    0.00 :   2f10c0: pop    rbp
+    0.00 :   2f10c1: ret
+    0.00 :   2f10c2: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   2f10c8: cmp    esi,0xffff
+    0.00 :   2f10ce: jbe    2f11d0 <PyUnicode_New.part.0+0x270>
+    0.00 :   2f10d4: cmp    esi,0x10ffff
+    0.00 :   2f10da: ja     2f12b8 <PyUnicode_New.part.0+0x358>
+    0.00 :   2f10e0: mov    ecx,0x3000
+    0.00 :   2f10e5: mov    r14d,0x1000
+    0.00 :   2f10eb: mov    edx,0x30
+    0.00 :   2f10f0: xor    esi,esi
+    0.00 :   2f10f2: movabs rax,0x1ffffffffffffff2
+    0.00 :   2f10fc: mov    r9d,0x4
+    0.00 :   2f1102: mov    r8d,0x4
+    0.00 :   2f1108: jmp    2f103c <PyUnicode_New.part.0+0xdc>
+    0.00 :   2f110d: nop    DWORD PTR [rax]
+    0.00 :   2f1110: mov    ecx,0x6400
+    0.00 :   2f1115: mov    r14d,0x4400
+    0.00 :   2f111b: mov    edx,0x20
+    0.00 :   2f1120: movabs rax,0x7fffffffffffffde
+    0.00 :   2f112a: mov    r9d,0x1
+    0.00 :   2f1130: mov    esi,0x1
+    0.00 :   2f1135: mov    r8d,0x1
+    0.00 :   2f113b: jmp    2f103c <PyUnicode_New.part.0+0xdc>
+    3.69 :   2f1140: mov    DWORD PTR [rbp-0x30],ecx
+    3.90 :   2f1143: movaps XMMWORD PTR [rbp-0x20],xmm0
+    0.00 :   2f1147: call   27c160 <PyObject_Malloc>
+    0.00 :   2f114c: movdqa xmm0,XMMWORD PTR [rbp-0x20]
+    0.00 :   2f1151: mov    ecx,DWORD PTR [rbp-0x30]
+    0.00 :   2f1154: test   rax,rax
+   15.23 :   2f1157: jne    2f0fce <PyUnicode_New.part.0+0x6e>
+    0.00 :   2f115d: add    rsp,0x40
+    0.00 :   2f1161: pop    rbx
+    0.00 :   2f1162: pop    r14
+    0.00 :   2f1164: pop    rbp
+    0.00 :   2f1165: jmp    4a2830 <PyErr_NoMemory>
+    0.00 :   2f116a: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   2f1170: mov    WORD PTR [rax+0x6],cx
+    0.00 :   2f1174: lea    rdx,[rax+0x30]
+    0.00 :   2f1178: movups XMMWORD PTR [rax+0x10],xmm0
+    0.00 :   2f117c: cmp    r8d,0x1
+    0.00 :   2f1180: je     2f1200 <PyUnicode_New.part.0+0x2a0>
+... (67 more lines truncated)
+
+================ docutils :: list_dealloc (app=0.95%, 10-app mean=0.51%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (101 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000001e8890 <list_dealloc>:
+    4.00 :   1e8890: endbr64
+   11.02 :   1e8894: push   rbp
+    1.00 :   1e8895: mov    rbp,rsp
+    0.00 :   1e8898: push   rbx
+    0.99 :   1e8899: mov    rbx,rdi
+    0.00 :   1e889c: sub    rsp,0x18
+    0.00 :   1e88a0: movzx  eax,BYTE PTR [rdi+0x5]
+    1.00 :   1e88a4: test   al,0x1
+    2.01 :   1e88a6: je     1e88ae <list_dealloc+0x1e>
+    0.99 :   1e88a8: and    eax,0x2
+    0.00 :   1e88ab: mov    BYTE PTR [rdi+0x5],al
+    0.00 :   1e88ae: mov    rdx,QWORD PTR [rbx+0x18]
+    0.98 :   1e88b2: test   rdx,rdx
+    1.01 :   1e88b5: je     1e89b0 <list_dealloc+0x120>
+    0.00 :   1e88bb: mov    rax,QWORD PTR [rbx+0x10]
+    0.00 :   1e88bf: sub    rax,0x1
+    0.00 :   1e88c3: js     1e88ed <list_dealloc+0x5d>
+    0.99 :   1e88c5: movabs rsi,0xffff000000000003
+    0.00 :   1e88cf: nop
+    1.01 :   1e88d0: mov    rdi,QWORD PTR [rdx+rax*8]
+   11.89 :   1e88d4: test   rdi,rdi
+    0.00 :   1e88d7: je     1e88e7 <list_dealloc+0x57>
+    0.00 :   1e88d9: test   rdi,rsi
+    0.00 :   1e88dc: jne    1e88e7 <list_dealloc+0x57>
+    1.00 :   1e88de: sub    DWORD PTR [rdi],0x1
+   34.46 :   1e88e1: je     1e89c0 <list_dealloc+0x130>
+    3.96 :   1e88e7: sub    rax,0x1
+    5.85 :   1e88eb: jae    1e88d0 <list_dealloc+0x40>
+    1.01 :   1e88ed: mov    QWORD PTR [rbx+0x18],0x0
+    2.76 :   1e88f5: test   BYTE PTR [rbx+0x7],0x1
+    0.00 :   1e88f9: jne    1e8920 <list_dealloc+0x90>
+    0.00 :   1e88fb: mov    rdi,rdx
+    0.00 :   1e88fe: call   27bc40 <PyMem_Free>
+    0.00 :   1e8903: lea    rax,[rip+0x8adfd6]        # a968e0 <PyList_Type>
+    0.00 :   1e890a: cmp    QWORD PTR [rbx+0x8],rax
+    0.00 :   1e890e: je     1e8970 <list_dealloc+0xe0>
+    0.00 :   1e8910: mov    rdi,rbx
+    0.00 :   1e8913: mov    rbx,QWORD PTR [rbp-0x8]
+    0.00 :   1e8917: leave
+    0.00 :   1e8918: jmp    4bd970 <PyObject_GC_Del>
+    0.00 :   1e891d: nop    DWORD PTR [rax]
+    0.00 :   1e8920: lea    rax,[rbx+0x28]
+    0.00 :   1e8924: cmp    rdx,rax
+    0.00 :   1e8927: je     1e8931 <list_dealloc+0xa1>
+    0.00 :   1e8929: mov    rdi,rdx
+    0.00 :   1e892c: call   27bc40 <PyMem_Free>
+    1.00 :   1e8931: mov    rax,0xffffffffffffffe0
+    2.02 :   1e8938: mov    rax,QWORD PTR fs:[rax]
+    3.02 :   1e893c: mov    rdx,QWORD PTR [rax+0x3450]
+    6.00 :   1e8943: cmp    rdx,0x4f
+    0.00 :   1e8947: ja     1e8910 <list_dealloc+0x80>
+    0.00 :   1e8949: mov    rcx,QWORD PTR [rax+0x3448]
+    1.00 :   1e8950: add    rdx,0x1
+    0.00 :   1e8954: mov    QWORD PTR [rbx],rcx
+    0.00 :   1e8957: mov    QWORD PTR [rax+0x3448],rbx
+    1.01 :   1e895e: mov    QWORD PTR [rax+0x3450],rdx
+    0.00 :   1e8965: mov    rbx,QWORD PTR [rbp-0x8]
+    0.00 :   1e8969: leave
+    0.00 :   1e896a: ret
+    0.00 :   1e896b: nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   1e8970: mov    rax,0xffffffffffffffe0
+    0.00 :   1e8977: mov    rax,QWORD PTR fs:[rax]
+    0.00 :   1e897b: mov    rdx,QWORD PTR [rax+0x3440]
+    0.00 :   1e8982: cmp    rdx,0x4f
+    0.00 :   1e8986: ja     1e8910 <list_dealloc+0x80>
+    0.00 :   1e8988: mov    rcx,QWORD PTR [rax+0x3438]
+    0.00 :   1e898f: add    rdx,0x1
+    0.00 :   1e8993: mov    QWORD PTR [rbx],rcx
+    0.00 :   1e8996: mov    QWORD PTR [rax+0x3438],rbx
+    0.00 :   1e899d: mov    QWORD PTR [rax+0x3440],rdx
+    0.00 :   1e89a4: jmp    1e8965 <list_dealloc+0xd5>
+    0.00 :   1e89a6: cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   1e89b0: test   BYTE PTR [rbx+0x7],0x1
+    0.00 :   1e89b4: je     1e8903 <list_dealloc+0x73>
+    0.00 :   1e89ba: jmp    1e8931 <list_dealloc+0xa1>
+    0.00 :   1e89bf: nop
+    0.00 :   1e89c0: mov    QWORD PTR [rbp-0x20],rax
+    0.00 :   1e89c4: mov    QWORD PTR [rbp-0x18],rdx
+    0.00 :   1e89c8: call   251860 <_Py_Dealloc>
+    0.00 :   1e89cd: mov    rax,QWORD PTR [rbp-0x20]
+    0.00 :   1e89d1: mov    rdx,QWORD PTR [rbp-0x18]
+    0.00 :   1e89d5: movabs rsi,0xffff000000000003
+    0.00 :   1e89df: jmp    1e88e7 <list_dealloc+0x57>
+
+================ argparse_many_optionals :: ir_tail_Return_Empty (app=2.41%, 10-app mean=0.51%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (6 samples, percent: local period)
+---------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000003c7d70 <ir_tail_Return_Empty>:
+    0.00 :   3c7d70: endbr64
+    0.00 :   3c7d74: sub    rsp,0x48
+   17.61 :   3c7d78: mov    r14,rdi
+    0.00 :   3c7d7b: mov    QWORD PTR [rsi+0x20],rdx
+    0.00 :   3c7d7f: test   BYTE PTR [rsi+0x3f],0x1
+    0.00 :   3c7d83: jne    3c7ef0 <ir_tail_Return_Empty+0x180>
+    0.00 :   3c7d89: cmp    rsi,QWORD PTR [rdi+0x58]
+    0.00 :   3c7d8d: je     3c7ef0 <ir_tail_Return_Empty+0x180>
+    0.00 :   3c7d93: mov    rax,rcx
+    0.00 :   3c7d96: shr    rax,0x10
+    0.00 :   3c7d9a: and    eax,0xfff
+    0.00 :   3c7d9f: test   ch,0x2
+    0.00 :   3c7da2: jne    3c7f00 <ir_tail_Return_Empty+0x190>
+    0.00 :   3c7da8: add    eax,0x8
+    0.00 :   3c7dab: mov    r10,QWORD PTR [rsi+rax*8]
+    0.00 :   3c7daf: mov    QWORD PTR [rsi+rax*8],0x0
+    0.00 :   3c7db7: mov    r13,rcx
+    0.00 :   3c7dba: mov    rax,rcx
+    0.00 :   3c7dbd: lea    rbx,[rsi+0x40]
+    0.00 :   3c7dc1: mov    r8,QWORD PTR [rsi+0x8]
+    0.00 :   3c7dc5: shr    r13,0x19
+    0.00 :   3c7dc9: shr    rax,0x28
+    0.00 :   3c7dcd: mov    r15,rcx
+    0.00 :   3c7dd0: mov    r9,rdx
+    0.00 :   3c7dd3: and    r13d,0x7ff8
+    0.00 :   3c7dda: and    eax,0xfff
+    0.00 :   3c7ddf: mov    QWORD PTR [r14+0x48],r8
+    0.00 :   3c7de3: mov    r12,rsi
+    0.00 :   3c7de6: add    r13,rbx
+    0.00 :   3c7de9: mov    rdi,QWORD PTR [r13+rax*8+0x0]
+    0.00 :   3c7dee: test   rdi,rdi
+    0.00 :   3c7df1: jne    3c81b0 <ir_tail_Return_Empty+0x440>
+    0.00 :   3c7df7: lea    rax,[r12+0x60]
+    0.00 :   3c7dfc: cmp    r13,rax
+    0.00 :   3c7dff: jb     3c803b <ir_tail_Return_Empty+0x2cb>
+    0.00 :   3c7e05: mov    QWORD PTR [rsp+0x8],rax
+    0.00 :   3c7e0a: mov    rbx,rax
+    0.00 :   3c7e0d: movabs rsi,0xffff000000000003
+    0.00 :   3c7e17: jmp    3c7e48 <ir_tail_Return_Empty+0xd8>
+    0.00 :   3c7e19: nop    DWORD PTR [rax+0x0]
+    0.00 :   3c7e20: test   r11,r11
+    0.00 :   3c7e23: jne    3c7f70 <ir_tail_Return_Empty+0x200>
+    0.00 :   3c7e29: test   rdx,rdx
+    0.00 :   3c7e2c: jne    3c7fd0 <ir_tail_Return_Empty+0x260>
+    0.00 :   3c7e32: test   rcx,rcx
+    0.00 :   3c7e35: jne    3c7f28 <ir_tail_Return_Empty+0x1b8>
+    0.00 :   3c7e3b: add    rbx,0x20
+    0.00 :   3c7e3f: cmp    r13,rbx
+    0.00 :   3c7e42: jb     3c8028 <ir_tail_Return_Empty+0x2b8>
+    0.00 :   3c7e48: movdqu xmm1,XMMWORD PTR [rbx-0x10]
+    0.00 :   3c7e4d: movdqu xmm2,XMMWORD PTR [rbx-0x20]
+    0.00 :   3c7e52: movdqa xmm0,xmm1
+    0.00 :   3c7e56: por    xmm0,xmm2
+    0.00 :   3c7e5a: movdqa xmm3,xmm0
+    0.00 :   3c7e5e: psrldq xmm3,0x8
+    0.00 :   3c7e63: por    xmm0,xmm3
+    0.00 :   3c7e67: movq   rdx,xmm0
+    0.00 :   3c7e6c: test   rdx,rdx
+    0.00 :   3c7e6f: je     3c7e3b <ir_tail_Return_Empty+0xcb>
+    0.00 :   3c7e71: movhlps xmm4,xmm2
+    0.00 :   3c7e74: movhlps xmm5,xmm1
+    0.00 :   3c7e77: movq   rdi,xmm2
+    0.00 :   3c7e7c: movq   r11,xmm4
+    0.00 :   3c7e81: movq   rcx,xmm5
+    0.00 :   3c7e86: movq   rdx,xmm1
+    0.00 :   3c7e8b: test   rdi,rdi
+    0.00 :   3c7e8e: je     3c7e20 <ir_tail_Return_Empty+0xb0>
+    0.00 :   3c7e90: test   rdi,rsi
+    0.00 :   3c7e93: jne    3c7e20 <ir_tail_Return_Empty+0xb0>
+    0.00 :   3c7e95: sub    DWORD PTR [rdi],0x1
+    0.00 :   3c7e98: jne    3c7e20 <ir_tail_Return_Empty+0xb0>
+    0.00 :   3c7e9a: mov    QWORD PTR [rsp+0x38],r9
+    0.00 :   3c7e9f: mov    QWORD PTR [rsp+0x30],r10
+    0.00 :   3c7ea4: mov    QWORD PTR [rsp+0x28],r8
+    0.00 :   3c7ea9: movq   QWORD PTR [rsp+0x20],xmm4
+    0.00 :   3c7eaf: movq   QWORD PTR [rsp+0x18],xmm1
+    0.00 :   3c7eb5: movq   QWORD PTR [rsp+0x10],xmm5
+    0.00 :   3c7ebb: call   251860 <_Py_Dealloc>
+    0.00 :   3c7ec0: mov    r9,QWORD PTR [rsp+0x38]
+    0.00 :   3c7ec5: mov    r10,QWORD PTR [rsp+0x30]
+    0.00 :   3c7eca: movabs rsi,0xffff000000000003
+    0.00 :   3c7ed4: mov    r8,QWORD PTR [rsp+0x28]
+    0.00 :   3c7ed9: mov    r11,QWORD PTR [rsp+0x20]
+    0.00 :   3c7ede: mov    rdx,QWORD PTR [rsp+0x18]
+    0.00 :   3c7ee3: mov    rcx,QWORD PTR [rsp+0x10]
+    0.00 :   3c7ee8: jmp    3c7e20 <ir_tail_Return_Empty+0xb0>
+    0.00 :   3c7eed: nop    DWORD PTR [rax]
+    0.00 :   3c7ef0: mov    rdi,r14
+    0.00 :   3c7ef3: add    rsp,0x48
+    0.00 :   3c7ef7: jmp    409eb0 <ir_tail_Cold_Return_Empty_Observed>
+    0.00 :   3c7efc: nop    DWORD PTR [rax+0x0]
+    0.00 :   3c7f00: mov    r10,QWORD PTR [rsi+rax*8+0x40]
+    0.00 :   3c7f05: movabs rax,0xffff000000000003
+    0.00 :   3c7f0f: test   r10,rax
+    0.00 :   3c7f12: jne    3c7db7 <ir_tail_Return_Empty+0x47>
+    0.00 :   3c7f18: add    DWORD PTR [r10],0x1
+   17.67 :   3c7f1c: jmp    3c7db7 <ir_tail_Return_Empty+0x47>
+    0.00 :   3c7f21: nop    DWORD PTR [rax+0x0]
+    0.00 :   3c7f28: test   rcx,rsi
+    0.00 :   3c7f2b: jne    3c7e3b <ir_tail_Return_Empty+0xcb>
+    0.00 :   3c7f31: sub    DWORD PTR [rcx],0x1
+    0.00 :   3c7f34: jne    3c7e3b <ir_tail_Return_Empty+0xcb>
+    0.00 :   3c7f3a: mov    rdi,rcx
+    0.00 :   3c7f3d: mov    QWORD PTR [rsp+0x20],r9
+    0.00 :   3c7f42: mov    QWORD PTR [rsp+0x18],r10
+    0.00 :   3c7f47: mov    QWORD PTR [rsp+0x10],r8
+    0.00 :   3c7f4c: call   251860 <_Py_Dealloc>
+    0.00 :   3c7f51: mov    r9,QWORD PTR [rsp+0x20]
+    0.00 :   3c7f56: mov    r10,QWORD PTR [rsp+0x18]
+    0.00 :   3c7f5b: movabs rsi,0xffff000000000003
+    0.00 :   3c7f65: mov    r8,QWORD PTR [rsp+0x10]
+    0.00 :   3c7f6a: jmp    3c7e3b <ir_tail_Return_Empty+0xcb>
+    0.00 :   3c7f6f: nop
+    0.00 :   3c7f70: test   r11,rsi
+    0.00 :   3c7f73: jne    3c7e29 <ir_tail_Return_Empty+0xb9>
+    0.00 :   3c7f79: sub    DWORD PTR [r11],0x1
+    0.00 :   3c7f7d: jne    3c7e29 <ir_tail_Return_Empty+0xb9>
+    0.00 :   3c7f83: mov    rdi,r11
+    0.00 :   3c7f86: mov    QWORD PTR [rsp+0x30],r9
+    0.00 :   3c7f8b: mov    QWORD PTR [rsp+0x28],r10
+    0.00 :   3c7f90: mov    QWORD PTR [rsp+0x20],r8
+    0.00 :   3c7f95: mov    QWORD PTR [rsp+0x18],rdx
+... (263 more lines truncated)
+
+================ pprint_pformat :: _Py_type_getattro_impl (app=1.96%, 10-app mean=0.47%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (236 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000002d0840 <_Py_type_getattro_impl>:
+    0.00 :   2d0840: endbr64
+    0.00 :   2d0844: push   rbp
+    0.85 :   2d0845: mov    r9,rdi
+    0.43 :   2d0848: mov    rbp,rsp
+    0.00 :   2d084b: push   r15
+    0.00 :   2d084d: push   r14
+    0.00 :   2d084f: push   r13
+    1.29 :   2d0851: lea    r13,[rip+0x7dcd08]        # aad560 <PyUnicode_Type>
+    0.00 :   2d0858: push   r12
+    0.41 :   2d085a: push   rbx
+    1.67 :   2d085b: sub    rsp,0x48
+    0.00 :   2d085f: mov    r12,QWORD PTR [rsi+0x8]
+    0.41 :   2d0863: mov    QWORD PTR [rbp-0x38],rdx
+    0.00 :   2d0867: cmp    r12,r13
+    0.43 :   2d086a: jne    2d0fd8 <_Py_type_getattro_impl+0x798>
+    0.00 :   2d0870: mov    rax,QWORD PTR [r9+0xa8]
+    1.28 :   2d0877: test   ah,0x10
+    0.00 :   2d087a: je     2d0e00 <_Py_type_getattro_impl+0x5c0>
+    0.00 :   2d0880: mov    rbx,QWORD PTR [r9+0x8]
+    2.51 :   2d0884: test   rbx,rbx
+    0.00 :   2d0887: je     2d0e00 <_Py_type_getattro_impl+0x5c0>
+    0.43 :   2d088d: mov    rax,0xffffffffffffffe0
+    0.00 :   2d0894: mov    r10,QWORD PTR fs:[rax]
+    6.33 :   2d0898: lea    rax,[rip+0x7d9961]        # aaa200 <PyType_Type>
+    0.00 :   2d089f: cmp    rbx,rax
+    0.00 :   2d08a2: jne    2d0b08 <_Py_type_getattro_impl+0x2c8>
+    0.00 :   2d08a8: cmp    r12,r13
+    0.00 :   2d08ab: jne    2d0b08 <_Py_type_getattro_impl+0x2c8>
+    0.00 :   2d08b1: mov    r8,QWORD PTR [r10+0x1f6d0]
+    2.98 :   2d08b8: test   r8,r8
+    0.00 :   2d08bb: je     e231b <_Py_type_getattro_impl.cold+0x103>
+    1.27 :   2d08c1: mov    rax,QWORD PTR [rsi+0x18]
+    0.43 :   2d08c5: cmp    rax,0xffffffffffffffff
+    0.00 :   2d08c9: je     2d0b08 <_Py_type_getattro_impl+0x2c8>
+    0.00 :   2d08cf: mov    ecx,eax
+    0.00 :   2d08d1: shr    r8,cl
+    0.00 :   2d08d4: and    r8d,0x1
+    0.00 :   2d08d8: je     2d0a30 <_Py_type_getattro_impl+0x1f0>
+    3.72 :   2d08de: mov    r8,QWORD PTR [r10+0x1f6d8]
+    0.00 :   2d08e5: shr    ecx,0x6
+    0.00 :   2d08e8: shr    r8,cl
+    0.00 :   2d08eb: and    r8d,0x1
+    0.00 :   2d08ef: je     2d0a30 <_Py_type_getattro_impl+0x1f0>
+    0.43 :   2d08f5: mov    ecx,eax
+    0.00 :   2d08f7: mov    rax,QWORD PTR [r10+0x1f6e0]
+    0.00 :   2d08fe: shr    ecx,0xc
+    0.86 :   2d0901: shr    rax,cl
+    0.00 :   2d0904: mov    rcx,rax
+    0.00 :   2d0907: and    ecx,0x1
+    0.00 :   2d090a: jne    2d0b08 <_Py_type_getattro_impl+0x2c8>
+    0.41 :   2d0910: xor    r11d,r11d
+    0.00 :   2d0913: xor    r8d,r8d
+    0.00 :   2d0916: mov    r13d,0x4
+    0.00 :   2d091c: xor    r12d,r12d
+    0.00 :   2d091f: mov    QWORD PTR [rbp-0x40],0x0
+    0.00 :   2d0927: mov    edi,DWORD PTR [r9+0x180]
+    0.00 :   2d092e: test   edi,edi
+    0.43 :   2d0930: je     2d0e28 <_Py_type_getattro_impl+0x5e8>
+    0.00 :   2d0936: mov    r14,QWORD PTR [r10+0x1f6c0]
+    2.14 :   2d093d: test   r14,r14
+    0.41 :   2d0940: je     2d0e28 <_Py_type_getattro_impl+0x5e8>
+    0.43 :   2d0946: mov    edx,edi
+    0.00 :   2d0948: mov    rax,rsi
+    0.00 :   2d094b: mov    r15,rdx
+    0.00 :   2d094e: shr    rax,0x4
+    0.00 :   2d0952: shl    r15,0x14
+    0.43 :   2d0956: xor    rax,r15
+    0.00 :   2d0959: xor    rax,rdx
+    1.29 :   2d095c: movabs rdx,0x9e3779b97f4a7c15
+    0.83 :   2d0966: imul   rax,rdx
+    2.57 :   2d096a: shr    rax,0x35
+    0.41 :   2d096e: shl    rax,0x6
+    1.26 :   2d0972: add    rax,r14
+    2.10 :   2d0975: cmp    edi,DWORD PTR [rax]
+   22.60 :   2d0977: jne    2d0ea0 <_Py_type_getattro_impl+0x660>
+    0.00 :   2d097d: cmp    rsi,QWORD PTR [rax+0x8]
+    3.40 :   2d0981: jne    2d0ea0 <_Py_type_getattro_impl+0x660>
+    0.00 :   2d0987: mov    r15,QWORD PTR [rax+0x10]
+    1.28 :   2d098b: movzx  eax,BYTE PTR [rax+0x6]
+    0.83 :   2d098f: and    eax,0x1c
+    0.43 :   2d0992: test   r15,r15
+    1.69 :   2d0995: je     2d0a50 <_Py_type_getattro_impl+0x210>
+    0.00 :   2d099b: mov    edx,0x1110
+    0.00 :   2d09a0: bt     rdx,rax
+    0.00 :   2d09a4: jae    2d0c48 <_Py_type_getattro_impl+0x408>
+    0.00 :   2d09aa: movabs rax,0xffff000000000003
+    0.00 :   2d09b4: mov    rbx,r12
+    0.00 :   2d09b7: and    rax,r15
+    0.00 :   2d09ba: or     rbx,r8
+    0.00 :   2d09bd: je     2d0de8 <_Py_type_getattro_impl+0x5a8>
+    0.00 :   2d09c3: test   rax,rax
+    0.00 :   2d09c6: jne    2d09cc <_Py_type_getattro_impl+0x18c>
+    0.00 :   2d09c8: add    DWORD PTR [r15],0x1
+    0.00 :   2d09cc: xor    ecx,ecx
+    0.00 :   2d09ce: test   r8,r8
+    0.00 :   2d09d1: je     2d09ec <_Py_type_getattro_impl+0x1ac>
+    0.00 :   2d09d3: movabs rax,0xffff000000000003
+    0.00 :   2d09dd: test   r8,rax
+    0.00 :   2d09e0: jne    2d09ec <_Py_type_getattro_impl+0x1ac>
+    0.00 :   2d09e2: sub    DWORD PTR [r8],0x1
+    0.00 :   2d09e6: je     2d1210 <_Py_type_getattro_impl+0x9d0>
+    0.00 :   2d09ec: test   r12,r12
+    0.00 :   2d09ef: je     2d0a06 <_Py_type_getattro_impl+0x1c6>
+    0.00 :   2d09f1: mov    eax,DWORD PTR [r12]
+    0.00 :   2d09f5: test   eax,eax
+    0.00 :   2d09f7: js     2d0a06 <_Py_type_getattro_impl+0x1c6>
+    0.00 :   2d09f9: sub    eax,0x1
+    0.00 :   2d09fc: mov    DWORD PTR [r12],eax
+    0.00 :   2d0a00: je     2d0d60 <_Py_type_getattro_impl+0x520>
+    0.00 :   2d0a06: test   ecx,ecx
+    0.00 :   2d0a08: je     2d0a14 <_Py_type_getattro_impl+0x1d4>
+    0.00 :   2d0a0a: mov    rax,QWORD PTR [rbp-0x38]
+    0.00 :   2d0a0e: mov    DWORD PTR [rax],0x1
+    0.00 :   2d0a14: add    rsp,0x48
+    0.43 :   2d0a18: mov    rax,r15
+    0.00 :   2d0a1b: pop    rbx
+    0.43 :   2d0a1c: pop    r12
+    0.00 :   2d0a1e: pop    r13
+    0.00 :   2d0a20: pop    r14
+    0.00 :   2d0a22: pop    r15
+    0.86 :   2d0a24: pop    rbp
+    0.00 :   2d0a25: ret
+... (659 more lines truncated)
+
+================ django_template :: call_bind_simple (app=1.67%, 10-app mean=0.46%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (16 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000003b91e0 <call_bind_simple>:
+    0.00 :   3b91e0: push   rbp
+    0.00 :   3b91e1: mov    rbp,rsp
+    0.00 :   3b91e4: push   r15
+    0.00 :   3b91e6: push   r14
+    0.00 :   3b91e8: push   r13
+    0.00 :   3b91ea: push   r12
+    0.00 :   3b91ec: push   rbx
+    0.00 :   3b91ed: sub    rsp,0x78
+    0.00 :   3b91f1: movzx  eax,WORD PTR [r9+0x6]
+    0.00 :   3b91f6: mov    WORD PTR [rbp-0x48],ax
+    0.00 :   3b91fa: test   al,0x1
+    0.00 :   3b91fc: je     3b9798 <call_bind_simple+0x5b8>
+    0.00 :   3b9202: mov    rax,QWORD PTR [rdx]
+    0.00 :   3b9205: mov    r12,rdi
+    0.00 :   3b9208: mov    rdi,rsi
+    0.00 :   3b920b: mov    r11,rcx
+    0.00 :   3b920e: lea    rbx,[rdi+0x40]
+    0.00 :   3b9212: mov    rsi,rdx
+    0.00 :   3b9215: mov    r10,r9
+    0.00 :   3b9218: xor    r14d,r14d
+    0.00 :   3b921b: mov    QWORD PTR [rbp-0x60],rax
+    0.00 :   3b921f: mov    QWORD PTR [rbp-0x58],rbx
+    0.00 :   3b9223: test   ah,0x20
+    0.00 :   3b9226: je     3b92c8 <call_bind_simple+0xe8>
+    0.00 :   3b922c: movzx  eax,WORD PTR [rbp-0x48]
+    0.00 :   3b9230: shr    ax,1
+    0.00 :   3b9233: and    eax,0x1
+    0.00 :   3b9236: cmp    eax,r14d
+    6.20 :   3b9239: jne    3b9798 <call_bind_simple+0x5b8>
+    0.00 :   3b923f: mov    rcx,r11
+    0.00 :   3b9242: mov    rax,QWORD PTR [r12+0x108]
+    0.00 :   3b924a: mov    rbx,QWORD PTR [r12+0x110]
+    0.00 :   3b9252: and    rcx,0xfffffffffffffffe
+    0.00 :   3b9256: mov    r9,QWORD PTR [rcx+0x30]
+    0.00 :   3b925a: sub    rbx,rax
+    0.00 :   3b925d: movsxd r13,DWORD PTR [r9+0x4c]
+   12.40 :   3b9261: mov    rdx,r13
+    0.00 :   3b9264: shl    r13,0x3
+    6.34 :   3b9268: cmp    r13,rbx
+    0.00 :   3b926b: jae    3b9798 <call_bind_simple+0x5b8>
+    0.00 :   3b9271: movzx  r15d,BYTE PTR [r10+0xe]
+    0.00 :   3b9276: mov    DWORD PTR [rbp-0x50],r15d
+    0.00 :   3b927a: mov    rbx,r15
+    0.00 :   3b927d: test   r15d,r15d
+    0.00 :   3b9280: je     3b92e8 <call_bind_simple+0x108>
+    0.00 :   3b9282: mov    r15,QWORD PTR [rcx+0x38]
+    0.00 :   3b9286: xor    r13d,r13d
+    0.00 :   3b9289: mov    QWORD PTR [rbp-0x80],r15
+    0.00 :   3b928d: test   r15,r15
+    0.00 :   3b9290: je     3b9296 <call_bind_simple+0xb6>
+    0.00 :   3b9292: mov    r13,QWORD PTR [r15+0x10]
+    0.00 :   3b9296: mov    r15d,DWORD PTR [r9+0x34]
+    6.22 :   3b929a: mov    DWORD PTR [rbp-0x4c],r15d
+    0.00 :   3b929e: mov    r15,r13
+    0.00 :   3b92a1: sub    r15,rbx
+    0.00 :   3b92a4: mov    ebx,DWORD PTR [rbp-0x4c]
+   18.89 :   3b92a7: sub    ebx,DWORD PTR [rbp-0x50]
+    0.00 :   3b92aa: mov    QWORD PTR [rbp-0x68],r15
+    0.00 :   3b92ae: movsxd rbx,ebx
+    0.00 :   3b92b1: cmp    rbx,QWORD PTR [rbp-0x68]
+    6.22 :   3b92b5: jb     3b9798 <call_bind_simple+0x5b8>
+    0.00 :   3b92bb: mov    r15d,DWORD PTR [rbp-0x4c]
+    0.00 :   3b92bf: sub    r15d,r13d
+    0.00 :   3b92c2: jmp    3b92f3 <call_bind_simple+0x113>
+    0.00 :   3b92c4: nop    DWORD PTR [rax+0x0]
+    0.00 :   3b92c8: movzx  eax,WORD PTR [rdx+0xa]
+    0.00 :   3b92cc: xor    r14d,r14d
+    0.00 :   3b92cf: and    eax,0xfff
+    0.00 :   3b92d4: cmp    QWORD PTR [rbx+rax*8],0x0
+    0.00 :   3b92d9: sete   r14b
+    0.00 :   3b92dd: jmp    3b922c <call_bind_simple+0x4c>
+    0.00 :   3b92e2: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   3b92e8: mov    QWORD PTR [rbp-0x80],0x0
+    0.00 :   3b92f0: xor    r15d,r15d
+    0.00 :   3b92f3: movzx  ebx,BYTE PTR [r10+0xd]
+    0.00 :   3b92f8: mov    DWORD PTR [rbp-0x4c],ebx
+    0.00 :   3b92fb: mov    rbx,QWORD PTR [rbp-0x60]
+    0.00 :   3b92ff: and    ebx,0x400
+    0.00 :   3b9305: mov    QWORD PTR [rbp-0x78],rbx
+    0.00 :   3b9309: or     rbx,r8
+    0.00 :   3b930c: jne    3b9648 <call_bind_simple+0x468>
+    0.00 :   3b9312: mov    rdx,QWORD PTR [rbp-0x60]
+    0.00 :   3b9316: shr    rdx,0x19
+    0.00 :   3b931a: and    edx,0x7ff8
+    0.00 :   3b9320: add    rdx,QWORD PTR [rbp-0x58]
+    0.00 :   3b9324: mov    rcx,QWORD PTR [rdx]
+    0.00 :   3b9327: mov    QWORD PTR [rdx],0x0
+    0.00 :   3b932e: and    rcx,0xfffffffffffffffe
+    0.00 :   3b9332: mov    r9,QWORD PTR [rcx+0x30]
+    0.00 :   3b9336: mov    edx,DWORD PTR [r9+0x4c]
+    0.00 :   3b933a: movzx  ebx,BYTE PTR [r10+0xf]
+    0.00 :   3b933f: mov    r13d,DWORD PTR [rbp-0x4c]
+    0.00 :   3b9343: mov    r11d,DWORD PTR [rbp-0x50]
+    0.00 :   3b9347: mov    DWORD PTR [rbp-0x68],ebx
+    0.00 :   3b934a: add    r11d,r13d
+    0.00 :   3b934d: test   ebx,ebx
+    0.00 :   3b934f: lea    rbx,[rax+0x40]
+    0.00 :   3b9353: cmovne r11d,r13d
+    0.00 :   3b9357: sub    edx,0x8
+    0.00 :   3b935a: movsxd r13,edx
+    0.00 :   3b935d: lea    r13,[rbx+r13*8]
+    0.00 :   3b9361: sub    edx,r11d
+    0.00 :   3b9364: mov    QWORD PTR [r12+0x108],r13
+    0.00 :   3b936c: test   edx,edx
+    0.00 :   3b936e: jle    3b9396 <call_bind_simple+0x1b6>
+    0.00 :   3b9370: movsxd r11,r11d
+    0.00 :   3b9373: lea    r11,[rbx+r11*8]
+    0.00 :   3b9377: cmp    edx,0x3
+    0.00 :   3b937a: jg     3b97c8 <call_bind_simple+0x5e8>
+    0.00 :   3b9380: cmp    edx,0x1
+    0.00 :   3b9383: je     3b97b8 <call_bind_simple+0x5d8>
+    0.00 :   3b9389: pxor   xmm0,xmm0
+    0.00 :   3b938d: movups XMMWORD PTR [r11],xmm0
+    0.00 :   3b9391: movups XMMWORD PTR [r13-0x10],xmm0
+    0.00 :   3b9396: mov    r9,QWORD PTR [r9+0xc0]
+    0.00 :   3b939d: xor    edx,edx
+    0.00 :   3b939f: mov    QWORD PTR [rax+0x8],rdi
+    0.00 :   3b93a3: test   rdi,rdi
+    0.00 :   3b93a6: je     3b93ae <call_bind_simple+0x1ce>
+    0.00 :   3b93a8: mov    edx,DWORD PTR [rdi+0x38]
+    0.00 :   3b93ab: add    edx,0x1
+    0.00 :   3b93ae: mov    DWORD PTR [rax+0x38],edx
+... (355 more lines truncated)
+
+================ sqlalchemy_declarative :: _PyRop_CallNative (app=1.19%, 10-app mean=0.46%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (26 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000003bd0b0 <_PyRop_CallNative>:
+    0.00 :   3bd0b0: endbr64
+    0.00 :   3bd0b4: push   rbp
+    3.78 :   3bd0b5: mov    r10,rsi
+    0.00 :   3bd0b8: mov    r9,rcx
+    0.00 :   3bd0bb: mov    r11,rdx
+    0.00 :   3bd0be: mov    rbp,rsp
+    0.00 :   3bd0c1: push   r15
+    7.70 :   3bd0c3: push   r14
+    0.00 :   3bd0c5: push   r13
+    0.00 :   3bd0c7: push   r12
+    0.00 :   3bd0c9: push   rbx
+    0.00 :   3bd0ca: sub    rsp,0xd8
+    0.00 :   3bd0d1: mov    rsi,QWORD PTR [rcx]
+    0.00 :   3bd0d4: mov    QWORD PTR [rbp-0xb8],rdi
+    0.00 :   3bd0db: mov    rdi,rsi
+    0.00 :   3bd0de: and    edi,0x2000
+    0.00 :   3bd0e4: jne    3bd112 <_PyRop_CallNative+0x62>
+    0.00 :   3bd0e6: mov    rcx,rsi
+    0.00 :   3bd0e9: and    ecx,0xc000
+    0.00 :   3bd0ef: cmp    rcx,0xc000
+    0.00 :   3bd0f6: je     3bd112 <_PyRop_CallNative+0x62>
+    0.00 :   3bd0f8: movzx  eax,WORD PTR [r9+0xa]
+    0.00 :   3bd0fd: lea    r8,[r10+0x40]
+    0.00 :   3bd101: and    eax,0xfff
+    0.00 :   3bd106: cmp    QWORD PTR [r10+rax*8+0x40],0x0
+    0.00 :   3bd10c: jne    3bd370 <_PyRop_CallNative+0x2c0>
+    0.00 :   3bd112: mov    rax,rdx
+    0.00 :   3bd115: shr    rax,0x30
+    0.00 :   3bd119: je     3bd518 <_PyRop_CallNative+0x468>
+    0.00 :   3bd11f: mov    rax,rdx
+    0.00 :   3bd122: shr    rax,0x31
+    0.00 :   3bd126: je     3bd367 <_PyRop_CallNative+0x2b7>
+    0.00 :   3bd12c: movabs rax,0xfff7ffffffffffff
+    0.00 :   3bd136: cmp    rax,rdx
+    0.00 :   3bd139: jb     3bd350 <_PyRop_CallNative+0x2a0>
+    0.00 :   3bd13f: lea    rcx,[rip+0x6d569a]        # a927e0 <PyFloat_Type>
+    0.00 :   3bd146: lea    rax,[rip+0x6bbef3]        # a79040 <PyMethod_Type>
+    0.00 :   3bd14d: cmp    rcx,rax
+    0.00 :   3bd150: je     3bd367 <_PyRop_CallNative+0x2b7>
+    0.00 :   3bd156: mov    BYTE PTR [rbp-0xc0],0x0
+    0.00 :   3bd15d: xor    eax,eax
+    0.00 :   3bd15f: xor    r13d,r13d
+    0.00 :   3bd162: mov    rdx,rsi
+    0.00 :   3bd165: lea    r8,[r10+0x40]
+    0.00 :   3bd169: and    edx,0xc000
+    0.00 :   3bd16f: cmp    rdx,0x4000
+    0.00 :   3bd176: sete   r15b
+    0.00 :   3bd17a: shr    rsi,0x28
+    0.00 :   3bd17e: xor    ecx,ecx
+    0.00 :   3bd180: and    esi,0xfff
+    0.00 :   3bd186: movzx  edx,r15b
+    0.00 :   3bd18a: mov    r12d,esi
+    0.00 :   3bd18d: sub    r12d,edx
+    0.00 :   3bd190: mov    edx,r12d
+    0.00 :   3bd193: test   rdi,rdi
+    3.80 :   3bd196: jne    3bd1b2 <_PyRop_CallNative+0x102>
+    0.00 :   3bd198: movzx  edx,WORD PTR [r9+0xa]
+    0.00 :   3bd19d: xor    ecx,ecx
+    0.00 :   3bd19f: and    edx,0xfff
+    0.00 :   3bd1a5: cmp    QWORD PTR [r8+rdx*8],0x0
+    0.00 :   3bd1aa: mov    edx,r12d
+    0.00 :   3bd1ad: sete   cl
+    0.00 :   3bd1b0: sub    edx,ecx
+    4.06 :   3bd1b2: add    eax,edx
+    0.00 :   3bd1b4: movsxd r14,eax
+    0.00 :   3bd1b7: cmp    eax,0x10
+    0.00 :   3bd1ba: jg     3bd3d0 <_PyRop_CallNative+0x320>
+    0.00 :   3bd1c0: test   r13,r13
+    0.00 :   3bd1c3: je     3bd1cc <_PyRop_CallNative+0x11c>
+    0.00 :   3bd1c5: mov    QWORD PTR [rbp-0xb0],r13
+    0.00 :   3bd1cc: lea    rbx,[rbp-0xb0]
+    0.00 :   3bd1d3: cmp    r12d,0x4
+    0.00 :   3bd1d7: jg     3bd44d <_PyRop_CallNative+0x39d>
+    0.00 :   3bd1dd: test   edx,edx
+    0.00 :   3bd1df: jle    3bd251 <_PyRop_CallNative+0x1a1>
+    0.00 :   3bd1e1: neg    ecx
+    0.00 :   3bd1e3: mov    rdi,QWORD PTR [r9+0x8]
+    0.00 :   3bd1e7: movzx  r13d,BYTE PTR [rbp-0xc0]
+    0.00 :   3bd1ef: and    ecx,0xc
+    0.00 :   3bd1f2: add    ecx,0x10
+    0.00 :   3bd1f5: shr    rdi,cl
+    0.00 :   3bd1f8: mov    rcx,rdi
+    0.00 :   3bd1fb: and    edi,0xfff
+    0.00 :   3bd201: mov    rdi,QWORD PTR [r8+rdi*8]
+    7.60 :   3bd205: mov    QWORD PTR [rbx+r13*8],rdi
+    0.00 :   3bd209: cmp    edx,0x1
+    0.00 :   3bd20c: je     3bd251 <_PyRop_CallNative+0x1a1>
+    0.00 :   3bd20e: mov    rdi,rcx
+    0.00 :   3bd211: shr    rdi,0xc
+    0.00 :   3bd215: and    edi,0xfff
+    0.00 :   3bd21b: mov    rdi,QWORD PTR [r8+rdi*8]
+    0.00 :   3bd21f: mov    QWORD PTR [rbx+r13*8+0x8],rdi
+    0.00 :   3bd224: cmp    edx,0x2
+    0.00 :   3bd227: je     3bd251 <_PyRop_CallNative+0x1a1>
+    0.00 :   3bd229: mov    rdi,rcx
+    0.00 :   3bd22c: shr    rdi,0x18
+    0.00 :   3bd230: and    edi,0xfff
+    0.00 :   3bd236: mov    rdi,QWORD PTR [r8+rdi*8]
+    0.00 :   3bd23a: mov    QWORD PTR [rbx+r13*8+0x10],rdi
+    0.00 :   3bd23f: cmp    edx,0x3
+    0.00 :   3bd242: je     3bd251 <_PyRop_CallNative+0x1a1>
+    0.00 :   3bd244: shr    rcx,0x24
+    0.00 :   3bd248: mov    rdx,QWORD PTR [r8+rcx*8]
+    0.00 :   3bd24c: mov    QWORD PTR [rbx+r13*8+0x18],rdx
+    0.00 :   3bd251: test   r15b,r15b
+    0.00 :   3bd254: je     3bd50b <_PyRop_CallNative+0x45b>
+    0.00 :   3bd25a: mov    rax,QWORD PTR [r10]
+    0.00 :   3bd25d: mov    rdx,QWORD PTR [rax+0x18]
+    0.00 :   3bd261: lea    eax,[rsi+0x2]
+    0.00 :   3bd264: sub    esi,0x1
+    0.00 :   3bd267: mov    ecx,esi
+    0.00 :   3bd269: cmovns eax,esi
+    0.00 :   3bd26c: sar    ecx,0x1f
+    0.00 :   3bd26f: shr    ecx,0x1e
+    0.00 :   3bd272: sar    eax,0x2
+    0.00 :   3bd275: add    esi,ecx
+    0.00 :   3bd277: add    eax,0x1
+    0.00 :   3bd27a: and    esi,0x3
+    0.00 :   3bd27d: cdqe
+    0.00 :   3bd27f: sub    esi,ecx
+    0.00 :   3bd281: mov    rax,QWORD PTR [r9+rax*8]
+    0.00 :   3bd285: lea    ecx,[rsi+rsi*2]
+... (251 more lines truncated)
+
+================ sympy_expand :: dict_get_value_status (app=1.16%, 10-app mean=0.43%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (49 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      000000000021b520 <dict_get_value_status>:
+    0.00 :   21b520: push   rbp
+    0.00 :   21b521: mov    rax,rsi
+    2.09 :   21b524: mov    rbp,rsp
+    0.00 :   21b527: push   r14
+    4.17 :   21b529: push   r13
+    0.00 :   21b52b: push   r12
+    0.00 :   21b52d: push   rbx
+    0.00 :   21b52e: sub    rsp,0x30
+    0.00 :   21b532: mov    rbx,QWORD PTR [rdi+0x20]
+    0.00 :   21b536: movzx  r12d,BYTE PTR [rbx+0xa]
+   20.49 :   21b53b: test   r12b,r12b
+    0.00 :   21b53e: je     21b6e0 <dict_get_value_status+0x1c0>
+    0.00 :   21b544: shr    rsi,0x30
+    0.00 :   21b548: jne    21b6e0 <dict_get_value_status+0x1c0>
+    0.00 :   21b54e: mov    rsi,rax
+    0.00 :   21b551: lea    rdx,[rip+0x892008]        # aad560 <PyUnicode_Type>
+    0.00 :   21b558: and    rsi,0xfffffffffffffffe
+    0.00 :   21b55c: cmp    QWORD PTR [rsi+0x8],rdx
+    0.00 :   21b560: jne    21b6e0 <dict_get_value_status+0x1c0>
+    0.00 :   21b566: mov    r9,QWORD PTR [rsi+0x18]
+    2.09 :   21b56a: cmp    r9,0xffffffffffffffff
+    0.00 :   21b56e: je     21b6e0 <dict_get_value_status+0x1c0>
+    0.00 :   21b574: movzx  r10d,BYTE PTR [rbx+0x8]
+    0.00 :   21b579: mov    edx,0x1
+    0.00 :   21b57e: mov    r11,r9
+    0.00 :   21b581: mov    ecx,r10d
+    0.00 :   21b584: shl    rdx,cl
+    0.00 :   21b587: sub    rdx,0x1
+    0.00 :   21b58b: and    r11,rdx
+    0.00 :   21b58e: cmp    r10d,0x7
+    0.00 :   21b592: jg     21b768 <dict_get_value_status+0x248>
+    0.00 :   21b598: movsx  rax,BYTE PTR [rbx+r11*1+0x20]
+    6.27 :   21b59e: cmp    rax,0xffffffffffffffff
+    2.09 :   21b5a2: je     21b6d8 <dict_get_value_status+0x1b8>
+    0.00 :   21b5a8: mov    r14,rdi
+    0.00 :   21b5ab: test   rax,rax
+    0.00 :   21b5ae: js     21b690 <dict_get_value_status+0x170>
+    2.10 :   21b5b4: movzx  ecx,BYTE PTR [rbx+0x9]
+    0.00 :   21b5b8: mov    r8,rax
+    0.00 :   21b5bb: mov    eax,0x1
+    0.00 :   21b5c0: lea    rdi,[rbx+0x20]
+    0.00 :   21b5c4: shl    rax,cl
+    0.00 :   21b5c7: mov    rcx,r8
+    0.00 :   21b5ca: shl    rcx,0x4
+    0.00 :   21b5ce: add    rcx,rdi
+    2.09 :   21b5d1: mov    rax,QWORD PTR [rcx+rax*1]
+   24.22 :   21b5d5: cmp    rax,rsi
+    0.00 :   21b5d8: je     21b62f <dict_get_value_status+0x10f>
+    2.08 :   21b5da: test   rax,rax
+    0.00 :   21b5dd: je     21b690 <dict_get_value_status+0x170>
+    0.00 :   21b5e3: mov    r13,r9
+    0.00 :   21b5e6: lea    rcx,[r11+r11*4]
+    0.00 :   21b5ea: shr    r13,0x5
+    0.00 :   21b5ee: lea    rcx,[r13+rcx*1+0x1]
+    0.00 :   21b5f3: and    rcx,rdx
+    0.00 :   21b5f6: cmp    r10d,0xf
+    0.00 :   21b5fa: jg     21b798 <dict_get_value_status+0x278>
+    0.00 :   21b600: cmp    QWORD PTR [rax+0x18],r9
+    4.17 :   21b604: je     21b710 <dict_get_value_status+0x1f0>
+    0.00 :   21b60a: cmp    r10d,0x7
+    0.00 :   21b60e: jg     21b74e <dict_get_value_status+0x22e>
+    0.00 :   21b614: mov    r8,r13
+    0.00 :   21b617: mov    rdx,r9
+    0.00 :   21b61a: mov    rdi,rbx
+    0.00 :   21b61d: call   e66f0 <unicodekeys_lookup_unicode_probe1_u8>
+    0.00 :   21b622: cmp    rax,0xffffffffffffffff
+    0.00 :   21b626: je     21b6d8 <dict_get_value_status+0x1b8>
+    0.00 :   21b62c: mov    r8,rax
+    0.00 :   21b62f: cmp    r12b,0x2
+    0.00 :   21b633: je     21b700 <dict_get_value_status+0x1e0>
+    0.00 :   21b639: movzx  ecx,BYTE PTR [rbx+0x9]
+    0.00 :   21b63d: mov    eax,0x1
+    0.00 :   21b642: shl    rax,cl
+    0.00 :   21b645: mov    rdx,rax
+    0.00 :   21b648: mov    rax,r8
+    0.00 :   21b64b: shl    rax,0x4
+    0.00 :   21b64f: add    rax,rbx
+    0.00 :   21b652: mov    rcx,QWORD PTR [rdx+rax*1+0x28]
+    0.00 :   21b657: test   rcx,rcx
+    0.00 :   21b65a: je     21b6d8 <dict_get_value_status+0x1b8>
+    0.00 :   21b65c: movabs rax,0xffff000000000003
+    0.00 :   21b666: test   rcx,rax
+    0.00 :   21b669: je     21b6f8 <dict_get_value_status+0x1d8>
+    0.00 :   21b66f: mov    ebx,0x1
+    0.00 :   21b674: mov    rsi,rcx
+    0.00 :   21b677: add    rsp,0x30
+    2.09 :   21b67b: mov    eax,ebx
+    0.00 :   21b67d: mov    rdx,rsi
+    0.00 :   21b680: pop    rbx
+    0.00 :   21b681: pop    r12
+    0.00 :   21b683: pop    r13
+    0.00 :   21b685: pop    r14
+    0.00 :   21b687: pop    rbp
+    0.00 :   21b688: ret
+    0.00 :   21b689: nop    DWORD PTR [rax+0x0]
+    0.00 :   21b690: mov    r13,r9
+    0.00 :   21b693: lea    rax,[r11+r11*4]
+    0.00 :   21b697: shr    r13,0x5
+    0.00 :   21b69b: lea    rcx,[r13+rax*1+0x1]
+    0.00 :   21b6a0: and    rcx,rdx
+    0.00 :   21b6a3: cmp    r10d,0x7
+    0.00 :   21b6a7: jle    21b614 <dict_get_value_status+0xf4>
+    0.00 :   21b6ad: cmp    r10d,0xf
+    0.00 :   21b6b1: jle    21b74e <dict_get_value_status+0x22e>
+    0.00 :   21b6b7: cmp    r10d,0x1f
+    0.00 :   21b6bb: jg     21b81b <dict_get_value_status+0x2fb>
+    0.00 :   21b6c1: mov    r8,r13
+    0.00 :   21b6c4: mov    rdx,r9
+    0.00 :   21b6c7: mov    rdi,rbx
+    0.00 :   21b6ca: call   e6870 <unicodekeys_lookup_unicode_probe1_u32>
+    0.00 :   21b6cf: jmp    21b622 <dict_get_value_status+0x102>
+    0.00 :   21b6d4: nop    DWORD PTR [rax+0x0]
+    0.00 :   21b6d8: xor    ebx,ebx
+    2.08 :   21b6da: xor    esi,esi
+    0.00 :   21b6dc: jmp    21b677 <dict_get_value_status+0x157>
+    0.00 :   21b6de: xchg   ax,ax
+    0.00 :   21b6e0: add    rsp,0x30
+    0.00 :   21b6e4: mov    rsi,rax
+    0.00 :   21b6e7: pop    rbx
+    0.00 :   21b6e8: pop    r12
+    0.00 :   21b6ea: pop    r13
+    0.00 :   21b6ec: pop    r14
+... (80 more lines truncated)
+
+================ sympy_expand :: generic_getattr_value (app=1.43%, 10-app mean=0.43%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (60 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000002547a0 <generic_getattr_value>:
+    0.00 :   2547a0: push   rbp
+    0.00 :   2547a1: mov    rax,rdi
+    0.00 :   2547a4: mov    rbp,rsp
+    0.00 :   2547a7: push   r15
+    1.69 :   2547a9: mov    r15d,ecx
+    0.00 :   2547ac: push   r14
+    1.68 :   2547ae: push   r13
+    0.00 :   2547b0: mov    r13,rsi
+    0.00 :   2547b3: push   r12
+    1.44 :   2547b5: mov    r12,rdx
+    0.00 :   2547b8: push   rbx
+    0.00 :   2547b9: mov    rbx,rdi
+    0.00 :   2547bc: sub    rsp,0x48
+    0.00 :   2547c0: shr    rax,0x30
+    0.00 :   2547c4: jne    2547d3 <generic_getattr_value+0x33>
+    0.00 :   2547c6: mov    r8,rdi
+    1.69 :   2547c9: and    r8,0xfffffffffffffffe
+    0.00 :   2547cd: jne    254850 <generic_getattr_value+0xb0>
+    0.00 :   2547d3: mov    rdi,rbx
+    0.00 :   2547d6: call   5f2bf0 <_PyValue_TypeNotPointer>
+    1.69 :   2547db: mov    QWORD PTR [rbp-0x48],0x0
+    0.00 :   2547e3: xor    r8d,r8d
+    0.00 :   2547e6: mov    r11,rax
+    0.00 :   2547e9: mov    r14d,DWORD PTR [r11+0x180]
+    0.00 :   2547f0: test   r14d,r14d
+    0.00 :   2547f3: jne    254864 <generic_getattr_value+0xc4>
+    0.00 :   2547f5: xor    edx,edx
+    0.00 :   2547f7: xor    r9d,r9d
+    0.00 :   2547fa: xor    r10d,r10d
+    0.00 :   2547fd: xor    ecx,ecx
+    0.00 :   2547ff: xor    eax,eax
+    0.00 :   254801: movzx  r8d,dx
+    0.00 :   254805: shl    r9,0x30
+    0.00 :   254809: mov    rdx,r12
+    0.00 :   25480c: mov    rsi,r13
+    0.00 :   25480f: shl    r8,0x20
+    0.00 :   254813: shl    r10,0x38
+    0.00 :   254817: mov    rdi,rbx
+    0.00 :   25481a: or     r8,rax
+    0.00 :   25481d: movabs rax,0xffffffffffffff
+    0.00 :   254827: or     r8,r9
+    0.00 :   25482a: mov    r9,rcx
+    0.00 :   25482d: mov    ecx,r15d
+    0.00 :   254830: and    r8,rax
+    1.69 :   254833: or     r8,r10
+    0.00 :   254836: call   252cf0 <generic_getattr_value_slow>
+    0.00 :   25483b: mov    rcx,rax
+    0.00 :   25483e: add    rsp,0x48
+    0.00 :   254842: mov    rax,rcx
+    0.00 :   254845: pop    rbx
+    4.66 :   254846: pop    r12
+    0.00 :   254848: pop    r13
+    1.69 :   25484a: pop    r14
+    0.00 :   25484c: pop    r15
+    0.00 :   25484e: pop    rbp
+    0.00 :   25484f: ret
+    0.00 :   254850: mov    r11,QWORD PTR [r8+0x8]
+    0.00 :   254854: mov    QWORD PTR [rbp-0x48],r8
+    0.00 :   254858: mov    r14d,DWORD PTR [r11+0x180]
+    3.19 :   25485f: test   r14d,r14d
+    0.00 :   254862: je     2547f5 <generic_getattr_value+0x55>
+    0.00 :   254864: mov    rax,0xffffffffffffffe0
+    0.00 :   25486b: mov    rax,QWORD PTR fs:[rax]
+    0.00 :   25486f: mov    rcx,QWORD PTR [rax+0x1f6c0]
+    3.39 :   254876: test   rcx,rcx
+    0.00 :   254879: je     254960 <generic_getattr_value+0x1c0>
+    0.00 :   25487f: mov    eax,r14d
+    0.00 :   254882: mov    rdx,r13
+    0.00 :   254885: shr    rdx,0x4
+    0.00 :   254889: mov    rsi,rax
+    0.00 :   25488c: shl    rsi,0x14
+    0.00 :   254890: xor    rdx,rax
+    0.00 :   254893: xor    rdx,rsi
+    0.00 :   254896: movabs rsi,0x9e3779b97f4a7c15
+    0.00 :   2548a0: imul   rdx,rsi
+    0.00 :   2548a4: shr    rdx,0x35
+    0.00 :   2548a8: shl    rdx,0x6
+    0.00 :   2548ac: add    rcx,rdx
+    0.00 :   2548af: cmp    r14d,DWORD PTR [rcx]
+   50.45 :   2548b2: jne    254950 <generic_getattr_value+0x1b0>
+    0.00 :   2548b8: cmp    r13,QWORD PTR [rcx+0x8]
+    0.00 :   2548bc: jne    254950 <generic_getattr_value+0x1b0>
+    0.00 :   2548c2: movzx  edx,WORD PTR [rcx+0x4]
+    0.00 :   2548c6: movzx  r9d,BYTE PTR [rcx+0x6]
+    0.00 :   2548cb: movzx  r10d,BYTE PTR [rcx+0x7]
+    0.00 :   2548d0: mov    rcx,QWORD PTR [rcx+0x10]
+    0.00 :   2548d4: test   r12,r12
+    0.00 :   2548d7: jne    254801 <generic_getattr_value+0x61>
+    0.00 :   2548dd: mov    eax,r9d
+    0.00 :   2548e0: mov    edi,r9d
+    0.00 :   2548e3: and    eax,0x1c
+    0.00 :   2548e6: and    edi,0x3
+    0.00 :   2548e9: mov    BYTE PTR [rbp-0x50],al
+    0.00 :   2548ec: cmp    BYTE PTR [rbp-0x50],0x10
+   16.79 :   2548f0: je     2549b8 <generic_getattr_value+0x218>
+    0.00 :   2548f6: movzx  esi,BYTE PTR [rbp-0x50]
+    0.00 :   2548fa: lea    eax,[rsi-0x4]
+    0.00 :   2548fd: test   al,0xf8
+    1.69 :   2548ff: je     254b48 <generic_getattr_value+0x3a8>
+    0.00 :   254905: mov    eax,r14d
+    0.00 :   254908: cmp    sil,0xc
+    0.00 :   25490c: jne    254801 <generic_getattr_value+0x61>
+    0.00 :   254912: cmp    dil,0x3
+    0.00 :   254916: jne    254b4e <generic_getattr_value+0x3ae>
+    0.00 :   25491c: mov    rdi,rcx
+    0.00 :   25491f: and    rdi,0xfffffffffffffffe
+    0.00 :   254923: mov    rdx,QWORD PTR [rdi+0x8]
+    0.00 :   254927: mov    rax,QWORD PTR [rdx+0x320]
+    0.00 :   25492e: test   rax,rax
+    0.00 :   254931: je     254cb3 <generic_getattr_value+0x513>
+    0.00 :   254937: mov    rdx,r11
+    0.00 :   25493a: mov    rsi,rbx
+    0.00 :   25493d: call   rax
+    0.00 :   25493f: mov    rcx,rax
+    0.00 :   254942: jmp    25483e <generic_getattr_value+0x9e>
+    0.00 :   254947: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   254950: cmp    r14d,DWORD PTR [rcx+0x20]
+    0.00 :   254954: jne    254960 <generic_getattr_value+0x1c0>
+    0.00 :   254956: cmp    QWORD PTR [rcx+0x28],r13
+    0.00 :   25495a: je     254bf8 <generic_getattr_value+0x458>
+    0.00 :   254960: mov    rdi,r11
+    0.00 :   254963: mov    rsi,r13
+... (282 more lines truncated)
+
+================ argparse_many_optionals :: _PyCfg_LowerCode (app=1.91%, 10-app mean=0.42%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (5 samples, percent: local period)
+---------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000004b47a0 <_PyCfg_LowerCode>:
+    0.00 :   4b47a0: endbr64
+    0.00 :   4b47a4: push   rbp
+    0.00 :   4b47a5: mov    rbp,rsp
+    0.00 :   4b47a8: push   r15
+    0.00 :   4b47aa: push   r14
+    0.00 :   4b47ac: push   r13
+    0.00 :   4b47ae: push   r12
+    0.00 :   4b47b0: push   rbx
+    0.00 :   4b47b1: mov    rbx,rdi
+    0.00 :   4b47b4: sub    rsp,0x108
+    0.00 :   4b47bb: mov    QWORD PTR [rbp-0xb0],rdi
+    0.00 :   4b47c2: mov    QWORD PTR [rbp-0x110],rsi
+    0.00 :   4b47c9: mov    rax,QWORD PTR fs:0x28
+    0.00 :   4b47d2: mov    QWORD PTR [rbp-0x38],rax
+    0.00 :   4b47d6: xor    eax,eax
+    0.00 :   4b47d8: mov    QWORD PTR [rsi],0x0
+    0.00 :   4b47df: call   4b1e90 <_PyCfgBuilder_New>
+    0.00 :   4b47e4: mov    QWORD PTR [rbp-0xe8],rax
+    0.00 :   4b47eb: test   rax,rax
+    0.00 :   4b47ee: je     4b5d70 <_PyCfg_LowerCode+0x15d0>
+    0.00 :   4b47f4: mov    rbx,QWORD PTR [rbx+0x10]
+    0.00 :   4b47f8: mov    eax,0x1
+    0.00 :   4b47fd: mov    esi,0x2c
+    0.00 :   4b4802: test   ebx,ebx
+    0.00 :   4b4804: mov    QWORD PTR [rbp-0xb8],rbx
+    0.00 :   4b480b: cmovg  eax,ebx
+    0.00 :   4b480e: movsxd r14,eax
+    0.00 :   4b4811: mov    rdi,r14
+    0.00 :   4b4814: mov    QWORD PTR [rbp-0xd8],r14
+    0.00 :   4b481b: call   27bbd0 <PyMem_Calloc>
+    0.00 :   4b4820: lea    rdi,[r14*4+0x0]
+    0.00 :   4b4828: mov    QWORD PTR [rbp-0x98],rax
+    0.00 :   4b482f: mov    r15,rax
+    0.00 :   4b4832: call   27bba0 <PyMem_Malloc>
+    0.00 :   4b4837: mov    QWORD PTR [rbp-0xa8],rax
+    0.00 :   4b483e: test   r15,r15
+    0.00 :   4b4841: je     4b5d4e <_PyCfg_LowerCode+0x15ae>
+    0.00 :   4b4847: test   rax,rax
+    0.00 :   4b484a: je     4b5d4e <_PyCfg_LowerCode+0x15ae>
+    0.00 :   4b4850: test   ebx,ebx
+    0.00 :   4b4852: jle    4b4b69 <_PyCfg_LowerCode+0x3c9>
+    0.00 :   4b4858: mov    rbx,QWORD PTR [rbp-0xb8]
+    0.00 :   4b485f: mov    rdi,rax
+    0.00 :   4b4862: mov    esi,0xff
+    0.00 :   4b4867: xor    r12d,r12d
+    0.00 :   4b486a: lea    eax,[rbx-0x1]
+    0.00 :   4b486d: lea    rdx,[rax*4+0x4]
+    0.00 :   4b4875: call   dfb40 <memset@plt>
+    0.00 :   4b487a: xor    esi,esi
+    0.00 :   4b487c: lea    r9,[rip+0x37487d]        # 829100 <_PyOpcode_opcode_metadata>
+    0.00 :   4b4883: mov    r10,rbx
+    0.00 :   4b4886: mov    rax,QWORD PTR [rbp-0xb0]
+    0.00 :   4b488d: movsxd r11,esi
+    0.00 :   4b4890: mov    r8d,esi
+    0.00 :   4b4893: lea    rdx,[rax+r11*2]
+    0.00 :   4b4897: xor    eax,eax
+    0.00 :   4b4899: jmp    4b48d4 <_PyCfg_LowerCode+0x134>
+    0.00 :   4b489b: nop    DWORD PTR [rax+0x0]
+    0.00 :   4b489f: data16 cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   4b48aa: data16 cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   4b48b5: data16 cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   4b48c0: add    r8d,0x1
+    0.00 :   4b48c4: shl    eax,0x8
+    0.00 :   4b48c7: add    rdx,0x2
+    0.00 :   4b48cb: cmp    r10d,r8d
+    0.00 :   4b48ce: je     4b5c9f <_PyCfg_LowerCode+0x14ff>
+    0.00 :   4b48d4: movzx  edi,BYTE PTR [rdx+0xc9]
+    0.00 :   4b48db: movzx  ecx,BYTE PTR [rdx+0xc8]
+    0.00 :   4b48e2: or     eax,edi
+    0.00 :   4b48e4: cmp    cl,0x40
+    0.00 :   4b48e7: je     4b48c0 <_PyCfg_LowerCode+0x120>
+    0.00 :   4b48e9: movzx  edx,cl
+    0.00 :   4b48ec: movzx  ebx,cl
+    0.00 :   4b48ef: cmp    BYTE PTR [r9+rdx*8],0x0
+   19.80 :   4b48f4: je     4b49b5 <_PyCfg_LowerCode+0x215>
+    0.00 :   4b48fa: cmp    cl,0x76
+    0.00 :   4b48fd: je     4b49b0 <_PyCfg_LowerCode+0x210>
+    0.00 :   4b4903: jbe    4b4a62 <_PyCfg_LowerCode+0x2c2>
+    0.00 :   4b4909: lea    edi,[rcx-0x77]
+    0.00 :   4b490c: cmp    dil,0x2
+    0.00 :   4b4910: jbe    4b49b5 <_PyCfg_LowerCode+0x215>
+    0.00 :   4b4916: lea    rdi,[rip+0x3745e3]        # 828f00 <_PyOpcode_Deopt>
+    0.00 :   4b491d: cmp    BYTE PTR [rdi+rdx*1],cl
+    0.00 :   4b4920: jne    4b49b5 <_PyCfg_LowerCode+0x215>
+    0.00 :   4b4926: cmp    cl,0xe8
+    0.00 :   4b4929: ja     4b49b5 <_PyCfg_LowerCode+0x215>
+    0.00 :   4b492f: lea    rcx,[rip+0x3746ca]        # 829000 <_PyOpcode_Caches>
+    0.00 :   4b4936: movzx  edx,BYTE PTR [rcx+rdx*1]
+    0.00 :   4b493a: lea    ecx,[r8+rdx*1+0x1]
+    0.00 :   4b493f: cmp    r10d,ecx
+    0.00 :   4b4942: jl     4b5c9f <_PyCfg_LowerCode+0x14ff>
+    0.00 :   4b4948: movd   xmm7,r8d
+    0.00 :   4b494d: movd   xmm1,esi
+    0.00 :   4b4951: movd   xmm0,ebx
+    0.00 :   4b4955: movsxd rdx,r12d
+    0.00 :   4b4958: punpckldq xmm1,xmm7
+    0.00 :   4b495c: movd   xmm7,eax
+    0.00 :   4b4960: mov    rdi,QWORD PTR [rbp-0xa8]
+    0.00 :   4b4967: punpckldq xmm0,xmm7
+    0.00 :   4b496b: imul   rdx,rdx,0x2c
+    0.00 :   4b496f: add    rdx,QWORD PTR [rbp-0x98]
+    0.00 :   4b4976: punpcklqdq xmm0,xmm1
+    0.00 :   4b497a: mov    DWORD PTR [rdx+0x10],ecx
+    0.00 :   4b497d: mov    QWORD PTR [rdx+0x14],0xffffffffffffffff
+    0.00 :   4b4985: mov    QWORD PTR [rdx+0x1c],0xffffffffffffffff
+    0.00 :   4b498d: mov    QWORD PTR [rdx+0x24],0xffffffffffffffff
+    0.00 :   4b4995: movups XMMWORD PTR [rdx],xmm0
+    0.00 :   4b4998: mov    DWORD PTR [rdi+r11*4],r12d
+    0.00 :   4b499c: cmp    r10d,ecx
+    0.00 :   4b499f: jle    4b4a75 <_PyCfg_LowerCode+0x2d5>
+    0.00 :   4b49a5: mov    esi,ecx
+    0.00 :   4b49a7: add    r12d,0x1
+    0.00 :   4b49ab: jmp    4b4886 <_PyCfg_LowerCode+0xe6>
+    0.00 :   4b49b0: mov    ebx,0x76
+    0.00 :   4b49b5: mov    rdi,QWORD PTR [rbp-0x98]
+    0.00 :   4b49bc: call   27bc40 <PyMem_Free>
+    0.00 :   4b49c1: mov    rdi,QWORD PTR [rbp-0xa8]
+    0.00 :   4b49c8: call   27bc40 <PyMem_Free>
+    0.00 :   4b49cd: mov    rdi,QWORD PTR [rip+0x5cd00c]        # a819e0 <PyExc_SystemError>
+    0.00 :   4b49d4: mov    edx,ebx
+    0.00 :   4b49d6: xor    eax,eax
+    0.00 :   4b49d8: lea    rsi,[rip+0x2ecd14]        # 7a16f3 <_IO_stdin_used+0x86f3>
+... (1184 more lines truncated)
+
+================ argparse_many_optionals :: _PyMethodJit_EmitMethod (app=1.17%, 10-app mean=0.41%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (3 samples, percent: local period)
+---------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000569c60 <_PyMethodJit_EmitMethod>:
+    0.00 :   569c60: endbr64
+    0.00 :   569c64: push   rbp
+    0.00 :   569c65: mov    rdx,rdi
+    0.00 :   569c68: mov    ecx,0x5c
+    0.00 :   569c6d: mov    rbp,rsp
+    0.00 :   569c70: push   r15
+    0.00 :   569c72: push   r14
+    0.00 :   569c74: lea    rdi,[rbp-0xa10]
+    0.00 :   569c7b: push   r13
+    0.00 :   569c7d: push   r12
+    0.00 :   569c7f: push   rbx
+    0.00 :   569c80: sub    rsp,0xaf8
+    0.00 :   569c87: mov    rax,QWORD PTR fs:0x28
+    0.00 :   569c90: mov    QWORD PTR [rbp-0x38],rax
+    0.00 :   569c94: xor    eax,eax
+    0.00 :   569c96: rep stos QWORD PTR [rdi],rax
+    0.00 :   569c99: lea    rdi,[rbp-0xa10]
+    0.00 :   569ca0: mov    QWORD PTR [rbp-0xa10],rdx
+    0.00 :   569ca7: call   566930 <mj_emit_simplify_and_order>
+    0.00 :   569cac: cmp    eax,0xffffffff
+    0.00 :   569caf: je     56a020 <_PyMethodJit_EmitMethod+0x3c0>
+    0.00 :   569cb5: lea    rdi,[rbp-0xa10]
+    0.00 :   569cbc: call   566230 <mj_emit_plan_carries>
+    0.00 :   569cc1: cmp    eax,0xffffffff
+    0.00 :   569cc4: je     56a020 <_PyMethodJit_EmitMethod+0x3c0>
+    0.00 :   569cca: mov    rax,QWORD PTR [rbp-0xa10]
+    0.00 :   569cd1: mov    QWORD PTR [rbp-0xac0],rax
+    0.00 :   569cd8: mov    r14d,DWORD PTR [rax+0x78]
+    0.00 :   569cdc: call   571b90 <_PyMethodTarget_MinHelperOutBytes>
+    0.00 :   569ce1: mov    DWORD PTR [rbp-0x780],eax
+    0.00 :   569ce7: cmp    eax,0xffffffff
+    0.00 :   569cea: je     56a020 <_PyMethodJit_EmitMethod+0x3c0>
+    0.00 :   569cf0: call   4fa410 <_PyJitTarget_PinnedThreadReg>
+    0.00 :   569cf5: mov    DWORD PTR [rbp-0xaec],eax
+    0.00 :   569cfb: call   4fa420 <_PyJitTarget_PinnedFrameReg>
+    0.00 :   569d00: mov    DWORD PTR [rbp-0xaf0],eax
+    0.00 :   569d06: mov    rax,QWORD PTR [rbp-0xa10]
+    0.00 :   569d0d: mov    rdx,QWORD PTR [rax]
+    0.00 :   569d10: mov    QWORD PTR [rbp-0xa98],rax
+    0.00 :   569d17: mov    DWORD PTR [rax+0xdc],0x0
+    0.00 :   569d21: mov    esi,DWORD PTR [rdx+0x30]
+    0.00 :   569d24: mov    eax,esi
+    0.00 :   569d26: and    eax,0x1
+    0.00 :   569d29: mov    DWORD PTR [rbp-0xaa0],eax
+    0.00 :   569d2f: je     56a280 <_PyMethodJit_EmitMethod+0x620>
+    0.00 :   569d35: mov    r12d,DWORD PTR [rdx+0x48]
+    0.00 :   569d39: cmp    r12d,0x40
+    0.00 :   569d3d: jg     56aa4b <_PyMethodJit_EmitMethod+0xdeb>
+    0.00 :   569d43: test   r12d,r12d
+    0.00 :   569d46: jle    56a280 <_PyMethodJit_EmitMethod+0x620>
+    0.00 :   569d4c: mov    ecx,0xc5
+    0.00 :   569d51: xor    eax,eax
+    0.00 :   569d53: mov    r8d,DWORD PTR [rdx+0x34]
+    0.00 :   569d57: mov    r9d,DWORD PTR [rdx+0x3c]
+    0.00 :   569d5b: lea    rdi,[rbp-0x730]
+    0.00 :   569d62: mov    QWORD PTR [rbp-0xab0],rdi
+    0.00 :   569d69: rep stos QWORD PTR [rdi],rax
+    0.00 :   569d6c: mov    DWORD PTR [rbp-0x730],r12d
+    0.00 :   569d73: mov    rdi,QWORD PTR [rdx+0x68]
+    0.00 :   569d77: movsxd rdx,r12d
+    0.00 :   569d7a: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   569d80: cmp    BYTE PTR [rdi+rcx*1+0x20],0x20
+    0.00 :   569d85: jne    569d9a <_PyMethodJit_EmitMethod+0x13a>
+    0.00 :   569d87: mov    r11d,0x1
+    0.00 :   569d8d: shl    r11,cl
+    0.00 :   569d90: or     rax,r11
+    0.00 :   569d93: mov    QWORD PTR [rbp-0x728],rax
+    0.00 :   569d9a: add    rcx,0x1
+    0.00 :   569d9e: cmp    rdx,rcx
+    0.00 :   569da1: jne    569d80 <_PyMethodJit_EmitMethod+0x120>
+    0.00 :   569da3: mov    r13,rcx
+    0.00 :   569da6: test   rax,rax
+    0.00 :   569da9: je     56a280 <_PyMethodJit_EmitMethod+0x620>
+    0.00 :   569daf: mov    eax,esi
+    0.00 :   569db1: add    r8d,r9d
+    0.00 :   569db4: sar    esi,0x3
+    0.00 :   569db7: mov    rbx,QWORD PTR [rbp-0xa98]
+    0.00 :   569dbe: sar    eax,0x2
+    0.00 :   569dc1: and    esi,0x1
+    0.00 :   569dc4: and    eax,0x1
+    0.00 :   569dc7: mov    rdi,rbx
+    0.00 :   569dca: add    eax,r8d
+    0.00 :   569dcd: add    eax,esi
+    0.00 :   569dcf: cmp    eax,r12d
+    0.00 :   569dd2: cmovg  eax,r12d
+    0.00 :   569dd6: mov    esi,eax
+    0.00 :   569dd8: call   5649c0 <mj_compute_readonly_params>
+    0.00 :   569ddd: mov    QWORD PTR [rbp-0x720],rax
+    0.00 :   569de4: mov    eax,DWORD PTR [rbx+0x78]
+    0.00 :   569de7: test   eax,eax
+    0.00 :   569de9: je     56abd7 <_PyMethodJit_EmitMethod+0xf77>
+    0.00 :   569def: mov    rsi,QWORD PTR [rbp-0x7e0]
+    0.00 :   569df6: mov    QWORD PTR [rbp-0xad8],r13
+    0.00 :   569dfd: xor    r15d,r15d
+    0.00 :   569e00: lea    rbx,[rip+0x4df3f9]        # a49200 <_PyJit_Ops>
+    0.00 :   569e07: mov    DWORD PTR [rbp-0xaf8],r14d
+    0.00 :   569e0e: mov    r14,rsi
+    0.00 :   569e11: nop    DWORD PTR [rax+0x0]
+    0.00 :   569e15: data16 cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   569e20: cmp    BYTE PTR [r14+r15*1],0x0
+    0.00 :   569e25: je     56abb9 <_PyMethodJit_EmitMethod+0xf59>
+    0.00 :   569e2b: mov    rsi,QWORD PTR [rbp-0xa98]
+    0.00 :   569e32: mov    r8,r15
+    0.00 :   569e35: mov    r13d,0x1
+    0.00 :   569e3b: shl    r8,0x7
+    0.00 :   569e3f: add    r8,QWORD PTR [rsi+0x70]
+    0.00 :   569e43: movzx  edx,BYTE PTR [r8+0xb]
+    0.00 :   569e48: mov    r11,QWORD PTR [r8+0x18]
+    0.00 :   569e4c: test   dl,dl
+    0.00 :   569e4e: je     569e62 <_PyMethodJit_EmitMethod+0x202>
+    0.00 :   569e50: cmp    dl,0x1
+    0.00 :   569e53: mov    ecx,0x4
+    0.00 :   569e58: mov    r13d,0xa
+    0.00 :   569e5e: cmove  r13d,ecx
+    0.00 :   569e62: mov    edi,DWORD PTR [r11+0x10]
+    0.00 :   569e66: cmp    BYTE PTR [r8+0x8],0x0
+    0.00 :   569e6b: jne    56ae60 <_PyMethodJit_EmitMethod+0x1200>
+    0.00 :   569e71: test   dl,dl
+    0.00 :   569e73: setne  BYTE PTR [rbp-0xaa8]
+    0.00 :   569e7a: movzx  ecx,BYTE PTR [rbp-0xaa8]
+    0.00 :   569e81: test   edi,edi
+    0.00 :   569e83: je     56dc0a <_PyMethodJit_EmitMethod+0x3faa>
+... (3690 more lines truncated)
+
+================ sympy_expand :: generic_getattr_value_slow (app=1.21%, 10-app mean=0.39%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (51 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000252cf0 <generic_getattr_value_slow>:
+    0.00 :   252cf0: push   rbp
+    1.94 :   252cf1: mov    rax,rdi
+    1.99 :   252cf4: mov    rbp,rsp
+    0.00 :   252cf7: push   r15
+    0.00 :   252cf9: push   r14
+    0.00 :   252cfb: mov    r14,rdx
+    0.00 :   252cfe: mov    rdx,r8
+    0.00 :   252d01: push   r13
+    0.00 :   252d03: shr    rdx,0x30
+    0.00 :   252d07: mov    r13,rsi
+    2.00 :   252d0a: mov    rsi,r9
+    0.00 :   252d0d: push   r12
+    0.00 :   252d0f: mov    r12,rdi
+    0.00 :   252d12: push   rbx
+    0.00 :   252d13: sub    rsp,0x68
+    0.00 :   252d17: shr    rax,0x30
+    0.00 :   252d1b: mov    DWORD PTR [rbp-0x54],ecx
+    0.00 :   252d1e: jne    252d2d <generic_getattr_value_slow+0x3d>
+    0.00 :   252d20: mov    r11,rdi
+    0.00 :   252d23: and    r11,0xfffffffffffffffe
+    0.00 :   252d27: jne    252f98 <generic_getattr_value_slow+0x2a8>
+    0.00 :   252d2d: mov    rdi,r12
+    0.00 :   252d30: mov    QWORD PTR [rbp-0x70],rsi
+    0.00 :   252d34: mov    QWORD PTR [rbp-0x68],r8
+    0.00 :   252d38: mov    QWORD PTR [rbp-0x60],rdx
+    0.00 :   252d3c: call   5f2bf0 <_PyValue_TypeNotPointer>
+    0.00 :   252d41: mov    rsi,QWORD PTR [rbp-0x70]
+    0.00 :   252d45: mov    r8,QWORD PTR [rbp-0x68]
+    0.00 :   252d49: xor    r9d,r9d
+    0.00 :   252d4c: mov    rdx,QWORD PTR [rbp-0x60]
+    0.00 :   252d50: mov    rbx,rax
+    0.00 :   252d53: xor    r11d,r11d
+    2.00 :   252d56: mov    eax,edx
+    0.00 :   252d58: mov    QWORD PTR [rbp-0x48],0x0
+    0.00 :   252d60: mov    rcx,rsi
+    0.00 :   252d63: and    eax,0x3
+    0.00 :   252d66: mov    QWORD PTR [rbp-0x40],0x0
+    0.00 :   252d6e: mov    BYTE PTR [rbp-0x60],al
+    3.70 :   252d71: mov    eax,edx
+    0.00 :   252d73: and    eax,0x1c
+    0.00 :   252d76: test   r8d,r8d
+    2.00 :   252d79: je     e1860 <generic_getattr_value_slow.cold>
+    0.00 :   252d7f: mov    rdi,rsi
+    0.00 :   252d82: shr    rdi,0x30
+    0.00 :   252d86: je     252e20 <generic_getattr_value_slow+0x130>
+    0.00 :   252d8c: test   r14,r14
+    0.00 :   252d8f: sete   dl
+    0.00 :   252d92: test   r11,r11
+    0.00 :   252d95: setne  sil
+    0.00 :   252d99: and    edx,esi
+    0.00 :   252d9b: cmp    al,0x4
+    0.00 :   252d9d: je     253110 <generic_getattr_value_slow+0x420>
+    0.00 :   252da3: xor    r11d,r11d
+    0.00 :   252da6: and    eax,0xfffffffb
+    0.00 :   252da9: xor    r15d,r15d
+    0.00 :   252dac: cmp    al,0x8
+    0.00 :   252dae: sete   r15b
+    0.00 :   252db2: test   dl,dl
+    0.00 :   252db4: je     2531d8 <generic_getattr_value_slow+0x4e8>
+    0.00 :   252dba: cmp    BYTE PTR [rbp-0x60],0x3
+    0.00 :   252dbe: je     253488 <generic_getattr_value_slow+0x798>
+    0.00 :   252dc4: mov    rax,QWORD PTR [rbx+0xa8]
+    0.00 :   252dcb: mov    QWORD PTR [rbp-0x68],0x0
+    0.00 :   252dd3: test   al,0x4
+    0.00 :   252dd5: jne    252fd9 <generic_getattr_value_slow+0x2e9>
+    0.00 :   252ddb: test   al,0x10
+    1.99 :   252ddd: je     253458 <generic_getattr_value_slow+0x768>
+    0.00 :   252de3: mov    r14,QWORD PTR [r9-0x8]
+    0.00 :   252de7: test   r14,r14
+    0.00 :   252dea: jne    25300e <generic_getattr_value_slow+0x31e>
+    0.00 :   252df0: test   r15d,r15d
+    0.00 :   252df3: jne    25315d <generic_getattr_value_slow+0x46d>
+    0.00 :   252df9: test   rcx,rcx
+    0.00 :   252dfc: jne    253490 <generic_getattr_value_slow+0x7a0>
+    0.00 :   252e02: mov    ecx,DWORD PTR [rbp-0x54]
+    0.00 :   252e05: test   ecx,ecx
+    0.00 :   252e07: je     e18d1 <generic_getattr_value_slow.cold+0x71>
+    0.00 :   252e0d: nop    DWORD PTR [rax]
+    0.00 :   252e10: test   r11d,r11d
+    0.00 :   252e13: je     2530fb <generic_getattr_value_slow+0x40b>
+    0.00 :   252e19: jmp    2530c9 <generic_getattr_value_slow+0x3d9>
+    0.00 :   252e1e: xchg   ax,ax
+    0.00 :   252e20: mov    r15,rsi
+    0.00 :   252e23: and    r15,0xfffffffffffffffe
+    0.00 :   252e27: mov    QWORD PTR [rbp-0x68],r15
+    0.00 :   252e2b: cmp    al,0x4
+    0.00 :   252e2d: je     252fa8 <generic_getattr_value_slow+0x2b8>
+    0.00 :   252e33: test   r11,r11
+    0.00 :   252e36: setne  sil
+    0.00 :   252e3a: and    edx,0x18
+    0.00 :   252e3d: cmp    dl,0x8
+    0.00 :   252e40: je     253138 <generic_getattr_value_slow+0x448>
+    0.00 :   252e46: xor    r11d,r11d
+    0.00 :   252e49: test   r15,r15
+    0.00 :   252e4c: je     2538fc <generic_getattr_value_slow+0xc0c>
+    0.00 :   252e52: cmp    al,0x10
+    0.00 :   252e54: je     252e9f <generic_getattr_value_slow+0x1af>
+    0.00 :   252e56: mov    rax,QWORD PTR [r15+0x8]
+    5.99 :   252e5a: cmp    QWORD PTR [rax+0x110],0x0
+   19.99 :   252e62: je     253738 <generic_getattr_value_slow+0xa48>
+    0.00 :   252e68: mov    rdi,r15
+    0.00 :   252e6b: mov    BYTE PTR [rbp-0x79],sil
+    0.00 :   252e6f: mov    DWORD PTR [rbp-0x58],r11d
+    0.00 :   252e73: mov    QWORD PTR [rbp-0x78],rcx
+    0.00 :   252e77: mov    QWORD PTR [rbp-0x70],r9
+    0.00 :   252e7b: mov    QWORD PTR [rbp-0x88],r8
+    0.00 :   252e82: call   197fa0 <PyDescr_IsData>
+    0.00 :   252e87: mov    r9,QWORD PTR [rbp-0x70]
+    0.00 :   252e8b: mov    rcx,QWORD PTR [rbp-0x78]
+    0.00 :   252e8f: test   eax,eax
+    0.00 :   252e91: mov    r11d,DWORD PTR [rbp-0x58]
+    0.00 :   252e95: movzx  esi,BYTE PTR [rbp-0x79]
+    0.00 :   252e99: je     253540 <generic_getattr_value_slow+0x850>
+    0.00 :   252e9f: mov    eax,DWORD PTR [rbp-0x54]
+    0.00 :   252ea2: test   eax,eax
+    0.00 :   252ea4: mov    rax,QWORD PTR [r15+0x8]
+    0.00 :   252ea8: setne  r13b
+    0.00 :   252eac: test   r13b,r13b
+    0.00 :   252eaf: je     252ec6 <generic_getattr_value_slow+0x1d6>
+    0.00 :   252eb1: test   sil,sil
+    0.00 :   252eb4: je     252ec6 <generic_getattr_value_slow+0x1d6>
+    0.00 :   252eb6: lea    rdx,[rip+0x8293a3]        # a7c260 <PyMemberDescr_Type>
+... (632 more lines truncated)
+
+================ django_template :: compact_op (app=1.12%, 10-app mean=0.39%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (13 samples, percent: local period)
+----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000005cc680 <compact_op>:
+    0.00 :   5cc680: push   rbp
+    0.00 :   5cc681: mov    rbp,rsp
+    0.00 :   5cc684: push   r15
+    0.00 :   5cc686: mov    r15,rdi
+    0.00 :   5cc689: push   r14
+    0.00 :   5cc68b: mov    r14,rsi
+    0.00 :   5cc68e: push   r13
+    0.00 :   5cc690: push   r12
+    0.00 :   5cc692: push   rbx
+    0.00 :   5cc693: sub    rsp,0xa8
+    0.00 :   5cc69a: mov    QWORD PTR [rbp-0x50],rdx
+    0.00 :   5cc69e: mov    DWORD PTR [rbp-0xa8],ecx
+    0.00 :   5cc6a4: mov    rax,QWORD PTR fs:0x28
+    0.00 :   5cc6ad: mov    QWORD PTR [rbp-0x38],rax
+    0.00 :   5cc6b1: mov    eax,DWORD PTR [rdi]
+    0.00 :   5cc6b3: mov    DWORD PTR [rbp-0xa4],eax
+    0.00 :   5cc6b9: movsxd rax,DWORD PTR [rdx]
+    0.00 :   5cc6bc: cmp    eax,0x3ff
+    0.00 :   5cc6c1: jg     5cd0aa <compact_op+0xa2a>
+    0.00 :   5cc6c7: shl    rax,0x4
+    0.00 :   5cc6cb: add    rax,QWORD PTR [rip+0x41982e]        # 9e5f00 <_PyRegCfg_StackFormats>
+    0.00 :   5cc6d2: mov    QWORD PTR [rbp-0x58],rax
+    0.00 :   5cc6d6: mov    rbx,QWORD PTR [rbp-0x50]
+    0.00 :   5cc6da: mov    rdx,QWORD PTR [r15+0x28]
+    0.00 :   5cc6de: movsxd rax,DWORD PTR [rbx+0x20]
+    0.00 :   5cc6e2: movzx  r9d,WORD PTR [rbx+0x18]
+    0.00 :   5cc6e7: mov    QWORD PTR [rbp-0x68],rdx
+    0.00 :   5cc6eb: lea    rax,[rdx+rax*4]
+    0.00 :   5cc6ef: mov    r8d,r9d
+    0.00 :   5cc6f2: mov    QWORD PTR [rbp-0x70],rax
+    7.15 :   5cc6f6: movsxd rax,DWORD PTR [rbx+0x24]
+    0.00 :   5cc6fa: lea    rax,[rdx+rax*4]
+    0.00 :   5cc6fe: movsx  edx,WORD PTR [rbx+0x8]
+    0.00 :   5cc702: mov    QWORD PTR [rbp-0x88],rax
+    0.00 :   5cc709: movsx  eax,WORD PTR [rbx+0xc]
+    0.00 :   5cc70d: mov    WORD PTR [rbp-0x60],dx
+    0.00 :   5cc711: mov    edi,edx
+    0.00 :   5cc713: lea    r10d,[rax+rdx*1]
+    0.00 :   5cc717: mov    rax,QWORD PTR [rbp-0x58]
+    0.00 :   5cc71b: mov    DWORD PTR [rbp-0x78],edx
+    0.00 :   5cc71e: movzx  eax,WORD PTR [rax]
+    0.00 :   5cc721: mov    WORD PTR [rbp-0x48],ax
+    0.00 :   5cc725: and    eax,0x2
+    0.00 :   5cc728: mov    WORD PTR [rbp-0x80],ax
+   15.39 :   5cc72c: mov    eax,DWORD PTR [r14+0xc]
+    0.00 :   5cc730: mov    DWORD PTR [rbp-0xac],eax
+    0.00 :   5cc736: test   r9w,r9w
+    0.00 :   5cc73a: jle    5cc826 <compact_op+0x1a6>
+    0.00 :   5cc740: movsxd rdx,DWORD PTR [rbx+0x1c]
+    0.00 :   5cc744: movsx  ecx,r9w
+    0.00 :   5cc748: mov    rbx,QWORD PTR [rbp-0x68]
+    0.00 :   5cc74c: sub    ecx,0x1
+    0.00 :   5cc74f: mov    r11d,DWORD PTR [rbp-0xa4]
+    0.00 :   5cc756: lea    rax,[rbx+rdx*4]
+    0.00 :   5cc75a: lea    rdx,[rdx+rcx*2]
+    0.00 :   5cc75e: lea    rsi,[rbx+rdx*4+0x8]
+    0.00 :   5cc763: jmp    5cc79a <compact_op+0x11a>
+    0.00 :   5cc765: lea    ecx,[r12+0xfff]
+    0.00 :   5cc76d: mov    rbx,QWORD PTR [r15+0x48]
+    0.00 :   5cc771: cmp    edx,ecx
+    0.00 :   5cc773: jge    5cca53 <compact_op+0x3d3>
+    0.00 :   5cc779: mov    ecx,edx
+    0.00 :   5cc77b: sub    ecx,r12d
+    0.00 :   5cc77e: movsxd rcx,ecx
+    0.00 :   5cc781: shl    rcx,0x2
+    0.00 :   5cc785: mov    ecx,DWORD PTR [rbx+rcx*1]
+    0.00 :   5cc788: cmp    r11d,ecx
+    0.00 :   5cc78b: jle    5cc7ab <compact_op+0x12b>
+    0.00 :   5cc78d: add    rax,0x8
+    0.00 :   5cc791: cmp    rsi,rax
+    0.00 :   5cc794: je     5cc826 <compact_op+0x1a6>
+    0.00 :   5cc79a: mov    edx,DWORD PTR [rax]
+    0.00 :   5cc79c: cmp    r11d,edx
+    0.00 :   5cc79f: jg     5cc78d <compact_op+0x10d>
+    0.00 :   5cc7a1: mov    r12d,DWORD PTR [r15]
+    0.00 :   5cc7a4: cmp    edx,r12d
+    0.00 :   5cc7a7: jge    5cc765 <compact_op+0xe5>
+    0.00 :   5cc7a9: mov    ecx,edx
+    0.00 :   5cc7ab: sub    ecx,r11d
+    0.00 :   5cc7ae: cmp    ecx,DWORD PTR [r14+0x8]
+    0.00 :   5cc7b2: jge    5cecfe <compact_op+0x267e>
+    0.00 :   5cc7b8: mov    r12,QWORD PTR [r14]
+    0.00 :   5cc7bb: movsxd rbx,ecx
+    0.00 :   5cc7be: mov    ebx,DWORD PTR [r12+rbx*4]
+    0.00 :   5cc7c2: cmp    edx,ebx
+    0.00 :   5cc7c4: jne    5cc78d <compact_op+0x10d>
+    0.00 :   5cc7c6: mov    rbx,QWORD PTR [r14]
+    0.00 :   5cc7c9: movsxd rcx,ecx
+    0.00 :   5cc7cc: mov    DWORD PTR [rbx+rcx*4],0xffffffff
+    0.00 :   5cc7d3: sub    DWORD PTR [r14+0x10],0x1
+    0.00 :   5cc7d8: cmp    edx,DWORD PTR [r14+0x18]
+    0.00 :   5cc7dc: jge    5cc7e3 <compact_op+0x163>
+    0.00 :   5cc7de: sub    DWORD PTR [r14+0x14],0x1
+    0.00 :   5cc7e3: mov    edx,DWORD PTR [r14+0xc]
+    0.00 :   5cc7e7: test   edx,edx
+    0.00 :   5cc7e9: jle    5cc78d <compact_op+0x10d>
+    0.00 :   5cc7eb: lea    ecx,[rdx-0x1]
+    0.00 :   5cc7ee: movsxd rcx,ecx
+    0.00 :   5cc7f1: lea    rcx,[rbx+rcx*4]
+    0.00 :   5cc7f5: jmp    5cc813 <compact_op+0x193>
+    0.00 :   5cc7f7: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   5cc800: sub    edx,0x1
+    0.00 :   5cc803: sub    rcx,0x4
+    0.00 :   5cc807: mov    DWORD PTR [r14+0xc],edx
+    0.00 :   5cc80b: test   edx,edx
+    0.00 :   5cc80d: je     5cc78d <compact_op+0x10d>
+    0.00 :   5cc813: mov    ebx,DWORD PTR [rcx]
+    0.00 :   5cc815: test   ebx,ebx
+    0.00 :   5cc817: js     5cc800 <compact_op+0x180>
+    0.00 :   5cc819: add    rax,0x8
+    0.00 :   5cc81d: cmp    rsi,rax
+    0.00 :   5cc820: jne    5cc79a <compact_op+0x11a>
+    0.00 :   5cc826: mov    rax,QWORD PTR [rbp-0x50]
+    0.00 :   5cc82a: mov    esi,DWORD PTR [rbp-0x78]
+    0.00 :   5cc82d: mov    edx,r10d
+    0.00 :   5cc830: movsx  ebx,WORD PTR [rax+0xa]
+    0.00 :   5cc834: mov    DWORD PTR [rbp-0x90],ebx
+    0.00 :   5cc83a: sub    esi,ebx
+    0.00 :   5cc83c: mov    rbx,rax
+    0.00 :   5cc83f: movsx  eax,WORD PTR [rax+0x10]
+    0.00 :   5cc843: sub    edx,eax
+    0.00 :   5cc845: movzx  eax,WORD PTR [rbx+0xe]
+... (3287 more lines truncated)
+
+================ networkx_k_core :: _PyDict_TryGetFastBorrow (app=16.60%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (2323 samples, percent: local period)
+------------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000219d90 <_PyDict_TryGetFastBorrow>:
+    0.17 :   219d90: endbr64
+    0.00 :   219d94: movabs rax,0xfffffffffffc
+    0.04 :   219d9e: lea    rdx,[rdi-0x3]
+    0.04 :   219da2: cmp    rax,rdx
+    0.00 :   219da5: jb     219dc1 <_PyDict_TryGetFastBorrow+0x31>
+    0.00 :   219da7: test   dil,0x2
+    0.04 :   219dab: jne    219dc1 <_PyDict_TryGetFastBorrow+0x31>
+    0.00 :   219dad: and    rdi,0xfffffffffffffffe
+    0.04 :   219db1: lea    rdx,[rip+0x880588]        # a9a340 <PyDict_Type>
+    0.00 :   219db8: mov    r11,rdi
+    0.00 :   219dbb: cmp    QWORD PTR [rdi+0x8],rdx
+    0.38 :   219dbf: je     219dc8 <_PyDict_TryGetFastBorrow+0x38>
+    0.00 :   219dc1: xor    eax,eax
+    0.00 :   219dc3: ret
+    0.00 :   219dc4: nop    DWORD PTR [rax+0x0]
+    0.00 :   219dc8: push   rbp
+    0.08 :   219dc9: lea    rdx,[rsi-0x3]
+    0.04 :   219dcd: mov    rbp,rsp
+    0.00 :   219dd0: push   r15
+    0.00 :   219dd2: push   r14
+    0.17 :   219dd4: push   r13
+    0.17 :   219dd6: push   r12
+    0.04 :   219dd8: push   rbx
+    0.09 :   219dd9: sub    rsp,0x38
+    0.09 :   219ddd: mov    r9,QWORD PTR [rdi+0x20]
+    0.00 :   219de1: cmp    rax,rdx
+    0.00 :   219de4: jb     219f28 <_PyDict_TryGetFastBorrow+0x198>
+    0.04 :   219dea: test   sil,0x2
+    0.17 :   219dee: jne    219f10 <_PyDict_TryGetFastBorrow+0x180>
+    0.00 :   219df4: mov    r10,rsi
+    0.00 :   219df7: lea    r8,[rip+0x893762]        # aad560 <PyUnicode_Type>
+    0.04 :   219dfe: and    r10,0xfffffffffffffffe
+    0.03 :   219e02: cmp    QWORD PTR [r10+0x8],r8
+    0.09 :   219e06: jne    219f10 <_PyDict_TryGetFastBorrow+0x180>
+    0.00 :   219e0c: mov    rdx,QWORD PTR [r10+0x18]
+    0.43 :   219e10: mov    r14,rsi
+    0.00 :   219e13: cmp    rdx,0xffffffffffffffff
+    0.09 :   219e17: je     21a0d9 <_PyDict_TryGetFastBorrow+0x349>
+    0.00 :   219e1d: cmp    BYTE PTR [r9+0xa],0x0
+    0.17 :   219e22: je     21a010 <_PyDict_TryGetFastBorrow+0x280>
+    0.30 :   219e28: movzx  edi,BYTE PTR [r9+0x8]
+    0.00 :   219e2d: mov    eax,0x1
+    0.00 :   219e32: mov    rsi,rdx
+    0.00 :   219e35: mov    ecx,edi
+    0.00 :   219e37: mov    r15d,edi
+    0.00 :   219e3a: shl    rax,cl
+    0.00 :   219e3d: sub    rax,0x1
+    0.09 :   219e41: and    rsi,rax
+    0.30 :   219e44: cmp    edi,0x7
+    0.04 :   219e47: jg     21a3d4 <_PyDict_TryGetFastBorrow+0x644>
+    0.00 :   219e4d: movsx  r8,BYTE PTR [r9+rsi*1+0x20]
+    0.09 :   219e53: cmp    r8,0xffffffffffffffff
+    0.47 :   219e57: je     219f10 <_PyDict_TryGetFastBorrow+0x180>
+    0.00 :   219e5d: test   r8,r8
+    0.13 :   219e60: js     21a1f8 <_PyDict_TryGetFastBorrow+0x468>
+    0.17 :   219e66: movzx  ecx,BYTE PTR [r9+0x9]
+    0.00 :   219e6b: mov    edi,0x1
+    0.00 :   219e70: lea    r14,[r9+0x20]
+    0.00 :   219e74: shl    rdi,cl
+    0.00 :   219e77: mov    rcx,r8
+    0.00 :   219e7a: shl    rcx,0x4
+    0.00 :   219e7e: lea    rcx,[r9+rcx*1+0x20]
+    0.08 :   219e83: mov    rdi,QWORD PTR [rcx+rdi*1]
+   39.55 :   219e87: cmp    rdi,r10
+    0.04 :   219e8a: je     219eed <_PyDict_TryGetFastBorrow+0x15d>
+    0.00 :   219e8c: test   rdi,rdi
+    0.39 :   219e8f: je     21a1f8 <_PyDict_TryGetFastBorrow+0x468>
+    0.04 :   219e95: mov    rbx,rdx
+    0.00 :   219e98: lea    rcx,[rsi+rsi*4]
+    0.00 :   219e9c: shr    rbx,0x5
+    0.00 :   219ea0: lea    rcx,[rbx+rcx*1+0x1]
+    0.00 :   219ea5: and    rcx,rax
+    0.04 :   219ea8: cmp    r15d,0xf
+    0.04 :   219eac: jg     21a3e8 <_PyDict_TryGetFastBorrow+0x658>
+    0.00 :   219eb2: cmp    rdx,QWORD PTR [rdi+0x18]
+    0.00 :   219eb6: je     21a38f <_PyDict_TryGetFastBorrow+0x5ff>
+    0.00 :   219ebc: cmp    r15d,0x7
+    0.00 :   219ec0: jg     21a5b0 <_PyDict_TryGetFastBorrow+0x820>
+    0.00 :   219ec6: mov    r8,rbx
+    0.00 :   219ec9: mov    rdi,r9
+    0.00 :   219ecc: mov    rsi,r10
+    0.00 :   219ecf: mov    QWORD PTR [rbp-0x40],r11
+    0.00 :   219ed3: mov    QWORD PTR [rbp-0x38],r9
+    0.00 :   219ed7: call   e66f0 <unicodekeys_lookup_unicode_probe1_u8>
+    0.00 :   219edc: mov    r9,QWORD PTR [rbp-0x38]
+    0.00 :   219ee0: mov    r11,QWORD PTR [rbp-0x40]
+    0.00 :   219ee4: mov    r8,rax
+    0.00 :   219ee7: cmp    r8,0xffffffffffffffff
+    0.00 :   219eeb: je     219f10 <_PyDict_TryGetFastBorrow+0x180>
+    0.09 :   219eed: mov    rax,QWORD PTR [r11+0x28]
+    0.30 :   219ef1: test   rax,rax
+    0.00 :   219ef4: je     21a263 <_PyDict_TryGetFastBorrow+0x4d3>
+    0.00 :   219efa: mov    rax,QWORD PTR [rax+r8*8+0x8]
+    0.00 :   219eff: test   rax,rax
+    0.04 :   219f02: jne    219f12 <_PyDict_TryGetFastBorrow+0x182>
+    0.00 :   219f04: nop
+    0.00 :   219f05: data16 cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   219f10: xor    eax,eax
+    0.00 :   219f12: add    rsp,0x38
+    0.04 :   219f16: pop    rbx
+    0.00 :   219f17: pop    r12
+    0.08 :   219f19: pop    r13
+    0.08 :   219f1b: pop    r14
+    0.04 :   219f1d: pop    r15
+    0.04 :   219f1f: pop    rbp
+    0.17 :   219f20: ret
+    0.00 :   219f21: nop    DWORD PTR [rax+0x0]
+    0.00 :   219f28: movabs rax,0xfff7ffffffffffff
+    0.00 :   219f32: cmp    rax,rsi
+    0.00 :   219f35: jae    219f10 <_PyDict_TryGetFastBorrow+0x180>
+    0.00 :   219f37: cmp    BYTE PTR [r9+0xa],0x0
+    0.00 :   219f3c: jne    219f10 <_PyDict_TryGetFastBorrow+0x180>
+    0.00 :   219f3e: cmp    QWORD PTR [rdi+0x28],0x0
+    0.00 :   219f43: jne    219f10 <_PyDict_TryGetFastBorrow+0x180>
+    0.00 :   219f45: mov    rax,rsi
+    0.00 :   219f48: shl    rax,0xd
+    0.00 :   219f4c: mov    rcx,rax
+    0.00 :   219f4f: sar    rcx,0xd
+    0.00 :   219f53: mov    r14,rcx
+    0.00 :   219f56: cmp    rax,0xffffffffffffe000
+    0.00 :   219f5c: je     21a5a4 <_PyDict_TryGetFastBorrow+0x814>
+    0.00 :   219f62: movzx  r11d,BYTE PTR [r9+0x8]
+... (456 more lines truncated)
+
+================ networkx_k_core :: list_remove (app=7.00%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (973 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      00000000001ed1c0 <list_remove>:
+    0.00 :   1ed1c0: endbr64
+    0.00 :   1ed1c4: push   rbp
+    0.00 :   1ed1c5: mov    rax,rdi
+    0.00 :   1ed1c8: mov    rbp,rsp
+    0.00 :   1ed1cb: push   r15
+    0.00 :   1ed1cd: push   r14
+    0.00 :   1ed1cf: push   r13
+    0.00 :   1ed1d1: push   r12
+    0.00 :   1ed1d3: push   rbx
+    0.00 :   1ed1d4: sub    rsp,0x18
+    0.00 :   1ed1d8: shr    rax,0x30
+    0.00 :   1ed1dc: jne    1ed2d2 <list_remove+0x112>
+    0.00 :   1ed1e2: and    rdi,0xfffffffffffffffe
+    0.00 :   1ed1e6: mov    r15,rdi
+    0.00 :   1ed1e9: cmp    QWORD PTR [rdi+0x10],0x0
+    0.72 :   1ed1ee: jle    1ed2a0 <list_remove+0xe0>
+    0.00 :   1ed1f4: movabs r12,0xffff000000000003
+    0.00 :   1ed1fe: mov    r13,QWORD PTR [rsi]
+    0.00 :   1ed201: xor    r14d,r14d
+    0.00 :   1ed204: jmp    1ed230 <list_remove+0x70>
+    0.00 :   1ed206: cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   1ed210: mov    edx,0x2
+    0.00 :   1ed215: mov    rsi,r13
+    0.00 :   1ed218: mov    rdi,rbx
+    0.00 :   1ed21b: call   24ec10 <_PyValue_RichCompareBool>
+    0.21 :   1ed220: test   eax,eax
+    0.21 :   1ed222: jg     1ed270 <list_remove+0xb0>
+    0.00 :   1ed224: jne    1ed285 <list_remove+0xc5>
+    0.21 :   1ed226: add    r14,0x1
+    0.00 :   1ed22a: cmp    r14,QWORD PTR [r15+0x10]
+    0.10 :   1ed22e: jge    1ed2a0 <list_remove+0xe0>
+    0.00 :   1ed230: mov    rax,QWORD PTR [r15+0x18]
+    0.21 :   1ed234: mov    rbx,QWORD PTR [rax+r14*8]
+   21.07 :   1ed238: test   rbx,r12
+    0.10 :   1ed23b: jne    1ed210 <list_remove+0x50>
+    0.00 :   1ed23d: add    DWORD PTR [rbx],0x1
+   76.67 :   1ed240: mov    edx,0x2
+    0.10 :   1ed245: mov    rsi,r13
+    0.10 :   1ed248: mov    rdi,rbx
+    0.00 :   1ed24b: call   24ec10 <_PyValue_RichCompareBool>
+    0.00 :   1ed250: sub    DWORD PTR [rbx],0x1
+    0.00 :   1ed253: jne    1ed220 <list_remove+0x60>
+    0.00 :   1ed255: mov    rdi,rbx
+    0.00 :   1ed258: mov    DWORD PTR [rbp-0x34],eax
+    0.00 :   1ed25b: call   251860 <_Py_Dealloc>
+    0.00 :   1ed260: mov    eax,DWORD PTR [rbp-0x34]
+    0.00 :   1ed263: test   eax,eax
+    0.00 :   1ed265: jle    1ed224 <list_remove+0x64>
+    0.00 :   1ed267: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   1ed270: xor    ecx,ecx
+    0.00 :   1ed272: lea    rdx,[r14+0x1]
+    0.00 :   1ed276: mov    rsi,r14
+    0.00 :   1ed279: mov    rdi,r15
+    0.00 :   1ed27c: call   1ecb60 <list_ass_slice_lock_held>
+    0.10 :   1ed281: test   eax,eax
+    0.00 :   1ed283: je     1ed2b8 <list_remove+0xf8>
+    0.00 :   1ed285: add    rsp,0x18
+    0.00 :   1ed289: xor    eax,eax
+    0.00 :   1ed28b: pop    rbx
+    0.00 :   1ed28c: pop    r12
+    0.00 :   1ed28e: pop    r13
+    0.00 :   1ed290: pop    r14
+    0.00 :   1ed292: pop    r15
+    0.00 :   1ed294: pop    rbp
+    0.00 :   1ed295: ret
+    0.00 :   1ed296: cs nop WORD PTR [rax+rax*1+0x0]
+    0.00 :   1ed2a0: mov    rdi,QWORD PTR [rip+0x896ed9]        # a84180 <PyExc_ValueError>
+    0.00 :   1ed2a7: lea    rsi,[rip+0x5aea95]        # 79bd43 <_IO_stdin_used+0x2d43>
+    0.00 :   1ed2ae: call   4a36a0 <PyErr_SetString>
+    0.00 :   1ed2b3: jmp    1ed285 <list_remove+0xc5>
+    0.00 :   1ed2b5: nop    DWORD PTR [rax]
+    0.00 :   1ed2b8: add    rsp,0x18
+    0.00 :   1ed2bc: lea    rax,[rip+0x8b2abd]        # a9fd80 <_Py_NoneStruct>
+    0.00 :   1ed2c3: pop    rbx
+    0.00 :   1ed2c4: or     rax,0x1
+    0.00 :   1ed2c8: pop    r12
+    0.00 :   1ed2ca: pop    r13
+    0.10 :   1ed2cc: pop    r14
+    0.00 :   1ed2ce: pop    r15
+    0.10 :   1ed2d0: pop    rbp
+    0.00 :   1ed2d1: ret
+    0.00 :   1ed2d2: call   5f2b10 <_PyValue_FatalNotObject>
+
+================ networkx_k_core :: insertdict (app=6.49%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (915 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000223360 <insertdict>:
+    0.00 :   223360: mov    rax,rdi
+    0.00 :   223363: mov    rdi,QWORD PTR [rdi+0x20]
+    0.32 :   223367: cmp    BYTE PTR [rdi+0xa],0x0
+    1.95 :   22336b: je     223374 <insertdict+0x14>
+    0.43 :   22336d: cmp    QWORD PTR [rax+0x28],0x0
+    0.00 :   223372: je     223380 <insertdict+0x20>
+    0.00 :   223374: mov    rdi,rax
+    0.00 :   223377: jmp    222930 <insertdict_general>
+    0.00 :   22337c: nop    DWORD PTR [rax+0x0]
+    0.00 :   223380: movabs r9,0xfffffffffffc
+    0.00 :   22338a: lea    r8,[rsi-0x3]
+    0.00 :   22338e: cmp    r9,r8
+    0.00 :   223391: jb     223374 <insertdict+0x14>
+    0.00 :   223393: movzx  r8d,BYTE PTR [rax+0x18]
+    0.00 :   223398: mov    r9,rsi
+    0.00 :   22339b: and    r9d,0x2
+    0.32 :   22339f: or     r8,r9
+    0.00 :   2233a2: jne    223374 <insertdict+0x14>
+    0.00 :   2233a4: push   rbp
+    0.21 :   2233a5: mov    r11,rsi
+    0.00 :   2233a8: lea    r9,[rip+0x88a1b1]        # aad560 <PyUnicode_Type>
+    0.00 :   2233af: and    r11,0xfffffffffffffffe
+    0.00 :   2233b3: mov    rbp,rsp
+    0.00 :   2233b6: push   r15
+    0.00 :   2233b8: mov    r15,r11
+    0.00 :   2233bb: push   r14
+    0.00 :   2233bd: push   r13
+    0.99 :   2233bf: push   r12
+    0.00 :   2233c1: push   rbx
+    0.11 :   2233c2: sub    rsp,0x68
+    0.00 :   2233c6: cmp    QWORD PTR [r11+0x8],r9
+    0.32 :   2233ca: je     2233e8 <insertdict+0x88>
+    0.00 :   2233cc: add    rsp,0x68
+    0.00 :   2233d0: mov    rdi,rax
+    0.00 :   2233d3: pop    rbx
+    0.00 :   2233d4: pop    r12
+    0.00 :   2233d6: pop    r13
+    0.00 :   2233d8: pop    r14
+    0.00 :   2233da: pop    r15
+    0.00 :   2233dc: pop    rbp
+    0.00 :   2233dd: jmp    222930 <insertdict_general>
+    0.00 :   2233e2: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   2233e8: mov    QWORD PTR [rbp-0x70],rcx
+    0.00 :   2233ec: movzx  ecx,BYTE PTR [rdi+0x9]
+    0.11 :   2233f0: mov    r9,rdx
+    0.00 :   2233f3: lea    r10,[rdi+0x20]
+    0.11 :   2233f7: mov    QWORD PTR [rbp-0x68],rsi
+    0.10 :   2233fb: mov    esi,0x1
+    0.00 :   223400: mov    r11,0xffffffffffffffff
+    0.11 :   223407: mov    QWORD PTR [rbp-0x38],rdx
+    0.00 :   22340b: mov    rdx,rsi
+    0.00 :   22340e: shl    rdx,cl
+    0.32 :   223411: mov    r13,rdx
+    0.00 :   223414: movzx  edx,BYTE PTR [rdi+0x8]
+    0.00 :   223418: mov    ecx,edx
+    0.00 :   22341a: shl    rsi,cl
+    0.00 :   22341d: mov    rcx,r9
+    0.11 :   223420: sub    rsi,0x1
+    0.22 :   223424: mov    r12,rsi
+    0.11 :   223427: and    rcx,rsi
+    0.11 :   22342a: cmp    edx,0x7
+    0.00 :   22342d: jg     22365f <insertdict+0x2ff>
+    0.00 :   223433: mov    QWORD PTR [rbp-0x78],rdi
+    0.00 :   223437: mov    QWORD PTR [rbp-0x80],rax
+    0.00 :   22343b: jmp    223474 <insertdict+0x114>
+    0.00 :   22343d: nop    DWORD PTR [rax]
+    0.00 :   223440: mov    rax,r8
+    0.00 :   223443: shl    rax,0x4
+    0.00 :   223447: add    rax,r10
+    0.00 :   22344a: mov    rax,QWORD PTR [rax+r13*1]
+    0.32 :   22344e: cmp    r15,rax
+    0.00 :   223451: je     2235b8 <insertdict+0x258>
+    0.00 :   223457: mov    rdi,QWORD PTR [rbp-0x38]
+    0.00 :   22345b: cmp    rdi,QWORD PTR [rax+0x18]
+    2.44 :   22345f: je     223528 <insertdict+0x1c8>
+    0.11 :   223465: shr    r9,0x5
+    0.21 :   223469: lea    rcx,[rcx+rcx*4+0x1]
+    0.00 :   22346e: add    rcx,r9
+    0.00 :   223471: and    rcx,r12
+    0.00 :   223474: movsx  r8,BYTE PTR [r10+rcx*1]
+    0.21 :   223479: test   r8,r8
+    0.00 :   22347c: jns    223440 <insertdict+0xe0>
+    0.00 :   22347e: test   r11,r11
+    0.10 :   223481: cmovs  r11,rcx
+    0.00 :   223485: cmp    r8,0xffffffffffffffff
+    0.00 :   223489: jne    223465 <insertdict+0x105>
+    0.00 :   22348b: mov    rdi,QWORD PTR [rbp-0x78]
+    0.00 :   22348f: mov    rax,QWORD PTR [rbp-0x80]
+    0.00 :   223493: cmp    QWORD PTR [rdi+0x10],0x0
+    0.22 :   223498: jle    22378a <insertdict+0x42a>
+    0.00 :   22349e: mov    rsi,QWORD PTR [rdi+0x18]
+    0.00 :   2234a2: mov    rbx,QWORD PTR [rbp-0x68]
+    0.00 :   2234a6: movabs r8,0xffff000000000003
+    0.00 :   2234b0: mov    DWORD PTR [rdi+0xc],0x0
+    0.00 :   2234b7: mov    rcx,rsi
+    0.00 :   2234ba: shl    rcx,0x4
+    0.00 :   2234be: add    rcx,r13
+    0.00 :   2234c1: add    rcx,r10
+    0.11 :   2234c4: test   rbx,r8
+    0.00 :   2234c7: jne    223643 <insertdict+0x2e3>
+    0.00 :   2234cd: mov    r15,rbx
+    0.00 :   2234d0: mov    rbx,QWORD PTR [rbp-0x70]
+    0.00 :   2234d4: mov    QWORD PTR [rcx],r15
+    0.10 :   2234d7: mov    QWORD PTR [rcx+0x8],rbx
+    0.11 :   2234db: movzx  edx,BYTE PTR [rdi+0x8]
+    0.00 :   2234df: cmp    edx,0x7
+    0.00 :   2234e2: jg     223630 <insertdict+0x2d0>
+    0.00 :   2234e8: mov    BYTE PTR [rdi+r11*1+0x20],sil
+    0.00 :   2234ed: mov    rdi,QWORD PTR [rax+0x20]
+    0.00 :   2234f1: movq   xmm0,QWORD PTR [rdi+0x10]
+    0.11 :   2234f6: movq   xmm1,rsi
+    0.00 :   2234fb: punpcklqdq xmm0,xmm1
+    0.41 :   2234ff: paddq  xmm0,XMMWORD PTR [rip+0x5c13f9]        # 7e4900 <_Py_isspace__doc__+0x200>
+    0.10 :   223507: movups XMMWORD PTR [rdi+0x10],xmm0
+    0.00 :   22350b: add    QWORD PTR [rax+0x10],0x1
+    0.00 :   223510: xor    eax,eax
+    0.00 :   223512: add    rsp,0x68
+    0.11 :   223516: pop    rbx
+    0.00 :   223517: pop    r12
+    0.00 :   223519: pop    r13
+    0.11 :   22351b: pop    r14
+    0.00 :   22351d: pop    r15
+... (182 more lines truncated)
+
+================ networkx_k_core :: unicodekeys_lookup_unicode_probe1_u32 (app=4.12%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (579 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3     Disassembly of section .text:
+         :
+         : 5     00000000000e6870 <unicodekeys_lookup_unicode_probe1_u32>:
+    0.33 :   e6870:  push   rbp
+    0.51 :   e6871:  mov    rbp,rsp
+    0.00 :   e6874:  push   r15
+    0.17 :   e6876:  mov    r15d,0x1
+    0.00 :   e687c:  push   r14
+    0.17 :   e687e:  lea    r14,[rdi+0x20]
+    0.00 :   e6882:  push   r13
+    0.17 :   e6884:  push   r12
+    0.34 :   e6886:  mov    r12,r8
+    0.35 :   e6889:  mov    r8,r15
+    0.00 :   e688c:  push   rbx
+    0.00 :   e688d:  mov    rbx,rcx
+    0.00 :   e6890:  sub    rsp,0x28
+    0.00 :   e6894:  movzx  ecx,BYTE PTR [rdi+0x9]
+    0.17 :   e6898:  shl    r8,cl
+    0.17 :   e689b:  movzx  ecx,BYTE PTR [rdi+0x8]
+    0.17 :   e689f:  shl    r15,cl
+    0.00 :   e68a2:  sub    r15,0x1
+    0.00 :   e68a6:  movsxd r13,DWORD PTR [r14+rbx*4]
+    9.30 :   e68aa:  test   r13,r13
+    0.00 :   e68ad:  js     e6910 <unicodekeys_lookup_unicode_probe1_u32+0xa0>
+    0.00 :   e68af:  lea    rax,[rbx+rbx*4]
+    0.00 :   e68b3:  shr    r12,0x5
+    0.00 :   e68b7:  lea    rbx,[r12+rax*1+0x1]
+    0.00 :   e68bc:  mov    rax,r13
+    0.00 :   e68bf:  shl    rax,0x4
+    0.18 :   e68c3:  and    rbx,r15
+    0.32 :   e68c6:  add    rax,r14
+    0.17 :   e68c9:  prefetcht2 BYTE PTR [r14+rbx*4]
+    5.67 :   e68ce:  mov    rdi,QWORD PTR [rax+r8*1]
+   44.40 :   e68d2:  cmp    rdi,rsi
+    0.00 :   e68d5:  je     e6930 <unicodekeys_lookup_unicode_probe1_u32+0xc0>
+    0.00 :   e68d7:  cmp    rdx,QWORD PTR [rdi+0x18]
+   34.51 :   e68db:  jne    e68a6 <unicodekeys_lookup_unicode_probe1_u32+0x36>
+    0.00 :   e68dd:  mov    QWORD PTR [rbp-0x48],rdx
+    1.34 :   e68e1:  mov    QWORD PTR [rbp-0x40],r8
+    0.00 :   e68e5:  mov    QWORD PTR [rbp-0x38],rsi
+    0.17 :   e68e9:  call   213760 <dict_unicode_eq>
+    0.00 :   e68ee:  test   eax,eax
+    0.17 :   e68f0:  jne    e6930 <unicodekeys_lookup_unicode_probe1_u32+0xc0>
+    0.00 :   e68f2:  movsxd r13,DWORD PTR [r14+rbx*4]
+    0.00 :   e68f6:  mov    rsi,QWORD PTR [rbp-0x38]
+    0.00 :   e68fa:  mov    r8,QWORD PTR [rbp-0x40]
+    0.00 :   e68fe:  mov    rdx,QWORD PTR [rbp-0x48]
+    0.00 :   e6902:  test   r13,r13
+    0.00 :   e6905:  jns    e68af <unicodekeys_lookup_unicode_probe1_u32+0x3f>
+    0.00 :   e6907:  nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   e6910:  cmp    r13,0xffffffffffffffff
+    0.00 :   e6914:  je     e6930 <unicodekeys_lookup_unicode_probe1_u32+0xc0>
+    0.00 :   e6916:  shr    r12,0x5
+    0.00 :   e691a:  lea    rax,[rbx+rbx*4]
+    0.00 :   e691e:  lea    rbx,[r12+rax*1+0x1]
+    0.00 :   e6923:  and    rbx,r15
+    0.00 :   e6926:  jmp    e68a6 <unicodekeys_lookup_unicode_probe1_u32+0x36>
+    0.00 :   e692b:  nop    DWORD PTR [rax+rax*1+0x0]
+    0.00 :   e6930:  add    rsp,0x28
+    0.35 :   e6934:  mov    rax,r13
+    0.00 :   e6937:  pop    rbx
+    0.17 :   e6938:  pop    r12
+    0.00 :   e693a:  pop    r13
+    0.17 :   e693c:  pop    r14
+    0.17 :   e693e:  pop    r15
+    0.34 :   e6940:  pop    rbp
+    0.00 :   e6941:  ret
+
+================ networkx_k_core :: PyValue_FromObjectBorrow (app=3.91%) ================
+ Percent |	Source code & Disassembly of python for cycles:u (557 samples, percent: local period)
+-----------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      0000000000212da0 <PyValue_FromObjectBorrow>:
+    0.18 :   212da0: test   rdi,rdi
+    0.18 :   212da3: je     212e10 <PyValue_FromObjectBorrow+0x70>
+    0.00 :   212da5: mov    rax,QWORD PTR [rdi+0x8]
+   98.77 :   212da9: lea    rdx,[rip+0x87fa30]        # a927e0 <PyFloat_Type>
+    0.00 :   212db0: cmp    rax,rdx
+    0.00 :   212db3: je     212dd8 <PyValue_FromObjectBorrow+0x38>
+    0.00 :   212db5: lea    rdx,[rip+0x8844e4]        # a972a0 <PyLong_Type>
+    0.00 :   212dbc: cmp    rax,rdx
+    0.35 :   212dbf: je     212dd8 <PyValue_FromObjectBorrow+0x38>
+    0.00 :   212dc1: mov    edx,DWORD PTR [rdi]
+    0.00 :   212dc3: mov    rax,rdi
+    0.00 :   212dc6: or     rax,0x1
+    0.00 :   212dca: test   edx,edx
+    0.52 :   212dcc: cmovns rax,rdi
+    0.00 :   212dd0: ret
+    0.00 :   212dd1: nop    DWORD PTR [rax+0x0]
+    0.00 :   212dd8: push   rbp
+    0.00 :   212dd9: mov    rbp,rsp
+    0.00 :   212ddc: sub    rsp,0x10
+    0.00 :   212de0: mov    QWORD PTR [rbp-0x8],rdi
+    0.00 :   212de4: call   5f2c30 <_PyObject_ValueIdentity>
+    0.00 :   212de9: mov    rdi,QWORD PTR [rbp-0x8]
+    0.00 :   212ded: mov    rcx,rax
+    0.00 :   212df0: shr    rcx,0x31
+    0.00 :   212df4: jne    212e05 <PyValue_FromObjectBorrow+0x65>
+    0.00 :   212df6: mov    ecx,DWORD PTR [rdi]
+    0.00 :   212df8: mov    rax,rdi
+    0.00 :   212dfb: or     rax,0x1
+    0.00 :   212dff: test   ecx,ecx
+    0.00 :   212e01: cmovns rax,rdi
+    0.00 :   212e05: leave
+    0.00 :   212e06: ret
+    0.00 :   212e07: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   212e10: xor    eax,eax
+    0.00 :   212e12: ret
+ Percent |	Source code & Disassembly of python for cycles:u (2 samples, percent: local period)
+---------------------------------------------------------------------------------------------------
+         :
+         :
+         :
+         : 3      Disassembly of section .text:
+         :
+         : 5      000000000012c7d0 <PyValue_FromObjectBorrow>:
+    0.00 :   12c7d0: test   rdi,rdi
+    0.00 :   12c7d3: je     12c840 <PyValue_FromObjectBorrow+0x70>
+    0.00 :   12c7d5: mov    rax,QWORD PTR [rdi+0x8]
+    0.00 :   12c7d9: lea    rdx,[rip+0x966000]        # a927e0 <PyFloat_Type>
+    0.00 :   12c7e0: cmp    rax,rdx
+    0.00 :   12c7e3: je     12c808 <PyValue_FromObjectBorrow+0x38>
+    0.00 :   12c7e5: lea    rdx,[rip+0x96aab4]        # a972a0 <PyLong_Type>
+    0.00 :   12c7ec: cmp    rax,rdx
+    0.00 :   12c7ef: je     12c808 <PyValue_FromObjectBorrow+0x38>
+    0.00 :   12c7f1: mov    edx,DWORD PTR [rdi]
+    0.00 :   12c7f3: mov    rax,rdi
+    0.00 :   12c7f6: or     rax,0x1
+    0.00 :   12c7fa: test   edx,edx
+    0.00 :   12c7fc: cmovns rax,rdi
+    0.00 :   12c800: ret
+    0.00 :   12c801: nop    DWORD PTR [rax+0x0]
+    0.00 :   12c808: push   rbp
+    0.00 :   12c809: mov    rbp,rsp
+    0.00 :   12c80c: sub    rsp,0x10
+    0.00 :   12c810: mov    QWORD PTR [rbp-0x8],rdi
+  100.00 :   12c814: call   5f2c30 <_PyObject_ValueIdentity>
+    0.00 :   12c819: mov    rdi,QWORD PTR [rbp-0x8]
+    0.00 :   12c81d: mov    rcx,rax
+    0.00 :   12c820: shr    rcx,0x31
+    0.00 :   12c824: jne    12c835 <PyValue_FromObjectBorrow+0x65>
+    0.00 :   12c826: mov    ecx,DWORD PTR [rdi]
+    0.00 :   12c828: mov    rax,rdi
+    0.00 :   12c82b: or     rax,0x1
+    0.00 :   12c82f: test   ecx,ecx
+    0.00 :   12c831: cmovns rax,rdi
+    0.00 :   12c835: leave
+    0.00 :   12c836: ret
+    0.00 :   12c837: nop    WORD PTR [rax+rax*1+0x0]
+    0.00 :   12c840: xor    eax,eax
+    0.00 :   12c842: ret
+
+
+================ LIVE JIT-M HOT INSTRUCTION WINDOWS (ITER 6) ================
+
+
+--- django_template (JIT-M=18.25%, ip_stores_top40=163, retpc_stores_top40=57, zdup=0) ---
+
+py::jit:ForNode.render:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/defaulttags.py (fn=2.903% total, win=7.29% fn):
+   0.00%  +14eb: 00       
+   0.00%  +14ee: cmp      rcx,r11
+   0.00%  +14f1: jne      0x5b627b02948f
+   0.00%  +14f7: and      rax,0xfffffffffffffffe
+   0.00%  +14fb: mov      QWORD PTR [rsp+0x78],rax
+   0.00%  +1500: mov      rax,QWORD PTR [rax+0x18]
+   0.00%  +1504: mov      rcx,QWORD PTR [rax+0x8]
+   7.29%  +1508: movabs   r11,0x5b627174b520
+   0.00%  +150f: 00       
+   0.00%  +1512: cmp      rcx,r11
+   0.00%  +1515: jne      0x5b627b0294a5
+   0.00%  +151b: mov      QWORD PTR [rsp+0x90],rax
+   0.00%  +1523: mov      rcx,QWORD PTR [rax+0x18]
+   0.00%  +1527: mov      QWORD PTR [rsp+0x80],rcx
+   0.00%  +152f: test     rcx,rcx
+   0.00%  +1532: je       0x5b627b0294a5
+   0.00%  +1538: mov      rax,QWORD PTR [rax+0x10]
+   0.00%  +153c: mov      QWORD PTR [rsp+0x88],rax
+   0.00%  +1544: mov      rcx,QWORD PTR [rcx+0x10]
+
+py::jit:render_value_in_context:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py (fn=1.972% total, win=15.81% fn):
+   0.00%  +0239: mov      QWORD PTR [rsp+0x90],0x0
+   0.00%  +0240: 00       
+   0.00%  +0245: mov      QWORD PTR [rsp+0x98],0x0
+   0.00%  +024c: 00       
+   0.00%  +0251: mov      rdx,QWORD PTR [rcx+0x10]
+   0.00%  +0255: mov      rdx,QWORD PTR [rdx+0x20]
+   0.00%  +0259: mov      esi,DWORD PTR [rdx+0xc]
+  10.55%  +025c: cmp      rsi,0x11c
+   0.00%  +0263: jne      0x5b629ade624a
+   0.00%  +0269: mov      rcx,QWORD PTR [rcx+0x18]
+   0.00%  +026d: mov      rsi,QWORD PTR [rcx+0x8]
+   0.00%  +0271: movabs   r11,0x5b627174f340
+   0.00%  +0278: 00       
+   0.00%  +027b: cmp      rsi,r11
+   0.00%  +027e: jne      0x5b629ade624a
+   0.00%  +0284: mov      rsi,QWORD PTR [rcx+0x20]
+   0.00%  +0288: mov      ecx,DWORD PTR [rsi+0xc]
+   5.26%  +028b: cmp      rcx,0x1e
+   0.00%  +028f: jne      0x5b629ade624a
+
+py::jit:FilterExpression.resolve:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/django/template/base.py (fn=1.972% total, win=10.59% fn):
+   0.00%  +01be: mov      rdx,QWORD PTR [rdx+rcx*1]
+   0.00%  +01c2: test     rdx,rdx
+   0.00%  +01c5: je       0x5b629ade4034
+   0.00%  +01cb: mov      rax,rdx
+   0.00%  +01ce: test     QWORD PTR [rip+0x1fd6404b],rax
+   0.00%  +01d5: jne      0x5b627b0811d9
+   0.00%  +01d7: inc      DWORD PTR [rax]
+  10.59%  +01d9: mov      QWORD PTR [r13+0xc0],rax
+   0.00%  +01e0: mov      ecx,DWORD PTR [r10+0x40]
+   0.00%  +01e4: mov      edx,DWORD PTR [r10+0x44]
+   0.00%  +01e8: mov      rsi,rcx
+   0.00%  +01eb: or       rsi,rdx
+   0.00%  +01ee: test     rsi,rsi
+   0.00%  +01f1: je       0x5b629ade403f
+   0.00%  +01f7: lea      rdx,[r10+0x58]
+   0.00%  +01fb: mov      r11,rax
+   0.00%  +01fe: shr      r11,0x30
+   0.00%  +0202: jne      0x5b629ade403f
+   0.00%  +0208: mov      rsi,rax
+
+
+--- dulwich_log (JIT-M=20.06%, ip_stores_top40=173, retpc_stores_top40=91, zdup=0) ---
+
+py::jit:_CommitTimeQueue._push:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py (fn=1.337% total, win=14.35% fn):
+   0.00%  +06bb: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +06c0: movabs   r10,0x2f1598137e8
+   0.00%  +06c7: 00       
+   0.00%  +06ca: mov      eax,DWORD PTR [r10+0x10]
+   0.00%  +06ce: test     rax,rax
+   0.00%  +06d1: je       0x61f7701d62a4
+   0.00%  +06d7: mov      ecx,DWORD PTR [r10+0x1c]
+   7.40%  +06db: cmp      rcx,0x1
+   0.00%  +06df: jne      0x61f7701d62a4
+   0.00%  +06e5: mov      ecx,DWORD PTR [r10+0x14]
+   0.00%  +06e9: mov      edx,DWORD PTR [r10+0x18]
+   0.00%  +06ed: mov      rsi,QWORD PTR [r13+0x40]
+   0.00%  +06f1: mov      r11,rsi
+   0.00%  +06f4: shr      r11,0x30
+   0.00%  +06f8: jne      0x61f7701d62a4
+   0.00%  +06fe: and      rsi,0xfffffffffffffffe
+   0.00%  +0702: mov      rdi,QWORD PTR [rsi+0x8]
+   0.00%  +0706: mov      r8d,DWORD PTR [rdi+0x180]
+   6.95%  +070d: cmp      r8,rax
+
+py::jit:_parse_message:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/objects.py (fn=1.254% total, win=8.15% fn):
+   0.00%  +0577: je       0x61f75040458a
+   0.00%  +0579: test     QWORD PTR [rip+0x1fdf9b98],rdx
+   0.00%  +0580: jne      0x61f75040458a
+   0.00%  +0582: dec      DWORD PTR [rdx]
+   0.00%  +0584: je       0x61f7701fdc87
+   0.00%  +058a: jmp      0x61f7701fd22a
+   0.00%  +058f: endbr64  
+   8.15%  +0593: sub      rsp,0xa8
+   0.00%  +059a: mov      r12,rdi
+   0.00%  +059d: mov      r13,rsi
+   0.00%  +05a0: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +05a5: movabs   r10,0x2f159367f18
+   0.00%  +05ac: 00       
+   0.00%  +05af: mov      eax,DWORD PTR [r10+0x10]
+   0.00%  +05b3: mov      ecx,DWORD PTR [r10+0x14]
+   0.00%  +05b7: mov      rdx,rax
+   0.00%  +05ba: or       rdx,rcx
+   0.00%  +05bd: test     rdx,rdx
+   0.00%  +05c0: je       0x61f7701fd235
+
+py::jit:_CommitTimeQueue.next:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/dulwich/walk.py (fn=1.074% total, win=9.49% fn):
+   0.00%  +1132: mov      rax,QWORD PTR [r12+0x18]
+   0.00%  +1137: test     eax,0x7ff
+   0.00%  +113c: jne      0x61f7701d4450
+   0.00%  +1142: mov      rax,QWORD PTR [r13+0x58]
+   0.00%  +1146: mov      rcx,rax
+   0.00%  +1149: test     rcx,rcx
+   0.00%  +114c: je       0x61f750464159
+   9.49%  +114e: test     QWORD PTR [rip+0x1fd71623],rcx
+   0.00%  +1155: jne      0x61f750464159
+   0.00%  +1157: inc      DWORD PTR [rcx]
+   0.00%  +1159: mov      QWORD PTR [r13+0xa8],rcx
+   0.00%  +1160: mov      rax,QWORD PTR [r13+0x40]
+   0.00%  +1164: mov      rdi,rax
+   0.00%  +1167: lea      rsi,[rsp+0x58]
+   0.00%  +116c: call     0x61f74fe9c900
+   0.00%  +1171: test     al,al
+   0.00%  +1173: je       0x61f7701d4498
+   0.00%  +1179: mov      rax,QWORD PTR [rsp+0x58]
+   0.00%  +117e: mov      rcx,QWORD PTR [r13+0xb0]
+
+
+--- sqlalchemy_declarative (JIT-M=13.46%, ip_stores_top40=485, retpc_stores_top40=143, zdup=0) ---
+
+py::jit:_instance_processor.<locals>._instance:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/loading.py (fn=0.776% total, win=6.24% fn):
+   0.00%  +4458: dec      DWORD PTR [rcx]
+   0.00%  +445a: je       0x5ca503996f5c
+   0.00%  +4460: mov      rax,QWORD PTR [r12+0x18]
+   0.00%  +4465: test     eax,0x7ff
+   0.00%  +446a: jne      0x5ca50399515d
+   0.00%  +4470: jmp      0x5ca4e3cf5503
+   0.00%  +4475: mov      rax,QWORD PTR [r13+0x198]
+   6.24%  +447c: mov      rdi,r12
+   0.00%  +447f: movabs   rcx,0x2c48e914718
+   0.00%  +4486: 00       
+   0.00%  +4489: mov      rdx,rax
+   0.00%  +448c: mov      rsi,r13
+   0.00%  +448f: call     0x5ca4e31460b0
+   0.00%  +4494: test     BYTE PTR [r12+0x19],0x2
+   0.00%  +449a: je       0x5ca4e3cf94a1
+   0.00%  +449c: call     0x5ca503997515
+   0.00%  +44a1: test     rax,rax
+   0.00%  +44a4: je       0x5ca5039953f9
+   0.00%  +44aa: mov      QWORD PTR [rsp+0xa0],rax
+
+py::jit:BaseRow.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/engine/row.py (fn=0.605% total, win=23.19% fn):
+   0.00%  +0656: je       0x5ca4e3c92669
+   0.00%  +0658: test     QWORD PTR [rip+0x1ff5b4d1],rcx
+   0.00%  +065f: jne      0x5ca4e3c92669
+   0.00%  +0661: dec      DWORD PTR [rcx]
+   0.00%  +0663: je       0x5ca503bed5ff
+   0.00%  +0669: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +066e: mov      rax,QWORD PTR [r13+0xc8]
+  23.19%  +0675: mov      r11,rax
+   0.00%  +0678: shr      r11,0x30
+   0.00%  +067c: jne      0x5ca503bed2f9
+   0.00%  +0682: mov      rcx,rax
+   0.00%  +0685: and      rcx,0xfffffffffffffffe
+   0.00%  +0689: mov      rdx,QWORD PTR [rcx+0x8]
+   0.00%  +068d: movabs   r11,0x5ca4e3830c20
+   0.00%  +0694: 00       
+   0.00%  +0697: cmp      rdx,r11
+   0.00%  +069a: jne      0x5ca503bed2f9
+   0.00%  +06a0: mov      rdx,QWORD PTR [rcx+0x10]
+   0.00%  +06a4: cmp      rdx,0x2
+
+py::jit:InstanceState.dict:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlalchemy/orm/state.py (fn=0.37% total, win=50.35% fn):
+   0.00%  +04d4: mov      rdi,QWORD PTR [rsi+0x8]
+   0.00%  +04d8: movabs   r11,0x5ca4e3827680
+   0.00%  +04df: 00       
+   0.00%  +04e2: cmp      rdi,r11
+   0.00%  +04e5: jne      0x5ca503bef137
+   0.00%  +04eb: mov      rsi,QWORD PTR [rsi+0x10]
+   0.00%  +04ef: mov      rsi,QWORD PTR [rsi+0x20]
+  25.24%  +04f3: mov      edi,DWORD PTR [rsi+0xc]
+  25.11%  +04f6: cmp      rdi,rcx
+   0.00%  +04f9: jne      0x5ca503bef137
+   0.00%  +04ff: mov      rcx,QWORD PTR [rsi+0x18]
+   0.00%  +0503: cmp      rax,rcx
+   0.00%  +0506: jae      0x5ca503bef137
+   0.00%  +050c: movzx    edi,BYTE PTR [rsi+0x9]
+   0.00%  +0510: mov      r10d,0x1
+   0.00%  +0516: mov      rcx,rdi
+   0.00%  +0519: shl      r10,cl
+   0.00%  +051c: mov      rcx,r10
+   0.00%  +051f: add      rcx,0x20
+
+
+--- sympy_expand (JIT-M=17.58%, ip_stores_top40=402, retpc_stores_top40=134, zdup=0) ---
+
+py::jit:Expr._expand_hint:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/expr.py (fn=2.376% total, win=3.07% fn):
+   0.00%  +12de: mov      rdi,rsi
+   0.00%  +12e1: test     rdi,rdi
+   0.00%  +12e4: je       0x61f065cc62f1
+   0.00%  +12e6: test     QWORD PTR [rip+0x1fc854c3],rdi
+   0.00%  +12ed: jne      0x61f065cc62f1
+   0.00%  +12ef: inc      DWORD PTR [rdi]
+   0.00%  +12f1: mov      QWORD PTR [r13+0x70],rdi
+   3.07%  +12f5: mov      rsi,QWORD PTR [r13+0x78]
+   0.00%  +12f9: mov      rcx,QWORD PTR [rcx+0x8]
+   0.00%  +12fd: mov      rdi,rcx
+   0.00%  +1300: test     rdi,rdi
+   0.00%  +1303: je       0x61f065cc6310
+   0.00%  +1305: test     QWORD PTR [rip+0x1fc854a4],rdi
+   0.00%  +130c: jne      0x61f065cc6310
+   0.00%  +130e: inc      DWORD PTR [rdi]
+   0.00%  +1310: mov      QWORD PTR [r13+0x78],rdi
+   0.00%  +1314: test     rdx,rdx
+   0.00%  +1317: je       0x61f065cc632a
+   0.00%  +1319: test     QWORD PTR [rip+0x1fc85490],rdx
+
+py::jit:Basic.compare:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/basic.py (fn=1.98% total, win=7.34% fn):
+   2.45%  +2ac7: movzx    ecx,BYTE PTR [rdx+0x3b8]
+   0.00%  +2ace: mov      rsi,rcx
+   0.00%  +2ad1: sub      rsi,0x1
+   0.00%  +2ad5: cmp      rsi,0x8
+   0.00%  +2ad9: jae      0x61f08593323e
+   0.00%  +2adf: shl      rsi,0x3
+   0.00%  +2ae3: mov      rax,QWORD PTR [rax+rsi*1+0x378]
+   4.89%  +2aeb: cmp      rax,rdx
+   0.00%  +2aee: je       0x61f065ce887e
+   0.00%  +2af4: jmp      0x61f065ce9a7b
+   0.00%  +2af9: mov      rax,QWORD PTR [rsp+0x58]
+   0.00%  +2afe: mov      rax,QWORD PTR [rax+0x8]
+   0.00%  +2b02: movabs   r11,0x61f065a0a200
+   0.00%  +2b09: 00       
+   0.00%  +2b0c: cmp      rax,r11
+   0.00%  +2b0f: sete     cl
+   0.00%  +2b12: movzx    ecx,cl
+   0.00%  +2b15: test     rcx,rcx
+   0.00%  +2b18: jne      0x61f065ce9abd
+
+py::jit:Mul.flatten.<locals>._gather:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sympy/core/mul.py (fn=1.329% total, win=3.66% fn):
+   0.00%  +05a8: mov      rdx,QWORD PTR [r13+0x48]
+   0.00%  +05ac: mov      r11,rdx
+   0.00%  +05af: shr      r11,0x30
+   0.00%  +05b3: jne      0x61f08596b145
+   0.00%  +05b9: mov      rsi,rdx
+   0.00%  +05bc: and      rsi,0xfffffffffffffffe
+   0.00%  +05c0: mov      rsi,QWORD PTR [rsi+0x8]
+   3.66%  +05c4: mov      esi,DWORD PTR [rsi+0x180]
+   0.00%  +05ca: cmp      rsi,rax
+   0.00%  +05cd: jne      0x61f08596b145
+   0.00%  +05d3: mov      rcx,QWORD PTR [rcx]
+   0.00%  +05d6: mov      rax,rcx
+   0.00%  +05d9: test     rax,rax
+   0.00%  +05dc: je       0x61f065cd25e9
+   0.00%  +05de: test     QWORD PTR [rip+0x1fc9b0eb],rax
+   0.00%  +05e5: jne      0x61f065cd25e9
+   0.00%  +05e7: inc      DWORD PTR [rax]
+   0.00%  +05e9: mov      rcx,rdx
+   0.00%  +05ec: test     cl,0x1
+
+
+--- docutils (JIT-M=15.74%, ip_stores_top40=386, retpc_stores_top40=115, zdup=0) ---
+
+py::jit:State.make_transition:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/statemachine.py (fn=0.699% total, win=14.94% fn):
+   0.00%  +0251: mov      rax,QWORD PTR [rsp+0x48]
+   0.00%  +0256: mov      rcx,rax
+   0.00%  +0259: test     rcx,rcx
+   0.00%  +025c: je       0x58f8ee843269
+   0.00%  +025e: test     QWORD PTR [rip+0x1fd7e223],rcx
+   0.00%  +0265: jne      0x58f8ee843269
+   0.00%  +0267: inc      DWORD PTR [rcx]
+  13.56%  +0269: mov      rax,QWORD PTR [r13+0x78]
+   0.00%  +026d: mov      QWORD PTR [r13+0x78],0x0
+   0.00%  +0275: mov      rdx,QWORD PTR [r13+0x58]
+   0.00%  +0279: mov      QWORD PTR [r13+0x58],rcx
+   0.00%  +027d: test     rax,rax
+   0.00%  +0280: je       0x58f8ee843293
+   0.00%  +0282: test     QWORD PTR [rip+0x1fd7e1ff],rax
+   0.00%  +0289: jne      0x58f8ee843293
+   0.00%  +028b: dec      DWORD PTR [rax]
+   1.39%  +028d: je       0x58f90e5c0fd0
+   0.00%  +0293: test     rdx,rdx
+   0.00%  +0296: je       0x58f8ee8432a9
+
+py::jit:RSTState.runtime_init:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/parsers/rst/states.py (fn=0.582% total, win=11.3% fn):
+   0.00%  +0307: 9e       
+   0.00%  +030a: imul     rsi,r11
+   0.00%  +030e: sar      rsi,0x35
+   0.00%  +0312: and      esi,0x7ff
+   1.62%  +0318: shl      rsi,0x6
+   0.00%  +031c: lea      rdx,[rdx+rsi*1]
+   0.00%  +0320: mov      ecx,DWORD PTR [rdx]
+   8.21%  +0322: cmp      rcx,rax
+   0.00%  +0325: jne      0x58f90e57a25f
+   0.00%  +032b: mov      rax,QWORD PTR [rdx+0x8]
+   1.48%  +032f: movabs   r11,0x2d632f913f0
+   0.00%  +0336: 00       
+   0.00%  +0339: cmp      rax,r11
+   0.00%  +033c: jne      0x58f90e57a25f
+   0.00%  +0342: movzx    eax,BYTE PTR [rdx+0x6]
+   0.00%  +0346: cmp      rax,0x5
+   0.00%  +034a: jne      0x58f90e57a25f
+   0.00%  +0350: movzx    eax,WORD PTR [rdx+0x4]
+   0.00%  +0354: lea      rbx,[rbx+rax*1]
+
+py::jit:Element.__init__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/docutils/nodes.py (fn=0.564% total, win=3.43% fn):
+   3.43%  +0000: endbr64  
+   0.00%  +0004: sub      rsp,0xd8
+   0.00%  +000b: mov      r12,rdi
+   0.00%  +000e: mov      r13,rsi
+   0.00%  +0011: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +0016: movsxd   rax,DWORD PTR [r12+0x38]
+   0.00%  +001b: movsxd   rcx,DWORD PTR [r13+0x38]
+   0.00%  +001f: cmp      rcx,rax
+   0.00%  +0022: jg       0x58f90e4bf000
+   0.00%  +0028: movabs   r11,0x2d63334dd60
+   0.00%  +002f: 00       
+   0.00%  +0032: mov      QWORD PTR [r13+0x30],r11
+
+
+--- sqlglot_optimize (JIT-M=17.55%, ip_stores_top40=223, retpc_stores_top40=83, zdup=0) ---
+
+py::jit:_norm_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py (fn=2.419% total, win=4.66% fn):
+   0.00%  +0c33: je       0x5731be439c3a
+   0.00%  +0c35: call     0x5731de1f4566
+   0.00%  +0c3a: test     eax,eax
+   0.00%  +0c3c: jne      0x5731de1f3e53
+   0.00%  +0c42: mov      rax,QWORD PTR [r13+0x90]
+   0.00%  +0c49: mov      QWORD PTR [r13+0x90],0x0
+   0.00%  +0c50: 00       
+   4.66%  +0c54: mov      rcx,QWORD PTR [r13+0x98]
+   0.00%  +0c5b: mov      QWORD PTR [r13+0x98],0x0
+   0.00%  +0c62: 00       
+   0.00%  +0c66: test     rax,rax
+   0.00%  +0c69: je       0x5731be439c7c
+   0.00%  +0c6b: test     QWORD PTR [rip+0x1fdbaa6e],rax
+   0.00%  +0c72: jne      0x5731be439c7c
+   0.00%  +0c74: dec      DWORD PTR [rax]
+   0.00%  +0c76: je       0x5731de1f40a9
+   0.00%  +0c7c: test     rcx,rcx
+   0.00%  +0c7f: je       0x5731be439c92
+   0.00%  +0c81: test     QWORD PTR [rip+0x1fdbaa58],rcx
+
+py::jit:Expression.__hash__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/expressions.py (fn=1.577% total, win=20.41% fn):
+   0.00%  +0b65: 00       
+   0.00%  +0b68: cmp      rcx,r11
+   0.00%  +0b6b: jne      0x5731de3f56e6
+   0.00%  +0b71: mov      QWORD PTR [rsp+0x30],rax
+   0.00%  +0b76: mov      rax,QWORD PTR [rax+0x10]
+   0.00%  +0b7a: mov      QWORD PTR [rsp+0x38],rax
+   0.00%  +0b7f: movsxd   rax,DWORD PTR [rax+0x10]
+   7.10%  +0b83: mov      rcx,rax
+   0.00%  +0b86: and      ecx,0x68f
+   0.00%  +0b8c: mov      rdx,rcx
+   0.00%  +0b8f: and      edx,0x687
+   6.65%  +0b95: mov      rsi,rcx
+   0.00%  +0b98: xor      rsi,0x80
+   0.00%  +0b9f: xor      rdx,0x400
+   0.00%  +0ba6: imul     rsi,rdx
+   6.65%  +0baa: test     rsi,rsi
+   0.00%  +0bad: jne      0x5731de3f56e6
+   0.00%  +0bb3: lea      r10,[rsp-0x10000]
+   0.00%  +0bbb: cmp      r10,QWORD PTR [r12+0x3c8]
+
+py::jit:Generator.sql:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/sqlglot/generator.py (fn=1.167% total, win=18.01% fn):
+   0.00%  +0459: movabs   r10,0x4f8438e4d20
+   0.00%  +0460: 00       
+   0.00%  +0463: mov      eax,DWORD PTR [r10+0x10]
+   0.00%  +0467: mov      ecx,DWORD PTR [r10+0x14]
+   0.00%  +046b: mov      rdx,rax
+   0.00%  +046e: or       rdx,rcx
+   0.00%  +0471: test     rdx,rdx
+  18.01%  +0474: je       0x5731de1bb499
+   0.00%  +047a: lea      rcx,[r10+0x28]
+   0.00%  +047e: mov      rdx,QWORD PTR [r13+0x88]
+   0.00%  +0485: mov      r11,rdx
+   0.00%  +0488: shr      r11,0x30
+   0.00%  +048c: jne      0x5731de1bb499
+   0.00%  +0492: mov      rsi,rdx
+   0.00%  +0495: and      rsi,0xfffffffffffffffe
+   0.00%  +0499: mov      rsi,QWORD PTR [rsi+0x8]
+   0.00%  +049d: mov      esi,DWORD PTR [rsi+0x180]
+   0.00%  +04a3: cmp      rsi,rax
+   0.00%  +04a6: jne      0x5731de1bb499
+
+
+--- argparse_many_optionals (JIT-M=1.26%, ip_stores_top40=47, retpc_stores_top40=9, zdup=0) ---
+
+py::jit:compile:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/re/__init__.py (fn=0.422% total, win=100.0% fn):
+   0.00%  +0278: mov      rax,QWORD PTR [r12+0x18]
+   0.00%  +027d: movabs   r10,0x37a2c15eba0
+   0.00%  +0284: 00       
+   0.00%  +0287: mov      rcx,QWORD PTR [r10]
+   0.00%  +028a: cmp      rax,rcx
+   0.00%  +028d: je       0x63b7a0012a19
+   0.00%  +0293: jmp      0x63b7bfff8d38
+  100.00%  +0298: endbr64  
+   0.00%  +029c: sub      rsp,0x18
+   0.00%  +02a0: mov      r12,rdi
+   0.00%  +02a3: mov      r13,rsi
+   0.00%  +02a6: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +02ab: movzx    eax,BYTE PTR [r13+0x3f]
+   0.00%  +02b0: test     al,0x1
+   0.00%  +02b2: jne      0x63b7bfff8ddc
+   0.00%  +02b8: mov      rax,QWORD PTR [r12+0x58]
+   0.00%  +02bd: cmp      rax,r13
+   0.00%  +02c0: je       0x63b7bfff8ddc
+   0.00%  +02c6: mov      rax,QWORD PTR [r13+0x58]
+
+py::jit:ArgumentParser._parse_known_args:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/argparse.py (fn=0.422% total, win=100.0% fn):
+   0.00%  +55f0: cmp      rsi,rcx
+   0.00%  +55f3: jne      0x63b7bfddc028
+   0.00%  +55f9: mov      edi,DWORD PTR [rdi+0x20]
+   0.00%  +55fc: mov      rax,QWORD PTR [rax+rdi*1]
+   0.00%  +5600: mov      rcx,rax
+   0.00%  +5603: test     rcx,rcx
+   0.00%  +5606: je       0x63b7a0038613
+  100.00%  +5608: test     QWORD PTR [rip+0x1fda5d09],rcx
+   0.00%  +560f: jne      0x63b7a0038613
+   0.00%  +5611: inc      DWORD PTR [rcx]
+   0.00%  +5613: mov      QWORD PTR [r13+0x1d8],rcx
+   0.00%  +561a: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +561f: mov      rax,QWORD PTR [r13+0x10]
+   0.00%  +5623: mov      rcx,QWORD PTR [rax+0x10]
+   0.00%  +5627: movabs   r11,0x37a2c8647d0
+   0.00%  +562e: 00       
+   0.00%  +5631: cmp      rcx,r11
+   0.00%  +5634: jne      0x63b7bfddc14d
+   0.00%  +563a: movabs   r10,0x37a2a110f60
+
+py::jit:normalize:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/locale.py (fn=0.421% total, win=100.0% fn):
+   0.00%  +08d5: 00       
+   0.00%  +08d8: cmp      rax,r11
+   0.00%  +08db: jne      0x63b7bfdc87c0
+   0.00%  +08e1: call     0x63b78dbb2580
+   0.00%  +08e6: movzx    eax,al
+   0.00%  +08e9: test     rax,rax
+   0.00%  +08ec: jne      0x63b7bfdc87cb
+  100.00%  +08f2: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +08f7: mov      rax,QWORD PTR [r13+0x10]
+   0.00%  +08fb: mov      rax,QWORD PTR [rax+0x10]
+   0.00%  +08ff: movabs   r11,0x37a2d294fd0
+   0.00%  +0906: 00       
+   0.00%  +0909: cmp      rax,r11
+   0.00%  +090c: jne      0x63b7bfdc87d6
+   0.00%  +0912: movabs   r10,0x37a2a1102e0
+   0.00%  +0919: 00       
+   0.00%  +091c: movzx    eax,BYTE PTR [r10]
+   0.00%  +0920: test     rax,rax
+   0.00%  +0923: je       0x63b7bfdc87d6
+
+
+--- pprint_pformat (JIT-M=26.65%, ip_stores_top40=102, retpc_stores_top40=24, zdup=0) ---
+
+py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py (fn=20.11% total, win=1.2% fn):
+   0.91%  +0000: endbr64  
+   0.00%  +0004: sub      rsp,0x128
+   0.00%  +000b: mov      r12,rdi
+   0.00%  +000e: mov      r13,rsi
+   0.00%  +0011: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +0016: movsxd   rax,DWORD PTR [r12+0x38]
+   0.00%  +001b: movsxd   rcx,DWORD PTR [r13+0x38]
+   0.08%  +001f: cmp      rcx,rax
+   0.21%  +0022: jg       0x5fd2b7de9000
+   0.00%  +0028: movabs   r11,0x22ec298fdf0
+   0.00%  +002f: 00       
+   0.00%  +0032: mov      QWORD PTR [r13+0x30],r11
+
+py::jit:PrettyPrinter.format:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py (fn=3.2% total, win=11.13% fn):
+   0.26%  +03dc: dec      DWORD PTR [rax]
+   0.53%  +03de: je       0x5fd2b7ffcdd0
+   0.26%  +03e4: mov      QWORD PTR [r12+0x108],r13
+   0.00%  +03ec: mov      rax,QWORD PTR [rsp]
+   0.00%  +03f0: movzx    ecx,WORD PTR [rax+0x3c]
+   2.07%  +03f4: mov      rdx,QWORD PTR [rsp+0x8]
+   0.00%  +03f9: mov      rsi,QWORD PTR [rax+rcx*8+0x40]
+   5.70%  +03fe: mov      QWORD PTR [rax+rcx*8+0x40],rdx
+   0.25%  +0403: test     rsi,rsi
+   1.05%  +0406: je       0x5fd298014e99
+   0.00%  +0408: test     QWORD PTR [rip+0x1ffe8049],rsi
+   0.00%  +040f: jne      0x5fd298014e99
+   0.00%  +0411: dec      DWORD PTR [rsi]
+   0.00%  +0413: je       0x5fd2b7ffcddd
+   0.00%  +0419: mov      rcx,QWORD PTR [rax+0x30]
+   0.52%  +041d: mov      rdx,QWORD PTR [r12+0x18]
+   0.50%  +0422: test     edx,0x200
+   0.00%  +0428: jne      0x5fd2b7ffcd50
+   0.00%  +042e: mov      rsi,rax
+
+py::jit:PrettyPrinter._safe_repr:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/worktrees/tj95/Lib/pprint.py.cold (fn=1.672% total, win=14.37% fn):
+   0.00%  +54a0: add      rsp,0x128
+   0.00%  +54a7: jmp      0x5fd297566c70
+   0.00%  +54ac: mov      rdi,r12
+   0.50%  +54af: mov      rsi,r13
+   0.00%  +54b2: mov      rdx,QWORD PTR [rsi+0x28]
+   3.96%  +54b6: lea      rdx,[rdx+r10*8]
+   1.00%  +54ba: mov      rcx,QWORD PTR [rdx]
+   8.91%  +54bd: add      rsp,0x128
+   0.00%  +54c4: jmp      0x5fd297566cf0
+   0.00%  +54c9: mov      rdi,r12
+   0.00%  +54cc: mov      rsi,r13
+   0.00%  +54cf: mov      rdx,QWORD PTR [rsi+0x28]
+   0.00%  +54d3: lea      rdx,[rdx+r10*8]
+   0.00%  +54d7: mov      rcx,QWORD PTR [rdx]
+   0.00%  +54da: add      rsp,0x128
+   0.00%  +54e1: jmp      0x5fd297566d20
+   0.00%  +54e6: mov      rdi,r12
+   0.00%  +54e9: mov      rsi,r13
+   0.00%  +54ec: mov      rdx,QWORD PTR [rsi+0x28]
+
+
+--- tomli_loads (JIT-M=33.97%, ip_stores_top40=238, retpc_stores_top40=101, zdup=0) ---
+
+py::jit:Flags.is_:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py (fn=5.505% total, win=6.8% fn):
+   0.00%  +041d: test     rdx,rdx
+   0.00%  +0420: je       0x55de111fa0d4
+   0.00%  +0426: mov      rcx,QWORD PTR [rax+0x28]
+   0.00%  +042a: test     rcx,rcx
+   1.26%  +042d: jne      0x55de111fa0d4
+   0.00%  +0433: mov      rax,QWORD PTR [rax+0x20]
+   0.40%  +0437: movzx    ecx,BYTE PTR [rax+0xa]
+   4.72%  +043b: cmp      rcx,0x1
+   0.00%  +043f: jne      0x55de111fa0d4
+   0.00%  +0445: movzx    edx,BYTE PTR [rax+0x8]
+   0.00%  +0449: cmp      rdx,0x8
+   0.00%  +044d: jae      0x55de111fa0d4
+   0.42%  +0453: mov      r8d,0x1
+   0.00%  +0459: mov      rcx,rdx
+   0.00%  +045c: shl      r8,cl
+   0.00%  +045f: mov      rcx,r8
+   0.00%  +0462: sub      rcx,0x1
+   0.00%  +0466: and      rcx,rdi
+   0.00%  +0469: movzx    edx,BYTE PTR [rax+rcx*1+0x20]
+
+py::jit:key_value_rule:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py (fn=5.337% total, win=7.94% fn):
+   0.00%  +0e72: jne      0x55ddf1431e7c
+   0.00%  +0e74: dec      DWORD PTR [rcx]
+   0.00%  +0e76: je       0x55de111f5724
+   0.00%  +0e7c: nop      DWORD PTR [rax+rax*1+0x0]
+   0.44%  +0e81: movabs   r10,0x535be765e58
+   0.00%  +0e88: 00       
+   1.30%  +0e8b: mov      eax,DWORD PTR [r10+0x10]
+   3.53%  +0e8f: test     rax,rax
+   0.00%  +0e92: je       0x55de111f47a1
+   0.00%  +0e98: lea      rcx,[r10+0x28]
+   0.00%  +0e9c: mov      rdx,QWORD PTR [r13+0xd0]
+   0.00%  +0ea3: mov      r11,rdx
+   0.00%  +0ea6: shr      r11,0x30
+   0.00%  +0eaa: jne      0x55de111f47a1
+   0.00%  +0eb0: mov      rsi,rdx
+   0.00%  +0eb3: and      rsi,0xfffffffffffffffe
+   0.00%  +0eb7: mov      rdi,QWORD PTR [rsi+0x8]
+   0.00%  +0ebb: mov      r8d,DWORD PTR [rdi+0x180]
+   2.67%  +0ec2: cmp      r8,rax
+
+py::jit:NestedDict.get_or_create_nest:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/tomli/_parser.py (fn=3.69% total, win=6.96% fn):
+   0.00%  +0268: test     rdx,rdx
+   0.00%  +026b: je       0x55de111fd04a
+   0.00%  +0271: mov      rcx,QWORD PTR [rax+0x28]
+   0.00%  +0275: test     rcx,rcx
+   0.00%  +0278: jne      0x55de111fd04a
+   0.00%  +027e: mov      rax,QWORD PTR [rax+0x20]
+   0.00%  +0282: movzx    ecx,BYTE PTR [rax+0xa]
+   6.31%  +0286: cmp      rcx,0x1
+   0.00%  +028a: jne      0x55de111fd04a
+   0.00%  +0290: movzx    edx,BYTE PTR [rax+0x8]
+   0.00%  +0294: cmp      rdx,0x8
+   0.65%  +0298: jae      0x55de111fd04a
+   0.00%  +029e: mov      r8d,0x1
+   0.00%  +02a4: mov      rcx,rdx
+   0.00%  +02a7: shl      r8,cl
+   0.00%  +02aa: mov      rcx,r8
+   0.00%  +02ad: sub      rcx,0x1
+   0.00%  +02b1: and      rcx,rdi
+   0.00%  +02b4: movzx    edx,BYTE PTR [rax+rcx*1+0x20]
+
+
+--- networkx_k_core (JIT-M=14.33%, ip_stores_top40=245, retpc_stores_top40=74, zdup=0) ---
+
+py::jit:core_number:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/algorithms/core.py (fn=6.785% total, win=29.19% fn):
+   0.00%  +2a8a: mov      rax,QWORD PTR [r10+rcx*8]
+   8.81%  +2a8e: mov      rcx,rax
+   0.00%  +2a91: test     rcx,rcx
+   0.00%  +2a94: je       0x609e96882aa1
+   0.00%  +2a96: test     QWORD PTR [rip+0x1fd19a2b],rcx
+   0.00%  +2a9d: jne      0x609e96882aa1
+   0.00%  +2a9f: inc      DWORD PTR [rcx]
+  20.38%  +2aa1: mov      rax,QWORD PTR [rsp+0xb0]
+   0.00%  +2aa9: add      rax,0x1
+   0.00%  +2aad: mov      rdx,QWORD PTR [r13+0xa0]
+   0.00%  +2ab4: mov      QWORD PTR [r13+0xa0],rcx
+   0.00%  +2abb: mov      QWORD PTR [r13+0xe0],rax
+   0.00%  +2ac2: test     rdx,rdx
+   0.00%  +2ac5: je       0x609e96882ad8
+   0.00%  +2ac7: test     QWORD PTR [rip+0x1fd199fa],rdx
+   0.00%  +2ace: jne      0x609e96882ad8
+   0.00%  +2ad0: dec      DWORD PTR [rdx]
+   0.00%  +2ad2: je       0x609eb659b22d
+   0.00%  +2ad8: nop      DWORD PTR [rax+rax*1+0x0]
+
+py::jit:DegreeView.__iter__:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/classes/reportviews.py (fn=1.703% total, win=35.93% fn):
+   0.00%  +0909: test     rdx,rdx
+   0.00%  +090c: je       0x609eb65cf6be
+   0.00%  +0912: mov      rcx,QWORD PTR [rax+0x28]
+   0.84%  +0916: test     rcx,rcx
+   0.00%  +0919: jne      0x609eb65cf6be
+   0.00%  +091f: mov      rax,QWORD PTR [rax+0x20]
+   0.00%  +0923: movzx    ecx,BYTE PTR [rax+0xa]
+  34.68%  +0927: cmp      rcx,0x1
+   0.00%  +092b: jne      0x609eb65cf6be
+   0.00%  +0931: movzx    edx,BYTE PTR [rax+0x8]
+   0.00%  +0935: cmp      rdx,0x8
+   0.00%  +0939: jae      0x609eb65cf6be
+   0.41%  +093f: mov      r8d,0x1
+   0.00%  +0945: mov      rcx,rdx
+   0.00%  +0948: shl      r8,cl
+   0.00%  +094b: mov      rcx,r8
+   0.00%  +094e: sub      rcx,0x1
+   0.00%  +0952: and      rcx,rdi
+   0.00%  +0955: movzx    edx,BYTE PTR [rax+rcx*1+0x20]
+
+py::jit:parse_adjlist:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/pyjit-link-wave1/register-semantics59/tj95/ho/site/networkx/readwrite/adjlist.py (fn=1.158% total, win=5.85% fn):
+   0.00%  +0fc5: mov      r11,rdx
+   0.00%  +0fc8: shr      r11,0x30
+   0.00%  +0fcc: jne      0x609eb65d19af
+   0.00%  +0fd2: mov      rsi,rdx
+   0.00%  +0fd5: and      rsi,0xfffffffffffffffe
+   0.00%  +0fd9: mov      rdi,QWORD PTR [rsi+0x8]
+   1.15%  +0fdd: mov      r8d,DWORD PTR [rdi+0x180]
+   3.57%  +0fe4: cmp      r8,rax
+   0.00%  +0fe7: jne      0x609eb65d19af
+   0.00%  +0fed: mov      rdi,QWORD PTR [rdi+0x20]
+   0.55%  +0ff1: movzx    esi,BYTE PTR [rsi+rdi*1+0x3]
+   0.58%  +0ff6: test     rsi,rsi
+   0.00%  +0ff9: je       0x609eb65d19af
+   0.00%  +0fff: mov      rcx,QWORD PTR [rcx]
+   0.00%  +1002: mov      rax,rcx
+   0.00%  +1005: test     rax,rax
+   0.00%  +1008: je       0x609e96843015
+   0.00%  +100a: test     QWORD PTR [rip+0x1fd8f307],rax
+   0.00%  +1011: jne      0x609e96843015
+
+
+--- hexiom (JIT-M=15.8%, ip_stores_top40=57, retpc_stores_top40=34, zdup=0) ---
+
+py::jit:constraint_pass.<locals>.<genexpr>:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py (fn=4.684% total, win=23.45% fn):
+   0.00%  +01ee: jne      0x623362414c78
+   0.00%  +01f0: dec      DWORD PTR [rax]
+   0.00%  +01f2: je       0x6233823fcda5
+   0.00%  +01f8: movabs   r11,0xfff8000000000001
+   0.00%  +01ff: ff       
+   0.00%  +0202: mov      QWORD PTR [r13+0x70],r11
+   0.00%  +0206: mov      rax,QWORD PTR [r13+0x70]
+  23.45%  +020a: mov      QWORD PTR [r13+0x70],0x0
+   0.00%  +0212: movabs   r11,0x4fe762dbbb8
+   0.00%  +0219: 00       
+   0.00%  +021c: mov      QWORD PTR [r13+0x20],r11
+   0.00%  +0220: mov      rdi,r12
+   0.00%  +0223: mov      rcx,rax
+   0.00%  +0226: mov      rsi,r13
+   0.00%  +0229: movabs   rdx,0x4fe762dbbc0
+   0.00%  +0230: 00       
+   0.00%  +0233: mov      r8d,0x10003
+   0.00%  +0239: call     0x6233619d65d0
+   0.00%  +023e: mov      rsi,rax
+
+py::jit:constraint_pass:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py (fn=4.256% total, win=6.66% fn):
+   0.00%  +21ea: jmp      0x62336244ae55
+   0.00%  +21ef: endbr64  
+   0.00%  +21f3: sub      rsp,0x118
+   0.00%  +21fa: mov      r12,rdi
+   0.00%  +21fd: mov      r13,rsi
+   0.00%  +2200: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +2205: mov      rax,QWORD PTR [r13+0x128]
+   6.66%  +220c: mov      r10,rax
+   0.00%  +220f: or       r10,0x20
+   0.00%  +2213: movabs   r11,0x62336208b3e1
+   0.00%  +221a: 00       
+   0.00%  +221d: cmp      r10,r11
+   0.00%  +2220: jne      0x6233821e01a1
+   0.00%  +2226: movabs   r11,0x62336208b3c1
+   0.00%  +222d: 00       
+   0.00%  +2230: cmp      rax,r11
+   0.00%  +2233: jne      0x623362450a1f
+   0.00%  +2239: mov      QWORD PTR [r13+0x128],0x0
+   0.00%  +2240: 00       
+
+py::jit:solved:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py (fn=3.859% total, win=7.35% fn):
+   0.00%  +0cbb: shl      rax,0xd
+   0.00%  +0cbf: sar      rax,0xd
+   0.00%  +0cc3: lea      r11,[rax+rdi*1]
+   0.00%  +0cc7: test     rax,rax
+   0.00%  +0cca: cmovs    rax,r11
+   0.00%  +0cce: mov      r10,QWORD PTR [rcx+0x18]
+   0.00%  +0cd2: mov      rcx,QWORD PTR [r10+rax*8]
+   7.35%  +0cd6: mov      rax,rcx
+   0.00%  +0cd9: test     rax,rax
+   0.00%  +0cdc: je       0x623362433ce9
+   0.00%  +0cde: test     QWORD PTR [rip+0x1fdaa9f3],rax
+   0.00%  +0ce5: jne      0x623362433ce9
+   0.00%  +0ce7: inc      DWORD PTR [rax]
+   0.00%  +0ce9: mov      QWORD PTR [rsp+0x70],rax
+   0.00%  +0cee: test     sil,0x1
+   0.00%  +0cf2: jne      0x623362433cfc
+   0.00%  +0cf4: dec      DWORD PTR [rsi]
+   0.00%  +0cf6: je       0x6233821dd83e
+   0.00%  +0cfc: mov      rcx,rdx
+
+
+--- hexiom_off (JIT-M=23.75%, ip_stores_top40=60, retpc_stores_top40=23, zdup=0) ---
+
+py::jit:constraint_pass:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py (fn=11.673% total, win=7.72% fn):
+   0.00%  +3935: mov      rsi,QWORD PTR [r10+rax*8]
+   0.00%  +3939: mov      rax,rsi
+   0.00%  +393c: test     rax,rax
+   0.00%  +393f: je       0x6014bf03e94c
+   0.00%  +3941: test     QWORD PTR [rip+0x1fd9a2d0],rax
+   0.00%  +3948: jne      0x6014bf03e94c
+   0.00%  +394a: inc      DWORD PTR [rax]
+   7.72%  +394c: mov      QWORD PTR [r13+0x128],0x0
+   0.00%  +3953: 00       
+   0.00%  +3957: mov      rcx,QWORD PTR [r13+0xa0]
+   0.00%  +395e: mov      QWORD PTR [r13+0xa0],rax
+   0.00%  +3965: test     rcx,rcx
+   0.00%  +3968: je       0x6014bf03e97b
+   0.00%  +396a: test     QWORD PTR [rip+0x1fd9a2a7],rcx
+   0.00%  +3971: jne      0x6014bf03e97b
+   0.00%  +3973: dec      DWORD PTR [rcx]
+   0.00%  +3975: je       0x6014dedd7068
+   0.00%  +397b: movabs   r10,0x5d96c3c8960
+   0.00%  +3982: 00       
+
+py::jit:constraint_pass.<locals>.<genexpr>:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py (fn=4.355% total, win=33.95% fn):
+   6.72%  +00b2: movabs   r11,0x6014bec9b8e0
+   0.00%  +00b9: 00       
+   0.00%  +00bc: cmp      rdx,r11
+   0.00%  +00bf: jne      0x6014deffcd19
+   0.00%  +00c5: mov      rdx,QWORD PTR [r13+0x68]
+   0.00%  +00c9: mov      rsi,rdx
+   0.00%  +00cc: shl      rsi,0x10
+  20.32%  +00d0: sar      rsi,0x10
+   0.00%  +00d4: mov      rcx,QWORD PTR [rcx+0x10]
+   0.00%  +00d8: cmp      rsi,rcx
+   0.00%  +00db: setb     dil
+   0.00%  +00df: movzx    edi,dil
+   0.00%  +00e3: mov      QWORD PTR [rsp+0x40],rdx
+   0.00%  +00e8: test     rdi,rdi
+   0.00%  +00eb: je       0x6014bf014e09
+   0.00%  +00f1: mov      rcx,rsi
+   6.91%  +00f4: and      rax,0xfffffffffffffffe
+   0.00%  +00f8: mov      r10,QWORD PTR [rax+0x18]
+   0.00%  +00fc: mov      rax,QWORD PTR [r10+rcx*8]
+
+py::jit:solved:/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks/bm_hexiom/run_benchmark.py (fn=3.322% total, win=16.89% fn):
+   0.00%  +27b6: movzx    edx,dl
+   0.00%  +27b9: mov      r11d,0x0
+   0.00%  +27bf: mov      r10,r11
+   0.00%  +27c2: cmp      r10,rdx
+   0.00%  +27c5: jne      0x6014bf03675f
+   0.00%  +27cb: mov      QWORD PTR [r13+0xe8],0x0
+   0.00%  +27d2: 00       
+  16.89%  +27d6: mov      QWORD PTR [r13+0xf0],0x0
+   0.00%  +27dd: 00       
+   0.00%  +27e1: test     QWORD PTR [r12+0x18],0x7ff
+   0.00%  +27e8: 00       
+   0.00%  +27ea: jne      0x6014dedde1e9
+   0.00%  +27f0: nop      DWORD PTR [rax+rax*1+0x0]
+   0.00%  +27f5: movabs   r11,0x6014dedff278
+   0.00%  +27fc: 00       
+   0.00%  +27ff: dec      DWORD PTR [r11]
+   0.00%  +2802: je       0x6014dedde1f4
+   0.00%  +2808: jmp      0x6014bf034f61
+   0.00%  +280d: nop      DWORD PTR [rax+rax*1+0x0]
+

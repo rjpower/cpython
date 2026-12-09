@@ -45,11 +45,12 @@ GENERIC_COMPILER_GLOBS = (
     "Python/method_jit.c",
     "Python/method_plan.c",
     "Python/method_ebb.c",
-    "Python/method_special.c",
+    "Python/method_special*.c",
     "Python/method_tpl_analyze.c",
     "Python/method_expand.c",
     "Python/method_inline*.c",
     "Python/method_opt.c",
+    "Python/method_pea.c",
     "Python/method_regalloc.c",
     "Python/method_codegen.c",
     "Python/trace_expand*.c",
@@ -368,12 +369,14 @@ def _pipeline_role(rel: str) -> str:
         return name
     if name in ("method_expand.c", "method_inline.c", "method_inline_plan.c",
                 "method_inline_vframe.c", "method_inline_call.c", "method_plan.c",
-                "method_tpl_analyze.c", "method_special.c", "trace_expand.c",
-                "trace_expand_calls.c", "trace_expand_spans.c", "trace_reduce.c"):
+                "method_tpl_analyze.c", "method_special.c",
+                "method_special_containers.c", "method_special_calls.c",
+                "trace_expand.c", "trace_expand_calls.c",
+                "trace_expand_spans.c", "trace_reduce.c"):
         return "expand_plan"
-    if name in ("method_ebb.c", "method_opt.c", "method_regalloc.c", "trace_fold.c",
-                "trace_facts.c", "trace_rc.c", "trace_sink.c", "trace_mem.c",
-                "method_codegen.c"):
+    if name in ("method_ebb.c", "method_opt.c", "method_pea.c", "method_regalloc.c",
+                "trace_fold.c", "trace_facts.c", "trace_rc.c", "trace_sink.c",
+                "trace_mem.c", "method_codegen.c"):
         return "opt_ebb"
     return "other"
 

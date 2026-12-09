@@ -617,11 +617,12 @@ typedef struct {
 
 #define TYPE_VERSION_CACHE_SIZE (1<<12)  /* Must be a power of 2 */
 
-/* 2-way set-associative L1 global megamorphic type-attribute cache.
- * Each entry is 32 bytes; each 2-way set is 64 bytes (1 cache line, aligned). */
-#define _Py_TYPECACHE_L1_SET_LOG2 11
+/* 4-way set-associative L1 global megamorphic type-attribute cache.
+ * Each entry is 32 bytes; each 4-way set is 128 bytes (2x 64B cache lines,
+ * 128B-aligned: Line 0 = Way 0+1 MRU, Line 1 = Way 2+3). */
+#define _Py_TYPECACHE_L1_SET_LOG2 10
 #define _Py_TYPECACHE_L1_SETS (1u << _Py_TYPECACHE_L1_SET_LOG2)
-#define _Py_TYPECACHE_L1_WAYS 2u
+#define _Py_TYPECACHE_L1_WAYS 4u
 #define _Py_TYPECACHE_L1_SIZE (_Py_TYPECACHE_L1_SETS * _Py_TYPECACHE_L1_WAYS)
 
 /* L1 entry handler flags packed into inst_kind (8 bits):
@@ -717,7 +718,7 @@ struct types_state {
     // They are cleared when the type object is deallocated.
     PyTypeObject *type_version_cache[TYPE_VERSION_CACHE_SIZE];
 
-    /* 2-way set-associative 64B-aligned L1 megamorphic attribute lookup cache
+    /* 4-way set-associative 128B-aligned L1 megamorphic attribute lookup cache
      * fronting per-type L2 caches (Python/typecache.c). Heap-allocated per
      * interpreter; type_cache_l1_raw holds the unaligned allocation for free. */
     struct _type_cache_l1_entry *type_cache_l1;

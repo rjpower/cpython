@@ -21,6 +21,8 @@ extern "C" {
 
 static_assert(sizeof(struct _type_cache_l1_entry) == 32,
               "L1 type cache entry must be 32 bytes (no 64B cache-line splits)");
+static_assert(sizeof(struct _type_cache_l1_entry) * _Py_TYPECACHE_L1_WAYS == 128,
+              "4-way L1 type cache set must be 128 bytes (2x 64B lines)");
 
 // Only interned exact strings are looked up and stored.
 #define _Py_TYPECACHE_CACHEABLE_NAME(name) \
@@ -93,22 +95,42 @@ _PyTypeCache_L1LookupEntry(PyInterpreterState *interp, unsigned int version,
                            PyObject *name)
 {
     struct _type_cache_l1_entry *l1 = interp->types.type_cache_l1;
-    if (l1 == NULL) {
+    if (Py_UNLIKELY(l1 == NULL)) {
         return NULL;
     }
-    const struct _type_cache_l1_entry *set =
+    struct _type_cache_l1_entry *set =
         &l1[_PyTypeCache_L1SetIndex(version, name) * _Py_TYPECACHE_L1_WAYS];
-    const struct _type_cache_l1_entry *entry = set;
-    if (!__builtin_expect(entry->version_tag == version && entry->name == name, 1)) {
-        entry = set + 1;
-        if (!(entry->version_tag == version && entry->name == name)) {
-            return NULL;
-        }
+    if (__builtin_expect(set[0].version_tag == version && set[0].name == name, 1)) {
+        /* Every L1 entry was inserted from a live L2 table at `version`,
+         * which owns a strong reference to an interned exact str `name`. */
+        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+        return &set[0];
     }
-    /* Every L1 entry was inserted from a live L2 table at `version`,
-     * which owns a strong reference to an interned exact str `name`. */
-    assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-    return entry;
+    if (__builtin_expect(set[1].version_tag == version && set[1].name == name, 1)) {
+        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+        struct _type_cache_l1_entry hit = set[1];
+        set[1] = set[0];
+        set[0] = hit;
+        return &set[0];
+    }
+    if (set[2].version_tag == version && set[2].name == name) {
+        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+        struct _type_cache_l1_entry hit = set[2];
+        set[2] = set[1];
+        set[1] = set[0];
+        set[0] = hit;
+        return &set[0];
+    }
+    if (set[3].version_tag == version && set[3].name == name) {
+        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+        struct _type_cache_l1_entry hit = set[3];
+        set[3] = set[2];
+        set[2] = set[1];
+        set[1] = set[0];
+        set[0] = hit;
+        return &set[0];
+    }
+    return NULL;
 }
 
 static inline bool
@@ -143,28 +165,32 @@ _PyTypeCache_L1Store(PyInterpreterState *interp, unsigned int version,
     assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
     struct _type_cache_l1_entry *set =
         &l1[_PyTypeCache_L1SetIndex(version, name) * _Py_TYPECACHE_L1_WAYS];
-    struct _type_cache_l1_entry *entry;
-    if ((set[0].version_tag == version && set[0].name == name) ||
-        set[0].version_tag == 0)
-    {
-        entry = &set[0];
+    /* True 4-way MRU shift: reuse an existing matching way if present, else
+     * fill the first empty way, else evict LRU way 3; place MRU in way 0. */
+    int pos = (int)_Py_TYPECACHE_L1_WAYS - 1;
+    int empty = -1;
+    for (int i = 0; i < (int)_Py_TYPECACHE_L1_WAYS; i++) {
+        if (set[i].version_tag == version && set[i].name == name) {
+            pos = i;
+            empty = -1;
+            break;
+        }
+        if (empty < 0 && set[i].version_tag == 0) {
+            empty = i;
+        }
     }
-    else if ((set[1].version_tag == version && set[1].name == name) ||
-             set[1].version_tag == 0)
-    {
-        entry = &set[1];
+    if (empty >= 0) {
+        pos = empty;
     }
-    else {
-        /* Both ways occupied: demote way 0 to way 1 and place MRU in way 0. */
-        set[1] = set[0];
-        entry = &set[0];
+    for (int i = pos; i > 0; i--) {
+        set[i] = set[i - 1];
     }
-    entry->version_tag = version;
-    entry->inst_basicsize = inst_basicsize;
-    entry->inst_kind = inst_kind;
-    entry->inst_ix = inst_ix;
-    entry->name = name;
-    entry->value_bits = value.bits;
+    set[0].version_tag = version;
+    set[0].inst_basicsize = inst_basicsize;
+    set[0].inst_kind = inst_kind;
+    set[0].inst_ix = inst_ix;
+    set[0].name = name;
+    set[0].value_bits = value.bits;
 }
 #else
 static inline bool

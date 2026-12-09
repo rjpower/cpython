@@ -176,14 +176,14 @@ _PyTypeCache_InitInterp(PyInterpreterState *interp)
 #ifndef Py_GIL_DISABLED
     if (interp->types.type_cache_l1 == NULL) {
         size_t nbytes = _Py_TYPECACHE_L1_SIZE * sizeof(struct _type_cache_l1_entry);
-        void *raw = PyMem_RawCalloc(1, nbytes + 63u);
+        void *raw = PyMem_RawCalloc(1, nbytes + 127u);
         if (raw == NULL) {
             return -1;
         }
         interp->types.type_cache_l1_raw = raw;
-        uintptr_t aligned = ((uintptr_t)raw + 63u) & ~(uintptr_t)63u;
+        uintptr_t aligned = ((uintptr_t)raw + 127u) & ~(uintptr_t)127u;
         interp->types.type_cache_l1 = (struct _type_cache_l1_entry *)aligned;
-        assert(((uintptr_t)interp->types.type_cache_l1 & 63u) == 0);
+        assert(((uintptr_t)interp->types.type_cache_l1 & 127u) == 0);
     }
 #else
     (void)interp;

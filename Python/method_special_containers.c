@@ -16,6 +16,7 @@
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
 #include "pycore_jit_ir.h"
+#include "pycore_list.h"
 #include "pycore_long_value.h"
 #include "pycore_object.h"
 #include "pycore_pyhash.h"
@@ -2095,8 +2096,6 @@ _PyMethodJit_TryInlineDirectOp(MJBlockEmit *be, uint16_t op,
 
 /* ---- tstate->freelists inline allocation pops -------------------------- */
 
-#define MJ_LIST_EMBEDDED_CAPACITY 4
-
 static int
 try_inline_alloc_tuple(const MJInlineSite *site, MJBlockEmit *be,
                        const _PyJitRef *args, int32_t ok_bid,
@@ -2150,7 +2149,7 @@ try_inline_build_list(const MJInlineSite *site, uint16_t *next_slot,
         return 0;
     }
     int64_t n = ir->ins[args[1]].imm;
-    if (n < 0 || n > MJ_LIST_EMBEDDED_CAPACITY) {
+    if (n < 0 || n > _Py_LIST_EMBEDDED_CAPACITY) {
         return 0;
     }
     MJMethod *m = site->m;
@@ -2203,7 +2202,7 @@ try_inline_build_list(const MJInlineSite *site, uint16_t *next_slot,
         be, emb, (int64_t)offsetof(PyListObject, ob_item), inline_items);
     _PyMethodJit_BeStoreAtOff(
         be, emb, (int64_t)offsetof(PyListObject, allocated),
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, MJ_LIST_EMBEDDED_CAPACITY));
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, _Py_LIST_EMBEDDED_CAPACITY));
     for (int64_t k = 0; k < n; k++) {
         int64_t src_off = k * (int64_t)sizeof(PyValue);
         int64_t dst_off = (int64_t)sizeof(PyListObject) + src_off;

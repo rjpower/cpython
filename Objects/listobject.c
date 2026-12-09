@@ -60,7 +60,7 @@ ensure_shared_on_resize(PyListObject *self)
 #define LIST_SMALL_ALLOCATED 32
 
 #if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
-#define LIST_EMBEDDED_CAPACITY 4
+#define LIST_EMBEDDED_CAPACITY _Py_LIST_EMBEDDED_CAPACITY
 
 typedef struct {
     PyListObject base;

@@ -2573,6 +2573,7 @@ push_init_classify_leaf(const MJInlineSite *site, const MJBlockEmit *be,
     if ((tp->tp_flags & req_flags) != req_flags ||
         tp->tp_basicsize != (Py_ssize_t)sizeof(PyObject) ||
         tp->tp_itemsize != 0 ||
+        _PyType_PreHeaderSize(tp) != _PY_INLINE_INST_PRESIZE ||
         tp->tp_finalize != NULL ||
         tp->tp_del != NULL ||
         tp->tp_alloc != PyType_GenericAlloc ||
@@ -2587,14 +2588,17 @@ push_init_classify_leaf(const MJInlineSite *site, const MJBlockEmit *be,
         return 0;
     }
     Py_ssize_t cap = keys->dk_nentries;
-    if (cap < 0 || cap > 7) {
+    if (cap < 0 || cap > 8) {
         return 0;
     }
-    size_t total = 16 + sizeof(PyObject) + offsetof(PyDictValues, values) +
+    size_t total = _PY_INLINE_INST_PRESIZE + sizeof(PyObject) +
+                   offsetof(PyDictValues, values) +
                    (size_t)cap * sizeof(PyValue);
-    if (total > 96) {
+    if (total > _PY_INLINE_INST_MAX_BYTES) {
         return 0;
     }
+    int bucket = (total <= _PY_INLINE_INST_BUCKET0_BYTES) ? 0
+        : (total <= _PY_INLINE_INST_BUCKET0_BYTES + _PY_INLINE_INST_BUCKET_STEP) ? 1 : 2;
     *out = (MJPushInitLeaf){
         .tp = tp,
         .cls_word = cls_word,
@@ -2605,7 +2609,7 @@ push_init_classify_leaf(const MJInlineSite *site, const MJBlockEmit *be,
         .init_exec = init_exec,
         .nslots = nslots,
         .cap = (int)cap,
-        .bucket = (total <= 64) ? 0 : (total <= 80) ? 1 : 2,
+        .bucket = bucket,
         .fn_slot = fn_slot,
         .first = first,
         .nargs = nargs,
@@ -2621,8 +2625,16 @@ try_inline_push_init(const MJInlineSite *site, uint16_t *next_slot,
 {
     static_assert(sizeof(PyObject) == 16,
                   "inline Call.Init assumes 16-byte PyObject");
-    static_assert(MANAGED_WEAKREF_OFFSET == -16 && MANAGED_DICT_OFFSET == -8,
+#ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    static_assert(_PY_INLINE_INST_PRESIZE == 8 && MANAGED_DICT_OFFSET == -8,
+                  "inline Call.Init assumes 8-byte managed preheader");
+#else
+    static_assert(_PY_INLINE_INST_PRESIZE == 16 &&
+                  MANAGED_WEAKREF_OFFSET == -16 && MANAGED_DICT_OFFSET == -8,
                   "inline Call.Init assumes 16-byte managed preheader");
+#endif
+    static_assert(_PY_INLINE_INST_NUM_BUCKETS == 3,
+                  "inline Call.Init assumes 3 inline_instances buckets");
     static_assert(offsetof(PyDictValues, capacity) == 0 &&
                   offsetof(PyDictValues, size) == 1 &&
                   offsetof(PyDictValues, embedded) == 2 &&
@@ -2747,10 +2759,12 @@ try_inline_push_init(const MJInlineSite *site, uint16_t *next_slot,
     _PyJitRef z64 = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0);
     _PyJitRef zword = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
     _PyMethodJit_BeStoreAtOff(be, alloc, 0, z64);
+#ifndef _Py_OUT_OF_LINE_MANAGED_WEAKREF
     _PyMethodJit_BeStoreAtOff(be, alloc, 8, z64);
+#endif
     _PyJitRef obj = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, alloc,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 16));
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_PY_INLINE_INST_PRESIZE));
     /* ob_refcnt = 2 (one for *home, one for child->slots[0]); reftotal += 2
      * (1 inside be_emit_freelist_pop + 1 here). */
     int64_t rc_gc2 = (int64_t)2 | ((int64_t)_Py_OBJ_HAVE_GC << 48);

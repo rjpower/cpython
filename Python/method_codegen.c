@@ -379,7 +379,7 @@ static int
 mj_op_can_reload_pinned(const _PyJitIns *ins)
 {
     if (ins->op == _PyJIT_OP_own_Close) {
-        return ins->imm != _PyJIT_CLOSE_NODRAIN;
+        return (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0;
     }
     if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
         return 1;
@@ -396,7 +396,7 @@ mj_op_wb_flush_mask(const _PyJitIR *ir, const _PyJitIns *ins,
         return 0;
     }
     if (ins->op == _PyJIT_OP_own_Close) {
-        if (ins->imm == _PyJIT_CLOSE_NODRAIN) {
+        if ((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
             return 0;
         }
         /* Under Py_REF_DEBUG own.Close lowers as an inline C call; in release
@@ -724,7 +724,7 @@ mj_after_lower_pinned(_PyJitCodegen *c, const MJMethod *m,
          mj_call_may_write_slots(op)) ||
         (_PyTrace_OpRefDebugCalls(op) &&
          op == _PyJIT_OP_own_Close &&
-         ins->imm != _PyJIT_CLOSE_NODRAIN)) {
+         (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0)) {
         _PyMethodTarget_ReloadPinnedLocals(c, m);
     }
 }
@@ -865,7 +865,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
                 mj_after_lower_pinned(c, m, ir, k);
             }
             uint8_t close_fl = (ir->ins[k].op == _PyJIT_OP_own_Close &&
-                                ir->ins[k].imm == _PyJIT_CLOSE_NODRAIN)
+                                (ir->ins[k].imm & _PyJIT_CLOSE_NODRAIN) != 0)
                 ? 0 : cur_dirty;
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
                 c->colds[ci].ip_word = close_ip;

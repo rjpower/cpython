@@ -750,22 +750,23 @@ class TraceObservabilityTests(unittest.TestCase):
             {"ineligible", "counting", "recording", "linked", "blacklisted", "unlinked"}))
 
     def test_medium_trip_loop_retained_under_default_mode(self):
-        # A healthy 10-iteration loop (~9 steady-state iters/exit) is retained
+        # A healthy 25-iteration loop (~24 steady-state iters/exit, above the
+        # default Tier-2 profitability threshold of 20 iters/exit) is retained
         # under default mode instead of being killed by thrash retirement.
         got = run_eval("""
             import _testinternalcapi as t
 
-            def ten_iter(xs):
+            def medium_iter(xs):
                 s = 0
                 for x in xs:
                     s += x
                 return s
 
-            xs = list(range(10))
+            xs = list(range(25))
             for _ in range(1000):
-                assert ten_iter(xs) == 45
+                assert medium_iter(xs) == 300
 
-            states = [e[1] for e in t.trace_entries(ten_iter.__code__)]
+            states = [e[1] for e in t.trace_entries(medium_iter.__code__)]
             aborts = t.trace_aborts()
             print((states, aborts.get("thrash", 0), aborts.get("return", 0)))
         """, jit="always", trace="on")
@@ -853,8 +854,10 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertEqual(ret_aborts, 0)
 
     def test_peeled_multi_branch_attaches_sides_without_thrash(self):
-        # A 14-iter multi-branch loop attaches peeled-prefix side traces before
-        # hitting the 256-exit thrash window.
+        # A 48-iter multi-branch loop (~47 steady-state iters/exit, clearing
+        # the 28-iter multi-side probation threshold even across initial side
+        # warmup exits) attaches peeled-prefix side traces before hitting the
+        # 256-exit thrash window.
         got = run_eval("""
             import _testinternalcapi as t
 
@@ -872,10 +875,10 @@ class TraceObservabilityTests(unittest.TestCase):
                 return s
 
             inputs = [
-                [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1],
-                [1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2],
-                [2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3],
-                [3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0],
+                [0, 1, 2, 3] * 12,
+                [1, 2, 3, 0] * 12,
+                [2, 3, 0, 1] * 12,
+                [3, 0, 1, 2] * 12,
             ]
             for r in range(600):
                 xs = inputs[r & 3]

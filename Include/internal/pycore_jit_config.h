@@ -77,11 +77,16 @@ typedef struct _PyJitLogConfig {
 
 /* Per-interpreter configuration owned by interp->ceval.jit_config. */
 typedef struct _PyJitConfig {
-    /* Method JIT (-X jit, PYTHON_JIT, PYTHON_JIT_WARMUP*, PYTHON_JIT_CODE_BUDGET) */
+    /* Method JIT (-X jit, PYTHON_JIT, PYTHON_JIT_WARMUP*, PYTHON_JIT_CODE_BUDGET,
+     * PYTHON_JIT_TIER1_*, PYTHON_JIT_TIER2_*) */
     int jit;
     uint32_t jit_warmup_base;
     uint32_t jit_warmup_over;
     uint64_t jit_code_budget;
+    uint32_t jit_tier1_warmup;
+    uint32_t jit_tier2_promote;
+    uint64_t jit_tier1_code_budget;
+    uint8_t jit_tier1_explicit;
     uint32_t jit_max_deopts;
 
     /* Trace JIT (-X trace, PYTHON_TRACE, PYTHON_TRACE_CODE_BUDGET,

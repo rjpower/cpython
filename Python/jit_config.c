@@ -280,6 +280,82 @@ _PyJitConfig_ComputeLogMask(const _PyJitLogConfig *log, int regcfg_dump)
     return mask;
 }
 
+/* Parse an unsigned decimal integer in [lo, hi] from -X xname or envname:
+ * 1 if set and valid (*value updated), 0 if unset, -1 if invalid (*from_xopt
+ * indicates whether the invalid value came from -X). */
+static int
+read_uint64_option(const PyConfig *config, const wchar_t *xname,
+                   const char *envname, uint64_t lo, uint64_t hi,
+                   uint64_t *value, int *from_xopt)
+{
+    *from_xopt = 0;
+    const wchar_t *opt = _Py_get_xoption(&config->xoptions, xname);
+    if (opt != NULL) {
+        *from_xopt = 1;
+        const wchar_t *sep = wcschr(opt, L'=');
+        char buf[32] = "";
+        if (sep != NULL && wcslen(sep + 1) < sizeof(buf)) {
+            copy_ascii_wide(sep + 1, buf, sizeof(buf));
+        }
+        if (sep == NULL || parse_uint64_range(buf, lo, hi, value) < 0) {
+            return -1;
+        }
+        return 1;
+    }
+    return env_number(config, envname, lo, hi, value);
+}
+
+static PyStatus
+init_tiering_knobs(const PyConfig *config, _PyJitConfig *cfg)
+{
+    int jit_mode = cfg->jit;
+    cfg->jit_tier1_warmup = (jit_mode == _PyJIT_ON) ? _PyJIT_TIER1_WARMUP : 0;
+    cfg->jit_tier2_promote = _PyJIT_TIER2_PROMOTE;
+    cfg->jit_tier1_code_budget = (jit_mode == _PyJIT_ON)
+                                 ? _PyJIT_TIER1_CODE_BUDGET : UINT64_MAX;
+    cfg->jit_tier1_explicit = 0;
+
+    uint64_t value = 0;
+    int from_x = 0;
+    int rc = read_uint64_option(config, L"jit_tier1_warmup",
+                                "PYTHON_JIT_TIER1_WARMUP",
+                                0, UINT32_MAX, &value, &from_x);
+    if (rc < 0) {
+        return _PyStatus_ERR(from_x
+            ? "-X jit_tier1_warmup: expected an integer in 0..2**32-1"
+            : "PYTHON_JIT_TIER1_WARMUP: expected an integer in 0..2**32-1");
+    }
+    if (rc > 0 && jit_mode == _PyJIT_ON) {
+        cfg->jit_tier1_warmup = (uint32_t)value;
+        cfg->jit_tier1_explicit = 1;
+    }
+
+    rc = read_uint64_option(config, L"jit_tier2_promote",
+                            "PYTHON_JIT_TIER2_PROMOTE",
+                            1, INT32_MAX, &value, &from_x);
+    if (rc < 0) {
+        return _PyStatus_ERR(from_x
+            ? "-X jit_tier2_promote: expected an integer in 1..2**31-1"
+            : "PYTHON_JIT_TIER2_PROMOTE: expected an integer in 1..2**31-1");
+    }
+    if (rc > 0) {
+        cfg->jit_tier2_promote = (uint32_t)value;
+    }
+
+    rc = read_uint64_option(config, L"jit_tier1_code_budget",
+                            "PYTHON_JIT_TIER1_CODE_BUDGET",
+                            0, UINT64_MAX, &value, &from_x);
+    if (rc < 0) {
+        return _PyStatus_ERR(from_x
+            ? "-X jit_tier1_code_budget: expected an integer in 0..2**64-1"
+            : "PYTHON_JIT_TIER1_CODE_BUDGET: expected an integer in 0..2**64-1");
+    }
+    if (rc > 0 && jit_mode == _PyJIT_ON) {
+        cfg->jit_tier1_code_budget = (value == 0) ? UINT64_MAX : value;
+    }
+    return _PyStatus_OK();
+}
+
 static int
 read_perf_map(const PyConfig *config)
 {
@@ -388,6 +464,11 @@ _PyJitConfig_Init(PyInterpreterState *interp)
         if (rc > 0 && jit_mode == _PyJIT_ON) {
             cfg->jit_code_budget = (value == 0) ? UINT64_MAX : value;
         }
+    }
+
+    PyStatus tier_status = init_tiering_knobs(config, cfg);
+    if (PyStatus_Exception(tier_status)) {
+        return tier_status;
     }
 
     /* -X trace / PYTHON_TRACE (default ON; _PyTrace_InitInterpreter clamps to

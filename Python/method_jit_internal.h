@@ -27,6 +27,12 @@
 /* Maximum template blocks supported by the method-JIT template expander */
 #define MJ_MAX_TPL_BLOCKS 128
 
+/* Method JIT compilation tier */
+typedef enum {
+    MJ_TIER_BASELINE = _PyJIT_TIER_BASELINE,
+    MJ_TIER_OPT      = _PyJIT_TIER_OPT,
+} MJCompileTier;
+
 /* Special hand-lowered handlers (single table in Python/method_plan.c). */
 typedef enum {
     MJ_SPECIAL_NONE = 0,
@@ -502,6 +508,8 @@ typedef struct {
 
     /* Set by method_plan.c when at least one feedback entry has executed. */
     uint8_t has_profile;
+    /* Compilation tier (MJ_TIER_BASELINE or MJ_TIER_OPT) */
+    uint8_t tier;
 
     /* Compile-time globals/builtins dict snapshot from triggering frame
      * (borrowed for compile duration) and acquired watch cells. */
@@ -798,6 +806,10 @@ extern void _PyMethodJit_AnnotateLoops(MJMethod *m);
 extern void _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone,
                                              const _PyJitIR *ir,
                                              uint8_t **skip_ptr);
+extern void _PyMethodJit_ComputeTplLiveness(MJMethod *m,
+                                            const uint8_t *reachable,
+                                            uint64_t *tpl_live_in,
+                                            uint64_t *tpl_live_out);
 
 /* Stage 2 (method_codegen.c): allocate, lower, place, and seal into unit.
  * Returns 0 on success, -1 on failure. */

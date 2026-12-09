@@ -952,10 +952,10 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m)
         }
     }
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_SUMMARY,
-                 "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u pea_tuples=%u\n",
+                 "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u pea_tuples=%u tier=%u\n",
                  m->code, m->nwords, nlowered, nheads, nreach, nhot_blk, ncold_blk,
                  m->unit->hot_bytes, m->unit->cold_bytes, m->unit->miss_copies, m->nsites,
-                 m->pea_tuples_sunk);
+                 m->pea_tuples_sunk, (unsigned)m->tier);
 
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_ALL,
                  "  code=[%p, %p) cold=[%p, %p) frame_size=%u max_tpl_slots=%u\n",
@@ -1305,6 +1305,13 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     m.unit = unit;
     m.words = exec->words;
     m.nwords = exec->nwords;
+    if (unit->tier == _PyJIT_TIER_BASELINE) {
+        m.tier = MJ_TIER_BASELINE;
+    }
+    else {
+        unit->tier = _PyJIT_TIER_OPT;
+        m.tier = MJ_TIER_OPT;
+    }
     if (evaluating != NULL && _PyFrame_GetGlobals(evaluating) != NULL &&
         PyDict_CheckExact(_PyFrame_GetGlobals(evaluating))) {
         m.compile_globals = _PyFrame_GetGlobals(evaluating);

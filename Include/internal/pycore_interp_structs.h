@@ -123,9 +123,11 @@ struct _ceval_state {
     _PyJitConfig jit_config;
     /* Effective warm-up events before a code object compiles: starts at
        jit_config.jit_warmup_base, rises to jit_config.jit_warmup_over while
-       jit_live_bytes exceeds jit_config.jit_code_budget (Python/jit.c). */
+       live hot/cold bytes exceed the configured budgets (Python/jit.c). */
     uint32_t jit_warmup;
-    uint64_t jit_live_bytes;
+    uint64_t jit_live_hot_bytes;
+    uint64_t jit_live_cold_bytes;
+    uint64_t jit_live_tier1_hot_bytes;
     /* Code objects compiled, compiles (with recompiles) and the words they
        compiled, since startup (_testinternalcapi.jit_stats()) */
     uint64_t jit_compiled_codes;

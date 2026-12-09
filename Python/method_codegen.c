@@ -992,99 +992,12 @@ mj_fill_unit_tables(const MJMethod *m, uint32_t hot_len,
     }
 }
 
-/* Exact backward liveness of template slots (0..63) across all reachable blocks,
- * accounting for per-case CASES payload kills and mid-block guard targets. */
-static void
-mj_compute_tpl_liveness(const MJMethod *m, const uint8_t *reachable,
+/* Delegates exact backward template-slot liveness to Python/method_tpl_analyze.c. */
+static inline void
+mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
                         uint64_t *tpl_live_in, uint64_t *tpl_live_out)
 {
-    uint32_t nb = m->nblocks;
-    memset(tpl_live_in, 0, (size_t)nb * sizeof(uint64_t));
-    memset(tpl_live_out, 0, (size_t)nb * sizeof(uint64_t));
-    for (int iter = 0; iter < 32; iter++) {
-        int changed = 0;
-        for (int32_t bi = (int32_t)nb - 1; bi >= 0; bi--) {
-            if (!reachable[bi]) {
-                continue;
-            }
-            const MJBlock *b = &m->blocks[bi];
-            uint64_t live = 0;
-            if (b->term == MJ_TERM_CASES) {
-                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                    int32_t s = b->succ[ci];
-                    if (s < 0) {
-                        continue;
-                    }
-                    uint64_t edge_live = tpl_live_in[s];
-                    if (b->u.cases.payload_slot[ci] >= 0 && b->u.cases.payload_slot[ci] < 64) {
-                        edge_live &= ~(1ULL << b->u.cases.payload_slot[ci]);
-                    }
-                    if (b->u.cases.second_slot[ci] >= 0 && b->u.cases.second_slot[ci] < 64) {
-                        edge_live &= ~(1ULL << b->u.cases.second_slot[ci]);
-                    }
-                    live |= edge_live;
-                }
-            }
-            else if (b->term == MJ_TERM_ALLOC_INIT) {
-                if (b->succ[0] >= 0) {
-                    uint64_t edge_live = tpl_live_in[b->succ[0]];
-                    if (b->u.alloc_init.result_slot >= 0 && b->u.alloc_init.result_slot < 64) {
-                        edge_live &= ~(1ULL << b->u.alloc_init.result_slot);
-                    }
-                    live |= edge_live;
-                }
-                if (b->succ[1] >= 0) {
-                    live |= tpl_live_in[b->succ[1]];
-                }
-            }
-            else if (b->term == MJ_TERM_MATERIALIZE) {
-                const MJMatDesc *mat = b->u.materialize.desc;
-                for (uint16_t k = 0; k < mat->tpl_count; k++) {
-                    uint16_t sl = (uint16_t)(mat->tpl_base + k);
-                    if (sl < 64) {
-                        live |= (1ULL << sl);
-                    }
-                }
-            }
-            else {
-                int32_t succs[MJ_MAX_CASES];
-                int ns = 0;
-                _PyMethodJit_BlockSuccs(b, succs, &ns);
-                for (int i = 0; i < ns; i++) {
-                    live |= tpl_live_in[succs[i]];
-                }
-            }
-            tpl_live_out[bi] = live;
-            const _PyJitIR *ir = b->ir;
-            for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
-                const _PyJitIns *ins = &ir->ins[k];
-                if (ins->snap != _PyJIT_NO_SNAP) {
-                    assert(ins->snap < b->nguards);
-                    int32_t gt = b->guard_targets[ins->snap];
-                    if (gt >= 0) {
-                        live |= tpl_live_in[gt];
-                    }
-                }
-                if (ins->op == _PyJIT_OP_trace_TplStore) {
-                    if (ins->imm >= 0 && ins->imm < 64) {
-                        live &= ~(1ULL << ins->imm);
-                    }
-                }
-                else if (ins->op == _PyJIT_OP_trace_TplLoad) {
-                    if (ins->imm >= 0 && ins->imm < 64) {
-                        live |= (1ULL << ins->imm);
-                    }
-                }
-            }
-            if (live != tpl_live_in[bi]) {
-                tpl_live_in[bi] = live;
-                changed = 1;
-            }
-        }
-        if (!changed) {
-            break;
-        }
-    }
+    _PyMethodJit_ComputeTplLiveness(m, reachable, tpl_live_in, tpl_live_out);
 }
 
 /* Strip dead TplStore-only jump blocks (e.g. after mj_fold_const_tpl_jumps) so
@@ -1286,9 +1199,16 @@ static int
 mj_emit_simplify_and_order(MJEmitCtx *ec)
 {
     MJMethod *m = ec->m;
-    int folded = _PyMethodJit_OptimizeCFG(m);
-    if (folded < 0) {
-        return -1;
+    int is_baseline = (m->tier == MJ_TIER_BASELINE);
+    int folded = 0;
+    if (is_baseline) {
+        _PyMethodJit_ThreadAndDedupCFG(m);
+    }
+    else {
+        folded = _PyMethodJit_OptimizeCFG(m);
+        if (folded < 0) {
+            return -1;
+        }
     }
 
     uint32_t nb = m->nblocks;
@@ -1307,11 +1227,13 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     }
 
     _PyMethodJit_ComputeReachability(m, reachable, bfs_q);
-    mj_compute_tpl_liveness(m, reachable, tpl_live_in, tpl_live_out);
-    if (mj_prune_dead_tpl_jump_blocks(m, reachable, tpl_live_in) || folded) {
-        _PyMethodJit_ThreadAndDedupCFG(m);
-        _PyMethodJit_ComputeReachability(m, reachable, bfs_q);
+    if (!is_baseline) {
         mj_compute_tpl_liveness(m, reachable, tpl_live_in, tpl_live_out);
+        if (mj_prune_dead_tpl_jump_blocks(m, reachable, tpl_live_in) || folded) {
+            _PyMethodJit_ThreadAndDedupCFG(m);
+            _PyMethodJit_ComputeReachability(m, reachable, bfs_q);
+            mj_compute_tpl_liveness(m, reachable, tpl_live_in, tpl_live_out);
+        }
     }
 
     /* Hot-only BFS: any block only reachable via cold blocks becomes cold */
@@ -1352,7 +1274,9 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
             m->blocks[bi].is_cold = 1;
         }
     }
-    _PyMethodJit_AnnotateLoops(m);
+    if (!is_baseline) {
+        _PyMethodJit_AnnotateLoops(m);
+    }
     m->reachable = reachable;
 
     memset(placed, 0, (size_t)nb);
@@ -1631,6 +1555,9 @@ mj_emit_plan_carries(MJEmitCtx *ec)
     memset(ballocs, 0, (size_t)nb * sizeof(BlockAlloc));
     ec->carries = carries;
     ec->ballocs = ballocs;
+    if (m->tier == MJ_TIER_BASELINE) {
+        return 0;
+    }
 
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].entry_block >= 0) {
@@ -2324,7 +2251,9 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
 
     int pin_tstate = _PyJitTarget_PinnedThreadReg();
     int pin_frame = _PyJitTarget_PinnedFrameReg();
-    mj_select_pinned_locals(ec);
+    if (m->tier != MJ_TIER_BASELINE) {
+        mj_select_pinned_locals(ec);
+    }
     _PyJitCodegen *c = &ec->c;
     c->a.zone = &m->zone;
     c->a.msg = ec->msg;
@@ -2436,7 +2365,9 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
         }
     }
 
-    mj_validate_carries_and_skips(ec, pin_tstate, pin_frame);
+    if (m->tier != MJ_TIER_BASELINE) {
+        mj_validate_carries_and_skips(ec, pin_tstate, pin_frame);
+    }
 
     /* Compute method-wide stack frame layout */
     int npushes = _Py_popcount32(_PyJitTarget_SavedRegs(&_PyTraceTarget_TailAbi));
@@ -2527,7 +2458,8 @@ mj_emit_code_streams(MJEmitCtx *ec)
     /* Inline direct dispatch at every hot call/return site when epilogues
      * need no register pops (gives every call & return site its own IBP slot,
      * eliminating shared tramp_dispatch thrashing). */
-    int inline_hot_dispatch = (c->npushes == 0 || ec->hot_dispatch_count == 1);
+    int inline_hot_dispatch = (m->tier != MJ_TIER_BASELINE) &&
+                              (c->npushes == 0 || ec->hot_dispatch_count == 1);
 
     MJTrampolines tramps = {
         .shared_prologue      = _PyJitAsm_Label(&c->a),
@@ -2546,7 +2478,8 @@ mj_emit_code_streams(MJEmitCtx *ec)
     int needs_prologue = _PyMethodTarget_NeedsSharedPrologue(c, m);
     int w0_inline = (ec->w0_entry_block >= 0 && ec->nhot > 0 &&
                      ec->order[0] == (uint32_t)ec->w0_entry_block);
-    int inline_rest_prologues = _PyMethodTarget_CanInlineRestPrologues(c, ec->above);
+    int inline_rest_prologues = (m->tier != MJ_TIER_BASELINE) &&
+                                _PyMethodTarget_CanInlineRestPrologues(c, ec->above);
 
     /* 1. Entry 0 direct fallthrough (or shared prologue fallback when w0 is
      * not lowered/hot). */

@@ -25,7 +25,8 @@
 #include "trace_template.h"
 #include "method_jit_internal.h"
 
-#define MJ_MAX_EBB_WORDS 64
+#define MJ_MAX_EBB_WORDS          64
+#define MJ_MAX_EBB_WORDS_BASELINE 16
 
 /* Single authoritative classification of hand-lowered special handlers. */
 MJSpecialHandler
@@ -675,6 +676,8 @@ static void
 plan_ebb_groups(MJMethod *m)
 {
     uint32_t nwords = m->nwords;
+    int max_ebb = (m->tier == MJ_TIER_BASELINE)
+        ? MJ_MAX_EBB_WORDS_BASELINE : MJ_MAX_EBB_WORDS;
     for (uint32_t w = 0; w < nwords; w++) {
         if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
             m->winfo[w].ebb_head != w) {
@@ -684,7 +687,7 @@ plan_ebb_groups(MJMethod *m)
         if (_PyMethodPlan_SpecialHandler(h) != MJ_SPECIAL_NONE) {
             continue;
         }
-        if (_PyMethodInline_IsCandidateHandler(h)) {
+        if (m->tier != MJ_TIER_BASELINE && _PyMethodInline_IsCandidateHandler(h)) {
             continue;
         }
         if (!tpl_can_fallthrough_ebb(template_of(h))) {
@@ -692,7 +695,7 @@ plan_ebb_groups(MJMethod *m)
         }
         uint32_t cur_w = w;
         int ebb_words = 1;
-        while (ebb_words < MJ_MAX_EBB_WORDS) {
+        while (ebb_words < max_ebb) {
             uint32_t next_w = cur_w + word_plan_length(m, cur_w);
             if (!can_join_ebb(m, cur_w, next_w)) {
                 break;
@@ -991,8 +994,10 @@ _PyMethodPlan_Build(MJMethod *m)
             m->winfo[w].needs_gate = gate;
             m->winfo[w].has_body_gate = gate;
             m->winfo[w].gate_word = w;
-            m->winfo[w].miss_generic = plan_word_miss_generic(m, w);
-            if (_PyMethodPlan_SpecialHandler((uint16_t)h) == MJ_SPECIAL_JUMP_WARM) {
+            m->winfo[w].miss_generic = (m->tier == MJ_TIER_BASELINE)
+                ? 0 : plan_word_miss_generic(m, w);
+            if (m->tier != MJ_TIER_BASELINE &&
+                _PyMethodPlan_SpecialHandler((uint16_t)h) == MJ_SPECIAL_JUMP_WARM) {
                 m->winfo[w].site_idx = m->nsites++;
             }
         }
@@ -1035,6 +1040,10 @@ _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m)
 {
     if (m->local_may_write_done != 0) {
         return m->local_may_write_done > 0;
+    }
+    if (m->tier == MJ_TIER_BASELINE) {
+        m->local_may_write_done = -1;
+        return 0;
     }
     if (m->exec == NULL || m->exec->const_first == 0 ||
         m->exec->const_first > 64 || m->nwords == 0) {

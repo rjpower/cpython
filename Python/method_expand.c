@@ -730,7 +730,9 @@ static int
 wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, const _PyJitRef *args,
                        const _PyTraceTplOp *next_op)
 {
-    if (be_block(be)->is_cold || args[1] != be->frame ||
+    if ((wc->m->tier == MJ_TIER_BASELINE &&
+         (wc->m->exec == NULL || wc->m->exec->const_first > 6)) ||
+        be_block(be)->is_cold || args[1] != be->frame ||
         wc->m->exec == NULL ||
         wc->m->exec->const_first > 64 ||
         wc->m->exec->nconst > 64 ||
@@ -3224,6 +3226,277 @@ expand_miss_generic(MJMethod *m, uint32_t w, int generic)
     return 0;
 }
 
+static int32_t
+mj_new_tier1_promote_block(MJMethod *m, uint32_t exit_w, int rewrite_resume_warm)
+{
+    int32_t bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (bid < 0) {
+        return -1;
+    }
+    MJBlockEmit pbe;
+    _PyMethodJit_BeInit(&pbe, m, bid, exit_w, MJ_FRAME_LIVE, NULL);
+    /* Clamp countdown to 0 so repeated hits never wrap past signed 32-bit. */
+    _PyJitRef cd_ptr = _PyMethodJit_BeConst(
+        &pbe, _PyJIT_REP_PTR,
+        (int64_t)(uintptr_t)&m->exec->jit_tier2_countdown);
+    _PyJitRef zero = _PyMethodJit_BeConst(&pbe, _PyJIT_REP_I64, 0);
+    _PyMethodJit_BeStoreU32At(&pbe, cd_ptr, 0, zero);
+    if (rewrite_resume_warm) {
+        /* Restore Resume.Poll -> Resume.Warm so _PyEval_JitInterpret enters
+         * ir_tail_Resume_Warm -> _PyJit_WarmBackedge -> _PyJit_PromoteTier2. */
+        _PyJitRef wptr = _PyMethodJit_BeConst(
+            &pbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[exit_w]);
+        _PyJitRef old_w = _PyMethodJit_BeLoadAtOff(&pbe, wptr, 0, _PyJIT_REP_I64);
+        _PyJitRef keep_mask = _PyMethodJit_BeConst(
+            &pbe, _PyJIT_REP_I64, ~(int64_t)IR_HANDLER_MASK);
+        _PyJitRef cleared = _PyMethodJit_BeEmitBinop(
+            &pbe, _PyJIT_OP_arith_And, _PyJIT_REP_I64, old_w, keep_mask);
+        _PyJitRef warm_h = _PyMethodJit_BeConst(
+            &pbe, _PyJIT_REP_I64, (int64_t)ROP_HANDLER_Resume_Warm);
+        _PyJitRef new_w = _PyMethodJit_BeEmitBinop(
+            &pbe, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, cleared, warm_h);
+        _PyMethodJit_BeStoreAtOff(&pbe, wptr, 0, new_w);
+    }
+    be_block(&pbe)->term = MJ_TERM_EXIT_INTERPRET;
+    be_block(&pbe)->u.exit.word = exit_w;
+    return m->failed ? -1 : bid;
+}
+
+static _PyJitRef
+mj_emit_tier1_countdown_keep(MJMethod *m, MJBlockEmit *be, int64_t step)
+{
+    _PyJitRef cd_ptr = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_PTR,
+        (int64_t)(uintptr_t)&m->exec->jit_tier2_countdown);
+    _PyJitRef cur = _PyMethodJit_BeLoadU32At(be, cd_ptr, 0);
+    _PyJitRef dec = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, step);
+    _PyJitRef next = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, cur, dec);
+    _PyMethodJit_BeStoreU32At(be, cd_ptr, 0, next);
+    _PyJitRef zero = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0);
+    return _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Lt, _PyJIT_REP_BOOL, zero, next);
+}
+
+static int
+expand_tier1_start_frame(MJMethod *m, uint32_t w)
+{
+    int32_t bid = m->winfo[w].entry_block;
+    int tgt = _PyIR_StaticTarget(m->words, w);
+    int32_t entry_blk = _PyMethodJit_TargetWordBlock(m, (uint32_t)tgt);
+    int32_t resume_blk = _PyMethodJit_TargetWordBlock(m, w + 1);
+    int32_t slow_blk = _PyMethodJit_GetInterpretBlock(m, w);
+    if (entry_blk < 0 || resume_blk < 0 || slow_blk < 0) {
+        return -1;
+    }
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tstate = _PyMethodJit_BeThread(&be);
+    _PyJitRef frame = _PyMethodJit_BeFrame(&be);
+    _PyJitRef soft = _PyMethodJit_BeLoadFieldCached(
+        &be, tstate, _PyJIT_FIELD_Thread_depth_soft, _PyJIT_REP_I64, -1);
+    _PyJitRef depth = _PyMethodJit_BeLoadFieldCached(
+        &be, frame, _PyJIT_FIELD_Frame_depth, _PyJIT_REP_I64, -1);
+    _PyJitRef fast = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Le, _PyJIT_REP_BOOL, depth, soft);
+    if (_PyMethodJit_BeEmitGuard(&be, fast, slow_blk) < 0) {
+        return -1;
+    }
+
+    if (m->exec->nconst <= 12 && m->code->co_nfreevars == 0 &&
+        (m->exec->nconst == 0 || m->exec->const_image != NULL)) {
+        _PyJitRef ip = _PyMethodJit_BeConst(
+            &be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[w]);
+        _PyMethodJit_BeInitField(&be, frame, _PyJIT_FIELD_Frame_return_pc, -1, ip);
+        _PyJitRef zero = _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0);
+        _PyMethodJit_BeInitField(&be, frame, _PyJIT_FIELD_Frame_return_slot, -1, zero);
+        for (uint16_t ci = 0; ci < m->exec->nconst; ci++) {
+            PyValueBorrow cv = m->exec->const_image[ci];
+            _PyJitRef v = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(cv));
+            _PyMethodJit_BeStoreHome(&be, (int)(m->exec->const_first + ci), v);
+        }
+    }
+    else {
+        _PyJitRef a_init[1] = {frame};
+        _PyJitIns ins_init = {
+            .op = _PyJIT_OP_frame_InitImage, .rep = _PyJIT_REP_NONE, .nargs = 1,
+            .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
+        };
+        (void)_PyMethodJit_BeEmit(&be, &ins_init, a_init);
+    }
+
+    if (m->unit->warm_heads && w + 1 < m->nwords &&
+        m->winfo[w + 1].handler == ROP_HANDLER_Resume_Poll) {
+        int32_t promote_bid = mj_new_tier1_promote_block(m, w + 1, 1);
+        if (promote_bid < 0) {
+            return -1;
+        }
+        _PyJitRef keep = mj_emit_tier1_countdown_keep(m, &be, 1);
+        if (_PyMethodJit_BeEmitGuard(&be, keep, promote_bid) < 0) {
+            return -1;
+        }
+    }
+
+    _PyJitRef next_head = _PyMethodJit_BeConst(
+        &be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[w + 1]);
+    _PyJitRef nw = _PyMethodJit_BeLoadAtOff(&be, next_head, 0, _PyJIT_REP_I64);
+    _PyJitRef mask = _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, IR_HANDLER_MASK);
+    _PyJitRef h = _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, nw, mask);
+    _PyJitRef want = _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, ROP_HANDLER_Resume_Poll);
+    _PyJitRef skips = _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, h, want);
+    be_block(&be)->term = MJ_TERM_BRANCH;
+    be_block(&be)->u.branch.cond = skips;
+    be_block(&be)->succ[0] = entry_blk;
+    be_block(&be)->succ[1] = resume_blk;
+    return m->failed ? -1 : 0;
+}
+
+static int
+expand_tier1_resume_poll(MJMethod *m, uint32_t w)
+{
+    int32_t bid = m->winfo[w].entry_block;
+    int32_t next_blk = _PyMethodJit_TargetWordBlock(m, w + 1);
+    int32_t slow_blk = _PyMethodJit_GetInterpretBlock(m, w);
+    if (next_blk < 0 || slow_blk < 0) {
+        return -1;
+    }
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tstate = _PyMethodJit_BeThread(&be);
+    _PyJitRef breaker = _PyMethodJit_BeLoadFieldCached(
+        &be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef ver_ptr = _PyMethodJit_BeConst(
+        &be, _PyJIT_REP_PTR,
+        (int64_t)(uintptr_t)&m->code->_co_instrumentation_version);
+    _PyJitRef version = _PyMethodJit_BeLoadAtOff(&be, ver_ptr, 0, _PyJIT_REP_I64);
+    _PyJitRef current = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, breaker, version);
+
+    if (m->unit->warm_heads && m->winfo[w].handler == ROP_HANDLER_Resume_Poll) {
+        if (_PyMethodJit_BeEmitGuard(&be, current, slow_blk) < 0) {
+            return -1;
+        }
+        int32_t promote_bid = mj_new_tier1_promote_block(m, w, 1);
+        if (promote_bid < 0) {
+            return -1;
+        }
+        _PyJitRef keep = mj_emit_tier1_countdown_keep(m, &be, 1);
+        be_block(&be)->term = MJ_TERM_BRANCH;
+        be_block(&be)->u.branch.cond = keep;
+        be_block(&be)->succ[0] = next_blk;
+        be_block(&be)->succ[1] = promote_bid;
+    }
+    else {
+        be_block(&be)->term = MJ_TERM_BRANCH;
+        be_block(&be)->u.branch.cond = current;
+        be_block(&be)->succ[0] = next_blk;
+        be_block(&be)->succ[1] = slow_blk;
+    }
+    return m->failed ? -1 : 0;
+}
+
+static int
+expand_tier1_jump_warm(MJMethod *m, uint32_t w)
+{
+    int32_t bid = m->winfo[w].entry_block;
+    int tgt = _PyIR_StaticTarget(m->words, w);
+    assert(tgt >= 0 && (uint32_t)tgt < m->nwords);
+    int32_t tgt_blk = _PyMethodJit_TargetWordBlock(m, (uint32_t)tgt);
+    int32_t slow_blk = _PyMethodJit_GetInterpretBlock(m, w);
+    if (tgt_blk < 0 || slow_blk < 0) {
+        return -1;
+    }
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tstate = _PyMethodJit_BeThread(&be);
+    _PyJitRef breaker = _PyMethodJit_BeLoadFieldCached(
+        &be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef ev_mask = _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, _PY_EVAL_EVENTS_MASK);
+    _PyJitRef events = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, breaker, ev_mask);
+    _PyJitRef zero = _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0);
+    _PyJitRef no_events = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, events, zero);
+
+    if (m->winfo[w].handler == ROP_HANDLER_Jump_Warm) {
+        if (_PyMethodJit_BeEmitGuard(&be, no_events, slow_blk) < 0) {
+            return -1;
+        }
+        int32_t promote_bid = mj_new_tier1_promote_block(m, w, 0);
+        if (promote_bid < 0) {
+            return -1;
+        }
+        /* Weight loop backedges 8x over entries so hot loops promote promptly
+         * to Tier-2 (+ OSR tracing) while medium-hot call-only functions stay
+         * in fast-compile Tier-1. */
+        _PyJitRef keep = mj_emit_tier1_countdown_keep(m, &be, 8);
+        be_block(&be)->term = MJ_TERM_BRANCH;
+        be_block(&be)->u.branch.cond = keep;
+        be_block(&be)->succ[0] = tgt_blk;
+        be_block(&be)->succ[1] = promote_bid;
+    }
+    else {
+        be_block(&be)->term = MJ_TERM_BRANCH;
+        be_block(&be)->u.branch.cond = no_events;
+        be_block(&be)->succ[0] = tgt_blk;
+        be_block(&be)->succ[1] = slow_blk;
+    }
+    return m->failed ? -1 : 0;
+}
+
+static int
+emit_tier1_entry_guard(MJMethod *m, MJBlockEmit *be)
+{
+    int32_t promote_bid = mj_new_tier1_promote_block(m, 1, 1);
+    if (promote_bid < 0) {
+        return -1;
+    }
+    _PyJitRef keep = mj_emit_tier1_countdown_keep(m, be, 1);
+    return _PyMethodJit_BeEmitGuard(be, keep, promote_bid) < 0 ? -1 : 0;
+}
+
+static int
+expand_tier1_special_word(MJMethod *m, uint32_t w, MJSpecialHandler special,
+                          uint32_t t1_entry_word)
+{
+    if (special == MJ_SPECIAL_START_FRAME && t1_entry_word == UINT32_MAX) {
+        return expand_tier1_start_frame(m, w);
+    }
+    if (special == MJ_SPECIAL_RESUME_POLL &&
+        (w != 1 || t1_entry_word == UINT32_MAX)) {
+        return expand_tier1_resume_poll(m, w);
+    }
+    if (special == MJ_SPECIAL_JUMP_WARM) {
+        return expand_tier1_jump_warm(m, w);
+    }
+    if (w == t1_entry_word) {
+        int32_t orig_bid = m->winfo[w].entry_block;
+        int32_t body_bid = _PyMethodJit_NewBlock(m, -1, 0);
+        int32_t promote_bid = mj_new_tier1_promote_block(m, 1, 1);
+        if (body_bid < 0 || promote_bid < 0) {
+            return -1;
+        }
+        MJBlockEmit pre;
+        _PyMethodJit_BeInit(&pre, m, orig_bid, w, MJ_FRAME_LIVE, NULL);
+        _PyJitRef keep = mj_emit_tier1_countdown_keep(m, &pre, 1);
+        be_block(&pre)->term = MJ_TERM_BRANCH;
+        be_block(&pre)->u.branch.cond = keep;
+        be_block(&pre)->succ[0] = body_bid;
+        be_block(&pre)->succ[1] = promote_bid;
+        m->winfo[w].entry_block = body_bid;
+        int rc = (special == MJ_SPECIAL_CALL_POLY_EXACT)
+            ? _PyMethodJit_ExpandCallPolyExactAt(m, w, body_bid, 0)
+            : _PyMethodJit_ExpandSpecial(m, w, special);
+        m->winfo[w].entry_block = orig_bid;
+        return rc;
+    }
+    if (special == MJ_SPECIAL_CALL_POLY_EXACT) {
+        return _PyMethodJit_ExpandCallPolyExactAt(
+            m, w, m->winfo[w].entry_block, 0);
+    }
+    return _PyMethodJit_ExpandSpecial(m, w, special);
+}
+
 int
 _PyMethodJit_ExpandMethod(MJMethod *m)
 {
@@ -3232,13 +3505,28 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
         m->failed = 1;
         return -1;
     }
+    int is_baseline = (m->tier == MJ_TIER_BASELINE);
+    /* Place the Tier-1 entry promotion countdown at the post-Start.Frame
+     * entry word (word 2) so Python calls, C-to-Python calls, and generators
+     * (whose _PyEval_StartFrame enters directly at word 2) all count uniformly
+     * without double-counting. */
+    uint32_t t1_entry_word = UINT32_MAX;
+    if (is_baseline && m->unit->warm_heads && m->nwords > 2 &&
+        m->winfo[0].is_head && m->winfo[0].lowered &&
+        m->winfo[0].handler == ROP_HANDLER_Start_Frame &&
+        m->winfo[1].is_head && m->winfo[1].handler == ROP_HANDLER_Resume_Poll &&
+        _PyIR_StaticTarget(m->words, 0) == 2 &&
+        m->winfo[2].is_head && m->winfo[2].lowered &&
+        m->winfo[2].ebb_head == 2 && m->winfo[2].entry_block >= 0) {
+        t1_entry_word = 2;
+    }
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
             m->winfo[w].ebb_head != w) {
             continue;
         }
         uint16_t h = m->winfo[w].handler;
-        if (m->winfo[w].miss_generic != 0) {
+        if (!is_baseline && m->winfo[w].miss_generic != 0) {
             if (expand_miss_generic(m, w, m->winfo[w].miss_generic) < 0) {
                 return -1;
             }
@@ -3246,14 +3534,19 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
         int rc = 0;
         MJSpecialHandler special = _PyMethodPlan_SpecialHandler(h);
         if (special != MJ_SPECIAL_NONE) {
-            rc = _PyMethodJit_ExpandSpecial(m, w, special);
+            rc = is_baseline
+                ? expand_tier1_special_word(m, w, special, t1_entry_word)
+                : _PyMethodJit_ExpandSpecial(m, w, special);
         }
         else {
             int32_t ebb_bid = m->winfo[w].entry_block;
             MJBlockEmit ebb_be;
             _PyMethodJit_BeInit(&ebb_be, m, ebb_bid, w, MJ_FRAME_LIVE, ebb);
+            if (w == t1_entry_word && emit_tier1_entry_guard(m, &ebb_be) < 0) {
+                return -1;
+            }
             int inlined = 0;
-            if (_PyMethodInline_IsCandidateHandler(h)) {
+            if (!is_baseline && _PyMethodInline_IsCandidateHandler(h)) {
                 inlined = _PyMethodJit_TryInlineCall(m, w, h, &ebb_be);
                 if (inlined < 0) {
                     return -1;
@@ -3280,7 +3573,7 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
                         assert(ebb->baked_cold_bid < 0);
                         break;
                     }
-                    if (m->winfo[next_w].miss_generic != 0) {
+                    if (!is_baseline && m->winfo[next_w].miss_generic != 0) {
                         if (expand_miss_generic(m, next_w, m->winfo[next_w].miss_generic) < 0) {
                             return -1;
                         }

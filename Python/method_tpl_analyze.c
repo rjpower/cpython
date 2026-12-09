@@ -1238,9 +1238,9 @@ wc_analyze_liveness_and_slots(WordCtx *wc)
             }
         }
     }
-    for (int pass = 0; pass < 8; pass++) {
+    for (int pass = 0; pass < 8 && t->nblocks > 1; pass++) {
         int changed = 0;
-        for (int bi = 0; bi < t->nblocks; bi++) {
+        for (int bi = t->nblocks - 1; bi >= 0; bi--) {
             if (!wc->tb_reach[bi] || wc->tb_pure_miss[bi]) {
                 continue;
             }
@@ -1272,7 +1272,7 @@ wc_analyze_liveness_and_slots(WordCtx *wc)
                 }
             }
         }
-        if (!changed || t->nblocks == 1) {
+        if (!changed) {
             break;
         }
     }
@@ -2010,6 +2010,302 @@ _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc)
     wc_analyze_inline_and_taildup(wc);
     wc_analyze_liveness_and_slots(wc);
     return wc_alloc_standalone_blocks(wc);
+}
+
+/* ---- Whole-method template-slot backward liveness ---------------------- */
+
+static_assert(_PyJIT_OP_trace_TplStore == _PyJIT_OP_trace_TplLoad + 1,
+              "TplLoad and TplStore must be adjacent opcodes");
+
+static inline uint64_t
+mj_block_tpl_live_out(const MJBlock *b, int32_t bi,
+                      const uint64_t *tpl_live_in, uint8_t *back_target)
+{
+    uint64_t live = 0;
+    switch (b->term) {
+        case MJ_TERM_JUMP:
+        case MJ_TERM_JUMP_WARM:
+        case MJ_TERM_TAKE_ARGS:
+        case MJ_TERM_SPEND_ARGS: {
+            int32_t s = b->succ[0];
+            if (s >= 0) {
+                if (back_target != NULL && s <= bi) {
+                    back_target[s] = 1;
+                }
+                live = tpl_live_in[s];
+            }
+            return live;
+        }
+        case MJ_TERM_BRANCH: {
+            int32_t s0 = b->succ[0];
+            int32_t s1 = b->succ[1];
+            if (s0 >= 0) {
+                if (back_target != NULL && s0 <= bi) {
+                    back_target[s0] = 1;
+                }
+                live |= tpl_live_in[s0];
+            }
+            if (s1 >= 0) {
+                if (back_target != NULL && s1 <= bi) {
+                    back_target[s1] = 1;
+                }
+                live |= tpl_live_in[s1];
+            }
+            return live;
+        }
+        case MJ_TERM_CASES: {
+            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                int32_t s = b->succ[ci];
+                if (s < 0) {
+                    continue;
+                }
+                if (back_target != NULL && s <= bi) {
+                    back_target[s] = 1;
+                }
+                uint64_t edge_live = tpl_live_in[s];
+                int16_t ps = b->u.cases.payload_slot[ci];
+                if ((uint16_t)ps < 64u) {
+                    edge_live &= ~(1ULL << ps);
+                }
+                int16_t ss = b->u.cases.second_slot[ci];
+                if ((uint16_t)ss < 64u) {
+                    edge_live &= ~(1ULL << ss);
+                }
+                live |= edge_live;
+            }
+            return live;
+        }
+        case MJ_TERM_ALLOC_INIT: {
+            int32_t s0 = b->succ[0];
+            if (s0 >= 0) {
+                if (back_target != NULL && s0 <= bi) {
+                    back_target[s0] = 1;
+                }
+                uint64_t edge_live = tpl_live_in[s0];
+                int16_t rs = b->u.alloc_init.result_slot;
+                if ((uint16_t)rs < 64u) {
+                    edge_live &= ~(1ULL << rs);
+                }
+                live |= edge_live;
+            }
+            int32_t s1 = b->succ[1];
+            if (s1 >= 0) {
+                if (back_target != NULL && s1 <= bi) {
+                    back_target[s1] = 1;
+                }
+                live |= tpl_live_in[s1];
+            }
+            return live;
+        }
+        case MJ_TERM_MATERIALIZE: {
+            const MJMatDesc *mat = b->u.materialize.desc;
+            for (uint16_t k = 0; k < mat->tpl_count; k++) {
+                uint16_t sl = (uint16_t)(mat->tpl_base + k);
+                if (sl < 64u) {
+                    live |= (1ULL << sl);
+                }
+            }
+            return live;
+        }
+        default:
+            return 0;
+    }
+}
+
+static inline int
+mj_block_is_zero_tpl_exit(const MJBlock *b)
+{
+    return b->ir->nins == 0 &&
+           (b->term == MJ_TERM_EXIT_INTERPRET ||
+            b->term == MJ_TERM_EXIT_MISS ||
+            b->term == MJ_TERM_EXIT_RAISE ||
+            b->term == MJ_TERM_EXIT_REDIRECT);
+}
+
+static inline void
+mj_block_scan_use_kill(const _PyJitIR *ir, uint64_t *out_use, uint64_t *out_kill)
+{
+    uint64_t use = 0, kill = 0;
+    const _PyJitIns *ins_arr = ir->ins;
+    for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
+        uint16_t op = ins_arr[k].op;
+        if (Py_UNLIKELY((uint32_t)(op - _PyJIT_OP_trace_TplLoad) <= 1u)) {
+            uint64_t sl = (uint64_t)ins_arr[k].imm;
+            if (sl < 64u) {
+                uint64_t bit = 1ULL << sl;
+                if (op == _PyJIT_OP_trace_TplStore) {
+                    use &= ~bit;
+                    kill |= bit;
+                }
+                else {
+                    use |= bit;
+                }
+            }
+        }
+    }
+    *out_use = use;
+    *out_kill = kill;
+}
+
+static uint64_t
+mj_block_scan_tpl_with_guards(const MJBlock *b, uint64_t live,
+                              const uint64_t *tpl_live_in)
+{
+    const _PyJitIR *ir = b->ir;
+    const _PyJitIns *ins_arr = ir->ins;
+    for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
+        const _PyJitIns *ins = &ins_arr[k];
+        if (ins->snap != _PyJIT_NO_SNAP) {
+            assert(ins->snap < b->nguards);
+            int32_t gt = b->guard_targets[ins->snap];
+            if (gt >= 0) {
+                live |= tpl_live_in[gt];
+            }
+        }
+        uint16_t op = ins->op;
+        if (Py_UNLIKELY((uint32_t)(op - _PyJIT_OP_trace_TplLoad) <= 1u)) {
+            uint64_t sl = (uint64_t)ins->imm;
+            if (sl < 64u) {
+                if (op == _PyJIT_OP_trace_TplStore) {
+                    live &= ~(1ULL << sl);
+                }
+                else {
+                    live |= (1ULL << sl);
+                }
+            }
+        }
+    }
+    return live;
+}
+
+/* Exact backward liveness of template slots (0..63) across all reachable blocks,
+ * accounting for per-case CASES payload kills and mid-block guard targets.
+ * Runs a single reverse pass computing both (use, kill) summaries and exact
+ * liveness for acyclic forward-ordered CFGs; only if a backward edge targets
+ * a block with non-zero liveness does it run O(1)-per-block bitset fixpoint
+ * iterations without rescanning IR instructions. */
+void
+_PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
+                                uint64_t *tpl_live_in, uint64_t *tpl_live_out)
+{
+    uint32_t nb = m->nblocks;
+    memset(tpl_live_in, 0, (size_t)nb * sizeof(uint64_t));
+    memset(tpl_live_out, 0, (size_t)nb * sizeof(uint64_t));
+    if (m->max_tpl_slots == 0 || nb == 0) {
+        return;
+    }
+
+    uint64_t use_s[256], kill_s[256];
+    uint32_t active_s[256];
+    uint8_t guard_s[256], back_s[256];
+    uint64_t *blk_use = use_s;
+    uint64_t *blk_kill = kill_s;
+    uint32_t *active = active_s;
+    uint8_t *blk_guard = guard_s;
+    uint8_t *back_target = back_s;
+    if (nb > 256) {
+        blk_use = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
+        blk_kill = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
+        active = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
+        blk_guard = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+        back_target = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+        if (blk_use == NULL || blk_kill == NULL || active == NULL ||
+            blk_guard == NULL || back_target == NULL) {
+            return;
+        }
+    }
+    memset(back_target, 0, (size_t)nb);
+
+    uint32_t nactive = 0;
+    int need_fixpoint = 0;
+    for (int32_t bi = (int32_t)nb - 1; bi >= 0; bi--) {
+        if (!reachable[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        uint64_t use = 0, kill = 0;
+        mj_block_scan_use_kill(b->ir, &use, &kill);
+        blk_use[bi] = use;
+        blk_kill[bi] = kill;
+
+        uint64_t live_out = mj_block_tpl_live_out(b, bi, tpl_live_in, back_target);
+        tpl_live_out[bi] = live_out;
+
+        uint8_t has_guard = 0;
+        int any_gt_live = 0;
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            int32_t gt = b->guard_targets[g];
+            if (gt >= 0) {
+                if (gt <= bi) {
+                    back_target[gt] = 1;
+                }
+                if (!mj_block_is_zero_tpl_exit(&m->blocks[gt])) {
+                    has_guard = 1;
+                    if (tpl_live_in[gt] != 0) {
+                        any_gt_live = 1;
+                    }
+                }
+            }
+        }
+        blk_guard[bi] = has_guard;
+
+        uint64_t live_in = Py_UNLIKELY(any_gt_live)
+            ? mj_block_scan_tpl_with_guards(b, live_out, tpl_live_in)
+            : (use | (live_out & ~kill));
+        tpl_live_in[bi] = live_in;
+        if (live_in != 0 && back_target[bi]) {
+            need_fixpoint = 1;
+        }
+        int has_succ = (b->term == MJ_TERM_JUMP ||
+                        b->term == MJ_TERM_BRANCH ||
+                        b->term == MJ_TERM_CASES ||
+                        b->term == MJ_TERM_JUMP_WARM ||
+                        b->term == MJ_TERM_TAKE_ARGS ||
+                        b->term == MJ_TERM_SPEND_ARGS ||
+                        b->term == MJ_TERM_ALLOC_INIT);
+        if (has_succ || has_guard) {
+            active[nactive++] = (uint32_t)bi;
+        }
+    }
+    if (!Py_UNLIKELY(need_fixpoint)) {
+        return;
+    }
+
+    /* active[] was collected in descending bi order, so iterate forward. */
+    for (int iter = 1; iter < 32; iter++) {
+        int changed = 0;
+        for (uint32_t ai = 0; ai < nactive; ai++) {
+            uint32_t bi = active[ai];
+            const MJBlock *b = &m->blocks[bi];
+            uint64_t live_out = mj_block_tpl_live_out(b, (int32_t)bi, tpl_live_in, NULL);
+            tpl_live_out[bi] = live_out;
+
+            uint64_t live_in;
+            if (blk_guard[bi]) {
+                int any_gt_live = 0;
+                for (uint16_t g = 0; g < b->nguards; g++) {
+                    int32_t gt = b->guard_targets[g];
+                    if (gt >= 0 && tpl_live_in[gt] != 0) {
+                        any_gt_live = 1;
+                        break;
+                    }
+                }
+                live_in = Py_UNLIKELY(any_gt_live)
+                    ? mj_block_scan_tpl_with_guards(b, live_out, tpl_live_in)
+                    : (blk_use[bi] | (live_out & ~blk_kill[bi]));
+            }
+            else {
+                live_in = blk_use[bi] | (live_out & ~blk_kill[bi]);
+            }
+            if (live_in != tpl_live_in[bi]) {
+                tpl_live_in[bi] = live_in;
+                changed = 1;
+            }
+        }
+        if (!changed) {
+            break;
+        }
+    }
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

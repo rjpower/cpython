@@ -77,6 +77,12 @@ enum {
     _PyJIT_ALWAYS,      // compile a code object at its first warm-up event
 };
 
+/* Method JIT compilation tier */
+typedef enum {
+    _PyJIT_TIER_BASELINE = 1,   // fast-compile compact Tier-1 baseline unit
+    _PyJIT_TIER_OPT      = 2,   // full-optimization Tier-2 unit
+} _PyJitTier;
+
 /* _PyJitUnit.invalid, which compiled code tests */
 #define _PyJIT_STALE    1   // compiled code found a word whose handler changed
 #define _PyJIT_RETIRED  2   // the code is monitored: leave at once
@@ -103,6 +109,14 @@ enum {
 #define _PyJIT_WARMUP_OVER          16384
 #define _PyJIT_CODE_BUDGET          (2 * 1024 * 1024)
 #define _PyJIT_COLD_BUDGET          (32 * 1024 * 1024)
+/* Two-tier Method JIT defaults: compile compact Tier-1 baseline units after
+ * _PyJIT_TIER1_WARMUP events (capped at _PyJIT_TIER1_CODE_BUDGET hot bytes
+ * and _PyJIT_TIER1_MAX_WORDS words), then promote hot units to Tier-2 after
+ * _PyJIT_TIER2_PROMOTE compiled entries/backedges. */
+#define _PyJIT_TIER1_WARMUP         1024
+#define _PyJIT_TIER2_PROMOTE        2048
+#define _PyJIT_TIER1_CODE_BUDGET    (1 * 1024 * 1024)
+#define _PyJIT_TIER1_MAX_WORDS      512
 #define _PyJIT_MAX_DEOPTS_ON        2
 #define _PyJIT_MAX_COMPILES         8
 /* The recompiles per code that words newly missing in compiled code ask for
@@ -134,6 +148,8 @@ typedef struct _PyJitUnit {
     /* Set when a lowered word without an internal body gate changed its arm:
      * this unit must never be reprieved at the compile cap. */
     uint8_t stale_nongated;
+    /* Compilation tier (_PyJIT_TIER_BASELINE or _PyJIT_TIER_OPT) */
+    uint8_t tier;
     uint32_t nwords;
     const _PyIRWord *words;         // word 0 of the exec
     /* The bytes of the copies' hot parts, and of their cold parts and jump
@@ -205,16 +221,27 @@ static inline _PyJitUnit *
 _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
                 _PyCodeExec *exec, uint32_t warmup)
 {
-    if (exec->jit_unit == NULL && exec->jit_heat > 0 &&
-        exec->jit_heat + 1 < warmup)
-    {
-        exec->jit_heat++;
-        return NULL;
+    if (exec->jit_unit == NULL && exec->jit_heat > 0) {
+        uint32_t limit = warmup;
+        int32_t t1 = exec->jit_tier2_countdown;
+        if (t1 > 0 && (uint32_t)t1 < limit) {
+            limit = (uint32_t)t1;
+        }
+        if (exec->jit_heat + 1 < limit) {
+            exec->jit_heat++;
+            return NULL;
+        }
     }
     return _PyJit_Event(tstate, frame);
 }
 
 #ifdef _PY_JIT_SUPPORTED
+
+/* Promote a hot Tier-1 baseline unit to a full Tier-2 optimized unit,
+ * publishing Tier-2 and superseding (synchronously reclaiming when safe)
+ * the Tier-1 unit. */
+extern _PyJitUnit *_PyJit_PromoteTier2(PyThreadState *tstate,
+                                       struct _PyInterpreterFrame *frame);
 
 /* Warm backedge re-entry policy (Python/jit.c): when a published unit has an
  * unlowered word in the loop body, re-enter at the backedge word itself so its

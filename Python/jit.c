@@ -28,7 +28,9 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
         return status;
     }
     interp->ceval.jit_warmup = interp->ceval.jit_config.jit_warmup_base;
-    interp->ceval.jit_live_bytes = 0;
+    interp->ceval.jit_live_hot_bytes = 0;
+    interp->ceval.jit_live_cold_bytes = 0;
+    interp->ceval.jit_live_tier1_hot_bytes = 0;
     return PyStatus_Ok();
 }
 
@@ -190,37 +192,35 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     mark_stale(unit);
 }
 
-/* Pack live hot bytes (low 32 bits) and live cold bytes (high 32 bits) inside
- * interp->ceval.jit_live_bytes so hot-only _PyJIT_CODE_BUDGET accounting and
- * the separate _PyJIT_COLD_BUDGET cap need no interpreter-struct ABI change. */
-static inline uint64_t
-jit_live_hot(const PyInterpreterState *interp)
+static inline void
+jit_live_add(PyInterpreterState *interp, const _PyJitUnit *unit)
 {
-    return (uint64_t)(uint32_t)(interp->ceval.jit_live_bytes & UINT32_MAX);
-}
-
-static inline uint64_t
-jit_live_cold(const PyInterpreterState *interp)
-{
-    return interp->ceval.jit_live_bytes >> 32;
+    interp->ceval.jit_live_hot_bytes += unit->hot_bytes;
+    interp->ceval.jit_live_cold_bytes += unit->cold_bytes;
+    if (unit->tier == _PyJIT_TIER_BASELINE) {
+        interp->ceval.jit_live_tier1_hot_bytes += unit->hot_bytes;
+    }
 }
 
 static inline void
-jit_live_add(PyInterpreterState *interp, uint32_t hot, uint32_t cold)
+jit_live_sub_tier1(PyInterpreterState *interp, const _PyJitUnit *unit)
 {
-    uint64_t cur_hot = jit_live_hot(interp) + hot;
-    uint64_t cur_cold = jit_live_cold(interp) + cold;
-    assert(cur_hot <= UINT32_MAX && cur_cold <= UINT32_MAX);
-    interp->ceval.jit_live_bytes = (cur_cold << 32) | cur_hot;
+    if (unit->tier == _PyJIT_TIER_BASELINE) {
+        assert(interp->ceval.jit_live_tier1_hot_bytes >= unit->hot_bytes);
+        interp->ceval.jit_live_tier1_hot_bytes -= unit->hot_bytes;
+    }
 }
 
 static inline void
-jit_live_sub(PyInterpreterState *interp, uint32_t hot, uint32_t cold)
+jit_live_sub(PyInterpreterState *interp, const _PyJitUnit *unit)
 {
-    uint64_t cur_hot = jit_live_hot(interp);
-    uint64_t cur_cold = jit_live_cold(interp);
-    assert(cur_hot >= hot && cur_cold >= cold);
-    interp->ceval.jit_live_bytes = ((cur_cold - cold) << 32) | (cur_hot - hot);
+    assert(interp->ceval.jit_live_hot_bytes >= unit->hot_bytes);
+    assert(interp->ceval.jit_live_cold_bytes >= unit->cold_bytes);
+    interp->ceval.jit_live_hot_bytes -= unit->hot_bytes;
+    interp->ceval.jit_live_cold_bytes -= unit->cold_bytes;
+    if (!unit->superseded) {
+        jit_live_sub_tier1(interp, unit);
+    }
 }
 
 /* Adjust the effective warm-up threshold from current live hot/cold code bytes */
@@ -228,8 +228,8 @@ static void
 update_jit_warmup(PyInterpreterState *interp)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    uint64_t live_hot = jit_live_hot(interp);
-    uint64_t live_cold = jit_live_cold(interp);
+    uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
+    uint64_t live_cold = interp->ceval.jit_live_cold_bytes;
     if (live_hot > cfg->jit_code_budget ||
         (cfg->jit_code_budget != UINT64_MAX && live_cold > _PyJIT_COLD_BUDGET)) {
         interp->ceval.jit_warmup = Py_MAX(cfg->jit_warmup_base,
@@ -238,6 +238,42 @@ update_jit_warmup(PyInterpreterState *interp)
     else {
         interp->ceval.jit_warmup = cfg->jit_warmup_base;
     }
+}
+
+static int
+tier1_active(const PyInterpreterState *interp)
+{
+    const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    if (cfg->jit != _PyJIT_ON || cfg->jit_tier1_warmup == 0) {
+        return 0;
+    }
+    if (!cfg->jit_tier1_explicit) {
+        if (interp->ceval.jit_warmup != _PyJIT_WARMUP ||
+            cfg->trace_mode >= _PyTRACE_ALWAYS) {
+            return 0;
+        }
+    }
+    return cfg->jit_tier1_warmup <= interp->ceval.jit_warmup;
+}
+
+static int
+can_compile_tier1(const PyInterpreterState *interp, const _PyCodeExec *exec)
+{
+    if (!tier1_active(interp) || exec->nwords > _PyJIT_TIER1_MAX_WORDS) {
+        return 0;
+    }
+    const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    if (interp->ceval.jit_live_tier1_hot_bytes >= cfg->jit_tier1_code_budget) {
+        return 0;
+    }
+    if (cfg->jit_code_budget != UINT64_MAX) {
+        uint64_t hot_soft = cfg->jit_code_budget - (cfg->jit_code_budget >> 3);
+        if (interp->ceval.jit_live_hot_bytes >= hot_soft ||
+            interp->ceval.jit_live_cold_bytes > _PyJIT_COLD_BUDGET) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* Word instr of exec's code changed its arm (set_opcode() in
@@ -316,7 +352,7 @@ free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
     _PyJitMemory_Free(&unit->code);
     _PyJitMemory_Free(&unit->cold_code);
     if (interp != NULL) {
-        jit_live_sub(interp, unit->hot_bytes, unit->cold_bytes);
+        jit_live_sub(interp, unit);
         update_jit_warmup(interp);
         release_sites(interp, unit);
     }
@@ -331,7 +367,7 @@ free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
 }
 
 static _PyJitUnit *compile(PyCodeObject *code, _PyCodeExec *exec,
-                           _PyInterpreterFrame *evaluating);
+                           _PyInterpreterFrame *evaluating, _PyJitTier tier);
 static void reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating);
 static void supersede(PyInterpreterState *interp, _PyJitUnit *unit,
                       _PyInterpreterFrame *evaluating);
@@ -342,7 +378,8 @@ static void supersede(PyInterpreterState *interp, _PyJitUnit *unit,
  * or NULL.  Returns NULL if the code is observed, which runs in the
  * observing evaluator, or cannot be compiled. */
 static _PyJitUnit *
-compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
+compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
+        _PyJitTier tier)
 {
     if (_PyCode_IsObserved(code)) {
         return NULL;
@@ -369,6 +406,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     unit->arms = arms;
     unit->nwords = nwords;
     unit->words = words;
+    unit->tier = (uint8_t)tier;
     /* The unit compiles the heads as Resume.Poll, as they are while its
      * entries are published; a live unit that this compile replaces gives
      * its heads back first */
@@ -402,13 +440,14 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         return NULL;
     }
     exec->jit_compiles++;
+    exec->jit_tier2_countdown = (tier == _PyJIT_TIER_BASELINE)
+        ? (int32_t)interp->ceval.jit_config.jit_tier2_promote : 0;
     interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
     interp->ceval.jit_compiles++;
     interp->ceval.jit_compiled_words += nwords;
     interp->ceval.jit_hot_bytes += unit->hot_bytes;
     interp->ceval.jit_cold_bytes += unit->cold_bytes;
-    jit_live_add(interp, unit->hot_bytes, unit->cold_bytes);
-    update_jit_warmup(interp);
+    jit_live_add(interp, unit);
     _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;
     publish(exec, unit);
@@ -435,6 +474,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     if (old != NULL) {
         supersede(interp, old, evaluating);
     }
+    update_jit_warmup(interp);
     return unit;
 }
 
@@ -442,24 +482,23 @@ _PyJitUnit *
 _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
-    _PyMethodJit_TrackLiveExec(tstate->interp, exec);
-#ifndef Py_GIL_DISABLED
+    PyInterpreterState *interp = tstate->interp;
+    _PyMethodJit_TrackLiveExec(interp, exec);
     if (frame->f_funcobj != NULL && PyFunction_Check(frame->f_funcobj)) {
         PyFunctionObject *fn = (PyFunctionObject *)frame->f_funcobj;
         uint32_t fver = fn->func_version;
         if (_PyFunction_IsVersionValid(fver)) {
             struct _func_version_cache_item *slot =
-                &tstate->interp->func_state.func_version_cache[fver % FUNC_VERSION_CACHE_SIZE];
+                &interp->func_state.func_version_cache[fver % FUNC_VERSION_CACHE_SIZE];
             slot->func = fn;
             slot->code = fn->func_code;
         }
     }
-#endif
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == 0) {
         return unit;
     }
-    if (tstate->interp->ceval.jit_config.jit == _PyJIT_OFF) {
+    if (interp->ceval.jit_config.jit == _PyJIT_OFF) {
         /* A code lowered with the JIT on may run in an interpreter that has
          * it off. */
         return NULL;
@@ -470,14 +509,70 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
         publish(exec, unit);
         return unit;
     }
-    /* A first compile, or a stale unit's recompile, once the code has
+    if (!compiles_left(exec)) {
+        return NULL;
+    }
+    ++exec->jit_heat;
+    if (unit == NULL && can_compile_tier1(interp, exec)) {
+        uint32_t t1 = interp->ceval.jit_config.jit_tier1_warmup;
+        if (exec->jit_heat < t1) {
+            exec->jit_tier2_countdown = (int32_t)t1;
+            return NULL;
+        }
+        exec->jit_heat = 0;
+        exec->jit_tier2_countdown = 0;
+        return compile(_PyFrame_GetCode(frame), exec, frame, _PyJIT_TIER_BASELINE);
+    }
+    if (unit == NULL) {
+        exec->jit_tier2_countdown = 0;
+    }
+    /* A first Tier-2 compile, or a stale unit's recompile, once the code has
      * earned a warm-up since it went stale */
-    if (++exec->jit_heat < tstate->interp->ceval.jit_warmup || !compiles_left(exec)) {
+    if (exec->jit_heat < interp->ceval.jit_warmup) {
         return NULL;
     }
     exec->jit_heat = 0;
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    return compile(code, exec, frame);
+    return compile(_PyFrame_GetCode(frame), exec, frame, _PyJIT_TIER_OPT);
+}
+
+_PyJitUnit *
+_PyJit_PromoteTier2(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    _PyCodeExec *exec = _PyFrame_Exec(frame);
+    _PyJitUnit *unit = exec->jit_unit;
+    if (unit == NULL || unit->invalid != 0 ||
+        unit->tier != _PyJIT_TIER_BASELINE) {
+        return unit;
+    }
+    PyInterpreterState *interp = tstate->interp;
+    const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    if (cfg->jit == _PyJIT_OFF || !compiles_left(exec)) {
+        exec->jit_tier2_countdown = INT32_MAX;
+        publish(exec, unit);
+        return unit;
+    }
+    uint64_t hot_without_t1 = interp->ceval.jit_live_hot_bytes >= unit->hot_bytes
+        ? interp->ceval.jit_live_hot_bytes - unit->hot_bytes : 0;
+    if (hot_without_t1 > cfg->jit_code_budget ||
+        (cfg->jit_code_budget != UINT64_MAX &&
+         interp->ceval.jit_live_cold_bytes > _PyJIT_COLD_BUDGET)) {
+        uint32_t backoff = Py_MAX(cfg->jit_tier2_promote, cfg->jit_warmup_over);
+        exec->jit_tier2_countdown = backoff > (uint32_t)INT32_MAX
+            ? INT32_MAX : (int32_t)backoff;
+        publish(exec, unit);
+        return unit;
+    }
+    _PyJitUnit *tier2 = compile(_PyFrame_GetCode(frame), exec, frame, _PyJIT_TIER_OPT);
+    if (tier2 != NULL) {
+        return tier2;
+    }
+    if (exec->jit_unit == unit && unit->invalid == 0) {
+        exec->jit_tier2_countdown = compiles_left(exec)
+            ? (int32_t)cfg->jit_tier2_promote : INT32_MAX;
+        publish(exec, unit);
+        return unit;
+    }
+    return NULL;
 }
 
 static int
@@ -500,6 +595,10 @@ _PyJit_WarmBackedge(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == 0 && exec->jit_entries != NULL) {
+        if (unit->tier == _PyJIT_TIER_BASELINE && exec->jit_tier2_countdown <= 0) {
+            *resume_at = next_instr;
+            return _PyJit_PromoteTier2(tstate, frame);
+        }
         uint32_t this_w = (uint32_t)(this_instr - frame->ir_words);
         uint32_t next_w = (uint32_t)(next_instr - frame->ir_words);
         if (unit->arms[this_w] == ROP_HANDLER_Jump_Warm &&
@@ -519,7 +618,7 @@ _PyJit_Compile(PyCodeObject *code)
     if (exec == NULL) {
         return NULL;
     }
-    return compile(code, exec, NULL);
+    return compile(code, exec, NULL, _PyJIT_TIER_OPT);
 }
 
 void
@@ -617,7 +716,8 @@ static void
 supersede(PyInterpreterState *interp, _PyJitUnit *unit,
           _PyInterpreterFrame *evaluating)
 {
-    assert(unit->older == NULL);
+    assert(unit->older == NULL && !unit->superseded);
+    jit_live_sub_tier1(interp, unit);
     unit->superseded = 1;
     if (!may_run(interp, unit, evaluating)) {
         free_unit(interp, unit);

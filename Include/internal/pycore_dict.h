@@ -192,6 +192,7 @@ typedef struct {
     PyValue me_value; /* This field is only meaningful for combined tables */
 } PyDictUnicodeEntry;
 
+extern PyDictKeysObject *_PyDict_EmptyKeys(void);
 extern PyDictKeysObject *_PyDict_NewKeysForClass(PyHeapTypeObject *);
 extern void _PyDict_RemoveKeysForClass(PyHeapTypeObject *);
 extern int _PyDict_TraverseKeysForClass(PyHeapTypeObject *, visitproc, void *);

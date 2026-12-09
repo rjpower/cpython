@@ -458,6 +458,202 @@ class TestMethodJitRegallocV2(unittest.TestCase):
             self.assertEqual(loop_with_div([2, 5, 10]), (2 + 50 + 5 + 20 + 10 + 10, 10))
         self.assertEqual(loop_with_div([2, 5, 0, 10]), (2 + 50 + 5 + 20, 0))
 
+    def test_unpack_tuple2_inline_recycle(self):
+        # Producer prevented from inlining via try/except so Unpack.Tuple(2)
+        # receives refcnt-1 temporary 2-tuples from a call.
+        def make_pair(i):
+            try:
+                return (i, i + 1)
+            except ZeroDivisionError:
+                return (0, 0)
+
+        def sum_pairs(n):
+            total = 0
+            for i in range(n):
+                a, b = make_pair(i)
+                total += a + b
+            return total
+
+        def alias_unpack(n):
+            last = 0
+            for i in range(n):
+                a, a = make_pair(i)
+                last = a
+            return last
+
+        shared = [(i, i * 2) for i in range(20)]
+        def unpack_shared(items):
+            total = 0
+            for pair in items:
+                a, b = pair
+                total += a + b
+            return total
+
+        d = {f"k{i}": i for i in range(32)}
+        def unpack_dict_items(m):
+            total = 0
+            for k, v in m.items():
+                total += len(k) + v
+            return total
+
+        for _ in range(150):
+            self.assertEqual(sum_pairs(40), sum(2 * i + 1 for i in range(40)))
+            self.assertEqual(alias_unpack(20), 20)
+            self.assertEqual(unpack_shared(shared), sum(3 * i for i in range(20)))
+            self.assertEqual(unpack_dict_items(d),
+                             sum(len(k) + v for k, v in d.items()))
+        # Verify shared tuples were not corrupted by recycle.
+        self.assertEqual(shared[5], (5, 10))
+
+    def test_attr_frame_claimable_inline(self):
+        class Plain:
+            def __init__(self, x):
+                self.x = x
+
+        class WithProp:
+            def __init__(self, x):
+                self._x = x
+            @property
+            def x(self):
+                return self._x * 2
+
+        class CustomGA:
+            def __getattribute__(self, name):
+                if name == "x":
+                    return 99
+                return super().__getattribute__(name)
+
+        def read_x(obj):
+            return obj.x
+
+        def read_real(v):
+            return v.real
+
+        p = Plain(7)
+        wp = WithProp(7)
+        cg = CustomGA()
+        for _ in range(200):
+            self.assertEqual(read_x(p), 7)
+            self.assertEqual(read_x(wp), 14)
+            self.assertEqual(read_x(cg), 99)
+            self.assertEqual(read_real(42), 42)
+            self.assertEqual(read_real(3.5), 3.5)
+
+    def test_dynamic_set_contains_ascii_bitmap(self):
+        # Dynamic parameter frozenset/set (MASK64 and MASK128) + mutation.
+        fs_small = frozenset("0123456789+-.:")  # all ord < 64 -> MASK64
+        fs_large = frozenset(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+        )  # > 64 chars -> MASK128
+        s_mut = set("abcdefghijklmnopqrstuvwxyz")
+
+        def check_in(chars, seq):
+            hits = 0
+            for ch in seq:
+                if ch in chars:
+                    hits += 1
+            return hits
+
+        probe = ["a", "Z", "5", "+", "", "ab", "\u00e9", 1, "!", "_"]
+        for _ in range(200):
+            self.assertEqual(check_in(fs_small, probe), 2)   # "5", "+"
+            self.assertEqual(check_in(fs_large, probe), 4)   # "a", "Z", "5", "_"
+            self.assertEqual(check_in(s_mut, probe), 1)      # "a"
+
+        # Mutate set to verify ASCII bitmap invalidation.
+        s_mut.add("ab")
+        self.assertEqual(check_in(s_mut, probe), 2)          # "a", "ab"
+        s_mut.remove("ab")
+        s_mut.add("!")
+        for _ in range(100):
+            self.assertEqual(check_in(s_mut, probe), 2)      # "a", "!"
+
+    def test_isinstance_runtime_tuple2_and_nonobj(self):
+        import collections.abc
+
+        class MyDict(dict):
+            pass
+
+        class MyList(list):
+            pass
+
+        def check_pair(x, t0, t1):
+            return isinstance(x, (t0, t1))
+
+        def check_single(x, t):
+            return isinstance(x, t)
+
+        samples = [
+            ({}, True),
+            ([], True),
+            (MyDict(), True),
+            (MyList(), True),
+            ("abc", False),
+            (42, False),
+            (3.14, False),
+            (None, False),
+            (True, False),
+        ]
+        for _ in range(200):
+            for val, expected in samples:
+                self.assertIs(check_pair(val, dict, list), expected)
+            self.assertIs(check_pair(42, int, float), True)
+            self.assertIs(check_pair(3.14, int, float), True)
+            self.assertIs(check_pair("x", int, float), False)
+            self.assertIs(check_pair(42, object, str), True)
+            self.assertIs(check_pair(3.14, str, object), True)
+            self.assertIs(check_single(42, int), True)
+            self.assertIs(check_single(42, float), False)
+            self.assertIs(check_single(3.14, float), True)
+            self.assertIs(check_single(3.14, object), True)
+            self.assertIs(check_single({}, collections.abc.Mapping), True)
+            self.assertIs(check_single(42, collections.abc.Mapping), False)
+
+        # Left-to-right short-circuit and TypeError preservation.
+        self.assertIs(check_pair({}, dict, 123), True)
+        with self.assertRaises(TypeError):
+            check_pair([], dict, 123)
+        with self.assertRaises(TypeError):
+            check_pair(42, dict, 123)
+        with self.assertRaises(TypeError):
+            check_pair({}, 123, dict)
+
+    def test_type_getattro_l1_and_custom_metaclass(self):
+        class MetaWithDataDescr(type):
+            @property
+            def dyn(cls):
+                return cls.__name__ + "_meta"
+
+        class MetaPlain(type):
+            meta_tag = "plain_meta"
+
+        class C1(metaclass=MetaWithDataDescr):
+            val = 10
+            dyn = "shadowed_by_data_descr"
+
+        class C2(metaclass=MetaPlain):
+            val = 20
+
+        class PlainCls:
+            val = 30
+
+        def get_val(cls):
+            return cls.val
+
+        def get_dyn(cls):
+            return cls.dyn
+
+        for _ in range(200):
+            self.assertEqual(get_val(PlainCls), 30)
+            self.assertEqual(get_val(C1), 10)
+            self.assertEqual(get_val(C2), 20)
+            self.assertEqual(get_dyn(C1), "C1_meta")
+
+        C2.val = 200
+        PlainCls.val = 300
+        self.assertEqual(get_val(C2), 200)
+        self.assertEqual(get_val(PlainCls), 300)
+
 
 if __name__ == "__main__":
     unittest.main()

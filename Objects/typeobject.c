@@ -3473,11 +3473,35 @@ subtype_inline_leaf_dealloc(PyObject *self)
     uint8_t alloc_bucket = values->alloc_bucket;
     PyDictObject *dict = _PyObject_GetManagedDict(self);
     if (!Py_UNLIKELY(dict != NULL)) {
-        if (values->valid) {
+        if (!Py_UNLIKELY(!values->valid)) {
             Py_ssize_t capacity = values->capacity;
             PyValue *items = values->values;
-            for (Py_ssize_t i = 0; i < capacity; i++) {
-                PyValue_XCLOSE(items[i]);
+            switch (capacity) {
+                case 0:
+                    break;
+                case 1:
+                    PyValue_XCLOSE(items[0]);
+                    break;
+                case 2:
+                    PyValue_XCLOSE(items[0]);
+                    PyValue_XCLOSE(items[1]);
+                    break;
+                case 3:
+                    PyValue_XCLOSE(items[0]);
+                    PyValue_XCLOSE(items[1]);
+                    PyValue_XCLOSE(items[2]);
+                    break;
+                case 4:
+                    PyValue_XCLOSE(items[0]);
+                    PyValue_XCLOSE(items[1]);
+                    PyValue_XCLOSE(items[2]);
+                    PyValue_XCLOSE(items[3]);
+                    break;
+                default:
+                    for (Py_ssize_t i = 0; i < capacity; i++) {
+                        PyValue_XCLOSE(items[i]);
+                    }
+                    break;
             }
         }
     }
@@ -7880,9 +7904,9 @@ type_name_may_be_pytype_data_descr(PyInterpreterState *interp, PyObject *name)
 }
 #endif
 
-_Py_NO_STACK_PROTECTOR PyValue
-_Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
-                       int *suppress_missing_attribute)
+static Py_NO_INLINE PyValue
+type_getattro_slow(PyTypeObject *type, PyObject *name,
+                   int *suppress_missing_attribute)
 {
     int exact_unicode = PyUnicode_CheckExact(name);
     if (__builtin_expect(!exact_unicode, 0) && !PyUnicode_Check(name)) {
@@ -8151,6 +8175,82 @@ done:
         *suppress_missing_attribute = 1;
     }
     return result;
+}
+
+/* Leaf fast path for _Py_type_getattro_impl: keeps callee-saved registers and
+ * stack spills out of L1-hit class attribute lookups (both plain PyType_Type
+ * classes and custom-metaclass classes whose metaclass has no data descriptor
+ * for `name`).  All misses, binding descriptors, and errors tail-call
+ * type_getattro_slow(). */
+_Py_NO_STACK_PROTECTOR PyValue
+_Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
+                       int *suppress_missing_attribute)
+{
+#ifndef Py_GIL_DISABLED
+    if (!Py_UNLIKELY(!PyUnicode_CheckExact(name) ||
+                     (type->tp_flags & Py_TPFLAGS_READY) == 0))
+    {
+        unsigned int type_ver = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+        if (!Py_UNLIKELY(type_ver == 0)) {
+            PyInterpreterState *interp = _PyInterpreterState_GET();
+            PyTypeObject *metatype = Py_TYPE(type);
+            int meta_clear = 0;
+            if (!Py_UNLIKELY(metatype != &PyType_Type)) {
+                meta_clear = !type_name_may_be_pytype_data_descr(interp, name);
+            }
+            else if (!Py_UNLIKELY(metatype == NULL)) {
+                unsigned int meta_ver =
+                    FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
+                _PyTypeCacheResult meta_hit;
+                if (meta_ver != 0 &&
+                    _PyTypeCache_L1Lookup(interp, meta_ver, name, &meta_hit))
+                {
+                    OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
+                    OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
+                    uint8_t meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_hit.inst_kind);
+                    if (PyValue_IsNull(meta_hit.value) ||
+                        meta_dk == _Py_TYPECACHE_DESCR_NONE ||
+                        meta_dk == _Py_TYPECACHE_DESCR_FUNC ||
+                        meta_dk == _Py_TYPECACHE_DESCR_METHOD)
+                    {
+                        meta_clear = 1;
+                    }
+                }
+            }
+            if (!Py_UNLIKELY(!meta_clear)) {
+                _PyTypeCacheResult attr_hit;
+                if (!Py_UNLIKELY(!_PyTypeCache_L1Lookup(interp, type_ver, name, &attr_hit))) {
+                    OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
+                    OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
+                    assert(_PyType_IsReady(type));
+                    PyValueBorrow attr_val = attr_hit.value;
+                    if (!Py_UNLIKELY(PyValue_IsNull(attr_val))) {
+                        uint8_t attr_dk = _Py_TYPECACHE_DESCR_KIND(attr_hit.inst_kind);
+                        if (!Py_UNLIKELY(attr_dk != _Py_TYPECACHE_DESCR_NONE &&
+                                         attr_dk != _Py_TYPECACHE_DESCR_FUNC &&
+                                         attr_dk != _Py_TYPECACHE_DESCR_METHOD))
+                        {
+                            return PyValue_DUP(attr_val);
+                        }
+                        if (PyValue_IsObject(attr_val)) {
+                            PyTypeObject *attr_tp = Py_TYPE(
+                                _PyValue_AsKnownObjectBorrowPointer(attr_val));
+                            if (attr_tp == &PyWrapperDescr_Type ||
+                                attr_tp == &PyMethodDescr_Type ||
+                                attr_tp == &PyFunction_Type ||
+                                attr_tp == &PyMemberDescr_Type ||
+                                attr_tp == &PyGetSetDescr_Type)
+                            {
+                                return PyValue_DUP(attr_val);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+#endif
+    return type_getattro_slow(type, name, suppress_missing_attribute);
 }
 
 PyValue

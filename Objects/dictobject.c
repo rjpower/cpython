@@ -612,6 +612,12 @@ static PyDictKeysObject empty_keys_struct = {
 
 #define Py_EMPTY_KEYS &empty_keys_struct
 
+PyDictKeysObject *
+_PyDict_EmptyKeys(void)
+{
+    return Py_EMPTY_KEYS;
+}
+
 /* Uncomment to check the dict content in _PyDict_CheckConsistency() */
 // #define DEBUG_PYDICT
 
@@ -1483,6 +1489,125 @@ unicode_get_or_compute_hash_noreentry(PyObject *key)
 }
 #endif
 
+#ifndef Py_GIL_DISABLED
+static Py_NO_INLINE Py_ssize_t _Py_HOT_FUNCTION
+dict_lookup_unicode_miss(PyDictObject *mp, PyObject *key_obj, Py_hash_t hash,
+                         size_t i, Py_ssize_t ix, PyValueBorrow *value_addr);
+
+static Py_NO_INLINE PyValueBorrow
+dict_try_get_fast_borrow_unicode_miss(PyDictObject *dict, PyObject *key_obj,
+                                      Py_hash_t hash, size_t i, Py_ssize_t ix)
+{
+    PyValueBorrow val = PyValue_Borrow(PyValue_NULL);
+    Py_ssize_t found = dict_lookup_unicode_miss(dict, key_obj, hash, i, ix, &val);
+    if (found < 0 || PyValue_IsNull(val)) {
+        return PyValue_Borrow(PyValue_NULL);
+    }
+    assert(_PyValue_IsHome(val));
+    return val;
+}
+
+static Py_NO_INLINE PyValueBorrow
+dict_try_get_fast_borrow_str_slow(PyDictObject *dict, PyDictKeysObject *keys,
+                                  PyValueBorrow key, PyObject *key_obj)
+{
+    Py_hash_t hash = unicode_get_or_compute_hash_noreentry(key_obj);
+    if (keys->dk_kind != DICT_KEYS_GENERAL) {
+        Py_ssize_t ix = unicodekeys_lookup_unicode_fast(keys, key_obj, hash);
+        if (ix < 0) {
+            return PyValue_Borrow(PyValue_NULL);
+        }
+        assert(ix < keys->dk_nentries);
+        PyValue val = dict->ma_values != NULL
+            ? dict->ma_values->values[ix]
+            : DK_UNICODE_ENTRIES(keys)[ix].me_value;
+        if (PyValue_IsNull(val)) {
+            return PyValue_Borrow(PyValue_NULL);
+        }
+        assert(_PyValue_IsHome(val));
+        return PyValue_Borrow(val);
+    }
+    if (dict->ma_values != NULL) {
+        return PyValue_Borrow(PyValue_NULL);
+    }
+    size_t mask = DK_MASK(keys);
+    size_t perturb = (size_t)hash;
+    size_t i = (size_t)hash & mask;
+    PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
+    for (;;) {
+        Py_ssize_t index = dictkeys_get_index(keys, i);
+        if (index >= 0) {
+            assert(index < keys->dk_nentries);
+            PyDictKeyEntry *entry = &ep0[index];
+            if (PyValue_Is(entry->me_key, key)) {
+                if (PyValue_IsNull(entry->me_value)) {
+                    return PyValue_Borrow(PyValue_NULL);
+                }
+                assert(_PyValue_IsHome(entry->me_value));
+                return PyValue_Borrow(entry->me_value);
+            }
+            if (entry->me_hash == hash) {
+                if (!PyValue_IsObject(entry->me_key)) {
+                    return PyValue_Borrow(PyValue_NULL);
+                }
+                PyObject *ep_key = PyValue_AsKnownObjectBorrow(entry->me_key);
+                if (!PyUnicode_CheckExact(ep_key)) {
+                    /* Could be a str subclass or custom __eq__. */
+                    return PyValue_Borrow(PyValue_NULL);
+                }
+                if (unicode_eq(ep_key, key_obj)) {
+                    if (PyValue_IsNull(entry->me_value)) {
+                        return PyValue_Borrow(PyValue_NULL);
+                    }
+                    assert(_PyValue_IsHome(entry->me_value));
+                    return PyValue_Borrow(entry->me_value);
+                }
+            }
+        }
+        else if (index == DKIX_EMPTY) {
+            return PyValue_Borrow(PyValue_NULL);
+        }
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
+    }
+}
+
+static Py_NO_INLINE PyValueBorrow
+dict_try_get_fast_borrow_int(PyDictObject *dict, PyDictKeysObject *keys,
+                             PyValueBorrow key)
+{
+    if (Py_UNLIKELY(keys->dk_kind != DICT_KEYS_GENERAL || dict->ma_values != NULL)) {
+        return PyValue_Borrow(PyValue_NULL);
+    }
+    Py_hash_t hash = _PyLong_WordHash(PyValue_InlineInt64(key));
+    size_t mask = DK_MASK(keys);
+    size_t perturb = (size_t)hash;
+    size_t i = (size_t)hash & mask;
+    PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
+    for (;;) {
+        Py_ssize_t index = dictkeys_get_index(keys, i);
+        if (index >= 0) {
+            assert(index < keys->dk_nentries);
+            PyDictKeyEntry *entry = &ep0[index];
+            if (_PyValue_IsSameWord(entry->me_key, key)) {
+                PyValue val = entry->me_value;
+                assert(PyValue_IsNull(val) || _PyValue_IsHome(val));
+                return PyValue_Borrow(val);
+            }
+            if (entry->me_hash == hash && !PyValue_IsInlineInt(entry->me_key)) {
+                /* Could be float/bool/custom __eq__; defer to Python path. */
+                return PyValue_Borrow(PyValue_NULL);
+            }
+        }
+        else if (index == DKIX_EMPTY) {
+            return PyValue_Borrow(PyValue_NULL);
+        }
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
+    }
+}
+#endif
+
 /* Non-reentering lookup for an inline int or exact str key in an exact dict.
  * Returns a borrowed value on hit, or NULL on decline without touching inputs,
  * table, or exception state. */
@@ -1494,11 +1619,11 @@ _PyDict_TryGetFastBorrow(PyValueBorrow container, PyValueBorrow key)
     (void)key;
     return PyValue_Borrow(PyValue_NULL);
 #else
-    if (!PyValue_IsObject(container)) {
+    if (Py_UNLIKELY(!PyValue_IsObject(container))) {
         return PyValue_Borrow(PyValue_NULL);
     }
     PyObject *object = PyValue_AsKnownObjectBorrow(container);
-    if (!PyDict_CheckExact(object)) {
+    if (Py_UNLIKELY(!PyDict_CheckExact(object))) {
         return PyValue_Borrow(PyValue_NULL);
     }
     PyDictObject *dict = (PyDictObject *)object;
@@ -1506,102 +1631,34 @@ _PyDict_TryGetFastBorrow(PyValueBorrow container, PyValueBorrow key)
 
     if (PyValue_IsObject(key)) {
         PyObject *key_obj = PyValue_AsKnownObjectBorrow(key);
-        if (!PyUnicode_CheckExact(key_obj)) {
+        if (Py_UNLIKELY(!PyUnicode_CheckExact(key_obj))) {
             return PyValue_Borrow(PyValue_NULL);
         }
-        Py_hash_t hash = unicode_get_or_compute_hash_noreentry(key_obj);
-        if (keys->dk_kind != DICT_KEYS_GENERAL) {
-            Py_ssize_t ix = unicodekeys_lookup_unicode_fast(keys, key_obj, hash);
-            if (ix < 0) {
-                return PyValue_Borrow(PyValue_NULL);
-            }
-            assert(ix < keys->dk_nentries);
-            PyValue val = dict->ma_values != NULL
-                ? dict->ma_values->values[ix]
-                : DK_UNICODE_ENTRIES(keys)[ix].me_value;
-            if (PyValue_IsNull(val)) {
-                return PyValue_Borrow(PyValue_NULL);
-            }
-            assert(_PyValue_IsHome(val));
-            return PyValue_Borrow(val);
-        }
-        if (dict->ma_values != NULL) {
-            return PyValue_Borrow(PyValue_NULL);
-        }
-        size_t mask = DK_MASK(keys);
-        size_t perturb = (size_t)hash;
-        size_t i = (size_t)hash & mask;
-        PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
-        for (;;) {
-            Py_ssize_t index = dictkeys_get_index(keys, i);
-            if (index >= 0) {
-                assert(index < keys->dk_nentries);
-                PyDictKeyEntry *entry = &ep0[index];
-                if (PyValue_Is(entry->me_key, key)) {
-                    if (PyValue_IsNull(entry->me_value)) {
-                        return PyValue_Borrow(PyValue_NULL);
-                    }
-                    assert(_PyValue_IsHome(entry->me_value));
-                    return PyValue_Borrow(entry->me_value);
+        uint8_t kind = keys->dk_kind;
+        if (!Py_UNLIKELY(kind == DICT_KEYS_GENERAL)) {
+            Py_hash_t hash = unicode_get_hash(key_obj);
+            if (!Py_UNLIKELY(hash == -1)) {
+                size_t i = (size_t)hash & DK_MASK(keys);
+                Py_ssize_t ix = dictkeys_get_index(keys, i);
+                if (ix == DKIX_EMPTY) {
+                    return PyValue_Borrow(PyValue_NULL);
                 }
-                if (entry->me_hash == hash) {
-                    if (!PyValue_IsObject(entry->me_key)) {
-                        return PyValue_Borrow(PyValue_NULL);
-                    }
-                    PyObject *ep_key = PyValue_AsKnownObjectBorrow(entry->me_key);
-                    if (!PyUnicode_CheckExact(ep_key)) {
-                        /* Could be a str subclass or custom __eq__. */
-                        return PyValue_Borrow(PyValue_NULL);
-                    }
-                    if (unicode_eq(ep_key, key_obj)) {
-                        if (PyValue_IsNull(entry->me_value)) {
-                            return PyValue_Borrow(PyValue_NULL);
-                        }
-                        assert(_PyValue_IsHome(entry->me_value));
-                        return PyValue_Borrow(entry->me_value);
-                    }
+                if (ix >= 0 && DK_UNICODE_ENTRIES(keys)[ix].me_key == key_obj) {
+                    assert(ix < keys->dk_nentries);
+                    PyValue val = kind == DICT_KEYS_SPLIT
+                        ? dict->ma_values->values[ix]
+                        : DK_UNICODE_ENTRIES(keys)[ix].me_value;
+                    assert(PyValue_IsNull(val) || _PyValue_IsHome(val));
+                    return PyValue_Borrow(val);
                 }
+                return dict_try_get_fast_borrow_unicode_miss(dict, key_obj, hash, i, ix);
             }
-            else if (index == DKIX_EMPTY) {
-                return PyValue_Borrow(PyValue_NULL);
-            }
-            perturb >>= PERTURB_SHIFT;
-            i = mask & (i * 5 + perturb + 1);
         }
+        return dict_try_get_fast_borrow_str_slow(dict, keys, key, key_obj);
     }
 
     if (PyValue_IsInlineInt(key)) {
-        if (keys->dk_kind != DICT_KEYS_GENERAL || dict->ma_values != NULL) {
-            return PyValue_Borrow(PyValue_NULL);
-        }
-        Py_hash_t hash = _PyLong_ValueHash(key);
-        size_t mask = DK_MASK(keys);
-        size_t perturb = (size_t)hash;
-        size_t i = (size_t)hash & mask;
-        PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
-        for (;;) {
-            Py_ssize_t index = dictkeys_get_index(keys, i);
-            if (index >= 0) {
-                assert(index < keys->dk_nentries);
-                PyDictKeyEntry *entry = &ep0[index];
-                if (PyValue_Is(entry->me_key, key)) {
-                    if (PyValue_IsNull(entry->me_value)) {
-                        return PyValue_Borrow(PyValue_NULL);
-                    }
-                    assert(_PyValue_IsHome(entry->me_value));
-                    return PyValue_Borrow(entry->me_value);
-                }
-                if (entry->me_hash == hash && !PyValue_IsInlineInt(entry->me_key)) {
-                    /* Could be float/bool/custom __eq__; defer to Python path. */
-                    return PyValue_Borrow(PyValue_NULL);
-                }
-            }
-            else if (index == DKIX_EMPTY) {
-                return PyValue_Borrow(PyValue_NULL);
-            }
-            perturb >>= PERTURB_SHIFT;
-            i = mask & (i * 5 + perturb + 1);
-        }
+        return dict_try_get_fast_borrow_int(dict, keys, key);
     }
 
     return PyValue_Borrow(PyValue_NULL);
@@ -2899,29 +2956,49 @@ dict_get_value_slow(PyDictObject *mp, PyValueBorrow key)
     return (_PyStatusValue){-1, PyValue_NULL};
 }
 
+#ifndef Py_GIL_DISABLED
+static Py_NO_INLINE _PyStatusValue
+dict_get_value_unicode_miss(PyDictObject *mp, PyObject *key_obj,
+                            Py_hash_t hash, size_t i, Py_ssize_t ix)
+{
+    PyValueBorrow val = PyValue_Borrow(PyValue_NULL);
+    Py_ssize_t found = dict_lookup_unicode_miss(mp, key_obj, hash, i, ix, &val);
+    if (found < 0 || PyValue_IsNull(val)) {
+        return (_PyStatusValue){0, PyValue_NULL};
+    }
+    _PyValue_RecheckHome(val);
+    return (_PyStatusValue){1, PyValue_DUP(val)};
+}
+#endif
+
 static inline _PyStatusValue
 dict_get_value_status(PyDictObject *mp, PyValueBorrow key)
 {
     assert(!PyValue_IsNull(key));
 #ifndef Py_GIL_DISABLED
     PyDictKeysObject *dk = mp->ma_keys;
-    if (!Py_UNLIKELY(dk->dk_kind == DICT_KEYS_GENERAL || !PyValue_IsPointerSpace(key))) {
+    uint8_t kind = dk->dk_kind;
+    if (!Py_UNLIKELY(kind == DICT_KEYS_GENERAL || !PyValue_IsPointerSpace(key))) {
         PyObject *key_obj = _PyValue_AsKnownObjectBorrowPointer(key);
         if (!Py_UNLIKELY(!PyUnicode_CheckExact(key_obj))) {
             Py_hash_t hash = unicode_get_hash(key_obj);
             if (!Py_UNLIKELY(hash == -1)) {
-                Py_ssize_t ix = unicodekeys_lookup_unicode_fast(dk, key_obj, hash);
-                if (ix < 0) {
+                size_t i = (size_t)hash & DK_MASK(dk);
+                Py_ssize_t ix = dictkeys_get_index(dk, i);
+                if (ix == DKIX_EMPTY) {
                     return (_PyStatusValue){0, PyValue_NULL};
                 }
-                PyValue val = dk->dk_kind == DICT_KEYS_SPLIT
-                    ? mp->ma_values->values[ix]
-                    : DK_UNICODE_ENTRIES(dk)[ix].me_value;
-                if (PyValue_IsNull(val)) {
-                    return (_PyStatusValue){0, PyValue_NULL};
+                if (ix >= 0 && DK_UNICODE_ENTRIES(dk)[ix].me_key == key_obj) {
+                    PyValue val = kind == DICT_KEYS_SPLIT
+                        ? mp->ma_values->values[ix]
+                        : DK_UNICODE_ENTRIES(dk)[ix].me_value;
+                    if (PyValue_IsNull(val)) {
+                        return (_PyStatusValue){0, PyValue_NULL};
+                    }
+                    _PyValue_RecheckHome(val);
+                    return (_PyStatusValue){1, PyValue_DUP(val)};
                 }
-                _PyValue_RecheckHome(val);
-                return (_PyStatusValue){1, PyValue_DUP(val)};
+                return dict_get_value_unicode_miss(mp, key_obj, hash, i, ix);
             }
         }
     }

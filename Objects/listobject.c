@@ -611,26 +611,50 @@ list_dealloc(PyObject *self)
     PyListObject *op = (PyListObject *)self;
     _PyObject_GC_UnTrackIfTracked(op);
     PyValue *items = op->ob_item;
+    if (!Py_UNLIKELY(!list_is_embedded(op))) {
+        assert(PyList_CheckExact(op));
+        if (!Py_UNLIKELY(items != NULL && !list_items_are_inline(op, items))) {
+            Py_ssize_t n = Py_SIZE(op);
+            op->ob_item = NULL;
+            if (n == 0) {
+                /* empty embedded list: nothing to close */
+            }
+            else if (n == 1) {
+                PyValue_XCLOSE(items[0]);
+            }
+            else if (n == 2) {
+                PyValue v1 = items[1];
+                PyValue v0 = items[0];
+                PyValue_XCLOSE(v1);
+                PyValue_XCLOSE(v0);
+            }
+            else {
+                while (--n >= 0) {
+                    PyValue_XCLOSE(items[n]);
+                }
+            }
+            _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+            return;
+        }
+        Py_ssize_t i = Py_SIZE(op);
+        op->ob_item = NULL;
+        while (--i >= 0) {
+            PyValue_XCLOSE(items[i]);
+        }
+        free_list_items(items, false);
+        _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+        return;
+    }
     if (items != NULL) {
         /* Do it backwards, for Christian Tismer.
            There's a simple test case where somehow this reduces
            thrashing when a *very* large list is created and
            immediately deleted. */
         Py_ssize_t i = Py_SIZE(op);
+        op->ob_item = NULL;
         while (--i >= 0) {
             PyValue_XCLOSE(items[i]);
         }
-        op->ob_item = NULL;
-    }
-    if (list_is_embedded(op)) {
-        assert(PyList_CheckExact(op));
-        if (items != NULL && !list_items_are_inline(op, items)) {
-            free_list_items(items, false);
-        }
-        _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
-        return;
-    }
-    if (items != NULL) {
         free_list_items(items, false);
     }
     if (PyList_CheckExact(op)) {

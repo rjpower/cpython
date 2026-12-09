@@ -22,6 +22,7 @@
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_tstate.h"        // _PyThreadStateImpl
 #include "pycore_tuple.h"         // _PyTuple_MaybeUntrack()
+#include "pycore_typeobject.h"    // _PyType_GetSubtypeTraverse()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_weakref.h"       // _PyWeakref_ClearRef()
 #include "pydtrace.h"
@@ -430,8 +431,6 @@ visit_move_vec(PyObject *op, void *arg)
     }
     return 0;
 }
-
-extern traverseproc _PyType_GetSubtypeTraverse(void);
 
 static inline void
 gc_visit_decref_obj(PyObject *parent, gc_refs_table *rt, PyObject *child)

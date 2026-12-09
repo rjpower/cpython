@@ -508,9 +508,6 @@ verify_before_compile(const _PyJitIR *ir, char *msg, size_t size)
     return 0;
 }
 
-extern int _PyTraceTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k,
-                                       const _PyJitIns *ins);
-
 void
 _PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k)
 {

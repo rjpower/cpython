@@ -592,6 +592,9 @@ extern void _PyTraceTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc s
 extern void _PyTraceTarget_StressCheck(_PyJitCodegen *c, int exit);
 /* A MACHINE op */
 extern void _PyTraceTarget_Lower(_PyJitCodegen *c, _PyJitRef k);
+/* Optional target-specific inline lowering of a CALL op; returns 1 if handled. */
+extern int _PyTraceTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k,
+                                       const _PyJitIns *ins);
 /* One pass of a root's loop header */
 extern void _PyTraceTarget_CountPass(_PyJitCodegen *c);
 extern void _PyTraceTarget_Prologue(_PyJitCodegen *c);

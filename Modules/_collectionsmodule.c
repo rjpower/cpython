@@ -367,29 +367,71 @@ deque_popleft_impl(dequeobject *deque)
 
 #define NEEDS_TRIM(deque, maxlen) ((size_t)(maxlen) < (size_t)(Py_SIZE(deque)))
 
-static inline int
-deque_append_lock_held(dequeobject *deque, PyValue item, Py_ssize_t maxlen)
+static Py_NO_INLINE _Py_COLD_FUNCTION int
+deque_append_newblock_lock_held(dequeobject *deque, PyValue item,
+                                Py_ssize_t maxlen)
 {
-    if (deque->rightindex == BLOCKLEN - 1) {
-        block *b = newblock(deque);
-        if (b == NULL) {
-            PyValue_CLOSE(item);
-            return -1;
-        }
-        b->leftlink = deque->rightblock;
-        CHECK_END(deque->rightblock->rightlink);
-        deque->rightblock->rightlink = b;
-        deque->rightblock = b;
-        MARK_END(b->rightlink);
-        deque->rightindex = -1;
+    block *b = newblock(deque);
+    if (b == NULL) {
+        PyValue_CLOSE(item);
+        return -1;
     }
+    b->leftlink = deque->rightblock;
+    CHECK_END(deque->rightblock->rightlink);
+    deque->rightblock->rightlink = b;
+    deque->rightblock = b;
+    MARK_END(b->rightlink);
     Py_SET_SIZE(deque, Py_SIZE(deque) + 1);
-    deque->rightindex++;
+    deque->rightindex = 0;
     _PyValue_CheckHome(item);
-    deque->rightblock->data[deque->rightindex] = item;
+    b->data[0] = item;
     if (NEEDS_TRIM(deque, maxlen)) {
         PyValue olditem = deque_popleft_value(deque);
         PyValue_CLOSE(olditem);
+    } else {
+        deque->state++;
+    }
+    return 0;
+}
+
+static Py_NO_INLINE _Py_COLD_FUNCTION void
+deque_append_trim_lock_held(dequeobject *deque)
+{
+    PyValue olditem = deque_popleft_value(deque);
+    PyValue_CLOSE(olditem);
+}
+
+static Py_NO_INLINE PyValue
+deque_append_newblock_none(dequeobject *deque, PyValue item)
+{
+    if (deque_append_newblock_lock_held(deque, item, deque->maxlen) < 0) {
+        return PyValue_NULL;
+    }
+    return PyValue_None;
+}
+
+static Py_NO_INLINE PyValue
+deque_append_trim_none(dequeobject *deque)
+{
+    deque_append_trim_lock_held(deque);
+    return PyValue_None;
+}
+
+static inline int
+deque_append_lock_held(dequeobject *deque, PyValue item, Py_ssize_t maxlen)
+{
+    Py_ssize_t ridx = deque->rightindex;
+    if (Py_UNLIKELY(ridx == BLOCKLEN - 1)) {
+        return deque_append_newblock_lock_held(deque, item, maxlen);
+    }
+    Py_ssize_t len = Py_SIZE(deque) + 1;
+    Py_SET_SIZE(deque, len);
+    ridx++;
+    deque->rightindex = ridx;
+    _PyValue_CheckHome(item);
+    deque->rightblock->data[ridx] = item;
+    if (Py_UNLIKELY((size_t)maxlen < (size_t)len)) {
+        deque_append_trim_lock_held(deque);
     } else {
         deque->state++;
     }
@@ -412,8 +454,20 @@ deque_append_impl(dequeobject *deque, PyValueBorrow item)
 /*[clinic end generated code: output=28b9dfcb019ebb74 input=b0eeeb09b9f5cf18]*/
 {
     PyValue owned = PyValue_DUP(item);
-    if (deque_append_lock_held(deque, owned, deque->maxlen) < 0)
-        return PyValue_NULL;
+    Py_ssize_t ridx = deque->rightindex;
+    if (Py_UNLIKELY(ridx == BLOCKLEN - 1)) {
+        return deque_append_newblock_none(deque, owned);
+    }
+    Py_ssize_t len = Py_SIZE(deque) + 1;
+    Py_SET_SIZE(deque, len);
+    ridx++;
+    deque->rightindex = ridx;
+    _PyValue_CheckHome(owned);
+    deque->rightblock->data[ridx] = owned;
+    if (Py_UNLIKELY((size_t)deque->maxlen < (size_t)len)) {
+        return deque_append_trim_none(deque);
+    }
+    deque->state++;
     return PyValue_None;
 }
 
@@ -2081,27 +2135,30 @@ dequeiter_dealloc(PyObject *dio)
 static _PyStatusValue
 dequeiter_next_lock_held(dequeiterobject *it, dequeobject *deque)
 {
-    PyValue item;
-
-    if (it->deque->state != it->state) {
+    if (deque->state != it->state) {
         it->counter = 0;
         PyErr_SetString(PyExc_RuntimeError,
                         "deque mutated during iteration");
         return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
-    if (it->counter == 0)
+    Py_ssize_t counter = it->counter;
+    if (counter == 0) {
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
-    assert (!(it->b == it->deque->rightblock &&
-              it->index > it->deque->rightindex));
-
-    item = it->b->data[it->index];
-    it->index++;
-    it->counter--;
-    if (it->index == BLOCKLEN && it->counter > 0) {
-        CHECK_NOT_END(it->b->rightlink);
-        it->b = it->b->rightlink;
-        it->index = 0;
     }
+    Py_ssize_t idx = it->index;
+    block *b = it->b;
+    assert (!(b == deque->rightblock && idx > deque->rightindex));
+
+    PyValue item = b->data[idx];
+    idx++;
+    counter--;
+    it->counter = counter;
+    if (Py_UNLIKELY(idx == BLOCKLEN) && counter > 0) {
+        CHECK_NOT_END(b->rightlink);
+        it->b = b->rightlink;
+        idx = 0;
+    }
+    it->index = idx;
     return (_PyStatusValue){PYGEN_NEXT, PyValue_DUP(item)};
 }
 

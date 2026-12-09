@@ -197,6 +197,7 @@ PyAPI_FUNC(PyValue) _Py_slot_tp_getattr_hook_value(PyValueBorrow self,
                                                    PyObject *name);
 
 extern int _PyType_HasSlotTpIternext(PyTypeObject *type);
+extern traverseproc _PyType_GetSubtypeTraverse(void);
 
 extern PyTypeObject _PyBufferWrapper_Type;
 

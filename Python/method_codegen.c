@@ -3046,40 +3046,51 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
             remap[_s] = next_slot++;                                    \
         }                                                               \
     } while (0)
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        if (!ec->reachable[bi]) {
-            continue;
-        }
-        const MJBlock *b = &m->blocks[bi];
-        const BlockAlloc *ba = &ec->ballocs[bi];
-        const _PyJitIR *ir = b->ir;
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            if (ba->skip != NULL && ba->skip[k]) {
+    /* When leaf_entry may be emitted, mj_alloc_leaf_entry / mj_emit_leaf_entry
+     * re-emits hot blocks without Pass 1's ba->skip[] carry elision, so every
+     * TplStore/TplLoad (including ones skipped in normal codegen) must share
+     * the same compacted slot mapping.  Visit hot blocks before cold blocks so
+     * hot/leaf tpl slots receive the lowest compacted indices. */
+    int keep_skipped = (m->can_leaf_entry != 0);
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            if (!ec->reachable[bi]) {
                 continue;
             }
-            uint16_t op = ir->ins[k].op;
-            if (op == _PyJIT_OP_trace_TplStore || op == _PyJIT_OP_trace_TplLoad) {
-                MJ_MARK_TPL_SLOT((int16_t)ir->ins[k].imm);
+            const MJBlock *b = &m->blocks[bi];
+            if ((b->is_cold != 0) != pass) {
+                continue;
             }
-        }
-        if (b->has_fast_ret >= 1) {
-            MJ_MARK_TPL_SLOT(b->fast_ret_slot0);
-        }
-        if (b->has_fast_ret == 2) {
-            MJ_MARK_TPL_SLOT(b->fast_ret_slot1);
-        }
-        if (b->term == MJ_TERM_EXIT_DISPATCH &&
-            (b->u.dispatch.fast_call || b->u.dispatch.leaf_call)) {
-            MJ_MARK_TPL_SLOT(b->u.dispatch.ret_tpl0);
-            MJ_MARK_TPL_SLOT(b->u.dispatch.ret_tpl1);
-        }
-        else if (b->term == MJ_TERM_ALLOC_INIT) {
-            MJ_MARK_TPL_SLOT(b->u.alloc_init.result_slot);
-        }
-        else if (b->term == MJ_TERM_CASES) {
-            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                MJ_MARK_TPL_SLOT(b->u.cases.payload_slot[ci]);
-                MJ_MARK_TPL_SLOT(b->u.cases.second_slot[ci]);
+            const BlockAlloc *ba = &ec->ballocs[bi];
+            const _PyJitIR *ir = b->ir;
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                if (!keep_skipped && ba->skip != NULL && ba->skip[k]) {
+                    continue;
+                }
+                uint16_t op = ir->ins[k].op;
+                if (op == _PyJIT_OP_trace_TplStore || op == _PyJIT_OP_trace_TplLoad) {
+                    MJ_MARK_TPL_SLOT((int16_t)ir->ins[k].imm);
+                }
+            }
+            if (b->has_fast_ret >= 1) {
+                MJ_MARK_TPL_SLOT(b->fast_ret_slot0);
+            }
+            if (b->has_fast_ret == 2) {
+                MJ_MARK_TPL_SLOT(b->fast_ret_slot1);
+            }
+            if (b->term == MJ_TERM_EXIT_DISPATCH &&
+                (b->u.dispatch.fast_call || b->u.dispatch.leaf_call)) {
+                MJ_MARK_TPL_SLOT(b->u.dispatch.ret_tpl0);
+                MJ_MARK_TPL_SLOT(b->u.dispatch.ret_tpl1);
+            }
+            else if (b->term == MJ_TERM_ALLOC_INIT) {
+                MJ_MARK_TPL_SLOT(b->u.alloc_init.result_slot);
+            }
+            else if (b->term == MJ_TERM_CASES) {
+                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                    MJ_MARK_TPL_SLOT(b->u.cases.payload_slot[ci]);
+                    MJ_MARK_TPL_SLOT(b->u.cases.second_slot[ci]);
+                }
             }
         }
     }
@@ -3100,7 +3111,7 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
         const BlockAlloc *ba = &ec->ballocs[bi];
         _PyJitIR *ir = b->ir;
         for (uint32_t k = 0; k < ir->nins; k++) {
-            if (ba->skip != NULL && ba->skip[k]) {
+            if (!keep_skipped && ba->skip != NULL && ba->skip[k]) {
                 continue;
             }
             uint16_t op = ir->ins[k].op;

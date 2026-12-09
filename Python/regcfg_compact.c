@@ -1297,8 +1297,9 @@ typedef struct {
 
 /* Process-wide reusable scratch buffer for _PyRegCfg_Compact(), eliminating
  * the 4.8 KB stack frame, stack-probe page, and stack canary on every compile.
- * Guarded by an atomic busy flag so concurrent free-threaded compiles or
- * unexpected reentrancy safely fall back to heap buffers. */
+ * Guarded by an atomic busy flag so concurrent subinterpreter (per-interpreter
+ * GIL) or free-threaded compiles and unexpected reentrancy safely fall back
+ * to heap buffers. */
 static compact_scratch compact_static_scratch;
 static int compact_static_in_use = 0;
 
@@ -1306,25 +1307,14 @@ static inline void
 compact_release_static(int use_static)
 {
     if (use_static) {
-#ifdef Py_GIL_DISABLED
         _Py_atomic_store_int_release(&compact_static_in_use, 0);
-#else
-        compact_static_in_use = 0;
-#endif
     }
 }
 
 int _Py_NO_STACK_PROTECTOR
 _PyRegCfg_Compact(_PyRegCfg *cfg)
 {
-#ifdef Py_GIL_DISABLED
     int use_static = (_Py_atomic_exchange_int(&compact_static_in_use, 1) == 0);
-#else
-    int use_static = !compact_static_in_use;
-    if (use_static) {
-        compact_static_in_use = 1;
-    }
-#endif
     compact_scratch *scratch = use_static ? &compact_static_scratch : NULL;
 
     int nl = cfg->nlocalsplus;

@@ -99,6 +99,22 @@ trace_dump_mode_named(const char *val)
     return -1;
 }
 
+/* Parse an unsigned decimal integer in [lo, hi]:
+ * 1 if valid (stored in *value), -1 if invalid. */
+static int
+parse_uint64_range(const char *text, uint64_t lo, uint64_t hi, uint64_t *value)
+{
+    char *end = NULL;
+    errno = 0;
+    unsigned long long n = isdigit((unsigned char)text[0])
+                           ? strtoull(text, &end, 10) : 0;
+    if (end == NULL || *end != '\0' || errno != 0 || n < lo || n > hi) {
+        return -1;
+    }
+    *value = n;
+    return 1;
+}
+
 /* Parse an unsigned decimal integer in [lo, hi] from env var name:
  * 1 if set and valid (stored in *value), 0 if unset, -1 if invalid. */
 static int
@@ -109,15 +125,7 @@ env_number(const PyConfig *config, const char *name, uint64_t lo, uint64_t hi,
     if (text == NULL) {
         return 0;
     }
-    char *end = NULL;
-    errno = 0;
-    unsigned long long n = isdigit((unsigned char)text[0])
-                           ? strtoull(text, &end, 10) : 0;
-    if (end == NULL || *end != '\0' || errno != 0 || n < lo || n > hi) {
-        return -1;
-    }
-    *value = n;
-    return 1;
+    return parse_uint64_range(text, lo, hi, value);
 }
 
 static void
@@ -358,12 +366,28 @@ _PyJitConfig_Init(PyInterpreterState *interp)
         cfg->jit_warmup_over = (uint32_t)value;
     }
 
-    rc = env_number(config, "PYTHON_JIT_CODE_BUDGET", 0, UINT64_MAX, &value);
-    if (rc < 0) {
-        return _PyStatus_ERR("PYTHON_JIT_CODE_BUDGET: expected an integer in 0..2**64-1");
+    const wchar_t *bopt = _Py_get_xoption(&config->xoptions, L"jit_code_budget");
+    if (bopt != NULL) {
+        const wchar_t *sep = wcschr(bopt, L'=');
+        char bval[32] = "";
+        if (sep != NULL && wcslen(sep + 1) < sizeof(bval)) {
+            copy_ascii_wide(sep + 1, bval, sizeof(bval));
+        }
+        if (sep == NULL || parse_uint64_range(bval, 0, UINT64_MAX, &value) < 0) {
+            return _PyStatus_ERR("-X jit_code_budget: expected an integer in 0..2**64-1");
+        }
+        if (jit_mode == _PyJIT_ON) {
+            cfg->jit_code_budget = (value == 0) ? UINT64_MAX : value;
+        }
     }
-    if (rc > 0 && jit_mode == _PyJIT_ON) {
-        cfg->jit_code_budget = (value == 0) ? UINT64_MAX : value;
+    else {
+        rc = env_number(config, "PYTHON_JIT_CODE_BUDGET", 0, UINT64_MAX, &value);
+        if (rc < 0) {
+            return _PyStatus_ERR("PYTHON_JIT_CODE_BUDGET: expected an integer in 0..2**64-1");
+        }
+        if (rc > 0 && jit_mode == _PyJIT_ON) {
+            cfg->jit_code_budget = (value == 0) ? UINT64_MAX : value;
+        }
     }
 
     /* -X trace / PYTHON_TRACE (default ON; _PyTrace_InitInterpreter clamps to

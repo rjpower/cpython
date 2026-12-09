@@ -190,12 +190,48 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     mark_stale(unit);
 }
 
-/* Adjust the effective warm-up threshold from current live code bytes */
+/* Pack live hot bytes (low 32 bits) and live cold bytes (high 32 bits) inside
+ * interp->ceval.jit_live_bytes so hot-only _PyJIT_CODE_BUDGET accounting and
+ * the separate _PyJIT_COLD_BUDGET cap need no interpreter-struct ABI change. */
+static inline uint64_t
+jit_live_hot(const PyInterpreterState *interp)
+{
+    return (uint64_t)(uint32_t)(interp->ceval.jit_live_bytes & UINT32_MAX);
+}
+
+static inline uint64_t
+jit_live_cold(const PyInterpreterState *interp)
+{
+    return interp->ceval.jit_live_bytes >> 32;
+}
+
+static inline void
+jit_live_add(PyInterpreterState *interp, uint32_t hot, uint32_t cold)
+{
+    uint64_t cur_hot = jit_live_hot(interp) + hot;
+    uint64_t cur_cold = jit_live_cold(interp) + cold;
+    assert(cur_hot <= UINT32_MAX && cur_cold <= UINT32_MAX);
+    interp->ceval.jit_live_bytes = (cur_cold << 32) | cur_hot;
+}
+
+static inline void
+jit_live_sub(PyInterpreterState *interp, uint32_t hot, uint32_t cold)
+{
+    uint64_t cur_hot = jit_live_hot(interp);
+    uint64_t cur_cold = jit_live_cold(interp);
+    assert(cur_hot >= hot && cur_cold >= cold);
+    interp->ceval.jit_live_bytes = ((cur_cold - cold) << 32) | (cur_hot - hot);
+}
+
+/* Adjust the effective warm-up threshold from current live hot/cold code bytes */
 static void
 update_jit_warmup(PyInterpreterState *interp)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    if (interp->ceval.jit_live_bytes > cfg->jit_code_budget) {
+    uint64_t live_hot = jit_live_hot(interp);
+    uint64_t live_cold = jit_live_cold(interp);
+    if (live_hot > cfg->jit_code_budget ||
+        (cfg->jit_code_budget != UINT64_MAX && live_cold > _PyJIT_COLD_BUDGET)) {
         interp->ceval.jit_warmup = Py_MAX(cfg->jit_warmup_base,
                                           cfg->jit_warmup_over);
     }
@@ -280,9 +316,7 @@ free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
     _PyJitMemory_Free(&unit->code);
     _PyJitMemory_Free(&unit->cold_code);
     if (interp != NULL) {
-        uint64_t bytes = (uint64_t)unit->hot_bytes + unit->cold_bytes;
-        assert(interp->ceval.jit_live_bytes >= bytes);
-        interp->ceval.jit_live_bytes -= bytes;
+        jit_live_sub(interp, unit->hot_bytes, unit->cold_bytes);
         update_jit_warmup(interp);
         release_sites(interp, unit);
     }
@@ -373,7 +407,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     interp->ceval.jit_compiled_words += nwords;
     interp->ceval.jit_hot_bytes += unit->hot_bytes;
     interp->ceval.jit_cold_bytes += unit->cold_bytes;
-    interp->ceval.jit_live_bytes += (uint64_t)unit->hot_bytes + unit->cold_bytes;
+    jit_live_add(interp, unit->hot_bytes, unit->cold_bytes);
     update_jit_warmup(interp);
     _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;

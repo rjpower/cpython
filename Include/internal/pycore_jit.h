@@ -90,18 +90,19 @@ enum {
  * only code that runs hot compiles: at 32 events a held-out benchmark
  * compiled 6 to 33 MB, at 1024 it compiles 0.6 to 10 MB and the code
  * compiled still runs 93 to 99.9% of the events (InternalDocs/jit.md).
- * Once live compiled bytes (hot and cold bytes of active units) exceed
- * _PyJIT_CODE_BUDGET, the warm-up rises to _PyJIT_WARMUP_OVER: the budget is
- * the 2 MB that the L2 TLB reaches with 4 KB pages, and what compiles
- * while over budget must be very hot.  PYTHON_JIT_WARMUP,
- * PYTHON_JIT_WARMUP_OVER and PYTHON_JIT_CODE_BUDGET set the three for
- * measurement.
+ * Once live hot compiled bytes exceed _PyJIT_CODE_BUDGET (or live cold
+ * bytes exceed the separate _PyJIT_COLD_BUDGET cap), the warm-up rises to
+ * _PyJIT_WARMUP_OVER: cold guards/slow paths live in a separate RX arena
+ * and hot slabs use 2 MiB THP, so cold code does not starve hot code.
+ * -X jit_code_budget, PYTHON_JIT_WARMUP, PYTHON_JIT_WARMUP_OVER and
+ * PYTHON_JIT_CODE_BUDGET configure these for measurement.
  * Words that change their arm make the
  * unit stale at most twice under on (V8 stops optimising a function after
  * repeated deoptimisations), and up to the cap under always, a test mode. */
 #define _PyJIT_WARMUP               1024
 #define _PyJIT_WARMUP_OVER          16384
 #define _PyJIT_CODE_BUDGET          (2 * 1024 * 1024)
+#define _PyJIT_COLD_BUDGET          (32 * 1024 * 1024)
 #define _PyJIT_MAX_DEOPTS_ON        2
 #define _PyJIT_MAX_COMPILES         8
 /* The recompiles per code that words newly missing in compiled code ask for

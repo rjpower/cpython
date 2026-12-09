@@ -48,11 +48,13 @@ typedef struct {
 
 /* Cross-block register carry plan for an internal block B with 1..MJ_MAX_PHI_PREDS
  * predecessors.  Covers single-pred and multi-pred (phi-carry) uniform home
- * registers across CASES payload handoffs and JUMP/BRANCH TplStore->TplLoad edges. */
+ * registers across CASES payload handoffs, JUMP/BRANCH TplStore->TplLoad edges,
+ * and hot Frame.slots[s] carries (keeping canonical memory stores in preds). */
 typedef struct {
     uint8_t npreds;
     uint8_t ncarry;
     uint8_t active;
+    uint8_t is_frame_slot[MJ_MAX_CARRY];
     uint16_t tpl_slot[MJ_MAX_CARRY];
     uint16_t load_ins[MJ_MAX_CARRY];
     MJCarryEdge edges[MJ_MAX_PHI_PREDS];
@@ -1355,32 +1357,126 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     return 0;
 }
 
+#define MJ_MAX_CARRY_CANDS (MJ_MAX_CARRY * 2)
+
 static int
-mj_collect_leading_tpl_loads(const MJBlock *b, uint16_t *lead_slot,
-                             uint16_t *lead_ins)
+mj_is_pinned_slot(const MJMethod *m, int slot)
+{
+    for (int p = 0; p < m->npinned_locals; p++) {
+        if (m->pinned_slot[p] == (uint16_t)slot) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+mj_op_clobbers_carry(const _PyJitIns *ins)
+{
+    return _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL ||
+           _PyTrace_OpRefDebugCalls(ins->op) ||
+           ins->op == _PyJIT_OP_own_Close ||
+           ins->op == _PyJIT_OP_frame_DrainFinalizers;
+}
+
+static int
+mj_collect_leading_loads(const MJMethod *m, const MJBlock *b,
+                         int allow_frame_slots,
+                         uint8_t *lead_is_fslot, uint16_t *lead_slot,
+                         uint16_t *lead_ins)
 {
     int nlead = 0;
-    for (uint32_t k = 0; k < b->ir->nins && nlead < MJ_MAX_CARRY; k++) {
-        const _PyJitIns *ins = &b->ir->ins[k];
-        if (_PyJitOp_IsBlockPrelude(ins->op) ||
-            ins->op == _PyJIT_OP_val_AsObject) {
-            continue;
+    const _PyJitIR *ir = b->ir;
+    if (!allow_frame_slots) {
+        for (uint32_t k = 0; k < ir->nins && nlead < MJ_MAX_CARRY_CANDS; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (_PyJitOp_IsBlockPrelude(ins->op) ||
+                ins->op == _PyJIT_OP_val_AsObject) {
+                continue;
+            }
+            if (ins->op != _PyJIT_OP_trace_TplLoad) {
+                break;
+            }
+            if (ins->imm < 0 || ins->imm >= 64) {
+                continue;
+            }
+            uint16_t sl = (uint16_t)ins->imm;
+            int dup = 0;
+            for (int j = 0; j < nlead; j++) {
+                if (lead_slot[j] == sl) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (!dup) {
+                lead_is_fslot[nlead] = 0;
+                lead_slot[nlead] = sl;
+                lead_ins[nlead] = (uint16_t)k;
+                nlead++;
+            }
         }
-        if (ins->op != _PyJIT_OP_trace_TplLoad) {
+        return nlead;
+    }
+
+    uint64_t written_tpl = 0;
+    uint64_t written_fslot[2] = {0, 0};
+    for (uint32_t k = 0; k < ir->nins && nlead < MJ_MAX_CARRY_CANDS; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (mj_op_clobbers_carry(ins)) {
             break;
         }
-        if (ins->imm < 0 || ins->imm >= 64) {
+        if (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots) {
+            break;
+        }
+        if (ins->op == _PyJIT_OP_trace_TplStore) {
+            if (ins->imm >= 0 && ins->imm < 64) {
+                written_tpl |= (1ULL << ins->imm);
+            }
             continue;
         }
-        uint16_t sl = (uint16_t)ins->imm;
+        int wslot = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &wslot)) {
+            if (wslot >= 0 && wslot < 128) {
+                written_fslot[wslot >> 6] |= (1ULL << (wslot & 63));
+            }
+            continue;
+        }
+        if (_PyMethodJit_OpCanWriteFrameSlots(ins)) {
+            break;
+        }
+        uint8_t is_fs = 0;
+        uint16_t sl = 0;
+        int rslot = -1;
+        if (ins->op == _PyJIT_OP_trace_TplLoad) {
+            if (ins->imm < 0 || ins->imm >= 64 ||
+                (written_tpl & (1ULL << ins->imm))) {
+                continue;
+            }
+            is_fs = 0;
+            sl = (uint16_t)ins->imm;
+        }
+        else if (mj_is_cur_frame_slot_load(ir, ins, &rslot)) {
+            if (rslot < 0 || rslot >= 128 ||
+                mj_is_pinned_slot(m, rslot) ||
+                (written_fslot[rslot >> 6] & (1ULL << (rslot & 63)))) {
+                continue;
+            }
+            is_fs = 1;
+            sl = (uint16_t)rslot;
+        }
+        else {
+            continue;
+        }
         int dup = 0;
         for (int j = 0; j < nlead; j++) {
-            if (lead_slot[j] == sl) {
+            if (lead_is_fslot[j] == is_fs && lead_slot[j] == sl) {
                 dup = 1;
                 break;
             }
         }
         if (!dup) {
+            lead_is_fslot[nlead] = is_fs;
             lead_slot[nlead] = sl;
             lead_ins[nlead] = (uint16_t)k;
             nlead++;
@@ -1390,10 +1486,77 @@ mj_collect_leading_tpl_loads(const MJBlock *b, uint16_t *lead_slot,
 }
 
 static int
+mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
+                          uint16_t load_ins, uint16_t fslot, int32_t p,
+                          uint16_t *out_store, _PyJitRef *out_src,
+                          uint8_t *out_need_mem)
+{
+    const MJBlock *pb = &ec->m->blocks[p];
+    if (pb->term == MJ_TERM_BRANCH) {
+        if (pb->succ[0] == pb->succ[1]) {
+            return 0;
+        }
+    }
+    else if (pb->term != MJ_TERM_JUMP) {
+        return 0;
+    }
+    int b_cls = _PyJitCodegen_Class(b->ir, load_ins);
+    const _PyJitIR *pir = pb->ir;
+    for (int32_t pk = (int32_t)pir->nins - 1; pk >= 0; pk--) {
+        const _PyJitIns *pins = &pir->ins[pk];
+        if (mj_op_clobbers_carry(pins)) {
+            break;
+        }
+        if (pins->op == _PyJIT_OP_obj_AddressAt &&
+            pins->field == _PyJIT_FIELD_Frame_slots) {
+            break;
+        }
+        int wslot = -1;
+        if (mj_is_cur_frame_slot_store(pir, pins, &wslot)) {
+            if (wslot == (int)fslot) {
+                _PyJitRef v = _PyJitIR_Operands(pir, pins)[1];
+                if (_PyJitCodegen_Class(pir, v) != b_cls) {
+                    return 0;
+                }
+                *out_store = (uint16_t)pk;
+                *out_src = v;
+                /* Always preserve canonical Frame.slots[s] store in memory. */
+                *out_need_mem = 1;
+                return 1;
+            }
+            continue;
+        }
+        if (_PyMethodJit_OpCanWriteFrameSlots(pins)) {
+            break;
+        }
+        int rslot = -1;
+        if (mj_is_cur_frame_slot_load(pir, pins, &rslot) &&
+            rslot == (int)fslot) {
+            _PyJitRef v = (_PyJitRef)pk;
+            if (_PyJitCodegen_Class(pir, v) != b_cls) {
+                return 0;
+            }
+            *out_store = UINT16_MAX;
+            *out_src = v;
+            *out_need_mem = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
 mj_match_edge_carry(const MJEmitCtx *ec, const MJBlock *b, uint16_t load_ins,
-                    uint16_t sl, int32_t p, int8_t pcase,
+                    uint8_t is_fslot, uint16_t sl, int32_t p, int8_t pcase,
                     uint16_t *out_store, _PyJitRef *out_src, uint8_t *out_need_mem)
 {
+    if (is_fslot) {
+        if (pcase >= 0) {
+            return 0;
+        }
+        return mj_match_edge_fslot_carry(ec, b, load_ins, sl, p,
+                                         out_store, out_src, out_need_mem);
+    }
     const MJMethod *m = ec->m;
     const MJBlock *pb = &m->blocks[p];
     int b_cls = _PyJitCodegen_Class(b->ir, load_ins);
@@ -1434,8 +1597,7 @@ mj_match_edge_carry(const MJEmitCtx *ec, const MJBlock *b, uint16_t load_ins,
     const _PyJitIR *pir = pb->ir;
     for (int32_t pk = (int32_t)pir->nins - 1; pk >= 0; pk--) {
         const _PyJitIns *pins = &pir->ins[pk];
-        if (_PyJit_Ops[pins->op].lowering == _PyJIT_LOWER_CALL ||
-            _PyTrace_OpRefDebugCalls(pins->op)) {
+        if (mj_op_clobbers_carry(pins)) {
             break;
         }
         if (pins->op != _PyJIT_OP_trace_TplStore || pins->imm != sl) {
@@ -1470,13 +1632,6 @@ mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, const int32_t *preds,
                     const int8_t *pcases, uint8_t npreds)
 {
     const MJBlock *b = &ec->m->blocks[bi];
-    uint16_t lead_slot[MJ_MAX_CARRY];
-    uint16_t lead_ins[MJ_MAX_CARRY];
-    int nlead = mj_collect_leading_tpl_loads(b, lead_slot, lead_ins);
-    if (nlead == 0) {
-        return;
-    }
-
     int any_cases = 0;
     for (uint8_t e = 0; e < npreds; e++) {
         if (pcases[e] >= 0) {
@@ -1484,17 +1639,27 @@ mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, const int32_t *preds,
             break;
         }
     }
+    uint8_t lead_is_fslot[MJ_MAX_CARRY_CANDS];
+    uint16_t lead_slot[MJ_MAX_CARRY_CANDS];
+    uint16_t lead_ins[MJ_MAX_CARRY_CANDS];
+    int nlead = mj_collect_leading_loads(ec->m, b, !any_cases,
+                                         lead_is_fslot, lead_slot, lead_ins);
+    if (nlead == 0) {
+        return;
+    }
+
     uint8_t max_carry = any_cases ? 1 : MJ_MAX_CARRY;
 
     MJCarry *cy = &ec->carries[bi];
     for (int j = 0; j < nlead && cy->ncarry < max_carry; j++) {
+        uint8_t is_fs = lead_is_fslot[j];
         uint16_t sl = lead_slot[j];
         uint16_t stores[MJ_MAX_PHI_PREDS];
         _PyJitRef srcs[MJ_MAX_PHI_PREDS];
         uint8_t nmems[MJ_MAX_PHI_PREDS];
         int all_ok = 1;
         for (uint8_t e = 0; e < npreds; e++) {
-            if (!mj_match_edge_carry(ec, b, lead_ins[j], sl,
+            if (!mj_match_edge_carry(ec, b, lead_ins[j], is_fs, sl,
                                      preds[e], pcases[e],
                                      &stores[e], &srcs[e], &nmems[e])) {
                 all_ok = 0;
@@ -1506,6 +1671,7 @@ mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, const int32_t *preds,
         }
         uint8_t idx = cy->ncarry++;
         cy->npreds = npreds;
+        cy->is_frame_slot[idx] = is_fs;
         cy->tpl_slot[idx] = sl;
         cy->load_ins[idx] = lead_ins[j];
         for (uint8_t e = 0; e < npreds; e++) {
@@ -1537,31 +1703,43 @@ mj_pred_list_add(MJPredList *pl, int32_t pred, int8_t pcase)
     pl->n++;
 }
 
-/* Phase 2: count block predecessors, analyze entry-zero dispatches, and plan
- * single- and multi-predecessor cross-block register carries (phi-carry). */
+static void mj_select_pinned_locals(MJEmitCtx *ec);
+
+/* Phase 2: select pinned locals, count block predecessors, analyze entry-zero
+ * dispatches, and plan single- and multi-predecessor cross-block register
+ * carries (phi-carry + hot Frame.slots[s] carries). */
 static int
 mj_emit_plan_carries(MJEmitCtx *ec)
 {
     MJMethod *m = ec->m;
     uint32_t nb = m->nblocks;
-    MJPredList *plist = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJPredList));
     MJCarry *carries = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJCarry));
     BlockAlloc *ballocs = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(BlockAlloc));
-    if (plist == NULL || carries == NULL || ballocs == NULL) {
+    if (carries == NULL || ballocs == NULL) {
         return -1;
     }
-    memset(plist, 0, (size_t)nb * sizeof(MJPredList));
     memset(carries, 0, (size_t)nb * sizeof(MJCarry));
     memset(ballocs, 0, (size_t)nb * sizeof(BlockAlloc));
     ec->carries = carries;
     ec->ballocs = ballocs;
     if (m->tier == MJ_TIER_BASELINE) {
+        m->npinned_locals = 0;
         return 0;
     }
 
+    mj_select_pinned_locals(ec);
+    MJPredList *plist = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJPredList));
+    if (plist == NULL) {
+        return -1;
+    }
+    memset(plist, 0, (size_t)nb * sizeof(MJPredList));
+
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].entry_block >= 0) {
-            plist[m->winfo[w].entry_block].overflow = 1;
+            int32_t eb = m->winfo[w].entry_block;
+            if (w == 0 || !m->blocks[eb].no_ext_entry) {
+                plist[eb].overflow = 1;
+            }
         }
     }
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -1600,7 +1778,8 @@ mj_emit_plan_carries(MJEmitCtx *ec)
             continue;
         }
         const MJBlock *b = &m->blocks[bi];
-        if (b->has_body_gate || b->py_word >= 0 || b->ir->nins == 0) {
+        if (b->has_body_gate || (b->py_word >= 0 && !b->no_ext_entry) ||
+            b->ir->nins == 0) {
             continue;
         }
         int ok = 1;
@@ -1682,24 +1861,42 @@ static int
 mj_carry_dst_ok(const MJMethod *m, const _PyJitIR *ir, const BlockAlloc *ba,
                 uint16_t load_ins, int pin_tstate, int pin_frame)
 {
+    if (ba->skip != NULL && ba->skip[load_ins]) {
+        return 0;
+    }
     _PyJitLoc dst = ba->loc[load_ins];
     int ok = (dst.where == _PyJIT_LOC_GPR &&
               dst.reg != pin_tstate && dst.reg != pin_frame) ||
              dst.where == _PyJIT_LOC_FPR;
-    if (ok && dst.where == _PyJIT_LOC_GPR) {
+    if (!ok) {
+        return 0;
+    }
+    int dst_cls = (dst.where == _PyJIT_LOC_FPR) ? _PyTRACE_FPR : _PyTRACE_GPR;
+    if (dst_cls == _PyTRACE_GPR) {
         for (int p = 0; p < m->npinned_locals; p++) {
             if (dst.reg == m->pinned_reg[p]) {
                 return 0;
             }
         }
     }
-    for (uint16_t m_ins = 0; ok && m_ins < load_ins; m_ins++) {
-        if (ir->ins[m_ins].op == _PyJIT_OP_val_AsObject &&
-            _PyJitLoc_Equal(ba->loc[m_ins], dst)) {
+    for (uint16_t m_ins = 0; m_ins < load_ins; m_ins++) {
+        if (_PyJitLoc_Equal(ba->loc[m_ins], dst)) {
+            return 0;
+        }
+        if ((_PyTraceTarget_Rows[ir->ins[m_ins].op].clobbers[dst_cls] &
+             (1u << dst.reg)) != 0) {
             return 0;
         }
     }
-    return ok;
+    for (uint32_t hi = 0; hi < ba->nholds; hi++) {
+        const _PyTraceHold *h = &ba->holds[hi];
+        if (h->value != (_PyJitRef)load_ins && h->reg >= 0 &&
+            h->start <= load_ins && h->reg == dst.reg &&
+            _PyJitCodegen_Class(ir, h->value) == dst_cls) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* Select up to MJ_MAX_PINNED_LOCALS hot read-only parameters to pin in
@@ -1939,13 +2136,17 @@ mj_select_pinned_locals(MJEmitCtx *ec)
                 continue;
             }
             int is_ro = (ps.ro_mask & bit) != 0;
+            uint32_t loop_ops = ps.loop_loads[s] + ps.loop_stores[s];
+            int loop_hot_clean = (loop_ops >= 2u && ps.loop_clobbers == 0);
             if (is_ro) {
                 uint32_t min_raw = (p == 2) ? 4u : 3u;
                 uint32_t min_blks = ps.loop_loads[s] >= 1u ? 1u : 2u;
-                uint32_t clob_cost = (p == 2)
-                    ? (ps.hot_clobbers * 2u + 4u)
-                    : (ps.hot_clobbers + 1u);
-                if (ps.raw_loads[s] < min_raw &&
+                uint32_t clob_cost = loop_hot_clean
+                    ? (ps.loop_clobbers * 2u + (ps.raw_clobbers / 2u) + 1u)
+                    : ((p == 2)
+                       ? (ps.hot_clobbers * 2u + 4u)
+                       : (ps.hot_clobbers + 1u));
+                if (!loop_hot_clean && ps.raw_loads[s] < min_raw &&
                     (ps.loop_loads[s] < 2u || ps.raw_clobbers > 4u)) {
                     continue;
                 }
@@ -1955,14 +2156,16 @@ mj_select_pinned_locals(MJEmitCtx *ec)
             }
             else {
                 /* Mutable pinning uses write-back inside natural loops without
-                 * in-loop flushes; require loop usage to clearly beat both
-                 * loop-weighted and raw outer reload costs. */
-                uint32_t loop_ops = ps.loop_loads[s] + ps.loop_stores[s];
+                 * in-loop flushes; weight clob_cost by loop_clobbers for
+                 * zero-call inner loops so all 3 pins (R15/R14/RBX) activate. */
                 uint32_t benefit = ps.hot_loads[s] * 2u +
                     (ps.loop_clobbers == 0 ? ps.hot_stores[s] : 0u);
-                uint32_t clob_cost = (p == 2)
-                    ? (ps.hot_clobbers * 2u + ps.raw_clobbers + 6u)
-                    : (ps.hot_clobbers * 2u + ps.raw_clobbers + 2u);
+                uint32_t clob_cost = loop_hot_clean
+                    ? (ps.loop_clobbers * 2u + (ps.raw_clobbers / 2u) +
+                       (p == 2 ? 2u : 1u))
+                    : ((p == 2)
+                       ? (ps.hot_clobbers * 2u + ps.raw_clobbers + 6u)
+                       : (ps.hot_clobbers * 2u + ps.raw_clobbers + 2u));
                 if (loop_ops < 2u || ps.loop_loads[s] < 1u ||
                     benefit <= clob_cost) {
                     continue;
@@ -2201,6 +2404,7 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
                 continue;
             }
             if (kept != j) {
+                cy->is_frame_slot[kept] = cy->is_frame_slot[j];
                 cy->tpl_slot[kept] = cy->tpl_slot[j];
                 cy->load_ins[kept] = cy->load_ins[j];
                 for (uint8_t e = 0; e < cy->npreds; e++) {
@@ -2251,9 +2455,6 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
 
     int pin_tstate = _PyJitTarget_PinnedThreadReg();
     int pin_frame = _PyJitTarget_PinnedFrameReg();
-    if (m->tier != MJ_TIER_BASELINE) {
-        mj_select_pinned_locals(ec);
-    }
     _PyJitCodegen *c = &ec->c;
     c->a.zone = &m->zone;
     c->a.msg = ec->msg;
@@ -2485,7 +2686,8 @@ mj_emit_code_streams(MJEmitCtx *ec)
      * not lowered/hot). */
     int shared_prologue_emitted = 0;
     if (w0_inline) {
-        ec->entry_off[0] = _PyMethodTarget_EmitW0InlineEntry(c, m, needs_prologue);
+        ec->entry_off[0] = _PyMethodTarget_EmitW0InlineEntry(
+            c, m, needs_prologue ? MJ_ENTRY_PROLOGUE : MJ_ENTRY_BARE);
     }
     else if (needs_prologue) {
         _PyMethodTarget_EmitSharedPrologue(c, m, tramps.shared_prologue);
@@ -2544,7 +2746,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
                 uint32_t hw = (uint32_t)block_hot_word[bi];
                 bind_block_emit(c, NULL, NULL);
                 ec->entry_off[hw] = _PyMethodTarget_EmitW0InlineEntry(
-                    c, m, needs_prologue ? 2 : 0);
+                    c, m, needs_prologue ? MJ_ENTRY_MID_PROLOGUE : MJ_ENTRY_BARE);
             }
         }
         int32_t next_bid = (oi + 1 < ec->nhot) ? (int32_t)ec->order[oi + 1] : -1;

@@ -873,9 +873,15 @@ extern int _PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c,
                                                const MJMethod *m);
 extern int _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c,
                                                   uint32_t above);
+typedef enum {
+    MJ_ENTRY_BARE = 0,
+    MJ_ENTRY_PROLOGUE = 1,
+    MJ_ENTRY_MID_PROLOGUE = 2,
+} MJInlineEntryMode;
+
 extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c,
                                                   const MJMethod *m,
-                                                  int needs_prologue);
+                                                  MJInlineEntryMode mode);
 extern void _PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c,
                                                const MJMethod *m, int label);
 extern void _PyMethodTarget_BeginCold(_PyJitCodegen *c, int needs_prologue);

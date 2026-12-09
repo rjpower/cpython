@@ -1,0 +1,463 @@
+"""Tests for Method JIT Regalloc v2, 2-way L1 / FB_POLY Attr PIC, and r12
+freelist / mi_heap inline allocation fast paths."""
+
+import gc
+import sys
+import tracemalloc
+import unittest
+
+
+class TestMethodJitAttrPicAndL1(unittest.TestCase):
+    def test_getattr_poly_and_mega_all_kinds(self):
+        # Mix inline-slot, NULL-slot class fallback, INST_NO_DICT,
+        # INST_NOT_IN_KEYS, and __slots__ (PyMemberDescr_Type _Py_T_VALUE_EX).
+        class InlineA:
+            x = "class_a"
+            def __init__(self, v=None):
+                if v is not None:
+                    self.x = v
+
+        class InlineB:
+            x = "class_b"
+            def __init__(self, v=None):
+                self.pad = 0
+                if v is not None:
+                    self.x = v
+
+        class NoDictC:
+            __slots__ = ()
+            x = "nodict_c"
+
+        class NotInKeysD:
+            x = "nik_d"
+            def __init__(self):
+                self.other = 123
+
+        class SlottedE:
+            __slots__ = ("x", "y")
+            def __init__(self, v):
+                self.x = v
+                self.y = 0
+
+        # 4-way FB_POLY (mixed handlers -> stays GetAttr.Generic + PIC ladder)
+        def read_poly(objs):
+            out = []
+            for o in objs:
+                out.append(o.x)
+            return out
+
+        poly_objs = [InlineA(1), InlineA(), NoDictC(), NotInKeysD(), SlottedE(42)]
+        for _ in range(300):
+            res = read_poly(poly_objs)
+        self.assertEqual(res, [1, "class_a", "nodict_c", "nik_d", 42])
+
+        # Materialize __dict__ on NotInKeysD and override x: values->valid becomes 0
+        d_mat = NotInKeysD()
+        d_mat.__dict__["x"] = "shadowed_d"
+        self.assertEqual(read_poly([d_mat]), ["shadowed_d"])
+
+        # Class mutation invalidates tp_version_tag; PIC + L1 must see new value
+        NoDictC.x = "nodict_c_v2"
+        self.assertEqual(read_poly([NoDictC()]), ["nodict_c_v2"])
+
+        # Megamorphic (16 distinct classes -> forces FB_MEGA + L1 Way-0/Way-1)
+        classes = []
+        for i in range(16):
+            if i % 4 == 0:
+                ns = {"x": f"cls_{i}"}
+                c = type(f"MegaInline{i}", (), ns)
+            elif i % 4 == 1:
+                ns = {"__slots__": (), "x": f"nodict_{i}"}
+                c = type(f"MegaNoDict{i}", (), ns)
+            elif i % 4 == 2:
+                ns = {"__slots__": ("x",)}
+                c = type(f"MegaSlot{i}", (), ns)
+            else:
+                ns = {"x": f"nik_{i}"}
+                c = type(f"MegaNIK{i}", (), ns)
+            classes.append(c)
+
+        mega_objs = []
+        expected = []
+        for i, c in enumerate(classes):
+            o = c()
+            if i % 4 == 0:
+                if i % 8 == 0:
+                    o.x = i * 10
+                    expected.append(i * 10)
+                else:
+                    # Leave slot NULL (set another attr so inline values exist)
+                    o.other = i
+                    expected.append(f"cls_{i}")
+            elif i % 4 == 1:
+                expected.append(f"nodict_{i}")
+            elif i % 4 == 2:
+                o.x = f"slot_{i}"
+                expected.append(f"slot_{i}")
+            else:
+                o.other = i
+                expected.append(f"nik_{i}")
+            mega_objs.append(o)
+
+        def read_mega(objs):
+            return [o.x for o in objs]
+
+        for _ in range(300):
+            got = read_mega(mega_objs)
+        self.assertEqual(got, expected)
+
+    def test_getattr_member_descr_c_types_and_foreign_descr(self):
+        # Exercise Py_T_OBJECT_EX / _Py_T_OBJECT on slice (both int/float
+        # inline-canonicalized values AND non-number objects AND None)
+        class HasStart:
+            def __init__(self, v):
+                self.start = v
+
+        class SlotStart:
+            __slots__ = ("start",)
+            def __init__(self, v):
+                self.start = v
+
+        class NoDictStart:
+            __slots__ = ()
+            start = "nd"
+
+        def get_start(items):
+            return [x.start for x in items]
+
+        items = [
+            slice(1, 2, 3),
+            slice(1.5, 2.5, None),
+            slice("abc", None, None),
+            slice(None, 10, 1),
+            HasStart(7),
+            SlotStart(8),
+            NoDictStart(),
+        ]
+        for _ in range(300):
+            res = get_start(items)
+        self.assertEqual(res, [1, 1.5, "abc", None, 7, 8, "nd"])
+
+        # Foreign PyMemberDescr_Type assigned to unrelated class must raise TypeError
+        class Foreign:
+            start = SlotStart.start
+
+        f = Foreign()
+        with self.assertRaises(TypeError):
+            get_start([f])
+
+        # Unset __slots__ member must raise AttributeError
+        empty_slot = SlotStart.__new__(SlotStart)
+        with self.assertRaises(AttributeError):
+            get_start([empty_slot])
+
+    def test_getmethod_poly_and_mega(self):
+        classes = []
+        for i in range(10):
+            if i % 2 == 0:
+                def make_fn(k):
+                    return lambda self, v: k + v
+                c = type(f"MethNoDict{i}", (), {"__slots__": (), "f": make_fn(i)})
+            else:
+                def make_fn(k):
+                    return lambda self, v: k * 10 + v
+                c = type(f"MethVals{i}", (), {"f": make_fn(i)})
+            classes.append(c)
+
+        objs = [c() for c in classes]
+        for i, o in enumerate(objs):
+            if i % 2 == 1:
+                o.tag = i
+
+        def call_all(items):
+            total = 0
+            for o in items:
+                total += o.f(1)
+            return total
+
+        # Warm first 3 (FB_POLY), then all 10 (FB_MEGA)
+        for _ in range(250):
+            r_poly = call_all(objs[:3])
+        self.assertEqual(r_poly, (0 + 1) + (10 + 1) + (2 + 1))
+
+        for _ in range(300):
+            r_mega = call_all(objs)
+        expected = sum((i + 1) if i % 2 == 0 else (i * 10 + 1) for i in range(10))
+        self.assertEqual(r_mega, expected)
+
+        # Instance shadowing method via __dict__ must override class method
+        shadow = classes[1]()
+        shadow.f = lambda v: 9999 + v
+        self.assertEqual(call_all([shadow]), 10000)
+
+    def test_setattr_poly_and_mega_semantics(self):
+        # Polymorphic + megamorphic existing-slot overwrites, new-slot growth,
+        # materialized __dict__, __del__ finalizer on replaced value, and custom
+        # __setattr__ / read-only property guards.
+        finalized = []
+
+        class Tracked:
+            def __init__(self, tag):
+                self.tag = tag
+            def __del__(self):
+                finalized.append(self.tag)
+
+        classes = []
+        for i in range(8):
+            c = type(f"SetCls{i}", (), {})
+            classes.append(c)
+
+        objs = []
+        for i, c in enumerate(classes):
+            o = c()
+            o.a = i
+            o.val = i
+            objs.append(o)
+
+        def set_val(items, v):
+            for o in items:
+                o.val = v
+
+        # First 3 classes -> FB_POLY PIC; then all 8 -> FB_MEGA 2-way L1
+        for k in range(250):
+            set_val(objs[:3], k)
+        self.assertEqual([o.val for o in objs[:3]], [249, 249, 249])
+
+        for k in range(300):
+            set_val(objs, k)
+        self.assertEqual([o.val for o in objs], [299] * 8)
+
+        # Finalizer must run when old inline slot value is overwritten
+        objs[0].val = Tracked("replaced_0")
+        set_val([objs[0]], 12345)
+        gc.collect()
+        self.assertIn("replaced_0", finalized)
+        self.assertEqual(objs[0].val, 12345)
+
+        # New attribute (slot currently NULL) must still be stored via fallback
+        fresh = classes[0]()
+        set_val([fresh], 777)
+        self.assertEqual(fresh.val, 777)
+
+        # Materialized __dict__ must stay consistent
+        mat = classes[1]()
+        mat.val = 1
+        d = mat.__dict__
+        set_val([mat], 888)
+        self.assertEqual(mat.val, 888)
+        self.assertEqual(d["val"], 888)
+
+        # Custom __setattr__ must NOT be bypassed
+        calls = []
+        class CustomSet:
+            def __setattr__(self, name, value):
+                calls.append((name, value))
+                super().__setattr__(name, value)
+
+        cs = CustomSet()
+        cs.val = 0
+        calls.clear()
+        set_val([cs], 55)
+        self.assertEqual(calls, [("val", 55)])
+        self.assertEqual(cs.val, 55)
+
+        # Read-only property must still raise AttributeError
+        class ReadOnly:
+            @property
+            def val(self):
+                return 1
+
+        with self.assertRaises(AttributeError):
+            set_val([ReadOnly()], 2)
+
+
+class TestMethodJitFreelistAndMiHeap(unittest.TestCase):
+    def test_empty_dict_freelist_and_mi_heap_burst(self):
+        def make_dicts(n):
+            out = []
+            for _ in range(n):
+                d = {}
+                out.append(d)
+            return out
+
+        # Warm up JIT
+        for _ in range(200):
+            make_dicts(4)
+
+        # Burst > freelist capacity (forces mi_heap pop + GC link)
+        dicts = make_dicts(4000)
+        self.assertEqual(len(dicts), 4000)
+        self.assertEqual(len({id(d) for d in dicts}), 4000)
+        for i, d in enumerate(dicts):
+            self.assertEqual(type(d), dict)
+            self.assertEqual(len(d), 0)
+            if i % 200 == 0:
+                d["k"] = i
+                self.assertEqual(d["k"], i)
+        del dicts
+        gc.collect()
+
+    def test_short_ascii_concat_all_lengths_and_burst(self):
+        def concat(a, b):
+            return a + b
+
+        # Warm up Add.Text
+        for _ in range(300):
+            self.assertEqual(concat("ab", "cd"), "abcd")
+
+        # Exhaustive length matrix: 0..20 x 0..20 covering empty shortcuts,
+        # ascii_48 (2..15), ascii_64 (16..31), and slow path (32..40),
+        # exercising 1..3, 4..7, 8..16, and 17..30 byte copy buckets.
+        alpha = "abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+        kept = []
+        for l1 in range(0, 21):
+            s1 = alpha[:l1]
+            for l2 in range(0, 21):
+                s2 = alpha[20:20 + l2]
+                got = concat(s1, s2)
+                exp = "".join((s1, s2))
+                self.assertEqual(got, exp, f"mismatch for len {l1}+{l2}")
+                self.assertEqual(len(got), l1 + l2)
+                self.assertEqual(hash(got), hash(exp))
+                kept.append(got)
+
+        # Burst past ascii_48 / ascii_64 freelist capacity to exercise mi_heap
+        burst48 = [concat("abc", "defg") for _ in range(2000)]
+        burst64 = [concat("0123456789", "abcdefghij") for _ in range(2000)]
+        self.assertTrue(all(s == "abcdefg" for s in burst48))
+        self.assertTrue(all(s == "0123456789abcdefghij" for s in burst64))
+
+        # Non-ASCII must fall back cleanly
+        self.assertEqual(concat("caf\xe9", "!"), "caf\xe9!")
+        self.assertEqual(concat("a", "\u2603"), "a\u2603")
+        self.assertEqual(concat("\U0001f600", "x"), "\U0001f600x")
+        del kept, burst48, burst64
+
+    def test_embedded_list_and_init_mi_heap_burst(self):
+        class Point:
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+        def make_points_and_lists(n):
+            out = []
+            for i in range(n):
+                p = Point(i, i + 1)
+                out.append([p, i])
+            return out
+
+        for _ in range(150):
+            make_points_and_lists(4)
+
+        items = make_points_and_lists(3000)
+        self.assertEqual(len(items), 3000)
+        self.assertEqual(items[0][0].x, 0)
+        self.assertEqual(items[-1][0].y, 3000)
+        self.assertEqual(items[-1][1], 2999)
+        del items
+        gc.collect()
+
+    def test_tracemalloc_dynamic_toggle_and_gc_threshold(self):
+        def alloc_mix(n):
+            out = []
+            for i in range(n):
+                d = {}
+                s = "ab" + "cd"
+                l = [d, s]
+                out.append(l)
+            return out
+
+        # Compile while default mimalloc is active
+        for _ in range(200):
+            alloc_mix(3)
+
+        # Dynamically enable tracemalloc AFTER JIT compilation: runtime
+        # allocator guard must catch it and track allocations cleanly!
+        was_tracing = tracemalloc.is_tracing()
+        if not was_tracing:
+            tracemalloc.start()
+        try:
+            snap1 = tracemalloc.take_snapshot()
+            held = alloc_mix(500)
+            snap2 = tracemalloc.take_snapshot()
+            self.assertEqual(len(held), 500)
+            self.assertEqual(held[0][1], "abcd")
+            self.assertEqual(held[0][0], {})
+            # Snapshot diff must work without crashes or corruption
+            _ = snap2.compare_to(snap1, "lineno")
+            del held
+        finally:
+            if not was_tracing:
+                tracemalloc.stop()
+
+        # Verify gc.set_threshold(0) (disabled) and tight threshold both work
+        old_thresh = gc.get_threshold()
+        try:
+            gc.set_threshold(0, 0, 0)
+            res = alloc_mix(200)
+            self.assertEqual(len(res), 200)
+            gc.set_threshold(50, 10, 10)
+            res2 = alloc_mix(200)
+            self.assertEqual(len(res2), 200)
+        finally:
+            gc.set_threshold(*old_thresh)
+        gc.collect()
+
+
+class TestMethodJitRegallocV2(unittest.TestCase):
+    def test_zero_call_loop_three_pins_and_slot_carries(self):
+        # Zero-call inner loop with 3+ hot locals + internal diamond branch
+        # exercising loop-aware 3-pin (R15/R14/RBX) and Frame.slots carries.
+        def hot_loop(n, a, b, c):
+            i = 0
+            while i < n:
+                if i & 1:
+                    a = a + b
+                    b = b + 1
+                else:
+                    c = c + a
+                    b = b + 2
+                i = i + 1
+            return (a, b, c, i)
+
+        # Reference computation in pure Python before JIT warms up
+        def ref_loop(n, a, b, c):
+            for i in range(n):
+                if i & 1:
+                    a += b
+                    b += 1
+                else:
+                    c += a
+                    b += 2
+            return (a, b, c, n)
+
+        expected = ref_loop(500, 3, 5, 7)
+        for _ in range(100):
+            got = hot_loop(500, 3, 5, 7)
+        self.assertEqual(got, expected)
+
+    def test_carried_slot_canonical_memory_on_exception(self):
+        # Ensure canonical Frame.slots[s] memory is up-to-date when a guard
+        # fails or an exception is raised inside a block with carried slots.
+        def loop_with_div(items):
+            acc = 0
+            last = -1
+            for x in items:
+                if x > 0:
+                    acc = acc + x
+                else:
+                    acc = acc - x
+                last = x
+                try:
+                    acc = acc + (100 // x)
+                except ZeroDivisionError:
+                    return (acc, last)
+            return (acc, last)
+
+        for _ in range(200):
+            self.assertEqual(loop_with_div([2, 5, 10]), (2 + 50 + 5 + 20 + 10 + 10, 10))
+        self.assertEqual(loop_with_div([2, 5, 0, 10]), (2 + 50 + 5 + 20, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

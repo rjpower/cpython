@@ -237,11 +237,11 @@ emit_mj_epilogue_cfi_restore(_PyJitCodegen *c)
 
 uint32_t
 _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, const MJMethod *m,
-                                  int needs_prologue)
+                                  MJInlineEntryMode mode)
 {
-    /* needs_prologue == 2: mid-body inline hot resume entry (c->npushes == 0,
+    /* MJ_ENTRY_MID_PROLOGUE: mid-body inline hot resume entry (c->npushes == 0,
      * resets CFA to entry rule across endbr64 + sub rsp, then restores body CFA). */
-    if (needs_prologue == 2) {
+    if (mode == MJ_ENTRY_MID_PROLOGUE) {
         assert(c->npushes == 0);
         uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES;
         if (c->frame_size > 0) {
@@ -267,7 +267,7 @@ _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, const MJMethod *m,
     uint32_t off = c->a.len;
     x64_endbr64(&c->a);
     uint32_t after_endbr = c->a.len;
-    if (needs_prologue) {
+    if (mode == MJ_ENTRY_PROLOGUE) {
         emit_prologue_body(c, m);
     }
     /* Ensure >= 5 bytes after endbr64 before B0's label so diverting w0

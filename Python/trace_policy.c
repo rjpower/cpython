@@ -514,6 +514,11 @@ _PyTracePolicy_GlobalBudgetFull(const _PyTraceManager *mgr, size_t pending_bytes
     return mgr->trace_code_bytes > mgr->code_budget - pending_bytes;
 }
 
+/* Default-mode per-tree code budget: keep a single trace tree within 48 KiB
+ * (L1i/L2 friendly; prevents branchy roots like OptionParser from growing to
+ * 100+ KiB while preserving hot trees like mako ~40 KiB and nbody ~27 KiB). */
+#define _PyTRACE_HEAT_TREE_CODE_BUDGET (48u * 1024u)
+
 /* Canonical per-tree code-budget predicate (checked in both SideHot and
  * SideInstall). */
 int
@@ -523,10 +528,12 @@ _PyTracePolicy_TreeBudgetFull(const _PyTraceManager *mgr, const _PyTrace *root,
     if (mgr->mode != _PyTRACE_ON) {
         return 0;
     }
-    if (pending_bytes > _PyTRACE_TREE_CODE_BUDGET) {
+    size_t cap = mgr->use_heat_gate ? _PyTRACE_HEAT_TREE_CODE_BUDGET
+                                    : _PyTRACE_TREE_CODE_BUDGET;
+    if (pending_bytes > cap) {
         return 1;
     }
-    return root->tree_code_bytes > _PyTRACE_TREE_CODE_BUDGET - pending_bytes;
+    return root->tree_code_bytes > cap - pending_bytes;
 }
 
 #define MAX_EVICT_PER_CALL 2
@@ -697,13 +704,16 @@ for_iter_has_enclosing_loop(PyCodeObject *code, uint32_t anchor)
 
 /* Lightweight O(1) trip-count pre-filter at _PyTrace_Hot (default mode with
  * heat gating):
- *  - Avoids entering the observing evaluator for <3-trip loops over exact
- *    indexed containers (list/tuple/str/bytes) or range_iterator.
- *  - Avoids wasted `return` aborts when a healthy >=3-trip loop happens to
+ *  - Avoids entering the observing evaluator for <8-trip loops over exact
+ *    indexed containers (list/tuple/str/bytes) or <=1-remaining range_iterator,
+ *    matching _PyTRACE_MEAN_TRIP_MIN_ITERS so short-trip loops are filtered
+ *    before paying compile + thrash cost.
+ *  - Avoids wasted `return` aborts when a healthy >=8-trip loop happens to
  *    exhaust its warm-up counter (e.g. 500 % T == 0) on its final backedge
  *    (<=1 iteration remaining) by re-arming for 1 more backedge without
- *    penalty so the next call records with >=2 iterations remaining. */
-#define _PyTRACE_SHORT_TRIP_MIN_LEN 3
+ *    penalty (bounded by _PyTRACE_RANGE_DEFER_LIMIT) so the next call records
+ *    with >=2 iterations remaining. */
+#define _PyTRACE_SHORT_TRIP_MIN_LEN 8
 #define _PyTRACE_MAX_INDEXED_SHORT_TRIPS 6
 #define _PyTRACE_RANGE_DEFER_LIMIT 4
 #define _PyTRACE_MAX_RANGE_SHORT_TRIPS 8
@@ -762,7 +772,17 @@ prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
         }
         Py_ssize_t idx = (Py_ssize_t)PyValue_UntagIndex(cur);
         if (idx >= 0 && total - idx <= 1) {
-            _PyTrace_Arm(entry, 1);
+            if (++entry->short_trips <= _PyTRACE_RANGE_DEFER_LIMIT) {
+                _PyTrace_Arm(entry, 1);
+                return 0;
+            }
+            if (entry->short_trips >= _PyTRACE_MAX_RANGE_SHORT_TRIPS) {
+                entry->state = _PyTRACE_BLACKLISTED;
+            }
+            else {
+                entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+            }
+            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
             return 0;
         }
         entry->short_trips = 0;
@@ -1153,14 +1173,22 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
  * iterations per unlinked exit is severely unprofitable (short-trip or heavy
  * guard-exit thrash) and blacklists on its first retirement rather than
  * spending a second compile. */
-#define _PyTRACE_SEVERE_THRASH_ITERS 4
-#define _PyTRACE_EARLY_THRASH_WINDOW 64
-#define _PyTRACE_EARLY_THRASH_ITERS  2
+#define _PyTRACE_SEVERE_THRASH_ITERS    18
+#define _PyTRACE_EARLY_THRASH_WINDOW    64
+#define _PyTRACE_EARLY_THRASH_ITERS     2
 /* Mean-trip-count gate: after 128 unlinked exits in the first window, a root
- * tree averaging fewer than 3 completed iterations per exit is a short-trip
- * loop whose trace entry/exit overhead exceeds its steady-state gain. */
-#define _PyTRACE_MEAN_TRIP_WINDOW    128
-#define _PyTRACE_MEAN_TRIP_MIN_ITERS 3
+ * tree averaging fewer than 8 completed iterations per exit is a short-trip
+ * loop whose trace entry/exit overhead exceeds its steady-state gain over
+ * Tier-2 Method JIT. */
+#define _PyTRACE_MEAN_TRIP_WINDOW       128
+#define _PyTRACE_MEAN_TRIP_MIN_ITERS    8
+/* Steady-state Tier-2 profitability thresholds (default heat-gated mode only):
+ * a tree must earn at least 20 completed iterations per unlinked exit to beat
+ * Tier-2 Method JIT's zero-OSR loop execution, or 28 iterations per unlinked
+ * exit when a multi-side tree (>= 2 sides) also churns heavily across linked
+ * side exits (> 50% linked exits per completed iteration). */
+#define _PyTRACE_HEAT_THRASH_ITERS      20
+#define _PyTRACE_HEAT_SIDE_THRASH_ITERS 28
 
 int
 _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
@@ -1200,11 +1228,22 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     if (root->iterations == NULL) {
         return 0;
     }
+    uint64_t prev_seen = root->seen_iters;
     uint64_t now = _PyTrace_TreeCompletedIterations(&root->base);
-    uint64_t iterations = now - root->seen_iters;
+    uint64_t iterations = now - prev_seen;
     root->seen_iters = now;
-    if (!early_thrash &&
-        iterations >= _PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW) {
+    uint64_t min_iters = (uint64_t)_PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
+    if (mgr->use_heat_gate && prev_seen < 65536u) {
+        min_iters = (uint64_t)_PyTRACE_HEAT_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
+        if (root->base.nsides >= 1) {
+            uint64_t linked = _PyTrace_TreeLinkedExits(&root->base);
+            if (linked * 2u > now) {
+                min_iters = (uint64_t)_PyTRACE_HEAT_SIDE_THRASH_ITERS *
+                            _PyTRACE_THRASH_WINDOW;
+            }
+        }
+    }
+    if (!early_thrash && iterations >= min_iters) {
         return 0;
     }
     _PyTraceEntry *entry = root->base.owner;

@@ -644,6 +644,9 @@ mj_pea_is_safe_nonframe_raw_store(const _PyJitIR *ir, const _PyJitIns *ins,
     }
     const _PyJitIns *bi = &ir->ins[base];
     if (bi->op == _PyJIT_OP_obj_AddressAt && bi->nargs >= 1) {
+        if (bi->field == _PyJIT_FIELD_Frame_slots) {
+            return 0;
+        }
         _PyJitRef b0 = _PyJitIR_Operands(ir, bi)[0];
         if (b0 >= ir->nins) {
             return 0;
@@ -653,11 +656,29 @@ mj_pea_is_safe_nonframe_raw_store(const _PyJitIR *ir, const _PyJitIns *ins,
         }
         bi = &ir->ins[b0];
     }
-    if (bi->op == _PyJIT_OP_mem_Load64 ||
-        bi->op == _PyJIT_OP_val_AsObject ||
-        (bi->op == _PyJIT_OP_obj_LoadField &&
-         bi->field != _PyJIT_FIELD_Frame_slots)) {
+    if (bi->op == _PyJIT_OP_val_AsObject) {
         return 1;
+    }
+    if (bi->op == _PyJIT_OP_obj_LoadField) {
+        switch (bi->field) {
+            case _PyJIT_FIELD_Thread_current_frame:
+            case _PyJIT_FIELD_Frame_previous:
+            case _PyJIT_FIELD_Frame_slots:
+                return 0;
+            case _PyJIT_FIELD_List_items:
+            case _PyJIT_FIELD_Tuple_items:
+            case _PyJIT_FIELD_Dict_keys:
+            case _PyJIT_FIELD_Dict_values:
+            case _PyJIT_FIELD_InlineValues_values:
+            case _PyJIT_FIELD_ManagedDictPointer_dict:
+            case _PyJIT_FIELD_Module_dict:
+            case _PyJIT_FIELD_Cell_ref:
+            case _PyJIT_FIELD_ListIter_seq:
+            case _PyJIT_FIELD_TupleIter_seq:
+                return 1;
+            default:
+                return 0;
+        }
     }
     return 0;
 }
@@ -1929,7 +1950,15 @@ mj_pea_tuple_step_obj(MJPeaStep *st, uint32_t k)
         }
         if (st->tag[a[0]] == MJ_PEA_TAG_OBJ &&
             ins->imm == (int64_t)offsetof(PyVarObject, ob_size)) {
-            st->tag[k] = MJ_PEA_TAG_CONST_SIZE;
+            if (ins->rep == _PyJIT_REP_I64) {
+                st->tag[k] = MJ_PEA_TAG_CONST_I64;
+            }
+            else if (ins->rep == _PyJIT_REP_SIZE) {
+                st->tag[k] = MJ_PEA_TAG_CONST_SIZE;
+            }
+            else {
+                return -1;
+            }
             st->is_const[k] = 1;
             st->cval[k] = (int64_t)ctx->n;
             return 1;
@@ -2001,7 +2030,15 @@ mj_pea_list_step_obj(MJPeaStep *st, uint32_t k)
         }
         if (tag[a[0]] == MJ_PEA_TAG_OBJ &&
             ins->imm == (int64_t)offsetof(PyVarObject, ob_size)) {
-            tag[k] = MJ_PEA_TAG_CONST_SIZE;
+            if (ins->rep == _PyJIT_REP_I64) {
+                tag[k] = MJ_PEA_TAG_CONST_I64;
+            }
+            else if (ins->rep == _PyJIT_REP_SIZE) {
+                tag[k] = MJ_PEA_TAG_CONST_SIZE;
+            }
+            else {
+                return -1;
+            }
             st->is_const[k] = 1;
             cval[k] = (int64_t)st->ctx->n;
             return 1;
@@ -2262,7 +2299,7 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
     if (mj_pea_is_obj_tag(st->tag[a[0]])) return 0;
 
     if (ctx->kind == MJ_PEA_KIND_TUPLE) {
-        if (ins->imm != _PyJIT_CLOSE_NODRAIN) {
+        if ((ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
             uint64_t lmask = (ctx->nfixed >= MJ_DOM_MAX_SLOTS)
                 ? ~0ULL : ((1ULL << ctx->nfixed) - 1ULL);
             st->bs.cslot_mask &= ~lmask;
@@ -2270,7 +2307,7 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
         if (st->retired || st->bs.departed ||
             st->bs.loc_kind == MJ_PEA_LOC_TPL ||
             st->bs.loc_idx >= ctx->nfixed || st->bs.cleared ||
-            ins->imm == _PyJIT_CLOSE_NODRAIN) {
+            (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
             return 1;
         }
         /* Tuple lives in a visible local frame slot across a draining close:
@@ -2300,7 +2337,7 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
         st->cval[k] = (int64_t)nw;
         return 1;
     }
-    if (ins->imm == _PyJIT_CLOSE_NODRAIN || st->bs.departed) return 1;
+    if ((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0 || st->bs.departed) return 1;
     uint32_t nw = 0;
     if (st->bs.cleared || !mj_pea_find_close_next_word(ctx->m, st->b, k, &nw)) {
         return 0;
@@ -2724,7 +2761,7 @@ mj_pea_rebuild_close_defer_or_guard(MJPeaCtx *ctx, MJPeaBlk *rb, MJBlock **pb,
     const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
     _PyJitRef nv = (oa[0] < old_n) ? map[oa[0]] : oa[0];
     _PyJitIns cp = *ins;
-    cp.imm = _PyJIT_CLOSE_NODRAIN;
+    cp.imm |= _PyJIT_CLOSE_NODRAIN;
     if (cp.keeper < old_n) cp.keeper = map[cp.keeper];
     map[k] = _PyJitIR_Emit(nir, &cp, &nv);
     if (!is_guard) return 0;
@@ -2821,7 +2858,8 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             uint8_t cmask = (ctx->kind == MJ_PEA_KIND_INST)
                 ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
             int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);
-            int64_t cimm = (ctx->kind == MJ_PEA_KIND_TUPLE) ? 0 : ins->imm;
+            int64_t cimm = (ctx->kind == MJ_PEA_KIND_TUPLE)
+                ? 0 : (ins->imm & _PyJIT_CLOSE_NODRAIN);
             if (cmask != 0) {
                 mj_pea_emit_retire_closes(nir, ctx->n, cmask, slot_tpl,
                                           cimm, clear_tpl);

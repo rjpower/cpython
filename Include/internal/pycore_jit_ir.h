@@ -570,9 +570,15 @@ typedef uint16_t _PyJitRef;
 #define _PyJIT_REF_RECIPE_BASE 0xFF00u
 #define _PyJIT_REF_VFRAME_BASE 0xFF40u
 
-/* Named own.Close immediate flag: close without draining the finalizer queue
- * (used inside Return.* before a subsequent drain point). */
-#define _PyJIT_CLOSE_NODRAIN 1
+/* Named own.Close immediate flags:
+ *   bit 0: _PyJIT_CLOSE_NODRAIN — close without draining the finalizer queue
+ *          (used inside Return.* before a subsequent drain point).
+ *   bits 1..: optional proven exact-type hint for typed freelist close stubs
+ *             (_PyJIT_CLOSE_TYPE_SHIFT / _PyJIT_CLOSE_TYPE_*). */
+#define _PyJIT_CLOSE_NODRAIN      1
+#define _PyJIT_CLOSE_TYPE_SHIFT   1
+#define _PyJIT_CLOSE_TYPE_TUPLE   1
+#define _PyJIT_CLOSE_TYPE_UNICODE 2
 
 typedef struct {
     uint16_t op;            // _PyJitOpId

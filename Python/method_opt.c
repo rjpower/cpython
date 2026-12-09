@@ -19,12 +19,6 @@
 
 #include "method_jit_internal.h"
 
-/* Typed own.Close immediate hint bits (bit 0 = _PyJIT_CLOSE_NODRAIN,
- * bits 1..3 = exact-type tag mirrored in Python/trace_x64_lower.c). */
-#define MJ_CLOSE_TYPE_SHIFT   1
-#define MJ_CLOSE_TYPE_TUPLE   1
-#define MJ_CLOSE_TYPE_UNICODE 2
-
 /* ---- CFG successor, reachability, threading, and exit deduplication ---- */
 
 void
@@ -2035,7 +2029,7 @@ mj_dom_intersect(const MJDomTree *dt, int32_t b1, int32_t b2)
 
 static int
 mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
-                   uint8_t *scratch)
+                   uint8_t *scratch, int *out_has_be)
 {
     uint32_t nb = dt->nb;
     size_t n1 = (size_t)(nb + 1);
@@ -2043,6 +2037,7 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
     uint32_t *cur = deg + n1;
     memset(deg, 0, n1 * sizeof(uint32_t));
     uint32_t total = 0;
+    int has_be = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!dt->reach[bi]) {
             continue;
@@ -2055,13 +2050,20 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         int32_t succs[MJ_MAX_CASES];
         int ns = 0;
         _PyMethodJit_BlockSuccs(b, succs, &ns);
+        int32_t bi_rpo = !is_cold[bi] ? dt->rpo_idx[bi] : -1;
         for (int i = 0; i < ns; i++) {
-            if (!is_cold[succs[i]]) {
-                deg[succs[i]]++;
+            int32_t s = succs[i];
+            if (!is_cold[s]) {
+                deg[s]++;
                 total++;
+                if (bi_rpo >= 0 && dt->rpo_idx[s] >= 0 &&
+                    dt->rpo_idx[s] <= bi_rpo) {
+                    has_be = 1;
+                }
             }
         }
     }
+    *out_has_be = has_be;
     dt->pred_edges = _PyJitZone_Alloc(&m->zone, (size_t)(total + 1) * sizeof(uint32_t));
     if (dt->pred_edges == NULL) {
         return -1;
@@ -2321,23 +2323,34 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
 }
 
 static void
-mj_dom_compute_idom(MJDomTree *dt)
+mj_dom_compute_idom(MJDomTree *dt, int has_be)
 {
     uint32_t nb = dt->nb;
     memset(dt->idom, 0xFF, (size_t)(nb + 1) * sizeof(int32_t));
     dt->idom[dt->root] = (int32_t)dt->root;
-    for (int iter = 0; iter < 16; iter++) {
+    int max_iters = has_be ? 16 : 1;
+    for (int iter = 0; iter < max_iters; iter++) {
         int changed = 0;
         for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
             uint32_t b = dt->rpo_order[ri];
+            uint32_t p0 = dt->pred_off[b];
+            uint32_t p1 = dt->pred_off[b + 1];
             int32_t new_idom = -1;
-            for (uint32_t pi = dt->pred_off[b]; pi < dt->pred_off[b + 1]; pi++) {
-                uint32_t p = dt->pred_edges[pi];
-                if (dt->idom[p] < 0) {
-                    continue;
+            if (p1 - p0 == 1) {
+                uint32_t p = dt->pred_edges[p0];
+                if (dt->idom[p] >= 0) {
+                    new_idom = (int32_t)p;
                 }
-                new_idom = (new_idom < 0)
-                    ? (int32_t)p : mj_dom_intersect(dt, (int32_t)p, new_idom);
+            }
+            else {
+                for (uint32_t pi = p0; pi < p1; pi++) {
+                    uint32_t p = dt->pred_edges[pi];
+                    if (dt->idom[p] < 0) {
+                        continue;
+                    }
+                    new_idom = (new_idom < 0)
+                        ? (int32_t)p : mj_dom_intersect(dt, (int32_t)p, new_idom);
+                }
             }
             if (new_idom >= 0 && dt->idom[b] != new_idom) {
                 dt->idom[b] = new_idom;
@@ -2348,24 +2361,6 @@ mj_dom_compute_idom(MJDomTree *dt)
             break;
         }
     }
-}
-
-static int
-mj_dom_has_hot_backedge(const MJMethod *m, const MJDomTree *dt)
-{
-    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-        uint32_t bi = dt->rpo_order[ri];
-        int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(&m->blocks[bi], succs, &ns);
-        for (int i = 0; i < ns; i++) {
-            int32_t s = succs[i];
-            if (s >= 0 && dt->rpo_idx[s] >= 0 && dt->rpo_idx[s] <= dt->rpo_idx[bi]) {
-                return 1;
-            }
-        }
-    }
-    return 0;
 }
 
 static int
@@ -2665,14 +2660,16 @@ mj_dom_build(MJMethod *m, MJDomTree *dt, int flags)
         m, dt->reach, is_cold, dt->is_must_ext, dt->is_cold_rejoin,
         dt->is_jw_hdr);
     mj_dom_compute_rpo(m, dt, is_cold, scratch);
-    if (dt->nrpo < 4 || mj_dom_build_preds(m, dt, is_cold, scratch) < 0) {
+    int cfg_has_be = 0;
+    if (dt->nrpo < 4 ||
+        mj_dom_build_preds(m, dt, is_cold, scratch, &cfg_has_be) < 0) {
         return 0;
     }
 
     int want_loops = (flags & MJ_DOM_F_LOOPS) != 0;
     int want_cr = (flags & MJ_DOM_F_COLD_REJOINS) != 0;
     int want_sum = (flags & MJ_DOM_F_SUMMARY) != 0;
-    int has_be = want_loops ? mj_dom_has_hot_backedge(m, dt) : 0;
+    int has_be = want_loops ? cfg_has_be : 0;
     int has_cold_rejoin = 0;
     if (want_cr && any_cold_rejoin) {
         for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
@@ -2684,10 +2681,11 @@ mj_dom_build(MJMethod *m, MJDomTree *dt, int flags)
         }
     }
     if ((flags & MJ_DOM_F_IDOM) || has_be || has_cold_rejoin) {
-        mj_dom_compute_idom(dt);
+        mj_dom_compute_idom(dt, cfg_has_be);
     }
     else {
-        dt->idom[dt->root] = -1;
+        dt->idom[dt->root] = cfg_has_be ? -2 : -1;
+        return 1;
     }
     int need_sum = want_sum && (has_be || has_cold_rejoin);
     if (need_sum || has_be) {
@@ -3457,7 +3455,7 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
                        vtp == (const void *)&PyRangeIter_Type));
     if (leaf_nofin) {
         int64_t want_imm = (vtp == (const void *)&PyUnicode_Type)
-            ? (_PyJIT_CLOSE_NODRAIN | (MJ_CLOSE_TYPE_UNICODE << MJ_CLOSE_TYPE_SHIFT))
+            ? (_PyJIT_CLOSE_NODRAIN | (_PyJIT_CLOSE_TYPE_UNICODE << _PyJIT_CLOSE_TYPE_SHIFT))
             : _PyJIT_CLOSE_NODRAIN;
         if (rewrite && ins->imm != want_imm) {
             ir->ins[k].imm = want_imm;
@@ -3470,7 +3468,7 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
     }
     if (vtp == (const void *)&PyTuple_Type) {
         int64_t want_imm = (ins->imm & _PyJIT_CLOSE_NODRAIN) |
-                           (MJ_CLOSE_TYPE_TUPLE << MJ_CLOSE_TYPE_SHIFT);
+                           (_PyJIT_CLOSE_TYPE_TUPLE << _PyJIT_CLOSE_TYPE_SHIFT);
         if (rewrite && ins->imm != want_imm) {
             ir->ins[k].imm = want_imm;
             *changed = 1;
@@ -3600,18 +3598,13 @@ mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
         }
         return;
     }
-    if ((ins->nargs == 2 &&
-         ((_PyJitOp_IsFieldOp(ins->op) &&
-           _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Object_type) &&
-           ins->field == _PyJIT_FIELD_Object_type) ||
-          (ins->op == _PyJIT_OP_mem_Store64 &&
-           ins->imm == (int64_t)offsetof(PyObject, ob_type))))) {
+    if (ins->op == _PyJIT_OP_obj_InitField &&
+        ins->field == _PyJIT_FIELD_Object_type && ins->nargs == 2) {
         const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
         if (a[0] < k && a[1] < k && ir->ins[a[1]].op == _PyJIT_OP_trace_Const &&
             ir->ins[a[1]].imm != 0) {
             st->rtp[a[0]] = (const void *)(uintptr_t)ir->ins[a[1]].imm;
         }
-        return;
     }
     if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
         mj_dom_step_own_close(st, k, local_mask, rewrite, changed, used_in);
@@ -5619,7 +5612,7 @@ mj_elide_dom_region_temps(MJMethod *m, int nfixed, MJDomTree *reuse_dt)
     MJDomTree *dt = reuse_dt;
     if (dt != NULL) {
         if (dt->idom[dt->root] < 0) {
-            mj_dom_compute_idom(dt);
+            mj_dom_compute_idom(dt, dt->idom[dt->root] == -2);
         }
     }
     else {
@@ -6560,7 +6553,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
     int pea_changed = 0;
     if (has_pea_cand) {
         if (dt_valid && shared_dt.idom[shared_dt.root] < 0) {
-            mj_dom_compute_idom(&shared_dt);
+            mj_dom_compute_idom(&shared_dt, shared_dt.idom[shared_dt.root] == -2);
         }
         pea_changed = _PyMethodJit_SinkNonEscapingTuples(
             m, dt_valid ? &shared_dt : NULL);

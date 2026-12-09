@@ -936,7 +936,7 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
             return 0;
         }
         const _PyCompiledTrace *ct_root = (const _PyCompiledTrace *)root;
-        if (root->nsides >= 1 && ct_root->seen_iters == 0 &&
+        if (root->nsides >= 2 && ct_root->seen_iters == 0 &&
             ct_root->window_exits >= 64u &&
             iters < (uint64_t)ct_root->window_exits * 2u) {
             info->side_state = _PyTRACE_SIDE_INELIGIBLE;
@@ -1164,7 +1164,7 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         root->seen_iters == 0 && root->iterations != NULL)
     {
         uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
-        if ((root->base.nsides >= 1 &&
+        if ((root->base.nsides >= 2 &&
              early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_ITERS *
                            _PyTRACE_EARLY_THRASH_WINDOW) ||
             (!root->base.has_inlined &&

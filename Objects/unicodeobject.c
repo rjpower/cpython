@@ -1402,52 +1402,9 @@ unicode_init_object(PyObject *op)
     _Py_NewReferenceKnownGC(op, false);
 }
 
-PyObject *
-PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
+static Py_NO_INLINE PyObject *
+unicode_new_slow(Py_ssize_t size, Py_UCS4 maxchar)
 {
-    /* Optimization for empty strings */
-    if (size == 0) {
-        return _PyUnicode_GetEmpty();
-    }
-
-#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
-    if (maxchar < 128 && (size_t)(size - 1) < 31) {
-        struct _Py_freelists *freelists = _Py_freelists_GET();
-        struct _Py_freelist *fl;
-        size_t alloc_size;
-        uint16_t fl_tag;
-        if (size <= 15) {
-            fl = &freelists->ascii_48;
-            alloc_size = 48;
-            fl_tag = _Py_UNICODE_FL_48;
-        }
-        else {
-            fl = &freelists->ascii_64;
-            alloc_size = 64;
-            fl_tag = _Py_UNICODE_FL_64;
-        }
-        PyObject *short_obj = (PyObject *)_PyFreeList_PopMem(fl);
-        if (Py_UNLIKELY(short_obj == NULL)) {
-            short_obj = (PyObject *)PyObject_Malloc(alloc_size);
-            if (Py_UNLIKELY(short_obj == NULL)) {
-                return PyErr_NoMemory();
-            }
-        }
-        unicode_init_object(short_obj);
-        assert(short_obj->ob_flags == 0);
-        short_obj->ob_flags = (uint16_t)(
-            _PyUnicode_STATE_PACK(0, PyUnicode_1BYTE_KIND, 1, 1) | fl_tag);
-        _PyUnicode_LENGTH(short_obj) = size;
-        _PyUnicode_HASH(short_obj) = -1;
-        ((char *)(((PyASCIIObject *)short_obj) + 1))[size] = 0;
-#ifdef Py_DEBUG
-        unicode_fill_invalid(short_obj, 0);
-#endif
-        assert(_PyUnicode_CheckConsistency(short_obj, 0));
-        return short_obj;
-    }
-#endif
-
     PyObject *obj;
     PyCompactUnicodeObject *unicode;
     void *data;
@@ -1456,15 +1413,48 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
     Py_ssize_t char_size;
     Py_ssize_t struct_size;
 
+    /* Fast compact-ASCII path for strings longer than the short freelists. */
+    if (!Py_UNLIKELY(maxchar >= 128)) {
+        if (Py_UNLIKELY(size < 0)) {
+            PyErr_SetString(PyExc_SystemError,
+                            "Negative size passed to PyUnicode_New");
+            return NULL;
+        }
+        if (Py_UNLIKELY(size > (PY_SSIZE_T_MAX - (Py_ssize_t)sizeof(PyASCIIObject) - 1))) {
+            return PyErr_NoMemory();
+        }
+        obj = (PyObject *)PyObject_Malloc(sizeof(PyASCIIObject) + (size_t)size + 1);
+        if (Py_UNLIKELY(obj == NULL)) {
+            return PyErr_NoMemory();
+        }
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4 && !defined(Py_TRACE_REFS)
+        _PyHonesty_CHECK(_PyHonesty_ALLOC, "the object allocator");
+#ifdef Py_REF_DEBUG
+        _Py_IncRefTotal(_PyThreadState_GET());
+#endif
+        Py_SET_TYPE(obj, &PyUnicode_Type);
+        obj->ob_refcnt_full = (int64_t)1 |
+            ((int64_t)_PyUnicode_STATE_PACK(0, PyUnicode_1BYTE_KIND, 1, 1) << 48);
+        if (Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
+            _Py_NewReference_ReftracerSlow(obj);
+        }
+#else
+        unicode_init_object(obj);
+        unicode_init_state(obj, PyUnicode_1BYTE_KIND, 1, 1);
+#endif
+        _PyUnicode_LENGTH(obj) = size;
+        _PyUnicode_HASH(obj) = -1;
+        ((char *)(((PyASCIIObject *)obj) + 1))[size] = 0;
+#ifdef Py_DEBUG
+        unicode_fill_invalid(obj, 0);
+#endif
+        assert(_PyUnicode_CheckConsistency(obj, 0));
+        return obj;
+    }
+
     is_ascii = 0;
     struct_size = sizeof(PyCompactUnicodeObject);
-    if (maxchar < 128) {
-        kind = PyUnicode_1BYTE_KIND;
-        char_size = 1;
-        is_ascii = 1;
-        struct_size = sizeof(PyASCIIObject);
-    }
-    else if (maxchar < 256) {
+    if (maxchar < 256) {
         kind = PyUnicode_1BYTE_KIND;
         char_size = 1;
     }
@@ -1502,17 +1492,11 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
     unicode_init_object(obj);
 
     unicode = (PyCompactUnicodeObject *)obj;
-    if (is_ascii)
-        data = ((PyASCIIObject*)obj) + 1;
-    else
-        data = unicode + 1;
+    data = unicode + 1;
     _PyUnicode_LENGTH(unicode) = size;
     _PyUnicode_HASH(unicode) = -1;
     unicode_init_state(obj, kind, 1, is_ascii);
-    if (is_ascii) {
-        ((char*)data)[size] = 0;
-    }
-    else if (kind == PyUnicode_1BYTE_KIND) {
+    if (kind == PyUnicode_1BYTE_KIND) {
         ((char*)data)[size] = 0;
         unicode->utf8 = NULL;
         unicode->utf8_length = 0;
@@ -1530,6 +1514,64 @@ PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
 #endif
     assert(_PyUnicode_CheckConsistency((PyObject*)unicode, 0));
     return obj;
+}
+
+PyObject *
+PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
+{
+    /* Optimization for empty strings */
+    if (size == 0) {
+        return _PyUnicode_GetEmpty();
+    }
+
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
+    if (!Py_UNLIKELY(maxchar >= 128 || (size_t)(size - 1) >= 31)) {
+        struct _Py_freelists *freelists = _Py_freelists_GET();
+        struct _Py_freelist *fl = &freelists->ascii_48;
+        size_t alloc_size = 48;
+        uint16_t fl_tag = _Py_UNICODE_FL_48;
+        if (size > 15) {
+            fl = &freelists->ascii_64;
+            alloc_size = 64;
+            fl_tag = _Py_UNICODE_FL_64;
+        }
+        PyObject *short_obj = (PyObject *)_PyFreeList_PopMem(fl);
+        if (Py_UNLIKELY(short_obj == NULL)) {
+            short_obj = (PyObject *)PyObject_Malloc(alloc_size);
+            if (Py_UNLIKELY(short_obj == NULL)) {
+                return PyErr_NoMemory();
+            }
+        }
+#if SIZEOF_VOID_P > 4 && !defined(Py_TRACE_REFS)
+        _PyHonesty_CHECK(_PyHonesty_ALLOC, "the object allocator");
+#ifdef Py_REF_DEBUG
+        _Py_IncRefTotal(_PyThreadState_GET());
+#endif
+        Py_SET_TYPE(short_obj, &PyUnicode_Type);
+        uint16_t flags = (uint16_t)(
+            _PyUnicode_STATE_PACK(0, PyUnicode_1BYTE_KIND, 1, 1) | fl_tag);
+        short_obj->ob_refcnt_full = (int64_t)1 | ((int64_t)flags << 48);
+        if (Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
+            _Py_NewReference_ReftracerSlow(short_obj);
+        }
+#else
+        unicode_init_object(short_obj);
+        assert(short_obj->ob_flags == 0);
+        short_obj->ob_flags = (uint16_t)(
+            _PyUnicode_STATE_PACK(0, PyUnicode_1BYTE_KIND, 1, 1) | fl_tag);
+#endif
+        _PyUnicode_LENGTH(short_obj) = size;
+        _PyUnicode_HASH(short_obj) = -1;
+        ((char *)(((PyASCIIObject *)short_obj) + 1))[size] = 0;
+#ifdef Py_DEBUG
+        unicode_fill_invalid(short_obj, 0);
+#endif
+        assert(_PyUnicode_CheckConsistency(short_obj, 0));
+        return short_obj;
+    }
+#endif
+
+    return unicode_new_slow(size, maxchar);
 }
 
 static int
@@ -1801,6 +1843,28 @@ find_maxchar_surrogates(const wchar_t *begin, const wchar_t *end,
 static void
 unicode_dealloc(PyObject *unicode)
 {
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
+    /* Fast path: non-interned exact short compact-ASCII strings with a
+     * freelist tag are never statically allocated, never have external UTF-8
+     * or non-compact buffers, and go straight back to the short freelist. */
+    uint16_t fast_flags = unicode->ob_flags;
+    if (!Py_UNLIKELY((fast_flags & _Py_UNICODE_FL_MASK) == 0 ||
+                     (fast_flags & _PyUnicode_STATE_INTERNED_MASK) != 0 ||
+                     !PyUnicode_CheckExact(unicode)))
+    {
+        assert(!unicode_is_statically_allocated(unicode));
+        assert(PyUnicode_CHECK_INTERNED(unicode) == SSTATE_NOT_INTERNED);
+        assert(PyUnicode_IS_COMPACT_ASCII(unicode));
+        assert(!_PyUnicode_HAS_UTF8_MEMORY(unicode));
+        assert(Py_TYPE(unicode)->tp_free == PyObject_Free);
+        struct _Py_freelists *freelists = _Py_freelists_GET();
+        struct _Py_freelist *fl = (fast_flags & _Py_UNICODE_FL_48)
+            ? &freelists->ascii_48
+            : &freelists->ascii_64;
+        _PyFreeList_Free(fl, unicode, Py_ascii_short_MAXFREELIST, PyObject_Free);
+        return;
+    }
+#endif
 #ifdef Py_DEBUG
     if (!unicode_is_finalizing() && unicode_is_singleton(unicode)) {
         _Py_FatalRefcountError("deallocating an Unicode singleton");
@@ -11784,6 +11848,66 @@ static PyObject *
 replace(PyObject *self, PyObject *str1,
         PyObject *str2, Py_ssize_t maxcount)
 {
+    Py_ssize_t slen = PyUnicode_GET_LENGTH(self);
+    Py_ssize_t len1 = PyUnicode_GET_LENGTH(str1);
+    Py_ssize_t len2 = PyUnicode_GET_LENGTH(str2);
+
+    /* Single-pass compact-ASCII 1-char -> 1-char fast path: memchr scan gives
+     * zero-alloc Py_NewRef on no-match, and single-pass chunked copy+sub on
+     * match instead of scanning, copying the full string, then rescanning. */
+    if (len1 == 1 && len2 == 1 &&
+        PyUnicode_IS_COMPACT_ASCII(self) &&
+        PyUnicode_IS_COMPACT_ASCII(str1) &&
+        PyUnicode_IS_COMPACT_ASCII(str2))
+    {
+        if (slen == 0 || maxcount == 0) {
+            return unicode_result_unchanged(self);
+        }
+        uint8_t c1 = ((const uint8_t *)(((const PyASCIIObject *)str1) + 1))[0];
+        uint8_t c2 = ((const uint8_t *)(((const PyASCIIObject *)str2) + 1))[0];
+        if (c1 == c2) {
+            return unicode_result_unchanged(self);
+        }
+        const uint8_t *src = (const uint8_t *)(((const PyASCIIObject *)self) + 1);
+        const uint8_t *first = (const uint8_t *)memchr(src, c1, (size_t)slen);
+        if (first == NULL) {
+            return unicode_result_unchanged(self);
+        }
+        PyObject *res = PyUnicode_New(slen, 127);
+        if (res == NULL) {
+            return NULL;
+        }
+        uint8_t *dst = (uint8_t *)(((PyASCIIObject *)res) + 1);
+        Py_ssize_t pos = first - src;
+        if (pos > 0) {
+            memcpy(dst, src, (size_t)pos);
+        }
+        dst[pos] = c2;
+        pos++;
+        Py_ssize_t rem = (maxcount < 0) ? PY_SSIZE_T_MAX : (maxcount - 1);
+        while (pos < slen && rem > 0) {
+            const uint8_t *next = (const uint8_t *)memchr(
+                src + pos, c1, (size_t)(slen - pos));
+            if (next == NULL) {
+                memcpy(dst + pos, src + pos, (size_t)(slen - pos));
+                pos = slen;
+                break;
+            }
+            Py_ssize_t chunk = next - (src + pos);
+            if (chunk > 0) {
+                memcpy(dst + pos, src + pos, (size_t)chunk);
+            }
+            dst[pos + chunk] = c2;
+            pos += chunk + 1;
+            rem--;
+        }
+        if (pos < slen) {
+            memcpy(dst + pos, src + pos, (size_t)(slen - pos));
+        }
+        assert(_PyUnicode_CheckConsistency(res, 1));
+        return res;
+    }
+
     PyObject *u;
     const char *sbuf = PyUnicode_DATA(self);
     const void *buf1 = PyUnicode_DATA(str1);
@@ -11792,9 +11916,6 @@ replace(PyObject *self, PyObject *str1,
     int skind = PyUnicode_KIND(self);
     int kind1 = PyUnicode_KIND(str1);
     int kind2 = PyUnicode_KIND(str2);
-    Py_ssize_t slen = PyUnicode_GET_LENGTH(self);
-    Py_ssize_t len1 = PyUnicode_GET_LENGTH(str1);
-    Py_ssize_t len2 = PyUnicode_GET_LENGTH(str2);
     int mayshrink;
     Py_UCS4 maxchar, maxchar_str1, maxchar_str2;
 

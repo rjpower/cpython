@@ -3354,6 +3354,7 @@ tstate_mimalloc_bind(PyThreadState *tstate)
     mts->heaps[_Py_MIMALLOC_HEAP_OBJECT].page_use_qsbr = true;
     mts->heaps[_Py_MIMALLOC_HEAP_GC].page_use_qsbr = true;
     mts->heaps[_Py_MIMALLOC_HEAP_GC_PRE].page_use_qsbr = true;
+    mts->heaps[_Py_MIMALLOC_HEAP_GC_PRE8].page_use_qsbr = true;
 #endif
 
     // By default, object allocations use _Py_MIMALLOC_HEAP_OBJECT.
@@ -3382,6 +3383,12 @@ _PyThreadState_ClearMimallocHeaps(PyThreadState *tstate)
     }
 
     _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+#ifndef Py_GIL_DISABLED
+    if (tstate == current_fast_get()) {
+        _Py_tss_object_heap = NULL;
+        _Py_tss_mi_heaps = NULL;
+    }
+#endif
     for (Py_ssize_t i = 0; i < _Py_MIMALLOC_HEAP_COUNT; i++) {
         // Abandon all segments in use by this thread. This pushes them to
         // a shared pool to later be reclaimed by other threads. It's important

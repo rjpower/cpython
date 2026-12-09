@@ -231,6 +231,7 @@ PyObject **
 _PyWeakref_GetManagedListPtr(PyObject *op)
 {
     static PyObject *null_weakref_head = NULL;
+    assert(null_weakref_head == NULL);
     assert(Py_TYPE(op)->tp_flags & Py_TPFLAGS_MANAGED_WEAKREF);
     if (!Py_UNLIKELY(op->ob_flags & _Py_OBJ_HAS_WEAKREFS)) {
         return &null_weakref_head;

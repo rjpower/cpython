@@ -886,6 +886,20 @@ init_keys_object(PyDictKeysObject* dk, uint8_t log2_size, int log2_bytes, int ki
     dk->dk_nentries = 0;
     dk->dk_usable = usable;
     dk->dk_version = 0;
+    if (log2_size == PyDict_LOG_MINSIZE) {
+        static_assert(PyDict_MINSIZE == 8,
+                      "min-size dict fast init assumes 8-byte dk_indices");
+        uint64_t empty_indices = UINT64_MAX;
+        memcpy(&dk->dk_indices[0], &empty_indices, sizeof(empty_indices));
+        if (kind == DICT_KEYS_GENERAL) {
+            memset(DK_ENTRIES(dk), 0, (size_t)usable * sizeof(PyDictKeyEntry));
+        }
+        else {
+            memset(DK_UNICODE_ENTRIES(dk), 0,
+                   (size_t)usable * sizeof(PyDictUnicodeEntry));
+        }
+        return;
+    }
     memset(&dk->dk_indices[0], 0xff, ((size_t)1 << log2_bytes));
     if (kind == DICT_KEYS_GENERAL) {
         PyDictKeyEntry *entries = DK_ENTRIES(dk);
@@ -1209,7 +1223,7 @@ compare_unicode_generic(PyDictObject *mp, PyDictKeysObject *dk,
     if (unicode_get_hash(ep->me_key) == hash) {
         PyObject *startkey = ep->me_key;
         Py_INCREF(startkey);
-        int cmp = _PyValue_RichCompareBool(PyValue_FromObjectBorrow(startkey), key, Py_EQ);
+        int cmp = _PyValue_RichCompareBool(_PyValue_PointerBorrow(startkey), key, Py_EQ);
         Py_DECREF(startkey);
         if (cmp < 0) {
             return DKIX_ERROR;
@@ -2263,6 +2277,21 @@ insertdict_unicode_key(PyDictObject *mp, PyValue key, Py_hash_t hash,
     PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
     const size_t mask = DK_MASK(keys);
     size_t i = (size_t)hash & mask;
+    /* Probe-0 fast path: empty slot insert or exact pointer-match update. */
+    Py_ssize_t ix0 = dictkeys_get_index(keys, i);
+    if (ix0 == DKIX_EMPTY) {
+        if (Py_UNLIKELY(keys->dk_usable <= 0)) {
+            return insertdict_unicode_key_grow(mp, hash, key, value);
+        }
+        insert_combined_dict(mp, hash, (Py_ssize_t)i, key, value);
+        return 1;
+    }
+    if (ix0 >= 0 && entries[ix0].me_key == key_object) {
+        replace_value(mp, PyValue_Borrow(key), ix0,
+                      PyValue_Borrow(entries[ix0].me_value), value);
+        PyValue_CLOSE(key);
+        return 1;
+    }
     Py_ssize_t free_slot = -1;
     for (size_t perturb = hash;;) {
         Py_ssize_t ix = dictkeys_get_index(keys, i);
@@ -2596,7 +2625,7 @@ dictresize(PyDictObject *mp, uint8_t log2_newsize, int unicode)
             for (Py_ssize_t i = 0; i < numentries; i++) {
                 int index = order[i];
                 PyObject *key = oldentries[index].me_key;
-                entries[i].me_key = PyValue_DUP(PyValue_FromObjectBorrow(key));
+                entries[i].me_key = PyValue_DUP(_PyValue_PointerBorrow(key));
                 entries[i].me_hash = unicode_get_hash(key);
                 entries[i].me_value = oldvalues->values[index];
                 oldvalues->values[index] = PyValue_NULL;
@@ -3452,7 +3481,7 @@ static PyValueBorrow
 dict_entry_key(PyDictObject *mp, Py_ssize_t ix)
 {
     if (DK_IS_UNICODE(mp->ma_keys)) {
-        return PyValue_FromObjectBorrow(DK_UNICODE_ENTRIES(mp->ma_keys)[ix].me_key);
+        return _PyValue_PointerBorrow(DK_UNICODE_ENTRIES(mp->ma_keys)[ix].me_key);
     }
     return PyValue_Borrow(DK_ENTRIES(mp->ma_keys)[ix].me_key);
 }
@@ -6612,7 +6641,9 @@ dictiter_capture(PyDictObject *d, dictiterobject *di, int reverse,
             goto exhausted;
         }
         int index = get_index_from_order(d, i);
-        key = PyValue_FromObjectBorrow(DK_UNICODE_ENTRIES(d->ma_keys)[index].me_key);
+        if (out_key != NULL) {
+            key = _PyValue_PointerBorrow(DK_UNICODE_ENTRIES(d->ma_keys)[index].me_key);
+        }
         value = PyValue_Borrow(d->ma_values->values[index]);
         assert(!PyValue_IsNull(value));
     }
@@ -6623,7 +6654,9 @@ dictiter_capture(PyDictObject *d, dictiterobject *di, int reverse,
                 PyDictUnicodeEntry *entry = &DK_UNICODE_ENTRIES(d->ma_keys)[i];
                 value = PyValue_Borrow(entry->me_value);
                 if (!PyValue_IsNull(value)) {
-                    key = PyValue_FromObjectBorrow(entry->me_key);
+                    if (out_key != NULL) {
+                        key = _PyValue_PointerBorrow(entry->me_key);
+                    }
                     break;
                 }
             }

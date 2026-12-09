@@ -2131,10 +2131,11 @@ _Py_NO_STACK_PROTECTOR _PyStatusValue
         method_descriptor = true;
     }
     else {
-        has_get = descr != NULL && Py_TYPE(descr)->tp_descr_get != NULL;
-        method_descriptor = descr != NULL &&
-            _PyType_HasFeature(Py_TYPE(descr), Py_TPFLAGS_METHOD_DESCRIPTOR);
-        if (has_get && PyDescr_IsData(descr)) {
+        PyTypeObject *descr_tp = descr != NULL ? Py_TYPE(descr) : NULL;
+        has_get = descr_tp != NULL && descr_tp->tp_descr_get != NULL;
+        method_descriptor = descr_tp != NULL &&
+            _PyType_HasFeature(descr_tp, Py_TPFLAGS_METHOD_DESCRIPTOR);
+        if (has_get && descr_tp->tp_descr_set != NULL) {
             if (!descr_get_leaves_descr_unused(descr)) {
                 pin_class_attr(descr_value, &owner, tp, &pinned);
             }
@@ -2333,9 +2334,10 @@ generic_getattr_value_slow(PyValueBorrow v, PyObject *name, PyObject *dict,
         has_get = 1;
     }
     else if (descr != NULL) {
+        PyTypeObject *descr_tp = Py_TYPE(descr);
         has_get = (descr_kind == _Py_TYPECACHE_DESCR_DATA) ||
-                  (Py_TYPE(descr)->tp_descr_get != NULL);
-        if (has_get && (descr_kind == _Py_TYPECACHE_DESCR_DATA || PyDescr_IsData(descr))) {
+                  (descr_tp->tp_descr_get != NULL);
+        if (has_get && (descr_kind == _Py_TYPECACHE_DESCR_DATA || descr_tp->tp_descr_set != NULL)) {
             // gh-157840: We special-case member descriptors here to avoid
             // allocating an extra AttributeError
             if (suppress && obj != NULL && Py_IS_TYPE(descr, &PyMemberDescr_Type)

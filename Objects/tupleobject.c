@@ -420,7 +420,27 @@ tuple_dealloc(PyObject *self)
 
     _PyObject_GC_UnTrackIfTracked(op);
 
-    Py_ssize_t i = Py_SIZE(op);
+    Py_ssize_t n = Py_SIZE(op);
+    if (!Py_UNLIKELY(!Py_IS_TYPE(op, &PyTuple_Type))) {
+        if (n == 2) {
+            PyValue v1 = op->ob_item[1];
+            PyValue v0 = op->ob_item[0];
+            PyValue_XCLOSE(v1);
+            PyValue_XCLOSE(v0);
+            goto push_exact_fl;
+        }
+        if (n == 3) {
+            PyValue v2 = op->ob_item[2];
+            PyValue v1 = op->ob_item[1];
+            PyValue v0 = op->ob_item[0];
+            PyValue_XCLOSE(v2);
+            PyValue_XCLOSE(v1);
+            PyValue_XCLOSE(v0);
+            goto push_exact_fl;
+        }
+    }
+
+    Py_ssize_t i = n;
     while (--i >= 0) {
         /* Finalizers and weakref callbacks are deferred by the finalizer
          * queue, so closing elements cannot re-enter Python to read op. */
@@ -429,6 +449,12 @@ tuple_dealloc(PyObject *self)
     // This will abort on the empty singleton (if there is one).
     if (!maybe_freelist_push(op)) {
         Py_TYPE(op)->tp_free((PyObject *)op);
+    }
+    return;
+
+push_exact_fl:
+    if (!_Py_FREELIST_PUSH(tuples[n - 1], op, Py_tuple_MAXFREELIST)) {
+        PyTuple_Type.tp_free((PyObject *)op);
     }
 }
 

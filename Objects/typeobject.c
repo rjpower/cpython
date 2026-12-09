@@ -1468,6 +1468,9 @@ type_modified_recursive(PyTypeObject *type)
 void
 _PyType_Modified_Unlocked(PyTypeObject *type)
 {
+    if (type == &PyType_Type || type == &PyBaseObject_Type) {
+        _PyInterpreterState_GET()->types.pytype_data_descr_bloom0 = 0;
+    }
     _PyTypeMutation scope = {0};
     if (_PyTypeMutation_Begin(&scope, type) == 0) {
         type_modified_recursive(type);
@@ -3143,6 +3146,11 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
 #ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
         /* MANAGED_DICT_OFFSET is always -(Py_ssize_t)sizeof(PyObject *). */
         ((PyObject **)obj)[-1] = NULL;
+#ifdef Py_DEBUG
+        if (presize > sizeof(PyObject *)) {
+            ((PyObject **)alloc)[0] = NULL;
+        }
+#endif
 #else
         ((PyObject **)alloc)[0] = NULL;
         ((PyObject **)alloc)[1] = NULL;
@@ -3295,6 +3303,12 @@ subtype_traverse(PyObject *self, visitproc visit, void *arg)
     if (basetraverse)
         return basetraverse(self, visit, arg);
     return 0;
+}
+
+traverseproc
+_PyType_GetSubtypeTraverse(void)
+{
+    return subtype_traverse;
 }
 
 static void

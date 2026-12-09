@@ -19,6 +19,7 @@
 #include "pycore_value_ops.h"      // _Py_TryIncrefCompareValue()
 #include "pycore_tuple.h"         // _PyTuple_FromArraySteal()
 #include "pycore_typeobject.h"    // _Py_TYPE_VERSION_LIST
+#include "pycore_unicodeobject.h" // _PyUnicode_Equal()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_call.h"    // _PyValue_CallOneArg()
 #include "pycore_value_slots.h"   // _PyValue_THUNK_EXIT()
@@ -3261,8 +3262,51 @@ list_remove_impl(PyListObject *self, PyValueBorrow value)
 /*[clinic end generated code: output=a6ee0bc32a5f0802 input=26c813dbb95aa93b]*/
 {
     PyValueBorrow query = value;
+    int query_is_inline_int = PyValue_IsInlineInt(query);
+    PyObject *query_str = NULL;
+    Py_ssize_t query_len = 0;
+    Py_hash_t query_hash = -1;
+    if (!query_is_inline_int && PyValue_IsObject(query)) {
+        PyObject *qobj = PyValue_AsKnownObjectBorrow(query);
+        if (PyUnicode_CheckExact(qobj)) {
+            query_str = qobj;
+            query_len = PyUnicode_GET_LENGTH(qobj);
+            query_hash = PyUnstable_Unicode_GET_CACHED_HASH(qobj);
+        }
+    }
     for (Py_ssize_t i = 0; i < Py_SIZE(self); i++) {
-        PyValue item = PyValue_DUP(self->ob_item[i]);
+        PyValue raw = self->ob_item[i];
+        /* Identity implies equality in list.remove (matches CPython's
+         * PyObject_RichCompareBool pointer shortcut) with zero RC traffic. */
+        if (_PyValue_IsSameWord(raw, query)) {
+            if (list_ass_slice_lock_held(self, i, i + 1, NULL) == 0) {
+                return PyValue_None;
+            }
+            return PyValue_NULL;
+        }
+        /* Two distinct inline ints are never equal and cannot run __eq__. */
+        if (query_is_inline_int && PyValue_IsInlineInt(raw)) {
+            continue;
+        }
+        /* Two exact str objects compare in pure C without RC traffic. */
+        if (query_str != NULL && PyValue_IsObject(raw)) {
+            PyObject *iobj = PyValue_AsKnownObjectBorrow(raw);
+            if (PyUnicode_CheckExact(iobj)) {
+                if (PyUnicode_GET_LENGTH(iobj) == query_len) {
+                    Py_hash_t ih = PyUnstable_Unicode_GET_CACHED_HASH(iobj);
+                    if ((query_hash == -1 || ih == -1 || ih == query_hash) &&
+                        _PyUnicode_Equal(iobj, query_str))
+                    {
+                        if (list_ass_slice_lock_held(self, i, i + 1, NULL) == 0) {
+                            return PyValue_None;
+                        }
+                        return PyValue_NULL;
+                    }
+                }
+                continue;
+            }
+        }
+        PyValue item = PyValue_DUP(raw);
         int cmp = _PyValue_RichCompareBool(item, query, Py_EQ);
         PyValue_CLOSE(item);
         if (cmp > 0) {

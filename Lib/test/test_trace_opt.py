@@ -1656,6 +1656,97 @@ class LoopReentryTests(unittest.TestCase):
                 self.assertEqual(self.run_reentry(src, mode=mode), expected)
 
 
+@unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class InlineStringOpsTests(unittest.TestCase):
+    """Inline trace lowerings for obj.UnicodeAsciiChar and obj.EqualStrings."""
+
+    def _run_modes(self, src):
+        base = script_helper.assert_python_ok(
+            "-c", textwrap.dedent(src),
+            PYTHON_JIT="on", PYTHON_TRACE="off", __isolated=False,
+        ).out.decode().strip()
+        for mode in ("on", "always", "exits"):
+            with self.subTest(mode=mode):
+                got = script_helper.assert_python_ok(
+                    "-c", textwrap.dedent(src),
+                    PYTHON_JIT="on", PYTHON_TRACE=mode, __isolated=False,
+                ).out.decode().strip()
+                self.assertEqual(got, base)
+
+    def test_unicode_ascii_char_all_kinds(self):
+        src = """
+            def scan(s):
+                hits = 0
+                non_ascii = 0
+                n = len(s)
+                i = 0
+                while i < n:
+                    ch = s[i]
+                    if ch == "a" or ch == "\\n":
+                        hits += 1
+                    elif ord(ch) >= 128:
+                        non_ascii += 1
+                    i += 1
+                return hits, non_ascii
+
+            samples = [
+                "ab\\ncd" * 40,                   # compact ASCII
+                ("ab\\n\\xe9\\xff" * 40),          # compact Latin-1
+                ("ab\\n\\u03b1\\u2603" * 40),      # compact UCS-2
+                ("ab\\n\\U0001f600z" * 40),       # compact UCS-4
+            ]
+            out = [scan(s) for s in samples]
+            # Warm on ASCII then mix all kinds through the same loop.
+            for _ in range(4):
+                out.extend(scan(s) for s in samples)
+            print(out)
+        """
+        self._run_modes(src)
+
+    def test_equal_strings_inline_lengths_and_kinds(self):
+        src = """
+            def compare_all(pairs):
+                eq_cnt = 0
+                ne_cnt = 0
+                for a, b in pairs:
+                    if a == b:
+                        eq_cnt += 1
+                    if a != b:
+                        ne_cnt += 1
+                return eq_cnt, ne_cnt
+
+            # Construct non-identical string objects across all length buckets
+            # (0, 1, 2..7, 8, >8) and kinds (ASCII, Latin-1, UCS-2, UCS-4),
+            # including pre-hashed and unhashed strings.
+            def fresh(s):
+                return "".join(list(s))
+
+            p = [
+                ("", fresh("")),
+                ("x", fresh("x")),
+                ("x", "y"),
+                ("true", fresh("true")),
+                ("true", "trux"),
+                ("abcdefgh", fresh("abcdefgh")),
+                ("abcdefgh", "abcdefgx"),
+                ("0123456789abcdef", fresh("0123456789abcdef")),
+                ("0123456789abcdef", "0123456789abcdez"),
+                ("0123456789abcdef", "01234567X9abcdef"),
+                ("caf\\xe9", fresh("caf\\xe9")),
+                ("caf\\xe9", "caf\\xe8"),
+                ("hi\\u2603!", fresh("hi\\u2603!")),
+                ("hi\\U0001f600!", fresh("hi\\U0001f600!")),
+                ("hi\\U0001f600!", "hi\\U0001f601!"),
+            ]
+            # Populate cached hashes on half the pairs.
+            for a, b in p[::2]:
+                hash(a); hash(b)
+            pairs = p * 25
+            print(compare_all(pairs))
+        """
+        self._run_modes(src)
+
+
 if __name__ == "__main__":
     unittest.main()
 

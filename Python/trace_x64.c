@@ -515,7 +515,8 @@ _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
         x64_mov_rr(&c->a, R10, R11);
         x64_shr_imm(&c->a, R10, 48);
         x64_jcc(&c->a, CC_NE, fail_label);
-        if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL)) {
+        if (own == _PyJIT_OWN_UNCOUNTED ||
+            (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL))) {
             x64_test_imm32(&c->a, R11, 1);
             x64_jcc(&c->a, CC_E, fail_label);
         }

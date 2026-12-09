@@ -508,12 +508,18 @@ verify_before_compile(const _PyJitIR *ir, char *msg, size_t size)
     return 0;
 }
 
+extern int _PyTraceTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k,
+                                       const _PyJitIns *ins);
+
 void
 _PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k)
 {
     const _PyJitIns *ins = &c->ir->ins[k];
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     if (info->lowering == _PyJIT_LOWER_CALL) {
+        if (_PyTraceTarget_TryLowerCall(c, k, ins)) {
+            return;
+        }
         lower_call(c, k, ins);
         return;
     }
@@ -1412,9 +1418,16 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         return;
     }
 
-    /* Seed need[] with every non-constant value defined before trace.Loop that
+    /* Seed need[] unconditionally for trace.Thread / trace.Frame so pinned
+     * thread/frame locations are always initialized before steady-state
+     * reentry, plus every non-constant value defined before trace.Loop that
      * is used inside the steady-state loop body (operands, keepers, snapshots,
      * and phi back-edge values). */
+    for (uint32_t k = 0; k < loop; k++) {
+        if ((_PyJit_Ops[ir->ins[k].op].aspects & _PyJIT_ASPECT_PINNED) != 0) {
+            need[k] = 1;
+        }
+    }
     for (int i = 0; i < nphis; i++) {
         _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, loop + 1 + (uint32_t)i);
         if (phi.back < loop && ir->ins[phi.back].op != _PyJIT_OP_trace_Const) {
@@ -1514,6 +1527,7 @@ emit_loop_reentry(_PyJitCodegen *c, const reentry_plan *plan,
         if (!plan->need[k]) {
             continue;
         }
+        assert(c->loc[k].where != _PyJIT_LOC_NONE);
         c->at = k;
         _PyJitCodegen_Lower(c, (_PyJitRef)k);
     }

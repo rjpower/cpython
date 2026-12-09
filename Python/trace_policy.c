@@ -936,9 +936,14 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
             return 0;
         }
         const _PyCompiledTrace *ct_root = (const _PyCompiledTrace *)root;
-        if (root->nsides >= 2 && ct_root->seen_iters == 0 &&
-            ct_root->window_exits >= 64u &&
-            iters < (uint64_t)ct_root->window_exits * 2u) {
+        if (ct_root->seen_iters == 0 &&
+            (((root->has_inlined || root->nsides >= 1) &&
+              ct_root->window_exits >= 32u &&
+              iters < (uint64_t)ct_root->window_exits) ||
+             (root->nsides >= 2 &&
+              ct_root->window_exits >= 64u &&
+              iters < (uint64_t)ct_root->window_exits * 2u)))
+        {
             info->side_state = _PyTRACE_SIDE_INELIGIBLE;
             info->side_count = 0;
             return 0;
@@ -997,7 +1002,10 @@ _PyTracePolicy_OnSideInstalled(_PyTrace *root)
 {
     _PyCompiledTrace *ct_root = (_PyCompiledTrace *)root;
     uint64_t now = _PyTrace_TreeCompletedIterations(root);
-    if (now > ct_root->seen_iters || root->nsides <= 4) {
+    if (now > ct_root->seen_iters &&
+        (now - ct_root->seen_iters >= (uint64_t)ct_root->window_exits ||
+         (!root->has_inlined && root->nsides == 1)))
+    {
         ct_root->window_exits /= 2;
     }
 }
@@ -1148,6 +1156,11 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
 #define _PyTRACE_SEVERE_THRASH_ITERS 4
 #define _PyTRACE_EARLY_THRASH_WINDOW 64
 #define _PyTRACE_EARLY_THRASH_ITERS  2
+/* Mean-trip-count gate: after 128 unlinked exits in the first window, a root
+ * tree averaging fewer than 3 completed iterations per exit is a short-trip
+ * loop whose trace entry/exit overhead exceeds its steady-state gain. */
+#define _PyTRACE_MEAN_TRIP_WINDOW    128
+#define _PyTRACE_MEAN_TRIP_MIN_ITERS 3
 
 int
 _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
@@ -1160,17 +1173,24 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     _PyCompiledTrace *root = (_PyCompiledTrace *)trace->base.tree;
     uint32_t w = ++root->window_exits;
     int early_thrash = 0;
-    if (w == _PyTRACE_EARLY_THRASH_WINDOW && mgr->use_heat_gate &&
-        root->seen_iters == 0 && root->iterations != NULL)
-    {
-        uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
-        if ((root->base.nsides >= 2 &&
-             early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_ITERS *
-                           _PyTRACE_EARLY_THRASH_WINDOW) ||
-            (!root->base.has_inlined &&
-             early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_WINDOW))
-        {
-            early_thrash = 1;
+    if (mgr->use_heat_gate && root->seen_iters == 0 && root->iterations != NULL) {
+        if (w == _PyTRACE_EARLY_THRASH_WINDOW) {
+            uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
+            if (early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_WINDOW ||
+                (root->base.nsides >= 2 &&
+                 early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_ITERS *
+                               _PyTRACE_EARLY_THRASH_WINDOW))
+            {
+                early_thrash = 1;
+            }
+        }
+        else if (w == _PyTRACE_MEAN_TRIP_WINDOW) {
+            uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
+            if (early_iters < (uint64_t)_PyTRACE_MEAN_TRIP_MIN_ITERS *
+                              _PyTRACE_MEAN_TRIP_WINDOW)
+            {
+                early_thrash = 1;
+            }
         }
     }
     if (!early_thrash && w < _PyTRACE_THRASH_WINDOW) {
@@ -1189,7 +1209,8 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     }
     _PyTraceEntry *entry = root->base.owner;
     uint32_t demote_word = UINT32_MAX;
-    int demoted = !early_thrash ? find_thrashing_call_word(root, entry, &demote_word) : 0;
+    int demoted = !early_thrash
+                  ? find_thrashing_call_word(root, entry, &demote_word) : 0;
     mgr->aborts[_PyTrace_ABORT_THRASH]++;
     _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
     if (demoted) {

@@ -8,13 +8,16 @@
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK
+#include "pycore_global_objects.h"  // _Py_SINGLETON(strings)
 #include "pycore_interpframe.h"
 #include "pycore_jit_memory.h"
 #include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
+#include "pycore_rop_metadata.h"    // ROP_RELATION_EQ, ROP_RELATION_NE
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_trace.h"
 #include "pycore_jit_facts.h"
 #include "pycore_jit_target.h"
+#include "pycore_unicodeobject.h"   // _PyUnicode_Equal()
 #include "pycore_value.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -2278,6 +2281,277 @@ _PyTraceTarget_CallDirectOrIndirect(_PyJitCodegen *c, const void *fn)
         x64_mov_imm(&c->a, RAX, (int64_t)(uintptr_t)fn);
         x64_call_r64(&c->a, RAX);
     }
+}
+
+#ifdef _Py_COMPACT_ASCII_OBJECT
+static void
+emit_ascii_singleton_from_code(_PyJitCodegen *c, int dst)
+{
+    static_assert(Py_ARRAY_LENGTH(_Py_SINGLETON(strings).ascii) == 128,
+                  "inline ASCII char lowering assumes 128 ASCII singletons");
+    const size_t stride = sizeof(_Py_SINGLETON(strings).ascii[0]);
+    if (stride == 40) {
+        x64_lea(&c->a, dst, dst, dst, 4, 0);
+        x64_shl_imm(&c->a, dst, 3);
+    }
+    else {
+        x64_imul_rri(&c->a, dst, dst, (int32_t)stride);
+    }
+    uintptr_t base_tagged = _PyValue_Word(
+        _PyValue_FromImmortalNonNumberBorrow(
+            (PyObject *)&_Py_SINGLETON(strings).ascii[0]));
+    x64_mov_imm(&c->a, R10, (int64_t)base_tagged);
+    x64_add_rr(&c->a, dst, R10);
+}
+
+static int
+lower_call_unicode_ascii_char(_PyJitCodegen *c, _PyJitRef k,
+                              const _PyJitIns *ins)
+{
+    static_assert(Py_TAG_REFCNT == 1,
+                  "inline UnicodeAsciiChar assumes Py_TAG_REFCNT == 1");
+    static_assert(sizeof(((PyObject *)0)->ob_flags) == 2,
+                  "inline UnicodeAsciiChar assumes 2-byte ob_flags");
+    const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
+    _PyJitRef str_ref = args[0];
+    _PyJitRef idx_ref = args[1];
+
+    /* Read both operands into scratch registers before touching dst. */
+    load_into(c, R10, str_ref);
+    x64_and_imm(&c->a, R10, ~(int32_t)Py_TAG_REFCNT);
+    if (is_const(c, idx_ref)) {
+        PyValueBorrow iv = {(uint64_t)_PyJitV_trace_Const_of(c->ir, idx_ref).value};
+        x64_mov_imm(&c->a, R11, PyValue_InlineInt64(iv));
+    }
+    else {
+        load_into(c, R11, idx_ref);
+        x64_shl_imm(&c->a, R11, Py_INT_SHIFT);
+        x64_sar_imm(&c->a, R11, Py_INT_SHIFT);
+    }
+
+    int dst = c->cur[k].where == _PyJIT_LOC_GPR ? c->cur[k].reg : RAX;
+    if (ins->op == _PyJIT_OP_obj_AsciiChar) {
+        x64_load(&c->a, dst, R10, R11, 1, (int32_t)sizeof(PyASCIIObject), 1, 0);
+        emit_ascii_singleton_from_code(c, dst);
+    }
+    else {
+        int cold = _PyJitAsm_Label(&c->a);
+        int make_singleton = _PyJitAsm_Label(&c->a);
+        int done = _PyJitAsm_Label(&c->a);
+
+        /* Hot fallthrough: compact ASCII. */
+        x64_load(&c->a, dst, R10, NO_INDEX, 1,
+                 (int32_t)offsetof(PyObject, ob_flags), 2, 0);
+        x64_and_imm32(&c->a, dst, (int32_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+        x64_cmp_imm(&c->a, dst, (int32_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+        x64_jcc(&c->a, CC_NE, cold);
+        x64_load(&c->a, dst, R10, R11, 1, (int32_t)sizeof(PyASCIIObject), 1, 0);
+        _PyJitAsm_Bind(&c->a, make_singleton);
+        emit_ascii_singleton_from_code(c, dst);
+        x64_jmp(&c->a, done);
+
+        /* Local cold path: compact Latin1/UCS2/UCS4 and non-compact strings. */
+        _PyJitAsm_Bind(&c->a, cold);
+        int non_compact = _PyJitAsm_Label(&c->a);
+        int got_data = _PyJitAsm_Label(&c->a);
+        int not_1byte = _PyJitAsm_Label(&c->a);
+        int is_4byte = _PyJitAsm_Label(&c->a);
+        int check_ascii = _PyJitAsm_Label(&c->a);
+        x64_load(&c->a, dst, R10, NO_INDEX, 1,
+                 (int32_t)offsetof(PyObject, ob_flags), 2, 0);
+        x64_test_imm32(&c->a, dst, (int32_t)_PyUnicode_STATE_COMPACT_BIT);
+        x64_jcc(&c->a, CC_E, non_compact);
+        x64_add_imm(&c->a, R10, (int32_t)sizeof(PyCompactUnicodeObject));
+        x64_jmp(&c->a, got_data);
+        _PyJitAsm_Bind(&c->a, non_compact);
+        x64_load(&c->a, R10, R10, NO_INDEX, 1,
+                 (int32_t)offsetof(PyUnicodeObject, data.any), 8, 0);
+        _PyJitAsm_Bind(&c->a, got_data);
+        x64_shr_imm(&c->a, dst, _PyUnicode_STATE_KIND_SHIFT);
+        x64_and_imm32(&c->a, dst, 7);
+        x64_cmp_imm(&c->a, dst, PyUnicode_1BYTE_KIND);
+        x64_jcc(&c->a, CC_NE, not_1byte);
+        x64_load(&c->a, dst, R10, R11, 1, 0, 1, 0);
+        x64_jmp(&c->a, check_ascii);
+        _PyJitAsm_Bind(&c->a, not_1byte);
+        x64_cmp_imm(&c->a, dst, PyUnicode_2BYTE_KIND);
+        x64_jcc(&c->a, CC_NE, is_4byte);
+        x64_load(&c->a, dst, R10, R11, 2, 0, 2, 0);
+        x64_jmp(&c->a, check_ascii);
+        _PyJitAsm_Bind(&c->a, is_4byte);
+        x64_load(&c->a, dst, R10, R11, 4, 0, 4, 0);
+        _PyJitAsm_Bind(&c->a, check_ascii);
+        x64_cmp_imm(&c->a, dst, 128);
+        x64_jcc(&c->a, CC_B, make_singleton);
+        x64_xor_rr32(&c->a, dst, dst);
+        _PyJitAsm_Bind(&c->a, done);
+    }
+
+    if (c->cur[k].where != _PyJIT_LOC_GPR) {
+        _PyTraceTarget_Move(c, c->cur[k], _PyJitLoc_Reg(_PyTRACE_GPR, dst),
+                            _PyTRACE_GPR);
+    }
+    _PyJitCodegen_Define(c, k);
+    _PyJitAsm_InvalidateCache(&c->a);
+    return 1;
+}
+
+static int
+lower_call_equal_strings(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+{
+    const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
+    if (!is_const(c, args[0])) {
+        return 0;
+    }
+    int64_t rel = _PyJitV_trace_Const_of(c->ir, args[0]).value;
+    if (rel != ROP_RELATION_EQ && rel != ROP_RELATION_NE) {
+        return 0;
+    }
+    int eq_val = (rel == ROP_RELATION_EQ) ? 1 : 0;
+    int ne_val = 1 - eq_val;
+
+    /* Read both string operands into scratch registers before touching caller-
+     * saved temps (all caller-saved GPRs are dead across a LOWER_CALL op). */
+    load_into(c, R10, args[1]);
+    x64_and_imm(&c->a, R10, ~(int32_t)Py_TAG_REFCNT);
+    load_into(c, R11, args[2]);
+    x64_and_imm(&c->a, R11, ~(int32_t)Py_TAG_REFCNT);
+
+    int dst = c->cur[k].where == _PyJIT_LOC_GPR ? c->cur[k].reg : RAX;
+    int ret_eq = _PyJitAsm_Label(&c->a);
+    int ret_ne = _PyJitAsm_Label(&c->a);
+    int slow_call = _PyJitAsm_Label(&c->a);
+    int cmp_bytes = _PyJitAsm_Label(&c->a);
+    int loop8 = _PyJitAsm_Label(&c->a);
+    int tail_bytes = _PyJitAsm_Label(&c->a);
+    int loop1 = _PyJitAsm_Label(&c->a);
+    int done = _PyJitAsm_Label(&c->a);
+
+    /* Pointer identity: immediate hit for 1-char singletons and interned strs. */
+    x64_cmp_rr(&c->a, R10, R11);
+    x64_jcc(&c->a, CC_E, ret_eq);
+
+    /* Length comparison. */
+    x64_load(&c->a, RCX, R10, NO_INDEX, 1,
+             (int32_t)offsetof(PyASCIIObject, length), 8, 0);
+    x64_cmp_r_mem(&c->a, RCX, R11, (int32_t)offsetof(PyASCIIObject, length));
+    x64_jcc(&c->a, CC_NE, ret_ne);
+    x64_test_rr(&c->a, RCX, RCX);
+    x64_jcc(&c->a, CC_E, ret_eq);
+
+    /* Require both compact ASCII for inline byte comparison. */
+    x64_load(&c->a, RAX, R10, NO_INDEX, 1,
+             (int32_t)offsetof(PyObject, ob_flags), 2, 0);
+    x64_load(&c->a, RDX, R11, NO_INDEX, 1,
+             (int32_t)offsetof(PyObject, ob_flags), 2, 0);
+    x64_and_rr(&c->a, RAX, RDX);
+    x64_and_imm32(&c->a, RAX, (int32_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+    x64_cmp_imm(&c->a, RAX, (int32_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+    x64_jcc(&c->a, CC_NE, slow_call);
+
+    /* First byte compare + len == 1 shortcut. */
+    x64_load(&c->a, RAX, R10, NO_INDEX, 1, (int32_t)sizeof(PyASCIIObject), 1, 0);
+    x64_load(&c->a, RDX, R11, NO_INDEX, 1, (int32_t)sizeof(PyASCIIObject), 1, 0);
+    x64_cmp_rr(&c->a, RAX, RDX);
+    x64_jcc(&c->a, CC_NE, ret_ne);
+    x64_cmp_imm(&c->a, RCX, 1);
+    x64_jcc(&c->a, CC_E, ret_eq);
+
+    /* Cached hash fast-reject when both strings have cached hashes. */
+    x64_load(&c->a, RAX, R10, NO_INDEX, 1,
+             (int32_t)offsetof(PyASCIIObject, hash), 8, 0);
+    x64_cmp_imm(&c->a, RAX, -1);
+    x64_jcc(&c->a, CC_E, cmp_bytes);
+    x64_load(&c->a, RDX, R11, NO_INDEX, 1,
+             (int32_t)offsetof(PyASCIIObject, hash), 8, 0);
+    x64_cmp_imm(&c->a, RDX, -1);
+    x64_jcc(&c->a, CC_E, cmp_bytes);
+    x64_cmp_rr(&c->a, RAX, RDX);
+    x64_jcc(&c->a, CC_NE, ret_ne);
+
+    /* Inline compact-ASCII 8-byte word + 1-byte tail compare. */
+    _PyJitAsm_Bind(&c->a, cmp_bytes);
+    x64_lea(&c->a, RSI, R10, NO_INDEX, 1, (int32_t)sizeof(PyASCIIObject));
+    x64_lea(&c->a, RDI, R11, NO_INDEX, 1, (int32_t)sizeof(PyASCIIObject));
+    x64_cmp_imm(&c->a, RCX, 8);
+    x64_jcc(&c->a, CC_B, tail_bytes);
+    _PyJitAsm_Bind(&c->a, loop8);
+    x64_load(&c->a, RAX, RSI, NO_INDEX, 1, 0, 8, 0);
+    x64_cmp_r_mem(&c->a, RAX, RDI, 0);
+    x64_jcc(&c->a, CC_NE, ret_ne);
+    x64_add_imm(&c->a, RSI, 8);
+    x64_add_imm(&c->a, RDI, 8);
+    x64_sub_imm(&c->a, RCX, 8);
+    x64_cmp_imm(&c->a, RCX, 8);
+    x64_jcc(&c->a, CC_AE, loop8);
+    _PyJitAsm_Bind(&c->a, tail_bytes);
+    x64_test_rr(&c->a, RCX, RCX);
+    x64_jcc(&c->a, CC_E, ret_eq);
+    _PyJitAsm_Bind(&c->a, loop1);
+    x64_load(&c->a, RAX, RSI, NO_INDEX, 1, 0, 1, 0);
+    x64_load(&c->a, RDX, RDI, NO_INDEX, 1, 0, 1, 0);
+    x64_cmp_rr(&c->a, RAX, RDX);
+    x64_jcc(&c->a, CC_NE, ret_ne);
+    x64_add_imm(&c->a, RSI, 1);
+    x64_add_imm(&c->a, RDI, 1);
+    x64_sub_imm(&c->a, RCX, 1);
+    x64_jcc(&c->a, CC_NE, loop1);
+    x64_jmp(&c->a, ret_eq);
+
+    /* Cold fallback for non-ASCII / non-compact strings. */
+    _PyJitAsm_Bind(&c->a, slow_call);
+    x64_mov_rr(&c->a, RDI, R10);
+    x64_mov_rr(&c->a, RSI, R11);
+    _PyTraceTarget_CallDirectOrIndirect(c, (const void *)_PyUnicode_Equal);
+    x64_test_r_width(&c->a, RAX, 4);
+    x64_jcc(&c->a, CC_NE, ret_eq);
+
+    _PyJitAsm_Bind(&c->a, ret_ne);
+    if (ne_val == 0) {
+        x64_xor_rr32(&c->a, dst, dst);
+    }
+    else {
+        x64_mov_imm(&c->a, dst, 1);
+    }
+    x64_jmp(&c->a, done);
+    _PyJitAsm_Bind(&c->a, ret_eq);
+    if (eq_val == 0) {
+        x64_xor_rr32(&c->a, dst, dst);
+    }
+    else {
+        x64_mov_imm(&c->a, dst, 1);
+    }
+    _PyJitAsm_Bind(&c->a, done);
+
+    if (c->cur[k].where != _PyJIT_LOC_GPR) {
+        _PyTraceTarget_Move(c, c->cur[k], _PyJitLoc_Reg(_PyTRACE_GPR, dst),
+                            _PyTRACE_GPR);
+    }
+    _PyJitCodegen_Define(c, k);
+    _PyJitAsm_InvalidateCache(&c->a);
+    return 1;
+}
+#endif
+
+int
+_PyTraceTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+{
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    switch (ins->op) {
+        case _PyJIT_OP_obj_UnicodeAsciiChar:
+        case _PyJIT_OP_obj_AsciiChar:
+            return lower_call_unicode_ascii_char(c, k, ins);
+        case _PyJIT_OP_obj_EqualStrings:
+            return lower_call_equal_strings(c, k, ins);
+        default:
+            return 0;
+    }
+#else
+    (void)c;
+    (void)k;
+    (void)ins;
+    return 0;
+#endif
 }
 
 void

@@ -181,9 +181,45 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
          * so access outer_ic's tpl slot directly instead of outer_ic->vslot[]. */
         int16_t otpl = ic->outer_ic->vslot_tpl[(int)ic->outer_dst_slot];
         assert(otpl >= 0);
-        _PyJitRef old_dst = _PyMethodJit_BeLoadTpl(be, (uint16_t)otpl, _PyJIT_REP_WORD);
-        _PyMethodJit_BeStoreTpl(be, (uint16_t)otpl, rv);
-        _PyMethodJit_BeCloseEx(be, old_dst, 1);
+        ic->outer_ic->plan->vslot_touched[(int)ic->outer_dst_slot] = 1;
+        if (plan->call_kind == MJ_INL_INIT) {
+            const _PyCodeExec *outer_exec = ic->outer_ic->plan->exec;
+            int fn_slot = (int)IR_B(outer_exec->words[ic->outer_call_w]);
+            int16_t fntpl = ic->outer_ic->vslot_tpl[fn_slot];
+            assert(fntpl >= 0);
+            _PyJitRef is_none = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_OwnerIsNone,
+                                                         _PyJIT_REP_BOOL, rv);
+            int32_t bad_bid = _PyMethodJit_NewBlock(m, -1, 1);
+            if (bad_bid < 0) return -1;
+            int16_t rv_err_slot = inl_alloc_tpl(ic);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)rv_err_slot, rv);
+            if (_PyMethodJit_BeEmitGuard(be, is_none, bad_bid) < 0) return -1;
+
+            int32_t mat_raise = _PyMethodInline_NewMatBlock(
+                ic->outer_ic, ic->outer_call_w, ROP_POINT_Call_InitFailed, MJ_MAT_F_RAISE);
+            if (mat_raise < 0) return -1;
+            MJBlockEmit ebe;
+            _PyMethodJit_BeInit(&ebe, m, bad_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+            _PyJitRef bad_rv = _PyMethodJit_BeLoadTpl(&ebe, (uint16_t)rv_err_slot, _PyJIT_REP_WORD);
+            _PyJitRef ea[1] = {bad_rv};
+            (void)_PyMethodJit_BeEmitOp(&ebe, _PyJIT_OP_call_InitResultError,
+                                        _PyJIT_REP_NONE, 0, 0, ea, 1);
+            m->blocks[bad_bid].term = MJ_TERM_JUMP;
+            m->blocks[bad_bid].succ[0] = mat_raise;
+
+            _PyMethodJit_BeCloseEx(be, rv, 1);
+            _PyJitRef inst = _PyMethodJit_BeLoadTpl(be, (uint16_t)fntpl, _PyJIT_REP_WORD);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)fntpl,
+                                    _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            _PyJitRef old_dst = _PyMethodJit_BeLoadTpl(be, (uint16_t)otpl, _PyJIT_REP_WORD);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)otpl, inst);
+            _PyMethodJit_BeCloseEx(be, old_dst, 1);
+        }
+        else {
+            _PyJitRef old_dst = _PyMethodJit_BeLoadTpl(be, (uint16_t)otpl, _PyJIT_REP_WORD);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)otpl, rv);
+            _PyMethodJit_BeCloseEx(be, old_dst, 1);
+        }
         inl_block(be)->term = MJ_TERM_JUMP;
         inl_block(be)->succ[0] = root_next_bid;
         return m->failed ? -1 : 0;
@@ -929,11 +965,11 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
     if (nested_fb < 0) return -1;
 
     _PyJitRef cfunc = _PyJIT_NO_REF, receiver = _PyJIT_NO_REF;
-    _PyJitRef defs_ptr = _PyJIT_NO_REF, closure_ptr = _PyJIT_NO_REF, dummy_cls = _PyJIT_NO_REF;
+    _PyJitRef defs_ptr = _PyJIT_NO_REF, closure_ptr = _PyJIT_NO_REF, cls_ptr = _PyJIT_NO_REF;
     _PyJitRef kwdef_vals[16];
     if (inl_emit_entry_guards(outer_ic->m, be, &nested, fn_word, has_self, self_word,
                               nested_fb, &cfunc, &receiver,
-                              &defs_ptr, kwdef_vals, &closure_ptr, &dummy_cls) < 0) {
+                              &defs_ptr, kwdef_vals, &closure_ptr, &cls_ptr) < 0) {
         return -1;
     }
 
@@ -966,11 +1002,81 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
             nic.vslot_tpl[s] = inl_alloc_tpl(&nic);
         }
 
-        inl_init_mode1_callable_slots(&nic, outer_ic, be, fn_slot, fn_local,
-                                      cfunc, bound_tpl_slot);
+        _PyJitRef init_self = _PyJIT_NO_REF;
+        if (nested.call_kind == MJ_INL_INIT) {
+            int32_t post_alloc = _PyMethodJit_NewBlock(m, -1, 0);
+            int32_t err_bid = _PyMethodJit_NewBlock(m, -1, 1);
+            if (post_alloc < 0 || err_bid < 0) return -1;
+            int16_t self_slot = inl_alloc_tpl(&nic);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)nic.func_tpl_slot,
+                                    inl_func_as_word(be, cfunc));
+            MJBlock *ab = inl_block(be);
+            ab->term = MJ_TERM_ALLOC_INIT;
+            ab->u.alloc_init.word = outer_ic->root_call_w;
+            ab->u.alloc_init.cls = cls_ptr;
+            ab->u.alloc_init.result_slot = self_slot;
+            ab->succ[0] = post_alloc;
+            ab->succ[1] = err_bid;
 
-        inl_bind_args_and_closure(&nic, outer_ic, be, head, -1, receiver,
-                                  _PyJIT_NO_REF, defs_ptr, kwdef_vals,
+            int32_t mat_raise = _PyMethodInline_NewMatBlock(
+                outer_ic, cw, ROP_POINT_Call_InitFailed, MJ_MAT_F_RAISE);
+            if (mat_raise < 0) return -1;
+            MJBlockEmit ebe;
+            _PyMethodJit_BeInit(&ebe, m, err_bid, outer_ic->root_call_w, MJ_FRAME_LIVE, NULL);
+            _PyJitRef ezero = _PyMethodJit_BeConst(&ebe, _PyJIT_REP_WORD, 0);
+            int nops = _PyIR_CallSlotOperands(head[0]);
+            int retired[MJ_INLINE_MAX_ARGS + 2];
+            int nret = 0;
+            for (int oi = 0; oi < nops; oi++) {
+                if (_PyIR_CallOperandIsLocal(head, oi)) continue;
+                int osl = _PyIR_CallOperand(head, oi);
+                if (osl == fn_slot) continue;
+                int seen = 0;
+                for (int ri = 0; ri < nret; ri++) {
+                    if (retired[ri] == osl) { seen = 1; break; }
+                }
+                if (seen) continue;
+                retired[nret++] = osl;
+                int16_t otpl = outer_ic->vslot_tpl[osl];
+                if (otpl >= 0) {
+                    _PyJitRef ov = _PyMethodJit_BeLoadTpl(&ebe, (uint16_t)otpl, _PyJIT_REP_WORD);
+                    _PyMethodJit_BeStoreTpl(&ebe, (uint16_t)otpl, ezero);
+                    _PyMethodJit_BeCloseEx(&ebe, ov, 1);
+                }
+            }
+            m->blocks[err_bid].term = MJ_TERM_JUMP;
+            m->blocks[err_bid].succ[0] = mat_raise;
+
+            MJEbbState *ebb = be->ebb;
+            _PyMethodJit_BeInit(be, m, post_alloc, be->py_word, MJ_FRAME_LIVE, ebb);
+            inl_invalidate_ssa_cache(outer_ic);
+            init_self = _PyMethodJit_BeLoadTpl(be, (uint16_t)self_slot, _PyJIT_REP_WORD);
+            _PyJitRef cfunc_raw = _PyMethodJit_BeLoadTpl(
+                be, (uint16_t)nic.func_tpl_slot, _PyJIT_REP_WORD);
+            _PyJitRef cfunc_w = _PyMethodJit_BeDup(be, cfunc_raw);
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)nic.func_tpl_slot, cfunc_w);
+            cfunc = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, cfunc_w);
+            if (nested.nfreevars > 0) {
+                closure_ptr = _PyMethodJit_BeLoadAtOff(
+                    be, cfunc, (int64_t)offsetof(PyFunctionObject, func_closure),
+                    _PyJIT_REP_PTR);
+            }
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot,
+                                    _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            _PyJitRef old_cls = _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot);
+            _PyJitRef inst_dup = _PyMethodJit_BeDup(be, init_self);
+            _PyMethodInline_WriteVSlot(outer_ic, be, fn_slot, inst_dup);
+            _PyMethodJit_BeCloseEx(be, old_cls, 1);
+            nic.mat_base_flags = MJ_MAT_F_IS_INIT | MJ_MAT_F_FN_OWNED;
+            nic.callee_func = cfunc;
+        }
+        else {
+            inl_init_mode1_callable_slots(&nic, outer_ic, be, fn_slot, fn_local,
+                                          cfunc, bound_tpl_slot);
+        }
+
+        inl_bind_args_and_closure(&nic, outer_ic, be, head, fn_slot, receiver,
+                                  init_self, defs_ptr, kwdef_vals,
                                   closure_ptr, 1);
 
         int32_t after_bid = _PyMethodJit_NewBlock(m, -1, 0);

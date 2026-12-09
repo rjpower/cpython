@@ -690,5 +690,228 @@ class TestForIterIndicesCleanup(unittest.TestCase):
             self.assertEqual(sum_pairs(xs, ys), expected)
 
 
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestSetContainsInlineConstOperands(unittest.TestCase):
+
+    def test_inlined_set_contains_non_ascii_bitmap_const_operands(self):
+        # Regression test: Mode-1 inlined TestBranch.Set.CONTAINS falling
+        # through to probe0_bid must load const_image slots cleanly (both
+        # constant non-1-char frozenset RHS and constant key LHS).
+        out, err = run_dump(
+            """
+            def check_const_frozenset(x, log):
+                log.append(1)
+                if x in {"foo", "bar"}:
+                    return 1
+                return 0
+
+            def check_const_key(s, log):
+                log.append(1)
+                if "" in s:
+                    return 1
+                return 0
+
+            def driver_rhs(items):
+                log = []
+                total = 0
+                for x in items:
+                    total += check_const_frozenset(x, log)
+                return total, len(log)
+
+            def driver_lhs(sets):
+                log = []
+                total = 0
+                for s in sets:
+                    total += check_const_key(s, log)
+                return total, len(log)
+
+            items = ["foo", "baz", "bar", "a", "qux", "foo"] * 20
+            sets = [frozenset({"foo", "bar"}), frozenset({"", "foo"})] * 60
+            for _ in range(100):
+                t1, n1 = driver_rhs(items)
+                assert t1 == 60 and n1 == 120, (t1, n1)
+                t2, n2 = driver_lhs(sets)
+                assert t2 == 60 and n2 == 120, (t2, n2)
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertIn("check_const_frozenset", err)
+        self.assertIn("check_const_key", err)
+
+
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestDepth2CallInitPea(unittest.TestCase):
+
+    def test_depth2_call_init_inlines_and_sinks_pea2a(self):
+        out, err = run_dump(
+            """
+            class Vec3:
+                def __init__(self, x, y, z):
+                    self.x = x
+                    self.y = y
+                    self.z = z
+
+                def scale(self, f):
+                    return Vec3(f * self.x, f * self.y, f * self.z)
+
+            def use_temp_scale(v, n):
+                s = 0.0
+                for _ in range(n):
+                    s += v.scale(2.0).x
+                return s
+
+            def use_local_scale(v, n):
+                s = 0.0
+                for _ in range(n):
+                    d = v.scale(2.0)
+                    s += d.x + d.y + d.z
+                    d = None
+                return s
+
+            v = Vec3(1.5, 2.5, 3.5)
+            for _ in range(200):
+                assert use_temp_scale(v, 30) == 90.0
+                assert use_local_scale(v, 30) == 450.0
+            print("OK")
+            """,
+            dump="summary",
+        )
+        self.assertEqual(out, "OK")
+        lines = err.splitlines()
+        self.assertTrue(
+            any("use_temp_scale " in l and "pea_tuples=1" in l for l in lines),
+            f"expected depth-2 PEA-2A on use_temp_scale:\n{err}",
+        )
+        self.assertTrue(
+            any("use_local_scale " in l and "pea_tuples=1" in l for l in lines),
+            f"expected depth-2 PEA-2A on use_local_scale:\n{err}",
+        )
+
+    def test_depth2_call_init_materialization_errors_and_refcounts(self):
+        import traceback
+
+        class Box:
+            pass
+
+        class Vec2:
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+            def shifted(self, dx, dy):
+                return Vec2(self.x + dx, self.y + dy)
+
+        def sum_shifted(v, dx, dy):
+            w = v.shifted(dx, dy)
+            r = w.x + w.y
+            w = None
+            return r
+
+        v = Vec2(10, 20)
+        for i in range(3500):
+            self.assertEqual(sum_shifted(v, i, 1), 31 + i)
+
+        # Guard-miss materialization inside depth-2 wrapper / __init__
+        self.assertEqual(sum_shifted(v, 10**30, 5), 10**30 + 35)
+        with self.assertRaises(TypeError):
+            sum_shifted(v, "bad", 1)
+
+        # Refcounts and weakref liveness with Box payloads
+        class Holder:
+            def __init__(self, a, b):
+                self.a = a
+                self.b = b
+
+            def swap(self):
+                return Holder(self.b, self.a)
+
+        def check_swap(h):
+            s = h.swap()
+            ok = (s.a is h.b) and (s.b is h.a)
+            s = None
+            return ok
+
+        bx, by = Box(), Box()
+        h = Holder(bx, by)
+        rc_x = sys.getrefcount(bx)
+        rc_y = sys.getrefcount(by)
+        for _ in range(3500):
+            self.assertTrue(check_swap(h))
+        self.assertEqual(sys.getrefcount(bx), rc_x)
+        self.assertEqual(sys.getrefcount(by), rc_y)
+
+        # Depth-2 __init__ returning non-None -> TypeError + traceback + no leak
+        bad_flag = False
+        created_refs = []
+
+        class MaybeBadInit:
+            def __init__(self, x):
+                self.x = x
+                if bad_flag:
+                    created_refs.append(weakref.ref(self))
+                    return 42
+
+        def make_maybe(x):
+            return MaybeBadInit(x)
+
+        def call_maybe(x):
+            obj = make_maybe(x)
+            r = obj.x
+            obj = None
+            return r
+
+        for i in range(3500):
+            self.assertEqual(call_maybe(i), i)
+
+        bad_flag = True
+        try:
+            call_maybe(7)
+            self.fail("expected TypeError from non-None __init__ return")
+        except TypeError as exc:
+            self.assertIn("__init__() should return None", str(exc))
+            frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+            self.assertIn("call_maybe", frames)
+            self.assertIn("make_maybe", frames)
+        bad_flag = False
+        gc.collect()
+        self.assertEqual(len(created_refs), 1)
+        self.assertIsNone(created_refs[0]())
+
+        # Depth-2 __init__ raising ValueError -> full 3-frame traceback
+        raise_flag = False
+
+        class MaybeRaiseInit:
+            def __init__(self, x):
+                self.x = x
+                if raise_flag:
+                    raise ValueError("boom")
+
+        def make_raise(x):
+            return MaybeRaiseInit(x)
+
+        def call_raise(x):
+            obj = make_raise(x)
+            r = obj.x
+            obj = None
+            return r
+
+        for i in range(3500):
+            self.assertEqual(call_raise(i), i)
+
+        raise_flag = True
+        try:
+            call_raise(9)
+            self.fail("expected ValueError from depth-2 __init__")
+        except ValueError as exc:
+            self.assertEqual(str(exc), "boom")
+            frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+            self.assertIn("call_raise", frames)
+            self.assertIn("make_raise", frames)
+            self.assertIn("__init__", frames)
+        raise_flag = False
+
+
 if __name__ == "__main__":
     unittest.main()

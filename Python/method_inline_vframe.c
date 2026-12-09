@@ -217,6 +217,7 @@ typedef struct {
     uint8_t val_rep[_PyTRACE_TPL_MAX_VALUES];
     int8_t val_recipe[_PyTRACE_TPL_MAX_VALUES];
     uint8_t tb_pure_miss[MJ_INLINE_MAX_TPL_BLOCKS];
+    uint8_t did_close;
     InlRecipe recipes[MAX_RECIPES];
     int nrecipes;
     int16_t items_old_slot[MAX_PENDING];
@@ -568,6 +569,55 @@ iwc_struct_arg(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplArg *a, uint16
     return iwc_arg_ref(iwc, be, a, _PyJIT_REP_PTR);
 }
 
+static inline int
+inl_close_may_finalize(MJBlockEmit *be, _PyJitRef v)
+{
+    if (be->ebb != NULL &&
+        (_PyMethodJit_EbbFlags(be->ebb, v) &
+         (MJ_FACT_UNCOUNTED | MJ_FACT_INT | MJ_FACT_FLOAT)) != 0) {
+        return 0;
+    }
+    const _PyJitIR *ir = inl_block(be)->ir;
+    if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const &&
+        ir->ins[v].imm == 0) {
+        return 0;
+    }
+    return 1;
+}
+
+static inline int
+inl_word_needs_vframe_drain(uint16_t eh)
+{
+    if (eh < ROP_FIRST_HANDLER || eh - ROP_FIRST_HANDLER >= ROP_NUM_ARMS) {
+        return 0;
+    }
+    int fam = _PyRop_Arms[eh - ROP_FIRST_HANDLER].family;
+    return fam == ROP_FAMILY_AttrWrite || fam == ROP_FAMILY_SetItem;
+}
+
+static int
+inl_emit_vframe_drain_guard(MJInlineCtx *ic, MJBlockEmit *be, uint32_t next_cw)
+{
+    if (next_cw >= ic->plan->exec->nwords) {
+        return 0;
+    }
+    int32_t drain_bid = _PyMethodInline_GetMatResume(ic, next_cw, 0);
+    if (drain_bid < 0) {
+        return -1;
+    }
+    _PyJitRef tstate = _PyMethodJit_BeThread(be);
+    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef bits = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, brk,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                             (int64_t)_PY_FINALIZERS_PENDING_BIT));
+    _PyJitRef eq0 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, bits,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    return _PyMethodJit_BeEmitGuard(be, eq0, drain_bid);
+}
+
 static int
 iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
                   const _PyTraceTplOp *next_op, int32_t bail_miss)
@@ -590,6 +640,9 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
     if (op->op == _PyJIT_OP_own_Close) {
         if (owned) {
             _PyJitRef v = iwc_arg_ref(iwc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
+            if (inl_close_may_finalize(be, v)) {
+                iwc->did_close = 1;
+            }
             _PyMethodJit_BeCloseEx(be, v, 1);
         }
         return ic->m->failed ? -1 : 0;
@@ -1027,6 +1080,9 @@ iwc_expand_owned_home_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *
         case _PyTRACE_TPL_CLOSE: {
             _PyJitRef v = iwc_arg_ref(iwc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
             if (v != _PyJIT_NO_REF) {
+                if (inl_close_may_finalize(be, v)) {
+                    iwc->did_close = 1;
+                }
                 _PyMethodJit_BeCloseEx(be, v, 1);
             }
             break;
@@ -1488,6 +1544,11 @@ iwc_expand_exit(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
     const MJInlinePlan *plan = ic->plan;
     if (op->aux == 0) {
         uint32_t nw = iwc->cw + iwc->wlen;
+        if (plan->use_owned && iwc->did_close &&
+            inl_word_needs_vframe_drain(plan->eff_handler[iwc->cw]) &&
+            inl_emit_vframe_drain_guard(ic, be, nw) < 0) {
+            return -2;
+        }
         if (plan->leader[nw]) {
             inl_block(be)->term = MJ_TERM_JUMP;
             inl_block(be)->succ[0] = ic->word_bid[nw];
@@ -1497,6 +1558,11 @@ iwc_expand_exit(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
     }
     if (op->aux == 1) {
         uint32_t tw = (uint32_t)iwc->opd[TPL_ARG(iwc->tpl, op, 0)->index];
+        if (plan->use_owned && iwc->did_close &&
+            inl_word_needs_vframe_drain(plan->eff_handler[iwc->cw]) &&
+            inl_emit_vframe_drain_guard(ic, be, tw) < 0) {
+            return -2;
+        }
         inl_block(be)->term = MJ_TERM_JUMP;
         inl_block(be)->succ[0] = ic->word_bid[tw];
         return -1;
@@ -1926,7 +1992,7 @@ inl_emit_set_contains_epilogue(MJInlineCtx *ic, int32_t bid,
     return ic->m->failed ? -1 : 0;
 }
 
-#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED) && !defined(WORDS_BIGENDIAN) && defined(_Py_COMPACT_ASCII_OBJECT)
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(WORDS_BIGENDIAN)
 /* Emit O(1) 1-char ASCII bitmap check matching Objects/setobject.c
  * set_contains_ascii_lookup (MASK128 in smalltable[0..1], MASK64 in finger).
  * Branches to yes_bid/no_bid directly with 0 collisions and 0 materialization. */
@@ -2135,7 +2201,7 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
     _PyJitRef p_so = so;
     _PyJitRef p_xobj = x_obj;
     _PyJitRef p_xv = xv;
-#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED) && !defined(WORDS_BIGENDIAN) && defined(_Py_COMPACT_ASCII_OBJECT)
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(WORDS_BIGENDIAN)
     if (mj_has_compact_ascii_layout()) {
         int32_t probe0_bid = _PyMethodJit_NewBlock(m, -1, 1);
         if (probe0_bid < 0) {
@@ -2148,12 +2214,13 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
         _PyMethodJit_BeInit(&pbe_storage, m, probe0_bid, ic->root_call_w,
                             MJ_FRAME_LIVE, NULL);
         pbe = &pbe_storage;
-        p_xv = _PyMethodJit_BeLoadTpl(pbe, (uint16_t)ic->vslot_tpl[slot_x],
-                                      _PyJIT_REP_WORD);
+        p_xv = _PyMethodInline_LoadVSlotFresh(ic, pbe, slot_x);
+        _PyJitRef pyv = _PyMethodInline_LoadVSlotFresh(ic, pbe, slot_y);
+        if (m->failed) {
+            return -2;
+        }
         p_xobj = _PyMethodJit_BeEmitUnary(pbe, _PyJIT_OP_val_AsObject,
                                           _PyJIT_REP_PTR, p_xv);
-        _PyJitRef pyv = _PyMethodJit_BeLoadTpl(pbe, (uint16_t)ic->vslot_tpl[slot_y],
-                                               _PyJIT_REP_WORD);
         p_so = _PyMethodJit_BeEmitUnary(pbe, _PyJIT_OP_val_AsObject,
                                         _PyJIT_REP_PTR, pyv);
     }

@@ -654,6 +654,167 @@ class TestMethodJitRegallocV2(unittest.TestCase):
         self.assertEqual(get_val(C2), 200)
         self.assertEqual(get_val(PlainCls), 300)
 
+    def test_fast_entry_tuple2_dynamic_non_tuple_bailout(self):
+        # Regression test for P0-1: mj_dedup_empty_exits must not merge
+        # MJ_T2_UNPACK's bail_bid (has_fast_ret == 0) with exit_bid
+        # (has_fast_ret == 2) when a fast_entry_tuple2 callee dynamically
+        # returns a non-2-tuple value.
+        def maybe_pair(mode, x):
+            y = x + 1
+            if mode == 0:
+                res = (x, y)
+            elif mode == 1:
+                res = y
+            elif mode == 2:
+                res = (x,)
+            else:
+                res = (x, y, y + 1)
+            return res
+
+        def caller(mode, x):
+            a, b = maybe_pair(mode, x)
+            return a + b
+
+        for i in range(250):
+            self.assertEqual(caller(0, i), 2 * i + 1)
+
+        with self.assertRaises(TypeError):
+            caller(1, 42)
+        with self.assertRaises(ValueError):
+            caller(2, 42)
+        with self.assertRaises(ValueError):
+            caller(3, 42)
+        # Fast path still works cleanly after bailouts.
+        self.assertEqual(caller(0, 100), 201)
+
+    def test_poly_setattr_slots_member_pic(self):
+        # Polymorphic StoreAttr PIC with __slots__ (MJ_PIC_MEMBER_VAL):
+        # first-time store (NULL -> obj), overwrite (obj -> obj), shared slot
+        # offset across subclasses, mixed __dict__ + __slots__, and fallback.
+        class SlotBase:
+            __slots__ = ("val",)
+
+        class SlotSubA(SlotBase):
+            __slots__ = ("extra_a",)
+
+        class SlotSubB(SlotBase):
+            __slots__ = ("extra_b",)
+
+        class SlotOther:
+            __slots__ = ("pad", "val")
+
+        class DictObj:
+            def __init__(self, v):
+                self.val = v
+
+        class ReadOnlyObj:
+            @property
+            def val(self):
+                return 0
+
+        def set_val(obj, v):
+            obj.val = v
+
+        # First-time store + overwrite on 3 __slots__ classes + 1 __dict__ class
+        a = SlotSubA()
+        b = SlotSubB()
+        c = SlotOther()
+        d = DictObj(0)
+        for i in range(250):
+            set_val(a, i)
+            set_val(b, i + 1)
+            set_val(c, i + 2)
+            set_val(d, i + 3)
+        self.assertEqual((a.val, b.val, c.val, d.val), (249, 250, 251, 252))
+
+        # Fresh uninitialized __slots__ instance after PIC warmup
+        fresh = SlotSubA()
+        set_val(fresh, "hello")
+        self.assertEqual(fresh.val, "hello")
+
+        # Read-only property fallback must raise AttributeError
+        with self.assertRaises(AttributeError):
+            set_val(ReadOnlyObj(), 1)
+
+    def test_poly_getattr_shared_payload_and_2way(self):
+        class Base:
+            __slots__ = ("x", "y")
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+            def tag(self):
+                return self.x
+
+        class Sub1(Base):
+            __slots__ = ()
+
+        class Sub2(Base):
+            __slots__ = ()
+
+        class Sub3(Base):
+            __slots__ = ()
+            def tag(self):
+                return self.y * 10
+
+        class DictSub:
+            def __init__(self, x):
+                self.x = x
+            def tag(self):
+                return self.x + 100
+
+        def get_x_and_tag(o):
+            return o.x + o.tag()
+
+        objs = [Base(1, 2), Sub1(3, 4), Sub2(5, 6), Sub3(7, 8)]
+        for _ in range(250):
+            got = [get_x_and_tag(o) for o in objs]
+        self.assertEqual(got, [2, 6, 10, 87])
+        # Miss past 4-way PIC falls back cleanly.
+        self.assertEqual(get_x_and_tag(DictSub(9)), 118)
+
+    def test_foriter_range_and_exact_sequence_inline(self):
+        def sum_iter(it):
+            total = 0
+            for x in it:
+                total += x
+            return total
+
+        def check_seq(item, seq):
+            return item in seq
+
+        class CustomIter:
+            def __init__(self, n):
+                self.i = 0
+                self.n = n
+            def __iter__(self):
+                return self
+            def __next__(self):
+                if self.i >= self.n:
+                    raise StopIteration
+                v = self.i
+                self.i += 1
+                return v
+
+        class CustomSeq:
+            def __contains__(self, item):
+                return item == "magic"
+
+        for _ in range(250):
+            self.assertEqual(sum_iter(range(10)), 45)
+            self.assertEqual(sum_iter(range(0)), 0)
+            self.assertEqual(sum_iter(range(10, 0, -2)), 30)
+            self.assertTrue(check_seq("b", "abc"))
+            self.assertFalse(check_seq("z", "abc"))
+            self.assertTrue(check_seq(2, (1, 2, 3)))
+            self.assertTrue(check_seq(3, [1, 2, 3]))
+            self.assertFalse(check_seq(9, [1, 2, 3]))
+
+        # Non-range iterable and non-sequence container fallback
+        self.assertEqual(sum_iter(CustomIter(6)), 15)
+        self.assertEqual(sum_iter([10, 20, 30]), 60)
+        self.assertTrue(check_seq("magic", CustomSeq()))
+        self.assertFalse(check_seq("other", CustomSeq()))
+
 
 if __name__ == "__main__":
     unittest.main()

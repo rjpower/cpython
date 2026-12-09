@@ -65,14 +65,18 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
         frame->return_pc = (_PyInstr *)resume_pc;
         switched = 1;
     }
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
     if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT)) {
-        int ancestor_switched = 0;
+        int ancestor_switched = (impl->eval_switches.count != 0);
         for (_PyInterpreterFrame *p = frame->previous;
-             p != NULL && p->owner != FRAME_OWNED_BY_INTERPRETER;
+             p != NULL && !ancestor_switched;
              p = p->previous)
         {
             if (p->return_pc == &_PyEval_SwitchWord) {
                 ancestor_switched = 1;
+                break;
+            }
+            if (p->owner == FRAME_OWNED_BY_INTERPRETER) {
                 break;
             }
         }
@@ -83,7 +87,6 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
     const _PyCodeExec *exec = _PyFrame_Exec(frame);
     int observe = _PyCode_IsObserved(exec->code);
 #if _Py_TRACE_RECORDING
-    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
     if (impl->trace_recording && impl->eval_activation == impl->trace_activation) {
         observe = 1;
     }
@@ -635,17 +638,19 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
     if (unit->rejoin_bits != NULL) {
         unit->rejoin_bits[i >> 6] &= ~((uint64_t)1 << (i & 63));
     }
-    if (i == 0 || unit->fast_entry_tuple2 != NULL) {
+    if (i == 0 || unit->fast_entry_tuple2 != NULL || unit->leaf_entry != NULL) {
         if (i == 0) {
             unit->fast_entry = NULL;
         }
         unit->fast_entry_tuple2 = NULL;
+        unit->leaf_entry = NULL;
         _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
         if (exec->jit_unit == unit) {
             if (i == 0) {
                 exec->jit_fast_entry = NULL;
             }
             exec->jit_fast_entry_tuple2 = NULL;
+            exec->jit_leaf_entry = NULL;
         }
     }
     uint8_t *start = (uint8_t *)unit->entries[i];
@@ -684,11 +689,13 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
 {
     unit->fast_entry = NULL;
     unit->fast_entry_tuple2 = NULL;
+    unit->leaf_entry = NULL;
     if (unit->words != NULL) {
         _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
         if (exec->jit_unit == unit) {
             exec->jit_fast_entry = NULL;
             exec->jit_fast_entry_tuple2 = NULL;
+            exec->jit_leaf_entry = NULL;
         }
     }
     if (unit->rejoin_bits != NULL) {
@@ -1270,7 +1277,9 @@ mj_verify_term(const MJMethod *m, const MJBlock *b)
                             (unsigned)b->ir->ins[b->u.dispatch.frame].rep);
             MJ_VERIFY_CHECK(b->u.dispatch.pc == _PyJIT_NO_REF ||
                             (b->u.dispatch.pc < nins &&
-                             b->ir->ins[b->u.dispatch.pc].rep == _PyJIT_REP_PTR),
+                             (b->ir->ins[b->u.dispatch.pc].rep == _PyJIT_REP_PTR ||
+                              (b->u.dispatch.leaf_call &&
+                               b->ir->ins[b->u.dispatch.pc].rep == _PyJIT_REP_WORD))),
                             "B%u EXIT_DISPATCH pc=%%%u invalid or non-PTR",
                             bi, (unsigned)b->u.dispatch.pc);
             return 0;

@@ -617,6 +617,7 @@ typedef struct _PyCodeExec {
      * published, else NULL (Python/jit.c). */
     const void *jit_fast_entry;
     const void *jit_fast_entry_tuple2;
+    const void *jit_leaf_entry;
     /* Intrusive per-code chain of trace-manager backedge entries
      * (_PyTraceEntry.code_next, Include/internal/pycore_trace.h). */
     struct _PyTraceEntry *trace_entries;

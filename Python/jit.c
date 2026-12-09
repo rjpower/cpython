@@ -127,6 +127,7 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
     exec->jit_entries = unit->entries;
     exec->jit_fast_entry = unit->fast_entry;
     exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
+    exec->jit_leaf_entry = unit->leaf_entry;
 }
 
 /* The newest unit of exec is invalid (retired, stale) or replaced: switches
@@ -142,6 +143,7 @@ unpublish(_PyCodeExec *exec)
     exec->jit_entries = NULL;
     exec->jit_fast_entry = NULL;
     exec->jit_fast_entry_tuple2 = NULL;
+    exec->jit_leaf_entry = NULL;
 }
 
 /* STALE into the unit's invalid byte, RETIRED kept, and the newest unit's
@@ -678,12 +680,10 @@ in_departure_window(PyInterpreterState *interp)
     return found;
 }
 
-/* Whether a thread of interp runs a frame of the code whose words are
- * words as an activation's running frame, other than evaluating: the
- * newest activation's is the thread's current frame, and each older one's
- * is the frame that the next newer one started from.  A frame elsewhere on
- * a frame chain runs no compiled code: it goes on through the published
- * entries when control returns to it. */
+/* Whether a thread of interp has a live frame of the code whose words are
+ * words, other than evaluating, on any activation's frame chain.  Non-top
+ * frames can still resume compiled code directly (e.g. via fast_entry), so
+ * every live frame on the current and older activation chains is checked. */
 static bool
 frame_running(PyInterpreterState *interp, const _PyIRWord *words,
               const _PyInterpreterFrame *evaluating)
@@ -792,6 +792,7 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
     exec->jit_entries = NULL;
     exec->jit_fast_entry = NULL;
     exec->jit_fast_entry_tuple2 = NULL;
+    exec->jit_leaf_entry = NULL;
     exec->jit_unit = NULL;
     PyThreadState *tstate = _PyThreadState_GET();
     if (tstate != NULL && tstate->interp != NULL) {

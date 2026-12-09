@@ -89,15 +89,19 @@ _PyMethodTarget_MinHelperOutBytes(void)
     uint32_t sus_out = _PyJitCodegen_SigOutBytes(&GEN_SUSPEND_SIG);
     uint32_t ret_out = _PyJitCodegen_SigOutBytes(&GEN_RETURN_SIG);
     uint32_t hot_out = _PyJitCodegen_SigOutBytes(&TRACE_HOT_SIG);
+    uint32_t box_t2_out = _PyJitCodegen_SigOutBytes(&BOX_TUPLE2_SIG);
+    uint32_t fast_drain_out = _PyJitCodegen_SigOutBytes(&FAST_DRAIN_SIG);
     if (drain_out == UINT32_MAX || take_out == UINT32_MAX ||
         spend_out == UINT32_MAX || alloc_out == UINT32_MAX ||
         mat_out == UINT32_MAX || sus_out == UINT32_MAX ||
-        ret_out == UINT32_MAX || hot_out == UINT32_MAX) {
+        ret_out == UINT32_MAX || hot_out == UINT32_MAX ||
+        box_t2_out == UINT32_MAX || fast_drain_out == UINT32_MAX) {
         return UINT32_MAX;
     }
     uint32_t m1 = Py_MAX(drain_out, Py_MAX(take_out, spend_out));
     uint32_t m2 = Py_MAX(alloc_out, Py_MAX(mat_out, Py_MAX(sus_out, Py_MAX(ret_out, hot_out))));
-    return Py_MAX(m1, m2);
+    uint32_t m3 = Py_MAX(box_t2_out, fast_drain_out);
+    return Py_MAX(m1, Py_MAX(m2, m3));
 }
 
 int
@@ -358,7 +362,8 @@ emit_prologue_body(_PyJitCodegen *c, const MJMethod *m)
 
 void
 _PyMethodTarget_EmitW0FastEntries(_PyJitCodegen *c, const MJMethod *m,
-                                  int b0_label, uint32_t *entry0_off,
+                                  int b0_label, MJTrampolines *tramps,
+                                  uint32_t *entry0_off,
                                   uint32_t *fast_off, uint32_t *fast_t2_off)
 {
     assert(m->has_fast_entry);
@@ -373,7 +378,9 @@ _PyMethodTarget_EmitW0FastEntries(_PyJitCodegen *c, const MJMethod *m,
     uint32_t jmp_common = 0;
     if (m->has_fast_tuple2) {
         *fast_t2_off = c->a.len;
+        _PyJitAsm_Bind(&c->a, tramps->fast_entry_t2_lbl);
         x64_endbr64(&c->a);
+        _PyJitAsm_Bind(&c->a, tramps->fast_entry_t2_body_lbl);
         x64_mov_imm(&c->a, RAX, 2);
         jmp_common = x64_jmp_short_fwd(&c->a);
     }
@@ -383,13 +390,19 @@ _PyMethodTarget_EmitW0FastEntries(_PyJitCodegen *c, const MJMethod *m,
 
     /* Native call/ret fast_entry (fast_mode = 1); falls straight into B0. */
     *fast_off = c->a.len;
+    _PyJitAsm_Bind(&c->a, tramps->fast_entry_lbl);
     x64_endbr64(&c->a);
-    x64_mov_imm(&c->a, RAX, 1);
+    _PyJitAsm_Bind(&c->a, tramps->fast_entry_body_lbl);
     if (m->has_fast_tuple2) {
+        x64_mov_imm(&c->a, RAX, 1);
         x64_patch_short_fwd(&c->a, jmp_common);
+        emit_mj_prologue_regs(c, m, 1);
+        x64_store(&c->a, RAX, RSP, NO_INDEX, 1, (int32_t)m->fast_mode_off, 1);
     }
-    emit_mj_prologue_regs(c, m, 1);
-    x64_store(&c->a, RAX, RSP, NO_INDEX, 1, (int32_t)m->fast_mode_off, 1);
+    else {
+        emit_mj_prologue_regs(c, m, 1);
+        x64_store_imm32(&c->a, 1, RSP, NO_INDEX, 1, (int32_t)m->fast_mode_off, 1);
+    }
     x64_mov_rr(&c->a, MJ_PIN_FRAME, RDI);
     _PyMethodTarget_ReloadPinnedLocals(c, m);
 }
@@ -1271,6 +1284,335 @@ emit_fast_call_post_ret_raw(_PyJitCodegen *c, const MJMethod *m,
     }
 }
 
+static const int LEAF_ARG_REGS[MJ_LEAF_MAX_ARGS] = { RDI, RSI, RDX, RCX };
+
+static void
+emit_leaf_xdup_rax(_PyJitCodegen *c)
+{
+    if (c->owned_mask_label < 0) {
+        c->owned_mask_label = _PyJitAsm_Label(&c->a);
+    }
+    x64_test_r64_rip_label(&c->a, RAX, c->owned_mask_label);
+    uint32_t sk = x64_jcc_short_fwd(&c->a, CC_NE);
+    x64_inc_mem(&c->a, RAX, (int32_t)offsetof(PyObject, ob_refcnt),
+                (int)sizeof(((PyObject *)0)->ob_refcnt));
+#ifdef Py_REF_DEBUG
+    x64_load(&c->a, R10, MJ_PIN_TSTATE, NO_INDEX, 1,
+             (int32_t)offsetof(PyThreadState, interp), 8, 0);
+    x64_inc_mem64(&c->a, R10,
+                  (int32_t)offsetof(PyInterpreterState, object_state.reftotal));
+#endif
+    x64_patch_short_fwd(&c->a, sk);
+}
+
+static void
+emit_leaf_prologue_regs(_PyJitCodegen *c, uint32_t saved_mask, int npushes,
+                        uint32_t frame_size)
+{
+    x64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
+    int i = 0;
+    for (int r = 0; r < _PyTRACE_TARGET_NGPR; r++) {
+        if (saved_mask & BIT(r)) {
+            x64_push(&c->a, r);
+            i++;
+            x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0,
+                    (uint32_t)(_PyTRACE_TARGET_ENTRY_BYTES + 8 * i));
+            x64_cfi(&c->a, _PyJIT_CFI_SAVED, (uint8_t)r, (uint32_t)(i + 1));
+        }
+    }
+    assert(i == npushes);
+    (void)npushes;
+    if (frame_size > 0) {
+        uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)i;
+        x64_sub_imm(&c->a, RSP, (int32_t)frame_size);
+        x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, above + frame_size);
+    }
+}
+
+static void
+emit_leaf_epilogue_regs(_PyJitCodegen *c, uint32_t saved_mask, int npushes,
+                        uint32_t frame_size)
+{
+    x64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
+    if (frame_size > 0) {
+        x64_add_imm(&c->a, RSP, (int32_t)frame_size);
+        x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0,
+                (uint32_t)(_PyTRACE_TARGET_ENTRY_BYTES + 8 * npushes));
+    }
+    int i = npushes;
+    for (int r = _PyTRACE_TARGET_NGPR - 1; r >= 0; r--) {
+        if (saved_mask & BIT(r)) {
+            x64_pop(&c->a, r);
+            i--;
+            x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0,
+                    (uint32_t)(_PyTRACE_TARGET_ENTRY_BYTES + 8 * i));
+        }
+    }
+    assert(i == 0);
+}
+
+static void
+emit_leaf_epilogue_cfi_restore(_PyJitCodegen *c, uint32_t frame_size, int npushes)
+{
+    _PyJitX64_EmitEpilogueCfiRestore(&c->a, frame_size, npushes, 0);
+}
+
+void
+_PyMethodTarget_EmitLeafOuterPrologue(_PyJitCodegen *c, const MJMethod *m,
+                                      MJTrampolines *tramps, int restore_cie,
+                                      uint32_t saved_mask, int npushes,
+                                      uint32_t frame_size, int32_t r13_disp,
+                                      uint32_t read_slots, int leaf_rec_lbl,
+                                      int leaf_bail_early_lbl,
+                                      uint32_t *leaf_entry_off)
+{
+    assert(m->has_leaf_entry);
+    if (restore_cie) {
+        x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+    }
+    *leaf_entry_off = c->a.len;
+    if (tramps->leaf_entry_lbl >= 0) {
+        _PyJitAsm_Bind(&c->a, tramps->leaf_entry_lbl);
+    }
+    x64_endbr64(&c->a);
+    if (tramps->leaf_entry_body_lbl >= 0) {
+        _PyJitAsm_Bind(&c->a, tramps->leaf_entry_body_lbl);
+    }
+#ifdef Py_DEBUG
+    x64_test_mem8_imm(&c->a, MJ_PIN_FRAME,
+                      (int32_t)offsetof(_PyInterpreterFrame, flags),
+                      _PyFRAME_F_LLTRACE);
+    x64_jcc(&c->a, CC_NE, leaf_bail_early_lbl);
+#endif
+    /* Guard caller->depth < tstate->depth_soft (so child->depth <= depth_soft). */
+    x64_load(&c->a, RAX, MJ_PIN_TSTATE, NO_INDEX, 1,
+             (int32_t)offsetof(PyThreadState, depth_soft), 4, 1);
+    x64_load(&c->a, R10, MJ_PIN_FRAME, NO_INDEX, 1,
+             (int32_t)offsetof(_PyInterpreterFrame, depth), 4, 1);
+    x64_sub_rr(&c->a, RAX, R10);
+    x64_jcc(&c->a, CC_LE, leaf_bail_early_lbl);
+
+    if (m->leaf_is_recursive) {
+        x64_mov_imm(&c->a, R8, MJ_LEAF_MAX_DEPTH);
+        x64_cmp_rr(&c->a, RAX, R8);
+        x64_cmov(&c->a, CC_L, R8, RAX);
+        /* Keep RSP 16-byte aligned at call site so leaf_rec_lbl always sees
+         * CFA = rsp + 8 (matching recursive self-calls). */
+        x64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
+        x64_sub_imm(&c->a, RSP, 8);
+        x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, _PyTRACE_TARGET_ENTRY_BYTES + 8);
+        x64_call_rel32_label(&c->a, leaf_rec_lbl);
+        x64_add_imm(&c->a, RSP, 8);
+        x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+        x64_test_rr(&c->a, RAX, RAX);
+        uint32_t bail_ret = x64_jcc_short_fwd(&c->a, CC_E);
+        emit_leaf_xdup_rax(c);
+        x64_patch_short_fwd(&c->a, bail_ret);
+        x64_ret(&c->a);
+
+        _PyJitAsm_Bind(&c->a, leaf_bail_early_lbl);
+        x64_xor_rr32(&c->a, RAX, RAX);
+        x64_ret(&c->a);
+
+        _PyJitAsm_Bind(&c->a, leaf_rec_lbl);
+    }
+
+    emit_leaf_prologue_regs(c, saved_mask, npushes, frame_size);
+    if (m->leaf_is_recursive) {
+        x64_mov_rr(&c->a, R14, R8);
+    }
+    x64_lea(&c->a, MJ_PIN_FRAME, RSP, NO_INDEX, 1, r13_disp);
+    if (m->leaf_uses_funcobj) {
+        x64_store(&c->a, R9, MJ_PIN_FRAME, NO_INDEX, 1,
+                  (int32_t)offsetof(_PyInterpreterFrame, f_funcobj), 8);
+    }
+    for (uint8_t i = 0; i < m->leaf_argc; i++) {
+        x64_store(&c->a, LEAF_ARG_REGS[i], MJ_PIN_FRAME, NO_INDEX, 1,
+                  (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8u * (uint32_t)i), 8);
+    }
+    uint32_t cfirst = m->exec->const_first;
+    uint32_t cend = cfirst + m->exec->nconst;
+    for (uint32_t s = m->leaf_argc; s < cfirst && s < m->leaf_nslots; s++) {
+        if (read_slots & (1u << s)) {
+            x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1,
+                            (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8u * s), 8);
+        }
+    }
+    if (m->exec->const_image != NULL) {
+        for (uint32_t s = cfirst; s < cend && s < m->leaf_nslots; s++) {
+            if (read_slots & (1u << s)) {
+                PyValueBorrow cv = m->exec->const_image[s - cfirst];
+                x64_mov_imm(&c->a, RAX, (int64_t)_PyValue_Word(cv));
+                x64_store(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+                          (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8u * s), 8);
+            }
+        }
+    }
+}
+
+void
+_PyMethodTarget_EmitLeafReturnBlock(_PyJitCodegen *c, uint16_t ret_slot,
+                                    int leaf_ret_lbl, int is_last)
+{
+    x64_load(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+             (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8u * (uint32_t)ret_slot),
+             8, 0);
+    if (!is_last) {
+        x64_jmp(&c->a, leaf_ret_lbl);
+    }
+}
+
+void
+_PyMethodTarget_EmitLeafPollJump(_PyJitCodegen *c, int leaf_bail_lbl,
+                                 int tgt_lbl, int next_lbl)
+{
+    x64_test_mem64_imm32(&c->a, MJ_PIN_TSTATE,
+                         (int32_t)offsetof(PyThreadState, eval_breaker),
+                         (int32_t)_PY_EVAL_EVENTS_MASK);
+    x64_jcc(&c->a, CC_NE, leaf_bail_lbl);
+    if (tgt_lbl != next_lbl) {
+        x64_jmp(&c->a, tgt_lbl);
+    }
+}
+
+static void
+emit_leaf_load_fn_and_args(_PyJitCodegen *c, const MJMethod *m,
+                           const MJBlock *b, int allow_pinned)
+{
+    _PyJitLoc lf = c->loc[b->u.dispatch.frame];
+    if (b->u.dispatch.leaf_is_bound) {
+        _PyJitLoc lp = c->loc[b->u.dispatch.pc];
+        if (lp.where == _PyJIT_LOC_GPR && lp.reg == R9) {
+            _PyTraceTarget_Move(c, gpr_loc(R11), lp, _PyTRACE_GPR);
+            _PyTraceTarget_Move(c, gpr_loc(R9), lf, _PyTRACE_GPR);
+            x64_mov_rr(&c->a, RDI, R11);
+        }
+        else {
+            _PyTraceTarget_Move(c, gpr_loc(R9), lf, _PyTRACE_GPR);
+            _PyTraceTarget_Move(c, gpr_loc(RDI), lp, _PyTRACE_GPR);
+        }
+    }
+    else {
+        _PyTraceTarget_Move(c, gpr_loc(R9), lf, _PyTRACE_GPR);
+    }
+    uint8_t first = b->u.dispatch.leaf_is_bound ? 1 : 0;
+    for (uint8_t i = first; i < b->u.dispatch.leaf_argc; i++) {
+        uint16_t sl = b->u.dispatch.leaf_arg_slots[i];
+        int preg = -1;
+        if (allow_pinned) {
+            for (int p = 0; p < m->npinned_locals; p++) {
+                if (m->pinned_slot[p] == sl) {
+                    preg = m->pinned_reg[p];
+                    break;
+                }
+            }
+        }
+        if (preg >= 0) {
+            x64_mov_rr(&c->a, LEAF_ARG_REGS[i], preg);
+        }
+        else {
+            x64_load(&c->a, LEAF_ARG_REGS[i], MJ_PIN_FRAME, NO_INDEX, 1,
+                     (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8u * (uint32_t)sl),
+                     8, 0);
+        }
+    }
+}
+
+void
+_PyMethodTarget_EmitLeafSelfCall(_PyJitCodegen *c, const MJMethod *m,
+                                 const MJBlock *b, int leaf_rec_lbl,
+                                 int leaf_bail_lbl, int tgt_lbl, int next_lbl)
+{
+    x64_test_mem64_imm32(&c->a, MJ_PIN_TSTATE,
+                         (int32_t)offsetof(PyThreadState, eval_breaker),
+                         (int32_t)_PY_EVAL_EVENTS_MASK);
+    x64_jcc(&c->a, CC_NE, leaf_bail_lbl);
+    emit_leaf_load_fn_and_args(c, m, b, 0);
+    x64_lea(&c->a, R8, R14, NO_INDEX, 1, -1);
+    x64_test_rr(&c->a, R8, R8);
+    x64_jcc(&c->a, CC_E, leaf_bail_lbl);
+    x64_call_rel32_label(&c->a, leaf_rec_lbl);
+    x64_test_rr(&c->a, RAX, RAX);
+    x64_jcc(&c->a, CC_E, leaf_bail_lbl);
+    x64_store(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+              (int32_t)(offsetof(_PyInterpreterFrame, slots) +
+                        8u * (uint32_t)b->u.dispatch.dst_slot),
+              8);
+    if (tgt_lbl != next_lbl) {
+        x64_jmp(&c->a, tgt_lbl);
+    }
+}
+
+void
+_PyMethodTarget_EmitLeafEpilogues(_PyJitCodegen *c, const MJMethod *m,
+                                  uint32_t saved_mask, int npushes,
+                                  uint32_t frame_size, int leaf_ret_lbl,
+                                  int leaf_bail_lbl, int leaf_bail_early_lbl)
+{
+    _PyJitAsm_Bind(&c->a, leaf_ret_lbl);
+    if (!m->leaf_is_recursive) {
+        emit_leaf_xdup_rax(c);
+    }
+    emit_leaf_epilogue_regs(c, saved_mask, npushes, frame_size);
+    x64_ret(&c->a);
+    emit_leaf_epilogue_cfi_restore(c, frame_size, npushes);
+
+    _PyJitAsm_Bind(&c->a, leaf_bail_lbl);
+    x64_xor_rr32(&c->a, RAX, RAX);
+    emit_leaf_epilogue_regs(c, saved_mask, npushes, frame_size);
+    x64_ret(&c->a);
+    emit_leaf_epilogue_cfi_restore(c, frame_size, npushes);
+
+    /* Restore CIE initial rule after leaf_entry body. */
+    x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+
+    if (!m->leaf_is_recursive) {
+        _PyJitAsm_Bind(&c->a, leaf_bail_early_lbl);
+        x64_xor_rr32(&c->a, RAX, RAX);
+        x64_ret(&c->a);
+    }
+}
+
+static void
+emit_leaf_call_terminator(_PyJitCodegen *c, const MJMethod *m,
+                          const MJBlock *b, MJTrampolines *tramps,
+                          int32_t next_bid)
+{
+    int fb_lbl = m->blocks[b->u.dispatch.leaf_fb_bid].label;
+    emit_leaf_load_fn_and_args(c, m, b, 1);
+    x64_mov_imm(&c->a, R10, (int64_t)(uintptr_t)b->u.dispatch.leaf_callee_exec);
+    if (b->u.dispatch.leaf_is_self && m->has_leaf_entry &&
+        tramps->leaf_entry_lbl >= 0 && tramps->leaf_entry_body_lbl >= 0) {
+        x64_lea_rip_label(&c->a, R11, tramps->leaf_entry_lbl);
+        x64_cmp_r_mem(&c->a, R11, R10,
+                      (int32_t)offsetof(_PyCodeExec, jit_leaf_entry));
+        x64_jcc(&c->a, CC_NE, fb_lbl);
+        x64_call_rel32_label(&c->a, tramps->leaf_entry_body_lbl);
+    }
+    else {
+        x64_load(&c->a, R11, R10, NO_INDEX, 1,
+                 (int32_t)offsetof(_PyCodeExec, jit_leaf_entry), 8, 0);
+        x64_test_rr(&c->a, R11, R11);
+        x64_jcc(&c->a, CC_E, fb_lbl);
+        x64_call_r64(&c->a, R11);
+    }
+    x64_test_rr(&c->a, RAX, RAX);
+    x64_jcc(&c->a, CC_E, fb_lbl);
+    if (b->u.dispatch.leaf_direct_ret) {
+        x64_store(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
+                  (int32_t)(offsetof(_PyInterpreterFrame, slots) +
+                            8u * (uint32_t)b->u.dispatch.dst_slot),
+                  8);
+    }
+    else {
+        _PyMethodTarget_StoreTplSlot(c, b->u.dispatch.ret_tpl0, gpr_loc(RAX),
+                                     _PyTRACE_GPR, 8, 0, 0);
+    }
+    if (b->u.dispatch.ret1_bid != next_bid) {
+        x64_jmp(&c->a, m->blocks[b->u.dispatch.ret1_bid].label);
+    }
+}
+
 static void
 emit_fast_call_terminator(_PyJitCodegen *c, const MJMethod *m,
                           const MJBlock *b, MJTrampolines *tramps,
@@ -1322,9 +1664,14 @@ emit_fast_call_terminator(_PyJitCodegen *c, const MJMethod *m,
         tramps->used |= MJ_TRAMP_RAISE_WORD;
     }
 
+    int is_self_call = 0;
     if (b->u.dispatch.pc != _PyJIT_NO_REF) {
         _PyJitLoc lf = c->loc[b->u.dispatch.frame];
         _PyJitLoc lp = c->loc[b->u.dispatch.pc];
+        if (lp.where == _PyJIT_LOC_CONST) {
+            const _PyIRWord *wptr = (const _PyIRWord *)(uintptr_t)c->consts[lp.spill];
+            is_self_call = (wptr == m->words);
+        }
         if (lp.where == _PyJIT_LOC_GPR && lp.reg == RDI) {
             _PyTraceTarget_Move(c, gpr_loc(R10), lp, _PyTRACE_GPR);
             _PyTraceTarget_Move(c, gpr_loc(RDI), lf, _PyTRACE_GPR);
@@ -1339,8 +1686,6 @@ emit_fast_call_terminator(_PyJitCodegen *c, const MJMethod *m,
         x64_load(&c->a, R10, RDI, NO_INDEX, 1,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
     }
-    /* 32-bit load matches PushFrame's 4-byte store to child->depth so
-     * store-to-load forwarding succeeds without a pipeline stall. */
     x64_load(&c->a, RAX, RDI, NO_INDEX, 1,
              (int32_t)offsetof(_PyInterpreterFrame, depth), 4, 0);
     x64_cmp_r_imm(&c->a, RAX, 4, MJ_FAST_CALL_MAX_DEPTH);
@@ -1368,6 +1713,11 @@ emit_fast_call_terminator(_PyJitCodegen *c, const MJMethod *m,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
         x64_cmp_mem64_imm8(&c->a, R10, t2_disp, 0);
         x64_jcc(&c->a, CC_E, box_t2_lbl);
+        x64_test_mem8_imm(&c->a, MJ_PIN_TSTATE,
+                          (int32_t)offsetof(PyThreadState, eval_breaker) + 1,
+                          (uint8_t)((_PY_FINALIZERS_PENDING_BIT |
+                                     _PY_EVAL_LOOP_SWITCH_BIT) >> 8));
+        x64_jcc(&c->a, CC_NE, box_t2_lbl);
         _PyMethodTarget_StoreTplSlot(c, b->u.dispatch.ret_tpl0, gpr_loc(RAX),
                                      _PyTRACE_GPR, 8, 0, 0);
         _PyMethodTarget_StoreTplSlot(c, b->u.dispatch.ret_tpl1, gpr_loc(RDX),
@@ -1395,10 +1745,19 @@ emit_fast_call_terminator(_PyJitCodegen *c, const MJMethod *m,
     else {
         int32_t fe_disp = (int32_t)offsetof(_PyCodeExec, jit_fast_entry) -
                           (int32_t)sizeof(_PyCodeExec);
-        x64_load(&c->a, R11, R10, NO_INDEX, 1, fe_disp, 8, 0);
-        x64_test_rr(&c->a, R11, R11);
-        x64_jcc(&c->a, CC_E, fallback_lbl);
-        x64_call_r64(&c->a, R11);
+        if (is_self_call && m->has_fast_entry &&
+            tramps->fast_entry_lbl >= 0 && tramps->fast_entry_body_lbl >= 0) {
+            x64_lea_rip_label(&c->a, R11, tramps->fast_entry_lbl);
+            x64_cmp_r_mem(&c->a, R11, R10, fe_disp);
+            x64_jcc(&c->a, CC_NE, fallback_lbl);
+            x64_call_rel32_label(&c->a, tramps->fast_entry_body_lbl);
+        }
+        else {
+            x64_load(&c->a, R11, R10, NO_INDEX, 1, fe_disp, 8, 0);
+            x64_test_rr(&c->a, R11, R11);
+            x64_jcc(&c->a, CC_E, fallback_lbl);
+            x64_call_r64(&c->a, R11);
+        }
         x64_test_rr(&c->a, RAX, RAX);
         x64_jcc(&c->a, CC_E, bail_lbl);
         emit_fast_call_post_ret_raw(c, m, tramps, reload_lbl, reload_back_lbl,
@@ -1697,6 +2056,10 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             x64_jmp(&c->a, tramps->tramp_redirect);
             break;
         case MJ_TERM_EXIT_DISPATCH: {
+            if (b->u.dispatch.leaf_call && b->u.dispatch.ret1_bid >= 0) {
+                emit_leaf_call_terminator(c, m, b, tramps, next_bid);
+                break;
+            }
             if (b->u.dispatch.fast_call && b->u.dispatch.ret1_bid >= 0) {
                 emit_fast_call_terminator(c, m, b, tramps, next_bid);
                 break;
@@ -1729,6 +2092,9 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const MJMethod *m,
             }
             else {
                 tramps->used |= MJ_TRAMP_DISPATCH;
+                if (!b->is_cold) {
+                    tramps->hot_dispatch_used = 1;
+                }
                 x64_jmp(&c->a, tramps->tramp_dispatch);
             }
             break;
@@ -1858,6 +2224,8 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
                           (int32_t)sizeof(_PyCodeExec);
         int32_t t2_disp = (int32_t)offsetof(_PyCodeExec, jit_fast_entry_tuple2) -
                           (int32_t)sizeof(_PyCodeExec);
+        int32_t leaf_disp = (int32_t)offsetof(_PyCodeExec, jit_leaf_entry) -
+                            (int32_t)sizeof(_PyCodeExec);
         _PyJitAsm_Bind(&c->a, fast_osr_bail);
         x64_load(&c->a, R10, MJ_PIN_FRAME, NO_INDEX, 1,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
@@ -1867,10 +2235,13 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const MJMethod *m,
         x64_jcc(&c->a, CC_NE, se->poll_lbl);
         x64_store_imm32(&c->a, 0, R10, NO_INDEX, 1, fe_disp, 8);
         x64_store_imm32(&c->a, 0, R10, NO_INDEX, 1, t2_disp, 8);
+        x64_store_imm32(&c->a, 0, R10, NO_INDEX, 1, leaf_disp, 8);
         x64_store_imm32(&c->a, 0, RAX, NO_INDEX, 1,
                         (int32_t)offsetof(_PyJitUnit, fast_entry), 8);
         x64_store_imm32(&c->a, 0, RAX, NO_INDEX, 1,
                         (int32_t)offsetof(_PyJitUnit, fast_entry_tuple2), 8);
+        x64_store_imm32(&c->a, 0, RAX, NO_INDEX, 1,
+                        (int32_t)offsetof(_PyJitUnit, leaf_entry), 8);
         x64_jmp(&c->a, se->poll_lbl);
     }
 }
@@ -2094,30 +2465,33 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
                                     uint32_t *entry_off)
 {
     /* Restore CIE initial rule: CFA = rsp + 8, rip at CFA - 8, no saved regs. */
+    int n_need_sp = 0;
     if (needs_prologue) {
         x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
-        if (!*shared_prologue_emitted && !inline_rest_prologues) {
-            int need_sp = 0;
-            for (uint32_t w = 0; w < m->nwords; w++) {
-                if ((w == 0 && w0_inline) || entry_off[w] != UINT32_MAX) {
-                    continue;
-                }
-                if ((hot_entry != NULL && hot_entry[w] != 0) != (hot_pass != 0)) {
-                    continue;
-                }
-                if (m->winfo[w].is_head && m->winfo[w].lowered &&
-                    m->winfo[w].entry_block >= 0 &&
-                    !m->blocks[m->winfo[w].entry_block].no_ext_entry) {
-                    need_sp = 1;
-                    break;
-                }
+        for (uint32_t w = 0; w < m->nwords; w++) {
+            if ((w == 0 && w0_inline) || entry_off[w] != UINT32_MAX) {
+                continue;
             }
-            if (need_sp) {
-                _PyMethodTarget_EmitSharedPrologue(c, m, tramps->shared_prologue);
-                x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
-                *shared_prologue_emitted = 1;
+            if ((hot_entry != NULL && hot_entry[w] != 0) != (hot_pass != 0)) {
+                continue;
+            }
+            if (m->winfo[w].is_head && m->winfo[w].lowered &&
+                m->winfo[w].entry_block >= 0 &&
+                !m->blocks[m->winfo[w].entry_block].no_ext_entry) {
+                n_need_sp++;
             }
         }
+    }
+    /* Inline prologues on hot external resume entries (zero extra branch),
+     * but share one compact shared_prologue across cold external entries when
+     * >= 2 cold entries need a prologue (cuts cold entry size & CFI by ~2x). */
+    int inline_this_pass = inline_rest_prologues &&
+        (hot_pass || (!*shared_prologue_emitted && n_need_sp < 2));
+    if (needs_prologue && !*shared_prologue_emitted && !inline_this_pass &&
+        n_need_sp > 0) {
+        _PyMethodTarget_EmitSharedPrologue(c, m, tramps->shared_prologue);
+        x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+        *shared_prologue_emitted = 1;
     }
     uint32_t interpret_stub_off = UINT32_MAX;
     for (uint32_t w = 0; w < m->nwords && !c->a.failed; w++) {
@@ -2155,7 +2529,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const MJMethod *m,
         if (!needs_prologue) {
             x64_jmp(&c->a, m->blocks[m->winfo[w].entry_block].label);
         }
-        else if (inline_rest_prologues) {
+        else if (inline_this_pass) {
             uint32_t total = c->frame_size +
                 (_PyJitX64_SavedRegs(&_PyTraceTarget_TailAbi) == 0
                  ? 8u * (uint32_t)c->npushes : 0u);

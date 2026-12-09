@@ -26,10 +26,20 @@
 #define MJ_MAX_CASES 3
 /* Maximum template blocks supported by the method-JIT template expander */
 #define MJ_MAX_TPL_BLOCKS 128
-/* Maximum native C-stack depth for fast_entry calls (bounded <= 8 KiB) */
+/* Maximum native C-stack depth for fast_entry calls (64 * 512 = 32 KiB < 64 KiB headroom) */
 #define MJ_FAST_CALL_MAX_DEPTH 64
+/* Maximum C-stack frame bytes (above + frame_size) for a fast_entry callee */
+#define MJ_FAST_ENTRY_MAX_FRAME 512
 /* Maximum IR words for a fast_entry callee */
 #define MJ_FAST_ENTRY_MAX_WORDS 1024
+/* Speculative frameless register-arg leaf_entry limits */
+#define MJ_LEAF_MAX_WORDS  64
+#define MJ_LEAF_MAX_LOCALS 8
+#define MJ_LEAF_MAX_SLOTS  16
+#define MJ_LEAF_MAX_ARGS   4
+#define MJ_LEAF_MAX_BLOCKS 32
+#define MJ_LEAF_MAX_DEPTH  64
+#define MJ_LEAF_MAX_FRAME  256
 
 /* Cold bailout codes returned when a fast_entry callee exits abnormally */
 typedef enum {
@@ -354,22 +364,30 @@ typedef struct {
         /* MJ_TERM_EXIT_DISPATCH */
         struct {
             _PyJitRef frame;
-            _PyJitRef pc;        // _PyJIT_NO_REF => load frame->instr_ptr
-            uint8_t entry_zero;  // 1 => pc == frame->ir_words (word 0)
-            uint8_t fast_call;   // 1 => native fast_entry call site
-            uint8_t has_unpack2; // 1 => followed by 2-element Unpack of dst_slot
-            uint8_t direct_ret1; // 1 => store RAX directly to temp dst_slot
-            uint8_t direct_ret2; // 1 => store RAX/RDX directly to temp unpack slots
-            uint8_t tail_tuple2; // 1 => followed by Return.Empty of dst_slot (fast_mode==2 fwd)
+            _PyJitRef pc;          // _PyJIT_NO_REF => load frame->instr_ptr
+            uint8_t entry_zero;    // 1 => pc == frame->ir_words (word 0)
+            uint8_t fast_call;     // 1 => native fast_entry call site
+            uint8_t leaf_call;     // 1 => speculative frameless leaf_entry call site
+            uint8_t leaf_argc;     // 0..MJ_LEAF_MAX_ARGS
+            uint8_t leaf_is_bound; // 1 => arg0 in pc (receiver), rest from leaf_arg_slots
+            uint8_t leaf_is_self;  // 1 => callee_exec == m->exec
+            uint8_t leaf_direct_ret; // 1 => store RAX directly to temp dst_slot
+            uint8_t has_unpack2;   // 1 => followed by 2-element Unpack of dst_slot
+            uint8_t direct_ret1;   // 1 => store RAX directly to temp dst_slot
+            uint8_t direct_ret2;   // 1 => store RAX/RDX directly to temp unpack slots
+            uint8_t tail_tuple2;   // 1 => followed by Return.Empty of dst_slot (fast_mode==2 fwd)
             uint32_t call_w;
             uint32_t ret_w;
             uint32_t after_unpack_w;
             uint16_t dst_slot;
             uint16_t unpack_slot0;
             uint16_t unpack_slot1;
+            uint16_t leaf_arg_slots[MJ_LEAF_MAX_ARGS];
+            const _PyCodeExec *leaf_callee_exec;
             int32_t ret1_bid;
             int32_t ret2_bid;
             int32_t tail_t2_bid;
+            int32_t leaf_fb_bid;
             int16_t ret_tpl0;
             int16_t ret_tpl1;
         } dispatch;
@@ -590,6 +608,14 @@ typedef struct {
     uint8_t has_fast_tuple2;
     uint32_t fast_saved_mask;
     uint32_t fast_mode_off;
+
+    /* Speculative frameless register-arg leaf_entry ABI */
+    uint8_t can_leaf_entry;
+    uint8_t has_leaf_entry;
+    uint8_t leaf_is_recursive;
+    uint8_t leaf_uses_funcobj;
+    uint8_t leaf_argc;
+    uint8_t leaf_nslots;
 
     int failed;
 } MJMethod;
@@ -938,7 +964,14 @@ typedef struct {
     int tramp_fast_bail;
     int tramp_fast_drain;
     int tramp_fast_ret_bail;
+    int fast_entry_lbl;
+    int fast_entry_body_lbl;
+    int fast_entry_t2_lbl;
+    int fast_entry_t2_body_lbl;
+    int leaf_entry_lbl;
+    int leaf_entry_body_lbl;
     uint32_t used;
+    uint8_t hot_dispatch_used;
     MJFastCallStub *fast_stubs;
     uint32_t nfast_stubs;
     uint32_t fast_stubs_cap;
@@ -992,9 +1025,45 @@ extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c,
 extern void _PyMethodTarget_EmitW0FastEntries(_PyJitCodegen *c,
                                               const MJMethod *m,
                                               int b0_label,
+                                              MJTrampolines *tramps,
                                               uint32_t *entry0_off,
                                               uint32_t *fast_off,
                                               uint32_t *fast_t2_off);
+extern void _PyMethodTarget_EmitLeafOuterPrologue(_PyJitCodegen *c,
+                                                  const MJMethod *m,
+                                                  MJTrampolines *tramps,
+                                                  int restore_cie,
+                                                  uint32_t saved_mask,
+                                                  int npushes,
+                                                  uint32_t frame_size,
+                                                  int32_t r13_disp,
+                                                  uint32_t read_slots,
+                                                  int leaf_rec_lbl,
+                                                  int leaf_bail_early_lbl,
+                                                  uint32_t *leaf_entry_off);
+extern void _PyMethodTarget_EmitLeafReturnBlock(_PyJitCodegen *c,
+                                                uint16_t ret_slot,
+                                                int leaf_ret_lbl,
+                                                int is_last);
+extern void _PyMethodTarget_EmitLeafPollJump(_PyJitCodegen *c,
+                                             int leaf_bail_lbl,
+                                             int tgt_lbl,
+                                             int next_lbl);
+extern void _PyMethodTarget_EmitLeafSelfCall(_PyJitCodegen *c,
+                                             const MJMethod *m,
+                                             const MJBlock *b,
+                                             int leaf_rec_lbl,
+                                             int leaf_bail_lbl,
+                                             int tgt_lbl,
+                                             int next_lbl);
+extern void _PyMethodTarget_EmitLeafEpilogues(_PyJitCodegen *c,
+                                              const MJMethod *m,
+                                              uint32_t saved_mask,
+                                              int npushes,
+                                              uint32_t frame_size,
+                                              int leaf_ret_lbl,
+                                              int leaf_bail_lbl,
+                                              int leaf_bail_early_lbl);
 extern void _PyMethodTarget_EmitSharedPrologue(_PyJitCodegen *c,
                                                const MJMethod *m, int label);
 extern void _PyMethodTarget_BeginCold(_PyJitCodegen *c, const MJMethod *m,

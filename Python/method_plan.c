@@ -666,6 +666,9 @@ can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
         return 0;
     }
     uint16_t nh = m->winfo[next_w].handler;
+    if (m->can_leaf_entry && nh == ROP_HANDLER_Return_Empty) {
+        return 0;
+    }
     if (_PyMethodPlan_SpecialHandler(nh) != MJ_SPECIAL_NONE) {
         return 0;
     }
@@ -1094,6 +1097,52 @@ plan_fast_entry(MJMethod *m)
     }
 }
 
+/* Plan speculative frameless register-arg leaf_entry eligibility before EBB
+ * grouping so Return.Empty stays a standalone block for clean leaf lowering. */
+static void
+plan_leaf_entry(MJMethod *m)
+{
+    m->can_leaf_entry = 0;
+    m->has_leaf_entry = 0;
+    m->leaf_is_recursive = 0;
+    m->leaf_uses_funcobj = 0;
+    m->leaf_argc = 0;
+    m->leaf_nslots = 0;
+#if !defined(Py_GIL_DISABLED) && !defined(__EMSCRIPTEN__)
+    if (!m->can_fast_entry || m->tier != MJ_TIER_OPT ||
+        m->exec == NULL || m->code == NULL) {
+        return;
+    }
+    PyCodeObject *co = m->code;
+    if (co->co_argcount < 0 || co->co_argcount > MJ_LEAF_MAX_ARGS ||
+        co->co_kwonlyargcount != 0 || co->co_nfreevars != 0 ||
+        co->co_ncellvars != 0) {
+        return;
+    }
+    if (m->nwords <= 2 || m->nwords > MJ_LEAF_MAX_WORDS ||
+        m->exec->const_first > MJ_LEAF_MAX_LOCALS) {
+        return;
+    }
+    uint32_t nslots = _PyCode_IR(co)->nslots;
+    if (nslots == 0 || nslots > MJ_LEAF_MAX_SLOTS) {
+        return;
+    }
+    if (!m->winfo[0].is_head || !m->winfo[0].lowered ||
+        m->winfo[0].handler != ROP_HANDLER_Start_Frame ||
+        !m->winfo[1].is_head ||
+        m->winfo[1].handler != ROP_HANDLER_Resume_Poll ||
+        _PyIR_StaticTarget(m->words, 0) != 2 ||
+        !m->winfo[2].is_head || !m->winfo[2].lowered) {
+        return;
+    }
+    m->can_leaf_entry = 1;
+    m->leaf_argc = (uint8_t)co->co_argcount;
+    m->leaf_nslots = (uint8_t)nslots;
+#else
+    (void)m;
+#endif
+}
+
 int
 _PyMethodPlan_Build(MJMethod *m)
 {
@@ -1210,6 +1259,7 @@ _PyMethodPlan_Build(MJMethod *m)
     }
 
     plan_fast_entry(m);
+    plan_leaf_entry(m);
     plan_ebb_groups(m);
 
     /* Allocate entry blocks ONLY for lowered EBB heads (never for interior

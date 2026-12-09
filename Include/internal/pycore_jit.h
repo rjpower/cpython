@@ -181,6 +181,7 @@ typedef struct _PyJitUnit {
      * or NULL if this unit is not eligible. */
     const void *fast_entry;
     const void *fast_entry_tuple2;
+    const void *leaf_entry;
     /* Bitset of words whose entries[w] is a live compiled native entry
      * (lowered EBB head, not an interpret/diverted stub).  Points to
      * &rejoin_inline for nwords <= 64, or a heap buffer for larger units. */

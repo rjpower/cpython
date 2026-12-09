@@ -504,6 +504,358 @@ class TestMethodJitDirectCall(unittest.TestCase):
         self.assertEqual(poly_caller(f_b, 4), 28)
         self.assertEqual(general_caller(h, 4), 14 + 7 + 109 + 111)
 
+    def test_tail_tuple2_global_settrace_and_monitoring(self):
+        # P0-2 regression: arming global sys.settrace or global sys.monitoring
+        # inside a MJ_T2_TAIL callee must not be bypassed on return to the
+        # forwarding frame.
+        trace_events = []
+
+        def trace_fn(frame, event, arg):
+            if frame.f_code.co_name in ("mid_fwd", "top_caller"):
+                trace_events.append((frame.f_code.co_name, event, arg))
+            return trace_fn
+
+        def inner_trace(x, arm):
+            if arm:
+                sys.settrace(trace_fn)
+                sys._getframe(1).f_trace = trace_fn
+            return x + 1, x + 2
+
+        def mid_fwd(x, arm):
+            return inner_trace(x, arm)
+
+        def top_caller(x, arm):
+            a, b = mid_fwd(x, arm)
+            return a * 10 + b
+
+        for i in range(WARM):
+            v = i & 7
+            self.assertEqual(top_caller(v, False), (v + 1) * 10 + (v + 2))
+        _compile_all(inner_trace, mid_fwd, top_caller)
+
+        try:
+            self.assertEqual(top_caller(4, True), 5 * 10 + 6)
+        finally:
+            sys.settrace(None)
+        self.assertIn(("mid_fwd", "return", (5, 6)), trace_events)
+
+        # Now test global sys.monitoring PY_RETURN armed inside a MJ_T2_TAIL callee.
+        mon = sys.monitoring
+        tool_id = 5
+        mon_returns = []
+
+        def on_py_return(code, off, retval):
+            if code.co_name in ("mid_mon", "top_mon"):
+                mon_returns.append((code.co_name, retval))
+
+        def inner_mon(x, arm):
+            if arm:
+                mon.use_tool_id(tool_id, "test_tail_t2_global_mon")
+                mon.register_callback(tool_id, mon.events.PY_RETURN, on_py_return)
+                mon.set_events(tool_id, mon.events.PY_RETURN)
+            return x + 3, x + 4
+
+        def mid_mon(x, arm):
+            return inner_mon(x, arm)
+
+        def top_mon(x, arm):
+            a, b = mid_mon(x, arm)
+            return a + b
+
+        for i in range(WARM):
+            self.assertEqual(top_mon(i & 7, False), 2 * (i & 7) + 7)
+        _compile_all(inner_mon, mid_mon, top_mon)
+
+        try:
+            self.assertEqual(top_mon(5, True), 17)
+        finally:
+            mon.set_events(tool_id, 0)
+            mon.register_callback(tool_id, mon.events.PY_RETURN, None)
+            try:
+                mon.free_tool_id(tool_id)
+            except ValueError:
+                pass
+        self.assertIn(("mid_mon", (8, 9)), mon_returns)
+
+    def test_leaf_entry_non_recursive_and_bailouts(self):
+        # Test non-recursive leaf_entry (0..4 args, bound method, attr/global
+        # reads, loop with poll, consumed temp args, local aliasing, heap ref
+        # lifetime, exceptions, and sys.settrace/monitoring diversion).
+        box = _LeafBox(10, 20)
+        bm = box.compute
+        for i in range(WARM):
+            self.assertEqual(_leaf_caller(box, bm, i & 7),
+                             _leaf_expected(box, i & 7))
+        _compile_all(_leaf_zero, _leaf_add4, _LeafBox.compute, _leaf_loop_sum,
+                     _leaf_ret_obj, _leaf_caller)
+
+        for v in range(8):
+            self.assertEqual(_leaf_caller(box, bm, v), _leaf_expected(box, v))
+
+        # Heap object return from leaf_entry: verify exact refcount / weakref
+        class Payload:
+            pass
+        p = Payload()
+        wr = weakref.ref(p)
+        box.obj = p
+        got = _leaf_ret_obj_caller(box)
+        self.assertIs(got, p)
+        del got, p
+        box.obj = None
+        gc.collect()
+        self.assertIsNone(wr())
+
+        # Type mismatch / ZeroDivisionError / AttributeError bailouts preserve
+        # exact Python exceptions & tracebacks.
+        for i in range(WARM):
+            self.assertEqual(_leaf_div_caller(20, 4), 5)
+        _compile_all(_leaf_div, _leaf_div_caller)
+        tb_names = []
+        try:
+            _leaf_div_caller(10, 0)
+            self.fail("expected ZeroDivisionError")
+        except ZeroDivisionError as exc:
+            tb_names = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+        self.assertIn("_leaf_div", tb_names)
+        self.assertIn("_leaf_div_caller", tb_names)
+
+        box_bad = _LeafBox(1, 2)
+        del box_bad.y
+        with self.assertRaises(AttributeError):
+            _leaf_caller(box_bad, box_bad.compute, 3)
+
+        # sys.settrace must intercept calls into leaf_entry callees cleanly.
+        seen = []
+        def tracer(frame, event, arg):
+            if event == "call":
+                seen.append(frame.f_code.co_name)
+            return tracer
+        sys.settrace(tracer)
+        try:
+            self.assertEqual(_leaf_caller(box, bm, 3), _leaf_expected(box, 3))
+        finally:
+            sys.settrace(None)
+        self.assertIn("_leaf_add4", seen)
+        self.assertIn("compute", seen)
+
+    def test_leaf_entry_self_recursive_and_limits(self):
+        for i in range(WARM):
+            self.assertEqual(_leaf_fib(i & 7), _fib_ref(i & 7))
+        _compile_all(_leaf_fib, _leaf_fib_caller, _leaf_countdown,
+                     _leaf_countdown_obj)
+
+        # Standard recursive leaf execution & overflow bailout
+        self.assertEqual(_leaf_fib_caller(18), 2584)
+        self.assertEqual(_leaf_fib_caller(20), 6765)
+
+        # Crossing MJ_LEAF_MAX_DEPTH (64) seamlessly falls back to fast_entry
+        self.assertEqual(_leaf_countdown(80, 0), 80)
+
+        # Heap object returned from self-recursive leaf: verify single owned ref
+        class Token:
+            pass
+        tok = Token()
+        wr = weakref.ref(tok)
+        self.assertIs(_leaf_countdown_obj(15, tok), tok)
+        del tok
+        gc.collect()
+        self.assertIsNone(wr())
+
+        # RecursionError must still fire cleanly when recursion limit is lowered
+        old_limit = sys.getrecursionlimit()
+        try:
+            sys.setrecursionlimit(120)
+            with self.assertRaises(RecursionError):
+                _leaf_countdown(200, 0)
+        finally:
+            sys.setrecursionlimit(old_limit)
+
+        # Mutating the global name of a recursive leaf must invalidate and run
+        # the new target instead of calling the stale leaf_entry.
+        global _leaf_mut_rec
+        orig = _leaf_mut_rec
+        for i in range(WARM):
+            self.assertEqual(_leaf_mut_rec(3), 6)
+        _compile_all(_leaf_mut_rec)
+        try:
+            _leaf_mut_rec = lambda n: 999 + n
+            self.assertEqual(orig(3), 3 + 999 + 2)
+        finally:
+            _leaf_mut_rec = orig
+
+    def test_inline_planned_call_defaults_and_kwdefaults(self):
+        # Lever 9A-3: Call.PyGeneral & CallKw.Plan inline frame push +
+        # fast_entry / fast_entry_tuple2 + dynamic __defaults__/__kwdefaults__
+        # mutation & weakref lifetime checks.
+        class Tag:
+            pass
+
+        def fn_pos_def(a, b=10, c=20):
+            return a + b + c
+
+        def fn_kw_def(a, b, *, flag=False, scale=3):
+            return (a + b, (a + b) * (scale if flag else 1))
+
+        def fn_kw_fwd(a, b):
+            return fn_kw_def(a, b, flag=True, scale=4)
+
+        def caller(x, y):
+            r1 = fn_pos_def(x)
+            r2 = fn_pos_def(x, y)
+            p1, q1 = fn_kw_def(x, y)
+            p2, q2 = fn_kw_fwd(x, y)
+            return r1 + r2 + p1 + q1 + p2 + q2
+
+        for i in range(WARM):
+            x, y = i & 7, (i + 2) & 7
+            self.assertEqual(
+                caller(x, y),
+                (x + 30) + (x + y + 20) + (x + y) + (x + y) + (x + y) + (x + y) * 4,
+            )
+        _compile_all(fn_pos_def, fn_kw_def, fn_kw_fwd, caller)
+
+        self.assertEqual(caller(3, 5), (3 + 30) + (8 + 20) + 8 + 8 + 8 + 32)
+
+        # Mutate __defaults__ and __kwdefaults__ at runtime
+        fn_pos_def.__defaults__ = (100, 200)
+        fn_kw_def.__kwdefaults__["flag"] = True
+        fn_kw_def.__kwdefaults__["scale"] = 5
+        self.assertEqual(caller(3, 5), (3 + 300) + (8 + 200) + 8 + 40 + 8 + 32)
+
+        # Shrink __defaults__ and remove key from __kwdefaults__ -> TypeError
+        fn_pos_def.__defaults__ = (100,)
+        with self.assertRaises(TypeError):
+            caller(3, 5)
+        fn_pos_def.__defaults__ = (10, 20)
+        del fn_kw_def.__kwdefaults__["flag"]
+        with self.assertRaises(TypeError):
+            caller(3, 5)
+        fn_kw_def.__kwdefaults__ = None
+        with self.assertRaises(TypeError):
+            caller(3, 5)
+
+        # Refcount / weakref check for heap objects in defaults & temp args
+        t_def = Tag()
+        wr_def = weakref.ref(t_def)
+        def fn_obj_def(a, *, obj=t_def):
+            return (a, obj)
+        def obj_caller(x):
+            a, b = fn_obj_def(x)
+            return a, b
+        for _ in range(WARM):
+            t_arg = Tag()
+            a, b = obj_caller(t_arg)
+            self.assertIs(a, t_arg)
+            self.assertIs(b, t_def)
+        _compile_all(fn_obj_def, obj_caller)
+        t_arg = Tag()
+        wr_arg = weakref.ref(t_arg)
+        a, b = obj_caller(t_arg)
+        self.assertIs(a, t_arg)
+        self.assertIs(b, t_def)
+        del a, b, t_arg, t_def, fn_obj_def, obj_caller
+        gc.collect()
+        self.assertIsNone(wr_arg())
+        self.assertIsNone(wr_def())
+
+
+_LEAF_GLOBAL_BIAS = 7
+
+
+def _leaf_zero():
+    return _LEAF_GLOBAL_BIAS
+
+
+def _leaf_add4(a, b, c, d):
+    return (a + b) * c - d
+
+
+def _leaf_loop_sum(n):
+    acc = 0
+    i = 0
+    while i < n:
+        acc += i
+        i += 1
+    return acc
+
+
+def _leaf_div(a, b):
+    return a // b
+
+
+def _leaf_div_caller(a, b):
+    return _leaf_div(a, b)
+
+
+class _LeafBox:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+        self.obj = None
+
+    def compute(self, k):
+        return (self.x + self.y) * k + _LEAF_GLOBAL_BIAS
+
+
+def _leaf_ret_obj(box):
+    return box.obj
+
+
+def _leaf_ret_obj_caller(box):
+    return _leaf_ret_obj(box)
+
+
+def _leaf_caller(box, bm, v):
+    x = _leaf_zero()
+    x = _leaf_add4(x, v + 1, 3, 2)
+    y = box.compute(v)
+    z = bm(v + 1)
+    w = _leaf_loop_sum(v + 2)
+    return x + y + z + w
+
+
+def _leaf_expected(box, v):
+    x = (_LEAF_GLOBAL_BIAS + (v + 1)) * 3 - 2
+    y = (box.x + box.y) * v + _LEAF_GLOBAL_BIAS
+    z = (box.x + box.y) * (v + 1) + _LEAF_GLOBAL_BIAS
+    w = sum(range(v + 2))
+    return x + y + z + w
+
+
+def _fib_ref(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+
+
+def _leaf_fib(n):
+    if n < 2:
+        return n
+    return _leaf_fib(n - 1) + _leaf_fib(n - 2)
+
+
+def _leaf_fib_caller(n):
+    return _leaf_fib(n)
+
+
+def _leaf_countdown(n, acc):
+    if n <= 0:
+        return acc
+    return _leaf_countdown(n - 1, acc + 1)
+
+
+def _leaf_countdown_obj(n, obj):
+    if n <= 0:
+        return obj
+    return _leaf_countdown_obj(n - 1, obj)
+
+
+def _leaf_mut_rec(n):
+    if n <= 0:
+        return 0
+    return n + _leaf_mut_rec(n - 1)
+
 
 if __name__ == "__main__":
     unittest.main()

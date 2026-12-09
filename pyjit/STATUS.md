@@ -2,38 +2,41 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `8887ec8c485`, 2026-12-08** (local tag
-`pyjit-golden-20261208-iter7-twotier-pea2-regalloc-pic-trace`; **Iteration 7
-Complete** — True Two-Tier Method JIT (`_PyJIT_TIER_BASELINE` → `_PyJIT_TIER_OPT`,
-synchronous Tier-1 reclamation, 1 MiB Tier-1 cap) + `_PyMethodJit_ComputeTplLiveness`
-(−79%) & `mj_dom_build` (−49%, 5,112B→632B stack) compile diet (`Compile`
-**−1.89 pp `9.86%→7.97%`**), Mode-1 non-materializing builtins + safe tiny leaf
-loops (`tomli_loads` Mode-1 `3→17` w/ 128-bit ASCII set bitmap) + PEA Phase 2
-(non-escaping shaped instances & fixed lists), Regalloc `MJCarry` v2 (`no_ext_entry`
-+ `Frame.slots` carry, `MJ_MAX_CARRY=6`) + loop-aware pinning + same-cacheline
-2-way L1 probe + 2–4 way `FB_POLY` Attr PIC (`GetAttr`/`GetMethod`/`StoreAttr`,
-`_PyObject_GenericGetAttrValue` −26%, `_PyType_LookupValueAndVersion` −34%) +
-`r12`-direct `dicts`/`ascii_48/64`/`mi_heap->pages_free_direct` inline pops
-(`sqlglot` `mi_heap_malloc` −44%), Trace-JIT inline compact-ASCII/Latin1/UCS2/UCS4
-`GetItem.Str` & `EqualStrings` (`_PyRop_EqualStrings` & `_PyRop_UnicodeAsciiChar`
-**100% eliminated** on `tomli_loads`, −4.3% insns!) + mean-trip gate + runtime
-fast paths (`list_remove` identity-first, `DICT_KEYS_UNICODE` `_PyValue_PointerBorrow`
-eliminating `PyValue_FromObjectBorrow` `3.91%→0.00%`, GC `deduce_unreachable_vec`
-devirtualization cutting `_PyGC_VisitDecref` −64%, unrolled `tuple_dealloc`,
-`PyUnicode_New.part.0` −62%) + all Hydrogen #7 P1/P2 cleanups; **`0.676×`
-(−32.4% / 1.48× — −1.51% vs Iter 6!; `tomli_loads` `0.430×` / 2.33×, `mako`
-`0.533×` / 1.88×, `django_template` `0.703×` −3.9%, `html5lib` `0.734×` −2.7%,
-`sympy_expand` `0.939×` −1.4%)** on the 8 core apps, **`0.7469×` (−25.3% / 1.34×;
-`0.7587×` vs `golden87` across all 16 apps, −17.6% vs Stage 6; `networkx_k_core`
-−10.7% / `0.845×` G87, `bpe_tokeniser` −4.8% / `0.860×`, `chameleon` −2.6% /
-`0.827×`, `docutils` −2.0% / `0.984×` on & `0.967×` off)** across the full
-14/16-app real-world suite, & **`0.483×` (`2.07×`; `0.450×` / `2.22×` across 26
-kernels excl. 3 `deepcopy*` regressed by Mode-1 partial-body bailout storm;
-`chaos` −6.5% `0.436×`, `richards` −6.4% `0.241×` / 4.15×)** on 29 canonical
+**Selected: `pyjit/golden` at `d60c27dac36`, 2026-12-08** (local tag
+`pyjit-golden-20261208-iter8-directcall-tuple2-pea-ir-runtime`; **Iteration 8
+Complete** — Zero-Save Native `call`/`ret` Python Call ABI (`fast_entry` on
+793/899 = 88.2% of hot Tier-2 units, `1,066` native `call r11` sites, `JIT-M`
+`call_dispatch_tstate` **−2.16 pp `8.38%→6.22%`**) + 2-Reg `(RAX, RDX)`
+Multi-Value Tuple-Return Unpacking (`fast_entry_tuple2` on 51 units incl. all 9
+core `tomli_loads` parsers, `tomli` `tuple_dealloc` **−41% `2.12%→1.25%`**) +
+Two-Tier default fix (`_PyJIT_TIER1_WARMUP = 0`, 100% curing `sqlalchemy`
+−7.1% raw / `ir_tail_* 9.64%→6.70%`, `sqlglot` −4.2% bn, `argparse` −7.4% bn),
+Mode-1 partial-body cold-branch gate (100% curing `deepcopy_memo` **−36.1%**
+`0.593×`, `deepcopy` **−17.4%** `0.759×`, `deepcopy_reduce` **−10.3%**
+`0.718×`, all beating Iter 6!) + P0 constant-`frozenset` `probe0_bid` fix +
+unified `Python/method_pea.c` (−2,053 LOC) + depth-2 `Call.Init` (+35%),
+Bytecode→Register-IR compile-time diet (`compact_op` `0.40%→0.00%`,
+`_PyIR_Assemble` −22%, `_PyMethodJit_EmitMethod` −28%, `Compile` **7.97%→7.62%**),
+and runtime fast paths (`dict_get_value_status` −84%, `call_bind_simple` −68%,
+`_PyAttr_FrameClaimable` −62%, `_Py_type_getattro_impl` −29%,
+`_PyRop_Bind_builtins_isinstance` −28%, embedded-first `list_dealloc` −22%,
+`_PyRop_CallNative` −21%, `JIT-M` `c_helper_call` −31%); **`0.7442×` (−25.6% /
+1.34× — new all-time best, −17.8% vs Stage 6; `0.7533×` vs `golden87` across all
+16 apps, beating `golden87` on 15/16; Other 8 all-time best `0.8074×` −2.16% vs
+Iter 7: `argparse` −7.4%, `sqlglot` −4.2%, `pyflate` −3.1% `0.535×`, `docutils`
+`0.969×`, `chameleon` `0.816×`; Core 8 `0.6859×` / `0.7370×` G87: `sqlalchemy`
+−7.1% raw, `hexiom` −1.8% raw `0.669×`, `tomli_loads` `0.430×` / `TRACE=off`
+−2.15%)** across the full 14/16-app real-world suite, & **`0.4686×` (`2.13×` —
+new all-time best, −2.88% vs Iter 7, −10.7% vs Stage 6; 28 excl. `unpack`
+`0.5541×`, Method-JIT-only `TRACE=off` `0.5947×` −3.8%)** on 29 canonical
 kernels vs upstream CPython; **`lint_static.py --strict = 0`**; 4/4 local configs
-(GCC/Clang release+asserts, 667/667 × 4 + `PYTHONMALLOC=debug` + `PYTHON_JIT=always`)
-100% green; archived in [results/iter7_16app_eval/README.md](results/iter7_16app_eval/README.md)).
-It fast-forwards from iter6-opt3-builtins-weakref64-dict-reentry (`a1598f9c803`,
+(GCC/Clang release+asserts, 668/668 × 4 + `PYTHONMALLOC=debug` +
+`PYTHON_JIT=always`) 100% green; archived in
+[results/iter8_16app_eval/README.md](results/iter8_16app_eval/README.md)).
+It fast-forwards from iter7-twotier-pea2-regalloc-pic-trace (`8887ec8c485`,
+local tag `pyjit-golden-20261208-iter7-twotier-pea2-regalloc-pic-trace`;
+archived in [results/iter7_16app_eval/README.md](results/iter7_16app_eval/README.md)),
+iter6-opt3-builtins-weakref64-dict-reentry (`a1598f9c803`,
 local tag `pyjit-golden-20261208-iter6-opt3-builtins-weakref64-dict-reentry`;
 archived in [results/iter6_16app_eval/README.md](results/iter6_16app_eval/README.md)),
 iter5-frame64-nogchead-inline-opt2 (`8bec85b9eb5`, local tag

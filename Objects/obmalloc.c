@@ -378,16 +378,28 @@ _PyObject_MiHeap(void)
 }
 #endif
 
+#ifndef Py_GIL_DISABLED
+static Py_NO_INLINE void * _Py_COLD_FUNCTION
+_PyObject_MiMallocSlow(size_t nbytes)
+{
+    return mi_heap_malloc(_PyObject_MiHeapSlow(), nbytes);
+}
+#endif
+
 void *
 _PyObject_MiMalloc(void *ctx, size_t nbytes)
 {
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     mi_heap_t *heap = tstate->mimalloc.current_object_heap;
-#else
-    mi_heap_t *heap = _PyObject_MiHeap();
-#endif
     return mi_heap_malloc(heap, nbytes);
+#else
+    mi_heap_t *heap = _Py_tss_object_heap;
+    if (Py_UNLIKELY(heap == NULL)) {
+        return _PyObject_MiMallocSlow(nbytes);
+    }
+    return mi_heap_malloc(heap, nbytes);
+#endif
 }
 
 #ifndef Py_GIL_DISABLED
@@ -1383,14 +1395,23 @@ void *
 PyMem_Malloc(size_t size)
 {
     /* see PyMem_RawMalloc() */
-    if (size > (size_t)PY_SSIZE_T_MAX)
+    if (Py_UNLIKELY(size > (size_t)PY_SSIZE_T_MAX))
         return NULL;
     OBJECT_STAT_INC_COND(allocations512, size < 512);
     OBJECT_STAT_INC_COND(allocations4k, size >= 512 && size < 4094);
     OBJECT_STAT_INC_COND(allocations_big, size >= 4094);
     OBJECT_STAT_INC(allocations);
     _PyReleaseCheck_BEGIN(check);
-    void *ptr = _PyMem.malloc(_PyMem.ctx, size);
+    void *ptr;
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    if (!Py_UNLIKELY(_PyMem.malloc != _PyMem_MiMalloc)) {
+        ptr = _PyMem_MiMalloc(NULL, size);
+    }
+    else
+#endif
+    {
+        ptr = _PyMem.malloc(_PyMem.ctx, size);
+    }
     _PyReleaseCheck_END(check, NULL);
     return ptr;
 }
@@ -1428,7 +1449,15 @@ PyMem_Free(void *ptr)
 {
     OBJECT_STAT_INC(frees);
     _PyReleaseCheck_BEGIN(check);
-    _PyMem.free(_PyMem.ctx, ptr);
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    if (!Py_UNLIKELY(_PyMem.free != _PyMem_MiFree)) {
+        mi_free(ptr);
+    }
+    else
+#endif
+    {
+        _PyMem.free(_PyMem.ctx, ptr);
+    }
     _PyReleaseCheck_END(check, ptr);
 }
 
@@ -1847,14 +1876,23 @@ void *
 PyObject_Malloc(size_t size)
 {
     /* see PyMem_RawMalloc() */
-    if (size > (size_t)PY_SSIZE_T_MAX)
+    if (Py_UNLIKELY(size > (size_t)PY_SSIZE_T_MAX))
         return NULL;
     OBJECT_STAT_INC_COND(allocations512, size < 512);
     OBJECT_STAT_INC_COND(allocations4k, size >= 512 && size < 4094);
     OBJECT_STAT_INC_COND(allocations_big, size >= 4094);
     OBJECT_STAT_INC(allocations);
     _PyReleaseCheck_BEGIN(check);
-    void *ptr = _PyObject.malloc(_PyObject.ctx, size);
+    void *ptr;
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    if (!Py_UNLIKELY(_PyObject.malloc != _PyObject_MiMalloc)) {
+        ptr = _PyObject_MiMalloc(NULL, size);
+    }
+    else
+#endif
+    {
+        ptr = _PyObject.malloc(_PyObject.ctx, size);
+    }
     _PyReleaseCheck_END(check, NULL);
     return ptr;
 }
@@ -1892,7 +1930,15 @@ PyObject_Free(void *ptr)
 {
     OBJECT_STAT_INC(frees);
     _PyReleaseCheck_BEGIN(check);
-    _PyObject.free(_PyObject.ctx, ptr);
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    if (!Py_UNLIKELY(_PyObject.free != _PyObject_MiFree)) {
+        mi_free(ptr);
+    }
+    else
+#endif
+    {
+        _PyObject.free(_PyObject.ctx, ptr);
+    }
     _PyReleaseCheck_END(check, ptr);
 }
 

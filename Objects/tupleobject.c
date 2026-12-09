@@ -429,6 +429,11 @@ tuple_dealloc(PyObject *self)
             PyValue_XCLOSE(v0);
             goto push_exact_fl;
         }
+        if (n == 1) {
+            PyValue v0 = op->ob_item[0];
+            PyValue_XCLOSE(v0);
+            goto push_exact_fl;
+        }
         if (n == 3) {
             PyValue v2 = op->ob_item[2];
             PyValue v1 = op->ob_item[1];

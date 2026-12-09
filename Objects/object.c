@@ -10,6 +10,7 @@
 #include "pycore_brc.h"           // _Py_brc_queue_object()
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _Py_EnterRecursiveCallTstate()
+#include "pycore_classobject.h"   // _PyMethod_NewValue()
 #include "pycore_context.h"       // _PyContextTokenMissing_Type
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION
 #include "pycore_descrobject.h"   // _PyMethodWrapper_Type
@@ -30,6 +31,7 @@
 #include "pycore_long.h"          // _PyLong_GetZero()
 #include "pycore_long_value.h"    // _PyLong_WordOperands()
 #include "pycore_memoryobject.h"  // _PyManagedBuffer_Type
+#include "pycore_methodobject.h"  // _PyCFunction_NewValue()
 #include "pycore_namespace.h"     // _PyNamespace_Type
 #include "pycore_object.h"        // export _Py_SwappedOp
 #include "pycore_pyerrors.h"      // _PyErr_Occurred()
@@ -2483,8 +2485,9 @@ try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
 {
 #ifndef Py_GIL_DISABLED
     PyMemberDef *member = ((PyMemberDescrObject *)descr)->d_member;
+    PyTypeObject *dtype = PyDescr_TYPE(descr);
     if ((member->flags & (Py_AUDIT_READ | Py_RELATIVE_OFFSET)) ||
-        !_PyType_IsSubtypeFast(tp, PyDescr_TYPE(descr)))
+        (tp != dtype && !_PyType_IsSubtypeFast(tp, dtype)))
     {
         return 0;
     }
@@ -2492,14 +2495,15 @@ try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
     if (Py_UNLIKELY(member->flags & _Py_AFTER_ITEMS)) {
         addr += _Py_SIZE_ROUND_UP(Py_SIZE(obj) * tp->tp_itemsize, SIZEOF_VOID_P);
     }
-    if (member->type == _Py_T_VALUE_EX || member->type == _Py_T_VALUE) {
+    int mtype = member->type;
+    if (mtype == _Py_T_VALUE_EX || mtype == _Py_T_VALUE) {
         PyValueBorrow val = PyValue_Borrow(*(const PyValue *)addr);
         _PyValue_RecheckHome(val);
         if (!PyValue_IsNull(val)) {
             *out = PyValue_DUP(val);
             return 1;
         }
-        if (member->type == _Py_T_VALUE) {
+        if (mtype == _Py_T_VALUE) {
             *out = PyValue_None;
             return 1;
         }
@@ -2509,10 +2513,14 @@ try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
         }
         return 0;
     }
-    if (member->type == Py_T_OBJECT_EX) {
+    if (mtype == Py_T_OBJECT_EX || mtype == _Py_T_OBJECT) {
         PyObject *val = *(PyObject *const *)addr;
         if (val != NULL) {
             *out = PyValue_FromObjectSteal(Py_NewRef(val));
+            return 1;
+        }
+        if (mtype == _Py_T_OBJECT) {
+            *out = PyValue_None;
             return 1;
         }
         if (suppress) {
@@ -2521,10 +2529,51 @@ try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
         }
         return 0;
     }
+    if (mtype == Py_T_PYSSIZET) {
+        *out = PyValue_FromInt64((int64_t)*(const Py_ssize_t *)addr);
+        return 1;
+    }
+    if (mtype == Py_T_INT) {
+        *out = PyValue_FromInt64((int64_t)*(const int *)addr);
+        return 1;
+    }
+    if (mtype == Py_T_BOOL) {
+        *out = PyValue_FromBool(*(const char *)addr != 0);
+        return 1;
+    }
 #else
     (void)obj; (void)tp; (void)descr; (void)suppress; (void)out;
 #endif
     return 0;
+}
+
+/* Direct fast path for PyGetSetDescr_Type when suppress == 0 and obj != NULL,
+ * avoiding _PyValue_DescrGet -> getset_get_value -> descr_check_value ->
+ * _PyValue_AdapterBox overhead. Reads getter/closure before calling so descr
+ * is never touched after the call. */
+static inline int
+try_fast_getset_get(PyValueBorrow v, PyObject *obj, PyTypeObject *tp,
+                    PyObject *descr, PyValue *out)
+{
+    PyGetSetDescrObject *gdescr = (PyGetSetDescrObject *)descr;
+    getter get = gdescr->d_getset->get;
+    if (Py_UNLIKELY(get == NULL)) {
+        return 0;
+    }
+    PyTypeObject *dtype = PyDescr_TYPE(gdescr);
+    if (tp != dtype && dtype != &PyBaseObject_Type &&
+        !_PyType_IsSubtypeFast(tp, dtype))
+    {
+        return 0;
+    }
+    const _PyValueGetSet *vgs = gdescr->d_value;
+    if (vgs != NULL) {
+        *out = vgs->get(v, vgs->closure);
+        return 1;
+    }
+    void *closure = gdescr->d_getset->closure;
+    *out = _PyValue_FromObjectResult(get(obj, closure));
+    return 1;
 }
 
 static inline Py_ALWAYS_INLINE PyValue
@@ -2558,10 +2607,18 @@ generic_getattr_value_inline(PyValueBorrow v, PyObject *name, PyObject *dict,
     if (dict == NULL && cache_hit.version != 0) {
         if (descr_kind == _Py_TYPECACHE_DESCR_DATA) {
             PyObject *descr = _PyValue_AsKnownObjectBorrowPointer(descr_value);
-            if (obj != NULL && Py_IS_TYPE(descr, &PyMemberDescr_Type)) {
-                PyValue out = PyValue_NULL;
-                if (try_fast_member_get(obj, tp, descr, suppress, &out)) {
-                    return out;
+            if (obj != NULL) {
+                if (Py_IS_TYPE(descr, &PyMemberDescr_Type)) {
+                    PyValue out = PyValue_NULL;
+                    if (try_fast_member_get(obj, tp, descr, suppress, &out)) {
+                        return out;
+                    }
+                }
+                else if (!suppress && Py_IS_TYPE(descr, &PyGetSetDescr_Type)) {
+                    PyValue out = PyValue_NULL;
+                    if (try_fast_getset_get(v, obj, tp, descr, &out)) {
+                        return out;
+                    }
                 }
             }
             if (!suppress && descr_get_leaves_descr_unused(descr)) {
@@ -2613,6 +2670,10 @@ generic_getattr_value_inline(PyValueBorrow v, PyObject *name, PyObject *dict,
                 }
                 return PyValue_NULL;
             }
+            if (descr_kind == _Py_TYPECACHE_DESCR_FUNC) {
+                return _PyValue_FromObjectResult(
+                    _PyMethod_NewValue(_PyValue_AsKnownObjectBorrowPointer(descr_value), v));
+            }
             return (_PyValue_DescrGet)(
                 _PyValue_AsKnownObjectBorrowPointer(descr_value), v, tp);
         }
@@ -2635,10 +2696,18 @@ generic_getattr_value_nonfast_fields(PyValueBorrow v, PyObject *name,
     if (version != 0) {
         if (descr_kind == _Py_TYPECACHE_DESCR_DATA) {
             PyObject *descr = _PyValue_AsKnownObjectBorrowPointer(descr_value);
-            if (obj != NULL && Py_IS_TYPE(descr, &PyMemberDescr_Type)) {
-                PyValue out = PyValue_NULL;
-                if (try_fast_member_get(obj, tp, descr, 0, &out)) {
-                    return out;
+            if (obj != NULL) {
+                if (Py_IS_TYPE(descr, &PyMemberDescr_Type)) {
+                    PyValue out = PyValue_NULL;
+                    if (try_fast_member_get(obj, tp, descr, 0, &out)) {
+                        return out;
+                    }
+                }
+                else if (Py_IS_TYPE(descr, &PyGetSetDescr_Type)) {
+                    PyValue out = PyValue_NULL;
+                    if (try_fast_getset_get(v, obj, tp, descr, &out)) {
+                        return out;
+                    }
                 }
             }
             if (descr_get_leaves_descr_unused(descr)) {
@@ -2688,6 +2757,10 @@ generic_getattr_value_nonfast_fields(PyValueBorrow v, PyObject *name,
                 }
                 attribute_missing(tp, v, name);
                 return PyValue_NULL;
+            }
+            if (descr_kind == _Py_TYPECACHE_DESCR_FUNC) {
+                return _PyValue_FromObjectResult(
+                    _PyMethod_NewValue(_PyValue_AsKnownObjectBorrowPointer(descr_value), v));
             }
             return (_PyValue_DescrGet)(
                 _PyValue_AsKnownObjectBorrowPointer(descr_value), v, tp);
@@ -4134,39 +4207,6 @@ finally:
 
 /* Trashcan support. */
 
-#if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS) && !defined(Py_GIL_DISABLED)
-/* Per-OS-thread GC deallocation nesting depth (low 31 bits) combined with a
- * trashcan-pending flag (bit 31).  Direct TLS access avoids the 2-hop
- * PyThreadState pointer chase and callee-saved register spills on the shallow
- * fast path, while keeping every OS thread and OWN_GIL subinterpreter
- * isolated.  Finalizers are deferred via pycore_finalizer_queue.h, so
- * tp_dealloc runs C code only. */
-#define _PY_GC_DEALLOC_TRASH_BIT ((uint32_t)0x80000000U)
-static _Py_thread_local uint32_t _Py_gc_dealloc_state = 0;
-
-static inline void
-py_gc_dealloc_mark_trash(void)
-{
-    _Py_gc_dealloc_state |= _PY_GC_DEALLOC_TRASH_BIT;
-}
-
-static inline void
-py_gc_dealloc_clear_trash(void)
-{
-    _Py_gc_dealloc_state &= ~_PY_GC_DEALLOC_TRASH_BIT;
-}
-#else
-static inline void
-py_gc_dealloc_mark_trash(void)
-{
-}
-
-static inline void
-py_gc_dealloc_clear_trash(void)
-{
-}
-#endif
-
 /* Add op to the tstate->delete_later list.  Called when the current
  * call-stack depth gets large.  op must be a gc'ed object, with refcount 0.
  *  Py_DECREF must already have been called on it.
@@ -4205,7 +4245,6 @@ _PyTrash_thread_deposit_object(PyThreadState *tstate, PyObject *op)
     _Py_AS_GC(op)->_gc_next = tagged_ptr;
 #endif
     tstate->delete_later = op;
-    py_gc_dealloc_mark_trash();
 }
 
 /* Deallocate all the objects in the tstate->delete_later list.
@@ -4258,7 +4297,6 @@ _PyTrash_thread_destroy_chain(PyThreadState *tstate)
         _PyReftracerTrack(op, PyRefTracer_DESTROY);
         (*dealloc)(op);
     }
-    py_gc_dealloc_clear_trash();
 }
 
 void _Py_NO_RETURN
@@ -4336,53 +4374,20 @@ py_dealloc_trashcan_destroy(PyThreadState *tstate)
 #if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS)
 #ifndef Py_GIL_DISABLED
 static Py_NO_INLINE void _Py_COLD_FUNCTION
-py_dealloc_gc_drain_trash(void)
-{
-    PyThreadState *tstate = _PyThreadState_GET();
-    if (tstate->delete_later != NULL) {
-        py_dealloc_trashcan_destroy(tstate);
-    }
-    else {
-        py_gc_dealloc_clear_trash();
-    }
-}
-
-static Py_NO_INLINE void _Py_COLD_FUNCTION
 py_dealloc_gc_deep(PyObject *op, PyTypeObject *type)
 {
     PyThreadState *tstate = _PyThreadState_GET();
+    if (Py_UNLIKELY(tstate == NULL)) {
+        type->tp_dealloc(op);
+        return;
+    }
     if (Py_UNLIKELY(_Py_RecursionLimit_GetMargin(tstate) < 2)) {
         py_dealloc_trashcan_deposit(tstate, op);
         return;
     }
-    _Py_gc_dealloc_state++;
     type->tp_dealloc(op);
-    assert((_Py_gc_dealloc_state & ~_PY_GC_DEALLOC_TRASH_BIT) > 0);
-    _Py_gc_dealloc_state--;
     if (Py_UNLIKELY(tstate->delete_later != NULL)) {
         py_dealloc_trashcan_destroy(tstate);
-    }
-}
-
-/* Fast path for GC-capable objects when reftracer is inactive and debug checks
- * are disabled: GC flag was already checked via ob_flags in _Py_Dealloc().
- * Uses direct per-thread TLS state (depth + high-bit trashcan flag) to avoid
- * PyThreadState pointer chases and callee-saved register spills for shallow
- * deallocations (depth < 16). */
-static Py_NO_INLINE void
-py_dealloc_gc(PyObject *op, PyTypeObject *type)
-{
-    uint32_t state = _Py_gc_dealloc_state;
-    if (Py_UNLIKELY(state >= 16)) {
-        py_dealloc_gc_deep(op, type);
-        return;
-    }
-    _Py_gc_dealloc_state = state + 1;
-    type->tp_dealloc(op);
-    uint32_t after = --_Py_gc_dealloc_state;
-    assert((after & ~_PY_GC_DEALLOC_TRASH_BIT) == state);
-    if (Py_UNLIKELY((int32_t)after < 0)) {
-        py_dealloc_gc_drain_trash();
     }
 }
 #else
@@ -4486,7 +4491,20 @@ _Py_Dealloc(PyObject *op)
             dealloc(op);
             return;
         }
-        py_dealloc_gc(op, type);
+        /* Fast tail-call for GC-capable deallocs when the C stack has plenty
+         * of headroom above c_stack_soft_limit (margin >= 8) and no trashcan
+         * chain is pending.  Any deep chain descending to margin < 2 passes
+         * through margin 4..7 in py_dealloc_gc_deep(), which deposits at
+         * margin < 2 and drains at margin >= 4 on unwind. */
+        PyThreadState *tstate = _PyThreadState_GET();
+        if (!Py_UNLIKELY(tstate == NULL ||
+                         _Py_RecursionLimit_GetMargin(tstate) < 8 ||
+                         tstate->delete_later != NULL))
+        {
+            dealloc(op);
+            return;
+        }
+        py_dealloc_gc_deep(op, type);
         return;
     }
 #else

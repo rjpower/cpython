@@ -95,7 +95,7 @@ descr_check_value(PyDescrObject *descr, PyValueBorrow obj)
     /* Every object is an instance of object: the descriptors that object
        defines (__class__, __dict__) apply without a walk of the MRO. */
     if (type != descr->d_type && descr->d_type != &PyBaseObject_Type
-        && !PyType_IsSubtype(type, descr->d_type)) {
+        && !_PyType_IsSubtypeFast(type, descr->d_type)) {
         PyErr_Format(PyExc_TypeError,
                      "descriptor '%V' for '%.100s' objects "
                      "doesn't apply to a '%.100s' object",
@@ -226,6 +226,12 @@ getset_get_value(PyObject *self, PyValueBorrow obj, PyObject *type)
     if (descr->d_getset->get != NULL) {
         if (descr->d_value != NULL) {
             return _PyGetSet_ValueRead(self, obj);
+        }
+        if (PyValue_IsObject(obj)) {
+            PyObject *object = PyValue_AsKnownObjectBorrow(obj);
+            PyObject *result = descr_get_trampoline_call(
+                descr->d_getset->get, object, descr->d_getset->closure);
+            return _PyValue_FromObjectResult(result);
         }
         PyObject *box = _PyValue_AdapterBox(obj, BOX_SITE_ATTRIBUTE, descr->d_getset->get);
         if (box == NULL) {

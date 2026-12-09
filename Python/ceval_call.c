@@ -1336,17 +1336,16 @@ _PyEval_call_bind_take_rest(PyValue *slots, _PyInstr *head, int skip, int lead,
  * parameter has when there is no **kwargs: it reports each error with its
  * message.  Parameter names are interned, so most keys match by identity;
  * the rest are compared as strings, which runs nothing. */
+/* Fallback for call_bind_dict_destinations() when dict is split-table or has
+ * general (non-unicode-only) keys. Kept out-of-line so the common combined
+ * unicode dict path has no stack-addressed locals or stack canary. */
 static Py_NO_INLINE int
-call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
-                            _CallDict *items)
+call_bind_dict_destinations_slow(PyCodeObject *code, int filled, PyObject *dict,
+                                 _CallDict *items)
 {
-    if (!PyDict_CheckExact(dict) ||
-        PyDict_GET_SIZE(dict) > CALL_BIND_DICT_MAX) {
-        return 0;
-    }
     int total = code->co_argcount + code->co_kwonlyargcount;
     int first = code->co_posonlyargcount;
-    PyObject *names = code->co_localsplusnames;
+    const PyValue *varnames = _PyTuple_ITEMS(code->co_localsplusnames);
     int count = 0;
     Py_ssize_t position = 0;
     PyValueBorrow key, value;
@@ -1359,12 +1358,17 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
             return 0;
         }
         int slot = first;
-        while (slot < total && _PyTuple_GET_OBJECT(names, slot) != name) {
+        while (slot < total &&
+               _PyValue_AsKnownObjectBorrowPointer(varnames[slot]) != name)
+        {
             slot++;
         }
         if (slot == total) {
             for (slot = first; slot < total; slot++) {
-                if (_PyUnicode_Equal(_PyTuple_GET_OBJECT(names, slot), name)) {
+                if (_PyUnicode_Equal(
+                        _PyValue_AsKnownObjectBorrowPointer(varnames[slot]),
+                        name))
+                {
                     break;
                 }
             }
@@ -1385,6 +1389,87 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
     }
     items->count = count;
     return 1;
+}
+
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR int
+call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
+                            _CallDict *items)
+{
+    if (Py_UNLIKELY(!PyDict_CheckExact(dict) ||
+                    PyDict_GET_SIZE(dict) > CALL_BIND_DICT_MAX))
+    {
+        return 0;
+    }
+#ifndef Py_GIL_DISABLED
+    PyDictObject *mp = (PyDictObject *)dict;
+    PyDictKeysObject *dk = mp->ma_keys;
+    if (!Py_UNLIKELY(mp->ma_values != NULL || dk->dk_kind != DICT_KEYS_UNICODE)) {
+        PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(dk);
+        Py_ssize_t nentries = dk->dk_nentries;
+        int total = code->co_argcount + code->co_kwonlyargcount;
+        int first = code->co_posonlyargcount;
+        int has_varkw = (code->co_flags & CO_VARKEYWORDS) != 0;
+        int count = 0;
+        if (first >= total) {
+            if (!has_varkw) {
+                return 0;
+            }
+            for (Py_ssize_t i = 0; i < nentries; i++) {
+                PyValue value = ep[i].me_value;
+                if (PyValue_IsNull(value)) {
+                    continue;
+                }
+                items->dests[count] = _Py_CALL_BIND_TO_KWARGS;
+                items->keys[count] = PyValue_FromObjectBorrow(ep[i].me_key);
+                items->values[count] = PyValue_Borrow(value);
+                count++;
+            }
+            items->count = count;
+            return 1;
+        }
+        const PyValue *varnames = _PyTuple_ITEMS(code->co_localsplusnames);
+        for (Py_ssize_t i = 0; i < nentries; i++) {
+            PyValue value = ep[i].me_value;
+            if (PyValue_IsNull(value)) {
+                continue;
+            }
+            PyObject *name = ep[i].me_key;
+            assert(name != NULL && PyUnicode_CheckExact(name));
+            int slot = first;
+            while (slot < total &&
+                   _PyValue_AsKnownObjectBorrowPointer(varnames[slot]) != name)
+            {
+                slot++;
+            }
+            if (Py_UNLIKELY(slot == total)) {
+                for (slot = first; slot < total; slot++) {
+                    if (_PyUnicode_Equal(
+                            _PyValue_AsKnownObjectBorrowPointer(varnames[slot]),
+                            name))
+                    {
+                        break;
+                    }
+                }
+            }
+            if (slot == total) {
+                if (!has_varkw) {
+                    return 0;
+                }
+                slot = _Py_CALL_BIND_TO_KWARGS;
+            }
+            else if (Py_UNLIKELY(slot < filled)) {
+                return 0;
+            }
+            items->dests[count] = (uint16_t)slot;
+            items->keys[count] = PyValue_FromObjectBorrow(name);
+            items->values[count] = PyValue_Borrow(value);
+            count++;
+        }
+        items->count = count;
+        return 1;
+    }
+#endif
+    return call_bind_dict_destinations_slow(code, filled, dict, items);
 }
 
 /* The **kwargs dictionary of the items that no parameter takes. */
@@ -1561,6 +1646,15 @@ _PyEval_call_bind_positional(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return call_bind_general(tstate, frame, head, callable, receiver, plan);
     }
     return call_bind_simple(tstate, frame, head, callable, receiver, plan);
+}
+
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
+call_bind_tuple_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyInstr *head, PyValueBorrow callable, PyValue receiver,
+                       PyObject *tuple, const _PyBindPlan *plan)
+{
+    return call_bind_core(tstate, frame, head, callable, receiver, plan,
+                          tuple, NULL, 1);
 }
 
 static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
@@ -2001,9 +2095,12 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
         planned = NULL;
     }
     if (planned != NULL) {
-        _PyCallResult pushed = call_bind_tuple(
-            tstate, frame, head, target, receiver, callargs, dict_items,
-            planned);
+        _PyCallResult pushed = (dict_items == NULL &&
+                                !(planned->flags & _Py_CALL_BIND_GENERAL))
+            ? call_bind_tuple_simple(tstate, frame, head, target, receiver,
+                                     callargs, planned)
+            : call_bind_tuple(tstate, frame, head, target, receiver,
+                              callargs, dict_items, planned);
         if (pushed.status < 0) {
             _PyEval_rop_call_retire_operands(frame, head);
             PyValue_XCLOSE(tup);
@@ -2132,7 +2229,7 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                        nargsf, kwnames);
 }
 
-#if defined(_PY_JIT_SUPPORTED) && !defined(Py_DEBUG)
+#if defined(_PY_JIT_SUPPORTED)
 static Py_NO_INLINE PyValue
 ir_call_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *next_instr, _PyIRTailFn entry_fn)
@@ -2141,14 +2238,31 @@ ir_call_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 /* Direct C->JIT entry for _PyEval_VectorValue when the target code has a live
- * compiled Start.Frame entry at word 0: sets up the activation and entry frame
- * without bouncing through _PyEval_EvalFrameLoop -> ir_evaluate ->
- * ir_tail_start_frame (eliminating the rejoin_bits chase). */
+ * compiled Start.Frame entry at word 0: sets up the activation, entry frame,
+ * and borrow-scope floor without bouncing through _PyEval_EvalFrameLoop ->
+ * ir_evaluate -> ir_tail_start_frame (eliminating the rejoin_bits chase).
+ *
+ * Invariants (MUST stay strictly synchronized with _PyEval_EvalFrameLoop in
+ * Python/ceval.c):
+ *   1. Caller already called _Py_EnterRecursiveCallTstate(tstate, ""); the
+ *      compiled return/unwind path balances it with _Py_LeaveRecursiveCallTstate.
+ *   2. Borrow scope: save outer eval_floor, outer _PY_BORROW_RELEASE_BIT, and
+ *      outer in_call; install floor = borrow->top and in_call = 0; on exit
+ *      assert eval_floor == floor, drain to floor, restore outer state, and
+ *      renew _PyBorrow_RequestRelease if outer_request was pending.
+ *   3. Activation record: link activation onto tstate_impl->eval_activation
+ *      (strictly ordered on C stack), save/clear jit_departing, initialize
+ *      entry->frame (FRAME_OWNED_BY_INTERPRETER, trampoline instr_ptr/ir_words/
+ *      return_pc, return_slot = 1, Py_DEBUG frame_obj sentinel 0xaaa2), link
+ *      frame->previous = &entry->frame and tstate->current_frame = frame.
+ *   4. Exit cleanup: unlink eval_activation, restore jit_departing, and
+ *      reclaim dead JIT/trace units when leaving the outermost activation. */
 static Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
 eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        _PyIRTailFn entry_fn)
 {
     _Py_EnsureTstateNotNULL(tstate);
+    check_invalid_reentrancy();
     _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
     EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
     CALL_STAT_INC(pyeval_calls);
@@ -2175,9 +2289,22 @@ eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
     activation.last_handler = 0;
 #endif
     tstate_impl->eval_activation = &activation;
+#if _Py_STACK_GROWS_DOWN
+    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation < (uintptr_t)activation.previous);
+#else
+    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation > (uintptr_t)activation.previous);
+#endif
 
     _PyEntryFrame *entry = &activation.entry;
     entry->stack[0] = PyValue_NULL;
+#if defined(Py_DEBUG)
+    /* Set this to an invalid but identifiable value for debugging. */
+    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
+#endif
     entry->frame.f_executable = NULL;
     entry->frame.f_funcobj = NULL;
     _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
@@ -2260,7 +2387,7 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
             }
         }
     }
-#if defined(_PY_JIT_SUPPORTED) && !defined(Py_DEBUG)
+#if defined(_PY_JIT_SUPPORTED)
     if (exec->jit_entries != NULL &&
         exec->jit_unit != NULL &&
         _PyJitUnit_CanRejoin(exec->jit_unit, 0) &&
@@ -2268,7 +2395,13 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
         tstate->interp->eval_frame == NULL &&
         !((_PyThreadStateImpl *)tstate)->trace_recording &&
         (code->co_flags & CO_OPTIMIZED) != 0 &&
-        _PyIR_IsStartWord(exec->words[0]))
+        IR_HANDLER(exec->words[0]) == ROP_HANDLER_Start_Frame
+#ifdef Py_DEBUG
+        && !(tstate->current_frame &&
+             (tstate->current_frame->flags & _PyFRAME_F_LLTRACE))
+        && Py_GETENV("PYTHON_LLTRACE") == NULL
+#endif
+        )
     {
         if ((int)nargs == exec->const_first && (exec->nconst & 1)) {
             /* PushFrameUncheckedFrom rounded nconst up to a pair for

@@ -1262,8 +1262,10 @@ unicodekeys_lookup_generic(PyDictObject *mp, PyDictKeysObject* dk, PyValueBorrow
 
 #if defined(__GNUC__) || defined(__clang__)
 #  define DICT_PREFETCH_READ(addr) __builtin_prefetch((addr), 0, 1)
+#  define DICT_PREFETCH_WRITE(addr) __builtin_prefetch((addr), 1, 1)
 #else
 #  define DICT_PREFETCH_READ(addr) ((void)0)
+#  define DICT_PREFETCH_WRITE(addr) ((void)0)
 #endif
 
 static Py_NO_INLINE int
@@ -1890,6 +1892,15 @@ dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
         if (ix >= 0) {
             PyDictKeyEntry *ep = &DK_ENTRIES(dk)[ix];
             if (PyValue_Is(ep->me_key, key)) {
+                *value_addr = PyValue_Borrow(ep->me_value);
+                return ix;
+            }
+            if (ep->me_hash == hash &&
+                value_is_exact_unicode(key) &&
+                value_is_exact_unicode(ep->me_key) &&
+                dict_unicode_eq(_PyValue_AsKnownObjectBorrowPointer(ep->me_key),
+                                _PyValue_AsKnownObjectBorrowPointer(key)))
+            {
                 *value_addr = PyValue_Borrow(ep->me_value);
                 return ix;
             }
@@ -4754,17 +4765,21 @@ static void
 dict_dealloc(PyObject *self)
 {
     PyDictObject *mp = (PyDictObject *)self;
-    _PyObject_ResurrectStart(self);
-    _PyDict_NotifyEvent(PyDict_EVENT_DEALLOCATED, mp, PyValue_NULL, PyValue_NULL);
-    if (_PyObject_ResurrectEnd(self)) {
-        return;
+    if (Py_UNLIKELY(FT_ATOMIC_LOAD_UINT64_ACQUIRE(mp->_ma_watcher_tag) &
+                    DICT_WATCHER_MASK))
+    {
+        _PyObject_ResurrectStart(self);
+        _PyDict_NotifyEvent(PyDict_EVENT_DEALLOCATED, mp, PyValue_NULL, PyValue_NULL);
+        if (_PyObject_ResurrectEnd(self)) {
+            return;
+        }
     }
     PyDictValues *values = mp->ma_values;
     PyDictKeysObject *keys = mp->ma_keys;
     Py_ssize_t i, n;
 
     /* bpo-31095: UnTrack is needed before calling any callbacks */
-    PyObject_GC_UnTrack(mp);
+    _PyObject_GC_UnTrackIfTracked(mp);
     mp->ma_values = NULL;
     mp->ma_keys = Py_EMPTY_KEYS;
     mp->ma_used = 0;
@@ -6885,6 +6900,15 @@ dictiter_capture(PyDictObject *d, dictiterobject *di, int reverse,
                     if (out_key != NULL) {
                         key = _PyValue_PointerBorrow(ep0[i].me_key);
                     }
+                    if (!reverse && i + 4 < n) {
+                        if (out_key != NULL && ep0[i + 4].me_key != NULL) {
+                            DICT_PREFETCH_WRITE(ep0[i + 4].me_key);
+                        }
+                        if (out_value != NULL && PyValue_IsObject(ep0[i + 4].me_value)) {
+                            DICT_PREFETCH_WRITE(
+                                _PyValue_AsKnownObjectBorrowPointer(ep0[i + 4].me_value));
+                        }
+                    }
                     break;
                 }
                 i += step;
@@ -6897,6 +6921,16 @@ dictiter_capture(PyDictObject *d, dictiterobject *di, int reverse,
                 if (!PyValue_IsNull(value)) {
                     if (out_key != NULL) {
                         key = PyValue_Borrow(ep0[i].me_key);
+                    }
+                    if (!reverse && i + 4 < n) {
+                        if (out_key != NULL && PyValue_IsObject(ep0[i + 4].me_key)) {
+                            DICT_PREFETCH_WRITE(
+                                _PyValue_AsKnownObjectBorrowPointer(ep0[i + 4].me_key));
+                        }
+                        if (out_value != NULL && PyValue_IsObject(ep0[i + 4].me_value)) {
+                            DICT_PREFETCH_WRITE(
+                                _PyValue_AsKnownObjectBorrowPointer(ep0[i + 4].me_value));
+                        }
                     }
                     break;
                 }

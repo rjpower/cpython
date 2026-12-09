@@ -1840,31 +1840,13 @@ find_maxchar_surrogates(const wchar_t *begin, const wchar_t *end,
     return 0;
 }
 
-static void
-unicode_dealloc(PyObject *unicode)
+/* Cold path for unicode_dealloc(): handles static, interned, non-ASCII,
+ * non-compact, UTF-8-backed, and subclass strings.  Kept out-of-line so
+ * unicode_dealloc() has no stack-allocated PyValue (&popped) and therefore
+ * carries no stack frame or stack-protector canary on the hot path. */
+static Py_NO_INLINE void _Py_COLD_FUNCTION
+unicode_dealloc_slow(PyObject *unicode)
 {
-#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
-    /* Fast path: non-interned exact short compact-ASCII strings with a
-     * freelist tag are never statically allocated, never have external UTF-8
-     * or non-compact buffers, and go straight back to the short freelist. */
-    uint16_t fast_flags = unicode->ob_flags;
-    if (!Py_UNLIKELY((fast_flags & _Py_UNICODE_FL_MASK) == 0 ||
-                     (fast_flags & _PyUnicode_STATE_INTERNED_MASK) != 0 ||
-                     !PyUnicode_CheckExact(unicode)))
-    {
-        assert(!unicode_is_statically_allocated(unicode));
-        assert(PyUnicode_CHECK_INTERNED(unicode) == SSTATE_NOT_INTERNED);
-        assert(PyUnicode_IS_COMPACT_ASCII(unicode));
-        assert(!_PyUnicode_HAS_UTF8_MEMORY(unicode));
-        assert(Py_TYPE(unicode)->tp_free == PyObject_Free);
-        struct _Py_freelists *freelists = _Py_freelists_GET();
-        struct _Py_freelist *fl = (fast_flags & _Py_UNICODE_FL_48)
-            ? &freelists->ascii_48
-            : &freelists->ascii_64;
-        _PyFreeList_Free(fl, unicode, Py_ascii_short_MAXFREELIST, PyObject_Free);
-        return;
-    }
-#endif
 #ifdef Py_DEBUG
     if (!unicode_is_finalizing() && unicode_is_singleton(unicode)) {
         _Py_FatalRefcountError("deallocating an Unicode singleton");
@@ -1965,6 +1947,49 @@ unicode_dealloc(PyObject *unicode)
     }
 #endif
     Py_TYPE(unicode)->tp_free(unicode);
+}
+
+static void
+unicode_dealloc(PyObject *unicode)
+{
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
+    /* Fast path: non-interned exact short compact-ASCII strings with a
+     * freelist tag are never statically allocated, never have external UTF-8
+     * or non-compact buffers, and go straight back to the short freelist. */
+    uint16_t fast_flags = unicode->ob_flags;
+    if (!Py_UNLIKELY((fast_flags & _Py_UNICODE_FL_MASK) == 0 ||
+                     (fast_flags & _PyUnicode_STATE_INTERNED_MASK) != 0 ||
+                     !PyUnicode_CheckExact(unicode)))
+    {
+        assert(!unicode_is_statically_allocated(unicode));
+        assert(PyUnicode_CHECK_INTERNED(unicode) == SSTATE_NOT_INTERNED);
+        assert(PyUnicode_IS_COMPACT_ASCII(unicode));
+        assert(!_PyUnicode_HAS_UTF8_MEMORY(unicode));
+        assert(Py_TYPE(unicode)->tp_free == PyObject_Free);
+        struct _Py_freelists *freelists = _Py_freelists_GET();
+        struct _Py_freelist *fl = (fast_flags & _Py_UNICODE_FL_48)
+            ? &freelists->ascii_48
+            : &freelists->ascii_64;
+        _PyFreeList_Free(fl, unicode, Py_ascii_short_MAXFREELIST, PyObject_Free);
+        return;
+    }
+#ifndef Py_DEBUG
+    /* Second fast path: longer non-interned, non-static exact compact-ASCII
+     * strings have no external UTF-8 or data buffers and free directly. */
+    if (!Py_UNLIKELY((fast_flags & (_PyUnicode_STATE_INTERNED_MASK |
+                                    _Py_STATICALLY_ALLOCATED_FLAG)) != 0 ||
+                     !PyUnicode_IS_COMPACT_ASCII(unicode) ||
+                     !PyUnicode_CheckExact(unicode)))
+    {
+        assert(!unicode_is_statically_allocated(unicode));
+        assert(!_PyUnicode_HAS_UTF8_MEMORY(unicode));
+        assert(Py_TYPE(unicode)->tp_free == PyObject_Free);
+        PyObject_Free(unicode);
+        return;
+    }
+#endif
+#endif
+    unicode_dealloc_slow(unicode);
 }
 
 #ifdef Py_DEBUG
@@ -10796,6 +10821,9 @@ static _Py_NO_STACK_PROTECTOR int
 unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
                                Py_ssize_t seqlen, PyObject **out_res)
 {
+    if (Py_UNLIKELY(separator != NULL && !PyUnicode_Check(separator))) {
+        return 0;
+    }
     if (seqlen == 0) {
         *out_res = _PyUnicode_GetEmpty();
         return 1;
@@ -11049,9 +11077,13 @@ PyUnicode_Join(PyObject *separator, PyObject *seq)
         }
         tried_fast = 1;
     }
-    else if (_PyUnicode_JoinDequeFast != NULL &&
-             _PyUnicode_JoinDequeFast(separator, seq, &res)) {
-        return res;
+    else {
+        int (*join_deque)(PyObject *, PyObject *, PyObject **) =
+            (int (*)(PyObject *, PyObject *, PyObject **))
+                _Py_atomic_load_ptr_relaxed(&_PyUnicode_JoinDequeFast);
+        if (join_deque != NULL && join_deque(separator, seq, &res)) {
+            return res;
+        }
     }
 
     fseq = _PyValue_SequenceFast(PyValue_FromObjectBorrow(seq), "can only join an iterable");

@@ -131,10 +131,15 @@ _PyFunction_FromConstructor(PyFrameConstructor *constr)
                                     &module_value);
     PyObject *module = NULL;
     if (module_rc > 0) {
-        module = _PyValue_AsObjectAt(module_value, BOX_SITE_DICT);
-        PyValue_CLOSE(module_value);
-        if (module == NULL) {
-            module_rc = -1;
+        if (PyValue_IsObject(module_value)) {
+            module = PyValue_AsKnownObjectSteal(module_value);
+        }
+        else {
+            module = _PyValue_AsObjectAt(module_value, BOX_SITE_DICT);
+            PyValue_CLOSE(module_value);
+            if (module == NULL) {
+                module_rc = -1;
+            }
         }
     }
     if (module_rc < 0) {
@@ -216,10 +221,15 @@ PyFunction_NewWithQualName(PyObject *code, PyObject *globals, PyObject *qualname
     int module_rc = _PyDict_GetStrValue((PyDictObject *)globals,
                                         &_Py_ID(__name__), &module_value);
     if (module_rc > 0) {
-        module = _PyValue_AsObjectAt(module_value, BOX_SITE_DICT);
-        PyValue_CLOSE(module_value);
-        if (module == NULL) {
-            module_rc = -1;
+        if (PyValue_IsObject(module_value)) {
+            module = PyValue_AsKnownObjectSteal(module_value);
+        }
+        else {
+            module = _PyValue_AsObjectAt(module_value, BOX_SITE_DICT);
+            PyValue_CLOSE(module_value);
+            if (module == NULL) {
+                module_rc = -1;
+            }
         }
     }
     if (module_rc < 0) {
@@ -1261,10 +1271,13 @@ static void
 func_dealloc(PyObject *self)
 {
     PyFunctionObject *op = _PyFunction_CAST(self);
-    _PyObject_ResurrectStart(self);
-    handle_func_event(PyFunction_EVENT_DESTROY, op, NULL);
-    if (_PyObject_ResurrectEnd(self)) {
-        return;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (Py_UNLIKELY(interp->active_func_watchers)) {
+        _PyObject_ResurrectStart(self);
+        notify_func_watchers(interp, PyFunction_EVENT_DESTROY, op, NULL);
+        if (_PyObject_ResurrectEnd(self)) {
+            return;
+        }
     }
     _PyObject_GC_UNTRACK(op);
     FT_CLEAR_WEAKREFS(self, op->func_weakreflist);

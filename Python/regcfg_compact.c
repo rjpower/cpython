@@ -43,7 +43,8 @@ slot_error(const _PyRegOp *op, const char *what)
 typedef struct {
     int *occ;               // per slot less nlocalsplus, its register or -1
     uint64_t occ_mask;      // bit s set iff slot s (< 64) is occupied
-    int cap;                // the slots that occ has room for; later ones are free
+    int cap;                // initialized slots in occ[0 .. cap - 1]
+    int occ_buf_cap;        // allocated capacity of occ backing buffer
     int top;                // the slots from top up are free
     int nocc;               // occupied slots in 0 .. top - 1 (nocc == top => no holes)
     int ncanon_occ;         // canonical registers currently in occ[0 .. top - 1]
@@ -87,6 +88,13 @@ occ_reserve(occupancy *o, int s)
         return ERROR;
     }
     int cap = Py_MIN(Py_MAX(2 * o->cap, s + 1), IR_MAX_SLOTS);
+    if (cap <= o->occ_buf_cap) {
+        for (int i = o->cap; i < cap; i++) {
+            o->occ[i] = -1;
+        }
+        o->cap = cap;
+        return SUCCESS;
+    }
     int *occ;
     if (o->occ_heap) {
         occ = PyMem_Realloc(o->occ, (size_t)cap * sizeof(int));
@@ -106,6 +114,7 @@ occ_reserve(occupancy *o, int s)
     }
     o->occ = occ;
     o->cap = cap;
+    o->occ_buf_cap = cap;
     o->occ_heap = 1;
     return SUCCESS;
 }
@@ -1269,60 +1278,103 @@ verify_ntemps_debug(const _PyRegCfg *cfg)
 #endif
 }
 
-int
+enum {
+    COMPACT_OCC_STATIC = 64,
+    COMPACT_RES_STATIC = 128,
+    COMPACT_TAKE_STATIC = 256,
+    COMPACT_CANON_STATIC = 64,
+    COMPACT_CENT_STATIC = 256,
+};
+
+typedef struct {
+    int occ[COMPACT_OCC_STATIC];
+    _PyRegOp *reserved[COMPACT_RES_STATIC];
+    int take[COMPACT_TAKE_STATIC];
+    int canon_head[COMPACT_CANON_STATIC];
+    int canon_op[COMPACT_CENT_STATIC];
+    int canon_next[COMPACT_CENT_STATIC];
+} compact_scratch;
+
+/* Process-wide reusable scratch buffer for _PyRegCfg_Compact(), eliminating
+ * the 4.8 KB stack frame, stack-probe page, and stack canary on every compile.
+ * Guarded by an atomic busy flag so concurrent free-threaded compiles or
+ * unexpected reentrancy safely fall back to heap buffers. */
+static compact_scratch compact_static_scratch;
+static int compact_static_in_use = 0;
+
+static inline void
+compact_release_static(int use_static)
+{
+    if (use_static) {
+#ifdef Py_GIL_DISABLED
+        _Py_atomic_store_int_release(&compact_static_in_use, 0);
+#else
+        compact_static_in_use = 0;
+#endif
+    }
+}
+
+int _Py_NO_STACK_PROTECTOR
 _PyRegCfg_Compact(_PyRegCfg *cfg)
 {
-    enum {
-        COMPACT_OCC_STACK = 64,
-        COMPACT_RES_STACK = 128,
-        COMPACT_TAKE_STACK = 256,
-        COMPACT_CANON_STACK = 64,
-        COMPACT_CENT_STACK = 256,
-    };
-    int occ_buf[COMPACT_OCC_STACK];
-    _PyRegOp *reserved_buf[COMPACT_RES_STACK];
-    int take_buf[COMPACT_TAKE_STACK];
-    int canon_head_buf[COMPACT_CANON_STACK];
-    int canon_op_buf[COMPACT_CENT_STACK];
-    int canon_next_buf[COMPACT_CENT_STACK];
+#ifdef Py_GIL_DISABLED
+    int use_static = (_Py_atomic_exchange_int(&compact_static_in_use, 1) == 0);
+#else
+    int use_static = !compact_static_in_use;
+    if (use_static) {
+        compact_static_in_use = 1;
+    }
+#endif
+    compact_scratch *scratch = use_static ? &compact_static_scratch : NULL;
 
     int nl = cfg->nlocalsplus;
     int fresh0 = _PyReg_FRESH0(cfg);
     int nfresh = cfg->nvregs - fresh0;
     int nregs = cfg->ncanon + nfresh;
     int slot_cap = Py_MAX(nregs, 1);
-    PyMem_Free(cfg->slot);
+    if (Py_UNLIKELY(cfg->slot != NULL)) {
+        PyMem_Free(cfg->slot);
+    }
     cfg->slot = PyMem_Malloc((size_t)slot_cap * sizeof(int));
-    if (cfg->slot == NULL) {
+    if (Py_UNLIKELY(cfg->slot == NULL)) {
+        compact_release_static(use_static);
         PyErr_NoMemory();
         return ERROR;
     }
 
     int cap = Py_MIN(cfg->ncanon + 8, IR_MAX_SLOTS);
-    int occ_heap = (cap > COMPACT_OCC_STACK);
-    int *occ = occ_heap ? PyMem_Malloc((size_t)cap * sizeof(int)) : occ_buf;
-    if (!occ_heap) {
-        cap = COMPACT_OCC_STACK;
-    }
-    int res_heap = (cfg->nops > COMPACT_RES_STACK);
+    int occ_heap = (!use_static || cap > COMPACT_OCC_STATIC);
+    int *occ = occ_heap ? PyMem_Malloc((size_t)cap * sizeof(int)) : scratch->occ;
+    int occ_buf_cap = occ_heap ? cap : COMPACT_OCC_STATIC;
+
+    int res_heap = (!use_static || cfg->nops > COMPACT_RES_STATIC);
     _PyRegOp **reserved = res_heap
-        ? PyMem_Malloc((size_t)cfg->nops * sizeof(_PyRegOp *)) : reserved_buf;
+        ? PyMem_Malloc((size_t)Py_MAX(cfg->nops, 1) * sizeof(_PyRegOp *))
+        : scratch->reserved;
+
     int take_cap = Py_MAX(nfresh, 1);
-    int take_heap = (take_cap > COMPACT_TAKE_STACK);
-    int *take = take_heap ? PyMem_Malloc((size_t)take_cap * sizeof(int)) : take_buf;
+    int take_heap = (!use_static || take_cap > COMPACT_TAKE_STATIC);
+    int *take = take_heap ? PyMem_Malloc((size_t)take_cap * sizeof(int)) : scratch->take;
     if (!take_heap) {
-        take_cap = COMPACT_TAKE_STACK;
+        take_cap = COMPACT_TAKE_STATIC;
     }
-    int chead_heap = (cfg->ncanon > COMPACT_CANON_STACK);
+
+    int chead_heap = (cfg->ncanon > 0 && (!use_static || cfg->ncanon > COMPACT_CANON_STATIC));
     int *canon_head = chead_heap
-        ? PyMem_Malloc((size_t)cfg->ncanon * sizeof(int)) : canon_head_buf;
-    int cent_heap = (cfg->ncanon > 0 && cfg->noperands > COMPACT_CENT_STACK);
+        ? PyMem_Malloc((size_t)cfg->ncanon * sizeof(int))
+        : (use_static ? scratch->canon_head : NULL);
+
+    int cent_heap = (cfg->ncanon > 0 && (!use_static || cfg->noperands > COMPACT_CENT_STATIC));
     int *canon_op = cent_heap
-        ? PyMem_Malloc((size_t)cfg->noperands * sizeof(int)) : canon_op_buf;
+        ? PyMem_Malloc((size_t)Py_MAX(cfg->noperands, 1) * sizeof(int))
+        : (use_static ? scratch->canon_op : NULL);
     int *canon_next = cent_heap
-        ? PyMem_Malloc((size_t)cfg->noperands * sizeof(int)) : canon_next_buf;
-    if (occ == NULL || reserved == NULL || take == NULL ||
-        canon_head == NULL || canon_op == NULL || canon_next == NULL)
+        ? PyMem_Malloc((size_t)Py_MAX(cfg->noperands, 1) * sizeof(int))
+        : (use_static ? scratch->canon_next : NULL);
+
+    if (Py_UNLIKELY(occ == NULL || reserved == NULL || take == NULL ||
+                    (cfg->ncanon > 0 &&
+                     (canon_head == NULL || canon_op == NULL || canon_next == NULL))))
     {
         if (take_heap) PyMem_Free(take);
         if (chead_heap) PyMem_Free(canon_head);
@@ -1332,6 +1384,7 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
         }
         if (res_heap) PyMem_Free(reserved);
         if (occ_heap) PyMem_Free(occ);
+        compact_release_static(use_static);
         PyErr_NoMemory();
         return ERROR;
     }
@@ -1350,10 +1403,10 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
     int max_slots = interp != NULL
                     ? interp->ceval.jit_config.regcfg_max_slots : IR_MAX_SLOTS;
     occupancy o = {
-        .occ = occ, .occ_mask = 0, .cap = cap, .top = 0, .nocc = 0,
-        .ncanon_occ = 0, .fresh0 = fresh0, .max_slots = max_slots,
-        .take_built = 0, .occ_heap = occ_heap, .take_heap = take_heap,
-        .slot_cap = slot_cap, .take_cap = take_cap,
+        .occ = occ, .occ_mask = 0, .cap = cap, .occ_buf_cap = occ_buf_cap,
+        .top = 0, .nocc = 0, .ncanon_occ = 0, .fresh0 = fresh0,
+        .max_slots = max_slots, .take_built = 0, .occ_heap = occ_heap,
+        .take_heap = take_heap, .slot_cap = slot_cap, .take_cap = take_cap,
         .reserved = reserved, .take = take, .canon_head = canon_head,
         .canon_op = canon_op, .canon_next = canon_next,
     };
@@ -1481,6 +1534,7 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
         PyMem_Free(canon_op);
         PyMem_Free(canon_next);
     }
+    compact_release_static(use_static);
     RETURN_IF_ERROR(err);
     verify_ntemps_debug(cfg);
     return SUCCESS;

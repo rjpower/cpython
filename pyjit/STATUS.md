@@ -2,42 +2,47 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `dcf06dc5930`, 2026-12-09** (local tag
-`pyjit-golden-20261209-iter9-leaf-dunder-pic-gc-runtime`; **Iteration 9
-Complete — Shattered `0.70×` Barrier (`−6.34%` Biggest Single-Iteration Win!)** —
-Lean `fast_entry` + hot code-size diet (live `memory_in_use` down on 10/13 runs,
-`.hot` down on 11/13, IPC recovered on 10/13) + speculative frameless `leaf_entry`
-+ inline `Call.PyGeneral`/`CallKw.Plan` (`tomli` `call_bind_general 1.13%→0.00%`,
-`call_bind_simple`+`extra` −67%), `Binary.PyMethod`/`Add.PyMethod`/`GetAttr.Property`
-(50 sites inlined across 8 apps)/`GetItem.Getitem` inlining + depth-1 leaf loops +
-unified 4-slot PEA-2 (`16→22`, +37.5%) + PEA `ctx` zeroing diet, `.hot` ways 0–1
-Attr PIC + `__slots__` `AttrWrite` PIC + inline `ExactRangeIter`/`ExactSequence` +
-`mj_dom_build` (−34%, out of Top 25!) & `_PyTraceAlloc_Allocate` (−28%, stack
-`3,784B→152B`, canary gone, out of Top 25!), and C/runtime + GC overhaul
-(`deduce_unreachable_vec` early-exit/prefetch/empty-skip, `_PyValue_Str` −90%,
-`unicode_mod_ascii_s_fast` `_PyUnicode_FormatValue` −93%, direct `deque_join_ascii_fast`
-eliminating `dequeiter_next_value` −100%, fast `issubclass` −100%, canary-free
-`dictiter_next_key_value`, inline-int dict Probe-0, direct C→JIT `_PyEval_VectorValue`
-slashing `ir_tail_start_frame` −69%, custom-metaclass `_Py_type_getattro_impl`
-cutting `type_getattro_slow` −83%) + all Hydrogen #9 P0/P1/P2 fixes & LICM
-nested-loop `TplStore` reconciliation; **`0.6970×` (−30.3% / 1.43× — new all-time
-best, −6.34% bn / −5.88% raw vs Iter 8, −23.05% vs Stage 6, 15/16 improved!;
-`0.7020×` vs `golden87` across all 16 apps, beating `golden87` on 15/16; `TRACE=off`
-`0.6978×`; Core 8 `0.6322×` −7.84% all 8/8 won: `mako` `0.407×` / 2.46× −26.8%,
-`tomli_loads` `0.419×` / 2.39× −2.8%, `hexiom` `0.629×` −5.7%, `django_template`
-`0.695×` −6.1%, `html5lib` `0.711×` −4.5%, `dulwich_log` `0.839×` −2.9%,
-`sympy_expand` `0.908×` −5.3%; Other 8 `0.7685×` −4.82%: `pprint_pformat` `0.637×`
-−14.0%, `chameleon` `0.723×` −11.5%, `sqlglot` `0.734×` −3.2%, `docutils` `0.940×`
-−3.3%, `networkx` `0.827×` G87 −4.5%)** across the full 14/16-app real-world suite,
-& **`0.4628×` (`2.16×` — new all-time best, −1.24% vs Iter 8, −11.8% vs Stage 6;
-28 excl. `unpack` `0.5463×`, Method-JIT-only `TRACE=off` `0.5895×`; `float` −12.4%,
-`json_loads` −6.4%, `pickle` `0.985×` beats CPython!, `deepcopy*` −4.9%/−3.7%/−2.7%,
-`deltablue` −4.1%, `richards` −4.2% raw, `chaos` −3.1% raw, `raytrace` −1.9%)** on
-29 canonical kernels vs upstream CPython; **`JIT Tot` all-time high `23.50%`**;
-**`lint_static.py --strict = 0`**; 4/4 local configs (GCC/Clang release+asserts,
-668/668 × 4 + `PYTHONMALLOC=debug` 25/25 + `PYTHON_JIT=always` 25/25) 100% green;
-archived in [results/iter9_16app_eval/README.md](results/iter9_16app_eval/README.md)).
-It fast-forwards from iter8-directcall-tuple2-pea-ir-runtime (`d60c27dac36`,
+**Selected: `pyjit/golden` at `abfbc695afd`, 2026-12-09** (local tag
+`pyjit-golden-20261209-iter10-rel32-setcontains-dealloc-poly`; **Iteration 10
+Complete — `0.6865×` (`1.46×`) 16-App & `0.4506×` (`2.22×`) 29-Kernel All-Time
+Bests; 16/16 Apps Beat `golden87`!** — Direct `call rel32` monomorphic patching
+(`600` patched sites across 8 apps / `1,326` across 13 `perf record` runs,
+cutting indirect `call r11` **−94.0% `979→59`** & L1i MPKI on 9/13) + `coroutines`
+`.hot` yield-resume recovery (**−9.3%**, `fibonacci.cold` 100% gone) + widened
+`leaf_entry` v2 (`16→31` unique units) + live-slot `RetireFixed` HWM,
+`Truth.Plain` Mode-1 & 1-exec `FB_COLD` property unlock (`50→65` sites) +
+`Call.BoundGeneral`/`_Py_CALL_BIND_LEAD` + 3-way `Call.PolyExact` (`13→23`,
+`+35` total inlined sites) + PEA-2B, Trace-JIT inline `obj.SetContains` 128-bit
+ASCII bitmap (`tomli` `_PySet_Contains` **−96% `2.16%→0.08%`**) + exact-type
+cold `r12` freelist push stub (`mako` L1i 3× lower) + `issubclass`/`getattr`
+intrinsics (`pprint` `_Py_type_getattro_impl` **−99.6%**, `builtin_issubclass`
+**−100%**) + inline 1–4 way `Call.PolyExact` PIC (`richards` `_PyRop_PushPolyExact`
+**−100%**), and runtime/dealloc/compiler fast paths (`Alloc/RC/GC` **−1.12 pp
+`12.24%→11.12%`**: `py_dealloc_gc` **−100%**, `tuple_dealloc` **−38%**,
+`list_dealloc` **−25%**, `dict_dealloc` −15% & `unicode_dealloc` −29% frameless/
+canary-free out of Top 25, `_PyRegCfg_Compact` −25% stack 15× smaller out of Top
+25, `networkx` `dictiter_next_key_value` **−38% `4.96%→3.09%`**) + all Hydrogen
+#10 P0/P1/P2 fixes; **`0.6865×` (−31.35% / 1.46× — new all-time best, −1.51% bn
+vs Iter 9, −24.22% vs Stage 6; `0.7029×` vs `golden87` with 16/16 beating
+`golden87` as `sqlalchemy` crossed `<1.00×` to `0.9914×`!; `TRACE=off` `0.6846×`;
+Core 8 `0.6215×` −1.69%: `tomli_loads` `0.4050×` / 2.47× −3.25%, `mako` `0.412×`,
+`hexiom` `0.5974×` −5.03%, `django_template` `0.6738×` −3.10%, `html5lib`
+`0.7025×` −1.21%, `dulwich` `0.8302×` −1.01%; Other 8 `0.7583×` −1.33%:
+`pprint_pformat` `0.5905×` −7.27% broke `0.60×`!, `sqlglot` `0.7175×` −2.22%,
+`bpe_tokeniser` `0.8526×` −1.86%, `networkx` −1.98% raw)** across the full
+14/16-app real-world suite, & **`0.4506×` (`2.22×` — new all-time best, −2.63%
+bn vs Iter 9, −14.11% vs Stage 6, 24/29 improved!; 28 excl. `unpack` `0.5323×`,
+Method-JIT-only `TRACE=off` `0.5697×` −3.36%; `go` −11.4%, `coroutines` −9.3%,
+`deltablue` −8.7%, `richards` −7.3% `0.244×` full recovery, `comprehensions`
+−5.3%, `fannkuch` −5.2%, `raytrace` −4.9% `0.330×`)** on 29 canonical kernels vs
+upstream CPython; **`JIT Tot` all-time high `24.29%`**; **`lint_static.py
+--strict = 0`**; 4/4 local configs (GCC/Clang release+asserts, 669/669 × 4 +
+`PYTHONMALLOC=debug` 27/27 + `PYTHON_JIT=always` 27/27) 100% green; archived in
+[results/iter10_16app_eval/README.md](results/iter10_16app_eval/README.md)).
+It fast-forwards from iter9-leaf-dunder-pic-gc-runtime (`dcf06dc5930`,
+local tag `pyjit-golden-20261209-iter9-leaf-dunder-pic-gc-runtime`;
+archived in [results/iter9_16app_eval/README.md](results/iter9_16app_eval/README.md)),
+iter8-directcall-tuple2-pea-ir-runtime (`d60c27dac36`,
 local tag `pyjit-golden-20261208-iter8-directcall-tuple2-pea-ir-runtime`;
 archived in [results/iter8_16app_eval/README.md](results/iter8_16app_eval/README.md)),
 iter7-twotier-pea2-regalloc-pic-trace (`8887ec8c485`,

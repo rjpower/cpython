@@ -4269,17 +4269,48 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
         latch_flt &= out_f[latches[li]].slot_is_float;
     }
 
+    /* Collect exact natural-loop membership via reverse BFS from latches
+     * (dt->loop_hdr only records the innermost loop header, so outer loops
+     * must check nested inner loops too).  Hoisted tpl slots are only sound
+     * if no interior block can be externally entered or leave the C frame. */
+    uint8_t *in_loop = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    uint32_t *loop_wk = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
+    uint32_t lqt = 0;
     int loop_can_tpl = 1;
-    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-        uint32_t bi = dt->rpo_order[ri];
-        if (bi != h && dt->loop_hdr[bi] != (int32_t)h) {
-            continue;
+    if (in_loop == NULL || loop_wk == NULL) {
+        loop_can_tpl = 0;
+    }
+    else {
+        memset(in_loop, 0, (size_t)nb);
+        in_loop[h] = 1;
+        loop_wk[lqt++] = h;
+        for (int li = 0; li < nlatches; li++) {
+            uint32_t lat = latches[li];
+            if (lat < nb && !in_loop[lat]) {
+                in_loop[lat] = 1;
+                loop_wk[lqt++] = lat;
+            }
         }
-        if (dt->is_must_ext[bi] ||
-            m->blocks[bi].term == MJ_TERM_EXIT_DISPATCH ||
-            m->blocks[bi].term == MJ_TERM_GEN_SUSPEND ||
-            m->blocks[bi].term == MJ_TERM_GEN_RETURN) {
-            loop_can_tpl = 0;
+        for (uint32_t lqh = 1; lqh < lqt; lqh++) {
+            uint32_t x = loop_wk[lqh];
+            for (uint32_t pi = dt->pred_off[x]; pi < dt->pred_off[x + 1]; pi++) {
+                uint32_t p = dt->pred_edges[pi];
+                if (p < nb && !in_loop[p] && mj_dom_dominates(dt, h, p)) {
+                    in_loop[p] = 1;
+                    loop_wk[lqt++] = p;
+                }
+            }
+        }
+        for (uint32_t i = 0; i < lqt; i++) {
+            uint32_t bi = loop_wk[i];
+            if (dt->is_must_ext[bi] ||
+                (bi != h && (dt->is_jw_hdr[bi] || dt->loop_id_of_hdr[bi] >= 0)) ||
+                m->blocks[bi].term == MJ_TERM_EXIT_DISPATCH ||
+                m->blocks[bi].term == MJ_TERM_GEN_SUSPEND ||
+                m->blocks[bi].term == MJ_TERM_GEN_RETURN) {
+                loop_can_tpl = 0;
+                break;
+            }
         }
     }
     /* Only hoist from blocks guaranteed to execute on every entry to h (h
@@ -4397,6 +4428,14 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
      * blocks targeting h) through PH so hoisted guards and tpl loads always run. */
     mj_redirect_cold_edges_to(m, nb, (int32_t)h, ph_bid);
     m->blocks[h].no_ext_entry = 1;
+    if (nchains > 0) {
+        /* Every interior block of a loop with hoisted tpl slots must refuse
+         * direct external entry so control cannot reach h's TplLoad without
+         * first initializing the tpl slots in ph_bid. */
+        for (uint32_t i = 0; i < lqt; i++) {
+            m->blocks[loop_wk[i]].no_ext_entry = 1;
+        }
+    }
     if (m->blocks[h].py_word >= 0 &&
         m->winfo[m->blocks[h].py_word].entry_block == (int32_t)h) {
         m->winfo[m->blocks[h].py_word].entry_block = ph_bid;

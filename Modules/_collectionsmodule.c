@@ -3332,6 +3332,7 @@ deque_join_ascii_fast(PyObject *separator, PyObject *seq, PyObject **out_res)
     *out_res = res;
     handled = 1;
 done:
+    (void)0;
     Py_END_CRITICAL_SECTION();
     return handled;
 }

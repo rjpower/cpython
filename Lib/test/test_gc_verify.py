@@ -214,7 +214,10 @@ class VerifierTests(unittest.TestCase):
         kept = []
         for attempt in range(40):
             holes, obj = _testinternalcapi.gc_verify_with_pymem_array(make_str)
-            kept.append(obj)
+            # Keep both the object and a 32-byte PyMem block so neither obj
+            # nor the 4-pointer array reuses an address that has a stale
+            # copy on the C stack.
+            kept.append((obj, bytearray(31)))
             if [h[1] for h in holes] == [id(obj)]:
                 return holes
         self.fail(f"the object is not reported as a hole: {holes}")

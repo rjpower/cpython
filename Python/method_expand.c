@@ -4271,10 +4271,10 @@ emit_inline_planned_call_guards(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be,
                           (int64_t)pc->nslots * (int64_t)sizeof(PyValue);
     _PyJitRef ds_top = _PyMethodJit_BeLoadAtOff(
         ebb_be, tstate, (int64_t)offsetof(PyThreadState, datastack_top),
-        _PyJIT_REP_PTR);
+        _PyJIT_REP_I64);
     _PyJitRef ds_lim = _PyMethodJit_BeLoadAtOff(
         ebb_be, tstate, (int64_t)offsetof(PyThreadState, datastack_limit),
-        _PyJIT_REP_PTR);
+        _PyJIT_REP_I64);
     _PyJitRef ds_avail = _PyMethodJit_BeEmitBinop(
         ebb_be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, ds_lim, ds_top);
     _PyJitRef space_ok = _PyMethodJit_BeEmitBinop(

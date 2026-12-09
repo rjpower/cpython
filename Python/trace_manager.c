@@ -272,6 +272,12 @@ link_trace(_PyTraceEntry *entry)
         Py_FatalError("trace manager: OSR site cannot be linked");
     }
     entry->linked = 1;
+    /* Frameless leaf_entry loops do not dispatch OSR trace sites: demote
+     * leaf_entry when any loop trace is linked so callers enter the trace. */
+    if (entry->exec->jit_unit != NULL) {
+        entry->exec->jit_unit->leaf_entry = NULL;
+    }
+    entry->exec->jit_leaf_entry = NULL;
 }
 
 static void

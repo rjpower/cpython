@@ -3169,11 +3169,29 @@ mj_leaf_collect_blocks(const MJMethod *m, int32_t *orig_to_leaf,
         }
         switch (b->term) {
             case MJ_TERM_JUMP:
-            case MJ_TERM_JUMP_WARM:
                 if (!mj_leaf_enqueue(m, orig_to_leaf, lblocks, &nleaf, b->succ[0])) {
                     return 0;
                 }
                 break;
+            case MJ_TERM_JUMP_WARM: {
+                PyInterpreterState *interp = _PyInterpreterState_GET();
+                if (interp != NULL &&
+                    interp->ceval.jit_config.trace_mode == _PyTRACE_ALWAYS) {
+                    return 0;
+                }
+                for (const _PyTraceEntry *te = m->exec->trace_entries;
+                     te != NULL; te = te->code_next) {
+                    if (te->word == b->u.jump_warm.word &&
+                        (te->state == _PyTRACE_COMPILED ||
+                         te->state == _PyTRACE_RECORDING)) {
+                        return 0;
+                    }
+                }
+                if (!mj_leaf_enqueue(m, orig_to_leaf, lblocks, &nleaf, b->succ[0])) {
+                    return 0;
+                }
+                break;
+            }
             case MJ_TERM_BRANCH:
                 if (!mj_leaf_enqueue(m, orig_to_leaf, lblocks, &nleaf, b->succ[0]) ||
                     !mj_leaf_enqueue(m, orig_to_leaf, lblocks, &nleaf, b->succ[1])) {
@@ -3432,18 +3450,16 @@ mj_emit_leaf_stream(MJEmitCtx *ec, MJTrampolines *tramps,
                     }
                     continue;
                 }
-                if (b->term == MJ_TERM_BRANCH && k == b->u.branch.cond) {
-                    c->fuse_want = k;
-                }
-                else if (k + 1 < ir->nins &&
-                         ir->ins[k + 1].op == _PyJIT_OP_trace_Guard &&
-                         _PyJitV_trace_Guard_of(ir, k + 1).cond == k) {
+                if (b->term == MJ_TERM_BRANCH && k == ir->nins - 1 &&
+                    b->u.branch.cond == k && c->uses[k] == 1 &&
+                    _PyJit_Ops[ir->ins[k].op].lowering == _PyJIT_LOWER_MACHINE &&
+                    (_PyJit_Machine[ir->ins[k].op].flags & _PyJIT_CON_FUSES)) {
                     c->fuse_want = k;
                 }
                 else {
                     c->fuse_want = _PyJIT_NO_REF;
                 }
-                _PyTraceTarget_Lower(c, k);
+                _PyJitCodegen_Lower(c, (_PyJitRef)k);
             }
         }
         for (int e = first_exit; e < c->nexits; e++) {

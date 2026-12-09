@@ -368,6 +368,7 @@ typedef struct {
     uint8_t reach[MJ_INLINE_MAX_TPL_BLOCKS];
     int16_t q[MJ_INLINE_MAX_TPL_BLOCKS];
     uint8_t val_is_const[_PyTRACE_TPL_MAX_VALUES];
+    uint8_t val_is_both_inline_int[_PyTRACE_TPL_MAX_VALUES];
     int64_t val_const[_PyTRACE_TPL_MAX_VALUES];
     int qt;
     int owned_mode;
@@ -515,6 +516,10 @@ iwcheck_tpl_op(InlWordCheck *ck, const _PyTraceTplOp *op, int is_call_q)
         return 0;
     }
     if (info->lowering == _PyJIT_LOWER_MACHINE) {
+        if (op->op == _PyJIT_OP_val_BothInlineInt &&
+            op->dst < _PyTRACE_TPL_MAX_VALUES) {
+            ck->val_is_both_inline_int[op->dst] = 1;
+        }
         if (op->dst != _PyTRACE_TPL_NO_VALUE) {
             if (op->op == _PyJIT_OP_val_NullBorrow) {
                 iwcheck_record_const(ck, op->dst, 0);
@@ -660,6 +665,17 @@ iwcheck_tpl_branch(InlWordCheck *ck, const _PyTraceTplOp *op)
     int e0_cold = iwcheck_edge_is_cold(ck, e0);
     int e1_cold = iwcheck_edge_is_cold(ck, e1);
     if (!e0_cold && !e1_cold) {
+        /* Specialize inline-int fast path (e.g. BranchTruth.Int / Truth.Int)
+         * before any mutation: guard val.BothInlineInt and bail on heap int. */
+        const _PyTraceTplArg *ca0 =
+            (op->nargs >= 1) ? TPL_ARG(ck->t, op, 0) : NULL;
+        if (!(ck->owned_mode && ck->saw_mutation) && ca0 != NULL &&
+            ca0->kind == _PyTRACE_TPLARG_VALUE &&
+            ca0->index < _PyTRACE_TPL_MAX_VALUES &&
+            ck->val_is_both_inline_int[ca0->index]) {
+            iwcheck_enqueue(ck, e0->block);
+            return 1;
+        }
         /* Dynamic two-hot-arm branches are only expandable when both arms exit
          * trivially to forward/fallthrough leader words of the callee CFG. */
         int ret_mode = ck->owned_mode ? 2 : 1;
@@ -1220,6 +1236,20 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     plan->max_depth_used = (uint8_t)(depth + 1);
     plan->commit_start_w = -1;
     plan->trailing_get_w = -1;
+    uint32_t next_cw = call_w + call_wlen;
+    if (ancestors[depth] != NULL && next_cw < ancestors[depth]->nwords) {
+        _PyIRWord nw = caller_words[next_cw];
+        int nh = IR_HANDLER(nw);
+        int dst_slot = (int)IR_A(head);
+        if ((nh == ROP_HANDLER_Unpack_Tuple || nh == ROP_HANDLER_Unpack_List ||
+             nh == ROP_HANDLER_Unpack_Generic ||
+             nh == ROP_HANDLER_GetItem_TupleIndex ||
+             nh == ROP_HANDLER_GetItem_TupleIndex_TTL ||
+             nh == ROP_HANDLER_GetItem_TupleIndex_TLL) &&
+            (int)IR_B(nw) == dst_slot) {
+            plan->caller_unpacks = 1;
+        }
+    }
     if (code->co_ncellvars > 0) {
         plan->use_owned = 1;
     }
@@ -1372,6 +1402,387 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
         return 1;
     }
     return inl_mark_mat_only(plan, cw, owned_mode);
+}
+
+static inline int
+inl_raw_is_raise(int h)
+{
+    return h == ROP_HANDLER_Raise_Throw ||
+           h == ROP_HANDLER_Reraise_Plain ||
+           h == ROP_HANDLER_Reraise_Origin;
+}
+
+static inline int
+inl_raw_is_uncond_jump(int h)
+{
+    return h == ROP_HANDLER_Jump_Direct ||
+           h == ROP_HANDLER_Jump_Trailing ||
+           h == ROP_HANDLER_Jump_Poll ||
+           h == ROP_HANDLER_Jump_Warm ||
+           h == ROP_HANDLER_Jump_Observed;
+}
+
+static inline int
+inl_raw_is_return(int h)
+{
+    return h == ROP_HANDLER_Return_Empty ||
+           h == ROP_HANDLER_Return_Ordinary ||
+           h == ROP_HANDLER_Return_Observed ||
+           h == ROP_HANDLER_Return_External;
+}
+
+/* Compute raw_live[cw] = 1 iff word cw can reach a normal Return or a loop
+ * backedge in the raw callee CFG (ignoring mat_only).  Words with raw_live == 0
+ * are provably cold error/raise-only blocks. */
+static void
+inl_compute_raw_live_words(const MJInlinePlan *plan, uint8_t *raw_live)
+{
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t nw = exec->nwords;
+    memset(raw_live, 0, nw);
+    for (uint32_t cw = plan->start_w; cw < nw; cw++) {
+        if (!plan->is_head[cw]) {
+            continue;
+        }
+        int rh = IR_HANDLER(exec->words[cw]);
+        int tgt = _PyIR_StaticTarget(exec->words, cw);
+        if (inl_raw_is_return(rh) ||
+            rh == ROP_HANDLER_Jump_Warm || rh == ROP_HANDLER_Jump_Poll ||
+            (tgt >= 0 && (uint32_t)tgt <= cw)) {
+            raw_live[cw] = 1;
+        }
+    }
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        for (int32_t cw = (int32_t)nw - 1; cw >= (int32_t)plan->start_w; cw--) {
+            if (!plan->is_head[cw] || raw_live[cw]) {
+                continue;
+            }
+            int rh = IR_HANDLER(exec->words[cw]);
+            if (inl_raw_is_raise(rh)) {
+                continue;
+            }
+            int ok = 0;
+            int tgt = _PyIR_StaticTarget(exec->words, (uint32_t)cw);
+            if (tgt >= 0 && (uint32_t)tgt < nw && raw_live[tgt]) {
+                ok = 1;
+            }
+            if (!ok && !inl_raw_is_uncond_jump(rh)) {
+                uint32_t next_w = (uint32_t)cw + plan->wlen[cw];
+                if (next_w < nw && raw_live[next_w]) {
+                    ok = 1;
+                }
+            }
+            if (ok) {
+                raw_live[cw] = 1;
+                changed = 1;
+            }
+        }
+    }
+}
+
+/* Collapse provably cold error/raise-only blocks (!raw_live) to mat_only
+ * before hot-word budgeting, and recompute reachability stopping at mat_only. */
+static int
+inl_prune_cold_error_words(MJInlinePlan *plan, const uint8_t *raw_live)
+{
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t nw = exec->nwords;
+    if (!raw_live[plan->start_w]) {
+        return 0;
+    }
+    for (uint32_t cw = plan->start_w + 1; cw < nw; cw++) {
+        if (plan->reach[cw] && !plan->mat_only[cw] && !raw_live[cw]) {
+            plan->mat_only[cw] = 1;
+            plan->leader[cw] = 1;
+        }
+    }
+    uint8_t new_reach[MJ_INLINE_MAX_WORDS];
+    memset(new_reach, 0, nw);
+    uint32_t q[MJ_INLINE_MAX_WORDS];
+    int qh = 0, qt = 0;
+    new_reach[plan->start_w] = 1;
+    q[qt++] = plan->start_w;
+    while (qh < qt) {
+        uint32_t cw = q[qh++];
+        if (plan->mat_only[cw] ||
+            plan->eff_handler[cw] == ROP_HANDLER_Return_Empty) {
+            continue;
+        }
+        int h = (int)plan->eff_handler[cw];
+        if (h == ROP_HANDLER_Jump_Direct) {
+            int tgt = _PyIR_StaticTarget(exec->words, cw);
+            if (tgt >= 0 && (uint32_t)tgt < nw && !new_reach[tgt]) {
+                new_reach[tgt] = 1;
+                q[qt++] = (uint32_t)tgt;
+            }
+            continue;
+        }
+        if (!plan->is_nested_call[cw] && h != ROP_HANDLER_GetAttr_PointerSlot) {
+            int tgt = _PyIR_StaticTarget(exec->words, cw);
+            if (tgt >= 0 && (uint32_t)tgt < nw && !new_reach[tgt]) {
+                new_reach[tgt] = 1;
+                q[qt++] = (uint32_t)tgt;
+            }
+        }
+        uint32_t next_w = cw + plan->wlen[cw];
+        if (next_w < nw && !new_reach[next_w]) {
+            new_reach[next_w] = 1;
+            q[qt++] = next_w;
+        }
+    }
+    memcpy(plan->reach, new_reach, nw);
+    return 1;
+}
+
+static void
+inl_mark_tpl_span_written(const _PyTraceTpl *t, const uint64_t *opd,
+                          const _PyIRWord *wp, int span_opd, int n,
+                          int total_params, uint32_t *written)
+{
+    for (int k = 0; k < n; k++) {
+        int sl = tpl_span_slot(t, opd, wp, span_opd, k);
+        if (sl >= 0 && sl < total_params) {
+            *written |= (1u << sl);
+        }
+    }
+}
+
+static void
+inl_mark_tpl_written_op(const _PyTraceTpl *t, const uint64_t *opd,
+                        const uint8_t *opd_local, const _PyIRWord *wp,
+                        const _PyTraceTplOp *op, int total_params,
+                        uint32_t *written)
+{
+    switch (op->code) {
+        case _PyTRACE_TPL_HOME_WRITE:
+        case _PyTRACE_TPL_EVICT: {
+            uint64_t sl = opd[op->aux];
+            if (sl < (uint64_t)total_params) {
+                *written |= (1u << sl);
+            }
+            break;
+        }
+        case _PyTRACE_TPL_TAKE:
+        case _PyTRACE_TPL_HOME_TAKE:
+        case _PyTRACE_TPL_HOME_CLEAR: {
+            if (!opd_local[op->aux] && opd[op->aux] < (uint64_t)total_params) {
+                *written |= (1u << opd[op->aux]);
+            }
+            break;
+        }
+        case _PyTRACE_TPL_RETIRE: {
+            for (int j = 0; j < op->nargs; j++) {
+                int idx = TPL_ARG(t, op, j)->index;
+                if (!opd_local[idx] && opd[idx] < (uint64_t)total_params) {
+                    *written |= (1u << opd[idx]);
+                }
+            }
+            break;
+        }
+        case _PyTRACE_TPL_MOVE_HOMES:
+            inl_mark_tpl_span_written(t, opd, wp, op->flags, (int)opd[op->aux],
+                                      total_params, written);
+            inl_mark_tpl_span_written(t, opd, wp, op->aux, (int)opd[op->aux],
+                                      total_params, written);
+            break;
+        case _PyTRACE_TPL_COPY_HOMES:
+        case _PyTRACE_TPL_PUBLISH_ITEMS:
+        case _PyTRACE_TPL_TAKE_HOMES:
+            inl_mark_tpl_span_written(t, opd, wp, op->aux, (int)opd[op->aux],
+                                      total_params, written);
+            break;
+        case _PyTRACE_TPL_ARGS_SPEND: {
+            int nops = _PyIR_CallSlotOperands(wp[0]);
+            for (int ci = 0; ci < nops; ci++) {
+                if (!_PyIR_CallOperandIsLocal(wp, ci)) {
+                    int sl = _PyIR_CallOperand(wp, ci);
+                    if (sl >= 0 && sl < total_params) {
+                        *written |= (1u << sl);
+                    }
+                }
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+static void
+inl_mark_tpl_written_params(const _PyCodeExec *exec, uint32_t cw, int eff_h,
+                            int total_params, uint32_t *written)
+{
+    const _PyTraceTpl *t = template_of(eff_h);
+    if (t == NULL) {
+        *written = ~0u;
+        return;
+    }
+    const _PyIRWord *wp = &exec->words[cw];
+    uint32_t wlen = (uint32_t)_PyIR_WordLength(wp[0]);
+    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
+    uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
+    memset(opd, 0, sizeof(opd));
+    memset(opd_local, 0, sizeof(opd_local));
+    for (int i = 0; i < t->noperands; i++) {
+        const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
+        if (o->kind == _PyTRACE_TPLOPD_CALL_HOME) {
+            int idx = _PyIR_CallHasSelf(wp[0]) + (int)o->offset - 1;
+            if (idx >= 0 && idx < _PyIR_CallSlotOperands(wp[0])) {
+                opd[i] = (uint64_t)_PyIR_CallOperand(wp, idx);
+                opd_local[i] = 0;
+            }
+            continue;
+        }
+        if ((uint32_t)(o->offset + o->bits) > wlen * 64u) {
+            continue;
+        }
+        uint64_t v = field_bits(wp, o->offset, o->bits);
+        opd[i] = (o->kind == _PyTRACE_TPLOPD_HOME) ? (v + o->part) : v;
+        if (o->kind == _PyTRACE_TPLOPD_HOME) {
+            opd_local[i] = (uint8_t)(
+                o->local == 1 || (o->local == 0 && ((wp[0] >> o->flag) & 1)));
+        }
+    }
+    for (int bi = 0; bi < t->nblocks; bi++) {
+        const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+        for (int oi = 0; oi < b->nops; oi++) {
+            inl_mark_tpl_written_op(t, opd, opd_local, wp,
+                                    TPL_OP(t, b->ops + oi), total_params,
+                                    written);
+        }
+    }
+}
+
+static void
+inl_compute_ro_params(MJInlinePlan *plan)
+{
+    int tp = (int)plan->total_params;
+    if (tp <= 0 || tp > 32) {
+        plan->ro_param_mask = 0;
+        return;
+    }
+    const _PyCodeExec *exec = plan->exec;
+    PyCodeObject *code = plan->code;
+    uint32_t written = 0;
+    for (int s = 0; s < tp; s++) {
+        if ((_PyLocals_GetKind(code->co_localspluskinds, s) & CO_FAST_CELL) != 0) {
+            written |= (1u << s);
+        }
+    }
+    for (uint32_t cw = plan->start_w; cw < exec->nwords; cw++) {
+        if (!plan->reach[cw] || plan->mat_only[cw]) {
+            continue;
+        }
+        int h = (int)plan->eff_handler[cw];
+        _PyIRWord w0 = exec->words[cw];
+        if (h == ROP_HANDLER_Jump_Direct) {
+            continue;
+        }
+        if (h == ROP_HANDLER_Return_Empty) {
+            if ((w0 & IR_F_LOCAL_A) == 0 && (int)IR_A(w0) < tp) {
+                written |= (1u << IR_A(w0));
+            }
+            continue;
+        }
+        if (plan->is_nested_call[cw]) {
+            if ((int)IR_A(w0) < tp) {
+                written |= (1u << IR_A(w0));
+            }
+            int nops = _PyIR_CallSlotOperands(w0);
+            for (int oi = 0; oi < nops; oi++) {
+                if (!_PyIR_CallOperandIsLocal(&exec->words[cw], oi)) {
+                    int sl = _PyIR_CallOperand(&exec->words[cw], oi);
+                    if (sl >= 0 && sl < tp) {
+                        written |= (1u << sl);
+                    }
+                }
+            }
+            continue;
+        }
+        if (h == ROP_HANDLER_GetAttr_PointerSlot) {
+            if ((int)IR_A(w0) < tp) {
+                written |= (1u << IR_A(w0));
+            }
+            if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
+                written |= (1u << IR_B(w0));
+            }
+            continue;
+        }
+        inl_mark_tpl_written_params(exec, cw, h, tp, &written);
+    }
+    uint32_t all_p = (tp == 32) ? ~0u : ((1u << tp) - 1u);
+    plan->ro_param_mask = all_p & ~written;
+}
+
+static int
+inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode)
+{
+    if (plan->nreturns == 0) {
+        return 0;
+    }
+    if (!owned_mode && plan->commit_start_w >= 0 && plan->nreturns != 1) {
+        return 0;
+    }
+    uint8_t raw_live[MJ_INLINE_MAX_WORDS];
+    inl_compute_raw_live_words(plan, raw_live);
+    if (owned_mode) {
+        if ((uint32_t)plan->nslots + 12u > MJ_EBB_MAX_TPL) {
+            return 0;
+        }
+        if (!inl_prune_cold_error_words(plan, raw_live)) {
+            return 0;
+        }
+    }
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t hot_w = 0;
+    uint32_t non_err_w = 0;
+    int has_non_err_mat = 0;
+    uint8_t nret = 0;
+    uint8_t ret_tup = 0;
+    for (uint32_t cw = plan->start_w; cw < exec->nwords; cw++) {
+        if (plan->is_head[cw] && raw_live[cw]) {
+            non_err_w += plan->wlen[cw];
+        }
+        if (!plan->reach[cw]) {
+            continue;
+        }
+        if (plan->mat_only[cw]) {
+            if (raw_live[cw]) {
+                has_non_err_mat = 1;
+            }
+            continue;
+        }
+        hot_w += plan->wlen[cw];
+        if (plan->eff_handler[cw] == ROP_HANDLER_Return_Empty) {
+            nret++;
+        }
+        else if (plan->eff_handler[cw] == ROP_HANDLER_Build_Tuple) {
+            ret_tup = 1;
+        }
+    }
+    plan->nreturns = nret;
+    plan->returns_tuple = ret_tup;
+    plan->hot_words = (uint16_t)hot_w;
+    uint32_t max_hot = MJ_INLINE_MAX_HOT_WORDS +
+        ((ret_tup && plan->caller_unpacks) ? MJ_INLINE_PEA_BONUS : 0);
+    if (nret == 0 || hot_w == 0 || hot_w > max_hot || non_err_w > max_hot) {
+        return 0;
+    }
+    /* Reject early-exit stubs on large callees whose main non-error body
+     * (e.g. a loop or hot call) would materialize into the interpreter. */
+    if (owned_mode && has_non_err_mat && non_err_w > 96 &&
+        hot_w * 2 < non_err_w) {
+        return 0;
+    }
+    if (owned_mode) {
+        inl_compute_ro_params(plan);
+    }
+    else {
+        plan->ro_param_mask = 0;
+    }
+    return 1;
 }
 
 /* Analyze callee CFG in Mode 0 (pure / 2PC) or Mode 1 (owned + materialize). */
@@ -1527,13 +1938,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         }
     }
 
-    if (plan->nreturns == 0) {
-        return 0;
-    }
-    if (!owned_mode && plan->commit_start_w >= 0 && plan->nreturns != 1) {
-        return 0;
-    }
-    return 1;
+    return inl_finalize_plan_budget(plan, owned_mode);
 }
 
 int

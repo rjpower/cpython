@@ -1529,7 +1529,7 @@ _PyMethodJit_SinkNonEscapingTuples(MJMethod *m, const MJDomTree *in_dt)
     int nfixed = _PyCode_IRFixed(m->code);
     int any_sunk = 0;
 
-    for (int round = 0; round < 8; round++) {
+    for (int round = 0; round < 16; round++) {
         int has_cand = 0;
         for (uint32_t bi = 0; bi < m->nblocks; bi++) {
             const MJBlock *b = &m->blocks[bi];
@@ -1544,7 +1544,8 @@ _PyMethodJit_SinkNonEscapingTuples(MJMethod *m, const MJDomTree *in_dt)
         }
 
         MJDomTree local_dt;
-        const MJDomTree *dt = (round == 0 && in_dt != NULL) ? in_dt : NULL;
+        const MJDomTree *dt = (round == 0 && in_dt != NULL &&
+                               in_dt->idom[in_dt->root] >= 0) ? in_dt : NULL;
         if (dt == NULL) {
             if (_PyMethodJit_DomBuild(m, &local_dt, 1) <= 0) {
                 break;

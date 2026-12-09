@@ -82,6 +82,8 @@ _PyMethodInline_WriteVSlot(MJInlineCtx *ic, MJBlockEmit *be, int slot, _PyJitRef
     if (slot < 0 || slot >= (int)ic->plan->nslots) {
         return;
     }
+    assert(!ic->borrowing_locked || slot >= 32 ||
+           !(ic->borrowed_param_mask & (1u << slot)));
     ic->plan->vslot_touched[slot] = 1;
     ic->vslot[slot] = val;
     if (ic->vslot_tpl[slot] >= 0) {
@@ -149,6 +151,23 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t cw, uint32_t raise_entry,
     int32_t bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (bid < 0) {
         return -1;
+    }
+    const MJInlineCtx *borrow_ic = (ic->outer_ic != NULL) ? ic->outer_ic : ic;
+    uint32_t bmask = borrow_ic->borrowed_param_mask;
+    if (bmask != 0) {
+        MJBlockEmit mbe;
+        _PyMethodJit_BeInit(&mbe, m, bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+        for (uint32_t rest = bmask; rest; rest &= rest - 1) {
+            int s = __builtin_ctz(rest);
+            int16_t tsl = borrow_ic->vslot_tpl[s];
+            assert(tsl >= 0);
+            _PyJitRef bv = _PyMethodJit_BeLoadTpl(&mbe, (uint16_t)tsl, _PyJIT_REP_WORD);
+            _PyJitRef dv = _PyMethodJit_BeDup(&mbe, bv);
+            _PyMethodJit_BeStoreTpl(&mbe, (uint16_t)tsl, dv);
+        }
+        if (m->failed) {
+            return -1;
+        }
     }
     m->blocks[bid].term = MJ_TERM_MATERIALIZE;
     m->blocks[bid].u.materialize.desc = md;
@@ -1421,6 +1440,16 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         if (_PyMethodJit_BeEmitGuard(be, nc, fb) < 0) return -1;
         iwc_bind_edge(iwc, be, op->aux + 1, _PyJIT_NO_REF);
         *out_next_bi = e1->block;
+        return 0;
+    }
+
+    if (cond < inl_block(be)->ir->nins &&
+        inl_block(be)->ir->ins[cond].op == _PyJIT_OP_val_BothInlineInt) {
+        if (_PyMethodJit_BeEmitGuard(be, cond, bail_miss) < 0) {
+            return -1;
+        }
+        iwc_bind_edge(iwc, be, op->aux + 0, _PyJIT_NO_REF);
+        *out_next_bi = e0->block;
         return 0;
     }
 

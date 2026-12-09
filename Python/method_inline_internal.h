@@ -9,14 +9,17 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#define MJ_INLINE_MAX_WORDS       128
-#define MJ_INLINE_MAX_SLOTS       64
-#define MJ_INLINE_MAX_ARGS        12
-#define MJ_INLINE_MAX_FREEVARS    8
-#define MJ_INLINE_MAX_DEPTH       2
-#define MJ_INLINE_MAX_WRITES      4
-#define MJ_INLINE_CALLER_BUDGET   360
-#define MJ_INLINE_MAX_CALLER_BLKS 1536
+#define MJ_INLINE_MAX_WORDS       384
+#define MJ_INLINE_MAX_HOT_WORDS   160
+#define MJ_INLINE_PEA_BONUS        64
+#define MJ_INLINE_POLY_HOT_WORDS  200
+#define MJ_INLINE_MAX_SLOTS        64
+#define MJ_INLINE_MAX_ARGS         12
+#define MJ_INLINE_MAX_FREEVARS      8
+#define MJ_INLINE_MAX_DEPTH         2
+#define MJ_INLINE_MAX_WRITES        4
+#define MJ_INLINE_CALLER_BUDGET   600
+#define MJ_INLINE_MAX_CALLER_BLKS 2048
 #define MJ_INLINE_MAX_TPL_BLOCKS  MJ_MAX_TPL_BLOCKS
 #define MJ_INLINE_REF_RECIPE      _PyJIT_REF_RECIPE_BASE
 #define MJ_INLINE_REF_VFRAME      _PyJIT_REF_VFRAME_BASE
@@ -70,9 +73,13 @@ typedef struct {
     uint16_t free_base;         /* co_nlocalsplus - co_nfreevars */
     uint16_t nslots;
     uint16_t max_mat_slots;     /* max datastack slots needed to materialize chain */
+    uint16_t hot_words;         /* sum of wlen for non-mat_only reachable words */
     uint32_t start_w;
+    uint32_t ro_param_mask;     /* callee param slots (0..total_params-1) never written */
     uint8_t has_branches;
     uint8_t nreturns;
+    uint8_t returns_tuple;      /* reachable Build.Tuple present for PEA */
+    uint8_t caller_unpacks;     /* caller's next word unpacks / indexes dst_slot */
     uint8_t max_depth_used;
 
     uint8_t is_head[MJ_INLINE_MAX_WORDS];
@@ -126,6 +133,8 @@ typedef struct MJInlineCtx {
     _PyJitRef vslot[MJ_INLINE_MAX_SLOTS];
     int16_t vslot_tpl[MJ_INLINE_MAX_SLOTS];
     uint16_t vframe_tpl_base;
+    uint32_t borrowed_param_mask; /* depth-0 Mode-1 ro params borrowed from caller locals */
+    uint8_t borrowing_locked;     /* debug: assert no writes to borrowed params */
 
     _PyJitRef callee_func;
     int16_t func_tpl_slot;

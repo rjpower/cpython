@@ -159,7 +159,8 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
     int cend = cfirst + (int)exec->nconst;
 
     for (int s = 0; s < (int)plan->nslots; s++) {
-        if ((s >= cfirst && s < cend) || !plan->vslot_touched[s]) {
+        if ((s >= cfirst && s < cend) || !plan->vslot_touched[s] ||
+            (s < 32 && (ic->borrowed_param_mask & (1u << s)) != 0)) {
             continue;
         }
         _PyJitRef sv = _PyMethodJit_BeLoadTpl(be, (uint16_t)ic->vslot_tpl[s], _PyJIT_REP_WORD);
@@ -528,7 +529,7 @@ inl_emit_depth_and_space_guards(MJBlockEmit *be, const MJInlinePlan *plan,
  * freevars into `ic`'s virtual frame, and zero remaining non-const slots. */
 static void
 inl_bind_args_and_closure(MJInlineCtx *ic, MJInlineCtx *outer_ic,
-                          MJBlockEmit *be, const _PyIRWord *head,
+                          MJBlockEmit *be, const _PyIRWord *head, int fn_slot,
                           _PyJitRef receiver, _PyJitRef init_self,
                           _PyJitRef defs_ptr, const _PyJitRef *kwdef_vals,
                           _PyJitRef closure_ptr, int owned)
@@ -554,10 +555,19 @@ inl_bind_args_and_closure(MJInlineCtx *ic, MJInlineCtx *outer_ic,
     for (int ai = 0; ai < n_pos; ai++) {
         int oi = (int)plan->first_arg + ai;
         int oslot = _PyIR_CallOperand(head, oi);
+        int dslot = dst_arg + ai;
         _PyJitRef av = inl_commit_read(outer_ic, be, oslot);
         if (owned) {
             if (_PyIR_CallOperandIsLocal(head, oi)) {
-                av = _PyMethodJit_BeDup(be, av);
+                int borrow_ok = (outer_ic == NULL && dslot < 32 &&
+                                 (plan->ro_param_mask & (1u << dslot)) != 0 &&
+                                 !(plan->call_kind == MJ_INL_INIT && oslot == fn_slot));
+                if (borrow_ok) {
+                    ic->borrowed_param_mask |= (1u << dslot);
+                }
+                else {
+                    av = _PyMethodJit_BeDup(be, av);
+                }
             }
             else {
                 if (zero_w == _PyJIT_NO_REF) {
@@ -566,8 +576,8 @@ inl_bind_args_and_closure(MJInlineCtx *ic, MJInlineCtx *outer_ic,
                 inl_commit_write(outer_ic, be, oslot, zero_w);
             }
         }
-        _PyMethodInline_WriteVSlot(ic, be, dst_arg + ai, av);
-        slot_filled[dst_arg + ai] = 1;
+        _PyMethodInline_WriteVSlot(ic, be, dslot, av);
+        slot_filled[dslot] = 1;
     }
     for (int ki = 0; ki < (int)plan->nkeywords; ki++) {
         int oi = (int)plan->first_arg + n_pos + ki;
@@ -576,7 +586,15 @@ inl_bind_args_and_closure(MJInlineCtx *ic, MJInlineCtx *outer_ic,
         _PyJitRef av = inl_commit_read(outer_ic, be, oslot);
         if (owned) {
             if (_PyIR_CallOperandIsLocal(head, oi)) {
-                av = _PyMethodJit_BeDup(be, av);
+                int borrow_ok = (outer_ic == NULL && dslot < 32 &&
+                                 (plan->ro_param_mask & (1u << dslot)) != 0 &&
+                                 !(plan->call_kind == MJ_INL_INIT && oslot == fn_slot));
+                if (borrow_ok) {
+                    ic->borrowed_param_mask |= (1u << dslot);
+                }
+                else {
+                    av = _PyMethodJit_BeDup(be, av);
+                }
             }
             else {
                 if (zero_w == _PyJIT_NO_REF) {
@@ -788,7 +806,9 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
             }
             if (plan->is_nested_call[cw]) {
                 int32_t old_bid = pbe->bid;
+                uint16_t call_tpl_mark = *ic->next_tpl_slot;
                 if (inl_expand_nested_call(ic, pbe, cw) < 0) return -1;
+                *ic->next_tpl_slot = call_tpl_mark;
                 if (pbe->bid != old_bid) {
                     inl_invalidate_ssa_cache(ic);
                     int dst_s = (int)IR_A(plan->exec->words[cw]);
@@ -806,7 +826,9 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
                 cw = nw;
                 continue;
             }
+            uint16_t word_tpl_mark = *ic->next_tpl_slot;
             int32_t next_cw = _PyMethodInline_ExpandWord(ic, pbe, cw);
+            *ic->next_tpl_slot = word_tpl_mark;
             if (next_cw == -2) return -1;
             if (next_cw < 0) break;
             if ((plan->use_owned || plan->has_branches) &&
@@ -938,7 +960,7 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
         inl_init_mode1_callable_slots(&nic, outer_ic, be, fn_slot, fn_local,
                                       cfunc, bound_tpl_slot);
 
-        inl_bind_args_and_closure(&nic, outer_ic, be, head, receiver,
+        inl_bind_args_and_closure(&nic, outer_ic, be, head, -1, receiver,
                                   _PyJIT_NO_REF, defs_ptr, kwdef_vals,
                                   closure_ptr, 1);
 
@@ -981,7 +1003,7 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
         nic.vslot[s] = _PyJIT_NO_REF;
         nic.vslot_tpl[s] = need_merge ? inl_alloc_tpl(&nic) : -1;
     }
-    inl_bind_args_and_closure(&nic, outer_ic, be, head, receiver,
+    inl_bind_args_and_closure(&nic, outer_ic, be, head, -1, receiver,
                               _PyJIT_NO_REF, defs_ptr, kwdef_vals,
                               closure_ptr, 0);
     if (inl_expand_body(&nic, be, 0, -1) < 0) return -1;
@@ -1032,7 +1054,7 @@ inl_emit_mode0_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
         ic->vslot[s] = _PyJIT_NO_REF;
         ic->vslot_tpl[s] = plan->has_branches ? inl_alloc_tpl(ic) : -1;
     }
-    inl_bind_args_and_closure(ic, NULL, ebb_be, head, receiver,
+    inl_bind_args_and_closure(ic, NULL, ebb_be, head, -1, receiver,
                               _PyJIT_NO_REF, defs_ptr, kwdef_vals,
                               closure_ptr, 0);
     if (inl_expand_body(ic, ebb_be, w, next_bid) < 0) return -1;
@@ -1113,10 +1135,16 @@ inl_emit_mode1_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
                                       cfunc, bound_tpl_slot);
     }
 
-    inl_bind_args_and_closure(ic, NULL, ebb_be, head, receiver, init_self,
+    inl_bind_args_and_closure(ic, NULL, ebb_be, head, fn_slot, receiver, init_self,
                               defs_ptr, kwdef_vals, closure_ptr, 1);
+    ic->borrowing_locked = 1;
 
-    int need_merge = (plan->nreturns > 1);
+    /* For multi-return (<= 4) tuple-returning callees whose caller immediately
+     * unpacks/indexes the result, skip merge_bid so each return site jumps
+     * directly to next_bid and PEA can sink each AllocTuple independently. */
+    int tail_dup_pea = (plan->nreturns > 1 && plan->nreturns <= 4 &&
+                        plan->returns_tuple && plan->caller_unpacks);
+    int need_merge = (plan->nreturns > 1 && !tail_dup_pea);
     ic->merge_bid = need_merge ? _PyMethodJit_NewBlock(m, -1, 0) : -1;
     if (need_merge && ic->merge_bid < 0) return -1;
     ic->ret_tpl_slot = need_merge ? inl_alloc_tpl(ic) : -1;
@@ -1217,7 +1245,7 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
     if (!_PyMethodInline_AnalyzeCallee(m->words, w, handler, 0, 1, ancestors, &plan)) {
         return 0;
     }
-    if (m->inline_words_used + plan.exec->nwords > MJ_INLINE_CALLER_BUDGET) {
+    if (m->inline_words_used + plan.hot_words > MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
 
@@ -1233,14 +1261,15 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
     if (inl_emit_call_arm(m, w, &plan, ebb_be, fallback_bid, next_bid, ancestors) < 0) {
         return -1;
     }
-    m->inline_words_used += plan.exec->nwords;
+    m->inline_words_used += plan.hot_words;
 
     JIT_LOG(_PyInterpreterState_GET(), _PyJIT_LOG_METHOD_INLINE, m->code,
-            "[method-jit:inline] %C w%u -> %C (%u words, owned=%u, kind=%u, branches=%u, writes=%u, depth=%u)\n",
+            "[method-jit:inline] %C w%u -> %C (%u/%u words, owned=%u, kind=%u, branches=%u, writes=%u, depth=%u, rets=%u)\n",
             m->code, w, plan.code,
-            plan.exec->nwords, (unsigned)plan.use_owned, (unsigned)plan.call_kind,
+            (unsigned)plan.hot_words, plan.exec->nwords,
+            (unsigned)plan.use_owned, (unsigned)plan.call_kind,
             (unsigned)plan.has_branches, (unsigned)plan.nwrites,
-            (unsigned)plan.max_depth_used);
+            (unsigned)plan.max_depth_used, (unsigned)plan.nreturns);
 
     return m->failed ? -1 : 1;
 }
@@ -1266,29 +1295,31 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
     MJInlinePlan plans[2];
     int nplans = 0;
     int total_entries = 0;
-    uint32_t total_words = 0;
+    uint32_t total_hot = 0;
     for (int i = 0; i < FB_POLY_SIZE; i++) {
         uint16_t ph = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
         uint32_t pver = poly->type_version[i];
-        if ((ph != ROP_HANDLER_Call_Exact && ph != ROP_HANDLER_Call_BoundExact) ||
-            pver == 0) {
+        int is_init = (ph == ROP_HANDLER_Call_Init);
+        uint32_t tv = is_init ? poly->aux[i] : 0;
+        if ((ph != ROP_HANDLER_Call_Exact && ph != ROP_HANDLER_Call_BoundExact &&
+             !is_init) || pver == 0 || (is_init && tv == 0)) {
             continue;
         }
         total_entries++;
         if (nplans < 2) {
             _PyFbCallee ce_snap = poly->payload[i].callee;
             if (_PyMethodInline_AnalyzeCalleeFromParts(
-                    m->words, w, (int)ph, pver, 0, &ce_snap,
+                    m->words, w, (int)ph, pver, tv, &ce_snap,
                     NULL, 0, 1, ancestors, &plans[nplans])) {
-                total_words += plans[nplans].exec->nwords;
+                total_hot += plans[nplans].hot_words;
                 nplans++;
             }
         }
     }
-    /* Inline only monomorphic or bimorphic Call.PolyExact (<= 2 total arms)
-     * within a tight combined cap. */
-    if (nplans == 0 || total_entries > 2 || total_words > MJ_INLINE_MAX_WORDS ||
-        m->inline_words_used + total_words > MJ_INLINE_CALLER_BUDGET) {
+    /* Inline monomorphic or bimorphic Call.PolyExact (<= 2 total arms) within
+     * the hot-word budget. */
+    if (nplans == 0 || total_entries > 2 || total_hot > MJ_INLINE_POLY_HOT_WORDS ||
+        m->inline_words_used + total_hot > MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
 
@@ -1316,11 +1347,12 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
             return -1;
         }
         JIT_LOG(_PyInterpreterState_GET(), _PyJIT_LOG_METHOD_INLINE, m->code,
-                "[method-jit:inline] %C w%u (poly %d/%d) -> %C (%u words, owned=%u)\n",
+                "[method-jit:inline] %C w%u (poly %d/%d) -> %C (%u/%u words, owned=%u)\n",
                 m->code, w, ai + 1, nplans, plans[ai].code,
-                plans[ai].exec->nwords, (unsigned)plans[ai].use_owned);
+                (unsigned)plans[ai].hot_words, plans[ai].exec->nwords,
+                (unsigned)plans[ai].use_owned);
     }
-    m->inline_words_used += total_words;
+    m->inline_words_used += total_hot;
     return m->failed ? -1 : 1;
 }
 

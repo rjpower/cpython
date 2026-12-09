@@ -1511,7 +1511,9 @@ inl_prune_cold_error_words(MJInlinePlan *plan, const uint8_t *raw_live)
             continue;
         }
         int h = (int)plan->eff_handler[cw];
-        if (h == ROP_HANDLER_Jump_Direct) {
+        if (h == ROP_HANDLER_Jump_Direct ||
+            h == ROP_HANDLER_Jump_Warm ||
+            h == ROP_HANDLER_Jump_Poll) {
             int tgt = _PyIR_StaticTarget(exec->words, cw);
             if (tgt >= 0 && (uint32_t)tgt < nw && !new_reach[tgt]) {
                 new_reach[tgt] = 1;
@@ -1655,6 +1657,13 @@ inl_mark_tpl_written_params(const _PyCodeExec *exec, uint32_t cw, int eff_h,
     }
 }
 
+static inline int
+is_testbranch_set_contains(int h)
+{
+    return h == ROP_HANDLER_TestBranch_Set_CONTAINS ||
+           h == ROP_HANDLER_TestBranch_Set_CONTAINS_TT;
+}
+
 static void
 inl_compute_ro_params(MJInlinePlan *plan)
 {
@@ -1677,7 +1686,9 @@ inl_compute_ro_params(MJInlinePlan *plan)
         }
         int h = (int)plan->eff_handler[cw];
         _PyIRWord w0 = exec->words[cw];
-        if (h == ROP_HANDLER_Jump_Direct) {
+        if (h == ROP_HANDLER_Jump_Direct ||
+            h == ROP_HANDLER_Jump_Warm ||
+            h == ROP_HANDLER_Jump_Poll) {
             continue;
         }
         if (h == ROP_HANDLER_Return_Empty) {
@@ -1701,6 +1712,39 @@ inl_compute_ro_params(MJInlinePlan *plan)
             }
             continue;
         }
+        if (plan->is_builtin_call[cw]) {
+            if ((int)IR_A(w0) < tp) {
+                written |= (1u << IR_A(w0));
+            }
+            if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
+                written |= (1u << IR_B(w0));
+            }
+            int nops = _PyIR_CallSlotOperands(w0);
+            int mutates_self = (plan->is_builtin_call[cw] == 2);
+            for (int oi = 0; oi < nops; oi++) {
+                if ((mutates_self && oi == 0) ||
+                    !_PyIR_CallOperandIsLocal(&exec->words[cw], oi)) {
+                    int sl = _PyIR_CallOperand(&exec->words[cw], oi);
+                    if (sl >= 0 && sl < tp) {
+                        written |= (1u << sl);
+                    }
+                }
+            }
+            continue;
+        }
+        if (is_testbranch_set_contains(h)) {
+            int local_a = (h == ROP_HANDLER_TestBranch_Set_CONTAINS) &&
+                          ((w0 & IR_F_LOCAL_A) != 0);
+            int local_b = (h == ROP_HANDLER_TestBranch_Set_CONTAINS) &&
+                          ((w0 & IR_F_LOCAL_B) != 0);
+            if (!local_a && (int)IR_A(w0) < tp) {
+                written |= (1u << IR_A(w0));
+            }
+            if (!local_b && (int)IR_B(w0) < tp) {
+                written |= (1u << IR_B(w0));
+            }
+            continue;
+        }
         if (h == ROP_HANDLER_GetAttr_PointerSlot) {
             if ((int)IR_A(w0) < tp) {
                 written |= (1u << IR_A(w0));
@@ -1714,6 +1758,35 @@ inl_compute_ro_params(MJInlinePlan *plan)
     }
     uint32_t all_p = (tp == 32) ? ~0u : ((1u << tp) - 1u);
     plan->ro_param_mask = all_p & ~written;
+}
+
+static int
+inl_validate_leaf_loop(const MJInlinePlan *plan, int has_non_err_mat)
+{
+    const _PyCodeExec *exec = plan->exec;
+    if (exec->nwords > MJ_INLINE_MAX_LOOP_WORDS || has_non_err_mat) {
+        return 0;
+    }
+    for (uint32_t cw = plan->start_w; cw < exec->nwords; cw++) {
+        if (!plan->reach[cw]) {
+            continue;
+        }
+        if (plan->is_nested_call[cw]) {
+            return 0;
+        }
+        if (plan->mat_only[cw] &&
+            cw >= plan->loop_hdr_w && cw <= plan->loop_back_w) {
+            return 0;
+        }
+        if (cw < plan->loop_hdr_w && !plan->mat_only[cw]) {
+            int tgt = _PyIR_StaticTarget(exec->words, cw);
+            if (tgt > (int)plan->loop_hdr_w &&
+                (uint32_t)tgt <= plan->loop_back_w) {
+                return 0;
+            }
+        }
+    }
+    return 1;
 }
 
 static int
@@ -1770,6 +1843,9 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode)
     if (nret == 0 || hot_w == 0 || hot_w > max_hot || non_err_w > max_hot) {
         return 0;
     }
+    if (plan->has_loop && !inl_validate_leaf_loop(plan, has_non_err_mat)) {
+        return 0;
+    }
     /* Reject early-exit stubs on large callees whose main non-error body
      * (e.g. a loop or hot call) would materialize into the interpreter. */
     if (owned_mode && has_non_err_mat && non_err_w > 96 &&
@@ -1795,6 +1871,9 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
 
     plan->use_owned = (uint8_t)owned_mode;
     plan->has_branches = 0;
+    plan->has_loop = 0;
+    plan->loop_hdr_w = 0;
+    plan->loop_back_w = 0;
     plan->nreturns = 0;
     plan->commit_start_w = -1;
     plan->nwrites = 0;
@@ -1807,6 +1886,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     memset(plan->mat_only, 0, exec->nwords);
     memset(plan->eff_handler, 0, exec->nwords * sizeof(uint16_t));
     memset(plan->is_nested_call, 0, exec->nwords);
+    memset(plan->is_builtin_call, 0, exec->nwords);
     memset(plan->is_commit_tail, 0, exec->nwords);
     memset(plan->vslot_touched, 0, plan->nslots);
     for (int s = 0; s < (int)plan->total_params; s++) {
@@ -1853,6 +1933,23 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             continue;
         }
         if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
+            int tgt = _PyIR_StaticTarget(exec->words, cw);
+            if (owned_mode && depth == 0 &&
+                exec->nwords <= MJ_INLINE_MAX_LOOP_WORDS &&
+                !plan->has_loop && tgt >= (int)start_w &&
+                (uint32_t)tgt < cw && plan->is_head[tgt]) {
+                plan->has_loop = 1;
+                plan->loop_hdr_w = (uint32_t)tgt;
+                plan->loop_back_w = cw;
+                plan->eff_handler[cw] = (uint16_t)h;
+                plan->leader[tgt] = 1;
+                plan->has_branches = 1;
+                if (!plan->reach[tgt]) {
+                    plan->reach[tgt] = 1;
+                    q[qt++] = (uint32_t)tgt;
+                }
+                continue;
+            }
             if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
             continue;
         }
@@ -1901,6 +1998,46 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 }
             }
             continue;
+        }
+        if (owned_mode && is_testbranch_set_contains(h)) {
+            int tgt = _PyIR_StaticTarget(exec->words, cw);
+            uint32_t next_w = cw + len;
+            if (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords ||
+                !plan->is_head[tgt] || next_w >= exec->nwords ||
+                !plan->is_head[next_w]) {
+                if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
+                continue;
+            }
+            plan->eff_handler[cw] = (uint16_t)h;
+            plan->leader[tgt] = 1;
+            plan->leader[next_w] = 1;
+            plan->has_branches = 1;
+            if (!plan->reach[tgt]) {
+                plan->reach[tgt] = 1;
+                q[qt++] = (uint32_t)tgt;
+            }
+            if (!plan->reach[next_w]) {
+                plan->reach[next_w] = 1;
+                q[qt++] = next_w;
+            }
+            continue;
+        }
+        if (owned_mode) {
+            int bkind = _PyMethodSpecial_CanInlineBuiltinWord(NULL, exec, cw, h);
+            if (bkind > 0) {
+                plan->is_builtin_call[cw] = (uint8_t)bkind;
+                plan->eff_handler[cw] = (uint16_t)h;
+                plan->has_branches = 1;
+                uint32_t next_w = cw + len;
+                if (next_w < exec->nwords) {
+                    if (!plan->is_head[next_w]) return 0;
+                    if (!plan->reach[next_w]) {
+                        plan->reach[next_w] = 1;
+                        q[qt++] = next_w;
+                    }
+                }
+                continue;
+            }
         }
 
         int eff = h;

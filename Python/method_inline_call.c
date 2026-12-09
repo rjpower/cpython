@@ -726,7 +726,16 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
         ic->mat_resume_bid[cw] = -1;
         ic->mat_miss_bid[cw] = -1;
     }
-    ic->word_bid[plan->start_w] = be->bid;
+    if (plan->has_loop && plan->loop_hdr_w == plan->start_w) {
+        int32_t start_bid = _PyMethodJit_NewBlock(m, -1, 0);
+        if (start_bid < 0) return -1;
+        inl_block(be)->term = MJ_TERM_JUMP;
+        inl_block(be)->succ[0] = start_bid;
+        ic->word_bid[plan->start_w] = start_bid;
+    }
+    else {
+        ic->word_bid[plan->start_w] = be->bid;
+    }
     for (uint32_t cw = plan->start_w + 1; cw < plan->exec->nwords; cw++) {
         if (!plan->reach[cw] || !plan->leader[cw]) continue;
         if (plan->commit_start_w >= 0 && (int32_t)cw > plan->commit_start_w) continue;
@@ -752,7 +761,7 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
         }
         MJBlockEmit cur_be;
         MJBlockEmit *pbe;
-        if (lw == plan->start_w) {
+        if (lw == plan->start_w && ic->word_bid[lw] == be->bid) {
             pbe = be;
         }
         else {
@@ -1208,7 +1217,7 @@ inl_emit_call_arm(MJMethod *m, uint32_t w, MJInlinePlan *plan,
                               closure_ptr, cls_ptr, next_bid);
 }
 
-/* ---- Public entry points called from method_expand.c / method_special.c */
+/* ---- Public entry points called from method_expand.c / method_special_calls.c */
 
 int
 _PyMethodInline_IsCandidateHandler(uint16_t handler)

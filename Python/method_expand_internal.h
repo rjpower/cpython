@@ -709,6 +709,9 @@ extern int _PyMethodJit_TryInlineCasesOp(const MJInlineSite *site,
                                          const int32_t *succ,
                                          const int16_t *pslot,
                                          const int16_t *sslot);
+extern int _PyMethodSpecial_CanInlineBuiltinWord(const MJMethod *m,
+                                                 const _PyCodeExec *exec,
+                                                 uint32_t w, int handler);
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);

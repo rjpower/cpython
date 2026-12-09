@@ -1437,6 +1437,9 @@ static int32_t
 emit_cvalue_fallback(const MJIntrinsicCtx *ctx)
 {
     const MJInlineSite *site = ctx->site;
+    if (site->ic != NULL) {
+        return ctx->succ[1];
+    }
     MJMethod *m = site->m;
     int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (fallback_bid < 0) {
@@ -2962,6 +2965,105 @@ _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w, MJSpecialHandler kind)
             Py_UNREACHABLE();
     }
     Py_UNREACHABLE();
+}
+
+/* Return 0 if callee word w cannot be expanded as a non-materializing builtin
+ * intrinsic, 1 for read-only builtins (len/isinstance/dict.get/str.startswith/
+ * str.endswith), or 2 for receiver-mutating builtins (list.append/list.pop). */
+int
+_PyMethodSpecial_CanInlineBuiltinWord(const MJMethod *m,
+                                      const _PyCodeExec *exec,
+                                      uint32_t w, int handler)
+{
+    (void)m;
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    if (fmt->operands != _PyIR_OPERANDS_CALL ||
+        fmt->roles[3] != _PyIR_ROLE_FB) {
+        return 0;
+    }
+    const _PyIRWord *wp = &exec->words[w];
+    uint32_t fb_idx = IR_D(wp[0]);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(exec->words, fb_idx);
+    if (fh == NULL || fh->kind != FB_CALL) {
+        return 0;
+    }
+    const _PyFbCall *cfb = (const _PyFbCall *)fh;
+    int arm = _PyIR_DeclaredArm(handler);
+    int has_self = _PyIR_CallHasSelf(wp[0]);
+    int total = (int)IR_C(wp[0]);
+
+    if (arm == ROP_HANDLER_Call_Bound1 || arm == ROP_HANDLER_Call_Bound2 ||
+        arm == ROP_HANDLER_Call_BoundMethod2) {
+        MJIntrinsicKind kind;
+        int arity;
+        if (arm == ROP_HANDLER_Call_Bound1) {
+            if (total != has_self + 1) return 0;
+            kind = MJ_INTRIN_BOUND1;
+            arity = 1;
+        }
+        else if (arm == ROP_HANDLER_Call_Bound2) {
+            if (total != has_self + 2) return 0;
+            kind = MJ_INTRIN_BOUND2;
+            arity = 2;
+        }
+        else {
+            if (!has_self || total != 2) return 0;
+            kind = MJ_INTRIN_BOUND_METHOD2;
+            arity = 2;
+        }
+        if (cfb->bound.def == NULL || cfb->bound.binding == NULL ||
+            cfb->bound.binding->arity != arity) {
+            return 0;
+        }
+        for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_builtin_intrinsics); i++) {
+            const MJBuiltinIntrinsic *e = &mj_builtin_intrinsics[i];
+            if (e->kind == kind &&
+                cfb->bound.binding == _PyRop_BindingNamed(e->name)) {
+                return (e->owner_type == &PyList_Type) ? 2 : 1;
+            }
+        }
+        return 0;
+    }
+
+    if (arm == ROP_HANDLER_Call_DescriptorFast ||
+        arm == ROP_HANDLER_Call_DescriptorFastKeywords) {
+        int arg_n = total - 1;
+        if (arg_n < 0 || arg_n > 2) {
+            return 0;
+        }
+        _PyJitIR empty_ir;
+        empty_ir.nins = 0;
+        for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_builtin_intrinsics); i++) {
+            const MJBuiltinIntrinsic *e = &mj_builtin_intrinsics[i];
+            if (e->kind != MJ_INTRIN_DESCR_FAST ||
+                arg_n < e->min_args || arg_n > e->max_args) {
+                continue;
+            }
+            PyCFunction meth = NULL;
+            if (!match_descr_fast_entry(e, &empty_ir, 0, cfb, &meth)) {
+                continue;
+            }
+            if (e->owner_type == &PyList_Type) {
+#ifdef Py_GIL_DISABLED
+                return 0;
+#else
+                return 2;
+#endif
+            }
+            if (e->owner_type == &PyUnicode_Type) {
+#ifdef WORDS_BIGENDIAN
+                return 0;
+#else
+                return mj_has_compact_ascii_layout() ? 1 : 0;
+#endif
+            }
+            return 1;
+        }
+    }
+    return 0;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

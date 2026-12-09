@@ -10,6 +10,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #define MJ_INLINE_MAX_WORDS       384
+#define MJ_INLINE_MAX_LOOP_WORDS   24
 #define MJ_INLINE_MAX_HOT_WORDS   160
 #define MJ_INLINE_PEA_BONUS        64
 #define MJ_INLINE_POLY_HOT_WORDS  200
@@ -77,6 +78,9 @@ typedef struct {
     uint32_t start_w;
     uint32_t ro_param_mask;     /* callee param slots (0..total_params-1) never written */
     uint8_t has_branches;
+    uint8_t has_loop;
+    uint32_t loop_hdr_w;
+    uint32_t loop_back_w;
     uint8_t nreturns;
     uint8_t returns_tuple;      /* reachable Build.Tuple present for PEA */
     uint8_t caller_unpacks;     /* caller's next word unpacks / indexes dst_slot */
@@ -89,6 +93,7 @@ typedef struct {
     uint8_t mat_only[MJ_INLINE_MAX_WORDS];
     uint16_t eff_handler[MJ_INLINE_MAX_WORDS];
     uint8_t is_nested_call[MJ_INLINE_MAX_WORDS];
+    uint8_t is_builtin_call[MJ_INLINE_MAX_WORDS];
     uint8_t is_commit_tail[MJ_INLINE_MAX_WORDS];
     uint8_t vslot_touched[MJ_INLINE_MAX_SLOTS];
 

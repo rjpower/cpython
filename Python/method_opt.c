@@ -1863,24 +1863,21 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach,
     }
 }
 
+#define MJ_DOM_STACK_NB 32
+
 static void
-mj_dom_compute_rpo(MJMethod *m, MJDomTree *dt)
+mj_dom_compute_rpo(MJMethod *m, MJDomTree *dt, uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
     uint32_t root = dt->root;
-    uint32_t stk_node_s[257], stk_edge_s[257], post_s[257];
-    uint8_t vis_s[257];
-    uint32_t *stk_node = nb < 257 ? stk_node_s : _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(uint32_t));
-    uint32_t *stk_edge = nb < 257 ? stk_edge_s : _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(uint32_t));
-    uint8_t *vis = nb < 257 ? vis_s : _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1));
-    uint32_t *post = nb < 257 ? post_s : _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(uint32_t));
-    if (stk_node == NULL || stk_edge == NULL || vis == NULL || post == NULL) {
-        dt->nrpo = 0;
-        return;
-    }
+    size_t n1 = (size_t)(nb + 1);
+    uint32_t *stk_node = (uint32_t *)scratch;
+    uint32_t *stk_edge = stk_node + n1;
+    uint32_t *post = stk_edge + n1;
+    uint8_t *vis = (uint8_t *)(post + n1);
 
     for (int pass = 0; pass < 2; pass++) {
-        memset(vis, 0, (size_t)(nb + 1));
+        memset(vis, 0, n1);
         uint32_t sp = 0, npost = 0;
         vis[root] = 1;
         stk_node[sp] = root;
@@ -1935,9 +1932,7 @@ mj_dom_compute_rpo(MJMethod *m, MJDomTree *dt)
             }
         }
         if (!added) {
-            for (uint32_t i = 0; i <= nb; i++) {
-                dt->rpo_idx[i] = -1;
-            }
+            memset(dt->rpo_idx, 0xFF, n1 * sizeof(int32_t));
             dt->nrpo = npost;
             for (uint32_t i = 0; i < npost; i++) {
                 uint32_t node = post[npost - 1 - i];
@@ -1964,15 +1959,13 @@ mj_dom_intersect(const MJDomTree *dt, int32_t b1, int32_t b2)
 }
 
 static int
-mj_dom_build_preds(MJMethod *m, MJDomTree *dt)
+mj_dom_build_preds(MJMethod *m, MJDomTree *dt, uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
-    uint32_t deg_s[257], cur_s[257];
-    uint32_t *deg = nb < 257 ? deg_s : _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(uint32_t));
-    if (deg == NULL) {
-        return -1;
-    }
-    memset(deg, 0, (size_t)(nb + 1) * sizeof(uint32_t));
+    size_t n1 = (size_t)(nb + 1);
+    uint32_t *deg = (uint32_t *)scratch;
+    uint32_t *cur = deg + n1;
+    memset(deg, 0, n1 * sizeof(uint32_t));
     uint32_t total = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!dt->reach[bi]) {
@@ -1993,10 +1986,8 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt)
             }
         }
     }
-    dt->pred_off = _PyJitZone_Alloc(&m->zone, (size_t)(nb + 2) * sizeof(uint32_t));
     dt->pred_edges = _PyJitZone_Alloc(&m->zone, (size_t)(total + 1) * sizeof(uint32_t));
-    uint32_t *cur = nb < 257 ? cur_s : _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(uint32_t));
-    if (dt->pred_off == NULL || dt->pred_edges == NULL || cur == NULL) {
+    if (dt->pred_edges == NULL) {
         return -1;
     }
     uint32_t acc = 0;
@@ -2203,30 +2194,25 @@ mj_dom_loop_cold_effects(const MJMethod *m, const MJDomTree *dt, uint32_t h,
             m->winfo[m->blocks[cb].py_word].entry_block == (int32_t)cb) {
             return 0;
         }
-        *cold_ws |= dt->blk_writes_slot[cb];
-        *cold_mh |= dt->blk_may_mutate_heap[cb];
+        if (dt->blk_writes_slot != NULL) {
+            *cold_ws |= dt->blk_writes_slot[cb];
+            *cold_mh |= dt->blk_may_mutate_heap[cb];
+        }
     }
     return 1;
 }
 
 static void
-mj_dom_detect_loops(MJMethod *m, MJDomTree *dt)
+mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
-    uint32_t wk_s[256];
-    uint8_t in_s[256], cm_s[256], hl_s[256];
-    uint32_t *wk = nb <= 256 ? wk_s : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
-    uint8_t *in_this = nb <= 256 ? in_s : _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    uint8_t *cold_mark = nb <= 256 ? cm_s : _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    uint8_t *has_latch = nb <= 256 ? hl_s : _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    if (wk == NULL || in_this == NULL || cold_mark == NULL || has_latch == NULL) {
-        return;
-    }
+    uint32_t *wk = (uint32_t *)scratch;
+    uint8_t *in_this = (uint8_t *)(wk + nb);
+    uint8_t *cold_mark = in_this + nb;
+    uint8_t *has_latch = cold_mark + nb;
     memset(has_latch, 0, (size_t)nb);
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        dt->loop_hdr[bi] = -1;
-        dt->loop_id_of_hdr[bi] = -1;
-    }
+    memset(dt->loop_hdr, 0xFF, (size_t)nb * sizeof(int32_t));
+    memset(dt->loop_id_of_hdr, 0xFF, (size_t)nb * sizeof(int16_t));
     dt->nloops = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!dt->reach[bi] || dt->rpo_idx[bi] < 0) {
@@ -2258,12 +2244,15 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt)
                 wk[qt++] = p;
             }
         }
-        uint64_t ws = dt->blk_writes_slot[h];
-        uint8_t mh = dt->blk_may_mutate_heap[h];
+        int has_sum = (dt->blk_writes_slot != NULL);
+        uint64_t ws = has_sum ? dt->blk_writes_slot[h] : 0;
+        uint8_t mh = has_sum ? dt->blk_may_mutate_heap[h] : 0;
         while (qh < qt) {
             uint32_t x = wk[qh++];
-            ws |= dt->blk_writes_slot[x];
-            mh |= dt->blk_may_mutate_heap[x];
+            if (has_sum) {
+                ws |= dt->blk_writes_slot[x];
+                mh |= dt->blk_may_mutate_heap[x];
+            }
             for (uint32_t pi = dt->pred_off[x]; pi < dt->pred_off[x + 1]; pi++) {
                 uint32_t p = dt->pred_edges[pi];
                 if (p < nb && !in_this[p] && mj_dom_dominates(dt, h, p)) {
@@ -2282,10 +2271,9 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt)
         dt->loop_id_of_hdr[h] = lid;
         dt->loop_writes_slot[lid] = ws | cold_ws;
         dt->loop_may_mutate_heap[lid] = mh | cold_mh;
-        for (uint32_t bi = 0; bi < nb; bi++) {
-            if (in_this[bi]) {
-                dt->loop_hdr[bi] = (int32_t)h;
-            }
+        dt->loop_hdr[h] = (int32_t)h;
+        for (uint32_t qi = 0; qi < qt; qi++) {
+            dt->loop_hdr[wk[qi]] = (int32_t)h;
         }
     }
 }
@@ -2294,9 +2282,7 @@ static void
 mj_dom_compute_idom(MJDomTree *dt)
 {
     uint32_t nb = dt->nb;
-    for (uint32_t i = 0; i <= nb; i++) {
-        dt->idom[i] = -1;
-    }
+    memset(dt->idom, 0xFF, (size_t)(nb + 1) * sizeof(int32_t));
     dt->idom[dt->root] = (int32_t)dt->root;
     for (int iter = 0; iter < 16; iter++) {
         int changed = 0;
@@ -2341,18 +2327,19 @@ mj_dom_has_hot_backedge(const MJMethod *m, const MJDomTree *dt)
 }
 
 static int
-mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt,
+mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt, uint8_t *scratch,
                        uint32_t **out_off, uint32_t **out_edges,
                        uint8_t **out_is_ext)
 {
     uint32_t nb = dt->nb;
-    uint32_t *off = _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(uint32_t));
-    uint8_t *is_ext = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    if (off == NULL || is_ext == NULL) {
+    size_t off_bytes = (size_t)(nb + 1) * sizeof(uint32_t);
+    uint8_t *hdr_slab = _PyJitZone_Alloc(&m->zone, off_bytes + (size_t)nb);
+    if (hdr_slab == NULL) {
         return -1;
     }
-    memset(off, 0, (size_t)(nb + 1) * sizeof(uint32_t));
-    memset(is_ext, 0, (size_t)nb);
+    memset(hdr_slab, 0, off_bytes + (size_t)nb);
+    uint32_t *off = (uint32_t *)hdr_slab;
+    uint8_t *is_ext = hdr_slab + off_bytes;
     for (uint32_t w = 0; w < m->nwords; w++) {
         int32_t eb = m->winfo[w].entry_block;
         if (eb >= 0 && (uint32_t)eb < nb) {
@@ -2385,10 +2372,10 @@ mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt,
     uint32_t total = off[nb];
     uint32_t *edges = _PyJitZone_Alloc(
         &m->zone, (size_t)(total ? total : 1) * sizeof(uint32_t));
-    uint32_t *cur = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
-    if (edges == NULL || cur == NULL) {
+    if (edges == NULL) {
         return -1;
     }
+    uint32_t *cur = (uint32_t *)scratch;
     memcpy(cur, off, (size_t)nb * sizeof(uint32_t));
     for (uint32_t u = 0; u < nb; u++) {
         if (!dt->reach[u]) {
@@ -2519,36 +2506,30 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
 }
 
 static int
-mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt)
+mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
-    dt->cold_rejoin_safe = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    dt->cold_rejoin_from_out = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    dt->cold_kill_slots = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
-    dt->cold_kill_heap = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    if (dt->cold_rejoin_safe == NULL || dt->cold_rejoin_from_out == NULL ||
-        dt->cold_kill_slots == NULL || dt->cold_kill_heap == NULL) {
+    size_t kill_bytes = (size_t)nb * sizeof(uint64_t);
+    size_t total_bytes = kill_bytes + (size_t)nb * 3u;
+    uint8_t *slab = _PyJitZone_Alloc(&m->zone, total_bytes);
+    if (slab == NULL) {
         return -1;
     }
-    memset(dt->cold_rejoin_safe, 0, (size_t)nb);
-    memset(dt->cold_rejoin_from_out, 0, (size_t)nb);
-    memset(dt->cold_kill_slots, 0, (size_t)nb * sizeof(uint64_t));
-    memset(dt->cold_kill_heap, 0, (size_t)nb);
+    memset(slab, 0, total_bytes);
+    dt->cold_kill_slots = (uint64_t *)slab;
+    dt->cold_rejoin_safe = slab + kill_bytes;
+    dt->cold_rejoin_from_out = dt->cold_rejoin_safe + nb;
+    dt->cold_kill_heap = dt->cold_rejoin_from_out + nb;
 
     uint32_t *ap_off = NULL, *ap_edges = NULL;
     uint8_t *is_ext = NULL;
-    if (mj_dom_build_all_preds(m, dt, &ap_off, &ap_edges, &is_ext) < 0) {
+    if (mj_dom_build_all_preds(m, dt, scratch, &ap_off, &ap_edges, &is_ext) < 0) {
         return -1;
     }
-    uint8_t cvis_s[256], hvis_s[256];
-    uint32_t cq_s[256], hq_s[256];
-    uint8_t *cold_vis = nb <= 256 ? cvis_s : _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    uint8_t *hot_vis = nb <= 256 ? hvis_s : _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    uint32_t *cold_q = nb <= 256 ? cq_s : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
-    uint32_t *hot_q = nb <= 256 ? hq_s : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
-    if (cold_vis == NULL || hot_vis == NULL || cold_q == NULL || hot_q == NULL) {
-        return -1;
-    }
+    uint32_t *cold_q = (uint32_t *)scratch;
+    uint32_t *hot_q = cold_q + nb;
+    uint8_t *cold_vis = (uint8_t *)(hot_q + nb);
+    uint8_t *hot_vis = cold_vis + nb;
     for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
         uint32_t bi = dt->rpo_order[ri];
         if (dt->is_cold_rejoin[bi] && !dt->is_must_ext[bi]) {
@@ -2559,20 +2540,30 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt)
     return 0;
 }
 
+#define MJ_DOM_F_IDOM         1
+#define MJ_DOM_F_SUMMARY      2
+#define MJ_DOM_F_COLD_REJOINS 4
+#define MJ_DOM_F_LOOPS        8
+#define MJ_DOM_F_FULL         (MJ_DOM_F_SUMMARY | MJ_DOM_F_COLD_REJOINS | MJ_DOM_F_LOOPS)
+
 static int
-mj_dom_build(MJMethod *m, MJDomTree *dt, int need_idom);
+mj_dom_build(MJMethod *m, MJDomTree *dt, int flags);
 
 int
 _PyMethodJit_DomBuild(MJMethod *m, MJDomTree *dt, int need_idom)
 {
-    return mj_dom_build(m, dt, need_idom);
+    int flags = MJ_DOM_F_LOOPS | (need_idom ? MJ_DOM_F_IDOM : 0);
+    return mj_dom_build(m, dt, flags);
 }
 
 static int
-mj_dom_build(MJMethod *m, MJDomTree *dt, int need_idom)
+mj_dom_build(MJMethod *m, MJDomTree *dt, int flags)
 {
     uint32_t nb = m->nblocks;
-    memset(dt, 0, sizeof(*dt));
+    /* Zero only the header/pointer fields; loop_writes_slot[0..nloops-1] and
+     * loop_may_mutate_heap[0..nloops-1] are initialized when loops are found. */
+    memset(dt, 0, offsetof(MJDomTree, loop_writes_slot));
+    dt->nloops = 0;
     dt->nb = nb;
     dt->root = nb;
     if (nb < 3) {
@@ -2588,14 +2579,34 @@ mj_dom_build(MJMethod *m, MJDomTree *dt, int need_idom)
         return 0;
     }
 
-    uint32_t bfs_stk[256];
-    uint32_t *bfs_q = nb <= 256 ? bfs_stk
-        : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
-    dt->reach = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    if (dt->reach == NULL || bfs_q == NULL) {
+    /* Single reusable scratch buffer across BFS, RPO, preds, loops, and cold
+     * rejoins (tiny stack fast-path for nb <= 32, 1 zone alloc otherwise). */
+    size_t n1 = (size_t)(nb + 1);
+    size_t scratch_bytes = n1 * (3u * sizeof(uint32_t) + 1u);
+    uint32_t scratch_stk[(MJ_DOM_STACK_NB + 1) * 3 + (MJ_DOM_STACK_NB + 4) / 4];
+    uint8_t *scratch = (nb <= MJ_DOM_STACK_NB)
+        ? (uint8_t *)scratch_stk
+        : (uint8_t *)_PyJitZone_Alloc(&m->zone, scratch_bytes);
+
+    /* Single coalesced zone slab for all 8 core dominator/CFG arrays. */
+    size_t core_u32 = 3u * n1 + (size_t)(nb + 2);
+    size_t core_bytes = core_u32 * sizeof(uint32_t) + (size_t)nb * 4u;
+    uint8_t *core_slab = _PyJitZone_Alloc(&m->zone, core_bytes);
+    if (scratch == NULL || core_slab == NULL) {
         return -1;
     }
-    _PyMethodJit_ComputeReachability(m, dt->reach, bfs_q);
+    uint32_t *u32p = (uint32_t *)core_slab;
+    dt->rpo_idx = (int32_t *)u32p;         u32p += n1;
+    dt->rpo_order = u32p;                  u32p += n1;
+    dt->idom = (int32_t *)u32p;            u32p += n1;
+    dt->pred_off = u32p;                   u32p += (size_t)(nb + 2);
+    uint8_t *u8p = (uint8_t *)u32p;
+    dt->reach = u8p;                       u8p += nb;
+    dt->is_must_ext = u8p;                 u8p += nb;
+    dt->is_cold_rejoin = u8p;              u8p += nb;
+    dt->is_jw_hdr = u8p;
+
+    _PyMethodJit_ComputeReachability(m, dt->reach, (uint32_t *)scratch);
     uint32_t nhot = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (dt->reach[bi] && !m->blocks[bi].is_cold) {
@@ -2606,58 +2617,63 @@ mj_dom_build(MJMethod *m, MJDomTree *dt, int need_idom)
         return 0;
     }
 
-    dt->is_must_ext = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    dt->is_cold_rejoin = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    dt->is_jw_hdr = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    dt->rpo_idx = _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(int32_t));
-    dt->rpo_order = _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(uint32_t));
-    dt->idom = _PyJitZone_Alloc(&m->zone, (size_t)(nb + 1) * sizeof(int32_t));
-    if (dt->is_must_ext == NULL || dt->is_cold_rejoin == NULL ||
-        dt->is_jw_hdr == NULL || dt->rpo_idx == NULL ||
-        dt->rpo_order == NULL || dt->idom == NULL) {
-        return -1;
-    }
-
     mj_dom_mark_must_ext(m, dt->reach, dt->is_must_ext, dt->is_cold_rejoin,
                          dt->is_jw_hdr);
-    mj_dom_compute_rpo(m, dt);
-    if (dt->nrpo < 4 || mj_dom_build_preds(m, dt) < 0) {
+    mj_dom_compute_rpo(m, dt, scratch);
+    if (dt->nrpo < 4 || mj_dom_build_preds(m, dt, scratch) < 0) {
         return 0;
     }
 
-    int has_be = mj_dom_has_hot_backedge(m, dt);
+    int want_loops = (flags & MJ_DOM_F_LOOPS) != 0;
+    int want_cr = (flags & MJ_DOM_F_COLD_REJOINS) != 0;
+    int want_sum = (flags & MJ_DOM_F_SUMMARY) != 0;
+    int has_be = want_loops ? mj_dom_has_hot_backedge(m, dt) : 0;
     int has_cold_rejoin = 0;
-    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-        uint32_t bi = dt->rpo_order[ri];
-        if (dt->is_cold_rejoin[bi] && !dt->is_must_ext[bi]) {
-            has_cold_rejoin = 1;
-            break;
+    if (want_cr) {
+        for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
+            uint32_t bi = dt->rpo_order[ri];
+            if (dt->is_cold_rejoin[bi] && !dt->is_must_ext[bi]) {
+                has_cold_rejoin = 1;
+                break;
+            }
         }
     }
-    if (need_idom || has_be || has_cold_rejoin) {
+    if ((flags & MJ_DOM_F_IDOM) || has_be || has_cold_rejoin) {
         mj_dom_compute_idom(dt);
     }
     else {
         dt->idom[dt->root] = -1;
     }
-    if (has_be || has_cold_rejoin) {
-        dt->blk_writes_slot = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
-        dt->blk_may_mutate_heap = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-        if (dt->blk_writes_slot == NULL || dt->blk_may_mutate_heap == NULL) {
+    int need_sum = want_sum && (has_be || has_cold_rejoin);
+    if (need_sum || has_be) {
+        size_t eff_bytes =
+            (need_sum ? (size_t)nb * (sizeof(uint64_t) + 1u) : 0u) +
+            (has_be ? (size_t)nb * (sizeof(int32_t) + sizeof(int16_t)) : 0u);
+        uint8_t *eff_slab = _PyJitZone_Alloc(&m->zone, eff_bytes);
+        if (eff_slab == NULL) {
             return -1;
         }
-        mj_dom_summarize_blocks(m, dt);
+        uint8_t *ep = eff_slab;
+        if (need_sum) {
+            dt->blk_writes_slot = (uint64_t *)ep;
+            ep += (size_t)nb * sizeof(uint64_t);
+        }
+        if (has_be) {
+            dt->loop_hdr = (int32_t *)ep;
+            ep += (size_t)nb * sizeof(int32_t);
+            dt->loop_id_of_hdr = (int16_t *)ep;
+            ep += (size_t)nb * sizeof(int16_t);
+        }
+        if (need_sum) {
+            dt->blk_may_mutate_heap = ep;
+            mj_dom_summarize_blocks(m, dt);
+        }
     }
     if (has_be) {
-        dt->loop_hdr = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
-        dt->loop_id_of_hdr = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int16_t));
-        if (dt->loop_hdr == NULL || dt->loop_id_of_hdr == NULL) {
-            return -1;
-        }
-        mj_dom_detect_loops(m, dt);
+        mj_dom_detect_loops(m, dt, scratch);
     }
     if (has_cold_rejoin) {
-        if (mj_dom_compute_cold_rejoins(m, dt) < 0) {
+        if (mj_dom_compute_cold_rejoins(m, dt, scratch) < 0) {
             return -1;
         }
     }
@@ -4615,7 +4631,7 @@ mj_dom_optimize(MJMethod *m, MJDomTree *dt_out, int *dt_valid_out)
     if (dt_valid_out != NULL) {
         *dt_valid_out = 0;
     }
-    int built = mj_dom_build(m, &dt, 0);
+    int built = mj_dom_build(m, &dt, MJ_DOM_F_FULL);
     if (built <= 0) {
         return 0;
     }
@@ -4678,7 +4694,7 @@ mj_dom_optimize(MJMethod *m, MJDomTree *dt_out, int *dt_valid_out)
             if (hoisted > 0) {
                 any_changed = 1;
                 cfg_changed = 1;
-                if (mj_dom_build(m, &dt, 0) <= 0) {
+                if (mj_dom_build(m, &dt, MJ_DOM_F_FULL) <= 0) {
                     return 1;
                 }
                 nb = dt.nb;
@@ -5355,7 +5371,7 @@ mj_elide_dom_region_temps(MJMethod *m, int nfixed, MJDomTree *reuse_dt)
         }
     }
     else {
-        if (mj_dom_build(m, &local_dt, 1) <= 0) {
+        if (mj_dom_build(m, &local_dt, MJ_DOM_F_IDOM) <= 0) {
             return 0;
         }
         dt = &local_dt;
@@ -5980,7 +5996,9 @@ static int
 mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
                         _PyJitRef tword_ref, uint32_t tag_k)
 {
-    if (m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+    if (m->max_tpl_slots >= MJ_EBB_MAX_TPL ||
+        hdr->ir->nins + 1 >= _PyJIT_MAX_INS ||
+        step->ir->nins + 3 >= _PyJIT_MAX_INS) {
         return 0;
     }
     uint16_t t_tagged = (uint16_t)m->max_tpl_slots++;
@@ -6159,10 +6177,13 @@ mj_opt_foriter_indices(MJMethod *m, const MJDomTree *dt)
         int32_t t_idx = -1;
         for (uint32_t k = (uint32_t)untag_r + 1; k < hir->nins; k++) {
             const _PyJitIns *ins = &hir->ins[k];
-            if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
-                _PyJitIR_Operands(hir, ins)[0] == untag_r) {
-                t_idx = (int32_t)ins->imm;
-                break;
+            if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1) {
+                if (_PyJitIR_Operands(hir, ins)[0] == untag_r) {
+                    t_idx = (int32_t)ins->imm;
+                }
+                else if (t_idx >= 0 && ins->imm == t_idx) {
+                    t_idx = -1;
+                }
             }
         }
         if (t_idx < 0) {
@@ -6214,10 +6235,11 @@ mj_opt_foriter_indices(MJMethod *m, const MJDomTree *dt)
 }
 
 static void
-mj_scan_tuple_ops(const MJMethod *m, int *out_has_alloc, int *out_has_track)
+mj_scan_tuple_ops(const MJMethod *m, int *out_has_pea, int *out_has_alloc,
+                  int *out_has_track)
 {
-    int ha = 0, ht = 0;
-    for (uint32_t bi = 0; bi < m->nblocks && (!ha || !ht); bi++) {
+    int hp = 0, ha = 0, ht = 0;
+    for (uint32_t bi = 0; bi < m->nblocks && !(hp && ha && ht); bi++) {
         const MJBlock *b = &m->blocks[bi];
         if (b->is_cold) {
             continue;
@@ -6225,6 +6247,26 @@ mj_scan_tuple_ops(const MJMethod *m, int *out_has_alloc, int *out_has_track)
         if (!ha && b->term == MJ_TERM_CASES &&
             b->u.cases.call_op == _PyJIT_OP_obj_AllocTuple) {
             ha = 1;
+            hp = 1;
+        }
+        else if (!hp && b->term == MJ_TERM_ALLOC_INIT) {
+            hp = 1;
+        }
+        else if (!hp && b->term == MJ_TERM_CASES &&
+                 b->u.cases.call_op == _PyJIT_OP_obj_BuildList) {
+            hp = 1;
+        }
+        else if (!hp && b->term == MJ_TERM_BRANCH && b->nguards >= 2 &&
+                 b->succ[1] >= 0 && m->blocks[b->succ[1]].is_cold) {
+            for (uint16_t g = 0; g < b->nguards; g++) {
+                int32_t gt = b->guard_targets[g];
+                if (gt >= 0 && m->blocks[gt].is_cold &&
+                    m->blocks[gt].term == MJ_TERM_CASES &&
+                    m->blocks[gt].u.cases.call_op == _PyJIT_OP_obj_BuildList) {
+                    hp = 1;
+                    break;
+                }
+            }
         }
         if (!ht) {
             const _PyJitIR *ir = b->ir;
@@ -6236,6 +6278,7 @@ mj_scan_tuple_ops(const MJMethod *m, int *out_has_alloc, int *out_has_track)
             }
         }
     }
+    *out_has_pea = hp;
     *out_has_alloc = ha;
     *out_has_track = ht;
 }
@@ -6260,10 +6303,13 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         return -1;
     }
 
-    int has_alloc_tuple = 0, has_tuple_track = 0;
-    mj_scan_tuple_ops(m, &has_alloc_tuple, &has_tuple_track);
+    int has_pea_cand = 0, has_alloc_tuple = 0, has_tuple_track = 0;
+    mj_scan_tuple_ops(m, &has_pea_cand, &has_alloc_tuple, &has_tuple_track);
     int pea_changed = 0;
-    if (has_alloc_tuple) {
+    if (has_pea_cand) {
+        if (dt_valid && shared_dt.idom[shared_dt.root] < 0) {
+            mj_dom_compute_idom(&shared_dt);
+        }
         pea_changed = _PyMethodJit_SinkNonEscapingTuples(
             m, dt_valid ? &shared_dt : NULL);
         if (pea_changed < 0) {
@@ -6315,7 +6361,7 @@ _PyMethodJit_AnnotateLoops(MJMethod *m)
         m->blocks[bi].loop_id = -1;
     }
     MJDomTree dt;
-    if (mj_dom_build(m, &dt, 0) <= 0 || dt.nloops == 0) {
+    if (mj_dom_build(m, &dt, MJ_DOM_F_LOOPS) <= 0 || dt.nloops == 0) {
         return;
     }
     uint32_t wk_s[256];
@@ -6355,8 +6401,15 @@ _PyMethodJit_AnnotateLoops(MJMethod *m)
         }
         /* Visiting headers in RPO guarantees outer headers come before inner
          * headers, so overwriting loop_id assigns the innermost natural loop. */
-        for (uint32_t bi = 0; bi < nb; bi++) {
-            if (in_this[bi] && !m->blocks[bi].is_cold) {
+        if (!m->blocks[h].is_cold) {
+            if (m->blocks[h].loop_depth < 255) {
+                m->blocks[h].loop_depth++;
+            }
+            m->blocks[h].loop_id = lid;
+        }
+        for (uint32_t qi = 0; qi < qt; qi++) {
+            uint32_t bi = wk[qi];
+            if (!m->blocks[bi].is_cold) {
                 if (m->blocks[bi].loop_depth < 255) {
                     m->blocks[bi].loop_depth++;
                 }

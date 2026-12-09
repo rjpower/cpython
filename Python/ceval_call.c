@@ -2098,8 +2098,11 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
         return eval_vector_value_slow(tstate, function, args, nargsf, kwnames);
     }
     const _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (Py_UNLIKELY(exec == NULL)) {
+        return PyValue_NULL;
+    }
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
-    if (Py_UNLIKELY(exec == NULL || !_PyThreadState_HasFrameSpace(tstate, nslots))) {
+    if (Py_UNLIKELY(!_PyThreadState_HasFrameSpace(tstate, nslots))) {
         return eval_vector_value_slow(tstate, function, args, nargsf, kwnames);
     }
     eval_datastack_mark mark = eval_datastack_save(tstate);

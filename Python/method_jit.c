@@ -48,6 +48,55 @@ _PyMethodJit_BoxTuple2(PyThreadState *Py_UNUSED(tstate),
     return PyValue_PrepareOwned(t);
 }
 
+int
+_PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       const _PyIRWord *resume_pc)
+{
+    int switched = (frame->return_pc == &_PyEval_SwitchWord);
+    if (switched) {
+        _PyEval_SwitchDrop(tstate, frame);
+    }
+    frame->return_pc = (_PyInstr *)resume_pc;
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_FINALIZERS_PENDING_BIT)) {
+        _PyJit_DrainFinalizers(tstate);
+    }
+    if (frame->return_pc == &_PyEval_SwitchWord) {
+        _PyEval_SwitchDrop(tstate, frame);
+        frame->return_pc = (_PyInstr *)resume_pc;
+        switched = 1;
+    }
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT)) {
+        int ancestor_switched = 0;
+        for (_PyInterpreterFrame *p = frame->previous;
+             p != NULL && p->owner != FRAME_OWNED_BY_INTERPRETER;
+             p = p->previous)
+        {
+            if (p->return_pc == &_PyEval_SwitchWord) {
+                ancestor_switched = 1;
+                break;
+            }
+        }
+        if (!ancestor_switched) {
+            _Py_unset_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+        }
+    }
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    int observe = _PyCode_IsObserved(exec->code);
+#if _Py_TRACE_RECORDING
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if (impl->trace_recording && impl->eval_activation == impl->trace_activation) {
+        observe = 1;
+    }
+#endif
+    if (observe || switched) {
+        return 2;
+    }
+    if (exec->jit_entries == NULL) {
+        return 1;
+    }
+    return 0;
+}
+
 void
 _PyMethodJit_TakeCallArgs(_PyInterpreterFrame *caller, _PyInterpreterFrame *child,
                           const _PyIRWord *head, int64_t dst_off, int64_t first,

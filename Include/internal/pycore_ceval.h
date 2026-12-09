@@ -544,6 +544,10 @@ extern int _PyEval_RedirectThread(PyThreadState *ts);
 extern void _PyEval_SwitchResolve(PyThreadState *tstate,
                                   struct _PyInterpreterFrame *frame);
 
+/* Drop the switch of frame if it is at the switch word (Python/ceval.c) */
+extern void _PyEval_SwitchDrop(PyThreadState *tstate,
+                               struct _PyInterpreterFrame *frame);
+
 /* Reserve a few bits for future use */
 #define _PY_EVAL_EVENTS_BITS 11
 #define _PY_EVAL_EVENTS_MASK ((1 << _PY_EVAL_EVENTS_BITS)-1)

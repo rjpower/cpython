@@ -40,6 +40,7 @@ typedef enum {
     MJ_BAIL_RAISE     = 4,
     MJ_BAIL_DISPATCH  = 5,
     MJ_BAIL_REDIRECT  = 6,
+    MJ_BAIL_OBSERVE   = 7,
 } MJFastBailKind;
 
 /* Modes for _PyMethodJit_EmitTuple2FastReturn */
@@ -671,6 +672,9 @@ typedef struct {
 /* Shared helpers in method_jit.c */
 extern PyValue _PyMethodJit_BoxTuple2(PyThreadState *tstate,
                                       PyValue v0, PyValue v1);
+extern int _PyMethodJit_FastDrain(PyThreadState *tstate,
+                                  _PyInterpreterFrame *frame,
+                                  const _PyIRWord *resume_pc);
 extern MJDictCell *_PyMethodJit_AcquireDictCell(PyInterpreterState *interp,
                                                 PyObject *dict);
 extern int _PyMethodJit_DictCellAddKey(MJDictCell *cell, Py_hash_t hash);

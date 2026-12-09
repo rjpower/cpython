@@ -39,6 +39,17 @@ _PyRop_HandlePoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
         if (!_PyEval_SwitchSkips(frame)) {
             return _PyEval_SwitchAt(tstate, frame, real);
         }
+        /* If an ancestor frame in this activation is redirected to the switch
+         * word (e.g. a fast_entry caller waiting on native `ret`), leave any
+         * native fast_entry chain so returns pass through frame->return_pc. */
+        for (_PyInterpreterFrame *p = frame->previous;
+             p != NULL && p->owner != FRAME_OWNED_BY_INTERPRETER;
+             p = p->previous)
+        {
+            if (p->return_pc == &_PyEval_SwitchWord) {
+                return _PyEval_SwitchAt(tstate, frame, real);
+            }
+        }
     }
     return _Py_HandlePending(tstate);
 }

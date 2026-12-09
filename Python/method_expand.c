@@ -2831,11 +2831,13 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 if (callee_exec != NULL && !_PyMethodPlan_CodeCanFastEntry(callee_exec)) {
                     return 0;
                 }
-                /* Erase eager Frame.return_slot / Frame.return_pc stores on the
-                 * caller frame; fast_call writes them lazily only on cold bail
-                 * or tail-call fallback. */
+                /* Erase eager Frame.return_slot store on the caller frame;
+                 * fast_call writes it lazily only on cold bail or tail-call
+                 * fallback.  Keep Frame.return_pc live so _PyEval_RedirectFrames
+                 * captures the true resume word if monitoring/tracing arms
+                 * while the fast_entry callee is on the stack. */
                 _PyJitIR *bir = b->ir;
-                int32_t rs_k = -1, rp_k = -1;
+                int32_t rs_k = -1;
                 for (int32_t k = (int32_t)bir->nins - 1; k >= 0; k--) {
                     const _PyJitIns *ki = &bir->ins[k];
                     if (ki->snap != _PyJIT_NO_SNAP ||
@@ -2845,18 +2847,14 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                     if ((ki->op == _PyJIT_OP_obj_InitField ||
                          ki->op == _PyJIT_OP_obj_StoreField) &&
                         ki->nargs == 2 &&
-                        _PyJitIR_Operands(bir, ki)[0] == be->frame) {
-                        if (ki->field == _PyJIT_FIELD_Frame_return_slot && rs_k < 0) {
-                            rs_k = k;
-                        }
-                        else if (ki->field == _PyJIT_FIELD_Frame_return_pc && rp_k < 0) {
-                            rp_k = k;
-                        }
+                        _PyJitIR_Operands(bir, ki)[0] == be->frame &&
+                        ki->field == _PyJIT_FIELD_Frame_return_slot) {
+                        rs_k = k;
+                        break;
                     }
                 }
-                if (rs_k >= 0 && rp_k >= 0) {
+                if (rs_k >= 0) {
                     mj_erase_ins(bir, (uint32_t)rs_k);
-                    mj_erase_ins(bir, (uint32_t)rp_k);
                 }
                 uint32_t ret_w = w + wc->wlen;
                 uint16_t dst_slot = (uint16_t)IR_A(m->words[w]);

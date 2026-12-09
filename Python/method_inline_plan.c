@@ -1037,9 +1037,17 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
         case ROP_HANDLER_CallKw_Plan: {
             if (bp == NULL || !(bp->flags & _Py_CALL_BIND_VALID) ||
                 (bp->flags & (_Py_CALL_BIND_VARARGS | _Py_CALL_BIND_NEW_KWARGS |
-                              _Py_CALL_BIND_VIRTUAL_KWARGS | _Py_CALL_BIND_GENERATOR |
-                              _Py_CALL_BIND_LEAD)) != 0 ||
-                bp->positional != bp->filled || bp->filled > (uint8_t)argc) {
+                              _Py_CALL_BIND_VIRTUAL_KWARGS | _Py_CALL_BIND_GENERATOR)) != 0 ||
+                bp->filled > (uint8_t)argc) {
+                return 0;
+            }
+            int lead = (bp->flags & _Py_CALL_BIND_LEAD) != 0;
+            if (lead) {
+                if (argc < 1 || bp->filled != (uint8_t)(bp->positional + 1)) {
+                    return 0;
+                }
+            }
+            else if (bp->positional != bp->filled) {
                 return 0;
             }
             if (call_handler == ROP_HANDLER_CallKw_Plan) {
@@ -1048,6 +1056,7 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
                 }
                 for (int ki = 0; ki < (int)bp->keywords; ki++) {
                     if (bp->keyword_dest[ki] == _Py_CALL_BIND_TO_KWARGS ||
+                        bp->keyword_dest[ki] < (uint16_t)bp->filled ||
                         bp->keyword_dest[ki] >= (uint16_t)total_params) {
                         return 0;
                     }
@@ -1058,7 +1067,7 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
                 return 0;
             }
             int skip = (bp->flags & _Py_CALL_BIND_SKIP) ? 1 : 0;
-            if ((skip && !has_self) ||
+            if ((skip && !has_self) || (lead && has_self && !skip) ||
                 (uint32_t)skip + (uint32_t)bp->positional + (uint32_t)bp->keywords !=
                 (uint32_t)slot_opds) {
                 return 0;
@@ -1068,8 +1077,8 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
                                             bp->kwonly_mask, plan)) {
                 return 0;
             }
-            plan->call_kind = MJ_INL_PLAN;
-            plan->self_present = (uint8_t)(has_self && !skip);
+            plan->call_kind = lead ? MJ_INL_BOUND : MJ_INL_PLAN;
+            plan->self_present = (uint8_t)(!lead && has_self && !skip);
             plan->first_arg = (uint8_t)skip;
             plan->filled_args = bp->filled;
             plan->nkeywords = bp->keywords;
@@ -1114,7 +1123,7 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             return 1;
         }
         case ROP_HANDLER_Call_BoundGeneral: {
-            if (depth != 0 || kwonly != 0 || argc < 1) {
+            if (argc < 1) {
                 return 0;
             }
             int first_arg = has_self ? 1 : 0;
@@ -1125,12 +1134,14 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             if (filled > argc) {
                 return 0;
             }
-            if (filled < argc) {
-                uint16_t dmask = (uint16_t)(((1u << argc) - (1u << filled)));
-                if (!extract_bind_plan_defaults(interp, live_func, code,
-                                                dmask, (uint8_t)(argc - filled), 0, plan)) {
-                    return 0;
-                }
+            uint16_t dmask = (filled < argc)
+                ? (uint16_t)(((1u << argc) - (1u << filled))) : 0;
+            uint8_t dneed = (filled < argc) ? (uint8_t)(argc - filled) : 0;
+            uint16_t kwmask = (kwonly > 0) ? (uint16_t)((1u << kwonly) - 1u) : 0;
+            if ((dmask != 0 || kwmask != 0) &&
+                !extract_bind_plan_defaults(interp, live_func, code,
+                                            dmask, dneed, kwmask, plan)) {
+                return 0;
             }
             plan->call_kind = MJ_INL_BOUND;
             plan->self_present = 0;
@@ -1761,6 +1772,30 @@ is_testbranch_set_contains(int h)
            h == ROP_HANDLER_TestBranch_Set_CONTAINS_TT;
 }
 
+static inline int
+is_truth_plain_handler(int h)
+{
+    return h == ROP_HANDLER_Truth_Plain ||
+           h == ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE ||
+           h == ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_TRUE;
+}
+
+static int
+can_inline_truth_plain(const _PyCodeExec *exec, uint32_t cw, int h)
+{
+    _PyIRWord w0 = exec->words[cw];
+    uint32_t fb_idx = (h == ROP_HANDLER_Truth_Plain)
+        ? (uint32_t)IR_D(w0) : (uint32_t)IR_B(w0);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(exec->words, fb_idx);
+    if (fh == NULL || fh->kind != FB_UNARY) {
+        return 0;
+    }
+    return ((const _PyFbUnary *)fh)->type_version != 0;
+}
+
 static void
 inl_compute_ro_params(MJInlinePlan *plan)
 {
@@ -1862,6 +1897,20 @@ inl_compute_ro_params(MJInlinePlan *plan)
             }
             continue;
         }
+        if (is_truth_plain_handler(h)) {
+            if (h == ROP_HANDLER_Truth_Plain) {
+                if ((int)IR_A(w0) < tp) {
+                    written |= (1u << IR_A(w0));
+                }
+                if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
+                    written |= (1u << IR_B(w0));
+                }
+            }
+            else if ((w0 & IR_F_LOCAL_A) == 0 && (int)IR_A(w0) < tp) {
+                written |= (1u << IR_A(w0));
+            }
+            continue;
+        }
         inl_mark_tpl_written_params(exec, cw, h, tp, &written);
     }
     uint32_t all_p = (tp == 32) ? ~0u : ((1u << tp) - 1u);
@@ -1913,21 +1962,22 @@ inl_validate_leaf_loop(const MJInlinePlan *plan, int has_non_err_mat)
 
 static int
 inl_word_fb_status(PyCodeObject *code, const _PyCodeExec *exec,
-                   uint32_t cw, uint16_t warmup)
+                   uint32_t cw, uint16_t warmup, uint16_t once)
 {
     const _PyFbHeader *h = _PyIR_InstrFeedback(code, exec, &exec->words[cw]);
     if (h == NULL || h == _PyIR_FbEntry(exec->words, IR_FB_SHARED)) {
         return 0;
     }
+    uint16_t cnt = FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff);
     if (h->state == FB_COLD && !h->jit_missed && !h->jit_reached &&
-        FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) == warmup) {
+        (cnt == warmup || cnt == once)) {
         return 1;
     }
     return 2;
 }
 
 static int
-inl_callee_has_profile(const MJInlinePlan *plan, uint16_t warmup)
+inl_callee_has_profile(const MJInlinePlan *plan, uint16_t warmup, uint16_t once)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
     if (interp->ceval.jit_config.jit != _PyJIT_ON ||
@@ -1937,7 +1987,7 @@ inl_callee_has_profile(const MJInlinePlan *plan, uint16_t warmup)
     const _PyCodeExec *exec = plan->exec;
     for (uint32_t cw = plan->start_w; cw < exec->nwords; cw++) {
         if (plan->is_head[cw] &&
-            inl_word_fb_status(plan->code, exec, cw, warmup) == 2) {
+            inl_word_fb_status(plan->code, exec, cw, warmup, once) == 2) {
             return 1;
         }
     }
@@ -1945,13 +1995,16 @@ inl_callee_has_profile(const MJInlinePlan *plan, uint16_t warmup)
 }
 
 /* Return 1 iff every reachable non-error mat_only branch in plan is proven
- * cold (0 executions during warmup) via untouched dedicated feedback. */
+ * cold (0 or 1 execution during warmup, never specialized or JIT-reached)
+ * via dedicated feedback. */
 static int
 inl_all_non_err_mat_branches_cold(const MJInlinePlan *plan,
                                   const uint8_t *raw_live)
 {
-    uint16_t warmup = adaptive_counter_warmup().value_and_backoff;
-    if (!inl_callee_has_profile(plan, warmup)) {
+    _Py_BackoffCounter wc = adaptive_counter_warmup();
+    uint16_t warmup = wc.value_and_backoff;
+    uint16_t once = advance_backoff_counter(wc).value_and_backoff;
+    if (!inl_callee_has_profile(plan, warmup, once)) {
         return 0;
     }
     const _PyCodeExec *exec = plan->exec;
@@ -1980,7 +2033,7 @@ inl_all_non_err_mat_branches_cold(const MJInlinePlan *plan,
                 break;
             }
             int rh = IR_HANDLER(exec->words[cw]);
-            int st = inl_word_fb_status(plan->code, exec, cw, warmup);
+            int st = inl_word_fb_status(plan->code, exec, cw, warmup, once);
             if (st == 2) {
                 return 0;
             }
@@ -2068,10 +2121,6 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode)
     plan->hot_words = (uint16_t)hot_w;
     if (owned_mode && has_non_err_mat &&
         !inl_all_non_err_mat_branches_cold(plan, raw_live)) {
-        return 0;
-    }
-    if (owned_mode && plan->call_kind == MJ_INL_PROPERTY &&
-        non_err_w + 4u < exec->nwords) {
         return 0;
     }
     uint32_t max_hot = MJ_INLINE_MAX_HOT_WORDS +
@@ -2209,6 +2258,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         }
         if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact ||
             h == ROP_HANDLER_Call_PyGeneral || h == ROP_HANDLER_CallKw_Plan ||
+            h == ROP_HANDLER_Call_BoundGeneral ||
             h == ROP_HANDLER_GetAttr_Property || h == ROP_HANDLER_GetItem_Getitem ||
             h == ROP_HANDLER_Add_PyMethod || h == ROP_HANDLER_Binary_PyMethod ||
             (owned_mode && depth == 0 && h == ROP_HANDLER_Call_Init)) {
@@ -2230,6 +2280,33 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 if (!plan->reach[next_w]) {
                     plan->reach[next_w] = 1;
                     q[qt++] = next_w;
+                }
+            }
+            continue;
+        }
+        if (owned_mode && is_truth_plain_handler(h)) {
+            uint32_t next_w = cw + len;
+            int is_branch = (h != ROP_HANDLER_Truth_Plain);
+            int tgt = is_branch ? _PyIR_StaticTarget(exec->words, cw) : -1;
+            if (!can_inline_truth_plain(exec, cw, h) ||
+                next_w >= exec->nwords || !plan->is_head[next_w] ||
+                (is_branch && (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords ||
+                               !plan->is_head[tgt]))) {
+                if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
+                continue;
+            }
+            plan->eff_handler[cw] = (uint16_t)h;
+            plan->leader[next_w] = 1;
+            plan->has_branches = 1;
+            if (!plan->reach[next_w]) {
+                plan->reach[next_w] = 1;
+                q[qt++] = next_w;
+            }
+            if (is_branch) {
+                plan->leader[tgt] = 1;
+                if (!plan->reach[tgt]) {
+                    plan->reach[tgt] = 1;
+                    q[qt++] = (uint32_t)tgt;
                 }
             }
             continue;

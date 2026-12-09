@@ -1806,7 +1806,7 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
     if (poly == NULL) return 0;
 
     const _PyCodeExec *ancestors[MJ_INLINE_MAX_DEPTH + 1] = { m->exec, NULL, NULL };
-    MJInlinePlan plans[2];
+    MJInlinePlan plans[3];
     int nplans = 0;
     int total_entries = 0;
     uint32_t total_hot = 0;
@@ -1820,7 +1820,7 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
             continue;
         }
         total_entries++;
-        if (nplans < 2) {
+        if (nplans < 3) {
             _PyFbCallee ce_snap = poly->payload[i].callee;
             if (_PyMethodInline_AnalyzeCalleeFromParts(
                     m->words, w, (int)ph, pver, tv, &ce_snap,
@@ -1830,9 +1830,11 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
             }
         }
     }
-    /* Inline monomorphic or bimorphic Call.PolyExact (<= 2 total arms) within
+    /* Inline 1-3 arm Call.PolyExact (or 4-arm when hot budget is tiny) within
      * the hot-word budget. */
-    if (nplans == 0 || total_entries > 2 || total_hot > MJ_INLINE_POLY_HOT_WORDS ||
+    if (nplans == 0 ||
+        (total_entries > 3 && !(total_entries <= 4 && total_hot <= 48)) ||
+        total_hot > MJ_INLINE_POLY_HOT_WORDS ||
         m->inline_words_used + total_hot > MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
@@ -1845,10 +1847,12 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
         return -1;
     }
 
-    int32_t arm_bid[2];
+    int32_t arm_bid[3];
     arm_bid[0] = m->winfo[w].entry_block;
-    arm_bid[1] = (nplans == 2) ? _PyMethodJit_NewBlock(m, -1, 0) : fallback_bid;
-    if (arm_bid[1] < 0) return -1;
+    for (int ai = 1; ai < nplans; ai++) {
+        arm_bid[ai] = _PyMethodJit_NewBlock(m, -1, 0);
+        if (arm_bid[ai] < 0) return -1;
+    }
 
     MJEbbState *ebb = _PyJitZone_Alloc(&m->zone, sizeof(*ebb));
     if (ebb == NULL) { m->failed = 1; return -1; }

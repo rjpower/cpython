@@ -36,6 +36,7 @@
 #define MJ_PEA_MAX_ALIASES 4
 #define MJ_PEA_MAX_CLONES  12
 #define MJ_PEA_MAX_CLONE_INSNS 1536u
+#define MJ_PEA_TERM_EXIT0  (UINT16_MAX - 1)
 #define MJ_PEA_TERM_EXIT   UINT16_MAX
 
 #define MJ_PEA_INST_INLINE_BASE  ((int64_t)sizeof(PyObject))
@@ -105,6 +106,8 @@ typedef struct {
     int16_t loc_idx;
     uint8_t cleared;
     uint8_t departed;
+    uint8_t res_slot_dead;
+    uint8_t moved_tpl_dead;
     uint64_t cslot_mask;
     int64_t cslot_val[MJ_DOM_MAX_SLOTS];
     uint8_t alias_live;
@@ -190,6 +193,11 @@ typedef struct {
 } MJPeaCtx;
 
 typedef struct {
+    int8_t slot;
+    uint16_t gen;
+} MJPeaDetachedTok;
+
+typedef struct {
     MJPeaCtx *ctx;
     MJPeaBlk *rb;
     const MJBlock *b;
@@ -198,6 +206,7 @@ typedef struct {
     uint8_t *is_const;
     int64_t *cval;
     int8_t *word_src;           /* -1=primary, -2=fresh dup, 0..3=alias slot */
+    uint16_t *word_gen;         /* alias generation captured when loaded */
     uint8_t *dup_used;          /* 1 once fresh dup/moved ref is consumed */
     int64_t *afb_off;
     uint8_t *has_afb_off;
@@ -207,6 +216,9 @@ typedef struct {
     int record_exits;
 
     MJPeaBlkState bs;
+    uint16_t alias_gen[MJ_PEA_MAX_ALIASES];
+    MJPeaDetachedTok detached[MJ_PEA_MAX_ALIASES];
+    uint8_t ndetached;
     uint8_t retired;
     uint8_t elem_seen_mask;
     uint8_t has_close_guard;
@@ -220,6 +232,41 @@ typedef struct {
     int64_t recipe_off;
     int64_t recipe_shape_to;
 } MJPeaStep;
+
+static inline int
+mj_pea_alias_ref_is_live(const MJPeaStep *st, int8_t src, uint16_t gen)
+{
+    return src >= 0 && src < MJ_PEA_MAX_ALIASES &&
+           (st->bs.alias_live & (1u << src)) &&
+           st->alias_gen[src] == gen;
+}
+
+static inline int
+mj_pea_push_detached(MJPeaStep *st, int8_t slot, uint16_t gen)
+{
+    if (st->ndetached >= MJ_PEA_MAX_ALIASES ||
+        st->bs.pending_dups >= MJ_PEA_MAX_ALIASES) {
+        return 0;
+    }
+    st->detached[st->ndetached].slot = slot;
+    st->detached[st->ndetached].gen = gen;
+    st->ndetached++;
+    st->bs.pending_dups++;
+    return 1;
+}
+
+static inline int
+mj_pea_consume_detached(MJPeaStep *st, int8_t slot, uint16_t gen)
+{
+    for (uint8_t i = 0; i < st->ndetached; i++) {
+        if (st->detached[i].slot == slot && st->detached[i].gen == gen) {
+            st->detached[i] = st->detached[--st->ndetached];
+            st->bs.pending_dups--;
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static inline int
 mj_pea_find_alias(const MJPeaBlkState *bs, uint8_t kind, int16_t idx)
@@ -315,7 +362,10 @@ mj_pea_emit_store_with_aliases(MJBlockEmit *ibe, const MJPeaExit *ge, _PyJitRef 
 static inline void
 mj_pea_patch_exit_edge(MJMethod *m, const MJPeaExit *ge, int32_t new_tgt)
 {
-    if (ge->guard_idx == MJ_PEA_TERM_EXIT) {
+    if (ge->guard_idx == MJ_PEA_TERM_EXIT0) {
+        m->blocks[ge->bid].succ[0] = new_tgt;
+    }
+    else if (ge->guard_idx == MJ_PEA_TERM_EXIT) {
         m->blocks[ge->bid].succ[1] = new_tgt;
     }
     else {
@@ -494,7 +544,7 @@ static int32_t
 mj_pea_find_internal_gate_host(const MJMethod *m, uint32_t prod_bid)
 {
     uint32_t nb = m->nblocks;
-    uint32_t q[16];
+    uint32_t q[128];
     int qh = 0, qt = 0;
     q[qt++] = prod_bid;
     int32_t cand = -1;
@@ -508,7 +558,6 @@ mj_pea_find_internal_gate_host(const MJMethod *m, uint32_t prod_bid)
         int found_pred = 0;
         for (uint32_t bi = 0; bi < nb; bi++) {
             const MJBlock *pb = &m->blocks[bi];
-            if (pb->is_cold) continue;
             int hits = 0;
             int nsucc = (pb->term == MJ_TERM_CASES)
                 ? pb->u.cases.ncases : MJ_MAX_CASES;
@@ -525,7 +574,7 @@ mj_pea_find_internal_gate_host(const MJMethod *m, uint32_t prod_bid)
                 if (q[i] == bi) { seen = 1; break; }
             }
             if (!seen) {
-                if (qt >= 16) return -1;
+                if (qt >= 128) return -1;
                 q[qt++] = bi;
             }
         }
@@ -579,15 +628,38 @@ mj_pea_find_gate_and_raise(MJPeaCtx *ctx)
 }
 
 static int
-mj_pea_is_const_mem_store(const _PyJitIR *ir, const _PyJitIns *ins,
-                          const uint8_t *is_const)
+mj_pea_is_safe_nonframe_raw_store(const _PyJitIR *ir, const _PyJitIns *ins,
+                                  const uint8_t *is_const)
 {
     if (!_PyJitOp_IsRawMem(ins->op) || !_PyJitOp_IsStore(ins->op) ||
         ins->nargs < 1) {
         return 0;
     }
     _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-    return base < ir->nins && is_const[base];
+    if (base >= ir->nins) {
+        return 0;
+    }
+    if (is_const[base]) {
+        return 1;
+    }
+    const _PyJitIns *bi = &ir->ins[base];
+    if (bi->op == _PyJIT_OP_obj_AddressAt && bi->nargs >= 1) {
+        _PyJitRef b0 = _PyJitIR_Operands(ir, bi)[0];
+        if (b0 >= ir->nins) {
+            return 0;
+        }
+        if (is_const[b0]) {
+            return 1;
+        }
+        bi = &ir->ins[b0];
+    }
+    if (bi->op == _PyJIT_OP_mem_Load64 ||
+        bi->op == _PyJIT_OP_val_AsObject ||
+        (bi->op == _PyJIT_OP_obj_LoadField &&
+         bi->field != _PyJIT_FIELD_Frame_slots)) {
+        return 1;
+    }
+    return 0;
 }
 
 static int
@@ -1024,12 +1096,18 @@ mj_pea_can_enter(const MJPeaCtx *ctx, int32_t bid, int parent_cloned,
         (ctx->dt->loop_id_of_hdr != NULL && ctx->dt->loop_id_of_hdr[bid] >= 0)) {
         return 0;
     }
-    int reject_cold = (ctx->kind == MJ_PEA_KIND_TUPLE);
     if (!parent_cloned &&
         mj_dom_dominates(ctx->dt, ctx->init_bid, (uint32_t)bid) &&
-        (!reject_cold || !ctx->dt->is_cold_rejoin[bid]) &&
         !(b->py_word >= 0 && !b->no_ext_entry && ctx->dt->is_must_ext[bid])) {
         return 1;
+    }
+    /* Never clone a block carrying a body gate unless it has a valid py_word
+     * and gate_host_bid; mj_pea_verify_region further requires that EVERY real
+     * hot predecessor is inside the PEA region, and mj_pea_apply_clone
+     * neutralizes the original block to a cold exit_interpret stub so neither
+     * external entries nor cold rejoins can run stale ungated code after deopt. */
+    if (b->has_body_gate && (b->py_word < 0 || ctx->gate_host_bid < 0)) {
+        return 0;
     }
     for (int i = 0; i < ctx->nblks; i++) {
         if (ctx->blks[i].bid == (uint32_t)bid) {
@@ -1041,8 +1119,7 @@ mj_pea_can_enter(const MJPeaCtx *ctx, int32_t bid, int parent_cloned,
     uint32_t max_clone = (ctx->kind == MJ_PEA_KIND_INST) ? 512u : 256u;
     if (ctx->nclones < MJ_PEA_MAX_CLONES &&
         b->ir->nins <= max_clone &&
-        ctx->clone_insns + b->ir->nins <= MJ_PEA_MAX_CLONE_INSNS &&
-        (!b->has_body_gate || (b->py_word >= 0 && ctx->gate_host_bid >= 0))) {
+        ctx->clone_insns + b->ir->nins <= MJ_PEA_MAX_CLONE_INSNS) {
         *out_need_clone = 1;
         return 1;
     }
@@ -1070,6 +1147,10 @@ mj_pea_add_blk(MJPeaCtx *ctx, uint32_t bid, uint32_t start_k,
                  (st->norder > 0 &&
                   memcmp(e->order, st->order, st->norder) != 0))) {
                 return 0;
+            }
+            if (ctx->kind == MJ_PEA_KIND_TUPLE) {
+                e->res_slot_dead &= st->res_slot_dead;
+                e->moved_tpl_dead &= st->moved_tpl_dead;
             }
             if (ctx->kind != MJ_PEA_KIND_INST) {
                 uint64_t common = e->cslot_mask & st->cslot_mask;
@@ -1158,6 +1239,9 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
                     uint32_t nins, const uint8_t *is_const,
                     const int64_t *cval, const MJPeaBlkState *out_st)
 {
+    if (out_st->pending_dups != 0) {
+        return 0;
+    }
     int32_t targets[2];
     int ntargets = 0;
     int allow_clone = 1;
@@ -1173,10 +1257,34 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
             ntargets = 1;
         }
         else {
-            targets[0] = b->succ[0];
-            targets[1] = b->succ[1];
-            ntargets = 2;
-            allow_clone = 0;
+            int s0_cold = (b->succ[0] >= 0 && (uint32_t)b->succ[0] < ctx->m->nblocks &&
+                           ctx->m->blocks[b->succ[0]].is_cold);
+            int s1_cold = (b->succ[1] >= 0 && (uint32_t)b->succ[1] < ctx->m->nblocks &&
+                           ctx->m->blocks[b->succ[1]].is_cold);
+            if (s0_cold != s1_cold) {
+                if (out_st->departed || out_st->cleared) {
+                    return 0;
+                }
+                int cold_i = s0_cold ? 0 : 1;
+                int hot_i = 1 - cold_i;
+                int32_t ext_tgt = mj_pea_resolve_cold_exit_tgt(ctx->m, b->succ[cold_i]);
+                uint16_t gidx = s0_cold ? MJ_PEA_TERM_EXIT0 : MJ_PEA_TERM_EXIT;
+                if (ext_tgt < 0 ||
+                    !mj_pea_record_exit_state(ctx, rb->bid, out_st, gidx, ext_tgt, 0)) {
+                    return 0;
+                }
+                if (ctx->kind == MJ_PEA_KIND_TUPLE) {
+                    rb->elem_guard_after |= (uint8_t)((1u << ctx->n) - 1u);
+                }
+                targets[0] = b->succ[hot_i];
+                ntargets = 1;
+            }
+            else {
+                targets[0] = b->succ[0];
+                targets[1] = b->succ[1];
+                ntargets = 2;
+                allow_clone = 0;
+            }
         }
     }
     else if (b->term == MJ_TERM_ALLOC_INIT) {
@@ -1219,6 +1327,39 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
         ntargets = 1;
         allow_clone = 0;
     }
+    else if (b->term == MJ_TERM_CASES &&
+             b->u.cases.call_op == _PyJIT_OP_obj_DictFirstProbe &&
+             b->u.cases.ncases == 2 && !b->u.cases.drain_after) {
+        if (out_st->departed || out_st->cleared || out_st->pending_dups != 0) {
+            return 0;
+        }
+        int16_t psl = b->u.cases.payload_slot[0];
+        if (psl >= 0 &&
+            ((out_st->loc_kind == MJ_PEA_LOC_TPL && out_st->loc_idx == psl) ||
+             mj_pea_find_alias(out_st, MJ_PEA_LOC_TPL, psl) >= 0)) {
+            return 0;
+        }
+        if (b->succ[1] >= 0 && (uint32_t)b->succ[1] < ctx->m->nblocks &&
+            !ctx->m->blocks[b->succ[1]].is_cold) {
+            targets[0] = b->succ[0];
+            targets[1] = b->succ[1];
+            ntargets = 2;
+            allow_clone = 0;
+        }
+        else {
+            int32_t ext_tgt = (ctx->kind == MJ_PEA_KIND_TUPLE)
+                ? (mj_pea_cold_tgt_exits(ctx->m, b->succ[1]) ? b->succ[1] : -1)
+                : mj_pea_resolve_cold_exit_tgt(ctx->m, b->succ[1]);
+            if (ext_tgt < 0 ||
+                !mj_pea_record_exit_state(ctx, rb->bid, out_st,
+                                          MJ_PEA_TERM_EXIT, ext_tgt, 0)) {
+                return 0;
+            }
+            targets[0] = b->succ[0];
+            ntargets = 1;
+            allow_clone = 0;
+        }
+    }
     else {
         return 0;
     }
@@ -1239,9 +1380,38 @@ mj_pea_verify_region(const MJPeaCtx *ctx)
     const MJMethod *m = ctx->m;
     uint32_t nb = m->nblocks;
     for (int i = 1; i < ctx->nblks; i++) {
-        if (ctx->blks[i].need_clone) continue;
         uint32_t bid = ctx->blks[i].bid;
-        if (ctx->kind != MJ_PEA_KIND_TUPLE && ctx->dt->is_cold_rejoin[bid] &&
+        if (ctx->blks[i].need_clone) {
+            if (!m->blocks[bid].has_body_gate) continue;
+            if (m->blocks[bid].py_word < 0 || ctx->gate_host_bid < 0) {
+                return 0;
+            }
+            if (ctx->dt->loop_hdr != NULL &&
+                ctx->dt->loop_hdr[bid] != ctx->dt->loop_hdr[ctx->gate_host_bid]) {
+                return 0;
+            }
+            for (uint32_t pi = ctx->dt->pred_off[bid];
+                 pi < ctx->dt->pred_off[bid + 1]; pi++) {
+                uint32_t p = ctx->dt->pred_edges[pi];
+                if (p >= nb || m->blocks[p].is_cold) continue;
+                int found = 0;
+                for (int j = 0; j < ctx->nblks; j++) {
+                    if (ctx->blks[j].bid == p) { found = 1; break; }
+                }
+                if (found) continue;
+                /* Sibling internal return arms of the same inlined callee
+                 * (py_word < 0) are safe iff all entry paths pass through the
+                 * same gate_host_bid (which receives the hoisted body gate). */
+                if (m->blocks[p].py_word < 0 &&
+                    (mj_dom_dominates(ctx->dt, (uint32_t)ctx->gate_host_bid, p) ||
+                     mj_pea_find_internal_gate_host(m, p) == ctx->gate_host_bid)) {
+                    continue;
+                }
+                return 0;
+            }
+            continue;
+        }
+        if (ctx->dt->is_cold_rejoin[bid] &&
             !mj_pea_cold_rejoin_is_dead(ctx, bid)) {
             return 0;
         }
@@ -1281,7 +1451,14 @@ mj_pea_verify_region(const MJPeaCtx *ctx)
             }
         }
     }
-    if (ctx->nexits > 0) {
+    int has_any_cg = 0;
+    for (int i = 0; i < ctx->nblks; i++) {
+        if (ctx->blks[i].has_close_guard) {
+            has_any_cg = 1;
+            break;
+        }
+    }
+    if (ctx->nexits > 0 || has_any_cg) {
         uint32_t need = (uint32_t)ctx->n + (ctx->kind == MJ_PEA_KIND_LIST ? 2u : 1u);
         if (m->max_tpl_slots + need > MJ_EBB_MAX_TPL) return 0;
         for (int ei = 0; ei < ctx->nexits; ei++) {
@@ -1334,7 +1511,13 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
         int32_t cb = mj_pea_clone_block(m, orig_bids[i]);
         if (cb < 0) return -1;
         if (m->blocks[orig_bids[i]].has_body_gate) {
+            MJBlock *ob = &m->blocks[orig_bids[i]];
+            assert(ob->py_word >= 0 && ctx->gate_host_bid >= 0);
             _PyMethodJit_HoistBodyGate(m, orig_bids[i], ctx->gate_host_bid);
+            /* Disallow external entry into the uncloned original block so
+             * returning from a cold call/interpreter can never bypass the
+             * hoisted gate on gate_host_bid. */
+            ob->no_ext_entry = 1;
         }
         clone_bids[i] = cb;
         ctx->blks[i].bid = (uint32_t)cb;
@@ -1370,6 +1553,232 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
 
 /* Return: 1 handled, 0 not handled (fall through), -1 reject candidate. */
 static int
+mj_pea_step_frame_store(MJPeaStep *st, uint32_t k, int sl, _PyJitRef vr)
+{
+    MJPeaCtx *ctx = st->ctx;
+    uint8_t vtg = (vr < k) ? st->tag[vr] : MJ_PEA_TAG_NONE;
+    if (mj_pea_is_obj_tag(vtg)) {
+        if (vtg != MJ_PEA_TAG_WORD || st->retired || sl >= MJ_DOM_MAX_SLOTS) {
+            return -1;
+        }
+        int8_t src = st->word_src[vr];
+        if (src == -2) {
+            int ai;
+            if (st->dup_used[vr] || st->bs.pending_dups == 0 ||
+                (ai = mj_pea_alloc_alias(&st->bs, MJ_PEA_LOC_FRAME,
+                                         (int16_t)sl, 1)) < 0) {
+                return -1;
+            }
+            st->alias_gen[ai]++;
+            st->word_src[vr] = (int8_t)ai;
+            st->word_gen[vr] = st->alias_gen[ai];
+            st->bs.pending_dups--;
+            st->bs.cslot_mask &= ~(1ULL << sl);
+            return 1;
+        }
+        if (src >= 0 && !mj_pea_alias_ref_is_live(st, src, st->word_gen[vr])) {
+            int ai;
+            if (st->dup_used[vr] ||
+                !mj_pea_consume_detached(st, src, st->word_gen[vr]) ||
+                (ai = mj_pea_alloc_alias(&st->bs, MJ_PEA_LOC_FRAME,
+                                         (int16_t)sl, 1)) < 0) {
+                return -1;
+            }
+            st->alias_gen[ai]++;
+            st->word_src[vr] = (int8_t)ai;
+            st->word_gen[vr] = st->alias_gen[ai];
+            st->bs.cslot_mask &= ~(1ULL << sl);
+            return 1;
+        }
+        if (src != -1 ||
+            mj_pea_find_alias(&st->bs, MJ_PEA_LOC_FRAME, (int16_t)sl) >= 0) {
+            return -1;
+        }
+        if (ctx->kind == MJ_PEA_KIND_TUPLE) {
+            if (st->bs.cleared || st->bs.loc_kind != MJ_PEA_LOC_TPL ||
+                (ctx->moved_from_tpl_used && st->record_exits)) {
+                return -1;
+            }
+            if (st->record_exits) {
+                ctx->moved_from_tpl = st->bs.loc_idx;
+                ctx->moved_from_tpl_used = 1;
+            }
+            st->rb->move_store_k = (int32_t)k;
+            st->bs.moved_tpl_dead = 0;
+        }
+        else if (!st->bs.cleared &&
+                 !(ctx->kind == MJ_PEA_KIND_INST &&
+                   st->bs.loc_kind == MJ_PEA_LOC_TPL)) {
+            return -1;
+        }
+        st->bs.loc_kind = MJ_PEA_LOC_FRAME;
+        st->bs.loc_idx = (int16_t)sl;
+        st->bs.cleared = 0;
+        st->bs.cslot_mask &= ~(1ULL << sl);
+        return 1;
+    }
+    if (!st->retired) {
+        int ai = mj_pea_find_alias(&st->bs, MJ_PEA_LOC_FRAME, (int16_t)sl);
+        if (ai >= 0) {
+            uint16_t old_gen = st->alias_gen[ai];
+            st->bs.alias_live &= (uint8_t)~(1u << ai);
+            st->alias_gen[ai]++;
+            if (st->bs.alias_owned & (1u << ai)) {
+                st->bs.alias_owned &= (uint8_t)~(1u << ai);
+                if (!mj_pea_push_detached(st, (int8_t)ai, old_gen)) {
+                    return -1;
+                }
+            }
+        }
+    }
+    if (!st->retired && !st->bs.cleared &&
+        st->bs.loc_kind == MJ_PEA_LOC_FRAME && sl == st->bs.loc_idx) {
+        if (vr < k && st->is_const[vr] && st->cval[vr] == 0) {
+            st->rb->clr_store_k = (int32_t)k;
+            st->bs.cleared = 1;
+        }
+        else if (ctx->kind == MJ_PEA_KIND_TUPLE ||
+                 ctx->kind == MJ_PEA_KIND_INST) {
+            st->bs.cleared = 1;
+        }
+        else {
+            return -1;
+        }
+    }
+    if (ctx->kind != MJ_PEA_KIND_INST && sl >= 0 && sl < MJ_DOM_MAX_SLOTS) {
+        if (vr < k && st->is_const[vr]) {
+            st->bs.cslot_mask |= (1ULL << sl);
+            st->bs.cslot_val[sl] = st->cval[vr];
+        }
+        else {
+            st->bs.cslot_mask &= ~(1ULL << sl);
+        }
+    }
+    return 1;
+}
+
+static int
+mj_pea_step_tpl_store(MJPeaStep *st, uint32_t k, int64_t imm, _PyJitRef vr)
+{
+    const _PyJitIR *ir = st->ir;
+    MJPeaCtx *ctx = st->ctx;
+    if ((ctx->kind == MJ_PEA_KIND_LIST || ctx->kind == MJ_PEA_KIND_TUPLE) &&
+        vr < k && st->tag[vr] == MJ_PEA_TAG_OBJ) {
+        if ((st->bs.loc_kind == MJ_PEA_LOC_TPL && imm == st->bs.loc_idx) ||
+            mj_pea_find_alias(&st->bs, MJ_PEA_LOC_TPL, (int16_t)imm) >= 0) {
+            return -1;
+        }
+        for (uint32_t j = k + 1; j < ir->nins; j++) {
+            const _PyJitIns *ji = &ir->ins[j];
+            if (ji->snap != _PyJIT_NO_SNAP ||
+                (ji->op == _PyJIT_OP_trace_TplLoad && ji->imm == imm)) {
+                return -1;
+            }
+            if (ji->op == _PyJIT_OP_trace_TplStore && ji->imm == imm) {
+                break;
+            }
+        }
+        st->tag[k] = MJ_PEA_TAG_DROP;
+        ctx->dead_spill_tpls |= (1ULL << imm);
+        return 1;
+    }
+    if (vr < k && mj_pea_is_obj_tag(st->tag[vr])) {
+        if (st->tag[vr] != MJ_PEA_TAG_WORD || st->retired) {
+            return -1;
+        }
+        int8_t src = st->word_src[vr];
+        if (src == -2) {
+            int ai;
+            if (st->dup_used[vr] || st->bs.pending_dups == 0 ||
+                (ai = mj_pea_alloc_alias(&st->bs, MJ_PEA_LOC_TPL,
+                                         (int16_t)imm, 1)) < 0) {
+                return -1;
+            }
+            st->alias_gen[ai]++;
+            st->word_src[vr] = (int8_t)ai;
+            st->word_gen[vr] = st->alias_gen[ai];
+            st->bs.pending_dups--;
+            return 1;
+        }
+        if (src >= 0 && !mj_pea_alias_ref_is_live(st, src, st->word_gen[vr])) {
+            int ai;
+            if (st->dup_used[vr] ||
+                !mj_pea_consume_detached(st, src, st->word_gen[vr]) ||
+                (ai = mj_pea_alloc_alias(&st->bs, MJ_PEA_LOC_TPL,
+                                         (int16_t)imm, 1)) < 0) {
+                return -1;
+            }
+            st->alias_gen[ai]++;
+            st->word_src[vr] = (int8_t)ai;
+            st->word_gen[vr] = st->alias_gen[ai];
+            return 1;
+        }
+        if (src == -1 && st->bs.cleared &&
+            mj_pea_find_alias(&st->bs, MJ_PEA_LOC_TPL, (int16_t)imm) < 0) {
+            st->bs.loc_kind = MJ_PEA_LOC_TPL;
+            st->bs.loc_idx = (int16_t)imm;
+            st->bs.cleared = 0;
+            return 1;
+        }
+        if ((src == -1 && !st->bs.cleared) ||
+            mj_pea_alias_ref_is_live(st, src, st->word_gen[vr])) {
+            int ai = mj_pea_alloc_alias(&st->bs, MJ_PEA_LOC_TPL,
+                                        (int16_t)imm, 0);
+            if (ai < 0) {
+                return -1;
+            }
+            st->alias_gen[ai]++;
+            return 1;
+        }
+        return -1;
+    }
+    if (!st->retired) {
+        int ai = mj_pea_find_alias(&st->bs, MJ_PEA_LOC_TPL, (int16_t)imm);
+        if (ai >= 0) {
+            uint16_t old_gen = st->alias_gen[ai];
+            if (st->bs.alias_owned & (1u << ai)) {
+                if (!(vr < k && st->is_const[vr] && st->cval[vr] == 0)) {
+                    return -1;
+                }
+                st->bs.alias_live &= (uint8_t)~(1u << ai);
+                st->bs.alias_owned &= (uint8_t)~(1u << ai);
+                st->alias_gen[ai]++;
+                if (!mj_pea_push_detached(st, (int8_t)ai, old_gen)) {
+                    return -1;
+                }
+            }
+            else {
+                st->bs.alias_live &= (uint8_t)~(1u << ai);
+                st->alias_gen[ai]++;
+            }
+            return 1;
+        }
+    }
+    if (!st->retired && !st->bs.cleared &&
+        st->bs.loc_kind == MJ_PEA_LOC_TPL && imm == st->bs.loc_idx) {
+        if (ctx->kind == MJ_PEA_KIND_TUPLE) {
+            st->bs.cleared = 1;
+            return 1;
+        }
+        if (vr < k && st->is_const[vr] && st->cval[vr] == 0) {
+            st->bs.cleared = 1;
+            st->rb->clr_store_k = (int32_t)k;
+            return 1;
+        }
+        return -1;
+    }
+    if (ctx->kind == MJ_PEA_KIND_TUPLE) {
+        if (imm == ctx->res_slot) {
+            st->bs.res_slot_dead = 1;
+        }
+        if (ctx->moved_from_tpl_used && imm == ctx->moved_from_tpl) {
+            st->bs.moved_tpl_dead = 1;
+        }
+    }
+    return 1;
+}
+
+static int
 mj_pea_step_frame_and_tpl(MJPeaStep *st, uint32_t k)
 {
     const _PyJitIR *ir = st->ir;
@@ -1390,6 +1799,7 @@ mj_pea_step_frame_and_tpl(MJPeaStep *st, uint32_t k)
             if (ai >= 0) {
                 st->tag[k] = MJ_PEA_TAG_WORD;
                 st->word_src[k] = (int8_t)ai;
+                st->word_gen[k] = st->alias_gen[ai];
                 return 1;
             }
         }
@@ -1402,8 +1812,9 @@ mj_pea_step_frame_and_tpl(MJPeaStep *st, uint32_t k)
     }
     if (ins->op == _PyJIT_OP_trace_TplLoad) {
         if (ctx->kind == MJ_PEA_KIND_TUPLE &&
-            (ins->imm == ctx->res_slot ||
-             (ctx->moved_from_tpl_used && ins->imm == ctx->moved_from_tpl))) {
+            ((ins->imm == ctx->res_slot && !st->bs.res_slot_dead) ||
+             (ctx->moved_from_tpl_used && ins->imm == ctx->moved_from_tpl &&
+              !st->bs.moved_tpl_dead))) {
             return -1;
         }
         if (!st->retired) {
@@ -1411,6 +1822,7 @@ mj_pea_step_frame_and_tpl(MJPeaStep *st, uint32_t k)
             if (ai >= 0) {
                 st->tag[k] = MJ_PEA_TAG_WORD;
                 st->word_src[k] = (int8_t)ai;
+                st->word_gen[k] = st->alias_gen[ai];
                 return 1;
             }
             if (!st->bs.cleared &&
@@ -1422,173 +1834,11 @@ mj_pea_step_frame_and_tpl(MJPeaStep *st, uint32_t k)
         return 1;
     }
     if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-        _PyJitRef vr = a[1];
-        uint8_t vtg = (vr < k) ? st->tag[vr] : MJ_PEA_TAG_NONE;
-        if (mj_pea_is_obj_tag(vtg)) {
-            if (vtg != MJ_PEA_TAG_WORD || st->retired || sl >= MJ_DOM_MAX_SLOTS) {
-                return -1;
-            }
-            int8_t src = st->word_src[vr];
-            if (src == -2 ||
-                (src >= 0 && !(st->bs.alias_live & (1u << src)))) {
-                int ai;
-                if (st->dup_used[vr] || st->bs.pending_dups == 0 ||
-                    (ai = mj_pea_alloc_alias(&st->bs, MJ_PEA_LOC_FRAME,
-                                             (int16_t)sl, 1)) < 0) {
-                    return -1;
-                }
-                st->word_src[vr] = (int8_t)ai;
-                st->bs.pending_dups--;
-                st->bs.cslot_mask &= ~(1ULL << sl);
-                return 1;
-            }
-            if (src != -1 ||
-                mj_pea_find_alias(&st->bs, MJ_PEA_LOC_FRAME, (int16_t)sl) >= 0) {
-                return -1;
-            }
-            if (ctx->kind == MJ_PEA_KIND_TUPLE) {
-                if (st->bs.cleared || st->bs.loc_kind != MJ_PEA_LOC_TPL ||
-                    (ctx->moved_from_tpl_used && st->record_exits)) {
-                    return -1;
-                }
-                if (st->record_exits) {
-                    ctx->moved_from_tpl = st->bs.loc_idx;
-                    ctx->moved_from_tpl_used = 1;
-                }
-                st->rb->move_store_k = (int32_t)k;
-            }
-            else if (!st->bs.cleared &&
-                     !(ctx->kind == MJ_PEA_KIND_INST &&
-                       st->bs.loc_kind == MJ_PEA_LOC_TPL)) {
-                return -1;
-            }
-            st->bs.loc_kind = MJ_PEA_LOC_FRAME;
-            st->bs.loc_idx = (int16_t)sl;
-            st->bs.cleared = 0;
-            st->bs.cslot_mask &= ~(1ULL << sl);
-            return 1;
-        }
-        if (!st->retired) {
-            int ai = mj_pea_find_alias(&st->bs, MJ_PEA_LOC_FRAME, (int16_t)sl);
-            if (ai >= 0) {
-                st->bs.alias_live &= (uint8_t)~(1u << ai);
-                if (st->bs.alias_owned & (1u << ai)) {
-                    st->bs.alias_owned &= (uint8_t)~(1u << ai);
-                    st->bs.pending_dups++;
-                }
-            }
-        }
-        if (!st->retired && !st->bs.cleared &&
-            st->bs.loc_kind == MJ_PEA_LOC_FRAME && sl == st->bs.loc_idx) {
-            if (vr < k && st->is_const[vr] && st->cval[vr] == 0) {
-                st->rb->clr_store_k = (int32_t)k;
-                st->bs.cleared = 1;
-            }
-            else if (ctx->kind == MJ_PEA_KIND_TUPLE ||
-                     ctx->kind == MJ_PEA_KIND_INST) {
-                st->bs.cleared = 1;
-            }
-            else {
-                return -1;
-            }
-        }
-        if (ctx->kind != MJ_PEA_KIND_INST && sl >= 0 && sl < MJ_DOM_MAX_SLOTS) {
-            if (vr < k && st->is_const[vr]) {
-                st->bs.cslot_mask |= (1ULL << sl);
-                st->bs.cslot_val[sl] = st->cval[vr];
-            }
-            else {
-                st->bs.cslot_mask &= ~(1ULL << sl);
-            }
-        }
-        return 1;
+        return mj_pea_step_frame_store(st, k, sl, a[1]);
     }
     if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
         ins->imm >= 0 && ins->imm < 64) {
-        _PyJitRef vr = a[0];
-        if (ctx->kind == MJ_PEA_KIND_LIST && vr < k &&
-            st->tag[vr] == MJ_PEA_TAG_OBJ) {
-            if (st->bs.loc_kind == MJ_PEA_LOC_TPL && ins->imm == st->bs.loc_idx) {
-                return -1;
-            }
-            for (uint32_t j = k + 1; j < ir->nins; j++) {
-                const _PyJitIns *ji = &ir->ins[j];
-                if (ji->snap != _PyJIT_NO_SNAP ||
-                    (ji->op == _PyJIT_OP_trace_TplLoad && ji->imm == ins->imm)) {
-                    return -1;
-                }
-                if (ji->op == _PyJIT_OP_trace_TplStore && ji->imm == ins->imm) {
-                    break;
-                }
-            }
-            st->tag[k] = MJ_PEA_TAG_DROP;
-            ctx->dead_spill_tpls |= (1ULL << ins->imm);
-            return 1;
-        }
-        if (vr < k && mj_pea_is_obj_tag(st->tag[vr])) {
-            if (st->tag[vr] != MJ_PEA_TAG_WORD || st->retired) {
-                return -1;
-            }
-            int8_t src = st->word_src[vr];
-            if (src == -2 ||
-                (src >= 0 && !(st->bs.alias_live & (1u << src)))) {
-                int ai;
-                if (st->dup_used[vr] || st->bs.pending_dups == 0 ||
-                    (ai = mj_pea_alloc_alias(&st->bs, MJ_PEA_LOC_TPL,
-                                             (int16_t)ins->imm, 1)) < 0) {
-                    return -1;
-                }
-                st->word_src[vr] = (int8_t)ai;
-                st->bs.pending_dups--;
-                return 1;
-            }
-            if (src == -1 && st->bs.cleared &&
-                mj_pea_find_alias(&st->bs, MJ_PEA_LOC_TPL, (int16_t)ins->imm) < 0) {
-                st->bs.loc_kind = MJ_PEA_LOC_TPL;
-                st->bs.loc_idx = (int16_t)ins->imm;
-                st->bs.cleared = 0;
-                return 1;
-            }
-            if ((src == -1 && !st->bs.cleared) ||
-                (src >= 0 && (st->bs.alias_live & (1u << src)))) {
-                if (mj_pea_alloc_alias(&st->bs, MJ_PEA_LOC_TPL, (int16_t)ins->imm, 0) < 0) {
-                    return -1;
-                }
-                return 1;
-            }
-            return -1;
-        }
-        if (!st->retired) {
-            int ai = mj_pea_find_alias(&st->bs, MJ_PEA_LOC_TPL, (int16_t)ins->imm);
-            if (ai >= 0) {
-                if (st->bs.alias_owned & (1u << ai)) {
-                    if (!(vr < k && st->is_const[vr] && st->cval[vr] == 0)) {
-                        return -1;
-                    }
-                    st->bs.alias_live &= (uint8_t)~(1u << ai);
-                    st->bs.alias_owned &= (uint8_t)~(1u << ai);
-                    st->bs.pending_dups++;
-                }
-                else {
-                    st->bs.alias_live &= (uint8_t)~(1u << ai);
-                }
-                return 1;
-            }
-        }
-        if (!st->retired && !st->bs.cleared &&
-            st->bs.loc_kind == MJ_PEA_LOC_TPL && ins->imm == st->bs.loc_idx) {
-            if (ctx->kind == MJ_PEA_KIND_TUPLE) {
-                st->bs.cleared = 1;
-                return 1;
-            }
-            if (vr < k && st->is_const[vr] && st->cval[vr] == 0) {
-                st->bs.cleared = 1;
-                st->rb->clr_store_k = (int32_t)k;
-                return 1;
-            }
-            return -1;
-        }
-        return 1;
+        return mj_pea_step_tpl_store(st, k, ins->imm, a[0]);
     }
     return 0;
 }
@@ -1665,17 +1915,26 @@ mj_pea_tuple_step_obj(MJPeaStep *st, uint32_t k)
         }
         return 1;
     }
-    if (ins->op == _PyJIT_OP_mem_Load64 && ins->nargs == 1 &&
-        a[0] < k && st->tag[a[0]] == MJ_PEA_TAG_AUX_OBJ) {
-        if (ins->imm >= 0 && (ins->imm & 7) == 0 && (ins->imm >> 3) < ctx->n) {
-            int idx = (int)(ins->imm >> 3);
-            st->tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + idx);
-            rb->elem_reads[idx]++;
-            rb->elem_k[idx] = (int32_t)k;
-            st->elem_seen_mask |= (uint8_t)(1u << idx);
+    if (ins->op == _PyJIT_OP_mem_Load64 && ins->nargs == 1 && a[0] < k) {
+        if (st->tag[a[0]] == MJ_PEA_TAG_AUX_OBJ) {
+            if (ins->imm >= 0 && (ins->imm & 7) == 0 && (ins->imm >> 3) < ctx->n) {
+                int idx = (int)(ins->imm >> 3);
+                st->tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + idx);
+                rb->elem_reads[idx]++;
+                rb->elem_k[idx] = (int32_t)k;
+                st->elem_seen_mask |= (uint8_t)(1u << idx);
+                return 1;
+            }
+            return -1;
+        }
+        if (st->tag[a[0]] == MJ_PEA_TAG_OBJ &&
+            ins->imm == (int64_t)offsetof(PyVarObject, ob_size)) {
+            st->tag[k] = MJ_PEA_TAG_CONST_SIZE;
+            st->is_const[k] = 1;
+            st->cval[k] = (int64_t)ctx->n;
             return 1;
         }
-        return -1;
+        if (mj_pea_is_obj_tag(st->tag[a[0]])) return -1;
     }
     if ((ins->op == _PyJIT_OP_arith_Eq || ins->op == _PyJIT_OP_arith_Lt) &&
         ins->nargs == 2 && a[0] < k && a[1] < k &&
@@ -1966,16 +2225,18 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
             return 1;
         }
         if (src >= 0) {
-            if (st->bs.alias_live & (1u << src)) {
+            if (st->dup_used[a[0]]) return 0;
+            if (mj_pea_alias_ref_is_live(st, src, st->word_gen[a[0]])) {
                 if (!(st->bs.alias_owned & (1u << src))) return 0;
                 st->bs.alias_live &= (uint8_t)~(1u << src);
                 st->bs.alias_owned &= (uint8_t)~(1u << src);
+                st->alias_gen[src]++;
+                st->dup_used[a[0]] = 1;
                 st->tag[k] = MJ_PEA_TAG_DROP;
                 return 1;
             }
-            if (st->dup_used[a[0]] || st->bs.pending_dups == 0) return 0;
+            if (!mj_pea_consume_detached(st, src, st->word_gen[a[0]])) return 0;
             st->dup_used[a[0]] = 1;
-            st->bs.pending_dups--;
             st->tag[k] = MJ_PEA_TAG_DROP;
             return 1;
         }
@@ -1984,7 +2245,8 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
         }
         if (ctx->kind == MJ_PEA_KIND_TUPLE) {
             if (st->retired ||
-                (st->bs.loc_kind == MJ_PEA_LOC_FRAME && !st->bs.cleared)) {
+                (st->bs.loc_kind == MJ_PEA_LOC_FRAME &&
+                 !st->bs.cleared && !st->bs.departed)) {
                 return 0;
             }
         }
@@ -2000,16 +2262,42 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
     if (mj_pea_is_obj_tag(st->tag[a[0]])) return 0;
 
     if (ctx->kind == MJ_PEA_KIND_TUPLE) {
-        if (!st->retired && st->bs.loc_kind != MJ_PEA_LOC_TPL &&
-            st->bs.loc_idx < ctx->nfixed && !st->bs.cleared &&
-            ins->imm != _PyJIT_CLOSE_NODRAIN) {
-            return 0;
-        }
         if (ins->imm != _PyJIT_CLOSE_NODRAIN) {
             uint64_t lmask = (ctx->nfixed >= MJ_DOM_MAX_SLOTS)
                 ? ~0ULL : ((1ULL << ctx->nfixed) - 1ULL);
             st->bs.cslot_mask &= ~lmask;
         }
+        if (st->retired || st->bs.departed ||
+            st->bs.loc_kind == MJ_PEA_LOC_TPL ||
+            st->bs.loc_idx >= ctx->nfixed || st->bs.cleared ||
+            ins->imm == _PyJIT_CLOSE_NODRAIN) {
+            return 1;
+        }
+        /* Tuple lives in a visible local frame slot across a draining close:
+         * lower to deferred NODRAIN + drain guard (identical to LIST/INST). */
+        uint32_t nw = 0;
+        if (!mj_pea_find_close_next_word(ctx->m, st->b, k, &nw)) {
+            return 0;
+        }
+        if (nw != UINT32_MAX &&
+            (st->bs.alias_live != 0 || st->bs.pending_dups != 0)) {
+            return 0;
+        }
+        st->tag[k] = (nw == UINT32_MAX) ? MJ_PEA_TAG_CLOSE_DEFER
+                                        : MJ_PEA_TAG_CLOSE_GUARD;
+        if (nw != UINT32_MAX) {
+            if (st->has_close_guard &&
+                (st->cg_loc_kind != st->bs.loc_kind ||
+                 st->cg_loc_idx != st->bs.loc_idx)) {
+                return 0;
+            }
+            st->has_close_guard = 1;
+            st->cg_loc_kind = st->bs.loc_kind;
+            st->cg_loc_idx = st->bs.loc_idx;
+            st->rb->has_close_guard = 1;
+            st->rb->elem_guard_after |= st->elem_seen_mask;
+        }
+        st->cval[k] = (int64_t)nw;
         return 1;
     }
     if (ins->imm == _PyJIT_CLOSE_NODRAIN || st->bs.departed) return 1;
@@ -2064,16 +2352,31 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
         }
         if (st->retired) return 1;
         if (st->bs.pending_dups != 0) return 0;
+        if (ins->snap == _PyJIT_NO_SNAP || ins->snap >= st->b->nguards) return 0;
+        int32_t gt = st->b->guard_targets[ins->snap];
         if (ctx->kind == MJ_PEA_KIND_TUPLE) {
-            if (st->bs.cleared ||
-                (st->record_exits && !mj_pea_record_guard_exit(st, ins->snap, -1, 0))) {
+            int retire_only = (st->bs.alias_live == 0) &&
+                mj_pea_is_retire_only_block(ctx->m, gt, st->bs.loc_kind, st->bs.loc_idx);
+            if (retire_only) {
+                if (st->record_exits &&
+                    !mj_pea_record_guard_exit(st, ins->snap, gt, 1)) {
+                    return 0;
+                }
+                st->rb->elem_guard_after |= st->elem_seen_mask;
+                return 1;
+            }
+            if (st->bs.departed || st->bs.cleared) {
+                return 0;
+            }
+            int32_t ext_tgt = mj_pea_resolve_cold_exit_tgt(ctx->m, gt);
+            if (ext_tgt < 0 ||
+                (st->record_exits &&
+                 !mj_pea_record_guard_exit(st, ins->snap, ext_tgt, 0))) {
                 return 0;
             }
             st->rb->elem_guard_after |= st->elem_seen_mask;
             return 1;
         }
-        if (ins->snap == _PyJIT_NO_SNAP || ins->snap >= st->b->nguards) return 0;
-        int32_t gt = st->b->guard_targets[ins->snap];
         if (ctx->kind == MJ_PEA_KIND_INST && cond < k &&
             ir->ins[cond].op == _PyJIT_OP_arith_Eq && ir->ins[cond].nargs == 2) {
             const _PyJitRef *ca = _PyJitIR_Operands(ir, &ir->ins[cond]);
@@ -2100,8 +2403,14 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
     if (!st->retired && ins->snap != _PyJIT_NO_SNAP) {
         if (st->bs.pending_dups != 0) return 0;
         if (ctx->kind == MJ_PEA_KIND_TUPLE) {
-            if (st->bs.cleared ||
-                (st->record_exits && !mj_pea_record_guard_exit(st, ins->snap, -1, 0))) {
+            if (st->bs.departed || st->bs.cleared || ins->snap >= st->b->nguards) {
+                return 0;
+            }
+            int32_t ext_tgt = mj_pea_resolve_cold_exit_tgt(
+                ctx->m, st->b->guard_targets[ins->snap]);
+            if (ext_tgt < 0 ||
+                (st->record_exits &&
+                 !mj_pea_record_guard_exit(st, ins->snap, ext_tgt, 0))) {
                 return 0;
             }
             st->rb->elem_guard_after |= st->elem_seen_mask;
@@ -2119,8 +2428,8 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
     }
     if (!st->retired) {
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-        int obs_ok = (ctx->kind != MJ_PEA_KIND_TUPLE &&
-                      mj_pea_is_frame_header_load(ir, ins));
+        int obs_ok = mj_pea_is_frame_header_load(ir, ins) ||
+                     ins->op == _PyJIT_OP_fb_RecordCallTarget;
         if (info->reentry >= _PyJIT_REENTRY_FRAME ||
             (info->effects & (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_polls |
                               _PyJIT_EFFECT_switches_frame |
@@ -2131,11 +2440,11 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
         }
         if (ctx->kind == MJ_PEA_KIND_TUPLE &&
             _PyMethodJit_OpCanWriteFrameSlots(ins) &&
-            !mj_pea_is_const_mem_store(ir, ins, st->is_const)) {
+            !mj_pea_is_safe_nonframe_raw_store(ir, ins, st->is_const)) {
             return 0;
         }
     }
-    if (ctx->kind != MJ_PEA_KIND_TUPLE) {
+    {
         int64_t folded = 0;
         if (mj_pea_fold_pure_const(ir, k, st->is_const, st->cval, &folded)) {
             st->is_const[k] = 1;
@@ -2145,7 +2454,7 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
     if (ctx->kind != MJ_PEA_KIND_INST &&
         _PyMethodJit_OpCanWriteFrameSlots(ins) &&
         !(ctx->kind == MJ_PEA_KIND_TUPLE &&
-          mj_pea_is_const_mem_store(ir, ins, st->is_const))) {
+          mj_pea_is_safe_nonframe_raw_store(ir, ins, st->is_const))) {
         st->bs.cslot_mask = 0;
     }
     return 1;
@@ -2163,13 +2472,13 @@ mj_pea_step_ins(MJPeaStep *st, uint32_t k)
         st->cval[k] = ins->imm;
         return 1;
     }
-    if (st->retired && ctx->kind != MJ_PEA_KIND_TUPLE) {
+    if (st->retired) {
         for (int i = 0; i < ins->nargs; i++) {
             if (a[i] < k && mj_pea_is_obj_tag(st->tag[a[i]])) return 0;
         }
         return 1;
     }
-    if (ctx->kind != MJ_PEA_KIND_TUPLE && ins->op == _PyJIT_OP_frame_MarkDeparture) {
+    if (ins->op == _PyJIT_OP_frame_MarkDeparture) {
         st->bs.departed = 1;
         return 1;
     }
@@ -2200,11 +2509,40 @@ mj_pea_step_ins(MJPeaStep *st, uint32_t k)
         return 1;
     }
     if ((ins->op == _PyJIT_OP_val_OwnerIsNone ||
-         ins->op == _PyJIT_OP_val_OwnerIsNotImplemented) &&
+         ins->op == _PyJIT_OP_val_OwnerIsNotImplemented ||
+         ins->op == _PyJIT_OP_val_ExactNone ||
+         ins->op == _PyJIT_OP_val_ExactBool ||
+         ins->op == _PyJIT_OP_val_ExactInt ||
+         ins->op == _PyJIT_OP_obj_ExactAnySet ||
+         ins->op == _PyJIT_OP_obj_ExactAnyDict) &&
         ins->nargs == 1 && a[0] < k && st->tag[a[0]] == MJ_PEA_TAG_WORD) {
         st->tag[k] = MJ_PEA_TAG_CONST_BOOL;
         st->is_const[k] = 1;
         st->cval[k] = 0;
+        return 1;
+    }
+    if (ins->op == _PyJIT_OP_val_NotNone &&
+        ins->nargs == 1 && a[0] < k && st->tag[a[0]] == MJ_PEA_TAG_WORD) {
+        st->tag[k] = MJ_PEA_TAG_CONST_BOOL;
+        st->is_const[k] = 1;
+        st->cval[k] = 1;
+        return 1;
+    }
+    if (ins->op == _PyJIT_OP_obj_ExactSequence &&
+        (ctx->kind == MJ_PEA_KIND_TUPLE || ctx->kind == MJ_PEA_KIND_LIST) &&
+        ins->nargs == 1 && a[0] < k && st->tag[a[0]] == MJ_PEA_TAG_WORD) {
+        st->tag[k] = MJ_PEA_TAG_CONST_BOOL;
+        st->is_const[k] = 1;
+        st->cval[k] = 1;
+        return 1;
+    }
+    if ((ins->op == _PyJIT_OP_arith_Eq || ins->op == _PyJIT_OP_arith_Ne) &&
+        ins->nargs == 2 && a[0] < k && a[1] < k &&
+        ((st->tag[a[0]] == MJ_PEA_TAG_WORD && st->is_const[a[1]]) ||
+         (st->tag[a[1]] == MJ_PEA_TAG_WORD && st->is_const[a[0]]))) {
+        st->tag[k] = MJ_PEA_TAG_CONST_BOOL;
+        st->is_const[k] = 1;
+        st->cval[k] = (ins->op == _PyJIT_OP_arith_Ne) ? 1 : 0;
         return 1;
     }
     if ((ins->op == _PyJIT_OP_val_BothInlineInt ||
@@ -2254,15 +2592,19 @@ mj_pea_classify_block(MJPeaCtx *ctx, MJPeaBlk *rb,
     int64_t afb_off_s[256];
     uint8_t has_afb_s[256];
     int8_t word_src_s[256];
+    uint16_t word_gen_s[256];
     uint8_t dup_used_s[256];
     int64_t *afb_off = NULL;
     uint8_t *has_afb = NULL;
     int8_t *word_src = nins <= 256 ? word_src_s
         : _PyJitZone_Alloc(&ctx->m->zone, nins);
+    uint16_t *word_gen = nins <= 256 ? word_gen_s
+        : _PyJitZone_Alloc(&ctx->m->zone, nins * sizeof(uint16_t));
     uint8_t *dup_used = nins <= 256 ? dup_used_s
         : _PyJitZone_Alloc(&ctx->m->zone, nins);
-    if (word_src == NULL || dup_used == NULL) return 0;
+    if (word_src == NULL || word_gen == NULL || dup_used == NULL) return 0;
     memset(word_src, -1, nins);
+    memset(word_gen, 0, nins * sizeof(uint16_t));
     memset(dup_used, 0, nins);
     if (ctx->kind == MJ_PEA_KIND_INST) {
         afb_off = nins <= 256 ? afb_off_s
@@ -2296,7 +2638,7 @@ mj_pea_classify_block(MJPeaCtx *ctx, MJPeaBlk *rb,
     MJPeaStep st = {
         .ctx = ctx, .rb = rb, .b = b, .ir = ir,
         .tag = tag, .is_const = is_const, .cval = cval,
-        .word_src = word_src, .dup_used = dup_used,
+        .word_src = word_src, .word_gen = word_gen, .dup_used = dup_used,
         .afb_off = afb_off, .has_afb_off = has_afb,
         .guard_off_ref = g_oref, .guard_off_val = g_oval,
         .guard_off_gidx = g_ogidx, .record_exits = record_exits,
@@ -2775,9 +3117,19 @@ mj_pea_tuple_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
 
     for (int ei = 0; ei < ctx->nexits; ei++) {
         const MJPeaExit *ge = &ctx->exits[ei];
-        int32_t orig_tgt = (ge->guard_idx == MJ_PEA_TERM_EXIT)
-            ? m->blocks[ge->bid].succ[1]
-            : m->blocks[ge->bid].guard_targets[ge->guard_idx];
+        int32_t orig_tgt = (ge->exit_tgt >= 0) ? ge->exit_tgt
+            : ((ge->guard_idx == MJ_PEA_TERM_EXIT0)
+               ? m->blocks[ge->bid].succ[0]
+               : (ge->guard_idx == MJ_PEA_TERM_EXIT)
+               ? m->blocks[ge->bid].succ[1]
+               : m->blocks[ge->bid].guard_targets[ge->guard_idx]);
+        if (ge->close_only) {
+            int32_t stub = mj_pea_emit_close_only_stub(
+                m, ctx->n, (uint8_t)((1u << ctx->n) - 1u), elem_tpl, -1, orig_tgt);
+            if (stub < 0) return -1;
+            mj_pea_patch_exit_edge(m, ge, stub);
+            continue;
+        }
         int32_t alloc_bid = _PyMethodJit_NewBlock(m, -1, 1);
         int32_t init_bid = _PyMethodJit_NewBlock(m, -1, 1);
         if (alloc_bid < 0 || init_bid < 0) return -1;
@@ -3781,7 +4133,14 @@ mj_pea_commit(MJPeaCtx *ctx)
     for (int i = 0; i < ctx->n; i++) {
         slot_tpl[i] = (uint16_t)(m->max_tpl_slots++);
     }
-    uint16_t mat_slot = (ctx->kind != MJ_PEA_KIND_TUPLE || ctx->nexits > 0)
+    int has_any_cg = 0;
+    for (int i = 0; i < ctx->nblks; i++) {
+        if (ctx->blks[i].has_close_guard) {
+            has_any_cg = 1;
+            break;
+        }
+    }
+    uint16_t mat_slot = (ctx->kind != MJ_PEA_KIND_TUPLE || ctx->nexits > 0 || has_any_cg)
         ? (uint16_t)(m->max_tpl_slots++) : 0;
     if (ctx->kind == MJ_PEA_KIND_INST) {
         ctx->cls_tpl = (uint16_t)(m->max_tpl_slots++);

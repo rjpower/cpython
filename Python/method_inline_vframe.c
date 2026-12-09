@@ -2275,6 +2275,126 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
     return m->failed ? -2 : -1;
 }
 
+/* Mode-1 inline expander for Truth.Plain and BranchTruth.Plain_*
+ * (None -> False, matching heap-type version -> True, else miss). */
+static int32_t
+inl_expand_truth_plain(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw, int eff_h)
+{
+    MJMethod *m = ic->m;
+    const MJInlinePlan *plan = ic->plan;
+    _PyIRWord head = plan->exec->words[cw];
+    int is_branch = (eff_h != ROP_HANDLER_Truth_Plain);
+    int dst_slot = is_branch ? -1 : (int)IR_A(head);
+    int val_slot = is_branch ? (int)IR_A(head) : (int)IR_B(head);
+    int val_local = is_branch ? ((head & IR_F_LOCAL_A) != 0)
+                              : ((head & IR_F_LOCAL_B) != 0);
+    int invert = is_branch ? 0 : (int)(IR_C(head) & 1u);
+    uint32_t fb_idx = is_branch ? (uint32_t)IR_B(head) : (uint32_t)IR_D(head);
+    const _PyFbUnary *ufb = (const _PyFbUnary *)_PyIR_FbEntry(
+        plan->exec->words, fb_idx);
+
+    int32_t bail_miss = _PyMethodInline_GetMatResume(ic, cw, 1);
+    int32_t none_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t obj_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    if (bail_miss < 0 || none_bid < 0 || obj_bid < 0) {
+        return -2;
+    }
+    uint32_t next_w = cw + plan->wlen[cw];
+    int32_t next_bid = ic->word_bid[next_w];
+    int32_t tgt_bid = is_branch
+        ? ic->word_bid[_PyIR_StaticTarget(plan->exec->words, cw)]
+        : -1;
+    int32_t none_succ = is_branch
+        ? ((eff_h == ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE) ? tgt_bid : next_bid)
+        : next_bid;
+    int32_t obj_succ = is_branch
+        ? ((eff_h == ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE) ? next_bid : tgt_bid)
+        : next_bid;
+
+    _PyJitRef v = _PyMethodInline_ReadVSlot(ic, be, val_slot);
+    _PyJitRef is_none = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_ExactNone, _PyJIT_REP_BOOL, v);
+    inl_block(be)->term = MJ_TERM_BRANCH;
+    inl_block(be)->u.branch.cond = is_none;
+    inl_block(be)->succ[0] = none_bid;
+    inl_block(be)->succ[1] = obj_bid;
+
+    /* Arm 0: value is None */
+    MJBlockEmit nbe;
+    _PyMethodJit_BeInit(&nbe, m, none_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+    inl_invalidate_ssa_cache(ic);
+    if (!val_local) {
+        _PyJitRef tv = _PyMethodInline_ReadVSlot(ic, &nbe, val_slot);
+        _PyMethodInline_WriteVSlot(ic, &nbe, val_slot,
+                                   _PyMethodJit_BeConst(&nbe, _PyJIT_REP_WORD, 0));
+        _PyMethodJit_BeCloseEx(&nbe, tv, 1);
+    }
+    if (!is_branch) {
+        _PyJitRef res = _PyMethodJit_BeConst(
+            &nbe, _PyJIT_REP_WORD,
+            (int64_t)_PyValue_Word(invert ? PyValue_True : PyValue_False));
+        _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, &nbe, dst_slot);
+        _PyMethodInline_WriteVSlot(ic, &nbe, dst_slot, res);
+        _PyMethodJit_BeCloseEx(&nbe, old_dst, 1);
+    }
+    inl_block(&nbe)->term = MJ_TERM_JUMP;
+    inl_block(&nbe)->succ[0] = none_succ;
+
+    /* Arm 1: value must be heap-type instance matching ufb->type_version */
+    MJBlockEmit obe;
+    _PyMethodJit_BeInit(&obe, m, obj_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+    inl_invalidate_ssa_cache(ic);
+    _PyJitRef ov = _PyMethodInline_ReadVSlot(ic, &obe, val_slot);
+    _PyJitRef obj;
+    if (_PyMethodInline_GuardAsObject(&obe, ov, bail_miss, &obj) < 0) {
+        return -2;
+    }
+    _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
+        &obe, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    _PyJitRef tv = _PyMethodJit_BeLoadFieldCached(
+        &obe, tp, _PyJIT_FIELD_Type_version, _PyJIT_REP_I64, -1);
+    _PyJitRef tv_ok = _PyMethodJit_BeEmitBinop(
+        &obe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        tv, _PyMethodJit_BeConst(&obe, _PyJIT_REP_I64, (int64_t)ufb->type_version));
+    if (_PyMethodJit_BeEmitGuard(&obe, tv_ok, bail_miss) < 0) {
+        return -2;
+    }
+    _PyJitRef flags = _PyMethodJit_BeLoadFieldCached(
+        &obe, tp, _PyJIT_FIELD_Type_flags, _PyJIT_REP_I64, -1);
+    _PyJitRef heap_bits = _PyMethodJit_BeEmitBinop(
+        &obe, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        flags, _PyMethodJit_BeConst(&obe, _PyJIT_REP_I64, (int64_t)Py_TPFLAGS_HEAPTYPE));
+    _PyJitRef is_heap = _PyMethodJit_BeEmitBinop(
+        &obe, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
+        heap_bits, _PyMethodJit_BeConst(&obe, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(&obe, is_heap, bail_miss) < 0) {
+        return -2;
+    }
+    _PyJitRef taken_ov = _PyJIT_NO_REF;
+    if (!val_local) {
+        taken_ov = ov;
+        _PyMethodInline_WriteVSlot(ic, &obe, val_slot,
+                                   _PyMethodJit_BeConst(&obe, _PyJIT_REP_WORD, 0));
+    }
+    if (!is_branch) {
+        _PyJitRef res = _PyMethodJit_BeConst(
+            &obe, _PyJIT_REP_WORD,
+            (int64_t)_PyValue_Word(invert ? PyValue_False : PyValue_True));
+        _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, &obe, dst_slot);
+        _PyMethodInline_WriteVSlot(ic, &obe, dst_slot, res);
+        if (taken_ov != _PyJIT_NO_REF) {
+            _PyMethodJit_BeCloseEx(&obe, taken_ov, 1);
+        }
+        _PyMethodJit_BeCloseEx(&obe, old_dst, 1);
+    }
+    else if (taken_ov != _PyJIT_NO_REF) {
+        _PyMethodJit_BeCloseEx(&obe, taken_ov, 1);
+    }
+    inl_block(&obe)->term = MJ_TERM_JUMP;
+    inl_block(&obe)->succ[0] = obj_succ;
+    return m->failed ? -2 : -1;
+}
+
 /* Expand one callee word cw into *be (works for both Mode 0 and Mode 1).
  * Returns >= 0 next callee word if straight-line, -1 if terminated, -2 on error. */
 int32_t
@@ -2318,6 +2438,11 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         inl_block(be)->term = MJ_TERM_JUMP;
         inl_block(be)->succ[0] = ic->word_bid[tgt];
         return -1;
+    }
+    if (eff_h == ROP_HANDLER_Truth_Plain ||
+        eff_h == ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE ||
+        eff_h == ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_TRUE) {
+        return inl_expand_truth_plain(ic, be, cw, eff_h);
     }
     if (eff_h == ROP_HANDLER_TestBranch_Set_CONTAINS ||
         eff_h == ROP_HANDLER_TestBranch_Set_CONTAINS_TT) {

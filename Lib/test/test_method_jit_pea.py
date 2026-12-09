@@ -1422,6 +1422,319 @@ class TestDunderAndDescriptorInlining(unittest.TestCase):
         self.assertEqual(sys.getrefcount(b), rc_b)
         self.assertEqual(sys.getrefcount(c), rc_c)
 
+    def test_pea_no_clone_body_gate_join_deopt(self):
+        # P0-3 regression: PEA must never clone a non-dominated join block
+        # carrying a body gate and hoist that gate away from the uncloned
+        # external predecessor path (which would run stale specialized code
+        # after deopt/invalidation).
+        class Holder:
+            def __init__(self, v):
+                self.v = v
+
+        class Box:
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+        def merge_after_branch(flag, h, x, y):
+            if flag:
+                b = Box(x, y)
+                s = b.x + b.y
+            else:
+                b = None
+                s = 10
+            # Non-dominated join block with specialized attr read (body gate)
+            # while `b` is still live on the `if flag:` path.
+            val = h.v
+            b = None
+            return s + val
+
+        h = Holder(5)
+        for i in range(3500):
+            self.assertEqual(merge_after_branch(i % 2 == 0, h, 2, 3),
+                             10 if i % 2 == 0 else 15)
+
+        # Invalidate Holder.v specialization by installing a property descriptor
+        # and enter the join block via the uncloned `flag=False` path.
+        Holder.v = property(lambda self: 1000)
+        try:
+            self.assertEqual(merge_after_branch(False, h, 2, 3), 1010)
+            self.assertEqual(merge_after_branch(True, h, 2, 3), 1005)
+        finally:
+            del Holder.v
+
+        # Also test with tuple/list virtual objects across a watched-global join.
+        ns = {}
+        exec(
+            """
+G = 7
+def merge_list_global(flag, x, y):
+    if flag:
+        arr = [x, y]
+        s = arr[0] + arr[1]
+    else:
+        arr = None
+        s = 20
+    g = G
+    arr = None
+    return s + g
+""",
+            ns,
+        )
+        fn = ns["merge_list_global"]
+        for i in range(3500):
+            self.assertEqual(fn(i % 2 == 0, 3, 4), 14 if i % 2 == 0 else 27)
+        ns["G"] = 999
+        self.assertEqual(fn(False, 3, 4), 1019)
+        self.assertEqual(fn(True, 3, 4), 1006)
+
+    def test_pea_overwritten_owned_alias_generation_and_refcounts(self):
+        # P1-4 regression: multiple aliases & overwrites of a virtual object
+        # must track per-alias generation tokens so duplicate loads of an
+        # overwritten owned alias can never steal another pending_dup token
+        # or double-close / leak refcounts across hot and cold-deopt paths.
+        class Pair:
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+        class Trigger:
+            def __add__(self, other):
+                return 500
+            def __radd__(self, other):
+                return 500
+
+        def alias_churn(x, y, z):
+            p = Pair(x, y)
+            a = p
+            b = p
+            v1 = a.x + b.y
+            a = None
+            c = b
+            v2 = c.x + p.y
+            b = None
+            c = None
+            v3 = p.x + z
+            p = None
+            return v1 + v2 + v3
+
+        def alias_overwrite_with_tuple(x, y, z):
+            t = (x, y)
+            a = t
+            b = t
+            s = a[0] + b[1]
+            a = 1
+            b = 2
+            r = t[0] + z
+            t = None
+            return s + r + a + b
+
+        x = object()
+        y = object()
+        # Use ints for arithmetic and track refcounts on container args.
+        for i in range(3500):
+            self.assertEqual(alias_churn(i, i + 1, 3), 5 * i + 5)
+            self.assertEqual(alias_overwrite_with_tuple(i, i + 2, 4), 3 * i + 9)
+
+        # Trigger guard-miss cold materialization with live aliases
+        self.assertEqual(alias_churn(10, 20, Trigger()), 560)
+        self.assertEqual(alias_overwrite_with_tuple(10, 20, Trigger()), 533)
+        del x, y
+
+    def test_property_lazy_init_truth_plain_and_error_block_inlining(self):
+        # Lever 10B-1: properties with cold error blocks (> 4 words), 1-exec
+        # FB_COLD lazy-init branches, and Truth.Plain / BranchTruth.Plain
+        # inside Mode-1 inlined callees.
+        out, err = run_dump(
+            """
+            class Marker:
+                pass
+
+            class Holder:
+                def __init__(self, v, marker):
+                    self._v = v
+                    self._cache = None
+                    self._marker = marker
+
+                def _compute(self):
+                    return self._v * 3 + 1
+
+                @property
+                def cached(self):
+                    if self._cache is None:
+                        self._cache = self._compute()
+                    return self._cache
+
+                @property
+                def checked(self):
+                    if self._v < 0:
+                        msg = "bad value " + str(self._v)
+                        raise ValueError(msg)
+                    return self._v + 10
+
+                @property
+                def has_marker(self):
+                    return not self._marker
+
+                def choose(self):
+                    if self._marker:
+                        return self._v + 1
+                    return self._v - 1
+
+            def driver(h):
+                return h.cached + h.checked + (0 if h.has_marker else 1) + h.choose()
+
+            m = Marker()
+            h1 = Holder(5, m)
+            h2 = Holder(5, None)
+            # Trigger lazy init once on h1 and warm both marker states
+            assert driver(h1) == 16 + 15 + 1 + 6
+            assert driver(h2) == 16 + 15 + 0 + 4
+            for i in range(3500):
+                assert driver(h1) == 38
+                assert driver(h2) == 35
+            # Guard miss on Truth.Plain / BranchTruth.Plain (different type)
+            h3 = Holder(5, 0)
+            assert driver(h3) == 35
+            h4 = Holder(5, [1])
+            assert driver(h4) == 38
+            # Cold error path on checked property
+            h_bad = Holder(-2, m)
+            try:
+                driver(h_bad)
+                assert False
+            except ValueError:
+                pass
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertIn("Holder.cached", err)
+        self.assertIn("Holder.checked", err)
+        self.assertIn("Holder.has_marker", err)
+        self.assertIn("Holder.choose", err)
+
+    def test_bound_general_bind_plan_lead_and_3way_poly_inlining(self):
+        # Lever 10B-2: Call.PyGeneral / CallKw.Plan with _Py_CALL_BIND_LEAD,
+        # Call.BoundGeneral with defaults/kwonly defaults, and 3-way Call.PolyExact.
+        out, err = run_dump(
+            """
+            class A:
+                def __init__(self, x):
+                    self.x = x
+                def f(self, y=10, *, z=2):
+                    return self.x + y + z
+                def tag(self):
+                    return self.x + 1
+
+            class B:
+                def __init__(self, x):
+                    self.x = x
+                def tag(self):
+                    return self.x + 2
+
+            class C:
+                def __init__(self, x):
+                    self.x = x
+                def tag(self):
+                    return self.x + 3
+
+            class D:
+                def __init__(self, x):
+                    self.x = x
+                def tag(self):
+                    return self.x + 4
+
+            def call_bound_kw(bm):
+                return bm(z=5) + bm(3) + bm()
+
+            def call_poly3(objs):
+                s = 0
+                for o in objs:
+                    s += o.tag()
+                return s
+
+            a = A(7)
+            bm = a.f
+            objs = [A(1), B(2), C(3)] * 4
+            for _ in range(3500):
+                assert call_bound_kw(bm) == (7 + 10 + 5) + (7 + 3 + 2) + (7 + 10 + 2)
+                assert call_poly3(objs) == 4 * (2 + 4 + 6)
+            # 4th-arm fallback on 3-way poly site
+            assert call_poly3([A(1), B(2), C(3), D(4)]) == 2 + 4 + 6 + 8
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertIn("A.f", err)
+        self.assertIn("(poly ", err)
+        self.assertIn("A.tag", err)
+        self.assertIn("B.tag", err)
+        self.assertIn("C.tag", err)
+
+    def test_pea_tuple_across_len_mode1_callee_and_is_none(self):
+        # Lever 10B-3: virtual tuples survive across len(), Mode-1 inlined
+        # callees, is-None checks, and Return.Empty (frame.MarkDeparture).
+        out, err = run_dump(
+            """
+            import sys
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            def helper_mode1(x):
+                if x < 0:
+                    raise ValueError("neg")
+                return x + 1
+
+            def pair_single(a, b):
+                return (a, b)
+
+            def use_len(a, b):
+                t = (a, b)
+                return len(t) + t[0].v + t[1].v
+
+            def use_mode1(a, b, k):
+                t = (a, b)
+                r = helper_mode1(k)
+                return t[0].v + t[1].v + r
+
+            def use_is_none(a, b):
+                p = pair_single(a, b)
+                if p is not None:
+                    return p[0].v + p[1].v
+                return -1
+
+            ba = Box(10)
+            bb = Box(20)
+            rc_a0 = sys.getrefcount(ba)
+            rc_b0 = sys.getrefcount(bb)
+            for i in range(3500):
+                assert use_len(ba, bb) == 32
+                assert use_mode1(ba, bb, i & 7) == 30 + (i & 7) + 1
+                assert use_is_none(ba, bb) == 30
+            # Trigger cold materialization / exception inside Mode-1 callee
+            try:
+                use_mode1(ba, bb, -1)
+                assert False
+            except ValueError:
+                pass
+            assert sys.getrefcount(ba) == rc_a0
+            assert sys.getrefcount(bb) == rc_b0
+            print("OK")
+            """,
+            dump="summary",
+        )
+        self.assertEqual(out, "OK")
+        for fn in ("use_len ", "use_mode1 ", "use_is_none "):
+            self.assertTrue(
+                any(fn in l and "pea_tuples=1" in l for l in err.splitlines()),
+                f"expected PEA on {fn.strip()}:\n{err}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

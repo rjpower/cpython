@@ -1106,6 +1106,41 @@ class LogicalFrameTests(unittest.TestCase):
         self.assertIn("=== trace passes: unrelated_loop ===", err_e)
         self.assertIn("=== trace passes: vframe_ascii_target ===", err_e)
 
+    def test_multi_return_tuple_inline_and_borrowed_args(self):
+        out = run("""
+            import gc, weakref
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            def split_pair(box, x):
+                if x & 1:
+                    return (box.v + x, x + 1)
+                return (box.v + x + 2, x + 3)
+
+            def loop(box, n):
+                s = 0
+                for i in range(n):
+                    a, b = split_pair(box, i)
+                    s += a + b
+                return s
+
+            b = Box(10)
+            ref = weakref.ref(b)
+            res = first(loop, b, 500)
+            expected = sum(
+                (10 + i + i + 1) if (i & 1) else (10 + i + 2 + i + 3)
+                for i in range(500)
+            )
+            assert res == expected, (res, expected)
+            del b
+            gc.collect()
+            assert ref() is None
+            print("OK")
+        """, "always")
+        self.assertEqual(out[-1], "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4174,5 +4174,349 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_post_close_slot_forwarding_and_finalizer_safety(self):
+        # Verify post-own.Close forwarding on leaf locals / temps AND that
+        # non-leaf own.Close with a __del__ finalizer stays sound.
+        out = run_m8("""
+            import gc, sys, weakref, _testinternalcapi as capi
+
+            log = []
+            class Finalizer:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    log.append(self.tag)
+
+            def overwrite_leaf_and_reuse(items):
+                cur = "init"
+                total = 0
+                for s in items:
+                    cur = s + "!"
+                    total += len(cur) + ord(cur[0])
+                return total, cur
+
+            def overwrite_finalizer_and_reuse(n):
+                x = Finalizer(0)
+                acc = 0
+                for i in range(1, n + 1):
+                    # Overwrites x, triggering Finalizer.__del__ via own.Close
+                    x = Finalizer(i)
+                    acc += x.tag
+                return acc, x.tag
+
+            capi.set_jit_warmup(32)
+            words = ["alpha", "beta", "gamma", "delta"]
+            for _ in range(80):
+                t, last = overwrite_leaf_and_reuse(words)
+                assert t == sum(len(w) + 1 + ord(w[0]) for w in words)
+                assert last == "delta!"
+                log.clear()
+                acc, last_tag = overwrite_finalizer_and_reuse(5)
+                assert acc == 15 and last_tag == 5
+                assert log == [0, 1, 2, 3, 4, 5], log
+
+            # Adversarial __del__ mutating caller's f_locals: non-leaf own.Close
+            # must NOT forward the pre-close local value past the finalizer!
+            class MutatingFinalizer:
+                def __init__(self, new_val):
+                    self.new_val = new_val
+                def __del__(self):
+                    f = sys._getframe(1)
+                    if "x" in f.f_locals:
+                        f.f_locals["x"] = self.new_val
+
+            def overwrite_with_mutating_del(n):
+                x = MutatingFinalizer(999)
+                for _ in range(n):
+                    x = MutatingFinalizer(777)
+                # Overwriting x with 1 invokes MutatingFinalizer.__del__, which
+                # replaces local x in f_locals with 777!
+                x = 1
+                return x
+
+            for _ in range(80):
+                assert overwrite_with_mutating_del(2) == 777
+
+            # Verify refcount parity on finalizer object after loop
+            log.clear()
+            acc, last_tag = overwrite_finalizer_and_reuse(3)
+            gc.collect()
+            assert acc == 6 and last_tag == 3 and log == [0, 1, 2, 3], log
+            assert capi.jit_unit(overwrite_leaf_and_reuse.__code__) is not None
+            assert capi.jit_unit(overwrite_finalizer_and_reuse.__code__) is not None
+            assert capi.jit_unit(overwrite_with_mutating_del.__code__) is not None
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_selective_cold_rejoin_facts_and_hoisted_body_gate(self):
+        # Verify selective cold-rejoin preserves unaffected facts while
+        # invalidating slots mutated on a cold IC-miss path, and that hoisted
+        # body gates divert cleanly on specialization invalidation.
+        out = run_m8("""
+            import _testinternalcapi as capi
+
+            G = 10
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            def cold_rejoin_and_gate(box, xs):
+                # Hot path keeps box.v exact int and G constant; cold path hits
+                # float/str addition on x and still must observe exact results.
+                base = box.v
+                total = 0
+                for x in xs:
+                    y = x + 1
+                    total = total + y + base + G
+                return total
+
+            capi.set_jit_warmup(32)
+            b = Box(3)
+            for _ in range(80):
+                assert cold_rejoin_and_gate(b, [1, 2, 3, 4]) == 66
+
+            assert capi.jit_unit(cold_rejoin_and_gate.__code__) is not None
+
+            # Trigger cold IC-miss path (float addition) and rejoin hot loop
+            r_float = cold_rejoin_and_gate(b, [1, 2.5, 3])
+            assert r_float == (2 + 13) + (3.5 + 13) + (4 + 13), r_float
+
+            # Invalidate global watcher + attribute shape to test gate diversion
+            G = 20
+            b.extra = 99
+            assert cold_rejoin_and_gate(b, [1, 2, 3, 4]) == 106
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_unboxed_foriter_list_tuple_index_edges(self):
+        # Verify de-retagged ForIter.List / ForIter.Tuple index across normal
+        # completion, early break, mid-loop exception, and list mutation.
+        out = run_m8("""
+            import _testinternalcapi as capi
+
+            def sum_list(xs, stop_at=-1, fail_at=-1):
+                s = 0
+                for x in xs:
+                    if x == fail_at:
+                        raise ValueError("boom")
+                    if x == stop_at:
+                        break
+                    s += x
+                return s
+
+            def sum_tuple(ts, stop_at=-1):
+                s = 0
+                for x in ts:
+                    if x == stop_at:
+                        break
+                    s += x
+                return s
+
+            def mutate_during_iter(xs):
+                s = 0
+                for x in xs:
+                    s += x
+                    if len(xs) > 3:
+                        xs.pop()
+                return s
+
+            capi.set_jit_warmup(32)
+            data_l = list(range(1, 51))
+            data_t = tuple(range(1, 51))
+            for _ in range(80):
+                assert sum_list(data_l) == 1275
+                assert sum_tuple(data_t) == 1275
+                assert mutate_during_iter([1, 2, 3, 4, 5, 6]) == 6
+
+            for fn in (sum_list, sum_tuple, mutate_during_iter):
+                assert capi.jit_unit(fn.__code__) is not None
+
+            # Edge cases: empty, break, exception, long list (> warmup)
+            assert sum_list([]) == 0
+            assert sum_tuple(()) == 0
+            assert sum_list(data_l, stop_at=10) == 45
+            assert sum_tuple(data_t, stop_at=10) == 45
+            assert sum_list(list(range(2500))) == 2500 * 2499 // 2
+            try:
+                sum_list(data_l, fail_at=7)
+                assert False, "expected ValueError"
+            except ValueError as e:
+                assert str(e) == "boom"
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_multi_return_inlining_pea_and_cold_budget(self):
+        # Verify multi-return tuple-returning callees (including BranchTruth.Int
+        # `if x & 1:`) tail-duplicate into UnpackSequence so PEA sinks each arm
+        # (pea_tuples == 2 and pea_tuples == 3), and verify cold error-block
+        # pruning allows >128-word callees to inline and raise properly.
+        res = script_helper.assert_python_ok(
+            "-c",
+            textwrap.dedent("""
+                import _testinternalcapi as capi
+
+                def pair2(x):
+                    if x & 1:
+                        return (x + 1, x + 2)
+                    return (x + 3, x + 4)
+
+                def pair3(x):
+                    r = x % 3
+                    if r == 0:
+                        return (x, x + 1)
+                    if r == 1:
+                        return (x + 2, x + 3)
+                    return (x + 4, x + 5)
+
+                def caller2(n):
+                    s = 0
+                    for i in range(n):
+                        a, b = pair2(i)
+                        s += a + b
+                    return s
+
+                def caller3(n):
+                    s = 0
+                    for i in range(n):
+                        a, b = pair3(i)
+                        s += a + b
+                    return s
+
+                # Callee with >128 raw words due to cold error branches,
+                # but a small hot path (< 160 words).
+                def checked_add(x, y):
+                    if x < 0:
+                        a = ("neg_x", x, y, x - 1, y - 1, x - 2, y - 2,
+                             x - 3, y - 3, x - 4, y - 4, x - 5, y - 5)
+                        b = (a, x * 2, y * 2, x * 3, y * 3, x * 4, y * 4,
+                             x * 5, y * 5, x * 6, y * 6, x * 7, y * 7)
+                        raise ValueError(b)
+                    if y < 0:
+                        a = ("neg_y", x, y, x + 1, y + 1, x + 2, y + 2,
+                             x + 3, y + 3, x + 4, y + 4, x + 5, y + 5)
+                        b = (a, x * 8, y * 8, x * 9, y * 9, x * 10, y * 10,
+                             x * 11, y * 11, x * 12, y * 12, x * 13, y * 13)
+                        raise ValueError(b)
+                    return x + y
+
+                def caller_checked(n):
+                    s = 0
+                    for i in range(n):
+                        s += checked_add(i, 1)
+                    return s
+
+                capi.set_jit_warmup(32)
+                for _ in range(50):
+                    assert caller2(20) == 480
+                    assert caller3(20) == 476
+                    assert caller_checked(20) == 210
+                assert capi.jit_compile(caller2.__code__)
+                assert capi.jit_compile(caller3.__code__)
+                assert capi.jit_compile(caller_checked.__code__)
+                assert caller2(20) == 480
+                assert caller3(20) == 476
+                assert caller_checked(20) == 210
+
+                # Exercise bigint fallback on BranchTruth.Int inside inlined pair2
+                big = (1 << 80) + 1
+                a, b = pair2(big)
+                assert a == big + 1 and b == big + 2
+
+                # Exercise cold error path on checked_add
+                try:
+                    checked_add(-1, 5)
+                    assert False, "expected ValueError"
+                except ValueError:
+                    pass
+                print("OK")
+            """),
+            PYTHON_JIT="on",
+            PYTHON_TRACE="off",
+            PYTHON_METHOD_DUMP="summary",
+        )
+        out_lines = res.out.decode().splitlines()
+        self.assertEqual(out_lines[-1], "OK")
+        err_lines = res.err.decode().splitlines()
+        c2_lines = [l for l in err_lines if "caller2 " in l]
+        c3_lines = [l for l in err_lines if "caller3 " in l]
+        self.assertTrue(any("pea_tuples=2" in l for l in c2_lines), c2_lines)
+        self.assertTrue(any("pea_tuples=3" in l for l in c3_lines), c3_lines)
+
+    def test_borrowed_ro_inlined_args_and_poly_init(self):
+        # Verify borrowed read-only local arguments across Mode-1 inlined
+        # callees (both hot return and cold materialization/exception paths)
+        # and 2-arm polymorphic Call.Init inlining.
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as capi
+
+            class Token:
+                def __init__(self, v):
+                    self.v = v
+
+            class P1:
+                def __init__(self, a, b):
+                    self.x = a + b
+
+            class P2:
+                def __init__(self, a, b):
+                    self.x = a * 2 + b
+
+            class P3:
+                def __init__(self, a, b):
+                    self.x = a + b * 3
+
+            def ro_callee(tok, scale, fail):
+                if fail:
+                    raise RuntimeError(tok.v)
+                return tok.v * scale + 1
+
+            def call_ro_driver(tok, n, fail_at=-1):
+                s = 0
+                for i in range(n):
+                    s += ro_callee(tok, 3, i == fail_at)
+                return s
+
+            def poly_init_driver(classes, n):
+                s = 0
+                for i in range(n):
+                    cls = classes[i & 1]
+                    obj = cls(i, 5)
+                    s += obj.x
+                return s
+
+            capi.set_jit_warmup(32)
+            tok = Token(7)
+            for _ in range(80):
+                assert call_ro_driver(tok, 10) == 220
+                assert poly_init_driver((P1, P2), 10) == sum(
+                    (i + 5 if (i & 1) == 0 else i * 2 + 5) for i in range(10)
+                )
+
+            assert capi.jit_unit(call_ro_driver.__code__) is not None
+            assert capi.jit_unit(poly_init_driver.__code__) is not None
+
+            # Cold exception materialization path MUST dup borrowed arg safely
+            t2 = Token(11)
+            ref = weakref.ref(t2)
+            try:
+                call_ro_driver(t2, 10, fail_at=4)
+                assert False, "expected RuntimeError"
+            except RuntimeError as e:
+                assert e.args == (11,)
+            del t2
+            gc.collect()
+            assert ref() is None
+
+            # 3rd class triggers polymorphic miss fallback cleanly
+            assert poly_init_driver((P1, P3), 6) == sum(
+                (i + 5 if (i & 1) == 0 else i + 15) for i in range(6)
+            )
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 if __name__ == "__main__":
     unittest.main()

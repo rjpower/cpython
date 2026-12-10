@@ -998,6 +998,237 @@ class TestMethodJitRegallocV2(unittest.TestCase):
         for _ in range(50):
             self.assertEqual(churn_tuples(100), 10000)
 
+    def test_front_pic_mega_and_partial_poly_invalidation(self):
+        """Verify FB_MEGA front-PIC -> L1 chaining and partial FB_POLY sites
+        (mixing inline-slot / class-attr / @property / GetAttr.Class) stay
+        coherent across class mutations, descriptor overrides, MRO changes,
+        and materialized __dict__."""
+        class BaseNode:
+            tag = "base"
+            def __init__(self, v=None):
+                if v is not None:
+                    self.tag = v
+                self.other = 1
+
+        class NodeA(BaseNode):
+            pass
+
+        class NodeB(BaseNode):
+            pass
+
+        class NodeC(BaseNode):
+            pass
+
+        class NodeD(BaseNode):
+            pass
+
+        class NodeE(BaseNode):
+            tag = "node_e"
+
+        class NodeF:
+            __slots__ = ("tag",)
+            def __init__(self, v):
+                self.tag = v
+
+        class PropNode:
+            def __init__(self, v):
+                self._v = v
+            @property
+            def tag(self):
+                return f"prop:{self._v}"
+
+        # 1) Partial FB_POLY: 1 inline-slot class + 1 @property class
+        def read_partial_poly(items):
+            return [o.tag for o in items]
+
+        p_items = [NodeA("a1"), PropNode("p1"), NodeA()]
+        for _ in range(300):
+            self.assertEqual(read_partial_poly(p_items), ["a1", "prop:p1", "base"])
+
+        # Override class attr with data descriptor on front-PIC type NodeA
+        NodeA.tag = property(lambda self: "a_prop_override")
+        try:
+            self.assertEqual(
+                read_partial_poly(p_items),
+                ["a_prop_override", "prop:p1", "a_prop_override"],
+            )
+        finally:
+            del NodeA.tag
+        self.assertEqual(read_partial_poly(p_items), ["a1", "prop:p1", "base"])
+
+        # 2) FB_MEGA with >4 classes (front-PIC for initial classes + L1 tail)
+        def read_mega_front(items):
+            return [o.tag for o in items]
+
+        m_items = [
+            NodeA("a"), NodeB("b"), NodeC("c"), NodeD("d"),
+            NodeE(), NodeF("f"), PropNode("p"),
+        ]
+        for _ in range(300):
+            self.assertEqual(
+                read_mega_front(m_items),
+                ["a", "b", "c", "d", "node_e", "f", "prop:p"],
+            )
+
+        # Materialize __dict__ on a front-PIC instance (values->valid becomes 0)
+        mat_a = NodeA()
+        mat_a.__dict__["tag"] = "mat_a"
+        self.assertEqual(read_mega_front([mat_a]), ["mat_a"])
+
+        # Mutate BaseNode.tag -> invalidates tp_version_tag of all subclasses
+        BaseNode.tag = "base_v2"
+        self.assertEqual(
+            read_mega_front([NodeA(), NodeB(), NodeE()]),
+            ["base_v2", "base_v2", "node_e"],
+        )
+
+        # 3) FB_MEGA GetMethod front-PIC -> L1 chaining + method mutation
+        class M1:
+            def calc(self, x):
+                return x + 1
+        class M2:
+            __slots__ = ()
+            def calc(self, x):
+                return x + 2
+        class M3:
+            def calc(self, x):
+                return x + 3
+        class M4:
+            __slots__ = ()
+            def calc(self, x):
+                return x + 4
+        class M5:
+            def calc(self, x):
+                return x + 5
+        class M6:
+            __slots__ = ()
+            def calc(self, x):
+                return x + 6
+
+        def call_mega(items, x):
+            acc = 0
+            for o in items:
+                acc += o.calc(x)
+            return acc
+
+        mobjs = [M1(), M2(), M3(), M4(), M5(), M6()]
+        for _ in range(300):
+            self.assertEqual(call_mega(mobjs, 10), 81)
+        M1.calc = lambda self, x: x + 100
+        self.assertEqual(call_mega(mobjs, 10), 180)
+
+    def test_builtin_getattr_default_and_hasattr_intrinsics(self):
+        """Verify 3-arg getattr(obj, const, default) absent fast path and
+        hasattr(obj, const) intrinsic across all L1 kinds, materialized dicts,
+        mutations, raising properties, foreign descriptors, and __getattr__."""
+        class Plain:
+            def __init__(self, set_x=True):
+                if set_x:
+                    self.x = "inst_x"
+                self.y = 1
+            def meth(self):
+                return 42
+
+        class NoDict:
+            __slots__ = ()
+            present = "nd_val"
+            def meth(self):
+                return 7
+
+        class NotInKeys:
+            def __init__(self):
+                self.only_other = 99
+
+        class WithCustomGetAttr:
+            def __getattr__(self, name):
+                if name == "x":
+                    return "custom_x"
+                raise AttributeError(name)
+
+        class RaisingProp:
+            @property
+            def x(self):
+                raise AttributeError("missing via prop")
+
+            @property
+            def boom(self):
+                raise ValueError("must propagate")
+
+        sentinel = object()
+
+        def do_getattr_x(o, d):
+            return getattr(o, "x", d)
+
+        def do_getattr_boom(o, d):
+            return getattr(o, "boom", d)
+
+        def do_hasattr_x(o):
+            return hasattr(o, "x")
+
+        def do_hasattr_meth(o):
+            return hasattr(o, "meth")
+
+        def do_hasattr_boom(o):
+            return hasattr(o, "boom")
+
+        p_set = Plain(True)
+        p_unset = Plain(False)
+        nd = NoDict()
+        nik = NotInKeys()
+        cust = WithCustomGetAttr()
+        rp = RaisingProp()
+
+        # Warm hot JIT paths for both present and absent attributes
+        for _ in range(300):
+            self.assertEqual(do_getattr_x(p_set, sentinel), "inst_x")
+            self.assertIs(do_getattr_x(p_unset, sentinel), sentinel)
+            self.assertIs(do_getattr_x(nd, sentinel), sentinel)
+            self.assertIs(do_getattr_x(nik, sentinel), sentinel)
+            self.assertEqual(do_getattr_x(cust, sentinel), "custom_x")
+            self.assertIs(do_getattr_x(rp, sentinel), sentinel)
+
+            self.assertTrue(do_hasattr_x(p_set))
+            self.assertFalse(do_hasattr_x(p_unset))
+            self.assertFalse(do_hasattr_x(nd))
+            self.assertFalse(do_hasattr_x(nik))
+            self.assertTrue(do_hasattr_x(cust))
+            self.assertFalse(do_hasattr_x(rp))
+
+            self.assertTrue(do_hasattr_meth(p_set))
+            self.assertTrue(do_hasattr_meth(nd))
+            self.assertFalse(do_hasattr_meth(nik))
+
+        # Materialize __dict__ on NotInKeys and add "x"
+        nik_mat = NotInKeys()
+        nik_mat.__dict__["x"] = "shadow_nik"
+        self.assertEqual(do_getattr_x(nik_mat, sentinel), "shadow_nik")
+        self.assertTrue(do_hasattr_x(nik_mat))
+
+        # Dynamic class attribute addition invalidates cached absence
+        NotInKeys.x = "cls_x"
+        try:
+            self.assertEqual(do_getattr_x(nik, sentinel), "cls_x")
+            self.assertTrue(do_hasattr_x(nik))
+        finally:
+            del NotInKeys.x
+        self.assertIs(do_getattr_x(nik, sentinel), sentinel)
+        self.assertFalse(do_hasattr_x(nik))
+
+        # Non-AttributeError from @property must propagate in both getattr & hasattr
+        for _ in range(5):
+            with self.assertRaises(ValueError):
+                do_getattr_boom(rp, sentinel)
+            with self.assertRaises(ValueError):
+                do_hasattr_boom(rp)
+
+        # Foreign method descriptor on unrelated class must raise TypeError in hasattr
+        class ForeignMeth:
+            meth = str.upper
+
+        fm = ForeignMeth()
+        with self.assertRaises(TypeError):
+            do_hasattr_meth(fm)
+
 
 if __name__ == "__main__":
     unittest.main()

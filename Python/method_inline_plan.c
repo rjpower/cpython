@@ -1020,7 +1020,7 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             plan->filled_args = (uint8_t)argc;
             return 1;
         case ROP_HANDLER_Call_Init:
-            if (depth >= MJ_INLINE_MAX_DEPTH || kwonly != 0 || ce == NULL ||
+            if (depth >= 2 || kwonly != 0 || ce == NULL ||
                 type_ver == 0 || argc < 1 ||
                 (head & IR_F_LOCAL_B) != 0 ||
                 ce->operands != (uint16_t)(argc - 1) ||
@@ -1085,7 +1085,7 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             return 1;
         }
         case ROP_HANDLER_Call_Generic: {
-            if (depth != 0 || kwonly != 0) {
+            if (depth >= 2) {
                 return 0;
             }
             int first_arg = 0, self_present = 0, nargs = slot_opds;
@@ -1110,13 +1110,16 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             plan->self_present = (uint8_t)self_present;
             plan->first_arg = (uint8_t)first_arg;
             plan->filled_args = (uint8_t)nargs;
-            if (nargs == argc) {
+            if (nargs == argc && kwonly == 0) {
                 plan->call_kind = MJ_INL_EXACT;
                 return 1;
             }
-            uint16_t dmask = (uint16_t)(((1u << argc) - (1u << nargs)));
+            uint16_t dmask = (nargs < argc)
+                ? (uint16_t)(((1u << argc) - (1u << nargs))) : 0;
+            uint8_t dneed = (nargs < argc) ? (uint8_t)(argc - nargs) : 0;
+            uint16_t kwmask = (kwonly > 0) ? (uint16_t)((1u << kwonly) - 1u) : 0;
             if (!extract_bind_plan_defaults(interp, live_func, code,
-                                            dmask, (uint8_t)(argc - nargs), 0, plan)) {
+                                            dmask, dneed, kwmask, plan)) {
                 return 0;
             }
             plan->call_kind = MJ_INL_PLAN;
@@ -1179,7 +1182,8 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             plan->first_arg = 0;
             plan->filled_args = 1;
             return 1;
-        case ROP_HANDLER_GetItem_Getitem:
+        case ROP_HANDLER_GetItem_Getitem: {
+            const _PyFbBinary *bfb = (const _PyFbBinary *)plan->fb_ptr;
             if (kwonly != 0 || argc != 2 || type_ver == 0) {
                 return 0;
             }
@@ -1191,7 +1195,9 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             plan->self_present = 0;
             plan->first_arg = 0;
             plan->filled_args = 2;
+            plan->rhs_version = bfb != NULL ? bfb->rhs_version : 0;
             return 1;
+        }
         default:
             return 0;
     }
@@ -1201,6 +1207,7 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
 static int
 extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
                     int call_handler, uint32_t fver, uint32_t type_ver,
+                    PyFunctionObject *known_func,
                     const _PyFbCallee *ce, const _PyBindPlan *bp,
                     const void *fb_ptr, int depth,
                     const _PyCodeExec *const *ancestors,
@@ -1212,10 +1219,20 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     PyInterpreterState *interp = _PyInterpreterState_GET();
     const struct _func_version_cache_item *vslot =
         &interp->func_state.func_version_cache[fver % FUNC_VERSION_CACHE_SIZE];
-    PyFunctionObject *live_func = vslot->func;
+    PyFunctionObject *live_func = NULL;
     PyCodeObject *code = NULL;
     const _PyCodeExec *exec = NULL;
-    if (live_func != NULL && live_func->func_version == fver) {
+    if (known_func != NULL && Py_IS_TYPE(known_func, &PyFunction_Type) &&
+        known_func->func_version == fver) {
+        live_func = known_func;
+        code = (PyCodeObject *)live_func->func_code;
+        if (code == NULL || !PyCode_Check(code)) {
+            return 0;
+        }
+        exec = code->_co_exec;
+    }
+    else if (vslot->func != NULL && vslot->func->func_version == fver) {
+        live_func = vslot->func;
         code = (PyCodeObject *)live_func->func_code;
         if (code == NULL || !PyCode_Check(code)) {
             return 0;
@@ -1289,9 +1306,19 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
     }
-    int start_w = _PyIR_StaticTarget(exec->words, 0);
-    if (start_w < 2 || (uint32_t)start_w >= exec->nwords) {
-        return 0;
+    int w1_h = IR_HANDLER(exec->words[1]);
+    int start_w;
+    if (w1_h == ROP_HANDLER_Resume_Poll || w1_h == ROP_HANDLER_Resume_Warm) {
+        start_w = _PyIR_StaticTarget(exec->words, 0);
+        if (start_w < 2 || (uint32_t)start_w >= exec->nwords) {
+            return 0;
+        }
+    }
+    else {
+        /* Start.Frame only skips words[1] when words[1] is Resume.Poll/Warm.
+         * For callees with cellvars, words[1..] are CellMake.Wrap prologue
+         * words that must execute before the Resume word. */
+        start_w = 1;
     }
 
     memset(plan, 0, sizeof(*plan));
@@ -1820,7 +1847,9 @@ inl_compute_ro_params(MJInlinePlan *plan)
         _PyIRWord w0 = exec->words[cw];
         if (h == ROP_HANDLER_Jump_Direct ||
             h == ROP_HANDLER_Jump_Warm ||
-            h == ROP_HANDLER_Jump_Poll) {
+            h == ROP_HANDLER_Jump_Poll ||
+            h == ROP_HANDLER_Resume_Warm ||
+            h == ROP_HANDLER_Resume_Poll) {
             continue;
         }
         if (h == ROP_HANDLER_Return_Empty) {
@@ -1968,9 +1997,12 @@ inl_word_fb_status(PyCodeObject *code, const _PyCodeExec *exec,
     if (h == NULL || h == _PyIR_FbEntry(exec->words, IR_FB_SHARED)) {
         return 0;
     }
-    uint16_t cnt = FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff);
-    if (h->state == FB_COLD && !h->jit_missed && !h->jit_reached &&
-        (cnt == warmup || cnt == once)) {
+    if (h->state == FB_COLD && !h->jit_missed && !h->jit_reached) {
+        int rh = IR_HANDLER(exec->words[cw]);
+        if (rh == ROP_HANDLER_Jump_Warm || rh == ROP_HANDLER_Jump_Poll) {
+            uint16_t cnt = FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff);
+            return (cnt == warmup || cnt == once) ? 1 : 2;
+        }
         return 1;
     }
     return 2;
@@ -2071,6 +2103,29 @@ inl_all_non_err_mat_branches_cold(const MJInlinePlan *plan,
 }
 
 static int
+inl_allow_hot_mat_fastpath(const MJInlinePlan *plan)
+{
+    if (plan->has_loop || plan->nreturns == 0) {
+        return 0;
+    }
+    /* Un-inlined GetItem.Getitem and GetAttr.Property always perform an
+     * out-of-line PushGetItem/PushProperty + exit_dispatch frame switch.
+     * Allow tiny fast-path bodies with a rare materializing slow arm (e.g.
+     * __getitem__ slice handling when the call site passes a non-slice key,
+     * or memoized @property getters). */
+    if (plan->call_kind == MJ_INL_GETITEM && plan->hot_words <= 32u &&
+        plan->rhs_version != 0 &&
+        (PySlice_Type.tp_version_tag == 0 ||
+         plan->rhs_version != PySlice_Type.tp_version_tag)) {
+        return 1;
+    }
+    if (plan->call_kind == MJ_INL_PROPERTY && plan->hot_words <= 24u) {
+        return 1;
+    }
+    return 0;
+}
+
+static int
 inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode)
 {
     if (plan->nreturns == 0) {
@@ -2120,6 +2175,7 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode)
     plan->returns_tuple = ret_tup;
     plan->hot_words = (uint16_t)hot_w;
     if (owned_mode && has_non_err_mat &&
+        !inl_allow_hot_mat_fastpath(plan) &&
         !inl_all_non_err_mat_branches_cold(plan, raw_live)) {
         return 0;
     }
@@ -2136,6 +2192,24 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode)
     }
     else {
         plan->ro_param_mask = 0;
+    }
+    return 1;
+}
+
+static int
+inl_cfg_enqueue_next(MJInlinePlan *plan, uint32_t cw, uint32_t len,
+                     uint32_t *q, int *qt)
+{
+    uint32_t next_w = cw + len;
+    if (next_w >= plan->exec->nwords) {
+        return 1;
+    }
+    if (!plan->is_head[next_w]) {
+        return 0;
+    }
+    if (!plan->reach[next_w]) {
+        plan->reach[next_w] = 1;
+        q[(*qt)++] = next_w;
     }
     return 1;
 }
@@ -2206,6 +2280,14 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         int h = IR_HANDLER(exec->words[cw]);
         uint32_t len = plan->wlen[cw];
 
+        if (h == ROP_HANDLER_Resume_Warm || h == ROP_HANDLER_Resume_Poll) {
+            if (cw + len >= exec->nwords ||
+                !inl_cfg_enqueue_next(plan, cw, len, q, &qt)) {
+                return 0;
+            }
+            plan->eff_handler[cw] = (uint16_t)h;
+            continue;
+        }
         if (h == ROP_HANDLER_Return_Empty) {
             plan->eff_handler[cw] = (uint16_t)h;
             plan->nreturns++;
@@ -2258,7 +2340,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         }
         if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact ||
             h == ROP_HANDLER_Call_PyGeneral || h == ROP_HANDLER_CallKw_Plan ||
-            h == ROP_HANDLER_Call_BoundGeneral ||
+            h == ROP_HANDLER_Call_BoundGeneral || h == ROP_HANDLER_Call_Generic ||
             h == ROP_HANDLER_GetAttr_Property || h == ROP_HANDLER_GetItem_Getitem ||
             h == ROP_HANDLER_Add_PyMethod || h == ROP_HANDLER_Binary_PyMethod ||
             (owned_mode && depth == 0 && h == ROP_HANDLER_Call_Init)) {
@@ -2274,14 +2356,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 continue;
             }
             plan->eff_handler[cw] = (uint16_t)h;
-            uint32_t next_w = cw + len;
-            if (next_w < exec->nwords) {
-                if (!plan->is_head[next_w]) return 0;
-                if (!plan->reach[next_w]) {
-                    plan->reach[next_w] = 1;
-                    q[qt++] = next_w;
-                }
-            }
+            if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
             continue;
         }
         if (owned_mode && is_truth_plain_handler(h)) {
@@ -2340,14 +2415,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 plan->is_builtin_call[cw] = (uint8_t)bkind;
                 plan->eff_handler[cw] = (uint16_t)h;
                 plan->has_branches = 1;
-                uint32_t next_w = cw + len;
-                if (next_w < exec->nwords) {
-                    if (!plan->is_head[next_w]) return 0;
-                    if (!plan->reach[next_w]) {
-                        plan->reach[next_w] = 1;
-                        q[qt++] = next_w;
-                    }
-                }
+                if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
                 continue;
             }
         }
@@ -2394,6 +2462,7 @@ int
 _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
                                        uint32_t call_w, int call_handler,
                                        uint32_t fver, uint32_t type_ver,
+                                       PyFunctionObject *known_func,
                                        const _PyFbCallee *ce,
                                        const _PyBindPlan *bp,
                                        const void *fb_ptr, int depth,
@@ -2405,18 +2474,21 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
         return 0;
     }
     if (!extract_call_target(caller_words, call_w, call_handler, fver, type_ver,
-                             ce, bp, fb_ptr, depth, ancestors, plan)) {
+                             known_func, ce, bp, fb_ptr, depth, ancestors, plan)) {
         return 0;
     }
-    /* Try Mode 0 (pure / 2PC) first when eligible (zero RC overhead). */
+    /* Try Mode 0 (pure / 2PC) first when eligible (zero RC overhead).
+     * At depth >= 2, cap pure leaf callees tightly to guard L1i footprint. */
     if (!plan->use_owned &&
-        analyze_callee_cfg(plan, depth, ancestors, 0)) {
+        analyze_callee_cfg(plan, depth, ancestors, 0) &&
+        (depth < 2 || (plan->nwrites == 0 && plan->hot_words <= 32u))) {
         return 1;
     }
     /* Fall back to Mode 1 (owned virtual frame + lazy materialization).
-     * Binary/Add.PyMethod Mode-1 requires depth == 0 so NotImplemented
-     * reflection runs BinaryAfterFirst on a live caller frame. */
-    if (allow_owned && call_w <= 0xFFFFFu &&
+     * Mode-1 is capped at depth <= 1 (2-level MJMatChain); Binary/Add.PyMethod
+     * Mode-1 requires depth == 0 so NotImplemented reflection runs
+     * BinaryAfterFirst on a live caller frame. */
+    if (allow_owned && depth <= 1 && call_w <= 0xFFFFFu &&
         !(plan->call_kind == MJ_INL_BINARY && depth > 0) &&
         analyze_callee_cfg(plan, depth, ancestors, 1)) {
         return 1;
@@ -2450,7 +2522,7 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
         }
         return _PyMethodInline_AnalyzeCalleeFromParts(
             caller_words, call_w, call_handler, bfb->func_version, bfb->lhs_version,
-            NULL, NULL, bfb, depth, allow_owned, ancestors, plan);
+            bfb->method, NULL, NULL, bfb, depth, allow_owned, ancestors, plan);
     }
     if (call_handler == ROP_HANDLER_GetAttr_Property) {
         uint32_t fb_idx = IR_D(head);
@@ -2476,7 +2548,7 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
         }
         return _PyMethodInline_AnalyzeCalleeFromParts(
             caller_words, call_w, call_handler, afb->func_version, afb->type_version,
-            NULL, NULL, afb, depth, allow_owned, ancestors, plan);
+            (PyFunctionObject *)fobj, NULL, NULL, afb, depth, allow_owned, ancestors, plan);
     }
     if (call_handler == ROP_HANDLER_GetItem_Getitem) {
         uint32_t fb_idx = IR_D(head);
@@ -2506,8 +2578,8 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
         return _PyMethodInline_AnalyzeCalleeFromParts(
-            caller_words, call_w, call_handler, gv, tv,
-            NULL, NULL, NULL, depth, allow_owned, ancestors, plan);
+            caller_words, call_w, call_handler, gv, tv, gi,
+            NULL, NULL, bfb, depth, allow_owned, ancestors, plan);
     }
     uint32_t fb_idx = IR_D(head);
     if (fb_idx == IR_FB_SHARED) {
@@ -2542,7 +2614,7 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
         tv = (call_handler == ROP_HANDLER_Call_Init) ? cfb->type_version : 0;
     }
     return _PyMethodInline_AnalyzeCalleeFromParts(
-        caller_words, call_w, call_handler, fver, tv, ce, bp, NULL,
+        caller_words, call_w, call_handler, fver, tv, NULL, ce, bp, NULL,
         depth, allow_owned, ancestors, plan);
 }
 

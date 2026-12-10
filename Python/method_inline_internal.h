@@ -13,14 +13,14 @@
 #define MJ_INLINE_MAX_LOOP_WORDS   24
 #define MJ_INLINE_MAX_HOT_WORDS   160
 #define MJ_INLINE_PEA_BONUS        64
-#define MJ_INLINE_POLY_HOT_WORDS  200
+#define MJ_INLINE_POLY_HOT_WORDS  220
 #define MJ_INLINE_MAX_SLOTS        64
 #define MJ_INLINE_MAX_ARGS         12
 #define MJ_INLINE_MAX_FREEVARS      8
-#define MJ_INLINE_MAX_DEPTH         2
+#define MJ_INLINE_MAX_DEPTH         3
 #define MJ_INLINE_MAX_WRITES        4
-#define MJ_INLINE_CALLER_BUDGET   600
-#define MJ_INLINE_MAX_CALLER_BLKS 2048
+#define MJ_INLINE_CALLER_BUDGET   640
+#define MJ_INLINE_MAX_CALLER_BLKS 2560
 #define MJ_INLINE_MAX_TPL_BLOCKS  MJ_MAX_TPL_BLOCKS
 #define MJ_INLINE_REF_RECIPE      _PyJIT_REF_RECIPE_BASE
 #define MJ_INLINE_REF_VFRAME      _PyJIT_REF_VFRAME_BASE
@@ -249,9 +249,10 @@ extern int _PyMethodInline_TplBlockIsCleanRaise(const _PyTraceTpl *t,
                                                 int depth, uint32_t *out_entry);
 extern int _PyMethodInline_AnalyzeCalleeFromParts(
     const _PyIRWord *caller_words, uint32_t call_w, int call_handler,
-    uint32_t fver, uint32_t type_ver, const _PyFbCallee *ce,
-    const _PyBindPlan *bp, const void *fb_ptr, int depth, int allow_owned,
-    const _PyCodeExec *const *ancestors, MJInlinePlan *plan);
+    uint32_t fver, uint32_t type_ver, PyFunctionObject *known_func,
+    const _PyFbCallee *ce, const _PyBindPlan *bp, const void *fb_ptr,
+    int depth, int allow_owned, const _PyCodeExec *const *ancestors,
+    MJInlinePlan *plan);
 extern int _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words,
                                          uint32_t call_w, int call_handler,
                                          int depth, int allow_owned,

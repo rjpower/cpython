@@ -1754,7 +1754,7 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
         return 0;
     }
 
-    const _PyCodeExec *ancestors[MJ_INLINE_MAX_DEPTH + 1] = { m->exec, NULL, NULL };
+    const _PyCodeExec *ancestors[MJ_INLINE_MAX_DEPTH + 1] = { m->exec, NULL, NULL, NULL };
     MJInlinePlan plan;
     if (!_PyMethodInline_AnalyzeCallee(m->words, w, handler, 0, 1, ancestors, &plan)) {
         return 0;
@@ -1805,7 +1805,7 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
     const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(m->words), fh);
     if (poly == NULL) return 0;
 
-    const _PyCodeExec *ancestors[MJ_INLINE_MAX_DEPTH + 1] = { m->exec, NULL, NULL };
+    const _PyCodeExec *ancestors[MJ_INLINE_MAX_DEPTH + 1] = { m->exec, NULL, NULL, NULL };
     MJInlinePlan plans[3];
     int nplans = 0;
     int total_entries = 0;
@@ -1823,17 +1823,17 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
         if (nplans < 3) {
             _PyFbCallee ce_snap = poly->payload[i].callee;
             if (_PyMethodInline_AnalyzeCalleeFromParts(
-                    m->words, w, (int)ph, pver, tv, &ce_snap,
+                    m->words, w, (int)ph, pver, tv, NULL, &ce_snap,
                     NULL, NULL, 0, 1, ancestors, &plans[nplans])) {
                 total_hot += plans[nplans].hot_words;
                 nplans++;
             }
         }
     }
-    /* Inline 1-3 arm Call.PolyExact (or 4-arm when hot budget is tiny) within
-     * the hot-word budget. */
+    /* Inline 1-3 arm Call.PolyExact (or 4-arm when >=2 arms inline within
+     * a small hot-word budget; never inline a 1-of-4 sparse poly site). */
     if (nplans == 0 ||
-        (total_entries > 3 && !(total_entries <= 4 && total_hot <= 48)) ||
+        (total_entries > 3 && !(total_entries <= 4 && nplans >= 2 && total_hot <= 64)) ||
         total_hot > MJ_INLINE_POLY_HOT_WORDS ||
         m->inline_words_used + total_hot > MJ_INLINE_CALLER_BUDGET) {
         return 0;

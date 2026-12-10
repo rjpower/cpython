@@ -1735,6 +1735,211 @@ def merge_list_global(flag, x, y):
                 f"expected PEA on {fn.strip()}:\n{err}",
             )
 
+    def test_getitem_non_slice_fastpath_inlining_and_slice_materialization(self):
+        out, err = run_dump(
+            """
+            import sys, traceback
+
+            class Seq:
+                def __init__(self, data):
+                    self.data = list(data)
+
+                def __getitem__(self, index):
+                    if isinstance(index, slice):
+                        return Seq(self.data[index])
+                    return self.data[index]
+
+            def fetch(seq, key):
+                return seq[key]
+
+            s = Seq([10, 20, 30, 40])
+            # Warm slice branch once so feedback is non-cold on the slow arm.
+            assert fetch(s, slice(1, 3)).data == [20, 30]
+            rc_s0 = sys.getrefcount(s)
+            for i in range(3500):
+                assert fetch(s, i & 3) == (i & 3) * 10 + 10
+            # Cold slice materialization after Tier-2 compilation.
+            sl = fetch(s, slice(0, 2))
+            assert isinstance(sl, Seq) and sl.data == [10, 20]
+            # Exception inside __getitem__ preserves traceback.
+            try:
+                fetch(s, 99)
+                assert False
+            except IndexError as exc:
+                frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+                assert "fetch" in frames and "__getitem__" in frames, frames
+            # Type monkey-patch invalidates inlined guard.
+            orig = Seq.__getitem__
+            try:
+                Seq.__getitem__ = lambda self, idx: 777
+                assert fetch(s, 0) == 777
+            finally:
+                Seq.__getitem__ = orig
+            assert fetch(s, 2) == 30
+            assert sys.getrefcount(s) == rc_s0
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertTrue(
+            any("fetch " in l and "Seq.__getitem__" in l and "kind=6" in l
+                for l in err.splitlines()),
+            f"expected GetItem.Getitem (kind=6) inlining on fetch:\n{err}",
+        )
+
+    def test_property_fastpath_inlining_and_slow_arm_materialization(self):
+        out, err = run_dump(
+            """
+            import sys, traceback
+
+            class Cached:
+                def __init__(self, x):
+                    self.x = x
+                    self._cache = None
+
+                @property
+                def val(self):
+                    if self._cache is None:
+                        if self.x < 0:
+                            raise ValueError("neg")
+                        self._cache = self.x * 10 + 1
+                    return self._cache
+
+            def read_val(obj):
+                return obj.val
+
+            c1 = Cached(5)
+            # Populate cache once so slow arm was reached during warmup.
+            assert read_val(c1) == 51
+            rc0 = sys.getrefcount(c1)
+            for _ in range(3500):
+                assert read_val(c1) == 51
+            # Slow-arm materialization on fresh uncached object.
+            c2 = Cached(7)
+            assert read_val(c2) == 71 and c2._cache == 71
+            # Exception inside slow arm preserves traceback.
+            c_bad = Cached(-1)
+            try:
+                read_val(c_bad)
+                assert False
+            except ValueError as exc:
+                frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+                assert "read_val" in frames and "val" in frames, frames
+            assert sys.getrefcount(c1) == rc0
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertTrue(
+            any("read_val " in l and "Cached.val" in l and "kind=5" in l
+                for l in err.splitlines()),
+            f"expected GetAttr.Property (kind=5) inlining on read_val:\n{err}",
+        )
+
+    def test_callee_with_cellvar_start_w_inlining(self):
+        # Regression test: callees with co_ncellvars > 0 have CellMake.Wrap at
+        # words[1] before Resume.Poll; inlining must start at words[1] rather
+        # than jumping to Start.Frame's static target (which skips CellMake.Wrap).
+        out, err = run_dump(
+            """
+            import sys
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            def with_cell(x, make_closure):
+                if make_closure:
+                    return (lambda: x.v + 100)()
+                return x.v + 1
+
+            def caller(b, flag):
+                return with_cell(b, flag)
+
+            b = Box(42)
+            rc0 = sys.getrefcount(b)
+            for _ in range(3500):
+                assert caller(b, False) == 43
+            assert caller(b, True) == 142
+            assert caller(b, False) == 43
+            assert sys.getrefcount(b) == rc0
+            print("OK")
+            """,
+            dump="inline",
+        )
+        self.assertEqual(out, "OK")
+        self.assertIn("with_cell", err)
+
+    def test_pea_1tuple_nested_alloc_and_local_inst_across_alloc_init(self):
+        out, err = run_dump(
+            """
+            import sys
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            class Pt:
+                def __init__(self, x, y):
+                    self.x = x
+                    self.y = y
+
+            def sink_one_tuple(a):
+                t = (a,)
+                return t[0].v + 1
+
+            def sink_two_tuples_nested(a, b, c):
+                t1 = (a, b)
+                t2 = (b, c)
+                return t1[0].v + t1[1].v + t2[0].v + t2[1].v
+
+            def sink_local_pt_across_alloc(x, y):
+                p = Pt(x, y)
+                q = Pt(p.x + 1, p.y + 2)
+                return q
+
+            ba, bb, bc = Box(3), Box(5), Box(7)
+            rc_a0 = sys.getrefcount(ba)
+            rc_b0 = sys.getrefcount(bb)
+            rc_c0 = sys.getrefcount(bc)
+            for i in range(3500):
+                assert sink_one_tuple(ba) == 4
+                assert sink_two_tuples_nested(ba, bb, bc) == 20
+                r = sink_local_pt_across_alloc(i, i + 10)
+                assert r.x == i + 1 and r.y == i + 12
+            # Trigger cold exit (type guard miss) on sink_one_tuple / sink_two_tuples_nested
+            class Other:
+                def __init__(self, v):
+                    self.v = v
+            ob = Other(99)
+            assert sink_one_tuple(ob) == 100
+            assert sink_two_tuples_nested(ob, bb, bc) == 116
+            assert sys.getrefcount(ba) == rc_a0
+            assert sys.getrefcount(bb) == rc_b0
+            assert sys.getrefcount(bc) == rc_c0
+            print("OK")
+            """,
+            dump="summary",
+        )
+        self.assertEqual(out, "OK")
+        self.assertTrue(
+            any("sink_one_tuple " in l and "pea_tuples=1" in l
+                for l in err.splitlines()),
+            f"expected 1-tuple PEA on sink_one_tuple:\n{err}",
+        )
+        self.assertTrue(
+            any("sink_two_tuples_nested " in l and "pea_tuples=2" in l
+                for l in err.splitlines()),
+            f"expected 2-tuple nested PEA on sink_two_tuples_nested:\n{err}",
+        )
+        self.assertTrue(
+            any("sink_local_pt_across_alloc " in l and "pea_tuples=1" in l
+                for l in err.splitlines()),
+            f"expected local shaped-instance PEA across alloc_init:\n{err}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

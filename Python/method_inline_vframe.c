@@ -2406,6 +2406,37 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     if (plan->is_builtin_call[cw]) {
         return inl_expand_builtin_word(ic, be, cw);
     }
+    if (eff_h == ROP_HANDLER_Resume_Warm || eff_h == ROP_HANDLER_Resume_Poll) {
+        if (cw != plan->start_w || (plan->has_loop && plan->loop_hdr_w == cw)) {
+            int32_t bail = owned
+                ? _PyMethodInline_GetMatResume(ic, cw, 0) : ic->fallback_bid;
+            if (bail < 0) {
+                return -2;
+            }
+            _PyJitRef tstate = _PyMethodJit_BeThread(be);
+            _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+                be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+            _PyJitRef fn = _PyMethodInline_GetCalleeFunc(ic, be);
+            _PyJitRef ccode = _PyMethodJit_BeLoadFieldCached(
+                be, fn, _PyJIT_FIELD_Function_code, _PyJIT_REP_PTR, -1);
+            _PyJitRef cver = _PyMethodJit_BeLoadAtOff(
+                be, ccode,
+                (int64_t)offsetof(PyCodeObject, _co_instrumentation_version),
+                _PyJIT_REP_I64);
+            _PyJitRef mon_ok = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, brk, cver);
+            if (_PyMethodJit_BeEmitGuard(be, mon_ok, bail) < 0) {
+                return -2;
+            }
+        }
+        uint32_t nw = cw + plan->wlen[cw];
+        if (plan->leader[nw]) {
+            inl_block(be)->term = MJ_TERM_JUMP;
+            inl_block(be)->succ[0] = ic->word_bid[nw];
+            return -1;
+        }
+        return (int32_t)nw;
+    }
     if (eff_h == ROP_HANDLER_Jump_Direct) {
         int tgt = _PyIR_StaticTarget(plan->exec->words, cw);
         inl_block(be)->term = MJ_TERM_JUMP;

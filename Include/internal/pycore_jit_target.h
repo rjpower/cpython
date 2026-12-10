@@ -21,9 +21,11 @@ extern "C" {
      labels, fixups and unwind rows, the frame's layout, the lowering loop,
      the call sequence, exit sites and their metadata, placement;
    - Python/trace_alloc.c: liveness, the linear scan, parallel moves;
-   - Python/trace_x64.c: the target, x86-64: the register file, the ABI
-     tables, the encoder, instruction selection, the prologue, exit stubs,
-     the exit handler and patching.
+   - Python/jit/backends/x86_64/: the x86-64 target backend (jit_x64_asm.h,
+     jit_x64_masm.{h,c}, jit_x64_unwind.c, trace_x64.c, trace_x64_lower.c,
+     method_x64.c): the register file, the ABI tables, the encoder,
+     instruction selection, the prologue, exit stubs, the exit handler,
+     unwind descriptor and patching.
    One target is compiled per build, so the interface is plain functions and
    tables. */
 
@@ -467,7 +469,7 @@ extern void _PyTraceAlloc_Enter(_PyJitCodegen *c, uint32_t k);
  * is stored to its slot */
 extern void _PyJitCodegen_Define(_PyJitCodegen *c, _PyJitRef k);
 
-/* ---- The target (Python/trace_x64.c) ----------------------------------- */
+/* ---- The target (Python/jit/backends/x86_64/) -------------------------- */
 
 extern const _PyTraceRegFile _PyTraceTarget_Regs[_PyTRACE_NCLASSES];
 

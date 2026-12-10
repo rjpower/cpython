@@ -1,13 +1,14 @@
 /* Thin x86-64 code generation adapter for the flat-CFG SSA method JIT
- * (Python/method_x64.c).
+ * (Python/jit/backends/x86_64/method_x64.c).
  *
  * Implements the Method-specific _PyMethodTarget_* hooks declared in
  * Python/method_jit_internal.h: entry/body gates, direct compiled dispatch,
  * OSR backedge gates & trampolines, deferred cold-close trampolines,
  * exit trampolines, and external entry stubs.  Shared x64 prologue/epilogue,
  * CFI, caller-saved spill/restore, and runtime patching live in
- * Python/jit_x64_masm.c; typed encoding lives in Python/jit_x64_asm.h;
- * generic CFG & CASES terminator lowering live in Python/method_codegen.c. */
+ * Python/jit/backends/x86_64/jit_x64_masm.c; typed encoding lives in
+ * Python/jit/backends/x86_64/jit_x64_asm.h; generic CFG & CASES terminator
+ * lowering live in Python/method_codegen.c. */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK, _PyEvalActivation
@@ -609,18 +610,17 @@ mj_record_call_patch(_PyJitCodegen *c, MJTrampolines *tramps,
 #define MJ_DRAIN_STUB_DELIVER    (-2)
 
 static void
-mj_fast_deliver_and_close(PyThreadState *tstate, _PyInterpreterFrame *frame,
+mj_fast_deliver_and_close(_PyInterpreterFrame *frame,
                           uint16_t dst_slot, PyValue val)
 {
-    (void)tstate;
     PyValue old = frame->slots[dst_slot];
     frame->slots[dst_slot] = val;
     PyValue_XCLOSE(old);
 }
 
 static const _PyTraceCSig FAST_DELIVER_SIG = {
-    4, 0, {{0}},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}
+    3, 0, {{0}},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}
 };
 
 static int
@@ -2659,8 +2659,7 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const MJMethod *m,
             if (deliver_lbl < 0) {
                 return;
             }
-            assert(st->ret_w <= 0xFFFFu);
-            uint32_t packed = st->ret_w | ((uint32_t)st->dst_slot << 16);
+            uint64_t packed = (uint64_t)st->ret_w | ((uint64_t)st->dst_slot << 32);
             x64_mov_imm(&c->a, R10, (int64_t)packed);
             x64_call_rel32_label(&c->a, deliver_lbl);
             assert(m->blocks[st->ret1_bid].term == MJ_TERM_JUMP &&
@@ -2706,9 +2705,9 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const MJMethod *m,
             x64_jmp(&c->a, tramps->tramp_fast_ret_bail);
         }
         else if (ds->back_lbl == MJ_DRAIN_STUB_DELIVER) {
-            /* Intra-unit call: R10 = ret_w | (dst_slot << 16), R8 = retval.
-             * Deliver retval into slots[dst_slot], close old, then tail-jump
-             * to tramp_fast_drain with R10 = ret_w. */
+            /* Intra-unit call: R10 = ret_w | ((uint64_t)dst_slot << 32),
+             * R8 = retval.  Deliver retval into slots[dst_slot], close old,
+             * then tail-jump to tramp_fast_drain with R10 = ret_w. */
             uint32_t cfa_on_call = above + c->frame_size + 8;
             uint32_t rem = cfa_on_call & 15u;
             uint32_t sub = (uint32_t)_Py_SIZE_ROUND_UP(rem + 16u, 16) - rem;
@@ -2718,12 +2717,10 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const MJMethod *m,
                 x64_sub_imm(&c->a, RSP, (int32_t)sub);
                 x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
             }
-            x64_mov_rr(&c->a, RAX, R10);
-            x64_and_imm32(&c->a, RAX, 0xFFFF);
+            x64_mov_rr32(&c->a, RAX, R10);
             x64_store(&c->a, RAX, RSP, NO_INDEX, 1, 0, 8);
-            x64_shr_imm(&c->a, R10, 16);
-            _PyTraceCallArg dargs[4] = {
-                value_arg(gpr_loc(MJ_PIN_TSTATE)),
+            x64_shr_imm(&c->a, R10, 32);
+            _PyTraceCallArg dargs[3] = {
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
                 value_arg(gpr_loc(R10)),
                 value_arg(gpr_loc(R8)),

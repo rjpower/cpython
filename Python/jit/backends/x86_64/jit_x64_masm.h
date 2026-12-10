@@ -1,5 +1,5 @@
 /* Layer C: Shared x86-64 MacroAssembler & runtime patching interface
- * (Python/jit_x64_masm.c).
+ * (Python/jit/backends/x86_64/jit_x64_masm.c).
  *
  * Owns single-sourced x64 architectural constants, callee-saved register
  * queries, unified prologue/epilogue/stack-probe+CFI emission, unified

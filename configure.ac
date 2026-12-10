@@ -8058,7 +8058,10 @@ SRCDIRS="\
   Parser/lexer \
   Programs \
   Python \
-  Python/frozen_modules"
+  Python/frozen_modules \
+  Python/jit \
+  Python/jit/backends \
+  Python/jit/backends/x86_64"
 AC_MSG_CHECKING([for build directories])
 for dir in $SRCDIRS; do
     if test ! -d $dir; then

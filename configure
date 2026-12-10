@@ -35038,7 +35038,10 @@ SRCDIRS="\
   Parser/lexer \
   Programs \
   Python \
-  Python/frozen_modules"
+  Python/frozen_modules \
+  Python/jit \
+  Python/jit/backends \
+  Python/jit/backends/x86_64"
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for build directories" >&5
 printf %s "checking for build directories... " >&6; }
 for dir in $SRCDIRS; do

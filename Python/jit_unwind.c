@@ -94,6 +94,37 @@ close_entry(_PyJitUnwind *u, uint8_t *length)
     memcpy(length, &size, sizeof(size));
 }
 
+/* Emit a CIE using the active backend's _PyJitUnwind_Target descriptor and
+ * the given FDE pointer encoding. */
+static void
+write_cie(_PyJitUnwind *u, uint8_t fde_ptr_enc)
+{
+    const _PyJitUnwindTarget *t = &_PyJitUnwind_Target;
+    uint8_t *cie = u->p;
+    put_u32(u, 0);                          // length, set below
+    put_u32(u, 0);                          // CIE id
+    put_u8(u, 1);                           // version
+    put_u8(u, 'z');                         // augmentation "zR": data follows
+    put_u8(u, 'R');                         // and holds the FDE pointer encoding
+    put_u8(u, 0);
+    put_uleb128(u, t->code_align_factor);   // code alignment factor
+    put_sleb128(u, -(int32_t)sizeof(uintptr_t));    // data alignment factor
+    put_u8(u, t->ra_reg);                   // return address column
+    put_uleb128(u, 1);                      // augmentation data length
+    put_u8(u, fde_ptr_enc);
+    /* The rules at a function's first instruction */
+    put_u8(u, DWRF_CFA_def_cfa);
+    put_uleb128(u, t->sp_reg);
+    put_uleb128(u, t->initial_cfa_offset);
+    if (t->ra_saved_offset_words != 0) {
+        assert(t->ra_reg < 0x40);
+        put_u8(u, (uint8_t)(DWRF_CFA_offset | t->ra_reg));
+        put_uleb128(u, t->ra_saved_offset_words);
+    }
+    pad(u);
+    close_entry(u, cie);
+}
+
 void
 _PyJitUnwind_Begin(_PyJitUnwind *u, uint8_t *buffer, size_t buffer_size,
                    size_t code_size)
@@ -103,35 +134,7 @@ _PyJitUnwind_Begin(_PyJitUnwind *u, uint8_t *buffer, size_t buffer_size,
     u->fde = NULL;
     u->overflow = 0;
 
-    /* The CIE */
-    uint8_t *cie = u->p;
-    put_u32(u, 0);                          // length, set below
-    put_u32(u, 0);                          // CIE id
-    put_u8(u, 1);                           // version
-    put_u8(u, 'z');                         // augmentation "zR": data follows
-    put_u8(u, 'R');                         // and holds the FDE pointer encoding
-    put_u8(u, 0);
-#ifdef __x86_64__
-    put_uleb128(u, 1);                      // code alignment factor
-#else
-    put_uleb128(u, 4);                      // one instruction
-#endif
-    put_sleb128(u, -(int32_t)sizeof(uintptr_t));    // data alignment factor
-    put_u8(u, DWRF_REG_RA);                 // return address column
-    put_uleb128(u, 1);                      // augmentation data length
-    put_u8(u, DWRF_EH_PE_pcrel | DWRF_EH_PE_sdata4);
-    /* The rules at a function's first instruction */
-    put_u8(u, DWRF_CFA_def_cfa);
-    put_uleb128(u, DWRF_REG_SP);
-#ifdef __x86_64__
-    put_uleb128(u, sizeof(uintptr_t));      // CFA = rsp + 8, over the return address
-    put_u8(u, DWRF_CFA_offset | DWRF_REG_RA);
-    put_uleb128(u, 1);                      // at CFA - 8
-#else
-    put_uleb128(u, 0);                      // the return address is in the link register
-#endif
-    pad(u);
-    close_entry(u, cie);
+    write_cie(u, DWRF_EH_PE_pcrel | DWRF_EH_PE_sdata4);
 
     /* The FDE */
     u->fde = u->p;
@@ -216,13 +219,11 @@ _PyJitUnwind_RestoreState(_PyJitUnwind *u)
     put_u8(u, 0x0b);                        // DW_CFA_restore_state
 }
 
-#if defined(__aarch64__)
 void
 _PyJitUnwind_NegateRaState(_PyJitUnwind *u)
 {
     put_u8(u, DWRF_CFA_AARCH64_negate_ra_state);
 }
-#endif
 
 size_t
 _PyJitUnwind_End(_PyJitUnwind *u)
@@ -263,35 +264,8 @@ unwind_begin_abs(_PyJitUnwind *u, uint8_t *buffer, size_t buffer_size,
     u->fde = NULL;
     u->overflow = 0;
 
-    /* The CIE */
     uint8_t *cie = u->p;
-    put_u32(u, 0);                          // length, set below
-    put_u32(u, 0);                          // CIE id
-    put_u8(u, 1);                           // version
-    put_u8(u, 'z');                         // augmentation "zR": data follows
-    put_u8(u, 'R');                         // and holds the FDE pointer encoding
-    put_u8(u, 0);
-#ifdef __x86_64__
-    put_uleb128(u, 1);                      // code alignment factor
-#else
-    put_uleb128(u, 4);                      // one instruction
-#endif
-    put_sleb128(u, -(int32_t)sizeof(uintptr_t));    // data alignment factor
-    put_u8(u, DWRF_REG_RA);                 // return address column
-    put_uleb128(u, 1);                      // augmentation data length
-    put_u8(u, DWRF_EH_PE_absptr);           // absolute pointer encoding (8B)
-    /* The rules at a function's first instruction */
-    put_u8(u, DWRF_CFA_def_cfa);
-    put_uleb128(u, DWRF_REG_SP);
-#ifdef __x86_64__
-    put_uleb128(u, sizeof(uintptr_t));      // CFA = rsp + 8, over the return address
-    put_u8(u, DWRF_CFA_offset | DWRF_REG_RA);
-    put_uleb128(u, 1);                      // at CFA - 8
-#else
-    put_uleb128(u, 0);                      // the return address is in the link register
-#endif
-    pad(u);
-    close_entry(u, cie);
+    write_cie(u, DWRF_EH_PE_absptr);
 
     /* The FDE */
     u->fde = u->p;
@@ -318,7 +292,9 @@ write_section_frame(const _PyJitAsm *a, int is_cold,
             continue;
         }
         assert(row->at >= at);
-        _PyJitUnwind_Advance(&u, row->at - at);
+        uint32_t delta = row->at - at;
+        assert(delta % _PyJitUnwind_Target.code_align_factor == 0);
+        _PyJitUnwind_Advance(&u, delta / _PyJitUnwind_Target.code_align_factor);
         at = row->at;
         switch (row->op) {
             case _PyJIT_CFI_OFFSET_CFA:
@@ -533,13 +509,7 @@ gdb_register(const _PyJitCode *hot_code, const _PyJitCode *cold_code,
     ehdr->e_ident[EI_VERSION] = EV_CURRENT;
     ehdr->e_ident[EI_OSABI] = ELFOSABI_NONE;
     ehdr->e_type = ET_DYN;
-#if defined(__x86_64__)
-    ehdr->e_machine = EM_X86_64;
-#elif defined(__aarch64__)
-    ehdr->e_machine = EM_AARCH64;
-#else
-#  error "Unsupported target architecture for ELF unwind image"
-#endif
+    ehdr->e_machine = _PyJitUnwind_Target.elf_machine;
     ehdr->e_version = EV_CURRENT;
     ehdr->e_shoff = sh_off;
     ehdr->e_ehsize = sizeof(Elf64_Ehdr);

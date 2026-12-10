@@ -1,5 +1,5 @@
 /* Layer C: Shared x86-64 MacroAssembler & runtime patching hooks
- * (Python/jit_x64_masm.h, Include/internal/pycore_jit_asm.h,
+ * (Python/jit/backends/x86_64/jit_x64_masm.h, Include/internal/pycore_jit_asm.h,
  * Include/internal/pycore_jit_target.h).
  *
  * Tier-agnostic x86-64 code generation primitives (prologue, epilogue,

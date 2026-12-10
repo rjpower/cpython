@@ -4,9 +4,10 @@
  * and call tests, trace prologue, exit stubs/handler, and direct fast-link
  * trampolines.
  *
- * Pure instruction encoding lives in Python/jit_x64_asm.h; shared x64
- * MacroAssembler & runtime patching live in Python/jit_x64_masm.c; MACHINE
- * op instruction selection lives in Python/trace_x64_lower.c.
+ * Pure instruction encoding lives in Python/jit/backends/x86_64/jit_x64_asm.h;
+ * shared x64 MacroAssembler & runtime patching live in
+ * Python/jit/backends/x86_64/jit_x64_masm.c; MACHINE op instruction selection
+ * lives in Python/jit/backends/x86_64/trace_x64_lower.c.
  *
  * Registers.  Values that are doubles live in xmm0-13, every other value in
  * rax, rcx, rdx, rsi, rdi, r8, r9, rbx and r12-r15.  r10, r11, xmm14 and

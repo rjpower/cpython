@@ -37,13 +37,25 @@ enum {
     DWRF_CFA_offset_extended_sf = 0x11,
     DWRF_CFA_advance_loc = 0x40,        // | delta, for deltas below 64
     DWRF_CFA_offset = 0x80,             // | register, then the offset
-#if defined(__aarch64__)
     DWRF_CFA_AARCH64_negate_ra_state = 0x2d,
-#endif
     DWRF_CFA_restore = 0xc0             // | register
 };
 
-/* DWARF register numbers, which the ABI fixes */
+/* Target-specific DWARF/ELF unwind properties supplied by the active JIT
+   backend (Python/jit/backends/<arch>/jit_*_unwind.c). */
+typedef struct {
+    uint8_t code_align_factor;      // CIE code alignment factor (1 on x86-64, 4 on AArch64)
+    uint8_t sp_reg;                 // DWARF stack pointer register column
+    uint8_t ra_reg;                 // DWARF return address register column
+    uint8_t initial_cfa_offset;     // Initial CFA = sp + offset at function entry
+    uint8_t ra_saved_offset_words;  // If non-zero, RA saved at CFA - words * ptr_size
+    uint16_t elf_machine;           // ELF e_machine for gdb JIT symfile
+} _PyJitUnwindTarget;
+
+extern const _PyJitUnwindTarget _PyJitUnwind_Target;
+
+/* DWARF register numbers, which the ABI fixes (used by perf_jit_trampoline.c
+   and the target backend). */
 enum {
 #ifdef __x86_64__
     DWRF_REG_AX, DWRF_REG_DX, DWRF_REG_CX, DWRF_REG_BX,
@@ -97,9 +109,7 @@ extern void _PyJitUnwind_Offset(_PyJitUnwind *u, unsigned reg, uint32_t words);
 extern void _PyJitUnwind_Restore(_PyJitUnwind *u, unsigned reg);
 extern void _PyJitUnwind_RememberState(_PyJitUnwind *u);
 extern void _PyJitUnwind_RestoreState(_PyJitUnwind *u);
-#if defined(__aarch64__)
 extern void _PyJitUnwind_NegateRaState(_PyJitUnwind *u);
-#endif
 
 /* Finish the FDE; returns the size of the frame. */
 extern size_t _PyJitUnwind_End(_PyJitUnwind *u);

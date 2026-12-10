@@ -223,13 +223,15 @@ ENCODING_FILES = (
     "Include/internal/pycore_value.h",
     "Include/internal/pycore_value_api.h",
     "Python/pyvalue.c",
-    # The JIT, which emits tag tests (Python/jit_*.c, Python/jit_x86.h).
+    # The JIT, which emits tag tests (Python/jit_*.c, Python/jit/backends/).
     "Python/jit_",
+    "Python/jit/backends/x86_64/jit_x64_asm.h",
+    "Python/jit/backends/x86_64/jit_x64_masm.c",
     # The tracing JIT's emitter, which emits them as well, and its exits,
     # which box values into homes; and the out-of-line copies of the rows it
     # calls, which return words as integers.
-    "Python/trace_x64.c",
-    "Python/trace_x64_",
+    "Python/jit/backends/x86_64/trace_x64.c",
+    "Python/jit/backends/x86_64/trace_x64_lower.c",
     "Python/trace_exit.c",
     "Python/generated_trace_ops.c.h",
     # The out-of-process readers, which get the layout through

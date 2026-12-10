@@ -2,9 +2,10 @@
  * (Include/internal/pycore_jit_target.h; pyjit/design/jit.md 6.10):
  * the family lowerings referenced by Python/generated_trace_x64.c.h and
  * the cold close helper.  The register file, ABI tables, moves, trace
- * prologue, exits and fast-link live in Python/trace_x64.c; shared x64
- * MacroAssembler & patching live in Python/jit_x64_masm.c; the pure typed
- * encoder lives in Python/jit_x64_asm.h. */
+ * prologue, exits and fast-link live in Python/jit/backends/x86_64/trace_x64.c;
+ * shared x64 MacroAssembler & patching live in
+ * Python/jit/backends/x86_64/jit_x64_masm.c; the pure typed encoder lives in
+ * Python/jit/backends/x86_64/jit_x64_asm.h. */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK

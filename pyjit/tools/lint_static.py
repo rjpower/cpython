@@ -42,6 +42,7 @@ ALL_RULES = (
 )
 
 GENERIC_COMPILER_GLOBS = (
+    # Legacy flat layout
     "Python/method_jit.c",
     "Python/method_plan.c",
     "Python/method_ebb.c",
@@ -66,6 +67,22 @@ GENERIC_COMPILER_GLOBS = (
     "Python/trace_loop.c",
     "Python/trace_state.c",
     "Python/trace_verify.c",
+    # Structured JIT pass layout
+    "Python/jit/passes/method/*.c",
+    "Python/jit/passes/trace/*.c",
+)
+
+_LEGACY_BACKEND_FILES = frozenset(
+    {
+        "Python/jit_x64_asm.h",
+        "Python/jit_x64_masm.h",
+        "Python/jit_x64_masm.c",
+        "Python/method_x64.c",
+        "Python/trace_x64.c",
+        "Python/trace_x64_lower.c",
+        "Python/trace_x64_internal.h",
+        "Python/jit_unwind.c",
+    }
 )
 
 EXCLUDED_PYTHON_C = frozenset({"Python/traceback.c", "Python/tracemalloc.c"})
@@ -123,7 +140,7 @@ def strip_c_comments_and_strings(text: str, keep_strings: bool = False) -> str:
 def expand_globs(repo: Path, patterns: tuple[str, ...]) -> list[str]:
     found: set[str] = set()
     for pat in patterns:
-        for abs_p in glob.glob(str(repo / pat)):
+        for abs_p in glob.glob(str(repo / pat), recursive=True):
             p = Path(abs_p)
             if p.is_file():
                 rel = p.relative_to(repo).as_posix()
@@ -142,6 +159,7 @@ class FileCache:
         self._noqa: dict[str, dict[int, set[str]]] = {}
         self._code: dict[str, str] = {}
         self._code_lines: dict[str, list[str]] = {}
+        self._code_keep_strings_lines: dict[str, list[str]] = {}
 
     def raw(self, rel: str) -> str:
         if rel not in self._raw:
@@ -171,6 +189,12 @@ class FileCache:
         self.code(rel)
         return self._code_lines[rel]
 
+    def code_keep_strings_lines(self, rel: str) -> list[str]:
+        if rel not in self._code_keep_strings_lines:
+            stripped = strip_c_comments_and_strings(self.raw(rel), keep_strings=True)
+            self._code_keep_strings_lines[rel] = stripped.splitlines()
+        return self._code_keep_strings_lines[rel]
+
 
 # ---------------------------------------------------------------------------
 # Check 1: pj-raw-x64-outside-asm
@@ -180,9 +204,20 @@ _ASM_ALLOWED = frozenset(
     {
         "Python/jit_x64_asm.h",
         "Python/jit_asm.c",
+        "Python/jit/jit_asm.c",
         "Include/internal/pycore_jit_asm.h",
     }
 )
+
+
+def _is_asm_allowed(rel: str) -> bool:
+    if rel in _ASM_ALLOWED:
+        return True
+    if rel.startswith("Python/jit/backends/"):
+        name = Path(rel).name
+        if name.endswith("_asm.h") or name == "asm.h":
+            return True
+    return False
 
 
 def is_generated_file(rel: str, cache: FileCache) -> bool:
@@ -199,6 +234,8 @@ def check_raw_x64_outside_asm(repo: Path, cache: FileCache) -> list[Finding]:
         (
             "Python/*.c",
             "Python/*.h",
+            "Python/jit/**/*.c",
+            "Python/jit/**/*.h",
             "Include/internal/pycore_jit*.h",
             "Include/internal/pycore_method_jit*.h",
             "Include/internal/pycore_trace*.h",
@@ -206,7 +243,7 @@ def check_raw_x64_outside_asm(repo: Path, cache: FileCache) -> list[Finding]:
     )
     findings: list[Finding] = []
     for rel in files:
-        if rel in _ASM_ALLOWED or is_generated_file(rel, cache):
+        if _is_asm_allowed(rel) or is_generated_file(rel, cache):
             continue
         noqa = cache.noqa(rel)
         for lineno, line in enumerate(cache.code_lines(rel), 1):
@@ -217,7 +254,7 @@ def check_raw_x64_outside_asm(repo: Path, cache: FileCache) -> list[Finding]:
                         line=lineno,
                         rule=rule,
                         confidence=0.98,
-                        message="_PyJitAsm_Byte() call outside Python/jit_x64_asm.h or Python/jit_asm.c",
+                        message="_PyJitAsm_Byte() call outside backend asm header or jit_asm.c",
                     )
                 )
     return findings
@@ -236,6 +273,10 @@ def check_consumer_policy_in_shared(repo: Path, cache: FileCache) -> list[Findin
         (
             "Python/trace_*.c",
             "Python/jit_*.c",
+            "Python/jit/passes/trace/*.c",
+            "Python/jit/jit_*.c",
+            "Python/jit/backends/*/trace_*.c",
+            "Python/jit/backends/*/jit_*.c",
             "Include/internal/pycore_jit_target.h",
         ),
     )
@@ -263,6 +304,9 @@ def check_consumer_policy_in_shared(repo: Path, cache: FileCache) -> list[Findin
 _TARGET_LEAK_RE = re.compile(
     r"(?:\b(?:RAX|RBX|RCX|RDX|RSI|RDI|RSP|RBP|R8|R9|R10|R11|R12|R13|R14|R15|__x86_64__)\b|\bx64_\w*)"
 )
+_BACKEND_INCLUDE_RE = re.compile(
+    r'^\s*#\s*include\s*[<"]((?:[^>"]*/)?jit_x64_[^>"]*\.h|[^>"]*\bbackends/[^>"]*)[>"]'
+)
 
 
 def check_target_leak(repo: Path, cache: FileCache) -> list[Finding]:
@@ -281,6 +325,44 @@ def check_target_leak(repo: Path, cache: FileCache) -> list[Finding]:
                         rule=rule,
                         confidence=0.95,
                         message=f"target-specific token `{m.group(0)}` in generic compiler module",
+                    )
+                )
+
+    # Mechanical include boundary: no file outside Python/jit/backends/ may
+    # include any header from backends/ or jit_x64_*.h (legacy flat backend
+    # files are exempted only when Python/jit/backends/ does not yet exist).
+    has_backends_dir = (repo / "Python/jit/backends").is_dir()
+    inc_files = expand_globs(
+        repo,
+        (
+            "Python/*.c",
+            "Python/*.h",
+            "Python/jit/**/*.c",
+            "Python/jit/**/*.h",
+            "Include/internal/*.h",
+        ),
+    )
+    for rel in inc_files:
+        if rel.startswith("Python/jit/backends/"):
+            continue
+        if not has_backends_dir and rel in _LEGACY_BACKEND_FILES:
+            continue
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_keep_strings_lines(rel), 1):
+            m = _BACKEND_INCLUDE_RE.match(line)
+            if m and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            f"backend header `{m.group(1)}` included outside "
+                            f"Python/jit/backends/"
+                        ),
                     )
                 )
     return findings
@@ -307,10 +389,18 @@ def check_missing_fast_path_debug_parity(repo: Path, cache: FileCache) -> list[F
             "Python/trace_*.c",
             "Python/jit_*.c",
             "Python/jit.c",
+            "Python/jit/**/*.c",
         ),
     )
     findings: list[Finding] = []
     for rel in files:
+        # Debug/assert-only IR verifiers have no production fast path to bypass.
+        if rel in (
+            "Python/trace_verify.c",
+            "Python/jit/passes/trace/verify.c",
+            "Python/jit/passes/method/verify.c",
+        ):
+            continue
         noqa = cache.noqa(rel)
         lines = cache.code_lines(rel)
         # Stack of (is_debug_if_branch, start_line)
@@ -363,10 +453,14 @@ def _pipeline_role(rel: str) -> str:
     """Group files by compiler pipeline role so distinct phases (e.g., lower vs verify)
     don't false-positive on each other while sibling tiers/passes still flag."""
     name = Path(rel).name
-    if name in ("trace_x64_lower.c", "trace_x64.c", "method_x64.c"):
+    if name in ("trace_x64_lower.c", "trace_x64.c", "method_x64.c") or (
+        rel.startswith("Python/jit/backends/") and name.endswith(".c")
+    ):
         return "lower"
-    if name in ("trace_verify.c", "trace_ir.c", "trace_eval.c"):
-        return name
+    if name in ("trace_verify.c", "trace_ir.c", "trace_eval.c") or (
+        rel.startswith("Python/jit/passes/") and name == "verify.c"
+    ):
+        return rel if rel.startswith("Python/jit/passes/") else name
     if name in ("method_expand.c", "method_inline.c", "method_inline_plan.c",
                 "method_inline_vframe.c", "method_inline_call.c", "method_plan.c",
                 "method_tpl_analyze.c", "method_special.c",
@@ -376,7 +470,11 @@ def _pipeline_role(rel: str) -> str:
         return "expand_plan"
     if name in ("method_ebb.c", "method_opt.c", "method_pea.c", "method_regalloc.c",
                 "trace_fold.c", "trace_facts.c", "trace_rc.c", "trace_sink.c",
-                "trace_mem.c", "method_codegen.c"):
+                "trace_mem.c", "method_codegen.c") or (
+        rel.startswith("Python/jit/passes/method/") and name.endswith(".c")
+    ) or (
+        rel.startswith("Python/jit/passes/trace/") and name.endswith(".c")
+    ):
         return "opt_ebb"
     return "other"
 
@@ -420,6 +518,8 @@ def check_shotgun_op_enum(repo: Path, cache: FileCache) -> list[Finding]:
             "Python/method_*.c",
             "Python/trace_*.c",
             "Python/jit*.c",
+            "Python/jit/**/*.c",
+            "Python/jit/**/*.h",
             "Python/specialize*.c",
             "Include/internal/pycore_jit*.h",
             "Include/internal/pycore_method_jit*.h",
@@ -666,6 +766,7 @@ def check_overloaded_function(repo: Path, cache: FileCache) -> list[Finding]:
             "Python/method_*.c",
             "Python/trace_*.c",
             "Python/jit*.c",
+            "Python/jit/**/*.c",
             "Python/specialize*.c",
         ),
     )
@@ -767,6 +868,8 @@ def check_rop_init_drift(repo: Path, cache: FileCache) -> list[Finding]:
             "Python/method_*.c",
             "Python/trace_*.c",
             "Python/jit*.c",
+            "Python/jit/**/*.c",
+            "Python/jit/**/*.h",
             "Python/specialize*.c",
             "Include/internal/pycore_jit*.h",
             "Include/internal/pycore_method_jit*.h",

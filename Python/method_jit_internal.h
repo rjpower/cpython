@@ -2,7 +2,7 @@
  * method JIT (Python/method_jit.c, Python/method_plan.c, Python/method_ebb.c,
  * Python/method_special.c, Python/method_tpl_analyze.c, Python/method_expand.c,
  * Python/method_inline_plan.c, Python/method_inline_vframe.c,
- * Python/method_inline_call.c, Python/method_opt.c, Python/method_pea.c,
+ * Python/method_inline_call.c, Python/jit/passes/method/{dom,licm,rc,opt,pea,verify}.c,
  * Python/method_codegen.c, Python/method_x64.c). */
 
 #ifndef Py_METHOD_JIT_INTERNAL_H
@@ -766,10 +766,23 @@ _PyMethodJit_WordNeedsExternalEntry(const MJMethod *m, uint32_t w,
         fam == IR_FAMILY_Send;
     return needs;
 }
-#ifndef NDEBUG
-extern void _PyMethodJit_Verify(const MJMethod *m);
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+extern void _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage);
+static inline void
+_PyMethodJit_Verify(const MJMethod *m)
+{
+    _PyMethodJit_VerifyIR(m, "verify");
+}
 #else
-static inline void _PyMethodJit_Verify(const MJMethod *Py_UNUSED(m)) {}
+static inline void
+_PyMethodJit_VerifyIR(const MJMethod *Py_UNUSED(m),
+                      const char *Py_UNUSED(stage))
+{
+}
+static inline void
+_PyMethodJit_Verify(const MJMethod *Py_UNUSED(m))
+{
+}
 #endif
 
 /* Stage 0 (method_plan.c): single-owner method compilation planner */
@@ -870,7 +883,7 @@ extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
 extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
 
-/* Stage 1.5 (method_opt.c & method_pea.c): CFG/IR optimization & PEA passes */
+/* Stage 1.5 (Python/jit/passes/method/): CFG/IR optimization & PEA passes */
 #define MJ_MAX_GUARD_FIXUPS 64
 #define MJ_DOM_MAX_SLOTS    64
 #define MJ_DOM_MAX_LOOPS    64

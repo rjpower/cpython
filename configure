@@ -35041,7 +35041,10 @@ SRCDIRS="\
   Python/frozen_modules \
   Python/jit \
   Python/jit/backends \
-  Python/jit/backends/x86_64"
+  Python/jit/backends/x86_64 \
+  Python/jit/passes \
+  Python/jit/passes/trace \
+  Python/jit/passes/method"
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for build directories" >&5
 printf %s "checking for build directories... " >&6; }
 for dir in $SRCDIRS; do

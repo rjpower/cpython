@@ -520,8 +520,12 @@ PYTHON_OBJS=	\
 		Python/method_inline_plan.o \
 		Python/method_inline_vframe.o \
 		Python/method_inline_call.o \
-		Python/method_opt.o \
-		Python/method_pea.o \
+		Python/jit/passes/method/dom.o \
+		Python/jit/passes/method/licm.o \
+		Python/jit/passes/method/rc.o \
+		Python/jit/passes/method/opt.o \
+		Python/jit/passes/method/pea.o \
+		Python/jit/passes/method/verify.o \
 		Python/method_codegen.o \
 		Python/trace_manager.o \
 		Python/trace_policy.o \
@@ -585,25 +589,25 @@ PYTHON_OBJS=	\
 		Python/trace_loop.o \
 		Python/trace_reduce.o \
 		Python/trace_state.o \
-		Python/trace_vframe.o \
+		Python/jit/passes/trace/vframe.o \
 		Python/trace_record.o \
 		Python/thread.o \
 		Python/trace_exit.o \
 		Python/trace_analysis.o \
-		Python/trace_dce.o \
+		Python/jit/passes/trace/dce.o \
 		Python/trace_eval.o \
-		Python/trace_facts.o \
-		Python/trace_fold.o \
+		Python/jit/passes/trace/facts.o \
+		Python/jit/passes/trace/fold.o \
 		Python/trace_ir.o \
-		Python/trace_mem.o \
-		Python/trace_nan.o \
-		Python/trace_pass.o \
-		Python/trace_rc.o \
-		Python/trace_rewrite.o \
-		Python/trace_share.o \
-		Python/trace_sink.o \
+		Python/jit/passes/trace/mem.o \
+		Python/jit/passes/trace/nan.o \
+		Python/jit/passes/trace/pass.o \
+		Python/jit/passes/trace/rc.o \
+		Python/jit/passes/trace/rewrite.o \
+		Python/jit/passes/trace/share.o \
+		Python/jit/passes/trace/sink.o \
 		Python/trace_zone.o \
-		Python/trace_verify.o \
+		Python/jit/passes/trace/verify.o \
 		Python/traceback.o \
 		Python/tracemalloc.o \
 		Python/typecache.o \
@@ -3424,7 +3428,7 @@ Python/ceval_observing.o: Python/ceval_observing.c
 	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) $(CFLAGS_EVALUATOR) -o $@ $<
 
 Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h
-Python/trace_fold.o: $(srcdir)/Python/generated_trace_rules.c.h
+Python/jit/passes/trace/fold.o: $(srcdir)/Python/generated_trace_rules.c.h
 Python/trace_backend.o: $(srcdir)/Python/generated_trace_machine.c.h
 
 Python/jit/backends/$(JIT_BACKEND_ARCH)/jit_x64_masm.o: \
@@ -3466,16 +3470,76 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/trace_x64_lower.o: \
 
 Python/trace_carry.o Python/trace_expand.o Python/trace_expand_calls.o \
 Python/trace_expand_spans.o Python/trace_loop.o Python/trace_reduce.o \
-Python/trace_state.o Python/trace_vframe.o: $(srcdir)/Python/generated_trace_templates.h \
+Python/trace_state.o Python/jit/passes/trace/vframe.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h $(srcdir)/Python/trace_build.h
 Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
-Python/method_jit.o Python/method_plan.o Python/method_ebb.o Python/method_special_containers.o Python/method_special_calls.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o Python/method_opt.o Python/method_pea.o Python/method_codegen.o: $(srcdir)/Python/method_jit_internal.h
-Python/method_ebb.o Python/method_special_containers.o Python/method_special_calls.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o Python/method_pea.o: $(srcdir)/Python/method_expand_internal.h
+Python/method_jit.o Python/method_plan.o Python/method_ebb.o Python/method_special_containers.o Python/method_special_calls.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o Python/jit/passes/method/dom.o Python/jit/passes/method/licm.o Python/jit/passes/method/rc.o Python/jit/passes/method/opt.o Python/jit/passes/method/pea.o Python/jit/passes/method/verify.o Python/method_codegen.o: $(srcdir)/Python/method_jit_internal.h
+Python/jit/passes/method/dom.o Python/jit/passes/method/licm.o Python/jit/passes/method/rc.o Python/jit/passes/method/opt.o Python/jit/passes/method/verify.o: $(srcdir)/Python/jit/passes/method/method_opt_internal.h
+Python/method_ebb.o Python/method_special_containers.o Python/method_special_calls.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o Python/jit/passes/method/pea.o: $(srcdir)/Python/method_expand_internal.h
 Python/method_special_containers.o Python/method_special_calls.o: $(srcdir)/Python/method_special_internal.h
 Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o: $(srcdir)/Python/method_inline_internal.h
-Python/method_plan.o Python/method_ebb.o Python/method_special_containers.o Python/method_special_calls.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o Python/method_pea.o: $(srcdir)/Python/generated_trace_templates.h \
+Python/method_plan.o Python/method_ebb.o Python/method_special_containers.o Python/method_special_calls.o Python/method_tpl_analyze.o Python/method_expand.o Python/method_inline_plan.o Python/method_inline_vframe.o Python/method_inline_call.o Python/jit/passes/method/pea.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
+
+# Directory-scoped compilation rules for compartmentalized JIT passes.
+# Trace passes see -I$(srcdir)/Python only (never backends or method-pass internals).
+Python/jit/passes/trace/dce.o: $(srcdir)/Python/jit/passes/trace/dce.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/dce.c
+Python/jit/passes/trace/facts.o: $(srcdir)/Python/jit/passes/trace/facts.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/facts.c
+Python/jit/passes/trace/fold.o: $(srcdir)/Python/jit/passes/trace/fold.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/fold.c
+Python/jit/passes/trace/mem.o: $(srcdir)/Python/jit/passes/trace/mem.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/mem.c
+Python/jit/passes/trace/nan.o: $(srcdir)/Python/jit/passes/trace/nan.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/nan.c
+Python/jit/passes/trace/pass.o: $(srcdir)/Python/jit/passes/trace/pass.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/pass.c
+Python/jit/passes/trace/rc.o: $(srcdir)/Python/jit/passes/trace/rc.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/rc.c
+Python/jit/passes/trace/rewrite.o: $(srcdir)/Python/jit/passes/trace/rewrite.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/rewrite.c
+Python/jit/passes/trace/share.o: $(srcdir)/Python/jit/passes/trace/share.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/share.c
+Python/jit/passes/trace/sink.o: $(srcdir)/Python/jit/passes/trace/sink.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/sink.c
+Python/jit/passes/trace/vframe.o: $(srcdir)/Python/jit/passes/trace/vframe.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/vframe.c
+Python/jit/passes/trace/verify.o: $(srcdir)/Python/jit/passes/trace/verify.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/trace/verify.c
+
+# Method passes see -I$(srcdir)/Python/jit/passes/method (private header) and -I$(srcdir)/Python.
+Python/jit/passes/method/dom.o: $(srcdir)/Python/jit/passes/method/dom.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python/jit/passes/method -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/method/dom.c
+Python/jit/passes/method/licm.o: $(srcdir)/Python/jit/passes/method/licm.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python/jit/passes/method -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/method/licm.c
+Python/jit/passes/method/rc.o: $(srcdir)/Python/jit/passes/method/rc.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python/jit/passes/method -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/method/rc.c
+Python/jit/passes/method/opt.o: $(srcdir)/Python/jit/passes/method/opt.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python/jit/passes/method -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/method/opt.c
+Python/jit/passes/method/pea.o: $(srcdir)/Python/jit/passes/method/pea.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python/jit/passes/method -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/method/pea.c
+Python/jit/passes/method/verify.o: $(srcdir)/Python/jit/passes/method/verify.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) -I$(srcdir)/Python/jit/passes/method -I$(srcdir)/Python -o $@ $(srcdir)/Python/jit/passes/method/verify.c
 
 # Run reindent on the library
 .PHONY: reindent

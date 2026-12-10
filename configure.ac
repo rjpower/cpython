@@ -8061,7 +8061,10 @@ SRCDIRS="\
   Python/frozen_modules \
   Python/jit \
   Python/jit/backends \
-  Python/jit/backends/x86_64"
+  Python/jit/backends/x86_64 \
+  Python/jit/passes \
+  Python/jit/passes/trace \
+  Python/jit/passes/method"
 AC_MSG_CHECKING([for build directories])
 for dir in $SRCDIRS; do
     if test ! -d $dir; then

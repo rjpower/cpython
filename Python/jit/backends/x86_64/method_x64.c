@@ -13,9 +13,13 @@
 #include "Python.h"
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK, _PyEvalActivation
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
+#include "pycore_freelist_state.h"  // struct _Py_freelists
 #include "pycore_interpframe.h"
+#include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
+#include "pycore_runtime.h"         // _PyRuntime.ref_tracer
 #include "pycore_tstate.h"
 #include "pycore_trace.h"
+#include "pycore_unicodeobject.h"   // _PyUnicode_STATE_INTERNED_MASK
 #include "pycore_jit_target.h"
 #include "pycore_jit_views.h"
 
@@ -883,13 +887,14 @@ static PyMutex mj_shared_dealloc_lock = {0};
 static _PyJitCode mj_shared_dealloc_code;
 static _PyJitUnwindEntry mj_shared_dealloc_unwind;
 static const void *mj_shared_dealloc_fn[2][2][2];  /* [nodrain][rem8][with_ip] */
+static const void *mj_shared_unicode_dealloc_fn[2]; /* [rem8] for statically-known str */
 static int mj_shared_dealloc_state;                /* 0=uninit, 1=ready, -1=failed */
 
 static void
 emit_dealloc_trampoline_body(_PyJitAsm *a, uint32_t cfa_on_call,
                              int emit_entry_cfa, uint32_t cold_frame,
                              uint32_t save_off, const void *helper,
-                             int with_ip)
+                             int nodrain, int with_ip)
 {
     assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][0] == RDI);
     assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][1] == RSI);
@@ -910,9 +915,69 @@ emit_dealloc_trampoline_body(_PyJitAsm *a, uint32_t cfa_on_call,
         x64_store(a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
                   (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
     }
+#if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS) && \
+    !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4 && _Py_STACK_GROWS_DOWN
+    /* Direct r12-indexed tp_dealloc dispatch: bypasses _PyJit_Dealloc*,
+     * _PyTrace_Dealloc, _Py_Dealloc, TLS tstate lookup, and extra C frame
+     * for 99.9%+ of method-JIT zero-RC closes while preserving exact
+     * ref_tracer, GC trashcan margin, and finalizer-queue semantics. */
+    {
+        static_assert(sizeof(((PyObject *)0)->ob_flags) == 2,
+                      "direct tp_dealloc dispatch assumes 16-bit ob_flags");
+        static_assert(_PY_FINALIZERS_PENDING_BIT == (1U << 9),
+                      "direct tp_dealloc drain check assumes bit 9");
+        int c_fallback = _PyJitAsm_Label(a);
+        int do_direct = _PyJitAsm_Label(a);
+        int done_call = _PyJitAsm_Label(a);
+
+        x64_mov_imm(a, RAX, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
+        x64_cmp_mem64_imm8(a, RAX, 0, 0);
+        x64_jcc(a, CC_NE, c_fallback);
+
+        x64_load(a, RAX, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_flags), 2, 0);
+        x64_and_imm(a, RAX, (int32_t)(_Py_OBJ_HAVE_GC | _Py_OBJ_NO_COUNTED_REFS));
+        x64_cmp_imm(a, RAX, (int32_t)_Py_OBJ_HAVE_GC);
+        x64_jcc(a, CC_NE, do_direct);
+
+        x64_cmp_mem64_imm8(a, MJ_PIN_TSTATE,
+                           (int32_t)offsetof(PyThreadState, delete_later), 0);
+        x64_jcc(a, CC_NE, c_fallback);
+        x64_mov_rr(a, RAX, RSP);
+        x64_load(a, RDX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                 (int32_t)offsetof(_PyThreadStateImpl, c_stack_soft_limit), 8, 0);
+        x64_sub_rr(a, RAX, RDX);
+        x64_mov_imm(a, RDX, (int64_t)8 * (int64_t)_PyOS_STACK_MARGIN_BYTES);
+        x64_cmp_rr(a, RAX, RDX);
+        x64_jcc(a, CC_L, c_fallback);
+
+        _PyJitAsm_Bind(a, do_direct);
+        x64_load(a, RAX, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_type), 8, 0);
+        x64_load(a, RAX, RAX, NO_INDEX, 1, (int32_t)offsetof(PyTypeObject, tp_dealloc), 8, 0);
+        x64_mov_rr(a, RDI, R10);
+        x64_call_r64(a, RAX);
+        if (!nodrain) {
+            x64_test_mem8_imm(a, MJ_PIN_TSTATE,
+                              (int32_t)offsetof(PyThreadState, eval_breaker) + 1,
+                              (uint8_t)(_PY_FINALIZERS_PENDING_BIT >> 8));
+            x64_jcc(a, CC_E, done_call);
+            x64_mov_rr(a, RDI, MJ_PIN_TSTATE);
+            x64_call_abs(a, (const void *)_PyJit_DrainFinalizers);
+        }
+        x64_jmp(a, done_call);
+
+        _PyJitAsm_Bind(a, c_fallback);
+        x64_mov_rr(a, RDI, MJ_PIN_TSTATE);
+        x64_mov_rr(a, RSI, R10);
+        x64_call_abs(a, helper);
+
+        _PyJitAsm_Bind(a, done_call);
+    }
+#else
+    (void)nodrain;
     x64_mov_rr(a, RDI, MJ_PIN_TSTATE);
     x64_mov_rr(a, RSI, R10);
     x64_call_abs(a, helper);
+#endif
     _PyJitX64_SaveCallerSavedAt(a, (int32_t)save_off, 1);
     x64_add_imm(a, RSP, (int32_t)cold_frame);
     x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
@@ -930,10 +995,75 @@ _PyMethodTarget_FiniSharedDealloc(void)
         _PyJitMemory_Free(&mj_shared_dealloc_code);
         mj_shared_dealloc_code = (_PyJitCode){0};
         memset(mj_shared_dealloc_fn, 0, sizeof(mj_shared_dealloc_fn));
+        memset(mj_shared_unicode_dealloc_fn, 0, sizeof(mj_shared_unicode_dealloc_fn));
     }
     _Py_atomic_store_int_release(&mj_shared_dealloc_state, 0);
     PyMutex_Unlock(&mj_shared_dealloc_lock);
 }
+
+#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
+    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+/* Zero-miss r12-indexed freelist push for statically-known exact PyUnicode_Type:
+ * avoids saving caller-saved GPRs/XMMs for short compact-ASCII strings, and
+ * falls through to the direct tp_dealloc trampoline for longer/interned strings. */
+static void
+emit_shared_unicode_dealloc_entry(_PyJitAsm *a, int fallback_lbl)
+{
+    enum {
+        unicode_fl_48 = (1u << 6),
+        unicode_fl_64 = (2u << 6),
+        unicode_fl_mask = (3u << 6),
+    };
+    static_assert(sizeof(((PyObject *)0)->ob_flags) == 2 &&
+                  sizeof(((struct _Py_freelist *)0)->size) == 8 &&
+                  sizeof(PyASCIIObject) + 15 + 1 <= 48 &&
+                  sizeof(PyASCIIObject) + 31 + 1 <= 64,
+                  "unicode freelist close layout invariant");
+    int u_miss = _PyJitAsm_Label(a);
+    int u_try64 = _PyJitAsm_Label(a);
+    int u_push = _PyJitAsm_Label(a);
+
+    x64_push(a, RAX);
+    x64_push(a, RDX);
+    x64_mov_imm(a, RAX, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
+    x64_cmp_mem64_imm8(a, RAX, 0, 0);
+    x64_jcc(a, CC_NE, u_miss);
+
+    x64_load(a, RDX, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_flags), 2, 0);
+    x64_test_imm32(a, RDX, (int32_t)unicode_fl_mask);
+    x64_jcc(a, CC_E, u_miss);
+    x64_test_imm32(a, RDX, (int32_t)_PyUnicode_STATE_INTERNED_MASK);
+    x64_jcc(a, CC_NE, u_miss);
+
+    x64_load(a, RAX, MJ_PIN_TSTATE, NO_INDEX, 1,
+             (int32_t)offsetof(PyThreadState, freelists), 8, 0);
+    x64_test_imm32(a, RDX, (int32_t)unicode_fl_48);
+    x64_jcc(a, CC_E, u_try64);
+    x64_add_imm(a, RAX, (int32_t)offsetof(struct _Py_freelists, ascii_48));
+    x64_jmp(a, u_push);
+
+    _PyJitAsm_Bind(a, u_try64);
+    x64_add_imm(a, RAX, (int32_t)offsetof(struct _Py_freelists, ascii_64));
+
+    _PyJitAsm_Bind(a, u_push);
+    x64_load(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8, 0);
+    x64_cmp_imm(a, RDX, (int32_t)Py_ascii_short_MAXFREELIST);
+    x64_jcc(a, CC_AE, u_miss);
+    x64_add_imm(a, RDX, 1);
+    x64_store(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8);
+    x64_load(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
+    x64_store(a, RDX, R10, NO_INDEX, 1, 0, 8);
+    x64_store(a, R10, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8);
+    x64_pop(a, RDX);
+    x64_pop(a, RAX);
+    x64_ret(a);
+
+    _PyJitAsm_Bind(a, u_miss);
+    x64_pop(a, RDX);
+    x64_pop(a, RAX);
+    x64_jmp(a, fallback_lbl);
+}
+#endif
 
 static const void *
 mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
@@ -957,6 +1087,11 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
         _PyJitZone zone = {0};
         _PyJitAsm a = {.zone = &zone};
         uint32_t offs[2][2][2] = {{{0}}};
+#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
+    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+        int nd1_lbl[2] = { _PyJitAsm_Label(&a), _PyJitAsm_Label(&a) };
+        uint32_t u_offs[2] = {0, 0};
+#endif
         for (int nd = 0; nd < 2 && !a.failed; nd++) {
             const void *helper = nd
                 ? (const void *)_PyJit_DeallocNoDrain
@@ -967,12 +1102,28 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
                     (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
                 for (int wip = 0; wip < 2 && !a.failed; wip++) {
                     offs[nd][r8][wip] = a.len;
+#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
+    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+                    if (nd == 1 && wip == 0) {
+                        _PyJitAsm_Bind(&a, nd1_lbl[r8]);
+                    }
+#endif
                     /* Entered via `call rel32`, so RSP is at return addr (CFA = rsp + 8). */
                     emit_dealloc_trampoline_body(&a, 8u, 0, cold_frame,
-                                                 save_off, helper, wip);
+                                                 save_off, helper, nd, wip);
                 }
             }
         }
+#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
+    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+        for (int r8 = 0; r8 < 2 && !a.failed; r8++) {
+            while (a.len & 15u) {
+                x64_int3(&a);
+            }
+            u_offs[r8] = a.len;
+            emit_shared_unicode_dealloc_entry(&a, nd1_lbl[r8]);
+        }
+#endif
 
         _PyJitPlaceOpts opts = {
             .pool = _PyJIT_MEM_HOT,
@@ -992,6 +1143,13 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
                     }
                 }
             }
+#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
+    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+            for (int r8 = 0; r8 < 2; r8++) {
+                mj_shared_unicode_dealloc_fn[r8] =
+                    mj_shared_dealloc_code.start + u_offs[r8];
+            }
+#endif
             state = 1;
         }
         else {
@@ -1007,13 +1165,13 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
 static void
 emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
                         uint32_t cold_frame, uint32_t save_off,
-                        const void *helper, int with_ip)
+                        const void *helper, int nodrain, int with_ip)
 {
     /* Entered via intra-unit `call`, so RSP is 8 bytes lower than body frame. */
     uint32_t cfa_on_call = above + c->frame_size + 8;
     _PyJitAsm_Bind(&c->a, label);
     emit_dealloc_trampoline_body(&c->a, cfa_on_call, 1, cold_frame,
-                                 save_off, helper, with_ip);
+                                 save_off, helper, nodrain, with_ip);
 }
 
 void
@@ -1032,12 +1190,15 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
         { mj_get_shared_dealloc(1, rem8, 0), mj_get_shared_dealloc(1, rem8, 1) },
     };
     if (global_fn[0][0] != NULL) {
+        const void *unicode_fn = mj_shared_unicode_dealloc_fn[rem8];
         for (int i = 0; i < c->ncolds && !c->a.failed; i++) {
             const _PyJitColdClose *cc = &c->colds[i];
             int32_t pw = cc->ip_word;
+            int is_nodrain = (cc->nodrain & 1u) != 0;
+            int is_unicode = (cc->nodrain & 2u) != 0 && unicode_fn != NULL && pw < 0;
             assert(cc->exit < 0);
             _PyJitAsm_Bind(&c->a, cc->label);
-            if (!cc->nodrain && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
+            if (!is_nodrain && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
                 _PyMethodTarget_FlushPinnedLocals(c, m, cold_wb_flush[i]);
             }
             if (cc->reg != R10) {
@@ -1046,8 +1207,8 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
             if (pw >= 0) {
                 mov_word_idx(&c->a, R11, (uint32_t)pw);
             }
-            x64_call_abs(&c->a, global_fn[cc->nodrain != 0][pw >= 0]);
-            if (!cc->nodrain) {
+            x64_call_abs(&c->a, is_unicode ? unicode_fn : global_fn[is_nodrain][pw >= 0]);
+            if (!is_nodrain) {
                 _PyMethodTarget_ReloadPinnedLocals(c, m);
             }
             x64_jmp(&c->a, cc->back);
@@ -1099,19 +1260,19 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const MJMethod *m,
     }
     if (shared_drain >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_drain, above, cold_frame, save_off,
-                                (const void *)_PyJit_DeallocAndDrain, 0);
+                                (const void *)_PyJit_DeallocAndDrain, 0, 0);
     }
     if (shared_drain_ip >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_drain_ip, above, cold_frame, save_off,
-                                (const void *)_PyJit_DeallocAndDrain, 1);
+                                (const void *)_PyJit_DeallocAndDrain, 0, 1);
     }
     if (shared_nodrain >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_nodrain, above, cold_frame, save_off,
-                                (const void *)_PyJit_DeallocNoDrain, 0);
+                                (const void *)_PyJit_DeallocNoDrain, 1, 0);
     }
     if (shared_nodrain_ip >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_nodrain_ip, above, cold_frame, save_off,
-                                (const void *)_PyJit_DeallocNoDrain, 1);
+                                (const void *)_PyJit_DeallocNoDrain, 1, 1);
     }
 }
 

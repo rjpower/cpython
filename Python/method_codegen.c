@@ -867,8 +867,14 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
             uint8_t close_fl = (ir->ins[k].op == _PyJIT_OP_own_Close &&
                                 (ir->ins[k].imm & _PyJIT_CLOSE_NODRAIN) != 0)
                 ? 0 : cur_dirty;
+            uint8_t close_typed = (ir->ins[k].op == _PyJIT_OP_own_Close)
+                ? (uint8_t)(ir->ins[k].imm >> _PyJIT_CLOSE_TYPE_SHIFT) : 0;
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
                 c->colds[ci].ip_word = close_ip;
+                if (close_typed == _PyJIT_CLOSE_TYPE_UNICODE &&
+                    c->colds[ci].nodrain != 0) {
+                    c->colds[ci].nodrain |= 2u;
+                }
                 mj_record_cold_wb_flush(c, &m->zone, wb, ci, close_fl);
             }
             for (int ei = prev_nexits; ei < c->nexits; ei++) {

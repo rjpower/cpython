@@ -511,7 +511,7 @@ mj_try_cancel_intra_dup(MJBlock *b, uint32_t dup_k, int nfixed,
     }
 
     /* Case 3: temp-slot intra-block dup -> store #t -> ... -> load #t + clear #t + close */
-    int32_t clr_k = -1, ld_k = -1, close_k = -1;
+    int32_t clr_k = -1, ld_k = -1, close_k = -1, first_other_close = -1;
     for (uint32_t k = (uint32_t)st_k + 1; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         int sl = -1;
@@ -544,6 +544,12 @@ mj_try_cancel_intra_dup(MJBlock *b, uint32_t dup_k, int nfixed,
                 close_k = (int32_t)k;
                 break;
             }
+            if (clr_k >= 0) {
+                if (first_other_close < 0) {
+                    first_other_close = (int32_t)k;
+                }
+                continue;
+            }
             return 0;
         }
         if (mj_ins_can_observe_frame_slots(ir, ins) || _PyJitOp_MayRelease(ins->op)) {
@@ -553,17 +559,19 @@ mj_try_cancel_intra_dup(MJBlock *b, uint32_t dup_k, int nfixed,
     if (clr_k < 0 || close_k < 0) {
         return 0;
     }
+    uint32_t hold_end = (first_other_close >= 0)
+        ? (uint32_t)first_other_close : (uint32_t)close_k;
     uint8_t rkind = 0;
     int16_t rslot = -1;
     int64_t rconst = 0;
-    if (!mj_source_holds(ir, s, dup_k, (uint32_t)close_k, temp_slot, &rkind, &rslot, &rconst)) {
+    if (!mj_source_holds(ir, s, dup_k, hold_end, temp_slot, &rkind, &rslot, &rconst)) {
         return 0;
     }
-    if (!mj_dup_uses_borrowing(b, (_PyJitRef)dup_k, (uint32_t)close_k, st_k, close_k, 0)) {
+    if (!mj_dup_uses_borrowing(b, (_PyJitRef)dup_k, hold_end, st_k, close_k, 0)) {
         return 0;
     }
     if (ld_k >= 0 &&
-        !mj_dup_uses_borrowing(b, (_PyJitRef)ld_k, (uint32_t)close_k, -1, close_k, 0)) {
+        !mj_dup_uses_borrowing(b, (_PyJitRef)ld_k, hold_end, -1, close_k, 0)) {
         return 0;
     }
     uint16_t guards[MJ_MAX_GUARD_FIXUPS];
@@ -571,8 +579,18 @@ mj_try_cancel_intra_dup(MJBlock *b, uint32_t dup_k, int nfixed,
     if (ng < 0 || (ng > 0 && b->is_cold) || fl->n + ng > MJ_MAX_GUARD_FIXUPS) {
         return 0;
     }
+    if (first_other_close >= 0) {
+        /* Reject guards between clr_k and close_k when skipping other closes. */
+        uint16_t post_g[4];
+        if (mj_collect_guards_in_range(ir, (uint32_t)clr_k, (uint32_t)close_k, post_g, 4) != 0) {
+            return 0;
+        }
+    }
     int can_drop_store = (ng == 0 || rkind != MJ_FIXUP_INPLACE_DUP) &&
                          mj_slot_zero_before(ir, temp_slot, (uint32_t)st_k);
+    if (first_other_close >= 0 && !can_drop_store) {
+        return 0;
+    }
     for (int gi = 0; gi < ng; gi++) {
         uint8_t fk = can_drop_store ? rkind : MJ_FIXUP_INPLACE_DUP;
         mj_fixup_add(fl, guards[gi], (int16_t)temp_slot, fk, rslot, rconst);
@@ -595,16 +613,20 @@ typedef struct {
     int32_t ld_k;
     int32_t clr_k;
     int32_t close_k;
+    uint8_t skipped_other_close;
 } MJSuccRetire;
 
 /* Find an immediate prefix retire of temp_slot in successor block sb:
  * ld = LoadField(Frame.slots, temp_slot); InitField(Frame.slots, temp_slot, 0);
- * own.Close(ld) with no prior guard, release, or other uncancelled close. */
+ * own.Close(ld) with no prior guard or release (unrelated own.Close ops after
+ * temp_slot is already loaded and cleared to 0 are skipped when caller drops
+ * the store to temp_slot). */
 static int
 mj_find_succ_prefix_retire(const MJBlock *sb, int temp_slot, MJSuccRetire *out)
 {
     const _PyJitIR *ir = sb->ir;
     int32_t ld_k = -1, clr_k = -1, close_k = -1;
+    uint8_t skipped_other = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         if (_PyJitOp_IsBlockPrelude(ins->op)) {
@@ -644,7 +666,10 @@ mj_find_succ_prefix_retire(const MJBlock *sb, int temp_slot, MJSuccRetire *out)
                 close_k = (int32_t)k;
                 break;
             }
-            /* An earlier uncancelled own.Close could run arbitrary Python! */
+            if (ld_k >= 0 && clr_k >= 0) {
+                skipped_other = 1;
+                continue;
+            }
             return 0;
         }
         return 0;
@@ -668,7 +693,7 @@ mj_find_succ_prefix_retire(const MJBlock *sb, int temp_slot, MJSuccRetire *out)
             }
         }
     }
-    *out = (MJSuccRetire){ld_k, clr_k, close_k};
+    *out = (MJSuccRetire){ld_k, clr_k, close_k, skipped_other};
     return 1;
 }
 
@@ -840,9 +865,16 @@ mj_elide_cross_block_retires(MJMethod *m, uint32_t bi, int nfixed,
             }
             int can_drop_store = (ng == 0 || rkind != MJ_FIXUP_INPLACE_DUP) &&
                                  mj_slot_zero_before(pir, temp_slot, (uint32_t)st_k);
-            if (is_cases && cases_may_release && !can_drop_store) {
+            int any_skipped_close = 0;
+            for (int i = 0; i < nsucc; i++) {
+                if (sret[i].skipped_other_close) {
+                    any_skipped_close = 1;
+                }
+            }
+            if ((any_skipped_close || (is_cases && cases_may_release)) &&
+                !can_drop_store) {
                 /* Must not leave an unowned copy in Frame.slots across a
-                 * releasing/Python-running call (GC/unwind would double-close). */
+                 * releasing/Python-running call or sibling own.Close. */
                 continue;
             }
             for (int gi = 0; gi < ng; gi++) {
@@ -1199,6 +1231,9 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
     const _PyJitIR *ir = b->ir;
     int allow_release = (rc->rkind == MJ_FIXUP_REMAT_CONST &&
                          rc->const_pinned && rc->can_drop_store);
+    int allow_nodrain_close = allow_release ||
+                              (rc->rkind == MJ_FIXUP_REMAT_SLOT && rc->can_drop_store);
+    int32_t first_other_close = -1;
 
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
@@ -1214,6 +1249,15 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
                         rb->close_ld_k = rb->ld_k[li];
                         break;
                     }
+                }
+                if (rb->close_k >= 0) {
+                    break;
+                }
+                if (rc->can_drop_store) {
+                    if (first_other_close < 0) {
+                        first_other_close = (int32_t)k;
+                    }
+                    continue;
                 }
                 break;
             }
@@ -1270,10 +1314,11 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
             continue;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
-            if (!allow_release) {
-                return 0;
+            if (allow_release ||
+                (allow_nodrain_close && (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0)) {
+                continue;
             }
-            continue;
+            return 0;
         }
         if (mj_ins_can_observe_frame_slots(ir, ins)) {
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
@@ -1299,6 +1344,9 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
 
     if (rb->clr_k >= 0) {
         uint32_t limit = (rb->close_k >= 0) ? (uint32_t)rb->close_k : (uint32_t)rb->clr_k;
+        if (first_other_close >= 0 && (uint32_t)first_other_close < limit) {
+            limit = (uint32_t)first_other_close;
+        }
         for (int li = 0; li < rb->nld; li++) {
             int32_t ck = (rb->ld_k[li] == rb->close_ld_k) ? rb->close_k : -1;
             if (!mj_dup_uses_borrowing(b, (_PyJitRef)rb->ld_k[li], limit, -1, ck, 0)) {
@@ -1331,8 +1379,9 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
     }
 
     /* Block does not retire temp_slot: must keep propagating inside region */
+    int allow_cases = (b->term == MJ_TERM_CASES);
     for (int li = 0; li < rb->nld; li++) {
-        if (!mj_dup_uses_borrowing(b, (_PyJitRef)rb->ld_k[li], ir->nins, -1, -1, 0)) {
+        if (!mj_dup_uses_borrowing(b, (_PyJitRef)rb->ld_k[li], ir->nins, -1, -1, allow_cases)) {
             return 0;
         }
     }
@@ -1345,6 +1394,30 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
                mj_reg_can_enter_block(rc, b->succ[1]) &&
                mj_reg_add_block(rc, (uint32_t)b->succ[0]) &&
                mj_reg_add_block(rc, (uint32_t)b->succ[1]);
+    }
+    if (b->term == MJ_TERM_CASES && b->u.cases.ncases >= 1 &&
+        b->u.cases.ncases <= MJ_MAX_CASES)
+    {
+        const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
+        if (ci->frame_args || ci->binds_args || ci->dead_frame) {
+            return 0;
+        }
+        int cmr = (_PyJitOp_MayRelease(b->u.cases.call_op) ||
+                   _PyJitOp_WritesField(b->u.cases.call_op, _PyJIT_FIELD_Frame_slots));
+        if (cmr && !allow_release) {
+            return 0;
+        }
+        if (rc->rkind == MJ_FIXUP_INPLACE_DUP &&
+            _PyMethodOpt_CallMayMutateHeap(b->u.cases.call_op)) {
+            return 0;
+        }
+        for (int i = 0; i < b->u.cases.ncases; i++) {
+            if (!mj_reg_can_enter_block(rc, b->succ[i]) ||
+                !mj_reg_add_block(rc, (uint32_t)b->succ[i])) {
+                return 0;
+            }
+        }
+        return 1;
     }
     return 0;
 }

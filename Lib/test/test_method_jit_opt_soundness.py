@@ -236,6 +236,272 @@ class TestMethodJitOptSoundness(unittest.TestCase):
                 out, _ = run_code(code, jit=jit, trace=trace)
                 self.assertEqual(out, "OK")
 
+    def test_unboxed_dict_items_unpack2(self):
+        """Unboxed ForIter.DictItems + Unpack(2): combined unicode (mortal +
+        immortal keys), combined general keys, deleted holes, empty dicts,
+        split-table __dict__, aliased targets, finalizers, and RuntimeError."""
+        code = """
+            class Box:
+                def __init__(self, a, b, c):
+                    self.a = a
+                    self.b = b
+                    self.c = c
+
+            class Fin:
+                hits = 0
+                def __init__(self, v):
+                    self.v = v
+                def __del__(self):
+                    Fin.hits += 1
+
+            def sum_items(d):
+                total = 0
+                keys = 0
+                for k, v in d.items():
+                    keys += len(k) if isinstance(k, str) else int(k)
+                    total += v.v if isinstance(v, Fin) else v
+                return keys, total
+
+            def alias_items(d):
+                last = None
+                for x, x in d.items():
+                    last = x
+                return last
+
+            def mutate_size(d):
+                for k, v in d.items():
+                    d["__extra__"] = v
+                return k
+
+            def mutate_keys(d):
+                first = True
+                for k, v in d.items():
+                    if first:
+                        del d[k]
+                        d["__replacement__"] = v
+                        first = False
+
+            # Combined-Unicode (immortal literals + freshly-allocated mortal keys)
+            d_uni = {"": 1, "a": 2, "bc": 3}
+            for i in range(12):
+                d_uni[f"dyn_{i}"] = i + 10
+            # Delete several keys to introduce holes
+            for i in (1, 3, 5, 7, 9):
+                del d_uni[f"dyn_{i}"]
+
+            # Combined-General (int/tuple keys -> 24-byte PyDictKeyEntry)
+            d_gen = {i: i * 3 for i in range(15)}
+            for i in range(0, 15, 3):
+                del d_gen[i]
+
+            # Empty dict
+            d_empty = {}
+
+            # Split-table __dict__
+            b = Box(10, 20, 30)
+
+            exp_uni = (sum(len(k) for k in d_uni), sum(d_uni.values()))
+            exp_gen = (sum(d_gen.keys()), sum(d_gen.values()))
+            exp_box = (3, 60)
+
+            for i in range(600):
+                assert sum_items(d_uni) == exp_uni
+                assert sum_items(d_gen) == exp_gen
+                assert sum_items(d_empty) == (0, 0)
+                assert sum_items(b.__dict__) == exp_box
+                assert alias_items(d_uni) == 21
+                assert alias_items(d_empty) is None
+
+                # Finalizer ownership across iterations
+                if i % 20 == 0:
+                    df = {f"k{j}": Fin(j) for j in range(4)}
+                    assert sum_items(df) == (8, 6)
+                    del df
+
+            assert Fin.hits == 120, Fin.hits
+
+            # Mutation during iteration must still raise RuntimeError
+            for i in range(200):
+                dm1 = {"a": 1, "b": 2}
+                try:
+                    mutate_size(dm1)
+                    assert False, "expected RuntimeError on size change"
+                except RuntimeError:
+                    pass
+
+                dm2 = {"a": 1, "b": 2}
+                try:
+                    mutate_keys(dm2)
+                    assert False, "expected RuntimeError on keys change"
+                except RuntimeError:
+                    pass
+
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
+    def test_direct_dealloc_ref_tracer_and_deep_trashcan(self):
+        """Direct r12 tp_dealloc bypass and unicode freelist stub must honor
+        PyRefTracer and safely handle deep GC trashcan deallocation."""
+        code = """
+            import _testcapi
+
+            def alloc_churn(n):
+                acc = 0
+                for i in range(n):
+                    s1 = "x" + str(i)
+                    s2 = "medium_string_0123456_" + str(i)
+                    s3 = "long_" * 15 + str(i)
+                    t = (s1, s2)
+                    lst = [i, s3]
+                    d = {s1: i}
+                    acc += len(t) + len(lst) + len(d)
+                return acc
+
+            # Warm up JIT before enabling ref_tracer
+            assert alloc_churn(400) == 2000
+            _testcapi.start_counting_list_destroys()
+            try:
+                assert alloc_churn(200) == 1000
+            finally:
+                destroyed = _testcapi.stop_counting_list_destroys()
+            assert destroyed >= 200, destroyed
+
+            # Deeply nested container chain exercises trashcan / delete_later
+            def build_and_drop_deep(depth):
+                node = None
+                for i in range(depth):
+                    node = [node, i]
+                node = None
+                return depth
+
+            for _ in range(5):
+                assert build_and_drop_deep(3000) == 3000
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
+    def test_inline_hot_retire_fixed_many_locals(self):
+        """Lean inline RetireFixed for functions with 17..24 live locals,
+        mixed counted/uncounted slots, finalizers, and chunk boundaries."""
+        code = """
+            class Fin:
+                hits = 0
+                def __init__(self, v):
+                    self.v = v
+                def __del__(self):
+                    Fin.hits += 1
+
+            def wide_frame(n, depth):
+                a0 = n + 1
+                a1 = n + 2
+                a2 = n + 3
+                a3 = "s" + str(n)
+                a4 = "t" + str(n + 1)
+                a5 = (a0, a1)
+                a6 = (a2, a3)
+                a7 = [a0, a4]
+                a8 = Fin(a0)
+                a9 = None
+                a10 = True
+                a11 = n * 2
+                a12 = n * 3
+                a13 = "u" + str(n + 2)
+                a14 = (a3, a13)
+                a15 = [a5, a6]
+                a16 = a11 + a12
+                a17 = "v" + str(a16)
+                a18 = (a17, a14)
+                a19 = len(a7) + len(a15) + len(a18) + a8.v
+                if depth > 0:
+                    return a19 + wide_frame(n + 1, depth - 1)
+                return a19
+
+            def make_closure_wide(bias):
+                def inner(n):
+                    b0 = n + bias
+                    b1 = "a" + str(b0)
+                    b2 = "b" + str(b0 + 1)
+                    b3 = (b0, b1)
+                    b4 = (b1, b2)
+                    b5 = [b3, b4]
+                    b6 = n + 1
+                    b7 = n + 2
+                    b8 = n + 3
+                    b9 = n + 4
+                    b10 = n + 5
+                    b11 = "c" + str(b6)
+                    b12 = "d" + str(b7)
+                    b13 = (b11, b12)
+                    b14 = Fin(b0)
+                    b15 = None
+                    b16 = False
+                    b17 = len(b5) + len(b13) + b14.v + b8 + b9 + b10
+                    return b17
+                return inner
+
+            cl = make_closure_wide(7)
+            total = 0
+            for i in range(400):
+                # Depth 12 crosses datastack chunk boundaries
+                total += wide_frame(i, 12 if (i % 40 == 0) else 0)
+                total += cl(i)
+            # 400 base + 10 * 12 recursive + 400 closure = 920 Fin objects
+            assert Fin.hits == 920, Fin.hits
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
+    def test_cross_block_rc_cancel_multi_temp_and_cases(self):
+        """Cross-block RC elimination across sibling temp retires, diamond
+        blocks, and non-releasing CASES/branch terminators."""
+        code = """
+            class Tag:
+                hits = 0
+                def __init__(self, v):
+                    self.v = v
+                def __del__(self):
+                    Tag.hits += 1
+
+            def multi_temp_branch(a, b, flag, d):
+                # Multiple temporaries live across branch + sibling closes
+                x = a
+                y = b
+                s = "k" + str(x.v)
+                t = (x, y)
+                if s in d:
+                    res = d[s] + len(t) + y.v
+                elif flag:
+                    res = x.v + y.v + len(s)
+                else:
+                    res = y.v * 2 + len(t)
+                return res
+
+            d = {"k0": 100, "k2": 200, "k4": 300}
+            acc = 0
+            for i in range(1000):
+                ta = Tag(i % 6)
+                tb = Tag(i % 5)
+                acc += multi_temp_branch(ta, tb, (i & 1) == 0, d)
+            del ta, tb
+            assert Tag.hits == 2000, Tag.hits
+            assert acc > 0
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3855,6 +3855,376 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     return m->failed ? -1 : 0;
 }
 
+/* ---- Unboxed ForIter.DictItems + Unpack(2) inline lowering ------------- */
+
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+/* Mirror of dictiterobject in Objects/dictobject.c (verified against
+ * PyDictIterItem_Type.tp_basicsize before use). */
+typedef struct {
+    PyObject_HEAD
+    PyDictObject *di_dict;
+    Py_ssize_t di_used;
+    Py_ssize_t di_pos;
+    PyObject *di_result;
+    Py_ssize_t len;
+} MJDictIterObject;
+
+typedef struct {
+    uint32_t w;
+    uint32_t w1;
+    int dst_slot;
+    int iter_slot;
+    int dst0;
+    int dst1;
+    int32_t after_bid;
+    int32_t slow_bid;
+    int32_t exhaust_null_bid;
+    int32_t exhaust_d_bid;
+    int32_t end_bid;
+    int16_t end_pslot;
+    MJFramePhase phase;
+} MJDictItemsUnpackSpec;
+
+static int
+match_dict_items_unpack2(MJMethod *m, uint32_t w,
+                         MJDictItemsUnpackSpec *sp)
+{
+    if (PyDictIterItem_Type.tp_basicsize != (Py_ssize_t)sizeof(MJDictIterObject) ||
+        w >= m->nwords || !m->winfo[w].is_head ||
+        m->winfo[w].handler != ROP_HANDLER_ForIter_DictItems ||
+        m->winfo[w].entry_block < 0 ||
+        !m->blocks[m->winfo[w].entry_block].has_body_gate)
+    {
+        return 0;
+    }
+    uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+    uint32_t w1 = w + wlen;
+    if (w1 >= m->nwords || !m->winfo[w1].is_head || !m->winfo[w1].lowered ||
+        m->winfo[w1].ebb_head != w1 || m->winfo[w1].is_exc_handler ||
+        m->winfo[w1].entry_block < 0)
+    {
+        return 0;
+    }
+    for (uint32_t u = 0; u < m->nwords; ) {
+        uint32_t ulen = (uint32_t)_PyIR_WordLength(m->words[u]);
+        if (_PyMethodJit_StaticTarget(m->words, u) == (int)w1) {
+            return 0;
+        }
+        u += ulen ? ulen : 1;
+    }
+    uint16_t h1 = m->winfo[w1].handler;
+    if (h1 != ROP_HANDLER_Unpack_Tuple && h1 != ROP_HANDLER_Unpack_Generic) {
+        return 0;
+    }
+    _PyIRWord uw = m->words[w1];
+    int dst_slot = (int)IR_A(m->words[w]);
+    int iter_slot = (int)IR_B(m->words[w]);
+    if (IR_A(uw) != 2 || (int)IR_B(uw) != dst_slot || (uw & IR_F_LOCAL_B) != 0) {
+        return 0;
+    }
+    uint32_t w1len = (uint32_t)_PyIR_WordLength(uw);
+    if (w1 + w1len >= m->nwords) {
+        return 0;
+    }
+    int32_t after_bid = _PyMethodJit_TargetWordBlock(m, w1 + w1len);
+    if (after_bid < 0) {
+        return 0;
+    }
+    sp->w = w;
+    sp->w1 = w1;
+    sp->dst_slot = dst_slot;
+    sp->iter_slot = iter_slot;
+    sp->dst0 = _PyIR_SpanElement(&m->words[w1], ROP_HANDLER_Unpack_Generic, 0);
+    sp->dst1 = _PyIR_SpanElement(&m->words[w1], ROP_HANDLER_Unpack_Generic, 1);
+    sp->after_bid = after_bid;
+    return 1;
+}
+
+static _PyJitRef
+be_tag_nonnum_obj_value(MJBlockEmit *be, _PyJitRef obj_word)
+{
+    static_assert(Py_TAG_REFCNT == 1, "Py_TAG_REFCNT must be 1");
+    static_assert(sizeof(((PyObject *)0)->ob_refcnt) == 4,
+                  "dict_items immortal tag expects 32-bit ob_refcnt");
+    _PyJitRef obj_ptr = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, obj_word);
+    _PyJitRef rc32 = _PyMethodJit_BeLoadU32At(
+        be, obj_ptr, (int64_t)offsetof(PyObject, ob_refcnt));
+    _PyJitRef imm = be_arith_i64(
+        be, _PyJIT_OP_arith_Shr, rc32,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 31));
+    return _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Or, _PyJIT_REP_WORD, obj_word, imm);
+}
+
+static _PyJitRef
+be_dict_entries_base(MJBlockEmit *be, _PyJitRef dk)
+{
+    _PyJitRef log2_ib = _PyMethodJit_BeLoadU8At(
+        be, dk, (int64_t)offsetof(PyDictKeysObject, dk_log2_index_bytes));
+    _PyJitRef idx_bytes = be_arith_i64(
+        be, _PyJIT_OP_arith_Shl,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1), log2_ib);
+    _PyJitRef ent_off = be_arith_i64(
+        be, _PyJIT_OP_arith_Add, idx_bytes,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                             (int64_t)offsetof(PyDictKeysObject, dk_indices)));
+    return _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, dk, ent_off);
+}
+
+static void
+emit_dict_items_commit_kv(MJBlockEmit *be, const MJDictItemsUnpackSpec *sp,
+                          _PyJitRef it_obj, _PyJitRef i_ref, _PyJitRef len_ref,
+                          _PyJitRef key_val, _PyJitRef val_val)
+{
+    _PyJitRef next_i = be_arith_i64(
+        be, _PyJIT_OP_arith_Add, i_ref,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+    _PyJitRef next_len = be_arith_i64(
+        be, _PyJIT_OP_arith_Sub, len_ref,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+    _PyMethodJit_BeStoreAtOff(
+        be, it_obj, (int64_t)offsetof(MJDictIterObject, di_pos), next_i);
+    _PyMethodJit_BeStoreAtOff(
+        be, it_obj, (int64_t)offsetof(MJDictIterObject, len), next_len);
+
+    _PyJitRef k_dup = _PyMethodJit_BeDup(be, key_val);
+    _PyJitRef v_dup = _PyMethodJit_BeDup(be, val_val);
+
+    _PyJitRef old_item = _PyMethodJit_BeLoadHome(be, sp->dst_slot);
+    _PyMethodJit_BeStoreHome(be, sp->dst_slot,
+                             _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+    _PyJitRef old0 = _PyMethodJit_BeLoadHome(be, sp->dst0);
+    _PyMethodJit_BeStoreHome(be, sp->dst0, k_dup);
+    _PyJitRef old1 = _PyMethodJit_BeLoadHome(be, sp->dst1);
+    _PyMethodJit_BeStoreHome(be, sp->dst1, v_dup);
+
+    be->py_word = sp->w1;
+    _PyMethodJit_BeClose(be, old_item);
+    _PyMethodJit_BeClose(be, old0);
+    _PyMethodJit_BeClose(be, old1);
+    be_block(be)->term = MJ_TERM_JUMP;
+    be_block(be)->succ[0] = sp->after_bid;
+}
+
+static int
+emit_dict_items_cold_blocks(MJMethod *m, const MJDictItemsUnpackSpec *sp,
+                            int32_t item_bid, int16_t item_pslot,
+                            int32_t err_bid)
+{
+    /* Slow fallback: call _PyRop_DictItemsStep -> ^Item / ^Exhausted / ^Failed */
+    MJBlockEmit sbe;
+    _PyMethodJit_BeInit(&sbe, m, sp->slow_bid, sp->w, sp->phase, NULL);
+    MJBlock *sb = &m->blocks[sp->slow_bid];
+    sb->term = MJ_TERM_CASES;
+    sb->u.cases.call_op = _PyJIT_OP_obj_DictItemsStep;
+    sb->u.cases.call_nargs = 1;
+    sb->u.cases.ncases = 3;
+    sb->u.cases.drain_after = (uint8_t)_PyMethodPlan_NeedsDrainAfter(_PyJIT_OP_obj_DictItemsStep);
+    sb->u.cases.call_out_slot = _PyJIT_NO_REF;
+    sb->u.cases.call_args[0] = _PyMethodJit_BeLoadHome(&sbe, sp->iter_slot);
+    sb->succ[0] = item_bid;
+    sb->succ[1] = sp->end_bid;
+    sb->succ[2] = err_bid;
+    sb->u.cases.payload_slot[0] = item_pslot;
+    sb->u.cases.payload_slot[1] = sp->end_pslot;
+    sb->u.cases.payload_slot[2] = -1;
+    sb->u.cases.second_slot[0] = -1;
+    sb->u.cases.second_slot[1] = -1;
+    sb->u.cases.second_slot[2] = -1;
+
+    /* Exhausted with di_dict == NULL */
+    MJBlockEmit nbe;
+    _PyMethodJit_BeInit(&nbe, m, sp->exhaust_null_bid, sp->w, sp->phase, NULL);
+    _PyMethodJit_BeStoreTpl(&nbe, (uint16_t)sp->end_pslot,
+                            _PyMethodJit_BeConst(&nbe, _PyJIT_REP_WORD,
+                                                 (int64_t)_PyValue_Word(PyValue_None)));
+    be_block(&nbe)->term = MJ_TERM_JUMP;
+    be_block(&nbe)->succ[0] = sp->end_bid;
+
+    /* Exhausted with di_pos >= dk_nentries (guard di_pos >= 0, clear di_dict, close d) */
+    MJBlockEmit ebe;
+    _PyMethodJit_BeInit(&ebe, m, sp->exhaust_d_bid, sp->w, sp->phase, NULL);
+    _PyJitRef it = _PyMethodJit_BeEmitUnary(
+        &ebe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
+        _PyMethodJit_BeLoadHome(&ebe, sp->iter_slot));
+    _PyJitRef pos = _PyMethodJit_BeLoadAtOff(
+        &ebe, it, (int64_t)offsetof(MJDictIterObject, di_pos), _PyJIT_REP_I64);
+    if (be_guard_cmp(&ebe, _PyJIT_OP_arith_Le,
+                     _PyMethodJit_BeConst(&ebe, _PyJIT_REP_I64, 0), pos,
+                     sp->slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef d_word = _PyMethodJit_BeLoadAtOff(
+        &ebe, it, (int64_t)offsetof(MJDictIterObject, di_dict), _PyJIT_REP_WORD);
+    _PyMethodJit_BeStoreAtOff(
+        &ebe, it, (int64_t)offsetof(MJDictIterObject, di_dict),
+        _PyMethodJit_BeConst(&ebe, _PyJIT_REP_PTR, 0));
+    _PyJitRef d_val = be_tag_nonnum_obj_value(&ebe, d_word);
+    _PyMethodJit_BeClose(&ebe, d_val);
+    _PyMethodJit_BeStoreTpl(&ebe, (uint16_t)sp->end_pslot,
+                            _PyMethodJit_BeConst(&ebe, _PyJIT_REP_WORD,
+                                                 (int64_t)_PyValue_Word(PyValue_None)));
+    be_block(&ebe)->term = MJ_TERM_JUMP;
+    be_block(&ebe)->succ[0] = sp->end_bid;
+    return m->failed ? -1 : 0;
+}
+
+static int
+emit_dict_items_general_block(MJMethod *m, const MJDictItemsUnpackSpec *sp,
+                              int32_t gen_bid)
+{
+    static_assert(sizeof(PyDictKeyEntry) == 24,
+                  "dict_items general fast path assumes 24-byte PyDictKeyEntry");
+    MJBlockEmit gbe;
+    _PyMethodJit_BeInit(&gbe, m, gen_bid, sp->w, sp->phase, NULL);
+    _PyJitRef it_obj = _PyMethodJit_BeEmitUnary(
+        &gbe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
+        _PyMethodJit_BeLoadHome(&gbe, sp->iter_slot));
+    _PyJitRef d = _PyMethodJit_BeLoadAtOff(
+        &gbe, it_obj, (int64_t)offsetof(MJDictIterObject, di_dict), _PyJIT_REP_PTR);
+    _PyJitRef dk = _PyMethodJit_BeLoadAtOff(
+        &gbe, d, (int64_t)offsetof(PyDictObject, ma_keys), _PyJIT_REP_PTR);
+    _PyJitRef i = _PyMethodJit_BeLoadAtOff(
+        &gbe, it_obj, (int64_t)offsetof(MJDictIterObject, di_pos), _PyJIT_REP_I64);
+    _PyJitRef entries = be_dict_entries_base(&gbe, dk);
+    _PyJitRef eoff = be_arith_i64(
+        &gbe, _PyJIT_OP_arith_Mul, i,
+        _PyMethodJit_BeConst(&gbe, _PyJIT_REP_I64, (int64_t)sizeof(PyDictKeyEntry)));
+    _PyJitRef ep = _PyMethodJit_BeEmitBinop(
+        &gbe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, entries, eoff);
+    _PyJitRef val = _PyMethodJit_BeLoadAtOff(
+        &gbe, ep, (int64_t)offsetof(PyDictKeyEntry, me_value), _PyJIT_REP_WORD);
+    if (be_guard_cmp(&gbe, _PyJIT_OP_arith_Ne, val,
+                     _PyMethodJit_BeConst(&gbe, _PyJIT_REP_WORD, 0),
+                     sp->slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef len = _PyMethodJit_BeLoadAtOff(
+        &gbe, it_obj, (int64_t)offsetof(MJDictIterObject, len), _PyJIT_REP_I64);
+    if (be_guard_cmp(&gbe, _PyJIT_OP_arith_Ne, len,
+                     _PyMethodJit_BeConst(&gbe, _PyJIT_REP_I64, 0),
+                     sp->slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef key_val = _PyMethodJit_BeLoadAtOff(
+        &gbe, ep, (int64_t)offsetof(PyDictKeyEntry, me_key), _PyJIT_REP_WORD);
+    emit_dict_items_commit_kv(&gbe, sp, it_obj, i, len, key_val, val);
+    return m->failed ? -1 : 0;
+}
+
+static int
+try_inline_dict_items_step(const MJInlineSite *site, MJBlockEmit *be,
+                           const _PyJitRef *args,
+                           int32_t item_bid, int16_t item_pslot,
+                           int32_t end_bid, int16_t end_pslot,
+                           int32_t err_bid)
+{
+    static_assert(sizeof(PyDictUnicodeEntry) == 16,
+                  "dict_items unicode fast path assumes 16-byte PyDictUnicodeEntry");
+    MJMethod *m = site->m;
+    if (site->ic != NULL || m->tier == MJ_TIER_BASELINE ||
+        be_block(be)->is_cold || item_pslot < 0 || end_pslot < 0 ||
+        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 10)
+    {
+        return 0;
+    }
+    MJDictItemsUnpackSpec sp = {0};
+    if (!match_dict_items_unpack2(m, site->py_word, &sp)) {
+        return 0;
+    }
+    if (be->bid != m->winfo[sp.w].entry_block) {
+        return 0;
+    }
+    int32_t slow_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t exhaust_null_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t exhaust_d_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t gen_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    if (slow_bid < 0 || exhaust_null_bid < 0 || exhaust_d_bid < 0 || gen_bid < 0) {
+        return -1;
+    }
+    sp.slow_bid = slow_bid;
+    sp.exhaust_null_bid = exhaust_null_bid;
+    sp.exhaust_d_bid = exhaust_d_bid;
+    sp.end_bid = end_bid;
+    sp.end_pslot = end_pslot;
+    sp.phase = be->frame_phase;
+
+    /* Hoist w1's body gate onto w so any respecialization/monitoring of
+     * Unpack diverts before ForIter.DictItems runs. */
+    int32_t w1_bid = m->winfo[sp.w1].entry_block;
+    _PyMethodJit_HoistBodyGate(m, (uint32_t)w1_bid, m->winfo[sp.w].entry_block);
+    m->blocks[w1_bid].no_ext_entry = 1;
+
+    if (emit_dict_items_cold_blocks(m, &sp, item_bid, item_pslot, err_bid) < 0 ||
+        emit_dict_items_general_block(m, &sp, gen_bid) < 0)
+    {
+        return -1;
+    }
+
+    /* Hot combined-Unicode fast path directly in `be` (0 tpl spills!) */
+    _PyJitRef it_obj = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, args[0]);
+    _PyJitRef d = _PyMethodJit_BeLoadAtOff(
+        be, it_obj, (int64_t)offsetof(MJDictIterObject, di_dict), _PyJIT_REP_PTR);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, d,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0),
+                     exhaust_null_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef di_used = _PyMethodJit_BeLoadAtOff(
+        be, it_obj, (int64_t)offsetof(MJDictIterObject, di_used), _PyJIT_REP_I64);
+    _PyJitRef ma_used = _PyMethodJit_BeLoadAtOff(
+        be, d, (int64_t)offsetof(PyDictObject, ma_used), _PyJIT_REP_I64);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, di_used, ma_used, slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef ma_values = _PyMethodJit_BeLoadAtOff(
+        be, d, (int64_t)offsetof(PyDictObject, ma_values), _PyJIT_REP_PTR);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ma_values,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef dk = _PyMethodJit_BeLoadAtOff(
+        be, d, (int64_t)offsetof(PyDictObject, ma_keys), _PyJIT_REP_PTR);
+    _PyJitRef n = _PyMethodJit_BeLoadAtOff(
+        be, dk, (int64_t)offsetof(PyDictKeysObject, dk_nentries), _PyJIT_REP_I64);
+    _PyJitRef i = _PyMethodJit_BeLoadAtOff(
+        be, it_obj, (int64_t)offsetof(MJDictIterObject, di_pos), _PyJIT_REP_I64);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, i, n, exhaust_d_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef dk_kind = _PyMethodJit_BeLoadU8At(
+        be, dk, (int64_t)offsetof(PyDictKeysObject, dk_kind));
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, dk_kind,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                          (int64_t)DICT_KEYS_GENERAL),
+                     gen_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef entries = be_dict_entries_base(be, dk);
+    _PyJitRef ep = be_ptr_at_indexed_off(be, entries, i, 4, 0);
+    _PyJitRef val = _PyMethodJit_BeLoadAtOff(
+        be, ep, (int64_t)offsetof(PyDictUnicodeEntry, me_value), _PyJIT_REP_WORD);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, val,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0), slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef len = _PyMethodJit_BeLoadAtOff(
+        be, it_obj, (int64_t)offsetof(MJDictIterObject, len), _PyJIT_REP_I64);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, len,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0), slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef key_word = _PyMethodJit_BeLoadAtOff(
+        be, ep, (int64_t)offsetof(PyDictUnicodeEntry, me_key), _PyJIT_REP_WORD);
+    _PyJitRef key_val = be_tag_nonnum_obj_value(be, key_word);
+    emit_dict_items_commit_kv(be, &sp, it_obj, i, len, key_val, val);
+    return m->failed ? -1 : 1;
+}
+#endif
+
 int
 _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
                                          uint16_t *next_slot,
@@ -3899,6 +4269,13 @@ _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
     if (call_op == _PyJIT_OP_obj_DictStore && ncases == 2 && nargs == 3) {
         return try_inline_dict_store(site, be, args, succ[0], succ[1]);
     }
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+    if (call_op == _PyJIT_OP_obj_DictItemsStep && ncases == 3 && nargs == 1) {
+        return try_inline_dict_items_step(site, be, args,
+                                          succ[0], pslot[0],
+                                          succ[1], pslot[1], succ[2]);
+    }
+#endif
     return 0;
 }
 

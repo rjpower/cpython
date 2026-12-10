@@ -1436,11 +1436,11 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
             PyObject *name = ep[i].me_key;
             assert(name != NULL && PyUnicode_CheckExact(name));
             /* co_localsplusnames entries are all interned and immortal
-             * (Objects/codeobject.c:intern_strings), so their PyValue bits
-             * have bit 0 set and pointer identity suffices for interned keys. */
-            uintptr_t name_bits = (uintptr_t)name | 1u;
+             * (Objects/codeobject.c:intern_strings), so pointer identity
+             * via PyValue_Is suffices for interned keys. */
+            PyValueBorrow name_val = _PyValue_PointerBorrow(name);
             int slot = first;
-            while (slot < total && varnames[slot].bits != name_bits) {
+            while (slot < total && !PyValue_Is(varnames[slot], name_val)) {
                 slot++;
             }
             if (slot < total) {

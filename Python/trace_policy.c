@@ -1185,8 +1185,8 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
 /* Steady-state Tier-2 profitability thresholds (default heat-gated mode only):
  * a tree must earn at least 20 completed iterations per unlinked exit to beat
  * Tier-2 Method JIT's zero-OSR loop execution, or 28 iterations per unlinked
- * exit when a multi-side tree (>= 2 sides) also churns heavily across linked
- * side exits (> 50% linked exits per completed iteration). */
+ * exit when a tree with side traces (nsides >= 1) also churns heavily across
+ * linked side exits (> 50% linked exits per completed iteration). */
 #define _PyTRACE_HEAT_THRASH_ITERS      20
 #define _PyTRACE_HEAT_SIDE_THRASH_ITERS 28
 

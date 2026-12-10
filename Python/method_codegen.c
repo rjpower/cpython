@@ -1434,10 +1434,6 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
                 m->blocks[ret2_bid].term = MJ_TERM_JUMP;
                 m->blocks[ret2_bid].succ[0] = after_bid;
             }
-            if (!direct_ret1) {
-                /* Hot unpack2 path takes ret2_bid; move fallback ret1_bid cold. */
-                m->blocks[ret1_bid].is_cold = 1;
-            }
         }
         else {
             has_u2 = 0;

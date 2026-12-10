@@ -175,15 +175,15 @@ _PyTypeCache_InitInterp(PyInterpreterState *interp)
 {
 #ifndef Py_GIL_DISABLED
     if (interp->types.type_cache_l1 == NULL) {
-        size_t nbytes = _Py_TYPECACHE_L1_SIZE * sizeof(struct _type_cache_l1_entry);
-        void *raw = PyMem_RawCalloc(1, nbytes + 127u);
+        size_t align_mask = _Py_TYPECACHE_L1_SET_ALIGN - 1u;
+        void *raw = PyMem_RawCalloc(1, _Py_TYPECACHE_L1_TOTAL_BYTES + align_mask);
         if (raw == NULL) {
             return -1;
         }
         interp->types.type_cache_l1_raw = raw;
-        uintptr_t aligned = ((uintptr_t)raw + 127u) & ~(uintptr_t)127u;
+        uintptr_t aligned = ((uintptr_t)raw + align_mask) & ~(uintptr_t)align_mask;
         interp->types.type_cache_l1 = (struct _type_cache_l1_entry *)aligned;
-        assert(((uintptr_t)interp->types.type_cache_l1 & 127u) == 0);
+        assert(((uintptr_t)interp->types.type_cache_l1 & align_mask) == 0);
     }
 #else
     (void)interp;
@@ -205,8 +205,7 @@ void
 _PyTypeCache_ClearL1(PyInterpreterState *interp)
 {
     if (interp->types.type_cache_l1 != NULL) {
-        memset(interp->types.type_cache_l1, 0,
-               _Py_TYPECACHE_L1_SIZE * sizeof(struct _type_cache_l1_entry));
+        memset(interp->types.type_cache_l1, 0, _Py_TYPECACHE_L1_TOTAL_BYTES);
     }
 }
 

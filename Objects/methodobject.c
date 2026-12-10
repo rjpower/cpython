@@ -438,11 +438,11 @@ static int
 meth_set__module__(PyObject *self, PyObject *value, void *closure)
 {
     PyCFunctionObject *m = _PyCFunctionObject_CAST(self);
+    PyObject *oldv;
+    Py_BEGIN_CRITICAL_SECTION(m);
     if (value != NULL && !_PyObject_GC_IS_TRACKED(m)) {
         _PyObject_GC_TRACK(m);
     }
-    PyObject *oldv;
-    Py_BEGIN_CRITICAL_SECTION(m);
     oldv = m->m_module;
     FT_ATOMIC_STORE_PTR_RELEASE(m->m_module, Py_XNewRef(value));
     Py_END_CRITICAL_SECTION();

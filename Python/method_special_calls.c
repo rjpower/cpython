@@ -1079,25 +1079,24 @@ emit_isinstance_check_false_block(const MJInlineSite *site, MJFramePhase phase,
 static _PyJitRef
 be_emit_l1_set_addr(MJBlockEmit *be, _PyJitRef l1, _PyJitRef ver, PyObject *name)
 {
-    static_assert(sizeof(struct _type_cache_l1_entry) * _Py_TYPECACHE_L1_WAYS == 128,
-                  "L1 set address shift=7 assumes 128-byte 4-way L1 sets");
     _PyJitRef v_shl = be_arith_i64(
-        be, _PyJIT_OP_arith_Shl, ver, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 20));
+        be, _PyJIT_OP_arith_Shl, ver,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, _Py_TYPECACHE_L1_HASH_VER_SHIFT));
     _PyJitRef v_xor = be_arith_i64(be, _PyJIT_OP_arith_Xor, v_shl, ver);
     _PyJitRef hx = be_arith_i64(
         be, _PyJIT_OP_arith_Xor, v_xor,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)((uintptr_t)name >> 4)));
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                             (int64_t)_PyTypeCache_L1NameHash(name)));
     _PyJitRef prod = be_arith_i64(
         be, _PyJIT_OP_arith_Mul, hx,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_Py_TYPECACHE_L1_HASH_MUL));
     _PyJitRef raw_idx = be_arith_i64(
         be, _PyJIT_OP_arith_Shr, prod,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 64 - _Py_TYPECACHE_L1_SET_LOG2));
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, _Py_TYPECACHE_L1_HASH_RSHIFT));
     _PyJitRef set_idx = be_arith_i64(
         be, _PyJIT_OP_arith_And, raw_idx,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                             (int64_t)((1ULL << _Py_TYPECACHE_L1_SET_LOG2) - 1)));
-    return be_ptr_at_indexed_off(be, l1, set_idx, 7, 0);
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_Py_TYPECACHE_L1_SET_MASK));
+    return be_ptr_at_indexed_off(be, l1, set_idx, _Py_TYPECACHE_L1_SET_SHIFT, 0);
 }
 
 static _PyJitRef
@@ -1121,12 +1120,12 @@ be_emit_l1_reload_ver(MJBlockEmit *be, const MJInlineSite *site,
         be, tp, (int64_t)offsetof(PyTypeObject, tp_version_tag));
 }
 
-/* Emit a 4-way 128B-set L1 probe in `be`, finishing `be` with a jump to
+/* Emit an N-way L1 set probe in `be`, finishing `be` with a jump to
  * `*out_hit_bid` where `*out_entry_slot` holds the matching
  * `struct _type_cache_l1_entry *`.
- * Way 0 ([0..31]) and Way 1 ([32..63], same 64B cache line) stay in `.hot`
- * (matching `be`'s coldness); Way 2 ([64..95]) and Way 3 ([96..127], adjacent
- * 64B line) probe in `.cold` before C `fallback_bid`.
+ * Ways in the first 64B cache line (`0 .. _Py_TYPECACHE_L1_HOT_WAYS - 1`)
+ * stay at `be`'s coldness; any overflow ways probe in `.cold` before C
+ * `fallback_bid`. All geometry comes symbolically from `pycore_typecache.h`.
  *
  * tp_reload_kind:
  *   0 = reload tp as AsObject(site_load_slot(site, obj_slot))->ob_type
@@ -1141,21 +1140,25 @@ be_emit_l1_probe_4way(MJMethod *m, uint32_t py_word, MJFramePhase phase,
                       int32_t fallback_bid,
                       int32_t *out_hit_bid, int16_t *out_entry_slot)
 {
-    static_assert(sizeof(struct _type_cache_l1_entry) * _Py_TYPECACHE_L1_WAYS == 128,
-                  "L1 inline probe assumes 128-byte 4-way L1 sets");
-    static_assert(_Py_TYPECACHE_L1_WAYS == 4,
-                  "4-way L1 probe assumes _Py_TYPECACHE_L1_WAYS == 4");
+    static_assert(_Py_TYPECACHE_L1_WAYS >= 1,
+                  "L1 inline probe requires at least 1 way");
     uint8_t base_cold = be_block(be)->is_cold;
-    int32_t way_bid[4] = {-1, -1, -1, -1};
-    way_bid[1] = _PyMethodJit_NewBlock(m, -1, base_cold);
-    way_bid[2] = _PyMethodJit_NewBlock(m, -1, 1);
-    way_bid[3] = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t way_bid[_Py_TYPECACHE_L1_WAYS];
+    way_bid[0] = -1;
+    for (uint32_t w = 1; w < _Py_TYPECACHE_L1_WAYS; w++) {
+        uint8_t w_cold = (w < _Py_TYPECACHE_L1_HOT_WAYS) ? base_cold : 1;
+        way_bid[w] = _PyMethodJit_NewBlock(m, -1, w_cold);
+        if (way_bid[w] < 0) {
+            return -1;
+        }
+    }
     int32_t hit_bid = _PyMethodJit_NewBlock(m, -1, base_cold);
-    if (way_bid[1] < 0 || way_bid[2] < 0 || way_bid[3] < 0 || hit_bid < 0) {
+    if (hit_bid < 0) {
         return -1;
     }
     int16_t entry_slot = special_alloc_tpl(m, next_slot);
-    int16_t ver_slot = special_alloc_tpl(m, next_slot);
+    int16_t ver_slot = (_Py_TYPECACHE_L1_HOT_WAYS + 1 < _Py_TYPECACHE_L1_WAYS)
+        ? special_alloc_tpl(m, next_slot) : -1;
 
     _PyJitRef ver = _PyMethodJit_BeLoadU32At(
         be, tp, (int64_t)offsetof(PyTypeObject, tp_version_tag));
@@ -1178,50 +1181,51 @@ be_emit_l1_probe_4way(MJMethod *m, uint32_t py_word, MJFramePhase phase,
     _PyJitRef entry0 = be_emit_l1_set_addr(be, l1, ver, name);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)entry_slot, entry0);
 
-    /* Way 0 probe ([0..31]): on miss jump to hot Way 1 probe ([32..63]). */
+    /* Way 0 probe: on miss jump to Way 1 (or fallback_bid if direct-mapped). */
+    int32_t way0_miss = (_Py_TYPECACHE_L1_WAYS > 1) ? way_bid[1] : fallback_bid;
     _PyJitRef e0_ver = _PyMethodJit_BeLoadU32At(
-        be, entry0, (int64_t)offsetof(struct _type_cache_l1_entry, version_tag));
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, e0_ver, ver, way_bid[1]) < 0) {
+        be, entry0, (int64_t)_Py_TYPECACHE_L1_OFF_VERSION);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, e0_ver, ver, way0_miss) < 0) {
         return -1;
     }
     _PyJitRef e0_name = _PyMethodJit_BeLoadAtOff(
-        be, entry0, (int64_t)offsetof(struct _type_cache_l1_entry, name),
+        be, entry0, (int64_t)_Py_TYPECACHE_L1_OFF_NAME,
         _PyJIT_REP_PTR);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, e0_name,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)name),
-                     way_bid[1]) < 0) {
+                     way0_miss) < 0) {
         return -1;
     }
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = hit_bid;
 
-    /* Ways 1..3: Way 1 stays hot (same 64B line); Ways 2..3 probe in cold. */
-    for (int w = 1; w < 4; w++) {
-        int32_t miss_tgt = (w < 3) ? way_bid[w + 1] : fallback_bid;
+    /* Remaining ways 1 .. WAYS-1. */
+    for (uint32_t w = 1; w < _Py_TYPECACHE_L1_WAYS; w++) {
+        int32_t miss_tgt = (w + 1 < _Py_TYPECACHE_L1_WAYS) ? way_bid[w + 1] : fallback_bid;
         MJBlockEmit wbe;
         _PyMethodJit_BeInit(&wbe, m, way_bid[w], py_word, phase, NULL);
         _PyJitRef w_e0 = _PyMethodJit_BeLoadTpl(&wbe, (uint16_t)entry_slot, _PyJIT_REP_PTR);
         _PyJitRef entry_w = _PyMethodJit_BeEmitBinop(
             &wbe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, w_e0,
             _PyMethodJit_BeConst(&wbe, _PyJIT_REP_I64,
-                                 (int64_t)((size_t)w * sizeof(struct _type_cache_l1_entry))));
+                                 (int64_t)_Py_TYPECACHE_L1_WAY_OFFSET(w)));
         _PyJitRef w_ver;
-        if (w == 3) {
+        if (ver_slot >= 0 && w > _Py_TYPECACHE_L1_HOT_WAYS) {
             w_ver = _PyMethodJit_BeLoadTpl(&wbe, (uint16_t)ver_slot, _PyJIT_REP_I64);
         }
         else {
             w_ver = be_emit_l1_reload_ver(&wbe, site, obj_slot, tp_reload_kind);
-            if (w == 2) {
+            if (ver_slot >= 0 && w == _Py_TYPECACHE_L1_HOT_WAYS) {
                 _PyMethodJit_BeStoreTpl(&wbe, (uint16_t)ver_slot, w_ver);
             }
         }
         _PyJitRef ew_ver = _PyMethodJit_BeLoadU32At(
-            &wbe, entry_w, (int64_t)offsetof(struct _type_cache_l1_entry, version_tag));
+            &wbe, entry_w, (int64_t)_Py_TYPECACHE_L1_OFF_VERSION);
         if (be_guard_cmp(&wbe, _PyJIT_OP_arith_Eq, ew_ver, w_ver, miss_tgt) < 0) {
             return -1;
         }
         _PyJitRef ew_name = _PyMethodJit_BeLoadAtOff(
-            &wbe, entry_w, (int64_t)offsetof(struct _type_cache_l1_entry, name),
+            &wbe, entry_w, (int64_t)_Py_TYPECACHE_L1_OFF_NAME,
             _PyJIT_REP_PTR);
         if (be_guard_cmp(&wbe, _PyJIT_OP_arith_Eq, ew_name,
                          _PyMethodJit_BeConst(&wbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)name),
@@ -4334,8 +4338,6 @@ try_inline_getattr_l1(const MJInlineSite *site, uint16_t *next_slot,
                       int16_t err_sslot)
 {
     MJMethod *m = site->m;
-    static_assert(sizeof(struct _type_cache_l1_entry) * _Py_TYPECACHE_L1_WAYS == 128,
-                  "L1 inline probe assumes 128-byte 4-way L1 sets");
     if (ok_pslot < 0 || fh == NULL || fh->kind != FB_ATTR ||
         be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;

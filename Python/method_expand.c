@@ -2344,20 +2344,29 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     if (op->op == _PyJIT_OP_fb_Tick && n == 1 && ncases == 2 &&
         word_fb_entry(wc) != NULL) {
         const _PyFbHeader *fh = word_fb_entry(wc);
-        if (fh == _PyIR_FbEntry(wc->m->words, IR_FB_SHARED)) {
+        if (fh == _PyIR_FbEntry(wc->m->words, IR_FB_SHARED) ||
+            backoff_counter_is_unreachable(fh->counter)) {
             wc_term_jump(wc, be, succ[0]);
             return wc->m->failed ? -1 : 0;
         }
         static_assert(sizeof(fh->counter.value_and_backoff) == 2,
                       "fb.Tick inline assumes 16-bit backoff counter");
+        wc_flush_recipes(wc, be);
+        int32_t low_bid = _PyMethodJit_NewBlock(wc->m, -1, 1);
+        if (low_bid < 0) {
+            return -1;
+        }
         _PyJitRef fb_ptr = _PyMethodJit_BeConst(
             be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)fh);
         _PyJitRef cur = _PyMethodJit_BeLoadU16At(
             be, fb_ptr, (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff));
-        _PyJitRef quiet = _PyMethodJit_BeEmitBinop(
+        /* Fast path: cur >= (1 << BACKOFF_BITS) (value >= 1) decrements safely
+         * without wrapping UNREACHABLE_BACKOFF (7) to 0xFFFF. Cold low_bid
+         * splits UNREACHABLE_BACKOFF (quiet, no store) from 0..6 (due). */
+        _PyJitRef dec_ok = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Le, _PyJIT_REP_BOOL,
-            _PyMethodJit_BeConst(be, _PyJIT_REP_I64, UNREACHABLE_BACKOFF), cur);
-        if (_PyMethodJit_BeEmitGuard(be, quiet, succ[1]) < 0) {
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS), cur);
+        if (_PyMethodJit_BeEmitGuard(be, dec_ok, low_bid) < 0) {
             return -1;
         }
         _PyJitRef next = _PyMethodJit_BeEmitBinop(
@@ -2368,6 +2377,21 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             be, _PyJIT_OP_mem_Store16, _PyJIT_REP_NONE, 0,
             (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff), sa, 2);
         wc_term_jump(wc, be, succ[0]);
+
+        MJBlockEmit lbe;
+        _PyMethodJit_BeInit(&lbe, wc->m, low_bid, wc->w, be->frame_phase, NULL);
+        _PyJitRef l_fb = _PyMethodJit_BeConst(
+            &lbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)fh);
+        _PyJitRef l_cur = _PyMethodJit_BeLoadU16At(
+            &lbe, l_fb, (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff));
+        _PyJitRef is_unreach = _PyMethodJit_BeEmitBinop(
+            &lbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+            l_cur, _PyMethodJit_BeConst(&lbe, _PyJIT_REP_I64, UNREACHABLE_BACKOFF));
+        if (_PyMethodJit_BeEmitGuard(&lbe, is_unreach, succ[1]) < 0) {
+            return -1;
+        }
+        be_block(&lbe)->term = MJ_TERM_JUMP;
+        be_block(&lbe)->succ[0] = succ[0];
         return wc->m->failed ? -1 : 0;
     }
 #endif

@@ -19,10 +19,40 @@ extern "C" {
 #define _Py_TYPECACHE_MINSIZE (1 << 3)
 #define _Py_TYPECACHE_MAXSIZE (1 << 16)
 
-static_assert(sizeof(struct _type_cache_l1_entry) == 32,
-              "L1 type cache entry must be 32 bytes (no 64B cache-line splits)");
-static_assert(sizeof(struct _type_cache_l1_entry) * _Py_TYPECACHE_L1_WAYS == 128,
-              "4-way L1 type cache set must be 128 bytes (2x 64B lines)");
+/* L1 set-associative type-cache layout & hash geometry (single source of truth
+ * for C runtime callers and Method-JIT inline probes). */
+#define _Py_TYPECACHE_L1_WAY_BYTES   sizeof(struct _type_cache_l1_entry)
+#define _Py_TYPECACHE_L1_SET_BYTES   (_Py_TYPECACHE_L1_WAY_BYTES * _Py_TYPECACHE_L1_WAYS)
+#define _Py_TYPECACHE_L1_SET_ALIGN   _Py_TYPECACHE_L1_SET_BYTES
+#define _Py_TYPECACHE_L1_SET_MASK    (_Py_TYPECACHE_L1_SETS - 1u)
+#define _Py_TYPECACHE_L1_TOTAL_BYTES (_Py_TYPECACHE_L1_SIZE * _Py_TYPECACHE_L1_WAY_BYTES)
+#define _Py_TYPECACHE_L1_WAY_OFFSET(w) ((size_t)(w) * _Py_TYPECACHE_L1_WAY_BYTES)
+#define _Py_TYPECACHE_L1_SET_SHIFT \
+    ((_Py_TYPECACHE_L1_SET_BYTES) == 32u ? 5 : \
+     (_Py_TYPECACHE_L1_SET_BYTES) == 64u ? 6 : \
+     (_Py_TYPECACHE_L1_SET_BYTES) == 128u ? 7 : \
+     (_Py_TYPECACHE_L1_SET_BYTES) == 256u ? 8 : -1)
+/* Number of ways residing in the first 64B cache line of a set. */
+#define _Py_TYPECACHE_L1_HOT_WAYS \
+    ((64u / _Py_TYPECACHE_L1_WAY_BYTES) < _Py_TYPECACHE_L1_WAYS \
+        ? (64u / _Py_TYPECACHE_L1_WAY_BYTES) \
+        : _Py_TYPECACHE_L1_WAYS)
+
+#define _Py_TYPECACHE_L1_OFF_VERSION   offsetof(struct _type_cache_l1_entry, version_tag)
+#define _Py_TYPECACHE_L1_OFF_BASICSIZE offsetof(struct _type_cache_l1_entry, inst_basicsize)
+#define _Py_TYPECACHE_L1_OFF_INST_KIND offsetof(struct _type_cache_l1_entry, inst_kind)
+#define _Py_TYPECACHE_L1_OFF_INST_IX   offsetof(struct _type_cache_l1_entry, inst_ix)
+#define _Py_TYPECACHE_L1_OFF_NAME      offsetof(struct _type_cache_l1_entry, name)
+#define _Py_TYPECACHE_L1_OFF_VALUE     offsetof(struct _type_cache_l1_entry, value_bits)
+
+static_assert((_Py_TYPECACHE_L1_WAY_BYTES & (_Py_TYPECACHE_L1_WAY_BYTES - 1u)) == 0 &&
+              _Py_TYPECACHE_L1_WAY_BYTES <= 64u,
+              "L1 type cache entry must be a power of two <= 64 bytes (no cache-line splits)");
+static_assert(_Py_TYPECACHE_L1_SET_SHIFT > 0 &&
+              ((size_t)1u << _Py_TYPECACHE_L1_SET_SHIFT) == _Py_TYPECACHE_L1_SET_BYTES,
+              "L1 type cache set size must be a supported power of two");
+static_assert((_Py_TYPECACHE_L1_SET_ALIGN & (_Py_TYPECACHE_L1_SET_ALIGN - 1u)) == 0,
+              "L1 type cache set alignment must be a power of two");
 
 // Only interned exact strings are looked up and stored.
 #define _Py_TYPECACHE_CACHEABLE_NAME(name) \
@@ -78,18 +108,59 @@ PyAPI_FUNC(unsigned int) _PyTypeCache_Lookup(PyTypeObject *type, PyObject *name,
 PyAPI_FUNC(_PyTypeCacheResult) _PyTypeCache_LookupSlow(PyTypeObject *type,
                                                        PyObject *name);
 
-#define _Py_TYPECACHE_L1_HASH_MUL UINT64_C(11400714819323198485)
+#define _Py_TYPECACHE_L1_HASH_MUL        UINT64_C(11400714819323198485)
+#define _Py_TYPECACHE_L1_HASH_VER_SHIFT  20
+#define _Py_TYPECACHE_L1_HASH_NAME_SHIFT 4
+#define _Py_TYPECACHE_L1_HASH_RSHIFT     (64 - _Py_TYPECACHE_L1_SET_LOG2)
+
+static inline uint64_t
+_PyTypeCache_L1NameHash(PyObject *name)
+{
+    return (uint64_t)((uintptr_t)name >> _Py_TYPECACHE_L1_HASH_NAME_SHIFT);
+}
 
 static inline uint32_t
 _PyTypeCache_L1SetIndex(unsigned int version, PyObject *name)
 {
-    uint64_t x = ((uintptr_t)name >> 4)
-               ^ ((uint64_t)version << 20)
+    uint64_t x = _PyTypeCache_L1NameHash(name)
+               ^ ((uint64_t)version << _Py_TYPECACHE_L1_HASH_VER_SHIFT)
                ^ (uint64_t)version;
-    return (uint32_t)((x * _Py_TYPECACHE_L1_HASH_MUL) >> (64 - _Py_TYPECACHE_L1_SET_LOG2));
+    return (uint32_t)((x * _Py_TYPECACHE_L1_HASH_MUL) >> _Py_TYPECACHE_L1_HASH_RSHIFT);
+}
+
+static inline struct _type_cache_l1_entry *
+_PyTypeCache_L1SetPtr(struct _type_cache_l1_entry *l1,
+                      unsigned int version, PyObject *name)
+{
+    return &l1[_PyTypeCache_L1SetIndex(version, name) * _Py_TYPECACHE_L1_WAYS];
 }
 
 #ifndef Py_GIL_DISABLED
+static inline const struct _type_cache_l1_entry *
+_PyTypeCache_L1LookupSet(struct _type_cache_l1_entry *set,
+                         unsigned int version, PyObject *name)
+{
+    if (__builtin_expect(set[0].version_tag == version && set[0].name == name, 1)) {
+        /* Every L1 entry was inserted from a live L2 table at `version`,
+         * which owns a strong reference to an interned exact str `name`. */
+        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+        return &set[0];
+    }
+    for (uint32_t i = 1; i < _Py_TYPECACHE_L1_WAYS; i++) {
+        if (__builtin_expect(set[i].version_tag == version && set[i].name == name,
+                             i < _Py_TYPECACHE_L1_HOT_WAYS)) {
+            assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+            struct _type_cache_l1_entry hit = set[i];
+            for (uint32_t j = i; j > 0; j--) {
+                set[j] = set[j - 1];
+            }
+            set[0] = hit;
+            return &set[0];
+        }
+    }
+    return NULL;
+}
+
 static inline const struct _type_cache_l1_entry *
 _PyTypeCache_L1LookupEntry(PyInterpreterState *interp, unsigned int version,
                            PyObject *name)
@@ -98,39 +169,8 @@ _PyTypeCache_L1LookupEntry(PyInterpreterState *interp, unsigned int version,
     if (Py_UNLIKELY(l1 == NULL)) {
         return NULL;
     }
-    struct _type_cache_l1_entry *set =
-        &l1[_PyTypeCache_L1SetIndex(version, name) * _Py_TYPECACHE_L1_WAYS];
-    if (__builtin_expect(set[0].version_tag == version && set[0].name == name, 1)) {
-        /* Every L1 entry was inserted from a live L2 table at `version`,
-         * which owns a strong reference to an interned exact str `name`. */
-        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-        return &set[0];
-    }
-    if (__builtin_expect(set[1].version_tag == version && set[1].name == name, 1)) {
-        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-        struct _type_cache_l1_entry hit = set[1];
-        set[1] = set[0];
-        set[0] = hit;
-        return &set[0];
-    }
-    if (set[2].version_tag == version && set[2].name == name) {
-        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-        struct _type_cache_l1_entry hit = set[2];
-        set[2] = set[1];
-        set[1] = set[0];
-        set[0] = hit;
-        return &set[0];
-    }
-    if (set[3].version_tag == version && set[3].name == name) {
-        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-        struct _type_cache_l1_entry hit = set[3];
-        set[3] = set[2];
-        set[2] = set[1];
-        set[1] = set[0];
-        set[0] = hit;
-        return &set[0];
-    }
-    return NULL;
+    return _PyTypeCache_L1LookupSet(
+        _PyTypeCache_L1SetPtr(l1, version, name), version, name);
 }
 
 static inline bool
@@ -163,10 +203,9 @@ _PyTypeCache_L1Store(PyInterpreterState *interp, unsigned int version,
     }
     assert(version != 0);
     assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-    struct _type_cache_l1_entry *set =
-        &l1[_PyTypeCache_L1SetIndex(version, name) * _Py_TYPECACHE_L1_WAYS];
-    /* True 4-way MRU shift: reuse an existing matching way if present, else
-     * fill the first empty way, else evict LRU way 3; place MRU in way 0. */
+    struct _type_cache_l1_entry *set = _PyTypeCache_L1SetPtr(l1, version, name);
+    /* True N-way MRU shift: reuse an existing matching way if present, else
+     * fill the first empty way, else evict LRU tail way; place MRU in way 0. */
     int pos = (int)_Py_TYPECACHE_L1_WAYS - 1;
     int empty = -1;
     for (int i = 0; i < (int)_Py_TYPECACHE_L1_WAYS; i++) {

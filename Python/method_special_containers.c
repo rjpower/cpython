@@ -36,24 +36,36 @@
 
 #include "method_special_internal.h"
 
-/* Inline _PyFb_TickQuiet(fb): guard counter >= UNREACHABLE_BACKOFF (else
- * jump to due_bid without mutating counter), then advance counter in place. */
+/* Inline _PyFb_TickQuiet(fb): fast-path decrement when counter >= (1 << BACKOFF_BITS)
+ * (value >= 1), else check cold whether counter == UNREACHABLE_BACKOFF (7, quiet
+ * without storing) or < UNREACHABLE_BACKOFF (0..6, jump to due_bid). Prevents
+ * wrapping UNREACHABLE_BACKOFF to 0xFFFF. */
 static int
 be_emit_fb_tick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
 {
-    if (fb == NULL || fb == _PyIR_FbEntry(be->m->words, IR_FB_SHARED)) {
+    if (fb == NULL || fb == _PyIR_FbEntry(be->m->words, IR_FB_SHARED) ||
+        backoff_counter_is_unreachable(fb->counter)) {
         return 0;
     }
     static_assert(sizeof(fb->counter.value_and_backoff) == 2,
                   "fb.Tick inline assumes 16-bit backoff counter");
+    MJMethod *m = be->m;
+    uint32_t w = be->py_word;
+    MJFramePhase phase = be->frame_phase;
+    uint8_t is_cold = be_block(be)->is_cold;
+    int32_t low_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t cont_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    if (low_bid < 0 || cont_bid < 0) {
+        return -1;
+    }
     _PyJitRef fb_ptr = _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                             (int64_t)(uintptr_t)fb);
     _PyJitRef cur = _PyMethodJit_BeLoadU16At(
         be, fb_ptr, (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff));
-    _PyJitRef quiet = _PyMethodJit_BeEmitBinop(
+    _PyJitRef dec_ok = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Le, _PyJIT_REP_BOOL,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, UNREACHABLE_BACKOFF), cur);
-    if (_PyMethodJit_BeEmitGuard(be, quiet, due_bid) < 0) {
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS), cur);
+    if (_PyMethodJit_BeEmitGuard(be, dec_ok, low_bid) < 0) {
         return -1;
     }
     _PyJitRef next = _PyMethodJit_BeEmitBinop(
@@ -63,7 +75,26 @@ be_emit_fb_tick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
     (void)_PyMethodJit_BeEmitOp(
         be, _PyJIT_OP_mem_Store16, _PyJIT_REP_NONE, 0,
         (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff), sa, 2);
-    return be->m->failed ? -1 : 0;
+    be_block(be)->term = MJ_TERM_JUMP;
+    be_block(be)->succ[0] = cont_bid;
+
+    MJBlockEmit lbe;
+    _PyMethodJit_BeInit(&lbe, m, low_bid, w, phase, NULL);
+    _PyJitRef l_fb = _PyMethodJit_BeConst(&lbe, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)fb);
+    _PyJitRef l_cur = _PyMethodJit_BeLoadU16At(
+        &lbe, l_fb, (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff));
+    _PyJitRef is_unreach = _PyMethodJit_BeEmitBinop(
+        &lbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        l_cur, _PyMethodJit_BeConst(&lbe, _PyJIT_REP_I64, UNREACHABLE_BACKOFF));
+    if (_PyMethodJit_BeEmitGuard(&lbe, is_unreach, due_bid) < 0) {
+        return -1;
+    }
+    be_block(&lbe)->term = MJ_TERM_JUMP;
+    be_block(&lbe)->succ[0] = cont_bid;
+
+    _PyMethodJit_BeInit(be, m, cont_bid, w, phase, NULL);
+    return m->failed ? -1 : 0;
 }
 
 static _PyJitRef

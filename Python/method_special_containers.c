@@ -3943,7 +3943,10 @@ match_dict_items_unpack2(MJMethod *m, uint32_t w,
 static _PyJitRef
 be_tag_nonnum_obj_value(MJBlockEmit *be, _PyJitRef obj_word)
 {
-    static_assert(Py_TAG_REFCNT == 1, "Py_TAG_REFCNT must be 1");
+    static_assert(_Py_IMMORTAL_FLAGS == 1,
+                  "dict_items immortal tag expects _Py_IMMORTAL_FLAGS == 1");
+    static_assert(_Py_IMMORTAL_MINIMUM_REFCNT == (1ULL << 31),
+                  "dict_items immortal tag expects bit 31 in ob_refcnt");
     static_assert(sizeof(((PyObject *)0)->ob_refcnt) == 4,
                   "dict_items immortal tag expects 32-bit ob_refcnt");
     _PyJitRef obj_ptr = _PyMethodJit_BeEmitUnary(

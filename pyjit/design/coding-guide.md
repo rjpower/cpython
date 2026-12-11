@@ -49,7 +49,7 @@ must contain zero matches for `R12`, `R13`, `RAX`, `ENDBR64`, `NOP5`, `0xE9`,
 1. **Strict target & consumer isolation (`pj-target-leak`, `pj-raw-x64-outside-asm`, `pj-consumer-policy-in-shared`).**
    Generic headers (`pycore_jit_target.h`, `pycore_jit_asm.h`, `pycore_jit.h`,
    `pycore_method_jit.h`, `pycore_trace.h`) never expose x64 symbols or byte
-   layouts. Zero raw `_PyJitAsm_Byte()` calls outside `Python/jit_x64_asm.h`;
+   layouts. Zero raw `_PyJitAsm_Byte()` calls outside `Python/jit/backends/x86_64/jit_x64_asm.h`;
    every typed `x64_*` helper updates `a->written` and invalidates scratch
    caches. Method-JIT policy never leaks into shared `jit_*` or `trace_*`.
 2. **Single owner for configuration (`Python/jit_config.c`).**

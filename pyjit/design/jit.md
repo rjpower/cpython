@@ -45,16 +45,16 @@ to the runtime tree; [Status](../STATUS.md) owns benchmark numbers.
 | --- | --- |
 | `Python/jit.c`, `jit_config.c`, `jit_log.c` | Method JIT lifecycle, tiering, unit publication/reclamation, single-owner `-X`/`PYTHON_*` config, channel logger |
 | `Python/jit_memory.c`, `jit_unwind.c`, `jit_asm.c` | 512 MiB hot/cold W^X allocator (THP + slabs), DWARF/GDB/perf unwind, `_PyJitAsm` & `_PyJitAsm_Place{,Split}` |
-| `Python/jit_x64_asm.h`, `jit_x64_masm.c` | Typed x86-64 encoder; shared MacroAssembler (prologue/epilogue, stack probe + CFI, caller-save, all `_PyJitTarget_*` patching) |
+| `Python/jit/backends/x86_64/jit_x64_asm.h`, `jit_x64_masm.c`, `jit_x64_unwind.c` | Typed x86-64 encoder (compile-time isolated); shared MacroAssembler (prologue/epilogue, stack probe + CFI, caller-save, `_PyJitTarget_*` patching); x86-64 DWARF descriptor |
 | `Python/method_jit.c`, `method_plan.c`, `method_ebb.c`, `method_tpl_analyze.c` | Method JIT driver, single-owner `MJWordInfo` planner, EBB CSE/fact emitter, template SCCP/liveness |
 | `Python/method_expand.c`, `method_special_calls.c`, `method_special_containers.c` | Generic `.rop` template-to-CFG expansion and hand-lowered call/attr/container/generator specializations |
 | `Python/method_inline_plan.c`, `method_inline_vframe.c`, `method_inline_call.c` | Small-callee inliner (Mode-0 pure/2PC and Mode-1 owned + lazy materialization) |
-| `Python/method_opt.c`, `method_pea.c` | Method CFG passes (threading, RC elision, LICM, slot forwarding, virtual temps) and unified PEA (tuples, lists, shaped instances) |
-| `Python/method_codegen.c`, `method_x64.c` | Target-neutral CFG allocation/placement, cross-block carry, `fast_entry`/`fast_entry_tuple2`/`leaf_entry`, OSR gates |
+| `Python/jit/passes/method/{dom,licm,rc,opt,pea,verify}.c` | Compartmentalized Method CFG passes (dominators, LICM, RC elision, CSE/forwarding/retire inlining, unified PEA, assert-mode CFG-SSA/ownership verifier) |
+| `Python/method_codegen.c`, `Python/jit/backends/x86_64/method_x64.c` | Target-neutral CFG allocation/placement, cross-block carry, `fast_entry`/`fast_entry_tuple2`/`leaf_entry`, OSR gates |
 | `Python/trace_manager.c`, `trace_policy.c`, `trace_tree.c`, `trace_telemetry.c` | Trace lifecycle, single-owner admission/heat/budget/thrash policy, tree linking/unlinking, telemetry |
-| `Python/trace_record.c`, `trace_loop.c`, `trace_reduce.c`, `trace_expand{,_calls,_spans}.c`, `trace_state.c`, `trace_carry.c`, `trace_vframe.c` | Path-log recorder, log-to-SSA compiler, template/call/span expansion, frame model, carry analysis, virtual frames |
-| `Python/trace_ir.c`, `trace_zone.c`, `trace_eval.c`, `trace_fold.c`, `trace_mem.c`, `trace_facts.c`, `trace_analysis.c` | Shared `_PyJitIR`, bump zone, template evaluator, online fold/CSE/guard/load-forwarding rules and analyses |
-| `Python/trace_pass.c`, `trace_rewrite.c`, `trace_rc.c`, `trace_dce.c`, `trace_nan.c`, `trace_share.c`, `trace_sink.c`, `trace_verify.c` | Pass registry, IR rewriter, whole-trace passes, and shared structural + trace proof verifier |
+| `Python/trace_record.c`, `trace_loop.c`, `trace_reduce.c`, `trace_expand{,_calls,_spans}.c`, `trace_state.c`, `trace_carry.c` | Path-log recorder, log-to-SSA compiler, template/call/span expansion, frame model, carry analysis |
+| `Python/trace_ir.c`, `trace_zone.c`, `trace_eval.c`, `trace_analysis.c` | Shared `_PyJitIR`, bump zone, template evaluator, and trace analyses |
+| `Python/jit/passes/trace/{pass,fold,mem,facts,vframe,rewrite,rc,dce,nan,share,sink,verify}.c` | Compartmentalized Trace-JIT pass pipeline (online fold/CSE/load-forwarding/vframe, whole-trace RC/sink/DCE/NaN/share, structural + trace proof verifier) |
 | `Python/trace_backend.c`, `trace_alloc.c`, `trace_abi.c`, `trace_x64.c`, `trace_x64_lower.c`, `trace_exit.c` | Shared linear-scan allocator, SysV/tail ABI classifier, x86-64 `MACHINE` isel, typed close stubs, exit & fast-link trampolines |
 | `Include/internal/pycore_jit*.h`, `pycore_method_jit.h`, `pycore_trace.h` | Shared `_PyJitIR`/`_PyJitAsm`/`_PyJitCodegen` interfaces, Method JIT & Trace JIT contracts |
 

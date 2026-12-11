@@ -44,10 +44,10 @@ the runtime tree.
 | `Include/internal/pycore_jit_target.h` | Target interface: `_PyJitCodegen`, `_PyTraceRegFile`, `_PyTraceAbi`, `_PyTraceCallLayout`, `_PyJitMachineRow` |
 | `Python/trace_backend.c`, `Python/trace_alloc.c`, `Python/trace_abi.c` | Target-neutral driver, `_PyJitCodegen_Call`, forward linear-scan allocator + holds + parallel moves, SysV classifier |
 | `Python/method_codegen.c`, `Python/trace_exit.c` | Method JIT CFG allocation/placement driver; neutral `_PyTrace_Exit` home restorer |
-| `Python/jit_x64_asm.h` | Layer B: pure typed x86-64 encoder over `_PyJitAsm *` (zero raw opcodes outside this header) |
-| `Python/jit_x64_masm.c` | Layer C: shared x86-64 MacroAssembler (prologue/epilogue, stack probe + CFI, caller-save, all `_PyJitTarget_*` patching) |
-| `Python/trace_x64.c`, `Python/trace_x64_lower.c` | Thin Trace x64 adapter (register file, ABI tables, moves, exits, fast-link trampolines) and shared `MACHINE` op isel + typed tuple/unicode close stubs |
-| `Python/method_x64.c` | Thin Method x64 adapter (`fast_entry`/`fast_entry_tuple2`/`leaf_entry`, direct dispatch, OSR gates, pinned local sync) |
+| `Python/jit/backends/x86_64/jit_x64_asm.h` | Layer B: pure typed x86-64 encoder over `_PyJitAsm *` (zero raw opcodes outside this header; compile-time isolated via `JIT_BACKEND_CFLAGS`) |
+| `Python/jit/backends/x86_64/jit_x64_masm.c`, `jit_x64_unwind.c` | Layer C: shared x86-64 MacroAssembler (prologue/epilogue, stack probe + CFI, caller-save, all `_PyJitTarget_*` patching) and x86-64 DWARF/CFI target descriptor |
+| `Python/jit/backends/x86_64/trace_x64.c`, `trace_x64_lower.c` | Thin Trace x64 adapter (register file, ABI tables, moves, exits, fast-link trampolines) and shared `MACHINE` op isel + typed tuple/unicode close stubs |
+| `Python/jit/backends/x86_64/method_x64.c` | Thin Method x64 adapter (`fast_entry`/`fast_entry_tuple2`/`leaf_entry`, direct dispatch, OSR gates, pinned local sync) |
 
 ### 1.2 Target interface, exits, and reach
 

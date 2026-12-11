@@ -190,9 +190,9 @@ rules:
     acceptable_when: >-
       Top-level tier coordinator `Python/jit.c` orchestrates transitions between
       interpreter, Method JIT, and Trace JIT, or an arch-specific Method-JIT
-      file (`Python/method_x64.c`) calls shared `_PyJitAsm` helpers.
+      file (`Python/jit/backends/x86_64/method_x64.c`) calls shared `_PyJitAsm` helpers.
     bad_example: |-
-      // Python/trace_x64_lower.c (shared lowering)
+      // Python/jit/backends/x86_64/trace_x64_lower.c (shared lowering)
       if (c->method_jit) { emit_mj_special_path(c, ins->tpl_off); }
 
   pj-raw-x64-outside-asm:
@@ -201,16 +201,16 @@ rules:
     title: Raw x86-64 opcode byte emission outside the assembler layer
     condition: >-
       Calls to `_PyJitAsm_Byte(` (or raw machine opcode hex sequences like
-      `0xE9`, `0xF7`, `0x48`) appear outside `Python/jit_x64_asm.h` and
+      `0xE9`, `0xF7`, `0x48`) appear outside `Python/jit/backends/x86_64/jit_x64_asm.h` and
       `Python/jit_asm.c`.
     why_bad: >-
       Bypasses typed assembler helpers that maintain `written_gpr`, scratch
       cache invalidation, and lockstep DWARF CFI tracking (Coding Guide Rule 1).
     acceptable_when: >-
-      Inside `Python/jit_x64_asm.h` or `Python/jit_asm.c`, which own raw
+      Inside `Python/jit/backends/x86_64/jit_x64_asm.h` or `Python/jit_asm.c`, which own raw
       instruction encoding.
     bad_example: |-
-      // Python/method_x64.c
+      // Python/jit/backends/x86_64/method_x64.c
       _PyJitAsm_Byte(a, 0xE9);  // bypasses x64_jmp_rel32()
 
   pj-ifdef-inline-leak:

@@ -502,6 +502,155 @@ class TestMethodJitOptSoundness(unittest.TestCase):
                 out, _ = run_code(code, jit=jit, trace=trace)
                 self.assertEqual(out, "OK")
 
+    def test_inline_retire_intra_block_overwrite_and_osr_soundness(self):
+        """Regression test for Hydrogen #13 P0-1a/P0-1b: inline RetireFixed
+        must use facts valid at own.RetireFixed (not stale block-entry in_f),
+        and must propagate no_ext_entry across intermediate blocks."""
+        code = """
+            class Fin:
+                hits = 0
+                def __init__(self, v):
+                    self.v = v
+                def __del__(self):
+                    Fin.hits += 1
+
+            # P0-1a minimal repro: tuple exact_tp in in_f overwritten by list
+            def tuple_overwritten_by_list(a, b, cond):
+                x = (a, b)
+                if cond:
+                    x = [1, a, b]
+                    return 0
+                return len(x)
+
+            # P0-1a str variant: unicode exact_tp in in_f overwritten by list
+            def str_overwritten_by_list(a, cond):
+                s = "prefix_" + str(a)
+                if cond:
+                    s = [a, a + 1]
+                    return 0
+                return len(s)
+
+            # P0-1a uncounted variant: int overwritten by counted Fin in return block
+            def int_overwritten_by_counted(a, cond):
+                x = a + 1
+                if cond:
+                    x = Fin(a)
+                    return 0
+                return x
+
+            # P0-1b loop / OSR variant: producer_dom -> loop/intermediate -> return
+            def loop_osr_tuple_then_return(n, flip):
+                x = (n, n + 1)
+                acc = 0
+                for i in range(n):
+                    acc += i
+                    if flip and i == n - 1:
+                        x = [acc, i]
+                if acc >= 0:
+                    return acc + len(x)
+                return -1
+
+            def loop_osr_str_then_return(n, flip):
+                s = "v_" + str(n)
+                acc = 0
+                for i in range(n):
+                    acc += i
+                    if flip and i == n - 1:
+                        s = [acc, i]
+                return acc + len(s)
+
+            for i in range(2000):
+                cond = (i & 1) == 0
+                assert tuple_overwritten_by_list(i, i + 1, cond) == (0 if cond else 2)
+                assert str_overwritten_by_list(i, cond) == (0 if cond else len("prefix_" + str(i)))
+                assert int_overwritten_by_counted(i, cond) == (0 if cond else i + 1)
+
+            assert Fin.hits == 1000, Fin.hits
+
+            for i in range(400):
+                n = 10 + (i % 5)
+                flip = (i % 3) == 0
+                expected = (n * (n - 1)) // 2 + 2
+                assert loop_osr_tuple_then_return(n, flip) == expected
+                expected_s = (n * (n - 1)) // 2 + (2 if flip else len("v_" + str(n)))
+                assert loop_osr_str_then_return(n, flip) == expected_s
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
+    def test_dict_fast_borrow_pure_leaf_tuple_keys(self):
+        """Pure-leaf tuple lookup in _PyDict_TryGetFastBorrow must match full
+        Python dict equality/hashing across subclasses, floats, and re.sub."""
+        code = """
+            import collections
+            import re
+            import _testinternalcapi
+
+            class MyInt(int):
+                eq_calls = 0
+                def __eq__(self, other):
+                    MyInt.eq_calls += 1
+                    return super().__eq__(other)
+                def __hash__(self):
+                    return super().__hash__()
+
+            class CollideWithTuple:
+                def __init__(self, target):
+                    self.target = target
+                def __hash__(self):
+                    return hash(self.target)
+                def __eq__(self, other):
+                    return other == self.target
+
+            NT = collections.namedtuple("NT", "a b c")
+
+            d_leaf = {
+                (str, "abc", 0): 10,
+                (str, "def", None): 20,
+                (int, "ghi", False): 30,
+                (str, "flt", 1.0): 40,
+                (str, "big", 10**40): 50,
+            }
+            mi = MyInt(7)
+            d_sub = {(str, "mi", mi): 60}
+            d_nt = {NT(str, "nt", 1): 70}
+            d_col = {CollideWithTuple((str, "col", 2)): 80}
+
+            def probe(d, t, s, k):
+                return d[(t, s, k)]
+
+            for i in range(600):
+                assert probe(d_leaf, str, "abc", 0) == 10
+                assert probe(d_leaf, str, "abc", False) == 10
+                assert probe(d_leaf, str, "abc", re._zero_sentinel) == 10
+                assert probe(d_leaf, str, "def", None) == 20
+                assert probe(d_leaf, int, "ghi", 0) == 30
+                assert probe(d_leaf, str, "flt", 1) == 40
+                assert probe(d_leaf, str, "big", 10**40) == 50
+                assert probe(d_sub, str, "mi", 7) == 60
+                assert probe(d_nt, str, "nt", 1) == 70
+                assert probe(d_col, str, "col", 2) == 80
+
+            assert MyInt.eq_calls >= 600, MyInt.eq_calls
+
+            # Verify re.sub hits _cache2 without per-call interpret bailout
+            for _ in range(1500):
+                assert re.sub(r"([&<>])", "_", "a&b") == "a_b"
+            s0 = _testinternalcapi.jit_stats()["exits"]["interpret"]
+            for _ in range(200):
+                assert re.sub(r"([&<>])", "_", "a&b") == "a_b"
+            s1 = _testinternalcapi.jit_stats()["exits"]["interpret"]
+            assert s1 - s0 < 5, f"unexpected interpret exits in re.sub: {s1 - s0}"
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

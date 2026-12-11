@@ -2252,13 +2252,91 @@ mj_emit_inline_retire_close(MJBlockEmit *be, _PyJitRef val, const void *exact_tp
 }
 
 static int
-mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *in_f,
-                             uint32_t bi, uint32_t py_w,
+mj_dom_facts_before_ins(MJMethod *m, MJBlock *b, const MJDomFacts *start_f,
+                        uint32_t stop_k, MJDomFacts *out_f)
+{
+    _PyJitIR *ir = b->ir;
+    uint32_t nins = ir->nins;
+    if (stop_k > nins) {
+        stop_k = nins;
+    }
+    MJDomBlockState st;
+    memset(&st, 0, sizeof(st));
+    st.m = m;
+    st.b = b;
+    st.in_f = start_f;
+    st.cur = *start_f;
+    st.in_slot_active = start_f->slot_is_int | start_f->slot_is_float |
+                        start_f->slot_is_obj | start_f->slot_is_tagged_index |
+                        start_f->slot_is_uncounted;
+    for (uint8_t i = 0; i < start_f->nobj; i++) {
+        if (start_f->obj[i].slot >= 0 && start_f->obj[i].slot < MJ_DOM_MAX_SLOTS) {
+            st.in_slot_active |= (1ULL << start_f->obj[i].slot);
+        }
+    }
+    st.in_gchk = start_f->globals_checked;
+    st.in_bchk = start_f->builtins_checked;
+    st.in_gval = start_f->globals_valid_ok;
+    st.in_bval = start_f->builtins_valid_ok;
+    st.always_unc = start_f->slot_is_uncounted;
+
+    _PyTraceFactSet rf_stack[256];
+    const void *rtp_stack[256];
+    uint8_t runc_stack[256];
+    uint8_t rfrom_stack[256];
+    int16_t rslot_stack[256];
+    uint16_t rgen_stack[256];
+    if (stop_k <= 256) {
+        st.rf = rf_stack;
+        st.rtp = rtp_stack;
+        st.runc = runc_stack;
+        st.rfrom_in = rfrom_stack;
+        st.rslot = rslot_stack;
+        st.rgen = rgen_stack;
+    }
+    else {
+        st.rf = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(_PyTraceFactSet));
+        st.rtp = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(const void *));
+        st.runc = _PyJitZone_Alloc(&m->zone, (size_t)stop_k);
+        st.rfrom_in = _PyJitZone_Alloc(&m->zone, (size_t)stop_k);
+        st.rslot = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(int16_t));
+        st.rgen = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(uint16_t));
+        if (st.rf == NULL || st.rtp == NULL || st.runc == NULL ||
+            st.rfrom_in == NULL || st.rslot == NULL || st.rgen == NULL) {
+            *out_f = (MJDomFacts){0};
+            return 0;
+        }
+    }
+
+    int dummy_changed = 0;
+    int dummy_used = 0;
+    int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DOM_MAX_SLOTS;
+    uint64_t local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
+                        : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
+    for (uint32_t k = 0; k < stop_k; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        mj_dom_step_ins(&st, k, local_mask, 0, &dummy_changed, &dummy_used);
+        if (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots) {
+            /* Conservatively kill all slot facts if any pointer into
+             * Frame.slots is formed before own.RetireFixed. */
+            mj_dom_clear_slots_mask(&st.cur, ~0ULL);
+            st.in_slot_active = 0;
+            st.always_unc = 0;
+        }
+    }
+    *out_f = st.cur;
+    return 1;
+}
+
+static int
+mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
+                             uint32_t py_w,
                              int64_t hwm, int64_t nconst_adj,
                              uint64_t live_mask, uint8_t disc_may_write,
-                             int can_use_dom_unc, int32_t hot_bid,
-                             int32_t pop_bid, int32_t cold_bid,
-                             int32_t orig_succ)
+                             int32_t hot_bid, int32_t pop_bid,
+                             int32_t cold_bid, int32_t orig_succ,
+                             int *out_used_exact_tp)
 {
     /* Cold fallback: chunk-head frame calls _PyRop_RetireFixed -> orig_succ */
     MJBlockEmit cbe;
@@ -2331,13 +2409,14 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *in_f,
                                  _PyMethodJit_BeConst(&hbe, _PyJIT_REP_WORD, 0));
 #endif
         const void *exact_tp = NULL;
-        if (can_use_dom_unc) {
-            const MJSlotObjFact *sf = _PyMethodOpt_DomFindObjConst(&in_f[bi], s);
-            if (sf != NULL) {
+        if (rf_facts != NULL) {
+            const MJSlotObjFact *sf = _PyMethodOpt_DomFindObjConst(rf_facts, s);
+            if (sf != NULL &&
+                (sf->exact_tp == (const void *)&PyUnicode_Type ||
+                 sf->exact_tp == (const void *)&PyTuple_Type)) {
                 exact_tp = sf->exact_tp;
-                if (exact_tp == (const void *)&PyUnicode_Type ||
-                    exact_tp == (const void *)&PyTuple_Type) {
-                    m->blocks[bi].no_ext_entry = 1;
+                if (out_used_exact_tp != NULL) {
+                    *out_used_exact_tp = 1;
                 }
             }
         }
@@ -2407,7 +2486,8 @@ mj_retire_const_arg(const _PyJitIR *ir, _PyJitRef r, uint32_t limit,
 
 static int
 mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
-                           const MJDomFacts *in_f, uint32_t bi)
+                           const MJDomFacts *in_f, uint32_t bi,
+                           uint8_t *used_cross, int *any_cross)
 {
     MJBlock *b = &m->blocks[bi];
     if (b->is_cold || b->term != MJ_TERM_JUMP || b->succ[0] < 0 ||
@@ -2461,12 +2541,14 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
         disc_may_write = m->discard_may_write[b->py_word];
     }
     int can_use_dom_unc = (b->no_ext_entry || !dt->is_must_ext[bi]);
-    uint64_t live_mask = may_write;
-    int used_dom = 0;
-    if (can_use_dom_unc && (may_write & b->always_uncounted_slots) != 0) {
-        live_mask = may_write & ~b->always_uncounted_slots;
-        used_dom = 1;
-    }
+    MJDomFacts empty_f = {0};
+    MJDomFacts rf_facts = {0};
+    int have_rf_facts = mj_dom_facts_before_ins(
+        m, b, can_use_dom_unc ? &in_f[bi] : &empty_f,
+        (uint32_t)rf_k, &rf_facts);
+    uint64_t unc_mask = have_rf_facts ? rf_facts.slot_is_uncounted : 0ULL;
+    uint64_t live_mask = may_write & ~unc_mask;
+    int used_unc = ((may_write & unc_mask) != 0);
     int nlive = _Py_popcount32((uint32_t)live_mask) +
                 _Py_popcount32((uint32_t)(live_mask >> 32));
     if (nlive > 24) {
@@ -2486,26 +2568,32 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
         return -1;
     }
     b = &m->blocks[bi];
-    if (used_dom) {
-        b->no_ext_entry = 1;
-    }
     mj_erase_ins(b->ir, (uint32_t)rf_k);
     b->succ[0] = hot_bid;
-    return mj_emit_inline_retire_blocks(m, in_f, bi, py_w, hwm, nconst_adj,
-                                        live_mask, disc_may_write,
-                                        can_use_dom_unc, hot_bid, pop_bid,
-                                        cold_bid, orig_succ);
+    int used_exact_tp = 0;
+    int r = mj_emit_inline_retire_blocks(
+        m, have_rf_facts ? &rf_facts : NULL, py_w, hwm, nconst_adj,
+        live_mask, disc_may_write, hot_bid, pop_bid, cold_bid, orig_succ,
+        &used_exact_tp);
+    if (r > 0 && (used_unc || used_exact_tp) && can_use_dom_unc &&
+        !_PyMethodOpt_DomFactsEmpty(&in_f[bi])) {
+        used_cross[bi] = 1;
+        *any_cross = 1;
+    }
+    return r;
 }
 
 static int
 mj_inline_hot_retire_fixed(MJMethod *m, const MJDomTree *dt,
-                           const MJDomFacts *in_f)
+                           const MJDomFacts *in_f,
+                           uint8_t *used_cross, int *any_cross)
 {
     int changed = 0;
     int ninlined = 0;
-    for (uint32_t ri = 0; ri < dt->nrpo; ri++) {
+    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
         uint32_t bi = dt->rpo_order[ri];
-        int r = mj_try_inline_retire_block(m, dt, in_f, bi);
+        int r = mj_try_inline_retire_block(m, dt, in_f, bi,
+                                           used_cross, any_cross);
         if (r < 0) {
             return -1;
         }
@@ -2544,6 +2632,7 @@ mj_dom_optimize(MJMethod *m, MJDomTree *dt_out, int *dt_valid_out)
     int any_changed = 0;
     int any_cross = 0;
     int cfg_changed = 0;
+    int converged = 1;
     int32_t *licm_ph_of_hdr = NULL;
     uint32_t licm_ph_len = 0;
 
@@ -2573,7 +2662,7 @@ mj_dom_optimize(MJMethod *m, MJDomTree *dt_out, int *dt_valid_out)
     }
     else {
         /* Cyclic hot CFG: fixed-point facts -> dominator LICM -> re-converge & rewrite */
-        int converged = mj_dom_run_cyclic_df(m, &dt, in_f, out_f, computed);
+        converged = mj_dom_run_cyclic_df(m, &dt, in_f, out_f, computed);
         if (converged) {
             licm_ph_len = nb;
             licm_ph_of_hdr = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
@@ -2631,19 +2720,22 @@ mj_dom_optimize(MJMethod *m, MJDomTree *dt_out, int *dt_valid_out)
         }
     }
 
+    if (converged) {
+        int retire_inlined = mj_inline_hot_retire_fixed(
+            m, &dt, in_f, used_cross, &any_cross);
+        if (retire_inlined < 0) {
+            return -1;
+        }
+        if (retire_inlined > 0) {
+            any_changed = 1;
+            cfg_changed = 1;
+        }
+    }
     if (any_cross || licm_ph_of_hdr != NULL) {
         if (mj_dom_mark_no_ext_entries(m, &dt, in_f, used_cross,
                                        licm_ph_of_hdr, licm_ph_len)) {
             cfg_changed = 1;
         }
-    }
-    int retire_inlined = mj_inline_hot_retire_fixed(m, &dt, in_f);
-    if (retire_inlined < 0) {
-        return -1;
-    }
-    if (retire_inlined > 0) {
-        any_changed = 1;
-        cfg_changed = 1;
     }
     if (any_changed) {
         _PyMethodJit_VerifyIR(m, "dom");

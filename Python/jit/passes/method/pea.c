@@ -897,8 +897,50 @@ mj_pea_is_retire_only_block(const MJMethod *m, int32_t gt,
             const _PyJitIns *ins = &gir->ins[k];
             if (ins->op == _PyJIT_OP_own_RetireFrame ||
                 ins->op == _PyJIT_OP_own_RetireFixed) {
+                const _PyJitRef *a = _PyJitIR_Operands(gir, ins);
+                if (ins->op == _PyJIT_OP_own_RetireFixed) {
+                    if (ins->nargs != 4 || a[1] >= k || a[2] >= k ||
+                        gir->ins[a[1]].op != _PyJIT_OP_trace_Frame ||
+                        gir->ins[a[2]].op != _PyJIT_OP_trace_Const) {
+                        return 0;
+                    }
+                    int64_t hwm = gir->ins[a[2]].imm;
+                    if (bs->loc_kind == MJ_PEA_LOC_FRAME &&
+                        (bs->loc_idx < 0 || bs->loc_idx >= hwm)) {
+                        return 0;
+                    }
+                    for (int i = 0; i < MJ_PEA_MAX_ALIASES; i++) {
+                        if ((bs->alias_live & (1u << i)) &&
+                            (bs->alias_idx[i] < 0 || bs->alias_idx[i] >= hwm)) {
+                            return 0;
+                        }
+                    }
+                }
+                else {
+                    if (ins->nargs != 2 || a[1] >= k ||
+                        gir->ins[a[1]].op != _PyJIT_OP_trace_Frame) {
+                        return 0;
+                    }
+                }
                 saw_retire = 1;
                 continue;
+            }
+            if (!saw_retire) {
+                if (ins->op == _PyJIT_OP_own_Close) {
+                    if (!(ins->imm & _PyJIT_CLOSE_NODRAIN)) {
+                        return 0;
+                    }
+                }
+                else {
+                    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+                    if ((ins->op == _PyJIT_OP_obj_AddressAt &&
+                         ins->field == _PyJIT_FIELD_Frame_slots) ||
+                        info->reentry >= _PyJIT_REENTRY_FRAME ||
+                        info->frame_args ||
+                        (info->effects & _PyJIT_EFFECT_runs_python)) {
+                        return 0;
+                    }
+                }
             }
             int sl = -1;
             if (mj_is_cur_frame_slot_load(gir, ins, &sl)) {
@@ -2982,22 +3024,7 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             }
         }
         if (k < rb->start_k) {
-            if ((int32_t)k == rb->retire_fixed_k) {
-            uint8_t cmask = (ctx->kind == MJ_PEA_KIND_INST)
-                ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
-            int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);
-            if (cmask != 0) {
-                mj_pea_emit_retire_closes(nir, ctx->n, cmask, slot_tpl,
-                                          _PyJIT_CLOSE_NODRAIN, clear_tpl);
-            }
-            if (ctx->kind == MJ_PEA_KIND_INST) {
-                _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
-                _PyJitRef cr = mj_pea_emit_tpl_load(nir, ctx->cls_tpl);
-                mj_pea_emit_tpl_store(nir, ctx->cls_tpl, zr);
-                mj_pea_emit_close(nir, cr, _PyJIT_CLOSE_NODRAIN);
-            }
-        }
-        map[k] = mj_pea_copy_ins(old_ir, nir, map, old_n, k);
+            map[k] = mj_pea_copy_ins(old_ir, nir, map, old_n, k);
             continue;
         }
         if ((int32_t)k == rb->close_k) {

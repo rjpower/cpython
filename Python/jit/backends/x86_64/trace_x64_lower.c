@@ -858,302 +858,130 @@ lower_ref_inc(_PyJitCodegen *c, int dst, _PyJitRef v)
 }
 
 #if !defined(Py_GIL_DISABLED) && !defined(Py_REF_DEBUG) && \
-    !defined(Py_TRACE_REFS) && !defined(Py_DEBUG) && !defined(Py_STATS) && \
-    SIZEOF_VOID_P > 4 && defined(_Py_NO_GC_HEAD) && \
-    defined(_Py_COMPACT_ASCII_OBJECT)
+    !defined(Py_TRACE_REFS) && !defined(Py_DEBUG) && \
+    SIZEOF_VOID_P > 4 && _Py_STACK_GROWS_DOWN
 
-/* Process-global leaf r12->freelists push stubs for proven exact-type
- * own.Close (tuple & short compact-ASCII unicode).
- * ABI: R10 = PyObject *op (ob_refcnt == 0), R12 = PyThreadState *tstate.
- * Clobbers ONLY R10, R11, flags (preserves every allocatable GPR and all XMM).
- * Returns R10 == 0 on freelist push success, or R10 == op (!= 0) on miss.
+/* Process-global leaf r12->freelists push stubs (used by pinned-R12 inline
+ * tuple close) and shared Trace-JIT direct r12 tp_dealloc + typed freelist
+ * close trampolines, built via shared jit_x64_masm helpers.
  *
- * Leaf-stub CFI note: these stubs are pure leaf routines (no calls, no frame
- * pointer setup, no synchronous traps); transient push/pop of RDX/RAX/RCX
- * adjusts RSP without per-push CFI ops, so the registered unwind entry only
- * describes the base leaf return-address frame. */
+ * Leaf stub ABI (typed_close_fl_fn[1..2]):
+ *   R10 = PyObject *op (ob_refcnt == 0), R12 = PyThreadState *tstate.
+ *   Clobbers ONLY R10, R11, flags.  Returns R10 == 0 on hit, R10 == op on miss.
+ *
+ * Trace dealloc trampoline ABI (trace_dealloc_fn[0..2]):
+ *   R10 = PyObject *op (ob_refcnt == 0), R11 = PyThreadState *tstate.
+ *   Entered via `call rel32` from 16B-aligned trace body (CFA = rsp + 8).
+ *   Preserves all allocatable GPRs (including R12) and all XMMs.
+ *   Returns R11 == 0 if no finalizers pending, or non-zero if pending. */
 static PyMutex typed_close_fl_lock = {0};
 static int typed_close_fl_state = 0; /* 0=uninit, 1=ready, -1=failed */
 static _PyJitCode typed_close_fl_code;
 static _PyJitUnwindEntry typed_close_fl_unwind;
 static const void *typed_close_fl_fn[3]; /* [1]=tuple, [2]=unicode */
+static const void *trace_dealloc_fn[3];  /* [0]=generic, [1]=tuple, [2]=unicode */
 
-static void
-emit_typed_close_tuple_stub(_PyJitAsm *a)
+static int
+trace_ensure_close_stubs(void)
 {
-    int t_miss = _PyJitAsm_Label(a);
-    int t_try_counted = _PyJitAsm_Label(a);
-    int t_try2 = _PyJitAsm_Label(a);
-    int t_miss_rdx = _PyJitAsm_Label(a);
-    int t_miss_2 = _PyJitAsm_Label(a);
-    int t_miss_3 = _PyJitAsm_Label(a);
-    int t1_push = _PyJitAsm_Label(a);
-    int t2_e0_done = _PyJitAsm_Label(a);
-    int t2_e1_done = _PyJitAsm_Label(a);
-    int t2_dec0_done = _PyJitAsm_Label(a);
-    int t2_dec1_done = _PyJitAsm_Label(a);
-
-    x64_mov_imm(a, R11, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
-    x64_cmp_mem64_imm8(a, R11, 0, 0);
-    x64_jcc(a, CC_NE, t_miss);
-
-    /* Fast path A: _Py_OBJ_NO_COUNTED_REFS (no counted elements, not GC-tracked, size > 0) */
-    x64_load(a, R11, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_flags), 2, 0);
-    x64_test_imm32(a, R11, (int32_t)_Py_OBJ_NO_COUNTED_REFS);
-    x64_jcc(a, CC_E, t_try_counted);
-
-    x64_load(a, R11, R10, NO_INDEX, 1, (int32_t)offsetof(PyVarObject, ob_size), 8, 0);
-    x64_sub_imm(a, R11, 1);
-    x64_cmp_imm(a, R11, (int32_t)PyTuple_MAXSAVESIZE);
-    x64_jcc(a, CC_AE, t_miss);
-    x64_shl_imm(a, R11, 4);
-    x64_push(a, RDX);
-    x64_load(a, RDX, R12, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, freelists), 8, 0);
-    x64_add_rr(a, R11, RDX);
-    x64_add_imm(a, R11, (int32_t)offsetof(struct _Py_freelists, tuples));
-    x64_load(a, RDX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8, 0);
-    x64_cmp_imm(a, RDX, (int32_t)Py_tuple_MAXFREELIST);
-    x64_jcc(a, CC_AE, t_miss_rdx);
-    x64_add_imm(a, RDX, 1);
-    x64_store(a, RDX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8);
-    x64_load(a, RDX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
-    x64_store(a, RDX, R10, NO_INDEX, 1, 0, 8);
-    x64_store(a, R10, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8);
-    x64_pop(a, RDX);
-    x64_xor_rr32(a, R10, R10);
-    x64_ret(a);
-
-    /* Dispatch counted 1- and 2-tuples whose elements won't drop to 0.
-     * Note: 3-tuples frequently own a fresh refcnt==1 string/object (e.g.
-     * pprint_pformat), so checking 3-tuples here misses and adds overhead. */
-    _PyJitAsm_Bind(a, t_try_counted);
-    x64_load(a, R11, R10, NO_INDEX, 1, (int32_t)offsetof(PyVarObject, ob_size), 8, 0);
-    x64_cmp_imm(a, R11, 2);
-    x64_jcc(a, CC_E, t_try2);
-    x64_cmp_imm(a, R11, 1);
-    x64_jcc(a, CC_NE, t_miss);
-
-    /* Fast path C: 1-tuple whose element is uncounted or has refcnt >= 2. */
-    x64_load(a, R11, R12, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, freelists), 8, 0);
-    x64_add_imm(a, R11, (int32_t)offsetof(struct _Py_freelists, tuples[0]));
-    x64_push(a, RDX);
-    x64_load(a, RDX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8, 0);
-    x64_cmp_imm(a, RDX, (int32_t)Py_tuple_MAXFREELIST);
-    x64_jcc(a, CC_AE, t_miss_rdx);
-    x64_push(a, RAX);
-    x64_load(a, RAX, R10, NO_INDEX, 1, (int32_t)offsetof(PyTupleObject, ob_item), 8, 0);
-    x64_test_rr(a, RAX, RAX);
-    x64_jcc(a, CC_E, t1_push);
-    x64_mov_imm(a, RDX, (int64_t)Py_OWNED_MASK);
-    x64_test_rr(a, RAX, RDX);
-    x64_jcc(a, CC_NE, t1_push);
-    x64_load(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
-    x64_cmp_imm(a, RDX, 2);
-    x64_jcc(a, CC_L, t_miss_2);
-    x64_dec_mem(a, RAX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t1_push);
-    x64_load(a, RAX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
-    x64_store(a, RAX, R10, NO_INDEX, 1, 0, 8);
-    x64_store(a, R10, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8);
-    x64_inc_mem(a, R11, (int32_t)offsetof(struct _Py_freelist, size), 8);
-    x64_pop(a, RAX);
-    x64_pop(a, RDX);
-    x64_xor_rr32(a, R10, R10);
-    x64_ret(a);
-
-    /* Fast path B: 2-tuple whose elements are uncounted or refcnt >= 2
-     * (or >= 3 if elem0 == elem1). */
-    _PyJitAsm_Bind(a, t_try2);
-    x64_load(a, R11, R12, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, freelists), 8, 0);
-    x64_add_imm(a, R11, (int32_t)offsetof(struct _Py_freelists, tuples[1]));
-    x64_push(a, RDX);
-    x64_load(a, RDX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8, 0);
-    x64_cmp_imm(a, RDX, (int32_t)Py_tuple_MAXFREELIST);
-    x64_jcc(a, CC_AE, t_miss_rdx);
-    x64_push(a, RAX);
-    x64_push(a, RCX);
-    x64_mov_imm(a, RCX, (int64_t)Py_OWNED_MASK);
-    x64_load(a, RAX, R10, NO_INDEX, 1, (int32_t)offsetof(PyTupleObject, ob_item), 8, 0);
-    x64_load(a, RDX, R10, NO_INDEX, 1,
-             (int32_t)(offsetof(PyTupleObject, ob_item) + sizeof(PyValue)), 8, 0);
-
-    x64_test_rr(a, RAX, RAX);
-    x64_jcc(a, CC_E, t2_e0_done);
-    x64_test_rr(a, RAX, RCX);
-    x64_jcc(a, CC_NE, t2_e0_done);
-    x64_cmp_rr(a, RAX, RDX);
-    uint32_t ne01 = x64_jcc_short_fwd(a, CC_NE);
-    x64_load(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
-    x64_cmp_imm(a, RDX, 3);
-    x64_jcc(a, CC_L, t_miss_3);
-    x64_sub_imm(a, RDX, 2);
-    x64_store(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    x64_jmp(a, t2_dec1_done);
-
-    x64_patch_short_fwd(a, ne01);
-    x64_load(a, R11, RAX, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
-    x64_cmp_imm(a, R11, 2);
-    x64_jcc(a, CC_L, t_miss_3);
-    _PyJitAsm_Bind(a, t2_e0_done);
-
-    x64_test_rr(a, RDX, RDX);
-    x64_jcc(a, CC_E, t2_e1_done);
-    x64_test_rr(a, RDX, RCX);
-    x64_jcc(a, CC_NE, t2_e1_done);
-    x64_load(a, R11, RDX, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
-    x64_cmp_imm(a, R11, 2);
-    x64_jcc(a, CC_L, t_miss_3);
-    _PyJitAsm_Bind(a, t2_e1_done);
-
-    x64_test_rr(a, RAX, RAX);
-    x64_jcc(a, CC_E, t2_dec0_done);
-    x64_test_rr(a, RAX, RCX);
-    x64_jcc(a, CC_NE, t2_dec0_done);
-    x64_dec_mem(a, RAX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t2_dec0_done);
-
-    x64_test_rr(a, RDX, RDX);
-    x64_jcc(a, CC_E, t2_dec1_done);
-    x64_test_rr(a, RDX, RCX);
-    x64_jcc(a, CC_NE, t2_dec1_done);
-    x64_dec_mem(a, RDX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t2_dec1_done);
-
-    x64_load(a, R11, R12, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, freelists), 8, 0);
-    x64_add_imm(a, R11, (int32_t)offsetof(struct _Py_freelists, tuples[1]));
-    x64_load(a, RAX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
-    x64_store(a, RAX, R10, NO_INDEX, 1, 0, 8);
-    x64_store(a, R10, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8);
-    x64_inc_mem(a, R11, (int32_t)offsetof(struct _Py_freelist, size), 8);
-    x64_pop(a, RCX);
-    x64_pop(a, RAX);
-    x64_pop(a, RDX);
-    x64_xor_rr32(a, R10, R10);
-    x64_ret(a);
-
-    _PyJitAsm_Bind(a, t_miss_3);
-    x64_pop(a, RCX);
-    _PyJitAsm_Bind(a, t_miss_2);
-    x64_pop(a, RAX);
-    _PyJitAsm_Bind(a, t_miss_rdx);
-    x64_pop(a, RDX);
-    _PyJitAsm_Bind(a, t_miss);
-    x64_ret(a);
-}
-
-static void
-emit_typed_close_unicode_stub(_PyJitAsm *a)
-{
-    int u_miss = _PyJitAsm_Label(a);
-    int u_try64 = _PyJitAsm_Label(a);
-    int u_push = _PyJitAsm_Label(a);
-    int u_miss_pop = _PyJitAsm_Label(a);
-
-    x64_mov_imm(a, R11, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
-    x64_cmp_mem64_imm8(a, R11, 0, 0);
-    x64_jcc(a, CC_NE, u_miss);
-
-    /* Must match _Py_UNICODE_FL_48 / _Py_UNICODE_FL_64 in Objects/unicodeobject.c */
-    enum {
-        unicode_fl_48 = (1u << 6),
-        unicode_fl_64 = (2u << 6),
-        unicode_fl_mask = (3u << 6),
-    };
-    static_assert(sizeof(((PyObject *)0)->ob_flags) == 2,
-                  "typed close assumes 16-bit ob_flags");
-    static_assert((unicode_fl_mask &
-                   (_Py_STATIC_FLAG_BITS | _Py_OBJ_NO_COUNTED_REFS |
-                    _Py_OBJ_HAVE_GC | _PyUnicode_STATE_INTERNED_MASK |
-                    _PyUnicode_STATE_KIND_MASK |
-                    _PyUnicode_STATE_COMPACT_ASCII_MASK)) == 0,
-                  "unicode freelist tag bits overlap other ob_flags bits");
-    static_assert((unicode_fl_48 & unicode_fl_mask) == unicode_fl_48 &&
-                  (unicode_fl_64 & unicode_fl_mask) == unicode_fl_64 &&
-                  (unicode_fl_48 & unicode_fl_64) == 0,
-                  "unicode freelist 48B/64B tags must lie inside mask");
-    static_assert(sizeof(PyASCIIObject) + 15 + 1 <= 48,
-                  "PyASCIIObject + 15 chars + NUL must fit in 48B freelist");
-    static_assert(sizeof(PyASCIIObject) + 31 + 1 <= 64,
-                  "PyASCIIObject + 31 chars + NUL must fit in 64B freelist");
-    x64_load(a, R11, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_flags), 2, 0);
-    x64_test_imm32(a, R11, (int32_t)unicode_fl_mask);
-    x64_jcc(a, CC_E, u_miss);
-    x64_test_imm32(a, R11, (int32_t)_PyUnicode_STATE_INTERNED_MASK);
-    x64_jcc(a, CC_NE, u_miss);
-
-    x64_test_imm32(a, R11, (int32_t)unicode_fl_48);
-    x64_load(a, R11, R12, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, freelists), 8, 0);
-    x64_jcc(a, CC_E, u_try64);
-    x64_add_imm(a, R11, (int32_t)offsetof(struct _Py_freelists, ascii_48));
-    x64_jmp(a, u_push);
-
-    _PyJitAsm_Bind(a, u_try64);
-    x64_add_imm(a, R11, (int32_t)offsetof(struct _Py_freelists, ascii_64));
-
-    _PyJitAsm_Bind(a, u_push);
-    x64_push(a, RDX);
-    x64_load(a, RDX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8, 0);
-    x64_cmp_imm(a, RDX, (int32_t)Py_ascii_short_MAXFREELIST);
-    x64_jcc(a, CC_AE, u_miss_pop);
-    x64_add_imm(a, RDX, 1);
-    x64_store(a, RDX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8);
-    x64_load(a, RDX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
-    x64_store(a, RDX, R10, NO_INDEX, 1, 0, 8);
-    x64_store(a, R10, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8);
-    x64_pop(a, RDX);
-    x64_xor_rr32(a, R10, R10);
-    x64_ret(a);
-
-    _PyJitAsm_Bind(a, u_miss_pop);
-    x64_pop(a, RDX);
-    _PyJitAsm_Bind(a, u_miss);
-    x64_ret(a);
-}
-
-static const void *
-trace_get_typed_close_stub(uint8_t typed)
-{
-    if (typed != _PyJIT_CLOSE_TYPE_TUPLE && typed != _PyJIT_CLOSE_TYPE_UNICODE) {
-        return NULL;
-    }
     int st = _Py_atomic_load_int_acquire(&typed_close_fl_state);
-    if (st == 1) {
-        return typed_close_fl_fn[typed];
-    }
-    if (st < 0) {
-        return NULL;
+    if (st != 0) {
+        return st;
     }
 
     PyMutex_Lock(&typed_close_fl_lock);
     st = _Py_atomic_load_int_relaxed(&typed_close_fl_state);
     if (st == 0) {
-        static_assert(offsetof(PyObject, ob_refcnt) == 0,
-                      "typed close assumes ob_refcnt at offset 0");
-        static_assert(sizeof(((PyObject *)0)->ob_refcnt) == 4,
-                      "typed close assumes 32-bit ob_refcnt");
-        static_assert(sizeof(((PyVarObject *)0)->ob_size) == 8,
-                      "typed close assumes 64-bit ob_size");
-        static_assert(sizeof(struct _Py_freelist) == 16,
-                      "typed close assumes 16-byte _Py_freelist");
-        static_assert(sizeof(((struct _Py_freelist *)0)->size) == 8,
-                      "typed close assumes 8-byte _Py_freelist.size");
-        static_assert(sizeof(PyValue) == 8,
-                      "typed close assumes 8-byte PyValue");
-
         _PyJitZone zone = {0};
         _PyJitAsm a = {.zone = &zone};
 
-        uint32_t off_tuple = a.len;
-        emit_typed_close_tuple_stub(&a);
+        /* 1. Trace-JIT direct r12 tp_dealloc trampoline (generic entry). */
+        uint32_t save_bytes = _PyJitX64_CallerSavedBytes();
+        uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(save_bytes, 16);
+        int generic_lbl = _PyJitAsm_Label(&a);
+        int generic_r12_lbl = _PyJitAsm_Label(&a);
+
+        uint32_t off_trace_generic = a.len;
+        _PyJitAsm_Bind(&a, generic_lbl);
+        x64_cfi(&a, _PyJIT_CFI_REMEMBER, 0, 0);
+        x64_push(&a, R12);
+        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+        x64_cfi(&a, _PyJIT_CFI_SAVED, R12, 2);
+        x64_mov_rr(&a, R12, R11);
+        _PyJitAsm_Bind(&a, generic_r12_lbl);
+        x64_sub_imm(&a, RSP, (int32_t)cold_frame);
+        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16u + cold_frame);
+        _PyJitX64_SaveCallerSavedAt(&a, 0, 0);
+        _PyJitX64_EmitDirectDealloc(&a, R10, R12, (const void *)_PyTrace_Dealloc,
+                                    0, _PyJIT_X64_DEALLOC_REPORT_PENDING, R11);
+        _PyJitX64_SaveCallerSavedAt(&a, 0, 1);
+        x64_add_imm(&a, RSP, (int32_t)cold_frame);
+        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+        x64_pop(&a, R12);
+        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
+        x64_ret(&a);
+        x64_cfi(&a, _PyJIT_CFI_RESTORE, 0, 0);
+
+        uint32_t off_trace_tuple = off_trace_generic;
+        uint32_t off_trace_unicode = off_trace_generic;
+        uint32_t off_leaf_tuple = 0;
+        uint32_t off_leaf_unicode = 0;
+        int have_fl = 0;
+#if !defined(Py_STATS) && defined(_Py_NO_GC_HEAD) && defined(_Py_COMPACT_ASCII_OBJECT)
+        have_fl = 1;
+        /* 2. Trace-JIT typed tuple freelist fast-entry -> generic_r12_lbl on miss. */
+        while (a.len & 15u) {
+            x64_int3(&a);
+        }
+        off_trace_tuple = a.len;
+        x64_cfi(&a, _PyJIT_CFI_REMEMBER, 0, 0);
+        x64_push(&a, R12);
+        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+        x64_cfi(&a, _PyJIT_CFI_SAVED, R12, 2);
+        x64_mov_rr(&a, R12, R11);
+        _PyJitX64_EmitTupleFreelistClose(&a, R12, generic_r12_lbl);
+        x64_pop(&a, R12);
+        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
+        x64_xor_rr32(&a, R11, R11);
+        x64_ret(&a);
+        x64_cfi(&a, _PyJIT_CFI_RESTORE, 0, 0);
+
+        /* 3. Trace-JIT typed compact-ASCII unicode freelist fast-entry. */
+        while (a.len & 15u) {
+            x64_int3(&a);
+        }
+        off_trace_unicode = a.len;
+        {
+            int u_miss = _PyJitAsm_Label(&a);
+            x64_push(&a, RAX);
+            x64_push(&a, RDX);
+            _PyJitX64_EmitUnicodeFreelistClose(&a, R10, R11, u_miss);
+            x64_pop(&a, RDX);
+            x64_pop(&a, RAX);
+            x64_xor_rr32(&a, R11, R11);
+            x64_ret(&a);
+            _PyJitAsm_Bind(&a, u_miss);
+            x64_pop(&a, RDX);
+            x64_pop(&a, RAX);
+            x64_jmp(&a, generic_lbl);
+        }
+
+        /* 4. Pinned-R12 leaf freelist stubs for inline typed close sites. */
+        while (a.len & 15u) {
+            x64_int3(&a);
+        }
+        off_leaf_tuple = a.len;
+        _PyJitX64_EmitTupleFreelistCloseStub(&a);
 
         while (a.len & 15u) {
             x64_int3(&a);
         }
-        uint32_t off_unicode = a.len;
-        emit_typed_close_unicode_stub(&a);
+        off_leaf_unicode = a.len;
+        _PyJitX64_EmitUnicodeFreelistCloseStub(&a);
+#endif
 
         _PyJitPlaceOpts opts = {
-            .pool = _PyJIT_MEM_COLD,
+            .pool = _PyJIT_MEM_HOT,
             .with_unwind = 1,
         };
         if (!a.failed &&
@@ -1161,11 +989,19 @@ trace_get_typed_close_stub(uint8_t typed)
                             &typed_close_fl_unwind) == 0) {
             _PyJitUnwind_Register(&typed_close_fl_unwind,
                                   &typed_close_fl_code, NULL,
-                                  "py::jit:__typed_close_fl");
-            typed_close_fl_fn[_PyJIT_CLOSE_TYPE_TUPLE] =
-                typed_close_fl_code.start + off_tuple;
-            typed_close_fl_fn[_PyJIT_CLOSE_TYPE_UNICODE] =
-                typed_close_fl_code.start + off_unicode;
+                                  "py::jit:__jit_close_stubs");
+            trace_dealloc_fn[0] =
+                typed_close_fl_code.start + off_trace_generic;
+            trace_dealloc_fn[_PyJIT_CLOSE_TYPE_TUPLE] =
+                typed_close_fl_code.start + off_trace_tuple;
+            trace_dealloc_fn[_PyJIT_CLOSE_TYPE_UNICODE] =
+                typed_close_fl_code.start + off_trace_unicode;
+            if (have_fl) {
+                typed_close_fl_fn[_PyJIT_CLOSE_TYPE_TUPLE] =
+                    typed_close_fl_code.start + off_leaf_tuple;
+                typed_close_fl_fn[_PyJIT_CLOSE_TYPE_UNICODE] =
+                    typed_close_fl_code.start + off_leaf_unicode;
+            }
             st = 1;
         }
         else {
@@ -1175,11 +1011,35 @@ trace_get_typed_close_stub(uint8_t typed)
         _Py_atomic_store_int_release(&typed_close_fl_state, st);
     }
     PyMutex_Unlock(&typed_close_fl_lock);
-    return st == 1 ? typed_close_fl_fn[typed] : NULL;
+    return st;
+}
+
+static const void *
+trace_get_typed_close_stub(uint8_t typed)
+{
+    if (typed != _PyJIT_CLOSE_TYPE_TUPLE && typed != _PyJIT_CLOSE_TYPE_UNICODE) {
+        return NULL;
+    }
+    return trace_ensure_close_stubs() == 1 ? typed_close_fl_fn[typed] : NULL;
+}
+
+static const void *
+trace_get_dealloc_trampoline(uint8_t typed)
+{
+    if (typed > _PyJIT_CLOSE_TYPE_UNICODE) {
+        typed = 0;
+    }
+    return trace_ensure_close_stubs() == 1 ? trace_dealloc_fn[typed] : NULL;
 }
 #else
 static const void *
 trace_get_typed_close_stub(uint8_t Py_UNUSED(typed))
+{
+    return NULL;
+}
+
+static const void *
+trace_get_dealloc_trampoline(uint8_t Py_UNUSED(typed))
 {
     return NULL;
 }
@@ -1274,15 +1134,25 @@ _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
     assert(_PyJitX64_CallerSavedBytes() <= sizeof(_PyTraceExitState));
     _PyJitAsm_Bind(&c->a, cc->label);
 #if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
-    if (cc->nodrain != 0 && _PyJitCodegen_PinnedThread(c) == R12) {
-        const void *fast_fn = trace_get_typed_close_stub(cc->nodrain);
-        if (fast_fn != NULL && _PyJitMemory_InRel32Range(fast_fn)) {
+    if (!c->kernel) {
+        const void *tramp = trace_get_dealloc_trampoline(cc->nodrain);
+        if (tramp != NULL && _PyJitMemory_InRel32Range(tramp)) {
             if (cc->reg != R10) {
                 x64_mov_rr(&c->a, R10, cc->reg);
             }
-            x64_call_abs(&c->a, fast_fn);
-            x64_test_rr(&c->a, R10, R10);
-            x64_jcc(&c->a, CC_E, cc->back);
+            int pt = _PyJitCodegen_PinnedThread(c);
+            if (pt >= 0) {
+                x64_mov_rr(&c->a, R11, pt);
+            }
+            else {
+                x64_load(&c->a, R11, RSP, NO_INDEX, 1,
+                         _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
+            }
+            x64_call_abs(&c->a, tramp);
+            x64_test_rr(&c->a, R11, R11);
+            x64_jcc(&c->a, CC_NE, c->exits[cc->exit].label);
+            x64_jmp(&c->a, cc->back);
+            return;
         }
     }
 #endif

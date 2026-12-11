@@ -65,6 +65,46 @@ extern uint32_t _PyJitX64_CallerSavedBytes(void);
 extern void _PyJitX64_SaveCallerSavedAt(_PyJitAsm *a, int32_t base_off,
                                         int restore);
 
+/* Direct tstate-indexed tp_dealloc dispatch & typed freelist close helpers
+ * shared across Method JIT and Trace JIT. */
+typedef enum {
+    _PyJIT_X64_DEALLOC_NODRAIN = 0,
+    _PyJIT_X64_DEALLOC_DRAIN = 1,
+    _PyJIT_X64_DEALLOC_REPORT_PENDING = 2,
+} _PyJitX64DeallocDrainMode;
+
+/* Emit direct tstate_reg-indexed tp_dealloc dispatch for obj_reg (ob_refcnt==0)
+ * with exact ref_tracer, GC trashcan margin/delete_later, and finalizer-queue
+ * semantics.  Caller guarantees 16B-aligned RSP, caller-saved regs saved, and
+ * callee-saved tstate_reg holding PyThreadState*.  In REPORT_PENDING mode,
+ * writes 0/non-zero pending finalizer count into pending_reg. */
+extern void _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg,
+                                        int tstate_reg, const void *c_fallback,
+                                        int fallback_takes_tstate,
+                                        _PyJitX64DeallocDrainMode drain_mode,
+                                        int pending_reg);
+
+/* Emit leaf-safe compact-ASCII 48B/64B freelist push for exact PyUnicode_Type
+ * in obj_reg using tstate_reg->freelists.  Clobbers RAX, RDX, flags; jumps to
+ * miss_label on miss (ref_tracer, non-short, interned, or full freelist),
+ * falls through on push success. */
+extern void _PyJitX64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg,
+                                               int tstate_reg, int miss_label);
+
+/* Emit leaf-safe tuple freelist push for exact PyTuple_Type in R10 using
+ * tstate_reg->freelists (handles NO_COUNTED_REFS, 1-tuple, and 2-tuple).
+ * Preserves all allocatable GPRs (clobbers only R11 and flags; R10 preserved
+ * on miss, unchanged on hit).  Jumps to miss_label on miss, falls through on
+ * push success. */
+extern void _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg,
+                                             int miss_label);
+
+/* Emit full leaf stubs with ABI: R10 = PyObject *op (ob_refcnt == 0),
+ * R12 = PyThreadState *tstate; returns R10 == 0 on freelist push success or
+ * R10 == op (!= 0) on miss; clobbers only R10, R11, flags. */
+extern void _PyJitX64_EmitTupleFreelistCloseStub(_PyJitAsm *a);
+extern void _PyJitX64_EmitUnicodeFreelistCloseStub(_PyJitAsm *a);
+
 /* Runtime 5-byte jmp/nop patching helpers for sealed executable code. */
 extern int _PyJitX64_PatchJmp5(void *at, const void *dest);
 extern int _PyJitX64_PatchNop5(void *at);

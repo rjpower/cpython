@@ -1940,6 +1940,108 @@ def merge_list_global(flag, x, y):
             f"expected local shaped-instance PEA across alloc_init:\n{err}",
         )
 
+    def test_isinstance_dynamic_tuple_pea(self):
+        out, err = run_dump(
+            """
+            import sys
+
+            class BaseA:
+                pass
+
+            class SubA(BaseA):
+                pass
+
+            class BaseB:
+                pass
+
+            class Other:
+                pass
+
+            def check_pair(x, t1, t2):
+                return isinstance(x, (t1, t2))
+
+            a = BaseA()
+            sa = SubA()
+            b = BaseB()
+            o = Other()
+            rc_t1 = sys.getrefcount(BaseA)
+            rc_t2 = sys.getrefcount(BaseB)
+
+            for _ in range(3500):
+                assert check_pair(a, BaseA, BaseB) is True
+                assert check_pair(sa, BaseA, BaseB) is True
+                assert check_pair(b, BaseA, BaseB) is True
+                assert check_pair(o, BaseA, BaseB) is False
+
+            # Cold fallback: non-object inline int and invalid non-type element
+            assert check_pair(42, int, BaseB) is True
+            assert check_pair(42, BaseA, BaseB) is False
+            try:
+                check_pair(a, 123, BaseB)
+            except TypeError:
+                pass
+            else:
+                raise AssertionError("expected TypeError for non-type tuple elem")
+
+            assert sys.getrefcount(BaseA) == rc_t1
+            assert sys.getrefcount(BaseB) == rc_t2
+            print("OK")
+            """,
+            dump="summary",
+        )
+        self.assertEqual(out, "OK")
+        self.assertTrue(
+            any("check_pair " in l and "pea_tuples=1" in l
+                for l in err.splitlines()),
+            f"expected isinstance 2-tuple PEA on check_pair:\n{err}",
+        )
+
+    def test_inlined_return_identity_transfer_pea(self):
+        out, err = run_dump(
+            """
+            import sys
+
+            class Vec:
+                def __init__(self, x, y, z):
+                    self.x = x
+                    self.y = y
+                    self.z = z
+
+                def __mul__(self, s):
+                    return Vec(self.x * s, self.y * s, self.z * s)
+
+                def __add__(self, other):
+                    if isinstance(other, Vec):
+                        return Vec(self.x + other.x, self.y + other.y, self.z + other.z)
+                    raise TypeError("expected Vec")
+
+                def __sub__(self, other):
+                    return self + other * -1
+
+            v1 = Vec(10, 20, 30)
+            v2 = Vec(3, 5, 7)
+            for _ in range(3500):
+                r = v1 - v2
+                assert r.x == 7 and r.y == 15 and r.z == 23
+
+            # Cold materialization paths (bigint overflow & float)
+            vb = Vec(10**30, 2, 3)
+            r = vb - v2
+            assert r.x == 10**30 - 3 and r.y == -3 and r.z == -4
+            vf = Vec(1.5, 2.5, 3.5)
+            rf = vf - v2
+            assert rf.x == -1.5 and rf.y == -2.5 and rf.z == -3.5
+            print("OK")
+            """,
+            dump="summary",
+        )
+        self.assertEqual(out, "OK")
+        self.assertTrue(
+            any("Vec.__sub__ " in l and "pea_tuples=1" in l
+                for l in err.splitlines()),
+            f"expected inlined-return shaped-instance PEA on Vec.__sub__:\n{err}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

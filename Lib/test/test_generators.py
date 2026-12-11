@@ -801,6 +801,67 @@ class GeneratorDeallocTest(unittest.TestCase):
                 self.assertIn('a', l)
                 self.assertEqual(l['a'], 42)
 
+    def test_small_generator_freelist_reuse_and_finalization(self):
+        # Cross-type recycling across generator, coroutine, and async generator.
+        def small_gen(x):
+            yield x + 1
+
+        async def small_coro(x):
+            return x + 2
+
+        async def small_agen(x):
+            yield x + 3
+
+        for i in range(100):
+            g = small_gen(i)
+            self.assertEqual(next(g), i + 1)
+            with self.assertRaises(StopIteration):
+                next(g)
+            del g
+
+            c = small_coro(i)
+            try:
+                c.send(None)
+            except StopIteration as exc:
+                self.assertEqual(exc.value, i + 2)
+            del c
+
+            ag = small_agen(i)
+            an = ag.__anext__()
+            try:
+                an.send(None)
+            except StopIteration as exc:
+                self.assertEqual(exc.value, i + 3)
+            del an, ag
+
+        # Finalized small generators must clear finalized flag before reuse.
+        finalized = []
+
+        def tracked_gen(tag):
+            try:
+                yield tag
+            finally:
+                finalized.append(tag)
+
+        for i in range(40):
+            g = tracked_gen(i)
+            self.assertEqual(next(g), i)
+            del g
+        gc.collect()
+        self.assertEqual(finalized, list(range(40)))
+
+        # Oversized generator (> 31 frame slots) falls back cleanly.
+        ns = {}
+        vars_init = "; ".join(f"v{i} = {i}" for i in range(40))
+        vars_sum = " + ".join(f"v{i}" for i in range(40))
+        exec(f"def big_gen():\n    {vars_init}\n    yield {vars_sum}\n", ns)
+        big_gen = ns["big_gen"]
+        for _ in range(10):
+            g = big_gen()
+            self.assertEqual(next(g), sum(range(40)))
+            g.close()
+        gc.collect()
+
 
 class GeneratorThrowTest(unittest.TestCase):
 

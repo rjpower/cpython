@@ -1050,6 +1050,7 @@ _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization)
     clear_freelist(&freelists->ascii_48, is_finalization, PyObject_Free);
     clear_freelist(&freelists->ascii_64, is_finalization, PyObject_Free);
     clear_freelist(&freelists->functions, is_finalization, PyObject_GC_Del);
+    clear_freelist(&freelists->generators, is_finalization, PyObject_GC_Del);
 }
 
 /*

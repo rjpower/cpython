@@ -36,6 +36,8 @@ extern "C" {
 #  define _PY_INLINE_INST_NUM_BUCKETS 3
 #  define Py_ascii_short_MAXFREELIST 64
 #  define Py_functions_MAXFREELIST 64
+#  define Py_generators_MAXFREELIST 64
+#  define Py_generators_MAXSLOTS 31
 
 // A generic freelist of either PyObjects or other data structures.
 struct _Py_freelist {
@@ -76,6 +78,7 @@ struct _Py_freelists {
     struct _Py_freelist ascii_48;
     struct _Py_freelist ascii_64;
     struct _Py_freelist functions;
+    struct _Py_freelist generators;
 };
 
 #ifdef __cplusplus

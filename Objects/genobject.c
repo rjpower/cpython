@@ -217,13 +217,46 @@ _PyGen_ClearFrame(PyGenObject *gen)
     return 0;
 }
 
+static inline PyGenObject *
+gen_alloc(PyTypeObject *type, int nslots)
+{
+    static_assert(offsetof(PyGenObject, gi_iframe.slots) ==
+                  offsetof(PyCoroObject, cr_iframe.slots),
+                  "PyGenObject and PyCoroObject must share frame slot offset");
+    static_assert(offsetof(PyGenObject, gi_iframe.slots) ==
+                  offsetof(PyAsyncGenObject, ag_iframe.slots),
+                  "PyGenObject and PyAsyncGenObject must share frame slot offset");
+    assert(type == &PyGen_Type || type == &PyCoro_Type ||
+           type == &PyAsyncGen_Type);
+    if (nslots <= Py_generators_MAXSLOTS) {
+        PyGenObject *gen = (PyGenObject *)_Py_FREELIST_POP_MEM(generators);
+        if (gen != NULL) {
+            _PyObject_InitKnownGC((PyObject *)gen, type, true);
+            return gen;
+        }
+        return PyObject_GC_NewVar(PyGenObject, type, Py_generators_MAXSLOTS);
+    }
+    return PyObject_GC_NewVar(PyGenObject, type, nslots);
+}
+
 static inline void
 gen_dealloc_finish(PyGenObject *gen)
 {
+    PyCodeObject *code = gen->gi_iframe.f_executable;
+    int nslots = code != NULL ? _PyFrame_NumSlotsForCodeObject(code) : -1;
     Py_CLEAR(gen->gi_iframe.f_executable);
     Py_CLEAR(gen->gi_name);
     Py_CLEAR(gen->gi_qualname);
-    PyObject_GC_Del(gen);
+    assert(PyGen_CheckExact(gen) || PyCoro_CheckExact(gen) ||
+           PyAsyncGen_CheckExact(gen));
+    assert(!_PyObject_GC_IS_TRACKED((PyObject *)gen));
+    _PyGC_CLEAR_FINALIZED((PyObject *)gen);
+    if (nslots >= 0 && nslots <= Py_generators_MAXSLOTS) {
+        _Py_FREELIST_FREE(generators, gen, PyObject_GC_Del);
+    }
+    else {
+        PyObject_GC_Del(gen);
+    }
 }
 
 #ifndef Py_GIL_DISABLED
@@ -1285,7 +1318,7 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
         }
     }
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
-    PyGenObject *gen = PyObject_GC_NewVar(PyGenObject, type, nslots);
+    PyGenObject *gen = gen_alloc(type, nslots);
     if (gen == NULL) {
         Py_XDECREF(origin);
         PyValue_CLOSE(function);
@@ -1349,7 +1382,7 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
 {
     PyCodeObject *code = _PyFrame_GetCode(f->f_frame);
     int size = _PyFrame_NumSlotsForCodeObject(code);
-    PyGenObject *gen = PyObject_GC_NewVar(PyGenObject, type, size);
+    PyGenObject *gen = gen_alloc(type, size);
     if (gen == NULL) {
         Py_DECREF(f);
         return NULL;

@@ -119,6 +119,14 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b, const char *stage)
                 MJ_VERIFY_CHECK(ins->rep == _PyJIT_REP_NONE,
                                 "B%u %%%u: own.Close has non-NONE rep %u",
                                 bi, k, (unsigned)ins->rep);
+                int64_t cimm = ins->imm;
+                int64_t ctype = cimm >> _PyJIT_CLOSE_TYPE_SHIFT;
+                int64_t valid_mask = (int64_t)_PyJIT_CLOSE_NODRAIN |
+                                     ((int64_t)0x3 << _PyJIT_CLOSE_TYPE_SHIFT);
+                MJ_VERIFY_CHECK(cimm >= 0 && (cimm & ~valid_mask) == 0 &&
+                                ctype <= _PyJIT_CLOSE_TYPE_UNICODE,
+                                "B%u %%%u: own.Close has invalid imm %lld",
+                                bi, k, (long long)cimm);
             }
         }
     }
@@ -165,9 +173,20 @@ mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
                             "B%u CASES call_op=%u is not LOWER_CALL",
                             bi, (unsigned)b->u.cases.call_op);
             const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
-            MJ_VERIFY_CHECK(b->u.cases.call_nargs <= _PyJIT_MAX_ARGS + 1,
-                            "B%u CASES call_nargs=%u out of range",
-                            bi, (unsigned)b->u.cases.call_nargs);
+            MJ_VERIFY_CHECK(cinfo->outcomes != NULL,
+                            "B%u CASES %s has no outcomes",
+                            bi, cinfo->name);
+            MJ_VERIFY_CHECK(b->u.cases.call_nargs == cinfo->nargs &&
+                            b->u.cases.call_nargs <= _PyJIT_MAX_ARGS + 1,
+                            "B%u CASES %s call_nargs=%u != expected %u",
+                            bi, cinfo->name, (unsigned)b->u.cases.call_nargs,
+                            (unsigned)cinfo->nargs);
+            MJ_VERIFY_CHECK(cinfo->csig.nargs ==
+                            b->u.cases.call_nargs +
+                            (cinfo->out == _PyTRACE_OUT_AREA ? 1 : 0),
+                            "B%u CASES %s csig.nargs=%u incompatible with call_nargs=%u",
+                            bi, cinfo->name, (unsigned)cinfo->csig.nargs,
+                            (unsigned)b->u.cases.call_nargs);
             for (int i = 0; i < b->u.cases.call_nargs; i++) {
                 MJ_VERIFY_CHECK(b->u.cases.call_args[i] < nins,
                                 "B%u CASES call_args[%d]=%%%u >= nins=%u",

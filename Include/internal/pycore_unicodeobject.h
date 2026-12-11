@@ -17,6 +17,20 @@ extern "C" {
 // Maximum code point of Unicode 6.0: 0x10ffff (1,114,111).
 #define _Py_MAX_UNICODE 0x10ffff
 
+#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(Py_GIL_DISABLED)
+/* 2-bit allocation size class stored in ob_flags bits 6..7 (unused on str)
+ * for short compact ASCII strings allocated as fixed 48B (len 1..15) or
+ * 64B (len 16..31) blocks and recycled via interpreter freelists. */
+#define _Py_UNICODE_FL_NONE ((uint16_t)0u)
+#define _Py_UNICODE_FL_48   ((uint16_t)(1u << 6))
+#define _Py_UNICODE_FL_64   ((uint16_t)(2u << 6))
+#define _Py_UNICODE_FL_MASK ((uint16_t)(0x3u << 6))
+static_assert(sizeof(PyASCIIObject) + 15 + 1 <= 48,
+              "PyASCIIObject + 15 chars + NUL must fit in 48B freelist");
+static_assert(sizeof(PyASCIIObject) + 31 + 1 <= 64,
+              "PyASCIIObject + 31 chars + NUL must fit in 64B freelist");
+#endif
+
 
 extern int _PyUnicode_IsModifiable(PyObject *unicode);
 extern void _PyUnicodeWriter_InitWithBuffer(

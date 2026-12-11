@@ -85,6 +85,15 @@ typedef struct {
     PyDictObject *dv_dict;
 } _PyDictViewObject;
 
+typedef struct {
+    PyObject_HEAD
+    PyDictObject *di_dict; /* Set to NULL when iterator is exhausted */
+    Py_ssize_t di_used;
+    Py_ssize_t di_pos;
+    PyObject *di_result;   /* reusable result tuple for iteritems, made with the first pair */
+    Py_ssize_t len;
+} _PyDictIterObject;
+
 extern PyObject* _PyDictView_New(PyObject *, PyTypeObject *);
 extern PyObject* _PyDictView_Intersect(PyObject* self, PyObject *other);
 

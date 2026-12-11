@@ -811,6 +811,171 @@ emit_ref_debug_close_ip(_PyJitCodegen *c, const MJMethod *m, int32_t publish_wor
 #endif
 }
 
+static inline void
+x64_movupd_store(_PyJitAsm *a, int src_xmm, int base, int32_t disp)
+{
+    x64_enc_sse_mem(a, 0x66, 0x11, src_xmm, base, disp);
+}
+
+/* Scan instructions after frame.Allocate(tstate, nslots) in the same block to
+ * find the leading contiguous prefix of child->slots[0..first-1] that is
+ * unconditionally written before any guard, call, or safepoint. */
+static int
+mj_frame_alloc_written_prefix(const _PyJitIR *ir, _PyJitRef alloc_ref, int nslots)
+{
+    uint64_t written = 0;
+    const int64_t slots_off = (int64_t)offsetof(_PyInterpreterFrame, slots);
+    for (uint32_t j = alloc_ref + 1; j < ir->nins; j++) {
+        const _PyJitIns *ji = &ir->ins[j];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ji->op];
+        if (ji->snap != _PyJIT_NO_SNAP ||
+            info->lowering == _PyJIT_LOWER_CALL ||
+            ji->op == _PyJIT_OP_own_Close ||
+            (info->effects & (_PyJIT_EFFECT_runs_python |
+                              _PyJIT_EFFECT_switches_frame |
+                              _PyJIT_EFFECT_allocates |
+                              _PyJIT_EFFECT_polls)) != 0)
+        {
+            break;
+        }
+        int is_field_store = _PyJitOp_IsFieldOp(ji->op) && _PyJitOp_IsStore(ji->op);
+        if (is_field_store && ji->field == _PyJIT_FIELD_Thread_current_frame) {
+            break;
+        }
+        const _PyJitRef *ja = _PyJitIR_Operands(ir, ji);
+        if (is_field_store && ji->field == _PyJIT_FIELD_Frame_slots &&
+            ji->nargs == 2 && ja[0] == alloc_ref &&
+            ji->imm >= 0 && ji->imm < 64)
+        {
+            written |= 1ULL << (uint64_t)ji->imm;
+        }
+        else if (ji->op == _PyJIT_OP_mem_Store64 && ji->nargs == 2 &&
+                 ja[0] == alloc_ref && ji->imm >= slots_off)
+        {
+            int64_t rel = ji->imm - slots_off;
+            if ((rel & 7) == 0 && (rel >> 3) < 64) {
+                written |= 1ULL << (uint64_t)(rel >> 3);
+            }
+        }
+    }
+    int first = 0;
+    while (first < nslots && first < 64 && (written & (1ULL << (uint64_t)first))) {
+        first++;
+    }
+    return first;
+}
+
+/* Inline _PyThreadState_PushFrameUnchecked(tstate, const_nslots) on hot blocks:
+ * bumps tstate->datastack_top and zeroes only slots[first..nslots-1] using
+ * unrolled 16B movupd (rem <= 12) or a tight 32B/iter movupd loop (rem > 12). */
+static int
+lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
+{
+    static_assert(offsetof(_PyInterpreterFrame, slots) == 64,
+                  "inline frame.Allocate assumes 64-byte frame header");
+    static_assert(sizeof(PyValue) == 8,
+                  "inline frame.Allocate assumes 8-byte PyValue");
+    const _PyJitIns *ins = &c->ir->ins[k];
+    if (b->is_cold || ins->nargs != 2) {
+        return 0;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(c->ir, ins);
+    if (a[1] >= c->ir->nins || c->ir->ins[a[1]].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t nslots64 = c->ir->ins[a[1]].imm;
+    if (nslots64 < 0 || nslots64 > 4096) {
+        return 0;
+    }
+    int nslots = (int)nslots64;
+    int first = mj_frame_alloc_written_prefix(c->ir, k, nslots);
+
+    int tstate_reg;
+    if (c->cur[a[0]].where == _PyJIT_LOC_GPR) {
+        tstate_reg = c->cur[a[0]].reg;
+    }
+    else {
+        tstate_reg = R11;
+        _PyTraceTarget_Move(c, gpr_loc(R11), c->cur[a[0]], _PyTRACE_GPR);
+    }
+    int child_reg;
+    if (c->loc[k].where == _PyJIT_LOC_GPR &&
+        c->loc[k].reg != tstate_reg &&
+        c->loc[k].reg != R10 && c->loc[k].reg != R11)
+    {
+        child_reg = c->loc[k].reg;
+    }
+    else {
+        child_reg = (tstate_reg != RAX) ? RAX : RCX;
+    }
+
+    int32_t total_bytes = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
+                                    (size_t)nslots * sizeof(PyValue));
+    x64_load(&c->a, child_reg, tstate_reg, NO_INDEX, 1,
+             (int32_t)offsetof(PyThreadState, datastack_top), 8, 0);
+    x64_lea(&c->a, R10, child_reg, NO_INDEX, 1, total_bytes);
+    x64_store(&c->a, R10, tstate_reg, NO_INDEX, 1,
+              (int32_t)offsetof(PyThreadState, datastack_top), 8);
+
+    int rem = nslots - first;
+    if (rem == 1) {
+        x64_store_imm32(&c->a, 0, child_reg, NO_INDEX, 1,
+                        (int32_t)(64 + first * 8), 8);
+    }
+    else if (rem >= 2) {
+        x64_xorpd_rr(&c->a, XMM_SCRATCH_A, XMM_SCRATCH_A);
+        if (rem <= 12) {
+            for (int s = first; s + 2 <= nslots; s += 2) {
+                x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
+                                 (int32_t)(64 + s * 8));
+            }
+            if ((rem & 1) != 0) {
+                x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
+                                 (int32_t)(64 + (nslots - 2) * 8));
+            }
+        }
+        else {
+            int start = first;
+            int end_slot = nslots;
+            if (((end_slot - start) & 1) != 0) {
+                if (start > 0) {
+                    start--;
+                }
+                else {
+                    x64_movsd_store(&c->a, XMM_SCRATCH_A, child_reg,
+                                    (int32_t)(64 + (end_slot - 1) * 8));
+                    end_slot--;
+                }
+            }
+            if (((end_slot - start) & 2) != 0) {
+                x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
+                                 (int32_t)(64 + start * 8));
+                start += 2;
+            }
+            x64_lea(&c->a, R11, child_reg, NO_INDEX, 1,
+                    (int32_t)(64 + start * 8));
+            if (end_slot < nslots) {
+                x64_sub_imm(&c->a, R10, (int32_t)((nslots - end_slot) * 8));
+            }
+            int loop_lbl = _PyJitAsm_Label(&c->a);
+            _PyJitAsm_Bind(&c->a, loop_lbl);
+            x64_movupd_store(&c->a, XMM_SCRATCH_A, R11, 0);
+            x64_movupd_store(&c->a, XMM_SCRATCH_A, R11, 16);
+            x64_add_imm(&c->a, R11, 32);
+            x64_cmp_rr(&c->a, R11, R10);
+            x64_jcc(&c->a, CC_B, loop_lbl);
+        }
+    }
+
+    if (c->loc[k].where != _PyJIT_LOC_NONE &&
+        !(c->loc[k].where == _PyJIT_LOC_GPR && c->loc[k].reg == child_reg))
+    {
+        _PyTraceTarget_Move(c, c->loc[k], gpr_loc(child_reg), _PyTRACE_GPR);
+    }
+    _PyJitCodegen_Define(c, k);
+    return 1;
+}
+
 int
 _PyMethodTarget_LowerOp(_PyJitCodegen *c, const MJMethod *m,
                         const MJBlock *b, _PyJitRef k,
@@ -843,6 +1008,9 @@ _PyMethodTarget_LowerOp(_PyJitCodegen *c, const MJMethod *m,
     if (ins->op == _PyJIT_OP_own_Close) {
         emit_ref_debug_close_ip(c, m, close_ip_word);
         return 0;
+    }
+    if (ins->op == _PyJIT_OP_frame_Allocate) {
+        return lower_inline_frame_allocate(c, b, k);
     }
     if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
         _PyJitRef t = _PyJitV_frame_DrainFinalizers_of(c->ir, k).t;

@@ -6987,14 +6987,7 @@ PyDict_DelItemString(PyObject *v, const char *key)
 
 /* Dictionary iterator types */
 
-typedef struct {
-    PyObject_HEAD
-    PyDictObject *di_dict; /* Set to NULL when iterator is exhausted */
-    Py_ssize_t di_used;
-    Py_ssize_t di_pos;
-    PyObject* di_result; /* reusable result tuple for iteritems, made with the first pair */
-    Py_ssize_t len;
-} dictiterobject;
+typedef _PyDictIterObject dictiterobject;
 
 static PyObject *
 dictiter_new(PyDictObject *dict, PyTypeObject *itertype)

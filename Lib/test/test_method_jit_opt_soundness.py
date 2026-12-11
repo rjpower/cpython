@@ -651,6 +651,270 @@ class TestMethodJitOptSoundness(unittest.TestCase):
                 out, _ = run_code(code, jit=jit, trace=trace)
                 self.assertEqual(out, "OK")
 
+    def test_foriter_dict_keys_values_inline(self):
+        """Inline ForIter.Slot DictKeys/DictValues fast path must preserve exact
+        semantics across unicode/general/split/tombstone dicts and mutation errors."""
+        code = """
+            import gc
+
+            class Holder:
+                def __init__(self, a, b, c):
+                    self.a = a
+                    self.b = b
+                    self.c = c
+
+            class TrackedDict(dict):
+                closed = 0
+                def __del__(self):
+                    TrackedDict.closed += 1
+
+            def sum_keys(d):
+                total = 0
+                for k in d:
+                    total += len(k) if isinstance(k, str) else k
+                return total
+
+            def sum_vals(d):
+                total = 0
+                for v in d.values():
+                    total += v
+                return total
+
+            def mutate_size(d):
+                for k in d:
+                    d["__extra__"] = 1
+
+            def mutate_key_swap(d):
+                for k in d:
+                    del d[k]
+                    d[k + "_new"] = 1
+
+            d_uni = {f"k{i}": i for i in range(40)}
+            d_gen = {i: i * 3 for i in range(40)}
+            d_tomb = {i: i * 2 for i in range(40)}
+            for i in range(0, 40, 3):
+                del d_tomb[i]
+            h = Holder(10, 20, 30)
+            d_split = h.__dict__
+
+            for _ in range(300):
+                assert sum_keys(d_uni) == sum(len(k) for k in d_uni)
+                assert sum_keys(d_gen) == sum(d_gen)
+                assert sum_keys(d_tomb) == sum(d_tomb)
+                assert sum_keys(d_split) == 3
+                assert sum_keys({}) == 0
+                assert sum_vals(d_uni) == sum(d_uni.values())
+                assert sum_vals(d_gen) == sum(d_gen.values())
+                assert sum_vals(d_tomb) == sum(d_tomb.values())
+                assert sum_vals(d_split) == 60
+                assert sum_vals({}) == 0
+
+            # Non-dict ForIter.Slot fallback (set, reversed)
+            assert sum_keys({1, 2, 3, 4}) == 10
+            assert sum_keys(reversed([1, 2, 3])) == 6
+
+            # Dict subclass finalizer on exhaustion
+            TrackedDict.closed = 0
+            for _ in range(20):
+                assert sum_vals(TrackedDict(a=1, b=2)) == 3
+            gc.collect()
+            assert TrackedDict.closed == 20, TrackedDict.closed
+
+            # Exact RuntimeError on size change and key-swap
+            for _ in range(20):
+                try:
+                    mutate_size({"a": 1, "b": 2})
+                    assert False
+                except RuntimeError as e:
+                    assert "size" in str(e)
+                try:
+                    mutate_key_swap({"a": 1, "b": 2})
+                    assert False
+                except RuntimeError as e:
+                    assert "changed" in str(e)
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
+    def test_foriter_list_tuple_unpack2_fusion(self):
+        """Fused ForIter.List/Tuple + Unpack.Tuple(2) must preserve fallback,
+        target aliasing, container mutation in __del__, and exact ValueError."""
+        code = """
+            def sum_pairs_list(pairs):
+                total = 0
+                for a, b in pairs:
+                    total += a * 2 + b
+                return total
+
+            def sum_pairs_tuple(pairs):
+                total = 0
+                for a, b in pairs:
+                    total += a * 2 + b
+                return total
+
+            def alias_targets(pairs):
+                out = []
+                for a, a in pairs:
+                    out.append(a)
+                return out
+
+            pairs_l = [(i, i + 1) for i in range(40)]
+            pairs_t = tuple(pairs_l)
+            expected = sum(a * 2 + b for a, b in pairs_l)
+
+            for _ in range(300):
+                assert sum_pairs_list(pairs_l) == expected
+                assert sum_pairs_tuple(pairs_t) == expected
+                assert sum_pairs_list([]) == 0
+                assert sum_pairs_tuple(()) == 0
+                assert alias_targets([(1, 2), (3, 4)]) == [2, 4]
+
+            # Fallback on non-2-tuple element (list element)
+            assert sum_pairs_list([(1, 2), [3, 4], (5, 6)]) == 30
+            assert sum_pairs_tuple(((1, 2), [3, 4], (5, 6))) == 30
+
+            # Exact ValueError on wrong-length tuple
+            for bad in ([(1, 2), (3, 4, 5)], [(1,)]):
+                try:
+                    sum_pairs_list(bad)
+                    assert False
+                except ValueError:
+                    pass
+
+            # Finalizer mutating container when overwriting loop var
+            mutated = []
+            class Bomb:
+                def __init__(self, target):
+                    self.target = target
+                def __del__(self):
+                    if self.target:
+                        mutated.append(len(self.target))
+                        self.target.clear()
+
+            def run_bomb(pairs):
+                seen = []
+                for a, b in pairs:
+                    seen.append(b)
+                    if b == 10:
+                        pairs[0] = (0, 0)
+                return seen
+
+            for _ in range(200):
+                run_bomb([(0, 1), (2, 3)])
+            lst = [(Bomb(None), 10), (1, 20), (2, 30)]
+            lst[0][0].target = lst
+            res = run_bomb(lst)
+            assert res == [10, 20], res
+            assert mutated == [3], mutated
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
+    def test_inline_pushframe_large_and_odd_frames(self):
+        """Inline frame.Allocate zeroing must zero all unwritten slots for small,
+        medium, odd, and large (>12 slot) frames so GC and UnboundLocalError hold."""
+        code = """
+            import gc
+
+            def make_callee(nlocals, nparams):
+                params = ", ".join(f"p{i}" for i in range(nparams))
+                body = [f"    if flag == -1: return l{nlocals - 1}"]
+                for i in range(nlocals):
+                    body.append(f"    l{i} = p0 + {i}")
+                body.append("    if flag == 1: gc.collect()")
+                body.append("    return " + " + ".join(f"l{i}" for i in range(nlocals)))
+                src = f"def callee({params}, flag=0):\\n" + "\\n".join(body)
+                ns = {"gc": gc}
+                exec(src, ns)
+                return ns["callee"]
+
+            callees = [
+                (make_callee(13, 1), 13, 1),
+                (make_callee(14, 2), 14, 2),
+                (make_callee(15, 3), 15, 3),
+                (make_callee(25, 3), 25, 3),
+                (make_callee(28, 7), 28, 7),
+                (make_callee(41, 1), 41, 1),
+            ]
+
+            def driver(fn, nparams, flag):
+                if nparams == 1:
+                    return fn(5, flag)
+                if nparams == 2:
+                    return fn(5, 6, flag)
+                if nparams == 3:
+                    return fn(5, 6, 7, flag)
+                return fn(5, 6, 7, 8, 9, 10, 11, flag)
+
+            for fn, nlocals, nparams in callees:
+                want = sum(5 + i for i in range(nlocals))
+                for _ in range(250):
+                    assert driver(fn, nparams, 0) == want
+                assert driver(fn, nparams, 1) == want
+                try:
+                    driver(fn, nparams, -1)
+                    assert False, f"expected UnboundLocalError for nlocals={nlocals}"
+                except UnboundLocalError:
+                    pass
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
+    def test_inline_deque_append_fast_path(self):
+        """Inline deque.append fast path must handle block growth (>64 items),
+        maxlen trimming, subclasses, and iterator mutation state checks."""
+        code = """
+            import collections
+
+            class MyDeque(collections.deque):
+                pass
+
+            def fill_unbounded(n):
+                d = collections.deque()
+                for i in range(n):
+                    d.append(i)
+                return d
+
+            def fill_into(d, n):
+                for i in range(n):
+                    d.append(i)
+                return d
+
+            for _ in range(200):
+                assert list(fill_unbounded(150)) == list(range(150))
+                d_b = collections.deque(maxlen=4)
+                assert list(fill_into(d_b, 20)) == [16, 17, 18, 19]
+                d_z = collections.deque(maxlen=0)
+                assert list(fill_into(d_z, 10)) == []
+                d_s = MyDeque()
+                assert list(fill_into(d_s, 10)) == list(range(10))
+
+            # Verify state++ invalidates active deque iterators
+            d = collections.deque([1, 2, 3])
+            it = iter(d)
+            assert next(it) == 1
+            fill_into(d, 1)
+            try:
+                next(it)
+                assert False
+            except RuntimeError:
+                pass
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

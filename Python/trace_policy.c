@@ -22,6 +22,9 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+extern void _PyTrace_MaybeRestoreFastEntry(PyInterpreterState *interp,
+                                           _PyCodeExec *exec);
+
 /* ---- Names for diagnostics & telemetry -------------------------------- */
 
 static const char *const unlink_names[_PyTRACE_UNLINK_COUNT] = {
@@ -344,6 +347,7 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
  * BLACKLISTED) when code budgets permit. */
 #define _PyTRACE_METHOD_EXIT_MIN_HITS 4u
 #define _PyTRACE_METHOD_EXIT_EST_BYTES 256u
+#define _PyTRACE_METHOD_EXIT_MIN_ITERS 20u
 
 int
 _PyTracePolicy_CanLinkMethodExit(const _PyTraceManager *mgr,
@@ -361,6 +365,24 @@ _PyTracePolicy_CanLinkMethodExit(const _PyTraceManager *mgr,
     if (info->side_state != _PyTRACE_SIDE_INELIGIBLE &&
         info->side_state != _PyTRACE_SIDE_BLACKLISTED) {
         return 0;
+    }
+    /* Under default heat gating, wait until an unproven root (seen_iters == 0)
+     * demonstrates steady-state profitability before emitting a method-exit
+     * fast-link: otherwise the fast-link stub skips early-thrash / mean-trip
+     * windows (64 / 128 exits) and lets 0-iter roots run to 256 exits. */
+    if (mgr->mode == _PyTRACE_ON && mgr->use_heat_gate &&
+        trace->base.tree != NULL)
+    {
+        const _PyCompiledTrace *ct_root =
+            (const _PyCompiledTrace *)trace->base.tree;
+        if (ct_root->seen_iters == 0) {
+            uint64_t iters = _PyTrace_TreeCompletedIterations(trace->base.tree);
+            if (iters < (uint64_t)_PyTRACE_METHOD_EXIT_MIN_ITERS *
+                        (uint64_t)(ct_root->window_exits + 1u))
+            {
+                return 0;
+            }
+        }
     }
     if (trace->base.tree != NULL &&
         (_PyTracePolicy_GlobalBudgetFull(mgr, _PyTRACE_METHOD_EXIT_EST_BYTES) ||
@@ -718,6 +740,58 @@ for_iter_has_enclosing_loop(PyCodeObject *code, uint32_t anchor)
 #define _PyTRACE_RANGE_DEFER_LIMIT 4
 #define _PyTRACE_MAX_RANGE_SHORT_TRIPS 8
 
+/* Mirrors of dictiterobject (Objects/dictobject.c) and setiterobject
+ * (Objects/setobject.c), verified against tp_basicsize before reading so
+ * prefilter_short_foriter stays O(1) and allocation-free inside _PyTrace_Hot. */
+typedef struct {
+    PyObject_HEAD
+    PyDictObject *di_dict;
+    Py_ssize_t di_used;
+    Py_ssize_t di_pos;
+    PyObject *di_result;
+    Py_ssize_t len;
+} TraceDictIterObject;
+
+typedef struct {
+    PyObject_HEAD
+    PySetObject *si_set;
+    Py_ssize_t si_used;
+    Py_ssize_t si_pos;
+    Py_ssize_t len;
+} TraceSetIterObject;
+
+static int
+prefilter_short_total_and_rem(_PyTraceEntry *entry, Py_ssize_t total,
+                              Py_ssize_t rem, Py_ssize_t min_len)
+{
+    if (total < min_len) {
+        if (++entry->short_trips >= _PyTRACE_MAX_INDEXED_SHORT_TRIPS) {
+            entry->state = _PyTRACE_BLACKLISTED;
+        }
+        else {
+            entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+        }
+        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        return 0;
+    }
+    if (rem <= 1) {
+        if (++entry->short_trips <= _PyTRACE_RANGE_DEFER_LIMIT) {
+            _PyTrace_Arm(entry, 1);
+            return 0;
+        }
+        if (entry->short_trips >= _PyTRACE_MAX_RANGE_SHORT_TRIPS) {
+            entry->state = _PyTRACE_BLACKLISTED;
+        }
+        else {
+            entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+        }
+        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        return 0;
+    }
+    entry->short_trips = 0;
+    return 1;
+}
+
 static int
 prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
                         const _PyInterpreterFrame *frame, const _PyInstr *target)
@@ -742,6 +816,15 @@ prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
     if (!PyValue_IsPointerSpace(recv)) {
         return 1;
     }
+    /* A top-level (non-enclosed) ForIter loop has an unlinked loop-end exit
+     * and earns at most (total - 1) completed iterations per exit, so any
+     * length < _PyTRACE_HEAT_THRASH_ITERS (20) is guaranteed to thrash-unlink
+     * under default heat gating.  Nested ForIter loops can bridge via an
+     * enclosing outer loop and keep the smaller _PyTRACE_SHORT_TRIP_MIN_LEN. */
+    uint32_t anchor = (uint32_t)(target - frame->ir_words);
+    Py_ssize_t min_len = for_iter_has_enclosing_loop(entry->exec->code, anchor)
+        ? _PyTRACE_SHORT_TRIP_MIN_LEN
+        : (Py_ssize_t)_PyTRACE_METHOD_EXIT_MIN_ITERS;
     PyObject *obj = PyValue_AsKnownObjectBorrow(recv);
     if (PyValue_IsTaggedIndex(cur)) {
         Py_ssize_t total = -1;
@@ -760,20 +843,25 @@ prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
         if (total < 0) {
             return 1;
         }
-        if (total < _PyTRACE_SHORT_TRIP_MIN_LEN) {
-            if (++entry->short_trips >= _PyTRACE_MAX_INDEXED_SHORT_TRIPS) {
-                entry->state = _PyTRACE_BLACKLISTED;
-            }
-            else {
-                entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
-            }
-            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
-            return 0;
-        }
         Py_ssize_t idx = (Py_ssize_t)PyValue_UntagIndex(cur);
-        if (idx >= 0 && total - idx <= 1) {
+        Py_ssize_t rem = (idx >= 0) ? (total - idx) : total;
+        return prefilter_short_total_and_rem(entry, total, rem, min_len);
+    }
+    if (!PyValue_IsNull(cur)) {
+        return 1;
+    }
+    PyTypeObject *tp = Py_TYPE(obj);
+    if (tp == &PyRangeIter_Type) {
+        long rem = ((const _PyRangeIterObject *)obj)->len;
+        /* A range(N) loop has N-1 remaining items on its first backedge:
+         * deferring by (rem + 1) backedges lands squarely on iteration 1 of
+         * the NEXT invocation, where rem == N - 1: healthy N >= min_len loops
+         * pass immediately with >= min_len - 1 iters left, while N < min_len
+         * loops repeat and back off / blacklist without ever compiling. */
+        if (rem < (long)(min_len - 1)) {
             if (++entry->short_trips <= _PyTRACE_RANGE_DEFER_LIMIT) {
-                _PyTrace_Arm(entry, 1);
+                int32_t skip = (rem >= 0) ? (int32_t)(rem + 1) : 1;
+                _PyTrace_Arm(entry, skip);
                 return 0;
             }
             if (entry->short_trips >= _PyTRACE_MAX_RANGE_SHORT_TRIPS) {
@@ -788,24 +876,20 @@ prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
         entry->short_trips = 0;
         return 1;
     }
-    if (PyValue_IsNull(cur) && Py_IS_TYPE(obj, &PyRangeIter_Type)) {
-        long rem = ((const _PyRangeIterObject *)obj)->len;
-        if (rem <= 1) {
-            if (++entry->short_trips <= _PyTRACE_RANGE_DEFER_LIMIT) {
-                _PyTrace_Arm(entry, 1);
-                return 0;
-            }
-            if (entry->short_trips >= _PyTRACE_MAX_RANGE_SHORT_TRIPS) {
-                entry->state = _PyTRACE_BLACKLISTED;
-            }
-            else {
-                entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
-            }
-            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
-            return 0;
-        }
-        entry->short_trips = 0;
-        return 1;
+    if ((tp == &PyDictIterKey_Type || tp == &PyDictIterValue_Type ||
+         tp == &PyDictIterItem_Type) &&
+        tp->tp_basicsize == (Py_ssize_t)sizeof(TraceDictIterObject))
+    {
+        const TraceDictIterObject *di = (const TraceDictIterObject *)obj;
+        Py_ssize_t total = (di->di_dict != NULL) ? di->di_used : 0;
+        return prefilter_short_total_and_rem(entry, total, di->len, min_len);
+    }
+    if (tp == &PySetIter_Type &&
+        tp->tp_basicsize == (Py_ssize_t)sizeof(TraceSetIterObject))
+    {
+        const TraceSetIterObject *si = (const TraceSetIterObject *)obj;
+        Py_ssize_t total = (si->si_set != NULL) ? si->si_used : 0;
+        return prefilter_short_total_and_rem(entry, total, si->len, min_len);
     }
     return 1;
 }
@@ -1277,6 +1361,7 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         propagate_header_retirement(interp, entry, 0);
     }
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_MaybeRestoreFastEntry(interp, entry->exec);
     return 1;
 }
 
@@ -1291,6 +1376,7 @@ _PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
     entry->retired = _PyTRACE_MAX_RETIREMENTS;
     propagate_header_retirement(interp, entry, 1);
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTrace_MaybeRestoreFastEntry(interp, entry->exec);
 }
 
 void

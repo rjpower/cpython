@@ -16,6 +16,43 @@
 
 #include "method_opt_internal.h"
 
+/* Local inline successor extraction (avoids out-of-line calls to
+ * _PyMethodJit_BlockSuccs in dom.c hot loops). */
+static inline int
+mj_dom_block_succs(const MJBlock *b, int32_t out[MJ_MAX_CASES])
+{
+    int n = 0;
+    switch (b->term) {
+        case MJ_TERM_JUMP:
+        case MJ_TERM_JUMP_WARM:
+        case MJ_TERM_TAKE_ARGS:
+        case MJ_TERM_SPEND_ARGS:
+            if (b->succ[0] >= 0) {
+                out[n++] = b->succ[0];
+            }
+            break;
+        case MJ_TERM_BRANCH:
+        case MJ_TERM_ALLOC_INIT:
+            if (b->succ[0] >= 0) {
+                out[n++] = b->succ[0];
+            }
+            if (b->succ[1] >= 0) {
+                out[n++] = b->succ[1];
+            }
+            break;
+        case MJ_TERM_CASES:
+            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                if (b->succ[ci] >= 0) {
+                    out[n++] = b->succ[ci];
+                }
+            }
+            break;
+        default:
+            break;
+    }
+    return n;
+}
+
 int
 _PyMethodOpt_InsMayMutateHeap(const _PyJitIns *ins)
 {
@@ -167,43 +204,10 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach,
                      uint8_t *is_cold_rejoin, uint8_t *is_jw_hdr)
 {
     uint32_t nb = m->nblocks;
-    memset(is_must_ext, 0, (size_t)nb);
+    /* is_must_ext and is_jw_hdr are already populated for JUMP_WARM loops
+     * during the fused is_cold pass in _PyMethodOpt_DomBuild. */
     if (is_cold_rejoin != NULL) {
         memset(is_cold_rejoin, 0, (size_t)nb);
-    }
-    if (is_jw_hdr != NULL) {
-        memset(is_jw_hdr, 0, (size_t)nb);
-    }
-    /* First identify non-gap JUMP_WARM loop headers so external resumes and
-     * cold predecessors (e.g. Resume.Poll slow path) can be routed through
-     * cold ext_H / PH adapters instead of wiping all loop facts. */
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        if (!reach[bi]) {
-            continue;
-        }
-        const MJBlock *b = &m->blocks[bi];
-        if (b->term == MJ_TERM_JUMP_WARM && b->succ[0] >= 0) {
-            uint32_t tw = b->u.jump_warm.target;
-            uint32_t jw = b->u.jump_warm.word;
-            int has_gap = 0;
-            for (uint32_t u = tw; u < jw; ) {
-                if (m->winfo[u].is_head && !m->winfo[u].lowered) {
-                    has_gap = 1;
-                    break;
-                }
-                uint32_t wl = (uint32_t)_PyIR_WordLength(m->words[u]);
-                u += wl ? wl : 1;
-            }
-            if (has_gap) {
-                /* _PyJit_WarmBackedge resumes at Jump.Warm itself when a loop
-                 * has an unlowered word; keep both Jump.Warm and header open. */
-                is_must_ext[bi] = 1;
-                is_must_ext[b->succ[0]] = 1;
-            }
-            else if (is_jw_hdr != NULL && !is_cold[b->succ[0]]) {
-                is_jw_hdr[b->succ[0]] = 1;
-            }
-        }
     }
     int prev_resumes_next = 0;
     int prev_is_resume = 0;
@@ -235,8 +239,7 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach,
         const MJBlock *b = &m->blocks[bi];
         if (is_cold[bi]) {
             int32_t succs[MJ_MAX_CASES];
-            int ns = 0;
-            _PyMethodJit_BlockSuccs(b, succs, &ns);
+            int ns = mj_dom_block_succs(b, succs);
             for (int i = 0; i < ns; i++) {
                 if (succs[i] >= 0 && !is_cold[succs[i]] &&
                     (is_jw_hdr == NULL || !is_jw_hdr[succs[i]])) {
@@ -305,13 +308,32 @@ mj_dom_compute_rpo(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
             }
             else {
                 const MJBlock *b = &m->blocks[u];
-                int32_t succs[MJ_MAX_CASES];
-                int ns = 0;
-                _PyMethodJit_BlockSuccs(b, succs, &ns);
-                if (ei < (uint32_t)ns) {
+                uint32_t ns;
+                switch (b->term) {
+                    case MJ_TERM_JUMP:
+                    case MJ_TERM_JUMP_WARM:
+                    case MJ_TERM_TAKE_ARGS:
+                    case MJ_TERM_SPEND_ARGS:
+                        ns = 1;
+                        break;
+                    case MJ_TERM_BRANCH:
+                    case MJ_TERM_ALLOC_INIT:
+                        ns = 2;
+                        break;
+                    case MJ_TERM_CASES:
+                        ns = (uint32_t)b->u.cases.ncases;
+                        break;
+                    default:
+                        ns = 0;
+                        break;
+                }
+                while (ei < ns && b->succ[ei] < 0) {
+                    ei++;
+                }
+                if (ei < ns) {
                     stk_edge[sp - 1] = ei + 1;
-                    int32_t v = succs[ei];
-                    if (v >= 0 && !is_cold[v] && !vis[v]) {
+                    int32_t v = b->succ[ei];
+                    if (!is_cold[v] && !vis[v]) {
                         vis[v] = 1;
                         stk_node[sp] = (uint32_t)v;
                         stk_edge[sp] = 0;
@@ -367,11 +389,13 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
     size_t n1 = (size_t)(nb + 1);
     uint32_t *deg = (uint32_t *)scratch;
     uint32_t *cur = deg + n1;
+    uint8_t *has_out = (uint8_t *)(cur + n1);
     memset(deg, 0, n1 * sizeof(uint32_t));
     uint32_t total = 0;
     int has_be = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!dt->reach[bi]) {
+            has_out[bi] = 0;
             continue;
         }
         if (dt->is_must_ext[bi]) {
@@ -380,20 +404,22 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         }
         const MJBlock *b = &m->blocks[bi];
         int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(b, succs, &ns);
+        int ns = mj_dom_block_succs(b, succs);
         int32_t bi_rpo = !is_cold[bi] ? dt->rpo_idx[bi] : -1;
+        uint8_t out_flag = 0;
         for (int i = 0; i < ns; i++) {
             int32_t s = succs[i];
             if (!is_cold[s]) {
                 deg[s]++;
                 total++;
+                out_flag = 1;
                 if (bi_rpo >= 0 && dt->rpo_idx[s] >= 0 &&
                     dt->rpo_idx[s] <= bi_rpo) {
                     has_be = 1;
                 }
             }
         }
+        has_out[bi] = out_flag;
     }
     *out_has_be = has_be;
     dt->pred_edges = _PyJitZone_Alloc(&m->zone, (size_t)(total + 1) * sizeof(uint32_t));
@@ -415,10 +441,12 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
             uint32_t pos = cur[bi]++;
             dt->pred_edges[pos] = dt->root;
         }
+        if (!has_out[bi]) {
+            continue;
+        }
         const MJBlock *b = &m->blocks[bi];
         int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(b, succs, &ns);
+        int ns = mj_dom_block_succs(b, succs);
         for (int i = 0; i < ns; i++) {
             if (!is_cold[succs[i]]) {
                 uint32_t pos = cur[succs[i]]++;
@@ -429,70 +457,78 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
     return 0;
 }
 
+/* Lazy per-block slot-write / heap-mutation summarization: only blocks
+ * actually visited by loop detection or cold-rejoin analysis are scanned,
+ * with early exit once both ws == ~0ULL and mh == 1 are saturated. */
 static void
-mj_dom_summarize_blocks(const MJMethod *m, MJDomTree *dt)
+mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
+                            uint64_t local_mask, uint8_t *sum_done)
 {
-    uint32_t nb = dt->nb;
-    int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DOM_MAX_SLOTS;
-    uint64_t local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
-                        : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
-    memset(dt->blk_writes_slot, 0, (size_t)nb * sizeof(uint64_t));
-    memset(dt->blk_may_mutate_heap, 0, (size_t)nb);
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        if (!dt->reach[bi]) {
+    const MJBlock *b = &m->blocks[bi];
+    const _PyJitIR *ir = b->ir;
+    uint64_t ws = 0;
+    uint8_t mh = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        int sl = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
+            if (sl < MJ_DOM_MAX_SLOTS) {
+                ws |= (1ULL << sl);
+            }
             continue;
         }
-        const MJBlock *b = &m->blocks[bi];
-        const _PyJitIR *ir = b->ir;
-        uint64_t ws = 0;
-        uint8_t mh = 0;
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            const _PyJitIns *ins = &ir->ins[k];
-            int sl = -1;
-            if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-                if (sl < MJ_DOM_MAX_SLOTS) {
-                    ws |= (1ULL << sl);
-                }
-                continue;
+        if (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots) {
+            if (ins->imm >= 0 && ins->imm < MJ_DOM_MAX_SLOTS) {
+                ws |= (1ULL << ins->imm);
             }
-            if (ins->op == _PyJIT_OP_obj_AddressAt &&
-                ins->field == _PyJIT_FIELD_Frame_slots) {
-                if (ins->imm >= 0 && ins->imm < MJ_DOM_MAX_SLOTS) {
-                    ws |= (1ULL << ins->imm);
-                }
-                else {
-                    ws = ~0ULL;
-                }
-                continue;
+            else {
+                ws = ~0ULL;
             }
-            if (_PyMethodJit_OpCanWriteFrameSlots(ins)) {
-                const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-                ws |= (info->binds_args || info->dead_frame ||
-                       _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots))
-                    ? ~0ULL : local_mask;
-            }
-            if (_PyMethodOpt_InsMayMutateHeap(ins)) {
-                mh = 1;
-            }
+            continue;
         }
-        if (b->term == MJ_TERM_CASES) {
-            if (b->u.cases.drain_after || mj_call_may_write_slots(b->u.cases.call_op)) {
-                const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
-                ws |= (ci->binds_args || ci->dead_frame ||
-                       _PyJitOp_WritesField(b->u.cases.call_op,
-                                            _PyJIT_FIELD_Frame_slots))
-                    ? ~0ULL : local_mask;
-            }
-            if (b->u.cases.drain_after || _PyMethodOpt_CallMayMutateHeap(b->u.cases.call_op)) {
-                mh = 1;
-            }
+        if (ws != ~0ULL && _PyMethodJit_OpCanWriteFrameSlots(ins)) {
+            const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+            ws |= (info->binds_args || info->dead_frame ||
+                   _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots))
+                ? ~0ULL : local_mask;
         }
-        else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
-            ws = ~0ULL;
+        if (mh == 0 && _PyMethodOpt_InsMayMutateHeap(ins)) {
             mh = 1;
         }
-        dt->blk_writes_slot[bi] = ws;
-        dt->blk_may_mutate_heap[bi] = mh;
+        if (ws == ~0ULL && mh != 0) {
+            break;
+        }
+    }
+    if (b->term == MJ_TERM_CASES) {
+        if (ws != ~0ULL &&
+            (b->u.cases.drain_after || mj_call_may_write_slots(b->u.cases.call_op))) {
+            const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
+            ws |= (ci->binds_args || ci->dead_frame ||
+                   _PyJitOp_WritesField(b->u.cases.call_op,
+                                        _PyJIT_FIELD_Frame_slots))
+                ? ~0ULL : local_mask;
+        }
+        if (mh == 0 &&
+            (b->u.cases.drain_after || _PyMethodOpt_CallMayMutateHeap(b->u.cases.call_op))) {
+            mh = 1;
+        }
+    }
+    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
+        ws = ~0ULL;
+        mh = 1;
+    }
+    dt->blk_writes_slot[bi] = ws;
+    dt->blk_may_mutate_heap[bi] = mh;
+    sum_done[bi] = 1;
+}
+
+static inline void
+mj_dom_ensure_block_summary(const MJMethod *m, MJDomTree *dt, uint32_t bi,
+                            uint64_t local_mask, uint8_t *sum_done)
+{
+    if (!sum_done[bi]) {
+        mj_dom_summarize_block_slow(m, dt, bi, local_mask, sum_done);
     }
 }
 
@@ -501,11 +537,12 @@ mj_dom_summarize_blocks(const MJMethod *m, MJDomTree *dt)
  * blocks' slot-write / heap-mutation effects.  Returns 0 if an external cold
  * path enters the loop interior (irreducible), 1 if safe. */
 static int
-mj_dom_loop_cold_effects(const MJMethod *m, const MJDomTree *dt, uint32_t h,
+mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
                          const uint32_t *wk, uint32_t qt,
                          const uint8_t *is_cold,
                          const uint32_t *ap_off, const uint32_t *ap_edges,
                          uint8_t *cold_mark, uint32_t *cold_q,
+                         uint64_t local_mask, uint8_t *sum_done,
                          uint64_t *cold_ws, uint8_t *cold_mh)
 {
     *cold_ws = 0;
@@ -542,6 +579,7 @@ mj_dom_loop_cold_effects(const MJMethod *m, const MJDomTree *dt, uint32_t h,
             break;
         }
         if (has_sum) {
+            mj_dom_ensure_block_summary(m, dt, cb, local_mask, sum_done);
             ws |= dt->blk_writes_slot[cb];
             mh |= dt->blk_may_mutate_heap[cb];
         }
@@ -575,6 +613,7 @@ mj_dom_loop_cold_effects(const MJMethod *m, const MJDomTree *dt, uint32_t h,
 static void
 mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
                     const uint32_t *ap_off, const uint32_t *ap_edges,
+                    uint64_t local_mask, uint8_t *sum_done,
                     uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
@@ -591,8 +630,7 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         uint32_t bi = dt->rpo_order[ri];
         const MJBlock *b = &m->blocks[bi];
         int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(b, succs, &ns);
+        int ns = mj_dom_block_succs(b, succs);
         for (int i = 0; i < ns; i++) {
             uint32_t h = (uint32_t)succs[i];
             if (dt->rpo_idx[h] >= 0 && mj_dom_dominates(dt, h, bi)) {
@@ -615,11 +653,17 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
             }
         }
         int has_sum = (dt->blk_writes_slot != NULL);
-        uint64_t ws = has_sum ? dt->blk_writes_slot[h] : 0;
-        uint8_t mh = has_sum ? dt->blk_may_mutate_heap[h] : 0;
+        uint64_t ws = 0;
+        uint8_t mh = 0;
+        if (has_sum) {
+            mj_dom_ensure_block_summary(m, dt, h, local_mask, sum_done);
+            ws = dt->blk_writes_slot[h];
+            mh = dt->blk_may_mutate_heap[h];
+        }
         while (qh < qt) {
             uint32_t x = wk[qh++];
             if (has_sum) {
+                mj_dom_ensure_block_summary(m, dt, x, local_mask, sum_done);
                 ws |= dt->blk_writes_slot[x];
                 mh |= dt->blk_may_mutate_heap[x];
             }
@@ -635,6 +679,7 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         uint8_t cold_mh = 0;
         int ok = mj_dom_loop_cold_effects(m, dt, h, wk, qt, is_cold,
                                           ap_off, ap_edges, cold_mark, cold_q,
+                                          local_mask, sum_done,
                                           &cold_ws, &cold_mh);
         in_this[h] = 0;
         for (uint32_t qi = 0; qi < qt; qi++) {
@@ -695,8 +740,12 @@ _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
     }
 }
 
+/* Build reverse-edge lists ONLY for blocks that cold-rejoin / loop-cold
+ * analysis ever queries: cold blocks (is_cold[t]) and hot cold-rejoin targets
+ * (dt->is_cold_rejoin[t]).  All other hot blocks never have ap_off queried. */
 static int
-mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt, uint8_t *scratch,
+mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt,
+                       const uint8_t *is_cold, uint8_t *scratch,
                        uint32_t **out_off, uint32_t **out_edges,
                        uint8_t **out_is_ext)
 {
@@ -711,29 +760,37 @@ mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt, uint8_t *scratch,
     uint8_t *is_ext = hdr_slab + off_bytes;
     for (uint32_t w = 0; w < m->nwords; w++) {
         int32_t eb = m->winfo[w].entry_block;
-        if (eb >= 0 && (uint32_t)eb < nb) {
+        if (eb >= 0 && (uint32_t)eb < nb && is_cold[eb]) {
             is_ext[eb] = 1;
         }
     }
+    const uint8_t *is_cr = dt->is_cold_rejoin;
+    uint32_t *cur = (uint32_t *)scratch;
+    uint8_t *has_ap = (uint8_t *)(cur + nb);
     for (uint32_t u = 0; u < nb; u++) {
         if (!dt->reach[u]) {
+            has_ap[u] = 0;
             continue;
         }
         const MJBlock *b = &m->blocks[u];
+        uint8_t flag = 0;
         int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(b, succs, &ns);
+        int ns = mj_dom_block_succs(b, succs);
         for (int i = 0; i < ns; i++) {
-            if (succs[i] >= 0 && (uint32_t)succs[i] < nb) {
-                off[succs[i] + 1]++;
+            int32_t s = succs[i];
+            if (s >= 0 && (uint32_t)s < nb && (is_cold[s] || is_cr[s])) {
+                off[s + 1]++;
+                flag = 1;
             }
         }
         for (uint16_t g = 0; g < b->nguards; g++) {
             int32_t gt = b->guard_targets[g];
-            if (gt >= 0 && (uint32_t)gt < nb) {
+            if (gt >= 0 && (uint32_t)gt < nb && (is_cold[gt] || is_cr[gt])) {
                 off[gt + 1]++;
+                flag = 1;
             }
         }
+        has_ap[u] = flag;
     }
     for (uint32_t i = 0; i < nb; i++) {
         off[i + 1] += off[i];
@@ -744,24 +801,23 @@ mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt, uint8_t *scratch,
     if (edges == NULL) {
         return -1;
     }
-    uint32_t *cur = (uint32_t *)scratch;
     memcpy(cur, off, (size_t)nb * sizeof(uint32_t));
     for (uint32_t u = 0; u < nb; u++) {
-        if (!dt->reach[u]) {
+        if (!has_ap[u]) {
             continue;
         }
         const MJBlock *b = &m->blocks[u];
         int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(b, succs, &ns);
+        int ns = mj_dom_block_succs(b, succs);
         for (int i = 0; i < ns; i++) {
-            if (succs[i] >= 0 && (uint32_t)succs[i] < nb) {
-                edges[cur[succs[i]]++] = u;
+            int32_t s = succs[i];
+            if (s >= 0 && (uint32_t)s < nb && (is_cold[s] || is_cr[s])) {
+                edges[cur[s]++] = u;
             }
         }
         for (uint16_t g = 0; g < b->nguards; g++) {
             int32_t gt = b->guard_targets[g];
-            if (gt >= 0 && (uint32_t)gt < nb) {
+            if (gt >= 0 && (uint32_t)gt < nb && (is_cold[gt] || is_cr[gt])) {
                 edges[cur[gt]++] = u;
             }
         }
@@ -777,7 +833,8 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                                const uint8_t *is_cold,
                                const uint32_t *ap_off, const uint32_t *ap_edges,
                                const uint8_t *is_ext, uint8_t *cold_vis,
-                               uint8_t *hot_vis, uint32_t *cold_q, uint32_t *hot_q)
+                               uint8_t *hot_vis, uint32_t *cold_q, uint32_t *hot_q,
+                               uint64_t local_mask, uint8_t *sum_done)
 {
     uint32_t nb = dt->nb;
     int32_t d = dt->idom[bi];
@@ -803,6 +860,7 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         if (is_ext[c]) {
             goto cleanup;
         }
+        mj_dom_ensure_block_summary(m, dt, c, local_mask, sum_done);
         kill_slots |= dt->blk_writes_slot[c];
         kill_heap |= dt->blk_may_mutate_heap[c];
         for (uint32_t pi = ap_off[c]; pi < ap_off[c + 1]; pi++) {
@@ -845,6 +903,7 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         if (dt->is_cold_rejoin[h] || dt->is_must_ext[h]) {
             goto cleanup;
         }
+        mj_dom_ensure_block_summary(m, dt, h, local_mask, sum_done);
         kill_slots |= dt->blk_writes_slot[h];
         kill_heap |= dt->blk_may_mutate_heap[h];
         for (uint32_t pi = dt->pred_off[h]; pi < dt->pred_off[h + 1]; pi++) {
@@ -863,6 +922,7 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         }
     }
     if (d_guard_enters) {
+        mj_dom_ensure_block_summary(m, dt, (uint32_t)d, local_mask, sum_done);
         kill_slots |= dt->blk_writes_slot[d];
         kill_heap |= dt->blk_may_mutate_heap[d];
     }
@@ -882,7 +942,8 @@ cleanup:
 static int
 mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
                             const uint32_t *ap_off, const uint32_t *ap_edges,
-                            const uint8_t *is_ext, uint8_t *scratch)
+                            const uint8_t *is_ext, uint64_t local_mask,
+                            uint8_t *sum_done, uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
     size_t kill_bytes = (size_t)nb * sizeof(uint64_t);
@@ -906,7 +967,8 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         uint32_t bi = dt->rpo_order[ri];
         if (dt->is_cold_rejoin[bi] && !dt->is_must_ext[bi]) {
             mj_dom_analyze_cold_rejoin_one(m, dt, bi, is_cold, ap_off, ap_edges,
-                                           is_ext, cold_vis, hot_vis, cold_q, hot_q);
+                                           is_ext, cold_vis, hot_vis, cold_q, hot_q,
+                                           local_mask, sum_done);
         }
     }
     return 0;
@@ -967,12 +1029,40 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     uint8_t *is_cold = u8p;
 
     _PyMethodJit_ComputeReachability(m, dt->reach, (uint32_t *)scratch);
+    memset(dt->is_must_ext, 0, (size_t)nb);
+    memset(dt->is_jw_hdr, 0, (size_t)nb);
     uint32_t nhot = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        uint8_t c = m->blocks[bi].is_cold;
+        const MJBlock *b = &m->blocks[bi];
+        uint8_t c = b->is_cold;
         is_cold[bi] = c;
-        if (dt->reach[bi] && !c) {
+        if (!dt->reach[bi]) {
+            continue;
+        }
+        if (!c) {
             nhot++;
+        }
+        if (b->term == MJ_TERM_JUMP_WARM && b->succ[0] >= 0) {
+            uint32_t tw = b->u.jump_warm.target;
+            uint32_t jw = b->u.jump_warm.word;
+            int has_gap = 0;
+            for (uint32_t u = tw; u < jw; ) {
+                if (m->winfo[u].is_head && !m->winfo[u].lowered) {
+                    has_gap = 1;
+                    break;
+                }
+                uint32_t wl = (uint32_t)_PyIR_WordLength(m->words[u]);
+                u += wl ? wl : 1;
+            }
+            if (has_gap) {
+                /* _PyJit_WarmBackedge resumes at Jump.Warm itself when a loop
+                 * has an unlowered word; keep both Jump.Warm and header open. */
+                dt->is_must_ext[bi] = 1;
+                dt->is_must_ext[b->succ[0]] = 1;
+            }
+            else if (!m->blocks[b->succ[0]].is_cold) {
+                dt->is_jw_hdr[b->succ[0]] = 1;
+            }
         }
     }
     if (nhot < 3) {
@@ -1011,9 +1101,11 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
         return 1;
     }
     int need_sum = want_sum && (has_be || has_cold_rejoin);
+    uint8_t *sum_done = NULL;
+    uint64_t local_mask = 0;
     if (need_sum || has_be) {
         size_t eff_bytes =
-            (need_sum ? (size_t)nb * (sizeof(uint64_t) + 1u) : 0u) +
+            (need_sum ? (size_t)nb * (sizeof(uint64_t) + 2u) : 0u) +
             (has_be ? (size_t)nb * (sizeof(int32_t) + sizeof(int16_t)) : 0u);
         uint8_t *eff_slab = _PyJitZone_Alloc(&m->zone, eff_bytes);
         if (eff_slab == NULL) {
@@ -1032,22 +1124,29 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
         }
         if (need_sum) {
             dt->blk_may_mutate_heap = ep;
-            mj_dom_summarize_blocks(m, dt);
+            ep += (size_t)nb;
+            sum_done = ep;
+            memset(sum_done, 0, (size_t)nb);
+            int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DOM_MAX_SLOTS;
+            local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
+                       : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
         }
     }
     uint32_t *ap_off = NULL, *ap_edges = NULL;
     uint8_t *is_ext = NULL;
     if (any_cold_rejoin && (has_be || has_cold_rejoin)) {
-        if (mj_dom_build_all_preds(m, dt, scratch, &ap_off, &ap_edges, &is_ext) < 0) {
+        if (mj_dom_build_all_preds(m, dt, is_cold, scratch,
+                                   &ap_off, &ap_edges, &is_ext) < 0) {
             return -1;
         }
     }
     if (has_be) {
-        mj_dom_detect_loops(m, dt, is_cold, ap_off, ap_edges, scratch);
+        mj_dom_detect_loops(m, dt, is_cold, ap_off, ap_edges,
+                            local_mask, sum_done, scratch);
     }
     if (has_cold_rejoin) {
         if (mj_dom_compute_cold_rejoins(m, dt, is_cold, ap_off, ap_edges,
-                                        is_ext, scratch) < 0) {
+                                        is_ext, local_mask, sum_done, scratch) < 0) {
             return -1;
         }
     }
@@ -1067,6 +1166,18 @@ _PyMethodJit_AnnotateLoops(MJMethod *m)
     }
     MJDomTree dt;
     if (_PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_LOOPS) <= 0 || dt.nloops == 0) {
+        return;
+    }
+    /* Single-loop fast path: dt.loop_hdr already records exact membership
+     * with no nesting, avoiding a redundant second BFS over the loop body. */
+    if (dt.nloops == 1) {
+        for (uint32_t ri = 1; ri < dt.nrpo; ri++) {
+            uint32_t bi = dt.rpo_order[ri];
+            if (dt.loop_hdr[bi] >= 0 && !m->blocks[bi].is_cold) {
+                m->blocks[bi].loop_depth = 1;
+                m->blocks[bi].loop_id = 0;
+            }
+        }
         return;
     }
     uint32_t wk_s[256];

@@ -827,11 +827,13 @@ mj_dom_facts_equal(const MJDomFacts *a, const MJDomFacts *b)
         return 0;
     }
     for (uint8_t i = 0; i < a->nobj; i++) {
-        const MJSlotObjFact *bo = _PyMethodOpt_DomFindObjConst(b, a->obj[i].slot);
+        const MJSlotObjFact *ao = &a->obj[i];
+        const MJSlotObjFact *bo = (b->obj[i].slot == ao->slot)
+            ? &b->obj[i] : _PyMethodOpt_DomFindObjConst(b, ao->slot);
         if (bo == NULL ||
-            bo->exact_tp != a->obj[i].exact_tp ||
-            bo->type_ver != a->obj[i].type_ver ||
-            bo->shape != a->obj[i].shape) {
+            bo->exact_tp != ao->exact_tp ||
+            bo->type_ver != ao->type_ver ||
+            bo->shape != ao->shape) {
             return 0;
         }
     }
@@ -1658,7 +1660,7 @@ _PyMethodOpt_DomTransferBlock(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
     _PyJitIR *ir = b->ir;
     uint32_t nins = ir->nins;
     MJDomBlockState st;
-    memset(&st, 0, sizeof(st));
+    memset(st.slot_gen, 0, sizeof(st.slot_gen));
     st.m = m;
     st.b = b;
     st.in_f = in_f;
@@ -2209,16 +2211,19 @@ mj_dom_run_cyclic_df(MJMethod *m, const MJDomTree *dt,
             uint32_t bi = dt->rpo_order[ri];
             MJDomFacts cur_in;
             mj_dom_meet_preds(m, dt, bi, in_f, out_f, computed, widen, &cur_in, &any_skipped);
-            if (!computed[bi] || !mj_dom_facts_equal(&in_f[bi], &cur_in)) {
-                in_f[bi] = cur_in;
-                df_changed = 1;
+            int was_computed = computed[bi];
+            if (was_computed && mj_dom_facts_equal(&in_f[bi], &cur_in)) {
+                /* Transfer is pure deterministic in (block, in_f): unchanged
+                 * inputs guarantee identical out_f. */
+                continue;
             }
+            in_f[bi] = cur_in;
+            df_changed = 1;
             MJDomFacts next_out;
             (void)_PyMethodOpt_DomTransferBlock(m, &m->blocks[bi], &in_f[bi], &next_out, 0, NULL);
-            if (!computed[bi] || !mj_dom_facts_equal(&out_f[bi], &next_out)) {
+            if (!was_computed || !mj_dom_facts_equal(&out_f[bi], &next_out)) {
                 out_f[bi] = next_out;
                 computed[bi] = 1;
-                df_changed = 1;
             }
         }
         if (!df_changed && !any_skipped) {
@@ -2261,7 +2266,7 @@ mj_dom_facts_before_ins(MJMethod *m, MJBlock *b, const MJDomFacts *start_f,
         stop_k = nins;
     }
     MJDomBlockState st;
-    memset(&st, 0, sizeof(st));
+    memset(st.slot_gen, 0, sizeof(st.slot_gen));
     st.m = m;
     st.b = b;
     st.in_f = start_f;

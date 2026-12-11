@@ -408,7 +408,7 @@ iwcheck_arg_const(const InlWordCheck *ck, const _PyTraceTplArg *a, int64_t *out)
             *out = 0;
             return 1;
         case _PyTRACE_TPLARG_VALUE:
-            if (a->index < _PyTRACE_TPL_MAX_VALUES && ck->val_is_const[a->index]) {
+            if (a->index < ck->t->nvalues && ck->val_is_const[a->index]) {
                 *out = ck->val_const[a->index];
                 return 1;
             }
@@ -681,7 +681,7 @@ iwcheck_tpl_branch(InlWordCheck *ck, const _PyTraceTplOp *op)
             (op->nargs >= 1) ? TPL_ARG(ck->t, op, 0) : NULL;
         if (!(ck->owned_mode && ck->saw_mutation) && ca0 != NULL &&
             ca0->kind == _PyTRACE_TPLARG_VALUE &&
-            ca0->index < _PyTRACE_TPL_MAX_VALUES &&
+            ca0->index < ck->t->nvalues &&
             ck->val_is_both_inline_int[ca0->index]) {
             iwcheck_enqueue(ck, e0->block);
             return 1;
@@ -835,14 +835,24 @@ can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mod
         return 0;
     }
     InlWordCheck ck;
-    memset(&ck, 0, sizeof(ck));
     ck.exec = exec;
     ck.t = t;
     ck.wp = &exec->words[cw];
+    ck.fb = NULL;
     ck.cw = cw;
     ck.wlen = wlen;
     ck.static_tgt = _PyIR_StaticTarget(exec->words, cw);
+    ck.qt = 0;
     ck.owned_mode = owned_mode;
+    ck.saw_mutation = 0;
+    if (t->noperands > 0) {
+        memset(ck.opd, 0, (size_t)t->noperands * sizeof(uint64_t));
+    }
+    memset(ck.reach, 0, (size_t)t->nblocks);
+    if (t->nvalues > 0) {
+        memset(ck.val_is_const, 0, (size_t)t->nvalues);
+        memset(ck.val_is_both_inline_int, 0, (size_t)t->nvalues);
+    }
     tpl_init_consts(ck.consts);
 
     for (int i = 0; i < t->noperands; i++) {
@@ -2214,10 +2224,13 @@ inl_cfg_enqueue_next(MJInlinePlan *plan, uint32_t cw, uint32_t len,
     return 1;
 }
 
-/* Analyze callee CFG in Mode 0 (pure / 2PC) or Mode 1 (owned + materialize). */
+/* Analyze callee CFG in Mode 0 (pure / 2PC) or Mode 1 (owned + materialize).
+ * When reuse_heads is nonzero, plan->is_head and plan->wlen are already
+ * populated from a failed Mode-0 attempt on the same callee. */
 static int
 analyze_callee_cfg(MJInlinePlan *plan, int depth,
-                   const _PyCodeExec *const *ancestors, int owned_mode)
+                   const _PyCodeExec *const *ancestors, int owned_mode,
+                   int reuse_heads)
 {
     const _PyCodeExec *exec = plan->exec;
     uint32_t start_w = plan->start_w;
@@ -2232,8 +2245,20 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     plan->nwrites = 0;
     plan->trailing_get_w = -1;
     plan->trailing_is_poly = 0;
-    memset(plan->is_head, 0, exec->nwords);
-    memset(plan->wlen, 0, exec->nwords);
+    if (!reuse_heads) {
+        memset(plan->is_head, 0, exec->nwords);
+        memset(plan->wlen, 0, exec->nwords);
+        for (uint32_t cw = start_w; cw < exec->nwords; ) {
+            uint32_t len = (uint32_t)_PyIR_WordLength(exec->words[cw]);
+            if (len == 0 || cw + len > exec->nwords) {
+                plan->is_head[start_w] = 0;
+                return 0;
+            }
+            plan->is_head[cw] = 1;
+            plan->wlen[cw] = (uint8_t)len;
+            cw += len;
+        }
+    }
     memset(plan->leader, 0, exec->nwords);
     memset(plan->reach, 0, exec->nwords);
     memset(plan->mat_only, 0, exec->nwords);
@@ -2249,16 +2274,6 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         plan->vslot_touched[plan->free_base + i] = 1;
     }
     plan->max_mat_slots = (uint16_t)(plan->nslots + FRAME_SPECIALS_SIZE);
-
-    for (uint32_t cw = start_w; cw < exec->nwords; ) {
-        uint32_t len = (uint32_t)_PyIR_WordLength(exec->words[cw]);
-        if (len == 0 || cw + len > exec->nwords) {
-            return 0;
-        }
-        plan->is_head[cw] = 1;
-        plan->wlen[cw] = (uint8_t)len;
-        cw += len;
-    }
 
     plan->leader[start_w] = 1;
     plan->reach[start_w] = 1;
@@ -2479,10 +2494,16 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
     }
     /* Try Mode 0 (pure / 2PC) first when eligible (zero RC overhead).
      * At depth >= 2, cap pure leaf callees tightly to guard L1i footprint. */
-    if (!plan->use_owned &&
-        analyze_callee_cfg(plan, depth, ancestors, 0) &&
-        (depth < 2 || (plan->nwrites == 0 && plan->hot_words <= 32u))) {
-        return 1;
+    int tried_mode0 = 0;
+    if (!plan->use_owned) {
+        tried_mode0 = 1;
+        if (analyze_callee_cfg(plan, depth, ancestors, 0, 0) &&
+            (depth < 2 || (plan->nwrites == 0 && plan->hot_words <= 32u))) {
+            return 1;
+        }
+        if (!plan->is_head[plan->start_w]) {
+            return 0;
+        }
     }
     /* Fall back to Mode 1 (owned virtual frame + lazy materialization).
      * Mode-1 is capped at depth <= 1 (2-level MJMatChain); Binary/Add.PyMethod
@@ -2490,7 +2511,7 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
      * BinaryAfterFirst on a live caller frame. */
     if (allow_owned && depth <= 1 && call_w <= 0xFFFFFu &&
         !(plan->call_kind == MJ_INL_BINARY && depth > 0) &&
-        analyze_callee_cfg(plan, depth, ancestors, 1)) {
+        analyze_callee_cfg(plan, depth, ancestors, 1, tried_mode0)) {
         return 1;
     }
     return 0;

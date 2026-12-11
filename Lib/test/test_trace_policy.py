@@ -806,10 +806,10 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertEqual(ret_aborts, 0)
 
     def test_short_trip_prefilter_skips_two_trip_loops_and_defers_last_iter(self):
-        # <3-trip list/range loops are filtered before entering observing
-        # recording (0 compiles, 0 return aborts), while a 10-trip loop whose
-        # 500th backedge falls on its final iteration defers 1 backedge and
-        # compiles cleanly with 0 return aborts.
+        # Short top-level list/range loops (<20 trips) are filtered before
+        # entering observing recording (0 compiles, 0 return aborts), while a
+        # 20-trip loop whose 500th backedge falls on its final iteration defers
+        # 1 backedge and compiles cleanly with 0 return aborts.
         got = run_eval("""
             import _testinternalcapi as t
 
@@ -825,7 +825,7 @@ class TraceObservabilityTests(unittest.TestCase):
                     s += i
                 return s
 
-            def ten_list(xs):
+            def twenty_list(xs):
                 s = 0
                 for x in xs:
                     s += x
@@ -836,22 +836,115 @@ class TraceObservabilityTests(unittest.TestCase):
                 assert two_list(pair) == 7
                 assert two_range() == 1
 
-            ten = list(range(10))
-            for _ in range(200):
-                assert ten_list(ten) == 45
+            twenty = list(range(20))
+            for _ in range(100):
+                assert twenty_list(twenty) == 190
 
             s2_list = [e[1] for e in t.trace_entries(two_list.__code__)]
             s2_range = [e[1] for e in t.trace_entries(two_range.__code__)]
-            s10_list = [e[1] for e in t.trace_entries(ten_list.__code__)]
+            s20_list = [e[1] for e in t.trace_entries(twenty_list.__code__)]
             aborts = t.trace_aborts()
-            print((s2_list, s2_range, s10_list, aborts.get("return", 0)))
+            print((s2_list, s2_range, s20_list, aborts.get("return", 0)))
         """, jit="always", trace="on")
-        s2_list, s2_range, s10_list, ret_aborts = got
+        s2_list, s2_range, s20_list, ret_aborts = got
         COMPILED = 2
         self.assertNotIn(COMPILED, s2_list)
         self.assertNotIn(COMPILED, s2_range)
-        self.assertIn(COMPILED, s10_list)
+        self.assertIn(COMPILED, s20_list)
         self.assertEqual(ret_aborts, 0)
+
+    def test_short_trip_prefilter_dict_set_and_range_top_level(self):
+        # Top-level short-trip dict/set/range (<20) loops are filtered before
+        # compiling (0 compiles, 0 return aborts), while >=20-trip dict/set/range
+        # loops still compile cleanly.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def short_dict_items(d):
+                s = 0
+                for k, v in d.items():
+                    s += v
+                return s
+
+            def short_set(st):
+                s = 0
+                for x in st:
+                    s += x
+                return s
+
+            def short_range19():
+                s = 0
+                for i in range(19):
+                    s += i
+                return s
+
+            def long_dict_items(d):
+                s = 0
+                for k, v in d.items():
+                    s += v
+                return s
+
+            def long_range25():
+                s = 0
+                for i in range(25):
+                    s += i
+                return s
+
+            sd = {i: i for i in range(4)}
+            ss = {1, 2, 3, 4}
+            ld = {i: i for i in range(25)}
+            for _ in range(1500):
+                assert short_dict_items(sd) == 6
+                assert short_set(ss) == 10
+            for _ in range(200):
+                assert short_range19() == 171
+            for _ in range(60):
+                assert long_dict_items(ld) == 300
+                assert long_range25() == 300
+
+            COMPILED = 2
+            st_sd = [e[1] for e in t.trace_entries(short_dict_items.__code__)]
+            st_ss = [e[1] for e in t.trace_entries(short_set.__code__)]
+            st_r19 = [e[1] for e in t.trace_entries(short_range19.__code__)]
+            st_ld = [e[1] for e in t.trace_entries(long_dict_items.__code__)]
+            st_r25 = [e[1] for e in t.trace_entries(long_range25.__code__)]
+            print((COMPILED in st_sd, COMPILED in st_ss, COMPILED in st_r19,
+                   COMPILED in st_ld, COMPILED in st_r25,
+                   t.trace_aborts().get("return", 0)))
+        """, jit="always", trace="on")
+        sd_c, ss_c, r19_c, ld_c, r25_c, ret_aborts = got
+        self.assertFalse(sd_c)
+        self.assertFalse(ss_c)
+        self.assertFalse(r19_c)
+        self.assertTrue(ld_c)
+        self.assertTrue(r25_c)
+        self.assertEqual(ret_aborts, 0)
+
+    def test_fast_entry_recovery_preserves_correctness_on_short_loops(self):
+        # Calling a fast_entry helper containing a short-trip loop across
+        # prefilter backoff/blacklisting and code_budget=0 restores fast_entry
+        # cleanly without corrupting results or ping-ponging.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def inner_short(xs):
+                s = 0
+                for x in xs:
+                    s += x
+                return s
+
+            def outer(xs, n):
+                acc = 0
+                for _ in range(n):
+                    acc += inner_short(xs)
+                return acc
+
+            pair = (1, 2, 3)
+            res = outer(pair, 2000)
+            states = [e[1] for e in t.trace_entries(inner_short.__code__)]
+            print((res, 2 in states, t.trace_aborts().get("return", 0)))
+        """, jit="always", trace="on")
+        self.assertEqual(got, (12000, False, 0))
 
     def test_peeled_multi_branch_attaches_sides_without_thrash(self):
         # A 48-iter multi-branch loop (~47 steady-state iters/exit, clearing

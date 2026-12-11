@@ -30,15 +30,229 @@ _PyTrace_RequestedMode(void)
 #ifdef _PY_JIT_SUPPORTED
 
 #define NBUCKETS_INITIAL    16
+#define FE_NBUCKETS_INITIAL 16
+
+/* Per-exec snapshot of a live unit's direct-call entry points saved at
+ * _PyTrace_UnitTransition().  When Jump.Warm triggers fast_osr_bail from
+ * fast_entry (demoting fast_entry/leaf_entry so the next call enters in
+ * tail-call mode for OSR), and _PyTrace_Hot subsequently rejects/backoffs/
+ * blacklists or retires every trace on that code object, we restore the
+ * unit's fast/leaf entry points so short-trip loops never permanently lose
+ * Method-JIT direct-call performance under PYTHON_TRACE=on. */
+typedef struct _PyTraceFastEntry {
+    struct _PyTraceFastEntry *next;
+    _PyCodeExec *exec;
+    _PyJitUnit *unit;
+    const void *fast_entry;
+    const void *fast_entry_tuple2;
+    const void *leaf_entry;
+    uint8_t leaf_pure;
+} _PyTraceFastEntry;
+
+typedef struct {
+    _PyTraceManager base;
+    _PyTraceFastEntry **fe_buckets;
+    Py_ssize_t fe_nbuckets;
+    Py_ssize_t fe_nentries;
+} _PyTraceManagerFull;
+
+static inline _PyTraceManagerFull *
+mgr_full(_PyTraceManager *mgr)
+{
+    return (_PyTraceManagerFull *)mgr;
+}
+
+static size_t
+fe_bucket_of(const _PyTraceManagerFull *fm, const _PyCodeExec *exec)
+{
+    uint64_t h = ((uint64_t)(uintptr_t)exec >> 4) * 0x9E3779B1u;
+    h ^= h >> 17;
+    return (size_t)h & (size_t)(fm->fe_nbuckets - 1);
+}
+
+static _PyTraceFastEntry *
+fe_lookup(_PyTraceManager *mgr, const _PyCodeExec *exec)
+{
+    _PyTraceManagerFull *fm = mgr_full(mgr);
+    if (fm->fe_nbuckets == 0) {
+        return NULL;
+    }
+    for (_PyTraceFastEntry *e = fm->fe_buckets[fe_bucket_of(fm, exec)];
+         e != NULL; e = e->next)
+    {
+        if (e->exec == exec) {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+static void
+fe_remove(_PyTraceManager *mgr, const _PyCodeExec *exec)
+{
+    _PyTraceManagerFull *fm = mgr_full(mgr);
+    if (fm->fe_nbuckets == 0) {
+        return;
+    }
+    _PyTraceFastEntry **link = &fm->fe_buckets[fe_bucket_of(fm, exec)];
+    while (*link != NULL) {
+        if ((*link)->exec == exec) {
+            _PyTraceFastEntry *dead = *link;
+            *link = dead->next;
+            fm->fe_nentries--;
+            PyMem_RawFree(dead);
+            return;
+        }
+        link = &(*link)->next;
+    }
+}
+
+static int
+fe_grow(_PyTraceManagerFull *fm)
+{
+    Py_ssize_t n = fm->fe_nbuckets ? fm->fe_nbuckets * 2 : FE_NBUCKETS_INITIAL;
+    _PyTraceFastEntry **buckets = PyMem_RawCalloc((size_t)n, sizeof(*buckets));
+    if (buckets == NULL) {
+        return -1;
+    }
+    Py_ssize_t old_n = fm->fe_nbuckets;
+    _PyTraceFastEntry **old = fm->fe_buckets;
+    fm->fe_buckets = buckets;
+    fm->fe_nbuckets = n;
+    for (Py_ssize_t i = 0; i < old_n; i++) {
+        _PyTraceFastEntry *e = old[i];
+        while (e != NULL) {
+            _PyTraceFastEntry *next = e->next;
+            size_t b = fe_bucket_of(fm, e->exec);
+            e->next = fm->fe_buckets[b];
+            fm->fe_buckets[b] = e;
+            e = next;
+        }
+    }
+    PyMem_RawFree(old);
+    return 0;
+}
+
+static void
+fe_save(_PyTraceManager *mgr, _PyCodeExec *exec, _PyJitUnit *unit)
+{
+    fe_remove(mgr, exec);
+    if (unit == NULL || unit->invalid != 0 || unit->superseded ||
+        exec->jit_unit != unit || exec->jit_entries != unit->entries ||
+        (unit->fast_entry == NULL && unit->fast_entry_tuple2 == NULL &&
+         unit->leaf_entry == NULL))
+    {
+        return;
+    }
+    _PyTraceManagerFull *fm = mgr_full(mgr);
+    if (fm->fe_nbuckets == 0 || fm->fe_nentries >= 2 * fm->fe_nbuckets) {
+        if (fe_grow(fm) < 0) {
+            return;
+        }
+    }
+    _PyTraceFastEntry *e = PyMem_RawMalloc(sizeof(*e));
+    if (e == NULL) {
+        return;
+    }
+    e->exec = exec;
+    e->unit = unit;
+    e->fast_entry = unit->fast_entry;
+    e->fast_entry_tuple2 = unit->fast_entry_tuple2;
+    e->leaf_entry = unit->leaf_entry;
+    e->leaf_pure = unit->leaf_pure;
+    size_t b = fe_bucket_of(fm, exec);
+    e->next = fm->fe_buckets[b];
+    fm->fe_buckets[b] = e;
+    fm->fe_nentries++;
+}
+
+static void
+fe_free_all(_PyTraceManager *mgr)
+{
+    _PyTraceManagerFull *fm = mgr_full(mgr);
+    for (Py_ssize_t i = 0; i < fm->fe_nbuckets; i++) {
+        _PyTraceFastEntry *e = fm->fe_buckets[i];
+        while (e != NULL) {
+            _PyTraceFastEntry *next = e->next;
+            PyMem_RawFree(e);
+            e = next;
+        }
+    }
+    PyMem_RawFree(fm->fe_buckets);
+    fm->fe_buckets = NULL;
+    fm->fe_nbuckets = 0;
+    fm->fe_nentries = 0;
+}
+
+extern void _PyTrace_MaybeRestoreFastEntry(PyInterpreterState *interp,
+                                           _PyCodeExec *exec);
+
+void
+_PyTrace_MaybeRestoreFastEntry(PyInterpreterState *interp, _PyCodeExec *exec)
+{
+    _PyTraceManager *mgr = interp != NULL ? interp->ceval.trace : NULL;
+    if (mgr == NULL || mgr->mode != _PyTRACE_ON || exec == NULL) {
+        return;
+    }
+    _PyTraceFastEntry *fe = fe_lookup(mgr, exec);
+    if (fe == NULL) {
+        return;
+    }
+    _PyJitUnit *unit = exec->jit_unit;
+    if (unit == NULL || unit != fe->unit ||
+        unit->invalid != 0 || unit->superseded ||
+        exec->jit_entries != unit->entries)
+    {
+        fe_remove(mgr, exec);
+        return;
+    }
+    if (exec->jit_fast_entry == fe->fast_entry &&
+        exec->jit_fast_entry_tuple2 == fe->fast_entry_tuple2 &&
+        exec->jit_leaf_entry == fe->leaf_entry)
+    {
+        return;
+    }
+    _PyTraceEntry *e;
+    _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
+        if (e->trace != NULL || e->state == _PyTRACE_RECORDING) {
+            return;
+        }
+        /* Keep tail-call entry while any backedge is armed for an immediate
+         * next-backedge deferral (count <= 1) so it does not ping-pong through
+         * fast_osr_bail on the very next iteration, without letting a cold
+         * mid-warmup sibling loop permanently block fast_entry recovery. */
+        if (e->site.slot != NULL && e->site.slot->count <= 1) {
+            return;
+        }
+    }
+    for (uint32_t w = 0; w < unit->nwords; w++) {
+        if (_PyJit_IsDiverted(unit, w)) {
+            fe_remove(mgr, exec);
+            return;
+        }
+    }
+    unit->fast_entry = fe->fast_entry;
+    unit->fast_entry_tuple2 = fe->fast_entry_tuple2;
+    unit->leaf_entry = fe->leaf_entry;
+    unit->leaf_pure = fe->leaf_pure;
+    exec->jit_fast_entry = fe->fast_entry;
+    exec->jit_fast_entry_tuple2 = fe->fast_entry_tuple2;
+    exec->jit_leaf_entry = fe->leaf_entry;
+    exec->jit_leaf_pure = fe->leaf_pure;
+    /* _PyMethodJit_SyncCallSites is declared in shared pycore_jit.h to re-link
+     * direct call rel32 sites after restoring fast/leaf entry points. */
+    _PyMethodJit_SyncCallSites(exec);  /* noqa: pj-consumer-policy-in-shared */
+}
 
 PyStatus
 _PyTrace_InitInterpreter(PyInterpreterState *interp)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    _PyTraceManager *mgr = PyMem_RawCalloc(1, sizeof(*mgr));
-    if (mgr == NULL) {
+    _PyTraceManagerFull *full = PyMem_RawCalloc(1, sizeof(*full));
+    if (full == NULL) {
         return _PyStatus_NO_MEMORY();
     }
+    _PyTraceManager *mgr = &full->base;
     _PyList_Init(&mgr->active_roots);
     _PyTracePolicy_Init(mgr, cfg);
     mgr->dump_summary = (uint8_t)_PyJitLog_ChannelOn(interp, _PyJIT_LOG_TRACE_SUMMARY);
@@ -298,6 +512,7 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
                _PyTraceStatus cause, _PyCodeExec *residual)
 {
     _PyTracePolicy_OnRootAbort(_PyTrace_ManagerOf(interp), entry, cause, residual);
+    _PyTrace_MaybeRestoreFastEntry(interp, entry->exec);
 }
 
 /* Installation and unlinking */
@@ -392,6 +607,12 @@ _PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTraceUnlink
     entry->state = _PyTRACE_COUNTING;
     dead_push(mgr, trace);
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    if (cause == _PyTRACE_UNLINK_EXITS ||
+        cause == _PyTRACE_UNLINK_EVICT ||
+        cause == _PyTRACE_UNLINK_INLINED_OBSERVED)
+    {
+        _PyTrace_MaybeRestoreFastEntry(interp, entry->exec);
+    }
 }
 
 /* The evaluator's decision (_PyEval_JitTraceHot(), Python/ceval_evaluator.h) */
@@ -416,6 +637,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
             _PyTrace_DrainDead(interp);
             _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
             if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry, frame, target)) {
+                _PyTrace_MaybeRestoreFastEntry(interp, entry->exec);
                 return _PyTRACE_RESUME;
             }
             /* A trace inlines the in-place calls that a PEP 523 hook
@@ -438,6 +660,9 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
         case _PyTRACE_RECORDING:
         case _PyTRACE_BLACKLISTED:
             _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+            if ((_PyTraceState)entry->state == _PyTRACE_BLACKLISTED) {
+                _PyTrace_MaybeRestoreFastEntry(interp, entry->exec);
+            }
             return _PyTRACE_RESUME;
     }
     Py_UNREACHABLE();
@@ -455,6 +680,12 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
     }
     /* 1. Detach any previous unit's OSR sites from exec's trace entries and
      *    unlink any fast-link exits targeting the superseded unit's entries. */
+    if (_PyTracePolicy_IsEnabled(mgr) && nsites > 0) {
+        fe_save(mgr, exec, exec->jit_unit);
+    }
+    else {
+        fe_remove(mgr, exec);
+    }
     _PyTraceEntry *e;
     _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
         assert(e->exec == exec);
@@ -555,6 +786,7 @@ _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec)
     if (mgr == NULL) {
         return;
     }
+    fe_remove(mgr, exec);
     _PyTraceEntry *e;
     _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
         assert(e->exec == exec);
@@ -586,6 +818,7 @@ _PyTrace_CodeDied(PyInterpreterState *interp, _PyCodeExec *exec)
     if (mgr == NULL) {
         return;
     }
+    fe_remove(mgr, exec);
     _PyTraceEntry *e, *next;
     _Py_DLIST_FOR_EACH_SAFE(e, next, exec->trace_entries, code_next) {
         assert(e->exec == exec);
@@ -646,6 +879,7 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
         trace->free(trace);
     }
     _PyTrace_FreeRetiredSummary(mgr);
+    fe_free_all(mgr);
     slabs_free_all(mgr);
     PyMem_RawFree(mgr);
 }

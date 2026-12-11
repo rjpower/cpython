@@ -22,12 +22,13 @@
  * linear scan never strides through the large _PyJit_Ops[] / _PyJit_Machine[]
  * tables in its hot loops. */
 enum {
-    AOF_CALL    = 1 << 0,
-    AOF_PINNED  = 1 << 1,
-    AOF_REUSE   = 1 << 2,
-    AOF_IN_REG  = 1 << 3,
-    AOF_CLOBBER = 1 << 4,
-    AOF_CONST   = 1 << 5,
+    AOF_CALL       = 1 << 0,
+    AOF_PINNED     = 1 << 1,
+    AOF_REUSE      = 1 << 2,
+    AOF_IN_REG     = 1 << 3,
+    AOF_CLOBBER    = 1 << 4,
+    AOF_CONST      = 1 << 5,
+    AOF_LOWER_CALL = 1 << 6,
 };
 
 static uint8_t alloc_op_flags[_PyJIT_OP_COUNT];
@@ -42,7 +43,10 @@ init_alloc_op_flags(void)
         for (int op = 0; op < _PyJIT_OP_COUNT; op++) {
             const _PyJitOpInfo *info = &_PyJit_Ops[op];
             uint8_t fl = 0;
-            if (info->lowering == _PyJIT_LOWER_CALL || _PyTrace_OpRefDebugCalls(op)) {
+            if (info->lowering == _PyJIT_LOWER_CALL) {
+                fl |= AOF_CALL | AOF_LOWER_CALL;
+            }
+            else if (_PyTrace_OpRefDebugCalls(op)) {
                 fl |= AOF_CALL;
             }
             if (_PyJitOp_IsPinned((uint16_t)op)) {
@@ -209,15 +213,6 @@ is_const(const _PyJitIR *ir, _PyJitRef v)
     return ir->ins[v].op == _PyJIT_OP_trace_Const;
 }
 
-static inline const _PyJitMachineRow *
-constraint_of(const _PyJitIns *ins)
-{
-    if (_PyJit_Ops[ins->op].lowering != _PyJIT_LOWER_MACHINE) {
-        return NULL;
-    }
-    return &_PyJit_Machine[ins->op];
-}
-
 /* The fixed registers the trace's ops clobber, each with a prefix count of
  * the positions that clobber it */
 #define MAX_FIXED 8
@@ -256,6 +251,7 @@ typedef struct {
     uint32_t caller_mask[_PyTRACE_NCLASSES];
     uint32_t callee_mask[_PyTRACE_NCLASSES];
     int owner[_PyTRACE_NCLASSES][MAX_REGS_PER_CLASS];
+    uint8_t active_pos[_PyTRACE_NCLASSES][MAX_REGS_PER_CLASS];
 } Scan;
 
 static inline uint32_t
@@ -294,6 +290,7 @@ activate(Scan *s, uint32_t e, int cls, int reg, uint32_t end)
     s->owner[cls][reg] = (int)e;
     s->free_mask[cls] &= ~(1u << reg);
     uint32_t idx = s->nactive++;
+    s->active_pos[cls][reg] = (uint8_t)idx;
     s->active[idx] = e;
     s->active_end[idx] = end;
     s->active_cls[idx] = (uint8_t)cls;
@@ -321,28 +318,18 @@ deactivate(Scan *s, uint32_t a)
     if (a != last) {
         s->active[a] = s->active[last];
         s->active_end[a] = s->active_end[last];
-        s->active_cls[a] = s->active_cls[last];
-        s->active_reg[a] = s->active_reg[last];
+        uint8_t lcls = s->active_cls[last];
+        uint8_t lreg = s->active_reg[last];
+        s->active_cls[a] = lcls;
+        s->active_reg[a] = lreg;
+        s->active_pos[lcls][lreg] = (uint8_t)a;
     }
-}
-
-static void
-deactivate_entry(Scan *s, uint32_t e)
-{
-    for (uint32_t a = 0; a < s->nactive; a++) {
-        if (s->active[a] == e) {
-            _PyTrace_Work.queries += a + 1;
-            deactivate(s, a);
-            return;
-        }
-    }
-    _PyTrace_Work.queries += s->nactive;
 }
 
 /* The register of operand 0 of k that k's result may take: operand 0's
- * interval ends at k and k's row allows it.  Its entry in *from. */
+ * interval ends at k and k's row allows it. */
 static inline int
-reusable(Scan *s, _PyJitRef k, int cls, uint32_t *from)
+reusable(Scan *s, _PyJitRef k, int cls)
 {
     const _PyJitIns *ins = &s->ir->ins[k];
     if (!(s->op_flags[ins->op] & AOF_REUSE) || ins->snap != _PyJIT_NO_SNAP || ins->nargs < 1) {
@@ -356,11 +343,9 @@ reusable(Scan *s, _PyJitRef k, int cls, uint32_t *from)
     if ((l.where == _PyJIT_LOC_GPR || l.where == _PyJIT_LOC_FPR) &&
         !(s->free_mask[cls] & (1u << l.reg)) &&
         s->owner[cls][l.reg] == (int)v) {
-        *from = v;
         return l.reg;
     }
     if (s->has_holds && s->held[v] != UINT32_MAX) {
-        *from = s->n + s->held[v];
         return s->c->holds[s->held[v]].reg;
     }
     return -1;
@@ -377,10 +362,10 @@ pick(Scan *s, _PyJitRef k, int result, int cls, uint32_t lo, uint32_t hi, int ac
     uint32_t allowed = (across ? s->callee_mask[cls] : s->alloc_mask[cls]) &
                        ~clobbered_mask(s, cls, lo, hi);
     if (result) {
-        uint32_t from;
-        int r = reusable(s, k, cls, &from);
+        int r = reusable(s, k, cls);
         if (r >= 0 && (allowed & (1u << r))) {
-            deactivate_entry(s, from);
+            _PyTrace_Work.queries++;
+            deactivate(s, s->active_pos[cls][r]);
             return r;
         }
     }
@@ -457,16 +442,12 @@ segment(const Scan *s, uint32_t k, int def)
  * per value and segment, from its definition or its first use that wants
  * a register to its last such use */
 static Py_NO_INLINE int
-build_holds(Scan *s)
+build_holds(Scan *s, size_t cap)
 {
     _PyJitCodegen *c = s->c;
     const _PyJitIR *ir = s->ir;
     const uint8_t *op_flags = s->op_flags;
     uint32_t n = s->n;
-    size_t cap = n;
-    for (uint32_t k = 0; k < n; k++) {
-        cap += ir->ins[k].nargs;
-    }
     uint32_t seg_buf[ALLOC_STACK_N * 4];
     uint32_t open_buf[ALLOC_STACK_N + 1];
     c->holds = _PyJitZone_AllocRaw(ir->zone, cap * sizeof(_PyTraceHold));
@@ -550,18 +531,15 @@ cached_abi_layout(uint16_t op, const _PyJitOpInfo *info)
 /* The preferred registers: a call's argument register for a value whose
  * interval ends as that argument, a call's result register for its result */
 static Py_NO_INLINE void
-hints(Scan *s)
+hints(Scan *s, const uint32_t *call_pos, uint32_t nlower_calls)
 {
     const _PyJitIR *ir = s->ir;
     memset(s->hint, 0xFF, s->n);
-    uint64_t steps = 0, queries = 0;
-    for (uint32_t k = 0; k < s->n; k++) {
+    uint64_t queries = 0;
+    for (uint32_t ci = 0; ci < nlower_calls; ci++) {
+        uint32_t k = call_pos[ci];
         const _PyJitIns *ins = &ir->ins[k];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-        if (info->lowering != _PyJIT_LOWER_CALL) {
-            continue;
-        }
-        steps++;
         int to_area = info->out == _PyTRACE_OUT_AREA;
         if (info->csig.nargs != ins->nargs + to_area || info->outcomes == NULL) {
             continue;
@@ -612,7 +590,7 @@ hints(Scan *s)
             }
         }
     }
-    _PyTrace_Work.steps += steps;
+    _PyTrace_Work.steps += nlower_calls;
     _PyTrace_Work.queries += queries;
 }
 
@@ -621,6 +599,7 @@ alloc_setup_fixed(Scan *s, uint32_t clob0, uint32_t clob1)
 {
     _PyJitCodegen *c = s->c;
     const _PyJitIR *ir = s->ir;
+    const uint8_t *op_flags = s->op_flags;
     uint32_t n = s->n;
     _PyJitZone *zone = ir->zone;
     uint32_t clobs[_PyTRACE_NCLASSES] = {clob0, clob1};
@@ -637,10 +616,10 @@ alloc_setup_fixed(Scan *s, uint32_t clob0, uint32_t clob1)
             count[0] = 0;
             uint32_t bit = 1u << r;
             for (uint32_t k = 0; k < n; k++) {
-                const _PyJitMachineRow *con = constraint_of(&ir->ins[k]);
-                count[k + 1] = count[k] + (con != NULL &&
-                                           (_PyTraceTarget_Rows[ir->ins[k].op].clobbers[cls] &
-                                            bit));
+                uint16_t op = ir->ins[k].op;
+                count[k + 1] = count[k] +
+                    ((op_flags[op] & AOF_CLOBBER) != 0 &&
+                     (_PyTraceTarget_Rows[op].clobbers[cls] & bit) != 0);
             }
             _PyTrace_Work.steps += n;
             count[n + 1] = count[n];
@@ -652,7 +631,7 @@ alloc_setup_fixed(Scan *s, uint32_t clob0, uint32_t clob1)
 }
 
 static Py_NO_INLINE void
-alloc_setup_calls(Scan *s)
+alloc_setup_calls(Scan *s, uint32_t ncalls)
 {
     _PyJitCodegen *c = s->c;
     const _PyJitIR *ir = s->ir;
@@ -661,17 +640,30 @@ alloc_setup_calls(Scan *s)
     _PyJitZone *zone = ir->zone;
 
     s->calls = _PyJitZone_AllocRaw(zone, (n + 2) * sizeof(uint32_t));
-    if (s->calls == NULL) {
+    uint32_t call_pos_buf[ALLOC_STACK_N];
+    uint32_t *call_pos = ncalls <= ALLOC_STACK_N
+        ? call_pos_buf
+        : _PyJitZone_AllocRaw(zone, (size_t)ncalls * sizeof(uint32_t));
+    if (s->calls == NULL || call_pos == NULL) {
         _PyTRACE_FAIL(c, "out of memory");
     }
     s->calls[0] = 0;
+    uint32_t nlower_calls = 0;
+    size_t hold_cap = n;
     for (uint32_t k = 0; k < n; k++) {
-        s->calls[k + 1] = s->calls[k] +
-            (uint32_t)((op_flags[ir->ins[k].op] & AOF_CALL) != 0);
+        const _PyJitIns *ins = &ir->ins[k];
+        uint8_t fl = op_flags[ins->op];
+        s->calls[k + 1] = s->calls[k] + (uint32_t)((fl & AOF_CALL) != 0);
+        if (fl & AOF_LOWER_CALL) {
+            call_pos[nlower_calls++] = k;
+        }
+        if (fl & AOF_IN_REG) {
+            hold_cap += ins->nargs;
+        }
     }
     s->calls[n + 1] = s->calls[n];
 
-    if (build_holds(s) < 0) {
+    if (build_holds(s, hold_cap) < 0) {
         _PyTRACE_FAIL(c, "out of memory");
     }
     s->has_holds = (c->nholds > 0);
@@ -691,7 +683,7 @@ alloc_setup_calls(Scan *s)
     if (s->hint == NULL) {
         _PyTRACE_FAIL(c, "out of memory");
     }
-    hints(s);
+    hints(s, call_pos, nlower_calls);
 }
 
 static Py_NO_INLINE void
@@ -837,7 +829,7 @@ _PyTraceAlloc_Allocate(_PyJitCodegen *c)
 
     int has_calls = (ncalls > 0);
     if (has_calls) {
-        alloc_setup_calls(s);
+        alloc_setup_calls(s, ncalls);
         if (c->a.failed) {
             return;
         }

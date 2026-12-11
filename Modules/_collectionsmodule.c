@@ -152,10 +152,10 @@ struct dequeobject {
     PyObject_VAR_HEAD
     block *leftblock;
     block *rightblock;
-    Py_ssize_t leftindex;       /* 0 <= leftindex < BLOCKLEN */
-    Py_ssize_t rightindex;      /* 0 <= rightindex < BLOCKLEN */
-    size_t state;               /* incremented whenever the indices move */
+    int leftindex;              /* 0 <= leftindex < BLOCKLEN */
+    int rightindex;             /* 0 <= rightindex < BLOCKLEN */
     Py_ssize_t maxlen;          /* maxlen is -1 for unbounded deques */
+    size_t state;               /* incremented whenever the indices move */
     Py_ssize_t numfreeblocks;
     block *freeblocks[MAXFREEBLOCKS];
     PyObject *weakreflist;
@@ -427,7 +427,7 @@ deque_append_lock_held(dequeobject *deque, PyValue item, Py_ssize_t maxlen)
     Py_ssize_t len = Py_SIZE(deque) + 1;
     Py_SET_SIZE(deque, len);
     ridx++;
-    deque->rightindex = ridx;
+    deque->rightindex = (int)ridx;
     _PyValue_CheckHome(item);
     deque->rightblock->data[ridx] = item;
     if (Py_UNLIKELY((size_t)maxlen < (size_t)len)) {
@@ -461,7 +461,7 @@ deque_append_impl(dequeobject *deque, PyValueBorrow item)
     Py_ssize_t len = Py_SIZE(deque) + 1;
     Py_SET_SIZE(deque, len);
     ridx++;
-    deque->rightindex = ridx;
+    deque->rightindex = (int)ridx;
     _PyValue_CheckHome(owned);
     deque->rightblock->data[ridx] = owned;
     if (Py_UNLIKELY((size_t)deque->maxlen < (size_t)len)) {

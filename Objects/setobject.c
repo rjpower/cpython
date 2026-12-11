@@ -35,10 +35,12 @@
 #include "pycore_ceval.h"               // _PyEval_GetBuiltin()
 #include "pycore_critical_section.h"    // Py_BEGIN_CRITICAL_SECTION, Py_END_CRITICAL_SECTION
 #include "pycore_dict.h"                // _PyDict_Contains_KnownHash()
+#include "pycore_long_value.h"          // _PyLong_WordHash()
 #include "pycore_modsupport.h"          // _PyArg_NoKwnames()
 #include "pycore_object.h"              // _PyObject_GC_UNTRACK()
 #include "pycore_pyatomic_ft_wrappers.h"  // FT_ATOMIC_LOAD_SSIZE_RELAXED()
 #include "pycore_pyerrors.h"            // _PyErr_SetKeyError()
+#include "pycore_pyhash.h"              // _Py_HashPointerInline()
 #include "pycore_setobject.h"           // _PySet_NextEntry() definition
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
 #include "pycore_value_call.h"    // _PyValue_VectorcallThunk()
@@ -581,11 +583,24 @@ static void
 int
 _PySet_AddValueTakeRef(PySetObject *so, PyValue key)
 {
-    Py_hash_t hash = _PyValue_Hash(key);
-    if (hash == -1) {
-        set_unhashable_type(key);
-        PyValue_XCLOSE(key);
-        return -1;
+    Py_hash_t hash;
+    if (PyValue_IsInlineInt(key)) {
+        hash = _PyLong_WordHash(PyValue_InlineInt64(key));
+    }
+    else if (PyValue_IsPointerSpace(key)
+             && PyUnicode_CheckExact(_PyValue_AsKnownObjectBorrowPointer(key))
+             && (hash = PyUnstable_Unicode_GET_CACHED_HASH(
+                     _PyValue_AsKnownObjectBorrowPointer(key))) != -1)
+    {
+        /* Cached exact-str hash. */
+    }
+    else {
+        hash = _PyValue_Hash(key);
+        if (hash == -1) {
+            set_unhashable_type(key);
+            PyValue_XCLOSE(key);
+            return -1;
+        }
     }
     // We don't pre-increment here, the caller holds a strong
     // reference to the object which we are stealing.
@@ -877,10 +892,16 @@ static int
 (set_discard_value)(PySetObject *so, PyValueBorrow key)
 {
     /* The caller owns key for the whole call, as upstream. */
-    Py_hash_t hash = _PyValue_Hash(key);
-    if (hash == -1) {
-        set_unhashable_type(key);
-        return -1;
+    Py_hash_t hash;
+    if (PyValue_IsInlineInt(key)) {
+        hash = _PyLong_WordHash(PyValue_InlineInt64(key));
+    }
+    else {
+        hash = _PyValue_Hash(key);
+        if (hash == -1) {
+            set_unhashable_type(key);
+            return -1;
+        }
     }
     return set_discard_entry(so, key, hash);
 }
@@ -3013,6 +3034,81 @@ set_add_impl(PySetObject *so, PyValueBorrow key)
     return PyValue_None;
 }
 
+#ifndef Py_GIL_DISABLED
+/* Direct leaf probe for identity-hashed keys (inline ints and objects whose
+ * tp_hash == PyObject_GenericHash, e.g. types, functions, instances): probes
+ * so->table without entering set_lookkey(). Falls back to set_contains_entry()
+ * only on equal-hash non-identical entries (e.g. 1.0, True, custom __eq__). */
+static inline int
+set_contains_identity_leaf(PySetObject *so, PyValueBorrow key, Py_hash_t hash)
+{
+    setentry *table = so->table;
+    size_t mask = (size_t)so->mask;
+    size_t i = (size_t)hash & mask;
+    size_t perturb = (size_t)hash;
+    while (1) {
+        setentry *entry = &table[i];
+        int probes = (i + LINEAR_PROBES <= mask) ? LINEAR_PROBES : 0;
+        do {
+            PyValue ek = entry->key;
+            if (PyValue_IsNull(ek)) {
+                return 0;
+            }
+            if (entry->hash == hash) {
+                if (!Py_UNLIKELY(!_PyValue_IsSameWord(ek, key))) {
+                    return 1;
+                }
+                return set_contains_entry(so, key, hash);
+            }
+            entry++;
+        } while (probes--);
+        perturb >>= PERTURB_SHIFT;
+        i = (i * 5 + 1 + perturb) & mask;
+    }
+}
+
+/* Direct leaf probe for exact-str keys with a known cached hash: avoids
+ * set_lookkey()'s frame setup and frozenset dispatch on common string sets. */
+static inline int
+set_contains_unicode_known_hash(PySetObject *so, PyValueBorrow key,
+                                PyObject *ko, Py_hash_t hash)
+{
+    setentry *table = so->table;
+    size_t mask = (size_t)so->mask;
+    size_t i = (size_t)hash & mask;
+    size_t perturb = (size_t)hash;
+    while (1) {
+        setentry *entry = &table[i];
+        int probes = (i + LINEAR_PROBES <= mask) ? LINEAR_PROBES : 0;
+        do {
+            PyValue ek = entry->key;
+            if (PyValue_IsNull(ek)) {
+                return 0;
+            }
+            if (entry->hash == hash) {
+                if (_PyValue_IsSameWord(ek, key)) {
+                    return 1;
+                }
+                if (!Py_UNLIKELY(!PyValue_IsPointerSpace(ek))) {
+                    PyObject *eo = _PyValue_AsKnownObjectBorrowPointer(ek);
+                    if (!Py_UNLIKELY(!PyUnicode_CheckExact(eo))) {
+                        if (unicode_eq(eo, ko)) {
+                            return 1;
+                        }
+                        entry++;
+                        continue;
+                    }
+                }
+                return set_contains_entry(so, key, hash);
+            }
+            entry++;
+        } while (probes--);
+        perturb >>= PERTURB_SHIFT;
+        i = (i * 5 + 1 + perturb) & mask;
+    }
+}
+#endif
+
 static Py_NO_INLINE int
 (set_contains_borrowed_slow)(PySetObject *so, PyValueBorrow key)
 {
@@ -3022,11 +3118,16 @@ static Py_NO_INLINE int
     }
 
     Py_hash_t hash = -1;
-    if (PyValue_IsPointerSpace(key)
-        && PyUnicode_CheckExact(_PyValue_AsKnownObjectBorrowPointer(key)))
-    {
-        hash = PyUnstable_Unicode_GET_CACHED_HASH(
-            _PyValue_AsKnownObjectBorrowPointer(key));
+    if (PyValue_IsPointerSpace(key)) {
+        PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(key);
+        if (PyUnicode_CheckExact(ko)) {
+            hash = PyUnstable_Unicode_GET_CACHED_HASH(ko);
+#ifndef Py_GIL_DISABLED
+            if (!Py_UNLIKELY(hash == -1)) {
+                return set_contains_unicode_known_hash(so, key, ko, hash);
+            }
+#endif
+        }
     }
     if (hash == -1) {
         hash = _PyValue_Hash(key);
@@ -3057,6 +3158,18 @@ static inline int
     if (ascii_rv >= 0) {
         return ascii_rv;
     }
+#ifndef Py_GIL_DISABLED
+    if (PyValue_IsPointerSpace(key)) {
+        PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(key);
+        if (Py_TYPE(ko)->tp_hash == PyObject_GenericHash) {
+            return set_contains_identity_leaf(so, key, _Py_HashPointerInline(ko));
+        }
+    }
+    else if (PyValue_IsInlineInt(key)) {
+        return set_contains_identity_leaf(
+            so, key, _PyLong_WordHash(PyValue_InlineInt64(key)));
+    }
+#endif
     return (set_contains_borrowed_slow)(so, key);
 }
 #define set_contains_borrowed(S, K) \
@@ -3116,11 +3229,17 @@ frozenset_contains_slow(PySetObject *so, PyValueBorrow key)
         return PyValue_FromBool(ascii_rv);
     }
     Py_hash_t hash = -1;
-    if (PyValue_IsPointerSpace(key)
-        && PyUnicode_CheckExact(_PyValue_AsKnownObjectBorrowPointer(key)))
-    {
-        hash = PyUnstable_Unicode_GET_CACHED_HASH(
-            _PyValue_AsKnownObjectBorrowPointer(key));
+    if (PyValue_IsPointerSpace(key)) {
+        PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(key);
+        if (PyUnicode_CheckExact(ko)) {
+            hash = PyUnstable_Unicode_GET_CACHED_HASH(ko);
+#ifndef Py_GIL_DISABLED
+            if (!Py_UNLIKELY(hash == -1)) {
+                int r = set_contains_unicode_known_hash(so, key, ko, hash);
+                return r < 0 ? PyValue_NULL : PyValue_FromBool(r);
+            }
+#endif
+        }
     }
     if (hash == -1) {
         hash = _PyValue_Hash(key);
@@ -3153,6 +3272,20 @@ frozenset___contains___impl(PySetObject *so, PyValueBorrow key)
     if (ascii_rv >= 0) {
         return PyValue_FromBool(ascii_rv);
     }
+#ifndef Py_GIL_DISABLED
+    if (PyValue_IsPointerSpace(key)) {
+        PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(key);
+        if (Py_TYPE(ko)->tp_hash == PyObject_GenericHash) {
+            int r = set_contains_identity_leaf(so, key, _Py_HashPointerInline(ko));
+            return r < 0 ? PyValue_NULL : PyValue_FromBool(r);
+        }
+    }
+    else if (PyValue_IsInlineInt(key)) {
+        int r = set_contains_identity_leaf(
+            so, key, _PyLong_WordHash(PyValue_InlineInt64(key)));
+        return r < 0 ? PyValue_NULL : PyValue_FromBool(r);
+    }
+#endif
     return frozenset_contains_slow(so, key);
 }
 

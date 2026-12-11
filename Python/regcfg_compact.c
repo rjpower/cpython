@@ -1634,11 +1634,14 @@ _PyRegCfg_SequenceMoves(int n, int *src, int *dst, int *scratch, int *cyc,
     for (int progress = 1; progress && left > 0;) {
         progress = 0;
         for (int q = 0; q < n; q++) {
+            if (ran[q]) {
+                continue;
+            }
             int blocked = 0;
             for (int p = 0; p < n && !blocked; p++) {
                 blocked = !ran[p] && p != q && src0[p] == dst0[q];
             }
-            if (ran[q] || blocked) {
+            if (blocked) {
                 continue;
             }
             src[out] = src0[q];

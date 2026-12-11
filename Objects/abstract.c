@@ -4018,6 +4018,26 @@ object_isinstance_value(PyValueBorrow inst, PyObject *obj, PyObject *cls)
     return object_isinstance_inline(inst, cls);
 }
 
+static inline int
+isinstance_plain_type(PyObject *cls)
+{
+    return PyType_CheckExact(cls) ||
+           (PyType_Check(cls) && _PyType_HasPlainInstanceCheck(Py_TYPE(cls)));
+}
+
+static inline int
+isinstance_known_type(PyValueBorrow inst, PyObject *obj, PyTypeObject *tp,
+                      PyTypeObject *cls)
+{
+    if (tp == cls || _PyType_IsSubtypeFast(tp, cls)) {
+        return 1;
+    }
+    if (obj == NULL || _PyType_HasObjectClassFast(tp)) {
+        return 0;
+    }
+    return object_isinstance(obj, (PyObject *)cls);
+}
+
 static int
 object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
                                   PyObject *obj, PyTypeObject *tp,
@@ -4033,9 +4053,10 @@ object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
         return 1;
     }
 
-    /* We know what type's __instancecheck__ does. */
-    if (PyType_CheckExact(cls)) {
-        return object_isinstance_value(inst, obj, cls);
+    /* We know what type's __instancecheck__ does (and metaclasses that keep
+     * type's __instancecheck__). */
+    if (isinstance_plain_type(cls)) {
+        return isinstance_known_type(inst, obj, tp, (PyTypeObject *)cls);
     }
 
     if (_PyUnion_Check(cls)) {
@@ -4043,20 +4064,38 @@ object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
     }
 
     if (PyTuple_Check(cls)) {
+        Py_ssize_t n = PyTuple_GET_SIZE(cls);
+        Py_ssize_t i = 0;
+        if (PyTuple_CheckExact(cls)) {
+            for (; i < n; ++i) {
+                PyValueBorrow item = PyTuple_GET_VALUE(cls, i);
+                PyObject *item_cls = PyValue_ObjectOrNull(item);
+                if (item_cls == NULL || !isinstance_plain_type(item_cls)) {
+                    break;
+                }
+                int r = isinstance_known_type(inst, obj, tp,
+                                              (PyTypeObject *)item_cls);
+                if (r != 0) {
+                    return r;
+                }
+            }
+            if (i == n) {
+                return 0;
+            }
+        }
         /* Not a general sequence -- that opens up the road to
            recursion and stack overflow. */
         if (_Py_EnterRecursiveCallTstate(tstate, " in __instancecheck__")) {
             return -1;
         }
-        Py_ssize_t n = PyTuple_GET_SIZE(cls);
         int r = 0;
-        for (Py_ssize_t i = 0; i < n; ++i) {
+        for (; i < n; ++i) {
             PyValueBorrow item = PyTuple_GET_VALUE(cls, i);
             PyObject *item_cls = PyValue_ObjectOrNull(item);
-            if (item_cls != NULL && PyType_CheckExact(item_cls)) {
-                /* An exact type decides at once, as the entry does */
-                r = tp == (PyTypeObject *)item_cls ||
-                    object_isinstance_value(inst, obj, item_cls);
+            if (item_cls != NULL && isinstance_plain_type(item_cls)) {
+                /* A plain type decides at once, as the entry does */
+                r = isinstance_known_type(inst, obj, tp,
+                                          (PyTypeObject *)item_cls);
             }
             else {
                 r = object_recursive_isinstance_value(tstate, inst, obj, tp,
@@ -4069,12 +4108,6 @@ object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
         }
         _Py_LeaveRecursiveCallTstate(tstate);
         return r;
-    }
-
-    /* A class whose metaclass keeps type's __instancecheck__ is decided
-       without the call. */
-    if (PyType_Check(cls) && _PyType_HasPlainInstanceCheck(Py_TYPE(cls))) {
-        return object_isinstance_value(inst, obj, cls);
     }
 
     PyValue res;
@@ -4095,9 +4128,10 @@ object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
 
 /* isinstance(inst, cls), the one entry: the handler of CALL_ISINSTANCE,
    the builtin and PyObject_IsInstance() all end here.  An instance of cls
-   itself and an instance of a subclass of an exact type, the two common
-   answers, are decided before the general case (a tuple, a union, a
-   metaclass with __instancecheck__) is looked at. */
+   itself and an instance of a subclass of a plain type (exact type or
+   metaclass keeping type.__instancecheck__), the two common answers, are
+   decided before the general case (a tuple, a union, a custom
+   __instancecheck__) is looked at. */
 int
 (_PyValue_IsInstance)(PyValueBorrow inst, PyValueBorrow cls_value)
 {
@@ -4109,9 +4143,8 @@ int
         if (tp == (PyTypeObject *)cls) {
             return 1;
         }
-        /* We know what type's __instancecheck__ does. */
-        if (PyType_CheckExact(cls)) {
-            return object_isinstance_value(inst, obj, cls);
+        if (isinstance_plain_type(cls)) {
+            return isinstance_known_type(inst, obj, tp, (PyTypeObject *)cls);
         }
     }
     return object_recursive_isinstance_value(_PyThreadState_GET(), inst, obj,
@@ -4121,12 +4154,23 @@ int
 int
 PyObject_IsInstance(PyObject *inst, PyObject *cls)
 {
-    /* Quick test for an exact match */
-    if (Py_IS_TYPE(inst, (PyTypeObject *)cls)) {
+    /* Quick test for an exact match or plain-metaclass subtype */
+    PyTypeObject *tp = Py_TYPE(inst);
+    if (tp == (PyTypeObject *)cls) {
         return 1;
     }
-    return _PyValue_IsInstance(PyValue_FromObjectBorrow(inst),
-                               PyValue_FromObjectBorrow(cls));
+    if (isinstance_plain_type(cls)) {
+        if (_PyType_IsSubtypeFast(tp, (PyTypeObject *)cls)) {
+            return 1;
+        }
+        if (_PyType_HasObjectClassFast(tp)) {
+            return 0;
+        }
+        return object_isinstance(inst, cls);
+    }
+    return object_recursive_isinstance_value(
+        _PyThreadState_GET(), PyValue_FromObjectBorrow(inst), inst, tp,
+        PyValue_FromObjectBorrow(cls));
 }
 
 

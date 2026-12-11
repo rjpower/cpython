@@ -1229,6 +1229,189 @@ class TestMethodJitRegallocV2(unittest.TestCase):
         with self.assertRaises(TypeError):
             do_hasattr_meth(fm)
 
+    def test_type_getattr_poly_and_custom_metaclass_pic(self):
+        """Verify FB_POLY GetAttr.Class (plain type & custom metaclass) and
+        FB_MEGA custom-metaclass L1 paths stay coherent across mutations and
+        metaclass data-descriptor overrides."""
+        # 1) Plain-type FB_POLY GetAttr.Class (exercises poly->aux[i] class_version)
+        class P1:
+            tag = "p1"
+        class P2:
+            tag = "p2"
+        class P3:
+            tag = "p3"
+
+        def read_cls_tag(cls):
+            return cls.tag
+
+        plain_classes = [P1, P2, P3]
+        for _ in range(300):
+            self.assertEqual([read_cls_tag(c) for c in plain_classes],
+                             ["p1", "p2", "p3"])
+        P2.tag = "p2_updated"
+        self.assertEqual([read_cls_tag(c) for c in plain_classes],
+                         ["p1", "p2_updated", "p3"])
+
+        # 2) Custom metaclass FB_POLY GetAttr.Class
+        class MetaA(type):
+            meta_only = "from_meta_a"
+
+        class MA1(metaclass=MetaA):
+            val = 10
+        class MA2(metaclass=MetaA):
+            val = 20
+        class MA3(metaclass=MetaA):
+            val = 30
+
+        def read_meta_val(cls):
+            return cls.val
+
+        def read_meta_only(cls):
+            return cls.meta_only
+
+        ma_classes = [MA1, MA2, MA3]
+        for _ in range(300):
+            self.assertEqual([read_meta_val(c) for c in ma_classes], [10, 20, 30])
+            self.assertEqual([read_meta_only(c) for c in ma_classes],
+                             ["from_meta_a"] * 3)
+
+        # Mutating class attr and metaclass attr invalidates PIC cleanly.
+        MA1.val = 101
+        MetaA.meta_only = "from_meta_a_v2"
+        self.assertEqual([read_meta_val(c) for c in ma_classes], [101, 20, 30])
+        self.assertEqual([read_meta_only(c) for c in ma_classes],
+                         ["from_meta_a_v2"] * 3)
+
+        # Adding a data descriptor on the metaclass must shadow class attrs.
+        MetaA.val = property(lambda cls: f"shadow:{cls.__name__}")
+        try:
+            self.assertEqual([read_meta_val(c) for c in ma_classes],
+                             ["shadow:MA1", "shadow:MA2", "shadow:MA3"])
+        finally:
+            del MetaA.val
+        self.assertEqual([read_meta_val(c) for c in ma_classes], [101, 20, 30])
+
+        # 3) Custom metaclass FB_MEGA (>4 classes -> alt_meta_ver L1 path)
+        class MetaB(type):
+            pass
+
+        mb_classes = [
+            MetaB(f"MB{i}", (), {"kind": i * 10}) for i in range(6)
+        ]
+
+        class PlainFallback:
+            kind = 999
+
+        def read_mega_kind(cls):
+            return cls.kind
+
+        for _ in range(300):
+            self.assertEqual([read_mega_kind(c) for c in mb_classes],
+                             [0, 10, 20, 30, 40, 50])
+        # Plain-type class mixed into custom-metaclass FB_MEGA site works cleanly.
+        self.assertEqual(read_mega_kind(PlainFallback), 999)
+        # Metaclass data descriptor invalidates alt_meta_ver L1 guard.
+        MetaB.kind = property(lambda cls: f"mb:{cls.__name__}")
+        try:
+            self.assertEqual([read_mega_kind(c) for c in mb_classes],
+                             [f"mb:MB{i}" for i in range(6)])
+        finally:
+            del MetaB.kind
+        self.assertEqual([read_mega_kind(c) for c in mb_classes],
+                         [0, 10, 20, 30, 40, 50])
+
+    def test_getattr_hook_poly_pic_and_inline_slot_method(self):
+        """Verify FB_POLY GetAttr/GetMethod on __getattr__-hooked types,
+        __getattribute__ override safety, and GetMethod on INST_INLINE_SLOT."""
+        class HookA:
+            cls_tag = "ha"
+            def __init__(self, x):
+                self.x = x
+            def __getattr__(self, name):
+                return f"hookA:{name}"
+            def compute(self, y):
+                return self.x + y
+
+        class HookB:
+            __slots__ = ("x",)
+            cls_tag = "hb"
+            def __init__(self, x):
+                self.x = x
+            def __getattr__(self, name):
+                return f"hookB:{name}"
+            def compute(self, y):
+                return self.x * y
+
+        class HookC:
+            cls_tag = "hc"
+            def __init__(self, x):
+                self.x = x
+            def __getattr__(self, name):
+                return f"hookC:{name}"
+            def compute(self, y):
+                return self.x - y
+
+        def read_x(o):
+            return o.x
+
+        def read_missing(o):
+            return o.missing_attr
+
+        def call_compute(o, y):
+            return o.compute(y)
+
+        objs = [HookA(10), HookB(10), HookC(10)]
+        for _ in range(300):
+            self.assertEqual([read_x(o) for o in objs], [10, 10, 10])
+            self.assertEqual([read_missing(o) for o in objs],
+                             ["hookA:missing_attr", "hookB:missing_attr",
+                              "hookC:missing_attr"])
+            self.assertEqual([call_compute(o, 3) for o in objs], [13, 30, 7])
+
+        # Shadowing compute on an instance of HookA (INST_INLINE_SLOT) must win.
+        shadow_a = HookA(10)
+        shadow_a.compute = lambda y: y + 1000
+        self.assertEqual(call_compute(shadow_a, 3), 1003)
+
+        # Dynamically overriding __getattribute__ must NOT be bypassed by PIC.
+        HookA.__getattribute__ = lambda self, name: f"intercept:{name}"
+        try:
+            self.assertEqual(read_x(objs[0]), "intercept:x")
+        finally:
+            del HookA.__getattribute__
+        self.assertEqual(read_x(objs[0]), 10)
+
+    def test_type_cache_l1_ways_and_mru_invalidation(self):
+        """Exercise _PyType_LookupValueAndVersion across L1 ways 0..3, MRU
+        promotion, uncached misses, and version invalidation."""
+        # Create enough distinct types sharing attribute names to populate
+        # multiple L1 ways in the same sets and trigger MRU shifts.
+        classes = [
+            type(f"L1Way{i}", (), {"a": i, "b": i * 2, "c": i * 3})
+            for i in range(64)
+        ]
+
+        def probe_all(cls_list):
+            total = 0
+            for c in cls_list:
+                total += getattr(c, "a") + getattr(c, "b") + getattr(c, "c")
+            return total
+
+        expected = sum(i * 6 for i in range(64))
+        for _ in range(40):
+            self.assertEqual(probe_all(classes), expected)
+
+        # Mutate a subset of classes to invalidate their cached L1 versions.
+        for i in range(0, 64, 7):
+            classes[i].a = i + 100
+        expected2 = expected + 100 * len(range(0, 64, 7))
+        for _ in range(10):
+            self.assertEqual(probe_all(classes), expected2)
+
+        # Absent attributes hit uncached/negative L1 entries cleanly.
+        for c in classes[:16]:
+            self.assertEqual(getattr(c, "definitely_missing_attr", -1), -1)
+
 
 if __name__ == "__main__":
     unittest.main()

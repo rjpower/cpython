@@ -7612,27 +7612,39 @@ _PyType_LookupValueAndVersionUncached(PyTypeObject *type, PyObject *name,
                                       _Py_TYPECACHE_CACHEABLE_NAME(name));
 }
 
-unsigned int
-_PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out)
-{
 #ifndef Py_GIL_DISABLED
-    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
-    if (!Py_UNLIKELY(version == 0)) {
-        PyInterpreterState *interp = _PyInterpreterState_GET();
-        const struct _type_cache_l1_entry *entry =
-            _PyTypeCache_L1LookupEntry(interp, version, name);
-        if (!Py_UNLIKELY(entry == NULL)) {
-            OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
-            OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-            PyValueBorrow val = _PyValueGuarded_Load((_PyValueGuarded){entry->value_bits});
-            *out = PyValue_XDUP(val);
-            return version;
+static Py_NO_INLINE unsigned int
+type_lookup_value_and_version_slow(PyTypeObject *type, PyObject *name,
+                                   PyValue *out, unsigned int version,
+                                   struct _type_cache_l1_entry *set)
+{
+    if (set != NULL) {
+        for (uint32_t i = 1; i < _Py_TYPECACHE_L1_WAYS; i++) {
+            if (set[i].version_tag == version && set[i].name == name) {
+                assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+                struct _type_cache_l1_entry hit = set[i];
+                if (i == 1) {
+                    set[1] = set[0];
+                }
+                else if (i == 2) {
+                    set[2] = set[1];
+                    set[1] = set[0];
+                }
+                else {
+                    for (uint32_t j = i; j > 0; j--) {
+                        set[j] = set[j - 1];
+                    }
+                }
+                set[0] = hit;
+                OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
+                OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
+                PyValueBorrow val = _PyValueGuarded_Load((_PyValueGuarded){hit.value_bits});
+                *out = PyValue_XDUP(val);
+                return version;
+            }
         }
     }
     _PyTypeCacheResult hit = _PyTypeCache_LookupSlow(type, name);
-#else
-    _PyTypeCacheResult hit = _PyTypeCache_LookupResult(type, name);
-#endif
     if (hit.version != 0) {
         // The borrow is live now: nothing has run since the lookup.
         *out = PyValue_XDUP(hit.value);
@@ -7640,6 +7652,45 @@ _PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out)
     }
     return _PyType_LookupValueAndVersionUncached(type, name, out);
 }
+
+_Py_NO_STACK_PROTECTOR unsigned int
+_PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out)
+{
+    unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
+    if (!Py_UNLIKELY(version == 0)) {
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        struct _type_cache_l1_entry *l1 = interp->types.type_cache_l1;
+        if (!Py_UNLIKELY(l1 == NULL)) {
+            struct _type_cache_l1_entry *set =
+                _PyTypeCache_L1SetPtr(l1, version, name);
+            if (!Py_UNLIKELY(set[0].version_tag != version ||
+                             set[0].name != name))
+            {
+                assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+                OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
+                OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
+                PyValueBorrow val = _PyValueGuarded_Load((_PyValueGuarded){set[0].value_bits});
+                *out = PyValue_XDUP(val);
+                return version;
+            }
+            return type_lookup_value_and_version_slow(type, name, out, version, set);
+        }
+    }
+    return type_lookup_value_and_version_slow(type, name, out, 0, NULL);
+}
+#else
+unsigned int
+_PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out)
+{
+    _PyTypeCacheResult hit = _PyTypeCache_LookupResult(type, name);
+    if (hit.version != 0) {
+        // The borrow is live now: nothing has run since the lookup.
+        *out = PyValue_XDUP(hit.value);
+        return hit.version;
+    }
+    return _PyType_LookupValueAndVersionUncached(type, name, out);
+}
+#endif
 
 _PyStatusValue
 _PyType_LookupValue(PyTypeObject *type, PyObject *name)

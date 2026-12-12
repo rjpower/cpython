@@ -117,43 +117,58 @@ _PyValueCompat_CFunctionGetSelf(PyObject *func)
     return _PyValueCompat_Borrow(PyCFunction_GetSelfRef(func));
 }
 
+static inline PyObject *
+_PyValueCompat_SeqFastGetItemRef(PyObject *seq, Py_ssize_t i)
+{
+    return PyList_Check(seq) ? PyList_GetItemRef(seq, i) : PyTuple_GetItemRef(seq, i);
+}
+
+static inline PyObject *
+_PyValueCompat_SeqFastGetItem(PyObject *seq, Py_ssize_t i)
+{
+    return _PyValueCompat_Borrow(_PyValueCompat_SeqFastGetItemRef(seq, i));
+}
+
 #ifndef PyList_GetItem
-#  define PyList_GetItem(op, i) _PyValueCompat_ListGetItem((op), (i))
+#  define PyList_GetItem(op, i) _PyValueCompat_ListGetItem(_PyObject_CAST(op), (i))
 #endif
 #ifndef PyList_GET_ITEM
-#  define PyList_GET_ITEM(op, i) _PyValueCompat_ListGetItem((op), (i))
+#  define PyList_GET_ITEM(op, i) _PyValueCompat_ListGetItem(_PyObject_CAST(op), (i))
 #endif
 #ifndef PyTuple_GetItem
-#  define PyTuple_GetItem(op, i) _PyValueCompat_TupleGetItem((op), (i))
+#  define PyTuple_GetItem(op, i) _PyValueCompat_TupleGetItem(_PyObject_CAST(op), (i))
 #endif
 #ifndef PyTuple_GET_ITEM
-#  define PyTuple_GET_ITEM(op, i) _PyValueCompat_TupleGetItem((op), (i))
+#  define PyTuple_GET_ITEM(op, i) _PyValueCompat_TupleGetItem(_PyObject_CAST(op), (i))
 #endif
 #ifndef PyDict_GetItemWithError
 #  define PyDict_GetItemWithError(mp, key) \
-       _PyValueCompat_DictGetItemWithError((mp), (key))
+       _PyValueCompat_DictGetItemWithError(_PyObject_CAST(mp), _PyObject_CAST(key))
 #endif
 #ifndef PyDict_GetItem
-#  define PyDict_GetItem(mp, key) _PyValueCompat_DictGetItem((mp), (key))
+#  define PyDict_GetItem(mp, key) \
+       _PyValueCompat_DictGetItem(_PyObject_CAST(mp), _PyObject_CAST(key))
 #endif
 #ifndef PyDict_GetItemString
 #  define PyDict_GetItemString(mp, key) \
-       _PyValueCompat_DictGetItemString((mp), (key))
+       _PyValueCompat_DictGetItemString(_PyObject_CAST(mp), (key))
 #endif
 #ifndef PyDict_SetDefault
 #  define PyDict_SetDefault(mp, key, defval) \
-       _PyValueCompat_DictSetDefault((mp), (key), (defval))
+       _PyValueCompat_DictSetDefault(_PyObject_CAST(mp), _PyObject_CAST(key), _PyObject_CAST(defval))
 #endif
 #ifndef PyDict_Next
 #  define PyDict_Next(mp, ppos, pkey, pvalue) \
-       _PyValueCompat_DictNext((mp), (ppos), (pkey), (pvalue))
+       _PyValueCompat_DictNext(_PyObject_CAST(mp), (ppos), (pkey), (pvalue))
 #endif
 #ifndef PySys_GetObject
 #  define PySys_GetObject(name) _PyValueCompat_SysGetObject((name))
 #endif
 #ifndef PyCFunction_GET_SELF
-#  define PyCFunction_GET_SELF(func) _PyValueCompat_CFunctionGetSelf((func))
+#  define PyCFunction_GET_SELF(func) _PyValueCompat_CFunctionGetSelf(_PyObject_CAST(func))
 #endif
+#undef PySequence_Fast_GET_ITEM
+#define PySequence_Fast_GET_ITEM(o, i) _PyValueCompat_SeqFastGetItem(_PyObject_CAST(o), (i))
 
 #ifdef __cplusplus
 }

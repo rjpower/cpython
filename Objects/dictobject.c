@@ -3809,8 +3809,17 @@ int
 PyDict_SetItem(PyObject *op, PyObject *key, PyObject *value)
 {
     assert(key != NULL && value != NULL);
-    return PyDict_SetValue(op, PyValue_FromObjectBorrow(key),
-                          PyValue_FromObjectBorrow(value));
+    PyValueBorrow k = PyValue_FromObjectBorrow(key);
+    PyValueBorrow v = PyValue_FromObjectBorrow(value);
+    int res = PyDict_SetValue(op, k, v);
+    if (res == 0) {
+        if (_PyBorrow_PinIfInline(value, v) < 0 ||
+            _PyBorrow_PinIfInline(key, k) < 0)
+        {
+            return -1;
+        }
+    }
+    return res;
 }
 
 static int
@@ -6969,7 +6978,12 @@ int
 PyDict_SetItemString(PyObject *v, const char *key, PyObject *item)
 {
     assert(item != NULL);
-    return PyDict_SetValueString(v, key, PyValue_FromObjectBorrow(item));
+    PyValueBorrow val = PyValue_FromObjectBorrow(item);
+    int res = PyDict_SetValueString(v, key, val);
+    if (res == 0 && _PyBorrow_PinIfInline(item, val) < 0) {
+        return -1;
+    }
+    return res;
 }
 
 int

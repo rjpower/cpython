@@ -3882,6 +3882,9 @@ PySet_Add(PyObject *anyset, PyObject *key)
         Py_BEGIN_CRITICAL_SECTION(anyset);
         rv = set_add_key((PySetObject *)anyset, key);
         Py_END_CRITICAL_SECTION();
+        if (rv == 0 && _PyBorrow_PinIfInline(key, PyValue_FromObjectBorrow(key)) < 0) {
+            return -1;
+        }
         return rv;
     }
 
@@ -3895,7 +3898,11 @@ PySet_Add(PyObject *anyset, PyObject *key)
         if (PyFrozenSet_CheckExact(anyset) && !PyObject_GC_IsTracked(anyset) && PyObject_GC_IsTracked(key)) {
             _PyObject_GC_TRACK(anyset);
         }
-        return set_add_key((PySetObject *)anyset, key);
+        int rv = set_add_key((PySetObject *)anyset, key);
+        if (rv == 0 && _PyBorrow_PinIfInline(key, PyValue_FromObjectBorrow(key)) < 0) {
+            return -1;
+        }
+        return rv;
     }
 
     PyErr_BadInternalCall();

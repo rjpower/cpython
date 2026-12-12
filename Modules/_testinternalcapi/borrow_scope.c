@@ -677,6 +677,171 @@ argument_refcounts(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     return result;
 }
 
+/* Exercise external C-API container setters with freshly allocated boxes
+   (int51 outside small_ints, float, small int, bigint, str) followed by
+   Py_DECREF (or ref-stealing) and churn(), then Py_NewRef(x).  Returns
+   (delta, recovered_value). */
+static PyObject *
+make_fresh_box(const char *kind)
+{
+    if (strcmp(kind, "int51") == 0) {
+        return PyLong_FromLong(4096);
+    }
+    if (strcmp(kind, "neg_int51") == 0) {
+        return PyLong_FromLong(-100);
+    }
+    if (strcmp(kind, "float") == 0) {
+        return PyFloat_FromDouble(3.14159);
+    }
+    if (strcmp(kind, "small_int") == 0) {
+        return PyLong_FromLong(42);
+    }
+    if (strcmp(kind, "bigint") == 0) {
+        PyObject *one = PyLong_FromLong(1);
+        PyObject *shift = PyLong_FromLong(100);
+        PyObject *res = (one && shift) ? PyNumber_Lshift(one, shift) : NULL;
+        Py_XDECREF(one);
+        Py_XDECREF(shift);
+        return res;
+    }
+    if (strcmp(kind, "str") == 0) {
+        return PyUnicode_FromString("non_inline_value");
+    }
+    PyErr_Format(PyExc_ValueError, "unknown kind %s", kind);
+    return NULL;
+}
+
+static PyObject *
+setitem_pin_then_churn(PyObject *Py_UNUSED(module),
+                       PyObject *const *args, Py_ssize_t nargs)
+{
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "expected (setter, kind)");
+        return NULL;
+    }
+    const char *setter = PyUnicode_AsUTF8(args[0]);
+    const char *kind = PyUnicode_AsUTF8(args[1]);
+    if (setter == NULL || kind == NULL) {
+        return NULL;
+    }
+    PyObject *x = make_fresh_box(kind);
+    if (x == NULL) {
+        return NULL;
+    }
+    PyObject *container = NULL;
+    Py_ssize_t before = current_depth();
+    int rc = -1;
+    if (strcmp(setter, "dict_setitem") == 0) {
+        container = PyDict_New();
+        PyObject *k = PyUnicode_FromString("k");
+        if (container != NULL && k != NULL) {
+            rc = PyDict_SetItem(container, k, x);
+        }
+        Py_XDECREF(k);
+        Py_DECREF(x);
+    }
+    else if (strcmp(setter, "dict_setitem_key") == 0) {
+        container = PyDict_New();
+        if (container != NULL) {
+            rc = PyDict_SetItem(container, x, Py_None);
+        }
+        Py_DECREF(x);
+    }
+    else if (strcmp(setter, "dict_setitem_str") == 0) {
+        container = PyDict_New();
+        if (container != NULL) {
+            rc = PyDict_SetItemString(container, "k", x);
+        }
+        Py_DECREF(x);
+    }
+    else if (strcmp(setter, "list_setitem") == 0) {
+        container = PyList_New(1);
+        if (container != NULL) {
+            rc = PyList_SetItem(container, 0, x);  /* steals x */
+        }
+        else {
+            Py_DECREF(x);
+        }
+    }
+    else if (strcmp(setter, "list_setitem_oob") == 0) {
+        container = PyList_New(1);
+        if (container != NULL) {
+            rc = PyList_SetItem(container, 5, x);  /* steals x on error */
+            assert(rc < 0);
+            PyErr_Clear();
+            Py_ssize_t delta = current_depth() - before;
+            Py_DECREF(container);
+            return Py_BuildValue("(nO)", delta, Py_None);
+        }
+        Py_DECREF(x);
+        return NULL;
+    }
+    else if (strcmp(setter, "list_append") == 0) {
+        container = PyList_New(0);
+        if (container != NULL) {
+            rc = PyList_Append(container, x);
+        }
+        Py_DECREF(x);
+    }
+    else if (strcmp(setter, "list_insert") == 0) {
+        container = PyList_New(0);
+        if (container != NULL) {
+            rc = PyList_Insert(container, 0, x);
+        }
+        Py_DECREF(x);
+    }
+    else if (strcmp(setter, "tuple_setitem") == 0) {
+        container = PyTuple_New(1);
+        if (container != NULL) {
+            rc = PyTuple_SetItem(container, 0, x);  /* steals x */
+        }
+        else {
+            Py_DECREF(x);
+        }
+    }
+    else if (strcmp(setter, "tuple_setitem_oob") == 0) {
+        container = PyTuple_New(1);
+        if (container != NULL) {
+            rc = PyTuple_SetItem(container, 5, x);  /* steals x on error */
+            assert(rc < 0);
+            PyErr_Clear();
+            Py_ssize_t delta = current_depth() - before;
+            Py_DECREF(container);
+            return Py_BuildValue("(nO)", delta, Py_None);
+        }
+        Py_DECREF(x);
+        return NULL;
+    }
+    else if (strcmp(setter, "set_add") == 0) {
+        container = PySet_New(NULL);
+        if (container != NULL) {
+            rc = PySet_Add(container, x);
+        }
+        Py_DECREF(x);
+    }
+    else {
+        Py_DECREF(x);
+        PyErr_Format(PyExc_ValueError, "unknown setter %s", setter);
+        return NULL;
+    }
+    if (rc < 0) {
+        Py_XDECREF(container);
+        return NULL;
+    }
+    Py_ssize_t delta = current_depth() - before;
+    if (churn() < 0) {
+        Py_DECREF(container);
+        return NULL;
+    }
+    /* x must still be a valid live PyObject* (either owned by container or
+       pinned on this call's borrow stack). */
+    PyObject *recovered = Py_NewRef(x);
+    Py_DECREF(container);
+    PyObject *ret = Py_BuildValue("(nO)", delta, recovered);
+    Py_DECREF(recovered);
+    return ret;
+}
+
 static PyMethodDef methods[] = {
     {"borrow_depth", borrow_depth, METH_NOARGS},
     {"parse_then_churn", _PyCFunction_CAST(parse_then_churn), METH_FASTCALL},
@@ -692,6 +857,7 @@ static PyMethodDef methods[] = {
     {"borrow_release_requested", _PyCFunction_CAST(borrow_release_requested), METH_FASTCALL},
     {"borrow_hold_and_wait", borrow_hold_and_wait, METH_VARARGS},
     {"argument_refcounts", _PyCFunction_CAST(argument_refcounts), METH_FASTCALL},
+    {"setitem_pin_then_churn", _PyCFunction_CAST(setitem_pin_then_churn), METH_FASTCALL},
     {NULL},
 };
 

@@ -180,7 +180,9 @@ PyTuple_SetValue(PyObject *op, Py_ssize_t i, PyValue value)
 int
 PyTuple_SetItem(PyObject *op, Py_ssize_t i, PyObject *item)
 {
-    return PyTuple_SetValue(op, i, PyValue_PrepareOwned(item));
+    PyObject *pinned;
+    PyValue val = _PyBorrow_PrepareStolenItem(item, &pinned);
+    return _PyBorrow_CommitStolenItem(PyTuple_SetValue(op, i, val), pinned);
 }
 
 void

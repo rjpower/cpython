@@ -146,6 +146,10 @@ __pragma(warning(disable: 4201))
 #include "cpython/pyfpe.h"
 #include "cpython/tracemalloc.h"
 
+#if defined(Py_VALUE_BORROW_COMPAT) && !defined(Py_BUILD_CORE) && !defined(Py_LIMITED_API)
+#  include "cpython/pyvalue_borrow_compat.h"
+#endif
+
 #ifdef _MSC_VER
 __pragma(warning(pop))  // warning(disable: 4201)
 #endif

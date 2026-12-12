@@ -272,6 +272,47 @@ class FinalizationTests(unittest.TestCase):
         ''')
         self.assertNotIn(b'freed under its thread', err)
 
+    def test_setitem_pins_inline_scalars(self):
+        # External C-API container setters unbox exact int51 and float objects
+        # into inline PyValues; mortal boxes must stay pinned on the call's
+        # borrow stack so PyDict_SetItem(d, k, x); Py_DECREF(x); use(x) and
+        # ref-stealing PyList_SetItem / PyTuple_SetItem do not UAF.
+        import gc
+        setters = (
+            "dict_setitem",
+            "dict_setitem_key",
+            "dict_setitem_str",
+            "list_setitem",
+            "list_append",
+            "list_insert",
+            "tuple_setitem",
+            "set_add",
+        )
+        cases = (
+            ("int51", 4096, 1),
+            ("neg_int51", -100, 1),
+            ("float", 3.14159, 1),
+            ("small_int", 42, 0),
+            ("bigint", 1 << 100, 0),
+            ("str", "non_inline_value", 0),
+        )
+        before = borrow_depth()
+        for setter in setters:
+            for kind, expected, expected_delta in cases:
+                with self.subTest(setter=setter, kind=kind):
+                    delta, recovered = _testinternalcapi.setitem_pin_then_churn(
+                        setter, kind)
+                    self.assertEqual(delta, expected_delta)
+                    self.assertEqual(recovered, expected)
+                    self.assertEqual(borrow_depth(), before)
+        for oob in ("list_setitem_oob", "tuple_setitem_oob"):
+            for kind in ("int51", "float", "small_int", "bigint"):
+                with self.subTest(setter=oob, kind=kind):
+                    delta, _ = _testinternalcapi.setitem_pin_then_churn(oob, kind)
+                    self.assertEqual(delta, 0)
+                    self.assertEqual(borrow_depth(), before)
+        gc.collect()
+
 
 probe_depths = []
 

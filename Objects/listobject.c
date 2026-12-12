@@ -467,7 +467,9 @@ PyList_SetValue(PyObject *op, Py_ssize_t i, PyValue value)
 int
 PyList_SetItem(PyObject *op, Py_ssize_t i, PyObject *newitem)
 {
-    return PyList_SetValue(op, i, PyValue_PrepareOwned(newitem));
+    PyObject *pinned;
+    PyValue val = _PyBorrow_PrepareStolenItem(newitem, &pinned);
+    return _PyBorrow_CommitStolenItem(PyList_SetValue(op, i, val), pinned);
 }
 
 static void ptr_wise_atomic_memmove(PyListObject *a, PyValue *dest,
@@ -530,7 +532,12 @@ int
 int
 PyList_Insert(PyObject *op, Py_ssize_t where, PyObject *newitem)
 {
-    return PyList_InsertValue(op, where, PyValue_FromObjectBorrow(newitem));
+    PyValueBorrow val = PyValue_FromObjectBorrow(newitem);
+    int res = PyList_InsertValue(op, where, val);
+    if (res == 0 && _PyBorrow_PinIfInline(newitem, val) < 0) {
+        return -1;
+    }
+    return res;
 }
 
 /* The input owner is consumed on both outcomes. */
@@ -612,7 +619,12 @@ int
 int
 PyList_Append(PyObject *op, PyObject *newitem)
 {
-    return PyList_AppendValue(op, PyValue_FromObjectBorrow(newitem));
+    PyValueBorrow val = PyValue_FromObjectBorrow(newitem);
+    int res = PyList_AppendValue(op, val);
+    if (res == 0 && _PyBorrow_PinIfInline(newitem, val) < 0) {
+        return -1;
+    }
+    return res;
 }
 
 /* Methods */

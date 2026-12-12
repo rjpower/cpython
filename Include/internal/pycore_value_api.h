@@ -92,6 +92,61 @@ _PyValue_THUNK_New(PyValueBorrow value _PyBox_AT_PARAM)
               _PyCall_BoxOwner(CALLABLE))
 
 
+/* Keep a mortal boxed scalar (exact int51 or float) alive through the
+   enclosing borrow scope when an external C-API container setter unboxes it
+   into a PyValue without taking a PyObject* reference. Protects callers
+   that follow PyDict_SetItem / PyList_Append / PySet_Add with Py_DECREF(x)
+   and continue borrowing x within the same native call. */
+static inline int
+_PyBorrow_PinIfInline(PyObject *obj, PyValueBorrow val)
+{
+    if (obj != NULL && PyValue_IsInline(val) && !_Py_IsImmortal(obj)) {
+        if (_PyBorrow_Keep(Py_NewRef(obj)) == NULL) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Convert a ref-stealing C-API setter argument (PyList_SetItem /
+   PyTuple_SetItem) to a PyValue. When obj unboxes to a mortal inline scalar,
+   retain its stolen reference in *pinned_out so _PyBorrow_CommitStolenItem()
+   transfers it to the borrow stack on success (or releases it on failure)
+   instead of freeing obj mid-call. */
+static inline PyValue
+_PyBorrow_PrepareStolenItem(PyObject *obj, PyObject **pinned_out)
+{
+    *pinned_out = NULL;
+    if (obj == NULL) {
+        return PyValue_NULL;
+    }
+    PyValueBorrow v = PyValue_FromObjectBorrow(obj);
+    if (PyValue_IsInline(v)) {
+        if (!_Py_IsImmortal(obj)) {
+            *pinned_out = obj;
+        }
+        return PyValue_DUP(v);
+    }
+    return PyValue_FromObjectSteal(obj);
+}
+
+static inline int
+_PyBorrow_CommitStolenItem(int res, PyObject *pinned)
+{
+    if (pinned != NULL) {
+        if (res == 0) {
+            if (_PyBorrow_Keep(pinned) == NULL) {
+                return -1;
+            }
+        }
+        else {
+            Py_DECREF(pinned);
+        }
+    }
+    return res;
+}
+
+
 /* The marked declaration that Tools/build/check_value_api.py calls from a
    value-native unit to prove that Py_VALUE_COMPAT stops the build. It has
    no definition. */

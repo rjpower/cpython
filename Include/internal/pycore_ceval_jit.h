@@ -13,7 +13,7 @@ extern "C" {
 #include "pycore_structs.h"              // _PyInstr, _PyIRWord
 
 /* Tail-call evaluator calling convention and JIT exit entrypoints shared
- * between Python/ceval_tail.h and Python/jit/** so JIT TUs never include
+ * between Python/ceval_tail.h and Python/jit/ so JIT TUs never include
  * private Python/ceval_*.h headers. */
 
 #define _Py_IR_TAIL_PRESERVE_NONE 0     // arguments in r12-r15; all scratch

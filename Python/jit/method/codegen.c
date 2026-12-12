@@ -4134,6 +4134,46 @@ mj_emit_divert_stubs(MJEmitCtx *ec, MJTrampolines *tramps, const MJWbEmit *wb)
     }
 }
 
+static int
+mj_prepare_code_stream_targets(MJEmitCtx *ec)
+{
+    MJMethod *m = ec->m;
+    _PyJitCodegen *c = &ec->c;
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        m->blocks[bi].label = ec->reachable[bi] ? _PyJitAsm_Label(&c->a) : -1;
+        MJBlock *blk = &m->blocks[bi];
+        if (ec->reachable[bi] && blk->term == MJ_TERM_EXIT_DISPATCH &&
+            blk->u.dispatch.fast_call && blk->u.dispatch.ret1_bid >= 0) {
+            _PyCodeExec *direct_callee = NULL;
+            if (blk->u.dispatch.pc != _PyJIT_NO_REF &&
+                blk->u.dispatch.pc < blk->ir->nins &&
+                blk->ir->ins[blk->u.dispatch.pc].op == _PyJIT_OP_trace_Const) {
+                const _PyIRWord *wptr =
+                    (const _PyIRWord *)(uintptr_t)blk->ir->ins[blk->u.dispatch.pc].imm;
+                if (wptr != NULL) {
+                    _PyCodeExec *cand = (_PyCodeExec *)wptr - 1;
+                    if (_PyMethodPlan_CodeCanFastEntry(cand)) {
+                        direct_callee = cand;
+                    }
+                }
+            }
+            blk->u.dispatch.direct_callee = direct_callee;
+        }
+    }
+    _PyJitMethodWordEntry *word_entries = _PyJitZone_Alloc(
+        &m->zone, (size_t)m->nwords * sizeof(_PyJitMethodWordEntry));
+    if (word_entries == NULL) {
+        return -1;
+    }
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        word_entries[w].is_head = m->winfo[w].is_head;
+        word_entries[w].lowered = m->winfo[w].lowered;
+        word_entries[w].entry_block = m->winfo[w].entry_block;
+    }
+    mj_sync_emit_desc(ec, word_entries);
+    return 0;
+}
+
 /* Phase 4: Pass 2 hot and cold code emission, stubs, trampolines, and fixups. */
 static int
 mj_emit_code_streams(MJEmitCtx *ec)
@@ -4176,38 +4216,9 @@ mj_emit_code_streams(MJEmitCtx *ec)
     }
     memset(hot_entry, 0, (size_t)m->nwords);
 
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        m->blocks[bi].label = ec->reachable[bi] ? _PyJitAsm_Label(&c->a) : -1;
-        MJBlock *blk = &m->blocks[bi];
-        if (ec->reachable[bi] && blk->term == MJ_TERM_EXIT_DISPATCH &&
-            blk->u.dispatch.fast_call && blk->u.dispatch.ret1_bid >= 0) {
-            _PyCodeExec *direct_callee = NULL;
-            if (blk->u.dispatch.pc != _PyJIT_NO_REF &&
-                blk->u.dispatch.pc < blk->ir->nins &&
-                blk->ir->ins[blk->u.dispatch.pc].op == _PyJIT_OP_trace_Const) {
-                const _PyIRWord *wptr =
-                    (const _PyIRWord *)(uintptr_t)blk->ir->ins[blk->u.dispatch.pc].imm;
-                if (wptr != NULL) {
-                    _PyCodeExec *cand = (_PyCodeExec *)wptr - 1;
-                    if (_PyMethodPlan_CodeCanFastEntry(cand)) {
-                        direct_callee = cand;
-                    }
-                }
-            }
-            blk->u.dispatch.direct_callee = direct_callee;
-        }
-    }
-    _PyJitMethodWordEntry *word_entries = _PyJitZone_Alloc(
-        &m->zone, (size_t)m->nwords * sizeof(_PyJitMethodWordEntry));
-    if (word_entries == NULL) {
+    if (mj_prepare_code_stream_targets(ec) < 0) {
         return -1;
     }
-    for (uint32_t w = 0; w < m->nwords; w++) {
-        word_entries[w].is_head = m->winfo[w].is_head;
-        word_entries[w].lowered = m->winfo[w].lowered;
-        word_entries[w].entry_block = m->winfo[w].entry_block;
-    }
-    mj_sync_emit_desc(ec, word_entries);
     const _PyJitMethodEmit *me = &ec->me;
     /* Inline direct dispatch at every hot call/return site when tail-call
      * epilogues need no register pops (gives every call & return site its own

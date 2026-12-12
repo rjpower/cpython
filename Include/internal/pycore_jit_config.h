@@ -20,6 +20,10 @@ extern "C" {
 #include <stdint.h>
 #include <stdio.h>
 
+#if !defined(_PY_JIT_SUPPORTED) && defined(__linux__) && defined(__x86_64__) && !defined(Py_GIL_DISABLED)
+#  define _PY_JIT_SUPPORTED 1
+#endif
+
 /* Diagnostic channels (bit positions in _PyJitLogConfig.enabled_mask) */
 typedef enum {
     _PyJIT_LOG_METHOD_SUMMARY = 0,

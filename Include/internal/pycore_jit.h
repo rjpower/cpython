@@ -11,7 +11,8 @@ extern "C" {
 #include "pycore_ir.h"              // _PyCodeExec
 #include "pycore_jit_memory.h"      // _PyJitCode, _PY_JIT_SUPPORTED
 #include "pycore_jit_unwind.h"      // _PyJitUnwindEntry
-#include "pycore_trace.h"           // _PyTraceSite
+
+struct _PyTraceSite;
 
 /* The method JIT (Python/jit.c, Python/method_jit.c).
 
@@ -172,7 +173,7 @@ typedef struct _PyJitUnit {
     /* The backedge copies (Jump.Warm) and their counters, which the trace
      * manager binds (Python/trace_manager.c); the slots are the
      * interpreter's, returned when the unit is freed */
-    _PyTraceSite *sites;
+    struct _PyTraceSite *sites;
     uint32_t nsites;
     /* Heap-allocated dispatch pointer table (one address per word): a head
      * word's entry (in hot or cold RX code), or _PyEval_JitBadEntry. */
@@ -279,11 +280,6 @@ PyAPI_FUNC(void) _PyJit_Reclaim(PyInterpreterState *interp);
 
 /* Free the dead list: interp is being cleared and runs no code. */
 extern void _PyJit_FiniInterpreter(PyInterpreterState *interp);
-
-/* Direct call-site rel32 patch lifecycle (Python/method_jit.c) */
-extern void _PyMethodJit_SyncCallSites(_PyCodeExec *exec);
-extern void _PyMethodJit_DetachCallSites(_PyCodeExec *exec);
-extern void _PyMethodJit_UnlinkCallSites(_PyJitUnit *unit);
 
 /* Word instr of exec's code now names another arm (set_opcode(),
  * Python/specialize.c): its copy in every unit of the code goes to the

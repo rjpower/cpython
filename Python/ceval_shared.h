@@ -14,7 +14,7 @@
 #include "pycore_honesty.h"      // _PyRop_Extern()
 #include "pycore_function.h"      // FUNC_VERSION_FIRST_VALID
 #include "pycore_jit.h"           // _PyJitUnit
-#include "pycore_trace.h"         // _PyTraceManager, _PyTrace_RecordWord()
+#include "pycore_jit_trace.h"     // _PyTrace_Hot(), _PyTrace_RecordWord()
 #include "pycore_interpolation.h" // _PyInterpolation_BuildValue()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"

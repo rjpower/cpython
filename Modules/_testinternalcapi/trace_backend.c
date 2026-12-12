@@ -36,10 +36,10 @@
 #include "pycore_jit.h"
 #include "pycore_jit_memory.h"
 #include "pycore_rop_metadata.h"    // _PyRop_Arms
-#include "pycore_trace.h"
-#include "pycore_jit_pass.h"      // _PyTraceFold_CallRow()
-#include "pycore_jit_target.h"    // _PyTraceAbi_Classify()
-#include "pycore_jit_zone.h"
+#include "jit_trace.h"
+#include "jit_pass.h"      // _PyTraceFold_CallRow()
+#include "jit_target.h"    // _PyTraceAbi_Classify()
+#include "jit_zone.h"
 #include "pycore_value.h"           // PyValue_AsObject()
 
 #ifdef _PY_JIT_SUPPORTED

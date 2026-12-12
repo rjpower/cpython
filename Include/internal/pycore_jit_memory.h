@@ -30,7 +30,7 @@ extern "C" {
 
    The JIT is supported on Linux x86-64 in the GIL build only. */
 
-#if defined(__linux__) && defined(__x86_64__) && !defined(Py_GIL_DISABLED)
+#if !defined(_PY_JIT_SUPPORTED) && defined(__linux__) && defined(__x86_64__) && !defined(Py_GIL_DISABLED)
 #  define _PY_JIT_SUPPORTED 1
 #endif
 

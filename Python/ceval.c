@@ -1513,8 +1513,7 @@ leave:
     tstate_impl->jit_departing = activation.jit_departing;
     if (activation.previous == NULL &&
         (tstate->interp->ceval.jit_dead != NULL ||
-         (tstate->interp->ceval.trace != NULL &&
-          tstate->interp->ceval.trace->dead != NULL)))
+         _PyTrace_HasDead(tstate->interp->ceval.trace)))
     {
         _PyJit_Reclaim(tstate->interp);
     }

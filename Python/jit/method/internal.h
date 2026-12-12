@@ -1,0 +1,687 @@
+/* Private internal definitions for the direct-lowering flat-CFG SSA
+ * method JIT (Python/method_jit.c, Python/method_plan.c, Python/method_ebb.c,
+ * Python/method_special.c, Python/method_tpl_analyze.c, Python/method_expand.c,
+ * Python/method_inline_plan.c, Python/method_inline_vframe.c,
+ * Python/method_inline_call.c, Python/jit/passes/method/{dom,licm,rc,opt,pea,verify}.c,
+ * Python/method_codegen.c, Python/method_x64.c). */
+
+#ifndef Py_METHOD_JIT_INTERNAL_H
+#define Py_METHOD_JIT_INTERNAL_H
+
+#include "pycore_fb_poly.h"
+#include "pycore_ir.h"
+#include "pycore_jit.h"
+#include "jit_ir.h"
+#include "jit_log.h"
+#include "jit_method.h"
+#include "jit_method_target.h"
+#include "jit_osr.h"
+#include "jit_target.h"
+#include "jit_zone.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+/* Maximum guard/checked-op side exits inside one MJBlock */
+#define MJ_MAX_BLOCK_GUARDS 128
+/* Maximum template blocks supported by the method-JIT template expander */
+#define MJ_MAX_TPL_BLOCKS 128
+/* Maximum C-stack frame bytes (above + frame_size) for a fast_entry callee */
+#define MJ_FAST_ENTRY_MAX_FRAME 512
+/* Maximum IR words for a fast_entry callee */
+#define MJ_FAST_ENTRY_MAX_WORDS 1024
+/* Speculative frameless register-arg leaf_entry limits */
+#define MJ_LEAF_MAX_WORDS  96
+#define MJ_LEAF_MAX_LOCALS 12
+#define MJ_LEAF_MAX_SLOTS  20
+#define MJ_LEAF_MAX_BLOCKS 32
+#define MJ_LEAF_MAX_FRAME  256
+
+typedef struct MJCallPatchSite {
+    uint8_t *call_at;             /* 5-byte 0xE8 rel32 site in caller code */
+    const void *fallback;         /* cold fallback stub in caller cold_code */
+    _PyCodeExec *callee;          /* non-owning; NULL once detached/unlinked */
+    struct MJCallPatchSite *prev;
+    struct MJCallPatchSite *next;
+    uint8_t kind;                 /* MJCallPatchKind */
+    uint8_t linked;               /* 1 iff linked in callee->jit_call_sites */
+} MJCallPatchSite;
+
+/* Modes for _PyMethodJit_EmitTuple2FastReturn */
+typedef enum {
+    MJ_T2_BUILD  = 0,  /* Build.Tuple(2) + Return.Empty */
+    MJ_T2_CONST  = 1,  /* Return.Empty of constant exact 2-tuple */
+    MJ_T2_UNPACK = 2,  /* General Return.Empty: guard exact 2-tuple, unpack, retire */
+    MJ_T2_TAIL   = 3,  /* Tail-forwarded fast_entry_tuple2: (s0,s1) already owned, retire */
+} MJTuple2RetMode;
+
+/* Method JIT compilation tier */
+typedef enum {
+    MJ_TIER_BASELINE = _PyJIT_TIER_BASELINE,
+    MJ_TIER_OPT      = _PyJIT_TIER_OPT,
+} MJCompileTier;
+
+/* Special hand-lowered handlers (single table in Python/method_plan.c). */
+typedef enum {
+    MJ_SPECIAL_NONE = 0,
+    MJ_SPECIAL_JUMP_WARM,
+    MJ_SPECIAL_START_FRAME,
+    MJ_SPECIAL_RESUME_POLL,
+    MJ_SPECIAL_CALL_POLY_EXACT,
+    MJ_SPECIAL_UNPACK_TUPLE,
+    MJ_SPECIAL_UNPACK_LIST,
+    MJ_SPECIAL_UNPACK_GENERIC,
+    MJ_SPECIAL_BINARY_GENERIC,
+    MJ_SPECIAL_ADD_GENERIC,
+    MJ_SPECIAL_GETATTR_POINTER_SLOT,
+    MJ_SPECIAL_FOR_ITER_GEN,
+    MJ_SPECIAL_SEND_GEN,
+    MJ_SPECIAL_YIELD,
+    MJ_SPECIAL_RETURN_GENERATOR,
+} MJSpecialHandler;
+
+/* Frame lifecycle phase inside an MJBlockEmit. */
+typedef enum {
+    MJ_FRAME_LIVE = 0,          // frame is live; instr_ptr may be stale
+    MJ_FRAME_IP_PUBLISHED,      // frame->instr_ptr == &words[py_word]
+    MJ_FRAME_RETIRED,           // frame popped/retired; must not write instr_ptr
+} MJFramePhase;
+
+static inline _PyFbPolyKind
+_PyJitOp_PolyKind(uint16_t op)
+{
+    switch (op) {
+        case _PyJIT_OP_fb_PolyShape:
+#ifdef Py_SHAPES
+            return _PyFB_POLY_SHAPE;
+#else
+            return _PyFB_POLY_NONE;
+#endif
+        case _PyJIT_OP_fb_PolyInstance:
+            return _PyFB_POLY_INSTANCE;
+        case _PyJIT_OP_fb_PolyMethod:
+            return _PyFB_POLY_METHOD;
+        default:
+            return _PyFB_POLY_NONE;
+    }
+}
+
+/* Whether method-JIT template expansion may inline/fold this _PyJIT_LOWER_CALL
+ * op instead of emitting an unconditional C call (so intra-word IP-publish
+ * analysis must not assume it unconditionally publishes frame->instr_ptr). */
+static inline int
+_PyMethodJit_OpInlinesCall(uint16_t op)
+{
+    switch (op) {
+        case _PyJIT_OP_frame_PushHead:
+        case _PyJIT_OP_own_RetireFixed:
+        case _PyJIT_OP_frame_HasSelf:
+        case _PyJIT_OP_frame_CallOperands:
+        case _PyJIT_OP_frame_SelfOperand:
+        case _PyJIT_OP_frame_CallArg:
+        case _PyJIT_OP_fb_RecordCallTarget:
+            return 1;
+        default:
+            return _PyJitOp_IsInlineCases(op);
+    }
+}
+
+static inline int
+mj_call_may_write_slots(uint16_t op)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (info->reentry >= _PyJIT_REENTRY_PYTHON ||
+        info->binds_args || info->dead_frame ||
+        (info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame)) != 0) {
+        return 1;
+    }
+    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
+           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
+}
+
+typedef struct MJMatChain {
+    struct MJMatChain *next;
+    const _PyCodeExec *outer_exec;
+    const _PyCodeExec *inner_exec;
+    uint32_t outer_call_w;
+    uint32_t outer_ret_w;
+    uint16_t outer_return_slot;
+    uint8_t outer_flags;
+    uint8_t inner_flags;
+    uint32_t inner_call_w;
+    uint32_t inner_ret_w;
+    uint16_t inner_return_slot;
+    uint16_t inner_vframe_off;
+} MJMatChain;
+
+#define MJ_MAX_TERM_REFS (_PyJIT_MAX_ARGS + 2)
+
+/* Collect pointers to every live SSA _PyJitRef slot owned by b's terminator.
+ * Single source of truth across method_opt.c and method_pea.c so no pass can
+ * silently omit a terminator kind (such as MJ_TERM_ALLOC_INIT). */
+static inline int
+mj_block_term_refs(MJBlock *b, _PyJitRef **out)
+{
+    int n = 0;
+    switch (b->term) {
+        case MJ_TERM_BRANCH:
+            out[n++] = &b->u.branch.cond;
+            break;
+        case MJ_TERM_CASES:
+            for (int i = 0; i < b->u.cases.call_nargs; i++) {
+                out[n++] = &b->u.cases.call_args[i];
+            }
+            if (b->u.cases.call_out_slot != _PyJIT_NO_REF) {
+                out[n++] = &b->u.cases.call_out_slot;
+            }
+            break;
+        case MJ_TERM_TAKE_ARGS:
+            out[n++] = &b->u.take_args.child;
+            out[n++] = &b->u.take_args.dst_off;
+            out[n++] = &b->u.take_args.first;
+            out[n++] = &b->u.take_args.count;
+            break;
+        case MJ_TERM_ALLOC_INIT:
+            out[n++] = &b->u.alloc_init.cls;
+            break;
+        case MJ_TERM_GEN_SUSPEND:
+            out[n++] = &b->u.gen_suspend.value;
+            break;
+        case MJ_TERM_GEN_RETURN:
+            out[n++] = &b->u.gen_return.value;
+            break;
+        case MJ_TERM_EXIT_DISPATCH:
+            out[n++] = &b->u.dispatch.frame;
+            if (b->u.dispatch.pc != _PyJIT_NO_REF) {
+                out[n++] = &b->u.dispatch.pc;
+            }
+            break;
+        default:
+            break;
+    }
+    return n;
+}
+
+static inline void
+mj_erase_ins(_PyJitIR *ir, uint32_t k)
+{
+    ir->ins[k] = (_PyJitIns){
+        .op = _PyJIT_OP_trace_Const,
+        .rep = _PyJIT_REP_I64,
+        .nargs = 0,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP,
+        .imm = 0,
+    };
+}
+
+static inline int
+mj_ref_used_by_term(const MJBlock *b, _PyJitRef r)
+{
+    _PyJitRef *refs[MJ_MAX_TERM_REFS];
+    int n = mj_block_term_refs((MJBlock *)b, refs);
+    for (int i = 0; i < n; i++) {
+        if (*refs[i] == r) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static inline void
+mj_replace_ref(MJBlock *b, _PyJitRef old_r, _PyJitRef new_r)
+{
+    _PyJitIR *ir = b->ir;
+    for (uint32_t k = (uint32_t)old_r + 1; k < ir->nins; k++) {
+        _PyJitIns *ins = &ir->ins[k];
+        _PyJitRef *args = &ir->operands[ins->args];
+        for (int i = 0; i < ins->nargs; i++) {
+            if (args[i] == old_r) {
+                args[i] = new_r;
+            }
+        }
+    }
+    _PyJitRef *refs[MJ_MAX_TERM_REFS];
+    int n = mj_block_term_refs(b, refs);
+    for (int i = 0; i < n; i++) {
+        if (*refs[i] == old_r) {
+            *refs[i] = new_r;
+        }
+    }
+}
+
+#define MJ_DICT_CELL_INLINE_HASHES 4
+
+struct MJWatchedDict;
+
+/* Per-unit watched-dict invalidation flag cell for baked globals/builtins
+ * (linked into per-interpreter _PyMJGlobalWatchState while live; owned by
+ * MJUnitMeta).  Tracks the 64-bit hashes of exact-str keys baked from the
+ * watched dict so mutating unrelated globals does not invalidate this unit. */
+typedef struct MJDictCell {
+    uint8_t valid;                      /* 1 while no watched key changed */
+    uint32_t nhashes;
+    uint32_t cap;
+    Py_hash_t *hashes;                  /* inline_hashes or raw-malloc'd */
+    Py_hash_t inline_hashes[MJ_DICT_CELL_INLINE_HASHES];
+    struct MJWatchedDict *watched;      /* owning watched dict, or NULL */
+    struct MJDictCell *prev;
+    struct MJDictCell *next;
+} MJDictCell;
+
+/* Attached to unit->method_meta for diversion on word specialization changes */
+typedef struct {
+    uint32_t nwords;
+    uint32_t *body_gate_off;    // UINT32_MAX if none
+    uint32_t *divert_stub_off;  // UINT32_MAX if none
+    uint32_t *gate_word;        // owning EBB head word for body_gate, or UINT32_MAX
+    MJDictCell *globals_cell;   // watched f_globals cell (or NULL)
+    MJDictCell *builtins_cell;  // watched f_builtins cell (or NULL)
+    MJMatChain *mat_chains;     // nested Mode-1 materialization chains (or NULL)
+    MJCallPatchSite *call_sites;// outgoing direct call rel32 patch sites (or NULL)
+    uint32_t ncall_sites;
+    uint32_t pea_tuples_sunk;   // non-escaping temp tuples sunk by PEA
+} MJUnitMeta;
+
+/* Per-word compilation plan (populated once by Python/method_plan.c) */
+typedef struct {
+    uint8_t is_head;
+    uint8_t is_leader;
+    uint8_t is_exc_handler;
+    uint8_t lowered;            // 1 if natively lowered by method JIT, 0 if fallback
+    uint8_t needs_gate;         // 1 if arm can change via specialization/start/resume
+    uint8_t has_body_gate;      // 1 if this EBB head emits a body gate
+    uint16_t handler;
+    uint16_t miss_generic;      // generic handler for cold miss fallback, or 0
+    uint32_t ebb_head;          // owning EBB head word (== w for heads/standalone)
+    uint32_t ebb_next;          // next word merged into same EBB, or UINT32_MAX
+    int32_t entry_block;        // block id for EBB head start, or -1 if merged/unlowered
+    int32_t miss_block;         // cached cold MISS block id for this word, or -1
+    int32_t interpret_block;    // cached cold INTERPRET block id for this word, or -1
+    uint32_t gate_word;         // owning EBB head word whose body_gate covers this word
+    uint32_t site_idx;          // index into unit->sites if Jump.Warm, else UINT32_MAX
+    uint32_t tuple2_ret_w;        // paired Return.Empty word for Build.Tuple(2), else UINT32_MAX
+    uint32_t tuple2_call_ret_w;   // paired Return.Empty word for Call.Exact/BoundExact, else UINT32_MAX
+    uint8_t is_tuple2_const_ret;  // 1 if Return.Empty returns a constant exact 2-tuple
+    uint8_t is_tuple2_unpack_ret; // 1 if Return.Empty needs dynamic 2-tuple unpack on fast_mode==2
+} MJWordInfo;
+
+/* Whole-method compilation state (allocated on stack/zone during compile) */
+typedef struct {
+    PyCodeObject *code;
+    _PyCodeExec *exec;
+    _PyJitUnit *unit;
+    const _PyIRWord *words;
+    uint32_t nwords;
+
+    _PyJitZone zone;
+    MJWordInfo *winfo;
+
+    MJBlock *blocks;
+    uint32_t nblocks;
+    uint32_t blocks_cap;
+
+    /* Max cross-block template value slots used by any word */
+    uint32_t max_tpl_slots;
+    /* Total Jump.Warm sites */
+    uint32_t nsites;
+    /* Inlined callee word budget spent in this caller */
+    uint32_t inline_words_used;
+
+    /* Populated by method_codegen.c for observability dumps */
+    uint8_t *reachable;
+    uint32_t frame_size;
+
+    /* Set by method_plan.c when at least one feedback entry has executed. */
+    uint8_t has_profile;
+    /* Compilation tier (MJ_TIER_BASELINE or MJ_TIER_OPT) */
+    uint8_t tier;
+
+    /* Compile-time globals/builtins dict snapshot from triggering frame
+     * (borrowed for compile duration) and acquired watch cells. */
+    PyObject *compile_globals;
+    PyObject *compile_builtins;
+    MJDictCell *globals_cell;
+    MJDictCell *builtins_cell;
+    MJMatChain *mat_chains;
+
+    /* Lazily-computed forward may-be-written masks for inline RetireFixed */
+    uint64_t *local_may_write;
+    uint8_t *discard_may_write;
+    int8_t local_may_write_done;
+
+    /* Hot read-only and mutable locals pinned in callee-saved registers */
+    int npinned_locals;
+    uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
+    uint8_t pinned_reg[MJ_MAX_PINNED_LOCALS];
+    uint8_t pinned_is_mut[MJ_MAX_PINNED_LOCALS];
+
+    uint32_t pea_tuples_sunk;
+
+    /* Fast native call/ret ABI (fast_entry & fast_entry_tuple2) */
+    uint8_t can_fast_entry;
+    uint8_t can_fast_tuple2;
+    uint8_t has_fast_entry;
+    uint8_t has_fast_tuple2;
+    uint32_t fast_saved_mask;
+    uint32_t fast_mode_off;
+
+    /* Speculative frameless register-arg leaf_entry ABI */
+    uint8_t can_leaf_entry;
+    uint8_t has_leaf_entry;
+    uint8_t leaf_is_recursive;
+    uint8_t leaf_calls_other;
+    uint8_t leaf_uses_funcobj;
+    uint8_t leaf_self_rejected;
+    uint8_t leaf_argc;
+    uint8_t leaf_nslots;
+
+    int failed;
+} MJMethod;
+
+/* Intra-EBB value, fact, unbox, and object-field forwarding state
+ * (shared between method_expand.c and method_inline.c). */
+
+#define MJ_EBB_MAX_SLOTS  64
+#define MJ_EBB_MAX_TPL    64
+#define MJ_EBB_MAX_REFS   1024
+#define MJ_EBB_MAX_FIELDS 128
+#define MJ_EBB_MAX_EXPRS  128
+
+#define MJ_FACT_INT       (1u << 0)
+#define MJ_FACT_FLOAT     (1u << 1)
+#define MJ_FACT_NUMBER    (1u << 2)
+#define MJ_FACT_OBJECT    (1u << 3)
+#define MJ_FACT_UNCOUNTED (1u << 4)
+
+typedef struct {
+    uint16_t field;
+    _PyJitRef obj;
+    int64_t obj_const;
+    uint8_t obj_is_const;
+    int64_t imm;
+    _PyJitRef val;
+} MJEbbField;
+
+typedef struct {
+    uint16_t op;
+    uint8_t rep;
+    _PyJitRef a0;
+    _PyJitRef a1;
+    int64_t c0;
+    int64_t c1;
+    uint8_t has_c0;
+    uint8_t has_c1;
+    _PyJitRef val;
+} MJEbbExpr;
+
+typedef struct {
+    _PyJitRef slot_val[MJ_EBB_MAX_SLOTS];
+    _PyJitRef tpl_val[MJ_EBB_MAX_TPL];
+    uint8_t flags[MJ_EBB_MAX_REFS];
+    uint8_t known_true[MJ_EBB_MAX_REFS];
+    _PyJitRef f64_of[MJ_EBB_MAX_REFS];
+    _PyJitRef int_of[MJ_EBB_MAX_REFS];
+    _PyJitRef as_obj[MJ_EBB_MAX_REFS];
+    uint32_t nrefs;
+
+    MJEbbField fields[MJ_EBB_MAX_FIELDS];
+    uint16_t nfields;
+
+    MJEbbExpr exprs[MJ_EBB_MAX_EXPRS];
+    uint16_t nexprs;
+
+    uint8_t had_effect;
+    uint8_t nslots_used;
+    uint8_t ntpl_used;
+    uint8_t globals_checked;
+    uint8_t builtins_checked;
+    uint8_t globals_valid_ok;
+    uint8_t builtins_valid_ok;
+    int32_t baked_cold_bid;
+    uint64_t baked_hint_mask;
+    int64_t baked_hint_val[MJ_EBB_MAX_SLOTS];
+    uint8_t baked_hint_builtin[MJ_EBB_MAX_SLOTS];
+} MJEbbState;
+
+typedef struct {
+    MJMethod *m;
+    int32_t bid;
+    _PyJitRef thread;
+    _PyJitRef frame;
+    MJFramePhase frame_phase;
+    uint32_t py_word;
+    MJEbbState *ebb;
+} MJBlockEmit;
+
+/* Shared helpers in method/jit.c */
+extern void _PyMethodJit_AttachCallSites(_PyJitUnit *unit,
+                                         const _PyCodeExec *self_exec);
+extern MJDictCell *_PyMethodJit_AcquireDictCell(PyInterpreterState *interp,
+                                                PyObject *dict);
+extern int _PyMethodJit_DictCellAddKey(MJDictCell *cell, Py_hash_t hash);
+extern void _PyMethodJit_ReleaseDictCell(MJDictCell *cell);
+extern int32_t _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold);
+extern int _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block);
+extern int32_t _PyMethodJit_GetMissBlock(MJMethod *m, uint32_t w);
+extern int32_t _PyMethodJit_GetInterpretBlock(MJMethod *m, uint32_t w);
+static inline int
+_PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i)
+{
+    return _PyIR_StaticTarget(words, i);
+}
+
+/* Advance *prev_resumes_next across head word w and return whether w can be
+ * entered externally via resume/return/post-unlowered dispatch. */
+static inline int
+_PyMethodJit_WordNeedsExternalEntry(const MJMethod *m, uint32_t w,
+                                    int *prev_resumes_next)
+{
+    const MJWordInfo *wi = &m->winfo[w];
+    uint16_t h = wi->handler;
+    int fam = _PyIR_HandlerFamily[h];
+    int needs = (fam == IR_FAMILY_Resume) || *prev_resumes_next;
+    *prev_resumes_next =
+        !wi->lowered ||
+        ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0) ||
+        fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
+        fam == IR_FAMILY_Send;
+    return needs;
+}
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+extern void _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage);
+static inline void
+_PyMethodJit_Verify(const MJMethod *m)
+{
+    _PyMethodJit_VerifyIR(m, "verify");
+}
+#else
+static inline void
+_PyMethodJit_VerifyIR(const MJMethod *Py_UNUSED(m),
+                      const char *Py_UNUSED(stage))
+{
+}
+static inline void
+_PyMethodJit_Verify(const MJMethod *Py_UNUSED(m))
+{
+}
+#endif
+
+/* Stage 0 (method_plan.c): single-owner method compilation planner */
+extern MJSpecialHandler _PyMethodPlan_SpecialHandler(uint16_t handler);
+extern int _PyMethodPlan_NeedsDrainAfter(int op);
+extern int _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler);
+extern int _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w);
+extern int _PyMethodPlan_Build(MJMethod *m);
+extern int _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m);
+extern const _PyCodeExec *_PyMethodPlan_ResolveCallExec(const _PyIRWord *words,
+                                                        uint32_t call_w);
+extern int _PyMethodPlan_CodeCanFastEntry(const _PyCodeExec *exec);
+extern int _PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec);
+
+/* Stage 1 (method_expand.c): expand CFG & EBBs */
+extern int _PyMethodJit_ExpandMethod(MJMethod *m);
+extern int _PyMethodJit_TryInlineIsinstance(MJMethod *m, uint32_t w,
+                                            uint16_t *next_slot, MJBlockEmit *be,
+                                            const _PyJitRef *args,
+                                            const _PyFbHeader *fh,
+                                            int32_t ok_bid, int16_t ok_pslot,
+                                            int32_t miss_bid);
+extern int _PyMethodJit_TryInlineFrozenSetContains(MJMethod *m, uint32_t w,
+                                                   uint16_t *next_slot,
+                                                   MJBlockEmit *be,
+                                                   uint16_t call_op,
+                                                   const _PyJitRef *args,
+                                                   int32_t yes_bid, int32_t no_bid,
+                                                   int32_t err_bid);
+extern int _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w,
+                                           MJBlockEmit *be,
+                                           const _PyJitRef *args,
+                                           const _PyFbHeader *fh,
+                                           int32_t ok_bid, int16_t ok_pslot,
+                                           int32_t err_bid, int16_t err_pslot,
+                                           int16_t err_sslot);
+
+/* Shared block-emission & EBB helpers (defined in method_ebb.c, used by
+ * method_expand.c, method_special.c, and method_inline.c) */
+extern void _PyMethodJit_EbbInitRef(MJEbbState *ebb, _PyJitRef r);
+extern uint8_t _PyMethodJit_EbbFlags(const MJEbbState *ebb, _PyJitRef r);
+extern void _PyMethodJit_BeInit(MJBlockEmit *be, MJMethod *m, int32_t bid,
+                                uint32_t py_word, MJFramePhase initial_phase,
+                                MJEbbState *ebb);
+extern _PyJitRef _PyMethodJit_BeEmit(MJBlockEmit *be, const _PyJitIns *proto,
+                                       const _PyJitRef *args);
+extern _PyJitRef _PyMethodJit_BeEmitOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                         uint16_t field, int64_t imm,
+                                         const _PyJitRef *args, int nargs);
+extern _PyJitRef _PyMethodJit_BeEmitUnary(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                            _PyJitRef a);
+extern _PyJitRef _PyMethodJit_BeConst(MJBlockEmit *be, uint8_t rep, int64_t val);
+extern _PyJitRef _PyMethodJit_BeThread(MJBlockEmit *be);
+extern _PyJitRef _PyMethodJit_BeFrame(MJBlockEmit *be);
+extern _PyJitRef _PyMethodJit_BeLoadTpl(MJBlockEmit *be, uint16_t slot, uint8_t rep);
+extern void _PyMethodJit_BeStoreTpl(MJBlockEmit *be, uint16_t slot, _PyJitRef val);
+extern _PyJitRef _PyMethodJit_BeLoadHome(MJBlockEmit *be, int slot);
+extern void _PyMethodJit_BeStoreHome(MJBlockEmit *be, int slot, _PyJitRef val);
+extern _PyJitRef _PyMethodJit_BeDup(MJBlockEmit *be, _PyJitRef v);
+extern void _PyMethodJit_BeClose(MJBlockEmit *be, _PyJitRef v);
+extern _PyJitRef _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                            uint16_t field, int64_t imm,
+                                            const _PyJitRef *args, int nargs);
+extern void _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                          uint16_t field, int64_t imm,
+                                          const _PyJitRef *args, int nargs,
+                                          _PyJitRef r);
+extern _PyJitRef _PyMethodJit_BeEmitBinop(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                            _PyJitRef a, _PyJitRef b);
+extern int _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyJitRef cond, int32_t target_bid);
+extern _PyJitRef _PyMethodJit_BeLoadFieldCached(MJBlockEmit *be, _PyJitRef obj,
+                                                  uint16_t field, uint8_t rep, int64_t imm);
+extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
+                                     int64_t imm, _PyJitRef val);
+extern _PyJitRef _PyMethodJit_BeLoadAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
+                                            int64_t byte_off, uint8_t rep);
+extern void _PyMethodJit_BeStoreAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
+                                      int64_t byte_off, _PyJitRef val);
+extern int32_t _PyMethodJit_TargetWordBlock(MJMethod *m, uint32_t target_w);
+#ifdef Py_TRACE_TEMPLATE_H
+extern void _PyMethodJit_ComputePureMiss(const _PyTraceTpl *t,
+                                         const int64_t *consts,
+                                         uint8_t *tb_pure_miss,
+                                         int treat_raise_as_miss);
+#endif
+extern int _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler,
+                                           int32_t entry_bid, uint8_t force_cold,
+                                           int32_t raw_miss_bid, MJBlockEmit *ebb_be,
+                                           uint32_t ebb_next_w, int *out_ebb_continued);
+extern int32_t _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
+                                                 uint32_t ret_w,
+                                                 MJTuple2RetMode mode,
+                                                 int16_t s0, int16_t s1);
+
+/* Small-callee inliner (method_inline_{plan,vframe,call}.c) */
+extern int _PyMethodInline_IsCandidateHandler(uint16_t handler);
+extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
+                                      MJBlockEmit *ebb_be);
+extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
+
+/* Stage 1.5 (Python/jit/passes/method/): CFG/IR optimization & PEA passes */
+#define MJ_MAX_GUARD_FIXUPS 64
+#define MJ_DOM_MAX_SLOTS    64
+#define MJ_DOM_MAX_LOOPS    64
+
+typedef struct {
+    uint32_t nb;
+    uint32_t root;
+    uint8_t *reach;
+    uint8_t *is_must_ext;
+    uint8_t *is_cold_rejoin;
+    uint8_t *cold_rejoin_safe;
+    uint8_t *cold_rejoin_from_out;
+    uint64_t *cold_kill_slots;
+    uint8_t *cold_kill_heap;
+    uint8_t *is_jw_hdr;
+    uint32_t *pred_off;
+    uint32_t *pred_edges;
+    int32_t *rpo_idx;
+    uint32_t *rpo_order;
+    uint32_t nrpo;
+    int32_t *idom;
+    int32_t *loop_hdr;
+    int16_t *loop_id_of_hdr;
+    uint64_t *blk_writes_slot;
+    uint8_t *blk_may_mutate_heap;
+    uint64_t loop_writes_slot[MJ_DOM_MAX_LOOPS];
+    uint8_t loop_may_mutate_heap[MJ_DOM_MAX_LOOPS];
+    uint32_t nloops;
+} MJDomTree;
+
+static inline int
+mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
+{
+    int32_t cur = (int32_t)b;
+    while (cur >= 0 && cur != (int32_t)a && cur != (int32_t)dt->root) {
+        int32_t next = dt->idom[cur];
+        if (next == cur) {
+            return 0;
+        }
+        cur = next;
+    }
+    return cur == (int32_t)a;
+}
+
+extern int _PyMethodJit_DomBuild(MJMethod *m, MJDomTree *dt, int need_idom);
+extern int _PyMethodJit_OpCanWriteFrameSlots(const _PyJitIns *ins);
+extern int _PyMethodJit_InsCanObserveFrameSlots(const _PyJitIR *ir,
+                                                const _PyJitIns *ins);
+extern int _PyMethodJit_RefOnlyUsedBy(const MJBlock *b, _PyJitRef r,
+                                      uint32_t only_k);
+extern int _PyMethodJit_SinkNonEscapingTuples(MJMethod *m,
+                                              const MJDomTree *in_dt);
+extern void _PyMethodJit_BlockSuccs(const MJBlock *b,
+                                    int32_t out[MJ_MAX_CASES], int *nout);
+extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
+                                             uint8_t *reachable,
+                                             uint32_t *bfs_q);
+extern void _PyMethodJit_ThreadAndDedupCFG(MJMethod *m);
+extern int _PyMethodJit_OptimizeCFG(MJMethod *m);
+extern int _PyMethodJit_LowerInlineTupleOps(MJMethod *m);
+extern void _PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid,
+                                       int32_t host_bid);
+extern void _PyMethodJit_AnnotateLoops(MJMethod *m);
+extern void _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone,
+                                             const _PyJitIR *ir,
+                                             uint8_t **skip_ptr);
+extern void _PyMethodJit_ComputeTplLiveness(MJMethod *m,
+                                            const uint8_t *reachable,
+                                            uint64_t *tpl_live_in,
+                                            uint64_t *tpl_live_out);
+
+/* Stage 2 (method/codegen.c): allocate, lower, place, and seal into unit.
+ * Returns 0 on success, -1 on failure. */
+extern int _PyMethodJit_EmitMethod(MJMethod *m);
+
+#endif  /* _PY_JIT_SUPPORTED */
+#endif  /* !Py_METHOD_JIT_INTERNAL_H */

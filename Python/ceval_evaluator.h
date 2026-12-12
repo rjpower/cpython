@@ -303,11 +303,12 @@ Py_IR_TAIL_CC PyValue
 _PyEval_JitTraceHot(Py_IR_TAIL_PARAMS)
 {
     IR_JIT_LEAVE();
-    _PyTrace *trace = NULL;
-    switch (_PyTrace_Hot(tstate, frame, next_instr, (_PyTraceSlot *)(uintptr_t)ir_word,
+    struct _PyTrace *trace = NULL;
+    switch (_PyTrace_Hot(tstate, frame, next_instr,
+                         (struct _PyTraceSlot *)(uintptr_t)ir_word,
                          &trace)) {
         case _PyTRACE_ENTER:
-            Py_MUSTTAIL return ((_PyIRTailFn)trace->entry)(tstate, frame, next_instr, 0);
+            Py_MUSTTAIL return ((_PyIRTailFn)_PyTrace_Entry(trace))(tstate, frame, next_instr, 0);
         case _PyTRACE_RECORD:
             Py_MUSTTAIL return _PyEval_EnterObserving(tstate, frame, next_instr, 0);
         case _PyTRACE_RESUME:

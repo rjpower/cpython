@@ -14,9 +14,9 @@
 #include "parts.h"
 
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace.h"           // _PyTrace_Compile()
-#include "pycore_jit_pass.h"
-#include "pycore_jit_zone.h"
+#include "jit_trace.h"           // _PyTrace_Compile()
+#include "jit_pass.h"
+#include "jit_zone.h"
 
 #ifdef _PY_JIT_SUPPORTED
 

@@ -22,7 +22,7 @@
 #include "pycore_range.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_rop_rows.h"
-#include "pycore_trace.h"          // _PyTrace_EvalTemplate()
+#include "jit_trace.h"          // _PyTrace_EvalTemplate()
 #include "pycore_tuple.h"
 #include "pycore_value.h"
 #include "../../Python/ceval_shared.h"

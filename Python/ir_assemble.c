@@ -6,14 +6,22 @@
 #include "pycore_ir_source.h"
 #include "pycore_opcode_utils.h"    // IS_BACKWARDS_JUMP_OPCODE
 #include "pycore_opcode_metadata.h" // _PyOpcode_num_popped
-#include "pycore_regcfg.h"          // _PyRegCfg
-#include "regcfg_internal.h"        // _PyRegCfg_OpSlotsInline
+#include "pycore_regcfg.h"          // _PyRegCfg, _PyRegCfg_OpSlotsInline
 #include "pycore_rop_metadata.h"    // ROP_OP_Call_Generic, ROP_FIRST_HANDLER
 #include "pycore_symtable.h"        // _Py_SourceLocation
 #include "pycore_tuple.h"           // PyTuple_GET_VALUE()
 #include "pycore_value.h"           // Canonical constant representation
 
 #include <stdbool.h>
+
+#undef SUCCESS
+#undef ERROR
+#define SUCCESS 0
+#define ERROR -1
+#define RETURN_IF_ERROR(X)  \
+    if ((X) < 0) {          \
+        return ERROR;       \
+    }
 
 /* The IR assembler lowers the ops of the register CFG (Python/regcfg.c),
  * whose slots compaction has assigned, to the _PyCodeIR of a code object.

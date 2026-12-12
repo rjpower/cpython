@@ -960,7 +960,7 @@ macro frame.Relink(%t: Thread, %f: Frame, %h: Head)
         # Its rules for a call's push, enter and return are bookkeeping: they
         # name ops by declared properties and fields, never a row, and write
         # no thread field (frame.EnterLinks and frame.Depart do)
-        text = (ROOT / "Python" / "trace_state.c").read_text()
+        text = (ROOT / "Python" / "jit" / "trace" / "state.c").read_text()
         for head in ("\nretire_level(", "\n_PyTraceState_FrameRule(",
                      "\n_PyTraceState_EnterCallee("):
             body = c_definition(text, head)
@@ -1111,7 +1111,7 @@ class TraceTemplateTests(unittest.TestCase):
         with mock.patch.object(rop_templates, "build_all",
                                return_value=(self.tpls_list, pool, self.info)):
             rop_templates.write_templates(out, self.products, sources)
-        self.assertEqual((ROOT / "Python" / "generated_trace_templates.h").read_text(),
+        self.assertEqual((ROOT / "Python" / "jit" / "generated" / "generated_jit_templates.h").read_text(),
                          out.getvalue())
 
 
@@ -1944,12 +1944,13 @@ class MachineTests(unittest.TestCase):
     def test_the_generated_files_are_current(self):
         program = _program()
         sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
-        for name, writer in (("generated_trace_machine.c.h", rop_machine.write_machine),
-                             ("generated_trace_x64.c.h", rop_machine.write_x64),
-                             ("generated_trace_rules.c.h", rop_rules.write_rules)):
+        for name, writer in (("generated_jit_machine.c.h", rop_machine.write_machine),
+                             ("generated_jit_x64.c.h", rop_machine.write_x64),
+                             ("generated_jit_rules.c.h", rop_rules.write_rules)):
             out = io.StringIO()
             writer(out, program, sources)
-            self.assertEqual((ROOT / "Python" / name).read_text(), out.getvalue(), name)
+            self.assertEqual((ROOT / "Python" / "jit" / "generated" / name).read_text(),
+                             out.getvalue(), name)
 
 
 SUFFICIENT = """\

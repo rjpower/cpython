@@ -50,36 +50,7 @@
  * every frame.  The driver and every function outside the two units keep
  * their frames. */
 
-/* The form of the convention, which generated code that is not compiled C
- * (the tracing JIT's emitter, Python/trace_x64.c) follows: where the four
- * arguments travel, and whether rbx and r12-r15 are scratch at a tail-call
- * boundary (pyjit/design/jit.md 5.3) */
-#define _Py_IR_TAIL_PRESERVE_NONE 0     // arguments in r12-r15; all scratch
-#define _Py_IR_TAIL_NO_CALLEE_SAVED 1   // arguments in rdi, rsi, rdx, rcx; all scratch
-#define _Py_IR_TAIL_SYSV 2              // SysV: rbx, r12-r15 hold the driver's values
-#if defined(__clang__) && __has_attribute(preserve_none)
-#  define Py_IR_TAIL_CC __attribute__((preserve_none))
-#  define _Py_IR_TAIL_FORM _Py_IR_TAIL_PRESERVE_NONE
-#elif !defined(__clang__) && defined(__x86_64__) && \
-      __has_attribute(no_callee_saved_registers)
-#  define Py_IR_TAIL_CC __attribute__((no_callee_saved_registers))
-#  define _Py_IR_TAIL_FORM _Py_IR_TAIL_NO_CALLEE_SAVED
-#else
-#  define Py_IR_TAIL_CC
-#  define _Py_IR_TAIL_FORM _Py_IR_TAIL_SYSV
-#endif
-
-#define Py_IR_TAIL_PARAMS \
-    PyThreadState *tstate, _PyInterpreterFrame *frame, \
-    _PyInstr *next_instr, _PyIRWord ir_word
-
-/* A call in place of a jump, which must not grow the C stack: a chain of
- * deoptimisations or frame entries stays one C frame deep. */
-#ifndef Py_MUSTTAIL
-#  define Py_MUSTTAIL __attribute__((musttail))
-#endif
-
-typedef PyValue (Py_IR_TAIL_CC *_PyIRTailFn)(Py_IR_TAIL_PARAMS);
+#include "pycore_ceval_jit.h"
 
 /* The function of NAME in this compilation: ir_tail_NAME, or
  * ir_observe_NAME in the observing evaluator */
@@ -133,31 +104,11 @@ typedef PyValue (Py_IR_TAIL_CC *_PyIRTailFn)(Py_IR_TAIL_PARAMS);
         Py_MUSTTAIL return IR_TAIL_ID(NAME)(tstate, frame, next_instr, ir_word); \
     } while (0)
 
-/* The entries of the two evaluators, where a frame goes on at next_instr
- * after the other one switched it (the switch word, IR_H_SWITCH, or an
- * error that unwinds into a frame of the other evaluator) */
-extern Py_IR_TAIL_CC PyValue _PyEval_EnterNormal(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_EnterObserving(Py_IR_TAIL_PARAMS);
-
 /* The driver's entries into the normal evaluator: a frame from its start,
  * a frame thrown into (generator.throw()) */
 extern Py_IR_TAIL_CC PyValue _PyEval_StartFrame(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_ThrowFrame(Py_IR_TAIL_PARAMS);
 
-#ifdef _PY_JIT_SUPPORTED
-/* The method JIT's exits from compiled code into the normal evaluator
- * (Python/ceval_evaluator.h; Python/method_codegen.c binds unit exits to
- * them) */
-extern Py_IR_TAIL_CC PyValue _PyEval_JitDispatch(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_JitInterpret(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_JitDiverted(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_JitMiss(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_JitProcessError(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_JitBadEntry(Py_IR_TAIL_PARAMS);
-/* A backedge site's counter reached zero (Python/method_codegen.c):
- * ir_word is the address of its slot */
-extern Py_IR_TAIL_CC PyValue _PyEval_JitTraceHot(Py_IR_TAIL_PARAMS);
-#endif
 #if IR_OBSERVING
 #  define IR_THIS_EVALUATOR _PyEval_EnterObserving
 #  define IR_OTHER_EVALUATOR _PyEval_EnterNormal

@@ -17,7 +17,7 @@
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_ir.h"            // _PyIR_DespecializeInPlace()
 #include "pycore_jit.h"           // _PyJit_FiniInterpreter()
-#include "pycore_trace.h"         // _PyTrace_FiniInterpreter(), _PyTrace_ClearThread()
+#include "pycore_jit_trace.h"     // _PyTrace_FiniInterpreter(), _PyTrace_ClearThread()
 #include "pycore_long_value.h"    // _PyValue_AsLongLong()
 #include "pycore_pystats.h"       // _PyStats_InterpFini()
 #include "pycore_interpframe.h"   // _PyThreadState_HasStackSpace()

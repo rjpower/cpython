@@ -1,0 +1,1540 @@
+/* Register CFG translation engine: block and stack-depth analysis, abstract
+ * value-identity stack, parameter renaming and edge binding, op emitters,
+ * TestBranch fusion and the translation driver.  Per-opcode stack rules are
+ * in Python/regcfg_rules.c.
+ */
+
+#include "Python.h"
+
+#include "pycore_ir.h"                // _PyIR_CALL_SHAPED()
+#include "pycore_lock.h"              // _PyOnceFlag, _PyOnceFlag_CallOnce()
+#include "pycore_opcode_metadata.h"   // _PyOpcode_num_popped()
+#include "pycore_opcode_utils.h"      // IS_TERMINATOR_OPCODE()
+#include "pycore_regcfg.h"
+#include "pycore_rop_metadata.h"      // ROP_OP_Move_Copy, ROP_OP_TestBranch_Generic
+
+#include "internal.h"
+
+/* Translation */
+
+/* Compact L1-friendly stack-effect table initialized once from
+ * _PyOpcode_num_popped / _PyOpcode_num_pushed to avoid two external
+ * switch-table calls per bytecode op in mark_blocks() and _PyRegTr_Stack(). */
+enum {
+    SE_SLOW = 0,
+    SE_FIXED = 1,
+    SE_BIT0 = 2,
+    SE_OPARG = 3,
+    SE_OPARG2 = 4,
+};
+
+typedef struct {
+    uint8_t pop_form;
+    int8_t pop_base;
+    uint8_t push_form;
+    int8_t push_base;
+} tr_stack_effect;
+
+static tr_stack_effect tr_se_table[256];
+static _PyOnceFlag tr_se_once = {0};
+
+static void
+classify_stack_effect(int (*fn)(int, int), int op,
+                      uint8_t *form, int8_t *base)
+{
+    int v0 = fn(op, 0);
+    int v1 = fn(op, 1);
+    int v2 = fn(op, 2);
+    int v256 = fn(op, 256);
+    if (v0 < 0 || v0 > 127) {
+        *form = SE_SLOW;
+        *base = 0;
+        return;
+    }
+    if (v1 == v0 && v2 == v0 && v256 == v0) {
+        *form = SE_FIXED;
+        *base = (int8_t)v0;
+    }
+    else if (v1 == v0 + 1 && v2 == v0 && v256 == v0) {
+        *form = SE_BIT0;
+        *base = (int8_t)v0;
+    }
+    else if (v1 == v0 + 1 && v2 == v0 + 2 && v256 == v0 + 256) {
+        *form = SE_OPARG;
+        *base = (int8_t)v0;
+    }
+    else if (v1 == v0 + 2 && v2 == v0 + 4 && v256 == v0 + 512) {
+        *form = SE_OPARG2;
+        *base = (int8_t)v0;
+    }
+    else {
+        *form = SE_SLOW;
+        *base = 0;
+    }
+}
+
+static int
+init_tr_se_table(void *Py_UNUSED(arg))
+{
+    for (int op = 0; op < 256; op++) {
+        classify_stack_effect(_PyOpcode_num_popped, op,
+                              &tr_se_table[op].pop_form,
+                              &tr_se_table[op].pop_base);
+        classify_stack_effect(_PyOpcode_num_pushed, op,
+                              &tr_se_table[op].push_form,
+                              &tr_se_table[op].push_base);
+    }
+    return 0;
+}
+
+static inline int
+eval_stack_effect(uint8_t form, int8_t base, int oparg,
+                  int (*fallback)(int, int), int opcode)
+{
+    int res;
+    switch (form) {
+        case SE_FIXED:
+            res = base;
+            break;
+        case SE_BIT0:
+            res = base + (oparg & 1);
+            break;
+        case SE_OPARG:
+            res = base + oparg;
+            break;
+        case SE_OPARG2:
+            res = base + 2 * oparg;
+            break;
+        default:
+            return fallback(opcode, oparg);
+    }
+    assert(res == fallback(opcode, oparg));
+    return res;
+}
+
+static inline int
+tr_num_popped(int opcode, int oparg)
+{
+    if ((unsigned)opcode < 256) {
+        tr_stack_effect se = tr_se_table[opcode];
+        return eval_stack_effect(se.pop_form, se.pop_base, oparg,
+                                 _PyOpcode_num_popped, opcode);
+    }
+    return _PyOpcode_num_popped(opcode, oparg);
+}
+
+static inline int
+tr_num_pushed(int opcode, int oparg)
+{
+    if ((unsigned)opcode < 256) {
+        tr_stack_effect se = tr_se_table[opcode];
+        return eval_stack_effect(se.push_form, se.push_base, oparg,
+                                 _PyOpcode_num_pushed, opcode);
+    }
+    return _PyOpcode_num_pushed(opcode, oparg);
+}
+
+static inline void
+tr_note_canon(_PyRegTr *t, int k)
+{
+    if (k + 1 > t->maxpos) {
+        t->maxpos = k + 1;
+    }
+}
+
+/* The depth that the block needs at its start not to underflow, or -1 with
+ * an exception set. */
+static int
+unreached_depth(const _PyRegCfg *cfg, const _PyRegBlock *blk)
+{
+    int d = 0, low = 0;
+    for (int i = blk->start; i < blk->end; i++) {
+        const _PyRegOp *op = &cfg->ops[i];
+        int popped = _PyOpcode_num_popped(op->opcode, op->oparg);
+        int pushed = _PyOpcode_num_pushed(op->opcode, op->oparg);
+        if (popped < 0 || pushed < 0) {
+            PyErr_SetString(PyExc_SystemError, "invalid opcode");
+            return -1;
+        }
+        low = Py_MIN(low, d - popped);
+        d += pushed - popped;
+    }
+    return -low;
+}
+
+/* Fill in the flags of the blocks and their depths at entry. */
+static int
+mark_blocks(_PyRegCfg *cfg)
+{
+    (void)_PyOnceFlag_CallOnce(&tr_se_once, init_tr_se_table, NULL);
+    int n = cfg->nblocks;
+    for (int b = 0; b < n; b++) {
+        _PyRegBlock *blk = &cfg->blocks[b];
+        blk->falls_through = 1;
+        if (blk->end > blk->start) {
+            int last = cfg->ops[blk->end - 1].opcode;
+            blk->falls_through = !_PyRegOp_EndsFlow(last);
+        }
+        if (b == n - 1) {
+            blk->falls_through = 0;
+        }
+        for (int i = blk->start; i < blk->end; i++) {
+            _PyRegOp *op = &cfg->ops[i];
+            if (op->target >= 0) {
+                cfg->blocks[op->target].is_target = 1;
+            }
+        }
+    }
+    for (int b = 1; b < n; b++) {
+        _PyRegBlock *blk = &cfg->blocks[b];
+        blk->continued = !blk->is_target && !blk->is_handler
+                         && cfg->blocks[b - 1].falls_through;
+    }
+
+    // Depths, from the entry and from the handlers that ops name
+    int depth_buf[128];
+    int todo_buf[128];
+    int heap_tmp = (n > 128);
+    int *depth = heap_tmp ? PyMem_Malloc(Py_MAX(n, 1) * sizeof(int)) : depth_buf;
+    int *todo = heap_tmp ? PyMem_Malloc(Py_MAX(n, 1) * sizeof(int)) : todo_buf;
+    if (depth == NULL || todo == NULL) {
+        if (heap_tmp) {
+            PyMem_Free(depth);
+            PyMem_Free(todo);
+        }
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    for (int b = 0; b < n; b++) {
+        depth[b] = -1;
+    }
+    int ntodo = 0;
+    // A push that disagrees with a depth already found is an error in code
+    // that runs; code that never runs keeps the depth it found first
+    int dead = 0;
+#define PUSH(B, D) \
+    do { \
+        int b_ = (B), d_ = (D); \
+        if (depth[b_] < 0) { \
+            depth[b_] = d_; \
+            todo[ntodo++] = b_; \
+        } \
+        else if (depth[b_] != d_ && !dead) { \
+            PyErr_Format(PyExc_SystemError, \
+                         "inconsistent stack depth at block %d", b_); \
+            goto error; \
+        } \
+    } while (0)
+    if (n > 0) {
+        PUSH(0, 0);
+    }
+    int scan = 0;
+    for (;;) {
+        while (ntodo > 0) {
+            int b = todo[--ntodo];
+            _PyRegBlock *blk = &cfg->blocks[b];
+            int d = depth[b];
+            const _PyRegOp *op = &cfg->ops[blk->start];
+            const _PyRegOp *op_end = &cfg->ops[blk->end];
+            for (; op < op_end; op++) {
+                int opcode = op->opcode;
+                int oparg = op->oparg;
+                int popped = tr_num_popped(opcode, oparg);
+                int pushed = tr_num_pushed(opcode, oparg);
+                if (popped < 0 || pushed < 0 || d < popped) {
+                    if (dead) {
+                        break;
+                    }
+                    PyErr_Format(PyExc_SystemError,
+                                 "stack underflow at line %d", op->loc.lineno);
+                    goto error;
+                }
+                if (op->except >= 0) {
+                    PUSH(op->except, cfg->blocks[op->except].startdepth);
+                }
+                d += pushed - popped;
+                if (_PyRegCfg_OpJumps(op)) {
+                    PUSH(op->target, d);
+                }
+            }
+            if (blk->falls_through) {
+                PUSH(b + 1, d);
+            }
+        }
+        if (!dead) {
+            for (int b = 0; b < n; b++) {
+                cfg->blocks[b].reachable = depth[b] >= 0;
+            }
+            dead = 1;
+        }
+        // Code that never runs still has stack depths that agree along its
+        // own edges, which the loops in it need.  Start from each block that
+        // no other block enters, with the depth its handler entry or the
+        // flowgraph gives, or the depth it needs not to underflow.
+        int seed = -1;
+        while (scan < n) {
+            _PyRegBlock *blk = &cfg->blocks[scan];
+            if (depth[scan] < 0 &&
+                (blk->is_handler ||
+                 (!blk->is_target && !(scan > 0 && cfg->blocks[scan - 1].falls_through))))
+            {
+                seed = blk->is_handler ? blk->startdepth
+                       : blk->word >= 0 ? blk->word
+                       : unreached_depth(cfg, blk);
+                if (seed < 0) {
+                    goto error;
+                }
+                break;
+            }
+            scan++;
+        }
+        if (scan >= n) {
+            break;
+        }
+        PUSH(scan, seed);
+    }
+#undef PUSH
+    for (int b = 0; b < n; b++) {
+        _PyRegBlock *blk = &cfg->blocks[b];
+        int hint = blk->word;
+        blk->word = 0;
+        if (depth[b] >= 0) {
+            blk->startdepth = depth[b];
+            if (!blk->reachable) {
+                blk->continued = 0;
+            }
+            continue;
+        }
+        // No path reaches the block, so it never runs.  It gets the depth
+        // the flowgraph found, or the depth it needs not to underflow.
+        blk->continued = 0;
+        if (blk->is_handler) {
+            continue;
+        }
+        if (hint >= 0) {
+            blk->startdepth = hint;
+            continue;
+        }
+        blk->startdepth = unreached_depth(cfg, blk);
+        if (blk->startdepth < 0) {
+            goto error;
+        }
+    }
+    // A continued block is entered with its predecessor's names, so both
+    // must be reachable or neither
+    for (int b = 1; b < n; b++) {
+        _PyRegBlock *blk = &cfg->blocks[b];
+        if (blk->continued && !cfg->blocks[b - 1].reachable) {
+            blk->continued = 0;
+        }
+    }
+    if (heap_tmp) {
+        PyMem_Free(depth);
+        PyMem_Free(todo);
+    }
+    return SUCCESS;
+error:
+    if (heap_tmp) {
+        PyMem_Free(depth);
+        PyMem_Free(todo);
+    }
+    return ERROR;
+}
+
+/* Give each instruction at NEXT_LOCATION the location of the next. */
+static void
+resolve_next_locations(_PyRegCfg *cfg)
+{
+    for (int i = cfg->nops - 1; i >= 0; i--) {
+        _PyRegOp *op = &cfg->ops[i];
+        if (op->loc.lineno == NEXT_LOCATION.lineno) {
+            if (IS_TERMINATOR_OPCODE(op->opcode)) {
+                op->loc = NO_LOCATION;
+            }
+            else {
+                assert(i < cfg->nops - 1);
+                op->loc = op[1].loc;
+            }
+        }
+    }
+}
+
+/* The translator.
+ *
+ * Stack ops are transport: their meaning lives in the rules below, which
+ * turn each one into register ops at first call.  The translator keeps,
+ * only while it runs, the stack of value identities: the virtual register
+ * at each stack position.  A rule pops and pushes identities and emits the
+ * register ops that name them.  rules[] is indexed by opcode; an opcode
+ * without a rule is one the translator never receives, which is an error.
+ * A rule emits its register ops with _PyRegTr_Stack() and then names the
+ * arm.
+ *
+ * At a block that is not continued, position k holds the block parameter
+ * CANON(k), whose home is slot nlocalsplus + k (a bridge constraint until
+ * every consumer reads named operands): every edge into the block, and
+ * every op whose handler finds position k, gives CANON(k) the identity at
+ * position k.  It does so by renaming the identity, where the parameter is
+ * free from the identity's definition on; after SWAP has permuted
+ * identities it may not be.  A normal edge then runs a parallel move (an
+ * op with _PyReg_MOVES) and an exceptional edge carries an ingress recipe:
+ * the identities at the handler's positions, which the unwinder moves to
+ * the parameters' homes.  There is one translation; allocation places the
+ * homes and stages the values that an op needs elsewhere. */
+
+#define TR_STACK_CAP 64
+#define TR_FRESH_CAP 128
+#define TR_POS_CAP 64
+
+typedef struct {
+    int stack[TR_STACK_CAP];
+    int def[TR_FRESH_CAP];
+    int natural[TR_FRESH_CAP];
+    char maybe[TR_FRESH_CAP];
+    int rec[TR_STACK_CAP];
+    int mv[TR_STACK_CAP];
+    char held[TR_POS_CAP];
+    int free_since[TR_POS_CAP];
+    char maybe_pos[TR_POS_CAP];
+} RegTrStackBuf;
+
+static int
+tr_grow_slow(void **array, int *alloc, int needed, size_t item,
+             const void *sbuf)
+{
+    int n = Py_MAX(32, *alloc);
+    while (n < needed) {
+        if (n > INT_MAX / 2) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        n *= 2;
+    }
+    if (*array == sbuf) {
+        void *p = PyMem_Malloc((size_t)n * item);
+        if (p == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        if (*alloc > 0) {
+            memcpy(p, sbuf, (size_t)(*alloc) * item);
+        }
+        *array = p;
+        *alloc = n;
+        return SUCCESS;
+    }
+    void *p = PyMem_Realloc(*array, (size_t)n * item);
+    if (p == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    *array = p;
+    *alloc = n;
+    return SUCCESS;
+}
+
+static inline int
+tr_grow(void **array, int *alloc, int needed, size_t item, const void *sbuf)
+{
+    if (needed <= *alloc) {
+        return SUCCESS;
+    }
+    return tr_grow_slow(array, alloc, needed, item, sbuf);
+}
+
+static int
+tr_ensure_pos_slow(_PyRegTr *t)
+{
+    assert(t->apos < IR_MAX_SLOTS);
+    char *held = PyMem_Calloc(IR_MAX_SLOTS, 1);
+    int *free_since = PyMem_Malloc(IR_MAX_SLOTS * sizeof(int));
+    char *maybe_pos = PyMem_Calloc(IR_MAX_SLOTS, 1);
+    if (held == NULL || free_since == NULL || maybe_pos == NULL) {
+        PyMem_Free(held);
+        PyMem_Free(free_since);
+        PyMem_Free(maybe_pos);
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    memset(free_since, -1, IR_MAX_SLOTS * sizeof(int));
+    memcpy(held, t->held, (size_t)t->apos);
+    memcpy(free_since, t->free_since, (size_t)t->apos * sizeof(int));
+    memcpy(maybe_pos, t->maybe_pos, (size_t)t->apos);
+    t->held = held;
+    t->free_since = free_since;
+    t->maybe_pos = maybe_pos;
+    t->apos = IR_MAX_SLOTS;
+    return SUCCESS;
+}
+
+static inline int
+tr_ensure_pos(_PyRegTr *t, int needed)
+{
+    if (needed <= t->apos) {
+        return SUCCESS;
+    }
+    return tr_ensure_pos_slow(t);
+}
+
+int
+_PyRegTr_Fresh(_PyRegTr *t, int *v)
+{
+    _PyRegCfg *cfg = t->cfg;
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
+    int k = cfg->nvregs - _PyReg_FRESH0(cfg);
+    RETURN_IF_ERROR(tr_grow((void **)&t->def, &t->adef, k + 1, sizeof(int),
+                            sbuf->def));
+    RETURN_IF_ERROR(tr_grow((void **)&t->natural, &t->anatural, k + 1,
+                            sizeof(int), sbuf->natural));
+    RETURN_IF_ERROR(tr_grow((void **)&t->maybe, &t->amaybe, k + 1, 1,
+                            sbuf->maybe));
+    t->def[k] = t->nops;
+    t->natural[k] = -1;
+    t->maybe[k] = 0;
+    *v = cfg->nvregs++;
+    return SUCCESS;
+}
+
+int
+_PyRegTr_Pop(_PyRegTr *t, int n, int *ids)
+{
+    if (n > t->sp) {
+        PyErr_SetString(PyExc_SystemError, "translator stack underflow");
+        return ERROR;
+    }
+    t->sp -= n;
+    for (int k = 0; ids != NULL && k < n; k++) {
+        ids[k] = t->stack[t->sp + k];
+    }
+    return SUCCESS;
+}
+
+int
+_PyRegTr_Push(_PyRegTr *t, int id)
+{
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
+    RETURN_IF_ERROR(tr_grow((void **)&t->stack, &t->astack, t->sp + 2,
+                            sizeof(int), sbuf->stack));
+    if (t->sp + 1 > t->apos && t->sp < IR_MAX_SLOTS) {
+        RETURN_IF_ERROR(tr_ensure_pos(t, t->sp + 1));
+    }
+    _PyRegCfg *cfg = t->cfg;
+    if (id >= _PyReg_FRESH0(cfg)) {
+        int *natural = &t->natural[id - _PyReg_FRESH0(cfg)];
+        if (*natural < 0) {
+            *natural = t->sp;
+        }
+    }
+    t->stack[t->sp++] = id;
+    t->touched = Py_MAX(t->touched, t->sp);
+    return SUCCESS;
+}
+
+/* The stack position where identity v was defined: where the allocator
+ * puts it, unless a parameter's home or a bump moves it */
+static int
+natural_pos(const _PyRegTr *t, int v)
+{
+    const _PyRegCfg *cfg = t->cfg;
+    if (v < cfg->nlocalsplus) {
+        return -1;
+    }
+    if (v < _PyReg_FRESH0(cfg)) {
+        return v - cfg->nlocalsplus;
+    }
+    return t->natural[v - _PyReg_FRESH0(cfg)];
+}
+
+/* Whether the op that defines v can put it in the home of the parameter of
+ * position k: at its own position always; elsewhere only an op whose one
+ * new output the allocator places freely (a register-style op, a call, or
+ * a window without inputs, whose base follows its output). */
+static int
+placeable(const _PyRegTr *t, int v, int k)
+{
+    const _PyRegCfg *cfg = t->cfg;
+    int f = v - _PyReg_FRESH0(cfg);
+    if (t->natural[f] == k) {
+        return 1;
+    }
+    const _PyRegOp *op = &t->ops[t->def[f]];
+    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+    if (fmt->flags & _PyStack_WINDOW) {
+        return op->nread == 0 && op->nout == 1;
+    }
+    return op->nout - _PyRegOp_Through(op, fmt) == 1;
+}
+
+/* Whether op i reads the parameter of position k at that position, so
+ * that its output there may take the parameter's home: a handler may write
+ * an output over the input at its own stack position only. */
+static int
+own_input(const _PyRegTr *t, int i, int k)
+{
+    const _PyRegCfg *cfg = t->cfg;
+    const _PyRegOp *op = &t->ops[i];
+    const int *in = _PyReg_IN(cfg, op);
+    for (int q = 0; q < op->nread; q++) {
+        if (in[q] == _PyReg_CANON(cfg, k)) {
+            return op->depth - op->nread + q == k;
+        }
+    }
+    return 0;
+}
+
+/* Track which parameters op holds and takes. */
+void
+_PyRegTr_NoteOp(_PyRegTr *t, const _PyRegOp *op)
+{
+    _PyRegCfg *cfg = t->cfg;
+    const int *in = _PyReg_IN(cfg, op);
+    const int *out = _PyReg_OUT(cfg, op);
+    int index = (int)(op - t->ops);
+    for (int k = op->nread - op->npop; k < op->nread + op->nimplicit; k++) {
+        int v = in[k];
+        if (!_PyReg_IS_CANON(cfg, v)) {
+            continue;
+        }
+        int passed = 0;
+        for (int j = 0; j < op->nout; j++) {
+            passed |= out[j] == v;
+        }
+        if (!passed) {
+            assert(v - cfg->nlocalsplus < t->apos);
+            t->held[v - cfg->nlocalsplus] = 0;
+            t->free_since[v - cfg->nlocalsplus] = index;
+        }
+    }
+    for (int j = 0; j < op->nout; j++) {
+        if (_PyReg_IS_CANON(cfg, out[j])) {
+            assert(out[j] - cfg->nlocalsplus < t->apos);
+            t->held[out[j] - cfg->nlocalsplus] = 1;
+        }
+    }
+}
+
+/* Whether the identity at stack position k is its block parameter, or can
+ * be renamed to it: a fresh identity whose definition can put it in the
+ * parameter's home, which no other value holds from there on.  Under last
+ * in, first out that always holds. */
+static int
+rename_param(_PyRegTr *t, int k)
+{
+    _PyRegCfg *cfg = t->cfg;
+    int v = t->stack[k];
+    int canon = _PyReg_CANON(cfg, k);
+    if (v == canon) {
+        return 1;
+    }
+    if (v < _PyReg_FRESH0(cfg) || k >= IR_MAX_SLOTS) {
+        return 0;
+    }
+    int from_op = t->def[v - _PyReg_FRESH0(cfg)];
+    if (t->held[k] || t->free_since[k] > from_op ||
+        from_op < t->region_op || !placeable(t, v, k) ||
+        (t->free_since[k] == from_op && !own_input(t, from_op, k)))
+    {
+        return 0;
+    }
+    _PyRegCfg_RenameOps(cfg, t->ops, Py_MAX(from_op, t->region_op), t->nops,
+               v, canon);
+    tr_note_canon(t, k);
+    t->stack[k] = canon;
+    t->held[k] = 1;
+    return 1;
+}
+
+static int
+stack_error(int v, int k)
+{
+    PyErr_Format(PyExc_SystemError, "register %d at stack position %d", v, k);
+    return ERROR;
+}
+
+/* The recipe of an exceptional edge to a handler of the given base: each
+ * position below it whose identity is not its parameter */
+static int
+handler_recipe(_PyRegTr *t, int base)
+{
+    _PyRegCfg *cfg = t->cfg;
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
+    int n = Py_MIN(base, t->sp);
+    t->nrec = 0;
+    RETURN_IF_ERROR(tr_grow((void **)&t->rec, &t->arec, Py_MAX(2 * n, 1),
+                            sizeof(int), sbuf->rec));
+    for (int k = 0; k < n; k++) {
+        int v = t->stack[k];
+        if (v == _PyReg_CANON(cfg, k)) {
+            continue;
+        }
+        if (v < cfg->nlocalsplus || k >= IR_MAX_SLOTS) {
+            return stack_error(v, k);
+        }
+        t->rec[2 * t->nrec] = v;
+        t->rec[2 * t->nrec + 1] = k;
+        tr_note_canon(t, k);
+        t->nrec++;
+    }
+    return SUCCESS;
+}
+
+static int new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
+                  _PyRegOp **result);
+
+/* An edge's target finds the parameters below depth: rename where that is
+ * legal, and move the other identities to their parameters in parallel,
+ * in an op before the edge.  The move's recipe is the stack before it:
+ * resolution gives each of its words the recipe of the state there. */
+static int
+bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src)
+{
+    _PyRegCfg *cfg = t->cfg;
+    const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
+    // Code that never runs may name a handler deeper than its stack
+    int n = Py_MIN(depth, t->sp);
+    RETURN_IF_ERROR(tr_grow((void **)&t->mv, &t->amv, Py_MAX(2 * n, 1),
+                            sizeof(int), sbuf->mv));
+    t->nmv = 0;
+    for (int k = 0; k < n; k++) {
+        if (!rename_param(t, k)) {
+            if (k >= IR_MAX_SLOTS) {
+                return stack_error(t->stack[k], k);
+            }
+            t->mv[2 * t->nmv] = t->stack[k];
+            t->mv[2 * t->nmv + 1] = k;
+            t->nmv++;
+        }
+    }
+    int nmv = t->nmv;
+    if (nmv == 0) {
+        return SUCCESS;
+    }
+    // A raise before the move finds the stack as it was
+    t->nrec = 0;
+    if (src->except >= 0) {
+        RETURN_IF_ERROR(handler_recipe(t, _PyRegCfg_HandlerBase(cfg, src->except)));
+    }
+    int nrec = t->nrec;
+    for (int q = 0; q < nmv; q++) {
+        int pos = t->mv[2 * q + 1];
+        tr_note_canon(t, pos);
+        t->stack[pos] = _PyReg_CANON(cfg, pos);
+    }
+    _PyRegOp *op;
+    RETURN_IF_ERROR(new_op(t, src, nmv + nrec, nmv, &op));
+    if (nrec) {
+        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe));
+    }
+    op->opcode = SWAP;
+    op->oparg = 0;
+    op->flags = _PyReg_MOVES;
+    op->target = -1;
+    op->dst = -1;
+    op->reader = -1;
+    op->completion = 0;
+    op->kwnames = 0;
+    // Its sources are implicit: no word reads them
+    op->nread = op->npop = 0;
+    op->nimplicit = (int16_t)nmv;
+    int *in = _PyReg_IN(cfg, op);
+    int *out = _PyReg_OUT(cfg, op);
+    for (int q = 0; q < nmv; q++) {
+        in[q] = t->mv[2 * q];
+        out[q] = _PyReg_CANON(cfg, t->mv[2 * q + 1]);
+    }
+    _PyRegTr_NoteOp(t, op);
+    for (int q = 0; q < nrec; q++) {
+        in[nmv + q] = t->rec[2 * q];
+        cfg->operands[op->recipe + q] = t->rec[2 * q + 1];
+    }
+    op->nimplicit = (int16_t)(nmv + nrec);
+    op->nrecipe = (int16_t)nrec;
+    return SUCCESS;
+}
+
+/* Append an op that stands for the stack op src: a copy of src, with uses
+ * and defs to be filled in by the caller. */
+static int
+new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
+       _PyRegOp **result)
+{
+    _PyRegCfg *cfg = t->cfg;
+    int in, out;
+    int total = nuses + ndefs;
+    if (cfg->noperands + total <= cfg->aoperands) {
+        in = cfg->noperands;
+        out = in + nuses;
+        cfg->noperands = out + ndefs;
+    }
+    else {
+        RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, nuses, &in));
+        RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, ndefs, &out));
+    }
+    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->ops, &t->aops, t->nops + 1,
+                         sizeof(_PyRegOp)));
+    _PyRegOp *op = &t->ops[t->nops++];
+    *op = *src;
+    op->in = in;
+    op->out = out;
+    op->nread = (int16_t)nuses;
+    op->npop = (int16_t)nuses;
+    op->nimplicit = 0;
+    op->nout = (int16_t)ndefs;
+    op->nrecipe = 0;
+    op->recipe = 0;
+    op->depth = t->sp;
+    *result = op;
+    return SUCCESS;
+}
+
+#ifndef NDEBUG
+/* Whether identity v is at a stack position in [lo, hi) */
+static inline int
+on_stack(const _PyRegTr *t, int lo, int hi, int v)
+{
+    for (int k = lo; k < hi; k++) {
+        if (t->stack[k] == v) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static inline void
+regtr_assert_uses_live(const _PyRegTr *t, const int *uses, int nuses)
+{
+    for (int k = 0; k < nuses; k++) {
+        assert(!on_stack(t, t->sp, Py_MIN(t->src_sp, t->astack), uses[k]) ||
+               on_stack(t, 0, t->sp, uses[k]));
+    }
+}
+
+typedef struct {
+    int operands[2];
+    int n;
+} regtr_edge_operands;
+
+static inline regtr_edge_operands
+regtr_edge_operands_save(const _PyRegTr *t, int below)
+{
+    regtr_edge_operands snap;
+    snap.n = t->sp - below;
+    assert(snap.n <= 2);
+    for (int j = 0; j < snap.n; j++) {
+        snap.operands[j] = t->stack[below + j];
+    }
+    return snap;
+}
+
+static inline void
+regtr_edge_operands_assert(const _PyRegTr *t, int below,
+                           const regtr_edge_operands *snap)
+{
+    for (int j = 0; j < snap->n; j++) {
+        assert(t->stack[below + j] == snap->operands[j]);
+    }
+}
+#else
+static inline void
+regtr_assert_uses_live(const _PyRegTr *Py_UNUSED(t),
+                       const int *Py_UNUSED(uses), int Py_UNUSED(nuses))
+{
+}
+
+typedef struct {
+    int _unused;
+} regtr_edge_operands;
+
+static inline regtr_edge_operands
+regtr_edge_operands_save(const _PyRegTr *Py_UNUSED(t), int Py_UNUSED(below))
+{
+    return (regtr_edge_operands){0};
+}
+
+static inline void
+regtr_edge_operands_assert(const _PyRegTr *Py_UNUSED(t), int Py_UNUSED(below),
+                           const regtr_edge_operands *Py_UNUSED(snap))
+{
+}
+#endif
+
+/* An op that reads uses and defines defs.  A rule emits an op before it
+ * pops the op's stack inputs: the op's depth is the stack's with them, and
+ * its handler's recipe is taken from that stack, so a raise finds every
+ * position below the handler's depth where the stack op left it.  An input
+ * that an earlier op of the same stack op already popped is an error,
+ * unless the identity is still on the stack below. */
+int
+_PyRegTr_Emit(_PyRegTr *t, const _PyRegOp *src, int opcode,
+              const int *uses, int nuses, const int *defs, int ndefs,
+              _PyRegOp **result)
+{
+    return _PyRegTr_EmitTaking(t, src, opcode, uses, nuses, nuses, defs, ndefs,
+                               result);
+}
+
+/* Emit, for an op that takes only the last ntaken of its nuses inputs and
+ * leaves the others where they are.  The parameters that it holds and takes
+ * (_PyRegTr_NoteOp) follow the taken inputs: an op that only reads a parameter
+ * keeps it held, so that no later rename gives its home to another
+ * identity. */
+int
+_PyRegTr_EmitTaking(_PyRegTr *t, const _PyRegOp *src, int opcode,
+                    const int *uses, int nuses, int ntaken, const int *defs,
+                    int ndefs, _PyRegOp **result)
+{
+    _PyRegCfg *cfg = t->cfg;
+    regtr_assert_uses_live(t, uses, nuses);
+    // An op that may raise carries its handler's recipe
+    t->nrec = 0;
+    if (src->except >= 0) {
+        RETURN_IF_ERROR(handler_recipe(t, _PyRegCfg_HandlerBase(cfg, src->except)));
+    }
+    int nrec = t->nrec;
+    _PyRegOp *op;
+    RETURN_IF_ERROR(new_op(t, src, nuses + nrec, ndefs, &op));
+    if (nrec) {
+        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe));
+    }
+    op->opcode = opcode;
+    op->nread = (int16_t)nuses;
+    op->npop = (int16_t)ntaken;
+    int *in = _PyReg_IN(cfg, op);
+    if (nuses > 0) {
+        memcpy(in, uses, nuses * sizeof(int));
+    }
+    if (ndefs > 0) {
+        memcpy(_PyReg_OUT(cfg, op), defs, ndefs * sizeof(int));
+    }
+    _PyRegTr_NoteOp(t, op);
+    for (int q = 0; q < nrec; q++) {
+        in[nuses + q] = t->rec[2 * q];
+        cfg->operands[op->recipe + q] = t->rec[2 * q + 1];
+    }
+    op->nimplicit = (int16_t)nrec;
+    op->nrecipe = (int16_t)nrec;
+    if (result != NULL) {
+        *result = op;
+    }
+    return SUCCESS;
+}
+
+/* How many times op names register v, as an input of any kind or an output */
+static int
+names_of(const _PyRegCfg *cfg, const _PyRegOp *op, int v)
+{
+    const int *in = _PyReg_IN(cfg, op);
+    const int *out = _PyReg_OUT(cfg, op);
+    int n = 0;
+    for (int k = 0; k < op->nread + op->nimplicit; k++) {
+        n += in[k] == v;
+    }
+    for (int j = 0; j < op->nout; j++) {
+        n += out[j] == v;
+    }
+    return n;
+}
+
+/* The raise being translated leaves the value at stack position k to the
+ * unwinder.  If that value is the source of a provisional Move.Copy whose
+ * copy an op T has already taken, one owner covers both uses: T takes the
+ * original instead, and the unwinder finds nothing to release.  This is
+ * the cleanup of an except or with body, COPY 3; POP_EXCEPT; RERAISE 1,
+ * where POP_EXCEPT spends the copy of the previous exception and RERAISE
+ * leaves the original behind.  It holds when
+ *
+ *   - no op between the Move.Copy and the raise jumps or binds an edge,
+ *     and the copy is not a parameter, so no other block sees either;
+ *   - T names the copy once, among the inputs it takes, and does not name
+ *     the original; no other op names the copy;
+ *   - no op after T names the original: T is its last use;
+ *   - the raise's handler, if any, does not find position k: k is at or
+ *     above the handler's depth, so the unwinder clears its home, which T
+ *     left empty.
+ *
+ * Then the copy becomes the original in T, the Move.Copy becomes a
+ * source-only op, and the raise does not list the original as a value it
+ * leaves.  Returns 1 if it merged, 0 if not. */
+static int
+collapse_unwound(_PyRegTr *t, const _PyRegOp *instr, int k)
+{
+    _PyRegCfg *cfg = t->cfg;
+    int x = t->stack[k];
+    if (instr->except >= 0 && k < _PyRegCfg_HandlerBase(cfg, instr->except)) {
+        return 0;
+    }
+    for (int q = 0; q < t->ncopies; q++) {
+        int c = t->copies[q];
+        _PyRegOp *copy = &t->ops[c];
+        if (copy->opcode != ROP_OP_Move_Copy || copy->nread != 1 ||
+            copy->nout != 1 || _PyReg_IN(cfg, copy)[0] != x)
+        {
+            continue;
+        }
+        int y = _PyReg_OUT(cfg, copy)[0];
+        if (y < _PyReg_FRESH0(cfg)) {
+            return 0;
+        }
+        int taker = -1;
+        for (int i = c + 1; i < t->nops; i++) {
+            const _PyRegOp *op = &t->ops[i];
+            if (op->opcode == _PyReg_DEAD) {
+                continue;
+            }
+            if (op->target >= 0 || (op->flags & (_PyReg_MOVES | _PyReg_JUMP_OUTPUT))) {
+                return 0;
+            }
+            int ny = names_of(cfg, op, y), nx = names_of(cfg, op, x);
+            if (ny == 0) {
+                if (nx != 0 && taker >= 0) {
+                    return 0;
+                }
+                continue;
+            }
+            if (taker >= 0 || ny != 1 || nx != 0) {
+                return 0;
+            }
+            const int *in = _PyReg_IN(cfg, op);
+            int taken = 0;
+            for (int j = op->nread - op->npop; j < op->nread; j++) {
+                taken |= in[j] == y;
+            }
+            if (!taken) {
+                return 0;
+            }
+            taker = i;
+        }
+        if (taker < 0) {
+            return 0;
+        }
+        _PyRegOp *T = &t->ops[taker];
+        int *in = _PyReg_IN(cfg, T);
+        for (int j = 0; j < T->nread; j++) {
+            if (in[j] == y) {
+                in[j] = x;
+            }
+        }
+        // The Move.Copy stays for its offset, as an op with no word: its
+        // recipe follows its one use
+        copy->opcode = NOP;
+        copy->in++;
+        copy->nread = copy->npop = 0;
+        copy->nout = 0;
+        t->copies[q] = t->copies[--t->ncopies];
+        return 1;
+    }
+    return 0;
+}
+
+/* A raise that ends its block (RAISE_VARARGS, RERAISE).  The op reads the
+ * identities at the stack positions pos[0..nuses) and takes the last ntaken
+ * of them; the stack op pops nstack positions.  The values it leaves on the
+ * stack are the unwinder's, and the op names them as implicit reads, so that
+ * allocation keeps their homes until then, less those whose one owner a
+ * copy already spent (collapse_unwound()).  The caller's positions name the
+ * stack as it is on entry. */
+int
+_PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
+                    const int *pos, int nuses, int ntaken, int nstack)
+{
+    _PyRegCfg *cfg = t->cfg;
+    int depth = t->sp;
+    // Every handler finds its parameters before the op can raise: renamed
+    // while the region keeps stack order, else by the edge's recipe
+    if (src->except >= 0 && !t->permuted) {
+        int hbase = Py_MIN(_PyRegCfg_HandlerBase(cfg, src->except), depth);
+        for (int k = 0; k < hbase; k++) {
+            (void)rename_param(t, k);
+        }
+    }
+    t->nrec = 0;
+    if (src->except >= 0) {
+        RETURN_IF_ERROR(handler_recipe(t, _PyRegCfg_HandlerBase(cfg, src->except)));
+    }
+    int nrec = t->nrec;
+    int left_buf[64];
+    int *left = depth <= 64 ? left_buf : PyMem_Malloc(depth * sizeof(int));
+    if (left == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    int nleft = 0;
+    for (int k = 0; k < depth; k++) {
+        int used = 0;
+        for (int q = 0; q < nuses; q++) {
+            used |= pos[q] == k;
+        }
+        if (used || (k < IR_MAX_SLOTS && collapse_unwound(t, src, k))) {
+            continue;
+        }
+        left[nleft++] = t->stack[k];
+    }
+    _PyRegOp *op;
+    int err = new_op(t, src, nuses + nleft + nrec, 0, &op);
+    if (err == SUCCESS && nrec) {
+        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe);
+    }
+    if (err == SUCCESS) {
+        op->opcode = cfg_op;
+        int *in = _PyReg_IN(cfg, op);
+        for (int q = 0; q < nuses; q++) {
+            in[q] = t->stack[pos[q]];
+        }
+        memcpy(in + nuses, left, nleft * sizeof(int));
+        op->nread = (int16_t)nuses;
+        op->npop = (int16_t)ntaken;
+        op->nimplicit = (int16_t)nleft;
+        _PyRegTr_NoteOp(t, op);
+        for (int q = 0; q < nrec; q++) {
+            in[nuses + nleft + q] = t->rec[2 * q];
+            cfg->operands[op->recipe + q] = t->rec[2 * q + 1];
+        }
+        op->nimplicit = (int16_t)(nleft + nrec);
+        op->nrecipe = (int16_t)nrec;
+        t->sp -= nstack;
+    }
+    if (left != left_buf) {
+        PyMem_Free(left);
+    }
+    return err;
+}
+
+/* Emit one register op for a stack op, shaped by the stack op's format.  It
+ * reads the top nread identities, the popped ones on top; a register-style
+ * op's outputs below its dst pass their inputs through, and a window's are
+ * its stack positions from its base.  The caller names the arm. */
+int
+_PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
+{
+    _PyRegCfg *cfg = t->cfg;
+    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(instr->opcode);
+    int window = (fmt->flags & _PyStack_WINDOW) != 0;
+    int popped = tr_num_popped(instr->opcode, instr->oparg);
+    int pushed = tr_num_pushed(instr->opcode, instr->oparg);
+    // Every handler finds its parameters before the op can raise: renamed
+    // while the region keeps stack order, else by the edge's recipe
+    if (instr->except >= 0 && !t->permuted) {
+        int hbase = Py_MIN(_PyRegCfg_HandlerBase(cfg, instr->except), t->sp);
+        for (int k = 0; k < hbase; k++) {
+            (void)rename_param(t, k);
+        }
+    }
+    int depth = t->sp;
+    assert(popped >= 0 && pushed >= 0 && popped <= depth);
+    int jumps = _PyRegCfg_OpJumps(instr);
+    if (jumps) {
+        // The target finds its parameters.  The window of FOR_ITER and
+        // SEND is the stack they leave there.
+        RETURN_IF_ERROR(bind_edge(t, window ? depth : depth - popped, instr));
+    }
+    t->nrec = 0;
+    if (instr->except >= 0) {
+        RETURN_IF_ERROR(handler_recipe(t, _PyRegCfg_HandlerBase(cfg, instr->except)));
+    }
+    int nrec = t->nrec;
+    int nread = window ? popped : Py_MAX(popped, fmt->ninputs);
+    if (nread > depth) {
+        PyErr_Format(PyExc_SystemError, "stack underflow at line %d",
+                     instr->loc.lineno);
+        return ERROR;
+    }
+    // Register style: the outputs below dst pass their inputs through
+    int through = 0;
+    if (!window) {
+        through = _PyIR_CALL_SHAPED(fmt->operands) ? 0
+                : fmt->dst == _PyStack_NO_DST ? pushed : popped + fmt->dst;
+        if (through < 0 || through > pushed) {
+            PyErr_Format(PyExc_SystemError, "bad format for opcode %d",
+                         instr->opcode);
+            return ERROR;
+        }
+    }
+    // The outputs first: a fresh one records the op about to be appended
+    int base = depth - popped;
+    int defs[4];
+    int *out = pushed <= 4 ? defs : PyMem_Malloc(pushed * sizeof(int));
+    if (out == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    if (jumps && base + pushed > t->apos) {
+        RETURN_IF_ERROR(tr_ensure_pos(t, Py_MIN(base + pushed, IR_MAX_SLOTS)));
+    }
+    int err = SUCCESS;
+    for (int j = 0; j < pushed && err == SUCCESS; j++) {
+        if (j < through) {
+            out[j] = t->stack[base + j];
+        }
+        else if (jumps) {
+            tr_note_canon(t, base + j);
+            out[j] = _PyReg_CANON(cfg, base + j);
+        }
+        else {
+            err = _PyRegTr_Fresh(t, &out[j]);
+        }
+    }
+    _PyRegOp *op;
+    if (err == SUCCESS) {
+        err = new_op(t, instr, nread + nrec, pushed, &op);
+    }
+    if (err == SUCCESS && nrec) {
+        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe);
+    }
+    if (err == SUCCESS) {
+        int *in = _PyReg_IN(cfg, op);
+        for (int k = 0; k < nread; k++) {
+            in[k] = t->stack[depth - nread + k];
+        }
+        // A window's outputs go from its base: where its first input is,
+        // unless allocation stages its inputs
+        int wbase = window && nread > 0 ? natural_pos(t, in[0]) : -1;
+        op->nread = (int16_t)nread;
+        op->npop = (int16_t)popped;
+        op->nimplicit = 0;
+        memcpy(_PyReg_OUT(cfg, op), out, pushed * sizeof(int));
+        _PyRegTr_NoteOp(t, op);
+        // The recipe's identities live until the op, which takes none
+        for (int q = 0; q < nrec; q++) {
+            in[nread + q] = t->rec[2 * q];
+            cfg->operands[op->recipe + q] = t->rec[2 * q + 1];
+        }
+        op->nimplicit = (int16_t)nrec;
+        op->nrecipe = (int16_t)nrec;
+        for (int j = 0; wbase >= 0 && j < pushed; j++) {
+            if (out[j] >= _PyReg_FRESH0(cfg)) {
+                t->natural[out[j] - _PyReg_FRESH0(cfg)] = wbase + j;
+            }
+        }
+        t->sp = base;
+        for (int j = 0; j < pushed && err == SUCCESS; j++) {
+            err = _PyRegTr_Push(t, out[j]);
+        }
+    }
+    if (out != defs) {
+        PyMem_Free(out);
+    }
+    return err;
+}
+
+/* An edge binds the parameters of the positions below depth: one that
+ * holds a binding that may be absent gives its parameter that type */
+static void
+mark_maybe(_PyRegTr *t, int depth)
+{
+    for (int k = 0; k < depth && k < t->sp && k < IR_MAX_SLOTS; k++) {
+        if (_PyRegTr_MaybeAbsent(t, t->stack[k])) {
+            t->maybe_pos[k] = 1;
+        }
+    }
+}
+
+static int
+translate_instr(_PyRegTr *t, const _PyRegOp *instr)
+{
+    _PyRegRule rule = instr->opcode > 255 ? NULL : _PyRegCfg_Rules[instr->opcode];
+    if (rule == NULL) {
+        rule = _PyRegCfg_RuleRefuse;
+    }
+    t->src_sp = t->sp;
+    // The edges of instr: its handler's, and its jump's
+    if (instr->except >= 0) {
+        mark_maybe(t, _PyRegCfg_HandlerBase(t->cfg, instr->except));
+    }
+    if (_PyRegCfg_OpJumps(instr)) {
+        mark_maybe(t, t->sp);
+    }
+    return rule(t, instr);
+}
+
+/* A test that the conditional branch after it consumes, on the same line
+ * and under the same handler: the pair that becomes one TestBranch.  The
+ * result is a bool the branch pops, so the test has no other reader; a
+ * COMPARE_OP whose result is not converted (bit 16) has a TO_BOOL between
+ * and is not adjacent. */
+static int
+feeds_branch(const _PyRegOp *cmp, const _PyRegOp *next)
+{
+    switch (cmp->opcode) {
+        case COMPARE_OP:
+            if (!(cmp->oparg & 16)) {
+                return 0;
+            }
+            break;
+        case IS_OP:
+        case CONTAINS_OP:
+            break;
+        default:
+            return 0;
+    }
+    return (next->opcode == POP_JUMP_IF_FALSE || next->opcode == POP_JUMP_IF_TRUE)
+           && next->loc.lineno == cmp->loc.lineno
+           && next->except == cmp->except && _PyRegCfg_OpJumps(next);
+}
+
+/* The branch's target finds the parameters below the test's operands,
+ * which the test leaves alone.  Their moves go before the test, so that
+ * the pair stays adjacent and becomes one word: the moves hold on both
+ * edges, as they did before the test.  The branch then finds its
+ * parameters bound and emits no move.
+ *
+ * The moves write parameter homes and rename identities below the operands,
+ * so the hoist stands only when the operands are disjoint from them: no
+ * operand is a parameter below, or the identity of a position below.  Else
+ * the moves stay with the branch, between the test and it, the two do not
+ * fuse, and *stood is 0.  (A TestBranch word could not take them after it:
+ * the jump edge has no block of its own to put them in.) */
+static int
+hoist_edge(_PyRegTr *t, const _PyRegOp *cmp, const _PyRegOp *branch,
+           int *stood)
+{
+    _PyRegCfg *cfg = t->cfg;
+    *stood = 0;
+    int below = Py_MIN(t->sp - _PyOpcode_num_popped(cmp->opcode, cmp->oparg),
+                       t->sp);
+    for (int j = below; j < t->sp; j++) {
+        int v = t->stack[j];
+        if (_PyReg_IS_CANON(cfg, v)
+            && v - cfg->nlocalsplus < below)
+        {
+            return SUCCESS;
+        }
+        for (int k = 0; k < below; k++) {
+            if (t->stack[k] == v) {
+                return SUCCESS;
+            }
+        }
+    }
+    regtr_edge_operands snap = regtr_edge_operands_save(t, below);
+    mark_maybe(t, below + 1);
+    RETURN_IF_ERROR(bind_edge(t, below, branch));
+    regtr_edge_operands_assert(t, below, &snap);
+    *stood = 1;
+    return SUCCESS;
+}
+
+/* A test and the conditional jump on its result as one register
+ * instruction: TestBranch (Python/register_ops/tests.rop).  The word has
+ * the test's origin, so a raise in the test and its line stay the test's,
+ * and the jump's target; its source range runs on over the jump, where
+ * instrumentation finds the offset that branch events report.  The test
+ * names its operands and nothing names the bool between.  The edge's
+ * moves were hoisted before the test (hoist_edge()). */
+static int
+translate_test_branch(_PyRegTr *t, const _PyRegOp *cmp, const _PyRegOp *jump)
+{
+    if (t->sp < 2) {
+        return _PyRegTr_StackUnderflow(cmp);
+    }
+    _PyRegCfg *cfg = t->cfg;
+    t->src_sp = t->sp;
+    if (cmp->except >= 0) {
+        mark_maybe(t, _PyRegCfg_HandlerBase(cfg, cmp->except));
+        if (!t->permuted) {
+            int hbase = Py_MIN(_PyRegCfg_HandlerBase(cfg, cmp->except), t->sp);
+            for (int k = 0; k < hbase; k++) {
+                (void)rename_param(t, k);
+            }
+        }
+    }
+    // The branch is taken when the test's answer is the sense; `is not` and
+    // `not in` invert the answer, which the sense absorbs
+    int sense = jump->opcode == POP_JUMP_IF_TRUE;
+    int cfg_op, test;
+    switch (cmp->opcode) {
+        case COMPARE_OP:
+            cfg_op = ROP_OP_TestBranch_Generic;
+            test = ROP_BRANCHTEST_TEST_LT + (cmp->oparg >> 5);
+            break;
+        case IS_OP:
+            cfg_op = ROP_OP_TestBranch_Identity;
+            test = ROP_BRANCHTEST_IDENTITY;
+            sense ^= cmp->oparg;
+            break;
+        default:
+            assert(cmp->opcode == CONTAINS_OP);
+            cfg_op = ROP_OP_TestBranch_Generic;
+            test = ROP_BRANCHTEST_CONTAINS;
+            sense ^= cmp->oparg;
+            break;
+    }
+    _PyRegOp *op;
+    RETURN_IF_ERROR(_PyRegTr_Emit(t, cmp, cfg_op, &t->stack[t->sp - 2], 2,
+                                  NULL, 0, &op));
+    op->target = jump->target;
+    op->oparg = ROP_PACK_TestBranch_test(test) | ROP_PACK_TestBranch_sense(sense);
+    return _PyRegTr_Pop(t, 2, NULL);
+}
+
+int
+_PyRegCfg_Translate(_PyRegCfg *cfg)
+{
+    RETURN_IF_ERROR(mark_blocks(cfg));
+    resolve_next_locations(cfg);
+    RegTrStackBuf sbuf;
+    memset(sbuf.held, 0, sizeof(sbuf.held));
+    memset(sbuf.free_since, -1, sizeof(sbuf.free_since));
+    memset(sbuf.maybe_pos, 0, sizeof(sbuf.maybe_pos));
+    _PyRegTr t = {
+        .cfg = cfg,
+        .stack = sbuf.stack,
+        .astack = TR_STACK_CAP,
+        .def = sbuf.def,
+        .natural = sbuf.natural,
+        .adef = TR_FRESH_CAP,
+        .anatural = TR_FRESH_CAP,
+        .held = sbuf.held,
+        .free_since = sbuf.free_since,
+        .apos = TR_POS_CAP,
+        .sbuf = &sbuf,
+        .rec = sbuf.rec,
+        .arec = TR_STACK_CAP,
+        .mv = sbuf.mv,
+        .amv = TR_STACK_CAP,
+        .maybe = sbuf.maybe,
+        .amaybe = TR_FRESH_CAP,
+        .maybe_pos = sbuf.maybe_pos,
+    };
+    int n = cfg->nblocks;
+    // The stack ops of each block: the translated ops replace them
+    int range_buf[128];
+    int *range = n <= 64 ? range_buf : PyMem_Malloc(2 * n * sizeof(int));
+    if (range == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    // Pre-size translated ops and operand pool to avoid repeated reallocs
+    int init_ops = Py_MAX(cfg->nops + (cfg->nops >> 3) + 4, 16);
+    if (_PyRegCfg_Grow((void **)&t.ops, &t.aops, init_ops,
+                       sizeof(_PyRegOp)) < 0)
+    {
+        if (range != range_buf) {
+            PyMem_Free(range);
+        }
+        return ERROR;
+    }
+    int init_opds = Py_MAX(cfg->nops * 3, 32);
+    if (cfg->aoperands < init_opds &&
+        _PyRegCfg_Grow((void **)&cfg->operands, &cfg->aoperands, init_opds,
+                       sizeof(int)) < 0)
+    {
+        PyMem_Free(t.ops);
+        if (range != range_buf) {
+            PyMem_Free(range);
+        }
+        return ERROR;
+    }
+    for (int b = 0; b < n; b++) {
+        range[2 * b] = cfg->blocks[b].start;
+        range[2 * b + 1] = cfg->blocks[b].end;
+    }
+    int err = SUCCESS;
+    for (int b = 0; b < n && err == SUCCESS; b++) {
+        _PyRegBlock *blk = &cfg->blocks[b];
+        int start = range[2 * b], end = range[2 * b + 1];
+        if (!blk->continued) {
+            t.region_op = t.nops;
+            t.permuted = 0;
+            t.ncopies = 0;
+            int used = Py_MIN(Py_MAX(t.touched, blk->startdepth) + 1,
+                              IR_MAX_SLOTS);
+            if (used > t.apos) {
+                err = tr_ensure_pos(&t, used);
+                if (err != SUCCESS) {
+                    break;
+                }
+            }
+            for (int k = 0; k < used; k++) {
+                t.held[k] = k < blk->startdepth;
+                t.free_since[k] = -1;
+            }
+            t.sp = 0;
+            if (blk->startdepth > 0 && blk->startdepth > t.maxpos) {
+                t.maxpos = blk->startdepth;
+            }
+            for (int k = 0; err == SUCCESS && k < blk->startdepth; k++) {
+                err = _PyRegTr_Push(&t, _PyReg_CANON(cfg, k));
+            }
+        }
+        else if (t.sp != blk->startdepth) {
+            PyErr_Format(PyExc_SystemError,
+                         "inconsistent stack depth at block %d", b);
+            err = ERROR;
+        }
+        blk->start = t.block_op = t.nops;
+        const _PyRegOp *src_ops = cfg->ops;
+        for (int i = start; err == SUCCESS && i < end; i++) {
+            const _PyRegOp *src = &src_ops[i];
+            int op = src->opcode;
+            if (i + 1 < end &&
+                (op == COMPARE_OP || op == IS_OP || op == CONTAINS_OP) &&
+                feeds_branch(src, src + 1))
+            {
+                int stood;
+                err = hoist_edge(&t, src, src + 1, &stood);
+                if (err != SUCCESS) {
+                    break;
+                }
+                if (stood) {
+                    err = translate_test_branch(&t, src, src + 1);
+                    i++;
+                    continue;
+                }
+            }
+            err = translate_instr(&t, src);
+        }
+        if (err == SUCCESS && blk->falls_through
+            && !cfg->blocks[b + 1].continued)
+        {
+            // The moves of the edge into the next region go at the end of
+            // the block, under the handler of its last op
+            _PyRegOp edge = {.except = -1, .dst = -1, .target = -1,
+                             .reader = -1, .depth = -1, .fb = -1};
+            mark_maybe(&t, t.sp);
+            err = bind_edge(&t, t.sp, end > start ? &cfg->ops[end - 1] : &edge);
+        }
+        blk->end = t.nops;
+    }
+    if (range != range_buf) {
+        PyMem_Free(range);
+    }
+    if (t.stack != sbuf.stack) {
+        PyMem_Free(t.stack);
+    }
+    if (t.def != sbuf.def) {
+        PyMem_Free(t.def);
+    }
+    if (t.natural != sbuf.natural) {
+        PyMem_Free(t.natural);
+    }
+    if (t.held != sbuf.held) {
+        PyMem_Free(t.held);
+    }
+    if (t.free_since != sbuf.free_since) {
+        PyMem_Free(t.free_since);
+    }
+    if (t.rec != sbuf.rec) {
+        PyMem_Free(t.rec);
+    }
+    if (t.mv != sbuf.mv) {
+        PyMem_Free(t.mv);
+    }
+    if (t.maybe != sbuf.maybe) {
+        PyMem_Free(t.maybe);
+    }
+    if (t.maybe_pos != sbuf.maybe_pos) {
+        PyMem_Free(t.maybe_pos);
+    }
+    PyMem_Free(t.copies);
+    if (err != SUCCESS) {
+        PyMem_Free(t.ops);
+        return ERROR;
+    }
+    PyMem_Free(cfg->ops);
+    cfg->ops = t.ops;
+    cfg->nops = t.nops;
+    cfg->aops = t.aops;
+    // The passes rename registers to parameters that exist, so no register
+    // of a higher position appears after translation
+    cfg->ncanon = Py_MIN(t.maxpos, IR_MAX_SLOTS);
+    return SUCCESS;
+}

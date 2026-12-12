@@ -1,0 +1,461 @@
+/* Assert/debug-mode CFG-SSA and ownership verifier for the method JIT
+ * (Python/jit/passes/method/verify.c).
+ *
+ * Compiled as a full structural verifier when assertions or Py_DEBUG are
+ * enabled (!defined(NDEBUG) || defined(Py_DEBUG)); release builds use an
+ * inline no-op stub in Python/method_jit_internal.h. */
+
+#include "Python.h"
+#include "jit_ir.h"
+#include "jit_log.h"
+#include "pycore_jit_memory.h"
+#include "jit_pass.h"
+#include "jit_method.h"
+#include "pycore_pystate.h"
+
+#include <stdarg.h>
+
+#if defined(_PY_JIT_SUPPORTED) && (!defined(NDEBUG) || defined(Py_DEBUG))
+
+#include "internal.h"
+
+static void
+mj_verify_fail(const PyCodeObject *code, const char *stage, const char *fmt, ...)
+{
+    FILE *sink = _PyJitLog_Sink(_PyInterpreterState_GET());
+    (void)fprintf(sink, "method-jit verify[%s] failed in ",
+                  stage != NULL ? stage : "verify");
+    (void)_PyJitLog_WriteCodeName(sink, code);
+    (void)fputs(": ", sink);
+    va_list ap;
+    va_start(ap, fmt);
+    (void)vfprintf(sink, fmt, ap);
+    va_end(ap);
+    (void)fputc('\n', sink);
+    assert(0);
+}
+
+#define MJ_VERIFY_CHECK(cond, ...)                                           \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            mj_verify_fail(m->code, stage, __VA_ARGS__);                     \
+        }                                                                    \
+    } while (0)
+
+static void
+mj_verify_block_ir(const MJMethod *m, const MJBlock *b, const char *stage)
+{
+    uint32_t bi = b->id;
+    uint32_t nb = m->nblocks;
+    const _PyJitIR *ir = b->ir;
+
+    /* Core block-local SSA structure, op validity, rep & operand def-before-use
+     * (also rejects method-forbidden ops such as stray trace.Phi). */
+    char vmsg[256] = "";
+    if (_PyJitIR_VerifyBlockStruct(ir, _PyJIT_VERIFY_METHOD,
+                                   vmsg, sizeof(vmsg)) < 0) {
+        mj_verify_fail(m->code, stage, "B%u: %s", bi, vmsg);
+    }
+
+    /* Method-JIT-specific guard snapshot, tpl-slot, load, and ownership checks. */
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+
+        /* Snapshot / side-exit guard target bounds */
+        if (ins->snap != _PyJIT_NO_SNAP) {
+            MJ_VERIFY_CHECK(ins->snap < b->nguards,
+                            "B%u %%%u: snap=%u >= nguards=%u",
+                            bi, k, (unsigned)ins->snap, (unsigned)b->nguards);
+            int32_t gt = b->guard_targets[ins->snap];
+            MJ_VERIFY_CHECK(gt >= 0 && (uint32_t)gt < nb,
+                            "B%u %%%u: guard_targets[%u]=%d out of range [0,%u)",
+                            bi, k, (unsigned)ins->snap, gt, nb);
+        }
+
+        /* Template spill slot bounds */
+        if (_PyJitOp_IsTplSlot(ins->op)) {
+            MJ_VERIFY_CHECK(ins->imm >= 0 && (uint32_t)ins->imm < m->max_tpl_slots,
+                            "B%u %%%u: %s slot=%lld out of range [0,%u)",
+                            bi, k, _PyJit_Ops[ins->op].name,
+                            (long long)ins->imm, m->max_tpl_slots);
+        }
+
+        /* Load op concrete result rep and valid base operand */
+        if (_PyJitOp_IsLoad(ins->op)) {
+            MJ_VERIFY_CHECK(ins->rep != _PyJIT_REP_NONE && ins->rep != _PyJIT_REP_ANY,
+                            "B%u %%%u: load %s has invalid rep %u",
+                            bi, k, _PyJit_Ops[ins->op].name, (unsigned)ins->rep);
+            if (ins->nargs > 0) {
+                MJ_VERIFY_CHECK(args[0] < k,
+                                "B%u %%%u: load %s base %%%u not defined before use",
+                                bi, k, _PyJit_Ops[ins->op].name, (unsigned)args[0]);
+            }
+        }
+
+        /* Ownership tag and RC op invariants */
+        MJ_VERIFY_CHECK(ins->own <= _PyJIT_OWN_UNCOUNTED,
+                        "B%u %%%u: invalid ownership tag %u",
+                        bi, k, (unsigned)ins->own);
+        if (ins->keeper != _PyJIT_NO_REF) {
+            MJ_VERIFY_CHECK(ins->keeper < k &&
+                            ir->ins[ins->keeper].rep != _PyJIT_REP_NONE,
+                            "B%u %%%u: invalid keeper %%%u (rep=%u)",
+                            bi, k, (unsigned)ins->keeper,
+                            ins->keeper < k ? (unsigned)ir->ins[ins->keeper].rep : 0u);
+        }
+        if (_PyJitOp_IsRc(ins->op)) {
+            MJ_VERIFY_CHECK(ins->nargs == 1 && args[0] < k &&
+                            ir->ins[args[0]].rep == _PyJIT_REP_WORD,
+                            "B%u %%%u: RC op %s operand %%%u invalid or non-WORD",
+                            bi, k, _PyJit_Ops[ins->op].name,
+                            ins->nargs > 0 ? (unsigned)args[0] : (unsigned)_PyJIT_NO_REF);
+            if (ins->op == _PyJIT_OP_own_Dup) {
+                MJ_VERIFY_CHECK(ins->rep == _PyJIT_REP_WORD,
+                                "B%u %%%u: own.Dup has non-WORD rep %u",
+                                bi, k, (unsigned)ins->rep);
+            }
+            else if (ins->op == _PyJIT_OP_own_Close) {
+                MJ_VERIFY_CHECK(ins->rep == _PyJIT_REP_NONE,
+                                "B%u %%%u: own.Close has non-NONE rep %u",
+                                bi, k, (unsigned)ins->rep);
+                int64_t cimm = ins->imm;
+                int64_t ctype = cimm >> _PyJIT_CLOSE_TYPE_SHIFT;
+                int64_t valid_mask = (int64_t)_PyJIT_CLOSE_NODRAIN |
+                                     ((int64_t)0x3 << _PyJIT_CLOSE_TYPE_SHIFT);
+                MJ_VERIFY_CHECK(cimm >= 0 && (cimm & ~valid_mask) == 0 &&
+                                ctype <= _PyJIT_CLOSE_TYPE_UNICODE,
+                                "B%u %%%u: own.Close has invalid imm %lld",
+                                bi, k, (long long)cimm);
+            }
+        }
+    }
+
+    /* Lazy close-IP side table bounds */
+    MJ_VERIFY_CHECK(b->nclose_ips <= b->close_ips_cap,
+                    "B%u nclose_ips=%u > close_ips_cap=%u",
+                    bi, (unsigned)b->nclose_ips, (unsigned)b->close_ips_cap);
+    for (uint16_t ci = 0; ci < b->nclose_ips; ci++) {
+        MJ_VERIFY_CHECK(b->close_ips[ci].py_word < m->nwords,
+                        "B%u close_ips[%u].py_word=%u >= nwords=%u",
+                        bi, (unsigned)ci, b->close_ips[ci].py_word, m->nwords);
+        MJ_VERIFY_CHECK(b->close_ips[ci].ins_idx < ir->nins,
+                        "B%u close_ips[%u].ins_idx=%u >= nins=%u",
+                        bi, (unsigned)ci, (unsigned)b->close_ips[ci].ins_idx, ir->nins);
+    }
+}
+
+static int
+mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
+{
+    uint32_t bi = b->id;
+    uint32_t nins = b->ir->nins;
+    switch (b->term) {
+        case MJ_TERM_JUMP:
+            return 1;
+        case MJ_TERM_BRANCH:
+            MJ_VERIFY_CHECK(b->u.branch.cond < nins,
+                            "B%u BRANCH cond=%%%u >= nins=%u",
+                            bi, (unsigned)b->u.branch.cond, nins);
+            MJ_VERIFY_CHECK(_PyJitRep_Accepts(_PyJIT_REP_BOOL,
+                                              b->ir->ins[b->u.branch.cond].rep),
+                            "B%u BRANCH cond=%%%u has non-bool rep %u",
+                            bi, (unsigned)b->u.branch.cond,
+                            (unsigned)b->ir->ins[b->u.branch.cond].rep);
+            return 2;
+        case MJ_TERM_CASES: {
+            MJ_VERIFY_CHECK(b->u.cases.ncases >= 1 &&
+                            b->u.cases.ncases <= MJ_MAX_CASES,
+                            "B%u CASES ncases=%u invalid",
+                            bi, (unsigned)b->u.cases.ncases);
+            MJ_VERIFY_CHECK(b->u.cases.call_op < _PyJIT_OP_COUNT &&
+                            _PyJit_Ops[b->u.cases.call_op].lowering == _PyJIT_LOWER_CALL,
+                            "B%u CASES call_op=%u is not LOWER_CALL",
+                            bi, (unsigned)b->u.cases.call_op);
+            const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
+            MJ_VERIFY_CHECK(cinfo->outcomes != NULL,
+                            "B%u CASES %s has no outcomes",
+                            bi, cinfo->name);
+            MJ_VERIFY_CHECK(b->u.cases.call_nargs == cinfo->nargs &&
+                            b->u.cases.call_nargs <= _PyJIT_MAX_ARGS + 1,
+                            "B%u CASES %s call_nargs=%u != expected %u",
+                            bi, cinfo->name, (unsigned)b->u.cases.call_nargs,
+                            (unsigned)cinfo->nargs);
+            MJ_VERIFY_CHECK(cinfo->csig.nargs ==
+                            b->u.cases.call_nargs +
+                            (cinfo->out == _PyTRACE_OUT_AREA ? 1 : 0),
+                            "B%u CASES %s csig.nargs=%u incompatible with call_nargs=%u",
+                            bi, cinfo->name, (unsigned)cinfo->csig.nargs,
+                            (unsigned)b->u.cases.call_nargs);
+            for (int i = 0; i < b->u.cases.call_nargs; i++) {
+                MJ_VERIFY_CHECK(b->u.cases.call_args[i] < nins,
+                                "B%u CASES call_args[%d]=%%%u >= nins=%u",
+                                bi, i, (unsigned)b->u.cases.call_args[i], nins);
+                uint8_t want = i < cinfo->nargs ? cinfo->args[i] : _PyJIT_REP_PTR;
+                uint8_t have = b->ir->ins[b->u.cases.call_args[i]].rep;
+                MJ_VERIFY_CHECK(_PyJitRep_Accepts(want, have),
+                                "B%u CASES %s arg[%d]=%%%u has rep %u, not %u",
+                                bi, cinfo->name, i,
+                                (unsigned)b->u.cases.call_args[i],
+                                (unsigned)have, (unsigned)want);
+            }
+            MJ_VERIFY_CHECK(b->u.cases.call_out_slot == _PyJIT_NO_REF ||
+                            (b->u.cases.call_out_slot < nins &&
+                             b->ir->ins[b->u.cases.call_out_slot].rep == _PyJIT_REP_PTR),
+                            "B%u CASES call_out_slot=%%%u invalid or non-PTR",
+                            bi, (unsigned)b->u.cases.call_out_slot);
+            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                MJ_VERIFY_CHECK(b->u.cases.payload_slot[ci] == -1 ||
+                                (b->u.cases.payload_slot[ci] >= 0 &&
+                                 b->u.cases.payload_slot[ci] < (int)m->max_tpl_slots),
+                                "B%u CASES payload_slot[%d]=%d out of range [0,%u)",
+                                bi, ci, (int)b->u.cases.payload_slot[ci],
+                                m->max_tpl_slots);
+                MJ_VERIFY_CHECK(b->u.cases.second_slot[ci] == -1 ||
+                                (b->u.cases.second_slot[ci] >= 0 &&
+                                 b->u.cases.second_slot[ci] < (int)m->max_tpl_slots),
+                                "B%u CASES second_slot[%d]=%d out of range [0,%u)",
+                                bi, ci, (int)b->u.cases.second_slot[ci],
+                                m->max_tpl_slots);
+            }
+            return b->u.cases.ncases;
+        }
+        case MJ_TERM_JUMP_WARM:
+            MJ_VERIFY_CHECK(b->u.jump_warm.word < m->nwords &&
+                            b->u.jump_warm.target < m->nwords,
+                            "B%u JUMP_WARM words (%u->%u) out of range [0,%u)",
+                            bi, b->u.jump_warm.word, b->u.jump_warm.target,
+                            m->nwords);
+            MJ_VERIFY_CHECK(b->u.jump_warm.site_idx < m->nsites,
+                            "B%u JUMP_WARM site_idx=%u >= nsites=%u",
+                            bi, b->u.jump_warm.site_idx, m->nsites);
+            return 1;
+        case MJ_TERM_TAKE_ARGS:
+            MJ_VERIFY_CHECK(b->u.take_args.word < m->nwords,
+                            "B%u TAKE_ARGS word=%u >= nwords=%u",
+                            bi, b->u.take_args.word, m->nwords);
+            MJ_VERIFY_CHECK(b->u.take_args.child < nins &&
+                            b->u.take_args.dst_off < nins &&
+                            b->u.take_args.first < nins &&
+                            b->u.take_args.count < nins,
+                            "B%u TAKE_ARGS refs out of range (nins=%u)", bi, nins);
+            MJ_VERIFY_CHECK(b->ir->ins[b->u.take_args.child].rep == _PyJIT_REP_PTR &&
+                            _PyJitRep_Accepts(_PyJIT_REP_I64,
+                                              b->ir->ins[b->u.take_args.dst_off].rep) &&
+                            _PyJitRep_Accepts(_PyJIT_REP_I64,
+                                              b->ir->ins[b->u.take_args.first].rep) &&
+                            _PyJitRep_Accepts(_PyJIT_REP_I64,
+                                              b->ir->ins[b->u.take_args.count].rep),
+                            "B%u TAKE_ARGS operand rep mismatch", bi);
+            return 1;
+        case MJ_TERM_SPEND_ARGS:
+            MJ_VERIFY_CHECK(b->u.spend_args.word < m->nwords,
+                            "B%u SPEND_ARGS word=%u >= nwords=%u",
+                            bi, b->u.spend_args.word, m->nwords);
+            return 1;
+        case MJ_TERM_ALLOC_INIT:
+            MJ_VERIFY_CHECK(b->u.alloc_init.word < m->nwords,
+                            "B%u ALLOC_INIT word=%u >= nwords=%u",
+                            bi, b->u.alloc_init.word, m->nwords);
+            MJ_VERIFY_CHECK(b->u.alloc_init.cls < nins &&
+                            b->ir->ins[b->u.alloc_init.cls].rep == _PyJIT_REP_PTR,
+                            "B%u ALLOC_INIT tp=%%%u invalid or non-PTR",
+                            bi, (unsigned)b->u.alloc_init.cls);
+            MJ_VERIFY_CHECK(b->u.alloc_init.result_slot >= 0 &&
+                            b->u.alloc_init.result_slot < (int)m->max_tpl_slots,
+                            "B%u ALLOC_INIT result_slot=%d out of range",
+                            bi, (int)b->u.alloc_init.result_slot);
+            return 2;
+        case MJ_TERM_MATERIALIZE:
+            MJ_VERIFY_CHECK(b->u.materialize.desc != NULL &&
+                            b->u.materialize.desc->callee_exec != NULL,
+                            "B%u MATERIALIZE missing desc", bi);
+            MJ_VERIFY_CHECK(b->u.materialize.desc->call_w < m->nwords,
+                            "B%u MATERIALIZE call_w=%u >= nwords=%u",
+                            bi, b->u.materialize.desc->call_w, m->nwords);
+            MJ_VERIFY_CHECK((uint32_t)b->u.materialize.desc->tpl_base +
+                            b->u.materialize.desc->tpl_count <= m->max_tpl_slots,
+                            "B%u MATERIALIZE tpl range [%u,%u) exceeds max_tpl_slots=%u",
+                            bi, (unsigned)b->u.materialize.desc->tpl_base,
+                            (unsigned)b->u.materialize.desc->tpl_base +
+                            b->u.materialize.desc->tpl_count,
+                            m->max_tpl_slots);
+            return 0;
+        case MJ_TERM_GEN_SUSPEND:
+            MJ_VERIFY_CHECK(b->u.gen_suspend.word < m->nwords,
+                            "B%u GEN_SUSPEND word=%u >= nwords=%u",
+                            bi, b->u.gen_suspend.word, m->nwords);
+            MJ_VERIFY_CHECK(b->u.gen_suspend.value < nins &&
+                            b->ir->ins[b->u.gen_suspend.value].rep == _PyJIT_REP_WORD,
+                            "B%u GEN_SUSPEND val=%%%u invalid or non-WORD",
+                            bi, (unsigned)b->u.gen_suspend.value);
+            return 0;
+        case MJ_TERM_GEN_RETURN:
+            MJ_VERIFY_CHECK(b->u.gen_return.word < m->nwords,
+                            "B%u GEN_RETURN word=%u >= nwords=%u",
+                            bi, b->u.gen_return.word, m->nwords);
+            MJ_VERIFY_CHECK(b->u.gen_return.value < nins &&
+                            b->ir->ins[b->u.gen_return.value].rep == _PyJIT_REP_WORD,
+                            "B%u GEN_RETURN val=%%%u invalid or non-WORD",
+                            bi, (unsigned)b->u.gen_return.value);
+            return 0;
+        case MJ_TERM_EXIT_INTERPRET:
+        case MJ_TERM_EXIT_MISS:
+            MJ_VERIFY_CHECK(b->u.exit.word < m->nwords,
+                            "B%u EXIT word=%u >= nwords=%u",
+                            bi, b->u.exit.word, m->nwords);
+            return 0;
+        case MJ_TERM_EXIT_RAISE:
+            MJ_VERIFY_CHECK(b->u.exit_raise.word < m->nwords,
+                            "B%u EXIT_RAISE word=%u >= nwords=%u",
+                            bi, b->u.exit_raise.word, m->nwords);
+            return 0;
+        case MJ_TERM_EXIT_REDIRECT:
+            return 0;
+        case MJ_TERM_EXIT_DISPATCH:
+            MJ_VERIFY_CHECK(b->u.dispatch.frame < nins,
+                            "B%u EXIT_DISPATCH frame=%%%u >= nins=%u",
+                            bi, (unsigned)b->u.dispatch.frame, nins);
+            MJ_VERIFY_CHECK(b->ir->ins[b->u.dispatch.frame].rep == _PyJIT_REP_PTR,
+                            "B%u EXIT_DISPATCH frame=%%%u has rep %u, not PTR",
+                            bi, (unsigned)b->u.dispatch.frame,
+                            (unsigned)b->ir->ins[b->u.dispatch.frame].rep);
+            MJ_VERIFY_CHECK(b->u.dispatch.pc == _PyJIT_NO_REF ||
+                            (b->u.dispatch.pc < nins &&
+                             (b->ir->ins[b->u.dispatch.pc].rep == _PyJIT_REP_PTR ||
+                              (b->u.dispatch.leaf_call &&
+                               b->ir->ins[b->u.dispatch.pc].rep == _PyJIT_REP_WORD))),
+                            "B%u EXIT_DISPATCH pc=%%%u invalid or non-PTR",
+                            bi, (unsigned)b->u.dispatch.pc);
+            return 0;
+        case MJ_TERM_NONE:
+            Py_UNREACHABLE();
+    }
+    Py_UNREACHABLE();
+}
+
+void
+_PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
+{
+    assert(m != NULL);
+    uint32_t nb = m->nblocks;
+    MJ_VERIFY_CHECK(nb > 0 && m->blocks != NULL, "no blocks allocated");
+    MJ_VERIFY_CHECK(m->winfo != NULL, "missing winfo table");
+
+    uint8_t *reach = PyMem_RawCalloc(nb, 1);
+    uint32_t *q = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
+    if (reach == NULL || q == NULL) {
+        PyMem_RawFree(reach);
+        PyMem_RawFree(q);
+        return;
+    }
+
+    uint32_t qh = 0, qt = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!m->winfo[w].is_head) {
+            continue;
+        }
+        if (m->winfo[w].miss_block >= 0) {
+            MJ_VERIFY_CHECK((uint32_t)m->winfo[w].miss_block < nb,
+                            "w%u miss_block=%d out of range [0,%u)",
+                            w, m->winfo[w].miss_block, nb);
+        }
+        if (m->winfo[w].interpret_block >= 0) {
+            MJ_VERIFY_CHECK((uint32_t)m->winfo[w].interpret_block < nb,
+                            "w%u interpret_block=%d out of range [0,%u)",
+                            w, m->winfo[w].interpret_block, nb);
+        }
+        if (m->winfo[w].lowered) {
+            if (m->winfo[w].ebb_head == w) {
+                int32_t eb = m->winfo[w].entry_block;
+                MJ_VERIFY_CHECK(eb >= 0 && (uint32_t)eb < nb,
+                                "lowered EBB head w%u has invalid entry_block=%d (nblocks=%u)",
+                                w, eb, nb);
+                if (!reach[eb]) {
+                    reach[eb] = 1;
+                    q[qt++] = (uint32_t)eb;
+                }
+            }
+            else {
+                MJ_VERIFY_CHECK(m->winfo[w].entry_block == -1,
+                                "merged EBB word w%u must not own entry_block=%d",
+                                w, m->winfo[w].entry_block);
+            }
+        }
+    }
+
+    while (qh < qt) {
+        uint32_t bi = q[qh++];
+        const MJBlock *b = &m->blocks[bi];
+        MJ_VERIFY_CHECK(b->id == bi, "B%u has mismatched id=%u", bi, b->id);
+        MJ_VERIFY_CHECK(b->ir != NULL, "B%u has NULL ir", bi);
+        MJ_VERIFY_CHECK(b->term != MJ_TERM_NONE, "B%u has MJ_TERM_NONE", bi);
+        MJ_VERIFY_CHECK(b->py_word == -1 || (uint32_t)b->py_word < m->nwords,
+                        "B%u py_word=%d out of range [0,%u)",
+                        bi, b->py_word, m->nwords);
+        if (b->has_body_gate) {
+            MJ_VERIFY_CHECK(b->py_word >= 0 && (uint32_t)b->py_word < m->nwords,
+                            "B%u has_body_gate without valid py_word=%d",
+                            bi, b->py_word);
+        }
+        MJ_VERIFY_CHECK(b->nguards == b->ir->nsnaps,
+                        "B%u nguards=%u != ir->nsnaps=%u",
+                        bi, (unsigned)b->nguards, b->ir->nsnaps);
+        MJ_VERIFY_CHECK(b->nguards <= b->guards_cap,
+                        "B%u nguards=%u > guards_cap=%u",
+                        bi, (unsigned)b->nguards, (unsigned)b->guards_cap);
+
+        mj_verify_block_ir(m, b, stage);
+
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            int32_t tgt = b->guard_targets[g];
+            MJ_VERIFY_CHECK(tgt >= 0 && (uint32_t)tgt < nb,
+                            "B%u guard[%u]=%d out of range [0,%u)",
+                            bi, (unsigned)g, tgt, nb);
+            if (!reach[tgt]) {
+                reach[tgt] = 1;
+                q[qt++] = (uint32_t)tgt;
+            }
+        }
+
+        int nsucc = mj_verify_term(m, b, stage);
+        for (int i = 0; i < nsucc; i++) {
+            int32_t s = b->succ[i];
+            MJ_VERIFY_CHECK(s >= 0 && (uint32_t)s < nb,
+                            "B%u succ[%d]=%d out of range [0,%u)", bi, i, s, nb);
+            if (!reach[s]) {
+                reach[s] = 1;
+                q[qt++] = (uint32_t)s;
+            }
+        }
+
+        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
+        int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
+        int32_t extras[5] = {
+            b->fast_t2_bid,
+            (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
+            is_fc ? b->u.dispatch.ret2_bid : -1,
+            is_fc ? b->u.dispatch.tail_t2_bid : -1,
+            is_lc ? b->u.dispatch.leaf_fb_bid : -1,
+        };
+        for (int i = 0; i < 5; i++) {
+            int32_t eb = extras[i];
+            if (eb == -1) {
+                continue;
+            }
+            MJ_VERIFY_CHECK(eb >= 0 && (uint32_t)eb < nb,
+                            "B%u aux_edge[%d]=%d out of range [0,%u)",
+                            bi, i, eb, nb);
+            if (!reach[eb]) {
+                reach[eb] = 1;
+                q[qt++] = (uint32_t)eb;
+            }
+        }
+    }
+
+    PyMem_RawFree(reach);
+    PyMem_RawFree(q);
+}
+
+#undef MJ_VERIFY_CHECK
+#endif  /* _PY_JIT_SUPPORTED && (!NDEBUG || Py_DEBUG) */

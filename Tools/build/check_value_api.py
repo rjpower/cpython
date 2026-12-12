@@ -223,17 +223,13 @@ ENCODING_FILES = (
     "Include/internal/pycore_value.h",
     "Include/internal/pycore_value_api.h",
     "Python/pyvalue.c",
-    # The JIT, which emits tag tests (Python/jit_*.c, Python/jit/backends/).
-    "Python/jit_",
-    "Python/jit/backends/x86_64/jit_x64_asm.h",
-    "Python/jit/backends/x86_64/jit_x64_masm.c",
-    # The tracing JIT's emitter, which emits them as well, and its exits,
-    # which box values into homes; and the out-of-line copies of the rows it
-    # calls, which return words as integers.
-    "Python/jit/backends/x86_64/trace_x64.c",
-    "Python/jit/backends/x86_64/trace_x64_lower.c",
-    "Python/trace_exit.c",
-    "Python/generated_trace_ops.c.h",
+    # The JIT core & target backends, which emit tag tests, and trace exits,
+    # which box values into homes; plus the generated op table whose
+    # out-of-line row copies return words as integers.
+    "Python/jit/core/",
+    "Python/jit/backends/",
+    "Python/jit/trace/exit.c",
+    "Python/jit/generated/generated_jit_ops.c.h",
     # The out-of-process readers, which get the layout through
     # _Py_DebugOffsets.
     "Include/internal/pycore_debug_offsets.h",
@@ -1798,7 +1794,7 @@ RAW_BITS_TEXT_TESTS = {
         True, 1),
     "value_header": ("Include/internal/pycore_value.h",
                      "#define X(v) ((v).bits | Py_TAG_REFCNT)\n", True, 0),
-    "jit": ("Python/jit_spam.c", "int f(PyValue v) { return v.bits & 3; }\n",
+    "jit": ("Python/jit/backends/x86_64/spam.c", "int f(PyValue v) { return v.bits & 3; }\n",
             True, 0),
     "encoding_function": ("Include/internal/pycore_interpframe.h", """\
 static inline PyValue

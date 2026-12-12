@@ -555,6 +555,81 @@ PyAPI_FUNC(int) _PyRegCfg_SequenceRecipe(int n, const int *from,
 /* Replace register from by to in every op of the region of block b. */
 void _PyRegCfg_Rename(_PyRegCfg *cfg, int b, int from, int to);
 
+/* Slot extraction with caller-supplied _PyStackFormat (avoids redundant
+ * format lookups in hot loops like _PyRegCfg_Compact and ir_assemble.c). */
+static inline void
+_PyRegCfg_OpSlotsWithFmt(const _PyRegCfg *cfg, const _PyRegOp *op,
+                         const _PyStackFormat *fmt, _PyRegSlots *slots)
+{
+    const int *in = _PyReg_IN(cfg, op);
+    const int *out = _PyReg_OUT(cfg, op);
+    int nl = cfg->nlocalsplus;
+    int top = nl + op->depth;
+    slots->in[0] = 0;
+    slots->in[1] = 0;
+    slots->in[2] = 0;
+    slots->in[3] = 0;
+    slots->out[1] = 0;
+    if (ROP_CFG_IS_ARM(op->opcode) && op->nout > 1) {
+        slots->out[1] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                    : _PyRegCfg_Slot(cfg, out[1]);
+    }
+    if (fmt->flags & _PyStack_WINDOW) {
+        slots->base = op->nread > 0 ? _PyRegCfg_Slot(cfg, in[0]) : op->base;
+        int first = op->nread - fmt->ninputs;
+        for (int k = 0; k < fmt->ninputs && k < 4; k++) {
+            slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
+        }
+        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                   : op->dst >= 0 ? op->dst : slots->base + fmt->dst;
+        return;
+    }
+    slots->base = top - op->npop;
+    if (_PyIR_CALL_SHAPED(fmt->operands)) {
+        slots->in[0] = _PyRegCfg_Slot(cfg, in[0]);
+        if (op->flags & _PyReg_DISCARD) {
+            slots->out[0] = IR_NO_DST;
+        }
+        else if (op->dst >= 0) {
+            slots->out[0] = op->dst;
+        }
+        else {
+            slots->out[0] = _PyRegCfg_Slot(cfg, out[0]);
+        }
+        return;
+    }
+    int first = op->nread - fmt->ninputs;
+    for (int k = 0; k < fmt->ninputs && k < 4; k++) {
+        slots->in[k] = first + k >= 0 ? _PyRegCfg_Slot(cfg, in[first + k]) : 0;
+    }
+    if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+        slots->out[0] = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
+                      : op->dst >= 0 ? op->dst
+                      : op->nout > 0 ? _PyRegCfg_Slot(cfg, out[0]) : 0;
+        return;
+    }
+    if (op->flags & _PyReg_DISCARD) {
+        slots->out[0] = IR_NO_DST;
+    }
+    else if (op->dst >= 0) {
+        slots->out[0] = op->dst;
+    }
+    else if (fmt->dst == _PyStack_NO_DST) {
+        slots->out[0] = 0;
+    }
+    else {
+        int j = Py_MAX(op->npop + fmt->dst, 0);
+        slots->out[0] = j < op->nout ? _PyRegCfg_Slot(cfg, out[j]) : top + fmt->dst;
+    }
+}
+
+static inline void
+_PyRegCfg_OpSlotsInline(const _PyRegCfg *cfg, const _PyRegOp *op,
+                        _PyRegSlots *slots)
+{
+    _PyRegCfg_OpSlotsWithFmt(cfg, op, _PyRegCfg_FormatOf(op->opcode), slots);
+}
+
 /* Whether no op after one with this opcode is reached from it.  A
  * CLEANUP_THROW falls through in the stack bytecode, but its word always
  * continues at the exit that it names. */

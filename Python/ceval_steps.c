@@ -102,7 +102,7 @@ _PyEval_ir_complete(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 #ifdef _PY_JIT_SUPPORTED
-#include "pycore_method_jit.h"
+#include "pycore_jit_method.h"
 
 _PyInterpreterFrame *
 _PyMethodJit_SuspendGenerator(PyThreadState *tstate,

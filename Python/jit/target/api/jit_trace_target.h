@@ -1,0 +1,224 @@
+#ifndef Py_JIT_TARGET_API_TRACE_TARGET_H
+#define Py_JIT_TARGET_API_TRACE_TARGET_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifndef Py_BUILD_CORE
+#  error "this header requires Py_BUILD_CORE define"
+#endif
+
+#include "pycore_intrusive_list.h"       // _PyListNode
+#include "pycore_interpframe_structs.h"  // _PyInterpreterFrame
+#include "pycore_ir.h"                   // _PyCodeExec, _PyIRWord
+#include "pycore_jit_memory.h"           // _PY_JIT_SUPPORTED, _PyJitCode
+#include "pycore_jit_trace.h"            // _PyTraceMode, _PyTRACE_ENTRY_OFFSET
+#include "pycore_jit_unwind.h"           // _PyJitUnwindEntry
+#include "jit_ir.h"                      // _PyJitIR, _PyJIT_FIELD_WORDS, _PyTRACE_NPARTS
+#include "jit_osr.h"                     // _PyTraceSlot
+#include "jit_target.h"                  // _PyJitLoc, _PyJitCodegen, _PyTraceExitState
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* Trace-JIT <-> Target/Backend contract (compiled trace layout, exit metadata,
+ * runtime exit/drop helpers, and direct side-trace linking).  Target and
+ * backend TUs include this instead of Trace-JIT private headers. */
+
+#ifdef _PY_JIT_SUPPORTED
+
+#define _PyTRACE_THRASH_WINDOW  256
+
+struct _PyTraceEntry;
+struct _PyTraceManager;
+
+/* The header of a compiled trace, which the backend embeds.  entry is a
+ * Py_IR_TAIL_CC function at offset 0 (matched by _PyTrace_Entry() in
+ * Include/internal/pycore_jit_trace.h). */
+typedef struct _PyTrace {
+    const void *entry;
+    void (*free)(struct _PyTrace *trace);
+    const _PyIRWord *const *words;
+    Py_ssize_t nwords;
+    struct _PyTrace *older;         // the dead list
+    struct _PyTrace *tree;          // the root of its tree while linked, else NULL
+    struct _PyTraceEntry *owner;    // a root while linked: the manager's entry
+    struct _PyTrace *sides;         // a root: its side traces, through next_side
+    struct _PyTrace *next_side;
+    _PyListNode active_node;        // a root: link in mgr->active_roots
+    const void *loop_reentry;       // peeled root: secondary entry to trace.Loop, or NULL
+    uint64_t peel_deps[_PyJIT_FIELD_WORDS];   // root: heap fields read by invariant peel slice/guards
+    uint64_t writes_mask[_PyJIT_FIELD_WORDS]; // side: heap fields written by side trace
+    uint64_t peel_slot_reads;       // root: invariant root-frame slots (0..63) read before trace.Loop
+    uint64_t slot_writes;           // side: root-frame slots (0..63) written by side trace
+    uint16_t nsides;                // a root: the side traces of the tree
+    uint8_t depth;                  // 0 for a root; a side trace's parent's + 1
+    uint8_t from_peeled;            // side: descends from a peeled exit of its root
+    uint8_t has_inlined;            // a root: any trace in the tree has nwords > 1
+    uint8_t has_mat_residual;       // a root: loop materializes a frame AND calls call.Native*
+    size_t tree_code_bytes;         // a root: live code bytes of root + sides + fast-links
+    uint64_t last_iters;            // eviction: completed iterations at last scan
+    uint64_t last_exits;            // eviction: linked exits at last scan
+    uint64_t evict_epoch;           // eviction: compile/activity epoch
+} _PyTrace;
+
+static_assert(offsetof(_PyTrace, entry) == _PyTRACE_ENTRY_OFFSET,
+              "_PyTrace.entry must stay at _PyTRACE_ENTRY_OFFSET");
+
+/* A dirty home an exit writes */
+typedef struct {
+    uint16_t slot;          // the home's index in its frame's slots
+    uint8_t frame;          // its frame: an index in the exit's frames
+    uint8_t restore;        // how the value becomes the slot's word
+                            // (_PyTraceRestore; never KEEP)
+    uint8_t kind;           // the kind of the word written (_PyTraceKind): a
+                            // side trace's entry fact
+    _PyJitLoc loc;
+} _PyTraceExitHome;
+
+/* A continuation exit's start (_PyTraceCont) */
+typedef struct {
+    uint16_t handler, block, op;
+    uint8_t start;          // _PyTraceContStart
+    uint8_t ncase;          // CASE: the case
+    uint16_t call_op;       // RETURNED: the op called
+    _PyJitLoc parts[_PyTRACE_NPARTS];     // RETURNED: where each part is,
+                            // or _PyJIT_LOC_NONE
+    _PyJitLoc payload;    // CASE: _PyJIT_LOC_NONE if it has none
+    _PyJitLoc out;        // RETURNED: the call's out slot's address, whose
+                            // word is the second payload, or _PyJIT_LOC_NONE
+    uint32_t nvalues;
+    uint16_t *index;        // the template values
+    _PyJitLoc *values;    // where each is
+} _PyTraceExitCont;
+
+/* A frame of an exit's stack */
+typedef struct {
+    _PyJitLoc frame;
+    const struct _PyCodeExec *exec;
+    uint32_t call_word, ret_word;
+    uint16_t return_slot;
+    uint16_t complete;
+} _PyTraceExitFrame;
+
+typedef struct {
+    uint8_t kind;           // _PyTraceSnapKind
+    uint32_t word;          // the innermost frame's word to resume at, or the
+                            // raising word
+    uint32_t raise_entry;
+    uint32_t nframes;       // the snapshot's frames, the root first (1 or more)
+    uint32_t nhomes;
+    uint32_t nreleases;
+    _PyTraceExitFrame *frames;
+    _PyTraceExitHome *homes;    // the dirty homes: a committed one is not stored
+    _PyJitLoc *releases;
+    _PyTraceExitCont *cont;     // CONT
+    uint64_t count;         // the exits taken
+    const void *link;
+    uint8_t *stub;
+    _PyJitCode fast_link;
+    int32_t side_count;
+    int32_t side_threshold;
+    uint8_t side_state;         // _PyTraceSideState
+    uint8_t side_aborts;
+    uint8_t side_return_aborts; // consecutive RETURN aborts of this exit
+    uint8_t end;                // a trace.Link exit
+    uint8_t peeled;             // exit is before trace.Loop (peeled prefix / entry guards)
+    uint8_t peeled_dup;         // peeled exit duplicating a steady-state exit at the same word
+    uint8_t peel_incomplete;    // peeled exit before the last loop-invariant peel guard
+} _PyTraceExitInfo;
+
+/* The stress state that the code reads: exits' countdown and PRNG, deopt's
+ * byte per exit (taken[nexits]) */
+typedef struct {
+    uint32_t countdown;
+    uint32_t seed;
+    uint8_t *taken;
+} _PyTraceStress;
+
+/* A compiled trace (Python/jit/target/backend.c, Python/jit/trace/exit.c). */
+typedef struct _PyCompiledTrace {
+    _PyTrace base;          // entry, free, the words of its codes
+    _PyJitCode code;        // hot trace body (in hot RX pool)
+    _PyJitCode cold_code;   // cold closes, exit stubs/handler, constants (in cold RX pool)
+    _PyJitUnwindEntry unwind;
+    PyCodeObject *root;     // borrowed
+    PyCodeObject **inlined; // strong: the codes it inlines (in the block)
+    _PyFbCall *callees;     // the entries of its observed callees, which its code reads
+    uint32_t ninlined;
+    uint32_t anchor;        // the word it starts at: a loop's header, a side
+                            // trace's first word
+    uint32_t out_bytes;     // outgoing call area bytes in the trace's frame
+    uint32_t frame_size;    // bytes below the entry's stack pointer
+    uint32_t nspills;       // stack spill slots allocated by target/alloc.c
+    uint32_t code_len;      // exact emitted machine-code bytes (before .eh_frame padding)
+    uint32_t nexits;
+    _PyTraceExitInfo *exits;
+    uint64_t *consts;       // the bits of its constants (_PyJIT_LOC_CONST)
+    uint8_t kernel;         // the frameless test form
+    _PyTraceSlot *iterations;
+    uint64_t seen_iters;
+    uint32_t window_exits;
+    uint8_t stress;         // the _PyTraceMode it was compiled under
+    _PyTraceStress *stress_state;
+    char name[];            // "py::trace:<qualname>:<filename>:<word>"
+} _PyCompiledTrace;
+
+/* Trace compilation & teardown (Python/jit/target/backend.c) */
+PyAPI_FUNC(_PyCompiledTrace *) _PyTrace_Compile(const _PyJitIR *ir,
+                                                PyCodeObject *root,
+                                                uint32_t anchor);
+PyAPI_FUNC(void) _PyCompiledTrace_Free(_PyCompiledTrace *trace);
+
+/* Requested stress mode & accounting hooks (Python/jit/trace/manager.c, policy.c) */
+PyAPI_FUNC(_PyTraceMode) _PyTrace_RequestedMode(void);
+extern void _PyTrace_AccountCompileNs(PyInterpreterState *interp, uint64_t ns);
+extern void _PyTrace_GetLinkCounters(struct _PyTraceManager *mgr, int *mode,
+                                     uint64_t **exits_to_copy,
+                                     uint64_t **exits_linked);
+extern int _PyTracePolicy_CanLinkMethodExit(const struct _PyTraceManager *mgr,
+                                            const _PyCompiledTrace *trace,
+                                            const _PyTraceExitInfo *info);
+extern void _PyTrace_AccountExitCode(struct _PyTraceManager *mgr,
+                                     _PyCompiledTrace *trace, size_t added);
+
+/* Runtime trace-exit helpers called by generated trace code
+ * (Python/jit/trace/exit.c, Python/jit/trace/tree.c). */
+extern int _PyTrace_TreeExit(PyInterpreterState *interp,
+                             _PyCompiledTrace *trace);
+PyAPI_FUNC(const void *) _PyTrace_Exit(PyThreadState *tstate,
+                                       _PyInterpreterFrame *frame,
+                                       _PyCompiledTrace *trace, uint32_t exit,
+                                       _PyTraceExitState *state);
+PyAPI_FUNC(int) _PyTrace_Dealloc(PyObject *op);
+PyAPI_FUNC(void) _PyTrace_DropPayload(int64_t index, uint64_t payload,
+                                      uint32_t owned);
+PyAPI_FUNC(void) _PyTrace_DropCall(uint64_t r0, uint64_t r1,
+                                   const uint64_t *area, uint32_t op,
+                                   uint32_t owned);
+PyAPI_FUNC(uint64_t) _PyTrace_RefDup(uint64_t word);
+PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
+
+/* Target-specific trace exit linking & peeled loop reentry
+ * (Python/jit/backends/<arch>/trace.c). */
+extern void _PyTraceTarget_ReentryPrologue(_PyJitCodegen *c);
+extern void _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c,
+                                          uint16_t slot, _PyJitLoc dst,
+                                          uint8_t rep, uint8_t own,
+                                          uint64_t facts, int fail_label);
+extern void _PyTraceTarget_LinkExit(struct _PyTraceManager *mgr,
+                                    _PyCompiledTrace *trace,
+                                    uint32_t exit, const void *target);
+extern void _PyTraceTarget_LinkMethodExit(struct _PyTraceManager *mgr,
+                                          _PyCompiledTrace *trace,
+                                          uint32_t exit,
+                                          _PyCodeExec *exec,
+                                          const void *target);
+extern void _PyTraceTarget_UnlinkExit(_PyCompiledTrace *trace, uint32_t exit);
+
+#endif  /* _PY_JIT_SUPPORTED */
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* !Py_JIT_TARGET_API_TRACE_TARGET_H */

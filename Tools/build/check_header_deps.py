@@ -19,6 +19,7 @@ import sys
 SRCDIR = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 PYTHON_DIR = os.path.join(SRCDIR, "Python")
+CLINIC_DIR = os.path.join(PYTHON_DIR, "clinic")
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 RULE_RE = re.compile(r"^([^#\s][^:=]*?\.o):(?![:=])\s*(.*)$")
 
@@ -62,16 +63,28 @@ def make_rules(builddir):
 
 
 def include_dirs(builddir):
+    jit_dir = os.path.join(PYTHON_DIR, "jit")
     return (
         builddir,
         os.path.join(SRCDIR, "Include"),
         os.path.join(SRCDIR, "Include", "internal"),
         os.path.join(SRCDIR, "Include", "internal", "mimalloc"),
+        os.path.join(jit_dir, "core", "api"),
+        os.path.join(jit_dir, "ir", "api"),
+        os.path.join(jit_dir, "generated"),
+        os.path.join(jit_dir, "target", "api"),
+        os.path.join(jit_dir, "method", "api"),
+        os.path.join(jit_dir, "trace", "api"),
     )
 
 
 def resolve(name, includer, builddir):
-    for directory in (os.path.dirname(includer), *include_dirs(builddir)):
+    includer_dir = os.path.dirname(includer)
+    dirs = [includer_dir]
+    if os.path.basename(includer_dir) == "passes":
+        dirs.append(os.path.dirname(includer_dir))
+    dirs.extend(include_dirs(builddir))
+    for directory in dirs:
         path = os.path.normpath(os.path.join(directory, name))
         if os.path.isfile(path):
             return path
@@ -119,7 +132,9 @@ def missing_dependencies(builddir):
         if source is None:
             continue
         for header in sorted(included_files(source, builddir)):
-            if (os.path.dirname(header) == PYTHON_DIR
+            if ((os.path.dirname(header) == PYTHON_DIR
+                    or (header.startswith(PYTHON_DIR + os.sep)
+                        and not header.startswith(CLINIC_DIR + os.sep)))
                     and header not in prerequisites):
                 missing.append(Missing(target, header))
     return missing

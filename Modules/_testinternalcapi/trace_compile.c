@@ -7,9 +7,9 @@
 #include "pycore_jit.h"           // _PyJit_Compile()
 #include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
-#include "pycore_trace.h"
-#include "pycore_jit_ir.h"
-#include "pycore_jit_zone.h"
+#include "jit_trace.h"
+#include "jit_ir.h"
+#include "jit_zone.h"
 
 #if _Py_TRACE_RECORDING
 

@@ -8032,6 +8032,13 @@ do
   THREADHEADERS="$THREADHEADERS \$(srcdir)/$h"
 done
 
+AC_SUBST([JIT_BACKEND_ARCH])
+AS_CASE([$host_cpu],
+  [x86_64*], [JIT_BACKEND_ARCH=x86_64],
+  [aarch64*|arm64*], [JIT_BACKEND_ARCH=aarch64],
+  [JIT_BACKEND_ARCH=x86_64]
+)
+
 AC_SUBST([SRCDIRS])
 SRCDIRS="\
   Modules \
@@ -8059,12 +8066,17 @@ SRCDIRS="\
   Programs \
   Python \
   Python/frozen_modules \
+  Python/regcfg \
   Python/jit \
+  Python/jit/core \
+  Python/jit/ir \
+  Python/jit/target \
+  Python/jit/method \
+  Python/jit/method/passes \
+  Python/jit/trace \
+  Python/jit/trace/passes \
   Python/jit/backends \
-  Python/jit/backends/x86_64 \
-  Python/jit/passes \
-  Python/jit/passes/trace \
-  Python/jit/passes/method"
+  Python/jit/backends/$JIT_BACKEND_ARCH"
 AC_MSG_CHECKING([for build directories])
 for dir in $SRCDIRS; do
     if test ! -d $dir; then

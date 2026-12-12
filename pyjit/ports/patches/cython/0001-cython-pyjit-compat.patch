@@ -1,0 +1,478 @@
+diff -ruN a/Cython/Compiler/ModuleNode.py b/Cython/Compiler/ModuleNode.py
+--- a/Cython/Compiler/ModuleNode.py
++++ b/Cython/Compiler/ModuleNode.py
+@@ -3040,11 +3040,13 @@
+             suite.generate_substructure(scope, code)
+         code.putln("")
+         if entry.visibility == 'public':
+-            header = "DL_EXPORT(PyTypeObject) %s = {"
++            code.putln("DL_EXPORT(PyTypeObject) %s = {" % type.typeobj_cname)
+         else:
+-            header = "static PyTypeObject %s = {"
+-        #code.putln(header % scope.parent_type.typeobj_cname)
+-        code.putln(header % type.typeobj_cname)
++            code.putln("#if defined(Py_VALUE_COMPAT) && !CYTHON_COMPILING_IN_LIMITED_API")
++            code.putln("static PyHeapTypeObject %s_ht = { {" % type.typeobj_cname)
++            code.putln("#else")
++            code.putln("static PyTypeObject %s = {" % type.typeobj_cname)
++            code.putln("#endif")
+         code.putln(
+             "PyVarObject_HEAD_INIT(0, 0)")
+         classname = scope.class_name.as_c_string_literal()
+@@ -3062,8 +3064,15 @@
+             "0, /*tp_itemsize*/")
+         for slot in TypeSlots.get_slot_table(code.globalstate.directives):
+             slot.generate(scope, code)
+-        code.putln(
+-            "};")
++        if entry.visibility == 'public':
++            code.putln("};")
++        else:
++            code.putln("#if defined(Py_VALUE_COMPAT) && !CYTHON_COMPILING_IN_LIMITED_API")
++            code.putln("} };")
++            code.putln("#define %s (%s_ht.ht_type)" % (type.typeobj_cname, type.typeobj_cname))
++            code.putln("#else")
++            code.putln("};")
++            code.putln("#endif")
+ 
+     def generate_method_table(self, env, code):
+         if env.is_c_class_scope and not env.pyfunc_entries:
+diff -ruN a/Cython/Utility/Builtins.c b/Cython/Utility/Builtins.c
+--- a/Cython/Utility/Builtins.c
++++ b/Cython/Utility/Builtins.c
+@@ -834,7 +834,7 @@
+ 
+ ////////////// PySliceAccessors.proto /////////////////////////
+ 
+-#if CYTHON_COMPILING_IN_LIMITED_API
++#if CYTHON_COMPILING_IN_LIMITED_API || defined(Py_VALUE_COMPAT)
+ #define __Pyx_PySlice_Start(o) PyObject_GetAttr(o, PYIDENT("start"))
+ #define __Pyx_PySlice_Stop(o) PyObject_GetAttr(o, PYIDENT("stop"))
+ #define __Pyx_PySlice_Step(o) PyObject_GetAttr(o, PYIDENT("step"))
+diff -ruN a/Cython/Utility/Coroutine.c b/Cython/Utility/Coroutine.c
+--- a/Cython/Utility/Coroutine.c
++++ b/Cython/Utility/Coroutine.c
+@@ -630,7 +630,7 @@
+             value = Py_None;
+         }
+         else if (likely(Py_IS_TYPE(ev, (PyTypeObject*)PyExc_StopIteration))) {
+-            #if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++            #if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+             value = PyObject_GetAttr(ev, PYIDENT("value"));
+             if (unlikely(!value)) goto limited_api_failure;
+             #else
+@@ -691,14 +691,14 @@
+     }
+     Py_XDECREF(tb);
+     Py_DECREF(et);
+-#if CYTHON_COMPILING_IN_LIMITED_API
++#if CYTHON_COMPILING_IN_LIMITED_API || defined(Py_VALUE_COMPAT)
+     value = PyObject_GetAttr(ev, PYIDENT("value"));
+ #else
+     value = ((PyStopIterationObject *)ev)->value;
+     Py_INCREF(value);
+ #endif
+     Py_DECREF(ev);
+-#if CYTHON_COMPILING_IN_LIMITED_API
++#if CYTHON_COMPILING_IN_LIMITED_API || defined(Py_VALUE_COMPAT)
+     if (unlikely(!value)) return -1;
+ #endif
+     *pvalue = value;
+diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
+--- a/Cython/Utility/CythonFunction.c
++++ b/Cython/Utility/CythonFunction.c
+@@ -39,7 +39,7 @@
+ 
+ // These macros are intended to be used within this utility code 
+ // as both rvalues and lvalues. They take a __pyx_CyFunctionObject pointer.
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+   #define __Pyx_CyFunction_ClassObj(f) \
+       ((f)->func_classobj)
+   #define __Pyx_CyFunction_MethodDef(cyfunc) ((cyfunc)->func_methoddef)
+@@ -62,7 +62,7 @@
+     (__Pyx_as_CyFunctionObject(f))->defaults_getter = (g)
+ 
+ typedef struct {
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+ #if !CYTHON_OPAQUE_OBJECTS
+     PyObject_HEAD
+ #endif
+@@ -72,10 +72,10 @@
+     // PEP-573: PyCFunctionObject + mm_class
+     PyCMethodObject func;
+ #endif
+-#if (CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL) && CYTHON_VECTORCALL
++#if (CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)) && CYTHON_VECTORCALL
+     __pyx_vectorcallfunc func_vectorcall;
+ #endif
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+     PyObject *func_weakreflist;
+ #endif
+ #if PY_VERSION_HEX < 0x030C0000 || CYTHON_COMPILING_IN_LIMITED_API
+@@ -87,7 +87,7 @@
+     PyObject *func_globals;
+     PyObject *func_code;
+     PyObject *func_closure;
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+     // No-args super() class cell
+     PyObject *func_classobj;
+ #endif
+@@ -109,7 +109,11 @@
+ 
+ #undef __Pyx_CyOrPyCFunction_Check
+ #define __Pyx_CyFunction_Check(obj)  __Pyx_TypeCheck(obj, CGLOBAL(__pyx_CyFunctionType))
++#ifdef Py_VALUE_COMPAT
++#define __Pyx_CyOrPyCFunction_Check(obj)  PyCFunction_Check(obj)
++#else
+ #define __Pyx_CyOrPyCFunction_Check(obj)  __Pyx_TypeCheck2(obj, CGLOBAL(__pyx_CyFunctionType), &PyCFunction_Type)
++#endif
+ #define __Pyx_CyFunction_CheckExact(obj)  Py_IS_TYPE(obj, CGLOBAL(__pyx_CyFunctionType))
+ static CYTHON_INLINE int __Pyx__IsSameCyOrCFunction(PyObject *func, void (*cfunc)(void));/*proto*/
+ #undef __Pyx_IsSameCFunction
+@@ -131,8 +135,8 @@
+ static int __pyx_CyFunction_init(PyObject *module);
+ 
+ #if CYTHON_VECTORCALL
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL
+-#define __Pyx_CyFunction_func_vectorcall(f) ((f)->func_vectorcall)
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#define __Pyx_CyFunction_func_vectorcall(f) ((__Pyx_as_CyFunctionObject(f))->func_vectorcall)
+ #else
+ #define __Pyx_CyFunction_func_vectorcall(f) (((PyCFunctionObject*)f)->vectorcall)
+ #endif
+@@ -183,6 +187,18 @@
+     }
+     return __Pyx__IsSameCyOrCFunctionNoMethod(func, cfunc);
+ }
++#elif defined(Py_VALUE_COMPAT)
++static CYTHON_INLINE int __Pyx__IsSameCyOrCFunction(PyObject *func, void (*cfunc)(void)) {
++    if (PyMethod_Check(func)) {
++        func = PyMethod_GET_FUNCTION(func);
++    }
++    if (__Pyx_CyFunction_Check(func)) {
++        return __Pyx_CyFunction_MethodDef(__Pyx_as_CyFunctionObject(func))->ml_meth == (PyCFunction) cfunc;
++    } else if (PyCFunction_Check(func)) {
++        return PyCFunction_GET_FUNCTION(func) == (PyCFunction) cfunc;
++    }
++    return 0;
++}
+ #else
+ static CYTHON_INLINE int __Pyx__IsSameCyOrCFunction(PyObject *func, void (*cfunc)(void)) {
+     if (PyMethod_Check(func)) {
+@@ -193,7 +209,7 @@
+ #endif
+ 
+ static CYTHON_INLINE void __Pyx__CyFunction_SetClassObj(__pyx_CyFunctionObject* f, PyObject* classobj) {
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+     __Pyx_Py_XDECREF_SET(
+         __Pyx_CyFunction_ClassObj(f),
+             ((classobj) ? __Pyx_NewRef(classobj) : NULL));
+@@ -865,7 +881,7 @@
+         name, message);
+ }
+ 
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+ // Note - for CyFunction alone it'd be easier to access this as a member
+ // rather than a getset. However, that's harder for fused functions
+ // where we have to override them again.
+@@ -921,14 +937,14 @@
+     {"_is_coroutine", (getter)__Pyx_CyFunction_get_is_coroutine, 0, 0, 0},
+ #endif
+ //    {"__signature__", (getter)__Pyx_CyFunction_get_signature, 0, 0, 0},
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+     {"__module__", (getter)__Pyx_CyFunction_get_module, (setter)__Pyx_CyFunction_set_module, 0, 0},
+ #endif
+     {0, 0, 0, 0, 0}
+ };
+ 
+ static PyMemberDef __pyx_CyFunction_members[] = {
+-#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
++#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT))
+     {"__module__", T_OBJECT, offsetof(PyCFunctionObject, m_module), 0, 0},
+ #endif
+ #if PY_VERSION_HEX < 0x030C0000 || CYTHON_COMPILING_IN_LIMITED_API
+@@ -936,13 +952,13 @@
+         __PYX_SHARED_RELATIVE_OFFSET | READONLY, 0},
+ #endif
+ #if CYTHON_VECTORCALL
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+     {"__vectorcalloffset__", T_PYSSIZET, offsetof(__pyx_CyFunctionObject, func_vectorcall),
+         __PYX_SHARED_RELATIVE_OFFSET | READONLY, 0},
+ #else
+     {"__vectorcalloffset__", T_PYSSIZET, offsetof(PyCFunctionObject, vectorcall), READONLY, 0},
+ #endif
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+     {"__weaklistoffset__", T_PYSSIZET, offsetof(__pyx_CyFunctionObject, func_weakreflist),
+         __PYX_SHARED_RELATIVE_OFFSET | READONLY, 0},
+ #else
+@@ -992,7 +1008,7 @@
+ 
+ 
+ 
+-#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+ #define __Pyx_CyFunction_weakreflist(cyfunc) ((cyfunc)->func_weakreflist)
+ #else
+ #define __Pyx_CyFunction_weakreflist(cyfunc) (((PyCFunctionObject*)cyfunc)->m_weakreflist)
+@@ -1002,7 +1018,7 @@
+                                        PyMethodDef *ml, int flags, PyObject* qualname,
+                                        PyObject *closure, PyObject *module, PyObject* globals, PyObject* code) {
+     __pyx_CyFunctionObject* op = __Pyx_as_CyFunctionObject(op_in);
+-#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
++#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT))
+     PyCFunctionObject *cf = (PyCFunctionObject*) op;
+ #endif
+     if (unlikely(op == NULL))
+@@ -1012,7 +1028,7 @@
+     __Pyx_CyFunction_Module(op) = module;
+     op->flags = flags;
+     __Pyx_CyFunction_weakreflist(op) = NULL;
+-#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
++#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT))
+     // This is set for the benefit of __Pyx_CyOrPyCFunction_GET_SELF. It is never reassigned, so
+     // when we know an object is a CyFunction we don't even need to look it up.__Pyx_CyFunction_set_module
+     cf->m_self = (PyObject *) op;
+@@ -1961,7 +1977,7 @@
+ static PyMemberDef __pyx_FusedFunction_members[] = {
+     {"__self__", T_OBJECT_EX, offsetof(__pyx_FusedFunctionObject, self), __PYX_SHARED_RELATIVE_OFFSET | READONLY, 0},
+     // For heap-types __module__ appears not to be inherited (so redeclare)
+-    #if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
++    #if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT))
+     {"__module__", T_OBJECT, offsetof(PyCFunctionObject, m_module), 0, 0},
+     #endif
+     {0, 0, 0, 0, 0},
+@@ -1973,7 +1989,7 @@
+     // (all other descriptors are inherited)
+     {"__doc__",  (getter)__Pyx_CyFunction_get_doc, (setter)__Pyx_CyFunction_set_doc, 0, 0},
+     // For heap-types __module__ appears not to be inherited (so redeclare)
+-    #if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
++    #if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
+     {"__module__", (getter)__Pyx_CyFunction_get_module, (setter)__Pyx_CyFunction_set_module, 0, 0},
+     #endif
+     {"__signatures__", (getter)__Pyx_FusedFunction_get_signatures, NULL, 0, 0},
+diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
+--- a/Cython/Utility/ModuleSetupCode.c
++++ b/Cython/Utility/ModuleSetupCode.c
+@@ -471,6 +471,24 @@
+   #endif
+ #endif
+ 
++#ifdef Py_VALUE_COMPAT
++  /* PyJIT (boilvalrc3): removed borrowed container getters & opaque method/cfunc structs */
++  #undef CYTHON_USE_PYLIST_INTERNALS
++  #define CYTHON_USE_PYLIST_INTERNALS 0
++  #undef CYTHON_AVOID_BORROWED_REFS
++  #define CYTHON_AVOID_BORROWED_REFS 1
++  #undef CYTHON_AVOID_THREAD_UNSAFE_BORROWED_REFS
++  #define CYTHON_AVOID_THREAD_UNSAFE_BORROWED_REFS 1
++  #undef CYTHON_ASSUME_SAFE_MACROS
++  #define CYTHON_ASSUME_SAFE_MACROS 0
++  #undef CYTHON_USE_DICT_VERSIONS
++  #define CYTHON_USE_DICT_VERSIONS 0
++  #undef CYTHON_UNPACK_METHODS
++  #define CYTHON_UNPACK_METHODS 0
++  #undef CYTHON_USE_PYTYPE_LOOKUP
++  #define CYTHON_USE_PYTYPE_LOOKUP 0
++#endif
++
+ #if CYTHON_USE_PYLONG_INTERNALS
+   /* These short defines from the PyLong header can easily conflict with other code */
+   #undef SHIFT
+@@ -881,14 +899,110 @@
+ #define __Pyx_PyCFunction_CheckExact(func) PyCFunction_CheckExact(func)
+ #define __Pyx_CyOrPyCFunction_Check(func)  PyCFunction_Check(func)
+ 
+-#if CYTHON_COMPILING_IN_CPYTHON
++#ifdef Py_VALUE_COMPAT
++#ifdef __cplusplus
++extern "C" {
++#endif
++PyAPI_FUNC(PyObject *) _PyBorrow_Keep(PyObject *owned);
++#ifdef __cplusplus
++}
++#endif
++
++static CYTHON_INLINE PyObject *__Pyx_PyJIT_BorrowOwned(PyObject *owned) {
++    return owned ? _PyBorrow_Keep(owned) : NULL;
++}
++static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyList_GetItem(PyObject *op, Py_ssize_t i) {
++    return __Pyx_PyJIT_BorrowOwned(PyList_GetItemRef(op, i));
++}
++static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyTuple_GetItem(PyObject *op, Py_ssize_t i) {
++    return __Pyx_PyJIT_BorrowOwned(PyTuple_GetItemRef(op, i));
++}
++static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyDict_GetItemWithError(PyObject *mp, PyObject *key) {
++    PyObject *val = NULL;
++    int rc = PyDict_GetItemRef(mp, key, &val);
++    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
++}
++static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyDict_GetItem(PyObject *mp, PyObject *key) {
++    PyObject *val = NULL;
++    int rc = PyDict_GetItemRef(mp, key, &val);
++    if (rc < 0) {
++        PyErr_Clear();
++        return NULL;
++    }
++    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
++}
++static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyDict_GetItemString(PyObject *mp, const char *key) {
++    PyObject *val = NULL;
++    int rc = PyDict_GetItemStringRef(mp, key, &val);
++    if (rc < 0) {
++        PyErr_Clear();
++        return NULL;
++    }
++    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
++}
++static CYTHON_INLINE int __Pyx_PyJIT_PyDict_Next(PyObject *mp, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue) {
++    PyObject *k = NULL, *v = NULL;
++    int rc = PyDict_NextEntryRef(mp, ppos, pkey ? &k : NULL, pvalue ? &v : NULL);
++    if (rc == 1) {
++        if (pkey) {
++            *pkey = _PyBorrow_Keep(k);
++            if (!*pkey) {
++                Py_XDECREF(v);
++                return 0;
++            }
++        }
++        if (pvalue) {
++            *pvalue = _PyBorrow_Keep(v);
++            if (!*pvalue) {
++                return 0;
++            }
++        }
++    }
++    return rc;
++}
++static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyDict_SetDefault(PyObject *mp, PyObject *key, PyObject *defaultobj) {
++    PyObject *val = NULL;
++    int rc = PyDict_SetDefaultRef(mp, key, defaultobj, &val);
++    return rc >= 0 ? __Pyx_PyJIT_BorrowOwned(val) : NULL;
++}
++static CYTHON_INLINE PyObject *__Pyx_PyJIT_PySys_GetObject(const char *name) {
++    PyObject *val = PySys_GetAttrString(name);
++    if (!val) {
++        PyErr_Clear();
++        return NULL;
++    }
++    return _PyBorrow_Keep(val);
++}
++#define PyList_GetItem(op, i) __Pyx_PyJIT_PyList_GetItem((op), (i))
++#define PyList_GET_ITEM(op, i) __Pyx_PyJIT_PyList_GetItem((op), (i))
++#define PyTuple_GetItem(op, i) __Pyx_PyJIT_PyTuple_GetItem((op), (i))
++#define PyTuple_GET_ITEM(op, i) __Pyx_PyJIT_PyTuple_GetItem((op), (i))
++#define PyDict_GetItemWithError(mp, key) __Pyx_PyJIT_PyDict_GetItemWithError((mp), (key))
++#define PyDict_GetItem(mp, key) __Pyx_PyJIT_PyDict_GetItem((mp), (key))
++#define PyDict_GetItemString(mp, key) __Pyx_PyJIT_PyDict_GetItemString((mp), (key))
++#define PyDict_Next(mp, ppos, pkey, pvalue) __Pyx_PyJIT_PyDict_Next((mp), (ppos), (pkey), (pvalue))
++#define PyDict_SetDefault(mp, key, defval) __Pyx_PyJIT_PyDict_SetDefault((mp), (key), (defval))
++#define PySys_GetObject(name) __Pyx_PyJIT_PySys_GetObject((name))
++#define PyMethod_GET_SELF(meth) __Pyx_PyJIT_BorrowOwned(PyMethod_GetSelfRef((meth)))
++#define PyMethod_Self(meth) __Pyx_PyJIT_BorrowOwned(PyMethod_GetSelfRef((meth)))
++#define PyCFunction_GET_SELF(func) __Pyx_PyJIT_BorrowOwned(PyCFunction_GetSelfRef((func)))
++#define PyCFunction_GetSelf(func) __Pyx_PyJIT_BorrowOwned(PyCFunction_GetSelfRef((func)))
++#define PyCell_GET(cell) __Pyx_PyJIT_BorrowOwned(PyCell_Get((cell)))
++#define PyCell_SET(cell, val) ((void)PyCell_Set((cell), (val)))
++
++#define __Pyx_CyOrPyCFunction_GET_FUNCTION(func)  PyCFunction_GET_FUNCTION(func)
++#define __Pyx_CyOrPyCFunction_GET_FLAGS(func)     PyCFunction_GET_FLAGS(func)
++static CYTHON_INLINE PyObject* __Pyx_CyOrPyCFunction_GET_SELF(PyObject *func) {
++    return (__Pyx_CyOrPyCFunction_GET_FLAGS(func) & METH_STATIC) ? NULL : PyCFunction_GET_SELF(func);
++}
++#elif CYTHON_COMPILING_IN_CPYTHON
+ #define __Pyx_CyOrPyCFunction_GET_FUNCTION(func)  (((PyCFunctionObject*)(func))->m_ml->ml_meth)
+ #elif !CYTHON_COMPILING_IN_LIMITED_API
+ // It's probably easier for non-CPythons to support PyCFunction_GET_FUNCTION() than the object struct layout.
+ #define __Pyx_CyOrPyCFunction_GET_FUNCTION(func)  PyCFunction_GET_FUNCTION(func)
+ // Unused in CYTHON_COMPILING_IN_LIMITED_API.
+ #endif
+-#if CYTHON_COMPILING_IN_CPYTHON
++#if CYTHON_COMPILING_IN_CPYTHON && !defined(Py_VALUE_COMPAT)
+ #define __Pyx_CyOrPyCFunction_GET_FLAGS(func)  (((PyCFunctionObject*)(func))->m_ml->ml_flags)
+ static CYTHON_INLINE PyObject* __Pyx_CyOrPyCFunction_GET_SELF(PyObject *func) {
+     return (__Pyx_CyOrPyCFunction_GET_FLAGS(func) & METH_STATIC) ? NULL : ((PyCFunctionObject*)func)->m_self;
+@@ -1011,7 +1125,7 @@
+ #define __Pyx_PyNumber_Divide(x,y)         PyNumber_TrueDivide(x,y)
+ #define __Pyx_PyNumber_InPlaceDivide(x,y)  PyNumber_InPlaceTrueDivide(x,y)
+ 
+-#if CYTHON_COMPILING_IN_CPYTHON && CYTHON_USE_UNICODE_INTERNALS
++#if CYTHON_COMPILING_IN_CPYTHON && CYTHON_USE_UNICODE_INTERNALS && !defined(Py_VALUE_COMPAT)
+ // _PyDict_GetItem_KnownHash() existed from CPython 3.5 to 3.12, but it was
+ // dropping exceptions in 3.5. Since 3.6, exceptions are kept.
+ #define __Pyx_PyDict_GetItemStrWithError(dict, name)  _PyDict_GetItem_KnownHash(dict, name, ((PyASCIIObject *) name)->hash)
+@@ -2665,7 +2779,7 @@
+       #endif
+         (a, p, k, l, s, f, code, c, n, v, fv, cell, fn, name, name, fline, lnos, EMPTY(bytes));
+ 
+-    #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030c00A1
++    #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030c00A1 && PY_VERSION_HEX < 0x03100000
+     if (likely(result))
+         result->_co_firsttraceable = 0;
+     #endif
+diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
+--- a/Cython/Utility/ObjectHandling.c
++++ b/Cython/Utility/ObjectHandling.c
+@@ -974,7 +974,7 @@
+ 
+     PyObject *res = Py{{Type}}_New(n);
+     if (unlikely(res == NULL)) return NULL;
+-    #if CYTHON_COMPILING_IN_CPYTHON
++    #if CYTHON_COMPILING_IN_CPYTHON && !defined(Py_VALUE_COMPAT)
+     __Pyx_copy_object_array(src, ((Py{{Type}}Object*)res)->ob_item, n);
+     #else
+     Py_ssize_t i;
+@@ -994,7 +994,7 @@
+ 
+ /////////////// SliceTupleAndList.proto ///////////////
+ 
+-#if CYTHON_COMPILING_IN_CPYTHON
++#if CYTHON_COMPILING_IN_CPYTHON && !defined(Py_VALUE_COMPAT)
+ static CYTHON_INLINE PyObject* __Pyx_PyList_GetSlice(PyObject* src, Py_ssize_t start, Py_ssize_t stop);
+ static CYTHON_INLINE PyObject* __Pyx_PyTuple_GetSlice(PyObject* src, Py_ssize_t start, Py_ssize_t stop);
+ #else
+@@ -1007,7 +1007,7 @@
+ //@requires: TupleFromArray
+ //@requires: Synchronization.c::CriticalSections
+ 
+-#if CYTHON_COMPILING_IN_CPYTHON
++#if CYTHON_COMPILING_IN_CPYTHON && !defined(Py_VALUE_COMPAT)
+ static CYTHON_INLINE void __Pyx_crop_slice(Py_ssize_t* _start, Py_ssize_t* _stop, Py_ssize_t* _length) {
+     Py_ssize_t start = *_start, stop = *_stop, length = *_length;
+     if (start < 0) {
+@@ -3367,9 +3367,9 @@
+     }
+     if (pkey && pvalue) {
+         *pkey = __Pyx_PySequence_ITEM(next, 0);
+-        if (unlikely(*pkey)) goto bad;
++        if (unlikely(!*pkey)) goto bad;
+         *pvalue = __Pyx_PySequence_ITEM(next, 1);
+-        if (unlikely(*pvalue)) goto bad;
++        if (unlikely(!*pvalue)) goto bad;
+         Py_DECREF(next);
+     } else if (pkey) {
+         *pkey = next;
+@@ -3394,11 +3394,15 @@
+ 
+ #else // !CYTHON_AVOID_BORROWED_REFS
+ static int __Pyx_PyDict_NextRef(PyObject *p, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue) {
++#ifdef Py_VALUE_COMPAT
++    return PyDict_NextEntryRef(p, ppos, pkey, pvalue);
++#else
+     int result = PyDict_Next(p, ppos, pkey, pvalue);
+     if (likely(result == 1)) {
+         if (pkey) Py_INCREF(*pkey);
+         if (pvalue) Py_INCREF(*pvalue);
+     }
+     return result;
++#endif
+ }
+ #endif

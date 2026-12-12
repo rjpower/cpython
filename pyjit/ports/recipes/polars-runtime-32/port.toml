@@ -1,0 +1,36 @@
+[port]
+name = "polars-runtime-32"
+version = "1.42.1"
+phase = "1a"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/1f/59/15bcc4dac380c6d63efa5446d8317f22671cbd6c9dadd576bd17a334c45a/polars_runtime_32-1.42.1.tar.gz"
+sha256 = "4d4809e1c1b9a6611f6944f27b24abea902b5159e6b6fa262fd716e947af5afd"
+
+[build]
+depends = []
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "6", CARGO_PROFILE_RELEASE_LTO = "false", CARGO_PROFILE_RELEASE_DEBUG = "0", CARGO_PROFILE_RELEASE_STRIP = "symbols", RUSTUP_TOOLCHAIN = "nightly", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/polars-runtime-32", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/polars-runtime-32" }
+
+[verify]
+check_soabi = true
+import_test = """
+from _polars_runtime_32 import _polars_runtime as plr
+
+assert plr.__version__ == "1.42.1", plr.__version__
+
+# Exercise PySeries & PyDataFrame construction and Python list conversions
+s_a = plr.PySeries.new_opt_i64("a", [3, 1, 2, 1], False)
+s_b = plr.PySeries.new_str("b", ["c", "a", "b", "d"], False)
+df = plr.PyDataFrame([s_a, s_b])
+assert df.shape() == (4, 2), df.shape()
+assert df.columns() == ["a", "b"], df.columns()
+assert s_a.to_list() == [3, 1, 2, 1], s_a.to_list()
+assert s_b.to_list() == ["c", "a", "b", "d"], s_b.to_list()
+
+print("polars-runtime-32 OK:", plr.__version__, df.shape())
+"""

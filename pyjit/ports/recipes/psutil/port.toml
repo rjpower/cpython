@@ -1,0 +1,25 @@
+[port]
+name = "psutil"
+version = "7.2.2"
+phase = "1a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/aa/c6/d1ddf4abb55e93cebc4f2ed8b5d6dbad109ecb8d63748dd2b20ab5e57ebe/psutil-7.2.2.tar.gz"
+sha256 = "0746f5f8d406af344fd547f1c8daa5f5c33dbc293bb8d6a16d80b4bb88f59372"
+
+[build]
+depends = []
+patches = []
+
+[verify]
+check_soabi = true
+import_test = """
+import os, psutil
+p = psutil.Process(os.getpid())
+mem = p.memory_info().rss
+assert mem > 0, mem
+assert psutil.cpu_count() >= 1
+print("psutil OK: rss=", mem, "cpus=", psutil.cpu_count())
+"""

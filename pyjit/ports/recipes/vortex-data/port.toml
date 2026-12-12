@@ -1,0 +1,44 @@
+[port]
+name = "vortex-data"
+version = "0.61.0"
+phase = "1a"
+kind = "maturin"
+
+[source]
+type = "git"
+repo = "https://github.com/vortex-data/vortex"
+rev = "0.61.0"
+
+[build]
+depends = []
+subdir = "vortex-python"
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = ["patches/0001-set-version-0.61.0.patch"]
+env = { CARGO_BUILD_JOBS = "6", CARGO_PROFILE_RELEASE_LTO = "false", CARGO_PROFILE_RELEASE_DEBUG = "0", CARGO_PROFILE_RELEASE_STRIP = "symbols", RUSTUP_TOOLCHAIN = "stable", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/vortex-data", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/vortex-data" }
+
+[verify]
+check_soabi = true
+import_test = """
+import glob, importlib.util, site
+
+so_files = glob.glob(site.getsitepackages()[0] + "/vortex/_lib*.so")
+assert len(so_files) == 1, so_files
+spec = importlib.util.spec_from_file_location("vortex._lib", so_files[0])
+vlib = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vlib)
+
+# Exercise Vortex dtypes, scalars, expressions, and compression via PyO3
+dt_i64 = vlib.dtype.int_(64)
+dt_str = vlib.dtype.utf8()
+dt_struct = vlib.dtype.struct({"a": dt_i64, "b": dt_str})
+assert str(dt_i64) == "i64", str(dt_i64)
+assert "a" in str(dt_struct) and "b" in str(dt_struct), str(dt_struct)
+
+col_expr = vlib.expr.column("a")
+assert col_expr is not None
+lit_expr = vlib.expr.literal(dt_i64, 42)
+assert lit_expr is not None
+
+print("vortex-data OK:", dt_struct, col_expr)
+"""

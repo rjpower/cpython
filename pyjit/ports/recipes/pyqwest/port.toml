@@ -1,0 +1,35 @@
+[port]
+name = "pyqwest"
+version = "0.6.1"
+phase = "1b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/a0/6a/9c9147b690ce13b6c036cc17485d0e46ec59f2a5da5a0a1722fbc40282cf/pyqwest-0.6.1.tar.gz"
+sha256 = "038c8facdf78ada967aba3238d6e8ed2cbbdb3283eb00ca11b4a3d29af9b4080"
+
+[build]
+depends = []
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = ["patches/0001-pyjit-abi3.patch"]
+env = { CARGO_BUILD_JOBS = "6", CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/pyqwest", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/pyqwest" }
+
+[verify]
+check_soabi = true
+import_test = """
+import pyqwest
+from pyqwest import Headers, HTTPHeaderName, HTTPVersion
+
+# Exercise Headers dict/tuple/str PyO3 conversions (no opentelemetry dep needed in --no-deps smoke)
+h = Headers([("x-test", "pyjit"), ("x-multi", "a"), ("x-multi", "b")])
+assert h["x-test"] == "pyjit", h["x-test"]
+assert list(h.getall("x-multi")) == ["a", "b"], h.getall("x-multi")
+assert len(h) == 2, len(h)
+h["x-extra"] = "val"
+assert h.get("x-extra") == "val"
+assert HTTPVersion.HTTP1 == HTTPVersion.HTTP1
+assert str(HTTPHeaderName.CONTENT_TYPE).lower() == "content-type"
+print("pyqwest OK:", len(h), list(h.getall("x-multi")))
+"""

@@ -1,0 +1,328 @@
+diff -ruN a/c-ext/bufferutil.c b/c-ext/bufferutil.c
+--- a/c-ext/bufferutil.c	2026-12-11 18:19:34.000813952 -0800
++++ b/c-ext/bufferutil.c	2026-12-11 18:19:34.031814043 -0800
+@@ -398,8 +398,12 @@
+     }
+ 
+     for (i = 0; i < size; i++) {
+-        PyObject *item = PyTuple_GET_ITEM(args, i);
++        PyObject *item = PyTuple_GetItemRef(args, i);
++        if (!item) {
++            return -1;
++        }
+         if (!PyObject_TypeCheck(item, ZstdBufferWithSegmentsType)) {
++            Py_DECREF(item);
+             PyErr_SetString(PyExc_TypeError,
+                             "arguments must be BufferWithSegments instances");
+             return -1;
+@@ -407,10 +411,12 @@
+ 
+         if (0 == ((ZstdBufferWithSegments *)item)->segmentCount ||
+             0 == ((ZstdBufferWithSegments *)item)->dataSize) {
++            Py_DECREF(item);
+             PyErr_SetString(PyExc_ValueError,
+                             "ZstdBufferWithSegments cannot be empty");
+             return -1;
+         }
++        Py_DECREF(item);
+     }
+ 
+     self->buffers = PyMem_Malloc(size * sizeof(ZstdBufferWithSegments *));
+@@ -431,10 +437,12 @@
+ 
+     for (i = 0; i < size; i++) {
+         ZstdBufferWithSegments *item =
+-            (ZstdBufferWithSegments *)PyTuple_GET_ITEM(args, i);
++            (ZstdBufferWithSegments *)PyTuple_GetItemRef(args, i);
++        if (!item) {
++            return -1;
++        }
+ 
+         self->buffers[i] = item;
+-        Py_INCREF(item);
+ 
+         if (i > 0) {
+             self->firstElements[i - 1] = offset;
+diff -ruN a/c-ext/compressiondict.c b/c-ext/compressiondict.c
+--- a/c-ext/compressiondict.c	2026-12-11 18:19:34.002813958 -0800
++++ b/c-ext/compressiondict.c	2026-12-11 18:19:34.031814043 -0800
+@@ -76,13 +76,18 @@
+     /* Figure out total size of input samples. */
+     samplesLen = PyList_Size(samples);
+     for (i = 0; i < samplesLen; i++) {
+-        PyObject *sampleItem = PyList_GET_ITEM(samples, i);
++        PyObject *sampleItem = PyList_GetItemRef(samples, i);
++        if (!sampleItem) {
++            return NULL;
++        }
+ 
+         if (!PyBytes_Check(sampleItem)) {
++            Py_DECREF(sampleItem);
+             PyErr_SetString(PyExc_ValueError, "samples must be bytes");
+             return NULL;
+         }
+         samplesSize += PyBytes_GET_SIZE(sampleItem);
++        Py_DECREF(sampleItem);
+     }
+ 
+     sampleBuffer = PyMem_Malloc(samplesSize);
+@@ -99,10 +104,14 @@
+ 
+     sampleOffset = sampleBuffer;
+     for (i = 0; i < samplesLen; i++) {
+-        PyObject *sampleItem = PyList_GET_ITEM(samples, i);
++        PyObject *sampleItem = PyList_GetItemRef(samples, i);
++        if (!sampleItem) {
++            goto finally;
++        }
+         sampleSize = PyBytes_GET_SIZE(sampleItem);
+         sampleSizes[i] = sampleSize;
+         memcpy(sampleOffset, PyBytes_AS_STRING(sampleItem), sampleSize);
++        Py_DECREF(sampleItem);
+         sampleOffset = (char *)sampleOffset + sampleSize;
+     }
+ 
+diff -ruN a/c-ext/compressionparams.c b/c-ext/compressionparams.c
+--- a/c-ext/compressionparams.c	2026-12-11 18:19:34.005813967 -0800
++++ b/c-ext/compressionparams.c	2026-12-11 18:19:34.032814045 -0800
+@@ -256,9 +256,12 @@
+         managedKwargs = 1;
+     }
+ 
+-    sourceSize = PyDict_GetItemString(kwargs, "source_size");
++    if (PyDict_GetItemStringRef(kwargs, "source_size", &sourceSize) < 0) {
++        goto cleanup;
++    }
+     if (sourceSize) {
+         iSourceSize = PyLong_AsUnsignedLongLong(sourceSize);
++        Py_DECREF(sourceSize);
+         if (iSourceSize == (unsigned PY_LONG_LONG)(-1)) {
+             goto cleanup;
+         }
+@@ -266,9 +269,12 @@
+         PyDict_DelItemString(kwargs, "source_size");
+     }
+ 
+-    dictSize = PyDict_GetItemString(kwargs, "dict_size");
++    if (PyDict_GetItemStringRef(kwargs, "dict_size", &dictSize) < 0) {
++        goto cleanup;
++    }
+     if (dictSize) {
+         iDictSize = PyLong_AsSsize_t(dictSize);
++        Py_DECREF(dictSize);
+         if (iDictSize == -1) {
+             goto cleanup;
+         }
+@@ -280,75 +286,89 @@
+ 
+     /* Values derived from the input level and sizes are passed along to the
+        constructor. But only if a value doesn't already exist. */
+-    val = PyDict_GetItemString(kwargs, "window_log");
++    if (PyDict_GetItemStringRef(kwargs, "window_log", &val) < 0) {
++        goto cleanup;
++    }
+     if (!val) {
+         val = PyLong_FromUnsignedLong(params.windowLog);
+         if (!val) {
+             goto cleanup;
+         }
+         PyDict_SetItemString(kwargs, "window_log", val);
+-        Py_DECREF(val);
+     }
++    Py_DECREF(val);
+ 
+-    val = PyDict_GetItemString(kwargs, "chain_log");
++    if (PyDict_GetItemStringRef(kwargs, "chain_log", &val) < 0) {
++        goto cleanup;
++    }
+     if (!val) {
+         val = PyLong_FromUnsignedLong(params.chainLog);
+         if (!val) {
+             goto cleanup;
+         }
+         PyDict_SetItemString(kwargs, "chain_log", val);
+-        Py_DECREF(val);
+     }
++    Py_DECREF(val);
+ 
+-    val = PyDict_GetItemString(kwargs, "hash_log");
++    if (PyDict_GetItemStringRef(kwargs, "hash_log", &val) < 0) {
++        goto cleanup;
++    }
+     if (!val) {
+         val = PyLong_FromUnsignedLong(params.hashLog);
+         if (!val) {
+             goto cleanup;
+         }
+         PyDict_SetItemString(kwargs, "hash_log", val);
+-        Py_DECREF(val);
+     }
++    Py_DECREF(val);
+ 
+-    val = PyDict_GetItemString(kwargs, "search_log");
++    if (PyDict_GetItemStringRef(kwargs, "search_log", &val) < 0) {
++        goto cleanup;
++    }
+     if (!val) {
+         val = PyLong_FromUnsignedLong(params.searchLog);
+         if (!val) {
+             goto cleanup;
+         }
+         PyDict_SetItemString(kwargs, "search_log", val);
+-        Py_DECREF(val);
+     }
++    Py_DECREF(val);
+ 
+-    val = PyDict_GetItemString(kwargs, "min_match");
++    if (PyDict_GetItemStringRef(kwargs, "min_match", &val) < 0) {
++        goto cleanup;
++    }
+     if (!val) {
+         val = PyLong_FromUnsignedLong(params.minMatch);
+         if (!val) {
+             goto cleanup;
+         }
+         PyDict_SetItemString(kwargs, "min_match", val);
+-        Py_DECREF(val);
+     }
++    Py_DECREF(val);
+ 
+-    val = PyDict_GetItemString(kwargs, "target_length");
++    if (PyDict_GetItemStringRef(kwargs, "target_length", &val) < 0) {
++        goto cleanup;
++    }
+     if (!val) {
+         val = PyLong_FromUnsignedLong(params.targetLength);
+         if (!val) {
+             goto cleanup;
+         }
+         PyDict_SetItemString(kwargs, "target_length", val);
+-        Py_DECREF(val);
+     }
++    Py_DECREF(val);
+ 
+-    val = PyDict_GetItemString(kwargs, "strategy");
++    if (PyDict_GetItemStringRef(kwargs, "strategy", &val) < 0) {
++        goto cleanup;
++    }
+     if (!val) {
+         val = PyLong_FromUnsignedLong(params.strategy);
+         if (!val) {
+             goto cleanup;
+         }
+         PyDict_SetItemString(kwargs, "strategy", val);
+-        Py_DECREF(val);
+     }
++    Py_DECREF(val);
+ 
+     result = PyObject_New(ZstdCompressionParametersObject,
+                           ZstdCompressionParametersType);
+diff -ruN a/c-ext/compressor.c b/c-ext/compressor.c
+--- a/c-ext/compressor.c	2026-12-11 18:19:34.007813973 -0800
++++ b/c-ext/compressor.c	2026-12-11 18:19:34.032814045 -0800
+@@ -1449,8 +1449,10 @@
+         memset(dataBuffers, 0, sourceCount * sizeof(Py_buffer));
+ 
+         for (i = 0; i < sourceCount; i++) {
+-            if (0 != PyObject_GetBuffer(PyList_GET_ITEM(data, i),
+-                                        &dataBuffers[i], PyBUF_CONTIG_RO)) {
++            PyObject *item = PyList_GetItemRef(data, i);
++            int bufRc = item ? PyObject_GetBuffer(item, &dataBuffers[i], PyBUF_CONTIG_RO) : -1;
++            Py_XDECREF(item);
++            if (0 != bufRc) {
+                 PyErr_Clear();
+                 PyErr_Format(PyExc_TypeError,
+                              "item %zd not a bytes like object", i);
+diff -ruN a/c-ext/decompressor.c b/c-ext/decompressor.c
+--- a/c-ext/decompressor.c	2026-12-11 18:19:34.010813981 -0800
++++ b/c-ext/decompressor.c	2026-12-11 18:19:34.032814045 -0800
+@@ -626,7 +626,7 @@
+     Py_ssize_t chunksLen;
+     Py_ssize_t chunkIndex;
+     char parity = 0;
+-    PyObject *chunk;
++    PyObject *chunk = NULL;
+     char *chunkData;
+     Py_ssize_t chunkSize;
+     size_t zresult;
+@@ -656,10 +656,13 @@
+ 
+     /* The first chunk should not be using a dictionary. We handle it specially.
+      */
+-    chunk = PyList_GetItem(chunks, 0);
++    chunk = PyList_GetItemRef(chunks, 0);
++    if (!chunk) {
++        goto finally;
++    }
+     if (!PyBytes_Check(chunk)) {
+         PyErr_SetString(PyExc_ValueError, "chunk 0 must be bytes");
+-        return NULL;
++        goto finally;
+     }
+ 
+     /* We require that all chunks be zstd frames and that they have content size
+@@ -668,18 +671,18 @@
+     zresult = ZSTD_getFrameHeader(&frameHeader, (void *)chunkData, chunkSize);
+     if (ZSTD_isError(zresult)) {
+         PyErr_SetString(PyExc_ValueError, "chunk 0 is not a valid zstd frame");
+-        return NULL;
++        goto finally;
+     }
+     else if (zresult) {
+         PyErr_SetString(PyExc_ValueError,
+                         "chunk 0 is too small to contain a zstd frame");
+-        return NULL;
++        goto finally;
+     }
+ 
+     if (ZSTD_CONTENTSIZE_UNKNOWN == frameHeader.frameContentSize) {
+         PyErr_SetString(PyExc_ValueError,
+                         "chunk 0 missing content size in frame");
+-        return NULL;
++        goto finally;
+     }
+ 
+     assert(ZSTD_CONTENTSIZE_ERROR != frameHeader.frameContentSize);
+@@ -693,7 +696,7 @@
+     if (frameHeader.frameContentSize > PY_SSIZE_T_MAX) {
+         PyErr_SetString(PyExc_ValueError,
+                         "chunk 0 is too large to decompress on this platform");
+-        return NULL;
++        goto finally;
+     }
+ 
+     if (ensure_dctx(self, 0)) {
+@@ -748,7 +751,11 @@
+        limits the memory allocator overhead.
+     */
+     for (chunkIndex = 1; chunkIndex < chunksLen; chunkIndex++) {
+-        chunk = PyList_GetItem(chunks, chunkIndex);
++        Py_CLEAR(chunk);
++        chunk = PyList_GetItemRef(chunks, chunkIndex);
++        if (!chunk) {
++            goto finally;
++        }
+         if (!PyBytes_Check(chunk)) {
+             PyErr_Format(PyExc_ValueError, "chunk %zd must be bytes",
+                          chunkIndex);
+@@ -879,6 +886,7 @@
+                                               : buffer1ContentSize);
+ 
+ finally:
++    Py_XDECREF(chunk);
+     if (buffer2) {
+         PyMem_Free(buffer2);
+     }
+@@ -1655,8 +1663,10 @@
+             unsigned long long decompressedSize =
+                 frameSizesP ? frameSizesP[i] : 0;
+ 
+-            if (0 != PyObject_GetBuffer(PyList_GET_ITEM(frames, i),
+-                                        &frameBuffers[i], PyBUF_CONTIG_RO)) {
++            PyObject *frameItem = PyList_GetItemRef(frames, i);
++            int bufRc = frameItem ? PyObject_GetBuffer(frameItem, &frameBuffers[i], PyBUF_CONTIG_RO) : -1;
++            Py_XDECREF(frameItem);
++            if (0 != bufRc) {
+                 PyErr_Clear();
+                 PyErr_Format(PyExc_TypeError,
+                              "item %zd not a bytes like object", i);

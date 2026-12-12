@@ -1,0 +1,56 @@
+[port]
+name = "numpy"
+version = "2.3.5"
+phase = "1a"
+kind = "meson"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/76/65/21b3bc86aac7b8f2862db1e808f1ea22b028e30a225a34a5ede9bf8678f2/numpy-2.3.5.tar.gz"
+sha256 = "784db1dcdab56bf0517743e746dfb0f885fc68d948aba86eeec2cba234bdf1c0"
+
+[build]
+depends = []
+cython_patch = true
+config_settings = ["compile-args=-j6"]
+env = { NINJAFLAGS = "-j6", CMAKE_BUILD_PARALLEL_LEVEL = "6" }
+patches = ["patches/0001-pyjit-capi.patch"]
+
+[verify]
+check_soabi = true
+import_test = """
+import numpy as np
+
+a = np.arange(10000, dtype=np.float64)
+b = a * 2.5 + 1.0
+assert b.shape == (10000,)
+assert abs(float(b.sum()) - float((10000 * 9999 / 2) * 2.5 + 10000)) < 1e-3
+
+# Large Python list -> ndarray coercion (verifies zero borrow-stack overflow)
+big = np.array(list(range(50000)), dtype=np.int64)
+assert big.shape == (50000,) and int(big.sum()) == 50000 * 49999 // 2
+
+m1 = np.array([[1.0, 2.0], [3.0, 4.0]])
+m2 = np.array([[5.0, 6.0], [7.0, 8.0]])
+assert (m1 @ m2).tolist() == [[19.0, 22.0], [43.0, 50.0]]
+
+# Sort, unique, nditer, structured dtype, object arrays
+vals = np.array([5, 1, 4, 2, 3, 1])
+assert np.sort(vals).tolist() == [1, 1, 2, 3, 4, 5]
+assert np.unique(vals).tolist() == [1, 2, 3, 4, 5]
+assert [int(x + y) for x, y in np.nditer([np.array([1, 2, 3]), np.array([10, 20, 30])])] == [11, 22, 33]
+
+dt = np.dtype([("id", "i4"), ("val", "f8")])
+rec = np.array([(1, 1.5), (2, 2.5)], dtype=dt)
+assert rec["id"].tolist() == [1, 2] and rec["val"].tolist() == [1.5, 2.5]
+
+obj_arr = np.array([{"k": i} for i in range(100)], dtype=object)
+assert len(obj_arr) == 100 and obj_arr[99]["k"] == 99
+
+rng = np.random.default_rng(42)
+r = rng.standard_normal(1000)
+assert r.shape == (1000,) and -1.0 < float(r.mean()) < 1.0
+
+assert np.__version__ == "2.3.5", np.__version__
+print("numpy OK:", np.__version__, np._core._multiarray_umath.__file__)
+"""

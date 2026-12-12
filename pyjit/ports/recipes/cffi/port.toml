@@ -1,0 +1,95 @@
+[port]
+name = "cffi"
+version = "2.0.0"
+phase = "1b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/eb/56/b1ba7935a17738ae8453301356628e8147c79dbb825bcbc73dc7401f9846/cffi-2.0.0.tar.gz"
+sha256 = "44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529"
+
+[build]
+depends = []
+patches = ["patches/0001-pyjit-capi.patch"]
+
+[verify]
+check_soabi = true
+import_test = """
+import cffi, _cffi_backend as cb
+
+# Primitive, array, slicing, buffer, struct, callback, and dlopen tests on _cffi_backend
+t_int = cb.new_primitive_type("int")
+t_arr = cb.new_array_type(cb.new_pointer_type(t_int), 4)
+arr = cb.newp(t_arr, [10, 20, 30, 40])
+assert [arr[i] for i in range(4)] == [10, 20, 30, 40]
+assert list(arr[1:3]) == [20, 30]
+arr[1:3] = [200, 300]
+assert [arr[i] for i in range(4)] == [10, 200, 300, 40]
+buf = cb.buffer(arr)
+assert len(buf) == 16
+
+# Large array init (tests zero borrow-stack overflow in convert_array_from_object)
+t_big = cb.new_array_type(cb.new_pointer_type(t_int), 20000)
+big = cb.newp(t_big, list(range(20000)))
+assert big[0] == 0 and big[19999] == 19999
+
+# Struct init (list + dict)
+t_st = cb.new_struct_type("pair")
+cb.complete_struct_or_union(t_st, [("x", t_int, -1), ("y", t_int, -1)])
+st = cb.newp(cb.new_pointer_type(t_st), {"x": 7, "y": 11})
+assert st.x == 7 and st.y == 11
+
+# Callback & C function invocation
+t_fn = cb.new_function_type((t_int, t_int), t_int, False)
+fn = cb.callback(t_fn, lambda a, b: a + b)
+assert fn(19, 23) == 42
+
+# dlopen(None) + libc abs
+lib = cb.load_library(None)
+t_abs = cb.new_function_type((t_int,), t_int, False)
+c_abs = lib.load_function(t_abs, "abs")
+assert c_abs(-99) == 99
+
+# Regression test: API-mode LibObject caching non-small-int (>1025) constants
+# (PyDict_SetItem unboxes immediate PyValues without holding a PyObject* ref).
+import gc, os, subprocess, sys, sysconfig, tempfile
+c_src = '''
+#define _CFFI_
+#include "_cffi_include.h"
+static int _cffi_const_BIG_CONST(unsigned long long *o) { *o = 4096ULL; return 0; }
+static const _cffi_opcode_t _cffi_types[] = { 0 };
+static const struct _cffi_global_s _cffi_globals[] = {
+  { "BIG_CONST", (void *)_cffi_const_BIG_CONST, _CFFI_OP(_CFFI_OP_CONSTANT_INT, -1), (void *)0 },
+};
+static const struct _cffi_type_context_s _cffi_type_context = {
+  _cffi_types, _cffi_globals, NULL, NULL, NULL, NULL,
+  1, 0, 0, 0, NULL, 0, 0,
+};
+PyMODINIT_FUNC PyInit__cffi_regtest_mod(void) {
+  return _cffi_init("_cffi_regtest_mod", 0x2601, &_cffi_type_context);
+}
+'''
+with tempfile.TemporaryDirectory() as td:
+    cfile = os.path.join(td, "_cffi_regtest_mod.c")
+    sofile = os.path.join(td, "_cffi_regtest_mod" + sysconfig.get_config_var("EXT_SUFFIX"))
+    with open(cfile, "w") as f:
+        f.write(c_src)
+    inc = sysconfig.get_path("include")
+    platinc = sysconfig.get_path("platinclude")
+    cffi_inc = os.path.dirname(cffi.__file__)
+    subprocess.check_call(["gcc", "-shared", "-fPIC", "-I" + inc, "-I" + platinc, "-I" + cffi_inc, cfile, "-o", sofile])
+    sys.path.insert(0, td)
+    try:
+        import _cffi_regtest_mod
+        assert _cffi_regtest_mod.lib.BIG_CONST == 4096
+        assert _cffi_regtest_mod.lib.BIG_CONST == 4096  # cached lookup path
+        d = _cffi_regtest_mod.lib.__dict__
+        assert d["BIG_CONST"] == 4096
+        gc.collect()
+    finally:
+        sys.path.remove(td)
+
+assert cffi.__version__ == "2.0.0", cffi.__version__
+print("cffi OK:", cffi.__version__, cb.__file__)
+"""

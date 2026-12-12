@@ -1,0 +1,453 @@
+diff -ruN a/src/msgspec/_core.c b/src/msgspec/_core.c
+--- a/src/msgspec/_core.c	2026-12-11 18:22:56.231402772 -0800
++++ b/src/msgspec/_core.c	2026-12-11 18:22:56.265402871 -0800
+@@ -23,6 +23,91 @@
+ #define PY313_PLUS (PY_VERSION_HEX >= 0x030d0000)
+ #define PY314_PLUS (PY_VERSION_HEX >= 0x030e0000)
+ 
++#ifdef Py_VALUE_COMPAT
++/* PyJIT (boilvalrc3) compatibility shims for removed borrowed container getters */
++PyAPI_FUNC(PyObject *) _PyBorrow_Keep(PyObject *owned);
++PyAPI_FUNC(PyObject *) _PyType_LookupRef(PyTypeObject *type, PyObject *name);
++
++static MS_INLINE PyObject *ms_pyjit_borrow(PyObject *owned) {
++    return owned ? _PyBorrow_Keep(owned) : NULL;
++}
++static MS_INLINE PyObject *ms_pyjit_list_get(PyObject *op, Py_ssize_t i) {
++    return ms_pyjit_borrow(PyList_GetItemRef(op, i));
++}
++static MS_INLINE PyObject *ms_pyjit_tuple_get(PyObject *op, Py_ssize_t i) {
++    return ms_pyjit_borrow(PyTuple_GetItemRef(op, i));
++}
++static MS_INLINE PyObject *ms_pyjit_dict_get_err(PyObject *mp, PyObject *key) {
++    PyObject *val = NULL;
++    int rc = PyDict_GetItemRef(mp, key, &val);
++    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
++}
++static MS_INLINE PyObject *ms_pyjit_dict_get(PyObject *mp, PyObject *key) {
++    PyObject *val = NULL;
++    int rc = PyDict_GetItemRef(mp, key, &val);
++    if (rc < 0) {
++        PyErr_Clear();
++        return NULL;
++    }
++    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
++}
++static MS_INLINE PyObject *ms_pyjit_dict_get_str(PyObject *mp, const char *key) {
++    PyObject *val = NULL;
++    int rc = PyDict_GetItemStringRef(mp, key, &val);
++    if (rc < 0) {
++        PyErr_Clear();
++        return NULL;
++    }
++    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
++}
++static MS_INLINE int ms_pyjit_dict_next(PyObject *mp, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue) {
++    PyObject *k = NULL, *v = NULL;
++    int rc = PyDict_NextEntryRef(mp, ppos, pkey ? &k : NULL, pvalue ? &v : NULL);
++    if (rc == 1) {
++        if (pkey) {
++            *pkey = _PyBorrow_Keep(k);
++            if (!*pkey) {
++                Py_XDECREF(v);
++                return 0;
++            }
++        }
++        if (pvalue) {
++            *pvalue = _PyBorrow_Keep(v);
++            if (!*pvalue) {
++                return 0;
++            }
++        }
++    }
++    return rc;
++}
++static MS_INLINE PyObject *ms_pyjit_sys_get(const char *name) {
++    PyObject *val = PySys_GetAttrString(name);
++    if (!val) {
++        PyErr_Clear();
++        return NULL;
++    }
++    return _PyBorrow_Keep(val);
++}
++static MS_INLINE PyObject *ms_pyjit_type_lookup(PyTypeObject *type, PyObject *name) {
++    return ms_pyjit_borrow(_PyType_LookupRef(type, name));
++}
++static MS_INLINE PyObject *ms_seq_get_item_ref(PyObject *seq, Py_ssize_t i) {
++    return PyList_CheckExact(seq) ? PyList_GetItemRef(seq, i) : PyTuple_GetItemRef(seq, i);
++}
++
++#define PyList_GetItem(op, i) ms_pyjit_list_get((op), (i))
++#define PyList_GET_ITEM(op, i) ms_pyjit_list_get((op), (i))
++#define PyTuple_GetItem(op, i) ms_pyjit_tuple_get((op), (i))
++#define PyTuple_GET_ITEM(op, i) ms_pyjit_tuple_get((op), (i))
++#define PyDict_GetItemWithError(mp, key) ms_pyjit_dict_get_err((mp), (key))
++#define PyDict_GetItem(mp, key) ms_pyjit_dict_get((mp), (key))
++#define PyDict_GetItemString(mp, key) ms_pyjit_dict_get_str((mp), (key))
++#define _PyDict_GetItem_KnownHash(mp, key, hash) ((void)(hash), ms_pyjit_dict_get_err((mp), (key)))
++#define PyDict_Next(mp, ppos, pkey, pvalue) ms_pyjit_dict_next((mp), (ppos), (pkey), (pvalue))
++#define PySys_GetObject(name) ms_pyjit_sys_get((name))
++#define _PyType_Lookup(type, name) ms_pyjit_type_lookup((type), (name))
++#endif
++
+ /* Hint to the compiler not to store `x` in a register since it is likely to
+  * change. Results in much higher performance on GCC, with smaller benefits on
+  * clang */
+@@ -12768,10 +12853,13 @@
+     if (Py_EnterRecursiveCall(" while serializing an object")) return -1;
+     Py_BEGIN_CRITICAL_SECTION(obj);
+     for (i = 0; i < len; i++) {
+-        if (mpack_encode_inline(self, PyList_GET_ITEM(obj, i)) < 0) {
++        PyObject *item = PyList_GetItemRef(obj, i);
++        if (item == NULL || mpack_encode_inline(self, item) < 0) {
++            Py_XDECREF(item);
+             status = -1;
+             break;
+         }
++        Py_DECREF(item);
+     }
+     Py_END_CRITICAL_SECTION();
+     Py_LeaveRecursiveCall();
+@@ -12827,10 +12915,13 @@
+     if (mpack_encode_array_header(self, len, "tuples") < 0) return -1;
+     if (Py_EnterRecursiveCall(" while serializing an object")) return -1;
+     for (i = 0; i < len; i++) {
+-        if (mpack_encode_inline(self, PyTuple_GET_ITEM(obj, i)) < 0) {
++        PyObject *item = PyTuple_GetItemRef(obj, i);
++        if (item == NULL || mpack_encode_inline(self, item) < 0) {
++            Py_XDECREF(item);
+             status = -1;
+             break;
+         }
++        Py_DECREF(item);
+     }
+     Py_LeaveRecursiveCall();
+     return status;
+@@ -12913,9 +13004,13 @@
+     if (mpack_encode_map_header(self, len, "dicts") < 0) return -1;
+     if (Py_EnterRecursiveCall(" while serializing an object")) return -1;
+     Py_BEGIN_CRITICAL_SECTION(obj);
+-    while (PyDict_Next(obj, &pos, &key, &val)) {
+-        if (mpack_encode_dict_key_inline(self, key) < 0) goto cleanup;
+-        if (mpack_encode_inline(self, val) < 0) goto cleanup;
++    while (PyDict_NextEntryRef(obj, &pos, &key, &val) > 0) {
++        int rc = mpack_encode_dict_key_inline(self, key);
++        Py_DECREF(key);
++        if (rc < 0) { Py_DECREF(val); goto cleanup; }
++        rc = mpack_encode_inline(self, val);
++        Py_DECREF(val);
++        if (rc < 0) goto cleanup;
+     }
+     status = 0;
+ cleanup:;
+@@ -14037,7 +14132,7 @@
+ }
+ 
+ static MS_INLINE int
+-json_encode_sequence(EncoderState *self, Py_ssize_t size, PyObject **arr)
++json_encode_sequence(EncoderState *self, Py_ssize_t size, PyObject *seq, bool is_list)
+ {
+     int status = -1;
+ 
+@@ -14046,7 +14141,11 @@
+     if (ms_write(self, "[", 1) < 0) return -1;
+     if (Py_EnterRecursiveCall(" while serializing an object")) return -1;
+     for (Py_ssize_t i = 0; i < size; i++) {
+-        if (json_encode_inline(self, *(arr + i)) < 0) goto cleanup;
++        PyObject *item = is_list ? PyList_GetItemRef(seq, i) : PyTuple_GetItemRef(seq, i);
++        if (item == NULL) goto cleanup;
++        int rc = json_encode_inline(self, item);
++        Py_DECREF(item);
++        if (rc < 0) goto cleanup;
+         if (ms_write(self, ",", 1) < 0) goto cleanup;
+     }
+     /* Overwrite trailing comma with ] */
+@@ -14062,9 +14161,7 @@
+ {
+     int ret;
+     Py_BEGIN_CRITICAL_SECTION(obj);
+-    ret = json_encode_sequence(
+-        self, PyList_GET_SIZE(obj), ((PyListObject *)obj)->ob_item
+-    );
++    ret = json_encode_sequence(self, PyList_GET_SIZE(obj), obj, true);
+     Py_END_CRITICAL_SECTION();
+     return ret;
+ }
+@@ -14072,9 +14169,7 @@
+ static MS_NOINLINE int
+ json_encode_tuple(EncoderState *self, PyObject *obj)
+ {
+-    return json_encode_sequence(
+-        self, PyTuple_GET_SIZE(obj), ((PyTupleObject *)obj)->ob_item
+-    );
++    return json_encode_sequence(self, PyTuple_GET_SIZE(obj), obj, false);
+ }
+ 
+ static int
+@@ -14242,10 +14337,14 @@
+     if (ms_write(self, "{", 1) < 0) return -1;
+     if (Py_EnterRecursiveCall(" while serializing an object")) return -1;
+     Py_BEGIN_CRITICAL_SECTION(obj);
+-    while (PyDict_Next(obj, &pos, &key, &val)) {
+-        if (json_encode_dict_key(self, key) < 0) goto cleanup;
+-        if (ms_write(self, ":", 1) < 0) goto cleanup;
+-        if (json_encode_inline(self, val) < 0) goto cleanup;
++    while (PyDict_NextEntryRef(obj, &pos, &key, &val) > 0) {
++        int rc = json_encode_dict_key(self, key);
++        Py_DECREF(key);
++        if (rc < 0) { Py_DECREF(val); goto cleanup; }
++        if (ms_write(self, ":", 1) < 0) { Py_DECREF(val); goto cleanup; }
++        rc = json_encode_inline(self, val);
++        Py_DECREF(val);
++        if (rc < 0) goto cleanup;
+         if (ms_write(self, ",", 1) < 0) goto cleanup;
+     }
+     /* Overwrite trailing comma with } */
+@@ -20295,10 +20394,13 @@
+     }
+ 
+     if (self->builtin_types_seq != NULL) {
+-        PyObject **items = PySequence_Fast_ITEMS(self->builtin_types_seq);
+         Py_ssize_t size = PySequence_Fast_GET_SIZE(self->builtin_types_seq);
+         for (Py_ssize_t i = 0; i < size; i++) {
+-            if (((PyObject *)type) == *(items + i)) goto builtin;
++            PyObject *bt = ms_seq_get_item_ref(self->builtin_types_seq, i);
++            if (bt == NULL) return NULL;
++            bool match = (((PyObject *)type) == bt);
++            Py_DECREF(bt);
++            if (match) goto builtin;
+         }
+     }
+ 
+@@ -20340,10 +20442,10 @@
+     if (seq == NULL) return -1;
+ 
+     Py_ssize_t size = PySequence_Fast_GET_SIZE(seq);
+-    PyObject **items = PySequence_Fast_ITEMS(seq);
+ 
+     for (Py_ssize_t i = 0; i < size; i++) {
+-        PyObject *type = *(items + i);
++        PyObject *type = ms_pyjit_borrow(ms_seq_get_item_ref(seq, i));
++        if (type == NULL) { Py_DECREF(seq); return -1; }
+         if (type == (PyObject *)(&PyBytes_Type)) {
+             *mask |= MS_BUILTIN_BYTES;
+         }
+@@ -20928,7 +21030,7 @@
+ 
+ static PyObject *
+ convert_seq_to_list(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     TypeNode *item_type, PathNode *path
+ ) {
+     PyObject *out = PyList_New(size);
+@@ -20941,7 +21043,10 @@
+     }
+     for (Py_ssize_t i = 0; i < size; i++) {
+         PathNode item_path = {path, i};
+-        PyObject *val = convert(self, items[i], item_type, &item_path);
++        PyObject *elem = ms_seq_get_item_ref(items, i);
++        if (elem == NULL) { Py_CLEAR(out); break; }
++        PyObject *val = convert(self, elem, item_type, &item_path);
++        Py_DECREF(elem);
+         if (val == NULL) {
+             Py_CLEAR(out);
+             break;
+@@ -20954,7 +21059,7 @@
+ 
+ static PyObject *
+ convert_seq_to_set(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     bool mutable, TypeNode *item_type, PathNode *path
+ ) {
+     PyObject *out = mutable ? PySet_New(NULL) : PyFrozenSet_New(NULL);
+@@ -20967,7 +21072,10 @@
+     }
+     for (Py_ssize_t i = 0; i < size; i++) {
+         PathNode item_path = {path, i};
+-        PyObject *val = convert(self, items[i], item_type, &item_path);
++        PyObject *elem = ms_seq_get_item_ref(items, i);
++        if (elem == NULL) { Py_CLEAR(out); break; }
++        PyObject *val = convert(self, elem, item_type, &item_path);
++        Py_DECREF(elem);
+         if (MS_UNLIKELY(val == NULL || PySet_Add(out, val) < 0)) {
+             Py_XDECREF(val);
+             Py_CLEAR(out);
+@@ -20981,7 +21089,7 @@
+ 
+ static PyObject *
+ convert_seq_to_vartuple(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     TypeNode *item_type, PathNode *path
+ ) {
+     PyObject *out = PyTuple_New(size);
+@@ -20994,7 +21102,10 @@
+     }
+     for (Py_ssize_t i = 0; i < size; i++) {
+         PathNode item_path = {path, i};
+-        PyObject *val = convert(self, items[i], item_type, &item_path);
++        PyObject *elem = ms_seq_get_item_ref(items, i);
++        if (elem == NULL) { Py_CLEAR(out); break; }
++        PyObject *val = convert(self, elem, item_type, &item_path);
++        Py_DECREF(elem);
+         if (val == NULL) {
+             Py_CLEAR(out);
+             break;
+@@ -21007,7 +21118,7 @@
+ 
+ static PyObject *
+ convert_seq_to_fixtuple(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     TypeNode *type, PathNode *path
+ ) {
+     Py_ssize_t fixtuple_size, offset;
+@@ -21035,9 +21146,12 @@
+ 
+     for (Py_ssize_t i = 0; i < fixtuple_size; i++) {
+         PathNode item_path = {path, i};
++        PyObject *elem = ms_seq_get_item_ref(items, i);
++        if (elem == NULL) { Py_CLEAR(out); break; }
+         PyObject *val = convert(
+-            self, items[i], type->details[offset + i].pointer, &item_path
++            self, elem, type->details[offset + i].pointer, &item_path
+         );
++        Py_DECREF(elem);
+         if (MS_UNLIKELY(val == NULL)) {
+             Py_CLEAR(out);
+             break;
+@@ -21050,7 +21164,7 @@
+ 
+ static PyObject *
+ convert_seq_to_namedtuple(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     TypeNode *type, PathNode *path
+ ) {
+     NamedTupleInfo *info = TypeNode_get_namedtuple_info(type);
+@@ -21089,7 +21203,10 @@
+     }
+     for (Py_ssize_t i = 0; i < size; i++) {
+         PathNode item_path = {path, i};
+-        PyObject *item = convert(self, items[i], info->types[i], &item_path);
++        PyObject *elem = ms_seq_get_item_ref(items, i);
++        if (elem == NULL) goto error;
++        PyObject *item = convert(self, elem, info->types[i], &item_path);
++        Py_DECREF(elem);
+         if (MS_UNLIKELY(item == NULL)) goto error;
+         PyTuple_SET_ITEM(out, i, item);
+     }
+@@ -21173,7 +21290,7 @@
+ 
+ static PyObject *
+ convert_seq_to_struct_array_inner(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     bool tag_already_read, StructInfo *info, PathNode *path
+ ) {
+     StructMetaObject *st_type = info->class;
+@@ -21196,11 +21313,13 @@
+ 
+     if (tagged) {
+         if (!tag_already_read) {
+-            if (
+-                !convert_tag_matches(
+-                    self, items[item_path.index], st_type->struct_tag_value, &item_path
+-                )
+-            ) {
++            PyObject *tag_elem = ms_seq_get_item_ref(items, item_path.index);
++            if (tag_elem == NULL) return NULL;
++            bool tag_ok = convert_tag_matches(
++                self, tag_elem, st_type->struct_tag_value, &item_path
++            );
++            Py_DECREF(tag_elem);
++            if (!tag_ok) {
+                 return NULL;
+             }
+         }
+@@ -21219,9 +21338,12 @@
+     for (Py_ssize_t i = 0; i < nfields; i++) {
+         PyObject *val;
+         if (size > 0) {
++            PyObject *elem = ms_seq_get_item_ref(items, item_path.index);
++            if (elem == NULL) goto error;
+             val = convert(
+-                self, items[item_path.index], info->types[i], &item_path
++                self, elem, info->types[i], &item_path
+             );
++            Py_DECREF(elem);
+             if (MS_UNLIKELY(val == NULL)) goto error;
+             size--;
+             item_path.index++;
+@@ -21261,7 +21383,7 @@
+ 
+ static PyObject *
+ convert_seq_to_struct_array(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     TypeNode *type, PathNode *path
+ ) {
+     return convert_seq_to_struct_array_inner(
+@@ -21271,7 +21393,7 @@
+ 
+ static PyObject *
+ convert_seq_to_struct_array_union(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     TypeNode *type, PathNode *path
+ ) {
+     Lookup *lookup = TypeNode_get_struct_union(type);
+@@ -21282,14 +21404,17 @@
+     }
+ 
+     PathNode tag_path = {path, 0};
+-    StructInfo *info = convert_lookup_tag(self, lookup, items[0], &tag_path);
++    PyObject *tag0 = ms_seq_get_item_ref(items, 0);
++    if (tag0 == NULL) return NULL;
++    StructInfo *info = convert_lookup_tag(self, lookup, tag0, &tag_path);
++    Py_DECREF(tag0);
+     if (info == NULL) return NULL;
+     return convert_seq_to_struct_array_inner(self, items, size, true, info, path);
+ }
+ 
+ static PyObject *
+ convert_seq(
+-    ConvertState *self, PyObject **items, Py_ssize_t size,
++    ConvertState *self, PyObject *items, Py_ssize_t size,
+     TypeNode *type, PathNode *path
+ ) {
+     if (!ms_passes_array_constraints(size, type, path)) return NULL;
+@@ -21332,7 +21457,7 @@
+     PyObject *seq = PySequence_Tuple(obj);
+     if (seq == NULL) return NULL;
+ 
+-    PyObject **items = PySequence_Fast_ITEMS(seq);
++    PyObject *items = seq;
+     Py_ssize_t size = PySequence_Fast_GET_SIZE(seq);
+ 
+     PyObject *out = NULL;
+@@ -21930,7 +22055,7 @@
+     /* No luck. Next check if it's a tuple subclass (standard tuples are
+      * handled earlier), and if so try converting it as a sequence */
+     if (PyTuple_Check(obj)) {
+-        return convert_seq(self, TUPLE_ITEMS(obj), PyTuple_GET_SIZE(obj), type, path);
++        return convert_seq(self, obj, PyTuple_GET_SIZE(obj), type, path);
+     }
+ 
+     /* Next try converting from a mapping or by attribute */
+@@ -21996,11 +22121,11 @@
+         return convert_float(self, obj, type, path);
+     }
+     else if (PyList_Check(obj)) {
+-        return convert_seq(self, LIST_ITEMS(obj), PyList_GET_SIZE(obj), type, path);
++        return convert_seq(self, obj, PyList_GET_SIZE(obj), type, path);
+     }
+     else if (pytype == &PyTuple_Type) {
+         /* Tuple subclasses are handled later on */
+-        return convert_seq(self, TUPLE_ITEMS(obj), PyTuple_GET_SIZE(obj), type, path);
++        return convert_seq(self, obj, PyTuple_GET_SIZE(obj), type, path);
+     }
+     else if (PyDict_Check(obj)) {
+         return convert_dict(self, obj, type, path);

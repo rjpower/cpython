@@ -1,0 +1,433 @@
+diff -ruN a/include/pybind11/detail/class.h b/include/pybind11/detail/class.h
+--- a/include/pybind11/detail/class.h	2026-12-11 19:31:24.876981285 -0800
++++ b/include/pybind11/detail/class.h	2026-12-11 19:31:24.872981268 -0800
+@@ -138,7 +138,12 @@
+ extern "C" inline int pybind11_meta_setattro(PyObject *obj, PyObject *name, PyObject *value) {
+     // Use `_PyType_Lookup()` instead of `PyObject_GetAttr()` in order to get the raw
+     // descriptor (`property`) instead of calling `tp_descr_get` (`property.__get__()`).
++#ifdef Py_VALUE_COMPAT
++    auto descr_ref = reinterpret_steal<object>(_PyType_LookupRef((PyTypeObject *) obj, name));
++    PyObject *descr = descr_ref.ptr();
++#else
+     PyObject *descr = _PyType_Lookup((PyTypeObject *) obj, name);
++#endif
+ 
+     // The following assignment combinations are possible:
+     //   1. `Type.static_prop = value`             --> descr_set: `Type.static_prop.__set__(value)`
+@@ -173,7 +178,12 @@
+  * to do a special case bypass for PyInstanceMethod_Types.
+  */
+ extern "C" inline PyObject *pybind11_meta_getattro(PyObject *obj, PyObject *name) {
++#ifdef Py_VALUE_COMPAT
++    auto descr_ref = reinterpret_steal<object>(_PyType_LookupRef((PyTypeObject *) obj, name));
++    PyObject *descr = descr_ref.ptr();
++#else
+     PyObject *descr = _PyType_Lookup((PyTypeObject *) obj, name);
++#endif
+     if (descr && PyInstanceMethod_Check(descr)) {
+         Py_INCREF(descr);
+         return descr;
+diff -ruN a/include/pybind11/detail/common.h b/include/pybind11/detail/common.h
+--- a/include/pybind11/detail/common.h	2026-12-11 19:31:24.876981285 -0800
++++ b/include/pybind11/detail/common.h	2026-12-11 18:53:35.398372738 -0800
+@@ -374,6 +374,13 @@
+         pybind11::detail::get_internals();                                                        \
+     }
+ 
++#ifdef Py_VALUE_COMPAT
++extern "C" PyAPI_FUNC(PyObject *) _PyBorrow_Keep(PyObject *owned);
++static inline PyObject *pybind11_pyjit_borrow(PyObject *owned) {
++    return owned ? _PyBorrow_Keep(owned) : nullptr;
++}
++#endif
++
+ #if !defined(GRAALVM_PYTHON)
+ #    define PYBIND11_PYCFUNCTION_GET_DOC(func) ((func)->m_ml->ml_doc)
+ #    define PYBIND11_PYCFUNCTION_SET_DOC(func, doc)                                               \
+diff -ruN a/include/pybind11/detail/cpp_conduit.h b/include/pybind11/detail/cpp_conduit.h
+--- a/include/pybind11/detail/cpp_conduit.h	2026-12-11 19:31:24.876981285 -0800
++++ b/include/pybind11/detail/cpp_conduit.h	2026-12-11 19:31:24.871981264 -0800
+@@ -26,8 +26,13 @@
+ }
+ 
+ inline bool is_instance_method_of_type(PyTypeObject *type_obj, PyObject *attr_name) {
++#ifdef Py_VALUE_COMPAT
++    auto descr = reinterpret_steal<object>(_PyType_LookupRef(type_obj, attr_name));
++    return (bool(descr) && PyInstanceMethod_Check(descr.ptr()));
++#else
+     PyObject *descr = _PyType_Lookup(type_obj, attr_name);
+     return ((descr != nullptr) && PyInstanceMethod_Check(descr));
++#endif
+ }
+ 
+ inline object try_get_cpp_conduit_method(PyObject *obj) {
+diff -ruN a/include/pybind11/functional.h b/include/pybind11/functional.h
+--- a/include/pybind11/functional.h	2026-12-11 19:31:24.880981302 -0800
++++ b/include/pybind11/functional.h	2026-12-11 18:53:35.410372776 -0800
+@@ -82,7 +82,12 @@
+            captured variables), in which case the roundtrip can be avoided.
+          */
+         if (auto cfunc = func.cpp_function()) {
++#ifdef Py_VALUE_COMPAT
++            auto cfunc_self_ref = reinterpret_steal<object>(PyCFunction_GetSelfRef(cfunc.ptr()));
++            auto *cfunc_self = cfunc_self_ref.ptr();
++#else
+             auto *cfunc_self = PyCFunction_GET_SELF(cfunc.ptr());
++#endif
+             if (cfunc_self == nullptr) {
+                 PyErr_Clear();
+             } else {
+diff -ruN a/include/pybind11/pybind11.h b/include/pybind11/pybind11.h
+--- a/include/pybind11/pybind11.h	2026-12-11 19:31:24.882981310 -0800
++++ b/include/pybind11/pybind11.h	2026-12-11 18:53:35.410372776 -0800
+@@ -774,7 +774,12 @@
+         detail::function_record *chain = nullptr, *chain_start = rec;
+         if (rec->sibling) {
+             if (PyCFunction_Check(rec->sibling.ptr())) {
++#ifdef Py_VALUE_COMPAT
++                auto self_ref = reinterpret_steal<object>(PyCFunction_GetSelfRef(rec->sibling.ptr()));
++                auto *self = self_ref.ptr();
++#else
+                 auto *self = PyCFunction_GET_SELF(rec->sibling.ptr());
++#endif
+                 if (self == nullptr) {
+                     pybind11_fail(
+                         "initialize_generic: Unexpected nullptr from PyCFunction_GET_SELF");
+@@ -838,8 +843,14 @@
+                 // chain.
+                 chain_start = rec;
+                 rec->next = chain;
++#ifdef Py_VALUE_COMPAT
++                auto self_ref = reinterpret_steal<object>(PyCFunction_GetSelfRef(m_ptr));
++                auto *py_func_rec = reinterpret_cast<detail::function_record_PyObject *>(
++                    self_ref.ptr());
++#else
+                 auto *py_func_rec = reinterpret_cast<detail::function_record_PyObject *>(
+                     PyCFunction_GET_SELF(m_ptr));
++#endif
+                 py_func_rec->cpp_func_rec = unique_rec.release();
+                 guarded_strdup.release();
+             } else {
+@@ -899,11 +910,29 @@
+             }
+         }
+ 
++#ifdef Py_VALUE_COMPAT
++        PyObject *func = m_ptr;
++        auto *doc = signatures.empty() ? nullptr : PYBIND11_COMPAT_STRDUP(signatures.c_str());
++        PyMethodDef *method_def = nullptr;
++        for (auto *it = chain_start; it != nullptr; it = it->next) {
++            if (it->def != nullptr) {
++                method_def = it->def;
++                break;
++            }
++        }
++        if (method_def != nullptr) {
++            std::free(const_cast<char *>(method_def->ml_doc));
++            method_def->ml_doc = doc;
++        } else {
++            std::free(doc);
++        }
++#else
+         auto *func = reinterpret_cast<PyCFunctionObject *>(m_ptr);
+         // Install docstring if it's non-empty (when at least one option is enabled)
+         auto *doc = signatures.empty() ? nullptr : PYBIND11_COMPAT_STRDUP(signatures.c_str());
+         std::free(const_cast<char *>(PYBIND11_PYCFUNCTION_GET_DOC(func)));
+         PYBIND11_PYCFUNCTION_SET_DOC(func, doc);
++#endif
+ 
+         if (rec->is_method) {
+             m_ptr = PYBIND11_INSTANCE_METHOD_NEW(m_ptr, rec->scope.ptr());
+@@ -1200,9 +1229,15 @@
+                         if (!used_kwargs[i]) {
+                             // Cast values into handles before indexing into kwargs to ensure
+                             // well-defined evaluation order (MSVC C4866).
++#ifdef Py_VALUE_COMPAT
++                            handle arg_in_arr = args_in_arr[n_args_in + i];
++                            auto kwname = reinterpret_steal<object>(PyTuple_GetItemRef(kwnames_in, i));
++                            kwargs[kwname] = arg_in_arr;
++#else
+                             handle arg_in_arr = args_in_arr[n_args_in + i],
+                                    kwname = PyTuple_GET_ITEM(kwnames_in, i);
+                             kwargs[kwname] = arg_in_arr;
++#endif
+                         }
+                     }
+                     call.args.push_back(kwargs);
+@@ -1368,7 +1403,11 @@
+                     } else {
+                         msg += ", ";
+                     }
++#ifdef Py_VALUE_COMPAT
++                    msg += reinterpret_steal<pybind11::str>(PyTuple_GetItemRef(kwnames_in, i));
++#else
+                     msg += reinterpret_borrow<pybind11::str>(PyTuple_GET_ITEM(kwnames_in, i));
++#endif
+                     msg += '=';
+                     try {
+                         msg += pybind11::repr(args_in_arr[n_args_in + i]);
+@@ -1418,6 +1457,20 @@
+          */
+         auto n = PyTuple_GET_SIZE(haystack);
+         auto s = reinterpret_steal<pybind11::str>(PyUnicode_InternFromString(needle));
++#ifdef Py_VALUE_COMPAT
++        for (ssize_t i = 0; i < n; ++i) {
++            auto item = reinterpret_steal<object>(PyTuple_GetItemRef(haystack, i));
++            if (item.ptr() == s.ptr()) {
++                return i;
++            }
++        }
++        for (ssize_t i = 0; i < n; ++i) {
++            auto item = reinterpret_steal<object>(PyTuple_GetItemRef(haystack, i));
++            if (PyUnicode_Compare(item.ptr(), s.ptr()) == 0) {
++                return i;
++            }
++        }
++#else
+         for (ssize_t i = 0; i < n; ++i) {
+             if (PyTuple_GET_ITEM(haystack, i) == s.ptr()) {
+                 return i;
+@@ -1428,6 +1481,7 @@
+                 return i;
+             }
+         }
++#endif
+         return -1;
+     }
+ };
+@@ -2917,11 +2971,19 @@
+             return nullptr;
+         }
+ 
++#ifdef Py_VALUE_COMPAT
++        auto func_self = reinterpret_steal<object>(PyCFunction_GetSelfRef(h.ptr()));
++        if (!func_self) {
++            throw error_already_set();
++        }
++        return detail::function_record_ptr_from_PyObject(func_self.ptr());
++#else
+         handle func_self = PyCFunction_GET_SELF(h.ptr());
+         if (!func_self) {
+             throw error_already_set();
+         }
+         return detail::function_record_ptr_from_PyObject(func_self.ptr());
++#endif
+     }
+ };
+ 
+@@ -3850,9 +3912,15 @@
+ #    else
+                 PyObject *co_varnames = PyObject_GetAttrString((PyObject *) f_code, "co_varnames");
+ #    endif
++#ifdef Py_VALUE_COMPAT
++                auto self_arg = reinterpret_steal<object>(PyTuple_GetItemRef(co_varnames, 0));
++                Py_DECREF(co_varnames);
++                PyObject *self_caller = dict_getitem(locals, self_arg.ptr());
++#else
+                 PyObject *self_arg = PyTuple_GET_ITEM(co_varnames, 0);
+                 Py_DECREF(co_varnames);
+                 PyObject *self_caller = dict_getitem(locals, self_arg);
++#endif
+                 Py_DECREF(locals);
+                 if (self_caller == self.ptr()) {
+                     Py_DECREF(f_code);
+diff -ruN a/include/pybind11/pytypes.h b/include/pybind11/pytypes.h
+--- a/include/pybind11/pytypes.h	2026-12-11 19:31:24.882981310 -0800
++++ b/include/pybind11/pytypes.h	2026-12-11 19:31:24.871981264 -0800
+@@ -627,7 +627,12 @@
+                 } else {
+                     result += "\n__notes__ (len=" + std::to_string(len_notes) + "):";
+                     for (ssize_t i = 0; i < len_notes; i++) {
++#ifdef Py_VALUE_COMPAT
++                        auto note_ref = reinterpret_steal<object>(PyList_GetItemRef(notes.ptr(), i));
++                        PyObject *note = note_ref.ptr();
++#else
+                         PyObject *note = PyList_GET_ITEM(notes.ptr(), i);
++#endif
+                         auto note_bytes = reinterpret_steal<object>(
+                             PyUnicode_AsEncodedString(note, "utf-8", "backslashreplace"));
+                         if (!note_bytes) {
+@@ -970,20 +975,38 @@
+         throw error_already_set();
+     }
+ 
++#ifdef Py_VALUE_COMPAT
++    int rc = PyDict_GetItemRef(v, kv, &rv);
++    Py_DECREF(kv);
++    if (rc < 0) {
++        throw error_already_set();
++    }
++    return rc > 0 ? pybind11_pyjit_borrow(rv) : nullptr;
++#else
+     rv = PyDict_GetItemWithError(v, kv);
+     Py_DECREF(kv);
+     if (rv == nullptr && PyErr_Occurred()) {
+         throw error_already_set();
+     }
+     return rv;
++#endif
+ }
+ 
+ inline PyObject *dict_getitem(PyObject *v, PyObject *key) {
++#ifdef Py_VALUE_COMPAT
++    PyObject *rv = nullptr;
++    int rc = PyDict_GetItemRef(v, key, &rv);
++    if (rc < 0) {
++        throw error_already_set();
++    }
++    return rc > 0 ? pybind11_pyjit_borrow(rv) : nullptr;
++#else
+     PyObject *rv = PyDict_GetItemWithError(v, key);
+     if (rv == nullptr && PyErr_Occurred()) {
+         throw error_already_set();
+     }
+     return rv;
++#endif
+ }
+ 
+ // PyDict_GetItemStringRef was added in Python 3.13.0a1.
+@@ -1011,12 +1034,22 @@
+         throw error_already_set();
+     }
+ 
++#ifdef Py_VALUE_COMPAT
++    PyObject *rv = nullptr;
++    int rc = PyDict_SetDefaultRef(v, kv, defaultobj, &rv);
++    Py_DECREF(kv);
++    if (rc < 0) {
++        throw error_already_set();
++    }
++    return pybind11_pyjit_borrow(rv);
++#else
+     PyObject *rv = PyDict_SetDefault(v, kv, defaultobj);
+     Py_DECREF(kv);
+     if (rv == nullptr) {
+         throw error_already_set();
+     }
+     return rv;
++#endif
+ }
+ 
+ // PyDict_SetDefaultRef was added in Python 3.13.0a4.
+@@ -1182,11 +1215,19 @@
+ 
+     template <typename IdxType, detail::enable_if_t<std::is_integral<IdxType>::value, int> = 0>
+     static object get(handle obj, const IdxType &index) {
++#ifdef Py_VALUE_COMPAT
++        PyObject *result = PyList_GetItemRef(obj.ptr(), ssize_t_cast(index));
++        if (!result) {
++            throw error_already_set();
++        }
++        return reinterpret_steal<object>(result);
++#else
+         PyObject *result = PyList_GetItem(obj.ptr(), ssize_t_cast(index));
+         if (!result) {
+             throw error_already_set();
+         }
+         return reinterpret_borrow<object>(result);
++#endif
+     }
+ 
+     template <typename IdxType, detail::enable_if_t<std::is_integral<IdxType>::value, int> = 0>
+@@ -1203,11 +1244,19 @@
+ 
+     template <typename IdxType, detail::enable_if_t<std::is_integral<IdxType>::value, int> = 0>
+     static object get(handle obj, const IdxType &index) {
++#ifdef Py_VALUE_COMPAT
++        PyObject *result = PyTuple_GetItemRef(obj.ptr(), ssize_t_cast(index));
++        if (!result) {
++            throw error_already_set();
++        }
++        return reinterpret_steal<object>(result);
++#else
+         PyObject *result = PyTuple_GetItem(obj.ptr(), ssize_t_cast(index));
+         if (!result) {
+             throw error_already_set();
+         }
+         return reinterpret_borrow<object>(result);
++#endif
+     }
+ 
+     template <typename IdxType, detail::enable_if_t<std::is_integral<IdxType>::value, int> = 0>
+@@ -1306,6 +1355,32 @@
+     using reference = const handle; // PR #3263
+     using pointer = arrow_proxy<const handle>;
+ 
++#ifdef Py_VALUE_COMPAT
++    sequence_fast_readonly(handle obj, ssize_t n) : obj(obj), index(n) {}
++    sequence_fast_readonly() = default;
++
++    // NOLINTNEXTLINE(readability-const-return-type) // PR #3263
++    reference dereference() const {
++        PyObject *item = PyList_Check(obj.ptr())
++            ? PyList_GetItemRef(obj.ptr(), index)
++            : PyTuple_GetItemRef(obj.ptr(), index);
++        if (!item) {
++            throw error_already_set();
++        }
++        cur_item = reinterpret_steal<object>(item);
++        return cur_item;
++    }
++    void increment() { ++index; }
++    void decrement() { --index; }
++    void advance(ssize_t n) { index += n; }
++    bool equal(const sequence_fast_readonly &b) const { return index == b.index; }
++    ssize_t distance_to(const sequence_fast_readonly &b) const { return index - b.index; }
++
++private:
++    handle obj;
++    ssize_t index = 0;
++    mutable object cur_item;
++#else
+     sequence_fast_readonly(handle obj, ssize_t n) : ptr(PySequence_Fast_ITEMS(obj.ptr()) + n) {}
+     sequence_fast_readonly() = default;
+ 
+@@ -1319,6 +1394,7 @@
+ 
+ private:
+     PyObject **ptr;
++#endif
+ };
+ 
+ /// Full read and write access using the sequence protocol: see ``detail::sequence_accessor``
+@@ -1356,17 +1432,40 @@
+     dict_readonly(handle obj, ssize_t pos) : obj(obj), pos(pos) { increment(); }
+ 
+     // NOLINTNEXTLINE(readability-const-return-type) // PR #3263
++#ifdef Py_VALUE_COMPAT
++    reference dereference() const { return {key_obj, value_obj}; }
++    void increment() {
++        PyObject *k = nullptr, *v = nullptr;
++        int rc = PyDict_NextEntryRef(obj.ptr(), &pos, &k, &v);
++        if (rc <= 0) {
++            key_obj = object();
++            value_obj = object();
++            pos = -1;
++            if (rc < 0) {
++                throw error_already_set();
++            }
++        } else {
++            key_obj = reinterpret_steal<object>(k);
++            value_obj = reinterpret_steal<object>(v);
++        }
++    }
++#else
+     reference dereference() const { return {key, value}; }
+     void increment() {
+         if (PyDict_Next(obj.ptr(), &pos, &key, &value) == 0) {
+             pos = -1;
+         }
+     }
++#endif
+     bool equal(const dict_readonly &b) const { return pos == b.pos; }
+ 
+ private:
+     handle obj;
++#ifdef Py_VALUE_COMPAT
++    object key_obj, value_obj;
++#else
+     PyObject *key = nullptr, *value = nullptr;
++#endif
+     ssize_t pos = -1;
+ };
+ PYBIND11_NAMESPACE_END(iterator_policies)

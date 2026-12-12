@@ -1,0 +1,44 @@
+[port]
+name = "msgspec"
+version = "0.20.0"
+phase = "1a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/ea/9c/bfbd12955a49180cbd234c5d29ec6f74fe641698f0cd9df154a854fc8a15/msgspec-0.20.0.tar.gz"
+sha256 = "692349e588fde322875f8d3025ac01689fead5901e7fb18d6870a44519d62a29"
+
+[build]
+depends = []
+patches = ["patches/0001-pyjit-capi.patch"]
+
+[verify]
+check_soabi = true
+import_test = """
+import msgspec
+
+class Record(msgspec.Struct):
+    id: int
+    name: str
+    tags: list[str]
+    meta: dict[str, int]
+
+rec = Record(id=42, name="zephyr", tags=["a", "b"], meta={"x": 1, "y": 2})
+jb = msgspec.json.encode(rec)
+assert msgspec.json.decode(jb, type=Record) == rec
+mb = msgspec.msgpack.encode(rec)
+assert msgspec.msgpack.decode(mb, type=Record) == rec
+assert msgspec.to_builtins(rec) == {"id": 42, "name": "zephyr", "tags": ["a", "b"], "meta": {"x": 1, "y": 2}}
+assert msgspec.convert({"id": 7, "name": "ok", "tags": ("p",), "meta": {"k": 9}}, type=Record).id == 7
+
+# Large container round-trip (verifies zero borrow-stack overflow / refcount integrity)
+big_list = list(range(50000))
+assert msgspec.json.decode(msgspec.json.encode(big_list)) == big_list
+assert msgspec.msgpack.decode(msgspec.msgpack.encode(big_list)) == big_list
+big_dict = {f"k{i}": i for i in range(10000)}
+assert msgspec.json.decode(msgspec.json.encode(big_dict)) == big_dict
+assert msgspec.msgpack.decode(msgspec.msgpack.encode(big_dict)) == big_dict
+assert msgspec.__version__ == "0.20.0", msgspec.__version__
+print("msgspec OK:", msgspec.__version__, jb.decode())
+"""

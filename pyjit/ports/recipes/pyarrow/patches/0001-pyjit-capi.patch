@@ -1,0 +1,354 @@
+diff -ruN a/python/pyarrow/src/arrow/python/benchmark.cc b/python/pyarrow/src/arrow/python/benchmark.cc
+--- a/python/pyarrow/src/arrow/python/benchmark.cc	2026-02-10 02:45:08.000000000 -0800
++++ b/python/pyarrow/src/arrow/python/benchmark.cc	2026-12-11 18:45:10.416722117 -0800
+@@ -29,7 +29,16 @@
+   }
+   Py_ssize_t i, n = PyList_GET_SIZE(list);
+   for (i = 0; i < n; i++) {
++#ifdef Py_VALUE_COMPAT
++    PyObject* item = PyList_GetItemRef(list, i);
++    if (!item) {
++      return;
++    }
++    internal::PandasObjectIsNull(item);
++    Py_DECREF(item);
++#else
+     internal::PandasObjectIsNull(PyList_GET_ITEM(list, i));
++#endif
+   }
+ }
+ 
+diff -ruN a/python/pyarrow/src/arrow/python/inference.cc b/python/pyarrow/src/arrow/python/inference.cc
+--- a/python/pyarrow/src/arrow/python/inference.cc	2026-02-10 02:45:08.000000000 -0800
++++ b/python/pyarrow/src/arrow/python/inference.cc	2026-12-11 18:45:10.415722113 -0800
+@@ -467,8 +467,7 @@
+     } else if (PyDict_Check(obj)) {
+       RETURN_NOT_OK(VisitDict(obj));
+     } else if (PyList_Check(obj) ||
+-               (PyTuple_Check(obj) &&
+-                !PyObject_IsInstance(obj, PyTuple_GetItem(interval_types_.obj(), 0)))) {
++               (PyTuple_Check(obj) && !IsIntervalTuple(obj))) {
+       RETURN_NOT_OK(VisitList(obj, keep_going));
+     } else if (PyObject_IsInstance(obj, decimal_type_.obj())) {
+       RETURN_NOT_OK(max_decimal_metadata_.Update(obj));
+@@ -688,12 +687,36 @@
+     return list_inferrer_->VisitDType(dtype, keep_going);
+   }
+ 
++  bool IsIntervalTuple(PyObject* obj) {
++#ifdef Py_VALUE_COMPAT
++    OwnedRef t0(PyTuple_GetItemRef(interval_types_.obj(), 0));
++    if (!t0.obj()) {
++      PyErr_Clear();
++      return false;
++    }
++    int rc = PyObject_IsInstance(obj, t0.obj());
++    if (rc < 0) {
++      PyErr_Clear();
++      return false;
++    }
++    return rc > 0;
++#else
++    return PyObject_IsInstance(obj, PyTuple_GetItem(interval_types_.obj(), 0)) > 0;
++#endif
++  }
++
+   Status VisitDict(PyObject* obj) {
+     PyObject* key_obj;
+     PyObject* value_obj;
+     Py_ssize_t pos = 0;
+ 
++#ifdef Py_VALUE_COMPAT
++    while (PyDict_NextEntryRef(obj, &pos, &key_obj, &value_obj) > 0) {
++      OwnedRef key_ref(key_obj);
++      OwnedRef value_ref(value_obj);
++#else
+     while (PyDict_Next(obj, &pos, &key_obj, &value_obj)) {
++#endif
+       std::string key;
+       if (PyUnicode_Check(key_obj)) {
+         RETURN_NOT_OK(internal::PyUnicode_AsStdString(key_obj, &key));
+diff -ruN a/python/pyarrow/src/arrow/python/iterators.h b/python/pyarrow/src/arrow/python/iterators.h
+--- a/python/pyarrow/src/arrow/python/iterators.h	2026-02-10 02:45:08.000000000 -0800
++++ b/python/pyarrow/src/arrow/python/iterators.h	2026-12-11 18:45:10.416722117 -0800
+@@ -67,6 +67,17 @@
+   }
+ 
+   if (PySequence_Check(obj)) {
++#ifdef Py_VALUE_COMPAT
++    if (PyList_Check(obj) || PyTuple_Check(obj)) {
++      const Py_ssize_t size = PySequence_Fast_GET_SIZE(obj);
++      const bool is_list = PyList_Check(obj);
++      for (Py_ssize_t i = offset; keep_going && i < size; ++i) {
++        OwnedRef value_ref(is_list ? PyList_GetItemRef(obj, i)
++                                   : PyTuple_GetItemRef(obj, i));
++        RETURN_IF_PYERROR();
++        RETURN_NOT_OK(func(value_ref.obj(), static_cast<int64_t>(i), &keep_going));
++      }
++#else
+ #ifdef Py_GIL_DISABLED
+     if (PyTuple_Check(obj)) {
+ #else
+@@ -78,7 +89,8 @@
+         PyObject* value = PySequence_Fast_GET_ITEM(obj, i);
+         RETURN_NOT_OK(func(value, static_cast<int64_t>(i), &keep_going));
+       }
+-    } else {
++#endif
++    } else {
+       // Regular sequence: avoid making a potentially large copy
+       const Py_ssize_t size = PySequence_Size(obj);
+       RETURN_IF_PYERROR();
+diff -ruN a/python/pyarrow/src/arrow/python/numpy_convert.cc b/python/pyarrow/src/arrow/python/numpy_convert.cc
+--- a/python/pyarrow/src/arrow/python/numpy_convert.cc	2026-02-10 02:45:08.000000000 -0800
++++ b/python/pyarrow/src/arrow/python/numpy_convert.cc	2026-12-11 18:45:10.416722117 -0800
+@@ -488,7 +488,7 @@
+   std::vector<std::shared_ptr<Tensor>> indices(ndim);
+ 
+   for (int i = 0; i < ndim - 1; ++i) {
+-#ifdef Py_GIL_DISABLED
++#if defined(Py_GIL_DISABLED) || defined(Py_VALUE_COMPAT)
+     PyObject* item = PySequence_ITEM(indptr_ao, i);
+     RETURN_IF_PYERROR();
+     OwnedRef item_ref(item);
+@@ -503,7 +503,7 @@
+   }
+ 
+   for (int i = 0; i < ndim; ++i) {
+-#ifdef Py_GIL_DISABLED
++#if defined(Py_GIL_DISABLED) || defined(Py_VALUE_COMPAT)
+     PyObject* item = PySequence_ITEM(indices_ao, i);
+     RETURN_IF_PYERROR();
+     OwnedRef item_ref(item);
+diff -ruN a/python/pyarrow/src/arrow/python/numpy_to_arrow.cc b/python/pyarrow/src/arrow/python/numpy_to_arrow.cc
+--- a/python/pyarrow/src/arrow/python/numpy_to_arrow.cc	2026-02-10 02:45:08.000000000 -0800
++++ b/python/pyarrow/src/arrow/python/numpy_to_arrow.cc	2026-12-11 18:45:10.417722121 -0800
+@@ -835,12 +835,25 @@
+       if (tup == NULL) {
+         return Status::Invalid("Missing field '", field->name(), "' in struct array");
+       }
++#ifdef Py_VALUE_COMPAT
++      OwnedRef sub_dtype_ref(PyTuple_GetItemRef(tup, 0));
++      RETURN_IF_PYERROR();
++      PyArray_Descr* sub_dtype =
++          reinterpret_cast<PyArray_Descr*>(sub_dtype_ref.obj());
++      ARROW_DCHECK(PyObject_TypeCheck(sub_dtype, &PyArrayDescr_Type));
++      OwnedRef offset_ref(PyTuple_GetItemRef(tup, 1));
++      RETURN_IF_PYERROR();
++      int offset = static_cast<int>(PyLong_AsLong(offset_ref.obj()));
++      RETURN_IF_PYERROR();
++      Py_INCREF(sub_dtype); /* PyArray_GetField() steals ref */
++#else
+       PyArray_Descr* sub_dtype =
+           reinterpret_cast<PyArray_Descr*>(PyTuple_GET_ITEM(tup, 0));
+       ARROW_DCHECK(PyObject_TypeCheck(sub_dtype, &PyArrayDescr_Type));
+       int offset = static_cast<int>(PyLong_AsLong(PyTuple_GET_ITEM(tup, 1)));
+       RETURN_IF_PYERROR();
+       Py_INCREF(sub_dtype); /* PyArray_GetField() steals ref */
++#endif
+       PyObject* sub_array = PyArray_GetField(arr_, sub_dtype, offset);
+       RETURN_IF_PYERROR();
+       sub_arrays.emplace_back(sub_array);
+diff -ruN a/python/pyarrow/src/arrow/python/python_to_arrow.cc b/python/pyarrow/src/arrow/python/python_to_arrow.cc
+--- a/python/pyarrow/src/arrow/python/python_to_arrow.cc	2026-02-10 02:45:08.000000000 -0800
++++ b/python/pyarrow/src/arrow/python/python_to_arrow.cc	2026-12-11 18:45:10.417722121 -0800
+@@ -444,6 +444,21 @@
+       return output;
+     }
+     if (PyTuple_Check(obj) && PyTuple_Size(obj) == 3) {
++#ifdef Py_VALUE_COMPAT
++      OwnedRef item0(PyTuple_GetItemRef(obj, 0));
++      RETURN_IF_PYERROR();
++      OwnedRef item1(PyTuple_GetItemRef(obj, 1));
++      RETURN_IF_PYERROR();
++      OwnedRef item2(PyTuple_GetItemRef(obj, 2));
++      RETURN_IF_PYERROR();
++      RETURN_NOT_OK(internal::CIntFromPython(item0.obj(), &output.months,
++                                             "Months (tuple item #0) too large"));
++      RETURN_NOT_OK(internal::CIntFromPython(item1.obj(), &output.days,
++                                             "Days (tuple item #1) too large"));
++      RETURN_NOT_OK(internal::CIntFromPython(item2.obj(),
++                                             &output.nanoseconds,
++                                             "Nanoseconds (tuple item #2) too large"));
++#else
+       RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 0), &output.months,
+                                              "Months (tuple item #0) too large"));
+       RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 1), &output.days,
+@@ -451,6 +466,7 @@
+       RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 2),
+                                              &output.nanoseconds,
+                                              "Nanoseconds (tuple item #2) too large"));
++#endif
+       return output;
+     }
+     return Status::TypeError("No temporal attributes found on object.");
+@@ -1043,15 +1059,15 @@
+       ARROW_ASSIGN_OR_RAISE(auto pair, GetKeyValuePair(items, i));
+ 
+       // check key exists between the unicode field names
+-      bool do_contain = PySequence_Contains(unicode_field_names_.obj(), pair.first);
++      bool do_contain = PySequence_Contains(unicode_field_names_.obj(), pair.first.obj());
+       RETURN_IF_PYERROR();
+       if (do_contain) {
+         key_kind_ = KeyKind::UNICODE;
+         return Status::OK();
+       }
+ 
+       // check key exists between the bytes field names
+-      do_contain = PySequence_Contains(bytes_field_names_.obj(), pair.first);
++      do_contain = PySequence_Contains(bytes_field_names_.obj(), pair.first.obj());
+       RETURN_IF_PYERROR();
+       if (do_contain) {
+         key_kind_ = KeyKind::BYTES;
+@@ -1076,8 +1092,14 @@
+       return Status::Invalid("Tuple size must be equal to number of struct fields");
+     }
+     for (int i = 0; i < num_fields_; i++) {
++#ifdef Py_VALUE_COMPAT
++      OwnedRef value_ref(PyTuple_GetItemRef(tuple, i));
++      RETURN_IF_PYERROR();
++      RETURN_NOT_OK(this->children_[i]->Append(value_ref.obj()));
++#else
+       PyObject* value = PyTuple_GET_ITEM(tuple, i);
+       RETURN_NOT_OK(this->children_[i]->Append(value));
++#endif
+     }
+     return Status::OK();
+   }
+@@ -1138,18 +1160,28 @@
+     return Status::OK();
+   }
+ 
+-  Result<std::pair<PyObject*, PyObject*>> GetKeyValuePair(PyObject* seq, int index) {
++  Result<std::pair<OwnedRef, OwnedRef>> GetKeyValuePair(PyObject* seq, int index) {
+     PyObject* pair = PySequence_GetItem(seq, index);
+     RETURN_IF_PYERROR();
+     OwnedRef pair_ref(pair);  // ensure reference count is decreased at scope end
+     if (!PyTuple_Check(pair) || PyTuple_Size(pair) != 2) {
+       return internal::InvalidType(pair, "was expecting tuple of (key, value) pair");
+     }
++#ifdef Py_VALUE_COMPAT
++    OwnedRef key(PyTuple_GetItemRef(pair, 0));
++    RETURN_IF_PYERROR();
++    OwnedRef value(PyTuple_GetItemRef(pair, 1));
++    RETURN_IF_PYERROR();
++    return std::make_pair(std::move(key), std::move(value));
++#else
+     PyObject* key = PyTuple_GetItem(pair, 0);
+     RETURN_IF_PYERROR();
+     PyObject* value = PyTuple_GetItem(pair, 1);
+     RETURN_IF_PYERROR();
+-    return std::make_pair(key, value);
++    Py_INCREF(key);
++    Py_INCREF(value);
++    return std::make_pair(OwnedRef(key), OwnedRef(value));
++#endif
+   }
+ 
+   Status AppendItems(PyObject* items, PyObject* field_names) {
+@@ -1165,14 +1197,14 @@
+       PyObject* name = PyList_GetItemRef(field_names, i);
+       RETURN_IF_PYERROR();
+       OwnedRef nameref(name);
+-      bool are_equal = PyObject_RichCompareBool(pair.first, name, Py_EQ);
++      bool are_equal = PyObject_RichCompareBool(pair.first.obj(), name, Py_EQ);
+       RETURN_IF_PYERROR();
+ 
+       // finally append to the respective child builder
+       if (are_equal) {
+-        RETURN_NOT_OK(this->children_[i]->Append(pair.second));
++        RETURN_NOT_OK(this->children_[i]->Append(pair.second.obj()));
+       } else {
+-        ARROW_ASSIGN_OR_RAISE(auto key_view, PyBytesView::FromString(pair.first));
++        ARROW_ASSIGN_OR_RAISE(auto key_view, PyBytesView::FromString(pair.first.obj()));
+         ARROW_ASSIGN_OR_RAISE(auto name_view, PyBytesView::FromString(name));
+         return Status::Invalid("The expected field name is `", name_view.bytes, "` but `",
+                                key_view.bytes, "` was given");
+diff -ruN a/python/setup.py b/python/setup.py
+--- a/python/setup.py	2026-02-10 02:45:08.000000000 -0800
++++ b/python/setup.py	2026-12-11 18:45:10.415722113 -0800
+@@ -56,6 +56,29 @@
+ 
+ setup_dir = os.path.abspath(os.path.dirname(__file__))
+ 
++# PyJIT ports helper: make wheelhouse numpy importable if not installed in build venv
++_pyjit_wh = os.environ.get("PYARROW_PYJIT_WHEELHOUSE")
++if _pyjit_wh:
++    try:
++        import numpy  # noqa: F401
++    except ImportError:
++        import glob, zipfile
++        _np_stage = os.environ.get(
++            "PYARROW_PYJIT_NUMPY_STAGE",
++            os.path.join(os.path.dirname(_pyjit_wh), "ports-work", "pyarrow-numpy-site"),
++        )
++        if not os.path.isdir(os.path.join(_np_stage, "numpy")):
++            _np_whls = sorted(glob.glob(os.path.join(_pyjit_wh, "numpy-*.whl")))
++            if not _np_whls:
++                raise RuntimeError(f"numpy wheel not found in {_pyjit_wh}")
++            os.makedirs(_np_stage, exist_ok=True)
++            with zipfile.ZipFile(_np_whls[-1], "r") as _zf:
++                _zf.extractall(_np_stage)
++        if _np_stage not in sys.path:
++            sys.path.insert(0, _np_stage)
++        _cur_pp = os.environ.get("PYTHONPATH", "")
++        os.environ["PYTHONPATH"] = f"{_np_stage}:{_cur_pp}" if _cur_pp else _np_stage
++
+ ext_suffix = sysconfig.get_config_var('EXT_SUFFIX')
+ 
+ 
+@@ -250,6 +273,54 @@
+ 
+         install_prefix = pjoin(build_lib, "pyarrow")
+ 
++        # PyJIT ports helper: build & cache Arrow C++ into PYARROW_CPP_HOME if absent
++        _cpp_home = os.environ.get("PYARROW_CPP_HOME")
++        _cpp_src = os.path.abspath(pjoin(source, "..", "cpp"))
++        if _cpp_home and os.path.isdir(_cpp_src):
++            _arrow_cfg = pjoin(_cpp_home, "lib", "cmake", "Arrow", "ArrowConfig.cmake")
++            if not os.path.isfile(_arrow_cfg):
++                _cpp_build = os.environ.get("PYARROW_CPP_BUILD_DIR", _cpp_home + "-build")
++                os.makedirs(_cpp_build, exist_ok=True)
++                _par = os.environ.get("PYARROW_PARALLEL", "6")
++                _cpp_cmake = [
++                    "cmake",
++                    "-S", _cpp_src,
++                    "-B", _cpp_build,
++                    "-G", "Ninja",
++                    "-DCMAKE_BUILD_TYPE=Release",
++                    f"-DCMAKE_INSTALL_PREFIX={_cpp_home}",
++                    "-DCMAKE_INSTALL_LIBDIR=lib",
++                    "-DARROW_DEPENDENCY_SOURCE=BUNDLED",
++                    "-DARROW_PARQUET=ON",
++                    "-DARROW_DATASET=ON",
++                    "-DARROW_ACERO=ON",
++                    "-DARROW_COMPUTE=ON",
++                    "-DARROW_FILESYSTEM=ON",
++                    "-DARROW_JSON=ON",
++                    "-DARROW_CSV=ON",
++                    "-DARROW_IPC=ON",
++                    "-DARROW_WITH_ZSTD=ON",
++                    "-DARROW_WITH_LZ4=ON",
++                    "-DARROW_WITH_SNAPPY=ON",
++                    "-DARROW_WITH_ZLIB=ON",
++                    "-DARROW_WITH_BROTLI=ON",
++                    "-DARROW_BUILD_SHARED=ON",
++                    "-DARROW_BUILD_STATIC=OFF",
++                    "-DARROW_BUILD_TESTS=OFF",
++                    "-DARROW_BUILD_BENCHMARKS=OFF",
++                    "-DARROW_BUILD_UTILITIES=OFF",
++                    "-DARROW_JEMALLOC=OFF",
++                    "-DARROW_MIMALLOC=ON",
++                    "-DCMAKE_INSTALL_RPATH=$ORIGIN",
++                    "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON",
++                ]
++                print("-- Building Arrow C++ into", _cpp_home)
++                self.spawn(_cpp_cmake)
++                self.spawn(["cmake", "--build", _cpp_build, "-j", str(_par)])
++                self.spawn(["cmake", "--install", _cpp_build])
++            _cur_pref = os.environ.get("CMAKE_PREFIX_PATH", "")
++            os.environ["CMAKE_PREFIX_PATH"] = f"{_cpp_home}:{_cur_pref}" if _cur_pref else _cpp_home
++
+         # Change to the build directory
+         with changed_dir(build_temp):
+             # Detect if we built elsewhere

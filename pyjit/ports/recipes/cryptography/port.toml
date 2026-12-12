@@ -1,0 +1,58 @@
+[port]
+name = "cryptography"
+version = "50.0.0"
+phase = "1b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/de/41/6cbdcf9142d00fe82836fbb51e503e58088575cf7a0fe1dbff6695bf0840/cryptography-50.0.0.tar.gz"
+sha256 = "eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9"
+
+[build]
+depends = ["cffi"]
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = ["patches/0001-pyjit-unlock-abi3.patch"]
+env = { CARGO_BUILD_JOBS = "6", CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/cryptography", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/cryptography", OPENSSL_INCLUDE_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/devlibs/root/usr/include", OPENSSL_LIB_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/devlibs/root/usr/lib/x86_64-linux-gnu", OPENSSL_NO_VENDOR = "1", C_INCLUDE_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/devlibs/root/usr/include/x86_64-linux-gnu:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/devlibs/root/usr/include", PYTHONPATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/cryptography-cffi-venv/lib/python3.16/site-packages" }
+
+[verify]
+check_soabi = true
+import_test = """
+import cryptography
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519, rsa, padding
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+assert cryptography.__version__ == "50.0.0", cryptography.__version__
+
+# Symmetric Fernet round-trip
+key = Fernet.generate_key()
+f = Fernet(key)
+tok = f.encrypt(b"pyjit-zephyr-secret")
+assert f.decrypt(tok) == b"pyjit-zephyr-secret"
+
+# AES-GCM round-trip
+aes = AESGCM(AESGCM.generate_key(bit_length=256))
+nonce = b"0123456789ab"
+ct = aes.encrypt(nonce, b"hello-aesgcm", b"aad")
+assert aes.decrypt(nonce, ct, b"aad") == b"hello-aesgcm"
+
+# Ed25519 sign/verify + PEM round-trip
+priv = ed25519.Ed25519PrivateKey.generate()
+sig = priv.sign(b"message-to-sign")
+pub = priv.public_key()
+pub.verify(sig, b"message-to-sign")
+pem = pub.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+pub2 = serialization.load_pem_public_key(pem)
+pub2.verify(sig, b"message-to-sign")
+
+# SHA-256 digest
+h = hashes.Hash(hashes.SHA256())
+h.update(b"pyjit")
+digest = h.finalize()
+assert len(digest) == 32
+
+print("cryptography OK:", cryptography.__version__, digest.hex()[:16])
+"""

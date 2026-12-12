@@ -1,0 +1,27 @@
+[port]
+name = "hf-xet"
+version = "1.5.1"
+phase = "1b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/4b/2d/57fd21d84d93efb4bd0b962383790e19dd1bc053501b4264c97903b4e83e/hf_xet-1.5.1.tar.gz"
+sha256 = "51ef4500dab3764b41135ee1381a4b62ce56fc54d4c92b719b59e597d6df5bf6"
+
+[build]
+depends = []
+subdir = "hf_xet"
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = ["patches/0001-sdist-workspace.patch"]
+env = { CARGO_BUILD_JOBS = "6", CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/hf-xet", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/hf-xet" }
+
+[verify]
+check_soabi = true
+import_test = """
+import hf_xet
+assert hasattr(hf_xet, "download_files")
+assert hasattr(hf_xet, "upload_files")
+print("hf-xet OK:", getattr(hf_xet, "__version__", "loaded"))
+"""

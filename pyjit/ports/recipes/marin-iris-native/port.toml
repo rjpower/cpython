@@ -1,0 +1,64 @@
+[port]
+name = "marin-iris-native"
+version = "0.1.3"
+phase = "1b"
+kind = "maturin"
+
+[source]
+type = "local"
+path = "/home/power/code/marin/lib/iris/rust"
+
+[build]
+depends = []
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "6", CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/marin-iris-native", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/marin-iris-native" }
+
+[verify]
+check_soabi = true
+import_test = """
+import json
+import iris_native
+
+assert isinstance(iris_native.PROXY_DECISION_PATH, str) and iris_native.PROXY_DECISION_PATH
+assert isinstance(iris_native.PROXY_METHODS, list) and "GET" in iris_native.PROXY_METHODS
+assert isinstance(iris_native.DEFAULT_PROXY_TIMEOUT_SECONDS, int) and iris_native.DEFAULT_PROXY_TIMEOUT_SECONDS > 0
+
+# Start and cleanly shut down a real NativeProxy listener on an ephemeral localhost port
+proxy = iris_native.NativeProxy(
+    "127.0.0.1",
+    0,
+    "http://127.0.0.1:9",
+    "smoke-secret",
+    json.dumps({
+        "mode": "permissive",
+        "issuers": [],
+        "jwks": {"keys": []},
+        "leeway_seconds": 60,
+        "cache_capacity": 64,
+        "cache_ttl_seconds": 60,
+        "control_audience": "control",
+        "proxy_audience": "proxy",
+        "proxy_scope": "proxy",
+        "federation_audience": "fed",
+        "session_cookie": "sess",
+        "iap_public_keys_url": "",
+        "iap_issuer": "",
+        "default_user_role": "user",
+    }),
+    1,
+)
+try:
+    assert proxy.port > 0, proxy.port
+    assert proxy.address.startswith("http://127.0.0.1:"), proxy.address
+    stats = json.loads(proxy.stats_json)
+    assert isinstance(stats, dict), stats
+    metrics = json.loads(proxy.proxy_metrics_json)
+    assert isinstance(metrics, dict), metrics
+    proxy.pause_registry()
+finally:
+    proxy.stop()
+
+print("marin-iris-native OK:", proxy.address, "methods:", len(iris_native.PROXY_METHODS))
+"""

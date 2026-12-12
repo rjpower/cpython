@@ -1,0 +1,232 @@
+diff -ruN orig/pydantic_core-2.50.0/Cargo.toml mod/pydantic_core-2.50.0/Cargo.toml
+--- a/Cargo.toml	2006-07-23 18:21:28.000000000 -0700
++++ b/Cargo.toml	2026-12-11 18:35:15.594699299 -0800
+@@ -27,7 +27,7 @@
+ [dependencies]
+ # TODO it would be very nice to remove the "py-clone" feature as it can panic,
+ # but needs a bit of work to make sure it's not used in the codebase
+-pyo3 = { version = "0.29.2", features = ["num-bigint", "py-clone", "smallvec"] }
++pyo3 = { version = "0.29.2", features = ["abi3-py312", "num-bigint", "py-clone", "smallvec"] }
+ regex = "1.13.1"
+ lru = "0.18.5"
+ strum = { version = "0.27", features = ["derive"] }
+diff -ruN orig/pydantic_core-2.50.0/src/input/datetime.rs mod/pydantic_core-2.50.0/src/input/datetime.rs
+--- a/src/input/datetime.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/input/datetime.rs	2026-12-11 18:35:15.594699299 -0800
+@@ -4,11 +4,8 @@
+ use pyo3::IntoPyObjectExt;
+ use pyo3::exceptions::PyValueError;
+ use pyo3::pyclass::CompareOp;
+-use pyo3::types::PyDateAccess;
+-use pyo3::types::PyTimeAccess;
+ use pyo3::types::PyTuple;
+-use pyo3::types::PyTzInfoAccess;
+-use pyo3::types::{PyDate, PyDateTime, PyDelta, PyDeltaAccess, PyDict, PyTime, PyTzInfo};
++use pyo3::types::{PyDate, PyDateTime, PyDelta, PyDict, PyTime, PyTzInfo};
+ use speedate::DateConfig;
+ use speedate::{
+     Date, DateTime, DateTimeConfig, Duration, MicrosecondsPrecisionOverflowBehavior, ParseError, Time, TimeConfig,
+@@ -45,21 +42,16 @@
+     }
+ }
+ 
+-pub fn pydate_as_date(py_date: &Bound<'_, PyAny>) -> PyResult<Date> {
+-    if let Ok(py_date) = py_date.cast_exact::<PyDate>() {
+-        return pydateaccess_as_date(py_date);
+-    }
+-    py_any_date_as_date(py_date)
++pub(crate) fn pydelta_parts(d: &Bound<'_, PyDelta>) -> (i32, i32, i32) {
++    let py = d.py();
++    let days: i32 = d.getattr(intern!(py, "days")).unwrap().extract().unwrap();
++    let seconds: i32 = d.getattr(intern!(py, "seconds")).unwrap().extract().unwrap();
++    let microseconds: i32 = d.getattr(intern!(py, "microseconds")).unwrap().extract().unwrap();
++    (days, seconds, microseconds)
+ }
+ 
+-/// Fast path for reading date information from `datetime.date` and `datetime.datetime` objects
+-#[inline]
+-fn pydateaccess_as_date(py_date: &impl PyDateAccess) -> PyResult<Date> {
+-    Ok(Date {
+-        year: py_date.get_year().try_into()?,
+-        month: py_date.get_month(),
+-        day: py_date.get_day(),
+-    })
++pub fn pydate_as_date(py_date: &Bound<'_, PyAny>) -> PyResult<Date> {
++    py_any_date_as_date(py_date)
+ }
+ 
+ /// Slow path for reading date information from subclasses of the builtin datetime types
+@@ -178,9 +170,10 @@
+                 }
+             }
+             Self::PyExact(py_timedelta) => {
+-                let days: i64 = py_timedelta.get_days().into(); // -999999999 to 999999999
+-                let seconds: i64 = py_timedelta.get_seconds().into(); // 0 through 86399
+-                let microseconds = py_timedelta.get_microseconds(); // 0 through 999999
++                let (d, s, us) = pydelta_parts(py_timedelta);
++                let days: i64 = d.into(); // -999999999 to 999999999
++                let seconds: i64 = s.into(); // 0 through 86399
++                let microseconds = us; // 0 through 999999
+                 let days_seconds = (86_400 * days) + seconds;
+                 if let Some(days_seconds_as_micros) = days_seconds.checked_mul(1_000_000) {
+                     let total_microseconds = days_seconds_as_micros + i64::from(microseconds);
+@@ -220,9 +213,10 @@
+                 }
+             }
+             Self::PyExact(py_timedelta) => {
+-                let days: i64 = py_timedelta.get_days().into(); // -999999999 to 999999999
+-                let seconds: i64 = py_timedelta.get_seconds().into(); // 0 through 86399
+-                let microseconds = py_timedelta.get_microseconds(); // 0 through 999999
++                let (d, s, us) = pydelta_parts(py_timedelta);
++                let days: i64 = d.into(); // -999999999 to 999999999
++                let seconds: i64 = s.into(); // 0 through 86399
++                let microseconds = us; // 0 through 999999
+                 let days_seconds = (86_400 * days) + seconds;
+                 if let Some(days_seconds_as_micros) = days_seconds.checked_mul(1_000_000) {
+                     let total_microseconds = days_seconds_as_micros + i64::from(microseconds);
+@@ -259,9 +253,7 @@
+ pub fn pytimedelta_exact_as_duration(py_timedelta: &Bound<'_, PyDelta>) -> Duration {
+     // see https://docs.python.org/3/c-api/datetime.html#c.PyDateTime_DELTA_GET_DAYS
+     // days can be negative, but seconds and microseconds are always positive.
+-    let mut days = py_timedelta.get_days(); // -999999999 to 999999999
+-    let mut seconds = py_timedelta.get_seconds(); // 0 through 86399
+-    let mut microseconds = py_timedelta.get_microseconds(); // 0 through 999999
++    let (mut days, mut seconds, mut microseconds) = pydelta_parts(py_timedelta);
+     let positive = days >= 0;
+     if !positive {
+         // negative timedelta, we need to adjust values to match duration logic
+@@ -307,36 +299,9 @@
+ }
+ 
+ pub fn pytime_as_time(py_time: &Bound<'_, PyAny>) -> PyResult<Time> {
+-    if let Ok(py_time) = py_time.cast_exact::<PyTime>() {
+-        return pytimeaccess_as_time(py_time, None);
+-    }
+-
+     py_any_time_as_time(py_time, None)
+ }
+ 
+-trait PyTimeAndTzAccess<'py>: PyTimeAccess + PyTzInfoAccess<'py> {}
+-impl<'py, T: PyTimeAccess + PyTzInfoAccess<'py>> PyTimeAndTzAccess<'py> for T {}
+-
+-/// Fast path for reading time information from exact `dt.time` and `dt.datetime` instances
+-#[inline]
+-fn pytimeaccess_as_time<'py>(
+-    py_time: &impl PyTimeAndTzAccess<'py>,
+-    py_dt: Option<&Bound<'_, PyAny>>,
+-) -> PyResult<Time> {
+-    let tz_offset = py_time
+-        .get_tzinfo()
+-        .and_then(|tzinfo| tz_offset_from_tzinfo(&tzinfo, py_dt).transpose())
+-        .transpose()?;
+-
+-    Ok(Time {
+-        hour: py_time.get_hour(),
+-        minute: py_time.get_minute(),
+-        second: py_time.get_second(),
+-        microsecond: py_time.get_microsecond(),
+-        tz_offset,
+-    })
+-}
+-
+ /// Slow path for reading time information from subclasses of `dt.time` and `dt.datetime`
+ #[cold]
+ pub fn py_any_time_as_time(py_time: &Bound<'_, PyAny>, py_dt: Option<&Bound<'_, PyAny>>) -> PyResult<Time> {
+@@ -428,13 +393,6 @@
+ }
+ 
+ pub fn pydatetime_as_datetime(py_dt: &Bound<'_, PyAny>) -> PyResult<DateTime> {
+-    if let Ok(py_dt) = py_dt.cast_exact::<PyDateTime>() {
+-        return Ok(DateTime {
+-            date: pydateaccess_as_date(py_dt)?,
+-            time: pytimeaccess_as_time(py_dt, Some(py_dt))?,
+-        });
+-    }
+-
+     Ok(DateTime {
+         date: py_any_date_as_date(py_dt)?,
+         time: py_any_time_as_time(py_dt, Some(py_dt))?,
+diff -ruN orig/pydantic_core-2.50.0/src/input/mod.rs mod/pydantic_core-2.50.0/src/input/mod.rs
+--- a/src/input/mod.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/input/mod.rs	2026-12-11 18:35:15.594699299 -0800
+@@ -12,7 +12,7 @@
+ 
+ pub use datetime::TzInfo;
+ pub(crate) use datetime::{
+-    EitherDate, EitherDateTime, EitherTimedelta, duration_as_pytimedelta, pydate_as_date, pydatetime_as_datetime,
++    EitherDate, EitherDateTime, EitherTimedelta, duration_as_pytimedelta, pydelta_parts, pydate_as_date, pydatetime_as_datetime,
+     pytime_as_time,
+ };
+ pub(crate) use input_abstract::{
+diff -ruN orig/pydantic_core-2.50.0/src/serializers/ob_type.rs mod/pydantic_core-2.50.0/src/serializers/ob_type.rs
+--- a/src/serializers/ob_type.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/serializers/ob_type.rs	2026-12-11 18:35:15.594699299 -0800
+@@ -540,11 +540,6 @@
+ }
+ 
+ fn get_base_type<'py>(py_type: &Bound<'py, PyType>) -> Option<Bound<'py, PyType>> {
+-    let base_type_ptr = unsafe { (*py_type.as_type_ptr()).tp_base };
+-    // Safety: `base_type_ptr` must be a valid pointer to a Python type object, or null.
+-    if base_type_ptr.is_null() {
+-        None
+-    } else {
+-        Some(unsafe { PyType::from_borrowed_type_ptr(py_type.py(), base_type_ptr) })
+-    }
++    let base = py_type.getattr(pyo3::intern!(py_type.py(), "__base__")).ok()?;
++    base.cast_into::<PyType>().ok()
+ }
+diff -ruN orig/pydantic_core-2.50.0/src/validators/model.rs mod/pydantic_core-2.50.0/src/validators/model.rs
+--- a/src/validators/model.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/validators/model.rs	2026-12-11 18:35:15.594699299 -0800
+@@ -350,17 +350,15 @@
+     let args = PyTuple::empty(py);
+     let raw_type = class.as_type_ptr();
+     unsafe {
+-        // Safety: raw_type is known to be a non-null type object pointer
+-        match (*raw_type).tp_new {
+-            // Safety: the result of new_func is guaranteed to be either an owned pointer or null on error returns.
+-            Some(new_func) => Bound::from_owned_ptr_or_err(
+-                py,
+-                // Safety: the non-null pointers are known to be valid, and it's allowed to call tp_new with a
+-                // null kwargs dict.
+-                new_func(raw_type, args.as_ptr(), null_mut()),
+-            ),
+-            None => py_err!(PyTypeError; "base type without tp_new"),
++        let slot = pyo3::ffi::PyType_GetSlot(raw_type, pyo3::ffi::Py_tp_new);
++        if slot.is_null() {
++            if pyo3::ffi::PyErr_Occurred().is_null() {
++                return py_err!(PyTypeError; "base type without tp_new");
++            }
++            return Err(PyErr::fetch(py));
+         }
++        let new_func: pyo3::ffi::newfunc = std::mem::transmute(slot);
++        Bound::from_owned_ptr_or_err(py, new_func(raw_type, args.as_ptr(), null_mut()))
+     }
+ }
+ 
+diff -ruN orig/pydantic_core-2.50.0/src/validators/timedelta.rs mod/pydantic_core-2.50.0/src/validators/timedelta.rs
+--- a/src/validators/timedelta.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/validators/timedelta.rs	2026-12-11 18:35:15.594699299 -0800
+@@ -3,7 +3,7 @@
+ use pyo3::exceptions::PyValueError;
+ use pyo3::intern;
+ use pyo3::prelude::*;
+-use pyo3::types::{PyDelta, PyDeltaAccess, PyDict, PyString};
++use pyo3::types::{PyDelta, PyDict, PyString};
+ use speedate::{Duration, MicrosecondsPrecisionOverflowBehavior};
+ 
+ use crate::build_tools::is_strict;
+@@ -140,12 +140,10 @@
+     }
+ }
+ fn pydelta_to_human_readable(py_delta: Bound<'_, PyDelta>) -> String {
+-    let total_seconds = py_delta.get_seconds();
++    let (days, total_seconds, microseconds) = crate::input::pydelta_parts(&py_delta);
+     let hours = total_seconds / 3600;
+     let minutes = (total_seconds % 3600) / 60;
+     let seconds = total_seconds % 60;
+-    let microseconds = py_delta.get_microseconds();
+-    let days = py_delta.get_days();
+ 
+     let mut formatted_duration = Vec::new();
+ 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 7 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 9 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -9,6 +9,8 @@ Implements the 7 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   5. pj-shotgun-op-enum
   6. pj-overloaded-function
   7. pj-rop-init-drift
+  8. pj-include-firewall
+  9. pj-facade-bloat
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -39,10 +41,24 @@ ALL_RULES = (
     "pj-shotgun-op-enum",
     "pj-overloaded-function",
     "pj-rop-init-drift",
+    "pj-include-firewall",
+    "pj-facade-bloat",
 )
 
 GENERIC_COMPILER_GLOBS = (
-    # Legacy flat layout
+    # Stage A structured JIT layout (excludes Python/jit/backends/**, core/asm.c, core/unwind.c)
+    "Python/jit/core/config.c",
+    "Python/jit/core/jit.c",
+    "Python/jit/core/log.c",
+    "Python/jit/core/memory.c",
+    "Python/jit/core/zone.c",
+    "Python/jit/ir/*.c",
+    "Python/jit/target/*.c",
+    "Python/jit/method/*.c",
+    "Python/jit/method/passes/*.c",
+    "Python/jit/trace/*.c",
+    "Python/jit/trace/passes/*.c",
+    # Legacy flat layout (for pre-Stage-A trees)
     "Python/method_jit.c",
     "Python/method_plan.c",
     "Python/method_ebb.c",
@@ -67,7 +83,6 @@ GENERIC_COMPILER_GLOBS = (
     "Python/trace_loop.c",
     "Python/trace_state.c",
     "Python/trace_verify.c",
-    # Structured JIT pass layout
     "Python/jit/passes/method/*.c",
     "Python/jit/passes/trace/*.c",
 )
@@ -202,6 +217,9 @@ class FileCache:
 _ASM_BYTE_RE = re.compile(r"\b_PyJitAsm_Byte\s*\(")
 _ASM_ALLOWED = frozenset(
     {
+        "Python/jit/core/asm.c",
+        "Python/jit/core/api/jit_asm.h",
+        # Legacy flat layout
         "Python/jit_x64_asm.h",
         "Python/jit_asm.c",
         "Python/jit/jit_asm.c",
@@ -254,7 +272,7 @@ def check_raw_x64_outside_asm(repo: Path, cache: FileCache) -> list[Finding]:
                         line=lineno,
                         rule=rule,
                         confidence=0.98,
-                        message="_PyJitAsm_Byte() call outside backend asm header or jit_asm.c",
+                        message="_PyJitAsm_Byte() call outside backend asm header or jit/core/asm.c",
                     )
                 )
     return findings
@@ -271,6 +289,25 @@ def check_consumer_policy_in_shared(repo: Path, cache: FileCache) -> list[Findin
     files = expand_globs(
         repo,
         (
+            # Stage A shared layers (excludes core/jit.c coordinator & backends/*/method.c)
+            "Python/jit/core/asm.c",
+            "Python/jit/core/config.c",
+            "Python/jit/core/log.c",
+            "Python/jit/core/memory.c",
+            "Python/jit/core/unwind.c",
+            "Python/jit/core/zone.c",
+            "Python/jit/core/api/*.h",
+            "Python/jit/ir/**/*.c",
+            "Python/jit/ir/**/*.h",
+            "Python/jit/target/*.c",
+            "Python/jit/target/api/jit_target.h",
+            "Python/jit/target/api/jit_trace_target.h",
+            "Python/jit/trace/**/*.c",
+            "Python/jit/trace/**/*.h",
+            "Python/jit/backends/*/masm.c",
+            "Python/jit/backends/*/unwind.c",
+            "Python/jit/backends/*/trace*.c",
+            # Legacy flat layout
             "Python/trace_*.c",
             "Python/jit_*.c",
             "Python/jit/passes/trace/*.c",
@@ -396,6 +433,9 @@ def check_missing_fast_path_debug_parity(repo: Path, cache: FileCache) -> list[F
     for rel in files:
         # Debug/assert-only IR verifiers have no production fast path to bypass.
         if rel in (
+            "Python/jit/trace/passes/verify.c",
+            "Python/jit/method/passes/verify.c",
+            # Legacy paths
             "Python/trace_verify.c",
             "Python/jit/passes/trace/verify.c",
             "Python/jit/passes/method/verify.c",
@@ -457,23 +497,54 @@ def _pipeline_role(rel: str) -> str:
         rel.startswith("Python/jit/backends/") and name.endswith(".c")
     ):
         return "lower"
-    if name in ("trace_verify.c", "trace_ir.c", "trace_eval.c") or (
-        rel.startswith("Python/jit/passes/") and name == "verify.c"
+    if (
+        name in ("trace_verify.c", "trace_ir.c", "trace_eval.c")
+        or rel in (
+            "Python/jit/ir/ir.c",
+            "Python/jit/trace/eval.c",
+            "Python/jit/method/passes/verify.c",
+            "Python/jit/trace/passes/verify.c",
+        )
+        or (rel.startswith("Python/jit/passes/") and name == "verify.c")
     ):
-        return rel if rel.startswith("Python/jit/passes/") else name
-    if name in ("method_expand.c", "method_inline.c", "method_inline_plan.c",
-                "method_inline_vframe.c", "method_inline_call.c", "method_plan.c",
-                "method_tpl_analyze.c", "method_special.c",
-                "method_special_containers.c", "method_special_calls.c",
-                "trace_expand.c", "trace_expand_calls.c",
-                "trace_expand_spans.c", "trace_reduce.c"):
+        return rel if rel.startswith("Python/jit/") else name
+    if (
+        name in (
+            "method_expand.c", "method_inline.c", "method_inline_plan.c",
+            "method_inline_vframe.c", "method_inline_call.c", "method_plan.c",
+            "method_tpl_analyze.c", "method_special.c",
+            "method_special_containers.c", "method_special_calls.c",
+            "trace_expand.c", "trace_expand_calls.c",
+            "trace_expand_spans.c", "trace_reduce.c",
+        )
+        or (
+            rel.startswith("Python/jit/method/")
+            and name in (
+                "expand.c", "expand.h", "inline.h", "inline_plan.c",
+                "inline_vframe.c", "inline_call.c", "plan.c",
+                "tpl_analyze.c", "special.h", "special_containers.c",
+                "special_calls.c",
+            )
+        )
+        or (
+            rel.startswith("Python/jit/trace/")
+            and name in (
+                "expand.c", "expand_calls.c", "expand_spans.c", "reduce.c",
+            )
+        )
+    ):
         return "expand_plan"
-    if name in ("method_ebb.c", "method_opt.c", "method_pea.c", "method_regalloc.c",
-                "trace_fold.c", "trace_facts.c", "trace_rc.c", "trace_sink.c",
-                "trace_mem.c", "method_codegen.c") or (
-        rel.startswith("Python/jit/passes/method/") and name.endswith(".c")
-    ) or (
-        rel.startswith("Python/jit/passes/trace/") and name.endswith(".c")
+    if (
+        name in (
+            "method_ebb.c", "method_opt.c", "method_pea.c", "method_regalloc.c",
+            "trace_fold.c", "trace_facts.c", "trace_rc.c", "trace_sink.c",
+            "trace_mem.c", "method_codegen.c",
+        )
+        or rel in ("Python/jit/method/ebb.c", "Python/jit/method/codegen.c")
+        or (rel.startswith("Python/jit/method/passes/") and name.endswith(".c"))
+        or (rel.startswith("Python/jit/trace/passes/") and name.endswith(".c"))
+        or (rel.startswith("Python/jit/passes/method/") and name.endswith(".c"))
+        or (rel.startswith("Python/jit/passes/trace/") and name.endswith(".c"))
     ):
         return "opt_ebb"
     return "other"
@@ -519,7 +590,7 @@ def check_shotgun_op_enum(repo: Path, cache: FileCache) -> list[Finding]:
             "Python/trace_*.c",
             "Python/jit*.c",
             "Python/jit/**/*.c",
-            "Python/jit/**/*.h",
+            "Python/jit/*/api/*.h",
             "Python/specialize*.c",
             "Include/internal/pycore_jit*.h",
             "Include/internal/pycore_method_jit*.h",
@@ -671,7 +742,6 @@ def _extract_func_name(lines: list[str], brace_line_idx: int) -> str | None:
 def _analyze_c_functions(code_lines: list[str]) -> list[dict[str, object]]:
     """Parse top-level C function spans, max brace depth, and top-level switch coverage."""
     results: list[dict[str, object]] = []
-    n = len(code_lines)
     depth = 0
     in_func = False
     func_name = ""
@@ -945,6 +1015,279 @@ def check_rop_init_drift(repo: Path, cache: FileCache) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 8: pj-include-firewall
+# ---------------------------------------------------------------------------
+_INCLUDE_QUOTE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
+
+_JIT_INTERNAL_HEADERS = frozenset(
+    {
+        "jit_asm.h",
+        "jit_log.h",
+        "jit_osr.h",
+        "jit_zone.h",
+        "jit_ir.h",
+        "jit_facts.h",
+        "jit_pass.h",
+        "jit_template.h",
+        "jit_target.h",
+        "jit_method_target.h",
+        "jit_trace_target.h",
+        "jit_method.h",
+        "jit_trace.h",
+        "generated_jit_ops.h",
+        "generated_jit_views.h",
+        "generated_jit_templates.h",
+        "generated_jit_ops.c.h",
+        "generated_jit_rules.c.h",
+        "generated_jit_machine.c.h",
+        "generated_jit_x64.c.h",
+    }
+)
+
+
+def _is_in_jit_tree(rel: str) -> bool:
+    return rel.startswith("Python/jit/") or rel.startswith("Python/regcfg/")
+
+
+def check_include_firewall(repo: Path, cache: FileCache) -> list[Finding]:
+    """Enforce compile-time -I subsystem boundaries and reject ../ escapes."""
+    rule = "pj-include-firewall"
+    if not (repo / "Python/jit/core").is_dir():
+        return []
+
+    files = expand_globs(
+        repo,
+        (
+            "Python/*.c",
+            "Python/*.h",
+            "Python/jit/**/*.c",
+            "Python/jit/**/*.h",
+            "Python/regcfg/**/*.c",
+            "Python/regcfg/**/*.h",
+            "Include/internal/*.h",
+            "Objects/**/*.c",
+            "Objects/**/*.h",
+            "Modules/**/*.c",
+            "Modules/**/*.h",
+        ),
+    )
+    findings: list[Finding] = []
+    for rel in files:
+        if is_generated_file(rel, cache):
+            continue
+        # White-box internal CAPI test modules intentionally opt into JIT api/ headers.
+        if rel == "Modules/_testinternalcapi.c" or rel.startswith("Modules/_testinternalcapi/"):
+            continue
+        noqa = cache.noqa(rel)
+        in_jit = _is_in_jit_tree(rel)
+        # Fast pre-filter for external CPython trees (Objects/, Modules/) to keep <1s runtime
+        if not in_jit and (rel.startswith("Objects/") or rel.startswith("Modules/")):
+            raw_text = cache.raw(rel)
+            if "jit" not in raw_text and "regcfg" not in raw_text:
+                continue
+        for lineno, line in enumerate(cache.code_keep_strings_lines(rel), 1):
+            m = _INCLUDE_QUOTE_RE.match(line)
+            if not m or is_suppressed(noqa, lineno, rule):
+                continue
+            inc = m.group(1)
+            base = os.path.basename(inc)
+
+            # 1. Reject ../ escapes across JIT/RegCFG boundaries
+            if ".." in Path(inc).parts and (
+                in_jit or "jit" in inc or "regcfg" in inc
+            ):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=f"relative `../` include `{inc}` bypasses -I subsystem firewall",
+                    )
+                )
+                continue
+
+            # 2. External CPython files must not include private JIT or RegCFG headers
+            if not in_jit:
+                if (
+                    base in _JIT_INTERNAL_HEADERS
+                    or inc.startswith("jit/")
+                    or inc.startswith("regcfg/")
+                    or base == "regcfg_internal.h"
+                ):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=1.00,
+                            message=f"external file includes private JIT/RegCFG header `{inc}`",
+                        )
+                    )
+                continue
+
+            # 3. JIT TUs must not reach back into Python/ceval_{tail,shared}.h
+            if rel.startswith("Python/jit/") and base in ("ceval_tail.h", "ceval_shared.h"):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=f"JIT TU includes `{inc}`; use `pycore_ceval_jit.h` facade instead",
+                    )
+                )
+                continue
+
+            # 4. Backends must never include method/ or trace/ private or api headers
+            if rel.startswith("Python/jit/backends/") and (
+                base in ("internal.h", "jit_method.h", "jit_trace.h")
+                or inc.startswith("method/")
+                or inc.startswith("trace/")
+            ):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=f"backend file includes consumer header `{inc}`; use `target/api/`",
+                    )
+                )
+                continue
+
+            # 5. Method-JIT / Trace-JIT mutual isolation
+            if rel.startswith("Python/jit/method/") and (
+                base in ("jit_trace.h", "asm.h", "masm.h")
+                or inc.startswith("trace/")
+                or inc.startswith("backends/")
+            ):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=f"Method-JIT file includes `{inc}` across subsystem firewall",
+                    )
+                )
+                continue
+
+            if rel.startswith("Python/jit/trace/") and (
+                base in ("jit_method.h", "asm.h", "masm.h")
+                or inc.startswith("method/")
+                or inc.startswith("backends/")
+            ):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=f"Trace-JIT file includes `{inc}` across subsystem firewall",
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 9: pj-facade-bloat
+# ---------------------------------------------------------------------------
+_FACADE_ROOTS = (
+    "Include/internal/pycore_jit.h",
+    "Include/internal/pycore_jit_trace.h",
+    "Include/internal/pycore_jit_method.h",
+    "Include/internal/pycore_ceval_jit.h",
+    "Include/internal/pycore_jit_config.h",
+    "Include/internal/pycore_jit_memory.h",
+    "Include/internal/pycore_jit_unwind.h",
+)
+
+_FACADE_FORBIDDEN = frozenset(
+    {
+        "generated_jit_views.h",
+        "generated_jit_ops.h",
+        "generated_jit_templates.h",
+        "jit_ir.h",
+        "jit_facts.h",
+        "jit_pass.h",
+        "jit_target.h",
+        "jit_method_target.h",
+        "jit_trace_target.h",
+        "jit_trace.h",
+        "jit_method.h",
+        # Legacy names
+        "pycore_jit_views.h",
+        "pycore_jit_ops.h",
+        "pycore_jit_ir.h",
+        "pycore_jit_target.h",
+        "pycore_trace.h",
+        "pycore_method_jit.h",
+    }
+)
+
+
+def _resolve_facade_include(repo: Path, cur_rel: str, inc: str) -> str | None:
+    search_dirs = (
+        Path(cur_rel).parent,
+        Path("Include/internal"),
+        Path("Include"),
+        Path("Python/jit/core/api"),
+        Path("Python/jit/ir/api"),
+        Path("Python/jit/target/api"),
+        Path("Python/jit/method/api"),
+        Path("Python/jit/trace/api"),
+        Path("Python/jit/generated"),
+    )
+    for d in search_dirs:
+        cand = (d / inc).as_posix()
+        if (repo / cand).is_file():
+            return cand
+    return None
+
+
+def check_facade_bloat(repo: Path, cache: FileCache) -> list[Finding]:
+    """Assert Include/internal/pycore_jit*.h facades never pull IR/views/ops/trace internals."""
+    rule = "pj-facade-bloat"
+    if not (repo / "Python/jit/core").is_dir():
+        return []
+
+    findings: list[Finding] = []
+    for root in _FACADE_ROOTS:
+        if not (repo / root).is_file():
+            continue
+        visited: set[str] = {root}
+        # BFS queue: (header_rel, chain_list)
+        queue: list[tuple[str, list[str]]] = [(root, [root])]
+        while queue:
+            cur, chain = queue.pop(0)
+            noqa = cache.noqa(cur)
+            for lineno, line in enumerate(cache.code_keep_strings_lines(cur), 1):
+                m = _INCLUDE_QUOTE_RE.match(line)
+                if not m or is_suppressed(noqa, lineno, rule):
+                    continue
+                inc = m.group(1)
+                base = os.path.basename(inc)
+                if base in _FACADE_FORBIDDEN:
+                    via = " -> ".join(chain + [inc])
+                    findings.append(
+                        Finding(
+                            path=cur,
+                            line=lineno,
+                            rule=rule,
+                            confidence=1.00,
+                            message=f"public runtime facade pulls internal JIT header `{base}` ({via})",
+                        )
+                    )
+                    continue
+                resolved = _resolve_facade_include(repo, cur, inc)
+                if resolved and resolved not in visited:
+                    visited.add(resolved)
+                    queue.append((resolved, chain + [resolved]))
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -953,6 +1296,8 @@ CHECK_DISPATCH = {
     "pj-shotgun-op-enum": check_shotgun_op_enum,
     "pj-overloaded-function": check_overloaded_function,
     "pj-rop-init-drift": check_rop_init_drift,
+    "pj-include-firewall": check_include_firewall,
+    "pj-facade-bloat": check_facade_bloat,
 }
 
 

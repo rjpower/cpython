@@ -1,0 +1,66 @@
+[port]
+name = "pyarrow"
+version = "23.0.1"
+phase = "1a"
+kind = "cmake-cython"
+
+[source]
+type = "pypi-sdist"
+url = "https://archive.apache.org/dist/arrow/arrow-23.0.1/apache-arrow-23.0.1.tar.gz"
+sha256 = "bd09adb4feac11fe49d1604f296618866702be610c86e2d513b561d877de6b18"
+
+[build]
+depends = ["numpy"]
+subdir = "python"
+cython_patch = true
+patches = ["patches/0001-pyjit-capi.patch"]
+env = { PYTHONPATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-buildtools/lib/python3.15/site-packages", PYARROW_PYJIT_WHEELHOUSE = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-wheelhouse", PYARROW_CPP_HOME = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/arrow-cpp-23.0.1-prefix", PYARROW_CPP_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/arrow-cpp-23.0.1-build", PYARROW_BUNDLE_ARROW_CPP = "1", PYARROW_CMAKE_GENERATOR = "Ninja", PYARROW_PARALLEL = "6", CMAKE_BUILD_PARALLEL_LEVEL = "6", PYARROW_BUILD_TYPE = "release", PYARROW_WITH_PARQUET = "1", PYARROW_WITH_DATASET = "1", PYARROW_WITH_ACERO = "1", PYARROW_WITH_JSON = "1", PYARROW_WITH_CSV = "1", PYARROW_WITH_IPC = "1", SETUPTOOLS_SCM_PRETEND_VERSION = "23.0.1" }
+
+[verify]
+check_soabi = true
+import_test = """
+import tempfile, os
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+import pyarrow.dataset as ds
+import pyarrow.ipc as ipc
+
+# Build Arrow Table from Python lists, dicts, and NumPy arrays
+n = 20000
+tbl = pa.table({
+    "id": pa.array(np.arange(n, dtype=np.int64)),
+    "val": pa.array(np.arange(n, dtype=np.float64) * 0.5),
+    "tag": [f"t{i % 10}" for i in range(n)],
+    "meta": [{"k": i % 5} for i in range(n)],
+})
+assert tbl.num_rows == n
+assert int(pc.sum(tbl["id"]).as_py()) == n * (n - 1) // 2
+
+# Filter & sort via pyarrow.compute
+filtered = tbl.filter(pc.greater(tbl["id"], 19995))
+assert filtered["id"].to_pylist() == [19996, 19997, 19998, 19999]
+
+# Parquet write/read with zstd, snappy, lz4 + pyarrow.dataset scan
+with tempfile.TemporaryDirectory() as td:
+    for codec in ("zstd", "snappy", "lz4", "gzip"):
+        p = os.path.join(td, f"data_{codec}.parquet")
+        pq.write_table(tbl, p, compression=codec)
+        rt = pq.read_table(p)
+        assert rt.num_rows == n and rt["id"].to_pylist()[:5] == [0, 1, 2, 3, 4]
+    dset = ds.dataset(os.path.join(td, "data_zstd.parquet"), format="parquet")
+    scanned = dset.to_table(filter=ds.field("id") < 10)
+    assert scanned["id"].to_pylist() == list(range(10))
+
+    # IPC stream round-trip
+    sink = pa.BufferOutputStream()
+    with ipc.new_stream(sink, tbl.schema) as writer:
+        writer.write_table(tbl)
+    with ipc.open_stream(sink.getvalue()) as reader:
+        rt_ipc = reader.read_all()
+    assert rt_ipc.num_rows == n
+
+assert pa.__version__ == "23.0.1", pa.__version__
+print("pyarrow OK:", pa.__version__, pa.lib.__file__)
+"""

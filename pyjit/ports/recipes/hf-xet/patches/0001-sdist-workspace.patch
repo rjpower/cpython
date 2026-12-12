@@ -1,0 +1,26 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -7,10 +7,6 @@
+     "xet_client",
+     "xet_data",
+     "xet_pkg",
+-
+-    # Top-level crates (not published as packages)
+-    "git_xet",
+-    "simulation",
+ ]
+ exclude = [
+     "simulation/chunk_cache_bench",
+diff -ruN a/hf_xet/Cargo.toml b/hf_xet/Cargo.toml
+--- a/hf_xet/Cargo.toml
++++ b/hf_xet/Cargo.toml
+@@ -22,7 +22,7 @@
+ ], optional = true }
+ pyo3 = { version = "0.26", features = [
+     "abi3-py37",
+-    "auto-initialize",
++    "extension-module",
+ ] }
+ async-trait = "0.1"
+ http = "1"

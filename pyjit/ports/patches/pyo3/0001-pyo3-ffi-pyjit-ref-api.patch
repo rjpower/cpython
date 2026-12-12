@@ -1,0 +1,103 @@
+diff -ruN a/src/compat/py_3_13.rs b/src/compat/py_3_13.rs
+--- a/src/compat/py_3_13.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/compat/py_3_13.rs	2026-12-11 18:11:10.979360165 -0800
+@@ -7,18 +7,7 @@
+         key: *mut crate::PyObject,
+         result: *mut *mut crate::PyObject,
+     ) -> core::ffi::c_int {
+-        use crate::{compat::Py_NewRef, PyDict_GetItemWithError, PyErr_Occurred};
+-
+-        let item = PyDict_GetItemWithError(dp, key);
+-        if !item.is_null() {
+-            *result = Py_NewRef(item);
+-            return 1; // found
+-        }
+-        *result = core::ptr::null_mut();
+-        if PyErr_Occurred().is_null() {
+-            return 0; // not found
+-        }
+-        -1
++        crate::PyDict_GetItemRef(dp, key, result)
+     }
+ );
+ 
+@@ -30,11 +19,7 @@
+         arg1: *mut crate::PyObject,
+         arg2: crate::Py_ssize_t,
+     ) -> *mut crate::PyObject {
+-        use crate::{PyList_GetItem, Py_XINCREF};
+-
+-        let item = PyList_GetItem(arg1, arg2);
+-        Py_XINCREF(item);
+-        item
++        crate::PyList_GetItemRef(arg1, arg2)
+     }
+ );
+ 
+diff -ruN a/src/dictobject.rs b/src/dictobject.rs
+--- a/src/dictobject.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/dictobject.rs	2026-12-11 18:11:10.979360165 -0800
+@@ -45,6 +45,12 @@
+         key: *mut *mut PyObject,
+         value: *mut *mut PyObject,
+     ) -> c_int;
++    pub fn PyDict_NextEntryRef(
++        mp: *mut PyObject,
++        pos: *mut Py_ssize_t,
++        key: *mut *mut PyObject,
++        value: *mut *mut PyObject,
++    ) -> c_int;
+     #[cfg_attr(PyPy, link_name = "PyPyDict_Keys")]
+     pub fn PyDict_Keys(mp: *mut PyObject) -> *mut PyObject;
+     #[cfg_attr(PyPy, link_name = "PyPyDict_Values")]
+@@ -72,22 +78,19 @@
+     ) -> c_int;
+     #[cfg_attr(PyPy, link_name = "PyPyDict_DelItemString")]
+     pub fn PyDict_DelItemString(dp: *mut PyObject, key: *const c_char) -> c_int;
+-    #[cfg(Py_3_13)]
+-    #[cfg_attr(PyPy, link_name = "PyPyDict_GetItemRef")]
++        #[cfg_attr(PyPy, link_name = "PyPyDict_GetItemRef")]
+     pub fn PyDict_GetItemRef(
+         dp: *mut PyObject,
+         key: *mut PyObject,
+         result: *mut *mut PyObject,
+     ) -> c_int;
+-    #[cfg(Py_3_13)]
+-    #[cfg_attr(PyPy, link_name = "PyPyDict_GetItemStringRef")]
++        #[cfg_attr(PyPy, link_name = "PyPyDict_GetItemStringRef")]
+     pub fn PyDict_GetItemStringRef(
+         dp: *mut PyObject,
+         key: *const c_char,
+         result: *mut *mut PyObject,
+     ) -> c_int;
+-    #[cfg(all(Py_3_13, any(not(Py_LIMITED_API), Py_3_15)))]
+-    pub fn PyDict_SetDefaultRef(
++        pub fn PyDict_SetDefaultRef(
+         mp: *mut PyObject,
+         key: *mut PyObject,
+         default_value: *mut PyObject,
+diff -ruN a/src/listobject.rs b/src/listobject.rs
+--- a/src/listobject.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/listobject.rs	2026-12-11 18:11:10.978360163 -0800
+@@ -34,8 +34,7 @@
+     pub fn PyList_Size(arg1: *mut PyObject) -> Py_ssize_t;
+     #[cfg_attr(PyPy, link_name = "PyPyList_GetItem")]
+     pub fn PyList_GetItem(arg1: *mut PyObject, arg2: Py_ssize_t) -> *mut PyObject;
+-    #[cfg(Py_3_13)]
+-    #[cfg_attr(PyPy, link_name = "PyPyList_GetItemRef")]
++        #[cfg_attr(PyPy, link_name = "PyPyList_GetItemRef")]
+     pub fn PyList_GetItemRef(arg1: *mut PyObject, arg2: Py_ssize_t) -> *mut PyObject;
+     #[cfg_attr(PyPy, link_name = "PyPyList_SetItem")]
+     pub fn PyList_SetItem(arg1: *mut PyObject, arg2: Py_ssize_t, arg3: *mut PyObject) -> c_int;
+diff -ruN a/src/tupleobject.rs b/src/tupleobject.rs
+--- a/src/tupleobject.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/tupleobject.rs	2026-12-11 18:11:10.978360163 -0800
+@@ -33,6 +33,8 @@
+     pub fn PyTuple_Size(arg1: *mut PyObject) -> Py_ssize_t;
+     #[cfg_attr(PyPy, link_name = "PyPyTuple_GetItem")]
+     pub fn PyTuple_GetItem(arg1: *mut PyObject, arg2: Py_ssize_t) -> *mut PyObject;
++    pub fn PyTuple_GetItemRef(arg1: *mut PyObject, arg2: Py_ssize_t) -> *mut PyObject;
++    pub fn _PyBorrow_Keep(owned: *mut PyObject) -> *mut PyObject;
+     #[cfg_attr(PyPy, link_name = "PyPyTuple_SetItem")]
+     pub fn PyTuple_SetItem(arg1: *mut PyObject, arg2: Py_ssize_t, arg3: *mut PyObject) -> c_int;
+     #[cfg_attr(PyPy, link_name = "PyPyTuple_GetSlice")]

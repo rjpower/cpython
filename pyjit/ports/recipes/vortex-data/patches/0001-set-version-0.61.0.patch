@@ -1,0 +1,23 @@
+--- a/vortex-python/Cargo.toml
++++ b/vortex-python/Cargo.toml
+@@ -11,7 +11,7 @@
+ publish = false
+ readme = { workspace = true }
+ repository = { workspace = true }
+ rust-version = { workspace = true }
+-version = { workspace = true }
++version = "0.61.0"
+ build = "build.rs"
+ 
+ [lints]
+--- a/vortex-python/pyproject.toml
++++ b/vortex-python/pyproject.toml
+@@ -57,7 +57,7 @@
+ python-source = "python"
+ module-name = "vortex._lib"
+ features = ["pyo3/extension-module"]
+-compatibility = "manylinux2014"
++compatibility = "linux"
+ include = [
+     { path = "rust-toolchain.toml", format = "sdist" },
+     { path = "README.md", format = "sdist" },

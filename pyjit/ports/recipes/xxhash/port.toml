@@ -1,0 +1,24 @@
+[port]
+name = "xxhash"
+version = "3.6.0"
+phase = "1a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/02/84/30869e01909fb37a6cc7e18688ee8bf1e42d57e7e0777636bd47524c43c7/xxhash-3.6.0.tar.gz"
+sha256 = "f0162a78b13a0d7617b2845b90c763339d1f1d82bb04a4b07f4ab535cc5e05d6"
+
+[build]
+depends = []
+patches = []
+
+[verify]
+check_soabi = true
+import_test = """
+import xxhash
+h = xxhash.xxh64(b"pyjit-boilvalrc3").hexdigest()
+assert len(h) == 16, h
+assert xxhash.xxh3_64(b"hello world").intdigest() == xxhash.xxh3_64_intdigest(b"hello world")
+print("xxhash OK:", h)
+"""

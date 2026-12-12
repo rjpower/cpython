@@ -1,0 +1,45 @@
+[port]
+name = "duckdb"
+version = "1.5.0"
+phase = "1b"
+kind = "cmake-cython"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/ee/11/e05a7eb73a373d523e45d83c261025e02bc31ebf868e6282c30c4d02cc59/duckdb-1.5.0.tar.gz"
+sha256 = "f974b61b1c375888ee62bc3125c60ac11c4e45e4457dd1bb31a8f8d3cf277edd"
+
+[build]
+depends = ["numpy", "pyarrow"]
+patches = ["patches/0001-pyjit-capi.patch"]
+config_settings = ["build-dir=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-skbuild-cache", "cmake.define.pybind11_DIR=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/share/cmake/pybind11"]
+env = { CMAKE_PREFIX_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/share/cmake/pybind11", CMAKE_BUILD_PARALLEL_LEVEL = "6", NINJAFLAGS = "-j6" }
+
+[verify]
+check_soabi = true
+import_test = """
+import duckdb
+import numpy as np
+import pyarrow as pa
+
+assert duckdb.sql("SELECT 1 + 1").fetchall() == [(2,)]
+res = duckdb.sql("SELECT i, i * 10 AS v FROM range(1000) t(i) WHERE i >= 995").fetchall()
+assert res == [(995, 9950), (996, 9960), (997, 9970), (998, 9980), (999, 9990)]
+
+# Parameterized list/dict/struct conversion
+con = duckdb.connect(":memory:")
+assert con.execute("SELECT $1::INT[]", [[1, 2, 3, 4]]).fetchall() == [([1, 2, 3, 4],)]
+assert con.execute("SELECT $1::MAP(VARCHAR, INT)", [{"key": ["a", "b"], "value": [10, 20]}]).fetchall() == [({"a": 10, "b": 20},)]
+
+# PyArrow & NumPy interop
+tbl = pa.table({"id": [1, 2, 3, 4], "x": [10.0, 20.0, 30.0, 40.0]})
+arrow_out = con.sql("SELECT id, x * 2 AS x2 FROM tbl WHERE id >= 2").fetch_arrow_table()
+assert arrow_out["id"].to_pylist() == [2, 3, 4]
+assert arrow_out["x2"].to_pylist() == [40.0, 60.0, 80.0]
+
+np_out = con.sql("SELECT id FROM tbl ORDER BY id DESC").fetchnumpy()
+assert np_out["id"].tolist() == [4, 3, 2, 1]
+
+assert duckdb.__version__ == "1.5.0", duckdb.__version__
+print("duckdb OK:", duckdb.__version__)
+"""

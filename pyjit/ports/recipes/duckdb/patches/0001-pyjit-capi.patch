@@ -1,0 +1,75 @@
+diff -ruN a/src/duckdb_py/include/duckdb_python/python_objects.hpp b/src/duckdb_py/include/duckdb_python/python_objects.hpp
+--- a/src/duckdb_py/include/duckdb_python/python_objects.hpp	2022-11-09 04:37:21.000000000 -0800
++++ b/src/duckdb_py/include/duckdb_python/python_objects.hpp	2026-12-11 18:53:35.443372883 -0800
+@@ -35,9 +35,21 @@
+ 	idx_t len;
+ 
+ public:
++#ifdef Py_VALUE_COMPAT
++	py::object operator[](const py::object &obj) const {
++		PyObject *val = nullptr;
++		int rc = PyDict_GetItemRef(dict.ptr(), obj.ptr(), &val);
++		if (rc < 0) {
++			PyErr_Clear();
++			return py::object();
++		}
++		return rc > 0 ? py::reinterpret_steal<py::object>(val) : py::object();
++	}
++#else
+ 	py::handle operator[](const py::object &obj) const {
+ 		return PyDict_GetItem(dict.ptr(), obj.ptr());
+ 	}
++#endif
+ 
+ public:
+ 	string ToString() const {
+diff -ruN a/src/duckdb_py/native/python_conversion.cpp b/src/duckdb_py/native/python_conversion.cpp
+--- a/src/duckdb_py/native/python_conversion.cpp	2022-11-09 04:37:21.000000000 -0800
++++ b/src/duckdb_py/native/python_conversion.cpp	2026-12-11 18:53:35.444372887 -0800
+@@ -809,7 +809,15 @@
+ 			auto &child_array = ArrayVector::GetEntry(result);
+ 			idx_t start_offset = result_offset * array_size;
+ 			for (idx_t i = 0; i < list_size; i++) {
++#ifdef Py_VALUE_COMPAT
++				auto child_ele = py::reinterpret_steal<py::object>(
++				    IS_LIST ? PyList_GetItemRef(ele.ptr(), i) : PyTuple_GetItemRef(ele.ptr(), i));
++				if (!child_ele) {
++					throw py::error_already_set();
++				}
++#else
+ 				auto child_ele = IS_LIST ? PyList_GetItem(ele.ptr(), i) : PyTuple_GetItem(ele.ptr(), i);
++#endif
+ 				TransformPythonObject(child_ele, child_array, start_offset + i);
+ 			}
+ 			return;
+@@ -827,7 +835,15 @@
+ 			// convert the child elements
+ 			auto &child_vector = ListVector::GetEntry(result);
+ 			for (idx_t i = 0; i < list_size; i++) {
++#ifdef Py_VALUE_COMPAT
++				auto child_ele = py::reinterpret_steal<py::object>(
++				    IS_LIST ? PyList_GetItemRef(ele.ptr(), i) : PyTuple_GetItemRef(ele.ptr(), i));
++				if (!child_ele) {
++					throw py::error_already_set();
++				}
++#else
+ 				auto child_ele = IS_LIST ? PyList_GetItem(ele.ptr(), i) : PyTuple_GetItem(ele.ptr(), i);
++#endif
+ 				TransformPythonObject(child_ele, child_vector, start_offset + i);
+ 			}
+ 			ListVector::SetListSize(result, start_offset + list_size);
+@@ -859,7 +875,14 @@
+ 
+ 		auto &struct_children = StructVector::GetEntries(result);
+ 		for (idx_t i = 0; i < child_count; i++) {
++#ifdef Py_VALUE_COMPAT
++			auto child_ele = py::reinterpret_steal<py::object>(PyTuple_GetItemRef(ele.ptr(), i));
++			if (!child_ele) {
++				throw py::error_already_set();
++			}
++#else
+ 			auto child_ele = PyTuple_GetItem(ele.ptr(), i);
++#endif
+ 			TransformPythonObject(child_ele, *struct_children[i], result_offset);
+ 		}
+ 	}

@@ -1,0 +1,574 @@
+diff -ruN a/numpy/_core/include/numpy/ndarrayobject.h b/numpy/_core/include/numpy/ndarrayobject.h
+--- a/numpy/_core/include/numpy/ndarrayobject.h	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/include/numpy/ndarrayobject.h	2026-12-12 08:09:51.355588674 -0800
+@@ -216,6 +216,16 @@
+     if (PyTuple_Size(value) != 3) {
+         return 0;
+     }
++#ifdef Py_VALUE_COMPAT
++    title = PyTuple_GetItemRef(value, 2);
++    if (title == NULL) {
++        PyErr_Clear();
++        return 0;
++    }
++    int matched = (key == title);
++    Py_DECREF(title);
++    return matched;
++#else
+     title = PyTuple_GetItem(value, 2);
+     if (key == title) {
+         return 1;
+@@ -230,6 +240,7 @@
+     }
+ #endif
+     return 0;
++#endif
+ }
+ 
+ /* Macro, for backward compat with "if NPY_TITLE_KEY(key, value) { ..." */
+diff -ruN a/numpy/_core/include/numpy/npy_common.h b/numpy/_core/include/numpy/npy_common.h
+--- a/numpy/_core/include/numpy/npy_common.h	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/include/numpy/npy_common.h	2026-12-12 08:09:51.360588687 -0800
+@@ -4,6 +4,11 @@
+ /* need Python.h for npy_intp, npy_uintp */
+ #include <Python.h>
+ 
++#if defined(Py_VALUE_COMPAT) && defined(NPY_INTERNAL_BUILD)
++#include <cpython/pyvalue_borrow_compat.h>
++#define npy_pyjit_seq_get_ref(seq, i) _PyValueCompat_SeqFastGetItemRef((seq), (i))
++#endif
++
+ /* numpconfig.h is auto-generated */
+ #include "numpyconfig.h"
+ #ifdef HAVE_NPY_CONFIG_H
+diff -ruN a/numpy/_core/src/_simd/_simd_convert.inc b/numpy/_core/src/_simd/_simd_convert.inc
+--- a/numpy/_core/src/_simd/_simd_convert.inc	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/_simd/_simd_convert.inc	2026-12-12 08:09:51.359588685 -0800
+@@ -107,9 +107,17 @@
+     if (dst == NULL) {
+         return NULL;
+     }
+-    PyObject **seq_items = PySequence_Fast_ITEMS(seq_obj);
+     for (Py_ssize_t i = 0; i < seq_size; ++i) {
+-        simd_data data = simd_scalar_from_number(seq_items[i], info->to_scalar);
++#ifdef Py_VALUE_COMPAT
++        PyObject *seq_item = npy_pyjit_seq_get_ref(seq_obj, i);
++        if (seq_item == NULL) {
++            break;
++        }
++        simd_data data = simd_scalar_from_number(seq_item, info->to_scalar);
++        Py_DECREF(seq_item);
++#else
++        simd_data data = simd_scalar_from_number(PySequence_Fast_GET_ITEM(seq_obj, i), info->to_scalar);
++#endif
+         npyv_lanetype_u8 *sdst = dst + i * info->lane_size;
+         memcpy(sdst, &data.u64, info->lane_size);
+     }
+@@ -181,9 +189,18 @@
+         return data;
+     }
+     for (int i = 0; i < info->is_vectorx; ++i) {
++#ifdef Py_VALUE_COMPAT
++        PyObject *item = PyTuple_GetItemRef(obj, i);
++        if (item == NULL) {
++            return data;
++        }
++        data.vu64x3.val[i] = PySIMDVector_AsData((PySIMDVectorObject*)item, info->to_vector).vu64;
++        Py_DECREF(item);
++#else
+         PyObject *item = PyTuple_GET_ITEM(obj, i);
+         // get the max multi-vec and let the compiler do the rest
+         data.vu64x3.val[i] = PySIMDVector_AsData((PySIMDVectorObject*)item, info->to_vector).vu64;
++#endif
+         if (PyErr_Occurred()) {
+             return data;
+         }
+diff -ruN a/numpy/_core/src/common/ufunc_override.c b/numpy/_core/src/common/ufunc_override.c
+--- a/numpy/_core/src/common/ufunc_override.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/common/ufunc_override.c	2026-12-12 08:09:51.356588676 -0800
+@@ -114,7 +114,13 @@
+             Py_CLEAR(*out_kwd_obj);
+             return -1;
+         }
++#ifdef Py_VALUE_COMPAT
++        if (out_objs != NULL) {
++            *out_objs = NULL;
++        }
++#else
+         *out_objs = PySequence_Fast_ITEMS(seq);
++#endif
+         Py_SETREF(*out_kwd_obj, seq);
+         return PySequence_Fast_GET_SIZE(seq);
+     }
+diff -ruN a/numpy/_core/src/multiarray/array_coercion.c b/numpy/_core/src/multiarray/array_coercion.c
+--- a/numpy/_core/src/multiarray/array_coercion.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/multiarray/array_coercion.c	2026-12-12 08:09:51.356588676 -0800
+@@ -1169,7 +1169,6 @@
+     }
+ 
+     npy_intp size = PySequence_Fast_GET_SIZE(seq);
+-    PyObject **objects = PySequence_Fast_ITEMS(seq);
+ 
+     if (update_shape(curr_dims, &max_dims,
+                      out_shape, 1, &size, NPY_TRUE, flags) < 0) {
+@@ -1199,10 +1198,22 @@
+ 
+     /* Recursive call for each sequence item */
+     for (Py_ssize_t i = 0; i < size; i++) {
++#ifdef Py_VALUE_COMPAT
++        PyObject *elem = npy_pyjit_seq_get_ref(seq, i);
++        if (elem == NULL) {
++            return -1;
++        }
++        max_dims = PyArray_DiscoverDTypeAndShape_Recursive(
++                elem, curr_dims + 1, max_dims,
++                out_descr, out_shape, coercion_cache_tail_ptr, fixed_DType,
++                flags, copy);
++        Py_DECREF(elem);
++#else
+         max_dims = PyArray_DiscoverDTypeAndShape_Recursive(
+-                objects[i], curr_dims + 1, max_dims,
++                PySequence_Fast_GET_ITEM(seq, i), curr_dims + 1, max_dims,
+                 out_descr, out_shape, coercion_cache_tail_ptr, fixed_DType,
+                 flags, copy);
++#endif
+ 
+         if (max_dims < 0) {
+             return -1;
+diff -ruN a/numpy/_core/src/multiarray/arrayfunction_override.c b/numpy/_core/src/multiarray/arrayfunction_override.c
+--- a/numpy/_core/src/multiarray/arrayfunction_override.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/multiarray/arrayfunction_override.c	2026-12-12 08:09:51.356588676 -0800
+@@ -62,12 +62,18 @@
+ {
+     int num_implementing_args = 0;
+ 
+-    PyObject **items = PySequence_Fast_ITEMS(relevant_args);
+     Py_ssize_t length = PySequence_Fast_GET_SIZE(relevant_args);
+ 
+     for (Py_ssize_t i = 0; i < length; i++) {
+         int new_class = 1;
+-        PyObject *argument = items[i];
++#ifdef Py_VALUE_COMPAT
++        PyObject *argument = npy_pyjit_seq_get_ref(relevant_args, i);
++        if (argument == NULL) {
++            goto fail;
++        }
++#else
++        PyObject *argument = PySequence_Fast_GET_ITEM(relevant_args, i);
++#endif
+ 
+         /* Have we seen this type before? */
+         for (int j = 0; j < num_implementing_args; j++) {
+@@ -89,6 +95,9 @@
+                         "implementing __array_function__ exceeded",
+                         NPY_MAXARGS);
+                     Py_DECREF(method);
++#ifdef Py_VALUE_COMPAT
++                    Py_DECREF(argument);
++#endif
+                     goto fail;
+                 }
+ 
+@@ -110,6 +119,9 @@
+                 ++num_implementing_args;
+             }
+         }
++#ifdef Py_VALUE_COMPAT
++        Py_DECREF(argument);
++#endif
+     }
+     return num_implementing_args;
+ 
+@@ -141,12 +153,21 @@
+ array_function_method_impl(PyObject *func, PyObject *types, PyObject *args,
+                            PyObject *kwargs)
+ {
+-    PyObject **items = PySequence_Fast_ITEMS(types);
+     Py_ssize_t length = PySequence_Fast_GET_SIZE(types);
+ 
+     for (Py_ssize_t j = 0; j < length; j++) {
++#ifdef Py_VALUE_COMPAT
++        PyObject *item = npy_pyjit_seq_get_ref(types, j);
++        if (item == NULL) {
++            return NULL;
++        }
++        int is_subclass = PyObject_IsSubclass(
++            item, (PyObject *)&PyArray_Type);
++        Py_DECREF(item);
++#else
+         int is_subclass = PyObject_IsSubclass(
+-            items[j], (PyObject *)&PyArray_Type);
++            PySequence_Fast_GET_ITEM(types, j), (PyObject *)&PyArray_Type);
++#endif
+         if (is_subclass == -1) {
+             return NULL;
+         }
+diff -ruN a/numpy/_core/src/multiarray/compiled_base.c b/numpy/_core/src/multiarray/compiled_base.c
+--- a/numpy/_core/src/multiarray/compiled_base.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/multiarray/compiled_base.c	2026-12-12 08:09:51.359588685 -0800
+@@ -1505,8 +1505,13 @@
+         }
+ 
+     if (Py_TYPE(obj) == &PyCFunction_Type) {
++#ifdef Py_VALUE_COMPAT
++        /* PyCFunctionObject is opaque in PyJIT; skip mutating m_ml->ml_doc */
++        Py_RETURN_NONE;
++#else
+         PyCFunctionObject *new = (PyCFunctionObject *)obj;
+         _ADDDOC(new->m_ml->ml_doc, new->m_ml->ml_name);
++#endif
+     }
+     else if (PyObject_TypeCheck(obj, &PyType_Type)) {
+         /*
+diff -ruN a/numpy/_core/src/multiarray/ctors.c b/numpy/_core/src/multiarray/ctors.c
+--- a/numpy/_core/src/multiarray/ctors.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/multiarray/ctors.c	2026-12-12 08:09:51.357588679 -0800
+@@ -519,26 +519,30 @@
+         }
+ 
+         for (npy_intp i = 0; i < length; i++) {
+-            PyObject *value = PySequence_Fast_GET_ITEM(obj, i);
+-
+             if (ndim == depth + 1) {
+-                /*
+-                 * Straight forward assignment of elements.  Note that it is
+-                 * possible for such an element to be a 0-D array or array-like.
+-                 * `PyArray_Pack` supports arrays as well as we want: We
+-                 * support exact NumPy arrays, but at this point ignore others.
+-                 * (Please see the `PyArray_Pack` function comment if this
+-                 * rightly confuses you.)
+-                 */
++#ifdef Py_VALUE_COMPAT
++                PyObject *value = npy_pyjit_seq_get_ref(obj, i);
++                if (value == NULL) {
++                    goto fail;
++                }
++#else
++                PyObject *value = PySequence_Fast_GET_ITEM(obj, i);
++#endif
+                 char *item;
+                 item = (PyArray_BYTES(self) + i * PyArray_STRIDES(self)[0]);
+                 if (PyArray_Pack(PyArray_DESCR(self), item, value) < 0) {
++#ifdef Py_VALUE_COMPAT
++                    Py_DECREF(value);
++#endif
+                     goto fail;
+                 }
+                 /* If this was an array(-like) we still need to unlike int: */
+                 if (*cache != NULL && (*cache)->converted_obj == value) {
+                     *cache = npy_unlink_coercion_cache(*cache);
+                 }
++#ifdef Py_VALUE_COMPAT
++                Py_DECREF(value);
++#endif
+             }
+             else {
+                 PyArrayObject *view;
+diff -ruN a/numpy/_core/src/multiarray/iterators.c b/numpy/_core/src/multiarray/iterators.c
+--- a/numpy/_core/src/multiarray/iterators.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/multiarray/iterators.c	2026-12-12 08:09:51.357588679 -0800
+@@ -1498,7 +1498,28 @@
+         Py_DECREF(fast_seq);
+         return multiiter_wrong_number_of_args();
+     }
++#ifdef Py_VALUE_COMPAT
++    {
++        PyObject *items[NPY_MAXARGS];
++        Py_ssize_t k = 0;
++        for (; k < n; k++) {
++            items[k] = npy_pyjit_seq_get_ref(fast_seq, k);
++            if (items[k] == NULL) {
++                for (Py_ssize_t j = 0; j < k; j++) {
++                    Py_DECREF(items[j]);
++                }
++                Py_DECREF(fast_seq);
++                return NULL;
++            }
++        }
++        ret = multiiter_new_impl(n, items);
++        for (Py_ssize_t j = 0; j < n; j++) {
++            Py_DECREF(items[j]);
++        }
++    }
++#else
+     ret = multiiter_new_impl(n, PySequence_Fast_ITEMS(fast_seq));
++#endif
+     Py_DECREF(fast_seq);
+     return ret;
+ }
+diff -ruN a/numpy/_core/src/multiarray/methods.c b/numpy/_core/src/multiarray/methods.c
+--- a/numpy/_core/src/multiarray/methods.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/multiarray/methods.c	2026-12-12 08:09:51.358588682 -0800
+@@ -1014,6 +1014,22 @@
+     if (fast == NULL) {
+         return -1;
+     }
++#ifdef Py_VALUE_COMPAT
++    (void)in_objs;
++    for (i = 0; i < nin; ++i) {
++        PyObject *item = npy_pyjit_seq_get_ref(fast, i);
++        if (item == NULL) {
++            Py_DECREF(fast);
++            return -1;
++        }
++        int has = PyUFunc_HasOverride(item);
++        Py_DECREF(item);
++        if (has) {
++            Py_DECREF(fast);
++            return 1;
++        }
++    }
++#else
+     in_objs = PySequence_Fast_ITEMS(fast);
+     for (i = 0; i < nin; ++i) {
+         if (PyUFunc_HasOverride(in_objs[i])) {
+@@ -1021,6 +1037,7 @@
+             return 1;
+         }
+     }
++#endif
+     Py_DECREF(fast);
+     if (kwds == NULL) {
+         return 0;
+@@ -1030,12 +1047,36 @@
+     if (nout < 0) {
+         return -1;
+     }
++#ifdef Py_VALUE_COMPAT
++    if (nout > 0) {
++        if (out_objs == NULL) {
++            for (i = 0; i < nout; i++) {
++                PyObject *item = npy_pyjit_seq_get_ref(out_kwd_obj, i);
++                if (item == NULL) {
++                    Py_DECREF(out_kwd_obj);
++                    return -1;
++                }
++                int has = PyUFunc_HasOverride(item);
++                Py_DECREF(item);
++                if (has) {
++                    Py_DECREF(out_kwd_obj);
++                    return 1;
++                }
++            }
++        }
++        else if (PyUFunc_HasOverride(out_kwd_obj)) {
++            Py_DECREF(out_kwd_obj);
++            return 1;
++        }
++    }
++#else
+     for (i = 0; i < nout; i++) {
+         if (PyUFunc_HasOverride(out_objs[i])) {
+             Py_DECREF(out_kwd_obj);
+             return 1;
+         }
+     }
++#endif
+     Py_DECREF(out_kwd_obj);
+     /* check where if it exists */
+     where_obj = PyDict_GetItemWithError(kwds, npy_interned_str.where);
+diff -ruN a/numpy/_core/src/multiarray/nditer_pywrap.c b/numpy/_core/src/multiarray/nditer_pywrap.c
+--- a/numpy/_core/src/multiarray/nditer_pywrap.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/multiarray/nditer_pywrap.c	2026-12-12 08:09:51.358588682 -0800
+@@ -584,36 +584,35 @@
+ 
+ 
+ static int
+-npyiter_prepare_ops(PyObject *op_in, PyObject **out_owner, PyObject ***out_objs)
++npyiter_prepare_ops(PyObject *op_in, PyObject **out_owner, int *out_is_seq)
+ {
+     /* Take ownership of op_in (either a tuple/list or single element): */
+     if (PyTuple_Check(op_in) || PyList_Check(op_in)) {
+         PyObject *seq = PySequence_Fast(op_in, "failed accessing item list");
+-        if (op_in == NULL) {
+-            Py_DECREF(op_in);
++        if (seq == NULL) {
+             return -1;
+         }
+-        Py_ssize_t length = PySequence_Fast_GET_SIZE(op_in);
++        Py_ssize_t length = PySequence_Fast_GET_SIZE(seq);
+         if (length == 0) {
+             PyErr_SetString(PyExc_ValueError,
+                     "Must provide at least one operand");
+-            Py_DECREF(op_in);
++            Py_DECREF(seq);
+             return -1;
+         }
+         if (length > NPY_MAX_INT) {
+             /* NpyIter supports fewer args, but deal with it there. */
+             PyErr_Format(PyExc_ValueError,
+                 "Too many operands to nditer, found %zd.", length);
+-            Py_DECREF(op_in);
++            Py_DECREF(seq);
+             return -1;
+         }
+-        *out_objs = PySequence_Fast_ITEMS(op_in);
++        *out_is_seq = 1;
+         *out_owner = seq;
+         return (int)length;
+     }
+     else {
+         Py_INCREF(op_in);
+-        *out_objs = out_owner;  /* `out_owner` is in caller stack space */
++        *out_is_seq = 0;
+         *out_owner = op_in;
+         return 1;
+     }
+@@ -625,23 +624,23 @@
+  * to an array object.
+  */
+ static int
+-npyiter_convert_ops(int nop, PyObject **op_objs, PyObject *op_flags_in,
++npyiter_convert_ops(int nop, PyObject *op_owner, int is_seq, PyObject *op_flags_in,
+                     PyArrayObject **op, npy_uint32 *op_flags)
+ {
+     /* op_flags */
+     if (op_flags_in == NULL || op_flags_in == Py_None) {
+         for (int iop = 0; iop < nop; ++iop) {
+-            /*
+-             * By default, make NULL operands writeonly and flagged for
+-             * allocation, and everything else readonly.  To write
+-             * to a provided operand, you must specify the write flag manually.
+-             */
+-            if (op_objs[iop] == Py_None) {
++            PyObject *elem = is_seq ? npy_pyjit_seq_get_ref(op_owner, iop) : Py_NewRef(op_owner);
++            if (elem == NULL) {
++                return 0;
++            }
++            if (elem == Py_None) {
+                 op_flags[iop] = NPY_ITER_WRITEONLY | NPY_ITER_ALLOCATE;
+             }
+             else {
+                 op_flags[iop] = NPY_ITER_READONLY;
+             }
++            Py_DECREF(elem);
+         }
+     }
+     else if (npyiter_convert_op_flags_array(op_flags_in,
+@@ -651,15 +650,19 @@
+ 
+     /* Now that we have the flags - convert all the ops to arrays */
+     for (int iop = 0; iop < nop; ++iop) {
+-        if (op_objs[iop] != Py_None) {
++        PyObject *elem = is_seq ? npy_pyjit_seq_get_ref(op_owner, iop) : Py_NewRef(op_owner);
++        if (elem == NULL) {
++            return 0;
++        }
++        if (elem != Py_None) {
+             PyArrayObject *ao;
+             int fromanyflags = 0;
+ 
+             if (op_flags[iop]&(NPY_ITER_READWRITE|NPY_ITER_WRITEONLY)) {
+                 fromanyflags |= NPY_ARRAY_WRITEBACKIFCOPY;
+             }
+-            ao = (PyArrayObject *)PyArray_FROM_OF((PyObject *)op_objs[iop],
+-                                                  fromanyflags);
++            ao = (PyArrayObject *)PyArray_FROM_OF(elem, fromanyflags);
++            Py_DECREF(elem);
+             if (ao == NULL) {
+                 if (PyErr_Occurred() &&
+                             PyErr_ExceptionMatches(PyExc_TypeError)) {
+@@ -672,6 +675,9 @@
+             }
+             op[iop] = ao;
+         }
++        else {
++            Py_DECREF(elem);
++        }
+     }
+ 
+     return 1;
+@@ -718,9 +724,9 @@
+     }
+ 
+     /* Need nop to set up workspaces */
+-    PyObject **op_objs = NULL;
++    int op_is_seq = 0;
+     PyObject *op_in_owned = NULL;  /* Sequence/object owning op_objs. */
+-    int nop = npyiter_prepare_ops(op_in, &op_in_owned, &op_objs);
++    int nop = npyiter_prepare_ops(op_in, &op_in_owned, &op_is_seq);
+     if (nop < 0) {
+         goto pre_alloc_fail;
+     }
+@@ -747,7 +753,7 @@
+     }
+ 
+     /* op and op_flags */
+-    if (npyiter_convert_ops(nop, op_objs, op_flags_in, op, op_flags) != 1) {
++    if (npyiter_convert_ops(nop, op_in_owned, op_is_seq, op_flags_in, op, op_flags) != 1) {
+         goto finish;
+     }
+ 
+@@ -933,9 +939,9 @@
+     }
+ 
+     /* Need nop to set up workspaces */
+-    PyObject **op_objs = NULL;
++    int op_is_seq = 0;
+     PyObject *op_in_owned;  /* Sequence/object owning op_objs. */
+-    int nop = npyiter_prepare_ops(op_in, &op_in_owned, &op_objs);
++    int nop = npyiter_prepare_ops(op_in, &op_in_owned, &op_is_seq);
+     if (nop < 0) {
+         return NULL;
+     }
+@@ -967,7 +973,7 @@
+     int **op_axes_nop = op_axes + nop;
+ 
+     /* op and op_flags */
+-    if (npyiter_convert_ops(nop, op_objs, op_flags_in, op, op_flags) != 1) {
++    if (npyiter_convert_ops(nop, op_in_owned, op_is_seq, op_flags_in, op, op_flags) != 1) {
+         goto finish;
+     }
+ 
+diff -ruN a/numpy/_core/src/umath/ufunc_object.c b/numpy/_core/src/umath/ufunc_object.c
+--- a/numpy/_core/src/umath/ufunc_object.c	2025-11-16 10:16:03.000000000 -0800
++++ b/numpy/_core/src/umath/ufunc_object.c	2026-12-12 08:09:51.359588685 -0800
+@@ -4220,10 +4220,44 @@
+         Py_INCREF(&PyArray_Type);
+         wrap_type = (PyObject *)&PyArray_Type;
+     }
+-    else if (npy_find_array_wrap(
+-            ufunc->nin, PySequence_Fast_ITEMS(full_args.in),
+-            &wrap, &wrap_type) < 0) {
+-        goto fail;
++    else {
++#ifdef Py_VALUE_COMPAT
++        PyObject *in_items_buf[NPY_MAXARGS];
++        PyObject **in_items = ufunc->nin <= NPY_MAXARGS
++            ? in_items_buf
++            : (PyObject **)PyMem_Malloc(sizeof(PyObject *) * ufunc->nin);
++        if (in_items == NULL) {
++            PyErr_NoMemory();
++            goto fail;
++        }
++        int wrap_rc = 0;
++        Py_ssize_t k = 0;
++        for (; k < ufunc->nin; k++) {
++            in_items[k] = npy_pyjit_seq_get_ref(full_args.in, k);
++            if (in_items[k] == NULL) {
++                wrap_rc = -1;
++                break;
++            }
++        }
++        if (wrap_rc == 0) {
++            wrap_rc = npy_find_array_wrap(ufunc->nin, in_items, &wrap, &wrap_type);
++        }
++        for (Py_ssize_t j = 0; j < k; j++) {
++            Py_DECREF(in_items[j]);
++        }
++        if (in_items != in_items_buf) {
++            PyMem_Free(in_items);
++        }
++        if (wrap_rc < 0) {
++            goto fail;
++        }
++#else
++        if (npy_find_array_wrap(
++                ufunc->nin, PySequence_Fast_ITEMS(full_args.in),
++                &wrap, &wrap_type) < 0) {
++            goto fail;
++        }
++#endif
+     }
+ 
+     /* wrap outputs */

@@ -4,13 +4,22 @@ Single source of truth for the selected golden, benchmark progression, known gap
 
 ## Live state
 
-- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`6145b941815`** (2026-12-11),
-  tag `pyjit-golden-20261211-iter13-fastentry-pea-genfl-pushframe-pic` (**Iteration 13**;
-  local-only policy: advance `pyjit/golden` and tag locally — do not run `promote.py` or `git push`).
-- **Validation (4/4 local configs 100% GREEN)**: `tj95-release`, `tj95-assert`, `tj95-clang`,
-  `/tmp/tj95-clang-asserts` — full regrtest **635/635** (52,344 subtests each, 0 `verify.c`
-  assertions, 0 warnings); `PYTHONMALLOC=debug` **51/51** (2,699 subtests); `check_header_deps.py`
-  exit 0; `lint_static.py --strict == 0`.
+- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`5051c384cff`** (2026-12-11),
+  tag `pyjit-golden-20261211-capi-borrow-pin-subinterp-fix` (Stage A API firewalls + Hydrogen #14
+  P1/P2 fixes [`c2b909ab262`] + C-API container borrow-pinning & `cpython/pyvalue_borrow_compat.h`
+  [`ed1e6c9c63c`, `5051c384cff`] + subinterpreter W^X JIT guard [`3dcbc4d63a6`]; local-only policy:
+  advance `pyjit/golden` and tag locally — do not run `promote.py` or `git push`).
+- **Validation**: Stage A (`c2b909ab262`) **4/4 local configs 635/635 PASS** (52,346 subtests each,
+  0 `verify.c` asserts, 0 warnings) + `PYTHONMALLOC=debug` 51/51; `5051c384cff` verified on
+  `tj95-assert`, `tj95-release`, `tj95-clang` (`test_capi.test_borrow_scope` + 13 core/C-API/JIT+trace
+  suites 5,553 subtests, `5/5` `InterpreterPoolExecutor`, `check_header_deps.py` exit 0,
+  `lint_static.py --strict == 0` across all 9 rules).
+- **Real-world rollout (`marin-zephyr` E2E)**: Declarative ports tree in [ports/](ports/README.md)
+  built all 14 native wheels (`boilvalrc3-316-x86_64-linux-gnu`), installed all 90 packages via
+  localhost PEP 503 mirror (`serve_pypi.py`) + `uv --only-binary :all:`, passed **420/420** runnable
+  Zephyr pytest tests under `PYTHON_JIT=on PYTHON_TRACE=on` (0 crashes), and ran all 3 local Zephyr
+  benchmarks (`benchmark_shuffle.py`: `6.94s` median vs `9.03s` `JIT=off` [`1.30×`] and `7.00s`
+  CPython 3.12; Arrow/Polars kernels match 3.12; cold multi-subprocess startup ~2.5× slower).
 - **Full Iter 13 archive**: [results/iter13_16app_eval/README.md](results/iter13_16app_eval/README.md)
   (quiet CPU 15 in `bench.slice`, interleaved rounds, `perf stat`/`perf record`, live JIT-M asm).
 
@@ -84,37 +93,28 @@ faster). Earlier stage milestones live in [ROADMAP.md](ROADMAP.md) and `pyjit-go
 
 *(Total JIT all-time high `25.89%`; `Mem/GC` all-time low `10.17%` + GC `0.82%` = `10.99%`.)*
 
-## Known gaps (Hydrogen #14: 0 P0s, 2 P1s)
+## Known gaps
 
-- **P1-1 (`Python/jit/passes/method/pea.c:1766-1786`)**: `mj_pea_apply_clone` unconditionally
-  rewrites pre-`start_k` guards and post-retire guards/successors into cloned blocks; restrict
-  rewriting to `[start_k, close_end)` and skip `pb->succ` when `retired` is set.
-- **P1-2 (`Python/method_special_containers.c:4695-4755`)**: `lookup_deque_append_info` reads
-  spoofable `sys.modules["_collections"].deque` and embeds an unpinned heap type pointer; expose
-  a genuine internal getter/header from `Modules/_collectionsmodule.c` and retain lifetime.
-- **5 P2 cleanups**: dead `FB_MEGA` check in `mj_collect_{attr,type_attr}_pic` (`method_special_calls.c:3559,3733`);
-  hardcoded `64` frame-slots offset in `lower_inline_frame_allocate` (`method_x64.c:874,922-960`);
-  private `TraceDictIterObject` mirror in `trace_policy.c:385-392` (reuse `_PyDictIterObject`);
-  wire `method_x64.c:1065` to shared `_PyJitX64_EmitDirectDealloc`; pre-existing `Py_DEBUG` freelist
-  `next`-pointer bit-40 warning in `clear_freelist`.
+- **Resolved since Iter 13**: Stage A API Consolidation (`Python/jit/{core,ir,target,method,trace,backends/x86_64}`
+  with compile-time `-I` firewalls), Hydrogen #14 P1-1 (`pea.c` clone guard range), P1-2 (`deque`
+  internal getter + `tp_version_tag`), P2-1..P2-4, C-API `Py*_SetItem` borrow-pinning + shared
+  `cpython/pyvalue_borrow_compat.h`, and subinterpreter JIT W^X guard.
+- **Cold-start / import latency**: Real-world Zephyr multi-subprocess runs show ~2.5× slower cold
+  startup/import vs CPython 3.12 (`polars`+`pyarrow`+`pydantic`+`zephyr`, non-PGO + `PYTHONDONTWRITEBYTECODE=1`
+  + cold module register-IR lowering).
 - **Remaining `TRACE=on` drags**: `sqlglot_optimize` (`on/off 1.052×`), `networkx_k_core`
   (`on/off 1.032×`), `django_template` (`on/off 1.026×`, `exits.interpret 2,548 → 5,473`).
-- **Accepted / deferred**: separate LIR tier, inline short strings, extension ports (until API
-  settles), first-call lowering startup cost, `PYTHON_TRACE=exits` `Call.DescriptorFast_TT` refleak
-  (#803), and >6-arg row tracing (#802).
+- **Accepted / deferred**: separate LIR tier, inline short strings, `PYTHON_TRACE=exits`
+  `Call.DescriptorFast_TT` refleak (#803), >6-arg row tracing (#802), and pre-existing `Py_DEBUG`
+  freelist `next`-pointer bit-40 warning in `clear_freelist`.
 
-## Next steps (Stage A API Solidification + Iter 14 toward `0.50×`, −23.1% wall left)
+## Next steps (Iter 14 toward `0.50×`, −23.1% wall left)
 
-1. **API Boundary Solidification (Stage A prelude)**: consolidate `Python/jit/{core,ir,target,method,trace,backends/x86_64}`
-   with separate `<subsys>/api/*.h` vs `<subsys>/internal.h` compile-time `-I` firewalls, slim
-   `pycore_jit.h` (>98% less external parse load), invert `method_x64.c`, and fix `check_header_deps.py`
-   subdirs + Hydrogen #14 P1-1/P1-2.
-2. **Compact Single-Line L1 Type Cache (`128 → 64 KiB`, 16B/way) + Zero-Frame `_PyObject_GenericGetAttrValue`**:
+1. **Compact Single-Line L1 Type Cache (`128 → 64 KiB`, 16B/way) + Zero-Frame `_PyObject_GenericGetAttrValue`**:
    cut `53.8%` L1d→L2 stalls on `#10` (`0.50%`), `#12` (`0.49%`), `#14` (`0.46%`), and live `JIT-M` probes.
-3. **Inline `tuple`/Small-`PyObject` Freelist Pop + PEA-3 Instance/List/Range Sinking + GC Young-Gen Untrack**:
+2. **Inline `tuple`/Small-`PyObject` Freelist Pop + PEA-3 Instance/List/Range Sinking + GC Young-Gen Untrack**:
    attacks ALL Top 4 + #6 + #8 symbols (`Mem/GC + GC = 10.99%`).
-4. **`JIT-T` Inline `deque.append` (`6.28%` `mako`) + `sqlglot`/`networkx`/`django` `TRACE=on` Parity**:
+3. **`JIT-T` Inline `deque.append` (`6.28%` `mako`) + `sqlglot`/`networkx`/`django` `TRACE=on` Parity**:
    plus `str_u16`/`str_u32` inside `_PyMethodSpecial_EmitDictProbe0` (`−4.3%` `networkx_k_core`).
-5. **Inline `GenReturn`/`GenSend` + Deeper `Call.Exact`/`BoundExact` Inlining + Compile Arena Diet**:
-   `coroutines` is now `47.8%` generator C helpers; `_PyJitFacts_Add` (`69.4%` `rep stosq`) +
-   lowering/regalloc totals `1.98%` 10-app.
+4. **Inline `GenReturn`/`GenSend` + Deeper `Call.Exact`/`BoundExact` Inlining + Compile/Cold-Import Diet**:
+   `coroutines` is now `47.8%` generator C helpers; `_PyJitFacts_Add` + cold-import lowering/regalloc.

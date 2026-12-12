@@ -1601,11 +1601,71 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
     return 1;
 }
 
+static uint32_t
+mj_pea_blk_live_end(const MJPeaBlk *rb, uint32_t nins)
+{
+    if (rb->close_k >= 0) {
+        return (uint32_t)rb->close_k;
+    }
+    if (rb->retire_fixed_k >= 0) {
+        return (uint32_t)rb->retire_fixed_k;
+    }
+    return nins;
+}
+
+/* Classify guard index `g` in `pb` relative to `rb`'s live PEA interval
+ * [rb->start_k, live_end):
+ *   1: used exclusively by trace.Guard instructions inside [start_k, live_end)
+ *   0: never used by trace.Guard inside [start_k, live_end)
+ *  -1: shared across the boundary (used both by a live trace.Guard and outside
+ *      [start_k, live_end) or by a non-trace.Guard instruction). */
+static int
+mj_pea_classify_guard_usage(const MJBlock *pb, const MJPeaBlk *rb, uint16_t g)
+{
+    const _PyJitIR *ir = pb->ir;
+    uint32_t start_k = rb->start_k;
+    uint32_t live_end = mj_pea_blk_live_end(rb, ir->nins);
+    int used_in_guard = 0;
+    int used_other = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->snap != g) {
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_trace_Guard && k >= start_k && k < live_end) {
+            used_in_guard = 1;
+        }
+        else {
+            used_other = 1;
+        }
+    }
+    if (used_in_guard && used_other) {
+        return -1;
+    }
+    return used_in_guard ? 1 : 0;
+}
+
 static int
 mj_pea_verify_region(const MJPeaCtx *ctx)
 {
     const MJMethod *m = ctx->m;
     uint32_t nb = m->nblocks;
+    if (ctx->nclones > 0) {
+        for (int j = 0; j < ctx->nblks; j++) {
+            const MJPeaBlk *rb = &ctx->blks[j];
+            const MJBlock *pb = &m->blocks[rb->bid];
+            for (int i = 0; i < ctx->nblks; i++) {
+                if (!ctx->blks[i].need_clone) continue;
+                int32_t target_bid = (int32_t)ctx->blks[i].bid;
+                for (uint16_t g = 0; g < pb->nguards; g++) {
+                    if (pb->guard_targets[g] != target_bid) continue;
+                    if (mj_pea_classify_guard_usage(pb, rb, g) < 0) {
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
     for (int i = 1; i < ctx->nblks; i++) {
         uint32_t bid = ctx->blks[i].bid;
         if (ctx->blks[i].need_clone) {
@@ -1763,23 +1823,28 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
         ctx->blks[i].bid = (uint32_t)cb;
     }
     for (int j = 0; j < ctx->nblks; j++) {
-        MJBlock *pb = &m->blocks[ctx->blks[j].bid];
+        MJPeaBlk *rb = &ctx->blks[j];
+        MJBlock *pb = &m->blocks[rb->bid];
         int nsucc = (pb->term == MJ_TERM_CASES)
             ? pb->u.cases.ncases : MJ_MAX_CASES;
         for (int i = 0; i < ctx->nblks; i++) {
             if (clone_bids[i] < 0) continue;
-            for (int si = 0; si < nsucc; si++) {
-                if (pb->succ[si] == (int32_t)orig_bids[i]) {
-                    pb->succ[si] = clone_bids[i];
+            if (!rb->retired) {
+                for (int si = 0; si < nsucc; si++) {
+                    if (pb->succ[si] == (int32_t)orig_bids[i]) {
+                        pb->succ[si] = clone_bids[i];
+                    }
                 }
             }
             for (uint16_t g = 0; g < pb->nguards; g++) {
-                if (pb->guard_targets[g] == (int32_t)orig_bids[i]) {
+                if (pb->guard_targets[g] == (int32_t)orig_bids[i] &&
+                    mj_pea_classify_guard_usage(pb, rb, g) > 0) {
                     pb->guard_targets[g] = clone_bids[i];
                 }
             }
-            if (ctx->blks[j].const_branch_succ == (int32_t)orig_bids[i]) {
-                ctx->blks[j].const_branch_succ = clone_bids[i];
+            if (!rb->retired &&
+                rb->const_branch_succ == (int32_t)orig_bids[i]) {
+                rb->const_branch_succ = clone_bids[i];
             }
         }
     }

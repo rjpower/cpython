@@ -915,6 +915,118 @@ class TestMethodJitOptSoundness(unittest.TestCase):
                 out, _ = run_code(code, jit=jit, trace=trace)
                 self.assertEqual(out, "OK")
 
+    def test_inline_deque_append_spoofed_sys_modules(self):
+        """Spoofing sys.modules['_collections'] or mutating _collections.deque
+        must never trick the Method JIT deque.append fast path into treating an
+        arbitrary class or list as a genuine dequeobject, and unloading
+        _collections must not leave a dangling heap-type pointer."""
+        code = """
+            import collections
+            import gc
+            import sys
+            import types
+
+            # 1. Spoof sys.modules['_collections'] with a fake module exposing
+            #    both a Python class and a C type (list) as 'deque'.
+            real_mod = sys.modules["_collections"]
+            try:
+                fake_mod = types.ModuleType("_collections")
+
+                class FakeDeque:
+                    def __init__(self):
+                        self.items = []
+                    def append(self, x):
+                        self.items.append(("fake", x))
+
+                fake_mod.deque = FakeDeque
+                sys.modules["_collections"] = fake_mod
+
+                def push_fake(d, n):
+                    for i in range(n):
+                        d.append(i)
+                    return d
+
+                fd = FakeDeque()
+                for _ in range(300):
+                    fd.items.clear()
+                    push_fake(fd, 10)
+                    assert fd.items == [("fake", i) for i in range(10)]
+
+                # Also spoof with built-in list (C METH_O append descriptor).
+                fake_mod.deque = list
+
+                def push_list(d, n):
+                    for i in range(n):
+                        d.append(i)
+                    return d
+
+                for _ in range(300):
+                    lst = []
+                    push_list(lst, 10)
+                    assert lst == list(range(10))
+            finally:
+                sys.modules["_collections"] = real_mod
+
+            # 2. Mutate the real _collections module's 'deque' attribute while
+            #    keeping the genuine module in sys.modules: the JIT reads
+            #    collections_state->deque_type (not module __dict__), so real
+            #    deques still work and FakeDeque still runs its own append.
+            real_deque = real_mod.deque
+            try:
+                class FakeDeque2:
+                    def __init__(self):
+                        self.log = []
+                    def append(self, x):
+                        self.log.append(x * 2)
+
+                real_mod.deque = FakeDeque2
+
+                def push_any(d, n):
+                    for i in range(n):
+                        d.append(i)
+                    return d
+
+                for _ in range(300):
+                    rd = real_deque()
+                    push_any(rd, 10)
+                    assert list(rd) == list(range(10))
+                fd2 = FakeDeque2()
+                push_any(fd2, 5)
+                assert fd2.log == [0, 2, 4, 6, 8]
+            finally:
+                real_mod.deque = real_deque
+
+            # 3. Compile a hot genuine deque.append function, then remove
+            #    _collections from sys.modules and GC; calling the compiled
+            #    function afterwards must stay safe for both deques and others.
+            def hot_push(d, n):
+                for i in range(n):
+                    d.append(i)
+                return d
+
+            for _ in range(300):
+                d = collections.deque()
+                hot_push(d, 20)
+                assert list(d) == list(range(20))
+
+            del sys.modules["_collections"]
+            gc.collect()
+            try:
+                d2 = collections.deque()
+                hot_push(d2, 20)
+                assert list(d2) == list(range(20))
+                lst2 = []
+                hot_push(lst2, 5)
+                assert lst2 == [0, 1, 2, 3, 4]
+            finally:
+                sys.modules["_collections"] = real_mod
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,9 @@
 #define Py_VALUE_CORE 1
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
+#include "pycore_collections.h"   // _PyCollections_GetDequeAppendInfo()
 #include "pycore_dict.h"          // _PyDict_GetItem_KnownHash()
+#include "pycore_interp.h"        // PyInterpreterState.imports.modules
 #include "pycore_long.h"          // _PyLong_GetZero()
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
 #include "pycore_moduleobject.h"  // _PyModule_GetState()
@@ -3392,6 +3394,94 @@ static struct PyModuleDef _collectionsmodule = {
     .m_clear = collections_clear,
     .m_free = collections_free,
 };
+
+int
+_PyCollections_GetDequeAppendInfo(PyInterpreterState *interp,
+                                  _PyCollectionsDequeAppendInfo *out)
+{
+    if (interp == NULL || out == NULL) {
+        return 0;
+    }
+    PyObject *modules = interp->imports.modules;
+    if (modules == NULL || !PyDict_CheckExact(modules)) {
+        return 0;
+    }
+    PyValue mod_v = PyValue_NULL;
+    int rc = PyDict_GetValueString(modules, "_collections", &mod_v);
+    if (rc <= 0 || PyValue_IsNull(mod_v)) {
+        if (rc < 0) {
+            PyErr_Clear();
+        }
+        return 0;
+    }
+    PyTypeObject *dq_tp = NULL;
+    PyValueBorrow mod_b = PyValue_Borrow(mod_v);
+    if (PyValue_IsObject(mod_b)) {
+        PyObject *mod = PyValue_AsKnownObjectBorrow(mod_b);
+        if (PyModule_Check(mod) && PyModule_GetDef(mod) == &_collectionsmodule) {
+            collections_state *state = (collections_state *)_PyModule_GetState(mod);
+            if (state != NULL) {
+                dq_tp = state->deque_type;
+            }
+        }
+    }
+    if (dq_tp == NULL || dq_tp->tp_basicsize != (Py_ssize_t)sizeof(dequeobject)) {
+        PyValue_CLOSE(mod_v);
+        return 0;
+    }
+    unsigned int ver = _PyType_GetVersionForCurrentState(interp, dq_tp);
+    if (ver == 0) {
+        PyValue_CLOSE(mod_v);
+        return 0;
+    }
+    uintptr_t descr_word = 0;
+    PyObject *tp_dict = _PyType_GetDict(dq_tp);
+    if (tp_dict != NULL && PyDict_CheckExact(tp_dict)) {
+        PyValue dv = PyValue_NULL;
+        int drc = PyDict_GetValueString(tp_dict, "append", &dv);
+        if (drc < 0) {
+            PyErr_Clear();
+        }
+        else if (drc > 0 && !PyValue_IsNull(dv)) {
+            PyValueBorrow db = PyValue_Borrow(dv);
+            if (PyValue_IsObject(db)) {
+                PyObject *dobj = PyValue_AsKnownObjectBorrow(db);
+                if (Py_IS_TYPE(dobj, &PyMethodDescr_Type) &&
+                    ((PyMethodDescrObject *)dobj)->d_method != NULL &&
+                    ((PyMethodDescrObject *)dobj)->d_method->ml_meth ==
+                        _PyCFunction_CAST(deque_append))
+                {
+                    descr_word = (uintptr_t)_PyValue_Word(db);
+                }
+            }
+            PyValue_CLOSE(dv);
+        }
+    }
+    PyValue_CLOSE(mod_v);
+
+#if SIZEOF_VOID_P > 4
+    static_assert(sizeof(((dequeobject *)0)->rightindex) == 4,
+                  "deque fast append assumes 32-bit rightindex");
+    static_assert(sizeof(((dequeobject *)0)->maxlen) == 8,
+                  "deque fast append assumes 64-bit maxlen");
+    static_assert(sizeof(((dequeobject *)0)->state) == 8,
+                  "deque fast append assumes 64-bit state");
+    static_assert(sizeof(((dequeobject *)0)->rightblock) == 8,
+                  "deque fast append assumes 64-bit rightblock pointer");
+    static_assert(sizeof(PyValue) == 8,
+                  "deque fast append assumes 8-byte PyValue elements");
+#endif
+    out->deque_type_version = (uint32_t)ver;
+    out->append_meth = _PyCFunction_CAST(deque_append);
+    out->append_descr_word = descr_word;
+    out->blocklen = BLOCKLEN;
+    out->off_rightblock = (int32_t)offsetof(dequeobject, rightblock);
+    out->off_rightindex = (int32_t)offsetof(dequeobject, rightindex);
+    out->off_maxlen = (int32_t)offsetof(dequeobject, maxlen);
+    out->off_state = (int32_t)offsetof(dequeobject, state);
+    out->off_block_data = (int32_t)offsetof(block, data);
+    return 1;
+}
 
 PyMODINIT_FUNC
 PyInit__collections(void)

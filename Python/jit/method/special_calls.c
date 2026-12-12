@@ -3542,8 +3542,8 @@ typedef struct {
 } MJAttrPicOpts;
 
 /* Snapshot up to FB_POLY_SIZE live polymorphic receiver types from fh->poly
- * (for both FB_POLY and FB_MEGA sites) and classify their current L1/L2
- * attribute lookup for a tight PIC ladder.
+ * (FB_POLY sites only; FB_MEGA sites go directly to the inline L1 probe)
+ * and classify their current L1/L2 attribute lookup for a tight PIC ladder.
  * Sets *out_total_poly (if non-NULL) to the number of populated poly slots so
  * callers can tell whether all observed types are covered by the PIC.
  * op_mode: 0 = GetAttr, 1 = GetMethod, 2 = StoreAttr. */
@@ -4885,15 +4885,17 @@ try_inline_getattr_l1(const MJInlineSite *site, uint16_t *next_slot,
                                                   _PyJIT_FIELD_Object_type,
                                                   _PyJIT_REP_PTR, -1);
 
-    /* Fast 1-4 way tp_version_tag PIC ladder for FB_POLY and FB_MEGA sites
-     * (both instance receivers and TypeAttr / Class-Attr receivers, including
-     * custom metaclasses and __getattr__-hooked types with default
-     * object.__getattribute__). Partial / FB_MEGA PIC misses chain into the
-     * inline L1 probe instead of falling straight back to C. */
+    /* Fast 1-4 way tp_version_tag PIC ladder for FB_POLY sites (both instance
+     * receivers and TypeAttr / Class-Attr receivers, including custom
+     * metaclasses and __getattr__-hooked types with default
+     * object.__getattribute__). Partial FB_POLY PIC misses chain into the
+     * inline L1 probe instead of falling straight back to C; FB_MEGA sites
+     * go straight to the inline L1 probe. */
     MJAttrPicRow pic_rows[FB_POLY_SIZE];
     int total_poly = 0;
-    int npic = mj_collect_attr_pic(site, fh, name, 0, pic_rows, &total_poly);
-    if (is_poly && npic >= 2 && npic == total_poly) {
+    int npic = is_poly
+        ? mj_collect_attr_pic(site, fh, name, 0, pic_rows, &total_poly) : 0;
+    if (npic >= 2 && npic == total_poly) {
         MJAttrPicOpts opts = { .op_mode = 0, .obj_slot = obj_slot, .val_slot = -1 };
         return emit_attr_pic_ladder(site, be, next_slot, tp, pic_rows, npic, &opts,
                                     ok_bid, ok_pslot, -1, fallback_bid, fallback_bid);
@@ -4902,10 +4904,10 @@ try_inline_getattr_l1(const MJInlineSite *site, uint16_t *next_slot,
     int ntpic = 0;
     int t_total_poly = 0;
     uint32_t t_meta_ver = 0;
-    if (npic == 0) {
+    if (is_poly && npic == 0) {
         ntpic = mj_collect_type_attr_pic(site, fh, name, pic_rows,
                                          &t_total_poly, &t_meta_ver);
-        if (is_poly && ntpic >= 2 && ntpic == t_total_poly) {
+        if (ntpic >= 2 && ntpic == t_total_poly) {
             if (t_meta_ver == 0) {
                 if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp,
                                  _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
@@ -5123,8 +5125,9 @@ try_inline_getmethod_l1(const MJInlineSite *site, uint16_t *next_slot,
 
     MJAttrPicRow pic_rows[FB_POLY_SIZE];
     int total_poly = 0;
-    int npic = mj_collect_attr_pic(site, fh, name, 1, pic_rows, &total_poly);
-    if (is_poly && npic >= 2 && npic == total_poly) {
+    int npic = is_poly
+        ? mj_collect_attr_pic(site, fh, name, 1, pic_rows, &total_poly) : 0;
+    if (npic >= 2 && npic == total_poly) {
         MJAttrPicOpts opts = { .op_mode = 1, .obj_slot = obj_slot, .val_slot = -1 };
         return emit_attr_pic_ladder(site, be, next_slot, tp, pic_rows, npic, &opts,
                                     ok_bid, ok_pslot, ok_sslot,
@@ -5322,8 +5325,9 @@ try_inline_setattr_l1(const MJInlineSite *site, uint16_t *next_slot,
     MJAttrPicRow pic_rows[FB_POLY_SIZE];
     int total_poly = 0;
     int is_poly = (fh->state == FB_POLY);
-    int npic = mj_collect_attr_pic(site, fh, name, 2, pic_rows, &total_poly);
-    if (is_poly && npic >= 2 && npic == total_poly) {
+    int npic = is_poly
+        ? mj_collect_attr_pic(site, fh, name, 2, pic_rows, &total_poly) : 0;
+    if (npic >= 2 && npic == total_poly) {
         MJAttrPicOpts opts = {
             .op_mode = 2,
             .obj_slot = obj_slot,

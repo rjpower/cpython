@@ -2042,6 +2042,104 @@ def merge_list_global(flag, x, y):
             f"expected inlined-return shaped-instance PEA on Vec.__sub__:\n{err}",
         )
 
+    def test_pea_clone_skips_post_retire_succ_and_pre_start_guards(self):
+        """Regression test for PEA clone edge rewriting:
+        - A retired block whose successor targets a cloned block must keep
+          pointing to the original (uncloned) block, not the clone.
+        - A guard before start_k or after retirement targeting a cloned block
+          must not be redirected into the clone."""
+        out, err = run_dump(
+            """
+            import gc
+            import sys
+            import weakref
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            # Post-retire successor sharing a cloned join block:
+            # - flag=False enters the join block with a real tuple (so init_bid
+            #   does not dominate the join block -> PEA clones the join block).
+            # - flag=True, mode>0 enters the join block with the virtual tuple live.
+            # - flag=True, mode<=0 retires t=None BEFORE jumping to the same join
+            #   block; its successor MUST stay on the original join block!
+            def post_retire_join(flag, mode, a, b):
+                if flag:
+                    t = (a, b)
+                    if mode > 0:
+                        res = t[0].v + t[1].v
+                    else:
+                        res = t[0].v - t[1].v
+                        t = None
+                else:
+                    t = (a, b)
+                    res = 100
+                if t is None:
+                    return res
+                return res + t[0].v * 10 + t[1].v
+
+            # Pre-start_k guard and post-retire guard/branch sharing targets:
+            # guards before tuple creation (x > 0 / type check) and after
+            # retirement (t = None; z = y + 1) must not be rewritten to clones.
+            def pre_start_and_post_retire_guards(flag, x, y, a, b):
+                acc = x + 1
+                if acc < 0:
+                    t = None
+                    res = -1
+                elif flag:
+                    t = (a, b)
+                    if y > 0:
+                        res = t[0].v + acc
+                    else:
+                        res = t[1].v + acc
+                        t = None
+                        acc = acc + y
+                else:
+                    t = (a, b)
+                    res = acc * 2
+                if t is None:
+                    return res + acc
+                return res + t[0].v + t[1].v
+
+            ba, bb = Box(7), Box(3)
+            rc_a0 = sys.getrefcount(ba)
+            rc_b0 = sys.getrefcount(bb)
+
+            for i in range(4000):
+                # Warm up all paths so blocks stay hot and PEA clones the join.
+                assert post_retire_join(True, 1, ba, bb) == (7 + 3) + 70 + 3
+                assert post_retire_join(True, 0, ba, bb) == (7 - 3)
+                assert post_retire_join(False, 0, ba, bb) == 100 + 70 + 3
+
+                assert pre_start_and_post_retire_guards(True, 5, 2, ba, bb) == (7 + 6) + 7 + 3
+                assert pre_start_and_post_retire_guards(True, 5, -2, ba, bb) == (3 + 6) + (6 - 2)
+                assert pre_start_and_post_retire_guards(False, 5, 2, ba, bb) == 12 + 7 + 3
+                assert pre_start_and_post_retire_guards(True, -5, 2, ba, bb) == -1 + (-4)
+
+            # Trigger guard misses before start_k and after retire (bigint overflow)
+            big = 10**30
+            assert pre_start_and_post_retire_guards(True, big, 2, ba, bb) == (7 + big + 1) + 7 + 3
+            assert pre_start_and_post_retire_guards(True, 5, -big, ba, bb) == (3 + 6) + (6 - big)
+            assert pre_start_and_post_retire_guards(True, -big, 2, ba, bb) == -1 + (-big + 1)
+
+            assert sys.getrefcount(ba) == rc_a0, (sys.getrefcount(ba), rc_a0)
+            assert sys.getrefcount(bb) == rc_b0, (sys.getrefcount(bb), rc_b0)
+            ra, rb = weakref.ref(ba), weakref.ref(bb)
+            del ba, bb
+            gc.collect()
+            assert ra() is None and rb() is None
+            print("OK")
+            """,
+            dump="summary",
+        )
+        self.assertEqual(out, "OK")
+        self.assertTrue(
+            any("post_retire_join " in l and "pea_tuples=" in l and "pea_tuples=0" not in l
+                for l in err.splitlines()),
+            f"expected tuple PEA with block cloning on post_retire_join:\n{err}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

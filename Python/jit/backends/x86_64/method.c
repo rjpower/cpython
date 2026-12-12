@@ -14,13 +14,9 @@
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK, _PyEvalActivation
 #include "pycore_ceval_jit.h"       // _PyEval_Jit*, _PyEval_EnterObserving
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
-#include "pycore_freelist_state.h"  // struct _Py_freelists
 #include "pycore_interpframe.h"
 #include "pycore_jit_trace.h"       // _PyTrace_Hot, _PyTRACE_RESUME, _PyTRACE_ENTRY_OFFSET
-#include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
-#include "pycore_runtime.h"         // _PyRuntime.ref_tracer
 #include "pycore_tstate.h"
-#include "pycore_unicodeobject.h"   // _PyUnicode_STATE_INTERNED_MASK
 #include "jit_method_target.h"
 #include "jit_osr.h"
 #include "jit_target.h"
@@ -871,10 +867,11 @@ mj_frame_alloc_written_prefix(const _PyJitIR *ir, _PyJitRef alloc_ref, int nslot
 static int
 lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
 {
-    static_assert(offsetof(_PyInterpreterFrame, slots) == 64,
-                  "inline frame.Allocate assumes 64-byte frame header");
+    static_assert((offsetof(_PyInterpreterFrame, slots) % 8) == 0,
+                  "inline frame.Allocate assumes 8-byte aligned frame slots");
     static_assert(sizeof(PyValue) == 8,
                   "inline frame.Allocate assumes 8-byte PyValue");
+    const int32_t slots_off = (int32_t)offsetof(_PyInterpreterFrame, slots);
     const _PyJitIns *ins = &c->ir->ins[k];
     if (b->is_cold || ins->nargs != 2) {
         return 0;
@@ -909,8 +906,7 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
         child_reg = (tstate_reg != RAX) ? RAX : RCX;
     }
 
-    int32_t total_bytes = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
-                                    (size_t)nslots * sizeof(PyValue));
+    int32_t total_bytes = slots_off + (int32_t)((size_t)nslots * sizeof(PyValue));
     x64_load(&c->a, child_reg, tstate_reg, NO_INDEX, 1,
              (int32_t)offsetof(PyThreadState, datastack_top), 8, 0);
     x64_lea(&c->a, R10, child_reg, NO_INDEX, 1, total_bytes);
@@ -920,18 +916,18 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
     int rem = nslots - first;
     if (rem == 1) {
         x64_store_imm32(&c->a, 0, child_reg, NO_INDEX, 1,
-                        (int32_t)(64 + first * 8), 8);
+                        slots_off + first * 8, 8);
     }
     else if (rem >= 2) {
         x64_xorpd_rr(&c->a, XMM_SCRATCH_A, XMM_SCRATCH_A);
         if (rem <= 12) {
             for (int s = first; s + 2 <= nslots; s += 2) {
                 x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                                 (int32_t)(64 + s * 8));
+                                 slots_off + s * 8);
             }
             if ((rem & 1) != 0) {
                 x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                                 (int32_t)(64 + (nslots - 2) * 8));
+                                 slots_off + (nslots - 2) * 8);
             }
         }
         else {
@@ -943,17 +939,17 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
                 }
                 else {
                     x64_movsd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                                    (int32_t)(64 + (end_slot - 1) * 8));
+                                    slots_off + (end_slot - 1) * 8);
                     end_slot--;
                 }
             }
             if (((end_slot - start) & 2) != 0) {
                 x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                                 (int32_t)(64 + start * 8));
+                                 slots_off + start * 8);
                 start += 2;
             }
             x64_lea(&c->a, R11, child_reg, NO_INDEX, 1,
-                    (int32_t)(64 + start * 8));
+                    slots_off + start * 8);
             if (end_slot < nslots) {
                 x64_sub_imm(&c->a, R10, (int32_t)((nslots - end_slot) * 8));
             }
@@ -1083,69 +1079,10 @@ emit_dealloc_trampoline_body(_PyJitAsm *a, uint32_t cfa_on_call,
         x64_store(a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
                   (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
     }
-#if !defined(Py_DEBUG) && !defined(Py_TRACE_REFS) && \
-    !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4 && _Py_STACK_GROWS_DOWN
-    /* Direct r12-indexed tp_dealloc dispatch: bypasses _PyJit_Dealloc*,
-     * _PyTrace_Dealloc, _Py_Dealloc, TLS tstate lookup, and extra C frame
-     * for 99.9%+ of method-JIT zero-RC closes while preserving exact
-     * ref_tracer, GC trashcan margin, and finalizer-queue semantics. */
-    {
-        static_assert(sizeof(((PyObject *)0)->ob_flags) == 2,
-                      "direct tp_dealloc dispatch assumes 16-bit ob_flags");
-        static_assert(_PY_FINALIZERS_PENDING_BIT == (1U << 9),
-                      "direct tp_dealloc drain check assumes bit 9");
-        int c_fallback = _PyJitAsm_Label(a);
-        int do_direct = _PyJitAsm_Label(a);
-        int done_call = _PyJitAsm_Label(a);
-
-        x64_mov_imm(a, RAX, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
-        x64_cmp_mem64_imm8(a, RAX, 0, 0);
-        x64_jcc(a, CC_NE, c_fallback);
-
-        x64_load(a, RAX, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_flags), 2, 0);
-        x64_and_imm(a, RAX, (int32_t)(_Py_OBJ_HAVE_GC | _Py_OBJ_NO_COUNTED_REFS));
-        x64_cmp_imm(a, RAX, (int32_t)_Py_OBJ_HAVE_GC);
-        x64_jcc(a, CC_NE, do_direct);
-
-        x64_cmp_mem64_imm8(a, MJ_PIN_TSTATE,
-                           (int32_t)offsetof(PyThreadState, delete_later), 0);
-        x64_jcc(a, CC_NE, c_fallback);
-        x64_mov_rr(a, RAX, RSP);
-        x64_load(a, RDX, MJ_PIN_TSTATE, NO_INDEX, 1,
-                 (int32_t)offsetof(_PyThreadStateImpl, c_stack_soft_limit), 8, 0);
-        x64_sub_rr(a, RAX, RDX);
-        x64_mov_imm(a, RDX, (int64_t)8 * (int64_t)_PyOS_STACK_MARGIN_BYTES);
-        x64_cmp_rr(a, RAX, RDX);
-        x64_jcc(a, CC_L, c_fallback);
-
-        _PyJitAsm_Bind(a, do_direct);
-        x64_load(a, RAX, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_type), 8, 0);
-        x64_load(a, RAX, RAX, NO_INDEX, 1, (int32_t)offsetof(PyTypeObject, tp_dealloc), 8, 0);
-        x64_mov_rr(a, RDI, R10);
-        x64_call_r64(a, RAX);
-        if (!nodrain) {
-            x64_test_mem8_imm(a, MJ_PIN_TSTATE,
-                              (int32_t)offsetof(PyThreadState, eval_breaker) + 1,
-                              (uint8_t)(_PY_FINALIZERS_PENDING_BIT >> 8));
-            x64_jcc(a, CC_E, done_call);
-            x64_mov_rr(a, RDI, MJ_PIN_TSTATE);
-            x64_call_abs(a, (const void *)_PyJit_DrainFinalizers);
-        }
-        x64_jmp(a, done_call);
-
-        _PyJitAsm_Bind(a, c_fallback);
-        x64_mov_rr(a, RDI, MJ_PIN_TSTATE);
-        x64_mov_rr(a, RSI, R10);
-        x64_call_abs(a, helper);
-
-        _PyJitAsm_Bind(a, done_call);
-    }
-#else
-    (void)nodrain;
-    x64_mov_rr(a, RDI, MJ_PIN_TSTATE);
-    x64_mov_rr(a, RSI, R10);
-    x64_call_abs(a, helper);
-#endif
+    _PyJitX64_EmitDirectDealloc(
+        a, R10, MJ_PIN_TSTATE, helper, /*fallback_takes_tstate=*/1,
+        nodrain ? _PyJIT_X64_DEALLOC_NODRAIN : _PyJIT_X64_DEALLOC_DRAIN,
+        /*pending_reg=*/-1);
     _PyJitX64_SaveCallerSavedAt(a, (int32_t)save_off, 1);
     x64_add_imm(a, RSP, (int32_t)cold_frame);
     x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
@@ -1169,59 +1106,22 @@ _PyMethodTarget_FiniSharedDealloc(void)
     PyMutex_Unlock(&mj_shared_dealloc_lock);
 }
 
-#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
-    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+#if !defined(Py_GIL_DISABLED) && !defined(Py_REF_DEBUG) && \
+    !defined(Py_TRACE_REFS) && !defined(Py_DEBUG) && !defined(Py_STATS) && \
+    SIZEOF_VOID_P > 4 && defined(_Py_NO_GC_HEAD) && \
+    defined(_Py_COMPACT_ASCII_OBJECT)
+#define MJ_HAVE_SHARED_UNICODE_DEALLOC 1
 /* Zero-miss r12-indexed freelist push for statically-known exact PyUnicode_Type:
  * avoids saving caller-saved GPRs/XMMs for short compact-ASCII strings, and
  * falls through to the direct tp_dealloc trampoline for longer/interned strings. */
 static void
 emit_shared_unicode_dealloc_entry(_PyJitAsm *a, int fallback_lbl)
 {
-    enum {
-        unicode_fl_48 = (1u << 6),
-        unicode_fl_64 = (2u << 6),
-        unicode_fl_mask = (3u << 6),
-    };
-    static_assert(sizeof(((PyObject *)0)->ob_flags) == 2 &&
-                  sizeof(((struct _Py_freelist *)0)->size) == 8 &&
-                  sizeof(PyASCIIObject) + 15 + 1 <= 48 &&
-                  sizeof(PyASCIIObject) + 31 + 1 <= 64,
-                  "unicode freelist close layout invariant");
     int u_miss = _PyJitAsm_Label(a);
-    int u_try64 = _PyJitAsm_Label(a);
-    int u_push = _PyJitAsm_Label(a);
 
     x64_push(a, RAX);
     x64_push(a, RDX);
-    x64_mov_imm(a, RAX, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
-    x64_cmp_mem64_imm8(a, RAX, 0, 0);
-    x64_jcc(a, CC_NE, u_miss);
-
-    x64_load(a, RDX, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_flags), 2, 0);
-    x64_test_imm32(a, RDX, (int32_t)unicode_fl_mask);
-    x64_jcc(a, CC_E, u_miss);
-    x64_test_imm32(a, RDX, (int32_t)_PyUnicode_STATE_INTERNED_MASK);
-    x64_jcc(a, CC_NE, u_miss);
-
-    x64_load(a, RAX, MJ_PIN_TSTATE, NO_INDEX, 1,
-             (int32_t)offsetof(PyThreadState, freelists), 8, 0);
-    x64_test_imm32(a, RDX, (int32_t)unicode_fl_48);
-    x64_jcc(a, CC_E, u_try64);
-    x64_add_imm(a, RAX, (int32_t)offsetof(struct _Py_freelists, ascii_48));
-    x64_jmp(a, u_push);
-
-    _PyJitAsm_Bind(a, u_try64);
-    x64_add_imm(a, RAX, (int32_t)offsetof(struct _Py_freelists, ascii_64));
-
-    _PyJitAsm_Bind(a, u_push);
-    x64_load(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8, 0);
-    x64_cmp_imm(a, RDX, (int32_t)Py_ascii_short_MAXFREELIST);
-    x64_jcc(a, CC_AE, u_miss);
-    x64_add_imm(a, RDX, 1);
-    x64_store(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8);
-    x64_load(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
-    x64_store(a, RDX, R10, NO_INDEX, 1, 0, 8);
-    x64_store(a, R10, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8);
+    _PyJitX64_EmitUnicodeFreelistClose(a, R10, MJ_PIN_TSTATE, u_miss);
     x64_pop(a, RDX);
     x64_pop(a, RAX);
     x64_ret(a);
@@ -1255,8 +1155,7 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
         _PyJitZone zone = {0};
         _PyJitAsm a = {.zone = &zone};
         uint32_t offs[2][2][2] = {{{0}}};
-#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
-    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
         int nd1_lbl[2] = { _PyJitAsm_Label(&a), _PyJitAsm_Label(&a) };
         uint32_t u_offs[2] = {0, 0};
 #endif
@@ -1270,8 +1169,7 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
                     (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
                 for (int wip = 0; wip < 2 && !a.failed; wip++) {
                     offs[nd][r8][wip] = a.len;
-#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
-    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
                     if (nd == 1 && wip == 0) {
                         _PyJitAsm_Bind(&a, nd1_lbl[r8]);
                     }
@@ -1282,8 +1180,7 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
                 }
             }
         }
-#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
-    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
         for (int r8 = 0; r8 < 2 && !a.failed; r8++) {
             while (a.len & 15u) {
                 x64_int3(&a);
@@ -1311,8 +1208,7 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
                     }
                 }
             }
-#if defined(_Py_NO_GC_HEAD) && !defined(Py_GIL_DISABLED) && \
-    !defined(Py_TRACE_REFS) && !defined(Py_STATS) && !defined(Py_REF_DEBUG)
+#ifdef MJ_HAVE_SHARED_UNICODE_DEALLOC
             for (int r8 = 0; r8 < 2; r8++) {
                 mj_shared_unicode_dealloc_fn[r8] =
                     mj_shared_dealloc_code.start + u_offs[r8];

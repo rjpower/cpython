@@ -5,6 +5,7 @@
 #include "pycore_backoff.h"
 #include "pycore_ceval.h"
 #include "pycore_code.h"
+#include "pycore_collections.h"
 #include "pycore_dict.h"
 #include "pycore_feedback.h"
 #include "pycore_frame.h"
@@ -4624,119 +4625,9 @@ try_inline_dict_slot_step(const MJInlineSite *site, uint16_t *next_slot,
 
 /* ---- Inline collections.deque.append fast path ------------------------- */
 
-#define MJ_DEQUE_BLOCKLEN 64
-#define MJ_DEQUE_MAXFREEBLOCKS 16
-
-typedef struct MJDequeBlock {
-    struct MJDequeBlock *leftlink;
-    PyValue data[MJ_DEQUE_BLOCKLEN];
-    struct MJDequeBlock *rightlink;
-} MJDequeBlock;
-
-typedef struct {
-    PyObject_VAR_HEAD
-    MJDequeBlock *leftblock;
-    MJDequeBlock *rightblock;
-    int leftindex;
-    int rightindex;
-    Py_ssize_t maxlen;
-    size_t state;
-    Py_ssize_t numfreeblocks;
-    MJDequeBlock *freeblocks[MJ_DEQUE_MAXFREEBLOCKS];
-    PyObject *weakreflist;
-} MJDequeObject;
-
-static PyObject *
-lookup_type_method_descr(PyTypeObject *tp, const char *name,
-                         const PyMethodDef *ml)
-{
-    PyObject *tp_dict = _PyType_GetDict(tp);
-    if (tp_dict == NULL || !PyDict_CheckExact(tp_dict)) {
-        return NULL;
-    }
-    PyValue dv = PyValue_NULL;
-    int rc = PyDict_GetValueString(tp_dict, name, &dv);
-    if (rc <= 0 || PyValue_IsNull(dv)) {
-        if (rc < 0) {
-            PyErr_Clear();
-        }
-        return NULL;
-    }
-    PyObject *descr = NULL;
-    PyValueBorrow db = PyValue_Borrow(dv);
-    if (PyValue_IsObject(db)) {
-        PyObject *dobj = PyValue_AsKnownObjectBorrow(db);
-        if (Py_IS_TYPE(dobj, &PyMethodDescr_Type) &&
-            ((PyMethodDescrObject *)dobj)->d_method == ml)
-        {
-            descr = dobj;
-        }
-    }
-    PyValue_CLOSE(dv);
-    return descr;
-}
-
 static int
-lookup_deque_append_info(PyTypeObject **out_type, PyCFunction *out_meth,
-                         PyObject **out_descr)
-{
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    PyObject *modules = (interp != NULL) ? interp->imports.modules : NULL;
-    if (modules == NULL || !PyDict_CheckExact(modules)) {
-        return 0;
-    }
-    PyValue mod_v = PyValue_NULL;
-    int rc = PyDict_GetValueString(modules, "_collections", &mod_v);
-    if (rc <= 0 || PyValue_IsNull(mod_v)) {
-        if (rc < 0) {
-            PyErr_Clear();
-        }
-        return 0;
-    }
-    PyObject *mdict = NULL;
-    PyValueBorrow mod_b = PyValue_Borrow(mod_v);
-    if (PyValue_IsObject(mod_b) &&
-        PyModule_Check(PyValue_AsKnownObjectBorrow(mod_b)))
-    {
-        mdict = PyModule_GetDict(PyValue_AsKnownObjectBorrow(mod_b));
-    }
-    PyValue dq_v = PyValue_NULL;
-    int drc = (mdict != NULL && PyDict_CheckExact(mdict))
-        ? PyDict_GetValueString(mdict, "deque", &dq_v) : 0;
-    PyValue_CLOSE(mod_v);
-    if (drc <= 0 || PyValue_IsNull(dq_v)) {
-        if (drc < 0) {
-            PyErr_Clear();
-        }
-        return 0;
-    }
-    PyTypeObject *dq_tp = NULL;
-    PyValueBorrow dq_b = PyValue_Borrow(dq_v);
-    if (PyValue_IsObject(dq_b) && PyType_Check(PyValue_AsKnownObjectBorrow(dq_b))) {
-        dq_tp = (PyTypeObject *)PyValue_AsKnownObjectBorrow(dq_b);
-    }
-    PyValue_CLOSE(dq_v);
-    if (dq_tp == NULL ||
-        dq_tp->tp_basicsize != (Py_ssize_t)sizeof(MJDequeObject) ||
-        dq_tp->tp_methods == NULL)
-    {
-        return 0;
-    }
-    for (const PyMethodDef *ml = dq_tp->tp_methods; ml->ml_name != NULL; ml++) {
-        if (strcmp(ml->ml_name, "append") == 0 && ml->ml_meth != NULL &&
-            (ml->ml_flags & (METH_VALUE | METH_O)) == (METH_VALUE | METH_O))
-        {
-            *out_type = dq_tp;
-            *out_meth = ml->ml_meth;
-            *out_descr = lookup_type_method_descr(dq_tp, "append", ml);
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static int
-emit_deque_append_body(MJBlockEmit *be, PyTypeObject *deque_type,
+emit_deque_append_body(MJBlockEmit *be,
+                       const _PyCollectionsDequeAppendInfo *info,
                        _PyJitRef self_val, _PyJitRef item_val,
                        int32_t ok_bid, int16_t ok_pslot,
                        int32_t fallback_bid)
@@ -4750,22 +4641,24 @@ emit_deque_append_body(MJBlockEmit *be, PyTypeObject *deque_type,
         be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, self_val);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         be, dq, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)deque_type),
+    _PyJitRef tp_ver = _PyMethodJit_BeLoadU32At(
+        be, tp, (int64_t)offsetof(PyTypeObject, tp_version_tag));
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp_ver,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                          (int64_t)info->deque_type_version),
                      fallback_bid) < 0) {
         return -1;
     }
     _PyJitRef ridx = _PyMethodJit_BeLoadU32At(
-        be, dq, (int64_t)offsetof(MJDequeObject, rightindex));
+        be, dq, (int64_t)info->off_rightindex);
     if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, ridx,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                          (int64_t)(MJ_DEQUE_BLOCKLEN - 1)),
+                                          (int64_t)(info->blocklen - 1)),
                      fallback_bid) < 0) {
         return -1;
     }
     _PyJitRef maxlen = _PyMethodJit_BeLoadAtOff(
-        be, dq, (int64_t)offsetof(MJDequeObject, maxlen), _PyJIT_REP_I64);
+        be, dq, (int64_t)info->off_maxlen, _PyJIT_REP_I64);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Lt, maxlen,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0),
                      fallback_bid) < 0) {
@@ -4780,11 +4673,11 @@ emit_deque_append_body(MJBlockEmit *be, PyTypeObject *deque_type,
     _PyJitRef s32_args[2] = { dq, ridx1 };
     (void)_PyMethodJit_BeEmitOp(
         be, _PyJIT_OP_mem_Store32, _PyJIT_REP_NONE, 0,
-        (int64_t)offsetof(MJDequeObject, rightindex), s32_args, 2);
+        (int64_t)info->off_rightindex, s32_args, 2);
     _PyJitRef rb = _PyMethodJit_BeLoadAtOff(
-        be, dq, (int64_t)offsetof(MJDequeObject, rightblock), _PyJIT_REP_PTR);
+        be, dq, (int64_t)info->off_rightblock, _PyJIT_REP_PTR);
     _PyJitRef dst = be_ptr_at_indexed_off(
-        be, rb, ridx1, 3, (int64_t)offsetof(MJDequeBlock, data));
+        be, rb, ridx1, 3, (int64_t)info->off_block_data);
     _PyMethodJit_BeStoreAtOff(be, dst, 0, owned);
     _PyJitRef sz = _PyMethodJit_BeLoadAtOff(
         be, dq, (int64_t)offsetof(PyVarObject, ob_size), _PyJIT_REP_I64);
@@ -4793,9 +4686,9 @@ emit_deque_append_body(MJBlockEmit *be, PyTypeObject *deque_type,
         be_arith_i64(be, _PyJIT_OP_arith_Add, sz,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)));
     _PyJitRef st = _PyMethodJit_BeLoadAtOff(
-        be, dq, (int64_t)offsetof(MJDequeObject, state), _PyJIT_REP_I64);
+        be, dq, (int64_t)info->off_state, _PyJIT_REP_I64);
     _PyMethodJit_BeStoreAtOff(
-        be, dq, (int64_t)offsetof(MJDequeObject, state),
+        be, dq, (int64_t)info->off_state,
         be_arith_i64(be, _PyJIT_OP_arith_Add, st,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)));
     _PyMethodJit_BeStoreTpl(
@@ -4837,23 +4730,20 @@ try_inline_deque_append(const MJInlineSite *site, MJBlockEmit *be,
     int self_slot = _PyIR_CallOperand(wp, 0);
     int arg0_slot = _PyIR_CallOperand(wp, 1);
 
-    PyTypeObject *deque_type = NULL;
-    PyCFunction append_fn = NULL;
-    PyObject *append_descr = NULL;
-    if (!lookup_deque_append_info(&deque_type, &append_fn, &append_descr)) {
+    _PyCollectionsDequeAppendInfo info;
+    if (!_PyCollections_GetDequeAppendInfo(_PyInterpreterState_GET(), &info)) {
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
     int matched = (args[0] < ir->nins &&
                    ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
-                   (PyCFunction)(uintptr_t)ir->ins[args[0]].imm == append_fn);
-    if (!matched && append_descr != NULL) {
+                   (PyCFunction)(uintptr_t)ir->ins[args[0]].imm == info.append_meth);
+    if (!matched && info.append_descr_word != 0) {
         _PyFbHeader *fh = _PyIR_InstrFeedback(m->code, m->exec, wp);
         if (fh != NULL && fh->kind == FB_CALL) {
             const _PyFbCall *cfb = (const _PyFbCall *)fh;
-            PyValueBorrow db = _PyValue_PointerBorrow(append_descr);
             matched = (cfb->seen.key == _PyFbCallKey_OBJECT &&
-                       cfb->seen.last == _PyValue_Word(db));
+                       cfb->seen.last == info.append_descr_word);
         }
     }
     if (!matched) {
@@ -4894,12 +4784,12 @@ try_inline_deque_append(const MJInlineSite *site, MJBlockEmit *be,
     fb_blk->u.cases.second_slot[1] = -1;
 
     _PyJitRef want_meth = _PyMethodJit_BeConst(
-        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)append_fn);
+        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)info.append_meth);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, args[0], want_meth,
                      fallback_bid) < 0) {
         return -1;
     }
-    return emit_deque_append_body(be, deque_type, args[1], args[2],
+    return emit_deque_append_body(be, &info, args[1], args[2],
                                   ok_bid, ok_pslot, fallback_bid);
 }
 #endif

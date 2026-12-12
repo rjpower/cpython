@@ -10,6 +10,7 @@
 #include "Python.h"
 #include "manager.h"
 #include "pycore_code.h"            // _PyCode_GetExec()
+#include "pycore_dict.h"            // _PyDictIterObject
 #include "pycore_feedback.h"        // FB_MEGA, FB_POLY, _PyFbCall, _PyFb_PolyOf()
 #include "pycore_honesty.h"         // Py_HONESTY_SCOPES
 #include "pycore_interpframe.h"     // _PyFrame_NumSlotsForCodeObject()
@@ -740,18 +741,9 @@ for_iter_has_enclosing_loop(PyCodeObject *code, uint32_t anchor)
 #define _PyTRACE_RANGE_DEFER_LIMIT 4
 #define _PyTRACE_MAX_RANGE_SHORT_TRIPS 8
 
-/* Mirrors of dictiterobject (Objects/dictobject.c) and setiterobject
- * (Objects/setobject.c), verified against tp_basicsize before reading so
- * prefilter_short_foriter stays O(1) and allocation-free inside _PyTrace_Hot. */
-typedef struct {
-    PyObject_HEAD
-    PyDictObject *di_dict;
-    Py_ssize_t di_used;
-    Py_ssize_t di_pos;
-    PyObject *di_result;
-    Py_ssize_t len;
-} TraceDictIterObject;
-
+/* Mirror of setiterobject (Objects/setobject.c), verified against tp_basicsize
+ * before reading so prefilter_short_foriter stays O(1) and allocation-free
+ * inside _PyTrace_Hot. */
 typedef struct {
     PyObject_HEAD
     PySetObject *si_set;
@@ -876,11 +868,10 @@ prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
         entry->short_trips = 0;
         return 1;
     }
-    if ((tp == &PyDictIterKey_Type || tp == &PyDictIterValue_Type ||
-         tp == &PyDictIterItem_Type) &&
-        tp->tp_basicsize == (Py_ssize_t)sizeof(TraceDictIterObject))
+    if (tp == &PyDictIterKey_Type || tp == &PyDictIterValue_Type ||
+        tp == &PyDictIterItem_Type)
     {
-        const TraceDictIterObject *di = (const TraceDictIterObject *)obj;
+        const _PyDictIterObject *di = (const _PyDictIterObject *)obj;
         Py_ssize_t total = (di->di_dict != NULL) ? di->di_used : 0;
         return prefilter_short_total_and_rem(entry, total, di->len, min_len);
     }

@@ -413,7 +413,13 @@ _PyJitConfig_Init(PyInterpreterState *interp)
             }
         }
     }
-    if (jit_mode != _PyJIT_OFF && !_PyJit_IsAvailable()) {
+    /* The process-global W^X code allocator (Python/jit/core/memory.c) flips
+     * shared 4 KiB slabs and 2 MiB THP chunks between RX and RW assuming a
+     * single GIL; disable JIT in non-main subinterpreters, which may execute
+     * concurrently under per-interpreter GILs. */
+    if (jit_mode != _PyJIT_OFF &&
+        (!_Py_IsMainInterpreter(interp) || !_PyJit_IsAvailable()))
+    {
         jit_mode = _PyJIT_OFF;
     }
     cfg->jit = jit_mode;

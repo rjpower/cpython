@@ -168,6 +168,12 @@ _pyjit_sink_store_field(const _PyJitEmitSink *s, _PyJitRef obj,
 }
 
 static inline _PyJitRef
+_pyjit_sink_or(const _PyJitEmitSink *s, uint8_t rep, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Or, rep, a, b);
+}
+
+static inline _PyJitRef
 _pyjit_sink_load_u8(const _PyJitEmitSink *s, _PyJitRef base, int64_t off)
 {
     _PyJitRef args[1] = {base};
@@ -396,11 +402,14 @@ _pyjit_sink_guard_inline_int_hash(const _PyJitEmitSink *s, _PyJitRef key_val,
 /* Shared straight-line single-probe dict.get(key[, default]) fast path on a
  * combined dict with 1-byte or 2-byte indices (3 <= dk_log2_size <= 15).
  * Handles exact str (DICT_KEYS_UNICODE), inline int51, and pointer-hashed
- * objects (DICT_KEYS_GENERAL).  All guards precede the dup so any miss,
- * collision, split table, or subclass exits cleanly before side effects. */
+ * objects (DICT_KEYS_GENERAL) for BOTH probe-0 hits AND probe-0 DKIX_EMPTY
+ * misses (branchlessly returning default_val without guard exits).  All guards
+ * precede the dup so collisions, DKIX_DUMMY, split tables, or subclasses exit
+ * cleanly before side effects. */
 static inline int
 _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
                                _PyJitRef dict_val, _PyJitRef key_val,
+                               _PyJitRef default_val,
                                PyObject *const_ko, Py_hash_t const_hash,
                                _PyJitRef *out_res)
 {
@@ -500,7 +509,9 @@ _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
         return -1;
     }
     /* Guard 3 <= dk_log2_size <= 15 (covers both 1-byte and 2-byte index
-     * tables, and guarantees dk_entries[0..] follows dk_indices in-bounds). */
+     * tables, and guarantees dk_entries[0..] has >=5 allocated readable slots
+     * right after dk_indices so speculative slot-0 loads on DKIX_EMPTY are
+     * always in-bounds). */
     _PyJitRef log2 = _pyjit_sink_load_u8(
         s, keys, (int64_t)offsetof(PyDictKeysObject, dk_log2_size));
     _PyJitRef log2_adj = _pyjit_sink_sub(
@@ -529,14 +540,27 @@ _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
     _PyJitRef limit = _pyjit_sink_shl_v(
         s, s->emit_const(s->ctx, _PyJIT_REP_I64, 128), shift_mask);
     _PyJitRef ix = _pyjit_sink_and(s, _PyJIT_REP_I64, raw16, ix_mask);
-    if (_pyjit_sink_guard_ltu(s, ix, limit) < 0) {
+
+    /* Handle BOTH probe-0 hit (ix < limit) AND probe-0 DKIX_EMPTY miss
+     * (ix == ix_mask: 0xff for u8, 0xffff for u16) without guard exits;
+     * exit only on DKIX_DUMMY (-2). */
+    _PyJitRef is_empty = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, ix, ix_mask);
+    _PyJitRef is_hit_ix = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL, ix, limit);
+    _PyJitRef ix_ok = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Or, _PyJIT_REP_BOOL, is_empty, is_hit_ix);
+    if (s->emit_guard(s->ctx, ix_ok) < 0) {
         return -1;
     }
+    /* When is_empty==1, clamp safe_ix to 0 (always allocated in-bounds). */
+    _PyJitRef not_empty_mask = _pyjit_sink_sub(s, is_empty, c_one);
+    _PyJitRef safe_ix = _pyjit_sink_and(s, _PyJIT_REP_I64, ix, not_empty_mask);
     _PyJitRef entry_bytes = is_general
-        ? _pyjit_sink_mul(s, ix,
+        ? _pyjit_sink_mul(s, safe_ix,
                           s->emit_const(s->ctx, _PyJIT_REP_I64,
                                         (int64_t)sizeof(PyDictKeyEntry)))
-        : _pyjit_sink_shl(s, ix, 4);
+        : _pyjit_sink_shl(s, safe_ix, 4);
     _PyJitRef ep_off = _pyjit_sink_add(s, idx_bytes, entry_bytes);
     _PyJitRef ep = _pyjit_sink_addr_at(s, keys, ep_off);
     int64_t key_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
@@ -547,15 +571,30 @@ _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
                              : offsetof(PyDictUnicodeEntry, me_value));
     _PyJitRef me_key = _pyjit_sink_load64(
         s, ep, key_disp, is_general ? _PyJIT_REP_WORD : _PyJIT_REP_PTR);
-    if (_pyjit_sink_guard_eq(s, me_key, key_cmp) < 0) {
-        return -1;
-    }
     _PyJitRef me_val = _pyjit_sink_load64(s, ep, val_disp, _PyJIT_REP_WORD);
-    if (_pyjit_sink_guard_ne(s, me_val,
-                             s->emit_const(s->ctx, _PyJIT_REP_WORD, 0)) < 0) {
+    _PyJitRef key_ok = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, me_key, key_cmp);
+    _PyJitRef val_ok = _pyjit_sink_ne(
+        s, me_val, s->emit_const(s->ctx, _PyJIT_REP_WORD, 0));
+    _PyJitRef hit_ok = _pyjit_sink_and(s, _PyJIT_REP_BOOL, key_ok, val_ok);
+    _PyJitRef lookup_ok = _pyjit_sink_or(s, _PyJIT_REP_BOOL, is_empty, hit_ok);
+    if (s->emit_guard(s->ctx, lookup_ok) < 0) {
         return -1;
     }
-    *out_res = s->emit_dup(s->ctx, me_val);
+    /* Branchless select: empty_mask = 0 - is_empty (-1 on empty, 0 on hit);
+     * selected = me_val ^ ((me_val ^ default_val) & empty_mask).
+     * Keep all operands in _PyJIT_REP_WORD so commutative canonicalization
+     * preserves _PyJitIR_DeclaredRep() == _PyJIT_REP_WORD. */
+    _PyJitRef empty_mask = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Sub, _PyJIT_REP_WORD,
+        s->emit_const(s->ctx, _PyJIT_REP_WORD, 0), is_empty);
+    _PyJitRef diff = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Xor, _PyJIT_REP_WORD, me_val, default_val);
+    _PyJitRef masked_diff = _pyjit_sink_and(
+        s, _PyJIT_REP_WORD, diff, empty_mask);
+    _PyJitRef selected = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Xor, _PyJIT_REP_WORD, me_val, masked_diff);
+    *out_res = s->emit_dup(s->ctx, selected);
     return 0;
 }
 

@@ -880,6 +880,18 @@ trace_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
             own = _PyJIT_OWN_BORROWED;
             keeper = args[0];
         }
+        else if (op == _PyJIT_OP_arith_Xor && nargs == 2) {
+            if (args[0] < c->ir->nins &&
+                c->ir->ins[args[0]].own == _PyJIT_OWN_BORROWED) {
+                own = _PyJIT_OWN_BORROWED;
+                keeper = c->ir->ins[args[0]].keeper;
+            }
+            else if (args[1] < c->ir->nins &&
+                     c->ir->ins[args[1]].own == _PyJIT_OWN_BORROWED) {
+                own = _PyJIT_OWN_BORROWED;
+                keeper = c->ir->ins[args[1]].keeper;
+            }
+        }
     }
     return emit(c, op, rep, own, keeper, _PyJIT_NO_SNAP,
                 field, imm, args, nargs);
@@ -1204,7 +1216,8 @@ trace_classify_dict_key(compiler *c, _PyJitRef dict_val, _PyJitRef key_val,
 
 static int
 trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
-                             const _PyJitRef *args, _PyJitRef *out_payload)
+                             const _PyJitRef *args, int arg_n,
+                             _PyJitRef *out_payload)
 {
     _PyJitEmitSink sink = {
         .ctx = c,
@@ -1240,9 +1253,13 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
             if (kkind < 0) {
                 return 0;
             }
+            _PyJitRef def_val = (arg_n == 2)
+                ? args[3]
+                : konst(c, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(PyValue_None));
             if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
                 _PyJitIntrinsic_EmitDictGetHit(&sink, kkind, args[1], args[2],
-                                               const_ko, const_hash, &res) < 0) {
+                                               def_val, const_ko, const_hash,
+                                               &res) < 0) {
                 return -1;
             }
             break;
@@ -1334,7 +1351,7 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
                                 cfb, &match))) {
         return 0;
     }
-    return trace_emit_matched_intrinsic(c, &match, args, out_payload);
+    return trace_emit_matched_intrinsic(c, &match, args, arg_n, out_payload);
 #else
     (void)c; (void)op; (void)args; (void)n; (void)chosen; (void)out_payload;
     return 0;

@@ -191,6 +191,13 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     if (!_PyJitPolicy_CompilesLeft(exec)) {
         return _PyJIT_DECISION_STAY;
     }
+    if (cfg->jit == _PyJIT_ON && is_importing(interp)) {
+        /* Do not compile or accumulate warmup heat while executing module
+         * imports: avoids cold-startup compile bursts and prevents a single
+         * post-import call (e.g. re.compile) from triggering a surprise
+         * Tier-2 compile from import-only heat. */
+        return _PyJIT_DECISION_STAY;
+    }
     if (exec->jit_heat < UINT32_MAX) {
         ++exec->jit_heat;
     }

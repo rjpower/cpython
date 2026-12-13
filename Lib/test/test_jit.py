@@ -2873,15 +2873,19 @@ class TestJitPolicy(unittest.TestCase):
                 try:
                     mod = __import__("_jit_policy_mod")
                     after_import = t.jit_unit(mod.helper.__code__) is not None
-                    # One post-import call should immediately compile since heat
-                    # accumulated past the normal warmup threshold (1024) during import.
+                    # A single post-import call must not surprise-compile from
+                    # import-only heat; actual post-import warmup compiles it.
                     res = mod.helper(41)
-                    after_call = t.jit_unit(mod.helper.__code__) is not None
-                    print(mod.COMPILED_DURING_IMPORT, after_import, after_call, res)
+                    after_one = t.jit_unit(mod.helper.__code__) is not None
+                    for i in range(1100):
+                        mod.helper(i)
+                    after_hot = t.jit_unit(mod.helper.__code__) is not None
+                    print(mod.COMPILED_DURING_IMPORT, after_import, after_one,
+                          after_hot, res)
                 finally:
                     sys.path.remove(td)
         """, "jit=on")
-        self.assertEqual(out.split(), ["False", "False", "True", "42"])
+        self.assertEqual(out.split(), ["False", "False", "False", "True", "42"])
 
     def test_import_compiles_under_jit_always(self):
         out = run("""

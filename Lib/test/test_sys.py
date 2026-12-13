@@ -39,7 +39,7 @@ def requires_subinterpreters(meth):
                            'subinterpreters required')(meth)
 
 
-DICT_KEY_STRUCT_FORMAT = 'n2BI2n'
+DICT_KEY_STRUCT_FORMAT = 'iI3Bxin'
 
 class DisplayHookTest(unittest.TestCase):
 

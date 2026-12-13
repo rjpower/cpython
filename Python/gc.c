@@ -451,8 +451,19 @@ gc_decref_ring_push(gc_decref_ring *ring, PyObject *parent, PyObject *child)
         if (prev.child->ob_gc_bits & _PyGC_BITS_COLLECTING) {
             _PyObject_ASSERT(prev.child, _PyObject_IS_GC(prev.child));
             gc_decref(ring->rt, prev.child);
-            if (!(prev.parent->ob_gc_bits & _PyGC_BITS_HAS_EDGE)) {
-                prev.parent->ob_gc_bits |= _PyGC_BITS_HAS_EDGE;
+            if ((prev.parent->ob_gc_bits & (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF)) !=
+                (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF))
+            {
+                prev.parent->ob_gc_bits |= (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
+            }
+        }
+        else if (prev.child->ob_flags & _Py_OBJ_HAVE_GC) {
+            if (!(prev.parent->ob_gc_bits & _PyGC_BITS_HAS_GC_REF)) {
+                if (!PyTuple_CheckExact(prev.child) ||
+                    _PyObject_GC_IS_TRACKED(prev.child))
+                {
+                    prev.parent->ob_gc_bits |= _PyGC_BITS_HAS_GC_REF;
+                }
             }
         }
     }
@@ -469,8 +480,19 @@ gc_decref_ring_drain(gc_decref_ring *ring)
             if (prev.child->ob_gc_bits & _PyGC_BITS_COLLECTING) {
                 _PyObject_ASSERT(prev.child, _PyObject_IS_GC(prev.child));
                 gc_decref(ring->rt, prev.child);
-                if (!(prev.parent->ob_gc_bits & _PyGC_BITS_HAS_EDGE)) {
-                    prev.parent->ob_gc_bits |= _PyGC_BITS_HAS_EDGE;
+                if ((prev.parent->ob_gc_bits & (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF)) !=
+                    (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF))
+                {
+                    prev.parent->ob_gc_bits |= (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
+                }
+            }
+            else if (prev.child->ob_flags & _Py_OBJ_HAVE_GC) {
+                if (!(prev.parent->ob_gc_bits & _PyGC_BITS_HAS_GC_REF)) {
+                    if (!PyTuple_CheckExact(prev.child) ||
+                        _PyObject_GC_IS_TRACKED(prev.child))
+                    {
+                        prev.parent->ob_gc_bits |= _PyGC_BITS_HAS_GC_REF;
+                    }
                 }
             }
         }
@@ -807,7 +829,7 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
         }
         PyObject *op = citems[i];
         _PyObject_ASSERT(op, !_Py_IsImmortal(op));
-        _PyObject_ASSERT(op, (op->ob_gc_bits & (_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE)) == 0);
+        _PyObject_ASSERT(op, (op->ob_gc_bits & (_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF)) == 0);
         Py_ssize_t rc = Py_REFCNT(op);
         if (held_ref) {
             _PyObject_ASSERT(op, rc >= 1);
@@ -1043,6 +1065,7 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
     }
 
     // Step 5: Collect unreachable objects and clear ob_gc_refs & HAS_EDGE on ALL candidates.
+    // Keep HAS_GC_REF on reachable candidates until Step 6 consumes and clears it.
     Py_ssize_t surviving = 0;
     if (reachable_out->count == target_reachable) {
         for (Py_ssize_t i = 0; i < n; i++) {
@@ -1063,11 +1086,12 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
             op->ob_gc_refs = 0;
             op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_HAS_EDGE;
             if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+                op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_HAS_GC_REF;
                 if (!gc_objvec_push(unreachable_out, op)) {
-                    // Finish clearing ob_gc_refs/HAS_EDGE on remaining items.
+                    // Finish clearing ob_gc_refs/HAS_EDGE/HAS_GC_REF on remaining items.
                     for (Py_ssize_t j = i; j < n; j++) {
                         citems[j]->ob_gc_refs = 0;
-                        citems[j]->ob_gc_bits &= (uint8_t)~_PyGC_BITS_HAS_EDGE;
+                        citems[j]->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
                     }
                     goto oom;
                 }
@@ -1077,14 +1101,22 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
 
     gc_refs_fini(&rt);
 
-    // Step 6: Untrack eligible tuples among reachable objects.
+    // Step 6: Clear HAS_GC_REF and untrack eligible primitive-only dicts and tuples
+    // among reachable objects.
     Py_ssize_t rtotal = reachable_out->count;
     ritems = reachable_out->items;
     for (Py_ssize_t i = 0; i < rtotal; i++) {
         if (i + 8 < rtotal) {
-            __builtin_prefetch(ritems[i + 8], 0, 3);
+            __builtin_prefetch(ritems[i + 8], 1, 3);
         }
         PyObject *op = ritems[i];
+        uint8_t bits = op->ob_gc_bits;
+        if (bits & _PyGC_BITS_HAS_GC_REF) {
+            op->ob_gc_bits = (uint8_t)(bits & ~_PyGC_BITS_HAS_GC_REF);
+        }
+        else if (PyDict_CheckExact(op) && (bits & _PyGC_BITS_TRACKED)) {
+            _PyObject_GC_UNTRACK(op);
+        }
         if (PyTuple_CheckExact(op)) {
             _PyTuple_MaybeUntrack(op);
         }
@@ -1099,7 +1131,7 @@ oom:
     for (Py_ssize_t i = 0; i < n; i++) {
         PyObject *op = candidates->items[i];
         op->ob_gc_refs = 0;
-        op->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE);
+        op->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
     }
     gc_refs_fini(&rt);
     reachable_out->count = 0;

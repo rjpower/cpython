@@ -321,9 +321,15 @@ typedef enum {
     DICT_KEYS_SPLIT = 2
 } DictKeysKind;
 
-/* See dictobject.c for actual layout of DictKeysObject */
+/* See dictobject.c for actual layout of DictKeysObject.
+ * Packed to a 24-byte header on 64-bit so a minimum 8-slot Unicode table
+ * (24B header + 8B indices + 5 * 16B entries = 112B) fits in the 112B
+ * mimalloc bin with entries[0..1] 16-byte aligned inside cache line 0. */
 struct _dictkeysobject {
-    Py_ssize_t dk_refcnt;
+    int32_t dk_refcnt;
+
+    /* Version number -- Reset to 0 by any modification to keys */
+    uint32_t dk_version;
 
     /* Size of the hash table (dk_indices). It must be a power of 2. */
     uint8_t dk_log2_size;
@@ -339,11 +345,8 @@ struct _dictkeysobject {
     PyMutex dk_mutex;
 #endif
 
-    /* Version number -- Reset to 0 by any modification to keys */
-    uint32_t dk_version;
-
     /* Number of usable entries in dk_entries. */
-    Py_ssize_t dk_usable;
+    int32_t dk_usable;
 
     /* Number of used entries in dk_entries. */
     Py_ssize_t dk_nentries;
@@ -367,6 +370,13 @@ struct _dictkeysobject {
     /* "PyDictKeyEntry or PyDictUnicodeEntry dk_entries[USABLE_FRACTION(DK_SIZE(dk))];" array follows:
        see the DK_ENTRIES() / DK_UNICODE_ENTRIES() functions below */
 };
+
+#if SIZEOF_VOID_P == 8
+static_assert(sizeof(struct _dictkeysobject) == 24,
+              "PyDictKeysObject header should stay 24 bytes on 64-bit");
+static_assert(offsetof(struct _dictkeysobject, dk_indices) == 24,
+              "PyDictKeysObject.dk_indices should start at offset 24 on 64-bit");
+#endif
 
 /* Shapes, built with Py_SHAPES.
  *
@@ -674,7 +684,7 @@ shared_keys_usable_size(PyDictKeysObject *keys)
     // second, and conversely here we read dk_usable first and dk_entries
     // second (to avoid the case where we read entries before the increment
     // and read usable after the decrement)
-    Py_ssize_t dk_usable = FT_ATOMIC_LOAD_SSIZE_ACQUIRE(keys->dk_usable);
+    Py_ssize_t dk_usable = (Py_ssize_t)FT_ATOMIC_LOAD_INT(keys->dk_usable);
     Py_ssize_t dk_nentries = FT_ATOMIC_LOAD_SSIZE_ACQUIRE(keys->dk_nentries);
     return dk_nentries + dk_usable;
 }

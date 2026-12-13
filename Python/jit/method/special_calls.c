@@ -1373,8 +1373,10 @@ try_inline_push_init(const MJInlineSite *site, uint16_t *next_slot,
     _PyJitRef keys_ptr = _PyMethodJit_BeLoadAtOff(
         be, tp_ptr, (int64_t)offsetof(PyHeapTypeObject, ht_cached_keys),
         _PyJIT_REP_PTR);
-    _PyJitRef usable = _PyMethodJit_BeLoadAtOff(
-        be, keys_ptr, (int64_t)offsetof(PyDictKeysObject, dk_usable), _PyJIT_REP_I64);
+    static_assert(sizeof(((PyDictKeysObject *)0)->dk_usable) == 4,
+                  "Leaf alloc fast path assumes 32-bit dk_usable");
+    _PyJitRef usable = _PyMethodJit_BeLoadU32At(
+        be, keys_ptr, (int64_t)offsetof(PyDictKeysObject, dk_usable));
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, usable,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0), fallback_bid) < 0) {
         return -1;

@@ -60,6 +60,10 @@ static inline PyObject* _Py_FROM_GC(PyGC_Head *gc) {
 #  define _PyGC_GEN_1               ((uint8_t)(1u << _PyGC_BITS_GEN_SHIFT))
 #  define _PyGC_GEN_2               ((uint8_t)(2u << _PyGC_BITS_GEN_SHIFT))
 #  define _PyGC_GEN_FROZEN          ((uint8_t)(3u << _PyGC_BITS_GEN_SHIFT))
+/* Temporary collection-only bit: set during deduce_unreachable_vec Step 2
+ * when a container references any object that may be GC-tracked (across all
+ * generations). Cleared before deduce_unreachable_vec returns. */
+#  define _PyGC_BITS_HAS_GC_REF     ((uint8_t)(1u << 6))
 #  define _PyGC_REFS_OVERFLOW       UINT8_MAX
 
 PyAPI_FUNC(Py_ssize_t) _PyGC_GetHeapSize(PyInterpreterState *interp);

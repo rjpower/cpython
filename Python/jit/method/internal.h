@@ -108,6 +108,15 @@ _PyMethodJit_OpInlinesCall(uint16_t op)
 }
 
 static inline int
+mj_call_writes_slots_directly(uint16_t op)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    return info->binds_args || info->dead_frame ||
+           ((info->effects & _PyJIT_EFFECT_writes) != 0 &&
+            _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots));
+}
+
+static inline int
 mj_call_may_write_slots(uint16_t op)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
@@ -337,6 +346,9 @@ typedef struct {
     uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
     uint8_t pinned_reg[MJ_MAX_PINNED_LOCALS];
     uint8_t pinned_is_mut[MJ_MAX_PINNED_LOCALS];
+
+    /* Demand-driven saved type_epoch tpl_slot + 1 (0 = unused) */
+    uint16_t epoch_tpl_slot_plus1;
 
     uint32_t pea_tuples_sunk;
 
@@ -608,6 +620,9 @@ typedef struct {
     uint8_t *is_cold_rejoin;
     uint8_t *cold_rejoin_safe;
     uint8_t *cold_rejoin_from_out;
+    uint16_t *cold_rejoin_dom_k;
+    int32_t *cold_rejoin_dom;
+    uint8_t has_cold_dom_k;
     uint64_t *cold_kill_slots;
     uint8_t *cold_kill_heap;
     uint8_t *is_jw_hdr;

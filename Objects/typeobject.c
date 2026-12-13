@@ -1308,6 +1308,16 @@ PyType_Unwatch(int watcher_id, PyObject* obj)
     return 0;
 }
 
+static inline void
+bump_type_epoch(PyInterpreterState *interp)
+{
+#ifdef Py_GIL_DISABLED
+    (void)_Py_atomic_add_uint64(&interp->types.type_epoch, 1);
+#else
+    interp->types.type_epoch++;
+#endif
+}
+
 static void
 set_version_unlocked(PyTypeObject *tp, unsigned int version)
 {
@@ -1330,6 +1340,7 @@ set_version_unlocked(PyTypeObject *tp, unsigned int version)
     }
 #endif
     if (version == 0) {
+        bump_type_epoch(_PyInterpreterState_GET());
         FT_ATOMIC_STORE_UINT8_RELEASE(tp->_tp_attr_flags, 0);
         FT_ATOMIC_STORE_UINT32_RELAXED(tp->_tp_prop_bloom, 0);
         uint8_t sf = FT_ATOMIC_LOAD_UINT8_RELAXED(tp->_tp_slot_flags);
@@ -9949,6 +9960,7 @@ object_set_class_world_stopped(PyObject *self, PyTypeObject *newto)
         }
 
         Py_SET_TYPE(self, newto);
+        bump_type_epoch(_PyInterpreterState_GET());
 
         return 0;
     }
@@ -12425,6 +12437,9 @@ _PyStaticType_InitForExtension(PyInterpreterState *interp, PyTypeObject *self)
 int
 _PyStaticType_InitBuiltin(PyInterpreterState *interp, PyTypeObject *self)
 {
+    if (interp->types.type_epoch == 0) {
+        interp->types.type_epoch = 1;
+    }
     return init_static_type(interp, self, 1, _Py_IsMainInterpreter(interp));
 }
 

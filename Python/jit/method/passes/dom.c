@@ -103,7 +103,10 @@ mj_init_field_heap_tables(void)
             else if (mj_str_has_prefix(name, "List.") ||
                      mj_str_has_prefix(name, "Dict.") ||
                      mj_str_has_prefix(name, "DictKeys.") ||
+                     mj_str_has_prefix(name, "DictKeyEntry.") ||
+                     mj_str_has_prefix(name, "DictIter.") ||
                      mj_str_has_prefix(name, "UnicodeEntry.") ||
+                     mj_str_has_prefix(name, "Set.") ||
                      mj_str_has_prefix(name, "Tuple."))
             {
                 cls = MJ_HEAP_CONTAINERS;
@@ -648,7 +651,8 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         if (ws != ~0ULL && _PyMethodOpt_InsCanWriteFrameSlots(ir, ins)) {
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             ws |= (info->binds_args || info->dead_frame ||
-                   _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots))
+                   _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
+                   _PyJitOp_IsRawMem(ins->op))
                 ? ~0ULL : local_mask;
         }
         if (mh != MJ_HEAP_ALL) {
@@ -987,15 +991,58 @@ mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt,
     return 0;
 }
 
-static inline int
-mj_dom_block_guards_target(const MJBlock *b, int32_t target)
+static inline uint32_t
+mj_dom_first_guard_k_for_target(const MJBlock *b, int32_t target)
 {
+    int any = 0;
     for (uint16_t g = 0; g < b->nguards; g++) {
         if (b->guard_targets[g] == target) {
-            return 1;
+            any = 1;
+            break;
+        }
+    }
+    if (!any) {
+        return b->ir->nins;
+    }
+    const _PyJitIR *ir = b->ir;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        uint16_t snap = ir->ins[k].snap;
+        if (snap != _PyJIT_NO_SNAP && snap < b->nguards &&
+            b->guard_targets[snap] == target)
+        {
+            return k;
         }
     }
     return 0;
+}
+
+static int32_t
+mj_dom_find_lca(const MJDomTree *dt, int32_t a, int32_t b)
+{
+    uint32_t nb = dt->nb;
+    while (a != b) {
+        if (a < 0 || b < 0 || (uint32_t)a >= nb || (uint32_t)b >= nb) {
+            return -1;
+        }
+        if (dt->rpo_idx[a] < 0 || dt->rpo_idx[b] < 0) {
+            return -1;
+        }
+        if (dt->rpo_idx[a] > dt->rpo_idx[b]) {
+            int32_t na = dt->idom[a];
+            if (na == a || (uint32_t)na == dt->root) {
+                return -1;
+            }
+            a = na;
+        }
+        else {
+            int32_t nb_d = dt->idom[b];
+            if (nb_d == b || (uint32_t)nb_d == dt->root) {
+                return -1;
+            }
+            b = nb_d;
+        }
+    }
+    return a;
 }
 
 static void
@@ -1023,10 +1070,39 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
     if (cqt == 0) {
         return;
     }
+    /* First walk cold preds of bi to find the lowest common dominator d of bi
+     * and all hot entries into the cold region (handles diamond C-call blocks
+     * like B9 -> {B12->B14->B18, [cold] B15} -> B19 where idom[19]=18 < B9). */
+    for (uint32_t ci = 0; ci < cqt; ci++) {
+        uint32_t c = cold_q[ci];
+        if (is_ext[c]) {
+            goto cleanup;
+        }
+        for (uint32_t pi = ap_off[c]; pi < ap_off[c + 1]; pi++) {
+            uint32_t p = ap_edges[pi];
+            if (is_cold[p]) {
+                if (!cold_vis[p]) {
+                    cold_vis[p] = 1;
+                    cold_q[cqt++] = p;
+                }
+            }
+            else {
+                if (dt->rpo_idx[p] < 0) {
+                    goto cleanup;
+                }
+                if (!mj_dom_dominates(dt, (uint32_t)d, p)) {
+                    d = mj_dom_find_lca(dt, d, (int32_t)p);
+                    if (d < 0 || (uint32_t)d == dt->root || is_cold[d]) {
+                        goto cleanup;
+                    }
+                }
+            }
+        }
+    }
     uint64_t kill_slots = 0;
     uint8_t kill_heap = 0;
-    int d_guard_enters = 0;
     const MJBlock *db = &m->blocks[d];
+    uint32_t min_d_guard_k = db->ir->nins;
     while (cqh < cqt || hqh < hqt) {
         if (cqh < cqt) {
             uint32_t c = cold_q[cqh++];
@@ -1049,8 +1125,9 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                     goto cleanup;
                 }
                 if (p == (uint32_t)d) {
-                    if (mj_dom_block_guards_target(db, (int32_t)c)) {
-                        d_guard_enters = 1;
+                    uint32_t gk = mj_dom_first_guard_k_for_target(db, (int32_t)c);
+                    if (gk < min_d_guard_k) {
+                        min_d_guard_k = gk;
                     }
                 }
                 else if (!hot_vis[p]) {
@@ -1091,13 +1168,19 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
             }
         }
     }
+    int d_guard_enters = (min_d_guard_k < db->ir->nins);
     if (d_guard_enters) {
         mj_dom_ensure_block_summary(m, dt, (uint32_t)d, local_mask, sum_done);
         kill_slots |= dt->blk_writes_slot[d];
         kill_heap |= dt->blk_may_mutate_heap[d];
     }
     dt->cold_rejoin_safe[bi] = 1;
+    dt->cold_rejoin_dom[bi] = d;
     dt->cold_rejoin_from_out[bi] = d_guard_enters ? 0 : 1;
+    if (d_guard_enters && min_d_guard_k > 0 && min_d_guard_k <= UINT16_MAX) {
+        dt->cold_rejoin_dom_k[bi] = (uint16_t)min_d_guard_k;
+        dt->has_cold_dom_k = 1;
+    }
     dt->cold_kill_slots[bi] = kill_slots;
     dt->cold_kill_heap[bi] = kill_heap;
 cleanup:
@@ -1117,14 +1200,18 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
 {
     uint32_t nb = dt->nb;
     size_t kill_bytes = (size_t)nb * sizeof(uint64_t);
-    size_t total_bytes = kill_bytes + (size_t)nb * 3u;
+    size_t dom_bytes = (size_t)nb * sizeof(int32_t);
+    size_t domk_bytes = (size_t)nb * sizeof(uint16_t);
+    size_t total_bytes = kill_bytes + dom_bytes + domk_bytes + (size_t)nb * 3u;
     uint8_t *slab = _PyJitZone_Alloc(&m->zone, total_bytes);
     if (slab == NULL) {
         return -1;
     }
     memset(slab, 0, total_bytes);
     dt->cold_kill_slots = (uint64_t *)slab;
-    dt->cold_rejoin_safe = slab + kill_bytes;
+    dt->cold_rejoin_dom = (int32_t *)(slab + kill_bytes);
+    dt->cold_rejoin_dom_k = (uint16_t *)(slab + kill_bytes + dom_bytes);
+    dt->cold_rejoin_safe = slab + kill_bytes + dom_bytes + domk_bytes;
     dt->cold_rejoin_from_out = dt->cold_rejoin_safe + nb;
     dt->cold_kill_heap = dt->cold_rejoin_from_out + nb;
 
@@ -1398,6 +1485,140 @@ _PyMethodJit_AnnotateLoops(MJMethod *m)
             }
         }
     }
+}
+
+/* Compute bitmask of plain CO_FAST_LOCAL parameter slots [0..nparams) that are
+ * never written, evicted, or address-taken by this method's IR words or blocks. */
+uint64_t
+_PyMethodOpt_ComputeRoSlots(const MJMethod *m)
+{
+    PyCodeObject *co = m->code;
+    if (co == NULL || !(co->co_flags & CO_OPTIMIZED)) {
+        return 0;
+    }
+    int nlocals = co->co_nlocalsplus;
+    if (nlocals > MJ_DOM_MAX_SLOTS) {
+        nlocals = MJ_DOM_MAX_SLOTS;
+    }
+    int nparams = co->co_argcount + co->co_kwonlyargcount +
+                  ((co->co_flags & CO_VARARGS) ? 1 : 0) +
+                  ((co->co_flags & CO_VARKEYWORDS) ? 1 : 0);
+    if (nparams > nlocals) {
+        nparams = nlocals;
+    }
+    if (nparams <= 0) {
+        return 0;
+    }
+    uint64_t ro = 0;
+    for (int s = 0; s < nparams; s++) {
+        if ((_PyLocals_GetKind(co->co_localspluskinds, s) & ~CO_FAST_ARG) == CO_FAST_LOCAL) {
+            ro |= (1ULL << s);
+        }
+    }
+    const _PyIRWord *words = m->words;
+    for (uint32_t u = 0; u < m->nwords && ro != 0; ) {
+        _PyIRWord word = words[u];
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
+        int handler = m->winfo[u].handler;
+        int fam = _PyIR_HandlerFamily[handler];
+        const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+        int src_writes_local = (fam == IR_FAMILY_SaveLocal ||
+                                fam == IR_FAMILY_AppendText ||
+                                fam == IR_FAMILY_CellMake);
+        uint16_t fields[4] = {
+            (uint16_t)IR_A(word), (uint16_t)IR_B(word),
+            (uint16_t)IR_C(word), (uint16_t)IR_D(word),
+        };
+        for (int f = 0; f < 4; f++) {
+            uint8_t r = fmt->roles[f];
+            if (r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT ||
+                r == _PyIR_ROLE_LOCAL_CLEAR || r == _PyIR_ROLE_LOCAL_MOVE) {
+                if (fields[f] < nparams) {
+                    ro &= ~(1ULL << fields[f]);
+                }
+            }
+            else if (r == _PyIR_ROLE_GROUP) {
+                for (int p = 0; p < (int)fmt->group; p++) {
+                    int s = fields[f] + p;
+                    if (s < nparams) {
+                        ro &= ~(1ULL << s);
+                    }
+                }
+            }
+            else if (src_writes_local && r >= _PyIR_ROLE_SRC && fields[f] < nparams) {
+                ro &= ~(1ULL << fields[f]);
+            }
+        }
+        if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+            int span_src_writes = (handler == ROP_SELECT_Move_transfer ||
+                                   fam == IR_FAMILY_Rotate);
+            int nspans = _PyIR_SpanCountFields(fmt);
+            for (int k = 0; k < nspans; k++) {
+                int first = 0, is_src = 1;
+                int cnt = _PyIR_SpanBounds(&words[u], handler, k, &first, &is_src);
+                if (is_src && !span_src_writes) {
+                    continue;
+                }
+                for (int j = 0; j < cnt; j++) {
+                    int s = _PyIR_SpanElement(&words[u], handler, first + j);
+                    if (s < nparams) {
+                        ro &= ~(1ULL << s);
+                    }
+                }
+            }
+        }
+        u += wlen ? wlen : 1;
+    }
+    for (uint32_t bi = 0; bi < m->nblocks && ro != 0; bi++) {
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        int is_cold_retire = (b->is_cold && b->term == MJ_TERM_CASES &&
+                              b->u.cases.call_op == _PyJIT_OP_own_RetireFixed);
+        int seen_depart = 0;
+        for (uint32_t k = 0; k < ir->nins && ro != 0; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_frame_MarkDeparture) {
+                seen_depart = 1;
+                continue;
+            }
+            if (ins->op == _PyJIT_OP_obj_AddressAt &&
+                ins->field == _PyJIT_FIELD_Frame_slots) {
+                if (ins->imm >= 0 && ins->imm < nparams) {
+                    ro &= ~(1ULL << ins->imm);
+                }
+                else {
+                    ro = 0;
+                }
+                continue;
+            }
+            if (!seen_depart && !is_cold_retire &&
+                _PyJitOp_IsRawMem(ins->op) && _PyJitOp_IsStore(ins->op) &&
+                ins->nargs >= 1)
+            {
+                _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+                if (base < ir->nins && ir->ins[base].op == _PyJIT_OP_trace_Frame) {
+                    ro = 0;
+                    continue;
+                }
+            }
+            if (!seen_depart && !is_cold_retire &&
+                _PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
+                ins->field == _PyJIT_FIELD_Frame_slots) {
+                int wslot = -1;
+                if (mj_is_cur_frame_slot_store(ir, ins, &wslot)) {
+                    if (wslot < nparams) {
+                        ro &= ~(1ULL << wslot);
+                    }
+                }
+                else if (ins->nargs >= 1 &&
+                         _PyJitIR_Operands(ir, ins)[0] < ir->nins &&
+                         ir->ins[_PyJitIR_Operands(ir, ins)[0]].op == _PyJIT_OP_trace_Frame) {
+                    ro = 0;
+                }
+            }
+        }
+    }
+    return ro;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -462,7 +462,22 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
 
     uint64_t lws = dt->loop_writes_slot[lid];
     uint8_t lmh = dt->loop_may_mutate_heap[lid];
-    const MJDomFacts *hf = &in_f[h];
+    MJDomFacts hf_proven = in_f[h];
+    if (hf_proven.slot_epoch_tentative != 0) {
+        uint64_t keep = ~hf_proven.slot_epoch_tentative;
+        hf_proven.slot_is_obj &= keep;
+        uint8_t out_n = 0;
+        for (uint8_t i = 0; i < hf_proven.nobj; i++) {
+            if (hf_proven.obj[i].slot >= 0 &&
+                hf_proven.obj[i].slot < MJ_DOM_MAX_SLOTS &&
+                (keep & (1ULL << hf_proven.obj[i].slot))) {
+                hf_proven.obj[out_n++] = hf_proven.obj[i];
+            }
+        }
+        hf_proven.nobj = out_n;
+        hf_proven.slot_epoch_tentative = 0;
+    }
+    const MJDomFacts *hf = &hf_proven;
     MJDomFacts hoist_f = {0};
     for (int ui = 0; ui < nuncond; ui++) {
         const _PyJitIR *ir = m->blocks[uncond_blks[ui]].ir;

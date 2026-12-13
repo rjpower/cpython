@@ -709,6 +709,11 @@ struct types_state {
        where all those lower numbers are used for core static types. */
     unsigned int next_version_tag;
 
+    /* Monotonic epoch bumped on every type version invalidation
+       (set_version_unlocked(tp, 0)) and __class__ reassignment
+       (object_set_class_object).  Initialized to 1; never 0 while running. */
+    uint64_t type_epoch;
+
     /* Every static builtin type is initialized for each interpreter
        during its own initialization, including for the main interpreter
        during global runtime initialization.  This is done by calling

@@ -464,6 +464,10 @@ extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);
 extern int _PyMethodTarget_PinLocalReg(int pin_idx);
 extern void _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c,
                                                const _PyJitMethodEmit *m);
+extern void _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(_PyJitCodegen *c,
+                                                          const _PyJitMethodEmit *m,
+                                                          MJTrampolines *tramps,
+                                                          int is_cold);
 extern void _PyMethodTarget_FlushPinnedLocals(_PyJitCodegen *c,
                                               const _PyJitMethodEmit *m,
                                               uint8_t mask);

@@ -61,9 +61,10 @@
 /* ---- Optimization pass caps (dom, licm, pea, rc) ---------------------- */
 
 /* Dominator analysis & cross-block fact tracking limits. */
-#define MJ_DOM_MAX_SLOTS    64
-#define MJ_DOM_MAX_LOOPS    64
-#define MJ_DOM_MAX_TRACKED  16
+#define MJ_DOM_MAX_SLOTS        64
+#define MJ_DOM_MAX_LOOPS        64
+#define MJ_DOM_MAX_TRACKED      16
+#define MJ_DOM_MAX_EPOCH_CHECKS 4
 
 /* Loop-invariant code motion chain/use caps (passes/licm.c). */
 #define MJ_LICM_MAX_CHAINS 4

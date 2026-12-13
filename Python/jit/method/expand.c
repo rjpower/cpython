@@ -4493,9 +4493,11 @@ emit_inline_planned_call_guards(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be,
         _PyJIT_REP_I64);
     _PyJitRef ds_avail = _PyMethodJit_BeEmitBinop(
         ebb_be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, ds_lim, ds_top);
+    /* Strict '<' matches _PyThreadState_HasStackSpace so datastack_top stays
+     * strictly below datastack_limit after pushing the callee frame. */
     _PyJitRef space_ok = _PyMethodJit_BeEmitBinop(
         ebb_be, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL,
-        _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_I64, frame_bytes - 1), ds_avail);
+        _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_I64, frame_bytes), ds_avail);
     if (_PyMethodJit_BeEmitGuard(ebb_be, space_ok, fallback_bid) < 0) {
         return -1;
     }

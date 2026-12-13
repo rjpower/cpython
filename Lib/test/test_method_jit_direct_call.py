@@ -787,6 +787,50 @@ class TestMethodJitDirectCall(unittest.TestCase):
         self.assertIsNone(wr_arg())
         self.assertIsNone(wr_def())
 
+    def test_inline_planned_call_datastack_chunk_boundary(self):
+        # Regression test: emit_inline_planned_call_guards must require strict
+        # `frame_bytes < datastack_limit - datastack_top` (matching
+        # _PyThreadState_HasStackSpace). Allowing `==` left datastack_top ==
+        # datastack_limit after pushing the callee frame, which fired the
+        # _PyThreadState_PopChunk assertion when a nested frame overflowed into
+        # a new chunk and returned.
+        def helper():
+            return 1
+
+        def leaf(x, y=1):
+            s = x + y
+            for _ in range(1):
+                s += helper()
+            return s
+
+        def caller(i):
+            return leaf(i)
+
+        for i in range(WARM):
+            self.assertEqual(caller(i), i + 2)
+        _compile_all(caller)
+
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(old_limit, 2000))
+        try:
+            # Sweep frame sizes and depths to hit the exact chunk boundary
+            # where datastack_limit - datastack_top == frame_bytes.
+            for extra in range(1, 20):
+                args = ", ".join(f"a{j}=0" for j in range(extra))
+                ns = {"caller": caller}
+                exec(
+                    f"def pad(n, {args}):\n"
+                    f"    if n > 0:\n"
+                    f"        return pad(n - 1)\n"
+                    f"    return caller(1)\n",
+                    ns,
+                )
+                pad = ns["pad"]
+                for depth in range(1, 220):
+                    self.assertEqual(pad(depth), 3)
+        finally:
+            sys.setrecursionlimit(old_limit)
+
     def test_leaf_phase2_getitem_attr_and_one_hop_leaf_call(self):
         # Lever 10A-4: widened leaf_entry with GetItem.Tuple/List, GetAttr,
         # tpl_slots, 1-hop leaf -> pure-leaf calls (including counted object

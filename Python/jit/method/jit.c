@@ -788,23 +788,6 @@ _PyMethodJit_UnlinkCallSites(_PyJitUnit *unit)
     meta->ncall_sites = 0;
 }
 
-void
-_PyMethodJit_DemoteFastEntry(_PyCodeExec *exec, _PyJitUnit *unit)
-{
-    if (exec == NULL || unit == NULL || exec->jit_unit != unit) {
-        return;
-    }
-    exec->jit_fast_entry = NULL;
-    exec->jit_fast_entry_tuple2 = NULL;
-    exec->jit_leaf_entry = NULL;
-    exec->jit_leaf_pure = 0;
-    unit->fast_entry = NULL;
-    unit->fast_entry_tuple2 = NULL;
-    unit->leaf_entry = NULL;
-    unit->leaf_pure = 0;
-    _PyMethodJit_SyncCallSites(exec);
-}
-
 /* ---- Diversion and metadata lifecycle ---------------------------------- */
 
 int
@@ -1084,6 +1067,8 @@ alloc_osr_sites(MJMethod *m)
         }
         slot->count = INT32_MAX;
         slot->word = w;
+        slot->entries = 0;
+        slot->header = UINT32_MAX;
         uint32_t idx = m->winfo[w].site_idx;
         m->unit->sites[idx].slot = slot;
         m->unit->nsites++;

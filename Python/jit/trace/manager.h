@@ -26,8 +26,14 @@ _PyTrace_ManagerOf(PyInterpreterState *interp)
 static inline void
 _PyTrace_Arm(_PyTraceEntry *entry, int32_t count)
 {
+    entry->armed_count = count;
     if (entry->site.slot != NULL) {
         entry->site.slot->count = count;
+        if (count == INT32_MAX || count >= entry->threshold) {
+            entry->site.slot->entries = 0;
+            entry->window_backedges = 0;
+            entry->window_entries = 0;
+        }
     }
 }
 

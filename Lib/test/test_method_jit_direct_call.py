@@ -879,6 +879,40 @@ class TestMethodJitDirectCall(unittest.TestCase):
         self.assertEqual(_many_locals_retire(5, True), 30)
         self.assertEqual(_many_locals_retire(5, False), 65)
 
+    def test_osr_non_disruptive_handoff_inside_nested_fast_entry(self):
+        # Nested fast_entry and fast_entry_tuple2 chains crossing OSR loops:
+        # both rejected short-trip loops (in-frame _PyTRACE_RESUME) and hot
+        # compiled traces (MJ_BAIL_OBSERVE / MJ_BAIL_TRACE) execute cleanly
+        # without demoting fast_entry or corrupting caller tuple unpacking.
+        def inner_pair_loop(n, tag):
+            s = 0
+            i = 0
+            while i < n:
+                s += i
+                i += 1
+            return s, [tag, s]
+
+        def mid_unpack(n, tag):
+            total, box = inner_pair_loop(n, tag)
+            return total + box[0], box[1]
+
+        def outer(n, tag):
+            a, b = mid_unpack(n, tag)
+            return a + b
+
+        for i in range(WARM):
+            self.assertEqual(outer(3, i), 3 + i + 3)
+        _compile_all(inner_pair_loop, mid_unpack, outer)
+
+        # Hot trip count triggers recording & trace OSR inside nested fast_entry_tuple2.
+        for k in range(4):
+            n = 1500 + k
+            expected_s = n * (n - 1) // 2
+            self.assertEqual(outer(n, k + 7), expected_s * 2 + k + 7)
+        # Early zero-trip fast_entry_tuple2 return still works right afterward.
+        self.assertEqual(outer(0, 11), 11)
+        self.assertEqual(outer(5, 13), 10 * 2 + 13)
+
 
 _LEAF_GLOBAL_BIAS = 7
 

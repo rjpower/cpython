@@ -40,16 +40,19 @@ extern "C" {
 
 /* Cold bailout codes returned when a fast_entry callee exits abnormally */
 typedef enum {
-    MJ_BAIL_NONE      = 0,
-    MJ_BAIL_INTERPRET = 1,
-    MJ_BAIL_MISS      = 2,
-    MJ_BAIL_DIVERTED  = 3,
-    MJ_BAIL_RAISE     = 4,
-    MJ_BAIL_DISPATCH  = 5,
-    MJ_BAIL_REDIRECT  = 6,
-    MJ_BAIL_OBSERVE   = 7,
-    MJ_BAIL_FALLBACK  = 8,
-    MJ_BAIL_TRY_FAST1 = 9,
+    MJ_BAIL_NONE         = 0,
+    MJ_BAIL_INTERPRET    = 1,
+    MJ_BAIL_MISS         = 2,
+    MJ_BAIL_DIVERTED     = 3,
+    MJ_BAIL_RAISE        = 4,
+    MJ_BAIL_DISPATCH     = 5,
+    MJ_BAIL_REDIRECT     = 6,
+    MJ_BAIL_OBSERVE      = 7,
+    MJ_BAIL_FALLBACK     = 8,
+    MJ_BAIL_TRY_FAST1    = 9,
+    MJ_BAIL_FAST_DRAIN_1 = 10,
+    MJ_BAIL_FAST_DRAIN_2 = 11,
+    MJ_BAIL_TRACE        = 12,
 } MJFastBailKind;
 
 /* Kind of monomorphic direct call rel32 patch site */
@@ -265,7 +268,9 @@ typedef struct {
     } u;
 
     /* Codegen fields (populated by method/codegen.c) */
-    int label;                  // _PyJitCodegen label for block start
+    int label;                  // _PyJitCodegen label for block start (preheader entry)
+    int loop_body_label;        // >= 0: label after loop-entry counter bump (backedge target)
+    _PyTraceSlot *loop_entry_slot; // non-NULL: slot whose entries counter is bumped at label
 } MJBlock;
 
 /* Per-word entry descriptor passed to _PyMethodTarget_EmitExternalEntries */
@@ -361,7 +366,6 @@ extern PyValue _PyMethodJit_BoxTuple2(PyThreadState *tstate,
 extern int _PyMethodJit_FastDrain(PyThreadState *tstate,
                                   _PyInterpreterFrame *frame,
                                   const _PyIRWord *resume_pc);
-extern void _PyMethodJit_DemoteFastEntry(_PyCodeExec *exec, _PyJitUnit *unit);
 
 /* Target-specific method-JIT codegen hooks (Python/jit/backends/<arch>/method.c) */
 enum {
@@ -551,6 +555,8 @@ extern void _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c,
                                                   uint32_t resume_w,
                                                   MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c);
+extern void _PyMethodTarget_EmitLoopEntryCount(_PyJitCodegen *c,
+                                               _PyTraceSlot *slot);
 extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
                                          _PyJitLoc src, int cls, int width,
                                          int is_signed, int deref);

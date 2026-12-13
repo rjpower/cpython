@@ -100,10 +100,14 @@ typedef struct _PyTraceEntry {
     uint8_t return_aborts;          // the aborts in a row at a return
     uint8_t retired;                // the times the thrash rule has unlinked its tree
     uint8_t linked;                 // the copy's jump goes to trace
-    uint8_t short_trips;            // consecutive <3-trip samples in pre-filter
+    uint8_t short_trips;            // consecutive short-trip samples in ForIter pre-filter
+    uint8_t short_mean_windows;     // consecutive short mean-trip counting windows
     uint8_t nresidual_words;        // root call words demoted to residual on thrash
     uint32_t residual_words[_PyTRACE_MAX_RESIDUAL_SITES];
     int32_t threshold;              // what the slot is armed with
+    int32_t armed_count;            // count last written to site.slot->count
+    uint32_t window_backedges;      // accumulated backedges in current counting window
+    uint32_t window_entries;        // accumulated preheader entries in current counting window
     _PyTrace *trace;
     _PyTraceSite site;              // the current unit's OSR site, or NULL
     _PyJitPatchSaved saved_osr;     // saved OSR site bytes while no trace is linked

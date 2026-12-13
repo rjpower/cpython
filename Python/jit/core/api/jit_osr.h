@@ -18,10 +18,14 @@ extern "C" {
 
 /* A backedge's counter, in a unit's counter block (never sealed).  The
  * copy decrements count and calls the manager at zero; the manager finds
- * the backedge from word. */
+ * the backedge from word.  Loop preheaders increment entries once per loop
+ * entry so pre-admission policy knows exact mean trip count (backedges /
+ * entries) before ever recording or compiling a trace. */
 typedef struct _PyTraceSlot {
-    int32_t count;
-    uint32_t word;                  // the py.Jump.Warm word's index
+    int32_t count;                  // offset 0: backedge countdown (or trace iteration counter)
+    uint32_t word;                  // offset 4: the py.Jump.Warm word's index
+    uint32_t entries;               // offset 8: loop preheader entry count
+    uint32_t header;                // offset 12: target loop-header word index (UINT32_MAX if unused)
 } _PyTraceSlot;
 
 /* Arch-neutral saved bytes of a patched JIT site (used by _PyJitTarget_*

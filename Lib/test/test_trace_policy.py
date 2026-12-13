@@ -1223,6 +1223,184 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertTrue(cons_st and all(s == BLACKLISTED for s in cons_st))
         self.assertTrue(mega_st and all(s == BLACKLISTED for s in mega_st))
 
+    def test_pre_admission_mean_trip_rejects_short_while_loop(self):
+        # Preheader loop-entry counting rejects short-trip `while` loops
+        # (mean_trip < 18, which ForIter container peeking cannot inspect)
+        # before recording, while admitting hot long-trip `while` loops.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def short_while(n, a, b, c, d):
+                # 5 args keeps fast_entry while disqualifying frameless leaf_entry
+                # so the Jump.Warm OSR counter actually runs and hits _PyTrace_Hot.
+                s = a + b + c + d
+                i = 0
+                while i < n:
+                    s += i
+                    i += 1
+                return s
+
+            def long_while(n, a, b, c, d):
+                s = a + b + c + d
+                i = 0
+                while i < n:
+                    s += i
+                    i += 1
+                return s
+
+            for _ in range(300):
+                assert short_while(4, 0, 0, 0, 0) == 6
+            s_after_short = t.trace_summary()
+            for _ in range(30):
+                assert long_while(40, 0, 0, 0, 0) == 780
+            s_after_long = t.trace_summary()
+            short_st = [e[1] for e in t.trace_entries(short_while.__code__)]
+            long_st = [e[1] for e in t.trace_entries(long_while.__code__)]
+            print((
+                s_after_short["roots_compiled"],
+                s_after_short["aborts"].get("thrash", 0),
+                short_st,
+                long_st,
+                s_after_long["roots_compiled"],
+            ))
+        """, jit="always", trace="on")
+        r_short, thrash_short, short_st, long_st, r_long = got
+        COMPILED, BLACKLISTED = 2, 3
+        self.assertEqual(r_short, 0)
+        self.assertEqual(thrash_short, 0)
+        self.assertTrue(short_st and all(s == BLACKLISTED for s in short_st))
+        self.assertIn(COMPILED, long_st)
+        self.assertGreaterEqual(r_long, 1)
+
+    def test_pre_admission_poly_fanout_and_dispatch_loop_rejected(self):
+        # Pre-admission complexity scoring rejects:
+        #  1. Combinatorial FB_POLY fanout (3 * 3 = 9 > 6, mega_sites == 0)
+        #  2. Multi-backedge branchy lexer/dispatcher loops (5 backedges, 6+ branches)
+        # while still admitting clean tight loops.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            class P0:
+                def __init__(self, v): self.a = v; self.b = v + 1
+            class P1:
+                def __init__(self, v): self.p0 = 0; self.a = v; self.b = v + 2
+            class P2:
+                def __init__(self, v): self.p0 = 0; self.p1 = 0; self.a = v; self.b = v + 3
+
+            class Q0:
+                def __init__(self, v): self.c = v
+            class Q1:
+                def __init__(self, v): self.q0 = 0; self.c = v + 1
+            class Q2:
+                def __init__(self, v): self.q0 = 0; self.q1 = 0; self.c = v + 2
+
+            def poly_fanout_loop(ps, qs, n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += ps[i % 3].a + qs[i % 3].c
+                    i += 1
+                return s
+
+            def lexer_dispatch_loop(seq):
+                acc = 0
+                i = 0
+                n = len(seq)
+                while i < n:
+                    c = seq[i]
+                    i += 1
+                    if c == 0:
+                        acc += 1
+                        continue
+                    elif c == 1:
+                        acc += 2
+                        continue
+                    elif c == 2:
+                        acc += 3
+                        continue
+                    elif c == 3:
+                        acc += 4
+                        continue
+                    elif c == 4:
+                        acc += 5
+                        continue
+                    else:
+                        acc += 6
+                return acc
+
+            ps = (P0(1), P1(2), P2(3))
+            qs = (Q0(10), Q1(20), Q2(30))
+            assert poly_fanout_loop(ps, qs, 120) == 40 * (1 + 2 + 3 + 10 + 21 + 32)
+            assert poly_fanout_loop(ps, qs, 2000) == sum(
+                ps[i % 3].a + qs[i % 3].c for i in range(2000)
+            )
+            tokens = [i % 6 for i in range(6000)]
+            assert lexer_dispatch_loop(tokens) == sum((c + 1) for c in tokens)
+            assert lexer_dispatch_loop(tokens) == sum((c + 1) for c in tokens)
+
+            s = t.trace_summary()
+            poly_st = [e[1] for e in t.trace_entries(poly_fanout_loop.__code__)]
+            lex_st = [e[1] for e in t.trace_entries(lexer_dispatch_loop.__code__)]
+            print((s["roots_compiled"], s["aborts"].get("thrash", 0), poly_st, lex_st))
+        """, jit="on", trace="on")
+        roots, thrash, poly_st, lex_st = got
+        BLACKLISTED = 3
+        self.assertEqual(roots, 0)
+        self.assertEqual(thrash, 0)
+        self.assertTrue(poly_st and all(s == BLACKLISTED for s in poly_st))
+        self.assertTrue(lex_st and all(s == BLACKLISTED for s in lex_st))
+
+    def test_fast_entry_not_demoted_or_interpreted_on_rejected_loop(self):
+        # When a fast_entry callee hits slot->count == 0 on a rejected short-trip
+        # loop, in-frame _PyTrace_Hot blacklists the slot and resumes straight in
+        # JIT-M fast_entry without demoting fast_entry or bailing to interpret.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def short_callee(n, a, b, c, d):
+                # 5 args + 2 loops keeps fast_entry while preventing both
+                # frameless leaf_entry and Method-JIT inlining into caller, so
+                # Jump.Warm genuinely executes inside a direct fast_entry call.
+                s = a + b + c + d
+                i = 0
+                while i < n:
+                    s += i
+                    i += 1
+                j = 0
+                while j < 1:
+                    j += 1
+                return s + j - 1
+
+            def caller(n):
+                return short_callee(n, 0, 0, 0, 0) + 1
+
+            def driver(n_outer):
+                res = 0
+                k = 0
+                while k < n_outer:
+                    res += caller(4) + caller(4) + caller(4) + caller(4)
+                    k += 1
+                return res
+
+            # Warm & compile all functions first so caller uses fast_entry call.
+            for _ in range(5):
+                assert driver(2) == 56
+            interp_before = t.jit_stats()["exits"].get("interpret", 0)
+            # 150 outer iterations (< T_LOOP=500) x 4 calls = 600 calls into
+            # short_callee via direct fast_entry call rel32, pushing both
+            # short-trip loops in short_callee past T_LOOP=500.
+            res = driver(150)
+            interp_after = t.jit_stats()["exits"].get("interpret", 0)
+            st = [e[1] for e in t.trace_entries(short_callee.__code__)]
+            print((res, interp_after - interp_before, st, t.trace_summary()["roots_compiled"]))
+        """, jit="always", trace="on")
+        res, interp_delta, st, roots = got
+        BLACKLISTED = 3
+        self.assertEqual(res, 4200)
+        self.assertEqual(interp_delta, 0)
+        self.assertEqual(roots, 0)
+        self.assertTrue(st and all(s == BLACKLISTED for s in st))
+
 
 if __name__ == "__main__":
     unittest.main()

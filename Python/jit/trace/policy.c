@@ -23,8 +23,49 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-extern void _PyTrace_MaybeRestoreFastEntry(PyInterpreterState *interp,
-                                           _PyCodeExec *exec);
+/* Declarative pre-admission cost policy table (default heat-gated mode).
+ * Centralizes all root admission thresholds so trace recording is only
+ * triggered when expected steady-state gain beats Tier-2 Method JIT. */
+typedef struct {
+    /* Mean loop trip count (backedges / completed preheader entries) gates. */
+    uint32_t min_mean_trip_top_level;
+    uint32_t min_mean_trip_severe_top_level;
+    uint32_t min_mean_trip_nested;
+    uint32_t min_mean_trip_severe_nested;
+    uint8_t  max_short_trip_windows;
+    /* Static & feedback complexity gates over full [header, loop_end). */
+    uint32_t max_loop_words;
+    uint32_t max_loop_branches;
+    uint32_t max_dispatch_backedges;
+    uint32_t max_dispatch_branches;
+    uint32_t max_path_fanout;
+    uint32_t max_mega_sites;
+    /* ForIter container pre-filter bounds. */
+    Py_ssize_t foriter_nested_min_len;
+    Py_ssize_t foriter_top_level_min_len;
+    uint8_t  foriter_max_indexed_short_trips;
+    uint8_t  foriter_range_defer_limit;
+    uint8_t  foriter_max_range_short_trips;
+} _PyTraceRootCostPolicy;
+
+static const _PyTraceRootCostPolicy TRACE_ROOT_COST_POLICY = {
+    .min_mean_trip_top_level         = 18u,
+    .min_mean_trip_severe_top_level  = 12u,
+    .min_mean_trip_nested            = 8u,
+    .min_mean_trip_severe_nested     = 4u,
+    .max_short_trip_windows          = 2u,
+    .max_loop_words                  = 160u,
+    .max_loop_branches               = 10u,
+    .max_dispatch_backedges          = 4u,
+    .max_dispatch_branches           = 5u,
+    .max_path_fanout                 = 6u,
+    .max_mega_sites                  = 0u,
+    .foriter_nested_min_len          = 8,
+    .foriter_top_level_min_len       = 20,
+    .foriter_max_indexed_short_trips = 6u,
+    .foriter_range_defer_limit       = 4u,
+    .foriter_max_range_short_trips   = 8u,
+};
 
 /* ---- Names for diagnostics & telemetry -------------------------------- */
 
@@ -726,20 +767,13 @@ for_iter_has_enclosing_loop(PyCodeObject *code, uint32_t anchor)
 }
 
 /* Lightweight O(1) trip-count pre-filter at _PyTrace_Hot (default mode with
- * heat gating):
- *  - Avoids entering the observing evaluator for <8-trip loops over exact
- *    indexed containers (list/tuple/str/bytes) or <=1-remaining range_iterator,
- *    matching _PyTRACE_MEAN_TRIP_MIN_ITERS so short-trip loops are filtered
- *    before paying compile + thrash cost.
- *  - Avoids wasted `return` aborts when a healthy >=8-trip loop happens to
- *    exhaust its warm-up counter (e.g. 500 % T == 0) on its final backedge
- *    (<=1 iteration remaining) by re-arming for 1 more backedge without
- *    penalty (bounded by _PyTRACE_RANGE_DEFER_LIMIT) so the next call records
- *    with >=2 iterations remaining. */
-#define _PyTRACE_SHORT_TRIP_MIN_LEN 8
-#define _PyTRACE_MAX_INDEXED_SHORT_TRIPS 6
-#define _PyTRACE_RANGE_DEFER_LIMIT 4
-#define _PyTRACE_MAX_RANGE_SHORT_TRIPS 8
+ * heat gating, driven by TRACE_ROOT_COST_POLICY):
+ *  - Avoids entering the observing evaluator for short-trip loops over exact
+ *    indexed containers (list/tuple/str/bytes) or <=1-remaining range_iterator.
+ *  - Avoids wasted `return` aborts when a healthy loop happens to exhaust its
+ *    warm-up counter (e.g. 500 % T == 0) on its final backedge (<=1 iteration
+ *    remaining) by re-arming for 1 more backedge without penalty so the next
+ *    call records with >=2 iterations remaining. */
 
 /* Mirror of setiterobject (Objects/setobject.c), verified against tp_basicsize
  * before reading so prefilter_short_foriter stays O(1) and allocation-free
@@ -756,8 +790,9 @@ static int
 prefilter_short_total_and_rem(_PyTraceEntry *entry, Py_ssize_t total,
                               Py_ssize_t rem, Py_ssize_t min_len)
 {
+    const _PyTraceRootCostPolicy *pol = &TRACE_ROOT_COST_POLICY;
     if (total < min_len) {
-        if (++entry->short_trips >= _PyTRACE_MAX_INDEXED_SHORT_TRIPS) {
+        if (++entry->short_trips >= pol->foriter_max_indexed_short_trips) {
             entry->state = _PyTRACE_BLACKLISTED;
         }
         else {
@@ -767,11 +802,11 @@ prefilter_short_total_and_rem(_PyTraceEntry *entry, Py_ssize_t total,
         return 0;
     }
     if (rem <= 1) {
-        if (++entry->short_trips <= _PyTRACE_RANGE_DEFER_LIMIT) {
+        if (++entry->short_trips <= pol->foriter_range_defer_limit) {
             _PyTrace_Arm(entry, 1);
             return 0;
         }
-        if (entry->short_trips >= _PyTRACE_MAX_RANGE_SHORT_TRIPS) {
+        if (entry->short_trips >= pol->foriter_max_range_short_trips) {
             entry->state = _PyTRACE_BLACKLISTED;
         }
         else {
@@ -819,9 +854,10 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
      * under default heat gating.  Nested ForIter loops can bridge via an
      * enclosing outer loop and keep the smaller _PyTRACE_SHORT_TRIP_MIN_LEN. */
     uint32_t anchor = (uint32_t)(target - frame->ir_words);
+    const _PyTraceRootCostPolicy *pol = &TRACE_ROOT_COST_POLICY;
     Py_ssize_t min_len = for_iter_has_enclosing_loop(entry->exec->code, anchor)
-        ? _PyTRACE_SHORT_TRIP_MIN_LEN
-        : (Py_ssize_t)_PyTRACE_METHOD_EXIT_MIN_ITERS;
+        ? pol->foriter_nested_min_len
+        : pol->foriter_top_level_min_len;
     PyObject *obj = PyValue_AsKnownObjectBorrow(recv);
     if (PyValue_IsTaggedIndex(cur)) {
         Py_ssize_t total = -1;
@@ -856,12 +892,12 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
          * pass immediately with >= min_len - 1 iters left, while N < min_len
          * loops repeat and back off / blacklist without ever compiling. */
         if (rem < (long)(min_len - 1)) {
-            if (++entry->short_trips <= _PyTRACE_RANGE_DEFER_LIMIT) {
+            if (++entry->short_trips <= pol->foriter_range_defer_limit) {
                 int32_t skip = (rem >= 0) ? (int32_t)(rem + 1) : 1;
                 _PyTrace_Arm(entry, skip);
                 return 0;
             }
-            if (entry->short_trips >= _PyTRACE_MAX_RANGE_SHORT_TRIPS) {
+            if (entry->short_trips >= pol->foriter_max_range_short_trips) {
                 entry->state = _PyTRACE_BLACKLISTED;
             }
             else {
@@ -898,19 +934,166 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
     return 1;
 }
 
-/* Lightweight static pre-record filter over [header, backedge] (default
- * heat-gated mode only):
- *  - Reject and blacklist loops whose body directly executes Yield /
- *    YieldFrom / Send or a specialized ForIter.Gen (guaranteed
- *    _PyTrace_ABORT_GENERATOR without entering the observing evaluator).
- *  - Reject and blacklist loops whose body already has saturated megamorphic
- *    (FB_MEGA) attribute/method/call/iter dispatch sites, which otherwise
- *    compile and thrash-unlink under polymorphic AST/graph workloads while
- *    disabling Method JIT fast_entry during their thrash window. */
+static inline uint32_t
+entry_header_word(const _PyTraceEntry *e)
+{
+    if (e->header != UINT32_MAX) {
+        return e->header;
+    }
+    return e->site.slot != NULL ? e->site.slot->header : UINT32_MAX;
+}
+
+static uint32_t
+fb_poly_arity(const _PyIRWord *words, const _PyFbHeader *fb)
+{
+    if (fb->state != FB_POLY || fb->poly == 0) {
+        return 1u;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(words), fb);
+    uint32_t occupied = 0;
+    for (int i = 0; i < FB_POLY_SIZE; i++) {
+        if (poly->handler[i] != 0) {
+            occupied++;
+        }
+    }
+    return occupied >= 2u ? occupied : 1u;
+}
+
 static int
-prefilter_loop_body(PyInterpreterState *interp, const _PyTraceManager *mgr,
-                    _PyTraceEntry *entry, const _PyInterpreterFrame *frame,
-                    const _PyInstr *target)
+check_loop_mean_trip(PyInterpreterState *interp, const _PyTraceManager *mgr,
+                     _PyTraceEntry *entry, uint32_t header,
+                     uint32_t *out_loop_end, uint32_t *out_n_backedges)
+{
+    const _PyTraceRootCostPolicy *pol = &TRACE_ROOT_COST_POLICY;
+    uint32_t loop_end = entry->word;
+    uint32_t n_backedges = 1u;
+    uint64_t total_backedges = entry->window_backedges;
+    uint64_t total_entries = entry->window_entries;
+    _PyTraceEntry *sib;
+    _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
+        if (sib == entry || entry_header_word(sib) != header) {
+            continue;
+        }
+        n_backedges++;
+        if (sib->word > loop_end && sib->word < entry->exec->nwords) {
+            loop_end = sib->word;
+        }
+        total_entries += sib->window_entries;
+        total_backedges += sib->window_backedges;
+        if (sib->site.slot == NULL) {
+            continue;
+        }
+        total_entries += sib->site.slot->entries;
+        if (sib->armed_count > 0 && sib->armed_count < INT32_MAX &&
+            sib->site.slot->count >= 0 &&
+            sib->site.slot->count <= sib->armed_count)
+        {
+            total_backedges += (uint32_t)(sib->armed_count - sib->site.slot->count);
+        }
+    }
+    *out_loop_end = loop_end;
+    *out_n_backedges = n_backedges;
+    if (total_entries == 0 || total_backedges < (uint64_t)mgr->t_loop) {
+        return 1;
+    }
+    /* Exclude the currently in-progress entry (which may be on iter 1 after a
+     * ForIter deferral) so exact-T loops never round down to T-1. */
+    uint64_t mean_trip = (total_entries > 1)
+        ? ((total_backedges - 1u) / (total_entries - 1u))
+        : total_backedges;
+    int nested = for_iter_has_enclosing_loop(entry->exec->code, header);
+    uint32_t min_trip = nested ? pol->min_mean_trip_nested
+                               : pol->min_mean_trip_top_level;
+    uint32_t severe_trip = nested ? pol->min_mean_trip_severe_nested
+                                  : pol->min_mean_trip_severe_top_level;
+    if (mean_trip >= min_trip) {
+        entry->short_mean_windows = 0;
+        return 1;
+    }
+    if (mean_trip < severe_trip ||
+        ++entry->short_mean_windows >= pol->max_short_trip_windows)
+    {
+        entry->state = _PyTRACE_BLACKLISTED;
+        propagate_header_retirement(interp, entry, 1);
+    }
+    else {
+        entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+        propagate_header_retirement(interp, entry, 0);
+        _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
+            if (sib == entry || entry_header_word(sib) != header) {
+                continue;
+            }
+            if (sib->site.slot != NULL) {
+                sib->site.slot->entries = 0;
+            }
+            sib->window_entries = 0;
+            sib->window_backedges = 0;
+        }
+    }
+    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    return 0;
+}
+
+static void
+account_word_feedback(const _PyIRWord *words, _PyIRWord word,
+                      int handler, int family,
+                      uint32_t *mega_sites, uint32_t *path_fanout)
+{
+    /* Note: FB_MEGA and saturated 4-way Call/CallKw sites stay residual inside
+     * traces via _PyTracePolicy_ShouldInlineCall(), so only 2..3-way FB_POLY
+     * Call/CallKw sites and FB_POLY/FB_MEGA attr/method/iter sites contribute
+     * to trace tree path fanout. */
+    int is_call = (family == ROP_FAMILY_Call || family == ROP_FAMILY_CallKw);
+    int is_dispatch = (family == ROP_FAMILY_GetAttr ||
+                       family == ROP_FAMILY_GetMethod ||
+                       family == ROP_FAMILY_AttrWrite ||
+                       family == ROP_FAMILY_ForIter);
+    if (!is_call && !is_dispatch) {
+        return;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    if (fmt->fb != _PyIR_LOC_D) {
+        return;
+    }
+    uint32_t fb_idx = (uint32_t)IR_D(word);
+    if (fb_idx == IR_FB_SHARED) {
+        return;
+    }
+    const _PyFbHeader *fb = _PyIR_FbEntry(words, fb_idx);
+    if (fb == NULL) {
+        return;
+    }
+    if (fb->state == FB_MEGA) {
+        if (!is_call) {
+            (*mega_sites)++;
+        }
+        return;
+    }
+    if (fb->state == FB_POLY) {
+        uint32_t arity = fb_poly_arity(words, fb);
+        if (arity >= 2u && (!is_call || arity < FB_POLY_SIZE)) {
+            uint32_t cur = *path_fanout;
+            *path_fanout = (cur <= 1000u / arity) ? (cur * arity) : 1000u;
+        }
+    }
+}
+
+/* Principled pre-admission cost model over [header, loop_end) (default
+ * heat-gated mode only):
+ *  1. Mean loop trip count (total_backedges / completed entries) from
+ *     preheader entry counters: rejects short-trip `for` and `while` loops
+ *     before ever recording or compiling a doomed trace.
+ *  2. Static & feedback loop complexity scan over full [header, loop_end):
+ *     - Generator ops (Yield / YieldFrom / Send / ForIter.Gen) -> blacklist.
+ *     - Loop IR word count, branch count, and multi-backedge dispatch count ->
+ *       rejects huge branchy lexer/dispatcher loops before recording.
+ *     - Polymorphic path fan-out product (prod arity_i over FB_POLY sites) &
+ *       megamorphic (FB_MEGA) attr/method/iter sites -> rejects combinatorial
+ *       path blowup before recording. */
+static int
+score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
+                         _PyTraceEntry *entry, const _PyInterpreterFrame *frame,
+                         const _PyInstr *target)
 {
     if (mgr->mode != _PyTRACE_ON || !mgr->use_heat_gate ||
         frame == NULL || target == NULL ||
@@ -918,14 +1101,26 @@ prefilter_loop_body(PyInterpreterState *interp, const _PyTraceManager *mgr,
     {
         return 1;
     }
+    const _PyTraceRootCostPolicy *pol = &TRACE_ROOT_COST_POLICY;
     uint32_t header = (uint32_t)(target - frame->ir_words);
     uint32_t backedge = entry->word;
     if (header >= backedge || backedge >= entry->exec->nwords) {
         return 1;
     }
+    uint32_t loop_end = backedge;
+    uint32_t n_backedges = 1u;
+    if (!check_loop_mean_trip(interp, mgr, entry, header,
+                              &loop_end, &n_backedges))
+    {
+        return 0;
+    }
+
     const _PyIRWord *words = entry->exec->words;
-    int mega_sites = 0;
-    for (uint32_t w = header; w < backedge; ) {
+    uint32_t n_words = loop_end - header;
+    uint32_t n_branches = 0;
+    uint32_t mega_sites = 0;
+    uint32_t path_fanout = 1u;
+    for (uint32_t w = header; w < loop_end; ) {
         _PyIRWord word = words[w];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
         if (wlen == 0) {
@@ -946,28 +1141,24 @@ prefilter_loop_body(PyInterpreterState *interp, const _PyTraceManager *mgr,
                 _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
                 return 0;
             }
-            /* Note: FB_MEGA Call/CallKw sites stay residual inside traces by
-             * design (no side-trace explosion); only pre-reject megamorphic
-             * attribute/method/iter dispatch sites that thrash under AST/graph
-             * polymorphism. */
-            if (family == ROP_FAMILY_GetAttr || family == ROP_FAMILY_GetMethod ||
-                family == ROP_FAMILY_AttrWrite || family == ROP_FAMILY_ForIter)
+            if (family == ROP_FAMILY_BranchTruth ||
+                family == ROP_FAMILY_BranchNone ||
+                family == ROP_FAMILY_TestBranch)
             {
-                const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-                if (fmt->fb == _PyIR_LOC_D) {
-                    uint32_t fb_idx = (uint32_t)IR_D(word);
-                    if (fb_idx != IR_FB_SHARED) {
-                        const _PyFbHeader *fb = _PyIR_FbEntry(words, fb_idx);
-                        if (fb != NULL && fb->state == FB_MEGA) {
-                            mega_sites++;
-                        }
-                    }
-                }
+                n_branches++;
             }
+            account_word_feedback(words, word, handler, family,
+                                  &mega_sites, &path_fanout);
         }
         w += wlen;
     }
-    if (mega_sites > 0) {
+    if (mega_sites > pol->max_mega_sites ||
+        path_fanout > pol->max_path_fanout ||
+        n_words > pol->max_loop_words ||
+        n_branches > pol->max_loop_branches ||
+        (n_backedges >= pol->max_dispatch_backedges &&
+         n_branches >= pol->max_dispatch_branches))
+    {
         entry->state = _PyTRACE_BLACKLISTED;
         propagate_header_retirement(interp, entry, 1);
         _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
@@ -982,7 +1173,7 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
                             const _PyInterpreterFrame *frame,
                             const _PyInstr *target)
 {
-    if (!_PyJitPolicy_AllowTraceRoot(interp, _PyFrame_GetCode(frame))) {
+    if (!_PyJitPolicy_AllowTraceRoot(interp, entry->exec->code)) {
         _PyTrace_Arm(entry, INT32_MAX);
         return 0;
     }
@@ -994,7 +1185,7 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
     if (mgr->mode == _PyTRACE_ON && entry->header != UINT32_MAX) {
         _PyTraceEntry *sib;
         _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
-            if (sib == entry || sib->header != entry->header) {
+            if (sib == entry || entry_header_word(sib) != entry->header) {
                 continue;
             }
             if (sib->state == _PyTRACE_BLACKLISTED && sib->retired > 0) {
@@ -1010,7 +1201,7 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
             }
         }
     }
-    if (!prefilter_loop_body(interp, mgr, entry, frame, target)) {
+    if (!score_loop_pre_admission(interp, mgr, entry, frame, target)) {
         return 0;
     }
     if (!prefilter_short_foriter(interp, mgr, entry, frame, target)) {
@@ -1217,7 +1408,7 @@ propagate_header_retirement(PyInterpreterState *interp, _PyTraceEntry *entry,
     }
     _PyTraceEntry *sib;
     _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
-        if (sib == entry || sib->header != entry->header) {
+        if (sib == entry || entry_header_word(sib) != entry->header) {
             continue;
         }
         if (sib->retired < entry->retired) {
@@ -1450,7 +1641,6 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         propagate_header_retirement(interp, entry, 0);
     }
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
-    _PyTrace_MaybeRestoreFastEntry(interp, entry->exec);
     return 1;
 }
 
@@ -1465,7 +1655,6 @@ _PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
     entry->retired = _PyTRACE_MAX_RETIREMENTS;
     propagate_header_retirement(interp, entry, 1);
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
-    _PyTrace_MaybeRestoreFastEntry(interp, entry->exec);
 }
 
 void

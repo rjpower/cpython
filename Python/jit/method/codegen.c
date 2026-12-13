@@ -802,6 +802,10 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
 {
     const BlockAlloc *ba = &ballocs[b->id];
     _PyJitAsm_Bind(&c->a, b->label);
+    if (b->loop_entry_slot != NULL) {
+        _PyMethodTarget_EmitLoopEntryCount(c, b->loop_entry_slot);
+        _PyJitAsm_Bind(&c->a, b->loop_body_label);
+    }
     if (b->has_body_gate && b->py_word >= 0) {
         body_gate_off[b->py_word] = c->a.len;
         wb->divert_wb_flush[b->py_word] = b->wb_mask;
@@ -3894,11 +3898,9 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
                  (b->u.dispatch.fast_call || b->u.dispatch.leaf_call))) {
                 has_any_call = 1;
             }
-            if (b->term == MJ_TERM_JUMP_WARM && m->has_fast_entry) {
-                has_any_call = 1;
-            }
-            if (b->term == MJ_TERM_JUMP_WARM && b->succ[0] >= 0 &&
-                m->blocks[b->succ[0]].no_ext_entry) {
+            if (b->term == MJ_TERM_JUMP_WARM &&
+                (m->has_fast_entry ||
+                 (b->succ[0] >= 0 && m->blocks[b->succ[0]].no_ext_entry))) {
                 has_any_call = 1;
                 if (ec->max_area < 8) {
                     ec->max_area = 8;
@@ -4138,10 +4140,31 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
 {
     MJMethod *m = ec->m;
     _PyJitCodegen *c = &ec->c;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int trace_enabled = (interp != NULL &&
+                         interp->ceval.jit_config.trace_mode != _PyTRACE_OFF);
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        m->blocks[bi].label = ec->reachable[bi] ? _PyJitAsm_Label(&c->a) : -1;
         MJBlock *blk = &m->blocks[bi];
-        if (ec->reachable[bi] && blk->term == MJ_TERM_EXIT_DISPATCH &&
+        blk->label = ec->reachable[bi] ? _PyJitAsm_Label(&c->a) : -1;
+        blk->loop_body_label = -1;
+        blk->loop_entry_slot = NULL;
+    }
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        MJBlock *blk = &m->blocks[bi];
+        if (!ec->reachable[bi]) {
+            continue;
+        }
+        if (blk->term == MJ_TERM_JUMP_WARM && blk->succ[0] >= 0) {
+            _PyTraceSlot *slot = m->unit->sites[blk->u.jump_warm.site_idx].slot;
+            slot->header = blk->u.jump_warm.target;
+            MJBlock *hdr = &m->blocks[blk->succ[0]];
+            if (trace_enabled && hdr->loop_entry_slot == NULL &&
+                (int32_t)blk->succ[0] != ec->w0_entry_block) {
+                hdr->loop_entry_slot = slot;
+                hdr->loop_body_label = _PyJitAsm_Label(&c->a);
+            }
+        }
+        if (blk->term == MJ_TERM_EXIT_DISPATCH &&
             blk->u.dispatch.fast_call && blk->u.dispatch.ret1_bid >= 0) {
             _PyCodeExec *direct_callee = NULL;
             if (blk->u.dispatch.pc != _PyJIT_NO_REF &&

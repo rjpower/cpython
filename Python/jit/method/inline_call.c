@@ -17,7 +17,6 @@
 #include "pycore_pystate.h"
 #include "pycore_rop_metadata.h"
 #include "jit_ir.h"
-#include "jit_pass.h"
 #include "jit_method.h"
 #include "pycore_value.h"
 

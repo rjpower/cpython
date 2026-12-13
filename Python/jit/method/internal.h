@@ -1,9 +1,7 @@
 /* Private internal definitions for the direct-lowering flat-CFG SSA
- * method JIT (Python/method_jit.c, Python/method_plan.c, Python/method_ebb.c,
- * Python/method_special.c, Python/method_tpl_analyze.c, Python/method_expand.c,
- * Python/method_inline_plan.c, Python/method_inline_vframe.c,
- * Python/method_inline_call.c, Python/jit/passes/method/{dom,licm,rc,opt,pea,verify}.c,
- * Python/method_codegen.c, Python/method_x64.c). */
+ * method JIT (Python/jit/method/{jit,plan,ebb,special_containers,special_calls,
+ * tpl_analyze,expand,inline_plan,inline_vframe,inline_call,codegen}.c and
+ * Python/jit/method/passes/{pass,dom,licm,rc,opt,pea,verify}.c). */
 
 #ifndef Py_METHOD_JIT_INTERNAL_H
 #define Py_METHOD_JIT_INTERNAL_H
@@ -60,7 +58,7 @@ typedef enum {
     MJ_TIER_OPT      = _PyJIT_TIER_OPT,
 } MJCompileTier;
 
-/* Special hand-lowered handlers (single table in Python/method_plan.c). */
+/* Special hand-lowered handlers (single table in Python/jit/method/plan.c). */
 typedef enum {
     MJ_SPECIAL_NONE = 0,
     MJ_SPECIAL_JUMP_WARM,
@@ -607,7 +605,7 @@ extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
 extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
 
-/* Stage 1.5 (Python/jit/passes/method/): CFG/IR optimization & PEA passes */
+/* Stage 1.5 (Python/jit/method/passes/): CFG/IR optimization & PEA passes */
 #define MJ_MAX_GUARD_FIXUPS 64
 #define MJ_DOM_MAX_SLOTS    64
 #define MJ_DOM_MAX_LOOPS    64
@@ -652,14 +650,11 @@ mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
     return cur == (int32_t)a;
 }
 
-extern int _PyMethodJit_DomBuild(MJMethod *m, MJDomTree *dt, int need_idom);
 extern int _PyMethodJit_OpCanWriteFrameSlots(const _PyJitIns *ins);
 extern int _PyMethodJit_InsCanObserveFrameSlots(const _PyJitIR *ir,
                                                 const _PyJitIns *ins);
 extern int _PyMethodJit_RefOnlyUsedBy(const MJBlock *b, _PyJitRef r,
                                       uint32_t only_k);
-extern int _PyMethodJit_SinkNonEscapingTuples(MJMethod *m,
-                                              const MJDomTree *in_dt);
 extern void _PyMethodJit_BlockSuccs(const MJBlock *b,
                                     int32_t out[MJ_MAX_CASES], int *nout);
 extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
@@ -667,7 +662,6 @@ extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
                                              uint32_t *bfs_q);
 extern void _PyMethodJit_ThreadAndDedupCFG(MJMethod *m);
 extern int _PyMethodJit_OptimizeCFG(MJMethod *m);
-extern int _PyMethodJit_LowerInlineTupleOps(MJMethod *m);
 extern void _PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid,
                                        int32_t host_bid);
 extern void _PyMethodJit_AnnotateLoops(MJMethod *m);

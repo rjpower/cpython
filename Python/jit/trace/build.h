@@ -752,4 +752,11 @@ fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
     return -1;
 }
 
+/* Try to inline a shared intrinsic at a _PyTRACE_TPL_CASES call site (e.g.,
+ * collections.deque.append via _PyJitIntrinsic_Match + EmitDequeAppend).
+ * Returns 1 with *out_payload set if inlined, 0 to fall back, -1 on error. */
+extern int _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
+                                             const _PyJitRef *args, int n,
+                                             int chosen, _PyJitRef *out_payload);
+
 #endif /* !Py_TRACE_BUILD_H */

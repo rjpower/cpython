@@ -15,7 +15,7 @@
 #include "pycore_jit_unwind.h"
 #include "jit_method.h"
 #include "jit_osr.h"
-#include "jit_pass.h"               // _PyTraceFold_Builtin
+#include "jit_simplify.h"           // _PyJitFold_*
 #include "jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED

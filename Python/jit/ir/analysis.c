@@ -470,8 +470,17 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
         if (root < w->ir->nins && w->ir->ins[root].op == _PyJIT_OP_trace_Slot) {
             return 0;
         }
+        int may_be_frame = (root >= w->ir->nins ||
+                            w->ir->ins[root].op == _PyJIT_OP_trace_Arg ||
+                            w->ir->ins[root].op == _PyJIT_OP_frame_Materialize ||
+                            (w->ir->ins[root].op == _PyJIT_OP_obj_LoadField &&
+                             (w->ir->ins[root].field == _PyJIT_FIELD_Frame_previous ||
+                              w->ir->ins[root].field == _PyJIT_FIELD_Thread_current_frame)));
         for (uint16_t f = 0; f < _PyJIT_FIELD_COUNT; f++) {
             if (_PyJitField_IsImmutable(f)) {
+                continue;
+            }
+            if (f == _PyJIT_FIELD_Frame_slots && !may_be_frame) {
                 continue;
             }
             if (field_append(w, f, k, _PyJIT_NO_REF) < 0) {

@@ -1946,7 +1946,8 @@ class MachineTests(unittest.TestCase):
         sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
         for name, writer in (("generated_jit_machine.c.h", rop_machine.write_machine),
                              ("generated_jit_x64.c.h", rop_machine.write_x64),
-                             ("generated_jit_rules.c.h", rop_rules.write_rules)):
+                             ("generated_jit_rules.c.h", rop_rules.write_rules),
+                             ("generated_jit_patterns.c.h", rop_rules.write_patterns)):
             out = io.StringIO()
             writer(out, program, sources)
             self.assertEqual((ROOT / "Python" / "jit" / "generated" / name).read_text(),

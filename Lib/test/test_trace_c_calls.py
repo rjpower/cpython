@@ -635,6 +635,71 @@ assert (1.5).is_integer() is False
         self.assertNotIn("call.CalleeIs", out)
         self.assertNotIn("frame.RecursionClear", out)
 
+    def test_trace_inlines_deque_append(self):
+        code = """
+import collections
+
+def fill_deque(d, n):
+    for i in range(n):
+        d.append(i)
+    return len(d)
+
+def fill_deque_objs(d, n):
+    for i in range(n):
+        d.append([i])
+    return len(d)
+
+# Normal unbounded append spanning multiple 64-element deque blocks
+d = collections.deque()
+assert fill_deque(d, 3000) == 3000
+assert d[0] == 0 and d[63] == 63 and d[64] == 64 and d[-1] == 2999
+
+# Counted heap objects (refcount integrity across inline mem.Store64)
+do = collections.deque()
+assert fill_deque_objs(do, 3000) == 3000
+assert do[0] == [0] and do[64] == [64] and do[-1] == [2999]
+
+# Bounded deque (maxlen eviction must exit guard cleanly)
+db = collections.deque(maxlen=5)
+assert fill_deque(db, 3000) == 5
+assert list(db) == [2995, 2996, 2997, 2998, 2999]
+
+# Subclass guard (both inheriting and overriding append)
+class SubDeque(collections.deque):
+    pass
+
+class OverrideDeque(collections.deque):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+    def append(self, x):
+        self.calls += 1
+        super().append(x)
+
+ds = SubDeque()
+assert fill_deque(ds, 200) == 200
+assert ds[0] == 0 and ds[-1] == 199
+
+dov = OverrideDeque()
+assert fill_deque(dov, 200) == 200
+assert dov.calls == 200 and dov[-1] == 199
+"""
+        res = script_helper.assert_python_ok(
+            "-X", "trace_dump=basic", "-X", "trace_filter=fill_deque", "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="on",
+        )
+        out = (res.out + res.err).decode("utf-8", errors="replace")
+        self.assertIn("pytrace-trace 1", out)
+        self.assertIn("trace.Loop", out)
+        # First trace (fill_deque on unbounded deque) must inline deque.append
+        # via shared mem.Store32/mem.Store64 without opaque call.CValue1.
+        first_trace = out.split("pytrace-trace 1", 1)[1].split("pytrace-trace 1", 1)[0]
+        self.assertIn("trace.Loop", first_trace)
+        loop_body = first_trace.split("trace.Loop", 1)[1]
+        self.assertNotIn("call.CValue1", loop_body)
+        self.assertIn("mem.Store32", loop_body)
+        self.assertIn("mem.Store64", loop_body)
+
 
 if __name__ == "__main__":
     unittest.main()

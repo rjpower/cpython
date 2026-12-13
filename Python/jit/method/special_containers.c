@@ -1,5 +1,5 @@
 /* Hand-lowered container, unpack, binary, str, and freelist specializations
- * for the method JIT (Python/method_special_containers.c). */
+ * for the method JIT (Python/jit/method/special_containers.c). */
 
 #include "Python.h"
 #include "pycore_backoff.h"
@@ -16,6 +16,8 @@
 #include "pycore_interp_structs.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
+#include "jit_intrinsic_emit.h"
+#include "jit_intrinsics.h"
 #include "jit_ir.h"
 #include "pycore_list.h"
 #include "pycore_long_value.h"
@@ -2650,7 +2652,7 @@ try_inline_alloc_tuple(const MJInlineSite *site, MJBlockEmit *be,
     /* Inline only the empty-tuple singleton during expansion; 2- and 3-tuple
      * allocations stay canonical through PEA (mj_sink_non_escaping_tuples)
      * and surviving escaping allocations are lowered post-PEA by
-     * _PyMethodJit_LowerInlineTupleOps(). */
+     * _PyMethodPass_LowerTuple(). */
     if (ir->ins[args[0]].imm != 0) {
         return 0;
     }
@@ -4625,79 +4627,46 @@ try_inline_dict_slot_step(const MJInlineSite *site, uint16_t *next_slot,
 
 /* ---- Inline collections.deque.append fast path ------------------------- */
 
-static int
-emit_deque_append_body(MJBlockEmit *be,
-                       const _PyCollectionsDequeAppendInfo *info,
-                       _PyJitRef self_val, _PyJitRef item_val,
-                       int32_t ok_bid, int16_t ok_pslot,
-                       int32_t fallback_bid)
-{
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, self_val);
-    if (_PyMethodJit_BeEmitGuard(be, is_obj, fallback_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef dq = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, self_val);
-    _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-        be, dq, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    _PyJitRef tp_ver = _PyMethodJit_BeLoadU32At(
-        be, tp, (int64_t)offsetof(PyTypeObject, tp_version_tag));
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp_ver,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                          (int64_t)info->deque_type_version),
-                     fallback_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef ridx = _PyMethodJit_BeLoadU32At(
-        be, dq, (int64_t)info->off_rightindex);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, ridx,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                          (int64_t)(info->blocklen - 1)),
-                     fallback_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef maxlen = _PyMethodJit_BeLoadAtOff(
-        be, dq, (int64_t)info->off_maxlen, _PyJIT_REP_I64);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Lt, maxlen,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0),
-                     fallback_bid) < 0) {
-        return -1;
-    }
+typedef struct {
+    MJBlockEmit *be;
+    int32_t fallback_bid;
+} MJIntrinsicSinkCtx;
 
-    /* Commit: unbounded deque with space in rightblock (no guards past here) */
-    _PyJitRef owned = _PyMethodJit_BeDup(be, item_val);
-    _PyJitRef ridx1 = be_arith_i64(
-        be, _PyJIT_OP_arith_Add, ridx,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    _PyJitRef s32_args[2] = { dq, ridx1 };
-    (void)_PyMethodJit_BeEmitOp(
-        be, _PyJIT_OP_mem_Store32, _PyJIT_REP_NONE, 0,
-        (int64_t)info->off_rightindex, s32_args, 2);
-    _PyJitRef rb = _PyMethodJit_BeLoadAtOff(
-        be, dq, (int64_t)info->off_rightblock, _PyJIT_REP_PTR);
-    _PyJitRef dst = be_ptr_at_indexed_off(
-        be, rb, ridx1, 3, (int64_t)info->off_block_data);
-    _PyMethodJit_BeStoreAtOff(be, dst, 0, owned);
-    _PyJitRef sz = _PyMethodJit_BeLoadAtOff(
-        be, dq, (int64_t)offsetof(PyVarObject, ob_size), _PyJIT_REP_I64);
-    _PyMethodJit_BeStoreAtOff(
-        be, dq, (int64_t)offsetof(PyVarObject, ob_size),
-        be_arith_i64(be, _PyJIT_OP_arith_Add, sz,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)));
-    _PyJitRef st = _PyMethodJit_BeLoadAtOff(
-        be, dq, (int64_t)info->off_state, _PyJIT_REP_I64);
-    _PyMethodJit_BeStoreAtOff(
-        be, dq, (int64_t)info->off_state,
-        be_arith_i64(be, _PyJIT_OP_arith_Add, st,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)));
-    _PyMethodJit_BeStoreTpl(
-        be, (uint16_t)ok_pslot,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_WORD,
-                             (int64_t)_PyValue_Word(PyValue_None)));
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = ok_bid;
-    return be->m->failed ? -1 : 1;
+static _PyJitRef
+mj_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
+                int64_t imm, const _PyJitRef *args, int nargs)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitOp(sc->be, op, rep, field, imm, args, nargs);
+}
+
+static _PyJitRef
+mj_sink_emit_const(void *ctx, uint8_t rep, int64_t val)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeConst(sc->be, rep, val);
+}
+
+static int
+mj_sink_emit_guard(void *ctx, _PyJitRef cond)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitGuard(sc->be, cond, sc->fallback_bid);
+}
+
+static _PyJitRef
+mj_sink_emit_dup(void *ctx, _PyJitRef val)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeDup(sc->be, val);
+}
+
+static void
+mj_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
+                         _PyJitRef owned_val)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    _PyMethodJit_BeStoreAtOff(sc->be, base_ptr, byte_off, owned_val);
 }
 
 static int
@@ -4730,23 +4699,14 @@ try_inline_deque_append(const MJInlineSite *site, MJBlockEmit *be,
     int self_slot = _PyIR_CallOperand(wp, 0);
     int arg0_slot = _PyIR_CallOperand(wp, 1);
 
-    _PyCollectionsDequeAppendInfo info;
-    if (!_PyCollections_GetDequeAppendInfo(_PyInterpreterState_GET(), &info)) {
-        return 0;
-    }
-    const _PyJitIR *ir = be_block(be)->ir;
-    int matched = (args[0] < ir->nins &&
-                   ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
-                   (PyCFunction)(uintptr_t)ir->ins[args[0]].imm == info.append_meth);
-    if (!matched && info.append_descr_word != 0) {
-        _PyFbHeader *fh = _PyIR_InstrFeedback(m->code, m->exec, wp);
-        if (fh != NULL && fh->kind == FB_CALL) {
-            const _PyFbCall *cfb = (const _PyFbCall *)fh;
-            matched = (cfb->seen.key == _PyFbCallKey_OBJECT &&
-                       cfb->seen.last == info.append_descr_word);
-        }
-    }
-    if (!matched) {
+    const _PyFbHeader *fh = _PyIR_InstrFeedback(m->code, m->exec, wp);
+    const _PyFbCall *cfb = (fh != NULL && fh->kind == FB_CALL)
+        ? (const _PyFbCall *)fh : NULL;
+    _PyJitIntrinsicMatch match;
+    if (!_PyJitIntrinsic_Match(_PyInterpreterState_GET(), _PyJIT_INTRIN_METHOD,
+                               _PyJIT_INTRIN_DESCR_EXT, 1, be_block(be)->ir,
+                               args[0], cfb, &match) ||
+        match.desc->id != _PyJIT_INTRIN_DEQUE_APPEND) {
         return 0;
     }
 
@@ -4784,13 +4744,29 @@ try_inline_deque_append(const MJInlineSite *site, MJBlockEmit *be,
     fb_blk->u.cases.second_slot[1] = -1;
 
     _PyJitRef want_meth = _PyMethodJit_BeConst(
-        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)info.append_meth);
+        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)match.meth);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, args[0], want_meth,
                      fallback_bid) < 0) {
         return -1;
     }
-    return emit_deque_append_body(be, &info, args[1], args[2],
-                                  ok_bid, ok_pslot, fallback_bid);
+    MJIntrinsicSinkCtx sctx = {be, fallback_bid};
+    _PyJitEmitSink sink = {
+        .ctx = &sctx,
+        .emit_op = mj_sink_emit_op,
+        .emit_const = mj_sink_emit_const,
+        .emit_guard = mj_sink_emit_guard,
+        .emit_dup = mj_sink_emit_dup,
+        .emit_store_owned = mj_sink_emit_store_owned,
+    };
+    _PyJitRef res = _PyJIT_NO_REF;
+    if (_PyJitIntrinsic_EmitDequeAppend(&sink, &match.deque_append,
+                                        args[1], args[2], &res) < 0) {
+        return -1;
+    }
+    _PyMethodJit_BeStoreTpl(be, (uint16_t)ok_pslot, res);
+    be_block(be)->term = MJ_TERM_JUMP;
+    be_block(be)->succ[0] = ok_bid;
+    return m->failed ? -1 : 1;
 }
 #endif
 

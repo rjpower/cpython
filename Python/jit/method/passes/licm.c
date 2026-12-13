@@ -1,12 +1,12 @@
 /* Loop-invariant code motion (LICM) for the method JIT
- * (Python/jit/passes/method/licm.c):
+ * (Python/jit/method/passes/licm.c):
  *   - Hoists unconditionally-executed loop-invariant guards and multi-load
  *     chains into a hot preheader block with cold-edge redirection. */
 
 #include "Python.h"
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
-#include "jit_pass.h"        // _PyJitFacts, _PyJitFold_EvalPureOp()
+#include "jit_facts.h"              // _PyTRACE_FACT_*
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "jit_ir.h"

@@ -20,7 +20,7 @@
 #include "jit_ir.h"
 #include "jit_method.h"
 #include "jit_osr.h"
-#include "jit_pass.h"
+#include "jit_simplify.h"
 
 #ifdef _PY_JIT_SUPPORTED
 

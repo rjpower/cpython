@@ -1,12 +1,13 @@
 /* Intra-EBB CSE, value/fact propagation, and block-local IR emission helpers
- * for the method JIT (Python/method_ebb.c). */
+ * for the method JIT (Python/jit/method/ebb.c). */
 
 #include "Python.h"
 #include "pycore_ceval.h"
 #include "pycore_finalizer_queue.h"
 #include "pycore_interpframe.h"
 #include "jit_ir.h"
-#include "jit_pass.h"
+#include "jit_simplify.h"
+#include "generated_jit_patterns.c.h"
 #include "pycore_value.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -700,6 +701,35 @@ be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
     return _PyJIT_NO_REF;
 }
 
+static int
+mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
+                  _PyJitRef ref, int *out_from_in)
+{
+    (void)out_from_in;
+    const MJEbbState *ebb = (const MJEbbState *)ctx;
+    uint8_t f = _PyMethodJit_EbbFlags(ebb, ref);
+    switch (fact) {
+        case _PyTRACE_FACT_INLINE_INT:
+            return (f & MJ_FACT_INT) ? 1 : -1;
+        case _PyTRACE_FACT_INLINE_FLOAT:
+            return (f & MJ_FACT_FLOAT) ? 1 : -1;
+        case _PyTRACE_FACT_INLINE_NUMBER:
+            return (f & MJ_FACT_NUMBER) ? 1 : -1;
+        case _PyTRACE_FACT_OBJECT:
+            return (f & MJ_FACT_OBJECT) ? 1 : -1;
+        case _PyTRACE_FACT_EXACT:
+            if (type == (const void *)&PyLong_Type && (f & MJ_FACT_INT)) {
+                return 1;
+            }
+            if (type == (const void *)&PyFloat_Type && (f & MJ_FACT_FLOAT)) {
+                return 1;
+            }
+            return -1;
+        default:
+            return -1;
+    }
+}
+
 /* Try to fold / CSE an op within the current EBB; returns _PyJIT_NO_REF if not folded. */
 _PyJitRef
 _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field, int64_t imm,
@@ -728,6 +758,23 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
         return _PyMethodJit_BeConst(be, alg_rep, alg_val);
     }
 
+    _PyJitIns proto = {0};
+    proto.op = op;
+    proto.rep = rep;
+    proto.field = field;
+    proto.imm = imm;
+    proto.nargs = (uint8_t)nargs;
+    _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, &proto, args);
+    if (rw.kind == _PyJIT_REWRITE_REF) {
+        return rw.ref;
+    }
+    if (rw.kind == _PyJIT_REWRITE_CONST) {
+        return _PyMethodJit_BeConst(be, rw.rep, rw.imm);
+    }
+    if (rw.kind == _PyJIT_REWRITE_OP) {
+        return _PyMethodJit_BeEmitOp(be, rw.op, rw.rep, 0, 0, rw.args, rw.nargs);
+    }
+
     if (nargs == 2 && (_PyJitFold_IsCompareOp(op) || op == _PyJIT_OP_obj_AddressAt)) {
         int is_cmp = _PyJitFold_IsCompareOp(op);
         int c0 = ir->ins[args[0]].op == _PyJIT_OP_trace_Const;
@@ -749,42 +796,14 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
         return _PyJIT_NO_REF;
     }
 
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if ((info->ntests > 0 || info->nsufficient > 0) &&
+        _PyJitFold_TestByFacts(info, args, nargs, mj_ebb_fact_query,
+                               ebb, NULL, NULL) == 1) {
+        return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
+    }
+
     switch (op) {
-        case _PyJIT_OP_val_ExactInt:
-        case _PyJIT_OP_val_InlineIntKey:
-            if (nargs == 1 && (_PyMethodJit_EbbFlags(ebb, args[0]) & MJ_FACT_INT)) {
-                return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
-            }
-            return _PyJIT_NO_REF;
-        case _PyJIT_OP_val_BothInlineInt:
-            if (nargs == 2 &&
-                (_PyMethodJit_EbbFlags(ebb, args[0]) & MJ_FACT_INT) &&
-                (_PyMethodJit_EbbFlags(ebb, args[1]) & MJ_FACT_INT)) {
-                return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
-            }
-            return _PyJIT_NO_REF;
-        case _PyJIT_OP_val_BothInlineFloat:
-            if (nargs == 2 &&
-                (_PyMethodJit_EbbFlags(ebb, args[0]) & MJ_FACT_FLOAT) &&
-                (_PyMethodJit_EbbFlags(ebb, args[1]) & MJ_FACT_FLOAT)) {
-                return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
-            }
-            return _PyJIT_NO_REF;
-        case _PyJIT_OP_val_FloatOperands:
-            if (nargs == 2) {
-                uint8_t f0 = _PyMethodJit_EbbFlags(ebb, args[0]);
-                uint8_t f1 = _PyMethodJit_EbbFlags(ebb, args[1]);
-                if ((f0 & MJ_FACT_NUMBER) && (f1 & MJ_FACT_NUMBER) &&
-                    ((f0 & MJ_FACT_FLOAT) || (f1 & MJ_FACT_FLOAT))) {
-                    return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
-                }
-            }
-            return _PyJIT_NO_REF;
-        case _PyJIT_OP_val_IsObject:
-            if (nargs == 1 && (_PyMethodJit_EbbFlags(ebb, args[0]) & MJ_FACT_OBJECT)) {
-                return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
-            }
-            return _PyJIT_NO_REF;
         case _PyJIT_OP_val_AsDouble:
             if (nargs == 1 && args[0] < ebb->nrefs &&
                 ebb->f64_of[args[0]] != _PyJIT_NO_REF) {

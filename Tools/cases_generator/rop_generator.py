@@ -1369,6 +1369,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trace-views", help="the tracing JIT's operand views and builders")
     parser.add_argument("--trace-table", help="the tracing JIT's op table and row copies")
     parser.add_argument("--trace-rules", help="the tracing JIT's emit-time rules")
+    parser.add_argument("--trace-patterns", help="shared pure-IR pattern matchers")
     parser.add_argument("--trace-machine", help="the backend's rows for machine ops")
     parser.add_argument("--trace-x64", help="the x86-64 target's rows for machine ops")
     parser.add_argument("sources", nargs="*", type=Path)
@@ -1407,6 +1408,7 @@ def main(argv: list[str] | None = None) -> int:
                            (args.trace_views, rop_trace_ops.write_views),
                            (args.trace_table, write_trace_table),
                            (args.trace_rules, rop_rules.write_rules),
+                           (args.trace_patterns, rop_rules.write_patterns),
                            (args.trace_machine, rop_machine.write_machine),
                            (args.trace_x64, rop_machine.write_x64)):
         if target:

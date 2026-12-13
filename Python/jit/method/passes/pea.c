@@ -1,5 +1,6 @@
 /* Partial Escape Analysis (PEA) — non-escaping tuple, list, and shaped
- * instance sinking + post-PEA inline 2/3-tuple lowering (Python/method_pea.c).
+ * instance sinking + post-PEA inline 2/3-tuple lowering
+ * (Python/jit/method/passes/pea.c).
  *
  * Unified MJPeaRegion / MJPeaCtx engine parameterized by MJPeaKind:
  *   - PEA-1  (MJ_PEA_KIND_TUPLE): obj.AllocTuple + Tuple.items scalarization
@@ -15,7 +16,7 @@
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
 #include "jit_ir.h"
-#include "jit_pass.h"
+#include "jit_simplify.h"
 #include "pycore_object.h"
 #include "pycore_runtime.h"
 #include "pycore_value.h"
@@ -26,6 +27,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "expand.h"
+#include "opt.h"
 
 /* ---- Unified PEA Types & Tag Model ------------------------------------- */
 
@@ -4829,7 +4831,10 @@ mj_pea_run_pass(MJMethod *m, const MJDomTree *in_dt, int nfixed, MJPeaKind kind)
         const MJDomTree *dt = (round == 0 && in_dt != NULL &&
                                in_dt->idom[in_dt->root] >= 0) ? in_dt : NULL;
         if (dt == NULL) {
-            if (_PyMethodJit_DomBuild(m, &local_dt, 1) <= 0) break;
+            if (_PyMethodOpt_DomBuild(m, &local_dt,
+                                      MJ_DOM_F_LOOPS | MJ_DOM_F_IDOM) <= 0) {
+                break;
+            }
             dt = &local_dt;
         }
         uint32_t nb = m->nblocks;
@@ -4867,13 +4872,75 @@ mj_pea_run_pass(MJMethod *m, const MJDomTree *in_dt, int nfixed, MJPeaKind kind)
     return any_sunk;
 }
 
-int
-_PyMethodJit_SinkNonEscapingTuples(MJMethod *m, const MJDomTree *in_dt)
+static void
+mj_scan_tuple_ops(const MJMethod *m, MJPassCtx *ctx)
 {
-    if (m->code == NULL || m->nblocks < 2) return 0;
+    int hp = 0, ha = 0, ht = 0;
+    for (uint32_t bi = 0; bi < m->nblocks && !(hp && ha && ht); bi++) {
+        const MJBlock *b = &m->blocks[bi];
+        if (b->is_cold) {
+            continue;
+        }
+        if (!ha && b->term == MJ_TERM_CASES &&
+            b->u.cases.call_op == _PyJIT_OP_obj_AllocTuple) {
+            ha = 1;
+            hp = 1;
+        }
+        else if (!hp && b->term == MJ_TERM_ALLOC_INIT) {
+            hp = 1;
+        }
+        else if (!hp && b->term == MJ_TERM_CASES &&
+                 b->u.cases.call_op == _PyJIT_OP_obj_BuildList) {
+            hp = 1;
+        }
+        else if (!hp && (b->term == MJ_TERM_BRANCH || b->term == MJ_TERM_JUMP) &&
+                 b->nguards >= 2) {
+            for (uint16_t g = 0; g < b->nguards; g++) {
+                int32_t gt = b->guard_targets[g];
+                if (gt >= 0 && m->blocks[gt].is_cold &&
+                    m->blocks[gt].term == MJ_TERM_CASES &&
+                    m->blocks[gt].u.cases.call_op == _PyJIT_OP_obj_BuildList) {
+                    hp = 1;
+                    break;
+                }
+            }
+        }
+        if (!ht) {
+            const _PyJitIR *ir = b->ir;
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                if (ir->ins[k].op == _PyJIT_OP_obj_TupleTrack) {
+                    ht = 1;
+                    break;
+                }
+            }
+        }
+    }
+    ctx->tuple_scanned = 1;
+    ctx->has_pea_cand = (uint8_t)hp;
+    ctx->has_alloc_tuple = (uint8_t)ha;
+    ctx->has_tuple_track = (uint8_t)ht;
+}
+
+int
+_PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
+{
+    if (!ctx->tuple_scanned) {
+        mj_scan_tuple_ops(m, ctx);
+    }
+    if (!ctx->has_pea_cand || m->code == NULL || m->nblocks < 2) {
+        return 0;
+    }
+    const MJDomTree *cur_dt = NULL;
+    if (ctx->valid_an & MJ_AN_DOM) {
+        if (!(ctx->valid_an & MJ_AN_DOM_IDOM)) {
+            _PyMethodOpt_DomComputeIdom(&ctx->dt,
+                                        ctx->dt.idom[ctx->dt.root] == -2);
+            ctx->valid_an |= MJ_AN_DOM_IDOM;
+        }
+        cur_dt = &ctx->dt;
+    }
     int nfixed = _PyCode_IRFixed(m->code);
     int any_sunk = 0;
-    const MJDomTree *cur_dt = in_dt;
     static const MJPeaKind order[3] = {
         MJ_PEA_KIND_TUPLE, MJ_PEA_KIND_INST, MJ_PEA_KIND_LIST
     };
@@ -5217,9 +5284,15 @@ lower_post_pea_tuple_track(MJMethod *m, uint32_t bi)
 }
 
 int
-_PyMethodJit_LowerInlineTupleOps(MJMethod *m)
+_PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx)
 {
-    if (!mj_can_inline_freelist_alloc() || m->nblocks == 0) return 0;
+    if (!ctx->tuple_scanned) {
+        mj_scan_tuple_ops(m, ctx);
+    }
+    if ((!ctx->has_alloc_tuple && !ctx->has_tuple_track) ||
+        !mj_can_inline_freelist_alloc() || m->nblocks == 0) {
+        return 0;
+    }
     int changed = 0;
     uint32_t limit = m->nblocks * 4 + 64;
     for (uint32_t bi = 0; bi < m->nblocks && bi < limit; bi++) {

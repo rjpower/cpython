@@ -1,15 +1,14 @@
 /* Assert/debug-mode CFG-SSA and ownership verifier for the method JIT
- * (Python/jit/passes/method/verify.c).
+ * (Python/jit/method/passes/verify.c).
  *
  * Compiled as a full structural verifier when assertions or Py_DEBUG are
  * enabled (!defined(NDEBUG) || defined(Py_DEBUG)); release builds use an
- * inline no-op stub in Python/method_jit_internal.h. */
+ * inline no-op stub in Python/jit/method/internal.h. */
 
 #include "Python.h"
 #include "jit_ir.h"
 #include "jit_log.h"
 #include "pycore_jit_memory.h"
-#include "jit_pass.h"
 #include "jit_method.h"
 #include "pycore_pystate.h"
 

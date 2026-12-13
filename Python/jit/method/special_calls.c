@@ -1,5 +1,5 @@
 /* Hand-lowered call, builtin, method, attr, and frame/generator
- * specializations for the method JIT (Python/method_special_calls.c). */
+ * specializations for the method JIT (Python/jit/method/special_calls.c). */
 
 #include "Python.h"
 #include "pycore_backoff.h"
@@ -15,6 +15,7 @@
 #include "pycore_interp_structs.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
+#include "jit_intrinsics.h"
 #include "jit_ir.h"
 #include "pycore_long_value.h"
 #include "pycore_methodobject.h"
@@ -2054,14 +2055,6 @@ try_inline_list_append_method(const MJInlineSite *site, MJBlockEmit *be,
 
 /* ---- Table-driven C-builtin & method intrinsics ------------------------ */
 
-typedef enum {
-    MJ_INTRIN_BOUND1 = 0,
-    MJ_INTRIN_BOUND2 = 1,
-    MJ_INTRIN_BOUND_METHOD2 = 2,
-    MJ_INTRIN_DESCR_FAST = 3,
-    MJ_INTRIN_BUILTIN_FAST = 4,
-} MJIntrinsicKind;
-
 typedef struct {
     const MJInlineSite *site;
     uint16_t *next_slot;
@@ -2078,15 +2071,6 @@ typedef struct {
 } MJIntrinsicCtx;
 
 typedef int (*MJIntrinsicEmitFn)(const MJIntrinsicCtx *ctx);
-
-typedef struct {
-    MJIntrinsicKind kind;
-    PyTypeObject *owner_type;
-    const char *name;
-    int min_args;
-    int max_args;
-    MJIntrinsicEmitFn emit;
-} MJBuiltinIntrinsic;
 
 static int
 emit_intrinsic_isinstance(const MJIntrinsicCtx *ctx)
@@ -3225,125 +3209,22 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
     return m->failed ? -1 : 1;
 }
 
-static const MJBuiltinIntrinsic mj_builtin_intrinsics[] = {
-    { MJ_INTRIN_BOUND1,        NULL,            "len",        1, 1, emit_intrinsic_len },
-    { MJ_INTRIN_BOUND2,        NULL,            "isinstance", 2, 2, emit_intrinsic_isinstance },
-    { MJ_INTRIN_BOUND_METHOD2, &PyList_Type,    "append",     1, 1, emit_intrinsic_list_append },
-    { MJ_INTRIN_DESCR_FAST,    &PyList_Type,    "pop",        0, 0, emit_intrinsic_list_pop0 },
-    { MJ_INTRIN_DESCR_FAST,    &PyDict_Type,    "get",        1, 2, emit_intrinsic_dict_get },
-    { MJ_INTRIN_DESCR_FAST,    &PyUnicode_Type, "startswith", 1, 1, emit_intrinsic_str_startswith },
-    { MJ_INTRIN_DESCR_FAST,    &PyUnicode_Type, "endswith",   1, 1, emit_intrinsic_str_endswith },
-    { MJ_INTRIN_BUILTIN_FAST,  NULL,            "issubclass", 2, 2, emit_intrinsic_issubclass },
-    { MJ_INTRIN_BUILTIN_FAST,  NULL,            "getattr",    2, 3, emit_intrinsic_getattr },
-    { MJ_INTRIN_BUILTIN_FAST,  NULL,            "hasattr",    2, 2, emit_intrinsic_hasattr },
-};
-
-static const PyMethodDef *
-find_type_method_def(PyTypeObject *tp, const char *name)
+static MJIntrinsicEmitFn
+mj_builtin_emitter(_PyJitIntrinsicId id)
 {
-    if (tp == NULL || tp->tp_methods == NULL) {
-        return NULL;
+    switch (id) {
+        case _PyJIT_INTRIN_LEN:            return emit_intrinsic_len;
+        case _PyJIT_INTRIN_ISINSTANCE:     return emit_intrinsic_isinstance;
+        case _PyJIT_INTRIN_LIST_APPEND:    return emit_intrinsic_list_append;
+        case _PyJIT_INTRIN_LIST_POP0:      return emit_intrinsic_list_pop0;
+        case _PyJIT_INTRIN_DICT_GET:       return emit_intrinsic_dict_get;
+        case _PyJIT_INTRIN_STR_STARTSWITH: return emit_intrinsic_str_startswith;
+        case _PyJIT_INTRIN_STR_ENDSWITH:   return emit_intrinsic_str_endswith;
+        case _PyJIT_INTRIN_ISSUBCLASS:     return emit_intrinsic_issubclass;
+        case _PyJIT_INTRIN_GETATTR:        return emit_intrinsic_getattr;
+        case _PyJIT_INTRIN_HASATTR:        return emit_intrinsic_hasattr;
+        default:                           return NULL;
     }
-    for (const PyMethodDef *ml = tp->tp_methods; ml->ml_name != NULL; ml++) {
-        if (strcmp(ml->ml_name, name) == 0) {
-            return ml;
-        }
-    }
-    return NULL;
-}
-
-static int
-match_descr_fast_entry(const MJBuiltinIntrinsic *entry,
-                       const _PyJitIR *ir, _PyJitRef meth_ref,
-                       const _PyFbCall *cfb,
-                       PyCFunction *out_meth)
-{
-    const PyMethodDef *ml = find_type_method_def(entry->owner_type, entry->name);
-    if (ml == NULL || ml->ml_meth == NULL) {
-        return 0;
-    }
-    if (meth_ref < ir->nins && ir->ins[meth_ref].op == _PyJIT_OP_trace_Const &&
-        (PyCFunction)(uintptr_t)ir->ins[meth_ref].imm == ml->ml_meth) {
-        *out_meth = ml->ml_meth;
-        return 1;
-    }
-    if (cfb == NULL || cfb->seen.key != _PyFbCallKey_OBJECT) {
-        return 0;
-    }
-    PyObject *tp_dict = _PyType_GetDict(entry->owner_type);
-    if (tp_dict == NULL) {
-        return 0;
-    }
-    PyValue v = PyValue_NULL;
-    int rc = PyDict_GetValueString(tp_dict, entry->name, &v);
-    if (rc <= 0 || PyValue_IsNull(v)) {
-        if (rc < 0) {
-            PyErr_Clear();
-        }
-        return 0;
-    }
-    int match = 0;
-    PyValueBorrow vb = PyValue_Borrow(v);
-    if (PyValue_IsObject(vb)) {
-        PyObject *descr = PyValue_AsKnownObjectBorrow(vb);
-        match = Py_IS_TYPE(descr, &PyMethodDescr_Type) &&
-                ((PyMethodDescrObject *)descr)->d_method == ml &&
-                cfb->seen.last == _PyValue_Word(vb);
-    }
-    PyValue_CLOSE(v);
-    if (!match) {
-        return 0;
-    }
-    *out_meth = ml->ml_meth;
-    return 1;
-}
-
-static int
-match_builtin_fast_entry(const MJBuiltinIntrinsic *entry,
-                         const _PyJitIR *ir, _PyJitRef meth_ref,
-                         const _PyFbCall *cfb,
-                         PyCFunction *out_meth)
-{
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    PyObject *builtins = (interp != NULL) ? interp->builtins : NULL;
-    if (builtins == NULL || !PyDict_CheckExact(builtins)) {
-        return 0;
-    }
-    PyValue v = PyValue_NULL;
-    int rc = PyDict_GetValueString(builtins, entry->name, &v);
-    if (rc <= 0 || PyValue_IsNull(v)) {
-        if (rc < 0) {
-            PyErr_Clear();
-        }
-        return 0;
-    }
-    int match = 0;
-    PyCFunction meth = NULL;
-    PyValueBorrow vb = PyValue_Borrow(v);
-    if (PyValue_IsObject(vb)) {
-        PyObject *fn = PyValue_AsKnownObjectBorrow(vb);
-        if (PyCFunction_Check(fn)) {
-            const PyMethodDef *ml = _PyCFunctionObject_CAST(fn)->m_ml;
-            if (ml != NULL && ml->ml_meth != NULL) {
-                meth = ml->ml_meth;
-                if (meth_ref < ir->nins &&
-                    ir->ins[meth_ref].op == _PyJIT_OP_trace_Const &&
-                    (PyCFunction)(uintptr_t)ir->ins[meth_ref].imm == meth) {
-                    match = 1;
-                }
-                else if (cfb != NULL && cfb->seen.key == _PyFbCallKey_OBJECT &&
-                         cfb->seen.last == _PyValue_Word(vb)) {
-                    match = 1;
-                }
-            }
-        }
-    }
-    PyValue_CLOSE(v);
-    if (!match) {
-        return 0;
-    }
-    *out_meth = meth;
-    return 1;
 }
 
 static int
@@ -3353,20 +3234,20 @@ try_dispatch_builtin_intrinsic(const MJInlineSite *site, uint16_t *next_slot,
                                const _PyFbHeader *fh, const int32_t *succ,
                                const int16_t *pslot)
 {
-    MJIntrinsicKind kind;
-    int expected_arity = 0;
+    uint8_t kind;
+    int match_arg_n = 0;
     int cval_arg_n = -1;
     if (call_op == _PyJIT_OP_call_Bound1 && ncases == 2 && nargs == 2) {
-        kind = MJ_INTRIN_BOUND1;
-        expected_arity = 1;
+        kind = _PyJIT_INTRIN_BOUND1;
+        match_arg_n = 1;
     }
     else if (call_op == _PyJIT_OP_call_Bound2 && ncases == 2 && nargs == 3) {
-        kind = MJ_INTRIN_BOUND2;
-        expected_arity = 2;
+        kind = _PyJIT_INTRIN_BOUND2;
+        match_arg_n = 2;
     }
     else if (call_op == _PyJIT_OP_call_BoundMethod2 && ncases == 2 && nargs == 3) {
-        kind = MJ_INTRIN_BOUND_METHOD2;
-        expected_arity = 2;
+        kind = _PyJIT_INTRIN_BOUND_METHOD2;
+        match_arg_n = 1;
     }
     else if (ncases == 2 &&
              call_op >= _PyJIT_OP_call_CValue0 &&
@@ -3375,16 +3256,17 @@ try_dispatch_builtin_intrinsic(const MJInlineSite *site, uint16_t *next_slot,
         int arm = _PyIR_DeclaredArm(site->handler);
         if (arm == ROP_HANDLER_Call_DescriptorFast ||
             arm == ROP_HANDLER_Call_DescriptorFastKeywords) {
-            kind = MJ_INTRIN_DESCR_FAST;
+            kind = _PyJIT_INTRIN_DESCR_FAST;
         }
         else if (arm == ROP_HANDLER_Call_BuiltinFast ||
                  arm == ROP_HANDLER_Call_BuiltinFastKeywords) {
-            kind = MJ_INTRIN_BUILTIN_FAST;
+            kind = _PyJIT_INTRIN_BUILTIN_FAST;
         }
         else {
             return 0;
         }
         cval_arg_n = nargs - 2;
+        match_arg_n = cval_arg_n;
     }
     else {
         return 0;
@@ -3407,62 +3289,45 @@ try_dispatch_builtin_intrinsic(const MJInlineSite *site, uint16_t *next_slot,
         .fn_slot = -1,
     };
 
-    if (kind != MJ_INTRIN_DESCR_FAST && kind != MJ_INTRIN_BUILTIN_FAST) {
-        if (cfb == NULL || cfb->bound.binding == NULL ||
-            cfb->bound.binding->arity != expected_arity) {
+    if (kind == _PyJIT_INTRIN_DESCR_FAST || kind == _PyJIT_INTRIN_BUILTIN_FAST) {
+        const _PyIRFormat *fmt = _PyIR_FormatOf(site->handler);
+        if (fmt->operands != _PyIR_OPERANDS_CALL) {
             return 0;
         }
-        const _PyRopBinding *b = cfb->bound.binding;
-        for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_builtin_intrinsics); i++) {
-            const MJBuiltinIntrinsic *e = &mj_builtin_intrinsics[i];
-            if (e->kind == kind && b == _PyRop_BindingNamed(e->name)) {
-                return e->emit(&ctx);
+        const _PyIRWord *wp = &site->words[site->word_idx];
+        if (kind == _PyJIT_INTRIN_DESCR_FAST) {
+            if (cval_arg_n > 2 || (int)IR_C(wp[0]) != cval_arg_n + 1) {
+                return 0;
+            }
+            ctx.self_slot = _PyIR_CallOperand(wp, 0);
+        }
+        else {
+            if (_PyIR_CallHasSelf(wp[0]) || (int)IR_C(wp[0]) != cval_arg_n) {
+                return 0;
             }
         }
-        return 0;
+        if (cfb == NULL && fmt->roles[3] == _PyIR_ROLE_FB &&
+            IR_D(wp[0]) != IR_FB_SHARED) {
+            const _PyFbHeader *dfh = _PyIR_FbEntry(site->words, (uint32_t)IR_D(wp[0]));
+            if (dfh != NULL && dfh->kind == FB_CALL) {
+                cfb = (const _PyFbCall *)dfh;
+            }
+        }
+        ctx.fn_slot = (int)IR_B(wp[0]);
     }
 
-    const _PyIRFormat *fmt = _PyIR_FormatOf(site->handler);
-    if (fmt->operands != _PyIR_OPERANDS_CALL) {
+    _PyJitIntrinsicMatch match;
+    if (!_PyJitIntrinsic_Match(_PyInterpreterState_GET(), _PyJIT_INTRIN_METHOD,
+                               kind, match_arg_n, be_block(be)->ir, args[0],
+                               cfb, &match)) {
         return 0;
     }
-    const _PyIRWord *wp = &site->words[site->word_idx];
-    if (kind == MJ_INTRIN_DESCR_FAST) {
-        if (cval_arg_n > 2 || (int)IR_C(wp[0]) != cval_arg_n + 1) {
-            return 0;
-        }
-        ctx.self_slot = _PyIR_CallOperand(wp, 0);
+    MJIntrinsicEmitFn emit_fn = mj_builtin_emitter(match.desc->id);
+    if (emit_fn == NULL) {
+        return 0;
     }
-    else {
-        if (_PyIR_CallHasSelf(wp[0]) || (int)IR_C(wp[0]) != cval_arg_n) {
-            return 0;
-        }
-    }
-    if (cfb == NULL && fmt->roles[3] == _PyIR_ROLE_FB &&
-        IR_D(wp[0]) != IR_FB_SHARED) {
-        const _PyFbHeader *dfh = _PyIR_FbEntry(site->words, (uint32_t)IR_D(wp[0]));
-        if (dfh != NULL && dfh->kind == FB_CALL) {
-            cfb = (const _PyFbCall *)dfh;
-        }
-    }
-    ctx.fn_slot = (int)IR_B(wp[0]);
-    const _PyJitIR *ir = be_block(be)->ir;
-    for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_builtin_intrinsics); i++) {
-        const MJBuiltinIntrinsic *e = &mj_builtin_intrinsics[i];
-        if (e->kind != kind ||
-            cval_arg_n < e->min_args || cval_arg_n > e->max_args) {
-            continue;
-        }
-        PyCFunction meth = NULL;
-        int matched = (kind == MJ_INTRIN_DESCR_FAST)
-            ? match_descr_fast_entry(e, ir, args[0], cfb, &meth)
-            : match_builtin_fast_entry(e, ir, args[0], cfb, &meth);
-        if (matched) {
-            ctx.expected_meth = meth;
-            return e->emit(&ctx);
-        }
-    }
-    return 0;
+    ctx.expected_meth = match.meth;
+    return emit_fn(&ctx);
 }
 
 
@@ -5972,87 +5837,52 @@ _PyMethodSpecial_CanInlineBuiltinWord(const MJMethod *m,
     int has_self = _PyIR_CallHasSelf(wp[0]);
     int total = (int)IR_C(wp[0]);
 
-    if (arm == ROP_HANDLER_Call_Bound1 || arm == ROP_HANDLER_Call_Bound2 ||
-        arm == ROP_HANDLER_Call_BoundMethod2) {
-        MJIntrinsicKind kind;
-        int arity;
-        if (arm == ROP_HANDLER_Call_Bound1) {
-            if (total != has_self + 1) return 0;
-            kind = MJ_INTRIN_BOUND1;
-            arity = 1;
-        }
-        else if (arm == ROP_HANDLER_Call_Bound2) {
-            if (total != has_self + 2) return 0;
-            kind = MJ_INTRIN_BOUND2;
-            arity = 2;
-        }
-        else {
-            if (!has_self || total != 2) return 0;
-            kind = MJ_INTRIN_BOUND_METHOD2;
-            arity = 2;
-        }
-        if (cfb->bound.def == NULL || cfb->bound.binding == NULL ||
-            cfb->bound.binding->arity != arity) {
-            return 0;
-        }
-        for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_builtin_intrinsics); i++) {
-            const MJBuiltinIntrinsic *e = &mj_builtin_intrinsics[i];
-            if (e->kind == kind &&
-                cfb->bound.binding == _PyRop_BindingNamed(e->name)) {
-                return (e->owner_type == &PyList_Type) ? 2 : 1;
-            }
-        }
+    uint8_t kind;
+    int arg_n;
+    if (arm == ROP_HANDLER_Call_Bound1) {
+        if (total != has_self + 1 || cfb->bound.def == NULL) return 0;
+        kind = _PyJIT_INTRIN_BOUND1;
+        arg_n = 1;
+    }
+    else if (arm == ROP_HANDLER_Call_Bound2) {
+        if (total != has_self + 2 || cfb->bound.def == NULL) return 0;
+        kind = _PyJIT_INTRIN_BOUND2;
+        arg_n = 2;
+    }
+    else if (arm == ROP_HANDLER_Call_BoundMethod2) {
+        if (!has_self || total != 2 || cfb->bound.def == NULL) return 0;
+        kind = _PyJIT_INTRIN_BOUND_METHOD2;
+        arg_n = 1;
+    }
+    else if (arm == ROP_HANDLER_Call_DescriptorFast ||
+             arm == ROP_HANDLER_Call_DescriptorFastKeywords) {
+        arg_n = total - 1;
+        if (arg_n < 0 || arg_n > 2) return 0;
+        kind = _PyJIT_INTRIN_DESCR_FAST;
+    }
+    else if (arm == ROP_HANDLER_Call_BuiltinFast ||
+             arm == ROP_HANDLER_Call_BuiltinFastKeywords) {
+        if (has_self || total < 2 || total > 3) return 0;
+        kind = _PyJIT_INTRIN_BUILTIN_FAST;
+        arg_n = total;
+    }
+    else {
         return 0;
     }
 
-    if (arm == ROP_HANDLER_Call_DescriptorFast ||
-        arm == ROP_HANDLER_Call_DescriptorFastKeywords) {
-        int arg_n = total - 1;
-        if (arg_n < 0 || arg_n > 2) {
-            return 0;
-        }
-        _PyJitIR empty_ir;
-        empty_ir.nins = 0;
-        for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_builtin_intrinsics); i++) {
-            const MJBuiltinIntrinsic *e = &mj_builtin_intrinsics[i];
-            if (e->kind != MJ_INTRIN_DESCR_FAST ||
-                arg_n < e->min_args || arg_n > e->max_args) {
-                continue;
-            }
-            PyCFunction meth = NULL;
-            if (!match_descr_fast_entry(e, &empty_ir, 0, cfb, &meth)) {
-                continue;
-            }
-            if (e->owner_type == &PyList_Type ||
-                (e->owner_type == &PyDict_Type && strcmp(e->name, "setdefault") == 0)) {
-                return 2;
-            }
-            if (e->owner_type == &PyUnicode_Type) {
-                return mj_has_compact_ascii_layout() ? 1 : 0;
-            }
-            return 1;
-        }
+    _PyJitIntrinsicMatch match;
+    if (!_PyJitIntrinsic_Match(_PyInterpreterState_GET(), _PyJIT_INTRIN_METHOD,
+                               kind, arg_n, NULL, _PyJIT_NO_REF, cfb, &match)) {
+        return 0;
     }
-    if (arm == ROP_HANDLER_Call_BuiltinFast ||
-        arm == ROP_HANDLER_Call_BuiltinFastKeywords) {
-        if (has_self || total < 2 || total > 3) {
-            return 0;
-        }
-        _PyJitIR empty_ir;
-        empty_ir.nins = 0;
-        for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_builtin_intrinsics); i++) {
-            const MJBuiltinIntrinsic *e = &mj_builtin_intrinsics[i];
-            if (e->kind != MJ_INTRIN_BUILTIN_FAST ||
-                total < e->min_args || total > e->max_args) {
-                continue;
-            }
-            PyCFunction meth = NULL;
-            if (match_builtin_fast_entry(e, &empty_ir, 0, cfb, &meth)) {
-                return 1;
-            }
-        }
+    if (mj_builtin_emitter(match.desc->id) == NULL) {
+        return 0;
     }
-    return 0;
+    if (match.desc->owner_type == &PyUnicode_Type &&
+        !mj_has_compact_ascii_layout()) {
+        return 0;
+    }
+    return (match.desc->effects == _PyJIT_INTRIN_MUTATES_RECV) ? 2 : 1;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

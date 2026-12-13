@@ -713,7 +713,7 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int f
         return -1;
     }
     for (int i = 0; i < _PyTrace_NPasses && i < _PyTRACE_MAX_PASSES; i++) {
-        if (o->work[i] && fprintf(out, " %s %u", _PyTrace_Passes[i].name,
+        if (o->work[i] && fprintf(out, " %s %u", _PyTrace_Passes[i].meta.name,
                                   (unsigned)o->work[i]) < 0) {
             return -1;
         }

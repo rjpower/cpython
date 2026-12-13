@@ -1,6 +1,5 @@
 /* Private cross-TU definitions for the method-JIT small-callee inliner
- * (Python/method_inline_plan.c, Python/method_inline_vframe.c,
- * Python/method_inline_call.c). */
+ * (Python/jit/method/inline_{plan,vframe,call}.c). */
 
 #ifndef Py_METHOD_INLINE_INTERNAL_H
 #define Py_METHOD_INLINE_INTERNAL_H
@@ -29,7 +28,7 @@ static_assert(MJ_INLINE_REF_RECIPE >= _PyJIT_MAX_INS,
               "MJ_INLINE_REF_RECIPE must not overlap IR instruction refs");
 static_assert(MJ_INLINE_REF_RECIPE + MAX_RECIPES <= MJ_INLINE_REF_VFRAME,
               "MJ_INLINE_REF_RECIPE range must not overlap MJ_INLINE_REF_VFRAME");
-static_assert(MJ_INLINE_REF_VFRAME < _PyTRACE_RULE_RETRY,
+static_assert(MJ_INLINE_REF_VFRAME < _PyJIT_REF_SENTINEL_BASE,
               "MJ_INLINE_REF_VFRAME must not overlap pass sentinels");
 
 typedef enum {

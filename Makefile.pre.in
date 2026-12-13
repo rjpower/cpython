@@ -526,6 +526,9 @@ PYTHON_OBJS=	\
 		Python/jit/core/zone.o \
 		Python/jit/ir/ir.o \
 		Python/jit/ir/analysis.o \
+		Python/jit/ir/facts.o \
+		Python/jit/ir/simplify.o \
+		Python/jit/ir/intrinsics.o \
 		Python/jit/target/abi.o \
 		Python/jit/target/alloc.o \
 		Python/jit/target/backend.o \
@@ -544,6 +547,7 @@ PYTHON_OBJS=	\
 		Python/jit/method/inline_plan.o \
 		Python/jit/method/inline_vframe.o \
 		Python/jit/method/inline_call.o \
+		Python/jit/method/passes/pass.o \
 		Python/jit/method/passes/dom.o \
 		Python/jit/method/passes/licm.o \
 		Python/jit/method/passes/rc.o \
@@ -566,7 +570,6 @@ PYTHON_OBJS=	\
 		Python/jit/trace/exit.o \
 		Python/jit/trace/eval.o \
 		Python/jit/trace/passes/dce.o \
-		Python/jit/trace/passes/facts.o \
 		Python/jit/trace/passes/fold.o \
 		Python/jit/trace/passes/mem.o \
 		Python/jit/trace/passes/nan.o \
@@ -2369,6 +2372,7 @@ regen-rop:
 	    --trace-views $(srcdir)/Python/jit/generated/generated_jit_views.h.new \
 	    --trace-table $(srcdir)/Python/jit/generated/generated_jit_ops.c.h.new \
 	    --trace-rules $(srcdir)/Python/jit/generated/generated_jit_rules.c.h.new \
+	    --trace-patterns $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h.new \
 	    --trace-machine $(srcdir)/Python/jit/generated/generated_jit_machine.c.h.new \
 	    --trace-x64 $(srcdir)/Python/jit/generated/generated_jit_x64.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_cases.c.h $(srcdir)/Python/generated_rop_cases.c.h.new
@@ -2381,6 +2385,7 @@ regen-rop:
 	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_views.h $(srcdir)/Python/jit/generated/generated_jit_views.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_ops.c.h $(srcdir)/Python/jit/generated/generated_jit_ops.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_rules.c.h $(srcdir)/Python/jit/generated/generated_jit_rules.c.h.new
+	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_machine.c.h $(srcdir)/Python/jit/generated/generated_jit_machine.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_x64.c.h $(srcdir)/Python/jit/generated/generated_jit_x64.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_macros.h $(srcdir)/Include/internal/pycore_rop_macros.h.new
@@ -2400,7 +2405,8 @@ regen-ir-metadata:
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_regcfg_metadata.h $(srcdir)/Include/internal/pycore_regcfg_metadata.h.new
 
 Python/regcfg/regcfg.o: $(srcdir)/Include/internal/pycore_regcfg_metadata.h \
-		$(srcdir)/Python/jit/core/api/jit_log.h
+		$(srcdir)/Python/jit/core/api/jit_log.h \
+		$(srcdir)/Python/jit/core/api/jit_pipeline.h
 Python/regcfg/regcfg.o Python/regcfg/compact.o Python/regcfg/passes.o \
 Python/regcfg/rules.o Python/regcfg/translate.o Python/regcfg/verify.o: \
 		$(srcdir)/Python/regcfg/internal.h
@@ -3444,12 +3450,16 @@ JIT_CORE_API_HEADERS= \
 		$(srcdir)/Python/jit/core/api/jit_asm.h \
 		$(srcdir)/Python/jit/core/api/jit_log.h \
 		$(srcdir)/Python/jit/core/api/jit_osr.h \
+		$(srcdir)/Python/jit/core/api/jit_pipeline.h \
 		$(srcdir)/Python/jit/core/api/jit_policy.h \
 		$(srcdir)/Python/jit/core/api/jit_zone.h
 
 JIT_IR_API_HEADERS= \
 		$(srcdir)/Python/jit/ir/api/jit_ir.h \
 		$(srcdir)/Python/jit/ir/api/jit_facts.h \
+		$(srcdir)/Python/jit/ir/api/jit_simplify.h \
+		$(srcdir)/Python/jit/ir/api/jit_intrinsics.h \
+		$(srcdir)/Python/jit/ir/api/jit_intrinsic_emit.h \
 		$(srcdir)/Python/jit/ir/api/jit_pass.h \
 		$(srcdir)/Python/jit/generated/generated_jit_ops.h \
 		$(srcdir)/Python/jit/generated/generated_jit_views.h
@@ -3532,6 +3542,19 @@ Python/jit/ir/analysis.o: $(srcdir)/Python/jit/ir/analysis.c \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+Python/jit/ir/facts.o: $(srcdir)/Python/jit/ir/facts.c \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+Python/jit/ir/simplify.o: $(srcdir)/Python/jit/ir/simplify.c \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+Python/jit/ir/intrinsics.o: $(srcdir)/Python/jit/ir/intrinsics.c \
+		$(srcdir)/Python/jit/ir/intrinsics.def \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 
 # JIT Target (core/api + ir/api + target/api + generated only; no method/ or trace/)
 Python/jit/target/abi.o: $(srcdir)/Python/jit/target/abi.c \
@@ -3601,7 +3624,7 @@ Python/jit/method/jit.o: $(srcdir)/Python/jit/method/jit.c $(JIT_METHOD_BASE_DEP
 Python/jit/method/plan.o: $(srcdir)/Python/jit/method/plan.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/ebb.o: $(srcdir)/Python/jit/method/ebb.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h
+Python/jit/method/ebb.o: $(srcdir)/Python/jit/method/ebb.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/special_containers.o: $(srcdir)/Python/jit/method/special_containers.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
@@ -3628,6 +3651,9 @@ Python/jit/method/inline_call.o: $(srcdir)/Python/jit/method/inline_call.c $(JIT
 Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/pass.o: $(srcdir)/Python/jit/method/passes/pass.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/dom.o: $(srcdir)/Python/jit/method/passes/dom.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
@@ -3640,7 +3666,7 @@ Python/jit/method/passes/rc.o: $(srcdir)/Python/jit/method/passes/rc.c $(JIT_MET
 Python/jit/method/passes/opt.o: $(srcdir)/Python/jit/method/passes/opt.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h
+Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/verify.o: $(srcdir)/Python/jit/method/passes/verify.c $(JIT_METHOD_BASE_DEPS)
@@ -3706,10 +3732,7 @@ Python/jit/trace/state.o: $(srcdir)/Python/jit/trace/state.c $(JIT_TRACE_BUILD_D
 Python/jit/trace/passes/dce.o: $(srcdir)/Python/jit/trace/passes/dce.c $(JIT_TRACE_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/facts.o: $(srcdir)/Python/jit/trace/passes/facts.c $(JIT_TRACE_BASE_DEPS)
-	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/passes/fold.o: $(srcdir)/Python/jit/trace/passes/fold.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/generated/generated_jit_rules.c.h
+Python/jit/trace/passes/fold.o: $(srcdir)/Python/jit/trace/passes/fold.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/generated/generated_jit_rules.c.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
 Python/jit/trace/passes/mem.o: $(srcdir)/Python/jit/trace/passes/mem.c $(JIT_TRACE_BASE_DEPS)

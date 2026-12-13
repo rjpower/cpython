@@ -1,5 +1,5 @@
 /* The registry of the trace compiler's passes and the driver that runs the
-   whole-trace ones (Include/internal/pycore_jit_pass.h,
+   whole-trace ones (Python/jit/ir/api/jit_pass.h,
    InternalDocs/trace_passes.md).
 
    The registry is a static table in pipeline order: the emitter's rule
@@ -28,42 +28,45 @@ pass_verify(_PyTracePass *p)
     return _PyJitIR_Verify(p->ir, p->why, p->whysize);
 }
 
-/* In pipeline order: the emitter's rules (Python/trace_fold.c,
- * Python/trace_mem.c), whose bits select rules in _PyTrace_Rules, then the
- * whole-trace passes.  The emitter's mandatory lowering (the log
+/* In pipeline order: the emitter's rules (Python/jit/trace/passes/fold.c,
+ * Python/jit/trace/passes/mem.c), whose bits select rules in _PyTrace_Rules,
+ * then the whole-trace passes.  The emitter's mandatory lowering (the log
  * compiler's, and the "evaluate" rule) has no row. */
 const _PyTracePassInfo _PyTrace_Passes[] = {
-    {"fold", _PyTRACE_PASS_FOLD, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR,
-     _PyTRACE_AN_FACTS, 0, NULL, "folds"},
-    {"cse", _PyTRACE_PASS_CSE, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR, 0, 0, NULL,
-     "pure_cse"},
-    {"guards", _PyTRACE_PASS_GUARDS, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR,
-     _PyTRACE_AN_FACTS, 0, NULL, "guards_elided"},
-    {"load_cse", _PyTRACE_PASS_LOAD_CSE, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,
-     _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, NULL, "loads_cse"},
-    {"forward", _PyTRACE_PASS_FORWARD, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,
-     _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, NULL, "loads_forwarded"},
-    {"peel", _PyTRACE_PASS_PEEL, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,
-     _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, NULL, "hoisted"},
-    /* Placement at emission (Python/trace_vframe.c): where an inlined
-     * frame materializes */
-    {"vframe", _PyTRACE_PASS_VFRAME, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR, 0, 0, NULL,
-     "materialized"},
-    {"sink", _PyTRACE_PASS_SINK, _PyTRACE_FORM_TRACE, _PyTRACE_COST_LINEAR,
-     _PyTRACE_AN_FACTS | _PyTRACE_AN_USES, 0, _PyTracePass_Sink, "sunk"},
-    {"refcount", _PyTRACE_PASS_REFCOUNT, _PyTRACE_FORM_TRACE, _PyTRACE_COST_NLOGN,
-     _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_USES | _PyTRACE_AN_WRITES, 0,
+    {{"fold", _PyTRACE_PASS_FOLD, _PyJIT_PASS_F_RULES,
+      _PyTRACE_AN_FACTS, 0}, NULL, "folds"},
+    {{"cse", _PyTRACE_PASS_CSE, _PyJIT_PASS_F_RULES,
+      0, 0}, NULL, "pure_cse"},
+    {{"guards", _PyTRACE_PASS_GUARDS, _PyJIT_PASS_F_RULES,
+      _PyTRACE_AN_FACTS, 0}, NULL, "guards_elided"},
+    {{"load_cse", _PyTRACE_PASS_LOAD_CSE,
+      _PyJIT_PASS_F_RULES | _PyJIT_PASS_F_COST_NLOGN,
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0}, NULL, "loads_cse"},
+    {{"forward", _PyTRACE_PASS_FORWARD,
+      _PyJIT_PASS_F_RULES | _PyJIT_PASS_F_COST_NLOGN,
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0}, NULL, "loads_forwarded"},
+    {{"peel", _PyTRACE_PASS_PEEL,
+      _PyJIT_PASS_F_RULES | _PyJIT_PASS_F_COST_NLOGN,
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0}, NULL, "hoisted"},
+    /* Placement at emission (Python/jit/trace/passes/vframe.c): where an
+     * inlined frame materializes */
+    {{"vframe", _PyTRACE_PASS_VFRAME, _PyJIT_PASS_F_RULES,
+      0, 0}, NULL, "materialized"},
+    {{"sink", _PyTRACE_PASS_SINK, 0,
+      _PyTRACE_AN_FACTS | _PyTRACE_AN_USES, 0}, _PyTracePass_Sink, "sunk"},
+    {{"refcount", _PyTRACE_PASS_REFCOUNT, _PyJIT_PASS_F_COST_NLOGN,
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_USES | _PyTRACE_AN_WRITES, 0},
      _PyTracePass_Refcount, "dups closes pairs"},
-    {"dce", _PyTRACE_PASS_DCE, _PyTRACE_FORM_TRACE, _PyTRACE_COST_LINEAR, 0, 0,
-     _PyTracePass_Dce, "dead dead_loads"},
-    {"nan", _PyTRACE_PASS_NAN, _PyTRACE_FORM_TRACE, _PyTRACE_COST_LINEAR, 0, 0,
-     _PyTracePass_Nan, "nan_checks"},
-    {"share", _PyTRACE_PASS_SHARE, _PyTRACE_FORM_TRACE, _PyTRACE_COST_LINEAR, 0, 0,
-     _PyTracePass_Share, "snaps_shared"},
+    {{"dce", _PyTRACE_PASS_DCE, 0,
+      0, 0}, _PyTracePass_Dce, "dead dead_loads"},
+    {{"nan", _PyTRACE_PASS_NAN, 0,
+      0, 0}, _PyTracePass_Nan, "nan_checks"},
+    {{"share", _PyTRACE_PASS_SHARE, 0,
+      0, 0}, _PyTracePass_Share, "snaps_shared"},
     /* Mandatory: the trace without unused snapshots, then the checks */
-    {"compact", 0, _PyTRACE_FORM_TRACE, _PyTRACE_COST_LINEAR, 0, 0, NULL, ""},
-    {"verify", 0, _PyTRACE_FORM_TRACE, _PyTRACE_COST_NLOGN,
-     _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_WRITES, _PyTRACE_AN_ALL,
+    {{"compact", 0, _PyJIT_PASS_F_REQUIRED, 0, 0}, NULL, ""},
+    {{"verify", 0, _PyJIT_PASS_F_REQUIRED | _PyJIT_PASS_F_COST_NLOGN,
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_WRITES, _PyTRACE_AN_ALL},
      pass_verify, ""},
 };
 
@@ -113,7 +116,7 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
         *edited = 0;
     }
     if (_PyTracePass_Begin(&p, *ir, mask, stats) < 0) {
-        PyOS_snprintf(why, size, "%s: out of memory", info->name);
+        PyOS_snprintf(why, size, "%s: out of memory", info->meta.name);
         return -1;
     }
     p.why = why;
@@ -121,7 +124,7 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
     int rc = info->run != NULL ? info->run(&p) : 0;
     if (rc < 0) {
         if (why[0] == '\0') {
-            PyOS_snprintf(why, size, "%s: out of memory", info->name);
+            PyOS_snprintf(why, size, "%s: out of memory", info->meta.name);
         }
         return -1;
     }
@@ -132,7 +135,7 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
     if (p.edited || info->run == NULL) {
         _PyJitIR *out = _PyTraceRw_Commit(&p);
         if (out == NULL) {
-            PyOS_snprintf(why, size, "%s: out of memory", info->name);
+            PyOS_snprintf(why, size, "%s: out of memory", info->meta.name);
             return -1;
         }
         *ir = out;
@@ -193,7 +196,8 @@ _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *
     }
     for (int i = 0; i < _PyTrace_NPasses; i++) {
         const _PyTracePassInfo *info = &_PyTrace_Passes[i];
-        if (info->form != _PyTRACE_FORM_TRACE || (info->bit && !(mask & info->bit))) {
+        if (_PyJitPassMeta_IsRules(&info->meta) ||
+            !_PyJitPassMeta_Enabled(&info->meta, mask)) {
             continue;
         }
         uint32_t prev_nins = (*ir)->nins;
@@ -204,8 +208,8 @@ _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *
         if (info->run == pass_verify) {
             continue;
         }
-        dump_after(dump, info->name, *ir, 1, prev_nins, edited, stats->work[i]);
-        if (verify_after(info->name, *ir, why, size) < 0) {
+        dump_after(dump, info->meta.name, *ir, 1, prev_nins, edited, stats->work[i]);
+        if (verify_after(info->meta.name, *ir, why, size) < 0) {
             return -1;
         }
     }
@@ -218,7 +222,8 @@ _PyTracePasses_RunOne(_PyJitIR **ir, const char *name, _PyTraceOptStats *stats)
     char why[256];
     for (int i = 0; i < _PyTrace_NPasses; i++) {
         const _PyTracePassInfo *info = &_PyTrace_Passes[i];
-        if (info->form == _PyTRACE_FORM_TRACE && strcmp(info->name, name) == 0) {
+        if (!_PyJitPassMeta_IsRules(&info->meta) &&
+            strcmp(info->meta.name, name) == 0) {
             why[0] = '\0';
             return run_pass(info, ir, _PyTRACE_PASS_ALL, stats, NULL, why, sizeof(why));
         }

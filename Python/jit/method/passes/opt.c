@@ -1,15 +1,14 @@
-/* CFG/IR optimization passes and pipeline driver for the method JIT
- * (Python/jit/passes/method/opt.c):
+/* CFG/IR optimization passes for the method JIT (Python/jit/method/passes/opt.c):
  *   - Empty-jump threading and empty-exit block deduplication
  *   - Constant-TplStore jump folding & dead/redundant Frame.slots stores
  *   - Cross-block dominator dataflow, constant/guard folding, fact propagation
- *   - Frame-slot forwarding, ForIter index rewrite, and _PyMethodJit_OptimizeCFG */
+ *   - Frame-slot forwarding and ForIter index rewrite */
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount64()
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
-#include "jit_pass.h"        // _PyJitFacts, _PyJitFold_EvalPureOp()
+#include "jit_simplify.h"           // _PyJitFacts, _PyJitFold_*
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "pycore_pystate.h"         // _PyStackChunk
@@ -340,6 +339,14 @@ _PyMethodJit_ThreadAndDedupCFG(MJMethod *m)
     mj_dedup_empty_exits(m);
 }
 
+int
+_PyMethodPass_ThreadCfg(MJMethod *m, MJPassCtx *ctx)
+{
+    (void)ctx;
+    _PyMethodJit_ThreadAndDedupCFG(m);
+    return 0;
+}
+
 void
 _PyMethodJit_ComputeReachability(const MJMethod *m, uint8_t *reachable,
                                  uint32_t *bfs_q)
@@ -399,9 +406,10 @@ _PyMethodJit_ComputeReachability(const MJMethod *m, uint8_t *reachable,
  * e.g. B_yes: TplStore(1, #0); jump(B_test) + B_test: Eq(TplLoad #0, 0) ? F : T
  * redirects B_yes directly to T (and B_no directly to F).  Subsequent backward
  * tpl_slot liveness deletes the now-dead TplStore and threads the empty jump. */
-static int
-mj_fold_const_tpl_jumps(MJMethod *m)
+int
+_PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
 {
+    (void)ctx;
     int changed = 0;
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
         MJBlock *p = &m->blocks[bi];
@@ -975,6 +983,56 @@ _PyMethodOpt_DomUnwrapAsObj(const _PyJitIR *ir, _PyJitRef r)
 }
 
 static int
+mj_dom_fact_query(const void *ctx, uint8_t fact, const void *type,
+                  _PyJitRef ref, int *out_from_in)
+{
+    const MJDomBlockState *st = (const MJDomBlockState *)ctx;
+    if (ref >= st->b->ir->nins) {
+        return -1;
+    }
+    if (fact == _PyTRACE_FACT_EXACT) {
+        if (type != NULL && st->rtp[ref] != NULL) {
+            if (out_from_in != NULL) {
+                *out_from_in = st->rfrom_in[ref];
+            }
+            return st->rtp[ref] == type ? 1 : 0;
+        }
+        return -1;
+    }
+    uint32_t rf = st->rf[ref];
+    if (rf & _PyTRACE_FACT_BIT(fact)) {
+        if (out_from_in != NULL) {
+            *out_from_in = st->rfrom_in[ref];
+        }
+        return 1;
+    }
+    const uint32_t classes =
+        _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |
+        _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT) |
+        _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT) |
+        _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX);
+    if ((fact == _PyTRACE_FACT_INLINE_INT ||
+         fact == _PyTRACE_FACT_INLINE_FLOAT ||
+         fact == _PyTRACE_FACT_OBJECT ||
+         fact == _PyTRACE_FACT_TAGGED_INDEX) &&
+        (rf & (classes & ~_PyTRACE_FACT_BIT(fact))) != 0) {
+        if (out_from_in != NULL) {
+            *out_from_in = st->rfrom_in[ref];
+        }
+        return 0;
+    }
+    if (fact == _PyTRACE_FACT_INLINE_NUMBER &&
+        (rf & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT) |
+               _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX))) != 0) {
+        if (out_from_in != NULL) {
+            *out_from_in = st->rfrom_in[ref];
+        }
+        return 0;
+    }
+    return -1;
+}
+
+static int
 mj_dom_cond_proven_true(const MJDomBlockState *st, _PyJitRef cond, int *out_from_in)
 {
     const _PyJitIR *ir = st->b->ir;
@@ -982,72 +1040,9 @@ mj_dom_cond_proven_true(const MJDomBlockState *st, _PyJitRef cond, int *out_from
         return 0;
     }
     const _PyJitIns *ci = &ir->ins[cond];
-    const _PyJitOpInfo *info = &_PyJit_Ops[ci->op];
     const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
-    if (info->tests_decide && info->ntests > 0) {
-        int all_ok = 1;
-        int any_in = 0;
-        for (int ti = 0; ti < info->ntests; ti++) {
-            if (info->tests[ti].arg >= ci->nargs) {
-                all_ok = 0;
-                break;
-            }
-            _PyJitRef a = ca[info->tests[ti].arg];
-            uint8_t f = info->tests[ti].fact;
-            if (f == _PyTRACE_FACT_EXACT) {
-                const void *wt = info->tests[ti].type;
-                if (wt == NULL || st->rtp[a] != wt) {
-                    all_ok = 0;
-                    break;
-                }
-            }
-            else if (!(st->rf[a] & _PyTRACE_FACT_BIT(f))) {
-                all_ok = 0;
-                break;
-            }
-            if (st->rfrom_in[a]) {
-                any_in = 1;
-            }
-        }
-        if (all_ok) {
-            *out_from_in = any_in;
-            return 1;
-        }
-    }
-    if (info->nsufficient > 0) {
-        uint8_t cur_set = info->sufficient[0].set;
-        int set_ok = 1;
-        int set_in = 0;
-        for (int si = 0; si < info->nsufficient; si++) {
-            if (info->sufficient[si].set != cur_set) {
-                if (set_ok) {
-                    *out_from_in = set_in;
-                    return 1;
-                }
-                cur_set = info->sufficient[si].set;
-                set_ok = 1;
-                set_in = 0;
-            }
-            if (info->sufficient[si].arg >= ci->nargs) {
-                set_ok = 0;
-            }
-            else {
-                _PyJitRef a = ca[info->sufficient[si].arg];
-                uint32_t need = info->sufficient[si].facts;
-                if ((st->rf[a] & need) != need) {
-                    set_ok = 0;
-                }
-                else if (st->rfrom_in[a]) {
-                    set_in = 1;
-                }
-            }
-        }
-        if (set_ok) {
-            *out_from_in = set_in;
-            return 1;
-        }
-    }
-    return 0;
+    return _PyJitFold_TestByFacts(&_PyJit_Ops[ci->op], ca, ci->nargs,
+                                  mj_dom_fact_query, st, out_from_in, NULL) == 1;
 }
 
 int
@@ -1083,16 +1078,6 @@ mj_dom_cond_proven_false(const MJDomBlockState *st, _PyJitRef cond, int *out_fro
     }
     const _PyJitIns *ci = &ir->ins[cond];
     const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
-    if (ci->op == _PyJIT_OP_val_IsObject && ci->nargs == 1) {
-        _PyJitRef a = ca[0];
-        if (st->rf[a] & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |
-                         _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT) |
-                         _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX))) {
-            *out_from_in = st->rfrom_in[a];
-            return 1;
-        }
-        return 0;
-    }
     if (ci->op == _PyJIT_OP_arith_Eq && ci->nargs == 2) {
         _PyJitRef lhs = _PyJIT_NO_REF;
         int64_t imm = 0;
@@ -1111,41 +1096,8 @@ mj_dom_cond_proven_false(const MJDomBlockState *st, _PyJitRef cond, int *out_fro
         }
         return 0;
     }
-    const _PyJitOpInfo *info = &_PyJit_Ops[ci->op];
-    for (int ti = 0; ti < info->ntests; ti++) {
-        if (info->tests[ti].arg >= ci->nargs) {
-            continue;
-        }
-        _PyJitRef a = ca[info->tests[ti].arg];
-        uint8_t f = info->tests[ti].fact;
-        if (f == _PyTRACE_FACT_EXACT) {
-            const void *wt = info->tests[ti].type;
-            if (wt != NULL && st->rtp[a] != NULL && st->rtp[a] != wt) {
-                *out_from_in = st->rfrom_in[a];
-                return 1;
-            }
-        }
-        else if (f == _PyTRACE_FACT_INLINE_INT &&
-                 (st->rf[a] & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT) |
-                               _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT)))) {
-            *out_from_in = st->rfrom_in[a];
-            return 1;
-        }
-        else if (f == _PyTRACE_FACT_INLINE_FLOAT &&
-                 (st->rf[a] & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT) |
-                               _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT)))) {
-            *out_from_in = st->rfrom_in[a];
-            return 1;
-        }
-        else if (f == _PyTRACE_FACT_OBJECT &&
-                 (st->rf[a] & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |
-                               _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT) |
-                               _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX)))) {
-            *out_from_in = st->rfrom_in[a];
-            return 1;
-        }
-    }
-    return 0;
+    return _PyJitFold_TestByFacts(&_PyJit_Ops[ci->op], ca, ci->nargs,
+                                  mj_dom_fact_query, st, out_from_in, NULL) == 0;
 }
 
 static int
@@ -2611,13 +2563,11 @@ mj_inline_hot_retire_fixed(MJMethod *m, const MJDomTree *dt,
     return changed;
 }
 
-static int
-mj_dom_optimize(MJMethod *m, MJDomTree *dt_out, int *dt_valid_out)
+int
+_PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 {
     MJDomTree dt;
-    if (dt_valid_out != NULL) {
-        *dt_valid_out = 0;
-    }
+    ctx->valid_an &= (uint16_t)~(MJ_AN_DOM | MJ_AN_DOM_IDOM);
     int built = _PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_FULL);
     if (built <= 0) {
         return 0;
@@ -2741,12 +2691,10 @@ mj_dom_optimize(MJMethod *m, MJDomTree *dt_out, int *dt_valid_out)
             cfg_changed = 1;
         }
     }
-    if (any_changed) {
-        _PyMethodJit_VerifyIR(m, "dom");
-    }
-    if (dt_out != NULL && dt_valid_out != NULL && !cfg_changed) {
-        *dt_out = dt;
-        *dt_valid_out = 1;
+    if (!cfg_changed) {
+        ctx->dt = dt;
+        ctx->valid_an = MJ_AN_DOM |
+            (dt.idom[dt.root] >= 0 ? MJ_AN_DOM_IDOM : 0);
     }
     return any_changed;
 }
@@ -2851,9 +2799,10 @@ mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi)
     return changed;
 }
 
-static int
-mj_forward_frame_slots(MJMethod *m, const uint8_t *reach)
+int
+_PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
 {
+    const uint8_t *reach = (ctx->valid_an & MJ_AN_DOM) ? ctx->dt.reach : NULL;
     if (m->code == NULL || m->nblocks == 0) {
         return 0;
     }
@@ -2981,9 +2930,10 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
 /* Eliminate redundant val.TagIndex re-tagging in ForIter.List / ForIter.Tuple
  * step blocks: since B_hdr proved 0 <= untag(tword) < size < 2^47,
  * TagIndex(untag(tword) + 1) == tword + 1 with zero bit-tag overflow. */
-static int
-mj_opt_foriter_indices(MJMethod *m, const MJDomTree *dt)
+int
+_PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
 {
+    const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
     uint32_t nb = m->nblocks;
     if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
         return 0;
@@ -3115,123 +3065,5 @@ mj_opt_foriter_indices(MJMethod *m, const MJDomTree *dt)
     }
     return any;
 }
-
-static void
-mj_scan_tuple_ops(const MJMethod *m, int *out_has_pea, int *out_has_alloc,
-                  int *out_has_track)
-{
-    int hp = 0, ha = 0, ht = 0;
-    for (uint32_t bi = 0; bi < m->nblocks && !(hp && ha && ht); bi++) {
-        const MJBlock *b = &m->blocks[bi];
-        if (b->is_cold) {
-            continue;
-        }
-        if (!ha && b->term == MJ_TERM_CASES &&
-            b->u.cases.call_op == _PyJIT_OP_obj_AllocTuple) {
-            ha = 1;
-            hp = 1;
-        }
-        else if (!hp && b->term == MJ_TERM_ALLOC_INIT) {
-            hp = 1;
-        }
-        else if (!hp && b->term == MJ_TERM_CASES &&
-                 b->u.cases.call_op == _PyJIT_OP_obj_BuildList) {
-            hp = 1;
-        }
-        else if (!hp && (b->term == MJ_TERM_BRANCH || b->term == MJ_TERM_JUMP) &&
-                 b->nguards >= 2) {
-            for (uint16_t g = 0; g < b->nguards; g++) {
-                int32_t gt = b->guard_targets[g];
-                if (gt >= 0 && m->blocks[gt].is_cold &&
-                    m->blocks[gt].term == MJ_TERM_CASES &&
-                    m->blocks[gt].u.cases.call_op == _PyJIT_OP_obj_BuildList) {
-                    hp = 1;
-                    break;
-                }
-            }
-        }
-        if (!ht) {
-            const _PyJitIR *ir = b->ir;
-            for (uint32_t k = 0; k < ir->nins; k++) {
-                if (ir->ins[k].op == _PyJIT_OP_obj_TupleTrack) {
-                    ht = 1;
-                    break;
-                }
-            }
-        }
-    }
-    *out_has_pea = hp;
-    *out_has_alloc = ha;
-    *out_has_track = ht;
-}
-
-int
-_PyMethodJit_OptimizeCFG(MJMethod *m)
-{
-    _PyMethodJit_ThreadAndDedupCFG(m);
-    int folded = mj_fold_const_tpl_jumps(m);
-    int rc_elided = _PyMethodOpt_ElideRc(m);
-    if (rc_elided < 0) {
-        return -1;
-    }
-    MJDomTree shared_dt;
-    int dt_valid = 0;
-    int dom_opt = mj_dom_optimize(m, &shared_dt, &dt_valid);
-    if (dom_opt < 0) {
-        return -1;
-    }
-    int foriter_opt = mj_opt_foriter_indices(m, dt_valid ? &shared_dt : NULL);
-    if (foriter_opt < 0) {
-        return -1;
-    }
-
-    int has_pea_cand = 0, has_alloc_tuple = 0, has_tuple_track = 0;
-    mj_scan_tuple_ops(m, &has_pea_cand, &has_alloc_tuple, &has_tuple_track);
-    int pea_changed = 0;
-    if (has_pea_cand) {
-        if (dt_valid && shared_dt.idom[shared_dt.root] < 0) {
-            _PyMethodOpt_DomComputeIdom(&shared_dt, shared_dt.idom[shared_dt.root] == -2);
-        }
-        pea_changed = _PyMethodJit_SinkNonEscapingTuples(
-            m, dt_valid ? &shared_dt : NULL);
-        if (pea_changed < 0) {
-            return -1;
-        }
-        if (pea_changed) {
-            dt_valid = 0;
-            _PyMethodJit_VerifyIR(m, "pea");
-        }
-    }
-
-    int tuple_lowered = 0;
-    if (has_alloc_tuple || has_tuple_track) {
-        tuple_lowered = _PyMethodJit_LowerInlineTupleOps(m);
-        if (tuple_lowered < 0) {
-            return -1;
-        }
-        if (tuple_lowered) {
-            dt_valid = 0;
-        }
-    }
-
-    /* Stage 2: Dominator-scoped multi-block virtual temps & dead-local moves */
-    int reg_changed = 0;
-    int move_changed = 0;
-    if (_PyMethodOpt_Stage2TempsAndMoves(m, dt_valid ? &shared_dt : NULL,
-                                      &reg_changed, &move_changed) < 0) {
-        return -1;
-    }
-    int fwd_changed = mj_forward_frame_slots(
-        m, (dt_valid && !reg_changed && !move_changed) ? shared_dt.reach : NULL);
-    if (folded || rc_elided || dom_opt || foriter_opt || fwd_changed ||
-        pea_changed || tuple_lowered || reg_changed || move_changed) {
-        _PyMethodJit_ThreadAndDedupCFG(m);
-        _PyMethodJit_VerifyIR(m, "opt");
-    }
-    /* CFG is already threaded and deduped; codegen only needs a second
-     * tpl-liveness pass if mj_prune_dead_tpl_jump_blocks removes a block. */
-    return 0;
-}
-
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -1,16 +1,62 @@
 /* Private shared declarations for the method-JIT optimization passes
- * (Python/jit/passes/method/{dom,licm,rc,opt}.c).
+ * (Python/jit/method/passes/{pass,dom,licm,rc,opt,pea}.c).
  *
- * This header is visible ONLY inside Python/jit/passes/method/ via the
- * directory-scoped -I$(srcdir)/Python/jit/passes/method flag on method-pass
+ * This header is visible ONLY inside Python/jit/method/ via the
+ * directory-scoped -I$(srcdir)/Python/jit/method flag on method-JIT
  * object rules. */
 
 #ifndef Py_METHOD_OPT_INTERNAL_H
 #define Py_METHOD_OPT_INTERNAL_H
 
 #include "internal.h"
+#include "jit_pipeline.h"
 
 #ifdef _PY_JIT_SUPPORTED
+
+/* Analyses tracked automatically by MJPassCtx */
+enum {
+    MJ_AN_DOM      = 1u << 0, /* shared MJDomTree (reach/summary/loops) */
+    MJ_AN_DOM_IDOM = 1u << 1, /* idom[] computed on shared MJDomTree */
+};
+
+/* Optional optimization pass enable bits (pass.c) */
+enum {
+    MJ_PASS_FOLD_TPL   = 1u << 0,
+    MJ_PASS_ELIDE_RC   = 1u << 1,
+    MJ_PASS_DOM_OPT    = 1u << 2, /* dom facts + LICM */
+    MJ_PASS_FORITER    = 1u << 3,
+    MJ_PASS_PEA        = 1u << 4,
+    MJ_PASS_LOWER_TUP  = 1u << 5,
+    MJ_PASS_STAGE2     = 1u << 6,
+    MJ_PASS_FWD_SLOTS  = 1u << 7,
+    MJ_PASS_ALL        = (1u << 8) - 1u,
+};
+
+typedef struct {
+    MJDomTree dt;
+    uint16_t  valid_an;
+    int       any_changed;
+    uint8_t   tuple_scanned;
+    uint8_t   has_pea_cand;
+    uint8_t   has_alloc_tuple;
+    uint8_t   has_tuple_track;
+} MJPassCtx;
+
+typedef struct {
+    _PyJitPassMeta meta;
+    int (*run)(MJMethod *m, MJPassCtx *ctx); /* >0 changed, 0 unchanged, <0 err */
+} MJPassDesc;
+
+/* Pipeline pass entries (pass.c) */
+extern int _PyMethodPass_ThreadCfg(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx);
 
 /* Dominator build flags (dom.c) */
 #define MJ_DOM_F_IDOM         1
@@ -61,10 +107,6 @@ extern int _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt,
 
 /* ---- rc.c: RC elision, dup/close cancellation, dom-region virtual temps */
 extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
-extern int _PyMethodOpt_ElideRc(MJMethod *m);
-extern int _PyMethodOpt_Stage2TempsAndMoves(MJMethod *m, MJDomTree *shared_dt,
-                                            int *out_reg_changed,
-                                            int *out_move_changed);
 
 /* ---- opt.c: frame-slot predicates & dominator fact helpers ------------- */
 extern int _PyMethodOpt_OpCanObserveFrameSlots(const _PyJitIns *ins);

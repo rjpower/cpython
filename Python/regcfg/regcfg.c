@@ -1,8 +1,8 @@
 /* The register CFG (InternalDocs/compiler.md): construction, formats,
- * debug dump and pipeline driver.  Translation is in Python/regcfg_translate.c
- * and Python/regcfg_rules.c, the passes in Python/regcfg_passes.c, compaction
- * and move resolution in Python/regcfg_compact.c, and liveness and
- * verification in Python/regcfg_verify.c.  Include/internal/pycore_regcfg.h
+ * debug dump and pipeline driver.  Translation is in Python/regcfg/translate.c
+ * and Python/regcfg/rules.c, the passes in Python/regcfg/passes.c, compaction
+ * and move resolution in Python/regcfg/compact.c, and liveness and
+ * verification in Python/regcfg/verify.c.  Include/internal/pycore_regcfg.h
  * describes the representation.
  *
  * The flowgraph optimiser hands over its blocks in layout order after it
@@ -25,6 +25,7 @@
 
 #include "pycore_ir.h"                // _PyIR_FormatOf()
 #include "jit_log.h"           // _PyJitLog_ChannelOn(), JIT_LOG_CONT()
+#include "jit_pipeline.h"      // _PyJitPassMeta, _PyJIT_PASS_F_REQUIRED
 #include "pycore_lock.h"              // _PyOnceFlag, _PyOnceFlag_CallOnce()
 #include "pycore_opcode_metadata.h"   // _PyOpcode_OpName
 #include "pycore_opcode_utils.h"      // IS_PSEUDO_INSTR()
@@ -477,7 +478,7 @@ maybe_dump(const _PyRegCfg *cfg, const char *after)
 /* The driver */
 
 /* Whether to verify the CFG after conversion, after each pass and after
- * compaction: configured once per interpreter in Python/jit_config.c
+ * compaction: configured once per interpreter in Python/jit/core/config.c
  * (always enabled in Py_DEBUG, or when PYTHONREGCFGVERIFY is set). */
 static inline int
 verify_wanted(void)
@@ -486,19 +487,18 @@ verify_wanted(void)
     return interp != NULL && interp->ceval.jit_config.regcfg_verify;
 }
 
-typedef int (*pass_fn)(_PyRegCfg *);
+typedef struct {
+    _PyJitPassMeta meta;
+    int (*run)(_PyRegCfg *cfg);
+} _PyRegPassDesc;
 
-static const struct {
-    const char *name;
-    pass_fn fn;
-    int required;   /* 1: mandatory for valid IR encoding; 0: pure opt */
-} passes[] = {
-    {"copy propagation", _PyRegPass_CopyProp, 0},
-    {"store elimination", _PyRegPass_StoreElim, 0},
-    {"truth folding", _PyRegPass_TruthFold, 0},
-    {"call keyword names", _PyRegPass_KwNames, 1},
-    {"null elision", _PyRegPass_ElideNull, 1},
-    {"call input roles", _PyRegPass_CallRoles, 1},
+static const _PyRegPassDesc regcfg_passes[] = {
+    {{"copy_prop",   0, 0,                      0, 0}, _PyRegPass_CopyProp},
+    {{"store_elim",  0, 0,                      0, 0}, _PyRegPass_StoreElim},
+    {{"truth_fold",  0, 0,                      0, 0}, _PyRegPass_TruthFold},
+    {{"kw_names",    0, _PyJIT_PASS_F_REQUIRED, 0, 0}, _PyRegPass_KwNames},
+    {{"elide_null",  0, _PyJIT_PASS_F_REQUIRED, 0, 0}, _PyRegPass_ElideNull},
+    {{"call_roles",  0, _PyJIT_PASS_F_REQUIRED, 0, 0}, _PyRegPass_CallRoles},
 };
 
 static int
@@ -509,13 +509,14 @@ run_passes(_PyRegCfg *cfg)
     if (verify) {
         RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "conversion", 0));
     }
-    for (size_t i = 0; i < Py_ARRAY_LENGTH(passes); i++) {
-        if (cfg->fast_lower && !passes[i].required) {
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(regcfg_passes); i++) {
+        const _PyRegPassDesc *p = &regcfg_passes[i];
+        if (cfg->fast_lower && !_PyJitPassMeta_IsRequired(&p->meta)) {
             continue;
         }
-        RETURN_IF_ERROR(passes[i].fn(cfg));
+        RETURN_IF_ERROR(p->run(cfg));
         if (verify) {
-            RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, passes[i].name, 0));
+            RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, p->meta.name, 0));
         }
     }
     return SUCCESS;

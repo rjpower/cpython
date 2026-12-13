@@ -348,7 +348,7 @@ typedef struct {
      * operands as words (rop_trace_ops.adapter_lines), calls the C function
      * under its prototype and writes the parts the call leaves; the log
      * compiler's fold and evaluation mode call it, through
-     * _PyTraceFold_CallRow() */
+     * _PyJitFold_CallRow() */
     void (*eval)(const uint64_t *args, uint64_t *parts);
     /* The C signature of the C function: a parameter per operand (a struct
      * by value), then the out parameter, if it has one */
@@ -569,6 +569,7 @@ typedef uint16_t _PyJitRef;
 #define _PyJIT_MAX_INS         0xFF00u
 #define _PyJIT_REF_RECIPE_BASE 0xFF00u
 #define _PyJIT_REF_VFRAME_BASE 0xFF40u
+#define _PyJIT_REF_SENTINEL_BASE 0xFFFCu
 
 /* Named own.Close immediate flags:
  *   bit 0: _PyJIT_CLOSE_NODRAIN — close without draining the finalizer queue

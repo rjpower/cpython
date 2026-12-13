@@ -178,7 +178,7 @@ work_dict(const _PyTraceOptStats *s)
     PyObject *d = Py_BuildValue("{s:I}", "emit", s->emit_work);
     for (int i = 0; d != NULL && i < _PyTrace_NPasses && i < _PyTRACE_MAX_PASSES; i++) {
         PyObject *w = PyLong_FromUnsignedLong(s->work[i]);
-        if (w == NULL || PyDict_SetItemString(d, _PyTrace_Passes[i].name, w) < 0) {
+        if (w == NULL || PyDict_SetItemString(d, _PyTrace_Passes[i].meta.name, w) < 0) {
             Py_XDECREF(w);
             Py_CLEAR(d);
             break;
@@ -344,8 +344,10 @@ trace_passes(PyObject *module, PyObject *Py_UNUSED(arg))
     for (int i = 0; list != NULL && i < _PyTrace_NPasses; i++) {
         const _PyTracePassInfo *p = &_PyTrace_Passes[i];
         PyObject *row = Py_BuildValue(
-            "(sIsss)", p->name, p->bit, p->form == _PyTRACE_FORM_RULES ? "rules" : "trace",
-            p->cost == _PyTRACE_COST_LINEAR ? "linear" : "nlogn", p->counters);
+            "(sIsss)", p->meta.name, p->meta.bit,
+            _PyJitPassMeta_IsRules(&p->meta) ? "rules" : "trace",
+            _PyJitPassMeta_IsNLogN(&p->meta) ? "nlogn" : "linear",
+            p->counters);
         if (row == NULL || PyList_Append(list, row) < 0) {
             Py_XDECREF(row);
             Py_CLEAR(list);
@@ -390,7 +392,7 @@ static const _PyTracePassInfo *
 pass_named(const char *name)
 {
     for (int i = 0; i < _PyTrace_NPasses; i++) {
-        if (strcmp(_PyTrace_Passes[i].name, name) == 0) {
+        if (strcmp(_PyTrace_Passes[i].meta.name, name) == 0) {
             return &_PyTrace_Passes[i];
         }
     }
@@ -421,9 +423,9 @@ trace_pass_work_in(_PyJitZone *zone, PyObject *module, PyObject *args)
         return NULL;
     }
     _PyTraceOptStats stats = {0};
-    int rules = info != NULL && info->form == _PyTRACE_FORM_RULES;
+    int rules = info != NULL && _PyJitPassMeta_IsRules(&info->meta);
     uint64_t before = _PyTraceWork_Total();
-    _PyJitIR *ir = replay(in, rules ? info->bit : _PyTRACE_PASS_ALL, &stats);
+    _PyJitIR *ir = replay(in, rules ? info->meta.bit : _PyTRACE_PASS_ALL, &stats);
     uint64_t work = _PyTraceWork_Total() - before;
     if (ir == NULL) {
         return PyErr_NoMemory();

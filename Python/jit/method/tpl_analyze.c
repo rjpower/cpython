@@ -8,7 +8,7 @@
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
 #include "jit_ir.h"
-#include "jit_pass.h"
+#include "jit_simplify.h"
 #include "pycore_lock.h"
 #include "pycore_rop_metadata.h"
 

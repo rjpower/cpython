@@ -10,6 +10,9 @@
 
 #include "Python.h"
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
+#include "pycore_pystate.h"         // _PyInterpreterState_GET()
+#include "jit_intrinsic_emit.h"
+#include "jit_intrinsics.h"
 #include "jit_trace.h"           // _Py_TRACE_RECORDING
 
 #if _Py_TRACE_RECORDING
@@ -71,7 +74,7 @@ word_consts(cont_walk *w)
                     op->dst == _PyTRACE_TPL_NO_VALUE || w->known[op->dst] ||
                     !static_arg(w, TPL_ARG(t, op, 0), &x) ||
                     !static_arg(w, TPL_ARG(t, op, 1), &y) ||
-                    !_PyTraceFold_Builtin(op->op, x, y, &out)) {
+                    !_PyJitFold_Builtin(op->op, x, y, &out)) {
                     continue;
                 }
                 w->known[op->dst] = 1;
@@ -858,6 +861,120 @@ _PyTraceExpand_Recipe(compiler *c, const _PyTraceTplOp *op)
     }
     c->w.val[op->dst] = (_PyJitRef)(REF_RECIPE + c->w.nrecipes++);
     return failed(c) ? -1 : 0;
+}
+
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+static _PyJitRef
+trace_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
+                   int64_t imm, const _PyJitRef *args, int nargs)
+{
+    compiler *c = (compiler *)ctx;
+    return emit(c, op, rep, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP,
+                field, imm, args, nargs);
+}
+
+static _PyJitRef
+trace_sink_emit_const(void *ctx, uint8_t rep, int64_t val)
+{
+    return konst((compiler *)ctx, rep, val);
+}
+
+static int
+trace_sink_emit_guard(void *ctx, _PyJitRef cond)
+{
+    return _PyTraceExpand_GuardWith((compiler *)ctx, cond, 1, 0);
+}
+
+static _PyJitRef
+trace_sink_emit_dup(void *ctx, _PyJitRef val)
+{
+    compiler *c = (compiler *)ctx;
+    if (uncounted(c, val)) {
+        return val;
+    }
+    _PyJitRef r = emit_node(c, _PyJitB_own_Dup(val), _PyJIT_REP_WORD,
+                            _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (r != _PyJIT_NO_REF) {
+        pending_add(c, r);
+    }
+    return r;
+}
+
+static void
+trace_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
+                            _PyJitRef owned_val)
+{
+    compiler *c = (compiler *)ctx;
+    (void)emit_node(c, _PyJitB_mem_Store64(base_ptr, owned_val, byte_off),
+                    _PyJIT_REP_NONE, _PyJIT_OWN_OWNED,
+                    _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    pending_remove(c, owned_val);
+}
+#endif
+
+int
+_PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
+                                  const _PyJitRef *args, int n,
+                                  int chosen, _PyJitRef *out_payload)
+{
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+    if (chosen != 0 || c->w.effect || (c->lp.side && c->w.k == 0)) {
+        return 0;
+    }
+    if (op->op != _PyJIT_OP_call_CValue1 || n != 3) {
+        return 0;
+    }
+    if (c->w.tpl - _PyTrace_Templates >= ROP_NUM_ARMS) {
+        return 0;
+    }
+    int handler = (int)(ROP_FIRST_HANDLER + (c->w.tpl - _PyTrace_Templates));
+    int arm = _PyIR_DeclaredArm(handler);
+    if (arm != ROP_HANDLER_Call_DescriptorFast &&
+        arm != ROP_HANDLER_Call_DescriptorFastKeywords) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyTraceExpand_FbEntry(c);
+    const _PyFbCall *cfb = (fh != NULL && fh->kind == FB_CALL)
+        ? (const _PyFbCall *)fh : NULL;
+    _PyJitIntrinsicMatch match;
+    if (!_PyJitIntrinsic_Match(_PyInterpreterState_GET(), _PyJIT_INTRIN_TRACE,
+                               _PyJIT_INTRIN_DESCR_EXT, 1, c->ir, args[0],
+                               cfb, &match) ||
+        match.desc->id != _PyJIT_INTRIN_DEQUE_APPEND) {
+        return 0;
+    }
+
+    _PyJitRef want_meth = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)match.meth);
+    _PyJitRef meth_ok = emit_node(c, _PyJitB_arith_Eq(args[0], want_meth),
+                                  _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+                                  _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, meth_ok, 1, 0) < 0) {
+        return -1;
+    }
+
+    _PyJitEmitSink sink = {
+        .ctx = c,
+        .emit_op = trace_sink_emit_op,
+        .emit_const = trace_sink_emit_const,
+        .emit_guard = trace_sink_emit_guard,
+        .emit_dup = trace_sink_emit_dup,
+        .emit_store_owned = trace_sink_emit_store_owned,
+    };
+    _PyJitRef res = _PyJIT_NO_REF;
+    if (_PyJitIntrinsic_EmitDequeAppend(&sink, &match.deque_append,
+                                        args[1], args[2], &res) < 0) {
+        return -1;
+    }
+    if (failed(c)) {
+        return -1;
+    }
+    c->w.effect = 1;
+    *out_payload = res;
+    return 1;
+#else
+    (void)c; (void)op; (void)args; (void)n; (void)chosen; (void)out_payload;
+    return 0;
+#endif
 }
 
 #endif

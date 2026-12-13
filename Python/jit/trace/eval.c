@@ -20,7 +20,7 @@
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
 #include "jit_trace.h"
 #include "jit_ir.h"
-#include "jit_pass.h"     // _PyTraceFold_Builtin()
+#include "jit_simplify.h"  // _PyJitFold_Builtin(), _PyJitFold_CallRow()
 #include "pycore_value.h"
 
 #include <stdarg.h>
@@ -189,7 +189,7 @@ eval_close(evaluator *e, uint64_t word)
 }
 
 /* Whether the evaluation mode runs row op: a builtin it computes, or a row
-   with an evaluation adapter that _PyTraceFold_CallRow() calls */
+   with an evaluation adapter that _PyJitFold_CallRow() calls */
 int
 _PyTraceEval_CanRunRow(const _PyTraceTplOp *op)
 {
@@ -203,7 +203,7 @@ _PyTraceEval_CanRunRow(const _PyTraceTplOp *op)
         case _PyJIT_OP_own_Close:
             return 1;
     }
-    if (op->nargs == 2 && _PyTraceFold_Builtin(op->op, 0, 0, &out)) {
+    if (op->nargs == 2 && _PyJitFold_Builtin(op->op, 0, 0, &out)) {
         return 1;
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
@@ -252,12 +252,12 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
             return 0;
     }
     int64_t v;
-    if (n == 2 && _PyTraceFold_Builtin(op->op, (int64_t)args[0], (int64_t)args[1], &v)) {
+    if (n == 2 && _PyJitFold_Builtin(op->op, (int64_t)args[0], (int64_t)args[1], &v)) {
         *out = (uint64_t)v;
         return 0;
     }
     _PyTraceRet ret;
-    if (_PyTraceFold_CallRow(op->op, args, &ret) < 0) {
+    if (_PyJitFold_CallRow(op->op, args, &ret) < 0) {
         return eval_refuse(e, "%s has no out-of-line copy", _PyJit_Ops[op->op].name);
     }
     *index = ret.index;

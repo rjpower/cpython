@@ -914,7 +914,8 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
         /* A completion's own result is its one outstanding owner, which
          * makes its other edges post-action; before its effects a guard
          * exits to the completion word, which dispatches it afresh */
-        int cont = (c->w.python && c->w.effect) ||
+        int cont = ((c->w.python || (c->w.published && !c->w.returned)) &&
+                    c->w.effect) ||
                    ((!c->w.completing || c->w.effect) &&
                     post_action_untaken(c, op->aux, 2, chosen));
         if (_PyTraceExpand_GuardWith(c, cond, chosen == 0, cont) < 0) {
@@ -1225,6 +1226,17 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             }
         }
 #endif
+        {
+            _PyJitRef intrin_res = _PyJIT_NO_REF;
+            int inl = _PyTraceExpand_TryInlineCallCases(c, op, args, n,
+                                                        chosen, &intrin_res);
+            if (inl < 0) {
+                return -1;
+            }
+            if (inl > 0) {
+                return take_edge(c, op->aux + chosen, intrin_res, block);
+            }
+        }
         /* A row that runs Python, and a call after one, after the word's
            effects or with a post-action case it does not follow, leave by
            the cases they do not follow through a continuation (Calls into

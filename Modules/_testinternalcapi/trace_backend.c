@@ -37,7 +37,7 @@
 #include "pycore_jit_memory.h"
 #include "pycore_rop_metadata.h"    // _PyRop_Arms
 #include "jit_trace.h"
-#include "jit_pass.h"      // _PyTraceFold_CallRow()
+#include "jit_simplify.h"  // _PyJitFold_CallRow()
 #include "jit_target.h"    // _PyTraceAbi_Classify()
 #include "jit_zone.h"
 #include "pycore_value.h"           // PyValue_AsObject()
@@ -1014,7 +1014,7 @@ trace_word_object(PyObject *module, PyObject *arg)
 /* trace_eval_row(name, words) -> (case, payload word, the exception it
    raised or None), or None if the row
    has no evaluation adapter: the row's C function called through the
-   adapter the log compiler's fold uses (_PyTraceFold_CallRow), on operand
+   adapter the log compiler's fold uses (_PyJitFold_CallRow), on operand
    words the caller encodes.  An owned payload is the caller's to take
    (trace_take_word). */
 static PyObject *
@@ -1048,7 +1048,7 @@ trace_eval_row(PyObject *module, PyObject *args)
         }
     }
     _PyTraceRet ret;
-    if (info->structs || info->out_size || _PyTraceFold_CallRow(op, v, &ret) < 0) {
+    if (info->structs || info->out_size || _PyJitFold_CallRow(op, v, &ret) < 0) {
         Py_RETURN_NONE;
     }
     PyObject *exc = PyErr_GetRaisedException();

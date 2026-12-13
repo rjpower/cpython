@@ -31,7 +31,6 @@
 #include "pycore_rop_metadata.h"
 #include "pycore_tuple.h"
 #include "jit_ir.h"
-#include "jit_pass.h"
 #include "pycore_value.h"
 
 #ifdef _PY_JIT_SUPPORTED

@@ -1,9 +1,9 @@
-/* The facts of a trace's values (Include/internal/pycore_jit_facts.h). */
+/* The facts of a trace's values (Python/jit/ir/api/jit_facts.h). */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_object.h"          // _Py_IsImmortal()
-#include "jit_pass.h"       // _PyJitFacts, _PyTrace_Work
+#include "jit_facts.h"              // _PyJitFacts, _PyTrace_Work
 #include "pycore_value.h"
 
 /* Tracing is compiled out where the JIT is not supported (the free-threaded

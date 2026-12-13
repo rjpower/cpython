@@ -27,83 +27,13 @@
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "jit_pass.h"
+#include "generated_jit_patterns.c.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
 #include <string.h>
 
 /* ---- Constant arithmetic ---------------------------------------------- */
-
-int
-_PyTraceFold_Builtin(int op, int64_t a, int64_t b, int64_t *out)
-{
-    uint64_t ua = (uint64_t)a, ub = (uint64_t)b;
-    switch (op) {
-        case _PyJIT_OP_arith_Add: *out = (int64_t)(ua + ub); return 1;
-        case _PyJIT_OP_arith_Sub: *out = (int64_t)(ua - ub); return 1;
-        case _PyJIT_OP_arith_Mul: *out = (int64_t)(ua * ub); return 1;
-        case _PyJIT_OP_arith_And: *out = (int64_t)(ua & ub); return 1;
-        case _PyJIT_OP_arith_Or: *out = (int64_t)(ua | ub); return 1;
-        case _PyJIT_OP_arith_Xor: *out = (int64_t)(ua ^ ub); return 1;
-        /* The checker admits only a constant count in 0..63 (rop_layouts.SHIFTS),
-         * and Shr only on a signed type */
-        case _PyJIT_OP_arith_Shl:
-            if (ub > 63) {
-                return 0;
-            }
-            *out = (int64_t)(ua << ub);
-            return 1;
-        case _PyJIT_OP_arith_Shr:
-            if (ub > 63) {
-                return 0;
-            }
-            *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, (int)ub);
-            return 1;
-        case _PyJIT_OP_arith_Eq: *out = a == b; return 1;
-        case _PyJIT_OP_arith_Ne: *out = a != b; return 1;
-        case _PyJIT_OP_arith_Lt: *out = a < b; return 1;
-        case _PyJIT_OP_arith_Le: *out = a <= b; return 1;
-        case _PyJIT_OP_arith_LtU: *out = ua < ub; return 1;
-        case _PyJIT_OP_arith_SameBool: *out = (a != 0) == (b != 0); return 1;
-    }
-    return 0;
-}
-
-/* A row called through its evaluation adapter, which converts each operand
- * word to the C function's parameter (rop_trace_ops.adapter_lines), and the
- * case it took, from the parts the call left */
-int
-_PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret)
-{
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (info->eval == NULL) {
-        return -1;
-    }
-    uint64_t parts[_PyTRACE_NPARTS] = {0};
-    info->eval(args, parts);
-    return _PyTrace_CallOutcome(op, parts, ret);
-}
-
-int
-_PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out)
-{
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (!info->pure || info->ncases != 1 || info->nrequires != 0 ||
-        nargs <= 0 || nargs > _PyJIT_MAX_ARGS) {
-        return 0;
-    }
-    if (nargs == 2 && _PyTraceFold_Builtin(op, (int64_t)args[0], (int64_t)args[1], out)) {
-        return 1;
-    }
-    if (info->eval != NULL) {
-        _PyTraceRet ret;
-        if (_PyTraceFold_CallRow(op, args, &ret) == 0 && ret.index == 0) {
-            *out = (int64_t)ret.payload;
-            return 1;
-        }
-    }
-    return 0;
-}
 
 static int
 is_const(const _PyJitIR *ir, _PyJitRef r)
@@ -134,11 +64,11 @@ fold_const(const _PyJitIR *ir, int op, const _PyJitRef *args, int nargs,
         v[i] = (uint64_t)_PyJitV_trace_Const_of(ir, a).value;
     }
     *index = 0;
-    if (nargs == 2 && _PyTraceFold_Builtin(op, (int64_t)v[0], (int64_t)v[1], value)) {
+    if (nargs == 2 && _PyJitFold_Builtin(op, (int64_t)v[0], (int64_t)v[1], value)) {
         return 1;
     }
     _PyTraceRet ret;
-    if (_PyTraceFold_CallRow(op, v, &ret) < 0) {
+    if (_PyJitFold_CallRow(op, v, &ret) < 0) {
         return 0;
     }
     *index = ret.index;
@@ -170,146 +100,30 @@ result_rep(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
     return rep;
 }
 
-static int
-rep_compatible(uint8_t want, uint8_t have)
+static inline _PyJitRef
+trace_apply_pattern(_PyTraceEmitter *em, _PyJitRewrite rw)
 {
-    return want == _PyJIT_REP_NONE || _PyJitRep_Accepts(want, have);
-}
-
-static int
-rep_matches_fold(uint8_t want, uint8_t have, int exact_rep)
-{
-    return exact_rep ? (want == _PyJIT_REP_NONE || have == want)
-                     : rep_compatible(want, have);
-}
-
-int
-_PyJitFold_IsCompareOp(uint16_t op)
-{
-    return op == _PyJIT_OP_arith_Eq ||
-           op == _PyJIT_OP_arith_Ne ||
-           op == _PyJIT_OP_arith_Lt ||
-           op == _PyJIT_OP_arith_Le;
-}
-
-int
-_PyJitFold_Algebraic(const _PyJitIR *ir, uint16_t op, uint8_t rep,
-                     const _PyJitRef *args, int nargs, int exact_rep,
-                     _PyJitRef *out_ref, uint8_t *out_const_rep,
-                     int64_t *out_const_val)
-{
-    if (nargs != 2) {
-        return 0;
-    }
-    if (args[0] == args[1]) {
-        if (op == _PyJIT_OP_arith_Eq) {
-            *out_const_rep = _PyJIT_REP_BOOL;
-            *out_const_val = 1;
-            return 2;
+    switch (rw.kind) {
+        case _PyJIT_REWRITE_REF:
+            em->stats.folds++;
+            return rw.ref;
+        case _PyJIT_REWRITE_CONST:
+            em->stats.folds++;
+            return _PyTraceEmit_Const(em, rw.rep, rw.imm);
+        case _PyJIT_REWRITE_OP: {
+            em->stats.folds++;
+            _PyJitIns ins = {0};
+            ins.op = rw.op;
+            ins.rep = rw.rep;
+            ins.own = _PyJIT_OWN_NONE;
+            ins.nargs = rw.nargs;
+            ins.snap = _PyJIT_NO_SNAP;
+            ins.keeper = _PyJIT_NO_REF;
+            return _PyTraceEmit(em, &ins, rw.args);
         }
-        if (op == _PyJIT_OP_arith_Ne) {
-            *out_const_rep = _PyJIT_REP_BOOL;
-            *out_const_val = 0;
-            return 2;
-        }
+        default:
+            return _PyTRACE_RULE_NEXT;
     }
-    if (op == _PyJIT_OP_arith_FoldFromEnd && is_const(ir, args[0]) &&
-        _PyJitV_trace_Const_of(ir, args[0]).value >= 0) {
-        int64_t v = _PyJitV_trace_Const_of(ir, args[0]).value;
-        if (rep_matches_fold(rep, ir->ins[args[0]].rep, exact_rep)) {
-            *out_ref = args[0];
-            return 1;
-        }
-        *out_const_rep = rep != _PyJIT_REP_NONE ? rep : ir->ins[args[0]].rep;
-        *out_const_val = v;
-        return 2;
-    }
-
-    int c0 = is_const(ir, args[0]);
-    int c1 = is_const(ir, args[1]);
-    if (c0 == c1) {
-        return 0;
-    }
-    _PyJitRef c_ref = c0 ? args[0] : args[1];
-    _PyJitRef x = c0 ? args[1] : args[0];
-    int64_t cv = _PyJitV_trace_Const_of(ir, c_ref).value;
-    uint8_t rrep = rep != _PyJIT_REP_NONE ? rep : _PyJit_Ops[op].cases[0];
-    if (rrep == _PyJIT_REP_ANY) {
-        rrep = ir->ins[args[0]].rep;
-    }
-
-    switch (op) {
-        case _PyJIT_OP_arith_SameBool:
-            if (cv != 0 && (!exact_rep || ir->ins[x].rep == _PyJIT_REP_BOOL)) {
-                *out_ref = x;
-                return 1;
-            }
-            return 0;
-        case _PyJIT_OP_arith_Eq:
-            if (ir->ins[x].rep == _PyJIT_REP_BOOL) {
-                if (cv == 1) {
-                    *out_ref = x;
-                    return 1;
-                }
-                if (cv == 0 && ir->ins[x].op == _PyJIT_OP_arith_Eq) {
-                    _PyJitV_arith_Eq inner = _PyJitV_arith_Eq_of(ir, x);
-                    if (is_const(ir, inner.b) &&
-                        _PyJitV_trace_Const_of(ir, inner.b).value == 0 &&
-                        ir->ins[inner.a].rep == _PyJIT_REP_BOOL) {
-                        *out_ref = inner.a;
-                        return 1;
-                    }
-                    if (is_const(ir, inner.a) &&
-                        _PyJitV_trace_Const_of(ir, inner.a).value == 0 &&
-                        ir->ins[inner.b].rep == _PyJIT_REP_BOOL) {
-                        *out_ref = inner.b;
-                        return 1;
-                    }
-                }
-            }
-            return 0;
-        case _PyJIT_OP_arith_Ne:
-            if (cv == 0 && ir->ins[x].rep == _PyJIT_REP_BOOL) {
-                *out_ref = x;
-                return 1;
-            }
-            return 0;
-        case _PyJIT_OP_arith_Add:
-        case _PyJIT_OP_arith_Or:
-        case _PyJIT_OP_arith_Xor:
-            if (cv == 0 && rep_matches_fold(rep, ir->ins[x].rep, exact_rep)) {
-                *out_ref = x;
-                return 1;
-            }
-            return 0;
-        case _PyJIT_OP_arith_Sub:
-        case _PyJIT_OP_arith_Shl:
-        case _PyJIT_OP_arith_Shr:
-            if (c1 && cv == 0 && rep_matches_fold(rep, ir->ins[x].rep, exact_rep)) {
-                *out_ref = x;
-                return 1;
-            }
-            return 0;
-        case _PyJIT_OP_arith_Mul:
-            if (cv == 1 && rep_matches_fold(rep, ir->ins[x].rep, exact_rep)) {
-                *out_ref = x;
-                return 1;
-            }
-            if (cv == 0 && _PyJitRep_IsInt(rrep)) {
-                *out_const_rep = rrep;
-                *out_const_val = 0;
-                return 2;
-            }
-            return 0;
-        case _PyJIT_OP_arith_And:
-            if (cv == 0 && _PyJitRep_IsInt(rrep)) {
-                *out_const_rep = rrep;
-                *out_const_val = 0;
-                return 2;
-            }
-            return 0;
-    }
-    return 0;
 }
 
 /* Algebraic and identity folds for pure binary ops with one constant operand:
@@ -353,7 +167,8 @@ fold_algebraic(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     return _PyTRACE_RULE_NEXT;
 }
 
-/* fold: a pure op on constants is the constant, plus algebraic identities */
+/* fold: a pure op on constants is the constant, plus algebraic identities
+ * and pure-IR pattern rewrites */
 _PyJitRef
 _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
@@ -363,7 +178,11 @@ _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         em->stats.folds++;
         return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
     }
-    return fold_algebraic(em, proto, args);
+    _PyJitRef alg = fold_algebraic(em, proto, args);
+    if (alg != _PyTRACE_RULE_NEXT) {
+        return alg;
+    }
+    return trace_apply_pattern(em, _PyJitSimplify_Pattern(em->ir, proto, args));
 }
 
 /* Mandatory: a pure op the backend cannot lower is evaluated */
@@ -373,48 +192,13 @@ _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     if (_PyJit_Ops[proto->op].lowering != _PyJIT_LOWER_NONE) {
         return _PyTRACE_RULE_NEXT;
     }
-    return _PyTraceRule_FoldConst(em, proto, args);
-}
-
-/* Whether a test row of two operands declares the same facts of each */
-static int
-same_tests_of_both(const _PyJitOpInfo *info)
-{
-    uint32_t of[2] = {0, 0};
-    for (int i = 0; i < info->ntests; i++) {
-        if (info->tests[i].arg > 1 || info->tests[i].type != NULL) {
-            return 0;
-        }
-        of[info->tests[i].arg] |= 1u << info->tests[i].fact;
+    int64_t index, value;
+    if (_PyJit_Ops[proto->op].ncases == 1 &&
+        fold_const(em->ir, proto->op, args, proto->nargs, &index, &value)) {
+        em->stats.folds++;
+        return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
     }
-    return of[0] == of[1];
-}
-
-/* A test row's sufficient(...) sets on its operands' facts: 1 when one set
- * holds; 0 when every set has a fact that fails; else -1 */
-static int
-sufficient_holds(const _PyTraceEmitter *em, const _PyJitOpInfo *info,
-                 const _PyJitRef *args, uint32_t at)
-{
-    int none = info->nsufficient > 0;
-    for (int i = 0; i < info->nsufficient;) {
-        int set = info->sufficient[i].set, holds = 1, fails = 0;
-        for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
-            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
-                    int v = _PyJitFacts_Decide(&em->facts, b, NULL,
-                                                 args[info->sufficient[i].arg], at);
-                    holds &= v == 1;
-                    fails |= v == 0;
-                }
-            }
-        }
-        if (holds) {
-            return 1;
-        }
-        none &= fails;
-    }
-    return none ? 0 : -1;
+    return fold_algebraic(em, proto, args);
 }
 
 /* mandatory: obj.PairIdle is false in a trace, which builds the enumerate's
@@ -427,50 +211,42 @@ _PyTraceRule_NoPairRecycling(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     return _PyTraceEmit_Const(em, _PyJIT_REP_BOOL, 0);
 }
 
+typedef struct {
+    const _PyJitFacts *facts;
+    uint32_t at;
+} TraceFactQueryCtx;
+
+static int
+trace_fact_query(const void *ctx, uint8_t fact, const void *type,
+                 _PyJitRef ref, int *out_from_in)
+{
+    (void)out_from_in;
+    const TraceFactQueryCtx *q = (const TraceFactQueryCtx *)ctx;
+    return _PyJitFacts_Decide(q->facts, fact, type, ref, q->at);
+}
+
 /* fold: a test row whose operands' facts decide it is the Bool it gives */
 _PyJitRef
 _PyTraceRule_FoldTest(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[proto->op];
-    uint32_t at = em->ir->nins;
-    int all = 1;
-    int known[2] = {1, 1};
-    for (int i = 0; i < info->ntests; i++) {
-        if (info->tests[i].arg >= proto->nargs) {
-            return _PyTRACE_RULE_NEXT;
-        }
-        int v = _PyJitFacts_Decide(&em->facts, info->tests[i].fact, info->tests[i].type,
-                                     args[info->tests[i].arg], at);
-        if (v == 0) {
-            em->stats.folds++;
-            return _PyTraceEmit_Const(em, _PyJIT_REP_BOOL, 0);
-        }
-        all &= v == 1;
-        if (info->tests[i].arg < 2) {
-            known[info->tests[i].arg] &= v == 1;
-        }
+    TraceFactQueryCtx qctx = {&em->facts, em->ir->nins};
+    int known_arg = -1;
+    int res = _PyJitFold_TestByFacts(info, args, proto->nargs,
+                                     trace_fact_query, &qctx, NULL, &known_arg);
+    if (res == 0 || res == 1) {
+        em->stats.folds++;
+        return _PyTraceEmit_Const(em, _PyJIT_REP_BOOL, res);
     }
-    if (!all && info->tests_decide && proto->nargs == 2 && args[0] != args[1] &&
-        known[0] != known[1] && same_tests_of_both(info)) {
+    if (known_arg >= 0) {
         /* val.BothInlineInt %w, %x where %w is known an inline int is the
          * test of %x alone: the operand whose facts hold takes the other's
          * place, so a box read only for the test (a home's unboxed value,
          * jit.md 4.6) is dead */
-        int i = known[0] ? 0 : 1;
-        args[i] = args[1 - i];
+        args[known_arg] = args[1 - known_arg];
         return _PyTRACE_RULE_RETRY;
     }
-    int sufficient = sufficient_holds(em, info, args, at);
-    if (sufficient == 1 || (sufficient == 0 && info->sufficient_decides)) {
-        /* One set holds, or the sets decide the row and every one fails */
-        em->stats.folds++;
-        return _PyTraceEmit_Const(em, _PyJIT_REP_BOOL, sufficient);
-    }
-    if (!all || !info->tests_decide) {
-        return _PyTRACE_RULE_NEXT;
-    }
-    em->stats.folds++;
-    return _PyTraceEmit_Const(em, _PyJIT_REP_BOOL, 1);
+    return _PyTRACE_RULE_NEXT;
 }
 
 static int

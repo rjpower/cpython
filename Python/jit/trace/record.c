@@ -31,7 +31,7 @@
 #include "jit_trace.h"
 #include "internal.h"
 #include "jit_ir.h"       // _PyJitIR
-#include "jit_pass.h"     // _PyTraceFold_CallRow()
+#include "jit_simplify.h"  // _PyJitFold_CallRow()
 #include "jit_zone.h"     // _PyJitZone
 #include "pycore_tstate.h"        // _PyThreadStateImpl
 #include "pycore_value.h"         // PyValue
@@ -346,7 +346,7 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
             const _PyTraceFactInfo *info = &_PyTrace_Facts[b];
             _PyTraceRet ret;
-            if (info->versioned && _PyTraceFold_CallRow(info->decider, &bits, &ret) == 0 &&
+            if (info->versioned && _PyJitFold_CallRow(info->decider, &bits, &ret) == 0 &&
                 (ret.payload & 1)) {
                 f->versioned |= UINT32_C(1) << b;
             }

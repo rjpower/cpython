@@ -1,5 +1,5 @@
 /* Method-JIT refcount / borrow / own.Dup / own.Close optimization passes
- * (Python/jit/passes/method/rc.c):
+ * (Python/jit/method/passes/rc.c):
  *   - Stage 1: borrowed-RC elision & intra/cross-block own.Dup/own.Close
  *     cancellation
  *   - Stage 2: frame-slot liveness, dominator-scoped virtual temps, and
@@ -8,7 +8,7 @@
 #include "Python.h"
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
-#include "jit_pass.h"        // _PyJitFacts, _PyJitFold_EvalPureOp()
+#include "jit_facts.h"              // _PyTRACE_FACT_*
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "jit_ir.h"
@@ -907,8 +907,9 @@ mj_elide_cross_block_retires(MJMethod *m, uint32_t bi, int nfixed,
  * own.Close, cancels intra-block and cross-block borrowed own.Dup/own.Close
  * pairs, and defers own.Dup on uncounted-guarded temps to cold guard fixups. */
 int
-_PyMethodOpt_ElideRc(MJMethod *m)
+_PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
 {
+    (void)ctx;
     uint32_t orig_nb = m->nblocks;
     if (orig_nb == 0 || m->code == NULL) {
         return 0;
@@ -2143,12 +2144,12 @@ mj_alloc_reach(MJMethod *m)
 }
 
 int
-_PyMethodOpt_Stage2TempsAndMoves(MJMethod *m, MJDomTree *shared_dt,
-                              int *out_reg_changed, int *out_move_changed)
+_PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
 {
     if (m->code == NULL || m->nblocks < 2) {
         return 0;
     }
+    MJDomTree *shared_dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
     uint8_t *reach = (shared_dt != NULL) ? shared_dt->reach : mj_alloc_reach(m);
     if (reach == NULL) {
         return 0;
@@ -2158,24 +2159,27 @@ _PyMethodOpt_Stage2TempsAndMoves(MJMethod *m, MJDomTree *shared_dt,
     if (!mj_has_any_hot_dup(m, reach, nfixed, &has_temp_dup)) {
         return 0;
     }
+    int reg_changed = 0;
+    int move_changed = 0;
     if (has_temp_dup) {
-        int reg_changed = mj_elide_dom_region_temps(m, nfixed, shared_dt);
+        reg_changed = mj_elide_dom_region_temps(m, nfixed, shared_dt);
         if (reg_changed < 0) {
             return -1;
         }
-        *out_reg_changed = reg_changed;
+        if (shared_dt != NULL && shared_dt->idom[shared_dt->root] >= 0) {
+            ctx->valid_an |= MJ_AN_DOM_IDOM;
+        }
         if (reg_changed) {
             reach = mj_alloc_reach(m);
         }
     }
     if (reach != NULL && mj_has_any_hot_dup(m, reach, nfixed, NULL)) {
-        int move_changed = mj_elide_dead_local_moves(m, reach, nfixed);
+        move_changed = mj_elide_dead_local_moves(m, reach, nfixed);
         if (move_changed < 0) {
             return -1;
         }
-        *out_move_changed = move_changed;
     }
-    return 0;
+    return (reg_changed || move_changed) ? 1 : 0;
 }
 
 

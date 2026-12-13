@@ -1,11 +1,11 @@
 /* CFG dominator tree, natural loop detection, cold-rejoin analysis,
  * block guard compaction, and local DCE for the method JIT
- * (Python/jit/passes/method/dom.c). */
+ * (Python/jit/method/passes/dom.c). */
 
 #include "Python.h"
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
-#include "jit_pass.h"        // _PyJitFacts, _PyJitFold_EvalPureOp()
+#include "jit_facts.h"              // _PyTRACE_FACT_*
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "jit_ir.h"
@@ -971,13 +971,6 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         }
     }
     return 0;
-}
-
-int
-_PyMethodJit_DomBuild(MJMethod *m, MJDomTree *dt, int need_idom)
-{
-    int flags = MJ_DOM_F_LOOPS | (need_idom ? MJ_DOM_F_IDOM : 0);
-    return _PyMethodOpt_DomBuild(m, dt, flags);
 }
 
 int

@@ -10,6 +10,8 @@ extern "C" {
 
 #include "jit_facts.h"              // _PyJitFacts (FACTS)
 #include "jit_ir.h"
+#include "jit_pipeline.h"           // _PyJitPassMeta
+#include "jit_simplify.h"           // _PyJitFold_*
 
 /* The trace compiler's pass framework (InternalDocs/trace_passes.md,
    pyjit/design/jit.md 6.8).
@@ -17,11 +19,12 @@ extern "C" {
    A trace is a line with at most one loop, so every earlier instruction
    dominates every later one.  Passes are of two forms in one registry:
    rules, which the emitter runs on each instruction as a builder emits it
-   (Python/trace_fold.c, Python/trace_mem.c), and whole-trace passes, which
-   the driver runs in the registry's order on the finished trace
-   (Python/trace_pass.c).  A whole-trace pass reads the trace, asks the
-   analyses below rather than scanning, and edits through the rewriter,
-   whose edits the driver commits in one compaction after the pass.
+   (Python/jit/trace/passes/fold.c, Python/jit/trace/passes/mem.c), and
+   whole-trace passes, which the driver runs in the registry's order on the
+   finished trace (Python/jit/trace/passes/pass.c).  A whole-trace pass reads
+   the trace, asks the analyses below rather than scanning, and edits through
+   the rewriter, whose edits the driver commits in one compaction after the
+   pass.
 
    Every pass is linear or n log n in the trace's length and its recovery
    payload, by construction: a pass reaches instructions only through
@@ -32,7 +35,7 @@ extern "C" {
 
 /* ---- Analyses --------------------------------------------------------- */
 
-/* The analyses a pass asks for (_PyTracePassInfo.requires, .preserves) */
+/* The analyses a pass asks for (_PyTracePassInfo.meta.requires, .preserves) */
 enum {
     _PyTRACE_AN_ROOTS = 1 << 0,
     _PyTRACE_AN_FACTS = 1 << 1,      // FACTS, in the KINDS slot
@@ -80,7 +83,7 @@ _PyTraceRoots_Source(const _PyTraceRoots *r, _PyJitRef v)
     return v < r->n ? r->source[v] : v;
 }
 
-/* FACTS (the KINDS slot): _PyJitFacts, Include/internal/pycore_jit_facts.h */
+/* FACTS (the KINDS slot): _PyJitFacts, Python/jit/ir/api/jit_facts.h */
 
 /* USES: each value's uses, in trace order: the instruction, the use's role
  * (_PyTraceUseRole) and whether it takes the owner.  Built in two walks
@@ -178,7 +181,7 @@ typedef struct _PyTracePass {
     uint32_t loop;              // trace.Loop, or UINT32_MAX
     unsigned mask;              // the optional passes that run
     _PyTraceOptStats *stats;
-    /* The rewriter (Python/trace_rewrite.c) */
+    /* The rewriter (Python/jit/trace/passes/rewrite.c) */
     _PyJitRef *subst;         // what each value became (Replace), else itself
     uint8_t *erased;
     uint16_t *snap_of;          // each instruction's snapshot after ShareSnap
@@ -280,36 +283,21 @@ enum {
     _PyTRACE_PASS_ALL = (1 << 12) - 1,
 };
 
-typedef enum {
-    _PyTRACE_FORM_RULES,    // rules the emitter runs as a builder emits
-    _PyTRACE_FORM_TRACE,    // a whole-trace pass the driver runs
-} _PyTracePassForm;
-
-typedef enum {
-    _PyTRACE_COST_LINEAR,
-    _PyTRACE_COST_NLOGN,
-} _PyTracePassCost;
-
-/* A pass in the registry (Python/trace_pass.c) */
+/* A pass in the registry (Python/jit/trace/passes/pass.c) */
 typedef struct {
-    const char *name;
-    unsigned bit;           // its mask bit; 0: mandatory
-    uint8_t form;           // _PyTracePassForm
-    uint8_t cost;           // _PyTracePassCost, which the scaling test enforces
-    unsigned requires;      // the analyses it asks for
-    unsigned preserves;     // those its edits leave valid
+    _PyJitPassMeta meta;
     int (*run)(_PyTracePass *p);    // the whole-trace form; -1 with p->why set
-    const char *counters;   // its fields of _PyTraceOptStats
+    const char *counters;           // its fields of _PyTraceOptStats
 } _PyTracePassInfo;
 
 PyAPI_DATA(const _PyTracePassInfo) _PyTrace_Passes[];
 PyAPI_DATA(const int) _PyTrace_NPasses;
 /* The whole-trace passes' run functions, one file each */
-extern int _PyTracePass_Refcount(_PyTracePass *p);     // Python/trace_rc.c
-extern int _PyTracePass_Dce(_PyTracePass *p);          // Python/trace_dce.c
-extern int _PyTracePass_Nan(_PyTracePass *p);          // Python/trace_nan.c
-extern int _PyTracePass_Share(_PyTracePass *p);        // Python/trace_share.c
-extern int _PyTracePass_Sink(_PyTracePass *p);         // Python/trace_sink.c
+extern int _PyTracePass_Refcount(_PyTracePass *p);     // trace/passes/rc.c
+extern int _PyTracePass_Dce(_PyTracePass *p);          // trace/passes/dce.c
+extern int _PyTracePass_Nan(_PyTracePass *p);          // trace/passes/nan.c
+extern int _PyTracePass_Share(_PyTracePass *p);        // trace/passes/share.c
+extern int _PyTracePass_Sink(_PyTracePass *p);         // trace/passes/sink.c
 
 /* A virtual object (Python/trace_sink.c): an allocation, here an op whose
  * table entry is fresh, that no instruction sees but its own field stores
@@ -512,26 +500,7 @@ _PyTraceEmit_Facts(const _PyTraceEmitter *em)
     return &em->facts;
 }
 
-/* The builtin arithmetic on constants, as the backend computes it: 1 with
- * *out, or 0 for another op */
-PyAPI_FUNC(int) _PyTraceFold_Builtin(int op, int64_t a, int64_t b, int64_t *out);
-/* A row's evaluation adapter on args: 0 with *ret, or -1 if it has no copy */
-PyAPI_FUNC(int) _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret);
-/* Evaluate a pure single-case op with no required facts on constant operands:
- * returns 1 and writes *out, or 0 if not foldable. */
-PyAPI_FUNC(int) _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args,
-                                      int nargs, int64_t *out);
-/* Algebraic and identity folds for pure binary ops: returns 0 (no fold),
- * 1 (folded to existing *out_ref), or 2 (folded to constant *out_const_val
- * of rep *out_const_rep). */
-PyAPI_FUNC(int) _PyJitFold_Algebraic(const _PyJitIR *ir, uint16_t op, uint8_t rep,
-                                     const _PyJitRef *args, int nargs, int exact_rep,
-                                     _PyJitRef *out_ref, uint8_t *out_const_rep,
-                                     int64_t *out_const_val);
-/* Whether op is a signed integer/pointer comparison eligible for EBB CSE. */
-PyAPI_FUNC(int) _PyJitFold_IsCompareOp(uint16_t op);
-
-/* trace_mem.c: the load rules, and what the emitter notes of each
+/* trace/passes/mem.c: the load rules, and what the emitter notes of each
  * instruction it appends */
 extern _PyJitRef _PyTraceRule_InitField(_PyTraceEmitter *em, _PyJitIns *proto,
                                           _PyJitRef *args);

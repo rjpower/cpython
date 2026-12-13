@@ -1450,6 +1450,237 @@ class TestMethodJitOptSoundness(unittest.TestCase):
                 out, _ = run_code(code, jit=jit, trace=trace)
                 self.assertEqual(out, "OK")
 
+    def test_cross_call_epoch_guard_and_soundness(self):
+        # 1. Verify Tier 2 OPT IR eliminates post-call val.IsObject and
+        #    Type.version guards on read-only `self` across both Python
+        #    fast_calls and C calls using a single Frame.flags + type_epoch
+        #    check, while keeping InlineValues.shape guarded.
+        ir_code = """
+            def big_helper(x):
+                s = 0
+                for i in range(x):
+                    s += i
+                return s + 1
+
+            class C:
+                def __init__(self, a, b, c):
+                    self.a = a
+                    self.b = b
+                    self.c = c
+
+                def m_pycall(self):
+                    x = self.a
+                    y = big_helper(x)
+                    return y + self.b + self.c
+
+                def m_ccall(self, s):
+                    x = self.a
+                    y = repr(s)
+                    return x + len(y) + self.b + self.c
+
+            o = C(3, 2, 3)
+            for _ in range(100):
+                assert o.m_pycall() == 9
+                assert o.m_ccall("abc") == 13
+            print("OK")
+        """
+        for fname in ("m_pycall", "m_ccall"):
+            res = script_helper.assert_python_ok(
+                "-c", textwrap.dedent(ir_code),
+                PYTHON_JIT="on",
+                PYTHON_TRACE="off",
+                PYTHON_JIT_TIER1_WARMUP="10",
+                PYTHON_JIT_TIER2_PROMOTE="20",
+                PYTHON_METHOD_DUMP="ir",
+                PYTHON_METHOD_FILTER=fname,
+                __isolated=False,
+            )
+            self.assertEqual(res.out.decode().strip(), "OK")
+            err = res.err.decode()
+            parts = err.split("[method-jit]")
+            self.assertGreaterEqual(len(parts), 3, err)
+            opt_dump = parts[-1]
+            self.assertIn("tier=2", opt_dump)
+            # Post-call hot block B4 should contain the epoch check
+            # (Frame.flags + Thread.interp) and NO val.IsObject / Type.version.
+            b4_idx = opt_dump.find("  B4 [hot]")
+            self.assertNotEqual(b4_idx, -1, opt_dump)
+            b4_end = opt_dump.find("\n  B", b4_idx + 1)
+            b4 = opt_dump[b4_idx:] if b4_end == -1 else opt_dump[b4_idx:b4_end]
+            self.assertIn("Frame.flags", b4, b4)
+            self.assertIn("Thread.interp", b4, b4)
+            self.assertNotIn("val.IsObject", b4, b4)
+            self.assertNotIn("Type.version", b4, b4)
+            self.assertIn("InlineValues.shape", b4, b4)
+
+        # 2. Soundness torture tests across every invalidation edge.
+        sound_code = """
+            import sys
+
+            def helper_noop(x):
+                s = 0
+                for i in range(x):
+                    s += i
+                return s + 1
+
+            # 2a. Class descriptor / attribute mutation during call (type_epoch)
+            class BoxA:
+                def __init__(self, a, b, c):
+                    self.a = a
+                    self.b = b
+                    self.c = c
+
+                def run_py(self, fn):
+                    x = self.a
+                    y = fn(x)
+                    return y + self.b + self.c
+
+                def run_c(self, obj):
+                    x = self.a
+                    r = repr(obj)
+                    return x + len(r) + self.b + self.c
+
+                def run_loop(self, fn, n):
+                    total = 0
+                    for i in range(n):
+                        x = self.a
+                        y = fn(i, self)
+                        total += x + y + self.b + self.c
+                    return total
+
+            ba = BoxA(1, 20, 300)
+            for _ in range(120):
+                assert ba.run_py(helper_noop) == 321
+                assert ba.run_c("ab") == 325
+
+            def mutate_class(x):
+                BoxA.b = property(lambda self: 2000)
+                return x + 1
+
+            assert ba.run_py(mutate_class) == 2302
+            del BoxA.b
+            assert ba.run_py(helper_noop) == 321
+
+            class ReprMutatesClass:
+                def __repr__(self):
+                    BoxA.c = property(lambda self: 9000)
+                    return "xx"
+
+            assert ba.run_c(ReprMutatesClass()) == 9023
+            del BoxA.c
+            assert ba.run_c("ab") == 325
+
+            # 2b. self.__class__ reassignment during call (type_epoch)
+            class BoxB:
+                @property
+                def b(self):
+                    return 7000
+                @property
+                def c(self):
+                    return 80000
+
+            b2 = BoxA(2, 20, 300)
+            for _ in range(120):
+                assert b2.run_py(helper_noop) == 322
+
+            def swap_class(x):
+                b2.__class__ = BoxB
+                return x
+
+            assert b2.run_py(swap_class) == 87002
+            b2.__class__ = BoxA
+            assert b2.run_py(helper_noop) == 322
+
+            # 2c. Caller's `self` mutated via sys._getframe(1).f_locals
+            #     (_PyFRAME_F_DISTURBED -> cold pinned reload + epoch guard!)
+            b_orig = BoxA(1, 20, 300)
+            b_same_cls = BoxA(1, 50, 600)
+            b_other_cls = BoxB()
+
+            for _ in range(120):
+                assert b_orig.run_py(helper_noop) == 321
+
+            def disturb_same_class(x):
+                f = sys._getframe(1)
+                f.f_locals["self"] = b_same_cls
+                return x
+
+            # Same class, different instance values: tests pinned-local reload!
+            assert b_orig.run_py(disturb_same_class) == 651
+
+            def disturb_other_class(x):
+                f = sys._getframe(1)
+                f.f_locals["self"] = b_other_cls
+                return x
+
+            assert b_orig.run_py(disturb_other_class) == 87001
+
+            class ReprDisturbsSelf:
+                def __repr__(self):
+                    f = sys._getframe(1)
+                    f.f_locals["self"] = b_same_cls
+                    return "ok"
+
+            assert b_orig.run_c(ReprDisturbsSelf()) == 653
+
+            # 2d. Shape mutation (new attr / dict materialization) during call
+            b_shape = BoxA(1, 20, 300)
+            for _ in range(120):
+                assert b_shape.run_py(helper_noop) == 321
+
+            def mutate_shape(x):
+                b_shape.z = 999
+                del b_shape.b
+                b_shape.b = 44
+                d = b_shape.__dict__
+                d["c"] = 555
+                return x
+
+            assert b_shape.run_py(mutate_shape) == 600
+
+            # 2e. Loop with calls + mid-loop mutations (class, __class__, f_locals, shape)
+            class BoxL:
+                def __init__(self, a, b, c):
+                    self.a = a
+                    self.b = b
+                    self.c = c
+                def loop_m(self, fn, n):
+                    tot = 0
+                    for i in range(n):
+                        x = self.a
+                        y = fn(i, self)
+                        tot += x + y + self.b + self.c
+                    return tot
+
+            bl = BoxL(1, 2, 3)
+            bl_alt = BoxL(10, 20, 30)
+
+            def loop_cb(i, obj):
+                if i == 80:
+                    obj.extra = i
+                    obj.b = 5
+                elif i == 100:
+                    sys._getframe(1).f_locals["self"] = bl_alt
+                return i
+
+            expected = 0
+            cur_a, cur_b, cur_c = 1, 2, 3
+            for i in range(120):
+                x = cur_a
+                if i == 80:
+                    cur_b = 5
+                elif i == 100:
+                    cur_a, cur_b, cur_c = 10, 20, 30
+                expected += x + i + cur_b + cur_c
+            assert bl.loop_m(loop_cb, 120) == expected
+
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(sound_code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

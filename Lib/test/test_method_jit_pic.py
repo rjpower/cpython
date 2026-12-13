@@ -1803,6 +1803,128 @@ class TestMethodJitRegallocV2(unittest.TestCase):
         mut.__code__ = target_1.__code__
         self.assertEqual(list(map(mut, [3, 4])), [6, 8])
 
+    def test_mega_attr_pic_and_l1_nondata_and_gen_inline(self):
+        # 1. Megamorphic GetAttr mixing __getattr__-hooked types with plain types
+        class WithGetattrA:
+            def __init__(self, x):
+                self.x = x
+            def __getattr__(self, name):
+                return f"A:{name}"
+
+        class WithGetattrB:
+            def __init__(self, x):
+                self.x = x
+            def __getattr__(self, name):
+                return f"B:{name}"
+
+        class Plain1:
+            def __init__(self, x):
+                self.x = x
+
+        class Plain2:
+            def __init__(self, x):
+                self.x = x
+
+        class Plain3:
+            def __init__(self, x):
+                self.x = x
+
+        class Plain4:
+            def __init__(self, x):
+                self.x = x
+
+        def read_x(obj):
+            return obj.x
+
+        def read_y(obj):
+            return obj.y
+
+        objs = [
+            WithGetattrA(1), WithGetattrB(2),
+            Plain1(3), Plain2(4), Plain3(5), Plain4(6),
+        ]
+        # Make read_x megamorphic (> FB_POLY_SIZE) while hot on __getattr__ types.
+        for _ in range(250):
+            self.assertEqual([read_x(o) for o in objs], [1, 2, 3, 4, 5, 6])
+        # Verify __getattr__ still fires when attribute is deleted on instance.
+        del objs[0].x
+        self.assertEqual(read_x(objs[0]), "A:x")
+        objs[0].x = 11
+        self.assertEqual(read_x(objs[0]), 11)
+
+        # 2. General-basicsize inline slots (0x20..0x3F) in megamorphic GetAttr & SetAttr
+        class SlottedBase:
+            __slots__ = ("s0", "s1")
+            def __init__(self):
+                self.s0 = 100
+                self.s1 = 200
+
+        sub_classes = []
+        for idx in range(6):
+            ns = {}
+            cls = type(f"GenSub{idx}", (SlottedBase,), ns)
+            sub_classes.append(cls)
+
+        gen_objs = []
+        for idx, cls in enumerate(sub_classes):
+            o = cls()
+            o.val = idx * 10
+            gen_objs.append(o)
+
+        def get_val(o):
+            return o.val
+
+        def set_val(o, v):
+            o.val = v
+
+        for _ in range(250):
+            for idx, o in enumerate(gen_objs):
+                set_val(o, idx * 10 + 1)
+                self.assertEqual(get_val(o), idx * 10 + 1)
+
+        # Materialize __dict__ on one general-basicsize instance and verify SetAttr/GetAttr
+        gen_objs[2].__dict__["extra"] = 99
+        set_val(gen_objs[2], 777)
+        self.assertEqual(get_val(gen_objs[2]), 777)
+
+        # 3. Non-data descriptor shadowing (0x40..0x7F) in megamorphic GetAttr & GetMethod
+        meth_classes = []
+        for idx in range(6):
+            def make_fn(k):
+                def fn(self):
+                    return k * 100
+                return fn
+            cls = type(f"MethCls{idx}", (), {"tag": idx, "fn": make_fn(idx)})
+            meth_classes.append(cls)
+
+        unshadowed = [cls() for cls in meth_classes]
+        shadowed = []
+        for idx, cls in enumerate(meth_classes):
+            o = cls()
+            o.fn = (lambda k=idx: k * 100 + 7)
+            shadowed.append(o)
+
+        def get_fn(o):
+            return o.fn
+
+        def call_fn(o):
+            return o.fn()
+
+        for _ in range(250):
+            for idx in range(6):
+                self.assertEqual(get_fn(unshadowed[idx])(), idx * 100)
+                self.assertEqual(get_fn(shadowed[idx])(), idx * 100 + 7)
+                self.assertEqual(call_fn(unshadowed[idx]), idx * 100)
+                self.assertEqual(call_fn(shadowed[idx]), idx * 100 + 7)
+
+        # Unshadow an instance and verify bound class method is restored immediately.
+        del shadowed[3].fn
+        self.assertEqual(call_fn(shadowed[3]), 300)
+        self.assertEqual(get_fn(shadowed[3])(), 300)
+        # Re-shadow with a non-callable value for GetAttr.
+        shadowed[3].fn = 4242
+        self.assertEqual(get_fn(shadowed[3]), 4242)
+
 
 if __name__ == "__main__":
     unittest.main()

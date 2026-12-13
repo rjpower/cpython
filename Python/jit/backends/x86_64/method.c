@@ -127,6 +127,55 @@ _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c, const _PyJitMethodEmit *m)
     }
 }
 
+/* Sentinel back_lbl tags in MJTrampolines.drain_stubs for shared cold stubs. */
+#define MJ_DRAIN_STUB_RET_BAIL      (-1)
+#define MJ_DRAIN_STUB_DELIVER       (-2)
+#define MJ_DRAIN_STUB_RELOAD_PINNED (-3)
+
+void
+_PyMethodTarget_ReloadPinnedLocalsIfDisturbed(_PyJitCodegen *c,
+                                              const _PyJitMethodEmit *m,
+                                              MJTrampolines *tramps,
+                                              int is_cold)
+{
+    if (m->npinned_locals == 0) {
+        return;
+    }
+    static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == 1,
+                  "disturbed check assumes 1-byte flags field");
+    x64_test_mem8_imm(&c->a, MJ_PIN_FRAME,
+                      (int32_t)offsetof(_PyInterpreterFrame, flags),
+                      _PyFRAME_F_DISTURBED);
+    if (is_cold || tramps == NULL) {
+        uint32_t skip_rl = x64_jcc_short_fwd(&c->a, CC_E);
+        _PyMethodTarget_ReloadPinnedLocals(c, m);
+        x64_patch_short_fwd(&c->a, skip_rl);
+        return;
+    }
+    if (tramps->ndrain_stubs == tramps->drain_stubs_cap) {
+        uint32_t want = tramps->drain_stubs_cap ? tramps->drain_stubs_cap * 2 : 8;
+        MJFastDrainStub *more = _PyJitZone_Grow(
+            c->a.zone, tramps->drain_stubs,
+            (size_t)tramps->drain_stubs_cap * sizeof(MJFastDrainStub),
+            (size_t)want * sizeof(MJFastDrainStub));
+        if (more == NULL) {
+            _PyJitAsm_Error(&c->a, "out of memory");
+            return;
+        }
+        tramps->drain_stubs = more;
+        tramps->drain_stubs_cap = want;
+    }
+    int stub_lbl = _PyJitAsm_Label(&c->a);
+    int back_lbl = _PyJitAsm_Label(&c->a);
+    tramps->drain_stubs[tramps->ndrain_stubs++] = (MJFastDrainStub){
+        .stub_lbl = stub_lbl,
+        .back_lbl = MJ_DRAIN_STUB_RELOAD_PINNED,
+        .resume_w = (uint32_t)back_lbl,
+    };
+    x64_jcc(&c->a, CC_NE, stub_lbl);
+    _PyJitAsm_Bind(&c->a, back_lbl);
+}
+
 void
 _PyMethodTarget_FlushPinnedLocals(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                   uint8_t mask)
@@ -591,10 +640,6 @@ mj_record_call_patch(_PyJitCodegen *c, MJTrampolines *tramps,
         .kind = (uint8_t)kind,
     };
 }
-
-/* Sentinel back_lbl tags in MJTrampolines.drain_stubs for shared cold stubs. */
-#define MJ_DRAIN_STUB_RET_BAIL   (-1)
-#define MJ_DRAIN_STUB_DELIVER    (-2)
 
 static void
 mj_fast_deliver_and_close(_PyInterpreterFrame *frame,
@@ -1772,8 +1817,11 @@ emit_fast_call_post_ret_raw(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                             int32_t target_bid, int32_t next_bid)
 {
     if (m->npinned_locals > 0) {
-        x64_cmp_mem64_imm8(&c->a, MJ_PIN_FRAME,
-                           (int32_t)offsetof(_PyInterpreterFrame, frame_obj), 0);
+        static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == 1,
+                      "disturbed check assumes 1-byte flags field");
+        x64_test_mem8_imm(&c->a, MJ_PIN_FRAME,
+                          (int32_t)offsetof(_PyInterpreterFrame, flags),
+                          _PyFRAME_F_DISTURBED);
         if (reload_lbl >= 0) {
             x64_jcc(&c->a, CC_NE, reload_lbl);
             _PyJitAsm_Bind(&c->a, reload_back_lbl);
@@ -2479,7 +2527,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SpendArgs,
                                        &SPEND_ARGS_SIG, args, NULL, &layout);
-            _PyMethodTarget_ReloadPinnedLocals(c, m);
+            _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, m, tramps, b->is_cold);
             if (b->succ[0] != next_bid) {
                 x64_jmp(&c->a, m->blocks[b->succ[0]].label);
             }
@@ -2495,7 +2543,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_AllocInit,
                                        &ALLOC_INIT_SIG, args, NULL, &layout);
-            _PyMethodTarget_ReloadPinnedLocals(c, m);
+            _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, m, tramps, b->is_cold);
             x64_test_rr(&c->a, RAX, RAX);
             x64_jcc(&c->a, CC_E, m->blocks[b->succ[1]].label);
             _PyMethodTarget_StoreTplSlot(c, b->u.alloc_init.result_slot, gpr_loc(RAX),
@@ -3114,6 +3162,10 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             }
             x64_jmp(&c->a, tramps->tramp_fast_drain);
             x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
+        }
+        else if (ds->back_lbl == MJ_DRAIN_STUB_RELOAD_PINNED) {
+            _PyMethodTarget_ReloadPinnedLocals(c, m);
+            x64_jmp(&c->a, (int)ds->resume_w);
         }
         else {
             mov_word_idx(&c->a, R10, ds->resume_w);

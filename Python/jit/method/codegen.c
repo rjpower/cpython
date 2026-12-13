@@ -523,7 +523,12 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
     }
     _PyJitCodegen_EmitHonestyLeave(c, info);
     if (m->npinned_locals > 0 && mj_call_may_write_slots(b->u.cases.call_op)) {
-        _PyMethodTarget_ReloadPinnedLocals(c, me);
+        if (mj_call_writes_slots_directly(b->u.cases.call_op)) {
+            _PyMethodTarget_ReloadPinnedLocals(c, me);
+        }
+        else {
+            _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, me, tramps, b->is_cold);
+        }
     }
 
     /* Drain pending finalizers ONCE right after the C call when results live
@@ -699,6 +704,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
 static void
 mj_after_lower_pinned(_PyJitCodegen *c, const MJMethod *m,
                       const _PyJitMethodEmit *me,
+                      MJTrampolines *tramps, int is_cold,
                       const _PyJitIR *ir, uint32_t k)
 {
     if (m->npinned_locals == 0) {
@@ -717,12 +723,19 @@ mj_after_lower_pinned(_PyJitCodegen *c, const MJMethod *m,
         return;
     }
     uint16_t op = ins->op;
-    if ((_PyJit_Ops[op].lowering == _PyJIT_LOWER_CALL &&
-         mj_call_may_write_slots(op)) ||
-        (_PyTrace_OpRefDebugCalls(op) &&
-         op == _PyJIT_OP_own_Close &&
-         (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0)) {
-        _PyMethodTarget_ReloadPinnedLocals(c, me);
+    if (_PyJit_Ops[op].lowering == _PyJIT_LOWER_CALL &&
+        mj_call_may_write_slots(op)) {
+        if (mj_call_writes_slots_directly(op)) {
+            _PyMethodTarget_ReloadPinnedLocals(c, me);
+        }
+        else {
+            _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, me, tramps, is_cold);
+        }
+    }
+    else if (_PyTrace_OpRefDebugCalls(op) &&
+             op == _PyJIT_OP_own_Close &&
+             (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
+        _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, me, tramps, is_cold);
     }
 }
 
@@ -864,7 +877,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             if (!_PyMethodTarget_LowerOp(c, me, b, (_PyJitRef)k, tramps,
                                          close_ip, &cur_dirty)) {
                 _PyJitCodegen_Lower(c, (_PyJitRef)k);
-                mj_after_lower_pinned(c, m, me, ir, k);
+                mj_after_lower_pinned(c, m, me, tramps, b->is_cold, ir, k);
             }
             uint8_t close_fl = (ir->ins[k].op == _PyJIT_OP_own_Close &&
                                 (ir->ins[k].imm & _PyJIT_CLOSE_NODRAIN) != 0)
@@ -1039,6 +1052,18 @@ mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
                         uint64_t *tpl_live_in, uint64_t *tpl_live_out)
 {
     _PyMethodJit_ComputeTplLiveness(m, reachable, tpl_live_in, tpl_live_out);
+    if (m->epoch_tpl_slot_plus1 != 0) {
+        uint16_t eslot = (uint16_t)(m->epoch_tpl_slot_plus1 - 1u);
+        if (eslot < 64u) {
+            uint64_t ebit = 1ULL << eslot;
+            for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+                if (reachable[bi]) {
+                    tpl_live_in[bi] |= ebit;
+                    tpl_live_out[bi] |= ebit;
+                }
+            }
+        }
+    }
 }
 
 /* Strip dead TplStore-only jump blocks (e.g. after mj_fold_const_tpl_jumps) so
@@ -1269,7 +1294,9 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0)
     uint32_t ret_w = m->blocks[bi].u.dispatch.ret_w;
     uint16_t dst_slot = m->blocks[bi].u.dispatch.dst_slot;
 
-    int32_t ret_bid = _PyMethodJit_TargetWordBlock(m, ret_w);
+    int32_t ret_bid = (m->blocks[bi].u.dispatch.ret1_bid >= 0)
+        ? m->blocks[bi].u.dispatch.ret1_bid
+        : _PyMethodJit_TargetWordBlock(m, ret_w);
     if (ret_bid < 0) {
         return -1;
     }
@@ -1363,7 +1390,9 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
     uint16_t u_s0 = m->blocks[bi].u.dispatch.unpack_slot0;
     uint16_t u_s1 = m->blocks[bi].u.dispatch.unpack_slot1;
 
-    int32_t ret_bid = _PyMethodJit_TargetWordBlock(m, ret_w);
+    int32_t ret_bid = (m->blocks[bi].u.dispatch.ret1_bid >= 0)
+        ? m->blocks[bi].u.dispatch.ret1_bid
+        : _PyMethodJit_TargetWordBlock(m, ret_w);
     if (ret_bid < 0) {
         return -1;
     }
@@ -2479,30 +2508,16 @@ mj_carry_dst_ok(const MJMethod *m, const _PyJitIR *ir, const BlockAlloc *ba,
     return 1;
 }
 
-/* Select up to MJ_MAX_PINNED_LOCALS hot read-only parameters to pin in
- * callee-saved GPRs across the entire compiled method. */
-static int
-mj_src_operand_preserved(const _PyIRFormat *fmt, int f)
-{
-    for (uint32_t e = 0; e < 3; e++) {
-        if (!(fmt->normal & (1u << e))) {
-            continue;
-        }
-        uint32_t st = (fmt->edges >> (2u * (_PyIR_HOMES * e + (uint32_t)f))) & 3u;
-        if (st != _PyIR_HOME_PRESERVE) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
+/* Compute bitmask of plain CO_FAST_LOCAL parameter slots [0..nparams) that are
+ * never written or evicted by this method's IR words (safe to pin as read-only
+ * in callee-saved GPRs across the entire compiled method). */
 static uint64_t
 mj_compute_readonly_params(const MJMethod *m, int nparams)
 {
     uint64_t ro = 0;
     PyCodeObject *co = m->code;
     for (int s = 0; s < nparams; s++) {
-        if (_PyLocals_GetKind(co->co_localspluskinds, s) == CO_FAST_LOCAL) {
+        if ((_PyLocals_GetKind(co->co_localspluskinds, s) & ~CO_FAST_ARG) == CO_FAST_LOCAL) {
             ro |= (1ULL << s);
         }
     }
@@ -2511,7 +2526,11 @@ mj_compute_readonly_params(const MJMethod *m, int nparams)
         _PyIRWord word = words[u];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
         int handler = m->winfo[u].handler;
+        int fam = _PyIR_HandlerFamily[handler];
         const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+        int src_writes_local = (fam == IR_FAMILY_SaveLocal ||
+                                fam == IR_FAMILY_AppendText ||
+                                fam == IR_FAMILY_CellMake);
         uint16_t fields[4] = {
             (uint16_t)IR_A(word), (uint16_t)IR_B(word),
             (uint16_t)IR_C(word), (uint16_t)IR_D(word),
@@ -2532,17 +2551,18 @@ mj_compute_readonly_params(const MJMethod *m, int nparams)
                     }
                 }
             }
-            else if (r >= _PyIR_ROLE_SRC && fields[f] < nparams &&
-                     !mj_src_operand_preserved(fmt, f)) {
+            else if (src_writes_local && r >= _PyIR_ROLE_SRC && fields[f] < nparams) {
                 ro &= ~(1ULL << fields[f]);
             }
         }
         if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+            int span_src_writes = (handler == ROP_SELECT_Move_transfer ||
+                                   fam == IR_FAMILY_Rotate);
             int nspans = _PyIR_SpanCountFields(fmt);
             for (int k = 0; k < nspans; k++) {
                 int first = 0, is_src = 1;
                 int cnt = _PyIR_SpanBounds(&words[u], handler, k, &first, &is_src);
-                if (is_src) {
+                if (is_src && !span_src_writes) {
                     continue;
                 }
                 for (int j = 0; j < cnt; j++) {
@@ -2686,7 +2706,7 @@ mj_select_pinned_locals(MJEmitCtx *ec)
     memset(&ps, 0, sizeof(ps));
     ps.nlocals = nlocals;
     for (int s = 0; s < nlocals; s++) {
-        if (_PyLocals_GetKind(co->co_localspluskinds, s) == CO_FAST_LOCAL) {
+        if ((_PyLocals_GetKind(co->co_localspluskinds, s) & ~CO_FAST_ARG) == CO_FAST_LOCAL) {
             ps.candidate |= (1ULL << s);
         }
     }
@@ -2719,15 +2739,14 @@ mj_select_pinned_locals(MJEmitCtx *ec)
             uint32_t loop_ops = ps.loop_loads[s] + ps.loop_stores[s];
             int loop_hot_clean = (loop_ops >= 2u && ps.loop_clobbers == 0);
             if (is_ro) {
-                uint32_t min_raw = (p == 2) ? 4u : 3u;
-                uint32_t min_blks = ps.loop_loads[s] >= 1u ? 1u : 2u;
-                uint32_t clob_cost = loop_hot_clean
-                    ? (ps.loop_clobbers * 2u + (ps.raw_clobbers / 2u) + 1u)
-                    : ((p == 2)
-                       ? (ps.hot_clobbers * 2u + 4u)
-                       : (ps.hot_clobbers + 1u));
-                if (!loop_hot_clean && ps.raw_loads[s] < min_raw &&
-                    (ps.loop_loads[s] < 2u || ps.raw_clobbers > 4u)) {
+                /* Post-call reloads are cold-only (_PyFRAME_F_DISTURBED test):
+                 * do not penalize read-only params by hot_clobbers so `self`
+                 * stays pinned in call-heavy OO methods. */
+                uint32_t min_raw = (p == 2) ? 4u : 2u;
+                uint32_t min_blks = (ps.loop_loads[s] >= 1u || ps.raw_clobbers >= 1u)
+                    ? 1u : 2u;
+                uint32_t clob_cost = (p == 2) ? 3u : 1u;
+                if (ps.raw_loads[s] < min_raw && ps.loop_loads[s] < 1u) {
                     continue;
                 }
                 if (ps.hot_blocks[s] < min_blks || ps.hot_loads[s] <= clob_cost) {

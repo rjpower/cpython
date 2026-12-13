@@ -1,0 +1,55 @@
+[port]
+name = "pandas"
+version = "2.2.2"
+phase = "2b"
+kind = "meson"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/88/d9/ecf715f34c73ccb1d8ceb82fc01cd1028a65a5f6dbc57bfa6ea155119058/pandas-2.2.2.tar.gz"
+sha256 = "9e79019aba43cb4fda9e4d983f8e88ca0373adbb697ae9c6c43093218de28b54"
+
+[build]
+depends = ["numpy"]
+cython_patch = true
+config_settings = ["compile-args=-j6"]
+patches = ["patches/0001-cython33-compat.patch", "patches/0002-pyjit-khash-tuple-hash.patch"]
+env = { NINJAFLAGS = "-j6", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_depends = ["pyarrow"]
+smoke_pypi_deps = ["python-dateutil", "pytz", "tzdata"]
+import_test = """
+import os, tempfile
+import numpy as np
+import pandas as pd
+
+df = pd.DataFrame({
+    "group": ["a", "b", "a", "b", "c", "a"] * 500,
+    "x": np.arange(3000, dtype=np.int64),
+    "y": np.linspace(0.0, 10.0, 3000),
+    "ts": pd.date_range("2026-01-01", periods=3000, freq="min"),
+})
+g = df.groupby("group", sort=True)["x"].agg(["count", "sum", "mean"])
+assert list(g.index) == ["a", "b", "c"]
+assert int(g.loc["a", "count"]) == 1500
+assert int(g.loc["b", "count"]) == 1000
+assert int(g.loc["c", "count"]) == 500
+
+# Merge + rolling + JSON
+meta = pd.DataFrame({"group": ["a", "b", "c"], "weight": [1.0, 2.0, 3.0]})
+merged = df.merge(meta, on="group", how="left")
+assert len(merged) == 3000
+assert abs(float(merged["weight"].mean()) - (1500*1 + 1000*2 + 500*3) / 3000) < 1e-9
+
+# Parquet round-trip with PyArrow
+with tempfile.TemporaryDirectory() as td:
+    p = os.path.join(td, "df.parquet")
+    df.to_parquet(p, engine="pyarrow")
+    rt = pd.read_parquet(p, engine="pyarrow")
+    assert rt.shape == df.shape and list(rt.columns) == list(df.columns)
+    assert int(rt["x"].sum()) == int(df["x"].sum())
+
+print("pandas OK:", pd.__version__, pd._libs.lib.__file__)
+"""

@@ -1,0 +1,35 @@
+[port]
+name = "wrapt"
+version = "1.17.3"
+phase = "2b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/95/8f/aeb76c5b46e273670962298c23e7ddde79916cb74db802131d49a85e4b7d/wrapt-1.17.3.tar.gz"
+sha256 = "f66eb08feaa410fe4eebd17f2a2c8e2e46d3476e9f8c783daa8e09e0faa666d0"
+
+[build]
+depends = []
+patches = []
+env = { WRAPT_INSTALL_EXTENSIONS = "true", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import wrapt
+import wrapt._wrappers as _w
+
+@wrapt.decorator
+def add_one(wrapped, instance, args, kwargs):
+    return wrapped(*args, **kwargs) + 1
+
+@add_one
+def mul(a, b):
+    return a * b
+
+assert mul(6, 7) == 43
+proxy = wrapt.ObjectProxy({"k": 10})
+assert proxy["k"] == 10 and isinstance(proxy, dict)
+print("wrapt OK:", wrapt.__version__, _w.__file__)
+"""

@@ -1,0 +1,44 @@
+[port]
+name = "aiohttp"
+version = "3.14.5"
+phase = "2b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/6c/4c/bdccd81e9ee225b69c60e7766c9a5b05364f118f4d383713b89a682d772d/aiohttp-3.14.5.tar.gz"
+sha256 = "5558a7f5a05af9ecf744af91e5baefc436f93c9333e656c27ec253f9a6bbe178"
+
+[build]
+depends = ["multidict", "propcache", "yarl", "frozenlist"]
+cython_patch = true
+cythonize_files = [
+  "aiohttp/_http_parser.pyx",
+  "aiohttp/_http_writer.pyx",
+  "aiohttp/_websocket/mask.pyx",
+  { src = "aiohttp/_websocket/reader_py.py", out = "aiohttp/_websocket/reader_c.c", args = ["--module-name", "aiohttp._websocket.reader_c", "-I", "aiohttp"] },
+]
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["attrs", "aiohappyeyeballs", "aiosignal", "idna"]
+import_test = """
+import aiohttp
+import aiohttp._http_parser as hp
+import aiohttp._http_writer as hw
+import aiohttp._websocket.mask as wm
+import aiohttp._websocket.reader_c as wr
+from multidict import CIMultiDict
+
+raw = hw._serialize_headers("GET /health HTTP/1.1", CIMultiDict([("Host", "example.com"), ("X-PyJIT", "1")]))
+assert b"GET /health HTTP/1.1\\r\\n" in raw and b"Host: example.com\\r\\n" in raw
+
+buf = bytearray(b"hello pyjit websocket")
+wm._websocket_mask_cython(b"\\x12\\x34\\x56\\x78", buf)
+assert bytes(buf) != b"hello pyjit websocket"
+wm._websocket_mask_cython(b"\\x12\\x34\\x56\\x78", buf)
+assert bytes(buf) == b"hello pyjit websocket"
+print("aiohttp native OK:", aiohttp.__version__, hp.__file__, hw.__file__, wm.__file__, wr.__file__)
+"""

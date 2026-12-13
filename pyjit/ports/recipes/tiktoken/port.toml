@@ -1,0 +1,44 @@
+[port]
+name = "tiktoken"
+version = "0.14.0"
+phase = "2b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/66/62/167a842aa0429d45f5e797354fd4343a96f6043d67d0513c675c7b8d36e6/tiktoken-0.14.0.tar.gz"
+sha256 = "231dec90efcdccf1b565a1416107736f1e09b1a08fe736ef9d6363e626d03874"
+
+[build]
+depends = ["regex"]
+pyo3_patch = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/tiktoken", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/tiktoken" }
+
+[verify]
+check_soabi = true
+import_test = """
+import tiktoken
+import tiktoken._tiktoken as _tt
+
+# Offline CoreBPE construction (exercises Rust BPE engine + regex without network fetch)
+ranks = {bytes([b]): b for b in range(256)}
+ranks[b"he"] = 256
+ranks[b"ll"] = 257
+ranks[b"hello"] = 258
+ranks[b" world"] = 259
+enc = tiktoken.Encoding(
+    name="pyjit_test_bpe",
+    pat_str=r"'s|'t|'re|'ve|'m|'ll|'d| ?[A-Za-z]+| ?[0-9]+| ?[^\\sA-Za-z0-9]+|\\s+",
+    mergeable_ranks=ranks,
+    special_tokens={"<|endoftext|>": 260},
+)
+text = "hello world! 12345"
+ids = enc.encode(text)
+assert 258 in ids and 259 in ids
+assert enc.decode(ids) == text
+batch = enc.encode_batch(["hello world", "pyjit fast bpe", "a b c"] * 100, num_threads=4)
+assert len(batch) == 300 and enc.decode(batch[0]) == "hello world"
+assert enc.encode("hello<|endoftext|>", allowed_special={"<|endoftext|>"})[-1] == 260
+print("tiktoken OK:", tiktoken.__version__, _tt.__file__, ids)
+"""

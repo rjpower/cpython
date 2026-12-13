@@ -1,0 +1,39 @@
+[port]
+name = "lxml"
+version = "6.1.3"
+phase = "2b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/23/ad/28ecd7cb894d172f3c9c80a075eeeb2017ac62e3632cee05a5f9493547eb/lxml-6.1.3.tar.gz"
+sha256 = "45222d94ddd511536f3b2f7d9deae3b2339b4ce0f075f1ca25703b07cad9dd21"
+
+[build]
+depends = []
+cython_patch = true
+patches = []
+env = { WITH_CYTHON = "true", PKG_CONFIG_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu/pkgconfig", CFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu -I/usr/include/libxml2", LDFLAGS = "-L/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu" }
+
+[verify]
+check_soabi = true
+import_test = """
+from lxml import etree, html
+
+doc = etree.fromstring(b'<root><item id="1">hello</item><item id="2">pyjit</item></root>')
+assert doc.xpath("//item[@id='2']/text()") == ["pyjit"]
+assert len(doc.findall(".//item")) == 2
+
+hdoc = html.fromstring("<html><body><div class='card'><a href='https://marin.community'>Marin</a></div></body></html>")
+assert hdoc.xpath("//a/@href") == ["https://marin.community"]
+assert hdoc.xpath("string(//div[@class='card']/a)") == "Marin"
+
+# XSLT transform
+xslt_root = etree.XML(b'''<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:template match="/"><out><xsl:value-of select="//item[@id='1']"/></out></xsl:template>
+</xsl:stylesheet>''')
+transform = etree.XSLT(xslt_root)
+res = transform(doc)
+assert etree.tostring(res) == b"<out>hello</out>"
+print("lxml OK:", etree.__version__, etree.__file__)
+"""

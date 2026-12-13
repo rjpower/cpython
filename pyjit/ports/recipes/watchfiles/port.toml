@@ -1,0 +1,43 @@
+[port]
+name = "watchfiles"
+version = "1.1.1"
+phase = "2b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/c2/c9/8869df9b2a2d6c59d79220a4db37679e74f807c559ffe5265e08b227a210/watchfiles-1.1.1.tar.gz"
+sha256 = "a173cb5c16c4f40ab19cecf48a534c409f7ea983ab8fed0741304a1c0a31b3f2"
+
+[build]
+depends = []
+pyo3_patch = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/watchfiles", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/watchfiles" }
+
+[verify]
+check_soabi = true
+import_test = """
+import glob, importlib.util, os, site, tempfile, threading, time
+
+so_files = []
+for sp in site.getsitepackages():
+    so_files.extend(glob.glob(os.path.join(sp, "watchfiles", "_rust_notify*.so")))
+assert len(so_files) == 1, so_files
+spec = importlib.util.spec_from_file_location("_rust_notify", so_files[0])
+rn = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rn)
+
+with tempfile.TemporaryDirectory() as td:
+    w = rn.RustNotify([td], False, False, 50, False, True)
+    def touch():
+        time.sleep(0.08)
+        with open(os.path.join(td, "hello.txt"), "w") as f:
+            f.write("pyjit")
+    t = threading.Thread(target=touch)
+    t.start()
+    changes = w.watch(50, 100, 2000, None)
+    t.join()
+    assert changes and any(p.endswith("hello.txt") for _, p in changes), changes
+print("watchfiles OK:", so_files[0], changes)
+"""

@@ -30,15 +30,17 @@ outputs live **outside git** under:
   wheels (verified by `nm -D -u` before caching/serving), while **stripping all
   upstream `cp3*`/`abi3` wheels, non-allowlisted platform wheels, and sdists**.
 - `patches/cython/` — Shared Cython 3.3.x patch (`#ifdef Py_VALUE_COMPAT`) for
-  removed borrowed container getters, opaque `PyCFunctionObject`, and 3.16
-  `PyCodeObject`.
+  removed borrowed container getters, opaque `PyCFunctionObject`, 3.16
+  `PyCodeObject`, and `METH_VALUE`-safe fast calls (disabling direct
+  `PyCFunction_GET_FUNCTION` / `ml_meth` bypasses so `METH_VALUE | METH_NOARGS`
+  and `METH_VALUE | METH_O` builtins go through vectorcall).
 - `patches/pyo3/` — Shared PyO3 / `pyo3-ffi` Cargo patch (0.24–0.29+) routing
   `PyList_GetItem`, `PyTuple_GetItem`, `PyDict_GetItemWithError`, and
   `PyDict_Next` to PyJIT's owning `*Ref` / `PyDict_NextEntryRef` APIs (with
   `_PyBorrow_Keep` for borrowed Rust views).
 - `recipes/<pkg>/port.toml` — Declarative per-package port recipes + `patches/`.
 
-## Inventory (31 Native Ports + 7 Prefetched Tier 0 Wheels + 7 Marin Local Wheels)
+## Inventory (46 Native Ports + 7 Prefetched Tier 0 Wheels + 7 Marin Local Wheels)
 
 ### Phase 1A / 1B — Core Data, Arrow, Crypto & Iris Native (15 native ports)
 
@@ -80,6 +82,32 @@ outputs live **outside git** under:
 | `yarl` | `1.25.1` | `setuptools` | Shared Cython patch (0 patches; upgraded from pure-Py fallback) |
 | `frozenlist` | `1.8.0` | `setuptools` | Shared Cython patch (0 patches; upgraded from pure-Py fallback) |
 | `brotli` | `1.2.1` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` (0 source patches) |
+
+### Wave 2B — NLP Tokenizers, Data/XML/Image/RPC & Native Upgrades (15 native ports)
+
+| Package | Version | Kind | Patch / Compat Mode |
+| --- | --- | --- | --- |
+| `tokenizers` | `0.22.2` | `maturin` | Shared PyO3 patch, `abi3` retagged (0 source patches) |
+| `tiktoken` | `0.14.0` | `setuptools` | `setuptools-rust` + shared PyO3 patch (0 source patches) |
+| `openai-harmony` | `0.0.8` | `maturin` | Shared PyO3 patch, `abi3` retagged (0 source patches) |
+| `py-rust-stemmers` | `0.1.8` | `maturin` | Shared PyO3 patch (0 source patches) |
+| `watchfiles` | `1.1.1` | `maturin` | Shared PyO3 patch (0 source patches) |
+| `obstore` | `0.11.1` | `maturin` | Shared PyO3 patch (0 source patches) |
+| `pillow` | `13.0.0` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` + `ports-devlibs` JPEG/PNG/FreeType (0 source patches) |
+| `lxml` | `6.1.3` | `setuptools` | Shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` + `ports-devlibs` libxslt (0 source patches) |
+| `grpcio` | `1.84.1` | `setuptools` | Shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` + bundled BoringSSL/abseil (0 source patches) |
+| `pandas` | `2.2.2` | `meson` | Shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` + 2 tiny patches (Cython 3.3 sig + 1 top-of-file prelude in `khash_python.h`) |
+| `fasttext-wheel` | `0.9.2` | `setuptools` | Shared patched `pybind11` + `-DPy_VALUE_BORROW_COMPAT` (0 source patches) |
+| `aiohttp` | `3.14.5` | `setuptools` | Shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` (0 patches; upgraded from pure-Py fallback) |
+| `pyyaml` | `6.0.3` | `setuptools` | Shared Cython patch + `ports-devlibs` `libyaml` (0 patches; upgraded from pure-Py fallback) |
+| `wrapt` | `1.17.3` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` (0 patches; upgraded from pure-Py fallback) |
+| `websockets` | `15.0.1` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` (0 patches; upgraded from pure-Py fallback) |
+
+> **Non-root C library headers (`ports-devlibs`):** `pillow`, `lxml`, and `pyyaml`
+> compile against Ubuntu `-dev` headers (`libjpeg-turbo8-dev`, `libpng-dev`,
+> `libxslt1-dev`, `libyaml-dev`, `libfreetype-dev`) unpacked non-root under
+> `.../build/ports-devlibs/root` with `.so` symlinks pointing to the host's
+> existing `/usr/lib/x86_64-linux-gnu/` runtime libraries.
 
 ### Tier 0 — Verified Zero-`Py*`-Symbol `py3-none-manylinux*` Wheels (`tier0.toml`)
 

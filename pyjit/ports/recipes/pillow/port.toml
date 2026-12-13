@@ -1,0 +1,46 @@
+[port]
+name = "pillow"
+version = "13.0.0"
+phase = "2b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz"
+sha256 = "cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510"
+
+[build]
+depends = []
+patches = []
+env = { MAX_CONCURRENCY = "8", PKG_CONFIG_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu/pkgconfig", CFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/freetype2", LDFLAGS = "-L/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu", C_INCLUDE_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/freetype2", LIBRARY_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu" }
+
+[verify]
+check_soabi = true
+import_test = """
+import io
+from PIL import Image, ImageFilter, ImageDraw, features
+import PIL._imaging as _im
+
+assert features.check("zlib") and features.check("jpg")
+
+# Create RGB image, draw, blur, resize, and round-trip PNG + JPEG
+img = Image.new("RGB", (128, 96), color=(30, 120, 210))
+draw = ImageDraw.Draw(img)
+draw.rectangle([16, 16, 112, 80], fill=(240, 80, 40))
+resized = img.filter(ImageFilter.GaussianBlur(radius=1.5)).resize((64, 48), Image.Resampling.LANCZOS)
+assert resized.size == (64, 48)
+
+buf_png = io.BytesIO()
+resized.save(buf_png, format="PNG")
+buf_png.seek(0)
+rt_png = Image.open(buf_png)
+assert rt_png.size == (64, 48) and rt_png.mode == "RGB"
+assert rt_png.getpixel((32, 24)) == resized.getpixel((32, 24))
+
+buf_jpg = io.BytesIO()
+resized.save(buf_jpg, format="JPEG", quality=90)
+buf_jpg.seek(0)
+rt_jpg = Image.open(buf_jpg)
+assert rt_jpg.size == (64, 48) and rt_jpg.mode == "RGB"
+print("pillow OK:", Image.__version__, _im.__file__, len(buf_png.getvalue()), len(buf_jpg.getvalue()))
+"""

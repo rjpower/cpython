@@ -1,0 +1,28 @@
+[port]
+name = "py-rust-stemmers"
+version = "0.1.8"
+phase = "2b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/6b/c1/9763f9fb1cd73f9c317a83feeed6e0d4af320c6bbddab47b4a94f3a47d0c/py_rust_stemmers-0.1.8.tar.gz"
+sha256 = "6b0f6f48bc54d607aed802de872fcd5a71bae969a6760976dc78ce55e8eaf3da"
+
+[build]
+depends = []
+pyo3_patch = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/py-rust-stemmers", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/py-rust-stemmers" }
+
+[verify]
+check_soabi = true
+import_test = """
+import py_rust_stemmers as prs
+from py_rust_stemmers import SnowballStemmer
+
+s = SnowballStemmer("english")
+assert s.stem_word("running") == "run"
+assert s.stem_words(["running", "flies", "easily"]) == ["run", "fli", "easili"]
+print("py-rust-stemmers OK:", prs.__file__)
+"""

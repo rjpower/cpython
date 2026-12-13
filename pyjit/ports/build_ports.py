@@ -98,7 +98,7 @@ def ensure_tj95_build_venv(
     prefix_tag = python_exe.resolve().parent.parent.name
     venv_dir = work_dir / f"build-venv-{prefix_tag}"
     venv_py = venv_dir / "bin" / "python"
-    marker = venv_dir / ".ready-v3"
+    marker = venv_dir / ".ready-v5"
     expected_marker = f"{python_exe.resolve()}\n"
     if venv_py.is_file() and marker.is_file() and marker.read_text(encoding="utf-8") == expected_marker:
         return venv_py
@@ -111,9 +111,13 @@ def ensure_tj95_build_venv(
     pure_backends = [
         "setuptools",
         "setuptools-scm",
+        "setuptools-rust",
         "wheel",
         "build",
         "packaging",
+        "pkgconfig",
+        "pybind11",
+        "versioneer",
         "flit-core",
         "hatchling",
         "meson-python",
@@ -245,6 +249,7 @@ def run_smoke_test(
     wheelhouse: Path,
     depends: list[str],
     log_fp,
+    smoke_pypi_deps: list[str] | None = None,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="pyjit-smoke-") as tmpdir:
         venv_dir = Path(tmpdir) / "venv"
@@ -259,7 +264,7 @@ def run_smoke_test(
         for dep in depends:
             norm = dep.replace("-", "_").lower()
             for whl in sorted(wheelhouse.glob("*.whl")):
-                if whl.name.lower().startswith(f"{norm}-"):
+                if whl.name.split("-")[0].lower() == norm:
                     wheels_to_install.append(str(whl))
                     break
         subprocess.run(
@@ -276,6 +281,22 @@ def run_smoke_test(
             stdout=log_fp,
             stderr=log_fp,
         )
+        if smoke_pypi_deps:
+            subprocess.run(
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    str(venv_py),
+                    "--only-binary",
+                    ":all:",
+                    *smoke_pypi_deps,
+                ],
+                check=True,
+                stdout=log_fp,
+                stderr=log_fp,
+            )
         env = os.environ.copy()
         env["PYTHON_JIT"] = "on"
         env["PYTHON_TRACE"] = "on"
@@ -364,12 +385,21 @@ def build_port(
                     text=True,
                 ).strip()
                 env["PYTHONPATH"] = bt_site
-            for rel_pyx in build_cfg.get("cythonize_files", []):
-                pyx_path = src_tree / rel_pyx
+            for item in build_cfg.get("cythonize_files", []):
+                if isinstance(item, dict):
+                    pyx_path = src_tree / item["src"]
+                    cy_cmd = [str(buildtools_dir / "bin" / "cython"), "-3"]
+                    if "out" in item:
+                        cy_cmd.extend(["-o", str(src_tree / item["out"])])
+                    cy_cmd.extend([str(a) for a in item.get("args", [])])
+                    cy_cmd.append(str(pyx_path))
+                else:
+                    pyx_path = src_tree / item
+                    cy_cmd = [str(buildtools_dir / "bin" / "cython"), "-3", str(pyx_path)]
                 log_fp.write(f"=== Cythonizing {pyx_path} ===\n")
                 log_fp.flush()
                 subprocess.run(
-                    [str(buildtools_dir / "bin" / "cython"), "-3", str(pyx_path)],
+                    cy_cmd,
                     cwd=src_tree,
                     env=env,
                     check=True,
@@ -401,8 +431,64 @@ def build_port(
                     stdout=log_fp,
                     stderr=log_fp,
                 )
+                if build_cfg.get("cython_patch"):
+                    # Expose depends' .pxd files (e.g. numpy) to buildtools' cython CLI
+                    bv_site = subprocess.check_output(
+                        [
+                            str(build_py),
+                            "-c",
+                            "import sysconfig; print(sysconfig.get_path('purelib'))",
+                        ],
+                        text=True,
+                    ).strip()
+                    if bv_site and bv_site not in env.get("PYTHONPATH", "").split(":"):
+                        env["PYTHONPATH"] = f"{env['PYTHONPATH']}:{bv_site}" if env.get("PYTHONPATH") else bv_site
             subdir = build_cfg.get("subdir")
             target_dir = src_tree / subdir if subdir else src_tree
+            if build_cfg.get("pyo3_patch"):
+                env["PYO3_PYTHON"] = str(python_exe)
+                env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
+                env["PYO3_USE_STABLE_ABI_FORWARD_COMPATIBILITY"] = "1"
+                cargo_manifest = build_cfg.get("cargo_manifest")
+                fetch_cmd = ["cargo", "fetch"]
+                if cargo_manifest:
+                    manifest_path = target_dir / cargo_manifest
+                    fetch_cmd.extend(["--manifest-path", str(manifest_path)])
+                    cargo_lock = manifest_path.parent / "Cargo.lock"
+                else:
+                    cargo_lock = target_dir / "Cargo.lock"
+                subprocess.run(
+                    fetch_cmd, cwd=target_dir, env=env, check=True, stdout=log_fp, stderr=log_fp
+                )
+                if not cargo_lock.is_file():
+                    cargo_lock = target_dir / "Cargo.lock"
+                if not cargo_lock.is_file():
+                    cargo_lock = src_tree / "Cargo.lock"
+                patch_info = json.loads(
+                    subprocess.check_output(
+                        [
+                            sys.executable,
+                            str(PATCHES_DIR / "pyo3" / "prepare_pyo3_patch.py"),
+                            "--cargo-lock",
+                            str(cargo_lock),
+                            "--work-dir",
+                            str(work_dir),
+                            "--json",
+                        ],
+                        env=env,
+                        text=True,
+                    )
+                )
+                cargo_cfg_dir = target_dir / ".cargo"
+                cargo_cfg_dir.mkdir(parents=True, exist_ok=True)
+                cargo_cfg_file = cargo_cfg_dir / "config.toml"
+                existing = cargo_cfg_file.read_text(encoding="utf-8") if cargo_cfg_file.is_file() else ""
+                patch_toml = (
+                    '\n[patch.crates-io]\n'
+                    f'pyo3 = {{ path = "{patch_info["pyo3"]}" }}\n'
+                    f'pyo3-ffi = {{ path = "{patch_info["pyo3-ffi"]}" }}\n'
+                )
+                cargo_cfg_file.write_text(existing + patch_toml, encoding="utf-8")
             cmd = [
                 str(build_py),
                 "-m",
@@ -516,13 +602,15 @@ def build_port(
 
         import_test = verify_cfg.get("import_test")
         if run_smoke and import_test:
+            smoke_deps = list(build_cfg.get("depends", [])) + list(verify_cfg.get("smoke_depends", []))
             run_smoke_test(
                 built_whl,
                 import_test,
                 python_exe,
                 wheelhouse,
-                build_cfg.get("depends", []),
+                smoke_deps,
                 log_fp,
+                smoke_pypi_deps=verify_cfg.get("smoke_pypi_deps"),
             )
             log_fp.write("=== Smoke test PASSED ===\n")
             log_fp.flush()

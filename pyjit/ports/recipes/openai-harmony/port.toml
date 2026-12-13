@@ -1,0 +1,44 @@
+[port]
+name = "openai-harmony"
+version = "0.0.8"
+phase = "2b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/3e/92/2d038d096f29179c7c9571b431f9e739f87a487121901725e23fe338dd9d/openai_harmony-0.0.8.tar.gz"
+sha256 = "6e43f98e6c242fa2de6f8ea12eab24af63fa2ed3e89c06341fb9d92632c5cbdf"
+
+[build]
+depends = []
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/openai-harmony", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/openai-harmony" }
+
+[verify]
+check_soabi = true
+import_test = """
+import glob, importlib.util, os, site
+
+so_files = []
+for sp in site.getsitepackages():
+    so_files.extend(glob.glob(os.path.join(sp, "openai_harmony", "openai_harmony*.so")))
+assert len(so_files) == 1, so_files
+spec = importlib.util.spec_from_file_location("openai_harmony", so_files[0])
+oh_native = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(oh_native)
+
+assert hasattr(oh_native, "PyHarmonyEncoding")
+assert hasattr(oh_native, "PyStreamableParser")
+py_cfg = oh_native.get_tool_namespace_config("python")
+assert isinstance(py_cfg, dict) and py_cfg.get("name") == "python", py_cfg
+br_cfg = oh_native.get_tool_namespace_config("browser")
+assert isinstance(br_cfg, dict) and br_cfg.get("name") == "browser", br_cfg
+try:
+    oh_native.get_tool_namespace_config("nonexistent")
+    raise AssertionError("expected ValueError")
+except ValueError:
+    pass
+print("openai-harmony OK:", so_files[0], sorted(py_cfg.keys()))
+"""

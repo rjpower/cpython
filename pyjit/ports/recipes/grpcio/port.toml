@@ -1,0 +1,49 @@
+[port]
+name = "grpcio"
+version = "1.84.1"
+phase = "2b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/c0/3a/5c8e0eea2af3d30cb20d33ac325a98d9b799c069d63101ca4da20bcc776a/grpcio-1.84.1.tar.gz"
+sha256 = "446e7876b9b991fa124c1d414899fa7cf95f89a3e71237ea0161863dc0b2c09f"
+
+[build]
+depends = []
+cython_patch = true
+patches = []
+env = { GRPC_PYTHON_BUILD_WITH_CYTHON = "1", GRPC_PYTHON_BUILD_EXT_COMPILER_JOBS = "6", GRPC_PYTHON_BUILD_SYSTEM_ZLIB = "1", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["typing-extensions"]
+import_test = """
+from concurrent import futures
+import grpc
+import grpc._cython.cygrpc as cygrpc
+
+# End-to-end local loopback unary RPC over HTTP/2 via native gRPC core
+def echo_handler(request, context):
+    return b"echo:" + request
+
+class EchoGenericHandler(grpc.GenericRpcHandler):
+    def service(self, handler_call_details):
+        if handler_call_details.method == "/pyjit.Echo/Say":
+            return grpc.unary_unary_rpc_method_handler(echo_handler)
+        return None
+
+server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+server.add_generic_rpc_handlers((EchoGenericHandler(),))
+port = server.add_insecure_port("127.0.0.1:0")
+server.start()
+try:
+    with grpc.insecure_channel(f"127.0.0.1:{port}") as ch:
+        stub = ch.unary_unary("/pyjit.Echo/Say")
+        resp = stub(b"hello-marin-grpc", timeout=5.0)
+        assert resp == b"echo:hello-marin-grpc", resp
+finally:
+    server.stop(grace=0)
+
+print("grpcio OK:", grpc.__version__, cygrpc.__file__)
+"""

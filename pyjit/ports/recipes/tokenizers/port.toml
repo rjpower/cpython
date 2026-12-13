@@ -1,0 +1,50 @@
+[port]
+name = "tokenizers"
+version = "0.22.2"
+phase = "2b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/73/6f/f80cfef4a312e1fb34baf7d85c72d4411afde10978d4657f8cdd811d3ccc/tokenizers-0.22.2.tar.gz"
+sha256 = "473b83b915e547aa366d1eee11806deaf419e17be16310ac0a14077f1e28f917"
+
+[build]
+depends = []
+cargo_manifest = "bindings/python/Cargo.toml"
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/tokenizers", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/tokenizers" }
+
+[verify]
+check_soabi = true
+import_test = """
+import tokenizers
+from tokenizers import Tokenizer
+from tokenizers.models import BPE
+from tokenizers.pre_tokenizers import Whitespace
+from tokenizers.trainers import BpeTrainer
+
+tok = Tokenizer(BPE(unk_token="[UNK]"))
+tok.pre_tokenizer = Whitespace()
+trainer = BpeTrainer(vocab_size=256, special_tokens=["[UNK]", "[CLS]", "[SEP]"])
+corpus = [
+    "hello world from pyjit tokenizers",
+    "marin trains open language models efficiently",
+    "fast rust bpe tokenization with pyo3",
+] * 20
+tok.train_from_iterator(corpus, trainer=trainer)
+
+enc = tok.encode("hello world from marin")
+assert len(enc.ids) > 0 and enc.tokens
+dec = tok.decode(enc.ids)
+assert "hello" in dec and "marin" in dec
+
+batch = tok.encode_batch(["hello world", "fast rust bpe", "open language models"])
+assert len(batch) == 3 and all(len(e.ids) > 0 for e in batch)
+
+rt = Tokenizer.from_str(tok.to_str())
+assert rt.encode("hello world from marin").ids == enc.ids
+print("tokenizers OK:", tokenizers.__version__, tokenizers.tokenizers.__file__, len(enc.ids))
+"""

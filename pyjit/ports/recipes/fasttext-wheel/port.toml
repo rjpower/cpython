@@ -1,0 +1,42 @@
+[port]
+name = "fasttext-wheel"
+version = "0.9.2"
+phase = "2b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/c8/51/022e84b23ec435248a39f727dae94240321ebe2fdc104800de80410e1550/fasttext-wheel-0.9.2.tar.gz"
+sha256 = "056e088318ef0e0cc690c4cb18637320eaa3cdb986b62d67bb50d6a7a82e4051"
+
+[build]
+depends = ["numpy"]
+patches = []
+env = { PYTHONPATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT -include cstdint -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/include" }
+
+[verify]
+check_soabi = true
+import_test = """
+import os, tempfile
+import fasttext
+import fasttext_pybind as fp
+
+with tempfile.TemporaryDirectory() as td:
+    train_path = os.path.join(td, "train.txt")
+    with open(train_path, "w") as f:
+        for _ in range(30):
+            f.write("__label__pos good great awesome fast pyjit\\n")
+            f.write("__label__neg bad slow terrible broken bug\\n")
+    model = fasttext.train_supervised(input=train_path, epoch=5, lr=0.5, wordNgrams=1, verbose=0)
+    preds = model.f.predict("good fast pyjit\\n", 1, 0.0, "strict")
+    assert preds and preds[0][1] == "__label__pos" and preds[0][0] > 0.5, preds
+    vec = model.get_word_vector("pyjit")
+    assert vec.shape == (100,)
+    out_path = os.path.join(td, "m.bin")
+    model.save_model(out_path)
+    m2 = fasttext.load_model(out_path)
+    preds2 = m2.f.predict("bad slow bug\\n", 1, 0.0, "strict")
+    assert preds2 and preds2[0][1] == "__label__neg", preds2
+
+print("fasttext-wheel OK:", fp.__file__)
+"""

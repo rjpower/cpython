@@ -1,0 +1,32 @@
+[port]
+name = "obstore"
+version = "0.11.1"
+phase = "2b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/a2/27/aa7549157a4a681157e315534ba5ab8f167f77662166e792a6e836938f46/obstore-0.11.1.tar.gz"
+sha256 = "a5afe8b99e3b20cdc9133be7a1b381259acf0d470029f6b2fc79c3f9947ad436"
+
+[build]
+depends = []
+cargo_manifest = "obstore/Cargo.toml"
+pyo3_patch = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/obstore", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/obstore" }
+
+[verify]
+check_soabi = true
+import_test = """
+import obstore as obs
+from obstore.store import MemoryStore
+
+store = MemoryStore()
+obs.put(store, "dir/hello.txt", b"hello from pyjit obstore")
+res = obs.get(store, "dir/hello.txt")
+assert bytes(res.bytes()) == b"hello from pyjit obstore"
+listed = list(obs.list(store))
+assert any(item["path"] == "dir/hello.txt" for batch in listed for item in batch)
+print("obstore OK:", obs.__version__, obs._obstore.__file__)
+"""

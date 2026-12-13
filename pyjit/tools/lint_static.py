@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 9 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 11 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -11,6 +11,8 @@ Implements the 9 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   7. pj-rop-init-drift
   8. pj-include-firewall
   9. pj-facade-bloat
+  10. pj-header-linkage-and-bloat
+  11. pj-raw-layout-magic
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -43,6 +45,8 @@ ALL_RULES = (
     "pj-rop-init-drift",
     "pj-include-firewall",
     "pj-facade-bloat",
+    "pj-header-linkage-and-bloat",
+    "pj-raw-layout-magic",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -51,6 +55,7 @@ GENERIC_COMPILER_GLOBS = (
     "Python/jit/core/jit.c",
     "Python/jit/core/log.c",
     "Python/jit/core/memory.c",
+    "Python/jit/core/policy.c",
     "Python/jit/core/zone.c",
     "Python/jit/ir/*.c",
     "Python/jit/target/*.c",
@@ -294,6 +299,7 @@ def check_consumer_policy_in_shared(repo: Path, cache: FileCache) -> list[Findin
             "Python/jit/core/config.c",
             "Python/jit/core/log.c",
             "Python/jit/core/memory.c",
+            "Python/jit/core/policy.c",
             "Python/jit/core/unwind.c",
             "Python/jit/core/zone.c",
             "Python/jit/core/api/*.h",
@@ -522,8 +528,9 @@ def _pipeline_role(rel: str) -> str:
             and name in (
                 "expand.c", "expand.h", "inline.h", "inline_plan.c",
                 "inline_vframe.c", "inline_call.c", "plan.c",
-                "tpl_analyze.c", "special.h", "special_containers.c",
-                "special_calls.c",
+                "tpl_analyze.c", "special.h", "special_alloc.c",
+                "special_attr.c", "special_containers.c",
+                "special_intrinsics.c", "special_calls.c",
             )
         )
         or (
@@ -837,6 +844,7 @@ def check_overloaded_function(repo: Path, cache: FileCache) -> list[Finding]:
             "Python/trace_*.c",
             "Python/jit*.c",
             "Python/jit/**/*.c",
+            "Python/regcfg/*.c",
             "Python/specialize*.c",
         ),
     )
@@ -1026,6 +1034,7 @@ _JIT_INTERNAL_HEADERS = frozenset(
         "jit_log.h",
         "jit_osr.h",
         "jit_pipeline.h",
+        "jit_policy.h",
         "jit_zone.h",
         "jit_ir.h",
         "jit_facts.h",
@@ -1216,6 +1225,7 @@ _FACADE_FORBIDDEN = frozenset(
         "generated_jit_templates.h",
         "generated_jit_patterns.c.h",
         "jit_pipeline.h",
+        "jit_policy.h",
         "jit_ir.h",
         "jit_facts.h",
         "jit_simplify.h",
@@ -1298,6 +1308,164 @@ def check_facade_bloat(repo: Path, cache: FileCache) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 10: pj-header-linkage-and-bloat
+# ---------------------------------------------------------------------------
+_STATIC_ALWAYS_INLINE_RE = re.compile(r"\bstatic\s+Py_ALWAYS_INLINE\b")
+_ROP_BLOAT_INCLUDE_RE = re.compile(
+    r'^\s*#\s*include\s*"(?:[^"]*/)?(pycore_rop_(?:rows|macros|leaves)\.h)"'
+)
+_ROP_BLOAT_ALLOWED_TUS = frozenset(
+    {
+        "Python/jit/ir/ir.c",
+        "Python/jit/trace/exit.c",
+    }
+)
+
+
+def check_header_linkage_and_bloat(repo: Path, cache: FileCache) -> list[Finding]:
+    """Reject missing `inline` on static Py_ALWAYS_INLINE, pycore_rop_{rows,macros,leaves}.h
+    in JIT headers/TUs outside the explicit allowlist, and pycore_jit_trace.h in method/."""
+    rule = "pj-header-linkage-and-bloat"
+    findings: list[Finding] = []
+
+    hdr_files = expand_globs(
+        repo,
+        (
+            "Include/**/*.h",
+            "Python/jit/**/*.h",
+            "Python/regcfg/**/*.h",
+        ),
+    )
+    for rel in hdr_files:
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if _STATIC_ALWAYS_INLINE_RE.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message="`static Py_ALWAYS_INLINE` missing `inline` (causes -Wattributes/-Wunused-function)",
+                    )
+                )
+
+    jit_files = expand_globs(
+        repo,
+        (
+            "Python/jit/**/*.h",
+            "Python/jit/**/*.c",
+        ),
+    )
+    for rel in jit_files:
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        is_method = rel.startswith("Python/jit/method/")
+        allow_rop_bloat = rel in _ROP_BLOAT_ALLOWED_TUS
+        for lineno, line in enumerate(cache.code_keep_strings_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if not allow_rop_bloat:
+                m_rop = _ROP_BLOAT_INCLUDE_RE.match(line)
+                if m_rop:
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=1.00,
+                            message=(
+                                f"JIT file includes `{m_rop.group(1)}` outside allowlisted "
+                                f"TUs ({', '.join(sorted(_ROP_BLOAT_ALLOWED_TUS))})"
+                            ),
+                        )
+                    )
+            if is_method:
+                m_inc = _INCLUDE_QUOTE_RE.match(line)
+                if m_inc and os.path.basename(m_inc.group(1)) == "pycore_jit_trace.h":
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=1.00,
+                            message="Method-JIT file includes `pycore_jit_trace.h`; use `pycore_jit_config.h`",
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 11: pj-raw-layout-magic
+# ---------------------------------------------------------------------------
+_REFCNT_PACK_SHIFT_RE = re.compile(
+    r"(?:_Py_OBJ_[A-Za-z0-9_]+|base_state\s*\|\s*fl_tag_)[^;\n]*<<\s*48\b"
+)
+_RAW_BYTE_OFF_CALL_RE = re.compile(
+    r"\b(?:_PyMethodJit_Be(?:Load|Store)[A-Za-z0-9_]*At(?:Off)?|_pyjit_sink_(?:load|store)[a-z0-9_]*)\s*"
+    r"\([^;\n]*,\s*(?:8|16|24|32|40|48|56|64)\s*(?:,|\))"
+)
+_SET_ASCII_RAW_SHIFT_RE = re.compile(r"\b[0-3]u?\s*<<\s*_Py_SET_ASCII_STATE_SHIFT\b")
+
+
+def check_raw_layout_magic(repo: Path, cache: FileCache) -> list[Finding]:
+    """Reject open-coded ob_refcnt_full flag packing, raw non-zero byte offsets in
+    BeLoad/BeStore/_pyjit_sink_{load,store}, and raw _Py_SET_ASCII_STATE_SHIFT literals."""
+    rule = "pj-raw-layout-magic"
+    findings: list[Finding] = []
+
+    jit_files = expand_globs(
+        repo,
+        (
+            "Python/jit/**/*.c",
+            "Python/jit/**/*.h",
+        ),
+    )
+    for rel in jit_files:
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        allow_refcnt_pack = rel == "Python/jit/method/expand.h"
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if not allow_refcnt_pack and _REFCNT_PACK_SHIFT_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message="open-coded `ob_refcnt_full` << 48 packing; use `mj_pack_refcnt_full()` in expand.h",
+                    )
+                )
+            if _RAW_BYTE_OFF_CALL_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.95,
+                        message="raw non-zero byte-offset literal in memory access helper; use `offsetof(...)`/`sizeof(...)`",
+                    )
+                )
+            if _SET_ASCII_RAW_SHIFT_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message="raw `_Py_SET_ASCII_STATE_SHIFT` literal; use `_Py_SET_ASCII_STATE_*` from pycore_setobject.h",
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -1308,6 +1476,8 @@ CHECK_DISPATCH = {
     "pj-rop-init-drift": check_rop_init_drift,
     "pj-include-firewall": check_include_firewall,
     "pj-facade-bloat": check_facade_bloat,
+    "pj-header-linkage-and-bloat": check_header_linkage_and_bloat,
+    "pj-raw-layout-magic": check_raw_layout_magic,
 }
 
 

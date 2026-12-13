@@ -382,6 +382,24 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
  static CYTHON_INLINE void __Pyx_crop_slice(Py_ssize_t* _start, Py_ssize_t* _stop, Py_ssize_t* _length) {
      Py_ssize_t start = *_start, stop = *_stop, length = *_length;
      if (start < 0) {
+@@ -1937,7 +1937,7 @@
+         return -1;
+     result = method;
+ // FIXME: use functionality from CythonFunction.c/ClassMethod
+-#if CYTHON_COMPILING_IN_CPYTHON
++#if CYTHON_COMPILING_IN_CPYTHON && !CYTHON_USE_PYVALUE_UNBOXED
+     if (likely(__Pyx_TypeCheck(method, &PyMethodDescr_Type)))
+     {
+         PyMethodDescrObject *descr = (PyMethodDescrObject*) method;
+@@ -2264,7 +2264,7 @@
+     // which is known at compile-time. So the branches below will typically
+     // be optimized away.
+     Py_ssize_t nargs = __Pyx_PyVectorcall_NARGS(nargsf);
+-#if CYTHON_COMPILING_IN_CPYTHON
++#if CYTHON_COMPILING_IN_CPYTHON && !CYTHON_USE_PYVALUE_UNBOXED
+     if (nargs == 0 && kwargs == NULL) {
+         if (__Pyx_CyOrPyCFunction_Check(func) && likely( __Pyx_CyOrPyCFunction_GET_FLAGS(func) & METH_NOARGS))
+             return __Pyx_PyObject_CallMethO(func, NULL);
 @@ -3367,9 +3367,9 @@
      }
      if (pkey && pvalue) {

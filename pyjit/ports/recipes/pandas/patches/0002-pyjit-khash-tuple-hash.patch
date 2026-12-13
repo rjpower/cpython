@@ -1,0 +1,43 @@
+--- a/pandas/_libs/include/pandas/vendored/klib/khash_python.h
++++ b/pandas/_libs/include/pandas/vendored/klib/khash_python.h
+@@ -3,6 +3,22 @@
+ #include <Python.h>
+ #include <string.h>
+ 
++#ifdef Py_VALUE_COMPAT
++static inline PyObject *_pd_tuple_get_item_ref(PyTupleObject *key, Py_ssize_t i) {
++  return PyTuple_GetItemRef((PyObject *)key, i);
++}
++static inline void _pd_tuple_item_release(PyObject *item) {
++  Py_DECREF(item);
++}
++#else
++static inline PyObject *_pd_tuple_get_item_ref(PyTupleObject *key, Py_ssize_t i) {
++  return PyTuple_GET_ITEM(key, i);
++}
++static inline void _pd_tuple_item_release(PyObject *item) {
++  (void)item;
++}
++#endif
++
+ typedef struct {
+   float real;
+   float imag;
+@@ -282,11 +298,15 @@ static inline khuint32_t kh_python_hash_func(PyObject *key);
+ 
+ static inline Py_hash_t tupleobject_hash(PyTupleObject *key) {
+   Py_ssize_t i, len = Py_SIZE(key);
+-  PyObject **item = key->ob_item;
+ 
+   Py_uhash_t acc = _PandasHASH_XXPRIME_5;
+   for (i = 0; i < len; i++) {
+-    Py_uhash_t lane = kh_python_hash_func(item[i]);
++    PyObject *elem = _pd_tuple_get_item_ref(key, i);
++    if (elem == NULL) {
++      return -1;
++    }
++    Py_uhash_t lane = kh_python_hash_func(elem);
++    _pd_tuple_item_release(elem);
+     if (lane == (Py_uhash_t)-1) {
+       return -1;
+     }

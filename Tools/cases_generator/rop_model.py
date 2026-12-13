@@ -1016,6 +1016,10 @@ class Extern:
     # `commutative`: a pure row of two operands of one type whose result does
     # not depend on their order, so a rule's pattern matches either order
     commutative: bool = False
+    # `restartable`: writes internal backing storage only (leaving observable
+    # state unchanged with no exception on failure), so the enclosing word
+    # stays restartable across it (rop_verify.py, trace/build.h)
+    restartable: bool = False
     # Each `sufficient(...)`: facts that together make the row true
     sufficient: tuple[tuple[FactUse, ...], ...] = ()
     # `decides` after the last set: the row is true exactly when one set holds

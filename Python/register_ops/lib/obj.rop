@@ -38,6 +38,7 @@ extern obj.ListEnsureRoom(%l: Obj<List>)
   -> Bool
   effects(reads(List.size, List.allocated), writes(List.items, List.allocated),
           allocates(absorbed))
+  restartable
   c _PyRop_ListEnsureRoom as bool
   evidence(
     review: "pycore_rop_rows.h _PyRop_ListEnsureRoom: fast Py_SIZE(l) < l->allocated check,"

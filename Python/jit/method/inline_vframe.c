@@ -2124,10 +2124,10 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
         return -2;
     }
     static_assert(sizeof(setentry) == 16, "Mode-1 set probe assumes 16B setentry");
-    _PyJitRef mask = _PyMethodJit_BeLoadAtOff(
-        pbe, p_so, (int64_t)offsetof(PySetObject, mask), _PyJIT_REP_I64);
-    _PyJitRef table = _PyMethodJit_BeLoadAtOff(
-        pbe, p_so, (int64_t)offsetof(PySetObject, table), _PyJIT_REP_PTR);
+    _PyJitRef mask = _PyMethodJit_BeLoadFieldCached(
+        pbe, p_so, _PyJIT_FIELD_Set_mask, _PyJIT_REP_I64, -1);
+    _PyJitRef table = _PyMethodJit_BeLoadFieldCached(
+        pbe, p_so, _PyJIT_FIELD_Set_table, _PyJIT_REP_PTR, -1);
     _PyJitRef idx = _PyMethodJit_BeEmitBinop(
         pbe, _PyJIT_OP_arith_And, _PyJIT_REP_I64, hash, mask);
     _PyJitRef off = _PyMethodJit_BeEmitBinop(

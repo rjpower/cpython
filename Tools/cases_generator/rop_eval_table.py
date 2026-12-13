@@ -22,8 +22,8 @@ from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Hand
                          SchemaCtor, Scalar)
 from rop_cgen import TOKENS, Unsupported, c_type, c_signature, scoped_call, value_span
 from rop_check import Program, enum_c_name
-from rop_model import (Build, Cases, Extern, HandleType, Param, ScalarType, SchemaType,
-                       Type, WrapType)
+from rop_model import (ArrayKind, Build, Cases, Extern, HandleType, InlineKind, Param,
+                       ScalarType, SchemaType, Type, WrapType)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -299,12 +299,20 @@ def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
     for s in dict.fromkeys((*SYMBOLS, *(b.value for b in BuiltinType))):
         out.write(f'    {{"{s}", (int64_t)(uintptr_t)&{s}}},\n')
     out.write("};\n\nstatic const _RopMember rop_members[] = {\n")
+    inline_arrays = {
+        f"{lay.name}.{f.name}"
+        for lay in program.layouts.by_name.values()
+        for f in lay.fields
+        if isinstance(f.kind, InlineKind) and isinstance(f.kind.of, ArrayKind)
+    }
     for path, ctype, member in layout_members(program):
         if member is None:
             out.write(f'    {{"{path}", 0, (int64_t)sizeof({ctype})}},\n')
             continue
+        sz_expr = (f"(({ctype} *)0)->{member}[0]" if path in inline_arrays
+                   else f"(({ctype} *)0)->{member}")
         out.write(f'    {{"{path}", (int64_t)offsetof({ctype}, {member}), '
-                  f'(int64_t)sizeof((({ctype} *)0)->{member})}},\n')
+                  f'(int64_t)sizeof({sz_expr})}},\n')
     out.write("};\n\n")
     entries, bodies, skipped = wrapper_rows(program)
     for body in bodies:

@@ -1470,6 +1470,22 @@ def check_commutative(c: Checker, x: Extern) -> None:
         c.report(x.span, x.name, "commutative is on a pure row of two operands of one type")
 
 
+_NON_RESTARTABLE_EFFECTS = frozenset((
+    Effect.runs_python, Effect.raises, Effect.releases,
+    Effect.polls, Effect.switches_frame,
+))
+
+
+def check_restartable(c: Checker, x: Extern) -> None:
+    """`restartable`: internal backing-storage mutation only (no Python,
+    exceptions, releases, polls, or frame switches), so the enclosing word
+    remains cleanly restartable across it."""
+    bad = x.contract.effect_set & _NON_RESTARTABLE_EFFECTS
+    if bad:
+        names = ", ".join(sorted(e.value for e in bad))
+        c.report(x.span, x.name, f"restartable extern cannot declare {names}")
+
+
 def check_extern(c: Checker, x: Extern) -> None:
     if x.kind is RowKind.constant:
         check_constant(c, x)
@@ -1502,6 +1518,8 @@ def check_extern(c: Checker, x: Extern) -> None:
             check_fact(c, f, x.name, {p.name for p in x.params})
     if x.commutative:
         check_commutative(c, x)
+    if x.restartable:
+        check_restartable(c, x)
     if x.c is None:
         return
     conv = CONVENTIONS.get(x.c.convention)

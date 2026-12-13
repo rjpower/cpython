@@ -38,6 +38,18 @@ static_assert(_Generic(((PyTypeObject *)0)->tp_mro_in_primary, uint8_t: 1, defau
               "layout Type.mro_in_primary: PyTypeObject.tp_mro_in_primary is not uint8_t");
 static_assert(sizeof(((PyTypeObject *)0)->tp_primary_supers[0]) == sizeof(Py_ssize_t),
               "layout Type.primary_supers: PyTypeObject.tp_primary_supers holds Py_ssize_t elements");
+static_assert(sizeof(((PyTypeObject *)0)->tp_hash) == sizeof(void *),
+              "layout Type.hash: PyTypeObject.tp_hash is a pointer");
+static_assert(sizeof(((PyTypeObject *)0)->tp_as_mapping) == sizeof(void *),
+              "layout Type.as_mapping: PyTypeObject.tp_as_mapping is a pointer");
+static_assert(sizeof(((PyTypeObject *)0)->_tp_prop_bloom) == sizeof(uint32_t),
+              "layout Type.prop_bloom: PyTypeObject._tp_prop_bloom is not the size of uint32_t");
+static_assert(_Generic(((PyTypeObject *)0)->_tp_prop_bloom, uint32_t: 1, default: 0),
+              "layout Type.prop_bloom: PyTypeObject._tp_prop_bloom is not uint32_t");
+static_assert(sizeof(((PyTypeObject *)0)->tp_value.getattro) == sizeof(void *),
+              "layout Type.value_getattro: PyTypeObject.tp_value.getattro is a pointer");
+static_assert(sizeof(((PyTypeObject *)0)->tp_value.setattro) == sizeof(void *),
+              "layout Type.value_setattro: PyTypeObject.tp_value.setattro is a pointer");
 static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.getitem) == sizeof(PyObject *),
               "layout HeapType.getitem: PyHeapTypeObject._spec_cache.getitem is not the size of PyObject *");
 static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.getitem, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -80,6 +92,10 @@ static_assert(sizeof(((PyManagedDictPointer *)0)->dict) == sizeof(PyDictObject *
               "layout ManagedDictPointer.dict: PyManagedDictPointer.dict is not the size of PyDictObject *");
 static_assert(_Generic(((PyManagedDictPointer *)0)->dict, PyDictObject *: 1, const PyDictObject *: 1, default: 0),
               "layout ManagedDictPointer.dict: PyManagedDictPointer.dict is not PyDictObject *");
+static_assert(sizeof(((PyDictObject *)0)->ma_used) == sizeof(Py_ssize_t),
+              "layout Dict.used: PyDictObject.ma_used is not the size of Py_ssize_t");
+static_assert(_Generic(((PyDictObject *)0)->ma_used, Py_ssize_t: 1, default: 0),
+              "layout Dict.used: PyDictObject.ma_used is not Py_ssize_t");
 static_assert(sizeof(((PyDictObject *)0)->ma_keys) == sizeof(PyDictKeysObject *),
               "layout Dict.keys: PyDictObject.ma_keys is not the size of PyDictKeysObject *");
 static_assert(_Generic(((PyDictObject *)0)->ma_keys, PyDictKeysObject *: 1, const PyDictKeysObject *: 1, default: 0),
@@ -96,6 +112,10 @@ static_assert(sizeof(((PyDictKeysObject *)0)->dk_kind) == sizeof(uint8_t),
               "layout DictKeys.kind: PyDictKeysObject.dk_kind is not the size of uint8_t");
 static_assert(_Generic(((PyDictKeysObject *)0)->dk_kind, uint8_t: 1, default: 0),
               "layout DictKeys.kind: PyDictKeysObject.dk_kind is not uint8_t");
+static_assert(sizeof(((PyDictKeysObject *)0)->dk_log2_size) == sizeof(uint8_t),
+              "layout DictKeys.log2_size: PyDictKeysObject.dk_log2_size is not the size of uint8_t");
+static_assert(_Generic(((PyDictKeysObject *)0)->dk_log2_size, uint8_t: 1, default: 0),
+              "layout DictKeys.log2_size: PyDictKeysObject.dk_log2_size is not uint8_t");
 static_assert(sizeof(((PyDictKeysObject *)0)->dk_log2_index_bytes) == sizeof(uint8_t),
               "layout DictKeys.index_bytes: PyDictKeysObject.dk_log2_index_bytes is not the size of uint8_t");
 static_assert(_Generic(((PyDictKeysObject *)0)->dk_log2_index_bytes, uint8_t: 1, default: 0),
@@ -108,6 +128,20 @@ static_assert(sizeof(((PyDictKeysObject *)0)->dk_nentries) == sizeof(Py_ssize_t)
               "layout DictKeys.nentries: PyDictKeysObject.dk_nentries is not the size of Py_ssize_t");
 static_assert(_Generic(((PyDictKeysObject *)0)->dk_nentries, Py_ssize_t: 1, default: 0),
               "layout DictKeys.nentries: PyDictKeysObject.dk_nentries is not Py_ssize_t");
+static_assert(sizeof(((PyDictKeysObject *)0)->dk_indices[0]) == sizeof(uint8_t),
+              "layout DictKeys.indices: PyDictKeysObject.dk_indices holds uint8_t elements");
+static_assert(sizeof(((PyDictKeyEntry *)0)->me_hash) == sizeof(Py_ssize_t),
+              "layout DictKeyEntry.hash: PyDictKeyEntry.me_hash is not the size of Py_ssize_t");
+static_assert(_Generic(((PyDictKeyEntry *)0)->me_hash, Py_ssize_t: 1, default: 0),
+              "layout DictKeyEntry.hash: PyDictKeyEntry.me_hash is not Py_ssize_t");
+static_assert(sizeof(((PyDictKeyEntry *)0)->me_key) == sizeof(PyValue),
+              "layout DictKeyEntry.key: PyDictKeyEntry.me_key is not the size of PyValue");
+static_assert(_Generic(((PyDictKeyEntry *)0)->me_key, PyValue: 1, default: 0),
+              "layout DictKeyEntry.key: PyDictKeyEntry.me_key is not PyValue");
+static_assert(sizeof(((PyDictKeyEntry *)0)->me_value) == sizeof(PyValue),
+              "layout DictKeyEntry.value: PyDictKeyEntry.me_value is not the size of PyValue");
+static_assert(_Generic(((PyDictKeyEntry *)0)->me_value, PyValue: 1, default: 0),
+              "layout DictKeyEntry.value: PyDictKeyEntry.me_value is not PyValue");
 static_assert(sizeof(((PyDictUnicodeEntry *)0)->me_key) == sizeof(PyObject *),
               "layout UnicodeEntry.key: PyDictUnicodeEntry.me_key is not the size of PyObject *");
 static_assert(_Generic(((PyDictUnicodeEntry *)0)->me_key, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -116,6 +150,40 @@ static_assert(sizeof(((PyDictUnicodeEntry *)0)->me_value) == sizeof(PyValue),
               "layout UnicodeEntry.value: PyDictUnicodeEntry.me_value is not the size of PyValue");
 static_assert(_Generic(((PyDictUnicodeEntry *)0)->me_value, PyValue: 1, default: 0),
               "layout UnicodeEntry.value: PyDictUnicodeEntry.me_value is not PyValue");
+static_assert(sizeof(((PySetObject *)0)->fill) == sizeof(Py_ssize_t),
+              "layout Set.fill: PySetObject.fill is not the size of Py_ssize_t");
+static_assert(_Generic(((PySetObject *)0)->fill, Py_ssize_t: 1, default: 0),
+              "layout Set.fill: PySetObject.fill is not Py_ssize_t");
+static_assert(sizeof(((PySetObject *)0)->used) == sizeof(Py_ssize_t),
+              "layout Set.used: PySetObject.used is not the size of Py_ssize_t");
+static_assert(_Generic(((PySetObject *)0)->used, Py_ssize_t: 1, default: 0),
+              "layout Set.used: PySetObject.used is not Py_ssize_t");
+static_assert(sizeof(((PySetObject *)0)->mask) == sizeof(Py_ssize_t),
+              "layout Set.mask: PySetObject.mask is not the size of Py_ssize_t");
+static_assert(_Generic(((PySetObject *)0)->mask, Py_ssize_t: 1, default: 0),
+              "layout Set.mask: PySetObject.mask is not Py_ssize_t");
+static_assert(sizeof(((PySetObject *)0)->table) == sizeof(void *),
+              "layout Set.table: PySetObject.table is a pointer");
+static_assert(sizeof(((PySetObject *)0)->finger) == sizeof(Py_ssize_t),
+              "layout Set.finger: PySetObject.finger is not the size of Py_ssize_t");
+static_assert(_Generic(((PySetObject *)0)->finger, Py_ssize_t: 1, default: 0),
+              "layout Set.finger: PySetObject.finger is not Py_ssize_t");
+static_assert(sizeof(((_PyDictIterObject *)0)->di_dict) == sizeof(PyDictObject *),
+              "layout DictIter.dict: _PyDictIterObject.di_dict is not the size of PyDictObject *");
+static_assert(_Generic(((_PyDictIterObject *)0)->di_dict, PyDictObject *: 1, const PyDictObject *: 1, default: 0),
+              "layout DictIter.dict: _PyDictIterObject.di_dict is not PyDictObject *");
+static_assert(sizeof(((_PyDictIterObject *)0)->di_used) == sizeof(Py_ssize_t),
+              "layout DictIter.used: _PyDictIterObject.di_used is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyDictIterObject *)0)->di_used, Py_ssize_t: 1, default: 0),
+              "layout DictIter.used: _PyDictIterObject.di_used is not Py_ssize_t");
+static_assert(sizeof(((_PyDictIterObject *)0)->di_pos) == sizeof(Py_ssize_t),
+              "layout DictIter.pos: _PyDictIterObject.di_pos is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyDictIterObject *)0)->di_pos, Py_ssize_t: 1, default: 0),
+              "layout DictIter.pos: _PyDictIterObject.di_pos is not Py_ssize_t");
+static_assert(sizeof(((_PyDictIterObject *)0)->len) == sizeof(Py_ssize_t),
+              "layout DictIter.len: _PyDictIterObject.len is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyDictIterObject *)0)->len, Py_ssize_t: 1, default: 0),
+              "layout DictIter.len: _PyDictIterObject.len is not Py_ssize_t");
 static_assert(sizeof(((PyModuleObject *)0)->md_dict) == sizeof(PyObject *),
               "layout Module.dict: PyModuleObject.md_dict is not the size of PyObject *");
 static_assert(_Generic(((PyModuleObject *)0)->md_dict, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -252,6 +320,14 @@ static_assert(sizeof(((PyCodeObject *)0)->co_consts) == sizeof(PyObject *),
               "layout Code.consts: PyCodeObject.co_consts is not the size of PyObject *");
 static_assert(_Generic(((PyCodeObject *)0)->co_consts, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Code.consts: PyCodeObject.co_consts is not PyObject *");
+static_assert(sizeof(((_PyCodeExec *)0)->jit_entries) == sizeof(void *),
+              "layout CodeExec.jit_entries: _PyCodeExec.jit_entries is a pointer");
+static_assert(sizeof(((_PyCodeExec *)0)->jit_entry0) == sizeof(void *),
+              "layout CodeExec.jit_entry0: _PyCodeExec.jit_entry0 is a pointer");
+static_assert(sizeof(((_PyCodeExec *)0)->jit_fast_entry) == sizeof(void *),
+              "layout CodeExec.jit_fast_entry: _PyCodeExec.jit_fast_entry is a pointer");
+static_assert(sizeof(((_PyCodeExec *)0)->jit_leaf_entry) == sizeof(void *),
+              "layout CodeExec.jit_leaf_entry: _PyCodeExec.jit_leaf_entry is a pointer");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_executable) == sizeof(PyCodeObject *),
               "layout Frame.executable: _PyInterpreterFrame.f_executable is not the size of PyCodeObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_executable, PyCodeObject *: 1, const PyCodeObject *: 1, default: 0),

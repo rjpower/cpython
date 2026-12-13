@@ -165,6 +165,7 @@ enum {
     _PyJIT_ASPECT_KERNEL_FORBIDDEN = 1u << 9,
     _PyJIT_ASPECT_LINK_WRITER      = 1u << 10,
     _PyJIT_ASPECT_INLINE_CASES     = 1u << 11,
+    _PyJIT_ASPECT_RESTARTABLE      = 1u << 12,
 };
 
 /* The effects of rop_catalog.Effect, in its order */

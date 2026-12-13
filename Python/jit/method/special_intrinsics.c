@@ -1,6 +1,6 @@
 /* Hand-lowered builtin and method intrinsics (len, isinstance, issubclass,
  * getattr, hasattr, list.append, list.pop, dict.get, str.startswith/endswith,
- * math.floor/ceil, int) for the method JIT (Python/jit/method/special_intrinsics.c). */
+ * int) for the method JIT (Python/jit/method/special_intrinsics.c). */
 
 #include "Python.h"
 #include "pycore_code.h"
@@ -658,8 +658,8 @@ emit_intrinsic_len(const MJIntrinsicCtx *ctx)
     if (_PyMethodJit_BeEmitGuard(&sbe, hit24, fallback_bid) < 0) {
         return -1;
     }
-    _PyJitRef sn = _PyMethodJit_BeLoadAtOff(
-        &sbe, so, (int64_t)offsetof(PySetObject, used), _PyJIT_REP_I64);
+    _PyJitRef sn = _PyMethodJit_BeLoadFieldCached(
+        &sbe, so, _PyJIT_FIELD_Set_used, _PyJIT_REP_I64, -1);
     _PyJitRef sres = _PyMethodJit_BeEmitUnary(
         &sbe, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, sn);
     _PyMethodJit_BeStoreTpl(&sbe, (uint16_t)ok_pslot, sres);
@@ -1671,10 +1671,9 @@ emit_class_values_fallback(const MJIntrinsicCtx *ctx)
     return fallback_bid;
 }
 
-/* Shared inline float/int51 -> int51 conversion for math.floor, math.ceil,
- * and int(x).  Hot path handles inline float via round_op (machine op
- * lowered to roundsd+cvttsd2si+int51 check); cold path handles inline int51
- * unchanged; everything else jumps to fail_bid. */
+/* Inline float/int51 -> int51 conversion for int(x).  Hot path handles inline
+ * float via round_op (machine op lowered to cvttsd2si+int51 check); cold path
+ * handles inline int51 unchanged; everything else jumps to fail_bid. */
 static int
 emit_inline_float_or_int_to_int51(const MJInlineSite *site, MJBlockEmit *be,
                                   _PyJitRef x, int a0_slot, uint16_t round_op,
@@ -1759,43 +1758,6 @@ emit_inline_float_or_int_to_int51(const MJInlineSite *site, MJBlockEmit *be,
 }
 
 static int
-emit_intrinsic_math_round(const MJIntrinsicCtx *ctx, uint16_t round_op)
-{
-    const MJInlineSite *site = ctx->site;
-    MJBlockEmit *be = ctx->be;
-    int32_t ok_bid = ctx->succ[0];
-    int16_t ok_pslot = ctx->pslot[0];
-    int32_t miss_bid = ctx->succ[1];
-    if (ok_pslot < 0 || be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 8) {
-        return 0;
-    }
-    const _PyIRFormat *fmt = _PyIR_FormatOf(site->handler);
-    if (fmt->operands != _PyIR_OPERANDS_CALL) {
-        return 0;
-    }
-    const _PyIRWord *wp = &site->words[site->word_idx];
-    int has_self = _PyIR_CallHasSelf(wp[0]);
-    if ((int)IR_C(wp[0]) != has_self + 1) {
-        return 0;
-    }
-    int a0_slot = _PyIR_CallOperand(wp, has_self);
-    return emit_inline_float_or_int_to_int51(
-        site, be, ctx->args[1], a0_slot, round_op, ok_bid, ok_pslot, miss_bid);
-}
-
-static int
-emit_intrinsic_math_floor(const MJIntrinsicCtx *ctx)
-{
-    return emit_intrinsic_math_round(ctx, _PyJIT_OP_math_FloorDouble);
-}
-
-static int
-emit_intrinsic_math_ceil(const MJIntrinsicCtx *ctx)
-{
-    return emit_intrinsic_math_round(ctx, _PyJIT_OP_math_CeilDouble);
-}
-
-static int
 emit_intrinsic_int_call(const MJIntrinsicCtx *ctx)
 {
     const MJInlineSite *site = ctx->site;
@@ -1853,8 +1815,6 @@ mj_builtin_emitter(_PyJitIntrinsicId id)
     switch (id) {
         case _PyJIT_INTRIN_LEN:            return emit_intrinsic_len;
         case _PyJIT_INTRIN_ISINSTANCE:     return emit_intrinsic_isinstance;
-        case _PyJIT_INTRIN_MATH_FLOOR:     return emit_intrinsic_math_floor;
-        case _PyJIT_INTRIN_MATH_CEIL:      return emit_intrinsic_math_ceil;
         case _PyJIT_INTRIN_INT_CALL:       return emit_intrinsic_int_call;
         case _PyJIT_INTRIN_LIST_APPEND:    return emit_intrinsic_list_append;
         case _PyJIT_INTRIN_DEQUE_APPEND:   return emit_intrinsic_deque_append;

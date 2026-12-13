@@ -3195,6 +3195,23 @@ class TraceCallTests(unittest.TestCase):
                           "own.RetireSources"])
         self.assertEqual(count("a value span"), 0)
 
+    def test_restartable_extern_aspect_and_layouts(self):
+        e = self.entries["obj.ListEnsureRoom"]
+        self.assertTrue(e.restartable)
+        self.assertIn(rop_trace_ops.Aspect.RESTARTABLE, e.aspects)
+        index = rop_trace_ops.field_index(self.program)
+        for field_name in (
+            "DictIter.dict", "DictIter.pos", "DictIter.len", "DictIter.used",
+            "Dict.used", "DictKeys.log2_size", "DictKeys.indices",
+            "DictKeyEntry.hash", "DictKeyEntry.key", "DictKeyEntry.value",
+            "Set.mask", "Set.table", "Set.used", "Set.fill", "Set.finger",
+            "CodeExec.jit_entries", "CodeExec.jit_entry0",
+            "CodeExec.jit_fast_entry", "CodeExec.jit_leaf_entry",
+            "Type.hash", "Type.as_mapping", "Type.prop_bloom",
+            "Type.value_getattro", "Type.value_setattro",
+        ):
+            self.assertIn(field_name, index)
+
 
 if __name__ == "__main__":
     unittest.main()

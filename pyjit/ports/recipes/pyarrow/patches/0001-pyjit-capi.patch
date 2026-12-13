@@ -1,26 +1,98 @@
 diff -ruN a/python/pyarrow/src/arrow/python/benchmark.cc b/python/pyarrow/src/arrow/python/benchmark.cc
---- a/python/pyarrow/src/arrow/python/benchmark.cc	2026-02-10 02:45:08.000000000 -0800
-+++ b/python/pyarrow/src/arrow/python/benchmark.cc	2026-12-11 18:45:10.416722117 -0800
-@@ -29,7 +29,16 @@
+--- a/python/pyarrow/src/arrow/python/benchmark.cc	2026-12-12 10:08:20.525394287 -0800
++++ b/python/pyarrow/src/arrow/python/benchmark.cc	2026-12-12 10:18:30.518160937 -0800
+@@ -16,6 +16,7 @@
+ // under the License.
+ 
+ #include "arrow/python/benchmark.h"
++#include "arrow/python/common.h"
+ #include "arrow/python/helpers.h"
+ 
+ namespace arrow {
+@@ -29,7 +30,11 @@
    }
    Py_ssize_t i, n = PyList_GET_SIZE(list);
    for (i = 0; i < n; i++) {
-+#ifdef Py_VALUE_COMPAT
-+    PyObject* item = PyList_GetItemRef(list, i);
+-    internal::PandasObjectIsNull(PyList_GET_ITEM(list, i));
++    OwnedRef item = PyListGetItemRef(list, i);
 +    if (!item) {
 +      return;
 +    }
-+    internal::PandasObjectIsNull(item);
-+    Py_DECREF(item);
-+#else
-     internal::PandasObjectIsNull(PyList_GET_ITEM(list, i));
-+#endif
++    internal::PandasObjectIsNull(item.obj());
    }
  }
  
+diff -ruN a/python/pyarrow/src/arrow/python/common.h b/python/pyarrow/src/arrow/python/common.h
+--- a/python/pyarrow/src/arrow/python/common.h	2026-12-12 10:08:20.421393985 -0800
++++ b/python/pyarrow/src/arrow/python/common.h	2026-12-12 10:11:03.622866878 -0800
+@@ -222,6 +222,64 @@
+   PyObject* obj_;
+ };
+ 
++// Owned-reference container accessors unified across PyJIT (Py_VALUE_COMPAT) and CPython.
++#ifdef Py_VALUE_COMPAT
++inline OwnedRef PyListGetItemRef(PyObject* list, Py_ssize_t index) {
++  return OwnedRef(PyList_GetItemRef(list, index));
++}
++inline OwnedRef PyTupleGetItemRef(PyObject* tuple, Py_ssize_t index) {
++  return OwnedRef(PyTuple_GetItemRef(tuple, index));
++}
++inline OwnedRef PySeqFastGetItemRef(PyObject* seq, Py_ssize_t index) {
++  return OwnedRef(PyList_Check(seq) ? PyList_GetItemRef(seq, index)
++                                    : PyTuple_GetItemRef(seq, index));
++}
++inline int PyDictNextEntryRef(PyObject* dict, Py_ssize_t* pos,
++                              OwnedRef* key, OwnedRef* value) {
++  PyObject* k = NULLPTR;
++  PyObject* v = NULLPTR;
++  int rc = PyDict_NextEntryRef(dict, pos, &k, &v);
++  if (rc > 0) {
++    key->reset(k);
++    value->reset(v);
++  }
++  return rc;
++}
++#else
++inline OwnedRef PyListGetItemRef(PyObject* list, Py_ssize_t index) {
++  PyObject* item = PyList_GET_ITEM(list, index);
++  Py_XINCREF(item);
++  return OwnedRef(item);
++}
++inline OwnedRef PyTupleGetItemRef(PyObject* tuple, Py_ssize_t index) {
++  PyObject* item = PyTuple_GET_ITEM(tuple, index);
++  Py_XINCREF(item);
++  return OwnedRef(item);
++}
++inline OwnedRef PySeqFastGetItemRef(PyObject* seq, Py_ssize_t index) {
++#ifdef Py_GIL_DISABLED
++  return OwnedRef(PySequence_ITEM(seq, index));
++#else
++  PyObject* item = PySequence_Fast_GET_ITEM(seq, index);
++  Py_XINCREF(item);
++  return OwnedRef(item);
++#endif
++}
++inline int PyDictNextEntryRef(PyObject* dict, Py_ssize_t* pos,
++                              OwnedRef* key, OwnedRef* value) {
++  PyObject* k = NULLPTR;
++  PyObject* v = NULLPTR;
++  int rc = PyDict_Next(dict, pos, &k, &v);
++  if (rc > 0) {
++    Py_XINCREF(k);
++    Py_XINCREF(v);
++    key->reset(k);
++    value->reset(v);
++  }
++  return rc;
++}
++#endif
++
+ // Same as OwnedRef, but ensures the GIL is taken when it goes out of scope.
+ // This is for situations where the GIL is not always known to be held
+ // (e.g. if it is released in the middle of a function for performance reasons)
 diff -ruN a/python/pyarrow/src/arrow/python/inference.cc b/python/pyarrow/src/arrow/python/inference.cc
---- a/python/pyarrow/src/arrow/python/inference.cc	2026-02-10 02:45:08.000000000 -0800
-+++ b/python/pyarrow/src/arrow/python/inference.cc	2026-12-11 18:45:10.415722113 -0800
+--- a/python/pyarrow/src/arrow/python/inference.cc	2026-12-12 10:08:20.526394290 -0800
++++ b/python/pyarrow/src/arrow/python/inference.cc	2026-12-12 10:11:03.701867108 -0800
 @@ -467,8 +467,7 @@
      } else if (PyDict_Check(obj)) {
        RETURN_NOT_OK(VisitDict(obj));
@@ -31,13 +103,12 @@ diff -ruN a/python/pyarrow/src/arrow/python/inference.cc b/python/pyarrow/src/ar
        RETURN_NOT_OK(VisitList(obj, keep_going));
      } else if (PyObject_IsInstance(obj, decimal_type_.obj())) {
        RETURN_NOT_OK(max_decimal_metadata_.Update(obj));
-@@ -688,12 +687,36 @@
+@@ -688,12 +687,28 @@
      return list_inferrer_->VisitDType(dtype, keep_going);
    }
  
 +  bool IsIntervalTuple(PyObject* obj) {
-+#ifdef Py_VALUE_COMPAT
-+    OwnedRef t0(PyTuple_GetItemRef(interval_types_.obj(), 0));
++    OwnedRef t0 = PyTupleGetItemRef(interval_types_.obj(), 0);
 +    if (!t0.obj()) {
 +      PyErr_Clear();
 +      return false;
@@ -48,141 +119,125 @@ diff -ruN a/python/pyarrow/src/arrow/python/inference.cc b/python/pyarrow/src/ar
 +      return false;
 +    }
 +    return rc > 0;
-+#else
-+    return PyObject_IsInstance(obj, PyTuple_GetItem(interval_types_.obj(), 0)) > 0;
-+#endif
 +  }
 +
    Status VisitDict(PyObject* obj) {
-     PyObject* key_obj;
-     PyObject* value_obj;
+-    PyObject* key_obj;
+-    PyObject* value_obj;
++    OwnedRef key_ref;
++    OwnedRef value_ref;
      Py_ssize_t pos = 0;
  
-+#ifdef Py_VALUE_COMPAT
-+    while (PyDict_NextEntryRef(obj, &pos, &key_obj, &value_obj) > 0) {
-+      OwnedRef key_ref(key_obj);
-+      OwnedRef value_ref(value_obj);
-+#else
-     while (PyDict_Next(obj, &pos, &key_obj, &value_obj)) {
-+#endif
+-    while (PyDict_Next(obj, &pos, &key_obj, &value_obj)) {
++    while (PyDictNextEntryRef(obj, &pos, &key_ref, &value_ref) > 0) {
++      PyObject* key_obj = key_ref.obj();
++      PyObject* value_obj = value_ref.obj();
        std::string key;
        if (PyUnicode_Check(key_obj)) {
          RETURN_NOT_OK(internal::PyUnicode_AsStdString(key_obj, &key));
 diff -ruN a/python/pyarrow/src/arrow/python/iterators.h b/python/pyarrow/src/arrow/python/iterators.h
---- a/python/pyarrow/src/arrow/python/iterators.h	2026-02-10 02:45:08.000000000 -0800
-+++ b/python/pyarrow/src/arrow/python/iterators.h	2026-12-11 18:45:10.416722117 -0800
-@@ -67,6 +67,17 @@
+--- a/python/pyarrow/src/arrow/python/iterators.h	2026-12-12 10:08:20.526394290 -0800
++++ b/python/pyarrow/src/arrow/python/iterators.h	2026-12-12 10:11:03.743867229 -0800
+@@ -67,16 +67,13 @@
    }
  
    if (PySequence_Check(obj)) {
-+#ifdef Py_VALUE_COMPAT
-+    if (PyList_Check(obj) || PyTuple_Check(obj)) {
-+      const Py_ssize_t size = PySequence_Fast_GET_SIZE(obj);
-+      const bool is_list = PyList_Check(obj);
-+      for (Py_ssize_t i = offset; keep_going && i < size; ++i) {
-+        OwnedRef value_ref(is_list ? PyList_GetItemRef(obj, i)
-+                                   : PyTuple_GetItemRef(obj, i));
+-#ifdef Py_GIL_DISABLED
+-    if (PyTuple_Check(obj)) {
+-#else
+     if (PyList_Check(obj) || PyTuple_Check(obj)) {
+-#endif
+       // Use fast item access
+       const Py_ssize_t size = PySequence_Fast_GET_SIZE(obj);
+       for (Py_ssize_t i = offset; keep_going && i < size; ++i) {
+-        PyObject* value = PySequence_Fast_GET_ITEM(obj, i);
+-        RETURN_NOT_OK(func(value, static_cast<int64_t>(i), &keep_going));
++        OwnedRef value_ref = PySeqFastGetItemRef(obj, i);
 +        RETURN_IF_PYERROR();
 +        RETURN_NOT_OK(func(value_ref.obj(), static_cast<int64_t>(i), &keep_going));
-+      }
-+#else
- #ifdef Py_GIL_DISABLED
-     if (PyTuple_Check(obj)) {
- #else
-@@ -78,7 +89,8 @@
-         PyObject* value = PySequence_Fast_GET_ITEM(obj, i);
-         RETURN_NOT_OK(func(value, static_cast<int64_t>(i), &keep_going));
        }
--    } else {
-+#endif
-+    } else {
+     } else {
        // Regular sequence: avoid making a potentially large copy
-       const Py_ssize_t size = PySequence_Size(obj);
-       RETURN_IF_PYERROR();
 diff -ruN a/python/pyarrow/src/arrow/python/numpy_convert.cc b/python/pyarrow/src/arrow/python/numpy_convert.cc
---- a/python/pyarrow/src/arrow/python/numpy_convert.cc	2026-02-10 02:45:08.000000000 -0800
-+++ b/python/pyarrow/src/arrow/python/numpy_convert.cc	2026-12-11 18:45:10.416722117 -0800
-@@ -488,7 +488,7 @@
+--- a/python/pyarrow/src/arrow/python/numpy_convert.cc	2026-12-12 10:08:20.526394290 -0800
++++ b/python/pyarrow/src/arrow/python/numpy_convert.cc	2026-12-12 10:11:03.781867340 -0800
+@@ -488,13 +488,9 @@
    std::vector<std::shared_ptr<Tensor>> indices(ndim);
  
    for (int i = 0; i < ndim - 1; ++i) {
 -#ifdef Py_GIL_DISABLED
-+#if defined(Py_GIL_DISABLED) || defined(Py_VALUE_COMPAT)
-     PyObject* item = PySequence_ITEM(indptr_ao, i);
+-    PyObject* item = PySequence_ITEM(indptr_ao, i);
++    OwnedRef item_ref = PySeqFastGetItemRef(indptr_ao, i);
      RETURN_IF_PYERROR();
-     OwnedRef item_ref(item);
-@@ -503,7 +503,7 @@
+-    OwnedRef item_ref(item);
+-#else
+-    PyObject* item = PySequence_Fast_GET_ITEM(indptr_ao, i);
+-#endif
++    PyObject* item = item_ref.obj();
+     if (!PyArray_Check(item)) {
+       return Status::TypeError("Did not pass ndarray object for indptr");
+     }
+@@ -503,13 +499,9 @@
    }
  
    for (int i = 0; i < ndim; ++i) {
 -#ifdef Py_GIL_DISABLED
-+#if defined(Py_GIL_DISABLED) || defined(Py_VALUE_COMPAT)
-     PyObject* item = PySequence_ITEM(indices_ao, i);
+-    PyObject* item = PySequence_ITEM(indices_ao, i);
++    OwnedRef item_ref = PySeqFastGetItemRef(indices_ao, i);
      RETURN_IF_PYERROR();
-     OwnedRef item_ref(item);
+-    OwnedRef item_ref(item);
+-#else
+-    PyObject* item = PySequence_Fast_GET_ITEM(indices_ao, i);
+-#endif
++    PyObject* item = item_ref.obj();
+     if (!PyArray_Check(item)) {
+       return Status::TypeError("Did not pass ndarray object for indices");
+     }
 diff -ruN a/python/pyarrow/src/arrow/python/numpy_to_arrow.cc b/python/pyarrow/src/arrow/python/numpy_to_arrow.cc
---- a/python/pyarrow/src/arrow/python/numpy_to_arrow.cc	2026-02-10 02:45:08.000000000 -0800
-+++ b/python/pyarrow/src/arrow/python/numpy_to_arrow.cc	2026-12-11 18:45:10.417722121 -0800
-@@ -835,12 +835,25 @@
+--- a/python/pyarrow/src/arrow/python/numpy_to_arrow.cc	2026-12-12 10:08:20.526394290 -0800
++++ b/python/pyarrow/src/arrow/python/numpy_to_arrow.cc	2026-12-12 10:11:03.823867461 -0800
+@@ -835,10 +835,14 @@
        if (tup == NULL) {
          return Status::Invalid("Missing field '", field->name(), "' in struct array");
        }
-+#ifdef Py_VALUE_COMPAT
-+      OwnedRef sub_dtype_ref(PyTuple_GetItemRef(tup, 0));
++      OwnedRef sub_dtype_ref = PyTupleGetItemRef(tup, 0);
 +      RETURN_IF_PYERROR();
-+      PyArray_Descr* sub_dtype =
+       PyArray_Descr* sub_dtype =
+-          reinterpret_cast<PyArray_Descr*>(PyTuple_GET_ITEM(tup, 0));
 +          reinterpret_cast<PyArray_Descr*>(sub_dtype_ref.obj());
-+      ARROW_DCHECK(PyObject_TypeCheck(sub_dtype, &PyArrayDescr_Type));
-+      OwnedRef offset_ref(PyTuple_GetItemRef(tup, 1));
+       ARROW_DCHECK(PyObject_TypeCheck(sub_dtype, &PyArrayDescr_Type));
+-      int offset = static_cast<int>(PyLong_AsLong(PyTuple_GET_ITEM(tup, 1)));
++      OwnedRef offset_ref = PyTupleGetItemRef(tup, 1);
 +      RETURN_IF_PYERROR();
 +      int offset = static_cast<int>(PyLong_AsLong(offset_ref.obj()));
-+      RETURN_IF_PYERROR();
-+      Py_INCREF(sub_dtype); /* PyArray_GetField() steals ref */
-+#else
-       PyArray_Descr* sub_dtype =
-           reinterpret_cast<PyArray_Descr*>(PyTuple_GET_ITEM(tup, 0));
-       ARROW_DCHECK(PyObject_TypeCheck(sub_dtype, &PyArrayDescr_Type));
-       int offset = static_cast<int>(PyLong_AsLong(PyTuple_GET_ITEM(tup, 1)));
        RETURN_IF_PYERROR();
        Py_INCREF(sub_dtype); /* PyArray_GetField() steals ref */
-+#endif
        PyObject* sub_array = PyArray_GetField(arr_, sub_dtype, offset);
-       RETURN_IF_PYERROR();
-       sub_arrays.emplace_back(sub_array);
 diff -ruN a/python/pyarrow/src/arrow/python/python_to_arrow.cc b/python/pyarrow/src/arrow/python/python_to_arrow.cc
---- a/python/pyarrow/src/arrow/python/python_to_arrow.cc	2026-02-10 02:45:08.000000000 -0800
-+++ b/python/pyarrow/src/arrow/python/python_to_arrow.cc	2026-12-11 18:45:10.417722121 -0800
-@@ -444,6 +444,21 @@
+--- a/python/pyarrow/src/arrow/python/python_to_arrow.cc	2026-12-12 10:08:20.527394293 -0800
++++ b/python/pyarrow/src/arrow/python/python_to_arrow.cc	2026-12-12 10:11:03.862867574 -0800
+@@ -444,11 +444,17 @@
        return output;
      }
      if (PyTuple_Check(obj) && PyTuple_Size(obj) == 3) {
-+#ifdef Py_VALUE_COMPAT
-+      OwnedRef item0(PyTuple_GetItemRef(obj, 0));
+-      RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 0), &output.months,
++      OwnedRef item0 = PyTupleGetItemRef(obj, 0);
 +      RETURN_IF_PYERROR();
-+      OwnedRef item1(PyTuple_GetItemRef(obj, 1));
++      OwnedRef item1 = PyTupleGetItemRef(obj, 1);
 +      RETURN_IF_PYERROR();
-+      OwnedRef item2(PyTuple_GetItemRef(obj, 2));
++      OwnedRef item2 = PyTupleGetItemRef(obj, 2);
 +      RETURN_IF_PYERROR();
 +      RETURN_NOT_OK(internal::CIntFromPython(item0.obj(), &output.months,
-+                                             "Months (tuple item #0) too large"));
-+      RETURN_NOT_OK(internal::CIntFromPython(item1.obj(), &output.days,
-+                                             "Days (tuple item #1) too large"));
-+      RETURN_NOT_OK(internal::CIntFromPython(item2.obj(),
-+                                             &output.nanoseconds,
-+                                             "Nanoseconds (tuple item #2) too large"));
-+#else
-       RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 0), &output.months,
                                               "Months (tuple item #0) too large"));
-       RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 1), &output.days,
-@@ -451,6 +466,7 @@
-       RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 2),
+-      RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 1), &output.days,
++      RETURN_NOT_OK(internal::CIntFromPython(item1.obj(), &output.days,
+                                              "Days (tuple item #1) too large"));
+-      RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 2),
++      RETURN_NOT_OK(internal::CIntFromPython(item2.obj(),
                                               &output.nanoseconds,
                                               "Nanoseconds (tuple item #2) too large"));
-+#endif
        return output;
-     }
-     return Status::TypeError("No temporal attributes found on object.");
-@@ -1043,15 +1059,15 @@
+@@ -1043,7 +1049,7 @@
        ARROW_ASSIGN_OR_RAISE(auto pair, GetKeyValuePair(items, i));
  
        // check key exists between the unicode field names
@@ -191,7 +246,7 @@ diff -ruN a/python/pyarrow/src/arrow/python/python_to_arrow.cc b/python/pyarrow/
        RETURN_IF_PYERROR();
        if (do_contain) {
          key_kind_ = KeyKind::UNICODE;
-         return Status::OK();
+@@ -1051,7 +1057,7 @@
        }
  
        // check key exists between the bytes field names
@@ -200,22 +255,19 @@ diff -ruN a/python/pyarrow/src/arrow/python/python_to_arrow.cc b/python/pyarrow/
        RETURN_IF_PYERROR();
        if (do_contain) {
          key_kind_ = KeyKind::BYTES;
-@@ -1076,8 +1092,14 @@
+@@ -1076,8 +1082,9 @@
        return Status::Invalid("Tuple size must be equal to number of struct fields");
      }
      for (int i = 0; i < num_fields_; i++) {
-+#ifdef Py_VALUE_COMPAT
-+      OwnedRef value_ref(PyTuple_GetItemRef(tuple, i));
+-      PyObject* value = PyTuple_GET_ITEM(tuple, i);
+-      RETURN_NOT_OK(this->children_[i]->Append(value));
++      OwnedRef value_ref = PyTupleGetItemRef(tuple, i);
 +      RETURN_IF_PYERROR();
 +      RETURN_NOT_OK(this->children_[i]->Append(value_ref.obj()));
-+#else
-       PyObject* value = PyTuple_GET_ITEM(tuple, i);
-       RETURN_NOT_OK(this->children_[i]->Append(value));
-+#endif
      }
      return Status::OK();
    }
-@@ -1138,18 +1160,28 @@
+@@ -1138,18 +1145,18 @@
      return Status::OK();
    }
  
@@ -227,26 +279,18 @@ diff -ruN a/python/pyarrow/src/arrow/python/python_to_arrow.cc b/python/pyarrow/
      if (!PyTuple_Check(pair) || PyTuple_Size(pair) != 2) {
        return internal::InvalidType(pair, "was expecting tuple of (key, value) pair");
      }
-+#ifdef Py_VALUE_COMPAT
-+    OwnedRef key(PyTuple_GetItemRef(pair, 0));
-+    RETURN_IF_PYERROR();
-+    OwnedRef value(PyTuple_GetItemRef(pair, 1));
-+    RETURN_IF_PYERROR();
-+    return std::make_pair(std::move(key), std::move(value));
-+#else
-     PyObject* key = PyTuple_GetItem(pair, 0);
+-    PyObject* key = PyTuple_GetItem(pair, 0);
++    OwnedRef key = PyTupleGetItemRef(pair, 0);
      RETURN_IF_PYERROR();
-     PyObject* value = PyTuple_GetItem(pair, 1);
+-    PyObject* value = PyTuple_GetItem(pair, 1);
++    OwnedRef value = PyTupleGetItemRef(pair, 1);
      RETURN_IF_PYERROR();
 -    return std::make_pair(key, value);
-+    Py_INCREF(key);
-+    Py_INCREF(value);
-+    return std::make_pair(OwnedRef(key), OwnedRef(value));
-+#endif
++    return std::make_pair(std::move(key), std::move(value));
    }
  
    Status AppendItems(PyObject* items, PyObject* field_names) {
-@@ -1165,14 +1197,14 @@
+@@ -1165,14 +1172,14 @@
        PyObject* name = PyList_GetItemRef(field_names, i);
        RETURN_IF_PYERROR();
        OwnedRef nameref(name);
@@ -265,8 +309,8 @@ diff -ruN a/python/pyarrow/src/arrow/python/python_to_arrow.cc b/python/pyarrow/
          return Status::Invalid("The expected field name is `", name_view.bytes, "` but `",
                                 key_view.bytes, "` was given");
 diff -ruN a/python/setup.py b/python/setup.py
---- a/python/setup.py	2026-02-10 02:45:08.000000000 -0800
-+++ b/python/setup.py	2026-12-11 18:45:10.415722113 -0800
+--- a/python/setup.py	2026-12-12 10:08:20.533394310 -0800
++++ b/python/setup.py	2026-12-12 10:10:34.810783393 -0800
 @@ -56,6 +56,29 @@
  
  setup_dir = os.path.abspath(os.path.dirname(__file__))

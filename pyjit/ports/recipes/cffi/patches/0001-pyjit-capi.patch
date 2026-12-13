@@ -1,19 +1,128 @@
 diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
---- a/src/c/_cffi_backend.c	2025-09-08 14:59:32.000000000 -0700
-+++ b/src/c/_cffi_backend.c	2026-12-12 08:09:48.250580011 -0800
-@@ -205,6 +205,11 @@
+--- a/src/c/_cffi_backend.c	2026-12-12 10:08:19.512391352 -0800
++++ b/src/c/_cffi_backend.c	2026-12-12 10:08:58.260503628 -0800
+@@ -205,6 +205,120 @@
  # define USE_WRITEUNRAISABLEMSG
  #endif
  
++#if PY_VERSION_HEX >= 0x03100000
++# define CFFI_FS_ENCODING "utf-8"
++#else
++# define CFFI_FS_ENCODING Py_FileSystemDefaultEncoding
++#endif
++
 +#ifdef Py_VALUE_COMPAT
 +#include <cpython/pyvalue_borrow_compat.h>
-+#define cffi_pyjit_seq_get_ref(seq, i) _PyValueCompat_SeqFastGetItemRef((seq), (i))
++
++static inline PyObject *
++cffi_seq_get_item_ref(PyObject *seq, Py_ssize_t i)
++{
++    return _PyValueCompat_SeqFastGetItemRef(seq, i);
++}
++
++static inline int
++cffi_dict_next_ref(PyObject *mp, Py_ssize_t *ppos,
++                   PyObject **pkey, PyObject **pvalue)
++{
++    return PyDict_NextEntryRef(mp, ppos, pkey, pvalue);
++}
++
++static inline int
++cffi_slice_get_components(PyObject *slice, PyObject **start,
++                          PyObject **stop, PyObject **step)
++{
++    *start = PyObject_GetAttrString(slice, "start");
++    *stop = *start ? PyObject_GetAttrString(slice, "stop") : NULL;
++    *step = *stop ? PyObject_GetAttrString(slice, "step") : NULL;
++    if (*step == NULL) {
++        Py_XDECREF(*start);
++        Py_XDECREF(*stop);
++        *start = *stop = NULL;
++        return -1;
++    }
++    return 0;
++}
++
++static inline int
++cffi_tuple_borrow_items(PyObject *tup, Py_ssize_t n, PyObject ***out_items)
++{
++    PyObject **arr = n > 0 ? PyMem_Malloc(sizeof(PyObject *) * (size_t)n) : NULL;
++    if (n > 0 && arr == NULL) {
++        PyErr_NoMemory();
++        return -1;
++    }
++    for (Py_ssize_t k = 0; k < n; k++) {
++        arr[k] = PyTuple_GetItemRef(tup, k);
++        if (arr[k] == NULL) {
++            for (Py_ssize_t j = 0; j < k; j++)
++                Py_DECREF(arr[j]);
++            PyMem_Free(arr);
++            return -1;
++        }
++    }
++    *out_items = arr;
++    return 0;
++}
++
++static inline void
++cffi_tuple_release_items(PyObject **items, Py_ssize_t n)
++{
++    for (Py_ssize_t k = 0; k < n; k++)
++        Py_DECREF(items[k]);
++    PyMem_Free(items);
++}
++#else
++static inline PyObject *
++cffi_seq_get_item_ref(PyObject *seq, Py_ssize_t i)
++{
++    PyObject *item = PySequence_Fast_GET_ITEM(seq, i);
++    Py_XINCREF(item);
++    return item;
++}
++
++static inline int
++cffi_dict_next_ref(PyObject *mp, Py_ssize_t *ppos,
++                   PyObject **pkey, PyObject **pvalue)
++{
++    int rc = PyDict_Next(mp, ppos, pkey, pvalue);
++    if (rc > 0) {
++        Py_INCREF(*pkey);
++        Py_INCREF(*pvalue);
++    }
++    return rc;
++}
++
++static inline int
++cffi_slice_get_components(PyObject *slice, PyObject **start,
++                          PyObject **stop, PyObject **step)
++{
++    PySliceObject *s = (PySliceObject *)slice;
++    *start = s->start; Py_INCREF(*start);
++    *stop = s->stop; Py_INCREF(*stop);
++    *step = s->step; Py_INCREF(*step);
++    return 0;
++}
++
++static inline int
++cffi_tuple_borrow_items(PyObject *tup, Py_ssize_t n, PyObject ***out_items)
++{
++    (void)n;
++    *out_items = &PyTuple_GET_ITEM(tup, 0);
++    return 0;
++}
++
++static inline void
++cffi_tuple_release_items(PyObject **items, Py_ssize_t n)
++{
++    (void)items;
++    (void)n;
++}
 +#endif
 +
  #if PY_VERSION_HEX <= 0x030d00a1
  static int PyDict_GetItemRef(PyObject *mp, PyObject *key, PyObject **result)
  {
-@@ -1559,7 +1564,6 @@
+@@ -1559,7 +1673,6 @@
      CTypeDescrObject *ctitem = ct->ct_itemdescr;
  
      if (PyList_Check(init) || PyTuple_Check(init)) {
@@ -21,29 +130,23 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
          Py_ssize_t i, n;
          n = PySequence_Fast_GET_SIZE(init);
          if (ct->ct_length >= 0 && n > ct->ct_length) {
-@@ -1568,10 +1572,19 @@
+@@ -1568,9 +1681,13 @@
                           ct->ct_name, n);
              return -1;
          }
 -        items = PySequence_Fast_ITEMS(init);
          for (i=0; i<n; i++) {
 -            if (convert_from_object(data, ctitem, items[i]) < 0)
-+#ifdef Py_VALUE_COMPAT
-+            PyObject *elem = cffi_pyjit_seq_get_ref(init, i);
++            PyObject *elem = cffi_seq_get_item_ref(init, i);
 +            if (elem == NULL)
 +                return -1;
 +            int rc = convert_from_object(data, ctitem, elem);
 +            Py_DECREF(elem);
 +            if (rc < 0)
-+                return -1;
-+#else
-+            if (convert_from_object(data, ctitem, PySequence_Fast_GET_ITEM(init, i)) < 0)
                  return -1;
-+#endif
              data += ctitem->ct_size;
          }
-         return 0;
-@@ -1661,7 +1674,6 @@
+@@ -1661,7 +1778,6 @@
      }
  
      if (PyList_Check(init) || PyTuple_Check(init)) {
@@ -51,32 +154,31 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
          Py_ssize_t i, n = PySequence_Fast_GET_SIZE(init);
          CFieldObject *cf = (CFieldObject *)ct->ct_extra;
  
-@@ -1674,8 +1686,18 @@
+@@ -1674,7 +1790,12 @@
                               ct->ct_name, n);
                  return -1;
              }
 -            if (convert_vfield_from_object(data, cf, items[i], optvarsize) < 0)
-+#ifdef Py_VALUE_COMPAT
-+            PyObject *elem = cffi_pyjit_seq_get_ref(init, i);
++            PyObject *elem = cffi_seq_get_item_ref(init, i);
 +            if (elem == NULL)
 +                return -1;
 +            int rc = convert_vfield_from_object(data, cf, elem, optvarsize);
 +            Py_DECREF(elem);
 +            if (rc < 0)
-+                return -1;
-+#else
-+            if (convert_vfield_from_object(data, cf, PySequence_Fast_GET_ITEM(init, i), optvarsize) < 0)
                  return -1;
-+#endif
              cf = cf->cf_next;
          }
-         return 0;
-@@ -1685,6 +1707,25 @@
+@@ -1683,15 +1804,22 @@
+     if (PyDict_Check(init)) {
+         PyObject *d_key, *d_value;
          Py_ssize_t i = 0;
-         CFieldObject *cf;
+-        CFieldObject *cf;
  
-+#ifdef Py_VALUE_COMPAT
-+        while (PyDict_NextEntryRef(init, &i, &d_key, &d_value) > 0) {
+-        while (PyDict_Next(init, &i, &d_key, &d_value)) {
+-            cf = (CFieldObject *)PyDict_GetItem(ct->ct_stuff, d_key);
+-            if (cf == NULL) {
+-                PyErr_SetObject(PyExc_KeyError, d_key);
++        while (cffi_dict_next_ref(init, &i, &d_key, &d_value) > 0) {
 +            PyObject *cf_obj = NULL;
 +            int rc = PyDict_GetItemRef(ct->ct_stuff, d_key, &cf_obj);
 +            if (rc <= 0) {
@@ -84,28 +186,18 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
 +                    PyErr_SetObject(PyExc_KeyError, d_key);
 +                Py_DECREF(d_key);
 +                Py_DECREF(d_value);
-+                return -1;
-+            }
+                 return -1;
+             }
+-            if (convert_vfield_from_object(data, cf, d_value, optvarsize) < 0)
 +            rc = convert_vfield_from_object(data, (CFieldObject *)cf_obj, d_value, optvarsize);
 +            Py_DECREF(cf_obj);
 +            Py_DECREF(d_key);
 +            Py_DECREF(d_value);
 +            if (rc < 0)
-+                return -1;
-+        }
-+#else
-         while (PyDict_Next(init, &i, &d_key, &d_value)) {
-             cf = (CFieldObject *)PyDict_GetItem(ct->ct_stuff, d_key);
-             if (cf == NULL) {
-@@ -1694,6 +1735,7 @@
-             if (convert_vfield_from_object(data, cf, d_value, optvarsize) < 0)
                  return -1;
          }
-+#endif
          return 0;
-     }
-     expected = optvarsize == NULL ? "list or tuple or dict or struct-cdata"
-@@ -2614,27 +2656,39 @@
+@@ -2614,27 +2742,34 @@
  new_array_type(CTypeDescrObject *ctptr, Py_ssize_t length);   /* forward */
  
  static CTypeDescrObject *
@@ -114,14 +206,9 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
  {
      Py_ssize_t start, stop;
      CTypeDescrObject *ct;
-+    PyObject *s_start = PyObject_GetAttrString(slice, "start");
-+    PyObject *s_stop = s_start ? PyObject_GetAttrString(slice, "stop") : NULL;
-+    PyObject *s_step = s_stop ? PyObject_GetAttrString(slice, "step") : NULL;
-+    if (!s_step) {
-+        Py_XDECREF(s_start);
-+        Py_XDECREF(s_stop);
++    PyObject *s_start, *s_stop, *s_step;
++    if (cffi_slice_get_components(slice, &s_start, &s_stop, &s_step) < 0)
 +        return NULL;
-+    }
  
 -    start = PyInt_AsSsize_t(slice->start);
 +    start = PyInt_AsSsize_t(s_start);
@@ -151,7 +238,7 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
      if (start > stop) {
          PyErr_SetString(PyExc_IndexError, "slice start > stop");
          return NULL;
-@@ -2667,7 +2721,7 @@
+@@ -2667,7 +2802,7 @@
  }
  
  static PyObject *
@@ -160,7 +247,7 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
  {
      char *cdata;
      Py_ssize_t bounds[2];
-@@ -2692,7 +2746,7 @@
+@@ -2692,7 +2827,7 @@
  }
  
  static int
@@ -169,7 +256,7 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
  {
      Py_ssize_t bounds[2], i, length, itemsize;
      PyObject *it, *item;
-@@ -2783,7 +2837,7 @@
+@@ -2783,7 +2918,7 @@
  {
      char *c;
      if (PySlice_Check(key))
@@ -178,7 +265,7 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
  
      c = _cdata_get_indexed_ptr(cd, key);
      /* use 'mp_subscript' instead of 'sq_item' because we don't want
-@@ -2806,7 +2860,7 @@
+@@ -2806,7 +2941,7 @@
  {
      char *c;
      if (PySlice_Check(key))
@@ -187,7 +274,7 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
  
      c = _cdata_get_indexed_ptr(cd, key);
      /* use 'mp_subscript' instead of 'sq_item' because we don't want
-@@ -2822,7 +2876,7 @@
+@@ -2822,7 +2957,7 @@
      char *c;
      CTypeDescrObject *ctitem;
      if (PySlice_Check(key))
@@ -196,42 +283,23 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
  
      c = _cdata_get_indexed_ptr(cd, key);
      ctitem = cd->c_type->ct_itemdescr;
-@@ -4654,8 +4708,13 @@
-         }
+@@ -4655,7 +4790,7 @@
          PyErr_Clear();
  #endif
-+#if PY_VERSION_HEX >= 0x03100000
-+        if (!PyArg_ParseTuple(args, "et|i:load_library",
-+                     "utf-8", &filename_or_null, &flags))
-+#else
          if (!PyArg_ParseTuple(args, "et|i:load_library",
-                      Py_FileSystemDefaultEncoding, &filename_or_null, &flags))
-+#endif
+-                     Py_FileSystemDefaultEncoding, &filename_or_null, &flags))
++                     CFFI_FS_ENCODING, &filename_or_null, &flags))
              return NULL;
  #if PY_MAJOR_VERSION < 3
          if (PyUnicode_Check(s))
-@@ -6027,21 +6086,38 @@
+@@ -6027,21 +6162,24 @@
      fb->bufferp = NULL;
      fb->fct = NULL;
  
 -    pfargs = (CTypeDescrObject **)&PyTuple_GET_ITEM(fargs, 0);
      nargs = PyTuple_GET_SIZE(fargs);
-+#ifdef Py_VALUE_COMPAT
-+    pfargs = nargs > 0 ? PyMem_Malloc(sizeof(CTypeDescrObject *) * nargs) : NULL;
-+    if (nargs > 0 && pfargs == NULL)
-+        return (CTypeDescrObject *)PyErr_NoMemory();
-+    for (Py_ssize_t k = 0; k < nargs; k++) {
-+        pfargs[k] = (CTypeDescrObject *)PyTuple_GetItemRef(fargs, k);
-+        if (pfargs[k] == NULL) {
-+            for (Py_ssize_t j = 0; j < k; j++)
-+                Py_DECREF(pfargs[j]);
-+            PyMem_Free(pfargs);
-+            return NULL;
-+        }
-+    }
-+#else
-+    pfargs = (CTypeDescrObject **)&PyTuple_GET_ITEM(fargs, 0);
-+#endif
++    if (cffi_tuple_borrow_items(fargs, nargs, (PyObject ***)&pfargs) < 0)
++        return NULL;
  #if defined(MS_WIN32) && !defined(_WIN64)
      if (fabi == FFI_STDCALL)
          repl = "(__stdcall *)";
@@ -253,70 +321,71 @@ diff -ruN a/src/c/_cffi_backend.c b/src/c/_cffi_backend.c
      fb->fct = fct;
  
      /* call again fb_build_name() to really build the ct_name */
-@@ -6053,10 +6129,20 @@
+@@ -6053,10 +6191,12 @@
      fct->ct_extra = NULL;
      fct->ct_size = sizeof(void(*)(void));
      fct->ct_flags = CT_FUNCTIONPTR;
-+#ifdef Py_VALUE_COMPAT
-+    for (Py_ssize_t k = 0; k < nargs; k++)
-+        Py_DECREF(pfargs[k]);
-+    PyMem_Free(pfargs);
-+#endif
++    cffi_tuple_release_items((PyObject **)pfargs, nargs);
      return fct;
  
   error:
 -    Py_DECREF(fct);
-+#ifdef Py_VALUE_COMPAT
-+    for (Py_ssize_t k = 0; k < nargs; k++)
-+        Py_DECREF(pfargs[k]);
-+    PyMem_Free(pfargs);
-+#endif
++    cffi_tuple_release_items((PyObject **)pfargs, nargs);
 +    Py_XDECREF(fct);
      return NULL;
  }
  
 diff -ruN a/src/c/lib_obj.c b/src/c/lib_obj.c
---- a/src/c/lib_obj.c	2025-09-08 14:59:32.000000000 -0700
-+++ b/src/c/lib_obj.c	2026-12-12 08:09:48.251580014 -0800
-@@ -20,6 +20,10 @@
+--- a/src/c/lib_obj.c	2026-12-12 10:08:19.513391355 -0800
++++ b/src/c/lib_obj.c	2026-12-12 10:08:58.283503695 -0800
+@@ -15,11 +15,20 @@
+    __getattr__.
+ */
+ 
++#ifdef Py_VALUE_COMPAT
++#  define CFFI_EXTFUNC_TRACKING_FIELDS struct CPyExtFunc_s *next; PyObject *cfunc_obj;
++#  define CFFI_LIB_EXTFUNCS_FIELD struct CPyExtFunc_s *l_extfuncs;
++#else
++#  define CFFI_EXTFUNC_TRACKING_FIELDS
++#  define CFFI_LIB_EXTFUNCS_FIELD
++#endif
++
+ struct CPyExtFunc_s {
+     PyMethodDef md;
      void *direct_fn;
      PyObject *direct_fn_cdata;
      int type_index;
-+#ifdef Py_VALUE_COMPAT
-+    struct CPyExtFunc_s *next;
-+    PyObject *cfunc_obj;
-+#endif
++    CFFI_EXTFUNC_TRACKING_FIELDS
      char doc[1];
  };
  
-@@ -31,16 +35,40 @@
+@@ -31,28 +40,69 @@
      FFIObject *l_ffi;           /* reference back to the ffi object */
      void *l_libhandle;          /* the dlopen()ed handle, if any */
      int l_auto_close;           /* if we must dlclose() this handle */
-+#ifdef Py_VALUE_COMPAT
-+    struct CPyExtFunc_s *l_extfuncs;
-+#endif
++    CFFI_LIB_EXTFUNCS_FIELD
  };
  
- static struct CPyExtFunc_s *_cpyextfunc_get(PyObject *x)
- {
-     PyObject *y;
-     LibObject *lo;
-+#ifndef Py_VALUE_COMPAT
-     PyCFunctionObject *fo;
-+#endif
- 
-     if (!PyCFunction_Check(x))
-         return NULL;
+-static struct CPyExtFunc_s *_cpyextfunc_get(PyObject *x)
 +#ifdef Py_VALUE_COMPAT
-+    y = PyCFunction_GetSelfRef(x);
++static inline struct CPyExtFunc_s *
++_cpyextfunc_lookup(PyObject *x)
+ {
+-    PyObject *y;
+-    LibObject *lo;
+-    PyCFunctionObject *fo;
+-
+-    if (!PyCFunction_Check(x))
++    PyObject *y = PyCFunction_GetSelfRef(x);
 +    if (y == NULL)
-+        return NULL;
+         return NULL;
+-    y = PyCFunction_GET_SELF(x);
+-    if (!LibObject_Check(y))
 +    if (!LibObject_Check(y)) {
 +        Py_DECREF(y);
-+        return NULL;
+         return NULL;
 +    }
-+    lo = (LibObject *)y;
++    LibObject *lo = (LibObject *)y;
 +    struct CPyExtFunc_s *res = NULL;
 +    for (struct CPyExtFunc_s *p = lo->l_extfuncs; p != NULL; p = p->next) {
 +        if (p->cfunc_obj == x) {
@@ -326,29 +395,56 @@ diff -ruN a/src/c/lib_obj.c b/src/c/lib_obj.c
 +    }
 +    Py_DECREF(y);
 +    return res;
-+#else
-     y = PyCFunction_GET_SELF(x);
-     if (!LibObject_Check(y))
-         return NULL;
-@@ -51,6 +79,7 @@
-         return NULL;
++}
  
-     return (struct CPyExtFunc_s *)(fo->m_ml);
-+#endif
- }
- 
- static PyObject *_cpyextfunc_type(LibObject *lib, struct CPyExtFunc_s *exf)
-@@ -195,6 +224,13 @@
-     /* done building the docstring */
- 
-     result = PyCFunction_NewEx(&xfunc->md, (PyObject *)lib, lib->l_libname);
-+#ifdef Py_VALUE_COMPAT
-+    if (result != NULL) {
-+        xfunc->cfunc_obj = result;
+-    fo = (PyCFunctionObject *)x;
+-    lo = (LibObject *)y;
++static inline void
++_cpyextfunc_register(LibObject *lib, struct CPyExtFunc_s *xfunc, PyObject *cfunc)
++{
++    if (cfunc != NULL) {
++        xfunc->cfunc_obj = cfunc;
 +        xfunc->next = lib->l_extfuncs;
 +        lib->l_extfuncs = xfunc;
 +    }
++}
++#else
++static inline struct CPyExtFunc_s *
++_cpyextfunc_lookup(PyObject *x)
++{
++    PyObject *y = PyCFunction_GET_SELF(x);
++    if (!LibObject_Check(y))
++        return NULL;
++    PyCFunctionObject *fo = (PyCFunctionObject *)x;
++    LibObject *lo = (LibObject *)y;
+     if (lo->l_libname != fo->m_module)
+         return NULL;
+-
+     return (struct CPyExtFunc_s *)(fo->m_ml);
+ }
+ 
++static inline void
++_cpyextfunc_register(LibObject *lib, struct CPyExtFunc_s *xfunc, PyObject *cfunc)
++{
++    (void)lib; (void)xfunc; (void)cfunc;
++}
 +#endif
++
++static struct CPyExtFunc_s *_cpyextfunc_get(PyObject *x)
++{
++    if (!PyCFunction_Check(x))
++        return NULL;
++    return _cpyextfunc_lookup(x);
++}
++
+ static PyObject *_cpyextfunc_type(LibObject *lib, struct CPyExtFunc_s *exf)
+ {
+     PyObject *tuple, *result;
+@@ -195,6 +245,7 @@
+     /* done building the docstring */
+ 
+     result = PyCFunction_NewEx(&xfunc->md, (PyObject *)lib, lib->l_libname);
++    _cpyextfunc_register(lib, xfunc, result);
      /* fall-through */
   error:
      Py_XDECREF(fresult);

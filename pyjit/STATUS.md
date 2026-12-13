@@ -4,22 +4,30 @@ Single source of truth for the selected golden, benchmark progression, known gap
 
 ## Live state
 
-- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`5051c384cff`** (2026-12-11),
-  tag `pyjit-golden-20261211-capi-borrow-pin-subinterp-fix` (Stage A API firewalls + Hydrogen #14
-  P1/P2 fixes [`c2b909ab262`] + C-API container borrow-pinning & `cpython/pyvalue_borrow_compat.h`
-  [`ed1e6c9c63c`, `5051c384cff`] + subinterpreter W^X JIT guard [`3dcbc4d63a6`]; local-only policy:
-  advance `pyjit/golden` and tag locally — do not run `promote.py` or `git push`).
+- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`e07385f76b0`** (2026-12-12),
+  tag `pyjit-golden-20261212-jit-policy-startup` (Stage A API firewalls + Hydrogen #14 P1/P2
+  [`c2b909ab262`] + C-API borrow-pinning & `cpython/pyvalue_borrow_compat.h` [`ed1e6c9c63c`,
+  `5051c384cff`] + subinterpreter W^X guard [`3dcbc4d63a6`] + single-owner `JitPolicy`, fast 1-pass
+  `<module>`/`<class>` lowering, import-time JIT deferral, `fixup_yield_from_getiter` flag gate,
+  and expanded `pyvalue_borrow_compat.h` [`e07385f76b0`]; local-only policy: advance `pyjit/golden`
+  and tag locally — do not run `promote.py` or `git push`).
 - **Validation**: Stage A (`c2b909ab262`) **4/4 local configs 635/635 PASS** (52,346 subtests each,
-  0 `verify.c` asserts, 0 warnings) + `PYTHONMALLOC=debug` 51/51; `5051c384cff` verified on
-  `tj95-assert`, `tj95-release`, `tj95-clang` (`test_capi.test_borrow_scope` + 13 core/C-API/JIT+trace
-  suites 5,553 subtests, `5/5` `InterpreterPoolExecutor`, `check_header_deps.py` exit 0,
-  `lint_static.py --strict == 0` across all 9 rules).
-- **Real-world rollout (`marin-zephyr` E2E)**: Declarative ports tree in [ports/](ports/README.md)
-  built all 14 native wheels (`boilvalrc3-316-x86_64-linux-gnu`), installed all 90 packages via
-  localhost PEP 503 mirror (`serve_pypi.py`) + `uv --only-binary :all:`, passed **420/420** runnable
-  Zephyr pytest tests under `PYTHON_JIT=on PYTHON_TRACE=on` (0 crashes), and ran all 3 local Zephyr
-  benchmarks (`benchmark_shuffle.py`: `6.94s` median vs `9.03s` `JIT=off` [`1.30×`] and `7.00s`
-  CPython 3.12; Arrow/Polars kernels match 3.12; cold multi-subprocess startup ~2.5× slower).
+  0 `verify.c` asserts, 0 warnings) + `PYTHONMALLOC=debug` 51/51; `e07385f76b0` verified on
+  `tj95-assert` (`PYTHONMALLOC=debug`), `tj95-release`, `tj95-clang`, and `tj95-pgo-prefix`
+  (Clang 21 + ThinLTO + PGO): `test_jit` (`85/85` incl. `TestJitPolicy`), 14 method/trace JIT suites
+  (`372` tests), `test_ir`, `test_import`, `test_importlib`, `test_capi.test_borrow_scope`,
+  `test_struct`, `check_header_deps.py` exit 0, `lint_static.py --strict == 0` across all 9 rules.
+- **Real-world rollout (`marin-zephyr` E2E + Clang 21 ThinLTO+PGO parity)**: Declarative ports tree
+  in [ports/](ports/README.md) (prelude-refactored: `#ifdef Py_VALUE_COMPAT` `100 → 20`, 0 inside
+  function bodies, `compileall` `.pyc` precompilation) built all 14 native wheels
+  (`boilvalrc3-316-x86_64-linux-gnu`), installed 90 packages via localhost PEP 503 mirror + `uv`,
+  and passed **420/420** runnable Zephyr pytest tests under `PYTHON_JIT=on PYTHON_TRACE=on`.
+  - **Cold import (`import polars, pyarrow, pydantic, zephyr`, median of 5)**: **`835.2 ms → 265.8 ms`**
+    (**`3.14×` faster**, **`1.34×`** vs Clang+ThinLTO+PGO+BOLT CPython 3.12's `198.9 ms`; `JIT=on`
+    now has **0** import-time compiles vs 54 previously).
+  - **Zephyr `benchmark_shuffle.py` (`8×50k`, Clang 21 ThinLTO+PGO)**: `stage0_max` **`5.00 s`**
+    (`5.73 s` total, `23.67 s` user CPU) vs CPython 3.12 **`6.24 s`** (`6.86 s` total, `26.81 s`
+    user CPU) = **`1.25×` faster active compute** (`1.20×` end-to-end, `1.37×` over `JIT=off`).
 - **Full Iter 13 archive**: [results/iter13_16app_eval/README.md](results/iter13_16app_eval/README.md)
   (quiet CPU 15 in `bench.slice`, interleaved rounds, `perf stat`/`perf record`, live JIT-M asm).
 
@@ -96,12 +104,12 @@ faster). Earlier stage milestones live in [ROADMAP.md](ROADMAP.md) and `pyjit-go
 ## Known gaps
 
 - **Resolved since Iter 13**: Stage A API Consolidation (`Python/jit/{core,ir,target,method,trace,backends/x86_64}`
-  with compile-time `-I` firewalls), Hydrogen #14 P1-1 (`pea.c` clone guard range), P1-2 (`deque`
-  internal getter + `tp_version_tag`), P2-1..P2-4, C-API `Py*_SetItem` borrow-pinning + shared
-  `cpython/pyvalue_borrow_compat.h`, and subinterpreter JIT W^X guard.
-- **Cold-start / import latency**: Real-world Zephyr multi-subprocess runs show ~2.5× slower cold
-  startup/import vs CPython 3.12 (`polars`+`pyarrow`+`pydantic`+`zephyr`, non-PGO + `PYTHONDONTWRITEBYTECODE=1`
-  + cold module register-IR lowering).
+  with compile-time `-I` firewalls), Hydrogen #14 P1-1..P2-4, C-API `Py*_SetItem` borrow-pinning +
+  shared `cpython/pyvalue_borrow_compat.h`, subinterpreter JIT W^X guard, single-owner `JitPolicy` +
+  import-time JIT deferral + fast `<module>`/`<class>` lowering + `.pyc` precompilation + Clang 21
+  ThinLTO+PGO build (`cold import 835ms → 266ms`, `Zephyr shuffle 1.25×` over CPy 3.12).
+- **Remaining cold-import gap (`265.8 ms` vs `198.9 ms`, `+66.9 ms`)**: on-the-fly RegCFG lowering
+  for imported `CO_OPTIMIZED` functions (no `.pyreg` cache yet) + no BOLT binary layout.
 - **Remaining `TRACE=on` drags**: `sqlglot_optimize` (`on/off 1.052×`), `networkx_k_core`
   (`on/off 1.032×`), `django_template` (`on/off 1.026×`, `exits.interpret 2,548 → 5,473`).
 - **Accepted / deferred**: separate LIR tier, inline short strings, `PYTHON_TRACE=exits`

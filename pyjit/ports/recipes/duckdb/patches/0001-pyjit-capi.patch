@@ -1,75 +1,91 @@
 diff -ruN a/src/duckdb_py/include/duckdb_python/python_objects.hpp b/src/duckdb_py/include/duckdb_python/python_objects.hpp
---- a/src/duckdb_py/include/duckdb_python/python_objects.hpp	2022-11-09 04:37:21.000000000 -0800
-+++ b/src/duckdb_py/include/duckdb_python/python_objects.hpp	2026-12-11 18:53:35.443372883 -0800
-@@ -35,9 +35,21 @@
+--- a/src/duckdb_py/include/duckdb_python/python_objects.hpp	2026-12-12 10:08:20.985395620 -0800
++++ b/src/duckdb_py/include/duckdb_python/python_objects.hpp	2026-12-12 10:11:18.612910314 -0800
+@@ -25,6 +25,23 @@
+ 
+ namespace duckdb {
+ 
++#ifdef Py_VALUE_COMPAT
++static inline py::object duckdb_py_dict_getitem(PyObject *dict, PyObject *key) {
++	PyObject *val = nullptr;
++	int rc = PyDict_GetItemRef(dict, key, &val);
++	if (rc < 0) {
++		PyErr_Clear();
++		return py::object();
++	}
++	return rc > 0 ? py::reinterpret_steal<py::object>(val) : py::object();
++}
++#else
++static inline py::object duckdb_py_dict_getitem(PyObject *dict, PyObject *key) {
++	PyObject *val = PyDict_GetItem(dict, key);
++	return val ? py::reinterpret_borrow<py::object>(val) : py::object();
++}
++#endif
++
+ struct PyDictionary {
+ public:
+ 	PyDictionary(py::object dict);
+@@ -35,8 +52,8 @@
  	idx_t len;
  
  public:
-+#ifdef Py_VALUE_COMPAT
+-	py::handle operator[](const py::object &obj) const {
+-		return PyDict_GetItem(dict.ptr(), obj.ptr());
 +	py::object operator[](const py::object &obj) const {
-+		PyObject *val = nullptr;
-+		int rc = PyDict_GetItemRef(dict.ptr(), obj.ptr(), &val);
-+		if (rc < 0) {
-+			PyErr_Clear();
-+			return py::object();
-+		}
-+		return rc > 0 ? py::reinterpret_steal<py::object>(val) : py::object();
-+	}
-+#else
- 	py::handle operator[](const py::object &obj) const {
- 		return PyDict_GetItem(dict.ptr(), obj.ptr());
++		return duckdb_py_dict_getitem(dict.ptr(), obj.ptr());
  	}
-+#endif
  
  public:
- 	string ToString() const {
 diff -ruN a/src/duckdb_py/native/python_conversion.cpp b/src/duckdb_py/native/python_conversion.cpp
---- a/src/duckdb_py/native/python_conversion.cpp	2022-11-09 04:37:21.000000000 -0800
-+++ b/src/duckdb_py/native/python_conversion.cpp	2026-12-11 18:53:35.444372887 -0800
-@@ -809,7 +809,15 @@
+--- a/src/duckdb_py/native/python_conversion.cpp	2026-12-12 10:08:20.986395623 -0800
++++ b/src/duckdb_py/native/python_conversion.cpp	2026-12-12 10:11:18.653910433 -0800
+@@ -13,6 +13,22 @@
+ 
+ namespace duckdb {
+ 
++#ifdef Py_VALUE_COMPAT
++template <bool IS_LIST>
++static inline py::object duckdb_py_seq_get_item(PyObject *seq, Py_ssize_t i) {
++	PyObject *item = IS_LIST ? PyList_GetItemRef(seq, i) : PyTuple_GetItemRef(seq, i);
++	if (!item) {
++		throw py::error_already_set();
++	}
++	return py::reinterpret_steal<py::object>(item);
++}
++#else
++template <bool IS_LIST>
++static inline py::handle duckdb_py_seq_get_item(PyObject *seq, Py_ssize_t i) {
++	return IS_LIST ? PyList_GetItem(seq, i) : PyTuple_GetItem(seq, i);
++}
++#endif
++
+ // Like DefaultCastAs, but handles UNION targets by finding the first compatible member. DefaultCastAs raises a
+ // Conversion Error when multiple UNION members have the same type (e.g. UNION(u1 DOUBLE, u2 DOUBLE)), so for UNION
+ // targets we resolve the member ourselves.
+@@ -809,7 +825,7 @@
  			auto &child_array = ArrayVector::GetEntry(result);
  			idx_t start_offset = result_offset * array_size;
  			for (idx_t i = 0; i < list_size; i++) {
-+#ifdef Py_VALUE_COMPAT
-+				auto child_ele = py::reinterpret_steal<py::object>(
-+				    IS_LIST ? PyList_GetItemRef(ele.ptr(), i) : PyTuple_GetItemRef(ele.ptr(), i));
-+				if (!child_ele) {
-+					throw py::error_already_set();
-+				}
-+#else
- 				auto child_ele = IS_LIST ? PyList_GetItem(ele.ptr(), i) : PyTuple_GetItem(ele.ptr(), i);
-+#endif
+-				auto child_ele = IS_LIST ? PyList_GetItem(ele.ptr(), i) : PyTuple_GetItem(ele.ptr(), i);
++				auto child_ele = duckdb_py_seq_get_item<IS_LIST>(ele.ptr(), i);
  				TransformPythonObject(child_ele, child_array, start_offset + i);
  			}
  			return;
-@@ -827,7 +835,15 @@
+@@ -827,7 +843,7 @@
  			// convert the child elements
  			auto &child_vector = ListVector::GetEntry(result);
  			for (idx_t i = 0; i < list_size; i++) {
-+#ifdef Py_VALUE_COMPAT
-+				auto child_ele = py::reinterpret_steal<py::object>(
-+				    IS_LIST ? PyList_GetItemRef(ele.ptr(), i) : PyTuple_GetItemRef(ele.ptr(), i));
-+				if (!child_ele) {
-+					throw py::error_already_set();
-+				}
-+#else
- 				auto child_ele = IS_LIST ? PyList_GetItem(ele.ptr(), i) : PyTuple_GetItem(ele.ptr(), i);
-+#endif
+-				auto child_ele = IS_LIST ? PyList_GetItem(ele.ptr(), i) : PyTuple_GetItem(ele.ptr(), i);
++				auto child_ele = duckdb_py_seq_get_item<IS_LIST>(ele.ptr(), i);
  				TransformPythonObject(child_ele, child_vector, start_offset + i);
  			}
  			ListVector::SetListSize(result, start_offset + list_size);
-@@ -859,7 +875,14 @@
+@@ -859,7 +875,7 @@
  
  		auto &struct_children = StructVector::GetEntries(result);
  		for (idx_t i = 0; i < child_count; i++) {
-+#ifdef Py_VALUE_COMPAT
-+			auto child_ele = py::reinterpret_steal<py::object>(PyTuple_GetItemRef(ele.ptr(), i));
-+			if (!child_ele) {
-+				throw py::error_already_set();
-+			}
-+#else
- 			auto child_ele = PyTuple_GetItem(ele.ptr(), i);
-+#endif
+-			auto child_ele = PyTuple_GetItem(ele.ptr(), i);
++			auto child_ele = duckdb_py_seq_get_item<false>(ele.ptr(), i);
  			TransformPythonObject(child_ele, *struct_children[i], result_offset);
  		}
  	}

@@ -58,10 +58,15 @@ python3 pyjit/ports/wheel_retag.py pure-fallbacks
 # Terminal 1: start filtering localhost PEP 503 server
 python3 pyjit/ports/serve_pypi.py --port 8765
 
-# Terminal 2: create a clean PyJIT venv and install strictly binary wheels
+# Terminal 2: create a clean PyJIT venv, install strictly binary wheels, and precompile bytecode
 uv venv --python /home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-ports-prefix/bin/python3 /tmp/pyjit-venv
 uv pip install --python /tmp/pyjit-venv/bin/python \
   --default-index http://127.0.0.1:8765/simple \
   --only-binary :all: \
   xxhash psutil zstandard msgspec
+/tmp/pyjit-venv/bin/python -m compileall -q /tmp/pyjit-venv/lib
 ```
+
+> Tip: Precompiling the venv's `site-packages` with `python -m compileall -q <venv>/lib`
+> eliminates cold `.py` -> `.pyc` compilation overhead on PyJIT startup (and `build_ports.py`
+> automatically precompiles its internal `tj95-build-venv` after creating it).

@@ -1,6 +1,6 @@
 diff -ruN a/Cython/Compiler/ModuleNode.py b/Cython/Compiler/ModuleNode.py
---- a/Cython/Compiler/ModuleNode.py
-+++ b/Cython/Compiler/ModuleNode.py
+--- a/Cython/Compiler/ModuleNode.py	2026-12-12 10:12:41.445150329 -0800
++++ b/Cython/Compiler/ModuleNode.py	2026-12-11 19:19:14.617053214 -0800
 @@ -3040,11 +3040,13 @@
              suite.generate_substructure(scope, code)
          code.putln("")
@@ -38,26 +38,26 @@ diff -ruN a/Cython/Compiler/ModuleNode.py b/Cython/Compiler/ModuleNode.py
      def generate_method_table(self, env, code):
          if env.is_c_class_scope and not env.pyfunc_entries:
 diff -ruN a/Cython/Utility/Builtins.c b/Cython/Utility/Builtins.c
---- a/Cython/Utility/Builtins.c
-+++ b/Cython/Utility/Builtins.c
+--- a/Cython/Utility/Builtins.c	2026-12-12 10:12:41.445150329 -0800
++++ b/Cython/Utility/Builtins.c	2026-12-12 10:13:06.174221943 -0800
 @@ -834,7 +834,7 @@
  
  ////////////// PySliceAccessors.proto /////////////////////////
  
 -#if CYTHON_COMPILING_IN_LIMITED_API
-+#if CYTHON_COMPILING_IN_LIMITED_API || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_SLICE_AND_EXC
  #define __Pyx_PySlice_Start(o) PyObject_GetAttr(o, PYIDENT("start"))
  #define __Pyx_PySlice_Stop(o) PyObject_GetAttr(o, PYIDENT("stop"))
  #define __Pyx_PySlice_Step(o) PyObject_GetAttr(o, PYIDENT("step"))
 diff -ruN a/Cython/Utility/Coroutine.c b/Cython/Utility/Coroutine.c
---- a/Cython/Utility/Coroutine.c
-+++ b/Cython/Utility/Coroutine.c
+--- a/Cython/Utility/Coroutine.c	2026-12-12 10:12:41.446150331 -0800
++++ b/Cython/Utility/Coroutine.c	2026-12-12 10:13:25.406277621 -0800
 @@ -630,7 +630,7 @@
              value = Py_None;
          }
          else if (likely(Py_IS_TYPE(ev, (PyTypeObject*)PyExc_StopIteration))) {
 -            #if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+            #if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++            #if CYTHON_OPAQUE_SLICE_AND_EXC || CYTHON_COMPILING_IN_GRAAL
              value = PyObject_GetAttr(ev, PYIDENT("value"));
              if (unlikely(!value)) goto limited_api_failure;
              #else
@@ -66,7 +66,7 @@ diff -ruN a/Cython/Utility/Coroutine.c b/Cython/Utility/Coroutine.c
      Py_XDECREF(tb);
      Py_DECREF(et);
 -#if CYTHON_COMPILING_IN_LIMITED_API
-+#if CYTHON_COMPILING_IN_LIMITED_API || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_SLICE_AND_EXC
      value = PyObject_GetAttr(ev, PYIDENT("value"));
  #else
      value = ((PyStopIterationObject *)ev)->value;
@@ -74,19 +74,19 @@ diff -ruN a/Cython/Utility/Coroutine.c b/Cython/Utility/Coroutine.c
  #endif
      Py_DECREF(ev);
 -#if CYTHON_COMPILING_IN_LIMITED_API
-+#if CYTHON_COMPILING_IN_LIMITED_API || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_SLICE_AND_EXC
      if (unlikely(!value)) return -1;
  #endif
      *pvalue = value;
 diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
---- a/Cython/Utility/CythonFunction.c
-+++ b/Cython/Utility/CythonFunction.c
+--- a/Cython/Utility/CythonFunction.c	2026-12-12 10:12:41.446150331 -0800
++++ b/Cython/Utility/CythonFunction.c	2026-12-12 10:13:06.272222227 -0800
 @@ -39,7 +39,7 @@
  
  // These macros are intended to be used within this utility code 
  // as both rvalues and lvalues. They take a __pyx_CyFunctionObject pointer.
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
    #define __Pyx_CyFunction_ClassObj(f) \
        ((f)->func_classobj)
    #define __Pyx_CyFunction_MethodDef(cyfunc) ((cyfunc)->func_methoddef)
@@ -95,7 +95,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
  
  typedef struct {
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
  #if !CYTHON_OPAQUE_OBJECTS
      PyObject_HEAD
  #endif
@@ -104,11 +104,11 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
      PyCMethodObject func;
  #endif
 -#if (CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL) && CYTHON_VECTORCALL
-+#if (CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)) && CYTHON_VECTORCALL
++#if (CYTHON_OPAQUE_CFUNC_OBJECT || CYTHON_COMPILING_IN_PYPY) && CYTHON_VECTORCALL
      __pyx_vectorcallfunc func_vectorcall;
  #endif
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
      PyObject *func_weakreflist;
  #endif
  #if PY_VERSION_HEX < 0x030C0000 || CYTHON_COMPILING_IN_LIMITED_API
@@ -117,7 +117,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
      PyObject *func_code;
      PyObject *func_closure;
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
      // No-args super() class cell
      PyObject *func_classobj;
  #endif
@@ -139,7 +139,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
  #if CYTHON_VECTORCALL
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL
 -#define __Pyx_CyFunction_func_vectorcall(f) ((f)->func_vectorcall)
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT || CYTHON_COMPILING_IN_PYPY
 +#define __Pyx_CyFunction_func_vectorcall(f) ((__Pyx_as_CyFunctionObject(f))->func_vectorcall)
  #else
  #define __Pyx_CyFunction_func_vectorcall(f) (((PyCFunctionObject*)f)->vectorcall)
@@ -168,7 +168,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
  
  static CYTHON_INLINE void __Pyx__CyFunction_SetClassObj(__pyx_CyFunctionObject* f, PyObject* classobj) {
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
      __Pyx_Py_XDECREF_SET(
          __Pyx_CyFunction_ClassObj(f),
              ((classobj) ? __Pyx_NewRef(classobj) : NULL));
@@ -177,7 +177,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
  }
  
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
  // Note - for CyFunction alone it'd be easier to access this as a member
  // rather than a getset. However, that's harder for fused functions
  // where we have to override them again.
@@ -186,7 +186,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
  #endif
  //    {"__signature__", (getter)__Pyx_CyFunction_get_signature, 0, 0, 0},
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
      {"__module__", (getter)__Pyx_CyFunction_get_module, (setter)__Pyx_CyFunction_set_module, 0, 0},
  #endif
      {0, 0, 0, 0, 0}
@@ -194,7 +194,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
  
  static PyMemberDef __pyx_CyFunction_members[] = {
 -#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
-+#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT))
++#if !CYTHON_OPAQUE_CFUNC_OBJECT
      {"__module__", T_OBJECT, offsetof(PyCFunctionObject, m_module), 0, 0},
  #endif
  #if PY_VERSION_HEX < 0x030C0000 || CYTHON_COMPILING_IN_LIMITED_API
@@ -203,14 +203,14 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
  #endif
  #if CYTHON_VECTORCALL
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT || CYTHON_COMPILING_IN_PYPY
      {"__vectorcalloffset__", T_PYSSIZET, offsetof(__pyx_CyFunctionObject, func_vectorcall),
          __PYX_SHARED_RELATIVE_OFFSET | READONLY, 0},
  #else
      {"__vectorcalloffset__", T_PYSSIZET, offsetof(PyCFunctionObject, vectorcall), READONLY, 0},
  #endif
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
      {"__weaklistoffset__", T_PYSSIZET, offsetof(__pyx_CyFunctionObject, func_weakreflist),
          __PYX_SHARED_RELATIVE_OFFSET | READONLY, 0},
  #else
@@ -219,7 +219,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
  
  
 -#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+#if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++#if CYTHON_OPAQUE_CFUNC_OBJECT
  #define __Pyx_CyFunction_weakreflist(cyfunc) ((cyfunc)->func_weakreflist)
  #else
  #define __Pyx_CyFunction_weakreflist(cyfunc) (((PyCFunctionObject*)cyfunc)->m_weakreflist)
@@ -228,7 +228,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
                                         PyObject *closure, PyObject *module, PyObject* globals, PyObject* code) {
      __pyx_CyFunctionObject* op = __Pyx_as_CyFunctionObject(op_in);
 -#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
-+#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT))
++#if !CYTHON_OPAQUE_CFUNC_OBJECT
      PyCFunctionObject *cf = (PyCFunctionObject*) op;
  #endif
      if (unlikely(op == NULL))
@@ -237,7 +237,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
      op->flags = flags;
      __Pyx_CyFunction_weakreflist(op) = NULL;
 -#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
-+#if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT))
++#if !CYTHON_OPAQUE_CFUNC_OBJECT
      // This is set for the benefit of __Pyx_CyOrPyCFunction_GET_SELF. It is never reassigned, so
      // when we know an object is a CyFunction we don't even need to look it up.__Pyx_CyFunction_set_module
      cf->m_self = (PyObject *) op;
@@ -246,7 +246,7 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
      {"__self__", T_OBJECT_EX, offsetof(__pyx_FusedFunctionObject, self), __PYX_SHARED_RELATIVE_OFFSET | READONLY, 0},
      // For heap-types __module__ appears not to be inherited (so redeclare)
 -    #if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
-+    #if !(CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT))
++    #if !CYTHON_OPAQUE_CFUNC_OBJECT
      {"__module__", T_OBJECT, offsetof(PyCFunctionObject, m_module), 0, 0},
      #endif
      {0, 0, 0, 0, 0},
@@ -255,14 +255,14 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
      {"__doc__",  (getter)__Pyx_CyFunction_get_doc, (setter)__Pyx_CyFunction_set_doc, 0, 0},
      // For heap-types __module__ appears not to be inherited (so redeclare)
 -    #if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL
-+    #if CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL || defined(Py_VALUE_COMPAT)
++    #if CYTHON_OPAQUE_CFUNC_OBJECT
      {"__module__", (getter)__Pyx_CyFunction_get_module, (setter)__Pyx_CyFunction_set_module, 0, 0},
      #endif
      {"__signatures__", (getter)__Pyx_FusedFunction_get_signatures, NULL, 0, 0},
 diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
---- a/Cython/Utility/ModuleSetupCode.c
-+++ b/Cython/Utility/ModuleSetupCode.c
-@@ -471,6 +471,24 @@
+--- a/Cython/Utility/ModuleSetupCode.c	2026-12-12 10:12:41.447150335 -0800
++++ b/Cython/Utility/ModuleSetupCode.c	2026-12-12 10:13:06.126221804 -0800
+@@ -471,6 +471,31 @@
    #endif
  #endif
  
@@ -282,106 +282,40 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
 +  #define CYTHON_UNPACK_METHODS 0
 +  #undef CYTHON_USE_PYTYPE_LOOKUP
 +  #define CYTHON_USE_PYTYPE_LOOKUP 0
++  #define CYTHON_OPAQUE_CFUNC_OBJECT 1
++  #define CYTHON_OPAQUE_SLICE_AND_EXC 1
++  #define CYTHON_USE_PYVALUE_UNBOXED 1
++#else
++  #define CYTHON_OPAQUE_CFUNC_OBJECT (CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
++  #define CYTHON_OPAQUE_SLICE_AND_EXC (CYTHON_COMPILING_IN_LIMITED_API)
++  #define CYTHON_USE_PYVALUE_UNBOXED 0
 +#endif
 +
  #if CYTHON_USE_PYLONG_INTERNALS
    /* These short defines from the PyLong header can easily conflict with other code */
    #undef SHIFT
-@@ -881,14 +899,110 @@
+@@ -881,14 +906,37 @@
  #define __Pyx_PyCFunction_CheckExact(func) PyCFunction_CheckExact(func)
  #define __Pyx_CyOrPyCFunction_Check(func)  PyCFunction_Check(func)
  
 -#if CYTHON_COMPILING_IN_CPYTHON
 +#ifdef Py_VALUE_COMPAT
-+#ifdef __cplusplus
-+extern "C" {
++#include <cpython/pyvalue_borrow_compat.h>
++#ifndef PyMethod_GET_SELF
++#  define PyMethod_GET_SELF(meth) _PyValueCompat_Borrow(PyMethod_GetSelfRef((meth)))
 +#endif
-+PyAPI_FUNC(PyObject *) _PyBorrow_Keep(PyObject *owned);
-+#ifdef __cplusplus
-+}
++#ifndef PyMethod_Self
++#  define PyMethod_Self(meth) _PyValueCompat_Borrow(PyMethod_GetSelfRef((meth)))
 +#endif
-+
-+static CYTHON_INLINE PyObject *__Pyx_PyJIT_BorrowOwned(PyObject *owned) {
-+    return owned ? _PyBorrow_Keep(owned) : NULL;
-+}
-+static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyList_GetItem(PyObject *op, Py_ssize_t i) {
-+    return __Pyx_PyJIT_BorrowOwned(PyList_GetItemRef(op, i));
-+}
-+static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyTuple_GetItem(PyObject *op, Py_ssize_t i) {
-+    return __Pyx_PyJIT_BorrowOwned(PyTuple_GetItemRef(op, i));
-+}
-+static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyDict_GetItemWithError(PyObject *mp, PyObject *key) {
-+    PyObject *val = NULL;
-+    int rc = PyDict_GetItemRef(mp, key, &val);
-+    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
-+}
-+static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyDict_GetItem(PyObject *mp, PyObject *key) {
-+    PyObject *val = NULL;
-+    int rc = PyDict_GetItemRef(mp, key, &val);
-+    if (rc < 0) {
-+        PyErr_Clear();
-+        return NULL;
-+    }
-+    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
-+}
-+static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyDict_GetItemString(PyObject *mp, const char *key) {
-+    PyObject *val = NULL;
-+    int rc = PyDict_GetItemStringRef(mp, key, &val);
-+    if (rc < 0) {
-+        PyErr_Clear();
-+        return NULL;
-+    }
-+    return rc > 0 ? _PyBorrow_Keep(val) : NULL;
-+}
-+static CYTHON_INLINE int __Pyx_PyJIT_PyDict_Next(PyObject *mp, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue) {
-+    PyObject *k = NULL, *v = NULL;
-+    int rc = PyDict_NextEntryRef(mp, ppos, pkey ? &k : NULL, pvalue ? &v : NULL);
-+    if (rc == 1) {
-+        if (pkey) {
-+            *pkey = _PyBorrow_Keep(k);
-+            if (!*pkey) {
-+                Py_XDECREF(v);
-+                return 0;
-+            }
-+        }
-+        if (pvalue) {
-+            *pvalue = _PyBorrow_Keep(v);
-+            if (!*pvalue) {
-+                return 0;
-+            }
-+        }
-+    }
-+    return rc;
-+}
-+static CYTHON_INLINE PyObject *__Pyx_PyJIT_PyDict_SetDefault(PyObject *mp, PyObject *key, PyObject *defaultobj) {
-+    PyObject *val = NULL;
-+    int rc = PyDict_SetDefaultRef(mp, key, defaultobj, &val);
-+    return rc >= 0 ? __Pyx_PyJIT_BorrowOwned(val) : NULL;
-+}
-+static CYTHON_INLINE PyObject *__Pyx_PyJIT_PySys_GetObject(const char *name) {
-+    PyObject *val = PySys_GetAttrString(name);
-+    if (!val) {
-+        PyErr_Clear();
-+        return NULL;
-+    }
-+    return _PyBorrow_Keep(val);
-+}
-+#define PyList_GetItem(op, i) __Pyx_PyJIT_PyList_GetItem((op), (i))
-+#define PyList_GET_ITEM(op, i) __Pyx_PyJIT_PyList_GetItem((op), (i))
-+#define PyTuple_GetItem(op, i) __Pyx_PyJIT_PyTuple_GetItem((op), (i))
-+#define PyTuple_GET_ITEM(op, i) __Pyx_PyJIT_PyTuple_GetItem((op), (i))
-+#define PyDict_GetItemWithError(mp, key) __Pyx_PyJIT_PyDict_GetItemWithError((mp), (key))
-+#define PyDict_GetItem(mp, key) __Pyx_PyJIT_PyDict_GetItem((mp), (key))
-+#define PyDict_GetItemString(mp, key) __Pyx_PyJIT_PyDict_GetItemString((mp), (key))
-+#define PyDict_Next(mp, ppos, pkey, pvalue) __Pyx_PyJIT_PyDict_Next((mp), (ppos), (pkey), (pvalue))
-+#define PyDict_SetDefault(mp, key, defval) __Pyx_PyJIT_PyDict_SetDefault((mp), (key), (defval))
-+#define PySys_GetObject(name) __Pyx_PyJIT_PySys_GetObject((name))
-+#define PyMethod_GET_SELF(meth) __Pyx_PyJIT_BorrowOwned(PyMethod_GetSelfRef((meth)))
-+#define PyMethod_Self(meth) __Pyx_PyJIT_BorrowOwned(PyMethod_GetSelfRef((meth)))
-+#define PyCFunction_GET_SELF(func) __Pyx_PyJIT_BorrowOwned(PyCFunction_GetSelfRef((func)))
-+#define PyCFunction_GetSelf(func) __Pyx_PyJIT_BorrowOwned(PyCFunction_GetSelfRef((func)))
-+#define PyCell_GET(cell) __Pyx_PyJIT_BorrowOwned(PyCell_Get((cell)))
-+#define PyCell_SET(cell, val) ((void)PyCell_Set((cell), (val)))
++#ifndef PyCFunction_GetSelf
++#  define PyCFunction_GetSelf(func) _PyValueCompat_CFunctionGetSelf((func))
++#endif
++#ifndef PyCell_GET
++#  define PyCell_GET(cell) _PyValueCompat_Borrow(PyCell_Get((cell)))
++#endif
++#ifndef PyCell_SET
++#  define PyCell_SET(cell, val) ((void)PyCell_Set((cell), (val)))
++#endif
 +
 +#define __Pyx_CyOrPyCFunction_GET_FUNCTION(func)  PyCFunction_GET_FUNCTION(func)
 +#define __Pyx_CyOrPyCFunction_GET_FLAGS(func)     PyCFunction_GET_FLAGS(func)
@@ -396,20 +330,20 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
  // Unused in CYTHON_COMPILING_IN_LIMITED_API.
  #endif
 -#if CYTHON_COMPILING_IN_CPYTHON
-+#if CYTHON_COMPILING_IN_CPYTHON && !defined(Py_VALUE_COMPAT)
++#if CYTHON_COMPILING_IN_CPYTHON && !CYTHON_USE_PYVALUE_UNBOXED
  #define __Pyx_CyOrPyCFunction_GET_FLAGS(func)  (((PyCFunctionObject*)(func))->m_ml->ml_flags)
  static CYTHON_INLINE PyObject* __Pyx_CyOrPyCFunction_GET_SELF(PyObject *func) {
      return (__Pyx_CyOrPyCFunction_GET_FLAGS(func) & METH_STATIC) ? NULL : ((PyCFunctionObject*)func)->m_self;
-@@ -1011,7 +1125,7 @@
+@@ -1011,7 +1059,7 @@
  #define __Pyx_PyNumber_Divide(x,y)         PyNumber_TrueDivide(x,y)
  #define __Pyx_PyNumber_InPlaceDivide(x,y)  PyNumber_InPlaceTrueDivide(x,y)
  
 -#if CYTHON_COMPILING_IN_CPYTHON && CYTHON_USE_UNICODE_INTERNALS
-+#if CYTHON_COMPILING_IN_CPYTHON && CYTHON_USE_UNICODE_INTERNALS && !defined(Py_VALUE_COMPAT)
++#if CYTHON_COMPILING_IN_CPYTHON && CYTHON_USE_UNICODE_INTERNALS && !CYTHON_USE_PYVALUE_UNBOXED
  // _PyDict_GetItem_KnownHash() existed from CPython 3.5 to 3.12, but it was
  // dropping exceptions in 3.5. Since 3.6, exceptions are kept.
  #define __Pyx_PyDict_GetItemStrWithError(dict, name)  _PyDict_GetItem_KnownHash(dict, name, ((PyASCIIObject *) name)->hash)
-@@ -2665,7 +2779,7 @@
+@@ -2665,7 +2713,7 @@
        #endif
          (a, p, k, l, s, f, code, c, n, v, fv, cell, fn, name, name, fline, lnos, EMPTY(bytes));
  
@@ -419,14 +353,14 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
          result->_co_firsttraceable = 0;
      #endif
 diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
---- a/Cython/Utility/ObjectHandling.c
-+++ b/Cython/Utility/ObjectHandling.c
+--- a/Cython/Utility/ObjectHandling.c	2026-12-12 10:12:41.448150337 -0800
++++ b/Cython/Utility/ObjectHandling.c	2026-12-12 10:13:06.325222380 -0800
 @@ -974,7 +974,7 @@
  
      PyObject *res = Py{{Type}}_New(n);
      if (unlikely(res == NULL)) return NULL;
 -    #if CYTHON_COMPILING_IN_CPYTHON
-+    #if CYTHON_COMPILING_IN_CPYTHON && !defined(Py_VALUE_COMPAT)
++    #if CYTHON_COMPILING_IN_CPYTHON && !CYTHON_USE_PYVALUE_UNBOXED
      __Pyx_copy_object_array(src, ((Py{{Type}}Object*)res)->ob_item, n);
      #else
      Py_ssize_t i;
@@ -435,7 +369,7 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
  /////////////// SliceTupleAndList.proto ///////////////
  
 -#if CYTHON_COMPILING_IN_CPYTHON
-+#if CYTHON_COMPILING_IN_CPYTHON && !defined(Py_VALUE_COMPAT)
++#if CYTHON_COMPILING_IN_CPYTHON && !CYTHON_USE_PYVALUE_UNBOXED
  static CYTHON_INLINE PyObject* __Pyx_PyList_GetSlice(PyObject* src, Py_ssize_t start, Py_ssize_t stop);
  static CYTHON_INLINE PyObject* __Pyx_PyTuple_GetSlice(PyObject* src, Py_ssize_t start, Py_ssize_t stop);
  #else
@@ -444,7 +378,7 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
  //@requires: Synchronization.c::CriticalSections
  
 -#if CYTHON_COMPILING_IN_CPYTHON
-+#if CYTHON_COMPILING_IN_CPYTHON && !defined(Py_VALUE_COMPAT)
++#if CYTHON_COMPILING_IN_CPYTHON && !CYTHON_USE_PYVALUE_UNBOXED
  static CYTHON_INLINE void __Pyx_crop_slice(Py_ssize_t* _start, Py_ssize_t* _stop, Py_ssize_t* _length) {
      Py_ssize_t start = *_start, stop = *_stop, length = *_length;
      if (start < 0) {

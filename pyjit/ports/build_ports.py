@@ -130,6 +130,11 @@ def ensure_tj95_build_venv(
         ],
         check=True,
     )
+    # Precompile site-packages bytecode so repeated PEP 517 builds start fast on PyJIT.
+    subprocess.run(
+        [str(venv_py), "-m", "compileall", "-q", str(venv_dir / "lib")],
+        check=False,
+    )
     marker.write_text("ok\n", encoding="utf-8")
     return venv_py
 

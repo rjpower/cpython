@@ -251,9 +251,61 @@ can_modify_dict(PyDictObject *mp)
 #define STORE_VALUE(ep, value) FT_ATOMIC_STORE_PTR_RELEASE((ep)->me_value, value)
 #define STORE_SPLIT_VALUE(mp, idx, value) FT_ATOMIC_STORE_PTR_RELEASE(mp->ma_values->values[idx], value)
 #define STORE_HASH(ep, hash) FT_ATOMIC_STORE_SSIZE_RELAXED((ep)->me_hash, hash)
-#define STORE_KEYS_USABLE(keys, usable) FT_ATOMIC_STORE_SSIZE_RELAXED(keys->dk_usable, usable)
+#define STORE_KEYS_USABLE(keys, usable) FT_ATOMIC_STORE_INT_RELAXED((keys)->dk_usable, (int32_t)(usable))
 #define STORE_KEYS_NENTRIES(keys, nentries) FT_ATOMIC_STORE_SSIZE_RELAXED(keys->dk_nentries, nentries)
 #define STORE_USED(mp, used) FT_ATOMIC_STORE_SSIZE_RELAXED(mp->ma_used, used)
+
+static inline bool
+dict_value_may_be_tracked(PyValueBorrow v)
+{
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+    if (!PyValue_RefcountOnObject(v)) {
+        return false;
+    }
+    PyObject *op = _PyValue_AsKnownObjectBorrowPointer(v);
+    assert((op->ob_flags & _Py_OBJ_HAVE_GC) != 0 || !_PyObject_GC_MAY_BE_TRACKED(op));
+    if ((op->ob_flags & _Py_OBJ_HAVE_GC) == 0) {
+        return false;
+    }
+    return !PyTuple_CheckExact(op) || _PyObject_GC_IS_TRACKED(op);
+#else
+    return PyValue_IsObject(v) &&
+           _PyObject_GC_MAY_BE_TRACKED(PyValue_AsKnownObjectBorrow(v));
+#endif
+}
+
+static inline void
+dict_maintain_tracking_value(PyDictObject *mp, PyValueBorrow value)
+{
+#ifdef _Py_NO_GC_HEAD
+    if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(mp) && PyDict_CheckExact(mp))) {
+        if (dict_value_may_be_tracked(value)) {
+            _PyObject_GC_TRACK(mp);
+        }
+    }
+#else
+    (void)mp;
+    (void)value;
+#endif
+}
+
+static inline void
+dict_maintain_tracking(PyDictObject *mp, PyValueBorrow key, PyValueBorrow value)
+{
+#ifdef _Py_NO_GC_HEAD
+    if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(mp) && PyDict_CheckExact(mp))) {
+        if (dict_value_may_be_tracked(value) ||
+            dict_value_may_be_tracked(key))
+        {
+            _PyObject_GC_TRACK(mp);
+        }
+    }
+#else
+    (void)mp;
+    (void)key;
+    (void)value;
+#endif
+}
 
 #define PERTURB_SHIFT 5
 
@@ -408,7 +460,7 @@ _PyDict_DebugMallocStats(FILE *out)
 
 #define DK_MASK(dk) (DK_SIZE(dk)-1)
 
-#define _Py_DICT_IMMORTAL_INITIAL_REFCNT PY_SSIZE_T_MIN
+#define _Py_DICT_IMMORTAL_INITIAL_REFCNT INT32_MIN
 
 static void free_keys_object(PyDictKeysObject *keys, bool use_qsbr);
 
@@ -422,8 +474,13 @@ static void free_keys_object(PyDictKeysObject *keys, bool use_qsbr);
 static inline void
 dictkeys_incref(PyDictKeysObject *dk)
 {
-    if (FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_refcnt) < 0) {
-        assert(FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_refcnt) == _Py_DICT_IMMORTAL_INITIAL_REFCNT);
+    int32_t rc = FT_ATOMIC_LOAD_INT_RELAXED(dk->dk_refcnt);
+    if (rc < 0) {
+        assert(rc == _Py_DICT_IMMORTAL_INITIAL_REFCNT);
+        return;
+    }
+    if (Py_UNLIKELY(rc == INT32_MAX)) {
+        FT_ATOMIC_STORE_INT_RELAXED(dk->dk_refcnt, _Py_DICT_IMMORTAL_INITIAL_REFCNT);
         return;
     }
 #ifdef Py_REF_DEBUG
@@ -435,11 +492,12 @@ dictkeys_incref(PyDictKeysObject *dk)
 static inline void
 dictkeys_decref(PyDictKeysObject *dk, bool use_qsbr)
 {
-    if (FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_refcnt) < 0) {
-        assert(FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_refcnt) == _Py_DICT_IMMORTAL_INITIAL_REFCNT);
+    int32_t rc = FT_ATOMIC_LOAD_INT_RELAXED(dk->dk_refcnt);
+    if (rc < 0) {
+        assert(rc == _Py_DICT_IMMORTAL_INITIAL_REFCNT);
         return;
     }
-    assert(FT_ATOMIC_LOAD_SSIZE(dk->dk_refcnt) > 0);
+    assert(FT_ATOMIC_LOAD_INT(dk->dk_refcnt) > 0);
 #ifdef Py_REF_DEBUG
     _Py_DecRefTotal(_PyThreadState_GET());
 #endif
@@ -599,15 +657,15 @@ estimate_log2_keysize(Py_ssize_t n)
  * for the rationale of using dk_log2_index_bytes=3 instead of 0.
  */
 static PyDictKeysObject empty_keys_struct = {
-        _Py_DICT_IMMORTAL_INITIAL_REFCNT, /* dk_refcnt */
-        0, /* dk_log2_size */
-        3, /* dk_log2_index_bytes */
-        DICT_KEYS_UNICODE, /* dk_kind */
-        1, /* dk_version */
-        0, /* dk_usable (immutable) */
-        0, /* dk_nentries */
-        {DKIX_EMPTY, DKIX_EMPTY, DKIX_EMPTY, DKIX_EMPTY,
-         DKIX_EMPTY, DKIX_EMPTY, DKIX_EMPTY, DKIX_EMPTY}, /* dk_indices */
+        .dk_refcnt = _Py_DICT_IMMORTAL_INITIAL_REFCNT,
+        .dk_version = 1,
+        .dk_log2_size = 0,
+        .dk_log2_index_bytes = 3,
+        .dk_kind = DICT_KEYS_UNICODE,
+        .dk_usable = 0, /* immutable */
+        .dk_nentries = 0,
+        .dk_indices = {DKIX_EMPTY, DKIX_EMPTY, DKIX_EMPTY, DKIX_EMPTY,
+                       DKIX_EMPTY, DKIX_EMPTY, DKIX_EMPTY, DKIX_EMPTY},
 };
 
 #define Py_EMPTY_KEYS &empty_keys_struct
@@ -898,7 +956,8 @@ init_keys_object(PyDictKeysObject* dk, uint8_t log2_size, int log2_bytes, int ki
     dk->dk_log2_index_bytes = log2_bytes;
     dk->dk_kind = kind;
     dk->dk_nentries = 0;
-    dk->dk_usable = usable;
+    assert(usable >= 0 && usable <= INT32_MAX);
+    dk->dk_usable = (int32_t)usable;
     dk->dk_version = 0;
     if (log2_size == PyDict_LOG_MINSIZE) {
         static_assert(PyDict_MINSIZE == 8,
@@ -938,6 +997,10 @@ static inline Py_ALWAYS_INLINE PyDictKeysObject*
 new_keys_object_inline(uint8_t log2_size, bool unicode)
 {
     Py_ssize_t usable = USABLE_FRACTION((size_t)1<<log2_size);
+    if (Py_UNLIKELY(usable > INT32_MAX)) {
+        PyErr_NoMemory();
+        return NULL;
+    }
     size_t entry_size = unicode ? sizeof(PyDictUnicodeEntry) : sizeof(PyDictKeyEntry);
 
     int log2_bytes = get_log2_bytes(log2_size);
@@ -2425,11 +2488,13 @@ insert_combined_dict(PyDictObject *mp, Py_hash_t hash, Py_ssize_t hashpos,
     Py_ssize_t ix = mp->ma_keys->dk_nentries;
     if (DK_IS_UNICODE(mp->ma_keys)) {
         assert(value_is_exact_unicode(key));
+        dict_maintain_tracking_value(mp, PyValue_Borrow(value));
         PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(mp->ma_keys)[ix];
         STORE_KEY(ep, PyValue_AsKnownObjectSteal(key));
         STORE_VALUE(ep, value);
     }
     else {
+        dict_maintain_tracking(mp, PyValue_Borrow(key), PyValue_Borrow(value));
         PyDictKeyEntry *ep = &DK_ENTRIES(mp->ma_keys)[ix];
         STORE_KEY(ep, key);
         STORE_VALUE(ep, value);
@@ -2501,6 +2566,7 @@ replace_value(PyDictObject *mp, PyValueBorrow key, Py_ssize_t ix,
     assert(can_modify_dict(mp));
     assert(PyValue_IsLanguageValue(value));
     _PyValue_CheckHome(value);
+    dict_maintain_tracking_value(mp, PyValue_Borrow(value));
     /* The entry's owner moves out of the table and is closed below. It is
        still old_value, the value that the caller looked up. */
     PyValue owner;
@@ -2531,6 +2597,7 @@ fill_split_value(PyDictObject *mp, Py_ssize_t ix, PyValue value,
     assert(_PyDict_HasSplitTable(mp));
     assert(PyValue_IsNull(mp->ma_values->values[ix]));
     _PyValue_CheckHome(value);
+    dict_maintain_tracking_value(mp, PyValue_Borrow(value));
     STORE_SPLIT_VALUE(mp, ix, value);
     _PyDictValues_AddToInsertionOrder(mp->ma_values, ix);
     commit_embedded_split_add(mp->ma_values, next_shape);
@@ -2869,11 +2936,13 @@ insert_to_emptydict(PyDictObject *mp, PyValue key, Py_hash_t hash,
     _PyValue_CheckHome(value);
     dictkeys_set_index(newkeys, (size_t)hash & (PyDict_MINSIZE - 1), 0);
     if (unicode) {
+        dict_maintain_tracking_value(mp, PyValue_Borrow(value));
         PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(newkeys);
         STORE_KEY(ep, PyValue_AsKnownObjectSteal(key));
         STORE_VALUE(ep, value);
     }
     else {
+        dict_maintain_tracking(mp, PyValue_Borrow(key), PyValue_Borrow(value));
         PyDictKeyEntry *ep = DK_ENTRIES(newkeys);
         STORE_KEY(ep, key);
         STORE_VALUE(ep, value);
@@ -5587,6 +5656,17 @@ dict_dict_merge(PyDictObject *mp, PyDictObject *other, int override, PyObject **
                 dictkeys_decref(mp->ma_keys, IS_DICT_SHARED(mp));
                 set_keys(mp, clone);
                 STORE_USED(mp, other->ma_used);
+#ifdef _Py_NO_GC_HEAD
+                if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(mp) &&
+                                PyDict_CheckExact(mp)))
+                {
+                    if (!PyDict_CheckExact(other) ||
+                        _PyObject_GC_IS_TRACKED(other))
+                    {
+                        _PyObject_GC_TRACK(mp);
+                    }
+                }
+#endif
                 ASSERT_CONSISTENT(mp);
                 return 0;
             }
@@ -5771,7 +5851,9 @@ dict_merge_api(PyObject *a, PyObject *b, int override, PyObject **dupkey)
     }
 
     int res = dict_merge(a, b, override, dupkey);
+#ifndef _Py_NO_GC_HEAD
     assert(_PyObject_GC_IS_TRACKED(a));
+#endif
     return res;
 }
 
@@ -5900,7 +5982,15 @@ PyDict_Copy(PyObject *o)
     res = copy_lock_held_untracked(o, 0);
     Py_END_CRITICAL_SECTION();
     if (res != NULL) {
+#ifdef _Py_NO_GC_HEAD
+        if (!_PyObject_GC_IS_TRACKED(res) &&
+            (!PyDict_CheckExact(o) || _PyObject_GC_IS_TRACKED(o)))
+        {
+            _PyObject_GC_TRACK(res);
+        }
+#else
         _PyObject_GC_TRACK(res);
+#endif
     }
     return res;
 }
@@ -5940,7 +6030,7 @@ _PyDict_CopyAsDict(PyObject *o)
         res = copy_lock_held_untracked(o, 0);
         Py_END_CRITICAL_SECTION();
     }
-    if (res != NULL) {
+    if (res != NULL && !_PyObject_GC_IS_TRACKED(res)) {
         _PyObject_GC_TRACK(res);
     }
     return res;
@@ -6133,6 +6223,7 @@ static int
         output = result == NULL ? PyValue_NULL : PyValue_DUP(value);
         if (_PyDict_HasSplitTable(mp)) {
             _PyValue_CheckHome(value);
+            dict_maintain_tracking_value(mp, value);
             STORE_SPLIT_VALUE(mp, ix, PyValue_DUP(value));
             _PyDictValues_AddToInsertionOrder(mp->ma_values, ix);
             commit_embedded_split_add(mp->ma_values, next_shape);
@@ -6572,7 +6663,9 @@ _PyDict_Or(PyObject *self, PyObject *other)
         Py_DECREF(new);
         return NULL;
     }
-    _PyObject_GC_TRACK(new);
+    if (!_PyObject_GC_IS_TRACKED(new)) {
+        _PyObject_GC_TRACK(new);
+    }
     return new;
 }
 
@@ -7906,7 +7999,9 @@ dictitems_xor_lock_held(PyObject *d1, PyObject *d2)
     if (temp_dict == NULL) {
         return NULL;
     }
-    _PyObject_GC_TRACK(temp_dict);
+    if (!_PyObject_GC_IS_TRACKED(temp_dict)) {
+        _PyObject_GC_TRACK(temp_dict);
+    }
     PyObject *result_set = PySet_New(NULL);
     if (result_set == NULL) {
         Py_XDECREF(temp_dict);

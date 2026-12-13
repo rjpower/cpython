@@ -15,6 +15,7 @@ extern "C" {
 #include "pycore_feedback.h"        // _PyFbUnary, _PyFbAttr
 #include "pycore_frame.h"           // _PyInterpreterFrame
 #include "pycore_function.h"        // PyFunctionObject
+#include "pycore_gc.h"              // _PyObject_GC_IS_TRACKED(), _PyObject_GC_TRACK()
 #include "pycore_interpframe.h"     // _PyFrame_PushUnchecked()
 #include "pycore_ir.h"              // _PyInstr, _PyIR_FbBlock()
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_*
@@ -106,6 +107,14 @@ _PyRop_StoreHintedLocked(PyValueBorrow owner, PyObject *name,
         UNLOCK_OBJECT(dict);
         return false;
     }
+#ifdef _Py_NO_GC_HEAD
+    if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(dict) &&
+                    PyValue_IsObject(x) &&
+                    _PyObject_GC_MAY_BE_TRACKED(PyValue_AsKnownObjectBorrow(x))))
+    {
+        _PyObject_GC_TRACK(dict);
+    }
+#endif
     *old = _PyAttr_StoreHinted(owner, r, x);
     UNLOCK_OBJECT(dict);
     return true;

@@ -935,7 +935,7 @@ class CPythonOrderedDictTests(OrderedDictTests,
         check = self.check_sizeof
 
         basicsize = size('nQ2P' + '3PnPn2P')
-        keysize = calcsize('n2BI2n')
+        keysize = calcsize('iI3Bxin')
 
         entrysize = calcsize('n2P')
         p = calcsize('P')

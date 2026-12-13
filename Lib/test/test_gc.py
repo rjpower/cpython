@@ -1335,6 +1335,219 @@ class GCTests(unittest.TestCase):
         after = gc.get_count()[0]
         self.assertLess(after - before, 100)
 
+    @requires_gil_enabled('tests _Py_NO_GC_HEAD dict untracking')
+    @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
+    def test_dict_untrack_and_retrack_soundness(self):
+        import pickle
+        import weakref
+
+        class Box:
+            pass
+
+        class DictSub(dict):
+            pass
+
+        # 1. Primitive combined dicts (str keys, int keys, tuple keys, empty) untrack on GC.
+        d_str = {"a": 1, "b": "hi", "c": 3.5, "d": None, "e": True}
+        d_int = {1: 2, 3: "ok", 4: 1.5}
+        d_tup = {(1, 2): "v"}
+        d_empty = {}
+        d_sub = DictSub({"a": 1})
+        gc.collect()
+        gc.collect()
+        self.assertFalse(gc.is_tracked(d_str))
+        self.assertFalse(gc.is_tracked(d_int))
+        self.assertFalse(gc.is_tracked(d_tup))
+        self.assertFalse(gc.is_tracked(d_empty))
+        self.assertTrue(gc.is_tracked(d_sub))
+
+        # gc.get_referents, copy, pickle, fromkeys, |, |= on untracked primitive dicts.
+        self.assertIn("hi", gc.get_referents(d_str))
+        self.assertFalse(gc.is_tracked(d_str.copy()))
+        self.assertEqual(pickle.loads(pickle.dumps(d_str)), d_str)
+        fk = dict.fromkeys(["x", "y"], 0)
+        gc.collect()
+        self.assertFalse(gc.is_tracked(fk))
+        merged = d_str | {"f": 99}
+        self.assertEqual(merged["f"], 99)
+
+        # 2. Nested mutable dict: inner untracks, outer MUST remain tracked so
+        # later closing inner["back"] = outer is collected without leaking.
+        inner = {"x": 1}
+        outer = {"inner": inner}
+        outer_ref = weakref.ref(Box())
+        b = Box()
+        outer["b"] = b
+        del b
+        outer2 = {"inner": inner}
+        gc.collect()
+        self.assertFalse(gc.is_tracked(inner))
+        self.assertTrue(gc.is_tracked(outer2))
+        marker = Box()
+        mref = weakref.ref(marker)
+        outer2["m"] = marker
+        inner["back"] = outer2
+        self.assertTrue(gc.is_tracked(inner))
+        del inner, outer, outer2, marker
+        gc.collect()
+        self.assertIsNone(mref())
+
+        # 3. Cross-generational safety: Gen-0 dict referencing a Gen-2 GC object
+        # MUST NOT be untracked during a Gen-0 collection.
+        gen2_list = []
+        gc.collect()
+        d_cross = {"ref": gen2_list}
+        gc.collect(0)
+        self.assertTrue(gc.is_tracked(d_cross))
+        marker = Box()
+        mref = weakref.ref(marker)
+        gen2_list.append(d_cross)
+        d_cross["m"] = marker
+        del d_cross, gen2_list, marker
+        gc.collect()
+        self.assertIsNone(mref())
+
+        # 4. C mutation paths re-track untracked dicts and break cycles cleanly.
+        def check_cycle_reclaimed(mutate):
+            d = {"a": 1, "b": "s"}
+            m = Box()
+            mref = weakref.ref(m)
+            gc.collect()
+            self.assertFalse(gc.is_tracked(d))
+            mutate(d, m)
+            self.assertTrue(gc.is_tracked(d))
+            del d, m
+            gc.collect()
+            self.assertIsNone(mref())
+
+        check_cycle_reclaimed(lambda d, m: d.__setitem__("a", [d, m]))
+        check_cycle_reclaimed(lambda d, m: d.__setitem__("new", [d, m]))
+        check_cycle_reclaimed(lambda d, m: d.setdefault("sd", [d, m]))
+        check_cycle_reclaimed(lambda d, m: d.update({"u": [d, m]}))
+        check_cycle_reclaimed(lambda d, m: d.__ior__({"ior": [d, m]}))
+
+        # Empty-dict update fast-clone path must re-track when cloning GC values.
+        de = {}
+        gc.collect()
+        self.assertFalse(gc.is_tracked(de))
+        m = Box()
+        mref = weakref.ref(m)
+        de.update({"self": de, "m": m})
+        self.assertTrue(gc.is_tracked(de))
+        del de, m
+        gc.collect()
+        self.assertIsNone(mref())
+
+        # GC-tracked key stored into untracked dict must re-track.
+        dk = {}
+        gc.collect()
+        self.assertFalse(gc.is_tracked(dk))
+        kobj = Box()
+        kref = weakref.ref(kobj)
+        kobj.back = dk
+        dk[kobj] = 1
+        self.assertTrue(gc.is_tracked(dk))
+        del dk, kobj
+        gc.collect()
+        self.assertIsNone(kref())
+
+        # 5. Split dict & STORE_ATTR_WITH_HINT re-tracking.
+        class Holder:
+            def __init__(self):
+                self.x = 1
+                self.y = "abc"
+
+        def set_x_hint(obj, val):
+            obj.x = val
+
+        h = Holder()
+        hd = h.__dict__
+        for i in range(200):
+            set_x_hint(h, i)
+        gc.collect()
+        self.assertFalse(gc.is_tracked(hd))
+        # Primitive stores through STORE_ATTR_WITH_HINT keep hd untracked.
+        for i in range(50):
+            set_x_hint(h, i + 1)
+        self.assertFalse(gc.is_tracked(hd))
+        # Storing a cycle via STORE_ATTR_WITH_HINT must re-track hd immediately.
+        href = weakref.ref(h)
+        set_x_hint(h, h)
+        self.assertTrue(gc.is_tracked(hd))
+        del h, hd
+        gc.collect()
+        self.assertIsNone(href())
+
+        # 6. Hot JIT-M inline dict stores (const str, dyn str u8/u16/u32, int51 u8/u16).
+        def jit_store_const_str(d, v):
+            d["k0"] = v
+
+        def jit_store_dyn(d, k, v):
+            d[k] = v
+
+        # Warm up JIT-M tier 2 on both functions.
+        warm_s = {"k0": 0}
+        warm_i = {0: 0}
+        for i in range(500):
+            jit_store_const_str(warm_s, i)
+            jit_store_dyn(warm_s, "k0", i)
+            jit_store_dyn(warm_i, 0, i)
+
+        for desc, make_dict, key, use_const in [
+            ("const_str_u8", lambda: {"k0": 1, "k1": 2}, "k0", True),
+            ("dyn_str_u8", lambda: {"k0": 1, "k1": 2}, "k0", False),
+            ("dyn_str_u16", lambda: {f"k{i}": i for i in range(300)}, "k0", False),
+            ("dyn_str_u32", lambda: {f"k{i}": i for i in range(45000)}, "k0", False),
+            ("dyn_int_u8", lambda: {0: 1, 1: 2}, 0, False),
+            ("dyn_int_u16", lambda: {i: i for i in range(300)}, 0, False),
+        ]:
+            with self.subTest(kind=desc):
+                d = make_dict()
+                m = Box()
+                mref = weakref.ref(m)
+                gc.collect()
+                self.assertFalse(gc.is_tracked(d))
+                # Primitive int and str stores must keep d untracked.
+                for i in range(50):
+                    if use_const:
+                        jit_store_const_str(d, i)
+                        jit_store_const_str(d, "val")
+                    else:
+                        jit_store_dyn(d, key, i)
+                        jit_store_dyn(d, key, "val")
+                self.assertFalse(gc.is_tracked(d))
+                # Storing a GC cycle must re-track immediately and reclaim cleanly.
+                cyc = [d, m]
+                if use_const:
+                    jit_store_const_str(d, cyc)
+                else:
+                    jit_store_dyn(d, key, cyc)
+                self.assertTrue(gc.is_tracked(d))
+                del d, m, cyc
+                gc.collect()
+                self.assertIsNone(mref())
+
+        # 7. Hot JIT-T trace loop storing primitives then a cycle on the last iter.
+        def trace_loop_store(d, k, vals):
+            for v in vals:
+                d[k] = v
+
+        d_tr = {"a": 0, "b": 1}
+        m = Box()
+        mref = weakref.ref(m)
+        gc.collect()
+        self.assertFalse(gc.is_tracked(d_tr))
+        prim_vals = [i for i in range(1500)]
+        trace_loop_store(d_tr, "a", prim_vals)
+        self.assertFalse(gc.is_tracked(d_tr))
+        vals_with_cycle = [i for i in range(1500)]
+        vals_with_cycle[-1] = [d_tr, m]
+        trace_loop_store(d_tr, "a", vals_with_cycle)
+        self.assertTrue(gc.is_tracked(d_tr))
+        del d_tr, m, vals_with_cycle
+        gc.collect()
+        self.assertIsNone(mref())
+
 
 class GCCallbackTests(unittest.TestCase):
     def setUp(self):

@@ -1545,7 +1545,7 @@ _PyRop_Bind_list_append(PyValueBorrow self, PyValueBorrow x, PyValue *out)
     return 1;
     L_append1_Place:
     append1_item = PyValue_DUP(x);
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "list.PlaceItem", _PyRop_ListPlaceItem(append1_l, append1_size, append1_item));
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(append1_l, append1_size, append1_item));
     append1_next = ((size_t)(append1_size) + (size_t)(1));
     FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(append1_l))->ob_base.ob_size, append1_next);
     append1_none = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.None", _PyRop_None());

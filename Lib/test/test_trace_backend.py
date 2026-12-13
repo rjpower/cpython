@@ -775,14 +775,14 @@ def raw_word(t, v):
 CALLED = (
     'arith.BoxFloat', 'arith.BoxI64', 'arith.ConcatText', 'arith.FloatPower',
     'arith.MultiplyWide', 'call.NotPyCallableEx',
-    'call.NotPythonCallable', 'call.PyCallableEx', 'frame.GoesBack', 'obj.CompactAsciiStr',
+    'call.NotPythonCallable', 'call.PyCallableEx', 'frame.GoesBack',
     'obj.DictAssignSlot', 'obj.DictFirstProbe', 'obj.DictSubscriptSlot',
     'obj.ExactAnyDict', 'obj.ExactAnySet',
     'obj.ExactGeneratorIter', 'obj.ExactRangeIter', 'obj.ExactSequence',
     'obj.GeneratorReceiver', 'obj.HasIternextValue', 'obj.IterByIndex', 'obj.IterSelf',
-    'obj.StrInBounds', 'obj.SuperBuiltinReady', 'val.ExactInt', 'val.InlineIntKey',
+    'obj.SuperBuiltinReady', 'val.ExactInt',
     'val.IntNonzero', 'val.IsNone', 'val.StrNonempty',
-    'math.AtanDouble', 'math.CeilDouble', 'math.ExpDouble', 'math.FloorDouble',
+    'math.AtanDouble', 'math.ExpDouble',
     'math.IsFiniteDouble', 'math.Log2Double', 'math.LogDouble', 'math.SinDouble',
 )
 
@@ -890,9 +890,10 @@ class LoweringTests(unittest.TestCase):
         checked = []
         for name in sorted(rop_trace_ops.machine_ops(PROGRAM)):
             x = PROGRAM.externs.get(name)
-            # list.PlaceItem writes past a list's size: test_trace_intrinsics
-            # runs its lowering in append loops
-            if x is None or not HARNESS.leaves.has(x) or name == "list.PlaceItem":
+            # obj.ListPlaceItem writes past a list's size and obj.AsciiCharAt
+            # takes a raw Obj<Unicode> pointer + in-bounds Size; both are
+            # exercised in trace/method tests.
+            if x is None or not HARNESS.leaves.has(x) or name in ("obj.ListPlaceItem", "obj.AsciiCharAt"):
                 continue
             with self.subTest(op=name):
                 self.assertTrue(self.check_row(name, x, [0]), name)

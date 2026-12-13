@@ -36880,6 +36880,49 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Observed_Reraise) {
             PROCESS_ERROR_AT(RAISE, 39, this_instr);
         }
 
+#ifdef Py_GIL_DISABLED
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow container_v;
+} rop_in_Cold_AddElement_Append_TT_Grow;
+static_assert(sizeof(rop_in_Cold_AddElement_Append_TT_Grow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow);
+
+IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
+    // AddElement.Append_TT: the cold region from rop_AddElement_Append_TT_Grow
+    int opcode = ROP_HANDLER_AddElement_Append_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow container_v;
+    PyListObject * l;
+    size_t size;
+    PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
+    PyValue v;
+    size_t next;
+    PyValue v2;
+    int ret1;
+    bool fits;
+    { const rop_in_Cold_AddElement_Append_TT_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_TT_Grow);
+      container_v = ir_in->container_v;
+    }
+    goto rop_AddElement_Append_TT_Grow;
+    rop_AddElement_Append_TT_Finish:
+    IR_OUTLINE_DISPATCH();
+    rop_AddElement_Append_TT_Grow:
+    v2 = IR_HOME_TAKE(home_item, B, 0);
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v2));
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_AddElement_Append_TT_AllocFailed1;
+    }
+    goto rop_AddElement_Append_TT_Finish;
+    rop_AddElement_Append_TT_AllocFailed1:
+    PROCESS_ERROR_AT(RAISE, 5, this_instr);
+}
+
         TARGET(AddElement_Append_TT) {
             // AddElement.Append_TT (shared)
             int opcode = ROP_HANDLER_AddElement_Append_TT;
@@ -36889,24 +36932,173 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Observed_Reraise) {
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AddElement_Append_TT);
-            PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-            PyValue v;
             PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow container_v;
+            PyListObject * l;
+            size_t size;
+            PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
+            PyValue v;
+            size_t next;
+            PyValue v2;
             int ret1;
+            bool fits;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
-            v = IR_HOME_TAKE(home_item, B, 0);
             container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, A, 0));
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v));
-            if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_AddElement_Append_TT_AllocFailed1;
+            l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(container_v)));
+            fits = false;
+            if (Py_UNLIKELY(!(fits))) {
+                goto rop_AddElement_Append_TT_Grow;
             }
+            size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
+            v = IR_HOME_TAKE(home_item, B, 0);
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, size, v));
+            next = ((size_t)(size) + (size_t)(1));
+            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, next);
             DISPATCH();
-            rop_AddElement_Append_TT_AllocFailed1:
-            PROCESS_ERROR_AT(RAISE, 5, this_instr);
+            rop_AddElement_Append_TT_Grow:
+            { rop_in_Cold_AddElement_Append_TT_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_TT_Grow);
+              ir_in->container_v = container_v;
+            }
+            IR_OUTLINE_GOTO(Cold_AddElement_Append_TT_Grow);
         }
+
+#else
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow container_v;
+} rop_in_Cold_AddElement_Append_TT_Grow;
+static_assert(sizeof(rop_in_Cold_AddElement_Append_TT_Grow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow);
+
+IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
+    // AddElement.Append_TT: the cold region from rop_AddElement_Append_TT_Grow
+    int opcode = ROP_HANDLER_AddElement_Append_TT;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow container_v;
+    PyListObject * l;
+    size_t list_has_room1_size;
+    size_t list_has_room1_room;
+    bool list_has_room1_fits;
+    size_t size;
+    PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
+    PyValue v;
+    size_t next;
+    PyValue v2;
+    int ret1;
+    bool fits;
+    { const rop_in_Cold_AddElement_Append_TT_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_TT_Grow);
+      container_v = ir_in->container_v;
+    }
+    goto rop_AddElement_Append_TT_Grow;
+    rop_AddElement_Append_TT_Finish:
+    IR_OUTLINE_DISPATCH();
+    rop_AddElement_Append_TT_Grow:
+    v2 = IR_HOME_TAKE(home_item, B, 0);
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v2));
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_AddElement_Append_TT_AllocFailed1;
+    }
+    goto rop_AddElement_Append_TT_Finish;
+    rop_AddElement_Append_TT_AllocFailed1:
+    PROCESS_ERROR_AT(RAISE, 5, this_instr);
+}
+
+        TARGET(AddElement_Append_TT) {
+            // AddElement.Append_TT (shared)
+            int opcode = ROP_HANDLER_AddElement_Append_TT;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_AddElement_Append_TT);
+            PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow container_v;
+            PyListObject * l;
+            size_t list_has_room1_size;
+            size_t list_has_room1_room;
+            bool list_has_room1_fits;
+            size_t size;
+            PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
+            PyValue v;
+            size_t next;
+            PyValue v2;
+            int ret1;
+            bool fits;
+            assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
+            container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, A, 0));
+            l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(container_v)));
+            list_has_room1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
+            list_has_room1_room = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->allocated);
+            list_has_room1_fits = ((int64_t)(list_has_room1_size) < (int64_t)(list_has_room1_room));
+            fits = list_has_room1_fits;
+            if (Py_UNLIKELY(!(fits))) {
+                goto rop_AddElement_Append_TT_Grow;
+            }
+            size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
+            v = IR_HOME_TAKE(home_item, B, 0);
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, size, v));
+            next = ((size_t)(size) + (size_t)(1));
+            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, next);
+            DISPATCH();
+            rop_AddElement_Append_TT_Grow:
+            { rop_in_Cold_AddElement_Append_TT_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_TT_Grow);
+              ir_in->container_v = container_v;
+            }
+            IR_OUTLINE_GOTO(Cold_AddElement_Append_TT_Grow);
+        }
+
+#endif
+
+#ifdef Py_GIL_DISABLED
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow container_v;
+} rop_in_Cold_AddElement_Append_Grow;
+static_assert(sizeof(rop_in_Cold_AddElement_Append_Grow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_AddElement_Append_Grow);
+
+IR_OUTLINED_FN(Cold_AddElement_Append_Grow) {
+    // AddElement.Append: the cold region from rop_AddElement_Append_Grow
+    int opcode = ROP_HANDLER_AddElement_Append;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow container_v;
+    PyListObject * l;
+    size_t size;
+    PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
+    PyValue v;
+    size_t next;
+    PyValue v2;
+    int ret1;
+    bool fits;
+    { const rop_in_Cold_AddElement_Append_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_Grow);
+      container_v = ir_in->container_v;
+    }
+    goto rop_AddElement_Append_Grow;
+    rop_AddElement_Append_Finish:
+    IR_OUTLINE_DISPATCH();
+    rop_AddElement_Append_Grow:
+    v2 = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v2));
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_AddElement_Append_AllocFailed1;
+    }
+    goto rop_AddElement_Append_Finish;
+    rop_AddElement_Append_AllocFailed1:
+    PROCESS_ERROR_AT(RAISE, 5, this_instr);
+}
 
         TARGET(AddElement_Append) {
             // AddElement.Append (shared)
@@ -36917,23 +37109,128 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Observed_Reraise) {
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AddElement_Append);
-            PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-            PyValue v;
             PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow container_v;
+            PyListObject * l;
+            size_t size;
+            PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
+            PyValue v;
+            size_t next;
+            PyValue v2;
             int ret1;
+            bool fits;
             assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
-            v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
             container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, A, 0));
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v));
-            if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_AddElement_Append_AllocFailed1;
+            l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(container_v)));
+            fits = false;
+            if (Py_UNLIKELY(!(fits))) {
+                goto rop_AddElement_Append_Grow;
             }
+            size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
+            v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, size, v));
+            next = ((size_t)(size) + (size_t)(1));
+            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, next);
             DISPATCH();
-            rop_AddElement_Append_AllocFailed1:
-            PROCESS_ERROR_AT(RAISE, 5, this_instr);
+            rop_AddElement_Append_Grow:
+            { rop_in_Cold_AddElement_Append_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_Grow);
+              ir_in->container_v = container_v;
+            }
+            IR_OUTLINE_GOTO(Cold_AddElement_Append_Grow);
         }
+
+#else
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow container_v;
+} rop_in_Cold_AddElement_Append_Grow;
+static_assert(sizeof(rop_in_Cold_AddElement_Append_Grow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_AddElement_Append_Grow);
+
+IR_OUTLINED_FN(Cold_AddElement_Append_Grow) {
+    // AddElement.Append: the cold region from rop_AddElement_Append_Grow
+    int opcode = ROP_HANDLER_AddElement_Append;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow container_v;
+    PyListObject * l;
+    size_t list_has_room1_size;
+    size_t list_has_room1_room;
+    bool list_has_room1_fits;
+    size_t size;
+    PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
+    PyValue v;
+    size_t next;
+    PyValue v2;
+    int ret1;
+    bool fits;
+    { const rop_in_Cold_AddElement_Append_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_Grow);
+      container_v = ir_in->container_v;
+    }
+    goto rop_AddElement_Append_Grow;
+    rop_AddElement_Append_Finish:
+    IR_OUTLINE_DISPATCH();
+    rop_AddElement_Append_Grow:
+    v2 = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v2));
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_AddElement_Append_AllocFailed1;
+    }
+    goto rop_AddElement_Append_Finish;
+    rop_AddElement_Append_AllocFailed1:
+    PROCESS_ERROR_AT(RAISE, 5, this_instr);
+}
+
+        TARGET(AddElement_Append) {
+            // AddElement.Append (shared)
+            int opcode = ROP_HANDLER_AddElement_Append;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_AddElement_Append);
+            PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow container_v;
+            PyListObject * l;
+            size_t list_has_room1_size;
+            size_t list_has_room1_room;
+            bool list_has_room1_fits;
+            size_t size;
+            PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
+            PyValue v;
+            size_t next;
+            PyValue v2;
+            int ret1;
+            bool fits;
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
+            container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, A, 0));
+            l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(container_v)));
+            list_has_room1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
+            list_has_room1_room = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->allocated);
+            list_has_room1_fits = ((int64_t)(list_has_room1_size) < (int64_t)(list_has_room1_room));
+            fits = list_has_room1_fits;
+            if (Py_UNLIKELY(!(fits))) {
+                goto rop_AddElement_Append_Grow;
+            }
+            size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
+            v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, size, v));
+            next = ((size_t)(size) + (size_t)(1));
+            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, next);
+            DISPATCH();
+            rop_AddElement_Append_Grow:
+            { rop_in_Cold_AddElement_Append_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_Grow);
+              ir_in->container_v = container_v;
+            }
+            IR_OUTLINE_GOTO(Cold_AddElement_Append_Grow);
+        }
+
+#endif
 
         TARGET(AddElement_Add) {
             // AddElement.Add (shared)
@@ -41664,27 +41961,28 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds2_l;
-            size_t list_in_bounds2_size;
-            size_t list_in_bounds2_index;
-            size_t list_in_bounds2_folded;
-            bool list_in_bounds2_negative;
-            PyListObject * list_item_ref3_l;
-            size_t list_item_ref3_size;
-            size_t list_item_ref3_index;
-            size_t list_item_ref3_folded;
-            PyListObject * list_item_dup_ft4_l;
-            size_t list_item_dup_ft4_size;
-            bool list_item_dup_ft4_in;
+            bool inline_int_key2_ok;
+            PyListObject * list_in_bounds3_l;
+            size_t list_in_bounds3_size;
+            size_t list_in_bounds3_index;
+            size_t list_in_bounds3_folded;
+            bool list_in_bounds3_negative;
+            PyListObject * list_item_ref4_l;
+            size_t list_item_ref4_size;
+            size_t list_item_ref4_index;
+            size_t list_item_ref4_folded;
+            PyListObject * list_item_dup_ft5_l;
+            size_t list_item_dup_ft5_size;
+            bool list_item_dup_ft5_in;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool list_in_bounds2_in;
+            bool list_in_bounds3_in;
             PyValue result;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
-            PyValue list_item_ref3_z;
-            PyValue list_item_dup_ft4_z;
+            PyValue list_item_ref4_z;
+            PyValue list_item_dup_ft5_z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
@@ -41703,41 +42001,42 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
-            list_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds2_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size));
-            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
-            if (list_in_bounds2_negative) {
-                goto rop_GetItem_ListIndex_TLL_list_in_bounds2_Out;
+            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
+            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
+            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
+            if (list_in_bounds3_negative) {
+                goto rop_GetItem_ListIndex_TLL_list_in_bounds3_Out;
             }
-            goto rop_GetItem_ListIndex_TLL_list_in_bounds2_Front;
-            rop_GetItem_ListIndex_TLL_list_in_bounds2_Out:
+            goto rop_GetItem_ListIndex_TLL_list_in_bounds3_Front;
+            rop_GetItem_ListIndex_TLL_list_in_bounds3_Out:
             list_in_bounds = false;
-            rop_GetItem_ListIndex_TLL_list_in_bounds2_rest:
+            rop_GetItem_ListIndex_TLL_list_in_bounds3_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
-            list_item_ref3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_item_ref3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size));
-            list_item_dup_ft4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_dup_ft4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft4_l))->ob_base.ob_size);
-            list_item_dup_ft4_in = ((uint64_t)(list_item_ref3_folded) < (uint64_t)(list_item_dup_ft4_size));
-            if (Py_UNLIKELY(!(list_item_dup_ft4_in))) {
-                goto rop_GetItem_ListIndex_TLL_list_item_dup_ft4_Absent;
+            list_item_ref4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref4_l))->ob_base.ob_size);
+            list_item_ref4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_item_ref4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref4_index, list_item_ref4_size));
+            list_item_dup_ft5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup_ft5_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft5_l))->ob_base.ob_size);
+            list_item_dup_ft5_in = ((uint64_t)(list_item_ref4_folded) < (uint64_t)(list_item_dup_ft5_size));
+            if (Py_UNLIKELY(!(list_item_dup_ft5_in))) {
+                goto rop_GetItem_ListIndex_TLL_list_item_dup_ft5_Absent;
             }
-            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListItemTryDup", _PyRop_ListItemTryDup(list_item_dup_ft4_l, list_item_ref3_folded, &out1)))) {
-                goto rop_GetItem_ListIndex_TLL_list_item_dup_ft4_Absent;
+            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListItemTryDup", _PyRop_ListItemTryDup(list_item_dup_ft5_l, list_item_ref4_folded, &out1)))) {
+                goto rop_GetItem_ListIndex_TLL_list_item_dup_ft5_Absent;
             }
-            list_item_dup_ft4_z = out1;
-            list_item_ref3_z = list_item_dup_ft4_z;
-            result = list_item_ref3_z;
+            list_item_dup_ft5_z = out1;
+            list_item_ref4_z = list_item_dup_ft5_z;
+            result = list_item_ref4_z;
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -41745,11 +42044,11 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_ListIndex_TLL_exact_list1_No:
             exact_list = false;
             goto rop_GetItem_ListIndex_TLL_exact_list1_rest;
-            rop_GetItem_ListIndex_TLL_list_in_bounds2_Front:
-            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds = list_in_bounds2_in;
-            goto rop_GetItem_ListIndex_TLL_list_in_bounds2_rest;
-            rop_GetItem_ListIndex_TLL_list_item_dup_ft4_Absent:
+            rop_GetItem_ListIndex_TLL_list_in_bounds3_Front:
+            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
+            list_in_bounds = list_in_bounds3_in;
+            goto rop_GetItem_ListIndex_TLL_list_in_bounds3_rest;
+            rop_GetItem_ListIndex_TLL_list_item_dup_ft5_Absent:
             JUMP_TO_PREDICTED(GetItem_Generic);
         }
 
@@ -41773,25 +42072,26 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds2_l;
-            size_t list_in_bounds2_size;
-            size_t list_in_bounds2_index;
-            size_t list_in_bounds2_folded;
-            bool list_in_bounds2_negative;
-            PyListObject * list_item_ref3_l;
-            size_t list_item_ref3_size;
-            size_t list_item_ref3_index;
-            size_t list_item_ref3_folded;
-            PyListObject * list_item_dup4_l;
-            PyValueBorrow list_item_dup4_e;
-            PyValue list_item_dup4_z;
+            bool inline_int_key2_ok;
+            PyListObject * list_in_bounds3_l;
+            size_t list_in_bounds3_size;
+            size_t list_in_bounds3_index;
+            size_t list_in_bounds3_folded;
+            bool list_in_bounds3_negative;
+            PyListObject * list_item_ref4_l;
+            size_t list_item_ref4_size;
+            size_t list_item_ref4_index;
+            size_t list_item_ref4_folded;
+            PyListObject * list_item_dup5_l;
+            PyValueBorrow list_item_dup5_e;
+            PyValue list_item_dup5_z;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool list_in_bounds2_in;
+            bool list_in_bounds3_in;
             PyValue result;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
-            PyValue list_item_ref3_z;
+            PyValue list_item_ref4_z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
@@ -41810,34 +42110,35 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
-            list_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds2_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size));
-            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
-            if (list_in_bounds2_negative) {
-                goto rop_GetItem_ListIndex_TLL_list_in_bounds2_Out;
+            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
+            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
+            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
+            if (list_in_bounds3_negative) {
+                goto rop_GetItem_ListIndex_TLL_list_in_bounds3_Out;
             }
-            goto rop_GetItem_ListIndex_TLL_list_in_bounds2_Front;
-            rop_GetItem_ListIndex_TLL_list_in_bounds2_Out:
+            goto rop_GetItem_ListIndex_TLL_list_in_bounds3_Front;
+            rop_GetItem_ListIndex_TLL_list_in_bounds3_Out:
             list_in_bounds = false;
-            rop_GetItem_ListIndex_TLL_list_in_bounds2_rest:
+            rop_GetItem_ListIndex_TLL_list_in_bounds3_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
-            list_item_ref3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_item_ref3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size));
-            list_item_dup4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_dup4_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup4_l))->ob_item)[list_item_ref3_folded]);
-            list_item_dup4_z = PyValue_DUP(list_item_dup4_e);
-            list_item_ref3_z = list_item_dup4_z;
-            result = list_item_ref3_z;
+            list_item_ref4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref4_l))->ob_base.ob_size);
+            list_item_ref4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_item_ref4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref4_index, list_item_ref4_size));
+            list_item_dup5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup5_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup5_l))->ob_item)[list_item_ref4_folded]);
+            list_item_dup5_z = PyValue_DUP(list_item_dup5_e);
+            list_item_ref4_z = list_item_dup5_z;
+            result = list_item_ref4_z;
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -41845,10 +42146,10 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_ListIndex_TLL_exact_list1_No:
             exact_list = false;
             goto rop_GetItem_ListIndex_TLL_exact_list1_rest;
-            rop_GetItem_ListIndex_TLL_list_in_bounds2_Front:
-            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds = list_in_bounds2_in;
-            goto rop_GetItem_ListIndex_TLL_list_in_bounds2_rest;
+            rop_GetItem_ListIndex_TLL_list_in_bounds3_Front:
+            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
+            list_in_bounds = list_in_bounds3_in;
+            goto rop_GetItem_ListIndex_TLL_list_in_bounds3_rest;
         }
 
 #endif
@@ -41873,28 +42174,29 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds2_l;
-            size_t list_in_bounds2_size;
-            size_t list_in_bounds2_index;
-            size_t list_in_bounds2_folded;
-            bool list_in_bounds2_negative;
-            PyListObject * list_item_ref3_l;
-            size_t list_item_ref3_size;
-            size_t list_item_ref3_index;
-            size_t list_item_ref3_folded;
-            PyListObject * list_item_dup_ft4_l;
-            size_t list_item_dup_ft4_size;
-            bool list_item_dup_ft4_in;
+            bool inline_int_key2_ok;
+            PyListObject * list_in_bounds3_l;
+            size_t list_in_bounds3_size;
+            size_t list_in_bounds3_index;
+            size_t list_in_bounds3_folded;
+            bool list_in_bounds3_negative;
+            PyListObject * list_item_ref4_l;
+            size_t list_item_ref4_size;
+            size_t list_item_ref4_index;
+            size_t list_item_ref4_folded;
+            PyListObject * list_item_dup_ft5_l;
+            size_t list_item_dup_ft5_size;
+            bool list_item_dup_ft5_in;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool list_in_bounds2_in;
+            bool list_in_bounds3_in;
             PyValue result;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
-            PyValue list_item_ref3_z;
-            PyValue list_item_dup_ft4_z;
+            PyValue list_item_ref4_z;
+            PyValue list_item_dup_ft5_z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
@@ -41913,41 +42215,42 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
-            list_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds2_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size));
-            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
-            if (list_in_bounds2_negative) {
-                goto rop_GetItem_ListIndex_LLL_list_in_bounds2_Out;
+            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
+            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
+            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
+            if (list_in_bounds3_negative) {
+                goto rop_GetItem_ListIndex_LLL_list_in_bounds3_Out;
             }
-            goto rop_GetItem_ListIndex_LLL_list_in_bounds2_Front;
-            rop_GetItem_ListIndex_LLL_list_in_bounds2_Out:
+            goto rop_GetItem_ListIndex_LLL_list_in_bounds3_Front;
+            rop_GetItem_ListIndex_LLL_list_in_bounds3_Out:
             list_in_bounds = false;
-            rop_GetItem_ListIndex_LLL_list_in_bounds2_rest:
+            rop_GetItem_ListIndex_LLL_list_in_bounds3_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
-            list_item_ref3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_item_ref3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size));
-            list_item_dup_ft4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_dup_ft4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft4_l))->ob_base.ob_size);
-            list_item_dup_ft4_in = ((uint64_t)(list_item_ref3_folded) < (uint64_t)(list_item_dup_ft4_size));
-            if (Py_UNLIKELY(!(list_item_dup_ft4_in))) {
-                goto rop_GetItem_ListIndex_LLL_list_item_dup_ft4_Absent;
+            list_item_ref4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref4_l))->ob_base.ob_size);
+            list_item_ref4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_item_ref4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref4_index, list_item_ref4_size));
+            list_item_dup_ft5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup_ft5_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft5_l))->ob_base.ob_size);
+            list_item_dup_ft5_in = ((uint64_t)(list_item_ref4_folded) < (uint64_t)(list_item_dup_ft5_size));
+            if (Py_UNLIKELY(!(list_item_dup_ft5_in))) {
+                goto rop_GetItem_ListIndex_LLL_list_item_dup_ft5_Absent;
             }
-            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListItemTryDup", _PyRop_ListItemTryDup(list_item_dup_ft4_l, list_item_ref3_folded, &out1)))) {
-                goto rop_GetItem_ListIndex_LLL_list_item_dup_ft4_Absent;
+            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListItemTryDup", _PyRop_ListItemTryDup(list_item_dup_ft5_l, list_item_ref4_folded, &out1)))) {
+                goto rop_GetItem_ListIndex_LLL_list_item_dup_ft5_Absent;
             }
-            list_item_dup_ft4_z = out1;
-            list_item_ref3_z = list_item_dup_ft4_z;
-            result = list_item_ref3_z;
+            list_item_dup_ft5_z = out1;
+            list_item_ref4_z = list_item_dup_ft5_z;
+            result = list_item_ref4_z;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -41960,11 +42263,11 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_ListIndex_LLL_exact_list1_No:
             exact_list = false;
             goto rop_GetItem_ListIndex_LLL_exact_list1_rest;
-            rop_GetItem_ListIndex_LLL_list_in_bounds2_Front:
-            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds = list_in_bounds2_in;
-            goto rop_GetItem_ListIndex_LLL_list_in_bounds2_rest;
-            rop_GetItem_ListIndex_LLL_list_item_dup_ft4_Absent:
+            rop_GetItem_ListIndex_LLL_list_in_bounds3_Front:
+            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
+            list_in_bounds = list_in_bounds3_in;
+            goto rop_GetItem_ListIndex_LLL_list_in_bounds3_rest;
+            rop_GetItem_ListIndex_LLL_list_item_dup_ft5_Absent:
             JUMP_TO_PREDICTED(GetItem_Generic);
         }
 
@@ -41988,26 +42291,27 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds2_l;
-            size_t list_in_bounds2_size;
-            size_t list_in_bounds2_index;
-            size_t list_in_bounds2_folded;
-            bool list_in_bounds2_negative;
-            PyListObject * list_item_ref3_l;
-            size_t list_item_ref3_size;
-            size_t list_item_ref3_index;
-            size_t list_item_ref3_folded;
-            PyListObject * list_item_dup4_l;
-            PyValueBorrow list_item_dup4_e;
-            PyValue list_item_dup4_z;
+            bool inline_int_key2_ok;
+            PyListObject * list_in_bounds3_l;
+            size_t list_in_bounds3_size;
+            size_t list_in_bounds3_index;
+            size_t list_in_bounds3_folded;
+            bool list_in_bounds3_negative;
+            PyListObject * list_item_ref4_l;
+            size_t list_item_ref4_size;
+            size_t list_item_ref4_index;
+            size_t list_item_ref4_folded;
+            PyListObject * list_item_dup5_l;
+            PyValueBorrow list_item_dup5_e;
+            PyValue list_item_dup5_z;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool list_in_bounds2_in;
+            bool list_in_bounds3_in;
             PyValue result;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
-            PyValue list_item_ref3_z;
+            PyValue list_item_ref4_z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
@@ -42026,34 +42330,35 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
-            list_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds2_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size));
-            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
-            if (list_in_bounds2_negative) {
-                goto rop_GetItem_ListIndex_LLL_list_in_bounds2_Out;
+            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
+            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
+            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
+            if (list_in_bounds3_negative) {
+                goto rop_GetItem_ListIndex_LLL_list_in_bounds3_Out;
             }
-            goto rop_GetItem_ListIndex_LLL_list_in_bounds2_Front;
-            rop_GetItem_ListIndex_LLL_list_in_bounds2_Out:
+            goto rop_GetItem_ListIndex_LLL_list_in_bounds3_Front;
+            rop_GetItem_ListIndex_LLL_list_in_bounds3_Out:
             list_in_bounds = false;
-            rop_GetItem_ListIndex_LLL_list_in_bounds2_rest:
+            rop_GetItem_ListIndex_LLL_list_in_bounds3_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
-            list_item_ref3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_item_ref3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size));
-            list_item_dup4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_dup4_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup4_l))->ob_item)[list_item_ref3_folded]);
-            list_item_dup4_z = PyValue_DUP(list_item_dup4_e);
-            list_item_ref3_z = list_item_dup4_z;
-            result = list_item_ref3_z;
+            list_item_ref4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref4_l))->ob_base.ob_size);
+            list_item_ref4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_item_ref4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref4_index, list_item_ref4_size));
+            list_item_dup5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup5_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup5_l))->ob_item)[list_item_ref4_folded]);
+            list_item_dup5_z = PyValue_DUP(list_item_dup5_e);
+            list_item_ref4_z = list_item_dup5_z;
+            result = list_item_ref4_z;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -42066,10 +42371,10 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_ListIndex_LLL_exact_list1_No:
             exact_list = false;
             goto rop_GetItem_ListIndex_LLL_exact_list1_rest;
-            rop_GetItem_ListIndex_LLL_list_in_bounds2_Front:
-            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds = list_in_bounds2_in;
-            goto rop_GetItem_ListIndex_LLL_list_in_bounds2_rest;
+            rop_GetItem_ListIndex_LLL_list_in_bounds3_Front:
+            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
+            list_in_bounds = list_in_bounds3_in;
+            goto rop_GetItem_ListIndex_LLL_list_in_bounds3_rest;
         }
 
 #endif
@@ -42094,29 +42399,30 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds2_l;
-            size_t list_in_bounds2_size;
-            size_t list_in_bounds2_index;
-            size_t list_in_bounds2_folded;
-            bool list_in_bounds2_negative;
-            PyListObject * list_item_ref3_l;
-            size_t list_item_ref3_size;
-            size_t list_item_ref3_index;
-            size_t list_item_ref3_folded;
-            PyListObject * list_item_dup_ft4_l;
-            size_t list_item_dup_ft4_size;
-            bool list_item_dup_ft4_in;
+            bool inline_int_key2_ok;
+            PyListObject * list_in_bounds3_l;
+            size_t list_in_bounds3_size;
+            size_t list_in_bounds3_index;
+            size_t list_in_bounds3_folded;
+            bool list_in_bounds3_negative;
+            PyListObject * list_item_ref4_l;
+            size_t list_item_ref4_size;
+            size_t list_item_ref4_index;
+            size_t list_item_ref4_folded;
+            PyListObject * list_item_dup_ft5_l;
+            size_t list_item_dup_ft5_size;
+            bool list_item_dup_ft5_in;
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool list_in_bounds2_in;
+            bool list_in_bounds3_in;
             PyValue result;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
-            PyValue list_item_ref3_z;
-            PyValue list_item_dup_ft4_z;
+            PyValue list_item_ref4_z;
+            PyValue list_item_dup_ft5_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             exact_list1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(l));
@@ -42134,41 +42440,42 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
-            list_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds2_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size));
-            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
-            if (list_in_bounds2_negative) {
-                goto rop_GetItem_ListIndex_list_in_bounds2_Out;
+            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
+            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
+            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
+            if (list_in_bounds3_negative) {
+                goto rop_GetItem_ListIndex_list_in_bounds3_Out;
             }
-            goto rop_GetItem_ListIndex_list_in_bounds2_Front;
-            rop_GetItem_ListIndex_list_in_bounds2_Out:
+            goto rop_GetItem_ListIndex_list_in_bounds3_Front;
+            rop_GetItem_ListIndex_list_in_bounds3_Out:
             list_in_bounds = false;
-            rop_GetItem_ListIndex_list_in_bounds2_rest:
+            rop_GetItem_ListIndex_list_in_bounds3_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
-            list_item_ref3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_item_ref3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size));
-            list_item_dup_ft4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_dup_ft4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft4_l))->ob_base.ob_size);
-            list_item_dup_ft4_in = ((uint64_t)(list_item_ref3_folded) < (uint64_t)(list_item_dup_ft4_size));
-            if (Py_UNLIKELY(!(list_item_dup_ft4_in))) {
-                goto rop_GetItem_ListIndex_list_item_dup_ft4_Absent;
+            list_item_ref4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref4_l))->ob_base.ob_size);
+            list_item_ref4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_item_ref4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref4_index, list_item_ref4_size));
+            list_item_dup_ft5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup_ft5_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft5_l))->ob_base.ob_size);
+            list_item_dup_ft5_in = ((uint64_t)(list_item_ref4_folded) < (uint64_t)(list_item_dup_ft5_size));
+            if (Py_UNLIKELY(!(list_item_dup_ft5_in))) {
+                goto rop_GetItem_ListIndex_list_item_dup_ft5_Absent;
             }
-            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListItemTryDup", _PyRop_ListItemTryDup(list_item_dup_ft4_l, list_item_ref3_folded, &out1)))) {
-                goto rop_GetItem_ListIndex_list_item_dup_ft4_Absent;
+            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListItemTryDup", _PyRop_ListItemTryDup(list_item_dup_ft5_l, list_item_ref4_folded, &out1)))) {
+                goto rop_GetItem_ListIndex_list_item_dup_ft5_Absent;
             }
-            list_item_dup_ft4_z = out1;
-            list_item_ref3_z = list_item_dup_ft4_z;
-            result = list_item_ref3_z;
+            list_item_dup_ft5_z = out1;
+            list_item_ref4_z = list_item_dup_ft5_z;
+            result = list_item_ref4_z;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -42196,11 +42503,11 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_ListIndex_exact_list1_No:
             exact_list = false;
             goto rop_GetItem_ListIndex_exact_list1_rest;
-            rop_GetItem_ListIndex_list_in_bounds2_Front:
-            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds = list_in_bounds2_in;
-            goto rop_GetItem_ListIndex_list_in_bounds2_rest;
-            rop_GetItem_ListIndex_list_item_dup_ft4_Absent:
+            rop_GetItem_ListIndex_list_in_bounds3_Front:
+            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
+            list_in_bounds = list_in_bounds3_in;
+            goto rop_GetItem_ListIndex_list_in_bounds3_rest;
+            rop_GetItem_ListIndex_list_item_dup_ft5_Absent:
             JUMP_TO_PREDICTED(GetItem_Generic);
         }
 
@@ -42224,27 +42531,28 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds2_l;
-            size_t list_in_bounds2_size;
-            size_t list_in_bounds2_index;
-            size_t list_in_bounds2_folded;
-            bool list_in_bounds2_negative;
-            PyListObject * list_item_ref3_l;
-            size_t list_item_ref3_size;
-            size_t list_item_ref3_index;
-            size_t list_item_ref3_folded;
-            PyListObject * list_item_dup4_l;
-            PyValueBorrow list_item_dup4_e;
-            PyValue list_item_dup4_z;
+            bool inline_int_key2_ok;
+            PyListObject * list_in_bounds3_l;
+            size_t list_in_bounds3_size;
+            size_t list_in_bounds3_index;
+            size_t list_in_bounds3_folded;
+            bool list_in_bounds3_negative;
+            PyListObject * list_item_ref4_l;
+            size_t list_item_ref4_size;
+            size_t list_item_ref4_index;
+            size_t list_item_ref4_folded;
+            PyListObject * list_item_dup5_l;
+            PyValueBorrow list_item_dup5_e;
+            PyValue list_item_dup5_z;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool list_in_bounds2_in;
+            bool list_in_bounds3_in;
             PyValue result;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
-            PyValue list_item_ref3_z;
+            PyValue list_item_ref4_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             exact_list1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(l));
@@ -42262,34 +42570,35 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
-            list_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds2_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size));
-            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
-            if (list_in_bounds2_negative) {
-                goto rop_GetItem_ListIndex_list_in_bounds2_Out;
+            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
+            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
+            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
+            if (list_in_bounds3_negative) {
+                goto rop_GetItem_ListIndex_list_in_bounds3_Out;
             }
-            goto rop_GetItem_ListIndex_list_in_bounds2_Front;
-            rop_GetItem_ListIndex_list_in_bounds2_Out:
+            goto rop_GetItem_ListIndex_list_in_bounds3_Front;
+            rop_GetItem_ListIndex_list_in_bounds3_Out:
             list_in_bounds = false;
-            rop_GetItem_ListIndex_list_in_bounds2_rest:
+            rop_GetItem_ListIndex_list_in_bounds3_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
-            list_item_ref3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_item_ref3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size));
-            list_item_dup4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_item_dup4_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup4_l))->ob_item)[list_item_ref3_folded]);
-            list_item_dup4_z = PyValue_DUP(list_item_dup4_e);
-            list_item_ref3_z = list_item_dup4_z;
-            result = list_item_ref3_z;
+            list_item_ref4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref4_l))->ob_base.ob_size);
+            list_item_ref4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_item_ref4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_item_ref4_index, list_item_ref4_size));
+            list_item_dup5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup5_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup5_l))->ob_item)[list_item_ref4_folded]);
+            list_item_dup5_z = PyValue_DUP(list_item_dup5_e);
+            list_item_ref4_z = list_item_dup5_z;
+            result = list_item_ref4_z;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -42317,10 +42626,10 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_ListIndex_exact_list1_No:
             exact_list = false;
             goto rop_GetItem_ListIndex_exact_list1_rest;
-            rop_GetItem_ListIndex_list_in_bounds2_Front:
-            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds = list_in_bounds2_in;
-            goto rop_GetItem_ListIndex_list_in_bounds2_rest;
+            rop_GetItem_ListIndex_list_in_bounds3_Front:
+            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
+            list_in_bounds = list_in_bounds3_in;
+            goto rop_GetItem_ListIndex_list_in_bounds3_rest;
         }
 
 #endif
@@ -42343,19 +42652,20 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_tuple1_type;
             PyTypeObject * exact_tuple1_of;
             bool exact_tuple1_exact;
-            bool inline_int_key;
-            PyTupleObject * tuple_in_bounds2_t;
-            size_t tuple_in_bounds2_size;
-            size_t tuple_in_bounds2_index;
-            bool tuple_in_bounds2_negative;
-            PyTupleObject * tuple_item3_t;
-            size_t tuple_item3_i;
-            PyValueBorrow tuple_item3_item;
+            bool inline_int_key2_ok;
+            PyTupleObject * tuple_in_bounds3_t;
+            size_t tuple_in_bounds3_size;
+            size_t tuple_in_bounds3_index;
+            bool tuple_in_bounds3_negative;
+            PyTupleObject * tuple_item4_t;
+            size_t tuple_item4_i;
+            PyValueBorrow tuple_item4_item;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool tuple_in_bounds2_in;
+            bool tuple_in_bounds3_in;
             bool exact_tuple;
+            bool inline_int_key;
             bool tuple_in_bounds;
             PyValueBorrow item;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
@@ -42376,28 +42686,29 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_tuple))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            tuple_in_bounds2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
-            tuple_in_bounds2_size = ((PyTupleObject *)(tuple_in_bounds2_t))->ob_base.ob_size;
-            tuple_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            tuple_in_bounds2_negative = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(0));
-            if (tuple_in_bounds2_negative) {
-                goto rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_Out;
+            tuple_in_bounds3_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
+            tuple_in_bounds3_size = ((PyTupleObject *)(tuple_in_bounds3_t))->ob_base.ob_size;
+            tuple_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            tuple_in_bounds3_negative = ((int64_t)(tuple_in_bounds3_index) < (int64_t)(0));
+            if (tuple_in_bounds3_negative) {
+                goto rop_GetItem_TupleIndex_TTL_tuple_in_bounds3_Out;
             }
-            goto rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_Front;
-            rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_Out:
+            goto rop_GetItem_TupleIndex_TTL_tuple_in_bounds3_Front;
+            rop_GetItem_TupleIndex_TTL_tuple_in_bounds3_Out:
             tuple_in_bounds = false;
-            rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_rest:
+            rop_GetItem_TupleIndex_TTL_tuple_in_bounds3_rest:
             if (Py_UNLIKELY(!(tuple_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            tuple_item3_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
-            tuple_item3_i = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            tuple_item3_item = PyValue_Borrow(((PyTupleObject *)(tuple_item3_t))->ob_item[tuple_item3_i]);
-            item = tuple_item3_item;
+            tuple_item4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
+            tuple_item4_i = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            tuple_item4_item = PyValue_Borrow(((PyTupleObject *)(tuple_item4_t))->ob_item[tuple_item4_i]);
+            item = tuple_item4_item;
             result = PyValue_DUP(item);
             own_obj = IR_HOME_TAKE(home_obj, B, 0);
             assert(PyValue_IsNull(*home_dst));
@@ -42412,10 +42723,10 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_TupleIndex_TTL_exact_tuple1_No:
             exact_tuple = false;
             goto rop_GetItem_TupleIndex_TTL_exact_tuple1_rest;
-            rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_Front:
-            tuple_in_bounds2_in = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(tuple_in_bounds2_size));
-            tuple_in_bounds = tuple_in_bounds2_in;
-            goto rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_rest;
+            rop_GetItem_TupleIndex_TTL_tuple_in_bounds3_Front:
+            tuple_in_bounds3_in = ((int64_t)(tuple_in_bounds3_index) < (int64_t)(tuple_in_bounds3_size));
+            tuple_in_bounds = tuple_in_bounds3_in;
+            goto rop_GetItem_TupleIndex_TTL_tuple_in_bounds3_rest;
         }
 
         TARGET(GetItem_TupleIndex_TLL) {
@@ -42436,18 +42747,19 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_tuple1_type;
             PyTypeObject * exact_tuple1_of;
             bool exact_tuple1_exact;
-            bool inline_int_key;
-            PyTupleObject * tuple_in_bounds2_t;
-            size_t tuple_in_bounds2_size;
-            size_t tuple_in_bounds2_index;
-            bool tuple_in_bounds2_negative;
-            PyTupleObject * tuple_item3_t;
-            size_t tuple_item3_i;
-            PyValueBorrow tuple_item3_item;
+            bool inline_int_key2_ok;
+            PyTupleObject * tuple_in_bounds3_t;
+            size_t tuple_in_bounds3_size;
+            size_t tuple_in_bounds3_index;
+            bool tuple_in_bounds3_negative;
+            PyTupleObject * tuple_item4_t;
+            size_t tuple_item4_i;
+            PyValueBorrow tuple_item4_item;
             PyValue result;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool tuple_in_bounds2_in;
+            bool tuple_in_bounds3_in;
             bool exact_tuple;
+            bool inline_int_key;
             bool tuple_in_bounds;
             PyValueBorrow item;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
@@ -42468,28 +42780,29 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_tuple))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            tuple_in_bounds2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
-            tuple_in_bounds2_size = ((PyTupleObject *)(tuple_in_bounds2_t))->ob_base.ob_size;
-            tuple_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            tuple_in_bounds2_negative = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(0));
-            if (tuple_in_bounds2_negative) {
-                goto rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_Out;
+            tuple_in_bounds3_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
+            tuple_in_bounds3_size = ((PyTupleObject *)(tuple_in_bounds3_t))->ob_base.ob_size;
+            tuple_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            tuple_in_bounds3_negative = ((int64_t)(tuple_in_bounds3_index) < (int64_t)(0));
+            if (tuple_in_bounds3_negative) {
+                goto rop_GetItem_TupleIndex_TLL_tuple_in_bounds3_Out;
             }
-            goto rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_Front;
-            rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_Out:
+            goto rop_GetItem_TupleIndex_TLL_tuple_in_bounds3_Front;
+            rop_GetItem_TupleIndex_TLL_tuple_in_bounds3_Out:
             tuple_in_bounds = false;
-            rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_rest:
+            rop_GetItem_TupleIndex_TLL_tuple_in_bounds3_rest:
             if (Py_UNLIKELY(!(tuple_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            tuple_item3_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
-            tuple_item3_i = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            tuple_item3_item = PyValue_Borrow(((PyTupleObject *)(tuple_item3_t))->ob_item[tuple_item3_i]);
-            item = tuple_item3_item;
+            tuple_item4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
+            tuple_item4_i = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            tuple_item4_item = PyValue_Borrow(((PyTupleObject *)(tuple_item4_t))->ob_item[tuple_item4_i]);
+            item = tuple_item4_item;
             result = PyValue_DUP(item);
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -42498,10 +42811,10 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_TupleIndex_TLL_exact_tuple1_No:
             exact_tuple = false;
             goto rop_GetItem_TupleIndex_TLL_exact_tuple1_rest;
-            rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_Front:
-            tuple_in_bounds2_in = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(tuple_in_bounds2_size));
-            tuple_in_bounds = tuple_in_bounds2_in;
-            goto rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_rest;
+            rop_GetItem_TupleIndex_TLL_tuple_in_bounds3_Front:
+            tuple_in_bounds3_in = ((int64_t)(tuple_in_bounds3_index) < (int64_t)(tuple_in_bounds3_size));
+            tuple_in_bounds = tuple_in_bounds3_in;
+            goto rop_GetItem_TupleIndex_TLL_tuple_in_bounds3_rest;
         }
 
         TARGET(GetItem_TupleIndex) {
@@ -42522,20 +42835,21 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_tuple1_type;
             PyTypeObject * exact_tuple1_of;
             bool exact_tuple1_exact;
-            bool inline_int_key;
-            PyTupleObject * tuple_in_bounds2_t;
-            size_t tuple_in_bounds2_size;
-            size_t tuple_in_bounds2_index;
-            bool tuple_in_bounds2_negative;
-            PyTupleObject * tuple_item3_t;
-            size_t tuple_item3_i;
-            PyValueBorrow tuple_item3_item;
+            bool inline_int_key2_ok;
+            PyTupleObject * tuple_in_bounds3_t;
+            size_t tuple_in_bounds3_size;
+            size_t tuple_in_bounds3_index;
+            bool tuple_in_bounds3_negative;
+            PyTupleObject * tuple_item4_t;
+            size_t tuple_item4_i;
+            PyValueBorrow tuple_item4_item;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool tuple_in_bounds2_in;
+            bool tuple_in_bounds3_in;
             bool exact_tuple;
+            bool inline_int_key;
             bool tuple_in_bounds;
             PyValueBorrow item;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
@@ -42555,28 +42869,29 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_tuple))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            tuple_in_bounds2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
-            tuple_in_bounds2_size = ((PyTupleObject *)(tuple_in_bounds2_t))->ob_base.ob_size;
-            tuple_in_bounds2_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            tuple_in_bounds2_negative = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(0));
-            if (tuple_in_bounds2_negative) {
-                goto rop_GetItem_TupleIndex_tuple_in_bounds2_Out;
+            tuple_in_bounds3_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
+            tuple_in_bounds3_size = ((PyTupleObject *)(tuple_in_bounds3_t))->ob_base.ob_size;
+            tuple_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            tuple_in_bounds3_negative = ((int64_t)(tuple_in_bounds3_index) < (int64_t)(0));
+            if (tuple_in_bounds3_negative) {
+                goto rop_GetItem_TupleIndex_tuple_in_bounds3_Out;
             }
-            goto rop_GetItem_TupleIndex_tuple_in_bounds2_Front;
-            rop_GetItem_TupleIndex_tuple_in_bounds2_Out:
+            goto rop_GetItem_TupleIndex_tuple_in_bounds3_Front;
+            rop_GetItem_TupleIndex_tuple_in_bounds3_Out:
             tuple_in_bounds = false;
-            rop_GetItem_TupleIndex_tuple_in_bounds2_rest:
+            rop_GetItem_TupleIndex_tuple_in_bounds3_rest:
             if (Py_UNLIKELY(!(tuple_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            tuple_item3_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
-            tuple_item3_i = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            tuple_item3_item = PyValue_Borrow(((PyTupleObject *)(tuple_item3_t))->ob_item[tuple_item3_i]);
-            item = tuple_item3_item;
+            tuple_item4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
+            tuple_item4_i = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            tuple_item4_item = PyValue_Borrow(((PyTupleObject *)(tuple_item4_t))->ob_item[tuple_item4_i]);
+            item = tuple_item4_item;
             result = PyValue_DUP(item);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
@@ -42605,10 +42920,10 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             rop_GetItem_TupleIndex_exact_tuple1_No:
             exact_tuple = false;
             goto rop_GetItem_TupleIndex_exact_tuple1_rest;
-            rop_GetItem_TupleIndex_tuple_in_bounds2_Front:
-            tuple_in_bounds2_in = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(tuple_in_bounds2_size));
-            tuple_in_bounds = tuple_in_bounds2_in;
-            goto rop_GetItem_TupleIndex_tuple_in_bounds2_rest;
+            rop_GetItem_TupleIndex_tuple_in_bounds3_Front:
+            tuple_in_bounds3_in = ((int64_t)(tuple_in_bounds3_index) < (int64_t)(tuple_in_bounds3_size));
+            tuple_in_bounds = tuple_in_bounds3_in;
+            goto rop_GetItem_TupleIndex_tuple_in_bounds3_rest;
         }
 
         TARGET(GetItem_Ascii) {
@@ -42624,29 +42939,92 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
-            bool compact_ascii_str;
-            bool inline_int_key;
-            bool str_in_bounds;
-            PyValueBorrow item;
+            uint16_t compact_ascii_str1_mask;
+            bool compact_ascii_str1_has_mask;
+            bool exact_str5_is_object;
+            PyObject * exact_str5_o;
+            PyTypeObject * exact_str5_type;
+            PyTypeObject * exact_str5_of;
+            bool exact_str5_exact;
+            PyASCIIObject * compact_ascii_str1_u;
+            uint16_t compact_ascii_str1_flags;
+            uint16_t compact_ascii_str1_bits;
+            bool compact_ascii_str1_ok;
+            bool inline_int_key2_ok;
+            PyASCIIObject * str_in_bounds3_s;
+            size_t str_in_bounds3_len;
+            size_t str_in_bounds3_index;
+            size_t str_in_bounds3_folded;
+            bool str_in_bounds3_in;
+            PyASCIIObject * ascii_char4_s;
+            size_t ascii_char4_len;
+            size_t ascii_char4_index;
+            size_t ascii_char4_folded;
+            PyValueBorrow ascii_char4_ch;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool compact_ascii_str;
+            bool inline_int_key;
+            bool str_in_bounds;
+            PyValueBorrow item;
+            bool compact_ascii_str1_is_str;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            compact_ascii_str = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CompactAsciiStr", _PyRop_CompactAsciiStr(l));
+            compact_ascii_str1_mask = ((uint16_t)(_PyUnicode_STATE_COMPACT_ASCII_MASK));
+            compact_ascii_str1_has_mask = (compact_ascii_str1_mask != 0);
+            if (compact_ascii_str1_has_mask) {
+                goto rop_GetItem_Ascii_compact_ascii_str1_Check;
+            }
+            goto rop_GetItem_Ascii_compact_ascii_str1_No;
+            rop_GetItem_Ascii_compact_ascii_str1_Check:
+            exact_str5_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(l));
+            if (exact_str5_is_object) {
+                goto rop_GetItem_Ascii_exact_str5_Object;
+            }
+            goto rop_GetItem_Ascii_exact_str5_No;
+            rop_GetItem_Ascii_exact_str5_Object:
+            exact_str5_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(l));
+            exact_str5_type = ((PyObject *)(exact_str5_o))->ob_type;
+            exact_str5_of = (&PyUnicode_Type);
+            exact_str5_exact = (exact_str5_type == exact_str5_of);
+            compact_ascii_str1_is_str = exact_str5_exact;
+            rop_GetItem_Ascii_exact_str5_rest:
+            if (compact_ascii_str1_is_str) {
+                goto rop_GetItem_Ascii_compact_ascii_str1_Str;
+            }
+            goto rop_GetItem_Ascii_compact_ascii_str1_No;
+            rop_GetItem_Ascii_compact_ascii_str1_Str:
+            compact_ascii_str1_u = ((PyASCIIObject *)(PyValue_AsKnownObjectBorrow(l)));
+            compact_ascii_str1_flags = ((PyASCIIObject *)(compact_ascii_str1_u))->ob_base.ob_flags;
+            compact_ascii_str1_bits = ((uint16_t)(compact_ascii_str1_flags) & (uint16_t)(compact_ascii_str1_mask));
+            compact_ascii_str1_ok = (compact_ascii_str1_bits == compact_ascii_str1_mask);
+            compact_ascii_str = compact_ascii_str1_ok;
+            rop_GetItem_Ascii_compact_ascii_str1_rest:
             if (Py_UNLIKELY(!(compact_ascii_str))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            str_in_bounds = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.StrInBounds", _PyRop_StrInBounds(l, i));
+            str_in_bounds3_s = ((PyASCIIObject *)(PyValue_AsKnownObjectBorrow(l)));
+            str_in_bounds3_len = ((PyASCIIObject *)(str_in_bounds3_s))->length;
+            str_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            str_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(str_in_bounds3_index, str_in_bounds3_len));
+            str_in_bounds3_in = ((uint64_t)(str_in_bounds3_folded) < (uint64_t)(str_in_bounds3_len));
+            str_in_bounds = str_in_bounds3_in;
             if (Py_UNLIKELY(!(str_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            item = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AsciiChar", _PyRop_AsciiChar(l, i));
+            ascii_char4_s = ((PyASCIIObject *)(PyValue_AsKnownObjectBorrow(l)));
+            ascii_char4_len = ((PyASCIIObject *)(ascii_char4_s))->length;
+            ascii_char4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            ascii_char4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(ascii_char4_index, ascii_char4_len));
+            ascii_char4_ch = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AsciiCharAt", _PyRop_AsciiCharAt(ascii_char4_s, ascii_char4_folded));
+            item = ascii_char4_ch;
             result = PyValue_DUP(item);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
@@ -42672,6 +43050,12 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             ROP_TAIL_PARK(old_dst);
             rop_GetItem_Ascii_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
+            rop_GetItem_Ascii_exact_str5_No:
+            compact_ascii_str1_is_str = false;
+            goto rop_GetItem_Ascii_exact_str5_rest;
+            rop_GetItem_Ascii_compact_ascii_str1_No:
+            compact_ascii_str = false;
+            goto rop_GetItem_Ascii_compact_ascii_str1_rest;
         }
 
         TARGET(GetItem_UnicodeAsciiChar) {
@@ -42692,8 +43076,12 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyTypeObject * exact_str1_type;
             PyTypeObject * exact_str1_of;
             bool exact_str1_exact;
-            bool inline_int_key;
-            bool str_in_bounds;
+            bool inline_int_key2_ok;
+            PyASCIIObject * str_in_bounds3_s;
+            size_t str_in_bounds3_len;
+            size_t str_in_bounds3_index;
+            size_t str_in_bounds3_folded;
+            bool str_in_bounds3_in;
             PyValueBorrow item;
             bool present;
             PyValueBorrow unwrap;
@@ -42702,6 +43090,8 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool exact_str;
+            bool inline_int_key;
+            bool str_in_bounds;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             exact_str1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(l));
@@ -42719,11 +43109,17 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!(exact_str))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key2_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key2_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            str_in_bounds = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.StrInBounds", _PyRop_StrInBounds(l, i));
+            str_in_bounds3_s = ((PyASCIIObject *)(PyValue_AsKnownObjectBorrow(l)));
+            str_in_bounds3_len = ((PyASCIIObject *)(str_in_bounds3_s))->length;
+            str_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            str_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(str_in_bounds3_index, str_in_bounds3_len));
+            str_in_bounds3_in = ((uint64_t)(str_in_bounds3_folded) < (uint64_t)(str_in_bounds3_len));
+            str_in_bounds = str_in_bounds3_in;
             if (Py_UNLIKELY(!(str_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
@@ -43435,14 +43831,14 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_getitem_at_origin1_Failed) {
 
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow l;
-} rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out;
-static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out);
+} rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out;
+static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out);
 
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow);
 
-IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out) {
-    // SetItem.ListIndex_TLT: the cold region from rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out
+IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out) {
+    // SetItem.ListIndex_TLT: the cold region from rop_SetItem_ListIndex_TLT_list_exchange_locked5_Out
     int opcode = ROP_HANDLER_SetItem_ListIndex_TLT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -43457,26 +43853,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out) {
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
-    bool inline_int_key;
-    PyListObject * list_in_bounds3_l;
-    size_t list_in_bounds3_size;
-    size_t list_in_bounds3_index;
-    size_t list_in_bounds3_folded;
-    bool list_in_bounds3_negative;
+    bool inline_int_key3_ok;
+    PyListObject * list_in_bounds4_l;
+    size_t list_in_bounds4_size;
+    size_t list_in_bounds4_index;
+    size_t list_in_bounds4_folded;
+    bool list_in_bounds4_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    bool list_exchange_locked4_held;
-    PyListObject * list_exchange_locked4_l;
-    size_t list_exchange_locked4_size;
-    size_t list_exchange_locked4_index;
-    size_t list_exchange_locked4_folded;
-    bool list_exchange_locked4_negative;
-    bool list_exchange_locked4_in;
-    PyValue list_exchange_locked4_new;
-    PyValue list_exchange_locked4_old;
+    bool list_exchange_locked5_held;
+    PyListObject * list_exchange_locked5_l;
+    size_t list_exchange_locked5_size;
+    size_t list_exchange_locked5_index;
+    size_t list_exchange_locked5_folded;
+    bool list_exchange_locked5_negative;
+    bool list_exchange_locked5_in;
+    PyValue list_exchange_locked5_new;
+    PyValue list_exchange_locked5_old;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_in_bounds4_in;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
@@ -43484,12 +43880,13 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out) {
     _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list;
+    bool inline_int_key;
     bool list_in_bounds;
-    { const rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out);
+    { const rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out);
       l = ir_in->l;
     }
-    goto rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out;
-    rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out:
+    goto rop_SetItem_ListIndex_TLT_list_exchange_locked5_Out;
+    rop_SetItem_ListIndex_TLT_list_exchange_locked5_Out:
     UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
     IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TLT_Slow);
 }
@@ -43510,26 +43907,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
-    bool inline_int_key;
-    PyListObject * list_in_bounds3_l;
-    size_t list_in_bounds3_size;
-    size_t list_in_bounds3_index;
-    size_t list_in_bounds3_folded;
-    bool list_in_bounds3_negative;
+    bool inline_int_key3_ok;
+    PyListObject * list_in_bounds4_l;
+    size_t list_in_bounds4_size;
+    size_t list_in_bounds4_index;
+    size_t list_in_bounds4_folded;
+    bool list_in_bounds4_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    bool list_exchange_locked4_held;
-    PyListObject * list_exchange_locked4_l;
-    size_t list_exchange_locked4_size;
-    size_t list_exchange_locked4_index;
-    size_t list_exchange_locked4_folded;
-    bool list_exchange_locked4_negative;
-    bool list_exchange_locked4_in;
-    PyValue list_exchange_locked4_new;
-    PyValue list_exchange_locked4_old;
+    bool list_exchange_locked5_held;
+    PyListObject * list_exchange_locked5_l;
+    size_t list_exchange_locked5_size;
+    size_t list_exchange_locked5_index;
+    size_t list_exchange_locked5_folded;
+    bool list_exchange_locked5_negative;
+    bool list_exchange_locked5_in;
+    PyValue list_exchange_locked5_new;
+    PyValue list_exchange_locked5_old;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_in_bounds4_in;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
@@ -43537,6 +43934,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
     _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list;
+    bool inline_int_key;
     bool list_in_bounds;
     goto rop_SetItem_ListIndex_TLT_Slow;
     rop_SetItem_ListIndex_TLT_Slow:
@@ -43588,26 +43986,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
             PyTypeObject * exact_list2_type;
             PyTypeObject * exact_list2_of;
             bool exact_list2_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds3_l;
-            size_t list_in_bounds3_size;
-            size_t list_in_bounds3_index;
-            size_t list_in_bounds3_folded;
-            bool list_in_bounds3_negative;
+            bool inline_int_key3_ok;
+            PyListObject * list_in_bounds4_l;
+            size_t list_in_bounds4_size;
+            size_t list_in_bounds4_index;
+            size_t list_in_bounds4_folded;
+            bool list_in_bounds4_negative;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow w;
-            bool list_exchange_locked4_held;
-            PyListObject * list_exchange_locked4_l;
-            size_t list_exchange_locked4_size;
-            size_t list_exchange_locked4_index;
-            size_t list_exchange_locked4_folded;
-            bool list_exchange_locked4_negative;
-            bool list_exchange_locked4_in;
-            PyValue list_exchange_locked4_new;
-            PyValue list_exchange_locked4_old;
+            bool list_exchange_locked5_held;
+            PyListObject * list_exchange_locked5_l;
+            size_t list_exchange_locked5_size;
+            size_t list_exchange_locked5_index;
+            size_t list_exchange_locked5_folded;
+            bool list_exchange_locked5_negative;
+            bool list_exchange_locked5_in;
+            PyValue list_exchange_locked5_new;
+            PyValue list_exchange_locked5_old;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            bool list_in_bounds3_in;
+            bool list_in_bounds4_in;
             PyValueBorrow a0;
             PyValueBorrow a1;
             PyValueBorrow a2;
@@ -43615,6 +44013,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
             _PyRopSrcs srcs2;
             PyValue old;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
@@ -43634,48 +44033,49 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key3_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key3_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
-            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
-            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
-            if (list_in_bounds3_negative) {
-                goto rop_SetItem_ListIndex_TLT_list_in_bounds3_Out;
+            list_in_bounds4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds4_l))->ob_base.ob_size);
+            list_in_bounds4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds4_index, list_in_bounds4_size));
+            list_in_bounds4_negative = ((int64_t)(list_in_bounds4_folded) < (int64_t)(0));
+            if (list_in_bounds4_negative) {
+                goto rop_SetItem_ListIndex_TLT_list_in_bounds4_Out;
             }
-            goto rop_SetItem_ListIndex_TLT_list_in_bounds3_Front;
-            rop_SetItem_ListIndex_TLT_list_in_bounds3_Out:
+            goto rop_SetItem_ListIndex_TLT_list_in_bounds4_Front;
+            rop_SetItem_ListIndex_TLT_list_in_bounds4_Out:
             list_in_bounds = false;
-            rop_SetItem_ListIndex_TLT_list_in_bounds3_rest:
+            rop_SetItem_ListIndex_TLT_list_in_bounds4_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            list_exchange_locked4_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
-            if (Py_UNLIKELY(!(list_exchange_locked4_held))) {
+            list_exchange_locked5_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            if (Py_UNLIKELY(!(list_exchange_locked5_held))) {
                 goto rop_SetItem_ListIndex_TLT_Slow;
             }
-            list_exchange_locked4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_exchange_locked4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_base.ob_size);
-            list_exchange_locked4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_exchange_locked4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_exchange_locked4_index, list_exchange_locked4_size));
-            list_exchange_locked4_negative = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(0));
-            if (Py_UNLIKELY(list_exchange_locked4_negative)) {
-                goto rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out;
+            list_exchange_locked5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_exchange_locked5_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_base.ob_size);
+            list_exchange_locked5_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_exchange_locked5_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_exchange_locked5_index, list_exchange_locked5_size));
+            list_exchange_locked5_negative = ((int64_t)(list_exchange_locked5_folded) < (int64_t)(0));
+            if (Py_UNLIKELY(list_exchange_locked5_negative)) {
+                goto rop_SetItem_ListIndex_TLT_list_exchange_locked5_Out;
             }
-            list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
-            if (Py_UNLIKELY(!(list_exchange_locked4_in))) {
-                goto rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out;
+            list_exchange_locked5_in = ((int64_t)(list_exchange_locked5_folded) < (int64_t)(list_exchange_locked5_size));
+            if (Py_UNLIKELY(!(list_exchange_locked5_in))) {
+                goto rop_SetItem_ListIndex_TLT_list_exchange_locked5_Out;
             }
-            list_exchange_locked4_new = PyValue_DUP(w);
-            list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
-            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded], list_exchange_locked4_new);
-            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
+            list_exchange_locked5_new = PyValue_DUP(w);
+            list_exchange_locked5_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded];
+            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded], list_exchange_locked5_new);
+            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
-            old = list_exchange_locked4_old;
+            old = list_exchange_locked5_old;
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             own_value = IR_HOME_TAKE(home_value, C, 0);
             ROP_TAIL_CLOSE(old, rop_SetItem_ListIndex_TLT_Tail0_0);
@@ -43703,29 +44103,29 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
             rop_SetItem_ListIndex_TLT_exact_list2_No:
             exact_list = false;
             goto rop_SetItem_ListIndex_TLT_exact_list2_rest;
-            rop_SetItem_ListIndex_TLT_list_in_bounds3_Front:
-            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
-            list_in_bounds = list_in_bounds3_in;
-            goto rop_SetItem_ListIndex_TLT_list_in_bounds3_rest;
-            rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out:
-            { rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out);
+            rop_SetItem_ListIndex_TLT_list_in_bounds4_Front:
+            list_in_bounds4_in = ((int64_t)(list_in_bounds4_folded) < (int64_t)(list_in_bounds4_size));
+            list_in_bounds = list_in_bounds4_in;
+            goto rop_SetItem_ListIndex_TLT_list_in_bounds4_rest;
+            rop_SetItem_ListIndex_TLT_list_exchange_locked5_Out:
+            { rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out);
               ir_in->l = l;
             }
-            IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TLT_list_exchange_locked4_Out);
+            IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TLT_list_exchange_locked5_Out);
             rop_SetItem_ListIndex_TLT_Slow:
             IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TLT_Slow);
         }
 
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow l;
-} rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out;
-static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out);
+} rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out;
+static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out);
 
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow);
 
-IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out) {
-    // SetItem.ListIndex_TTT: the cold region from rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out
+IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out) {
+    // SetItem.ListIndex_TTT: the cold region from rop_SetItem_ListIndex_TTT_list_exchange_locked5_Out
     int opcode = ROP_HANDLER_SetItem_ListIndex_TTT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -43740,26 +44140,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out) {
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
-    bool inline_int_key;
-    PyListObject * list_in_bounds3_l;
-    size_t list_in_bounds3_size;
-    size_t list_in_bounds3_index;
-    size_t list_in_bounds3_folded;
-    bool list_in_bounds3_negative;
+    bool inline_int_key3_ok;
+    PyListObject * list_in_bounds4_l;
+    size_t list_in_bounds4_size;
+    size_t list_in_bounds4_index;
+    size_t list_in_bounds4_folded;
+    bool list_in_bounds4_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    bool list_exchange_locked4_held;
-    PyListObject * list_exchange_locked4_l;
-    size_t list_exchange_locked4_size;
-    size_t list_exchange_locked4_index;
-    size_t list_exchange_locked4_folded;
-    bool list_exchange_locked4_negative;
-    bool list_exchange_locked4_in;
-    PyValue list_exchange_locked4_new;
-    PyValue list_exchange_locked4_old;
+    bool list_exchange_locked5_held;
+    PyListObject * list_exchange_locked5_l;
+    size_t list_exchange_locked5_size;
+    size_t list_exchange_locked5_index;
+    size_t list_exchange_locked5_folded;
+    bool list_exchange_locked5_negative;
+    bool list_exchange_locked5_in;
+    PyValue list_exchange_locked5_new;
+    PyValue list_exchange_locked5_old;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_in_bounds4_in;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
@@ -43768,12 +44168,13 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out) {
     _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list;
+    bool inline_int_key;
     bool list_in_bounds;
-    { const rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out);
+    { const rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out);
       l = ir_in->l;
     }
-    goto rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out;
-    rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out:
+    goto rop_SetItem_ListIndex_TTT_list_exchange_locked5_Out;
+    rop_SetItem_ListIndex_TTT_list_exchange_locked5_Out:
     UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
     IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TTT_Slow);
 }
@@ -43794,26 +44195,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
-    bool inline_int_key;
-    PyListObject * list_in_bounds3_l;
-    size_t list_in_bounds3_size;
-    size_t list_in_bounds3_index;
-    size_t list_in_bounds3_folded;
-    bool list_in_bounds3_negative;
+    bool inline_int_key3_ok;
+    PyListObject * list_in_bounds4_l;
+    size_t list_in_bounds4_size;
+    size_t list_in_bounds4_index;
+    size_t list_in_bounds4_folded;
+    bool list_in_bounds4_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    bool list_exchange_locked4_held;
-    PyListObject * list_exchange_locked4_l;
-    size_t list_exchange_locked4_size;
-    size_t list_exchange_locked4_index;
-    size_t list_exchange_locked4_folded;
-    bool list_exchange_locked4_negative;
-    bool list_exchange_locked4_in;
-    PyValue list_exchange_locked4_new;
-    PyValue list_exchange_locked4_old;
+    bool list_exchange_locked5_held;
+    PyListObject * list_exchange_locked5_l;
+    size_t list_exchange_locked5_size;
+    size_t list_exchange_locked5_index;
+    size_t list_exchange_locked5_folded;
+    bool list_exchange_locked5_negative;
+    bool list_exchange_locked5_in;
+    PyValue list_exchange_locked5_new;
+    PyValue list_exchange_locked5_old;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_in_bounds4_in;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
@@ -43822,6 +44223,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
     _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list;
+    bool inline_int_key;
     bool list_in_bounds;
     goto rop_SetItem_ListIndex_TTT_Slow;
     rop_SetItem_ListIndex_TTT_Slow:
@@ -43880,26 +44282,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
             PyTypeObject * exact_list2_type;
             PyTypeObject * exact_list2_of;
             bool exact_list2_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds3_l;
-            size_t list_in_bounds3_size;
-            size_t list_in_bounds3_index;
-            size_t list_in_bounds3_folded;
-            bool list_in_bounds3_negative;
+            bool inline_int_key3_ok;
+            PyListObject * list_in_bounds4_l;
+            size_t list_in_bounds4_size;
+            size_t list_in_bounds4_index;
+            size_t list_in_bounds4_folded;
+            bool list_in_bounds4_negative;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow w;
-            bool list_exchange_locked4_held;
-            PyListObject * list_exchange_locked4_l;
-            size_t list_exchange_locked4_size;
-            size_t list_exchange_locked4_index;
-            size_t list_exchange_locked4_folded;
-            bool list_exchange_locked4_negative;
-            bool list_exchange_locked4_in;
-            PyValue list_exchange_locked4_new;
-            PyValue list_exchange_locked4_old;
+            bool list_exchange_locked5_held;
+            PyListObject * list_exchange_locked5_l;
+            size_t list_exchange_locked5_size;
+            size_t list_exchange_locked5_index;
+            size_t list_exchange_locked5_folded;
+            bool list_exchange_locked5_negative;
+            bool list_exchange_locked5_in;
+            PyValue list_exchange_locked5_new;
+            PyValue list_exchange_locked5_old;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            bool list_in_bounds3_in;
+            bool list_in_bounds4_in;
             PyValueBorrow a0;
             PyValueBorrow a1;
             PyValueBorrow a2;
@@ -43908,6 +44310,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
             _PyRopSrcs srcs2;
             PyValue old;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
@@ -43927,48 +44330,49 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key3_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key3_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
-            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
-            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
-            if (list_in_bounds3_negative) {
-                goto rop_SetItem_ListIndex_TTT_list_in_bounds3_Out;
+            list_in_bounds4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds4_l))->ob_base.ob_size);
+            list_in_bounds4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds4_index, list_in_bounds4_size));
+            list_in_bounds4_negative = ((int64_t)(list_in_bounds4_folded) < (int64_t)(0));
+            if (list_in_bounds4_negative) {
+                goto rop_SetItem_ListIndex_TTT_list_in_bounds4_Out;
             }
-            goto rop_SetItem_ListIndex_TTT_list_in_bounds3_Front;
-            rop_SetItem_ListIndex_TTT_list_in_bounds3_Out:
+            goto rop_SetItem_ListIndex_TTT_list_in_bounds4_Front;
+            rop_SetItem_ListIndex_TTT_list_in_bounds4_Out:
             list_in_bounds = false;
-            rop_SetItem_ListIndex_TTT_list_in_bounds3_rest:
+            rop_SetItem_ListIndex_TTT_list_in_bounds4_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            list_exchange_locked4_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
-            if (Py_UNLIKELY(!(list_exchange_locked4_held))) {
+            list_exchange_locked5_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            if (Py_UNLIKELY(!(list_exchange_locked5_held))) {
                 goto rop_SetItem_ListIndex_TTT_Slow;
             }
-            list_exchange_locked4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_exchange_locked4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_base.ob_size);
-            list_exchange_locked4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_exchange_locked4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_exchange_locked4_index, list_exchange_locked4_size));
-            list_exchange_locked4_negative = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(0));
-            if (Py_UNLIKELY(list_exchange_locked4_negative)) {
-                goto rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out;
+            list_exchange_locked5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_exchange_locked5_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_base.ob_size);
+            list_exchange_locked5_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_exchange_locked5_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_exchange_locked5_index, list_exchange_locked5_size));
+            list_exchange_locked5_negative = ((int64_t)(list_exchange_locked5_folded) < (int64_t)(0));
+            if (Py_UNLIKELY(list_exchange_locked5_negative)) {
+                goto rop_SetItem_ListIndex_TTT_list_exchange_locked5_Out;
             }
-            list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
-            if (Py_UNLIKELY(!(list_exchange_locked4_in))) {
-                goto rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out;
+            list_exchange_locked5_in = ((int64_t)(list_exchange_locked5_folded) < (int64_t)(list_exchange_locked5_size));
+            if (Py_UNLIKELY(!(list_exchange_locked5_in))) {
+                goto rop_SetItem_ListIndex_TTT_list_exchange_locked5_Out;
             }
-            list_exchange_locked4_new = PyValue_DUP(w);
-            list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
-            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded], list_exchange_locked4_new);
-            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
+            list_exchange_locked5_new = PyValue_DUP(w);
+            list_exchange_locked5_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded];
+            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded], list_exchange_locked5_new);
+            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
-            old = list_exchange_locked4_old;
+            old = list_exchange_locked5_old;
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             IR_HOME_WRITE(home_key, B, 0, PyValue_NULL);
             own_value = IR_HOME_TAKE(home_value, C, 0);
@@ -43997,15 +44401,15 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
             rop_SetItem_ListIndex_TTT_exact_list2_No:
             exact_list = false;
             goto rop_SetItem_ListIndex_TTT_exact_list2_rest;
-            rop_SetItem_ListIndex_TTT_list_in_bounds3_Front:
-            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
-            list_in_bounds = list_in_bounds3_in;
-            goto rop_SetItem_ListIndex_TTT_list_in_bounds3_rest;
-            rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out:
-            { rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out);
+            rop_SetItem_ListIndex_TTT_list_in_bounds4_Front:
+            list_in_bounds4_in = ((int64_t)(list_in_bounds4_folded) < (int64_t)(list_in_bounds4_size));
+            list_in_bounds = list_in_bounds4_in;
+            goto rop_SetItem_ListIndex_TTT_list_in_bounds4_rest;
+            rop_SetItem_ListIndex_TTT_list_exchange_locked5_Out:
+            { rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out);
               ir_in->l = l;
             }
-            IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TTT_list_exchange_locked4_Out);
+            IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TTT_list_exchange_locked5_Out);
             rop_SetItem_ListIndex_TTT_Slow:
             IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TTT_Slow);
         }
@@ -44014,9 +44418,9 @@ typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow l;
     PyValue own_obj;
     PyValue own_value;
-} rop_in_Cold_SetItem_ListIndex_list_exchange_locked4_Out;
-static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_list_exchange_locked4_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked4_Out);
+} rop_in_Cold_SetItem_ListIndex_list_exchange_locked5_Out;
+static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_list_exchange_locked5_Out) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked5_Out);
 
 typedef struct __attribute__((__may_alias__)) {
     PyValue own_obj;
@@ -44025,8 +44429,8 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow);
 
-IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked4_Out) {
-    // SetItem.ListIndex: the cold region from rop_SetItem_ListIndex_list_exchange_locked4_Out
+IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked5_Out) {
+    // SetItem.ListIndex: the cold region from rop_SetItem_ListIndex_list_exchange_locked5_Out
     int opcode = ROP_HANDLER_SetItem_ListIndex;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -44041,26 +44445,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked4_Out) {
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
-    bool inline_int_key;
-    PyListObject * list_in_bounds3_l;
-    size_t list_in_bounds3_size;
-    size_t list_in_bounds3_index;
-    size_t list_in_bounds3_folded;
-    bool list_in_bounds3_negative;
+    bool inline_int_key3_ok;
+    PyListObject * list_in_bounds4_l;
+    size_t list_in_bounds4_size;
+    size_t list_in_bounds4_index;
+    size_t list_in_bounds4_folded;
+    bool list_in_bounds4_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    bool list_exchange_locked4_held;
-    PyListObject * list_exchange_locked4_l;
-    size_t list_exchange_locked4_size;
-    size_t list_exchange_locked4_index;
-    size_t list_exchange_locked4_folded;
-    bool list_exchange_locked4_negative;
-    bool list_exchange_locked4_in;
-    PyValue list_exchange_locked4_new;
-    PyValue list_exchange_locked4_old;
+    bool list_exchange_locked5_held;
+    PyListObject * list_exchange_locked5_l;
+    size_t list_exchange_locked5_size;
+    size_t list_exchange_locked5_index;
+    size_t list_exchange_locked5_folded;
+    bool list_exchange_locked5_negative;
+    bool list_exchange_locked5_in;
+    PyValue list_exchange_locked5_new;
+    PyValue list_exchange_locked5_old;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_in_bounds4_in;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
@@ -44069,14 +44473,15 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_list_exchange_locked4_Out) {
     _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list;
+    bool inline_int_key;
     bool list_in_bounds;
-    { const rop_in_Cold_SetItem_ListIndex_list_exchange_locked4_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_list_exchange_locked4_Out);
+    { const rop_in_Cold_SetItem_ListIndex_list_exchange_locked5_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_list_exchange_locked5_Out);
       l = ir_in->l;
       own_obj = ir_in->own_obj;
       own_value = ir_in->own_value;
     }
-    goto rop_SetItem_ListIndex_list_exchange_locked4_Out;
-    rop_SetItem_ListIndex_list_exchange_locked4_Out:
+    goto rop_SetItem_ListIndex_list_exchange_locked5_Out;
+    rop_SetItem_ListIndex_list_exchange_locked5_Out:
     UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
     { rop_in_Cold_SetItem_ListIndex_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_Slow);
       ir_in->own_obj = own_obj;
@@ -44101,26 +44506,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
-    bool inline_int_key;
-    PyListObject * list_in_bounds3_l;
-    size_t list_in_bounds3_size;
-    size_t list_in_bounds3_index;
-    size_t list_in_bounds3_folded;
-    bool list_in_bounds3_negative;
+    bool inline_int_key3_ok;
+    PyListObject * list_in_bounds4_l;
+    size_t list_in_bounds4_size;
+    size_t list_in_bounds4_index;
+    size_t list_in_bounds4_folded;
+    bool list_in_bounds4_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    bool list_exchange_locked4_held;
-    PyListObject * list_exchange_locked4_l;
-    size_t list_exchange_locked4_size;
-    size_t list_exchange_locked4_index;
-    size_t list_exchange_locked4_folded;
-    bool list_exchange_locked4_negative;
-    bool list_exchange_locked4_in;
-    PyValue list_exchange_locked4_new;
-    PyValue list_exchange_locked4_old;
+    bool list_exchange_locked5_held;
+    PyListObject * list_exchange_locked5_l;
+    size_t list_exchange_locked5_size;
+    size_t list_exchange_locked5_index;
+    size_t list_exchange_locked5_folded;
+    bool list_exchange_locked5_negative;
+    bool list_exchange_locked5_in;
+    PyValue list_exchange_locked5_new;
+    PyValue list_exchange_locked5_old;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_in_bounds4_in;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
@@ -44129,6 +44534,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
     _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list;
+    bool inline_int_key;
     bool list_in_bounds;
     { const rop_in_Cold_SetItem_ListIndex_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_Slow);
       own_obj = ir_in->own_obj;
@@ -44197,26 +44603,26 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
             PyTypeObject * exact_list2_type;
             PyTypeObject * exact_list2_of;
             bool exact_list2_exact;
-            bool inline_int_key;
-            PyListObject * list_in_bounds3_l;
-            size_t list_in_bounds3_size;
-            size_t list_in_bounds3_index;
-            size_t list_in_bounds3_folded;
-            bool list_in_bounds3_negative;
+            bool inline_int_key3_ok;
+            PyListObject * list_in_bounds4_l;
+            size_t list_in_bounds4_size;
+            size_t list_in_bounds4_index;
+            size_t list_in_bounds4_folded;
+            bool list_in_bounds4_negative;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow w;
-            bool list_exchange_locked4_held;
-            PyListObject * list_exchange_locked4_l;
-            size_t list_exchange_locked4_size;
-            size_t list_exchange_locked4_index;
-            size_t list_exchange_locked4_folded;
-            bool list_exchange_locked4_negative;
-            bool list_exchange_locked4_in;
-            PyValue list_exchange_locked4_new;
-            PyValue list_exchange_locked4_old;
+            bool list_exchange_locked5_held;
+            PyListObject * list_exchange_locked5_l;
+            size_t list_exchange_locked5_size;
+            size_t list_exchange_locked5_index;
+            size_t list_exchange_locked5_folded;
+            bool list_exchange_locked5_negative;
+            bool list_exchange_locked5_in;
+            PyValue list_exchange_locked5_new;
+            PyValue list_exchange_locked5_old;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            bool list_in_bounds3_in;
+            bool list_in_bounds4_in;
             PyValueBorrow a0;
             PyValueBorrow a1;
             PyValueBorrow a2;
@@ -44225,6 +44631,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
             _PyRopSrcs srcs2;
             PyValue old;
             bool exact_list;
+            bool inline_int_key;
             bool list_in_bounds;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
@@ -44243,48 +44650,49 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
             if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            inline_int_key = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(i));
+            inline_int_key3_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(i, i));
+            inline_int_key = inline_int_key3_ok;
             if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_in_bounds3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds3_l))->ob_base.ob_size);
-            list_in_bounds3_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_in_bounds3_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds3_index, list_in_bounds3_size));
-            list_in_bounds3_negative = ((int64_t)(list_in_bounds3_folded) < (int64_t)(0));
-            if (list_in_bounds3_negative) {
-                goto rop_SetItem_ListIndex_list_in_bounds3_Out;
+            list_in_bounds4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds4_l))->ob_base.ob_size);
+            list_in_bounds4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_in_bounds4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_in_bounds4_index, list_in_bounds4_size));
+            list_in_bounds4_negative = ((int64_t)(list_in_bounds4_folded) < (int64_t)(0));
+            if (list_in_bounds4_negative) {
+                goto rop_SetItem_ListIndex_list_in_bounds4_Out;
             }
-            goto rop_SetItem_ListIndex_list_in_bounds3_Front;
-            rop_SetItem_ListIndex_list_in_bounds3_Out:
+            goto rop_SetItem_ListIndex_list_in_bounds4_Front;
+            rop_SetItem_ListIndex_list_in_bounds4_Out:
             list_in_bounds = false;
-            rop_SetItem_ListIndex_list_in_bounds3_rest:
+            rop_SetItem_ListIndex_list_in_bounds4_rest:
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            list_exchange_locked4_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
-            if (Py_UNLIKELY(!(list_exchange_locked4_held))) {
+            list_exchange_locked5_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            if (Py_UNLIKELY(!(list_exchange_locked5_held))) {
                 goto rop_SetItem_ListIndex_Slow;
             }
-            list_exchange_locked4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
-            list_exchange_locked4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_base.ob_size);
-            list_exchange_locked4_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
-            list_exchange_locked4_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_exchange_locked4_index, list_exchange_locked4_size));
-            list_exchange_locked4_negative = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(0));
-            if (Py_UNLIKELY(list_exchange_locked4_negative)) {
-                goto rop_SetItem_ListIndex_list_exchange_locked4_Out;
+            list_exchange_locked5_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_exchange_locked5_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_base.ob_size);
+            list_exchange_locked5_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(i));
+            list_exchange_locked5_folded = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(list_exchange_locked5_index, list_exchange_locked5_size));
+            list_exchange_locked5_negative = ((int64_t)(list_exchange_locked5_folded) < (int64_t)(0));
+            if (Py_UNLIKELY(list_exchange_locked5_negative)) {
+                goto rop_SetItem_ListIndex_list_exchange_locked5_Out;
             }
-            list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
-            if (Py_UNLIKELY(!(list_exchange_locked4_in))) {
-                goto rop_SetItem_ListIndex_list_exchange_locked4_Out;
+            list_exchange_locked5_in = ((int64_t)(list_exchange_locked5_folded) < (int64_t)(list_exchange_locked5_size));
+            if (Py_UNLIKELY(!(list_exchange_locked5_in))) {
+                goto rop_SetItem_ListIndex_list_exchange_locked5_Out;
             }
-            list_exchange_locked4_new = PyValue_DUP(w);
-            list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
-            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded], list_exchange_locked4_new);
-            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
+            list_exchange_locked5_new = PyValue_DUP(w);
+            list_exchange_locked5_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded];
+            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded], list_exchange_locked5_new);
+            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
-            old = list_exchange_locked4_old;
+            old = list_exchange_locked5_old;
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_obj = IR_HOME_TAKE(home_obj, A, 0);
             }
@@ -44319,17 +44727,17 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
             rop_SetItem_ListIndex_exact_list2_No:
             exact_list = false;
             goto rop_SetItem_ListIndex_exact_list2_rest;
-            rop_SetItem_ListIndex_list_in_bounds3_Front:
-            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
-            list_in_bounds = list_in_bounds3_in;
-            goto rop_SetItem_ListIndex_list_in_bounds3_rest;
-            rop_SetItem_ListIndex_list_exchange_locked4_Out:
-            { rop_in_Cold_SetItem_ListIndex_list_exchange_locked4_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_list_exchange_locked4_Out);
+            rop_SetItem_ListIndex_list_in_bounds4_Front:
+            list_in_bounds4_in = ((int64_t)(list_in_bounds4_folded) < (int64_t)(list_in_bounds4_size));
+            list_in_bounds = list_in_bounds4_in;
+            goto rop_SetItem_ListIndex_list_in_bounds4_rest;
+            rop_SetItem_ListIndex_list_exchange_locked5_Out:
+            { rop_in_Cold_SetItem_ListIndex_list_exchange_locked5_Out *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_list_exchange_locked5_Out);
               ir_in->l = l;
               ir_in->own_obj = own_obj;
               ir_in->own_value = own_value;
             }
-            IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_list_exchange_locked4_Out);
+            IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_list_exchange_locked5_Out);
             rop_SetItem_ListIndex_Slow:
             { rop_in_Cold_SetItem_ListIndex_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_Slow);
               ir_in->own_obj = own_obj;

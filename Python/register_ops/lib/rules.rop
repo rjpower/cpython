@@ -52,13 +52,9 @@ rule untag_of_tag in fold
   val.UntagIndex(val.TagIndex(%i))
   => %i;
 
-rule floor_of_int_to_double in fold
-  math.FloorDouble.value(arith.IntToDouble(%s))
-  => %s;
-
-rule ceil_of_int_to_double in fold
-  math.CeilDouble.value(arith.IntToDouble(%s))
-  => %s;
+rule bool_of_truth_object in fold
+  val.BoolIsTrue(val.TruthObject(%t, 0))
+  => %t;
 
 rule trunc_of_int_to_double in fold
   arith.TruncDoubleToInt51.value(arith.IntToDouble(%s))

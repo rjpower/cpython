@@ -100,6 +100,9 @@ def overflowing(n):
 def appending(items):
     return [x for x in items]
 
+def set_adding(items):
+    return {x for x in items}
+
 def callee(x):
     return x + 1
 
@@ -325,13 +328,18 @@ class SimpleLoopTests(unittest.TestCase):
                 self.assertGreater(out["instructions"], 0)
 
     def test_a_rows_other_cases_do_not_release_what_it_spends(self):
-        # obj.ListAppend takes its item on every case, so the exit of the
+        # obj.SetAdd takes its item on every case, so the exit of the
         # case the trace does not follow closes no copy of it (pass 7
-        # refused the trace when it did)
-        out = probe("appending([str(i) for i in range(20)])")
+        # refused the trace when it did); and list-comprehension append
+        # now lowers inline to obj.ListPlaceItem without calling obj.ListAppend.
+        out = probe("set_adding([str(i) for i in range(20)])")
         self.assertIsNotNone(out["trace"], out["why"])
-        line = next(ins for ins in out["full"].splitlines() if "obj.ListAppend" in ins)
+        line = next(ins for ins in out["full"].splitlines() if "obj.SetAdd" in ins)
         self.assertNotIn("close", line.partition("[")[2])
+        app = probe("appending([str(i) for i in range(20)])")
+        self.assertIsNotNone(app["trace"], app["why"])
+        self.assertIn("obj.ListPlaceItem", app["full"])
+        self.assertNotIn("obj.ListAppend", app["full"])
 
     def test_dump_is_one_line_per_entry(self):
         out = probe("int_counter(20)")
@@ -1129,7 +1137,7 @@ class ReentryClassTests(unittest.TestCase):
         # No call, so no flush of any window; total is dirty and is never
         # stored: no snapshot lists it committed (s3~)
         self.assertEqual(flushes(out["trace"]), [], out["trace"])
-        self.assertIn("list.PlaceItem", out["trace"])
+        self.assertIn("obj.ListPlaceItem", out["trace"])
         self.assertNotRegex(out["trace"], rf"(?<![.\w])s{total}~")
         self.assertRegex(out["trace"], rf"(?<![.\w])s{total}=")
 

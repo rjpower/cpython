@@ -931,9 +931,62 @@ be_guard_bound_cfunc_self(MJBlockEmit *be, const MJIntrinsicCtx *ctx,
 static int
 emit_intrinsic_isinstance(const MJIntrinsicCtx *ctx)
 {
-    return try_inline_isinstance(ctx->site, ctx->next_slot, ctx->be,
-                                 ctx->args, ctx->fh,
-                                 ctx->succ[0], ctx->pslot[0], ctx->succ[1]);
+    if (ctx->call_op == _PyJIT_OP_call_Bound2) {
+        return try_inline_isinstance(ctx->site, ctx->next_slot, ctx->be,
+                                     ctx->args, ctx->fh,
+                                     ctx->succ[0], ctx->pslot[0], ctx->succ[1]);
+    }
+    MJMethod *m = ctx->site->m;
+    MJBlockEmit *be = ctx->be;
+    int32_t ok_bid = ctx->succ[0];
+    int16_t ok_pslot = ctx->pslot[0];
+    if (ok_pslot < 0 || ctx->arg_n != 2 ||
+        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
+        return 0;
+    }
+    int32_t fallback_bid = emit_builtin_cvalue_fallback(ctx);
+    if (fallback_bid < 0) {
+        return -1;
+    }
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ctx->args[0],
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)ctx->expected_meth),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    const PyTypeObject *expected_cls = NULL;
+    int cls_is_const = 0;
+    const _PyJitIR *ir = be_block(be)->ir;
+    if (ctx->args[3] < ir->nins &&
+        ir->ins[ctx->args[3]].op == _PyJIT_OP_trace_Const &&
+        ir->ins[ctx->args[3]].rep == _PyJIT_REP_WORD) {
+        PyValueBorrow cv = {(uintptr_t)ir->ins[ctx->args[3]].imm};
+        if (PyValue_IsObject(cv)) {
+            PyObject *co = PyValue_AsKnownObjectBorrow(cv);
+            if (Py_IS_TYPE(co, &PyType_Type)) {
+                const PyTypeObject *ctp = (const PyTypeObject *)co;
+                if ((ctp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
+                    _Py_IsImmortal(co) &&
+                    ctp->tp_primary_depth >= 1 &&
+                    ctp->tp_primary_depth <= _Py_PRIMARY_SUPERS_DEPTH) {
+                    expected_cls = ctp;
+                    cls_is_const = 1;
+                }
+            }
+        }
+    }
+    MJIntrinsicSinkCtx sctx = {be, fallback_bid};
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
+    _PyJitRef res = _PyJIT_NO_REF;
+    if (_PyJitIntrinsic_EmitIsInstance(&sink, _PyJIT_ISINSTANCE_X_OBJ,
+                                       ctx->args[2], ctx->args[3],
+                                       expected_cls, cls_is_const, &res) < 0) {
+        return -1;
+    }
+    _PyMethodJit_BeStoreTpl(be, (uint16_t)ok_pslot, res);
+    be_block(be)->term = MJ_TERM_JUMP;
+    be_block(be)->succ[0] = ok_bid;
+    return m->failed ? -1 : 1;
 }
 
 static int

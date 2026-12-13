@@ -161,9 +161,30 @@ fact obj.HasIternextValue(%v: B)
 
 // v is an exact str whose data is compact ASCII: one byte per character,
 // each below 128.  A str's kind and data never change, so nothing kills it.
-// No field states the kind, so it has no body; obj.CompactAsciiStr decides it.
 fact obj.CompactAscii(%v: B)
-  implies(obj.IsExact(v, str));
+  implies(obj.IsExact(v, str)) {
+^entry:
+  %mask = obj.CompactAsciiMask : U16
+  %has_mask = arith.Ne %mask, 0 : Bool
+  cf.Branch %has_mask -> ^Check, ^No
+^Check:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject str : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Branch %exact -> ^Str, ^No
+^Str:
+  %u = obj.As %v, Unicode : Obj<Unicode>
+  %flags = obj.LoadField %u, Unicode.flags : U16
+  %bits = arith.And %flags, %mask : U16
+  %ok = arith.Eq %bits, %mask : Bool
+  cf.Exit %ok
+^No:
+  cf.Exit false
+}
 
 // o's type has the version that recipe r names
 fact obj.TypeIs(%o: Obj, %r: Recipe<Attr>)
@@ -273,6 +294,17 @@ fact obj.InBounds(%k: B, %v: B) {
   cf.Exit %in
 ^Out:
   cf.Exit false
+}
+
+// The inline int k indexes a str v, a negative k from the end
+fact obj.InBounds(%k: B, %v: B) {
+^entry:
+  %s = obj.As %v, Unicode : Obj<Unicode>
+  %len = obj.LoadField %s, Unicode.length : Size
+  %index = val.IntIndex %k : Size
+  %folded = arith.FoldFromEnd %index, %len : Size
+  %in = arith.LtU %folded, %len : Bool
+  cf.Exit %in
 }
 
 // The tuple v holds n items.  A relation of two values and the size, which

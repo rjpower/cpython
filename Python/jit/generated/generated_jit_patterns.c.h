@@ -8,6 +8,49 @@
 /* Pure-IR pattern matchers generated from rules.rop — zero
  * _PyTraceEmitter coupling, shared by Method JIT and Trace JIT. */
 
+static inline int
+_pyjit_pat_is_const(const _PyJitIR *ir, _PyJitRef r, int64_t v)
+{
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const &&
+           _PyJitV_trace_Const_of(ir, r).value == v;
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_floor_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_math_FloorDouble v = _PyJitV_math_FloorDouble_from(proto, args);
+    if (proto->imm != 0) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.x >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.x];
+    if (p0->op != _PyJIT_OP_arith_IntToDouble) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_ceil_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_math_CeilDouble v = _PyJitV_math_CeilDouble_from(proto, args);
+    if (proto->imm != 0) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.x >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.x];
+    if (p0->op != _PyJIT_OP_arith_IntToDouble) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
 static inline _PyJitRewrite
 _PyJitPattern_unscale_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
 {
@@ -102,39 +145,21 @@ _PyJitPattern_untag_of_tag(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 }
 
 static inline _PyJitRewrite
-_PyJitPattern_floor_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+_PyJitPattern_bool_of_truth_object(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
 {
-    _PyJitV_math_FloorDouble v = _PyJitV_math_FloorDouble_from(proto, args);
-    if (proto->imm != 0) {
+    _PyJitV_val_BoolIsTrue v = _PyJitV_val_BoolIsTrue_from(proto, args);
+    if (v.v >= ir->nins) {
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
-    if (v.x >= ir->nins) {
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_TruthObject) {
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
-    const _PyJitIns *p0 = &ir->ins[v.x];
-    if (p0->op != _PyJIT_OP_arith_IntToDouble) {
+    _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.invert, 0)) {
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
-    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
-    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
-}
-
-static inline _PyJitRewrite
-_PyJitPattern_ceil_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
-{
-    _PyJitV_math_CeilDouble v = _PyJitV_math_CeilDouble_from(proto, args);
-    if (proto->imm != 0) {
-        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
-    }
-    if (v.x >= ir->nins) {
-        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
-    }
-    const _PyJitIns *p0 = &ir->ins[v.x];
-    if (p0->op != _PyJIT_OP_arith_IntToDouble) {
-        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
-    }
-    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
-    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.t};
 }
 
 static inline _PyJitRewrite
@@ -160,6 +185,20 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
                        const _PyJitRef *args)
 {
     switch (proto->op) {
+        case _PyJIT_OP_math_FloorDouble: {
+            _PyJitRewrite rw = _PyJitPattern_floor_of_int_to_double(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_math_CeilDouble: {
+            _PyJitRewrite rw = _PyJitPattern_ceil_of_int_to_double(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
         case _PyJIT_OP_val_IntScaled: {
             _PyJitRewrite rw = _PyJitPattern_unscale_of_scale(ir, proto, args);
             if (rw.kind != _PyJIT_REWRITE_NONE) {
@@ -196,15 +235,8 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
             }
             break;
         }
-        case _PyJIT_OP_math_FloorDouble: {
-            _PyJitRewrite rw = _PyJitPattern_floor_of_int_to_double(ir, proto, args);
-            if (rw.kind != _PyJIT_REWRITE_NONE) {
-                return rw;
-            }
-            break;
-        }
-        case _PyJIT_OP_math_CeilDouble: {
-            _PyJitRewrite rw = _PyJitPattern_ceil_of_int_to_double(ir, proto, args);
+        case _PyJIT_OP_val_BoolIsTrue: {
+            _PyJitRewrite rw = _PyJitPattern_bool_of_truth_object(ir, proto, args);
             if (rw.kind != _PyJIT_REWRITE_NONE) {
                 return rw;
             }

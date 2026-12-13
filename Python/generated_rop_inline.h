@@ -24,6 +24,20 @@ static_assert(sizeof(((PyTypeObject *)0)->_tp_iteritem) == sizeof(void *),
               "layout Type.iteritem: PyTypeObject._tp_iteritem is a pointer");
 static_assert(sizeof(((PyTypeObject *)0)->tp_vectorcall) == sizeof(void *),
               "layout Type.vectorcall: PyTypeObject.tp_vectorcall is a pointer");
+static_assert(sizeof(((PyTypeObject *)0)->_tp_attr_flags) == sizeof(uint8_t),
+              "layout Type.attr_flags: PyTypeObject._tp_attr_flags is not the size of uint8_t");
+static_assert(_Generic(((PyTypeObject *)0)->_tp_attr_flags, uint8_t: 1, default: 0),
+              "layout Type.attr_flags: PyTypeObject._tp_attr_flags is not uint8_t");
+static_assert(sizeof(((PyTypeObject *)0)->tp_primary_depth) == sizeof(uint8_t),
+              "layout Type.primary_depth: PyTypeObject.tp_primary_depth is not the size of uint8_t");
+static_assert(_Generic(((PyTypeObject *)0)->tp_primary_depth, uint8_t: 1, default: 0),
+              "layout Type.primary_depth: PyTypeObject.tp_primary_depth is not uint8_t");
+static_assert(sizeof(((PyTypeObject *)0)->tp_mro_in_primary) == sizeof(uint8_t),
+              "layout Type.mro_in_primary: PyTypeObject.tp_mro_in_primary is not the size of uint8_t");
+static_assert(_Generic(((PyTypeObject *)0)->tp_mro_in_primary, uint8_t: 1, default: 0),
+              "layout Type.mro_in_primary: PyTypeObject.tp_mro_in_primary is not uint8_t");
+static_assert(sizeof(((PyTypeObject *)0)->tp_primary_supers[0]) == sizeof(Py_ssize_t),
+              "layout Type.primary_supers: PyTypeObject.tp_primary_supers holds Py_ssize_t elements");
 static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.getitem) == sizeof(PyObject *),
               "layout HeapType.getitem: PyHeapTypeObject._spec_cache.getitem is not the size of PyObject *");
 static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.getitem, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -124,6 +138,18 @@ static_assert(_Generic(((PyTupleObject *)0)->ob_base.ob_size, Py_ssize_t: 1, def
               "layout Tuple.size: PyTupleObject.ob_base.ob_size is not Py_ssize_t");
 static_assert(sizeof(((PyTupleObject *)0)->ob_item[0]) == sizeof(PyValue),
               "layout Tuple.items: PyTupleObject.ob_item holds PyValue elements");
+static_assert(sizeof(((PyASCIIObject *)0)->ob_base.ob_flags) == sizeof(uint16_t),
+              "layout Unicode.flags: PyASCIIObject.ob_base.ob_flags is not the size of uint16_t");
+static_assert(_Generic(((PyASCIIObject *)0)->ob_base.ob_flags, uint16_t: 1, default: 0),
+              "layout Unicode.flags: PyASCIIObject.ob_base.ob_flags is not uint16_t");
+static_assert(sizeof(((PyASCIIObject *)0)->length) == sizeof(Py_ssize_t),
+              "layout Unicode.length: PyASCIIObject.length is not the size of Py_ssize_t");
+static_assert(_Generic(((PyASCIIObject *)0)->length, Py_ssize_t: 1, default: 0),
+              "layout Unicode.length: PyASCIIObject.length is not Py_ssize_t");
+static_assert(sizeof(((PyASCIIObject *)0)->hash) == sizeof(Py_ssize_t),
+              "layout Unicode.hash: PyASCIIObject.hash is not the size of Py_ssize_t");
+static_assert(_Generic(((PyASCIIObject *)0)->hash, Py_ssize_t: 1, default: 0),
+              "layout Unicode.hash: PyASCIIObject.hash is not Py_ssize_t");
 static_assert(sizeof(((_PyListIterObject *)0)->it_seq) == sizeof(PyListObject *),
               "layout ListIter.seq: _PyListIterObject.it_seq is not the size of PyListObject *");
 static_assert(_Generic(((_PyListIterObject *)0)->it_seq, PyListObject *: 1, const PyListObject *: 1, default: 0),
@@ -572,8 +598,6 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MathIsInf), bool (
               "extern math.IsInfDouble: _PyRop_MathIsInf has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListReserve), int (*)(PyListObject *)),
               "extern list.Reserve: _PyRop_ListReserve has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListPlaceItem), void (*)(PyListObject *, Py_ssize_t, PyValue)),
-              "extern list.PlaceItem: _PyRop_ListPlaceItem has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinSizeOf), int (*)(PyValueBorrow, Py_ssize_t *)),
               "extern builtins.SizeOf: _PyRop_BuiltinSizeOf has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsInstanceOfType), bool (*)(PyValueBorrow, const PyTypeObject *)),
@@ -874,14 +898,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SliceFromParts), P
               "extern obj.SliceFromParts: _PyRop_SliceFromParts has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushGetItem), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyValue)),
               "extern frame.PushGetitem: _PyRop_PushGetItem has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsInlineInt), bool (*)(PyValueBorrow)),
-              "extern val.InlineIntKey: PyValue_IsInlineInt has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CompactAsciiStr), bool (*)(PyValueBorrow)),
-              "extern obj.CompactAsciiStr: _PyRop_CompactAsciiStr has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StrInBounds), bool (*)(PyValueBorrow, PyValueBorrow)),
-              "extern obj.StrInBounds: _PyRop_StrInBounds has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_AsciiChar), PyValueBorrow (*)(PyValueBorrow, PyValueBorrow)),
-              "extern obj.AsciiChar: _PyRop_AsciiChar has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_AsciiCharAt), PyValueBorrow (*)(PyASCIIObject *, Py_ssize_t)),
+              "extern obj.AsciiCharAt: _PyRop_AsciiCharAt has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_UnicodeAsciiChar), PyValueBorrow (*)(PyValueBorrow, PyValueBorrow)),
               "extern obj.UnicodeAsciiChar: _PyRop_UnicodeAsciiChar has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictSubscriptSlot), bool (*)(PyValueBorrow)),
@@ -1054,6 +1072,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallMethodDescrO),
               "extern call.MethodDescrO: _PyRop_CallMethodDescrO has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(const PyDictObject *)),
               "extern obj.DictReadableUnlocked: _PyDict_ReadableUnlocked has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListPlaceItem), void (*)(PyListObject *, Py_ssize_t, PyValue)),
+              "extern obj.ListPlaceItem: _PyRop_ListPlaceItem has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_frame_Materialize), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const PyCodeObject *)),
               "extern frame.Materialize: _PyRop_frame_Materialize has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_BothInlineInt), bool (*)(PyValueBorrow, PyValueBorrow)),

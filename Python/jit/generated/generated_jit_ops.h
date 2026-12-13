@@ -76,7 +76,6 @@ typedef enum {
     _PyJIT_OP_math_IsNanDouble,
     _PyJIT_OP_math_IsInfDouble,
     _PyJIT_OP_list_Reserve,
-    _PyJIT_OP_list_PlaceItem,
     _PyJIT_OP_builtins_SizeOf,
     _PyJIT_OP_builtins_IsInstanceOf,
     _PyJIT_OP_builtins_HasObjectClass,
@@ -243,10 +242,7 @@ typedef enum {
     _PyJIT_OP_obj_ValueStoreSlice,
     _PyJIT_OP_obj_SliceFromParts,
     _PyJIT_OP_frame_PushGetitem,
-    _PyJIT_OP_val_InlineIntKey,
-    _PyJIT_OP_obj_CompactAsciiStr,
-    _PyJIT_OP_obj_StrInBounds,
-    _PyJIT_OP_obj_AsciiChar,
+    _PyJIT_OP_obj_AsciiCharAt,
     _PyJIT_OP_obj_UnicodeAsciiChar,
     _PyJIT_OP_obj_DictSubscriptSlot,
     _PyJIT_OP_obj_DictAssignSlot,
@@ -333,6 +329,7 @@ typedef enum {
     _PyJIT_OP_call_MethodDescrNoargs,
     _PyJIT_OP_call_MethodDescrO,
     _PyJIT_OP_obj_DictReadableUnlocked,
+    _PyJIT_OP_obj_ListPlaceItem,
     _PyJIT_OP_frame_Materialize,
     _PyJIT_OP_val_BothInlineInt,
     _PyJIT_OP_val_BothInlineFloat,
@@ -451,6 +448,10 @@ typedef enum {
     _PyJIT_FIELD_Type_basicsize,
     _PyJIT_FIELD_Type_iteritem,
     _PyJIT_FIELD_Type_vectorcall,
+    _PyJIT_FIELD_Type_attr_flags,
+    _PyJIT_FIELD_Type_primary_depth,
+    _PyJIT_FIELD_Type_mro_in_primary,
+    _PyJIT_FIELD_Type_primary_supers,
     _PyJIT_FIELD_HeapType_getitem,
     _PyJIT_FIELD_HeapType_getitem_version,
     _PyJIT_FIELD_HeapType_iter,
@@ -477,6 +478,9 @@ typedef enum {
     _PyJIT_FIELD_List_allocated,
     _PyJIT_FIELD_Tuple_size,
     _PyJIT_FIELD_Tuple_items,
+    _PyJIT_FIELD_Unicode_flags,
+    _PyJIT_FIELD_Unicode_length,
+    _PyJIT_FIELD_Unicode_hash,
     _PyJIT_FIELD_ListIter_seq,
     _PyJIT_FIELD_ListIter_index,
     _PyJIT_FIELD_Enumerate_index,
@@ -605,7 +609,7 @@ enum {
 #define _PyJIT_MAX_REQUIRES 2
 #define _PyJIT_MAX_ENSURES 3
 #define _PyJIT_MAX_SUFFICIENT 4
-#define _PyJIT_FIELD_WORDS 2
+#define _PyJIT_FIELD_WORDS 3
 #define _PyJIT_EXACT_TYPES 4
 
 #endif  /* !Py_INTERNAL_JIT_OPS_H */

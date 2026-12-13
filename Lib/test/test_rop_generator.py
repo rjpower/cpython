@@ -2517,7 +2517,7 @@ class TraceContractTests(unittest.TestCase):
         return [op for b in tpl.blocks for op in b.ops]
 
     def test_each_witnessed_requirement_names_its_check(self):
-        for arm in ("GetItem.Ascii", "GetItem.UnicodeAsciiChar"):
+        for arm in ("GetItem.UnicodeAsciiChar",):
             with self.subTest(arm=arm):
                 tpl = self.tpls[arm]
                 ops = self.ops_of(tpl)
@@ -2597,13 +2597,13 @@ class TraceContractTests(unittest.TestCase):
         products = edited_products("items.rop", [
             ("""  %str_in_bounds = obj.StrInBounds %l, %i : Bool
   cf.Check %str_in_bounds
-  %item = obj.AsciiChar %l, %i : B""",
+  %item = obj.UnicodeAsciiChar %l, %i : Maybe<B>""",
              """  obj.StrInBoundsProbe %l, %i -> yes ^Within, cold no ^Raced
 ^Raced:
   cf.Miss
 ^Within:
-  %item = obj.AsciiChar %l, %i : B"""),
-            ("// The cached one-character string of an ASCII character", """\
+  %item = obj.UnicodeAsciiChar %l, %i : Maybe<B>"""),
+            ("// The cached one-character string of an ASCII character at an in-bounds index", """\
 extern obj.StrInBoundsProbe(%v: B, %k: B)
   cases(yes(), no())
   effects(reads)
@@ -2612,10 +2612,10 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
   c _PyRop_StrInBoundsProbe as bool_cases
   evidence(review: "r", contract: "c");
 
-// The cached one-character string of an ASCII character"""),
-        ], arms=("GetItem.Ascii",))
+// The cached one-character string of an ASCII character at an in-bounds index"""),
+        ], arms=("GetItem.UnicodeAsciiChar",))
         with self.assertRaisesRegex(rop_trace_ops.ContractError,
-                                    "obj.AsciiChar: requires obj.InBounds"):
+                                    "obj.UnicodeAsciiChar: requires obj.InBounds"):
             rop_templates.build_all(products)
 
     def test_every_hot_edge_declares_its_settlement(self):
@@ -2784,10 +2784,10 @@ class ArmSignatureTests(unittest.TestCase):
         # Without the signature the arm's C is the same less its asserts,
         # which a build without assertions compiles out
         plain = edited_products(
-            "displays.rop", [("arm py.AddElement.Append(container: Src<list>)",
-                              "arm py.AddElement.Append")],
-            arms=("AddElement.Append", "AddElement.Append_TT"))
-        for arm in ("AddElement.Append", "AddElement.Append_TT"):
+            "displays.rop", [("arm py.AddEntry.Put(container: Src<dict>)",
+                              "arm py.AddEntry.Put")],
+            arms=("AddEntry.Put",))
+        for arm in ("AddEntry.Put",):
             with self.subTest(arm=arm):
                 typed = self.products.lowered[arm].body
                 untyped = plain.lowered[arm].body
@@ -2795,7 +2795,7 @@ class ArmSignatureTests(unittest.TestCase):
                 self.assertEqual(asserts, [
                     "assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && "
                     "Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A("
-                    "ir_word)))), &PyList_Type));"])
+                    "ir_word)))), &PyDict_Type));"])
                 self.assertEqual([l for l in typed if l not in asserts], untyped)
 
     def test_an_element_is_read_from_its_place_in_the_list(self):
@@ -2871,7 +2871,7 @@ class TestDecidesTests(unittest.TestCase):
         self.assertEqual(undecided, {"val.FloatOperands"})
         # A row whose tests the trace's facts cannot state (a bound) has no
         # test facts in the table, whether or not it decides them
-        relational = {"obj.StrInBounds"}
+        relational = set()
         for name, e in self.entries.items():
             if not e.tests and name not in relational:
                 with self.subTest(op=name):

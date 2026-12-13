@@ -13,7 +13,7 @@ JIT_INTRINSIC(MATH_SQRT,      BOUND1,        NULL,            "sqrt",       1, 1
 JIT_INTRINSIC(MATH_FLOOR,     BOUND1,        NULL,            "floor",      1, 1, PURE,         BOTH,   _PyJIT_OP_math_FloorDouble)
 JIT_INTRINSIC(MATH_CEIL,      BOUND1,        NULL,            "ceil",       1, 1, PURE,         BOTH,   _PyJIT_OP_math_CeilDouble)
 JIT_INTRINSIC(INT_CALL,       TYPE_CALL,     &PyLong_Type,    "int",        1, 1, PURE,         BOTH,   _PyJIT_OP_arith_TruncDoubleToInt51)
-JIT_INTRINSIC(LIST_APPEND,    BOUND_METHOD2, &PyList_Type,    "append",     1, 1, MUTATES_RECV, BOTH,   _PyJIT_OP_list_PlaceItem)
+JIT_INTRINSIC(LIST_APPEND,    BOUND_METHOD2, &PyList_Type,    "append",     1, 1, MUTATES_RECV, BOTH,   _PyJIT_OP_obj_ListPlaceItem)
 JIT_INTRINSIC(LIST_POP0,      DESCR_FAST,    &PyList_Type,    "pop",        0, 0, MUTATES_RECV, BOTH,   _PyJIT_OP_COUNT)
 JIT_INTRINSIC(DICT_GET,       DESCR_FAST,    &PyDict_Type,    "get",        1, 2, READS,        BOTH,   _PyJIT_OP_COUNT)
 JIT_INTRINSIC(DEQUE_APPEND,   DESCR_EXT,     NULL,            "append",     1, 1, MUTATES_RECV, BOTH,   _PyJIT_OP_COUNT)

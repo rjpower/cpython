@@ -219,10 +219,9 @@ _PyRop_StrInBounds(PyValueBorrow v, PyValueBorrow k)
 }
 
 static inline PyValueBorrow
-_PyRop_AsciiChar(PyValueBorrow v, PyValueBorrow k)
+_PyRop_AsciiCharAt(PyASCIIObject *s, Py_ssize_t index)
 {
-    PyObject *str = _PyValue_AsKnownObjectBorrowPointer(v);
-    uint8_t c = PyUnicode_1BYTE_DATA(str)[PyValue_InlineInt64(k)];
+    uint8_t c = PyUnicode_1BYTE_DATA((PyObject *)s)[index];
     assert(c < 128);
     return _PyValue_FromImmortalNonNumberBorrow(
         (PyObject *)&_Py_SINGLETON(strings).ascii[c]);
@@ -233,6 +232,9 @@ _PyRop_UnicodeAsciiChar(PyValueBorrow v, PyValueBorrow k)
 {
     PyObject *str = _PyValue_AsKnownObjectBorrowPointer(v);
     Py_ssize_t idx = PyValue_InlineInt64(k);
+    if (idx < 0) {
+        idx += PyUnicode_GET_LENGTH(str);
+    }
     const PyASCIIObject *ascii = (const PyASCIIObject *)str;
     Py_UCS4 c;
     if (PyUnicode_IS_COMPACT_ASCII(str)) {

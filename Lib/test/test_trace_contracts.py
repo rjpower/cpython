@@ -82,6 +82,7 @@ def int_op_admits(op, b):
 UNCHECKABLE = {
     "val.TagIndex": "its payload is a tagged index, which no Python value is",
     "val.IsTaggedIndex": "a tagged index is a cursor word, which no Python value is",
+    "obj.AsciiCharAt": "takes a raw Obj<Unicode> pointer and in-bounds Size index",
 }
 
 
@@ -336,9 +337,9 @@ class ContractTableTests(unittest.TestCase):
 
     def test_the_table_names_the_trusted_rows(self):
         names = {row.name for row in self.table}
-        for name in ("obj.CompactAsciiStr", "obj.ExactAnySet", "obj.ExactAnyDict",
+        for name in ("obj.ExactAnySet", "obj.ExactAnyDict",
                      "obj.IterSelf", "obj.IterByIndex", "obj.HasIternextValue",
-                     "val.FloatOperands", "val.InlineIntKey",
+                     "val.FloatOperands",
                      "val.AsDouble", "arith.BoxFloat", "val.FloatWord"):
             self.assertIn(name, names)
         # Each row the test leaves out says why

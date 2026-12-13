@@ -1463,29 +1463,6 @@ _PyJitB_list_Reserve(_PyJitRef l, int64_t ncase)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_list_Reserve, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 1}, .args = {l}};
 }
 
-typedef struct { _PyJitRef l; _PyJitRef i; _PyJitRef item; } _PyJitV_list_PlaceItem;
-static inline _PyJitV_list_PlaceItem
-_PyJitV_list_PlaceItem_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_list_PlaceItem, 3, 3);
-    return (_PyJitV_list_PlaceItem){x[0], x[1], x[2]};
-}
-static inline _PyJitV_list_PlaceItem
-_PyJitV_list_PlaceItem_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_list_PlaceItem_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_list_PlaceItem
-_PyJitV_list_PlaceItem_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_list_PlaceItem_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_list_PlaceItem(_PyJitRef l, _PyJitRef i, _PyJitRef item)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_list_PlaceItem, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {l, i, item}};
-}
-
 typedef struct { _PyJitRef x; int64_t ncase; } _PyJitV_builtins_SizeOf;
 static inline _PyJitV_builtins_SizeOf
 _PyJitV_builtins_SizeOf_from(const _PyJitIns *ins, const _PyJitRef *x)
@@ -5253,96 +5230,27 @@ _PyJitB_frame_PushGetitem(_PyJitRef t, _PyJitRef f, _PyJitRef o, _PyJitRef k)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_PushGetitem, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 4}, .args = {t, f, o, k}};
 }
 
-typedef struct { _PyJitRef k; } _PyJitV_val_InlineIntKey;
-static inline _PyJitV_val_InlineIntKey
-_PyJitV_val_InlineIntKey_from(const _PyJitIns *ins, const _PyJitRef *x)
+typedef struct { _PyJitRef s; _PyJitRef i; } _PyJitV_obj_AsciiCharAt;
+static inline _PyJitV_obj_AsciiCharAt
+_PyJitV_obj_AsciiCharAt_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
-    _PyJitView_Check(ins, _PyJIT_OP_val_InlineIntKey, 1, 1);
-    return (_PyJitV_val_InlineIntKey){x[0]};
+    _PyJitView_Check(ins, _PyJIT_OP_obj_AsciiCharAt, 2, 2);
+    return (_PyJitV_obj_AsciiCharAt){x[0], x[1]};
 }
-static inline _PyJitV_val_InlineIntKey
-_PyJitV_val_InlineIntKey_in(const _PyJitIR *ir, const _PyJitIns *ins)
+static inline _PyJitV_obj_AsciiCharAt
+_PyJitV_obj_AsciiCharAt_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_val_InlineIntKey_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_obj_AsciiCharAt_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyJitV_val_InlineIntKey
-_PyJitV_val_InlineIntKey_of(const _PyJitIR *ir, uint32_t k)
+static inline _PyJitV_obj_AsciiCharAt
+_PyJitV_obj_AsciiCharAt_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_val_InlineIntKey_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_val_InlineIntKey(_PyJitRef k)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_val_InlineIntKey, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {k}};
-}
-
-typedef struct { _PyJitRef v; } _PyJitV_obj_CompactAsciiStr;
-static inline _PyJitV_obj_CompactAsciiStr
-_PyJitV_obj_CompactAsciiStr_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_obj_CompactAsciiStr, 1, 1);
-    return (_PyJitV_obj_CompactAsciiStr){x[0]};
-}
-static inline _PyJitV_obj_CompactAsciiStr
-_PyJitV_obj_CompactAsciiStr_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_obj_CompactAsciiStr_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_obj_CompactAsciiStr
-_PyJitV_obj_CompactAsciiStr_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_obj_CompactAsciiStr_in(ir, &ir->ins[k]);
+    return _PyJitV_obj_AsciiCharAt_in(ir, &ir->ins[k]);
 }
 static inline _PyJitNode
-_PyJitB_obj_CompactAsciiStr(_PyJitRef v)
+_PyJitB_obj_AsciiCharAt(_PyJitRef s, _PyJitRef i)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_CompactAsciiStr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {v}};
-}
-
-typedef struct { _PyJitRef v; _PyJitRef k; } _PyJitV_obj_StrInBounds;
-static inline _PyJitV_obj_StrInBounds
-_PyJitV_obj_StrInBounds_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_obj_StrInBounds, 2, 2);
-    return (_PyJitV_obj_StrInBounds){x[0], x[1]};
-}
-static inline _PyJitV_obj_StrInBounds
-_PyJitV_obj_StrInBounds_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_obj_StrInBounds_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_obj_StrInBounds
-_PyJitV_obj_StrInBounds_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_obj_StrInBounds_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_obj_StrInBounds(_PyJitRef v, _PyJitRef k)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_StrInBounds, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {v, k}};
-}
-
-typedef struct { _PyJitRef v; _PyJitRef k; } _PyJitV_obj_AsciiChar;
-static inline _PyJitV_obj_AsciiChar
-_PyJitV_obj_AsciiChar_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_obj_AsciiChar, 2, 2);
-    return (_PyJitV_obj_AsciiChar){x[0], x[1]};
-}
-static inline _PyJitV_obj_AsciiChar
-_PyJitV_obj_AsciiChar_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_obj_AsciiChar_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_obj_AsciiChar
-_PyJitV_obj_AsciiChar_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_obj_AsciiChar_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_obj_AsciiChar(_PyJitRef v, _PyJitRef k)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_AsciiChar, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {v, k}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_AsciiCharAt, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {s, i}};
 }
 
 typedef struct { _PyJitRef v; _PyJitRef k; } _PyJitV_obj_UnicodeAsciiChar;
@@ -7270,6 +7178,29 @@ static inline _PyJitNode
 _PyJitB_obj_DictReadableUnlocked(_PyJitRef d)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_DictReadableUnlocked, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {d}};
+}
+
+typedef struct { _PyJitRef l; _PyJitRef i; _PyJitRef item; } _PyJitV_obj_ListPlaceItem;
+static inline _PyJitV_obj_ListPlaceItem
+_PyJitV_obj_ListPlaceItem_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_ListPlaceItem, 3, 3);
+    return (_PyJitV_obj_ListPlaceItem){x[0], x[1], x[2]};
+}
+static inline _PyJitV_obj_ListPlaceItem
+_PyJitV_obj_ListPlaceItem_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_ListPlaceItem_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_ListPlaceItem
+_PyJitV_obj_ListPlaceItem_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_ListPlaceItem_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_ListPlaceItem(_PyJitRef l, _PyJitRef i, _PyJitRef item)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_ListPlaceItem, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {l, i, item}};
 }
 
 typedef struct { _PyJitRef t; _PyJitRef prev; _PyJitRef func; _PyJitRef code; } _PyJitV_frame_Materialize;

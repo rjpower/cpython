@@ -377,7 +377,8 @@ _PyJitIntrinsic_Match(PyInterpreterState *interp,
     if (call_kind == _PyJIT_INTRIN_BUILTIN_FAST) {
         for (int i = 0; i < _PyJIT_INTRIN_COUNT; i++) {
             const _PyJitIntrinsicDesc *d = &_PyJit_Intrinsics[i];
-            if (d->call_kind != _PyJIT_INTRIN_BUILTIN_FAST ||
+            if ((d->call_kind != _PyJIT_INTRIN_BUILTIN_FAST &&
+                 d->id != _PyJIT_INTRIN_ISINSTANCE) ||
                 !(d->tiers & tier_bit) ||
                 arg_n < d->min_args || arg_n > d->max_args) {
                 continue;

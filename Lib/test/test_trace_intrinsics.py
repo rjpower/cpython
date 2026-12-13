@@ -328,7 +328,7 @@ class ListAppendTraceTests(unittest.TestCase):
                 lines = loop_lines(dump)
                 # the guarded inline append: the room test, the store and the new size
                 text = "\n".join(ins for _, body in lines for ins in body)
-                self.assertIn("list.PlaceItem", text)
+                self.assertIn("obj.ListPlaceItem", text)
                 self.assertIn("obj.StoreField List.size", text)
                 self.assertIn("arith.Lt", text)
                 self.assertEqual(calls_of(lines), [])
@@ -454,6 +454,236 @@ class StepTraceTests(unittest.TestCase):
                 lines = loop_lines(dump)
                 self.assertIn(arm, "\n".join(head for head, _ in lines))
                 self.assertEqual(calls_of(lines), [])
+
+
+CHOICES_FLOOR_LOOP = """
+import math
+pop = "abcdefghijklmnopqrstuvwxyz"
+rs = [(i * 0.037) % 1.0 for i in range(100)]
+def loop(pop, rs):
+    m = len(pop)
+    return [pop[math.floor(r * m)] for r in rs]
+out = loop(pop, rs)
+assert len(out) == 100
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+CHOICES_INT_LOOP = """
+pop = "abcdefghijklmnopqrstuvwxyz"
+rs = [(i * 0.037) % 1.0 for i in range(100)]
+def loop(pop, rs):
+    m = len(pop)
+    return [pop[int(r * m)] for r in rs]
+out = loop(pop, rs)
+assert len(out) == 100
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+STR_INDEX_EDGES = """
+import math
+
+def index_one(s, i):
+    try:
+        return ("ok", s[i])
+    except Exception as e:
+        return ("err", type(e).__name__)
+
+def index_loop(s, indices):
+    out = []
+    for i in indices:
+        out.append(index_one(s, i))
+    return out
+
+def choices_floor(pop, rs):
+    m = len(pop)
+    return [pop[math.floor(r * m)] for r in rs]
+
+def choices_int(pop, rs):
+    m = len(pop)
+    return [pop[int(r * m)] for r in rs]
+
+pop = "abcdefghijklmnopqrstuvwxyz"
+rs = [(i * 0.037) % 1.0 for i in range(120)]
+out = [choices_floor(pop, rs), choices_int(pop, rs)]
+
+# Warm ASCII positive and negative indices, then exercise boundaries,
+# empty string, non-ASCII kinds, and NaN/inf/bigint indices.
+for s in ("abcdef", "", "a\\xe9b\\xff", "a\\u03b1b\\u2603", "a\\U0001f600z"):
+    n = len(s)
+    idxs = [0, 1, -1, -n, n - 1, n, -n - 1, 2**80, -2**80] * 12
+    out.append(index_loop(s, idxs))
+
+for bad in (float("nan"), float("inf"), float("-inf")):
+    try:
+        _ = pop[math.floor(bad)]
+    except Exception as e:
+        out.append(type(e).__name__)
+    try:
+        _ = pop[int(bad)]
+    except Exception as e:
+        out.append(type(e).__name__)
+
+print(repr(out))
+"""
+
+
+@JIT
+class DeclarativeStrListTests(unittest.TestCase):
+    def test_choices_loops_elide_boxing_and_calls(self):
+        for label, src in (("floor", CHOICES_FLOOR_LOOP), ("int", CHOICES_INT_LOOP)):
+            with self.subTest(label=label):
+                lines = loop_lines(child(src))
+                text = "\n".join(ins for _, body in lines for ins in body)
+                self.assertEqual(calls_of(lines), [])
+                self.assertIn("val.ScaledIndex", text)
+                self.assertIn("obj.AsciiCharAt", text)
+                self.assertIn("obj.ListPlaceItem", text)
+                self.assertNotIn("val.FromIntScaled", text)
+                self.assertNotIn("obj.StrInBounds", text)
+                self.assertNotIn("obj.ListAppend", text)
+
+    def test_str_indexing_and_choices_edges_every_mode(self):
+        same_in_every_mode(self, STR_INDEX_EDGES)
+
+
+ISINSTANCE_DIRECT_LOOP = """
+class Base: pass
+class Sub(Base): pass
+def loop(items):
+    c = 0
+    for x in items:
+        if isinstance(x, Base):
+            c += 1
+    return c
+assert loop([Sub()] * 100) == 100
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+ISINSTANCE_ALIAS_LOOP = """
+class Base: pass
+class Sub(Base): pass
+def loop(items, fn):
+    c = 0
+    for x in items:
+        if fn(x, Base):
+            c += 1
+    return c
+assert loop([Sub()] * 100, isinstance) == 100
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+ISINSTANCE_EDGES = """
+import abc
+import builtins
+
+class Base: pass
+class Sub(Base): pass
+class Other: pass
+
+# Deep single-inheritance chain (depth > 8)
+D0 = type("D0", (), {})
+cur = D0
+for k in range(1, 12):
+    cur = type(f"D{k}", (cur,), {})
+Deep = cur
+
+# Multiple inheritance mixin (tp_mro_in_primary == 0)
+class Mixin: pass
+class Combined(Base, Mixin): pass
+
+# Custom __class__ property proxy
+class Proxy:
+    @property
+    def __class__(self):
+        return Base
+
+# ABC virtual subclass
+class MyABC(metaclass=abc.ABCMeta): pass
+class Virtual: pass
+MyABC.register(Virtual)
+
+# Custom metaclass __instancecheck__
+class OddMeta(type):
+    def __instancecheck__(cls, inst):
+        return inst == "magic"
+
+class Odd(metaclass=OddMeta): pass
+
+def check_all(items, cls, fn=isinstance):
+    return [fn(x, cls) for x in items]
+
+def check_const_int(items):
+    return [isinstance(x, int) for x in items]
+
+def check_const_bool(items):
+    return [isinstance(x, bool) for x in items]
+
+def check_const_float(items):
+    return [isinstance(x, float) for x in items]
+
+def check_const_base(items):
+    return [isinstance(x, Base) for x in items]
+
+def check_const_tuple(items):
+    return [isinstance(x, (int, str)) for x in items]
+
+samples = [
+    0, 1, -7, 2**80, True, False, 1.5, float("nan"), None,
+    "abc", [1], {1: 2}, object(), Base(), Sub(), Other(),
+    Deep(), Combined(), Proxy(), Virtual(), "magic",
+] * 12
+
+out = [
+    check_const_int(samples),
+    check_const_bool(samples),
+    check_const_float(samples),
+    check_const_base(samples),
+    check_const_tuple(samples),
+]
+for cls in (int, bool, float, type(None), str, list, dict, object,
+            Base, Sub, D0, Deep, Mixin, Combined, MyABC, Odd, (int, str)):
+    out.append(check_all(samples, cls))
+    out.append(check_all(samples, cls, isinstance))
+
+# Mutate __bases__ after warming
+class DynSub(Base): pass
+def check_dyn(xs):
+    return [isinstance(x, Base) for x in xs]
+out.append(check_dyn([DynSub()] * 40))
+DynSub.__bases__ = (Other,)
+out.append(check_dyn([DynSub()] * 40))
+
+# Monkeypatch builtins.isinstance
+def check_patched(xs):
+    return [isinstance(x, int) for x in xs]
+out.append(check_patched([1, "a"] * 40))
+orig = builtins.isinstance
+try:
+    builtins.isinstance = lambda obj, cls: "patched"
+    out.append(check_patched([1, "a"] * 10))
+finally:
+    builtins.isinstance = orig
+out.append(check_patched([1, "a"] * 10))
+
+print(repr(out))
+"""
+
+
+@JIT
+class IsInstanceIntrinsicTests(unittest.TestCase):
+    def test_isinstance_direct_and_aliased_loops_have_no_call(self):
+        for label, src in (("direct", ISINSTANCE_DIRECT_LOOP),
+                           ("aliased", ISINSTANCE_ALIAS_LOOP)):
+            with self.subTest(label=label):
+                lines = loop_lines(child(src))
+                text = "\n".join(ins for _, body in lines for ins in body)
+                self.assertEqual(calls_of(lines), [])
+                self.assertIn("Type.primary_supers", text)
+                self.assertNotIn("call.Bound2", text)
+                self.assertNotIn("call.CValue2", text)
+
+    def test_isinstance_edges_every_mode(self):
+        same_in_every_mode(self, ISINSTANCE_EDGES)
 
 
 if __name__ == "__main__":

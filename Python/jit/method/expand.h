@@ -697,9 +697,6 @@ extern int _PyMethodJit_TryInlineCheckPredicate(MJMethod *m, uint32_t w,
                                                 MJBlockEmit *be, uint16_t op,
                                                 const _PyJitRef *args,
                                                 int nargs);
-extern int _PyMethodJit_TryInlineDirectOp(MJBlockEmit *be, uint16_t op,
-                                          const _PyJitRef *args, int nargs,
-                                          _PyJitRef *out_res);
 extern int _PyMethodJit_CanInlineSplitStrOp(const MJInlineSite *site,
                                             const MJBlockEmit *be, uint16_t op,
                                             const _PyJitRef *args, int nargs,

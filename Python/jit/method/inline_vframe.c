@@ -764,20 +764,8 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         }
     }
 
-    /* Inline direct ops (e.g. obj.AsciiChar) and owned-mode split ops
-     * (obj.UnicodeAsciiChar, obj.EqualStrings, obj.TupleTrack) with cold fallback. */
-    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
-        _PyJitRef direct_res = _PyJIT_NO_REF;
-        int drc = _PyMethodJit_TryInlineDirectOp(be, op->op, args, n, &direct_res);
-        if (drc < 0) {
-            return -1;
-        }
-        if (drc > 0) {
-            iwc->cur_val[op->dst] = direct_res;
-            iwc->val_recipe[op->dst] = -1;
-            return ic->m->failed ? -1 : 0;
-        }
-    }
+    /* Inline owned-mode split ops (obj.UnicodeAsciiChar, obj.EqualStrings,
+     * obj.TupleTrack) with cold fallback. */
     if (owned) {
         MJInlineSite site = iwc_site(iwc);
         uint8_t res_rep = op->dst == _PyTRACE_TPL_NO_VALUE

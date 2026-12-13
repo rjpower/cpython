@@ -39,6 +39,8 @@ lower x64 mem.Store32 family memory;
 lower x64 mem.Store64 family memory;
 lower x64 mem.Prefetch family memory;
 lower x64 obj.AddressAt family memory;
+lower x64 obj.ListPlaceItem family memory;
+lower x64 obj.AsciiCharAt family memory;
 lower x64 own.Dup family count;
 lower x64 own.Close family count;
 
@@ -70,8 +72,6 @@ lower x64 arith.RshiftScaled family scaled clobbers(rcx);
 // Doubles
 lower x64 arith.IntToDouble family numeric;
 lower x64 arith.TruncDoubleToInt51 family doubles;
-lower x64 math.FloorDouble family doubles;
-lower x64 math.CeilDouble family doubles;
 lower x64 arith.AddDoubles family doubles;
 lower x64 arith.SubDoubles family doubles;
 lower x64 arith.MulDoubles family doubles;

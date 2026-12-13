@@ -1226,9 +1226,45 @@ trace_classify_dict_key(compiler *c, _PyJitRef dict_val, _PyJitRef key_val,
 }
 
 static int
+trace_isinstance_x_kind(compiler *c, _PyJitRef x_val)
+{
+    const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
+    uint32_t at = c->ir->nins;
+    if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_INLINE_NUMBER, NULL,
+                           x_val, at) == 1) {
+        return _PyJIT_ISINSTANCE_X_NONOBJ;
+    }
+    if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_OBJECT, NULL,
+                           x_val, at) == 1) {
+        return _PyJIT_ISINSTANCE_X_OBJ;
+    }
+    int64_t xword = 0;
+    if (trace_resolve_const_word(c, x_val, &xword)) {
+        PyValueBorrow xv = {(uintptr_t)xword};
+        if (PyValue_IsInlineInt(xv) || PyValue_IsInlineFloat(xv)) {
+            return _PyJIT_ISINSTANCE_X_NONOBJ;
+        }
+        return _PyJIT_ISINSTANCE_X_OBJ;
+    }
+    for (int m = 0; m < c->w.entry->nfacts; m++) {
+        const _PyTraceFact *f = &c->w.entry->facts[m];
+        if (f->operand == ROP_LOG_CALL_ELEMENT) {
+            if (f->tag == _PyTrace_TAG_INT || f->tag == _PyTrace_TAG_FLOAT) {
+                return _PyJIT_ISINSTANCE_X_NONOBJ;
+            }
+            if (f->type != 0) {
+                return _PyJIT_ISINSTANCE_X_OBJ;
+            }
+        }
+    }
+    return _PyJIT_ISINSTANCE_X_OBJ;
+}
+
+static int
 trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                              const _PyJitRef *args, int arg_n,
-                             int is_bound_cfunc, _PyJitRef *out_payload)
+                             int is_bound_cfunc, int is_bound2,
+                             _PyJitRef *out_payload)
 {
     _PyJitEmitSink sink = {
         .ctx = c,
@@ -1321,6 +1357,50 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
             break;
         }
 #endif
+        case _PyJIT_INTRIN_ISINSTANCE: {
+            _PyJitRef x_val = is_bound2 ? args[1] : args[2];
+            _PyJitRef cls_val = is_bound2 ? args[2] : args[3];
+            if (_PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
+                                   _PyTRACE_FACT_EXACT, &PyType_Type,
+                                   cls_val, c->ir->nins) == 0) {
+                return 0;
+            }
+            const PyTypeObject *expected_cls = NULL;
+            int cls_is_const = 0;
+            int64_t cword = 0;
+            if (trace_resolve_const_word(c, cls_val, &cword)) {
+                PyValueBorrow cv = {(uintptr_t)cword};
+                if (!PyValue_IsObject(cv)) {
+                    return 0;
+                }
+                PyObject *co = PyValue_AsKnownObjectBorrow(cv);
+                if (!Py_IS_TYPE(co, &PyType_Type)) {
+                    return 0;
+                }
+                const PyTypeObject *ctp = (const PyTypeObject *)co;
+                if (ctp->tp_primary_depth < 1 ||
+                    ctp->tp_primary_depth > _Py_PRIMARY_SUPERS_DEPTH) {
+                    return 0;
+                }
+                if ((ctp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
+                    _Py_IsImmortal(co)) {
+                    expected_cls = ctp;
+                    cls_is_const = (cls_val < c->ir->nins &&
+                                    c->ir->ins[cls_val].op == _PyJIT_OP_trace_Const);
+                }
+            }
+            if (!is_bound2 &&
+                trace_guard_expected_meth(c, args[0], match->meth) < 0) {
+                return -1;
+            }
+            int x_kind = trace_isinstance_x_kind(c, x_val);
+            if (_PyJitIntrinsic_EmitIsInstance(&sink, x_kind, x_val, cls_val,
+                                               expected_cls, cls_is_const,
+                                               &res) < 0) {
+                return -1;
+            }
+            break;
+        }
         default:
             return 0;
     }
@@ -1350,6 +1430,27 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
         arm == ROP_HANDLER_Call_BuiltinClass) {
         return try_inline_int_call(c, args, out_payload);
     }
+    if (op->op == _PyJIT_OP_call_Bound2 && n == 3 &&
+        arm == ROP_HANDLER_Call_Bound2) {
+        const _PyFbHeader *fh = _PyTraceExpand_FbEntry(c);
+        if (fh == NULL) {
+            const _PyIRWord *wp = &c->act.words[c->w.entry->word];
+            if (IR_D(wp[0]) != IR_FB_SHARED) {
+                fh = _PyIR_FbEntry(c->act.words, (uint32_t)IR_D(wp[0]));
+            }
+        }
+        const _PyFbCall *cfb = (fh != NULL && fh->kind == FB_CALL)
+            ? (const _PyFbCall *)fh : NULL;
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        _PyJitIntrinsicMatch match;
+        if (_PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_TRACE,
+                                  _PyJIT_INTRIN_BOUND2, 2, c->ir, args[0],
+                                  cfb, &match)) {
+            return trace_emit_matched_intrinsic(c, &match, args, 2,
+                                                0, 1, out_payload);
+        }
+        return 0;
+    }
     if (op->op < _PyJIT_OP_call_CValue0 || op->op > _PyJIT_OP_call_CValue2) {
         return 0;
     }
@@ -1365,8 +1466,8 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
         return 0;
     }
     const _PyFbHeader *fh = _PyTraceExpand_FbEntry(c);
+    const _PyIRWord *wp = &c->act.words[c->w.entry->word];
     if (fh == NULL) {
-        const _PyIRWord *wp = &c->act.words[c->w.entry->word];
         if (IR_D(wp[0]) != IR_FB_SHARED) {
             fh = _PyIR_FbEntry(c->act.words, (uint32_t)IR_D(wp[0]));
         }
@@ -1387,6 +1488,14 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
         }
     }
     else {
+        int allow_builtin = !_PyIR_CallHasSelf(wp[0]);
+        if (allow_builtin &&
+            _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_TRACE,
+                                  _PyJIT_INTRIN_BUILTIN_FAST, arg_n, c->ir, args[0],
+                                  cfb, &match)) {
+            return trace_emit_matched_intrinsic(c, &match, args, arg_n,
+                                                0, 0, out_payload);
+        }
         if (!_PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_TRACE,
                                    _PyJIT_INTRIN_BOUND_CFUNC, arg_n, c->ir, args[0],
                                    cfb, &match)) {
@@ -1394,7 +1503,7 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
         }
     }
     return trace_emit_matched_intrinsic(c, &match, args, arg_n,
-                                        is_bound_cfunc, out_payload);
+                                        is_bound_cfunc, 0, out_payload);
 #else
     (void)c; (void)op; (void)args; (void)n; (void)chosen; (void)out_payload;
     return 0;

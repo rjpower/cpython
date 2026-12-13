@@ -973,7 +973,7 @@ try_inline_set_contains(compiler *c, const _PyTraceTplOp *op,
     uint32_t at = c->ir->nins;
     int key_is_ascii_char = (key_v < at &&
         (c->ir->ins[key_v].op == _PyJIT_OP_obj_UnicodeAsciiChar ||
-         c->ir->ins[key_v].op == _PyJIT_OP_obj_AsciiChar) &&
+         c->ir->ins[key_v].op == _PyJIT_OP_obj_AsciiCharAt) &&
         _PyJitFacts_Decide(facts, _PyTRACE_FACT_PRESENT, NULL, key_v, at) == 1);
     int key_is_exact_str = key_is_ascii_char ||
         (_PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyUnicode_Type, key_v, at) == 1);

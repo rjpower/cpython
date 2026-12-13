@@ -26,6 +26,22 @@ const obj.GenClaimBound: I8 c _PyGen_CLAIM_BOUND;
 // without it no entry holds a shape recipe
 const obj.ShapesBuilt: Bool c _PyAttr_SHAPES_BUILT;
 
+// Compact + ASCII state bits in Unicode.flags on 64-bit GIL builds
+const obj.CompactAsciiMask: U16 c _PyUnicode_STATE_COMPACT_ASCII_MASK;
+
+// Stores the item in the element at i of the list's array, which is past the
+// size and holds no count: the list takes the item.
+extern obj.ListPlaceItem(%l: Obj<List>, %i: Size, %item: O)
+  -> Unit
+  effects(writes(List.items))
+  c _PyRop_ListPlaceItem as unit
+  evidence(
+    review: "listobject.c _PyList_AppendTakeValue: self->ob_item[n] = value, with n below"
+            "allocated.",
+    contract: "The item is taken. The element at i holds no count, so nothing is released; the"
+              "size is the caller's to set."
+              "Writes: one element of the item array.");
+
 // Text rows
 
 macro obj.BothExactStr(%a: B, %b: B)

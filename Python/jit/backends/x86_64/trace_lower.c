@@ -2205,6 +2205,10 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     }
 }
 
+#ifdef _Py_COMPACT_ASCII_OBJECT
+static void emit_ascii_singleton_from_code(_PyJitCodegen *c, int dst);
+#endif
+
 /* Field loads and stores, and addresses in an object */
 static void
 lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
@@ -2235,12 +2239,12 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             x64_prefetcht0(&c->a, base, (int32_t)v.offset);
             return;
         }
-        case _PyJIT_OP_list_PlaceItem: {
+        case _PyJIT_OP_obj_ListPlaceItem: {
             /* The item into the element at i of the list's array, past the
              * size: it holds no count to release */
-            _PyJitV_list_PlaceItem v = _PyJitV_list_PlaceItem_of(ir, k);
+            _PyJitV_obj_ListPlaceItem v = _PyJitV_obj_ListPlaceItem_of(ir, k);
             if (ir->ins[v.item].rep != _PyJIT_REP_WORD) {
-                _PyTRACE_FAIL(c, "%%%u: list.PlaceItem of an unboxed item", k);
+                _PyTRACE_FAIL(c, "%%%u: obj.ListPlaceItem of an unboxed item", k);
             }
             int32_t imm;
             int list = use_gpr(c, v.l, R10);
@@ -2252,9 +2256,32 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 x64_store(&c->a, use_gpr(c, v.item, R11), R10, c->cur[v.i].reg, 8, 0, 8);
             }
             else {
-                _PyTRACE_FAIL(c, "%%%u: list.PlaceItem at an index outside a register", k);
+                _PyTRACE_FAIL(c, "%%%u: obj.ListPlaceItem at an index outside a register", k);
             }
             return;
+        }
+        case _PyJIT_OP_obj_AsciiCharAt: {
+#ifdef _Py_COMPACT_ASCII_OBJECT
+            _PyJitV_obj_AsciiCharAt v = _PyJitV_obj_AsciiCharAt_of(ir, k);
+            int s = use_gpr(c, v.s, R10);
+            int dst = def_reg(c, k);
+            int32_t imm;
+            if (const_imm32(c, v.i, &imm)) {
+                x64_load(&c->a, dst, s, NO_INDEX, 1,
+                         (int32_t)sizeof(PyASCIIObject) + imm, 1, 0);
+            }
+            else {
+                int idx = use_gpr(c, v.i, R11);
+                x64_load(&c->a, dst, s, idx, 1,
+                         (int32_t)sizeof(PyASCIIObject), 1, 0);
+            }
+            emit_ascii_singleton_from_code(c, dst);
+            def_done(c, k, dst);
+            return;
+#else
+            _PyTRACE_FAIL(c, "%%%u: obj.AsciiCharAt needs _Py_COMPACT_ASCII_OBJECT", k);
+            return;
+#endif
         }
         case _PyJIT_OP_obj_AddressAt: {
             if (is_folded_address_at(c, k)) {
@@ -2641,8 +2668,9 @@ emit_ascii_singleton_from_code(_PyJitCodegen *c, int dst)
     uintptr_t base_tagged = _PyValue_Word(
         _PyValue_FromImmortalNonNumberBorrow(
             (PyObject *)&_Py_SINGLETON(strings).ascii[0]));
-    x64_mov_imm(&c->a, R10, (int64_t)base_tagged);
-    x64_add_rr(&c->a, dst, R10);
+    int tmp = (dst == R10) ? R11 : R10;
+    x64_mov_imm(&c->a, tmp, (int64_t)base_tagged);
+    x64_add_rr(&c->a, dst, tmp);
 }
 
 static int
@@ -2662,20 +2690,27 @@ lower_call_unicode_ascii_char(_PyJitCodegen *c, _PyJitRef k,
     x64_and_imm(&c->a, R10, ~(int32_t)Py_TAG_REFCNT);
     if (is_const(c, idx_ref)) {
         PyValueBorrow iv = {(uint64_t)_PyJitV_trace_Const_of(c->ir, idx_ref).value};
-        x64_mov_imm(&c->a, R11, PyValue_InlineInt64(iv));
+        int64_t idx = PyValue_InlineInt64(iv);
+        x64_mov_imm(&c->a, R11, idx);
+        if (idx < 0) {
+            x64_load(&c->a, RAX, R10, NO_INDEX, 1,
+                     (int32_t)offsetof(PyASCIIObject, length), 8, 0);
+            x64_add_rr(&c->a, R11, RAX);
+        }
     }
     else {
         load_into(c, R11, idx_ref);
         x64_shl_imm(&c->a, R11, Py_INT_SHIFT);
         x64_sar_imm(&c->a, R11, Py_INT_SHIFT);
+        x64_load(&c->a, RAX, R10, NO_INDEX, 1,
+                 (int32_t)offsetof(PyASCIIObject, length), 8, 0);
+        x64_add_rr(&c->a, RAX, R11);
+        x64_test_rr(&c->a, R11, R11);
+        x64_cmov(&c->a, CC_S, R11, RAX);
     }
 
     int dst = c->cur[k].where == _PyJIT_LOC_GPR ? c->cur[k].reg : RAX;
-    if (ins->op == _PyJIT_OP_obj_AsciiChar) {
-        x64_load(&c->a, dst, R10, R11, 1, (int32_t)sizeof(PyASCIIObject), 1, 0);
-        emit_ascii_singleton_from_code(c, dst);
-    }
-    else {
+    {
         int cold = _PyJitAsm_Label(&c->a);
         int make_singleton = _PyJitAsm_Label(&c->a);
         int done = _PyJitAsm_Label(&c->a);
@@ -2880,7 +2915,6 @@ _PyTraceTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 #ifdef _Py_COMPACT_ASCII_OBJECT
     switch (ins->op) {
         case _PyJIT_OP_obj_UnicodeAsciiChar:
-        case _PyJIT_OP_obj_AsciiChar:
             return lower_call_unicode_ascii_char(c, k, ins);
         case _PyJIT_OP_obj_EqualStrings:
             return lower_call_equal_strings(c, k, ins);

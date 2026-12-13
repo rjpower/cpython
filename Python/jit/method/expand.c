@@ -1126,17 +1126,6 @@ wc_try_inline_str_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     if (wc->force_cold) {
         return 0;
     }
-    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
-        _PyJitRef direct_res = _PyJIT_NO_REF;
-        int drc = _PyMethodJit_TryInlineDirectOp(be, op->op, args, n, &direct_res);
-        if (drc != 0) {
-            if (drc < 0) {
-                return -1;
-            }
-            wc_def_val(wc, be, op->dst, direct_res);
-            return wc->m->failed ? -1 : 1;
-        }
-    }
     MJInlineSite site = mj_site_outer(wc->m, wc->w);
     uint8_t res_rep = op->dst == _PyTRACE_TPL_NO_VALUE
         ? _PyJIT_REP_NONE : _PyJIT_REP_WORD;

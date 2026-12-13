@@ -4837,5 +4837,133 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_declarative_ascii_choices_and_isinstance_edges(self):
+        # Verify declarative GetItem.Ascii + AddElement.Append and unified
+        # isinstance (both Bound2 and BuiltinFast) in Method JIT.
+        out = run_m8("""
+            import abc
+            import builtins
+            import math
+            import _testinternalcapi as capi
+            capi.set_jit_warmup(16)
+
+            def choices_floor(pop, rs):
+                m = len(pop)
+                return [pop[math.floor(r * m)] for r in rs]
+
+            def choices_int(pop, rs):
+                m = len(pop)
+                return [pop[int(r * m)] for r in rs]
+
+            def index_one(s, i):
+                return s[i]
+
+            pop = "abcdefghijklmnopqrstuvwxyz"
+            rs = [(i * 0.037) % 1.0 for i in range(40)]
+            for _ in range(30):
+                a = choices_floor(pop, rs)
+                b = choices_int(pop, rs)
+                assert a == b and len(a) == 40
+                assert index_one(pop, -1) == "z"
+                assert index_one(pop, -26) == "a"
+                assert index_one("caf\\xe9", -1) == "\\xe9"
+                assert index_one("a\\u2603z", -2) == "\\u2603"
+                assert index_one("a\\U0001f600z", -2) == "\\U0001f600"
+
+            for s, bad_i in ((pop, 26), (pop, -27), ("", 0), ("", -1),
+                             ("caf\\xe9", 4), ("caf\\xe9", -5)):
+                try:
+                    index_one(s, bad_i)
+                    assert False
+                except IndexError:
+                    pass
+
+            assert capi.jit_unit(choices_floor.__code__)["published"]
+            assert capi.jit_unit(choices_int.__code__)["published"]
+
+            class Base: pass
+            class Sub(Base): pass
+            class Other: pass
+            class Mixin: pass
+            class Combined(Base, Mixin): pass
+            class Proxy:
+                @property
+                def __class__(self):
+                    return Base
+            class MyABC(metaclass=abc.ABCMeta): pass
+            class Virtual: pass
+            MyABC.register(Virtual)
+            class OddMeta(type):
+                def __instancecheck__(cls, inst):
+                    return inst == "magic"
+            class Odd(metaclass=OddMeta): pass
+
+            D0 = type("D0", (), {})
+            cur = D0
+            for k in range(1, 12):
+                cur = type(f"D{k}", (cur,), {})
+            Deep = cur
+
+            def check_direct(x, cls):
+                return isinstance(x, cls)
+
+            def check_builtin_fast(x, cls, fn):
+                return fn(x, cls)
+
+            def check_const_int(x):
+                return isinstance(x, int)
+
+            def check_const_bool(x):
+                return isinstance(x, bool)
+
+            def check_const_base(x):
+                return isinstance(x, Base)
+
+            cases = [
+                (1, int, True), (True, int, True), (1, bool, False),
+                (False, bool, True), (1.5, float, True), (None, type(None), True),
+                ("a", str, True), ([], list, True), ({}, dict, True),
+                (Sub(), Base, True), (Other(), Base, False),
+                (Combined(), Mixin, True), (Combined(), Base, True),
+                (Deep(), D0, True), (Proxy(), Base, True),
+                (Virtual(), MyABC, True), ("magic", Odd, True),
+                ("nope", Odd, False), (1, (int, str), True), (1.5, (int, str), False),
+            ]
+            for _ in range(30):
+                for x, cls, want in cases:
+                    assert check_direct(x, cls) is want, (x, cls)
+                    assert check_builtin_fast(x, cls, isinstance) is want, (x, cls)
+                assert check_const_int(7) is True
+                assert check_const_int(True) is True
+                assert check_const_int(1.5) is False
+                assert check_const_bool(True) is True
+                assert check_const_bool(1) is False
+                assert check_const_base(Sub()) is True
+                assert check_const_base(Proxy()) is True
+                assert check_const_base(Other()) is False
+
+            # __bases__ mutation after compilation
+            class DynSub(Base): pass
+            for _ in range(30):
+                assert check_const_base(DynSub()) is True
+            DynSub.__bases__ = (Other,)
+            assert check_const_base(DynSub()) is False
+
+            # builtins.isinstance monkeypatch
+            orig = builtins.isinstance
+            try:
+                builtins.isinstance = lambda obj, cls: "patched"
+                assert check_const_int(1) == "patched"
+            finally:
+                builtins.isinstance = orig
+            assert check_const_int(1) is True
+
+            assert capi.jit_unit(check_direct.__code__)["published"]
+            assert capi.jit_unit(check_builtin_fast.__code__)["published"]
+            assert capi.jit_unit(check_const_base.__code__)["published"]
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 if __name__ == "__main__":
     unittest.main()

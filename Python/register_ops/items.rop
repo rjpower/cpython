@@ -386,14 +386,16 @@ arm py.BuildSlice.Generic shared
 
 // Tests and reads of the admitted kinds
 
-pure extern val.InlineIntKey(%k: B)
+macro val.InlineIntKey(%k: B)
   -> Bool
   effects()
+  feedback()
   test(val.IsInlineInt(k)) decides
-  c PyValue_IsInlineInt as bool
-  evidence(
-    review: "Reviewed IT. pycore_value.h: the word is an inline int.",
-    contract: "A comparison of the word: no memory, no failure, no callback.");
+{
+^entry:
+  %ok = val.BothInlineInt %k, %k : Bool
+  cf.Exit %ok
+}
 
 // slice has no subclasses: PySlice_Check is exact
 macro obj.ExactSlice(%v: B)
@@ -416,15 +418,28 @@ macro obj.ExactSlice(%v: B)
 }
 
 // An exact str that is compact ASCII
-extern obj.CompactAsciiStr(%v: B)
+macro obj.CompactAsciiStr(%v: B)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Unicode.flags))
+  feedback()
   test(obj.CompactAscii(v)) decides
-  c _PyRop_CompactAsciiStr as bool
-  evidence(
-    review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII. Decides obj.CompactAscii(v): an"
-            "object, exactly str, PyUnicode_IS_COMPACT_ASCII.",
-    contract: "Reads the type and the string's state: no memory, no failure.");
+{
+^entry:
+  %mask = obj.CompactAsciiMask : U16
+  %has_mask = arith.Ne %mask, 0 : Bool
+  cf.Branch %has_mask -> ^Check, ^No
+^Check:
+  %is_str = obj.ExactStr %v : Bool
+  cf.Branch %is_str -> ^Str, ^No
+^Str:
+  %u = obj.As %v, Unicode : Obj<Unicode>
+  %flags = obj.LoadField %u, Unicode.flags : U16
+  %bits = arith.And %flags, %mask : U16
+  %ok = arith.Eq %bits, %mask : Bool
+  cf.Exit %ok
+^No:
+  cf.Exit false
+}
 
 // Index tests: the fact is obj.InBounds(k, v).  A list index folds from the
 // end; a tuple's and a str's must be nonnegative.
@@ -469,16 +484,21 @@ macro obj.TupleInBounds(%v: B, %k: B)
   cf.Exit false
 }
 
-extern obj.StrInBounds(%v: B, %k: B)
+macro obj.StrInBounds(%v: B, %k: B)
   -> Bool
-  effects(reads)
+  effects(reads(Unicode.length))
+  feedback()
   requires(obj.IsExact(v, str), val.IsInlineInt(k))
   test(obj.InBounds(k, v)) decides
-  c _PyRop_StrInBounds as bool
-  evidence(
-    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test. Establishes"
-            "obj.InBounds(k, v) over the length, which no layout field holds.",
-    contract: "Reads the string's length: no memory, no failure, no callback.");
+{
+^entry:
+  %s = obj.As %v, Unicode : Obj<Unicode>
+  %len = obj.LoadField %s, Unicode.length : Size
+  %index = val.IntIndex %k : Size
+  %folded = arith.FoldFromEnd %index, %len : Size
+  %in = arith.LtU %folded, %len : Bool
+  cf.Exit %in
+}
 
 // The item at k, owned (BINARY_OP_SUBSCR_LIST_INT): k from the end when
 // negative.  The guard proved the bounds; free-threaded, a lost race is
@@ -514,17 +534,31 @@ macro obj.TupleItem(%v: B, %k: B)
   cf.Exit %item
 }
 
-// The cached one-character string of an ASCII character
-extern obj.AsciiChar(%v: B, %k: B)
+// The cached one-character string of an ASCII character at an in-bounds index
+extern obj.AsciiCharAt(%s: Obj<Unicode>, %i: Size)
   -> B
   effects(reads)
-  requires(obj.CompactAscii(v), obj.InBounds(k, v))
   ensures(result.val.Immortal(result), result.obj.CompactAscii(result))
-  c _PyRop_AsciiChar as borrow
+  c _PyRop_AsciiCharAt as borrow
   evidence(
     review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT: the singleton for the byte, which"
             "obj.CompactAscii(v) puts below 128; it reads the one-byte data unchecked.",
     contract: "An immortal singleton, a borrow with no count.");
+
+macro obj.AsciiChar(%v: B, %k: B)
+  -> B
+  effects(reads)
+  feedback()
+  requires(obj.CompactAscii(v), val.IsInlineInt(k), obj.InBounds(k, v))
+{
+^entry:
+  %s = obj.As %v, Unicode : Obj<Unicode>
+  %len = obj.LoadField %s, Unicode.length : Size
+  %index = val.IntIndex %k : Size
+  %folded = arith.FoldFromEnd %index, %len : Size
+  %ch = obj.AsciiCharAt %s, %folded : B
+  cf.Exit %ch
+}
 
 extern obj.UnicodeAsciiChar(%v: B, %k: B)
   -> Maybe<B>

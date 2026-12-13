@@ -46,6 +46,8 @@ machine mem.Store32 (gpr, gpr) reads reg;
 machine mem.Store64 (gpr, any) reads reg;
 machine mem.Prefetch (gpr) reads reg;
 machine obj.AddressAt (gpr, any) -> gpr reads reg reuse;
+machine obj.ListPlaceItem (gpr, gpr, gpr) reads reg;
+machine obj.AsciiCharAt (gpr, gpr) -> gpr reads reg reuse;
 machine own.Dup (gpr) -> gpr reads reg calls(Py_REF_DEBUG);
 machine own.Close (gpr) reads reg calls(Py_REF_DEBUG);
 
@@ -77,8 +79,6 @@ machine arith.RshiftScaled (gpr, gpr) -> gpr reads any;
 // Doubles
 machine arith.IntToDouble (gpr) -> fpr reads any;
 machine arith.TruncDoubleToInt51 (fpr) -> gpr reads reg;
-machine math.FloorDouble (fpr) -> gpr reads reg;
-machine math.CeilDouble (fpr) -> gpr reads reg;
 machine arith.AddDoubles (fpr, fpr) -> fpr reads any reuse;
 machine arith.SubDoubles (fpr, fpr) -> fpr reads any reuse;
 machine arith.MulDoubles (fpr, fpr) -> fpr reads any reuse;

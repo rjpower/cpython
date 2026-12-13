@@ -294,6 +294,13 @@ pure extern math.FloorDouble(%x: F64)
     contract: "Arithmetic on a double: no memory, no failure, no Python. The payload is the"
               "scaled int51.");
 
+machine math.FloorDouble (fpr) -> gpr reads reg;
+lower x64 math.FloorDouble family doubles;
+
+rule floor_of_int_to_double in fold
+  math.FloorDouble.value(arith.IntToDouble(%s))
+  => %s;
+
 macro math.Floor(%x: B)
   cases(value(%i: Scaled51), refused())
   effects()
@@ -328,6 +335,13 @@ pure extern math.CeilDouble(%x: F64)
             "which is an inline int when the value is in int51.",
     contract: "Arithmetic on a double: no memory, no failure, no Python. The payload is the"
               "scaled int51.");
+
+machine math.CeilDouble (fpr) -> gpr reads reg;
+lower x64 math.CeilDouble family doubles;
+
+rule ceil_of_int_to_double in fold
+  math.CeilDouble.value(arith.IntToDouble(%s))
+  => %s;
 
 macro math.Ceil(%x: B)
   cases(value(%i: Scaled51), refused())

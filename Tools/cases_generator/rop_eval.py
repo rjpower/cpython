@@ -303,7 +303,6 @@ MODELS.update({
     "val.ExactNone": lambda cx, w: w == cx.addr("_Py_NoneStruct") | cx.k("Py_TAG_REFCNT"),
     "val.BoolIsTrue": lambda cx, w: w == cx.addr("_Py_TrueStruct") | cx.k("Py_TAG_REFCNT"),
     "val.ExactBool": exact_type("PyBool_Type"),
-    "val.InlineIntKey": is_inline_int,
     "val.IsTaggedIndex": is_tagged_index,
     "val.CursorIsVacant": is_null,
     "val.BothInlineFloat":

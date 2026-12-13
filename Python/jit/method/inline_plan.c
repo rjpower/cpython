@@ -465,7 +465,7 @@ static int
 iwcheck_tpl_op(InlWordCheck *ck, const _PyTraceTplOp *op, int is_call_q)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
-    if (_PyJitOp_IsRc(op->op) || op->op == _PyJIT_OP_val_InlineIntKey) {
+    if (_PyJitOp_IsRc(op->op)) {
         return 1;
     }
     if (is_call_q) {

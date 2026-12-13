@@ -20,23 +20,6 @@ extern list.Reserve(%l: Obj<List>)
               "for one more element and the size is as it was."
               "Writes: the item array and allocated (list_resize).");
 
-// Stores the item in the element at i of the array, which is past the size
-// and holds no count: the list takes the item.
-extern list.PlaceItem(%l: Obj<List>, %i: Size, %item: O)
-  -> Unit
-  effects(writes(List.items))
-  c _PyRop_ListPlaceItem as unit
-  evidence(
-    review: "listobject.c _PyList_AppendTakeValue: self->ob_item[n] = value, with n below"
-            "allocated.",
-    contract: "The item is taken. The element at i holds no count, so nothing is released; the"
-              "size is the caller's to set."
-              "Writes: one element of the item array.");
-
-// The backend stores the item itself (family memory, trace_x64.c).
-machine list.PlaceItem (gpr, gpr, gpr) reads reg;
-lower x64 list.PlaceItem family memory;
-
 // list.append(x) on an exact list: the item goes in the next element, and
 // the call's value is None.  The array has room, else it grows (the extern
 // that a trace never calls: its exit runs the generic path).  The
@@ -58,7 +41,7 @@ gil {
   list.Reserve %l -> ok ^Place, refused ^Refused
 ^Place:
   %item = own.Dup %x : O
-  list.PlaceItem %l, %size, %item : Unit
+  obj.ListPlaceItem %l, %size, %item : Unit
   %next = arith.Add %size, 1 : Size
   obj.StoreField %l, List.size, %next : Unit
   %none = val.None : O

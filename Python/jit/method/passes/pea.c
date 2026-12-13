@@ -2216,10 +2216,11 @@ mj_pea_tuple_step_obj(MJPeaStep *st, uint32_t k)
         }
         return 1;
     }
-    if (ins->op == _PyJIT_OP_val_InlineIntKey && ins->nargs == 1 &&
-        a[0] < k && st->is_const[a[0]]) {
-        PyValue w = {(uintptr_t)st->cval[a[0]]};
-        if (PyValue_IsInlineInt(w)) {
+    if (ins->op == _PyJIT_OP_val_BothInlineInt && ins->nargs == 2 &&
+        a[0] < k && a[1] < k && st->is_const[a[0]] && st->is_const[a[1]]) {
+        PyValue w0 = {(uintptr_t)st->cval[a[0]]};
+        PyValue w1 = {(uintptr_t)st->cval[a[1]]};
+        if (PyValue_IsInlineInt(w0) && PyValue_IsInlineInt(w1)) {
             st->tag[k] = MJ_PEA_TAG_CONST_BOOL;
             st->is_const[k] = 1;
             st->cval[k] = 1;

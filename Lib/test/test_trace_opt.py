@@ -242,12 +242,12 @@ class TableTests(unittest.TestCase):
                          [(F.EXACT, "PyFunction_Type")])
 
     def test_the_ascii_char_requires_compact_ascii(self):
-        e = next(e for e in self.entries if e.name == "obj.AsciiChar")
-        self.assertIn(F.COMPACT_ASCII, [f for f, _, _ in e.requires])
+        e = next(e for e in self.entries if e.name == "obj.UnicodeAsciiChar")
+        self.assertIn(F.EXACT, [f for f, _, _ in e.requires])
         self.assertEqual(e.witnessed, ("obj.InBounds(k, v)",))
-        test = next(e for e in self.entries if e.name == "obj.CompactAsciiStr")
-        self.assertTrue(test.tests_decide)
-        self.assertEqual([f for f, _, _ in test.tests], [F.COMPACT_ASCII])
+        at = next(e for e in self.entries if e.name == "obj.AsciiCharAt")
+        ensured = {f for _, f, _, _ in at.ensures}
+        self.assertEqual(ensured, {F.IMMORTAL, F.COMPACT_ASCII})
 
     def test_no_lowered_row_has_an_unstated_fact(self):
         # Every declared fact of a lowered row is a fact of a value, of a
@@ -989,18 +989,20 @@ class TestFoldTests(unittest.TestCase):
         self.assertEqual(capi.trace_op(row)[12], 0)
 
     def test_an_exact_str_constant(self):
-        # An exact str need not be compact ASCII: a failed fact folds the
-        # row to false, holding facts do not fold it to true
-        latin1, listed = "\xe9", ["a"]
-        for value, folds in ((latin1, False), (listed, True)):
-            with self.subTest(value=value):
-                ins = [I("trace.Const", imm=backend.HARNESS.object_word(value),
+        # A test row whose test facts do not decide it: a failed fact on a
+        # constant folds the row to false, while holding facts do not fold it
+        # to true.
+        for a, folds in ((backend.HARNESS.int_word(1), False),
+                         (backend.HARNESS.object_word(["a"]), True)):
+            with self.subTest(a=a):
+                ins = [I("trace.Const", imm=a,
                          rep="word", own="uncounted"),                       # 0
-                       I("obj.CompactAsciiStr", 0),                       # 1
-                       I("trace.Result", 1, imm=0), I("trace.Return")]
+                       I("trace.Arg", imm=0, rep="word", own="borrowed"),    # 1
+                       I("val.FloatOperands", 0, 1),                         # 2
+                       I("trace.Result", 2, imm=0), I("trace.Return")]
                 out = optimize(ins)
                 self.assertIsNone(out["verify_after"], out)
-                self.assertEqual("obj.CompactAsciiStr" not in ops(out), folds)
+                self.assertEqual("val.FloatOperands" not in ops(out), folds)
 
 
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
@@ -1419,9 +1421,9 @@ class Stage3CleanupTests(unittest.TestCase):
     def test_ascii_char_and_str1_extern_return_facts(self):
         str_type = id(str)
         ins = [
-            I("trace.Arg", imm=0, rep="word", own="borrowed"),          # 0
-            I("trace.Arg", imm=1, rep="word", own="uncounted"),         # 1
-            I("obj.AsciiChar", 0, 1, own="borrowed"),                   # 2
+            I("trace.Arg", imm=0, rep="ptr"),                           # 0
+            I("trace.Arg", imm=1, rep="size"),                          # 1
+            I("obj.AsciiCharAt", 0, 1, own="borrowed"),                 # 2
             I("own.Dup", 2, own="owned"),                               # 3
             I("val.IsObject", 3),                                       # 4
             I("trace.Guard", 4, snap=0),                                # 5

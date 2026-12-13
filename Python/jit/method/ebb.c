@@ -204,7 +204,6 @@ ebb_record_guard_true(MJEbbState *ebb, const _PyJitIR *ir, _PyJitRef cond)
     const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
     switch (ci->op) {
         case _PyJIT_OP_val_ExactInt:
-        case _PyJIT_OP_val_InlineIntKey:
             if (ci->nargs >= 1 && ca[0] < MJ_EBB_MAX_REFS) {
                 _PyMethodJit_EbbInitRef(ebb, ca[0]);
                 ebb->flags[ca[0]] |= MJ_FACT_INT | MJ_FACT_NUMBER | MJ_FACT_UNCOUNTED;

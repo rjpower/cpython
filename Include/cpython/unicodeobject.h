@@ -85,6 +85,7 @@ struct _PyUnicodeObject_state {
 #  endif
 };
 #else
+#  define _PyUnicode_STATE_COMPACT_ASCII_MASK ((uint16_t)0)
 struct _PyUnicodeObject_state {
     /* If interned is non-zero, the two references from the
        dictionary to this object are *not* counted in ob_refcnt.

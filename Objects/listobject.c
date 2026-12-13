@@ -771,11 +771,65 @@ static int
 list_contains_value(PyObject *aa, PyValueBorrow query)
 {
     PyListObject *self = (PyListObject *)aa;
+    if (PyValue_IsInlineInt(query)) {
+        uintptr_t qword = _PyValue_Word(query);
+        for (Py_ssize_t i = 0; i < Py_SIZE(self); i++) {
+            PyValue elem = self->ob_item[i];
+            if (_PyValue_Word(elem) == qword) {
+                return 1;
+            }
+            if (PyValue_IsInlineInt(elem)) {
+                continue;
+            }
+            PyValue item = PyValue_DUP(elem);
+            int cmp = _PyValue_RichCompareBool(item, query, Py_EQ);
+            PyValue_CLOSE(item);
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return 0;
+    }
+    if (PyValue_IsObject(query)) {
+        PyObject *qobj = _PyValue_AsKnownObjectBorrowPointer(query);
+        if (PyUnicode_CheckExact(qobj)) {
+            for (Py_ssize_t i = 0; i < Py_SIZE(self); i++) {
+                PyValue elem = self->ob_item[i];
+                if (PyValue_Is(elem, query)) {
+                    return 1;
+                }
+                if (!PyValue_IsObject(elem)) {
+                    /* Exact str is never equal to inline int or inline float. */
+                    continue;
+                }
+                PyObject *eobj = _PyValue_AsKnownObjectBorrowPointer(elem);
+                if (PyUnicode_CheckExact(eobj)) {
+                    if (_PyUnicode_Equal(eobj, qobj)) {
+                        return 1;
+                    }
+                    continue;
+                }
+                PyValue item = PyValue_DUP(elem);
+                int cmp = _PyValue_RichCompareBool(item, query, Py_EQ);
+                PyValue_CLOSE(item);
+                if (cmp != 0) {
+                    return cmp;
+                }
+            }
+            return 0;
+        }
+    }
     for (Py_ssize_t i = 0; i < Py_SIZE(self); i++) {
-        PyValue item = PyValue_DUP(self->ob_item[i]);
+        PyValue elem = self->ob_item[i];
+        if (PyValue_Is(elem, query)) {
+            return 1;
+        }
+        PyValue item = PyValue_DUP(elem);
         int cmp = _PyValue_RichCompareBool(item, query, Py_EQ);
         PyValue_CLOSE(item);
-        if (cmp != 0) return cmp;
+        if (cmp != 0) {
+            return cmp;
+        }
     }
     return 0;
 }

@@ -272,5 +272,404 @@ class DeallocAndFastPathTests(unittest.TestCase):
             self.assertIn(probe, gd)
 
 
+class JitEntry0MirrorTests(unittest.TestCase):
+    def test_entry0_default_args_deopt_and_monitoring(self):
+        def fn(x, y=10):
+            return x + y
+
+        # Warm into JIT and exercise both exact-arity and default-arg vectorcall
+        for i in range(400):
+            self.assertEqual(fn(i), i + 10)
+            self.assertEqual(fn(i, 3), i + 3)
+        self.assertEqual(list(map(fn, range(30))), [i + 10 for i in range(30)])
+        self.assertEqual(
+            list(map(fn, range(30), range(30))),
+            [2 * i for i in range(30)],
+        )
+
+        # Force specialization change / deopt / recompile and re-call via C vectorcall
+        self.assertEqual(list(map(fn, ["a", "b"], ["1", "2"])), ["a1", "b2"])
+        self.assertEqual(list(map(fn, range(100))), [i + 10 for i in range(100)])
+
+        # Toggle sys.monitoring on the compiled function (sets exec->observe != NULL)
+        tool_id = 3
+        hits = []
+        sys.monitoring.use_tool_id(tool_id, "jit_entry0_test")
+        try:
+            sys.monitoring.register_callback(
+                tool_id,
+                sys.monitoring.events.PY_START,
+                lambda code, off: hits.append(code.co_name),
+            )
+            sys.monitoring.set_local_events(
+                tool_id, fn.__code__, sys.monitoring.events.PY_START
+            )
+            self.assertEqual(list(map(fn, range(5))), [10, 11, 12, 13, 14])
+            self.assertEqual(len(hits), 5)
+            sys.monitoring.set_local_events(tool_id, fn.__code__, 0)
+            self.assertEqual(list(map(fn, range(5))), [10, 11, 12, 13, 14])
+        finally:
+            sys.monitoring.register_callback(
+                tool_id, sys.monitoring.events.PY_START, None
+            )
+            sys.monitoring.free_tool_id(tool_id)
+
+
+class SuperCacheAndJitTests(unittest.TestCase):
+    def test_super_diamond_mi_and_mutations(self):
+        class A:
+            const_int = 7
+            const_str = "base"
+
+            def m(self, x):
+                return x + 1
+
+            @staticmethod
+            def sm(x):
+                return x * 2
+
+            @classmethod
+            def cm(cls, x):
+                return (cls.__name__, x)
+
+            @property
+            def prop(self):
+                return self._v + 100
+
+        class B(A):
+            def m(self, x):
+                return super().m(x) + 10
+
+        class C(A):
+            def m(self, x):
+                return super().m(x) + 100
+
+        class D(B, C):
+            def __init__(self, v):
+                self._v = v
+
+            def m(self, x):
+                return super().m(x) + 1000
+
+            def get_all(self, x):
+                return (
+                    super().m(x),
+                    super().const_int,
+                    super().const_str,
+                    super().sm(x),
+                    super().cm(x),
+                    super().prop,
+                )
+
+            @classmethod
+            def call_cm(cls, x):
+                return super().cm(x)
+
+        d = D(5)
+        for i in range(400):
+            self.assertEqual(d.m(i), i + 1111)
+            self.assertEqual(
+                d.get_all(i),
+                (i + 111, 7, "base", i * 2, ("D", i), 105),
+            )
+            self.assertEqual(D.call_cm(i), ("D", i))
+
+        # Dynamic class dict mutation must invalidate super_cache immediately
+        A.const_int = 99
+        C.m = lambda self, x: super(C, self).m(x) + 200
+        for i in range(50):
+            self.assertEqual(d.m(i), i + 1211)
+            self.assertEqual(d.get_all(i)[1], 99)
+
+        # Dynamic __bases__ mutation
+        class AltBase:
+            const_int = 555
+
+            def m(self, x):
+                return x + 5000
+
+        class E(A):
+            def run(self, x):
+                return (super().m(x), super().const_int)
+
+        e = E()
+        for i in range(300):
+            self.assertEqual(e.run(i), (i + 1, 99))
+        E.__bases__ = (AltBase,)
+        for i in range(50):
+            self.assertEqual(e.run(i), (i + 5000, 555))
+
+        # sys._clear_type_cache() safety
+        sys._clear_type_cache()
+        self.assertEqual(e.run(3), (5003, 555))
+
+    def test_super_dynamic_descriptor_and_custom_getattribute(self):
+        class MutableDescr:
+            pass
+
+        inst = MutableDescr()
+
+        class Base:
+            attr = inst
+
+            def ping(self):
+                return "base"
+
+        class Sub(Base):
+            def get_attr(self):
+                return super().attr
+
+        s = Sub()
+        for _ in range(300):
+            self.assertIs(s.get_attr(), inst)
+
+        # Dynamically turn MutableDescr into a descriptor after super_cache warmup
+        MutableDescr.__get__ = lambda self, obj, tp=None: ("bound", obj is s, tp is Sub)
+        for _ in range(50):
+            self.assertEqual(s.get_attr(), ("bound", True, True))
+
+        # Custom __getattribute__ on subclass
+        log = []
+
+        class CustomGA(Base):
+            def __getattribute__(self, name):
+                log.append(name)
+                return super().__getattribute__(name)
+
+            def call_ping(self):
+                return super().ping()
+
+        cg = CustomGA()
+        for _ in range(300):
+            self.assertEqual(cg.call_ping(), "base")
+        self.assertEqual(cg.ping(), "base")
+        self.assertIn("ping", log)
+
+        # Unbound super(Base) descriptor protocol
+        u = super(Sub)
+        self.assertIs(u.__get__(None, Sub), u)
+        self.assertEqual(u.__get__(s, Sub).ping(), "base")
+
+
+class PolymorphicNativeCallFastPathTests(unittest.TestCase):
+    def test_polymorphic_native_calls_0_1_2_args(self):
+        def call0(fn):
+            return fn()
+
+        def call1(fn, a):
+            return fn(a)
+
+        def call2(fn, a, b):
+            return fn(a, b)
+
+        def call_method1(obj_and_arg):
+            obj, arg = obj_and_arg
+            return obj.get(arg, -1)
+
+        s = "hello"
+        lst = [1, 2, 3]
+        d = {"a": 10}
+        fns0 = [s.upper, lst.copy, d.copy, dict, list, lambda: "py"]
+        fns1 = [len, abs, str.upper, list.copy, int, tuple, lambda x: x]
+        fns2 = [pow, divmod, str.split, dict.get, zip, lambda a, b: (a, b)]
+
+        for _ in range(400):
+            self.assertEqual(call0(fns0[0]), "HELLO")
+            self.assertEqual(call0(fns0[1]), [1, 2, 3])
+            self.assertEqual(call0(fns0[2]), {"a": 10})
+            self.assertEqual(call0(fns0[3]), {})
+            self.assertEqual(call0(fns0[4]), [])
+            self.assertEqual(call0(fns0[5]), "py")
+
+            self.assertEqual(call1(fns1[0], lst), 3)
+            self.assertEqual(call1(fns1[1], -7), 7)
+            self.assertEqual(call1(fns1[2], "ab"), "AB")
+            self.assertEqual(call1(fns1[3], lst), [1, 2, 3])
+            self.assertEqual(call1(fns1[4], "12"), 12)
+            self.assertEqual(call1(fns1[5], [4, 5]), (4, 5))
+            self.assertEqual(call1(fns1[6], 99), 99)
+
+            self.assertEqual(call2(fns2[0], 2, 5), 32)
+            self.assertEqual(call2(fns2[1], 17, 5), (3, 2))
+            self.assertEqual(call2(fns2[2], "a,b", ","), ["a", "b"])
+            self.assertEqual(call2(fns2[3], d, "a"), 10)
+            self.assertEqual(list(call2(fns2[4], [1, 2], [3, 4])), [(1, 3), (2, 4)])
+            self.assertEqual(call2(fns2[5], 1, 2), (1, 2))
+
+            self.assertEqual(call_method1((d, "a")), 10)
+
+        # Wrong arities must still raise TypeError cleanly
+        with self.assertRaises(TypeError):
+            call0(len)
+        with self.assertRaises(TypeError):
+            call1(s.upper, 1)
+        with self.assertRaises(TypeError):
+            call2(len, lst, 1)
+
+
+class ContainerFastPathTests(unittest.TestCase):
+    def test_two_int_tuple_dict_lookup_and_parity(self):
+        # Large pair dict with collisions & tombstones (mimics BPE pair counting)
+        counts = {}
+        pairs = [(i, i + 1) for i in range(400)]
+        for p in pairs:
+            counts[p] = counts.get(p, 0) + 1
+        for i in range(0, 400, 3):
+            del counts[(i, i + 1)]
+        for i in range(400):
+            key = (i, i + 1)  # fresh 2-tuple each time
+            if i % 3 == 0:
+                self.assertNotIn(key, counts)
+                self.assertIsNone(counts.get(key))
+            else:
+                self.assertIn(key, counts)
+                self.assertEqual(counts[key], 1)
+
+        # Negative, 51-bit boundary, and heap-int 2-tuples
+        edge_keys = [
+            (-1, -2),
+            (0, 0),
+            (-(1 << 49), (1 << 49) - 1),
+            (1 << 60, -(1 << 60)),
+        ]
+        ed = {k: idx for idx, k in enumerate(edge_keys)}
+        for idx, (a, b) in enumerate(edge_keys):
+            self.assertEqual(ed[(a, b)], idx)
+
+        # Numeric & subclass equality parity: (1, 2) == (1.0, True) etc.
+        d = {(1.0, True): "float_bool", (0, -0.0): "zeros"}
+        self.assertEqual(d[(1, 1)], "float_bool")
+        self.assertEqual(d[(0, 0)], "zeros")
+        d2 = {(1, 1): "ints", (0, 0): "int_zeros"}
+        self.assertEqual(d2[(1.0, True)], "ints")
+        self.assertEqual(d2[(False, -0.0)], "int_zeros")
+
+        class TupleSub(tuple):
+            pass
+
+        d3 = {TupleSub((5, 6)): "sub"}
+        self.assertEqual(d3[(5, 6)], "sub")
+
+        class EqToOne:
+            def __hash__(self):
+                return hash(1)
+
+            def __eq__(self, other):
+                return other == 1
+
+        d4 = {(EqToOne(), 2): "custom"}
+        self.assertEqual(d4[(1, 2)], "custom")
+
+    def test_list_contains_fast_paths_and_edge_cases(self):
+        ints = list(range(100))
+        self.assertIn(0, ints)
+        self.assertIn(99, ints)
+        self.assertNotIn(100, ints)
+        self.assertNotIn(-1, ints)
+
+        # Numeric & bool cross-type equality
+        self.assertIn(1, [1.0])
+        self.assertIn(1, [True])
+        self.assertIn(0, [False])
+        self.assertIn(0, [-0.0])
+        self.assertIn(1.0, [1])
+        self.assertIn(True, [1])
+        self.assertNotIn(1, [2**80])
+        self.assertIn(2**80, [1, 2, 2**80])
+
+        # NaN identity vs distinct NaN
+        nan = float("nan")
+        self.assertIn(nan, [1, nan, 2])
+        self.assertNotIn(float("nan"), [1, nan, 2])
+
+        # Exact str fast path + subclass & non-interned strings
+        strs = [1, 2.5, "alpha", "beta", StrSub("gamma")]
+        self.assertIn("".join(["al", "pha"]), strs)
+        self.assertIn("".join(["gam", "ma"]), strs)
+        self.assertNotIn("delta", strs)
+
+        # Custom __eq__ that mutates the list during scan
+        class Mutator:
+            def __init__(self, target):
+                self.target = target
+
+            def __eq__(self, other):
+                self.target.clear()
+                return False
+
+        lst = [1, 2, None, 3, 4]
+        lst[2] = Mutator(lst)
+        self.assertNotIn(4, lst)
+        self.assertEqual(lst, [])
+
+    def test_zip_two_seq_fast_path_and_edge_cases(self):
+        # list/tuple combinations, reused tuple and escaped tuple
+        l1 = [1, 2, 3, 4]
+        l2 = [10, 20, 30]
+        t1 = (1, 2, 3, 4)
+        t2 = (10, 20, 30)
+
+        for seq1, seq2 in ((l1, l2), (t1, t2), (l1, t2), (t1, l2)):
+            acc = []
+            for a, b in zip(seq1, seq2):
+                acc.append((a, b))
+            self.assertEqual(acc, [(1, 10), (2, 20), (3, 30)])
+            self.assertEqual(list(zip(seq1, seq2)), [(1, 10), (2, 20), (3, 30)])
+
+        # Dict key counting over zip(ids, ids[1:]) (BPE pattern)
+        ids = [1, 2, 3, 1, 2, 3, 1, 2]
+        counts = {}
+        for pair in zip(ids, ids[1:]):
+            counts[pair] = counts.get(pair, 0) + 1
+        self.assertEqual(counts, {(1, 2): 3, (2, 3): 2, (3, 1): 2})
+
+        # Aliased iterator: zip(it, it)
+        it = iter([10, 20, 30, 40, 50])
+        self.assertEqual(list(zip(it, it)), [(10, 20), (30, 40)])
+
+        # List truncation during iteration + staying exhausted after growth
+        a = [1, 2, 3, 4]
+        b = [10, 20, 30, 40]
+        z = zip(a, b)
+        self.assertEqual(next(z), (1, 10))
+        b.pop()
+        b.pop()
+        self.assertEqual(next(z), (2, 20))
+        with self.assertRaises(StopIteration):
+            next(z)
+        b.extend([99, 100])
+        with self.assertRaises(StopIteration):
+            next(z)
+
+        # strict=True
+        self.assertEqual(
+            list(zip([1, 2], [3, 4], strict=True)), [(1, 3), (2, 4)]
+        )
+        with self.assertRaises(ValueError):
+            list(zip([1, 2], [3], strict=True))
+        with self.assertRaises(ValueError):
+            list(zip([1], [3, 4], strict=True))
+
+        # Re-entrant __del__ while recycling zip's result tuple
+        reentered = []
+        z_holder = []
+
+        class ReenterOnDel:
+            def __del__(self):
+                if z_holder:
+                    z_obj = z_holder.pop()
+                    reentered.append(next(z_obj, None))
+
+        src1 = [ReenterOnDel(), 2, 3]
+        z2 = zip(src1, [10, 20, 30])
+        z_holder.append(z2)
+        first = next(z2)
+        src1[0] = None  # drop list's ref so zip's result tuple holds the sole ref
+        del first  # drop external ref so result tuple is uniquely referenced
+        second = next(z2)
+        self.assertEqual(second, (2, 20))
+        self.assertEqual(reentered, [(3, 30)])
+
+
 if __name__ == "__main__":
     unittest.main()

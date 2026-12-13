@@ -1928,12 +1928,17 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValue *slots = _PyFrame_Slots(frame);
     int first = 0;
     int has_self = 0;
-    if ((word & IR_F_NO_SELF) == 0) {
-        if (PyValue_IsNull(slots[_PyIR_CallOperand(head, 0)])) {
-            first = 1;
-        }
-        else if (!IR_IS_EX_WORD(word)) {
-            has_self = 1;
+    uint64_t fields = 0;
+    if (operands > 0) {
+        fields = head[1] >> 16;
+        if ((word & IR_F_NO_SELF) == 0) {
+            if (PyValue_IsNull(slots[fields & IR_FIELD_MAX])) {
+                first = 1;
+                fields >>= 12;
+            }
+            else if (!IR_IS_EX_WORD(word)) {
+                has_self = 1;
+            }
         }
     }
     PyValue receiver = PyValue_NULL;
@@ -1958,40 +1963,22 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
     }
     int lead = !PyValue_IsNull(receiver);
-    int nargs = lead + operands - first;
+    int nrem = operands - first;
+    int nargs = lead + nrem;
     PyValue small[IR_OPERANDS_PER_WORD + 1];
     if (Py_UNLIKELY(lead)) {
         small[0] = receiver;
     }
-    CALL_NATIVE_GATHER(head, slots, first, operands - first, small + lead);
+    if (nrem > 0) {
+        call_gather_fields(slots, fields, nrem, small + lead);
+    }
     if (cobj != NULL) {
         if (ctp == &PyCFunction_Type) {
             PyMethodDef *ml = ((PyCFunctionObject *)cobj)->m_ml;
-            int flags = ml->ml_flags & (METH_VALUE | METH_VARARGS | METH_FASTCALL |
-                                        METH_NOARGS | METH_O | METH_KEYWORDS | METH_METHOD);
-            if ((flags == (METH_VALUE | METH_O) && nargs == 1) ||
-                (flags == (METH_VALUE | METH_NOARGS) && nargs == 0) ||
-                flags == METH_VALUE ||
-                flags == (METH_VALUE | METH_KEYWORDS))
-            {
-                if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
-                        tstate, " while calling a Python object"))) {
-                    return PyValue_NULL;
-                }
-                _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))ml->ml_meth;
-                PyValue res = meth(_PyCFunction_GET_SELF_VALUE(cobj), small, nargs, NULL);
-                _Py_LeaveRecursiveCallTstate(tstate);
-                return res;
-            }
-        }
-        else if (ctp == &PyMethodDescr_Type && nargs >= 1) {
-            PyMethodDescrObject *descr = (PyMethodDescrObject *)cobj;
-            if (PyValue_TYPE(small[0]) == descr->d_common.d_type) {
-                PyMethodDef *ml = descr->d_method;
-                int flags = ml->ml_flags & (METH_VALUE | METH_VARARGS | METH_FASTCALL |
-                                            METH_NOARGS | METH_O | METH_KEYWORDS | METH_METHOD);
-                if ((flags == (METH_VALUE | METH_O) && nargs == 2) ||
-                    (flags == (METH_VALUE | METH_NOARGS) && nargs == 1) ||
+            int flags = _PyCFunction_GET_RAW_FLAGS(cobj) & _Py_METH_CALL_FLAGS;
+            if (flags & METH_VALUE) {
+                if ((flags == (METH_VALUE | METH_O) && nargs == 1) ||
+                    (flags == (METH_VALUE | METH_NOARGS) && nargs == 0) ||
                     flags == METH_VALUE ||
                     flags == (METH_VALUE | METH_KEYWORDS))
                 {
@@ -2000,10 +1987,150 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         return PyValue_NULL;
                     }
                     _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))ml->ml_meth;
-                    PyValue res = meth(PyValue_Borrow(small[0]), small + 1, nargs - 1, NULL);
+                    PyValue res = meth(_PyCFunction_GET_SELF_VALUE(cobj),
+                                       nargs == 0 ? NULL : small, nargs, NULL);
                     _Py_LeaveRecursiveCallTstate(tstate);
                     return res;
                 }
+            }
+            else if (flags == METH_O && nargs == 1 && PyValue_IsObject(small[0])) {
+                PyValueBorrow self_v = _PyCFunction_GET_SELF_VALUE(cobj);
+                if (PyValue_IsNull(self_v) || PyValue_IsObject(self_v)) {
+                    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                            tstate, " while calling a Python object"))) {
+                        return PyValue_NULL;
+                    }
+                    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+                    PyObject *self_o = PyValue_IsNull(self_v)
+                        ? NULL : _PyValue_AsKnownObjectBorrowPointer(self_v);
+                    PyObject *res_o = _PyCFunction_TrampolineCall(
+                        ml->ml_meth, self_o,
+                        _PyValue_AsKnownObjectBorrowPointer(small[0]));
+                    _PyBorrowScope_Exit(tstate, mark);
+                    _Py_LeaveRecursiveCallTstate(tstate);
+                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                }
+            }
+            else if (flags == METH_NOARGS && nargs == 0) {
+                PyValueBorrow self_v = _PyCFunction_GET_SELF_VALUE(cobj);
+                if (PyValue_IsNull(self_v) || PyValue_IsObject(self_v)) {
+                    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                            tstate, " while calling a Python object"))) {
+                        return PyValue_NULL;
+                    }
+                    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+                    PyObject *self_o = PyValue_IsNull(self_v)
+                        ? NULL : _PyValue_AsKnownObjectBorrowPointer(self_v);
+                    PyObject *res_o = _PyCFunction_TrampolineCall(
+                        ml->ml_meth, self_o, NULL);
+                    _PyBorrowScope_Exit(tstate, mark);
+                    _Py_LeaveRecursiveCallTstate(tstate);
+                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                }
+            }
+            else if ((flags == METH_FASTCALL ||
+                      flags == (METH_FASTCALL | METH_KEYWORDS)) &&
+                     nargs <= 2)
+            {
+                PyValueBorrow self_v = _PyCFunction_GET_SELF_VALUE(cobj);
+                if ((PyValue_IsNull(self_v) || PyValue_IsObject(self_v)) &&
+                    (nargs == 0 ||
+                     (PyValue_IsObject(small[0]) &&
+                      (nargs == 1 || PyValue_IsObject(small[1])))))
+                {
+                    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                            tstate, " while calling a Python object"))) {
+                        return PyValue_NULL;
+                    }
+                    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+                    PyObject *self_o = PyValue_IsNull(self_v)
+                        ? NULL : _PyValue_AsKnownObjectBorrowPointer(self_v);
+                    PyObject *oargs[2];
+                    if (nargs > 0) {
+                        oargs[0] = _PyValue_AsKnownObjectBorrowPointer(small[0]);
+                        if (nargs > 1) {
+                            oargs[1] = _PyValue_AsKnownObjectBorrowPointer(small[1]);
+                        }
+                    }
+                    PyObject *res_o;
+                    if (flags == METH_FASTCALL) {
+                        _PyCFunctionFast f = (_PyCFunctionFast)(void(*)(void))ml->ml_meth;
+                        res_o = f(self_o, oargs, nargs);
+                    }
+                    else {
+                        _PyCFunctionFastWithKeywords f =
+                            (_PyCFunctionFastWithKeywords)(void(*)(void))ml->ml_meth;
+                        res_o = f(self_o, oargs, nargs, NULL);
+                    }
+                    _PyBorrowScope_Exit(tstate, mark);
+                    _Py_LeaveRecursiveCallTstate(tstate);
+                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                }
+            }
+        }
+        else if (ctp == &PyMethodDescr_Type && nargs >= 1) {
+            PyMethodDescrObject *descr = (PyMethodDescrObject *)cobj;
+            if (PyValue_TYPE(small[0]) == descr->d_common.d_type) {
+                PyMethodDef *ml = descr->d_method;
+                int flags = _PyMethodDescr_GET_RAW_FLAGS(descr) & _Py_METH_CALL_FLAGS;
+                if (flags & METH_VALUE) {
+                    if ((flags == (METH_VALUE | METH_O) && nargs == 2) ||
+                        (flags == (METH_VALUE | METH_NOARGS) && nargs == 1) ||
+                        flags == METH_VALUE ||
+                        flags == (METH_VALUE | METH_KEYWORDS))
+                    {
+                        if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                                tstate, " while calling a Python object"))) {
+                            return PyValue_NULL;
+                        }
+                        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))ml->ml_meth;
+                        PyValue res = meth(PyValue_Borrow(small[0]),
+                                           nargs == 1 ? NULL : small + 1,
+                                           nargs - 1, NULL);
+                        _Py_LeaveRecursiveCallTstate(tstate);
+                        return res;
+                    }
+                }
+                else if (flags == METH_O && nargs == 2 &&
+                         PyValue_IsObject(small[0]) && PyValue_IsObject(small[1]))
+                {
+                    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                            tstate, " while calling a Python object"))) {
+                        return PyValue_NULL;
+                    }
+                    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+                    PyObject *res_o = _PyCFunction_TrampolineCall(
+                        ml->ml_meth,
+                        _PyValue_AsKnownObjectBorrowPointer(small[0]),
+                        _PyValue_AsKnownObjectBorrowPointer(small[1]));
+                    _PyBorrowScope_Exit(tstate, mark);
+                    _Py_LeaveRecursiveCallTstate(tstate);
+                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                }
+                else if (flags == METH_NOARGS && nargs == 1 &&
+                         PyValue_IsObject(small[0]))
+                {
+                    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(
+                            tstate, " while calling a Python object"))) {
+                        return PyValue_NULL;
+                    }
+                    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+                    PyObject *res_o = _PyCFunction_TrampolineCall(
+                        ml->ml_meth,
+                        _PyValue_AsKnownObjectBorrowPointer(small[0]), NULL);
+                    _PyBorrowScope_Exit(tstate, mark);
+                    _Py_LeaveRecursiveCallTstate(tstate);
+                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                }
+            }
+        }
+        else if (ctp == &PyType_Type) {
+            PyTypeObject *cls = (PyTypeObject *)cobj;
+            _Py_vectorcallvaluefunc value_call;
+            memcpy(&value_call, &cls->tp_value_vectorcall, sizeof(value_call));
+            if (value_call != NULL) {
+                return value_call(tstate, cobj, nargs == 0 ? NULL : small,
+                                  (size_t)nargs, NULL);
             }
         }
     }
@@ -2426,24 +2553,33 @@ eval_vector_value_interp(PyThreadState *tstate, PyFunctionObject *function,
 }
 
 #if defined(_PY_JIT_SUPPORTED)
-static inline Py_ALWAYS_INLINE int
-eval_vector_can_jit_direct(PyThreadState *tstate, PyCodeObject *code,
-                           const _PyCodeExec *exec)
+static inline Py_ALWAYS_INLINE const void *
+eval_vector_jit_entry0(PyThreadState *tstate, PyCodeObject *code,
+                       const _PyCodeExec *exec)
 {
-    return exec->jit_entries != NULL &&
+    const void *entry0 = exec->jit_entry0;
+    assert((entry0 != NULL) == (
+        exec->jit_entries != NULL &&
         exec->observe == NULL &&
         (code->co_flags & CO_OPTIMIZED) != 0 &&
-        !((_PyThreadStateImpl *)tstate)->trace_recording &&
-        tstate->interp->eval_frame == NULL &&
         exec->jit_unit != NULL &&
         _PyJitUnit_CanRejoin(exec->jit_unit, 0) &&
-        IR_HANDLER(exec->words[0]) == ROP_HANDLER_Start_Frame
+        exec->nwords > 0 &&
+        IR_HANDLER(exec->words[0]) == ROP_HANDLER_Start_Frame));
+    assert(entry0 == NULL || entry0 == exec->jit_entries[0]);
+    (void)code;
+    if (entry0 != NULL &&
+        !((_PyThreadStateImpl *)tstate)->trace_recording &&
+        tstate->interp->eval_frame == NULL
 #ifdef Py_DEBUG
         && !(tstate->current_frame &&
              (tstate->current_frame->flags & _PyFRAME_F_LLTRACE))
         && Py_GETENV("PYTHON_LLTRACE") == NULL
 #endif
-        ;
+    ) {
+        return entry0;
+    }
+    return NULL;
 }
 
 static Py_NO_INLINE PyValue
@@ -2604,7 +2740,8 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                             frame->slots[i] = PyValue_DUP(def_items[i - def_offset]);
                         }
 #if defined(_PY_JIT_SUPPORTED)
-                        if (eval_vector_can_jit_direct(tstate, code, exec)) {
+                        const void *entry0 = eval_vector_jit_entry0(tstate, code, exec);
+                        if (entry0 != NULL) {
                             if ((int)argcount == exec->const_first && (exec->nconst & 1)) {
                                 frame->slots[exec->const_first + exec->nconst] = PyValue_NULL;
                             }
@@ -2614,7 +2751,7 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                                 exec);
                             EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
                             PyValue result = eval_vector_jit_direct(
-                                tstate, frame, (_PyIRTailFn)exec->jit_entries[0]);
+                                tstate, frame, (_PyIRTailFn)entry0);
                             eval_datastack_assert_restored(tstate, mark);
                             return result;
                         }
@@ -2680,7 +2817,8 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
         }
     }
 #if defined(_PY_JIT_SUPPORTED)
-    if (eval_vector_can_jit_direct(tstate, code, exec)) {
+    const void *entry0 = eval_vector_jit_entry0(tstate, code, exec);
+    if (entry0 != NULL) {
         if ((int)nargs == exec->const_first && (exec->nconst & 1)) {
             /* PushFrameUncheckedFrom rounded nconst up to a pair for
              * _PyFrame_CopyConstSlots, whereas JIT Start.Frame stores only
@@ -2694,7 +2832,7 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
             exec);
         EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
         PyValue result = eval_vector_jit_direct(
-            tstate, frame, (_PyIRTailFn)exec->jit_entries[0]);
+            tstate, frame, (_PyIRTailFn)entry0);
         eval_datastack_assert_restored(tstate, mark);
         return result;
     }

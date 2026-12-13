@@ -589,6 +589,29 @@ tuple_hash(PyObject *op)
     Py_ssize_t len = Py_SIZE(v);
     PyValue *item = v->ob_item;
 
+    /* Fast path for exact 2-tuples of inline int51s: hashing two inline ints
+       cannot recurse or raise, avoiding recursion-depth accounting and generic
+       _PyValue_Hash dispatch. */
+    if (len == 2 &&
+        PyValue_IsInlineInt(item[0]) && PyValue_IsInlineInt(item[1]))
+    {
+        Py_uhash_t h0 = (Py_uhash_t)_PyLong_WordHash(PyValue_InlineInt64(item[0]));
+        Py_uhash_t h1 = (Py_uhash_t)_PyLong_WordHash(PyValue_InlineInt64(item[1]));
+        acc = _PyTuple_HASH_XXPRIME_5;
+        acc += h0 * _PyTuple_HASH_XXPRIME_2;
+        acc = _PyTuple_HASH_XXROTATE(acc);
+        acc *= _PyTuple_HASH_XXPRIME_1;
+        acc += h1 * _PyTuple_HASH_XXPRIME_2;
+        acc = _PyTuple_HASH_XXROTATE(acc);
+        acc *= _PyTuple_HASH_XXPRIME_1;
+        acc += 2 ^ (_PyTuple_HASH_XXPRIME_5 ^ 3527539UL);
+        if (acc == (Py_uhash_t)-1) {
+            acc = 1546275796;
+        }
+        FT_ATOMIC_STORE_SSIZE_RELAXED(v->ob_hash, acc);
+        return acc;
+    }
+
     /* Hashing an item recurses back into tuple_hash() when that item is
        itself a tuple, so guard the descent to raise RecursionError rather
        than overflow the C stack on a deeply nested tuple. */

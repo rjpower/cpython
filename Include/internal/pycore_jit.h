@@ -258,6 +258,10 @@ extern _PyJitUnit *_PyJit_WarmBackedge(PyThreadState *tstate,
                                        _PyInstr *next_instr,
                                        _PyInstr **resume_at);
 
+/* Synchronize exec->jit_entry0 with exec's current publish/observe/words[0]
+ * and rejoin_bits[0] state. */
+extern void _PyJit_SyncEntry0(_PyCodeExec *exec);
+
 /* The code of exec is monitored (Python/instrumentation.c): its entries
  * are unpublished, so no switch enters its unit, and compiled code running
  * in the unit leaves at the next test. */
@@ -306,6 +310,7 @@ PyAPI_FUNC(_PyJitUnit *) _PyJit_Compile(PyCodeObject *code);
 
 #else  /* !_PY_JIT_SUPPORTED */
 
+static inline void _PyJit_SyncEntry0(_PyCodeExec *Py_UNUSED(exec)) {}
 static inline void _PyJit_Retire(_PyCodeExec *Py_UNUSED(exec)) {}
 static inline void _PyJit_FreeUnits(_PyCodeExec *Py_UNUSED(exec)) {}
 static inline void _PyJit_MarkWordChanged(_PyCodeExec *Py_UNUSED(exec),

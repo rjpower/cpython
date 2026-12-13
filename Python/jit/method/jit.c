@@ -810,6 +810,7 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
         _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
         if (exec->jit_unit == unit) {
             if (i == 0) {
+                exec->jit_entry0 = NULL;
                 exec->jit_fast_entry = NULL;
             }
             exec->jit_fast_entry_tuple2 = NULL;
@@ -834,6 +835,12 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
             meta->gate_word[i] < unit->nwords) {
             uint32_t gw = meta->gate_word[i];
             unit->rejoin_bits[gw >> 6] &= ~((uint64_t)1 << (gw & 63));
+            if (gw == 0 && unit->words != NULL) {
+                _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
+                if (exec->jit_unit == unit) {
+                    exec->jit_entry0 = NULL;
+                }
+            }
         }
         uint8_t *gate = _PyJitAsm_ResolveOffset(
             meta->body_gate_off[i], unit->hot_bytes,
@@ -859,6 +866,7 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
     if (unit->words != NULL) {
         _PyCodeExec *exec = (_PyCodeExec *)unit->words - 1;
         if (exec->jit_unit == unit) {
+            exec->jit_entry0 = NULL;
             exec->jit_fast_entry = NULL;
             exec->jit_fast_entry_tuple2 = NULL;
             exec->jit_leaf_entry = NULL;

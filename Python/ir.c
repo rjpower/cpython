@@ -421,6 +421,7 @@ _PyIR_SetStartWord(_PyCodeExec *exec, PyInterpreterState *interp)
     if (exec->jit_unit != NULL) {
         _PyJit_MarkWordChanged(exec, &exec->words[0], 1);
     }
+    _PyJit_SyncEntry0(exec);
 #endif
 }
 

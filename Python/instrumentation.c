@@ -2101,6 +2101,7 @@ update_instrumentation_data(PyCodeObject *code, PyInterpreterState *interp)
             PyErr_NoMemory();
             return -1;
         }
+        code->_co_exec->jit_entry0 = NULL;
     }
     if (code->_co_monitoring->left_tools == NULL && left) {
         code->_co_monitoring->left_tools = PyMem_Calloc(code_len, 1);

@@ -16857,29 +16857,204 @@ super_new_bound(PyTypeObject *su_type, PyValueBorrow su_obj,
 // If `want_method` is set, status 1 means the attribute is a method
 // descriptor, returned unbound. Otherwise the status is 0 and the value is
 // bound, or -1 for an error.
+// When `borrowed_obj_type` is nonzero, the caller did not INCREF su_obj_type
+// (it is borrowed from su_obj); any path that may execute Python code pins
+// su_obj_type for the duration of that call.
 static _PyStatusValue
 do_super_lookup(superobject *su, PyTypeObject *su_type, PyValueBorrow su_obj,
-                PyTypeObject *su_obj_type, PyObject *name, int want_method)
+                PyTypeObject *su_obj_type, PyObject *name, int want_method,
+                int borrowed_obj_type)
 {
-    PyObject *res;
     _PyStatusValue r = {-1, PyValue_NULL};
 
     if (su_obj_type == NULL) {
         goto skip;
     }
 
-    res = _PySuper_LookupDescr(su_type, su_obj_type, name);
-    if (res != NULL) {
+#ifndef Py_GIL_DISABLED
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    struct _super_lookup_entry *super_cache = interp->types.super_cache;
+    unsigned int su_type_ver = 0;
+    unsigned int obj_type_ver = 0;
+    if (super_cache != NULL && interp->types.mutation_depth == 0) {
+        su_type_ver = _PyType_GetVersionForCurrentState(interp, su_type);
+        obj_type_ver = _PyType_GetVersionForCurrentState(interp, su_obj_type);
+        if (su_type_ver != 0 && obj_type_ver != 0) {
+            uint32_t idx = _PySuperCache_Index(su_type_ver, obj_type_ver, name);
+            struct _super_lookup_entry *entry = &super_cache[idx];
+            if (entry->obj_type_ver == obj_type_ver &&
+                entry->su_type_ver == su_type_ver &&
+                entry->name == name)
+            {
+                uint32_t flags = entry->flags;
+                PyValue cached = entry->descr;
+                if (want_method &&
+                    (flags & _Py_SUPER_CACHE_FLAG_IMMUTABLE_METHOD_DESCR))
+                {
+                    return (_PyStatusValue){1, PyValue_DUP(cached)};
+                }
+                if (flags & _Py_SUPER_CACHE_FLAG_IMMUTABLE_NO_DESCR) {
+                    return (_PyStatusValue){0, PyValue_DUP(cached)};
+                }
+                if (!PyValue_IsObject(cached)) {
+                    return (_PyStatusValue){0, cached};
+                }
+                PyObject *res_obj = _PyValue_AsKnownObjectBorrowPointer(cached);
+                if (want_method &&
+                    _PyType_HasFeature(Py_TYPE(res_obj), Py_TPFLAGS_METHOD_DESCRIPTOR))
+                {
+                    return (_PyStatusValue){1, PyValue_DUP(cached)};
+                }
+                if (Py_TYPE(res_obj)->tp_descr_get == NULL) {
+                    return (_PyStatusValue){0, PyValue_DUP(cached)};
+                }
+                Py_INCREF(res_obj);
+                if (borrowed_obj_type) {
+                    Py_INCREF(su_obj_type);
+                }
+                bool class_mode = PyValue_IsObject(su_obj) &&
+                    PyValue_AsKnownObjectBorrow(su_obj) == (PyObject *)su_obj_type;
+                if (class_mode) {
+                    r.value = _PyValue_DescrGet(res_obj, PyValue_NULL, su_obj_type);
+                }
+                else {
+                    r.value = _PyValue_DescrGet(res_obj, su_obj, su_obj_type);
+                }
+                Py_DECREF(res_obj);
+                if (borrowed_obj_type) {
+                    Py_DECREF(su_obj_type);
+                }
+                r.status = PyValue_IsNull(r.value) ? -1 : 0;
+                return r;
+            }
+        }
+    }
+#endif
+
+    if (borrowed_obj_type) {
+        Py_INCREF(su_obj_type);
+    }
+
+    PyValue found_val = PyValue_NULL;
+    int found = 0;
+    PyObject *mro = lookup_tp_mro(su_obj_type);
+    if (mro != NULL) {
+        Py_INCREF(mro);
+        assert(PyTuple_Check(mro));
+        Py_ssize_t n = PyTuple_GET_SIZE(mro);
+        Py_ssize_t i;
+        for (i = 0; i + 1 < n; i++) {
+            if ((PyObject *)su_type == _PyTuple_GET_OBJECT(mro, i)) {
+                break;
+            }
+        }
+        i++;  /* skip su_type (if any) */
+#ifndef Py_GIL_DISABLED
+        int exact_name = PyUnicode_CheckExact(name);
+        PyObject *pinned_key = NULL;
+        PyValue pinned_val = PyValue_NULL;
+#endif
+        for (; i < n; i++) {
+            PyObject *obj = _PyTuple_GET_OBJECT(mro, i);
+            PyObject *dict = lookup_tp_dict(_PyType_CAST(obj));
+            assert(dict != NULL && PyDict_Check(dict));
+#ifndef Py_GIL_DISABLED
+            if (exact_name && PyDict_CheckExact(dict)) {
+                PyDictKeysObject *dk = ((PyDictObject *)dict)->ma_keys;
+                if (dk->dk_kind == DICT_KEYS_UNICODE) {
+                    Py_ssize_t ix = _PyDictKeys_StringLookup(dk, name);
+                    if (ix >= 0) {
+                        PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(dk)[ix];
+                        assert(!PyValue_IsNull(ep->me_value));
+                        if (ep->me_key == name) {
+                            pinned_key = ep->me_key;
+                            pinned_val = ep->me_value;
+                        }
+                        found_val = PyValue_DUP(ep->me_value);
+                        found = 1;
+                        break;
+                    }
+                    if (ix == DKIX_EMPTY) {
+                        continue;
+                    }
+                }
+            }
+#endif
+            int rc = _PyDict_GetValue((PyDictObject *)dict,
+                                      PyValue_FromObjectBorrow(name), &found_val);
+            if (rc != 0) {
+                found = rc > 0 ? 1 : -1;
+                break;
+            }
+        }
+        Py_DECREF(mro);
+
+#ifndef Py_GIL_DISABLED
+        if (found > 0 && pinned_key == name && super_cache != NULL &&
+            interp->types.mutation_depth == 0)
+        {
+            if (su_type_ver == 0) {
+                (void)PyUnstable_Type_AssignVersionTag(su_type);
+                su_type_ver = _PyType_GetVersionForCurrentState(interp, su_type);
+            }
+            if (obj_type_ver == 0) {
+                (void)PyUnstable_Type_AssignVersionTag(su_obj_type);
+                obj_type_ver = _PyType_GetVersionForCurrentState(interp, su_obj_type);
+            }
+            if (su_type_ver != 0 && obj_type_ver != 0 &&
+                interp->types.mutation_depth == 0)
+            {
+                uint32_t flags = 0;
+                if (!PyValue_IsObject(pinned_val)) {
+                    flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_NO_DESCR;
+                }
+                else {
+                    PyTypeObject *dtp = Py_TYPE(
+                        _PyValue_AsKnownObjectBorrowPointer(pinned_val));
+                    if (dtp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
+                        if (dtp->tp_flags & Py_TPFLAGS_METHOD_DESCRIPTOR) {
+                            flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_METHOD_DESCR;
+                        }
+                        else if (dtp->tp_descr_get == NULL) {
+                            flags = _Py_SUPER_CACHE_FLAG_IMMUTABLE_NO_DESCR;
+                        }
+                    }
+                }
+                uint32_t idx = _PySuperCache_Index(su_type_ver, obj_type_ver, name);
+                super_cache[idx] = (struct _super_lookup_entry){
+                    .su_type_ver = su_type_ver,
+                    .obj_type_ver = obj_type_ver,
+                    .name = pinned_key,
+                    .descr = pinned_val,
+                    .flags = flags,
+                    ._pad = 0,
+                };
+            }
+        }
+#endif
+    }
+
+    if (found > 0) {
+        if (!PyValue_IsObject(found_val)) {
+            if (borrowed_obj_type) {
+                Py_DECREF(su_obj_type);
+            }
+            return (_PyStatusValue){0, found_val};
+        }
+        PyObject *res = _PyValue_AsKnownObjectBorrowPointer(found_val);
         if (want_method &&
-            _PyType_HasFeature(Py_TYPE(res), Py_TPFLAGS_METHOD_DESCRIPTOR)) {
-            r.status = 1;
-            r.value = PyValue_DUP(PyValue_FromObjectBorrow(res));
-            Py_DECREF(res);
-            return r;
+            _PyType_HasFeature(Py_TYPE(res), Py_TPFLAGS_METHOD_DESCRIPTOR))
+        {
+            if (borrowed_obj_type) {
+                Py_DECREF(su_obj_type);
+            }
+            return (_PyStatusValue){1, found_val};
         }
         if (Py_TYPE(res)->tp_descr_get == NULL) {
-            r = (_PyStatusValue){0, PyValue_FromObjectSteal(res)};
-            return r;
+            if (borrowed_obj_type) {
+                Py_DECREF(su_obj_type);
+            }
+            return (_PyStatusValue){0, found_val};
         }
         /* Only pass 'obj' param if this is instance-mode super
            (See SF ID #743627)  */
@@ -16891,11 +17066,17 @@ do_super_lookup(superobject *su, PyTypeObject *su_type, PyValueBorrow su_obj,
         else {
             r.value = _PyValue_DescrGet(res, su_obj, su_obj_type);
         }
-        Py_DECREF(res);
+        PyValue_CLOSE(found_val);
+        if (borrowed_obj_type) {
+            Py_DECREF(su_obj_type);
+        }
         r.status = PyValue_IsNull(r.value) ? -1 : 0;
         return r;
     }
-    else if (PyErr_Occurred()) {
+    else if (found < 0 || PyErr_Occurred()) {
+        if (borrowed_obj_type) {
+            Py_DECREF(su_obj_type);
+        }
         return r;
     }
 
@@ -16903,6 +17084,9 @@ do_super_lookup(superobject *su, PyTypeObject *su_type, PyValueBorrow su_obj,
     if (su == NULL) {
         su = super_new_bound(su_type, su_obj, su_obj_type);
         if (su == NULL) {
+            if (borrowed_obj_type) {
+                Py_DECREF(su_obj_type);
+            }
             return r;
         }
         r.value = _PyObject_GenericGetAttrValue(
@@ -16912,6 +17096,9 @@ do_super_lookup(superobject *su, PyTypeObject *su_type, PyValueBorrow su_obj,
     else {
         r.value = _PyObject_GenericGetAttrValue(
             PyValue_FromObjectBorrow((PyObject *)su), name);
+    }
+    if (borrowed_obj_type) {
+        Py_DECREF(su_obj_type);
     }
     r.status = PyValue_IsNull(r.value) ? -1 : 0;
     return r;
@@ -16935,7 +17122,7 @@ super_getattro_value(PyValueBorrow self, PyObject *name)
 
     _PyStatusValue r = do_super_lookup(su, su->type, PyValue_Borrow(su->obj),
                                        su->obj_type,
-                                       name, 0);
+                                       name, 0, 0);
     return r.value;
 }
 
@@ -17020,12 +17207,22 @@ _PyStatusValue
 (_PySuper_LookupValue)(PyTypeObject *su_type, PyValueBorrow su_obj,
                        PyObject *name, int want_method)
 {
+    if (PyValue_IsObject(su_obj)) {
+        PyObject *o = _PyValue_AsKnownObjectBorrowPointer(su_obj);
+        PyTypeObject *tp = Py_TYPE(o);
+        if (!PyType_FastSubclass(tp, Py_TPFLAGS_TYPE_SUBCLASS) &&
+            PyType_IsSubtype(tp, su_type))
+        {
+            return do_super_lookup(NULL, su_type, su_obj, tp,
+                                   name, want_method, 1);
+        }
+    }
     PyTypeObject *su_obj_type = supercheck(su_type, su_obj);
     if (su_obj_type == NULL) {
         return (_PyStatusValue){-1, PyValue_NULL};
     }
     _PyStatusValue r = do_super_lookup(NULL, su_type, su_obj, su_obj_type,
-                                       name, want_method);
+                                       name, want_method, 0);
     Py_DECREF(su_obj_type);
     return r;
 }

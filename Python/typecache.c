@@ -192,6 +192,13 @@ _PyTypeCache_InitInterp(PyInterpreterState *interp)
         interp->types.type_cache_l1 = (struct _type_cache_l1_set *)aligned;
         assert(((uintptr_t)interp->types.type_cache_l1 & align_mask) == 0);
     }
+    if (interp->types.super_cache == NULL) {
+        interp->types.super_cache = PyMem_RawCalloc(
+            _Py_SUPER_CACHE_SIZE, sizeof(struct _super_lookup_entry));
+        if (interp->types.super_cache == NULL) {
+            return -1;
+        }
+    }
 #else
     (void)interp;
 #endif
@@ -206,6 +213,10 @@ _PyTypeCache_FiniInterp(PyInterpreterState *interp)
         interp->types.type_cache_l1_raw = NULL;
         interp->types.type_cache_l1 = NULL;
     }
+    if (interp->types.super_cache != NULL) {
+        PyMem_RawFree(interp->types.super_cache);
+        interp->types.super_cache = NULL;
+    }
 }
 
 void
@@ -214,22 +225,40 @@ _PyTypeCache_ClearL1(PyInterpreterState *interp)
     if (interp->types.type_cache_l1 != NULL) {
         memset(interp->types.type_cache_l1, 0, _Py_TYPECACHE_L1_TOTAL_BYTES);
     }
+#ifndef Py_GIL_DISABLED
+    if (interp->types.super_cache != NULL) {
+        memset(interp->types.super_cache, 0,
+               _Py_SUPER_CACHE_SIZE * sizeof(struct _super_lookup_entry));
+    }
+#endif
 }
 
 static void
 l1_purge_version(PyInterpreterState *interp, unsigned int version)
 {
-    struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
-    if (l1 == NULL || version == 0) {
+    if (version == 0) {
         return;
     }
-    for (uint32_t s = 0; s < _Py_TYPECACHE_L1_SETS; s++) {
-        for (uint32_t w = 0; w < _Py_TYPECACHE_L1_WAYS; w++) {
-            if (l1[s].version_tag[w] == version) {
-                l1[s].version_tag[w] = 0;
+    struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
+    if (l1 != NULL) {
+        for (uint32_t s = 0; s < _Py_TYPECACHE_L1_SETS; s++) {
+            for (uint32_t w = 0; w < _Py_TYPECACHE_L1_WAYS; w++) {
+                if (l1[s].version_tag[w] == version) {
+                    l1[s].version_tag[w] = 0;
+                }
             }
         }
     }
+#ifndef Py_GIL_DISABLED
+    struct _super_lookup_entry *sc = interp->types.super_cache;
+    if (sc != NULL) {
+        for (uint32_t i = 0; i < _Py_SUPER_CACHE_SIZE; i++) {
+            if (sc[i].su_type_ver == version || sc[i].obj_type_ver == version) {
+                sc[i].obj_type_ver = 0;
+            }
+        }
+    }
+#endif
 }
 
 void

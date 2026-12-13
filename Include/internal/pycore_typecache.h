@@ -388,6 +388,48 @@ _PyTypeCache_L1Store(PyInterpreterState *interp, unsigned int version,
 }
 #endif
 
+#ifndef Py_GIL_DISABLED
+/* Per-interpreter direct-mapped super() descriptor lookup cache.
+ * Keyed by (su_type_ver, obj_type_ver, name) where both version tags are
+ * nonzero and name/descr are borrowed from the owner class's tp_dict.
+ * Soundness: PyType_Modified() recursively zeroes tp_version_tag on all
+ * subclasses whenever any class in obj_type's MRO is mutated (and tags are
+ * never reused), so matching nonzero tags guarantee both the MRO and the
+ * owner dict entry (key and value) remain live and unchanged. */
+#define _Py_SUPER_CACHE_BITS        9
+#define _Py_SUPER_CACHE_SIZE        (1u << _Py_SUPER_CACHE_BITS)
+#define _Py_SUPER_CACHE_MASK        (_Py_SUPER_CACHE_SIZE - 1u)
+#define _Py_SUPER_CACHE_ENTRY_SHIFT 5
+#define _Py_SUPER_CACHE_HASH_SHIFT  17
+#define _Py_SUPER_CACHE_HASH_MUL    0x9e3779b97f4a7c15ULL
+#define _Py_SUPER_CACHE_HASH_RSHIFT (64 - _Py_SUPER_CACHE_BITS)
+
+#define _Py_SUPER_CACHE_FLAG_IMMUTABLE_METHOD_DESCR 1u
+#define _Py_SUPER_CACHE_FLAG_IMMUTABLE_NO_DESCR     2u
+
+struct _super_lookup_entry {
+    uint32_t su_type_ver;
+    uint32_t obj_type_ver;
+    PyObject *name;
+    PyValue descr;
+    uint32_t flags;
+    uint32_t _pad;
+};
+
+static_assert(sizeof(struct _super_lookup_entry) == (1u << _Py_SUPER_CACHE_ENTRY_SHIFT),
+              "_super_lookup_entry must stay 32 bytes for shift-indexed JIT probes");
+
+static inline uint32_t
+_PySuperCache_Index(uint32_t su_type_ver, uint32_t obj_type_ver, PyObject *name)
+{
+    uint64_t h = ((uint64_t)obj_type_ver << _Py_SUPER_CACHE_HASH_SHIFT) ^
+                 (uint64_t)su_type_ver ^
+                 ((uint64_t)(uintptr_t)name >> 3);
+    h *= _Py_SUPER_CACHE_HASH_MUL;
+    return (uint32_t)((h >> _Py_SUPER_CACHE_HASH_RSHIFT) & _Py_SUPER_CACHE_MASK);
+}
+#endif
+
 static inline _PyTypeCacheResult
 _PyTypeCache_LookupResult(PyTypeObject *type, PyObject *name)
 {

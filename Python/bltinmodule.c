@@ -3679,6 +3679,48 @@ zip_traverse(PyObject *self, visitproc visit, void *arg)
     return 0;
 }
 
+#ifndef Py_GIL_DISABLED
+/* Inline next-element fetch for exact list_iterator or tuple_iterator inside
+ * the 2-arg zip() fast path. Returns 1 on item produced (owned in *out),
+ * 0 on exhaustion (marking the iterator exhausted and releasing it_seq). */
+static inline int
+zip_fast_seqiter_next(PyObject *it_obj, PyValue *out)
+{
+    if (Py_IS_TYPE(it_obj, &PyListIter_Type)) {
+        _PyListIterObject *it = (_PyListIterObject *)it_obj;
+        Py_ssize_t index = it->it_index;
+        if (index < 0) {
+            return 0;
+        }
+        PyListObject *seq = it->it_seq;
+        if ((size_t)index >= (size_t)Py_SIZE(seq)) {
+            it->it_index = -1;
+            it->it_seq = NULL;
+            Py_DECREF(seq);
+            return 0;
+        }
+        *out = PyValue_DUP(seq->ob_item[index]);
+        it->it_index = index + 1;
+        return 1;
+    }
+    assert(Py_IS_TYPE(it_obj, &PyTupleIter_Type));
+    _PyTupleIterObject *it = (_PyTupleIterObject *)it_obj;
+    PyTupleObject *seq = it->it_seq;
+    if (seq == NULL) {
+        return 0;
+    }
+    Py_ssize_t index = it->it_index;
+    if (index < PyTuple_GET_SIZE(seq)) {
+        *out = PyValue_DUP(seq->ob_item[index]);
+        it->it_index = index + 1;
+        return 1;
+    }
+    it->it_seq = NULL;
+    Py_DECREF(seq);
+    return 0;
+}
+#endif
+
 /* The value iternext slot of zip (R16): without strict, the end of an
    inner iterator, with its return value, or its error is zip's. The result
    tuple holds the items' words. */
@@ -3695,6 +3737,56 @@ zip_next_value(PyObject *self)
 
     if (tuplesize == 0)
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+
+#ifndef Py_GIL_DISABLED
+    if (tuplesize == 2) {
+        PyObject *it0 = _PyTuple_GET_OBJECT(lz->ittuple, 0);
+        PyObject *it1 = _PyTuple_GET_OBJECT(lz->ittuple, 1);
+        if ((Py_IS_TYPE(it0, &PyListIter_Type) || Py_IS_TYPE(it0, &PyTupleIter_Type)) &&
+            (Py_IS_TYPE(it1, &PyListIter_Type) || Py_IS_TYPE(it1, &PyTupleIter_Type)))
+        {
+            PyValue v0, v1;
+            if (!zip_fast_seqiter_next(it0, &v0)) {
+                if (lz->strict) {
+                    i = 0;
+                    item = (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+                    goto check;
+                }
+                return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+            }
+            if (!zip_fast_seqiter_next(it1, &v1)) {
+                PyValue_CLOSE(v0);
+                if (lz->strict) {
+                    i = 1;
+                    item = (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+                    goto check;
+                }
+                return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+            }
+            if (_PyObject_IsUniquelyReferenced(result)) {
+                Py_INCREF(result);
+                PyTupleObject *t = (PyTupleObject *)result;
+                PyValue old0 = t->ob_item[0];
+                PyValue old1 = t->ob_item[1];
+                t->ob_item[0] = v0;
+                t->ob_item[1] = v1;
+                _PyTuple_RecycleAfterFill(result);
+                PyValue_XCLOSE(old0);
+                PyValue_XCLOSE(old1);
+                return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
+            }
+            result = PyTuple_New(2);
+            if (result == NULL) {
+                PyValue_CLOSE(v0);
+                PyValue_CLOSE(v1);
+                return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+            }
+            PyTuple_SET_VALUE(result, 0, v0);
+            PyTuple_SET_VALUE(result, 1, v1);
+            return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
+        }
+    }
+#endif
 
     if (_PyObject_IsUniquelyReferenced(result)) {
         Py_INCREF(result);

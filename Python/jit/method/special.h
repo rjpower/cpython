@@ -402,6 +402,15 @@ extern int _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site,
                                                int16_t ok_sslot, int32_t err_bid,
                                                int16_t err_pslot,
                                                int16_t err_sslot);
+extern int _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
+                                                 MJBlockEmit *be,
+                                                 uint16_t call_op,
+                                                 const _PyJitRef *args,
+                                                 int is_method,
+                                                 int32_t ok_bid, int16_t ok_pslot,
+                                                 int16_t ok_sslot, int32_t err_bid,
+                                                 int16_t err_pslot,
+                                                 int16_t err_sslot);
 
 /* ---- Freelist & mimalloc inline allocators (special_alloc.c) ----------- */
 

@@ -162,33 +162,11 @@ mj_licm_record_guard(const MJMethod *m, const _PyJitIR *ir, uint32_t guard_k,
         return;
     }
     const _PyJitIns *li = &ir->ins[lhs];
-    int is_tv_mem = (li->op == _PyJIT_OP_mem_Load32 && li->nargs == 1 &&
-                     li->imm == (int64_t)offsetof(PyTypeObject, tp_version_tag));
-    if (!is_tv_mem && (li->op != _PyJIT_OP_obj_LoadField || li->nargs != 1)) {
+    if (li->op != _PyJIT_OP_obj_LoadField || li->nargs != 1) {
         return;
     }
     _PyJitRef base = _PyJitIR_Operands(ir, li)[0];
     if (base >= lhs) {
-        return;
-    }
-    if (is_tv_mem) {
-        if (!lmh && imm > 0 && imm <= UINT32_MAX &&
-            ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
-            ir->ins[base].field == _PyJIT_FIELD_Object_type &&
-            ir->ins[base].nargs == 1) {
-            _PyJitRef obj_r = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-            int sl = -1;
-            if (mj_licm_ref_is_inv_slot(ir, _PyMethodOpt_DomUnwrapAsObj(ir, obj_r), lws, &sl)) {
-                const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
-                if (hso == NULL || hso->type_ver != (uint32_t)imm) {
-                    hoist_f->slot_is_obj |= (1ULL << sl);
-                    MJSlotObjFact *so = _PyMethodOpt_DomFindObj(hoist_f, sl, 1);
-                    if (so != NULL) {
-                        so->type_ver = (uint32_t)imm;
-                    }
-                }
-            }
-        }
         return;
     }
     if (li->field == _PyJIT_FIELD_Function_globals &&

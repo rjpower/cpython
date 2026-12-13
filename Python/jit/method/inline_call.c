@@ -496,16 +496,16 @@ inl_emit_defaults_and_closure_guards(MJBlockEmit *be, const MJInlinePlan *plan,
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             kdtp, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyDict_Type));
         if (_PyMethodJit_BeEmitGuard(be, kdtp_ok, fallback_bid) < 0) return -1;
-        _PyJitRef mv = _PyMethodJit_BeLoadAtOff(
-            be, kd, (int64_t)offsetof(PyDictObject, ma_values), _PyJIT_REP_PTR);
+        _PyJitRef mv = _PyMethodJit_BeLoadFieldCached(
+            be, kd, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
         _PyJitRef combined = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             mv, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
         if (_PyMethodJit_BeEmitGuard(be, combined, fallback_bid) < 0) return -1;
-        _PyJitRef keys = _PyMethodJit_BeLoadAtOff(
-            be, kd, (int64_t)offsetof(PyDictObject, ma_keys), _PyJIT_REP_PTR);
-        _PyJitRef dkv = _PyMethodJit_BeLoadU32At(
-            be, keys, (int64_t)offsetof(PyDictKeysObject, dk_version));
+        _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
+            be, kd, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+        _PyJitRef dkv = _PyMethodJit_BeLoadFieldCached(
+            be, keys, _PyJIT_FIELD_DictKeys_version, _PyJIT_REP_I64, -1);
         _PyJitRef dkv_ok = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             dkv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->kwdef_dk_ver));
@@ -630,10 +630,10 @@ static int
 inl_emit_eval_frame_guard(MJBlockEmit *be, int32_t fallback_bid)
 {
     _PyJitRef tstate = _PyMethodJit_BeThread(be);
-    _PyJitRef interp = _PyMethodJit_BeLoadAtOff(
-        be, tstate, (int64_t)offsetof(PyThreadState, interp), _PyJIT_REP_PTR);
-    _PyJitRef hook = _PyMethodJit_BeLoadAtOff(
-        be, interp, (int64_t)offsetof(PyInterpreterState, eval_frame), _PyJIT_REP_PTR);
+    _PyJitRef interp = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_interp, _PyJIT_REP_PTR, -1);
+    _PyJitRef hook = _PyMethodJit_BeLoadFieldCached(
+        be, interp, _PyJIT_FIELD_Interp_eval_frame, _PyJIT_REP_PTR, -1);
     _PyJitRef unhooked = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         hook, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
@@ -682,20 +682,20 @@ inl_emit_binary_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
 
     _PyJitRef fbp = _PyMethodJit_BeConst(
         be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)plan->fb_ptr);
-    _PyJitRef fb_lv = _PyMethodJit_BeLoadU32At(
-        be, fbp, (int64_t)offsetof(_PyFbBinary, lhs_version));
+    _PyJitRef fb_lv = _PyMethodJit_BeLoadFieldCached(
+        be, fbp, _PyJIT_FIELD_BinaryEntry_lhs_version, _PyJIT_REP_I64, -1);
     _PyJitRef fb_lv_ok = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         fb_lv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->type_version));
     if (_PyMethodJit_BeEmitGuard(be, fb_lv_ok, fallback_bid) < 0) return -1;
-    _PyJitRef fb_fv = _PyMethodJit_BeLoadU32At(
-        be, fbp, (int64_t)offsetof(_PyFbBinary, func_version));
+    _PyJitRef fb_fv = _PyMethodJit_BeLoadFieldCached(
+        be, fbp, _PyJIT_FIELD_BinaryEntry_func_version, _PyJIT_REP_I64, -1);
     _PyJitRef fb_fv_ok = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         fb_fv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->func_version));
     if (_PyMethodJit_BeEmitGuard(be, fb_fv_ok, fallback_bid) < 0) return -1;
-    _PyJitRef fn_obj = _PyMethodJit_BeLoadAtOff(
-        be, fbp, (int64_t)offsetof(_PyFbBinary, method), _PyJIT_REP_PTR);
+    _PyJitRef fn_obj = _PyMethodJit_BeLoadFieldCached(
+        be, fbp, _PyJIT_FIELD_BinaryEntry_method, _PyJIT_REP_PTR, -1);
     _PyJitRef fn_nn = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
         fn_obj, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
@@ -726,14 +726,14 @@ inl_emit_property_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
 
     _PyJitRef fbp = _PyMethodJit_BeConst(
         be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)plan->fb_ptr);
-    _PyJitRef fb_tv = _PyMethodJit_BeLoadU32At(
-        be, fbp, (int64_t)offsetof(_PyFbAttr, type_version));
+    _PyJitRef fb_tv = _PyMethodJit_BeLoadFieldCached(
+        be, fbp, _PyJIT_FIELD_AttrEntry_type_version, _PyJIT_REP_I64, -1);
     _PyJitRef fb_tv_ok = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         fb_tv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->type_version));
     if (_PyMethodJit_BeEmitGuard(be, fb_tv_ok, fallback_bid) < 0) return -1;
-    _PyJitRef fb_fv = _PyMethodJit_BeLoadU32At(
-        be, fbp, (int64_t)offsetof(_PyFbAttr, func_version));
+    _PyJitRef fb_fv = _PyMethodJit_BeLoadFieldCached(
+        be, fbp, _PyJIT_FIELD_AttrEntry_keys_version, _PyJIT_REP_I64, -1);
     _PyJitRef fb_fv_ok = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         fb_fv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->func_version));
@@ -765,8 +765,8 @@ inl_emit_getitem_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         tv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->type_version));
     if (_PyMethodJit_BeEmitGuard(be, tv_ok, fallback_bid) < 0) return -1;
-    _PyJitRef fn_obj = _PyMethodJit_BeLoadAtOff(
-        be, tp, (int64_t)offsetof(PyHeapTypeObject, _spec_cache.getitem), _PyJIT_REP_PTR);
+    _PyJitRef fn_obj = _PyMethodJit_BeLoadFieldCached(
+        be, tp, _PyJIT_FIELD_HeapType_getitem, _PyJIT_REP_PTR, -1);
     _PyJitRef fn_nn = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
         fn_obj, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));

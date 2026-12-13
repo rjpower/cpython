@@ -1142,6 +1142,14 @@ _PyMethodJit_BeLoadFieldCached(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
     return _PyMethodJit_BeEmitOp(be, _PyJIT_OP_obj_LoadField, rep, field, imm, args, 1);
 }
 
+_PyJitRef
+_PyMethodJit_BeLoadFieldIndexed(MJBlockEmit *be, _PyJitRef obj, _PyJitRef idx,
+                                uint16_t field, uint8_t rep)
+{
+    _PyJitRef args[2] = {obj, idx};
+    return _PyMethodJit_BeEmitOp(be, _PyJIT_OP_obj_LoadField, rep, field, -1, args, 2);
+}
+
 void
 _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
                          int64_t imm, _PyJitRef val)
@@ -1149,6 +1157,75 @@ _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
     _PyJitRef args[2] = {obj, val};
     (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_obj_InitField, _PyJIT_REP_NONE,
                                 field, imm, args, 2);
+}
+
+void
+_PyMethodJit_BeInitFieldIndexed(MJBlockEmit *be, _PyJitRef obj, _PyJitRef idx,
+                                uint16_t field, _PyJitRef val)
+{
+    _PyJitRef args[3] = {obj, idx, val};
+    (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_obj_InitField, _PyJIT_REP_NONE,
+                                field, -1, args, 3);
+}
+
+void
+_PyMethodJit_BeInitChildFrameHeader(MJBlockEmit *be, _PyJitRef child,
+                                    _PyJitRef parent, _PyJitRef code_ref,
+                                    _PyJitRef words_ref, _PyJitRef func_val,
+                                    int borrow_fn)
+{
+    static_assert(offsetof(_PyInterpreterFrame, depth) == 56 &&
+                  offsetof(_PyInterpreterFrame, return_slot) == 60 &&
+                  offsetof(_PyInterpreterFrame, owner) == 62 &&
+                  offsetof(_PyInterpreterFrame, flags) == 63 &&
+                  FRAME_OWNED_BY_THREAD == 0,
+                  "BeInitChildFrameHeader assumes packed 64-byte frame header");
+    if (code_ref != _PyJIT_NO_REF) {
+        _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_executable,
+                                 -1, code_ref);
+    }
+    _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_previous, -1, parent);
+    _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_funcobj, -1, func_val);
+    _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_frame_obj, -1,
+                             _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
+    if (words_ref != _PyJIT_NO_REF) {
+        _PyMethodJit_BeInitField(be, child, _PyJIT_FIELD_Frame_instr_ptr,
+                                 -1, words_ref);
+        _PyMethodJit_BeStoreAtOff(
+            be, child, (int64_t)offsetof(_PyInterpreterFrame, ir_words), words_ref);
+    }
+    _PyJitRef depth = _PyMethodJit_BeLoadFieldCached(
+        be, parent, _PyJIT_FIELD_Frame_depth, _PyJIT_REP_I64, -1);
+    _PyJitRef deeper = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Add, _PyJIT_REP_I64,
+        depth, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+    /* Collapsed 64-bit store writes depth(4B), return_slot(2B=0),
+     * owner(1B=FRAME_OWNED_BY_THREAD=0), flags(1B=0). */
+    _PyMethodJit_BeStoreAtOff(
+        be, child, (int64_t)offsetof(_PyInterpreterFrame, depth), deeper);
+    if (borrow_fn) {
+        _PyMethodJit_BeInitField(
+            be, child, _PyJIT_FIELD_Frame_flags, -1,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                 (int64_t)_PyFRAME_F_BORROWED_FUNC));
+    }
+}
+
+void
+_PyMethodJit_BeLinkCalleeFrame(MJBlockEmit *be, _PyJitRef tstate,
+                               _PyJitRef parent, _PyJitRef child,
+                               int dst_slot, const _PyIRWord *ret_pc)
+{
+    if (dst_slot >= 0) {
+        _PyMethodJit_BeInitField(
+            be, parent, _PyJIT_FIELD_Frame_return_slot, -1,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)dst_slot));
+    }
+    _PyMethodJit_BeInitField(
+        be, parent, _PyJIT_FIELD_Frame_return_pc, -1,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)ret_pc));
+    _PyMethodJit_BeInitField(
+        be, tstate, _PyJIT_FIELD_Thread_current_frame, -1, child);
 }
 
 /* Load an 8-byte value at base_ptr + byte_off */

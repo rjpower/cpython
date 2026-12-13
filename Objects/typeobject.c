@@ -7616,29 +7616,16 @@ _PyType_LookupValueAndVersionUncached(PyTypeObject *type, PyObject *name,
 static Py_NO_INLINE unsigned int
 type_lookup_value_and_version_slow(PyTypeObject *type, PyObject *name,
                                    PyValue *out, unsigned int version,
-                                   struct _type_cache_l1_entry *set)
+                                   struct _type_cache_l1_set *set)
 {
     if (set != NULL) {
         for (uint32_t i = 1; i < _Py_TYPECACHE_L1_WAYS; i++) {
-            if (set[i].version_tag == version && set[i].name == name) {
+            if (set->version_tag[i] == version && set->name[i] == name) {
                 assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-                struct _type_cache_l1_entry hit = set[i];
-                if (i == 1) {
-                    set[1] = set[0];
-                }
-                else if (i == 2) {
-                    set[2] = set[1];
-                    set[1] = set[0];
-                }
-                else {
-                    for (uint32_t j = i; j > 0; j--) {
-                        set[j] = set[j - 1];
-                    }
-                }
-                set[0] = hit;
+                _PyTypeCache_L1PromoteWay(set, i);
                 OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
                 OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-                PyValueBorrow val = _PyValueGuarded_Load((_PyValueGuarded){hit.value_bits});
+                PyValueBorrow val = _PyValueGuarded_Load((_PyValueGuarded){set->value_bits[0]});
                 *out = PyValue_XDUP(val);
                 return version;
             }
@@ -7659,17 +7646,17 @@ _PyType_LookupValueAndVersion(PyTypeObject *type, PyObject *name, PyValue *out)
     unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
     if (!Py_UNLIKELY(version == 0)) {
         PyInterpreterState *interp = _PyInterpreterState_GET();
-        struct _type_cache_l1_entry *l1 = interp->types.type_cache_l1;
+        struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
         if (!Py_UNLIKELY(l1 == NULL)) {
-            struct _type_cache_l1_entry *set =
+            struct _type_cache_l1_set *set =
                 _PyTypeCache_L1SetPtr(l1, version, name);
-            if (!Py_UNLIKELY(set[0].version_tag != version ||
-                             set[0].name != name))
+            if (!Py_UNLIKELY(set->version_tag[0] != version ||
+                             set->name[0] != name))
             {
                 assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
                 OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
                 OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-                PyValueBorrow val = _PyValueGuarded_Load((_PyValueGuarded){set[0].value_bits});
+                PyValueBorrow val = _PyValueGuarded_Load((_PyValueGuarded){set->value_bits[0]});
                 *out = PyValue_XDUP(val);
                 return version;
             }
@@ -8024,7 +8011,7 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
         _PyTypeCacheResult meta_hit;
         unsigned int meta_ver = FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
         if (!Py_UNLIKELY(meta_ver == 0 ||
-                         !_PyTypeCache_L1Lookup(interp, meta_ver, name, &meta_hit)))
+                         !_PyTypeCache_L1Lookup(interp, metatype, meta_ver, name, &meta_hit)))
         {
             OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
             OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
@@ -8078,7 +8065,7 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
     _PyTypeCacheResult attr_hit;
     unsigned int type_ver = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
     if (!Py_UNLIKELY(type_ver == 0 ||
-                     !_PyTypeCache_L1Lookup(interp, type_ver, name, &attr_hit)))
+                     !_PyTypeCache_L1Lookup(interp, type, type_ver, name, &attr_hit)))
     {
         OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
         OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
@@ -8179,7 +8166,7 @@ type_getattro_slow(PyTypeObject *type, PyObject *name,
         _PyTypeCacheResult meta_hit;
         unsigned int meta_ver = FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
         if (!Py_UNLIKELY(meta_ver == 0 ||
-                         !_PyTypeCache_L1Lookup(interp, meta_ver, name, &meta_hit)))
+                         !_PyTypeCache_L1Lookup(interp, metatype, meta_ver, name, &meta_hit)))
         {
             OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
             OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
@@ -8271,17 +8258,17 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                 else {
                     unsigned int meta_ver =
                         FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
-                    const struct _type_cache_l1_entry *meta_entry =
+                    const struct _type_cache_l1_set *meta_entry =
                         meta_ver != 0
                             ? _PyTypeCache_L1LookupEntry(interp, meta_ver, name)
                             : NULL;
                     if (meta_entry != NULL) {
                         OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
                         OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-                        uint8_t meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_entry->inst_kind);
+                        uint8_t meta_m = meta_entry->meta[0];
                         PyValueBorrow meta_val =
-                            _PyValueGuarded_Load((_PyValueGuarded){meta_entry->value_bits});
-                        if (meta_dk == _Py_TYPECACHE_DESCR_DATA &&
+                            _PyValueGuarded_Load((_PyValueGuarded){meta_entry->value_bits[0]});
+                        if (meta_m == _Py_TYPECACHE_META_DESCR_DATA &&
                             PyValue_IsObject(meta_val))
                         {
                             PyObject *mo = _PyValue_AsKnownObjectBorrowPointer(meta_val);
@@ -8296,12 +8283,13 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                             }
                         }
                         else if (PyValue_IsNull(meta_val) ||
-                                 meta_dk == _Py_TYPECACHE_DESCR_NONE ||
-                                 meta_dk == _Py_TYPECACHE_DESCR_FUNC ||
-                                 meta_dk == _Py_TYPECACHE_DESCR_METHOD)
+                                 meta_m < _Py_TYPECACHE_META_CLASS_DIRECT_END)
                         {
                             meta_clear = 1;
-                            if (meta_dk == _Py_TYPECACHE_DESCR_NONE) {
+                            if (meta_m < _Py_TYPECACHE_META_INLINE_NONE_END ||
+                                (meta_m >= _Py_TYPECACHE_META_NONINLINE_NONE_BASE &&
+                                 meta_m < _Py_TYPECACHE_META_DESCR_DATA))
+                            {
                                 meta_plain_val = meta_val;
                             }
                         }
@@ -8311,27 +8299,28 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
             else if (!Py_UNLIKELY(metatype == NULL)) {
                 unsigned int meta_ver =
                     FT_ATOMIC_LOAD_UINT_RELAXED(metatype->tp_version_tag);
-                const struct _type_cache_l1_entry *meta_entry =
+                const struct _type_cache_l1_set *meta_entry =
                     meta_ver != 0
                         ? _PyTypeCache_L1LookupEntry(interp, meta_ver, name)
                         : NULL;
                 if (meta_entry != NULL) {
                     OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
                     OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
-                    uint8_t meta_dk = _Py_TYPECACHE_DESCR_KIND(meta_entry->inst_kind);
+                    uint8_t meta_m = meta_entry->meta[0];
                     PyValueBorrow meta_val =
-                        _PyValueGuarded_Load((_PyValueGuarded){meta_entry->value_bits});
+                        _PyValueGuarded_Load((_PyValueGuarded){meta_entry->value_bits[0]});
                     if (PyValue_IsNull(meta_val) ||
-                        meta_dk == _Py_TYPECACHE_DESCR_NONE ||
-                        meta_dk == _Py_TYPECACHE_DESCR_FUNC ||
-                        meta_dk == _Py_TYPECACHE_DESCR_METHOD)
+                        meta_m < _Py_TYPECACHE_META_CLASS_DIRECT_END)
                     {
                         meta_clear = 1;
-                        if (meta_dk == _Py_TYPECACHE_DESCR_NONE) {
+                        if (meta_m < _Py_TYPECACHE_META_INLINE_NONE_END ||
+                            (meta_m >= _Py_TYPECACHE_META_NONINLINE_NONE_BASE &&
+                             meta_m < _Py_TYPECACHE_META_DESCR_DATA))
+                        {
                             meta_plain_val = meta_val;
                         }
                     }
-                    else if (meta_dk == _Py_TYPECACHE_DESCR_DATA &&
+                    else if (meta_m == _Py_TYPECACHE_META_DESCR_DATA &&
                              PyValue_IsObject(meta_val))
                     {
                         PyObject *mo = _PyValue_AsKnownObjectBorrowPointer(meta_val);
@@ -8348,19 +8337,17 @@ _Py_type_getattro_impl(PyTypeObject *type, PyObject *name,
                 }
             }
             if (!Py_UNLIKELY(!meta_clear)) {
-                const struct _type_cache_l1_entry *attr_entry =
+                const struct _type_cache_l1_set *attr_entry =
                     _PyTypeCache_L1LookupEntry(interp, type_ver, name);
                 if (!Py_UNLIKELY(attr_entry == NULL)) {
                     OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
                     OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
                     assert(_PyType_IsReady(type));
                     PyValueBorrow attr_val =
-                        _PyValueGuarded_Load((_PyValueGuarded){attr_entry->value_bits});
+                        _PyValueGuarded_Load((_PyValueGuarded){attr_entry->value_bits[0]});
                     if (!Py_UNLIKELY(PyValue_IsNull(attr_val))) {
-                        uint8_t attr_dk = _Py_TYPECACHE_DESCR_KIND(attr_entry->inst_kind);
-                        if (!Py_UNLIKELY(attr_dk != _Py_TYPECACHE_DESCR_NONE &&
-                                         attr_dk != _Py_TYPECACHE_DESCR_FUNC &&
-                                         attr_dk != _Py_TYPECACHE_DESCR_METHOD))
+                        uint8_t attr_m = attr_entry->meta[0];
+                        if (!Py_UNLIKELY(attr_m >= _Py_TYPECACHE_META_CLASS_DIRECT_END))
                         {
                             return PyValue_DUP(attr_val);
                         }

@@ -617,15 +617,20 @@ typedef struct {
 
 #define TYPE_VERSION_CACHE_SIZE (1<<12)  /* Must be a power of 2 */
 
-/* 4-way set-associative L1 global megamorphic type-attribute cache.
- * Each entry is 32 bytes; each 4-way set is 128 bytes (2x 64B cache lines,
- * 128B-aligned: Line 0 = Way 0+1 MRU, Line 1 = Way 2+3). */
+/* 3-way set-associative SoA L1 global megamorphic type-attribute cache.
+ * Each 3-way set is exactly 64 bytes (1x 64B cache line, 64B-aligned):
+ *   bytes  0..11: unsigned int version_tag[3]
+ *   bytes 12..14: uint8_t meta[3] (packed inst_kind + descr_kind + slot ix)
+ *   byte      15: uint8_t _pad
+ *   bytes 16..39: PyObject *name[3] (full 64-bit pointers, LA57-safe)
+ *   bytes 40..63: uintptr_t value_bits[3] (full 64-bit _PyValueGuarded.bits)
+ * 1024 sets x 64 bytes = 64 KiB total (3,072 entries, zero cache-line splits). */
 #define _Py_TYPECACHE_L1_SET_LOG2 10
 #define _Py_TYPECACHE_L1_SETS (1u << _Py_TYPECACHE_L1_SET_LOG2)
-#define _Py_TYPECACHE_L1_WAYS 4u
+#define _Py_TYPECACHE_L1_WAYS 3u
 #define _Py_TYPECACHE_L1_SIZE (_Py_TYPECACHE_L1_SETS * _Py_TYPECACHE_L1_WAYS)
 
-/* L1 entry handler flags packed into inst_kind (8 bits):
+/* Unpacked handler flags used in _PyTypeCacheResult.inst_kind (8 bits):
  *   bits 0..1: instance dict layout for (type, name)
  *   bits 2..4: immutable descriptor kind of cached value_bits */
 #define _Py_TYPECACHE_INST_MASK        0x03u
@@ -645,14 +650,51 @@ typedef struct {
 #define _Py_TYPECACHE_INST_KIND(flags)  ((flags) & _Py_TYPECACHE_INST_MASK)
 #define _Py_TYPECACHE_DESCR_KIND(flags) ((flags) & _Py_TYPECACHE_DESCR_MASK)
 
-struct _type_cache_l1_entry {
-    unsigned int version_tag;  /* Nonzero tp_version_tag; 0 = empty */
-    uint16_t inst_basicsize;   /* tp->tp_basicsize when inst_kind is INLINE_SLOT/NOT_IN_KEYS */
-    uint8_t inst_kind;         /* Packed _Py_TYPECACHE_INST_* | _Py_TYPECACHE_DESCR_* */
-    uint8_t inst_ix;           /* Index in ht_cached_keys (< SHARED_KEYS_MAX_SIZE) */
-    PyObject *name;            /* Interned exact str (kept alive by L2 while version matches) */
-    uintptr_t value_bits;      /* _PyValueGuarded.bits (0 = PyValue_NULL cached miss) */
-    uintptr_t _pad2;           /* Pad to 32 bytes */
+/* Compact 8-bit L1 per-way metadata byte (`meta[w]`), encoding inst_kind,
+ * descr_kind, inline-values slot index (0..31), and tp_basicsize == sizeof(PyObject):
+ *
+ *   0x00..0x1F : INST_INLINE_SLOT | DESCR_NONE, basicsize == sizeof(PyObject), ix = meta
+ *   0x20..0x3F : INST_INLINE_SLOT | DESCR_NONE, general basicsize,             ix = meta & 0x1F
+ *   0x40..0x5F : INST_INLINE_SLOT | DESCR_METHOD,                              ix = meta & 0x1F
+ *   0x60..0x7F : INST_INLINE_SLOT | DESCR_FUNC,                                ix = meta & 0x1F
+ *   0x80..0x83 : non-inline DESCR_FUNC    (low 2 bits = inst_kind)
+ *   0x84..0x87 : non-inline DESCR_METHOD  (low 2 bits = inst_kind)
+ *   0x88..0x8B : non-inline DESCR_NONE    (low 2 bits = inst_kind)
+ *   0x8C       : DESCR_DATA (data descriptor shadows instance dict)
+ *   0x90..0x93 : non-inline DESCR_UNKNOWN (low 2 bits = inst_kind)
+ *   0xA0..0xBF : INST_INLINE_SLOT | DESCR_UNKNOWN,                             ix = meta & 0x1F
+ */
+#define _Py_TYPECACHE_META_IX_MASK              0x1Fu
+#define _Py_TYPECACHE_META_INLINE_NONE_16_BASE  0x00u
+#define _Py_TYPECACHE_META_INLINE_NONE_16_END   0x20u
+#define _Py_TYPECACHE_META_INLINE_NONE_GEN_BASE 0x20u
+#define _Py_TYPECACHE_META_INLINE_NONE_END      0x40u
+#define _Py_TYPECACHE_META_INLINE_METHOD_BASE   0x40u
+#define _Py_TYPECACHE_META_INLINE_FUNC_BASE     0x60u
+#define _Py_TYPECACHE_META_NONINLINE_FUNC_BASE  0x80u
+#define _Py_TYPECACHE_META_NONINLINE_METH_BASE  0x84u
+#define _Py_TYPECACHE_META_NONINLINE_NONE_BASE  0x88u
+#define _Py_TYPECACHE_META_NOT_IN_KEYS_NONE     0x8Au /* 0x88 | INST_NOT_IN_KEYS */
+#define _Py_TYPECACHE_META_NO_DICT_NONE         0x8Bu /* 0x88 | INST_NO_DICT */
+#define _Py_TYPECACHE_META_DESCR_DATA           0x8Cu
+#define _Py_TYPECACHE_META_CLASS_DIRECT_END     0x8Cu /* meta < 0x8C iff NONE|FUNC|METHOD */
+#define _Py_TYPECACHE_META_NONINLINE_UNK_BASE   0x90u
+#define _Py_TYPECACHE_META_INLINE_UNK_BASE      0xA0u
+#define _Py_TYPECACHE_META_GETMETHOD_MASK       0xFAu
+#define _Py_TYPECACHE_META_GETMETHOD_VAL        0x82u /* non-inline FUNC|METHOD & (NOT_IN_KEYS|NO_DICT) */
+#define _Py_TYPECACHE_META_GETMETHOD_NODICT_BIT 0x01u
+#define _Py_TYPECACHE_META_FUNC_RANGE_BASE      0x60u
+#define _Py_TYPECACHE_META_FUNC_RANGE_LEN       0x24u /* 0x60..0x83: all DESCR_FUNC */
+
+struct _type_cache_l1_set {
+    unsigned int version_tag[_Py_TYPECACHE_L1_WAYS]; /* Nonzero tp_version_tag; 0 = empty */
+    uint8_t meta[_Py_TYPECACHE_L1_WAYS];             /* Packed _Py_TYPECACHE_META_* */
+    uint8_t _pad;                                    /* Align name[] to offset 16 */
+    PyObject *name[_Py_TYPECACHE_L1_WAYS];           /* Interned exact str (kept alive by L2) */
+    uintptr_t value_bits[_Py_TYPECACHE_L1_WAYS];     /* _PyValueGuarded.bits (0 = cached miss) */
+#if SIZEOF_VOID_P == 4
+    uint32_t _pad32[6];                              /* Keep 64B cache-line set size on 32-bit */
+#endif
 };
 
 struct types_state {
@@ -718,10 +760,10 @@ struct types_state {
     // They are cleared when the type object is deallocated.
     PyTypeObject *type_version_cache[TYPE_VERSION_CACHE_SIZE];
 
-    /* 4-way set-associative 128B-aligned L1 megamorphic attribute lookup cache
-     * fronting per-type L2 caches (Python/typecache.c). Heap-allocated per
-     * interpreter; type_cache_l1_raw holds the unaligned allocation for free. */
-    struct _type_cache_l1_entry *type_cache_l1;
+    /* 3-way set-associative 64B-aligned single-line SoA L1 megamorphic attribute
+     * lookup cache fronting per-type L2 caches (Python/typecache.c). Heap-allocated
+     * per interpreter (64 KiB); type_cache_l1_raw holds the unaligned pointer. */
+    struct _type_cache_l1_set *type_cache_l1;
     void *type_cache_l1_raw;
 
     /* 3x64-bit partitioned Bloom filter (~2% FP) over data-descriptor names on

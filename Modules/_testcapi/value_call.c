@@ -257,6 +257,75 @@ get_self_ref(PyObject *Py_UNUSED(module), PyObject *callable)
     return self;
 }
 
+static PyObject *
+cfunction_noargs_sample(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(ignored))
+{
+    return PyLong_FromLong(42);
+}
+
+static PyObject *
+cfunction_get_flags(PyObject *Py_UNUSED(module), PyObject *func)
+{
+    int flags = PyCFunction_GetFlags(func);
+    if (flags == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    return PyLong_FromLong(flags);
+}
+
+static PyObject *
+cfunction_GET_FLAGS(PyObject *Py_UNUSED(module), PyObject *func)
+{
+    if (!PyCFunction_Check(func)) {
+        PyErr_SetString(PyExc_TypeError, "expected a builtin function or method");
+        return NULL;
+    }
+    return PyLong_FromLong(PyCFunction_GET_FLAGS(func));
+}
+
+/* Simulate a Cython-style extension dispatcher that inspects
+   PyCFunction_GET_FLAGS() for METH_NOARGS before falling back to
+   PyObject_CallNoArgs(). */
+static PyObject *
+cfunction_dispatch_noargs(PyObject *Py_UNUSED(module), PyObject *func)
+{
+    if (PyCFunction_Check(func) && (PyCFunction_GET_FLAGS(func) & METH_NOARGS)) {
+        PyObject *self = PyCFunction_GetSelfRef(func);
+        if (self == NULL && PyErr_Occurred()) {
+            return NULL;
+        }
+        PyObject *res = PyCFunction_GET_FUNCTION(func)(self, NULL);
+        Py_XDECREF(self);
+        return res;
+    }
+    return PyObject_CallNoArgs(func);
+}
+
+/* Simulate a Cython-style extension dispatcher that inspects
+   PyCFunction_GET_FLAGS() for METH_O before falling back to
+   PyObject_CallOneArg(). */
+static PyObject *
+cfunction_dispatch_o(PyObject *Py_UNUSED(module), PyObject *const *args,
+                     Py_ssize_t nargs)
+{
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "expected (func, arg)");
+        return NULL;
+    }
+    PyObject *func = args[0];
+    PyObject *arg = args[1];
+    if (PyCFunction_Check(func) && (PyCFunction_GET_FLAGS(func) & METH_O)) {
+        PyObject *self = PyCFunction_GetSelfRef(func);
+        if (self == NULL && PyErr_Occurred()) {
+            return NULL;
+        }
+        PyObject *res = PyCFunction_GET_FUNCTION(func)(self, arg);
+        Py_XDECREF(self);
+        return res;
+    }
+    return PyObject_CallOneArg(func, arg);
+}
+
 
 static PyMethodDef test_methods[] = {
     {"set_vectorcall_replacement", set_vectorcall_replacement, METH_O},
@@ -264,6 +333,12 @@ static PyMethodDef test_methods[] = {
     {"vectorcall_function_call", _PyCFunction_CAST(vectorcall_function_call),
      METH_FASTCALL},
     {"get_self_ref", get_self_ref, METH_O},
+    {"cfunction_noargs_sample", cfunction_noargs_sample, METH_NOARGS},
+    {"cfunction_get_flags", cfunction_get_flags, METH_O},
+    {"cfunction_GET_FLAGS", cfunction_GET_FLAGS, METH_O},
+    {"cfunction_dispatch_noargs", cfunction_dispatch_noargs, METH_O},
+    {"cfunction_dispatch_o", _PyCFunction_CAST(cfunction_dispatch_o),
+     METH_FASTCALL},
     {NULL},
 };
 

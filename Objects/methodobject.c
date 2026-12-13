@@ -623,7 +623,7 @@ _PyCFunction_CallScoped(_PyNativeScope *scope, PyObject *callable,
         PyErr_SetString(PyExc_SystemError, "native scope callable changed");
         return -1;
     }
-    int flags = PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS;
+    int flags = _PyCFunction_GET_RAW_FLAGS(callable) & _Py_METH_CALL_FLAGS;
     if (flags != METH_NOARGS && flags != METH_O) {
         PyErr_SetString(PyExc_SystemError,
                         "a native scope calls METH_NOARGS and METH_O functions only");
@@ -842,7 +842,7 @@ cfunction_call(PyObject *func, PyObject *args, PyObject *kwargs)
     PyThreadState *tstate = _PyThreadState_GET();
     assert(!_PyErr_Occurred(tstate));
 
-    int flags = PyCFunction_GET_FLAGS(func);
+    int flags = _PyCFunction_GET_RAW_FLAGS(func);
     if (!(flags & METH_VARARGS)) {
         /* If this is not a METH_VARARGS function, delegate to vectorcall */
         return PyVectorcall_Call(func, args, kwargs);

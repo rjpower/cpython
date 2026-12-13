@@ -29,9 +29,12 @@ PyAPI_FUNC(PyObject *) PyCFunction_GetSelfRef(PyObject *func);
 
 #ifndef Py_BUILD_CORE
 /* Direct access, with no type checks. Inside the core these are inline
-   (Include/internal/pycore_methodobject.h). The borrowed PyCFunction_GET_SELF
-   is gone: an inline self has no object to lend; use
-   PyCFunction_GetSelfRef(). */
+   (Include/internal/pycore_methodobject.h). For internal METH_VALUE functions
+   whose ml_meth uses the PyValue ABI, PyCFunction_GET_FLAGS and
+   PyCFunction_GetFlags mask out all calling-convention bits so callers fall
+   back to vectorcall / PyObject_Call rather than invoking ml_meth directly.
+   The borrowed PyCFunction_GET_SELF is gone: an inline self has no object to
+   lend; use PyCFunction_GetSelfRef(). */
 PyAPI_FUNC(PyCFunction) PyCFunction_GET_FUNCTION(PyObject *func);
 #define PyCFunction_GET_FUNCTION(func) \
     PyCFunction_GET_FUNCTION(_PyObject_CAST(func))

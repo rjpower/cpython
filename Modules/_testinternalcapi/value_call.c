@@ -189,7 +189,7 @@ static PyObject *
 meth_flags(PyObject *Py_UNUSED(module), PyObject *arg)
 {
     if (PyCFunction_Check(arg)) {
-        return PyLong_FromLong(PyCFunction_GET_FLAGS(arg));
+        return PyLong_FromLong(_PyCFunction_GET_RAW_FLAGS(arg));
     }
     if (Py_IS_TYPE(arg, &PyMethodDescr_Type)) {
         return PyLong_FromLong(((PyMethodDescrObject *)arg)->d_method->ml_flags);

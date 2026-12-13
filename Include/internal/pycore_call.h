@@ -16,10 +16,7 @@ extern "C" {
 #include "pycore_stats.h"
 #include "pycore_value_call.h"    // METH_VALUE
 
-/* Flags that determine the C calling convention. */
-#define _Py_METH_CALL_FLAGS \
-    (METH_VARARGS | METH_FASTCALL | METH_NOARGS | METH_O | \
-     METH_KEYWORDS | METH_METHOD | METH_VALUE)
+/* _Py_METH_CALL_FLAGS is defined in Include/internal/pycore_methodobject.h. */
 
 /* The C calling convention of a PyMethodDef: its flags masked by
    _Py_METH_CALL_FLAGS.  The members are every combination that

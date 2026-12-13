@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 #include "pycore_ceval.h"         // _Py_EnterRecursiveCallTstate()
+#include "pycore_methodobject.h"  // METH_VALUE
 #include "pycore_pyerrors.h"      // _PyErr_Occurred()
 #include "pycore_value.h"         // PyValue_Borrow()
 #include "pycore_value_slots.h"   // _Py_vectorcallvaluefunc
@@ -48,8 +49,8 @@ extern "C" {
  *   forms: the vectorcall checks the keywords and the number of arguments
  *   before it calls ml_meth, as the object forms' trampolines do, with their
  *   messages.
- * Valid also with METH_CLASS, METH_STATIC, METH_COEXIST. */
-#define METH_VALUE 0x0400
+ * Valid also with METH_CLASS, METH_STATIC, METH_COEXIST.
+ * Defined in Include/internal/pycore_methodobject.h. */
 
 typedef PyValue (*_PyCFunctionValue)(
     PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,

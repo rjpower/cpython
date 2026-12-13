@@ -355,7 +355,7 @@ call_classify_c_function(_PyFbCall *fb, PyObject *callable, int nargs)
         return CALL_CASE_OTHER;
     }
     int res;
-    switch (PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS) {
+    switch (_PyCFunction_GET_RAW_FLAGS(callable) & _Py_METH_CALL_FLAGS) {
         case METH_O:
             return nargs == 1 ? CALL_CASE_BUILTIN_O : CALL_CASE_OTHER;
         case METH_FASTCALL:

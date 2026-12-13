@@ -31,6 +31,16 @@ struct PyCMethodObject {
     PyTypeObject *mm_class; /* Class that defines this method */
 };
 
+/* METH_VALUE (pyjit/design/proposals/value-api-m3.md, section 1.5):
+   a call convention of its own, disjoint from METH_FASTCALL and the object
+   forms of METH_O and METH_NOARGS. Include/methodobject.h reserves 0x0400. */
+#define METH_VALUE 0x0400
+
+/* Flags that determine the C calling convention. */
+#define _Py_METH_CALL_FLAGS \
+    (METH_VARARGS | METH_FASTCALL | METH_NOARGS | METH_O | \
+     METH_KEYWORDS | METH_METHOD | METH_VALUE)
+
 /* Direct access, with no type checks. Extensions call the exported
    functions of the same names (Include/cpython/methodobject.h). */
 static inline PyCFunction
@@ -41,10 +51,35 @@ _PyCFunction_GET_FUNCTION(PyObject *func)
 #define PyCFunction_GET_FUNCTION(func) \
     _PyCFunction_GET_FUNCTION(_PyObject_CAST(func))
 
+/* Raw ml_flags, including internal METH_VALUE and its paired calling-convention
+   bits. Only core code that explicitly handles the PyValue ABI may inspect
+   these flags. */
+static inline int
+_PyCFunction_GET_RAW_FLAGS(PyObject *func)
+{
+    return _PyCFunctionObject_CAST(func)->m_ml->ml_flags;
+}
+#define _PyCFunction_GET_RAW_FLAGS(func) \
+    _PyCFunction_GET_RAW_FLAGS(_PyObject_CAST(func))
+
+/* Public-safe flags: if METH_VALUE is set, mask out all calling-convention
+   bits (and METH_VALUE itself) so callers never mistake a PyValue-returning
+   ml_meth for a PyObject*-returning METH_NOARGS/METH_O/METH_FASTCALL/
+   METH_VARARGS function. Non-calling-convention modifiers (METH_CLASS,
+   METH_STATIC, METH_COEXIST) are preserved. */
+static inline int
+_PyCFunction_PublicFlags(int flags)
+{
+    if (flags & METH_VALUE) {
+        return flags & ~_Py_METH_CALL_FLAGS;
+    }
+    return flags;
+}
+
 static inline int
 _PyCFunction_GET_FLAGS(PyObject *func)
 {
-    return _PyCFunctionObject_CAST(func)->m_ml->ml_flags;
+    return _PyCFunction_PublicFlags(_PyCFunction_GET_RAW_FLAGS(func));
 }
 #define PyCFunction_GET_FLAGS(func) _PyCFunction_GET_FLAGS(_PyObject_CAST(func))
 

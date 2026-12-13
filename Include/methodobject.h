@@ -133,7 +133,7 @@ PyAPI_FUNC(PyObject *) PyCMethod_New(PyMethodDef *, PyObject *,
 #endif
 
 /* 0x0400 is reserved for the core's METH_VALUE call convention
-   (Include/internal/pycore_value_call.h). */
+   (Include/internal/pycore_methodobject.h, Include/internal/pycore_value_call.h). */
 
 
 #ifndef Py_LIMITED_API

@@ -1465,6 +1465,10 @@ class ArmLowerer:
                 value = "PyValue_NULL"
             self.declare(self.local(s.name), "PyValue")
             self.emit(f"{s.name} = {lvalue};")
+            if ref.layout == "List" and ref.field == "items" and ref.index is not None:
+                self.emit(
+                    f"_PyList_MaintainTracking({self.expr(base)}, PyValue_Borrow({value}));"
+                )
             if element:
                 self.emit(f"_PyValueSlot_StoreRelease(&{lvalue}, {value});")
             else:

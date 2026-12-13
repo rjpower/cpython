@@ -4065,11 +4065,15 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
             gc.collect()
             assert nref() is None
 
-            # Embedded lists (n=0..4) MUST be GC-tracked and support resize past 4
+            # Empty embedded list (n=0) starts untracked and re-tracks on GC append;
+            # non-empty embedded lists (n=1..4) with GC items are tracked and resize past 4.
             n2 = Node(88)
             nref2 = weakref.ref(n2)
             l0, l1, l2, l3, l4, l5 = make_lists(n2, 2, 3, 4)
-            for lst in (l0, l1, l2, l3, l4, l5):
+            assert not gc.is_tracked(l0)
+            l0.append(n2)
+            assert gc.is_tracked(l0)
+            for lst in (l1, l2, l3, l4, l5):
                 assert gc.is_tracked(lst)
             l4.extend([10, 20, 30])
             assert len(l4) == 7 and l4[0] is n2

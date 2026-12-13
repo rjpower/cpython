@@ -87,7 +87,7 @@ list_items_are_inline(PyListObject *op, const PyValue *items)
 }
 
 static inline PyListObject *
-list_new_embedded(Py_ssize_t size, bool zero_items)
+list_new_embedded(Py_ssize_t size, bool zero_items, bool track)
 {
     assert(0 <= size && size <= LIST_EMBEDDED_CAPACITY);
     _PyEmbeddedListObject *emb = _Py_FREELIST_POP_KNOWN_GC(
@@ -117,7 +117,17 @@ list_new_embedded(Py_ssize_t size, bool zero_items)
             emb->inline_items[i] = PyValue_NULL;
         }
     }
+#ifdef _Py_NO_GC_HEAD
+    if (track) {
+        _PyObject_GC_TRACK(op);
+    }
+    else {
+        assert(!_PyObject_GC_IS_TRACKED(op));
+    }
+#else
+    (void)track;
     _PyObject_GC_TRACK(op);
+#endif
     return op;
 }
 #else
@@ -281,6 +291,16 @@ _PyList_DebugMallocStats(FILE *out)
 #endif
 }
 
+int
+_PyList_TrackFromJit(PyObject *op)
+{
+    assert(PyList_CheckExact(op));
+    if (!_PyObject_GC_IS_TRACKED(op)) {
+        _PyObject_GC_TRACK(op);
+    }
+    return 0;
+}
+
 PyObject *
 PyList_New(Py_ssize_t size)
 {
@@ -289,9 +309,15 @@ PyList_New(Py_ssize_t size)
         return NULL;
     }
 
+#ifdef _Py_NO_GC_HEAD
+    bool track = (size > 0);
+#else
+    bool track = true;
+#endif
+
 #if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
     if (size <= LIST_EMBEDDED_CAPACITY) {
-        return (PyObject *)list_new_embedded(size, true);
+        return (PyObject *)list_new_embedded(size, true, track);
     }
 #endif
 
@@ -315,17 +341,22 @@ PyList_New(Py_ssize_t size)
     }
     Py_SET_SIZE(op, size);
     op->allocated = size;
-    _PyObject_GC_TRACK(op);
+    if (track) {
+        _PyObject_GC_TRACK(op);
+    }
     return (PyObject *) op;
 }
 
 static PyObject *
-list_new_prealloc(Py_ssize_t size)
+list_new_prealloc(Py_ssize_t size, bool track)
 {
     assert(size > 0);
+#ifndef _Py_NO_GC_HEAD
+    track = true;
+#endif
 #if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
     if (size <= LIST_EMBEDDED_CAPACITY) {
-        return (PyObject *)list_new_embedded(0, false);
+        return (PyObject *)list_new_embedded(0, false, track);
     }
 #endif
     PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
@@ -345,7 +376,9 @@ list_new_prealloc(Py_ssize_t size)
     }
     Py_SET_SIZE(op, 0);
     op->allocated = size;
-    _PyObject_GC_TRACK(op);
+    if (track) {
+        _PyObject_GC_TRACK(op);
+    }
     return (PyObject *) op;
 }
 
@@ -402,6 +435,7 @@ void
     PyListObject *self = _PyList_CAST(op);
     assert(index >= 0 && index < self->allocated);
     assert(PyValue_IsNull(value) || PyValue_IsLanguageValue(value));
+    _PyList_MaintainTracking(self, PyValue_Borrow(value));
     _PyValue_CheckHome(value);
     self->ob_item[index] = value;
 }
@@ -446,6 +480,7 @@ _PyList_SetItemTakeValue(PyListObject *self, Py_ssize_t i, PyValue value)
         PyErr_SetString(PyExc_IndexError, "list assignment index out of range");
         return -1;
     }
+    _PyList_MaintainTracking(self, PyValue_Borrow(value));
     PyValue old = self->ob_item[i];  // a move: replaced below
     self->ob_item[i] = value;
     _PyValue_CheckHome(value);
@@ -509,6 +544,7 @@ ins1(PyListObject *self, Py_ssize_t where, PyValueBorrow item)
     if (where < 0) { where += n; if (where < 0) where = 0; }
     if (where > n) where = n;
     if (where < n) list_shift_items_right_lock_held(self, where, n);
+    _PyList_MaintainTracking(self, item);
     self->ob_item[where] = value;
     _PyValue_CheckHome(value);
     return 0;
@@ -549,6 +585,7 @@ list_append_grow_slow(PyListObject *self, PyValue value)
         PyValue_CLOSE(value);
         return -1;
     }
+    _PyList_MaintainTracking(self, PyValue_Borrow(value));
     self->ob_item[n] = value;
     _PyValue_CheckHome(value);
     return 0;
@@ -562,6 +599,7 @@ _PyList_AppendTakeValue(PyListObject *self, PyValue value)
     if (Py_UNLIKELY(self->allocated <= n)) {
         return list_append_grow_slow(self, value);
     }
+    _PyList_MaintainTracking(self, PyValue_Borrow(value));
     self->ob_item[n] = value;
     _PyValue_CheckHome(value);
     Py_SET_SIZE(self, n + 1);
@@ -854,7 +892,8 @@ list_slice_lock_held(PyListObject *a, Py_ssize_t ilow, Py_ssize_t ihigh)
 {
     Py_ssize_t len = ihigh - ilow;
     if (len <= 0) return PyList_New(0);
-    PyListObject *result = (PyListObject *)list_new_prealloc(len);
+    bool track = _PyObject_GC_IS_TRACKED(a) != 0;
+    PyListObject *result = (PyListObject *)list_new_prealloc(len, track);
     if (result == NULL) return NULL;
     Py_ssize_t size = Py_SIZE(a);
     ilow = Py_MIN(ilow, size);
@@ -925,7 +964,8 @@ list_concat_lock_held(PyListObject *a, PyListObject *b)
         if (na > PY_SSIZE_T_MAX - nb) return PyErr_NoMemory();
         Py_ssize_t capacity = na + nb;
         if (capacity == 0) return PyList_New(0);
-        PyListObject *result = (PyListObject *)list_new_prealloc(capacity);
+        bool track = _PyObject_GC_IS_TRACKED(a) || _PyObject_GC_IS_TRACKED(b);
+        PyListObject *result = (PyListObject *)list_new_prealloc(capacity, track);
         if (result == NULL) return NULL;
         na = Py_SIZE(a); nb = Py_SIZE(b);
         if (na > capacity || nb > capacity - na) {
@@ -991,7 +1031,8 @@ list_repeat_impl(PyListObject *a, Py_ssize_t n)
         if (size == 0) return PyList_New(0);
         if (size > PY_SSIZE_T_MAX / n) return PyErr_NoMemory();
         Py_ssize_t capacity = size * n;
-        PyListObject *result = (PyListObject *)list_new_prealloc(capacity);
+        bool track = _PyObject_GC_IS_TRACKED(a) != 0;
+        PyListObject *result = (PyListObject *)list_new_prealloc(capacity, track);
         if (result == NULL) return NULL;
         size = Py_SIZE(a);
         if (size > capacity / n) { Py_DECREF(result); continue; }
@@ -1157,6 +1198,7 @@ list_ass_slice_lock_held(PyListObject *a, Py_ssize_t ilow, Py_ssize_t ihigh, PyO
         item = a->ob_item;
         ptr_wise_atomic_memmove(a, &item[ihigh+d], &item[ihigh], k - ihigh);
     }
+    _PyList_MaintainTrackingArray(a, vitem, n);
     for (k = 0; k < n; k++, ilow++) {
         PyValueBorrow w = PyValue_Borrow(vitem[k]);
         item[ilow] = PyValue_DUP(w);
@@ -1356,6 +1398,7 @@ list_append_impl(PyListObject *self, PyValueBorrow object)
         }
         return PyValue_None;
     }
+    _PyList_MaintainTracking(self, object);
     self->ob_item[n] = owned;
     _PyValue_CheckHome(owned);
     Py_SET_SIZE(self, n + 1);
@@ -1390,6 +1433,7 @@ list_extend_from_values(PyListObject *self, const PyValue *src, Py_ssize_t n)
         return -1;
     }
 
+    _PyList_MaintainTrackingArray(self, src, n);
     PyValue *dest = self->ob_item + m;
     for (Py_ssize_t i = 0; i < n; i++) {
         dest[i] = PyValue_DUP(PyValue_Borrow(src[i]));
@@ -3313,13 +3357,30 @@ PyObject *
 _PyList_FromValueStealOnSuccess(const PyValue *src, Py_ssize_t n)
 {
     PyListObject *result;
+#ifdef _Py_NO_GC_HEAD
+    bool track = false;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        if (_PyList_ValueMayBeTracked(PyValue_Borrow(src[i]))) {
+            track = true;
+            break;
+        }
+    }
+#else
+    bool track = true;
+#endif
 #if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
     if (n >= 0 && n <= LIST_EMBEDDED_CAPACITY) {
-        result = list_new_embedded(n, false);
+        result = list_new_embedded(n, false, track);
     }
     else
 #endif
-    {
+    if (n > 0) {
+        result = (PyListObject *)list_new_prealloc(n, track);
+        if (result != NULL) {
+            Py_SET_SIZE(result, n);
+        }
+    }
+    else {
         result = (PyListObject *)PyList_New(n);
     }
     if (result == NULL) return NULL;
@@ -3597,9 +3658,33 @@ list_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
         return PyValue_NULL;
     }
 
-    if (nargs == 0 && (PyTypeObject *)type == &PyList_Type) {
-        PyObject *list = PyList_New(0);
-        return list == NULL ? PyValue_NULL : PyValue_FromObjectSteal(list);
+    if ((PyTypeObject *)type == &PyList_Type) {
+        if (nargs == 0) {
+            PyObject *list = PyList_New(0);
+            return list == NULL ? PyValue_NULL : PyValue_FromObjectSteal(list);
+        }
+        /* For list(iterable), allocate a non-embedded empty list so
+         * list_extend_from_values / list_extend_iter_lock_held can use
+         * exact preallocation (ob_item == NULL), starting untracked under
+         * _Py_NO_GC_HEAD and re-tracking only if a GC element is added. */
+        PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
+        if (op == NULL) {
+            op = PyObject_GC_New(PyListObject, &PyList_Type);
+            if (op == NULL) {
+                return PyValue_NULL;
+            }
+        }
+        op->ob_item = NULL;
+        Py_SET_SIZE(op, 0);
+        op->allocated = 0;
+#ifndef _Py_NO_GC_HEAD
+        _PyObject_GC_TRACK(op);
+#endif
+        if (list_extend_borrowed(op, PyValue_Borrow(args[0])) < 0) {
+            Py_DECREF(op);
+            return PyValue_NULL;
+        }
+        return PyValue_FromObjectSteal((PyObject *)op);
     }
     PyObject *list = PyType_GenericAlloc(_PyType_CAST(type), 0);
     if (list == NULL) {
@@ -3692,7 +3777,8 @@ static PySequenceMethods list_as_sequence = {
 static inline PyObject *
 list_slice_step_lock_held(PyListObject *a, Py_ssize_t start, Py_ssize_t step, Py_ssize_t len)
 {
-    PyListObject *result = (PyListObject *)list_new_prealloc(len);
+    bool track = _PyObject_GC_IS_TRACKED(a) != 0;
+    PyListObject *result = (PyListObject *)list_new_prealloc(len, track);
     if (result == NULL) return NULL;
     Py_ssize_t size = Py_SIZE(a);
     if (size == 0) len = 0;
@@ -3988,6 +4074,7 @@ allocate_garbage:;
 
         selfitems = self->ob_item;
         seqitems = PyList_Check(seq) ? _PyList_ITEMS(seq) : _PyTuple_ITEMS(seq);
+        _PyList_MaintainTrackingArray(self, seqitems, slicelength);
         for (cur = start, i = 0; i < slicelength;
              cur += (size_t)step, i++) {
             garbage[i] = selfitems[cur];

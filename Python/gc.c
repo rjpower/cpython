@@ -1101,8 +1101,8 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
 
     gc_refs_fini(&rt);
 
-    // Step 6: Clear HAS_GC_REF and untrack eligible primitive-only dicts and tuples
-    // among reachable objects.
+    // Step 6: Clear HAS_GC_REF and untrack eligible primitive-only dicts,
+    // lists, and tuples among reachable objects.
     Py_ssize_t rtotal = reachable_out->count;
     ritems = reachable_out->items;
     for (Py_ssize_t i = 0; i < rtotal; i++) {
@@ -1114,7 +1114,9 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
         if (bits & _PyGC_BITS_HAS_GC_REF) {
             op->ob_gc_bits = (uint8_t)(bits & ~_PyGC_BITS_HAS_GC_REF);
         }
-        else if (PyDict_CheckExact(op) && (bits & _PyGC_BITS_TRACKED)) {
+        else if ((PyDict_CheckExact(op) || PyList_CheckExact(op)) &&
+                 (bits & _PyGC_BITS_TRACKED))
+        {
             _PyObject_GC_UNTRACK(op);
         }
         if (PyTuple_CheckExact(op)) {

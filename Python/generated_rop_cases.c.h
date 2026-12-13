@@ -43881,6 +43881,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_Slow) {
             }
             list_exchange_locked5_new = PyValue_DUP(w);
             list_exchange_locked5_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded];
+            _PyList_MaintainTracking(list_exchange_locked5_l, PyValue_Borrow(list_exchange_locked5_new));
             _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded], list_exchange_locked5_new);
             _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
@@ -44178,6 +44179,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_Slow) {
             }
             list_exchange_locked5_new = PyValue_DUP(w);
             list_exchange_locked5_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded];
+            _PyList_MaintainTracking(list_exchange_locked5_l, PyValue_Borrow(list_exchange_locked5_new));
             _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded], list_exchange_locked5_new);
             _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
@@ -44498,6 +44500,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_Slow) {
             }
             list_exchange_locked5_new = PyValue_DUP(w);
             list_exchange_locked5_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded];
+            _PyList_MaintainTracking(list_exchange_locked5_l, PyValue_Borrow(list_exchange_locked5_new));
             _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded], list_exchange_locked5_new);
             _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked5_l))->ob_item)[list_exchange_locked5_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));

@@ -13,6 +13,7 @@
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_ir.h"            // _PyIR_FbEntry()
+#include "pycore_list.h"          // _PyList_MaintainTracking()
 #include "pycore_object.h"
 #include "pycore_rop_bind.h"      // _PyRop_SpendArgs()
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
@@ -130,6 +131,12 @@ eval_field(int op, int field, uint64_t obj, int64_t index, uint64_t value)
     if (op == _PyJIT_OP_obj_LoadField) {
         return load_bytes(at, f->size, f->is_signed);
     }
+#ifdef _Py_NO_GC_HEAD
+    if (field == _PyJIT_FIELD_List_items && index >= 0) {
+        _PyList_MaintainTracking((PyListObject *)(uintptr_t)obj,
+                                 PyValue_Borrow((PyValue){value}));
+    }
+#endif
     uint64_t old = f->owned ? load_bytes(at, 8, 0) : 0;
     if (f->owned && f->rep == _PyJIT_REP_PTR) {
         /* An owner word into an Own<Ptr<...>> field: its object */

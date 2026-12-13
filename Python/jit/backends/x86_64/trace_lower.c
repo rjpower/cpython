@@ -43,6 +43,9 @@ static const _PyTraceCSig DEALLOC_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRAC
 static int const_imm32(_PyJitCodegen *c, _PyJitRef v, int32_t *out);
 static uint32_t next_non_const(const _PyJitIR *ir, uint32_t p);
 static int has_hold_between(const _PyJitCodegen *c, uint32_t p, uint32_t k);
+#ifdef _Py_NO_GC_HEAD
+static void emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref, _PyJitRef item_ref);
+#endif
 
 static int
 can_fuse_samebool(_PyJitCodegen *c, _PyJitRef k)
@@ -649,6 +652,11 @@ lower_store_field(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
     _PyTraceAccess access = _PyJitIR_Access(c->ir, k);
     _PyJitRef value = _PyJitIR_StoredValue(c->ir, k);
+#ifdef _Py_NO_GC_HEAD
+    if (access.field == _PyJIT_FIELD_List_items && access.index != _PyJIT_NO_REF) {
+        emit_list_maintain_tracking(c, access.obj, value);
+    }
+#endif
     int member;
     address a = field_address(c, &access, &member);
     if (member && _PyJit_Fields[access.field].shape == _PyJIT_SHAPE_INLINE) {
@@ -857,6 +865,76 @@ lower_ref_inc(_PyJitCodegen *c, int dst, _PyJitRef v)
     x64_inc_mem(&c->a, dst, REFCNT_OFFSET, REFCNT_WIDTH);
     patch_skips(c, sk, nsk);
 }
+#endif
+
+#ifdef _Py_NO_GC_HEAD
+/* Re-track an untracked exact list if item_ref is a mortal heap object with
+ * _Py_OBJ_HAVE_GC.  Zero instructions when item_ref is statically uncounted;
+ * 1 fused test+jnz when list is already tracked; inline non-GC check (zero
+ * calls) when untracked list receives int51/float/bool/None/str; cold
+ * rejoining _PyJIT_COLD_CALL1(_PyList_TrackFromJit) only on untracked->tracked. */
+static void
+emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref, _PyJitRef item_ref)
+{
+    static_assert(_Py_OBJ_HAVE_GC < 0x100,
+                  "emit_list_maintain_tracking expects _Py_OBJ_HAVE_GC in low byte of ob_flags");
+#ifndef Py_REF_DEBUG
+    count_test ct = count_test_of(c, item_ref);
+    if (ct == COUNT_NONE) {
+        return;
+    }
+#endif
+    if (is_const(c, item_ref)) {
+        PyValueBorrow v = { (uintptr_t)_PyJitV_trace_Const_of(c->ir, item_ref).value };
+        if (!_PyList_ValueMayBeTracked(v)) {
+            return;
+        }
+    }
+    int rl = use_gpr(c, list_ref, R10);
+    int rv = use_gpr(c, item_ref, R11);
+    int done = _PyJitAsm_Label(&c->a);
+    int cold = _PyJitAsm_Label(&c->a);
+    x64_test_mem8_imm(&c->a, rl, (int32_t)offsetof(PyObject, ob_gc_bits),
+                      (uint8_t)_PyGC_BITS_TRACKED);
+    uint32_t sk_tracked = x64_jcc_short_fwd(&c->a, CC_NE);
+    uint32_t sk[2];
+    int nsk = 0;
+#ifndef Py_REF_DEBUG
+    nsk = skip_uncounted_short(c, ct, rv, sk);
+#else
+    x64_test_rr(&c->a, rv, rv);
+    sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_E);
+    if (c->owned_mask_label < 0) {
+        c->owned_mask_label = _PyJitAsm_Label(&c->a);
+    }
+    x64_test_r64_rip_label(&c->a, rv, c->owned_mask_label);
+    sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_NE);
+#endif
+    x64_test_mem8_imm(&c->a, rv, (int32_t)offsetof(PyObject, ob_flags),
+                      (uint8_t)_Py_OBJ_HAVE_GC);
+    x64_jcc(&c->a, CC_NE, cold);
+    x64_patch_short_fwd(&c->a, sk_tracked);
+    for (int i = 0; i < nsk; i++) {
+        x64_patch_short_fwd(&c->a, sk[i]);
+    }
+    _PyJitAsm_Bind(&c->a, done);
+    if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
+                       sizeof(_PyJitColdClose)) == 0) {
+        c->colds[c->ncolds++] = (_PyJitColdClose){
+            .label = cold,
+            .back = done,
+            .reg = (uint8_t)rl,
+            .kind = _PyJIT_COLD_CALL1,
+            .exit = -1,
+            .nodrain = 0,
+            .ip_word = -1,
+            .fn = (const void *)_PyList_TrackFromJit,
+        };
+    }
+}
+#endif
+
+#ifndef Py_REF_DEBUG
 
 #if !defined(Py_GIL_DISABLED) && !defined(Py_REF_DEBUG) && \
     !defined(Py_TRACE_REFS) && !defined(Py_DEBUG) && \
@@ -2340,6 +2418,9 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             if (ir->ins[v.item].rep != _PyJIT_REP_WORD) {
                 _PyTRACE_FAIL(c, "%%%u: obj.ListPlaceItem of an unboxed item", k);
             }
+#ifdef _Py_NO_GC_HEAD
+            emit_list_maintain_tracking(c, v.l, v.item);
+#endif
             int32_t imm;
             int list = use_gpr(c, v.l, R10);
             x64_load(&c->a, R10, list, NO_INDEX, 1, (int32_t)offsetof(PyListObject, ob_item), 8, 0);

@@ -8,6 +8,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_object.h"        // _PyObject_GC_IS_TRACKED(), _PyObject_GC_TRACK()
 #include "pycore_value_ops.h"
 
 PyAPI_FUNC(PyObject*) _PyList_Extend(PyListObject *, PyObject *);
@@ -73,6 +74,73 @@ PyAPI_FUNC(int) _PyList_ReserveOne(PyListObject *self);
 PyAPI_FUNC(int) _PyList_RegisterBindings(void);
 PyAPI_FUNC(PyValue) _PyList_GetValue(PyListObject *self, Py_ssize_t index);
 
+/* Re-track an untracked exact list when a potentially GC-tracked value is
+ * stored into it (soundness counterpart to primitive-only list untracking).
+ * Returns 0 for _PyJIT_COLD_CALL1 compatibility. */
+PyAPI_FUNC(int) _PyList_TrackFromJit(PyObject *op);
+
+#ifdef _Py_NO_GC_HEAD
+static inline bool
+_PyList_ValueMayBeTracked(PyValueBorrow v)
+{
+    if (!PyValue_RefcountOnObject(v)) {
+        return false;
+    }
+    PyObject *op = _PyValue_AsKnownObjectBorrowPointer(v);
+    assert((op->ob_flags & _Py_OBJ_HAVE_GC) != 0 || !_PyObject_GC_MAY_BE_TRACKED(op));
+    if ((op->ob_flags & _Py_OBJ_HAVE_GC) == 0) {
+        return false;
+    }
+    if (PyTuple_CheckExact(op)) {
+        return _PyObject_GC_IS_TRACKED(op) != 0;
+    }
+    return true;
+}
+
+static inline void
+_PyList_MaintainTracking(PyListObject *self, PyValueBorrow v)
+{
+    if (!_PyObject_GC_IS_TRACKED(self) && _PyList_ValueMayBeTracked(v)) {
+        _PyObject_GC_TRACK(self);
+    }
+}
+
+static inline void
+_PyList_MaintainTrackingArray(PyListObject *self, const PyValue *src, Py_ssize_t n)
+{
+    if (!_PyObject_GC_IS_TRACKED(self)) {
+        for (Py_ssize_t i = 0; i < n; i++) {
+            if (_PyList_ValueMayBeTracked(PyValue_Borrow(src[i]))) {
+                _PyObject_GC_TRACK(self);
+                break;
+            }
+        }
+    }
+}
+#else
+static inline bool
+_PyList_ValueMayBeTracked(PyValueBorrow v)
+{
+    (void)v;
+    return false;
+}
+
+static inline void
+_PyList_MaintainTracking(PyListObject *self, PyValueBorrow v)
+{
+    (void)self;
+    (void)v;
+}
+
+static inline void
+_PyList_MaintainTrackingArray(PyListObject *self, const PyValue *src, Py_ssize_t n)
+{
+    (void)self;
+    (void)src;
+    (void)n;
+}
+#endif
+
 /* LIST_APPEND's append: the store is in line while the list has room, and
    growth is _PyList_AppendTakeValue's.  It consumes the value on success and
    failure, as that does. */
@@ -82,6 +150,7 @@ _PyList_AppendTakeValueInline(PyListObject *self, PyValue value)
 #ifndef Py_GIL_DISABLED
     Py_ssize_t size = Py_SIZE(self);
     if (self->allocated > size) {
+        _PyList_MaintainTracking(self, PyValue_Borrow(value));
         self->ob_item[size] = value;
         _PyValue_CheckHome(value);
         Py_SET_SIZE(self, size + 1);

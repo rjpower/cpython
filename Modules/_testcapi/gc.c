@@ -177,10 +177,16 @@ test_gc_visit_objects_basic(PyObject *Py_UNUSED(self),
     PyObject *obj;
     struct gc_visit_state_basic state;
 
-    obj = PyList_New(0);
+    obj = PyList_New(1);
     if (obj == NULL) {
         return NULL;
     }
+    PyObject *elem = PySet_New(NULL);
+    if (elem == NULL) {
+        Py_DECREF(obj);
+        return NULL;
+    }
+    PyList_SET_ITEM(obj, 0, elem);
     state.target = obj;
     state.found = 0;
 
@@ -219,10 +225,16 @@ test_gc_visit_objects_frozen(PyObject *Py_UNUSED(self),
     PyObject *obj;
     struct gc_visit_state_basic state;
 
-    obj = PyList_New(0);
+    obj = PyList_New(1);
     if (obj == NULL) {
         return NULL;
     }
+    PyObject *elem = PySet_New(NULL);
+    if (elem == NULL) {
+        Py_DECREF(obj);
+        return NULL;
+    }
+    PyList_SET_ITEM(obj, 0, elem);
     if (gc_call_no_args("freeze") < 0) {
         Py_DECREF(obj);
         return NULL;

@@ -641,7 +641,8 @@ class GCTests(unittest.TestCase):
         self.assertTrue(gc.is_tracked(UserClass))
         self.assertTrue(gc.is_tracked(UserClass()))
         self.assertTrue(gc.is_tracked(UserInt()))
-        self.assertTrue(gc.is_tracked([]))
+        self.assertFalse(gc.is_tracked([]))
+        self.assertTrue(gc.is_tracked([[]]))
         self.assertTrue(gc.is_tracked(set()))
         self.assertTrue(gc.is_tracked(UserClassSlots()))
         self.assertTrue(gc.is_tracked(UserFloatSlots()))
@@ -1309,9 +1310,9 @@ class GCTests(unittest.TestCase):
     @unittest.skipIf(_testinternalcapi is None, "requires _testinternalcapi")
     def test_heap_size(self):
         count = _testinternalcapi.get_tracked_heap_size()
-        l = []
+        s = set()
         self.assertEqual(count + 1, _testinternalcapi.get_tracked_heap_size())
-        del l
+        del s
         self.assertEqual(count, _testinternalcapi.get_tracked_heap_size())
 
     @requires_gil_enabled('need generational GC')
@@ -1547,6 +1548,270 @@ class GCTests(unittest.TestCase):
         del d_tr, m, vals_with_cycle
         gc.collect()
         self.assertIsNone(mref())
+
+    @requires_gil_enabled('tests _Py_NO_GC_HEAD list untracking')
+    @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
+    def test_list_untrack_and_retrack_soundness(self):
+        import heapq
+        import pickle
+        import weakref
+
+        class Box:
+            pass
+
+        class ListSub(list):
+            pass
+
+        # 1. Empty and primitive-only exact lists start/become untracked;
+        # list subclasses stay tracked.
+        l_empty = []
+        l_ctor = list()
+        l_range = list(range(20))
+        l_prim = [1, 2, "hi", None, 3.14, True, (1, 2)]
+        l_sub = ListSub([1, 2])
+        self.assertFalse(gc.is_tracked(l_empty))
+        self.assertFalse(gc.is_tracked(l_ctor))
+        self.assertFalse(gc.is_tracked(l_range))
+        self.assertTrue(gc.is_tracked(l_sub))
+        gc.collect()
+        gc.collect()
+        self.assertFalse(gc.is_tracked(l_empty))
+        self.assertFalse(gc.is_tracked(l_ctor))
+        self.assertFalse(gc.is_tracked(l_range))
+        self.assertFalse(gc.is_tracked(l_prim))
+        self.assertTrue(gc.is_tracked(l_sub))
+
+        # gc.get_referents, copy, slice, concat, repeat, pickle preserve
+        # semantics and untracked status for primitive lists.
+        self.assertIn("hi", gc.get_referents(l_prim))
+        self.assertFalse(gc.is_tracked(l_prim.copy()))
+        self.assertFalse(gc.is_tracked(l_prim[:3]))
+        self.assertFalse(gc.is_tracked(l_prim[::2]))
+        self.assertFalse(gc.is_tracked(l_prim + [99]))
+        self.assertFalse(gc.is_tracked(l_prim * 2))
+        self.assertEqual(pickle.loads(pickle.dumps(l_prim)), l_prim)
+
+        # 2. Nested mutable containers: inner untracks, outer MUST stay tracked
+        # so later closing inner.append(outer) is collected with 0 leaks.
+        inner = [1, 2]
+        outer = [inner]
+        gc.collect()
+        self.assertFalse(gc.is_tracked(inner))
+        self.assertTrue(gc.is_tracked(outer))
+        marker = Box()
+        mref = weakref.ref(marker)
+        outer.append(marker)
+        inner.append(outer)
+        self.assertTrue(gc.is_tracked(inner))
+        del inner, outer, marker
+        gc.collect()
+        self.assertIsNone(mref())
+
+        # Nested empty list and untracked dict inside list: outer MUST stay tracked.
+        inner_empty = []
+        outer_e = [inner_empty]
+        inner_dict = {"k": 1}
+        outer_d = [inner_dict]
+        gc.collect()
+        self.assertFalse(gc.is_tracked(inner_empty))
+        self.assertFalse(gc.is_tracked(inner_dict))
+        self.assertTrue(gc.is_tracked(outer_e))
+        self.assertTrue(gc.is_tracked(outer_d))
+        m1, m2 = Box(), Box()
+        r1, r2 = weakref.ref(m1), weakref.ref(m2)
+        outer_e.append(m1)
+        inner_empty.append(outer_e)
+        outer_d.append(m2)
+        inner_dict["back"] = outer_d
+        self.assertTrue(gc.is_tracked(inner_empty))
+        self.assertTrue(gc.is_tracked(inner_dict))
+        del inner_empty, outer_e, inner_dict, outer_d, m1, m2
+        gc.collect()
+        self.assertIsNone(r1())
+        self.assertIsNone(r2())
+
+        # 3. Cross-generational safety: Gen-0 list referencing a Gen-2 GC object
+        # MUST NOT be untracked during a Gen-0 collection.
+        gen2_box = Box()
+        gen2_list = [gen2_box]
+        gc.collect()
+        l_cross = [gen2_list]
+        gc.collect(0)
+        self.assertTrue(gc.is_tracked(l_cross))
+        marker = Box()
+        mref = weakref.ref(marker)
+        gen2_list.append(l_cross)
+        l_cross.append(marker)
+        del gen2_box, gen2_list, l_cross, marker
+        gc.collect()
+        self.assertIsNone(mref())
+
+        # 4. All C mutation paths re-track untracked lists and reclaim cycles.
+        def check_cycle_reclaimed(make_list, mutate):
+            lst = make_list()
+            m = Box()
+            mref = weakref.ref(m)
+            gc.collect()
+            self.assertFalse(gc.is_tracked(lst))
+            mutate(lst, m)
+            self.assertTrue(gc.is_tracked(lst))
+            del lst, m
+            gc.collect()
+            self.assertIsNone(mref())
+
+        def append_bound(lst, m):
+            ap = lst.append
+            ap(lst)
+            ap(m)
+
+        def assign_ext_slice(lst, m):
+            lst[::2] = [lst, m]
+
+        def heap_replace(lst, m):
+            heapq.heapreplace(lst, [lst, m])
+
+        def heap_push(lst, m):
+            heapq.heappush(lst, [lst, m])
+
+        for desc, make_list, mutate in [
+            ("append_empty", lambda: [], lambda l, m: (l.append(l), l.append(m))),
+            ("append_grow", lambda: [1, 2, 3, 4], lambda l, m: (l.append(l), l.append(m))),
+            ("append_bound", lambda: [1, "a"], append_bound),
+            ("setitem", lambda: [1, 2, 3], lambda l, m: (l.__setitem__(0, l), l.__setitem__(1, m))),
+            ("insert", lambda: [1, 2], lambda l, m: (l.insert(0, l), l.insert(1, m))),
+            ("extend_list", lambda: [1, 2], lambda l, m: l.extend([l, m])),
+            ("extend_tuple", lambda: [1, 2], lambda l, m: l.extend((l, m))),
+            ("extend_gen", lambda: [1, 2], lambda l, m: l.extend(x for x in (l, m))),
+            ("slice_assign", lambda: [1, 2], lambda l, m: l.__setitem__(slice(None), [l, m])),
+            ("ext_slice_assign", lambda: [1, 2, 3, 4], assign_ext_slice),
+            ("iadd", lambda: [1, 2], lambda l, m: l.__iadd__([l, m])),
+            ("heapreplace", lambda: [1], heap_replace),
+            ("heappush", lambda: [], heap_push),
+        ]:
+            with self.subTest(kind=desc):
+                check_cycle_reclaimed(make_list, mutate)
+
+        # 5. Hot JIT-M loops: append, bound append, SetItem.ListIndex, and
+        # list comprehensions.
+        def jit_append(lst, vals):
+            for v in vals:
+                lst.append(v)
+
+        def jit_bound_append(lst, vals):
+            ap = lst.append
+            for v in vals:
+                ap(v)
+
+        def jit_setitem(lst, vals):
+            for i in range(len(vals)):
+                lst[i] = vals[i]
+
+        def jit_listcomp_str(s):
+            return [s[i] for i in range(len(s))]
+
+        def jit_listcomp_empty(n):
+            return [[] for _ in range(n)]
+
+        # Warm up JIT-M / JIT-T on primitive data.
+        s200 = "a" * 200
+        for _ in range(80):
+            tmp = []
+            jit_append(tmp, [1, 2, 3, "x", None, 1.5])
+            tmp2 = []
+            jit_bound_append(tmp2, [1, 2, 3, "x", None, 1.5])
+            tmp3 = [0] * 6
+            jit_setitem(tmp3, [1, 2, 3, "x", None, 1.5])
+            lc1 = jit_listcomp_str(s200)
+            lc2 = jit_listcomp_empty(100)
+            self.assertFalse(gc.is_tracked(tmp))
+            self.assertFalse(gc.is_tracked(tmp2))
+            self.assertFalse(gc.is_tracked(tmp3))
+            self.assertFalse(gc.is_tracked(lc1))
+            self.assertTrue(gc.is_tracked(lc2))
+            self.assertFalse(gc.is_tracked(lc2[0]))
+
+        # Hot trace loops (1500+ iters) storing primitives then a cycle on last iter.
+        prim_vals = [i if (i & 1) else f"s{i}" for i in range(1500)]
+        for desc, runner, make_target in [
+            ("trace_append", jit_append, lambda: []),
+            ("trace_bound_append", jit_bound_append, lambda: []),
+            ("trace_setitem", jit_setitem, lambda: [0] * 1500),
+        ]:
+            with self.subTest(loop=desc):
+                target = make_target()
+                m = Box()
+                mref = weakref.ref(m)
+                gc.collect()
+                self.assertFalse(gc.is_tracked(target))
+                runner(target, prim_vals)
+                self.assertFalse(gc.is_tracked(target))
+
+                target2 = make_target()
+                gc.collect()
+                self.assertFalse(gc.is_tracked(target2))
+                vals_cyc = list(prim_vals)
+                vals_cyc[-1] = [target2, m]
+                runner(target2, vals_cyc)
+                self.assertTrue(gc.is_tracked(target2))
+                del target, target2, m, vals_cyc
+                gc.collect()
+                self.assertIsNone(mref())
+
+        # List comprehensions with nested empty lists that later form cycles
+        # must reclaim with 0 leaks.
+        m = Box()
+        mref = weakref.ref(m)
+        nested = jit_listcomp_empty(100)
+        self.assertTrue(gc.is_tracked(nested))
+        self.assertFalse(gc.is_tracked(nested[0]))
+        nested[0].append(nested)
+        nested[0].append(m)
+        self.assertTrue(gc.is_tracked(nested[0]))
+        del nested, m
+        gc.collect()
+        self.assertIsNone(mref())
+
+        # 6. Verify 0 leaks and 0 growth/retrack side-exits in JIT-T for both
+        # primitive list comprehensions [s[i] for i in range(200)] and
+        # GC-containing list comprehensions [[] for _ in range(100)].
+        if _testinternalcapi is not None and hasattr(_testinternalcapi, "trace_summary"):
+            script = textwrap.dedent("""
+                import gc, weakref, _testinternalcapi as capi
+
+                class Box:
+                    pass
+
+                s = "abcdefghij" * 20
+
+                def comp_str():
+                    return [s[i] for i in range(200)]
+
+                def comp_empty():
+                    return [[] for _ in range(100)]
+
+                res_str = list(map(lambda _: comp_str(), range(120)))
+                res_emp = list(map(lambda _: comp_empty(), range(120)))
+                assert all(len(x) == 200 and not gc.is_tracked(x) for x in res_str)
+                assert all(len(x) == 100 and gc.is_tracked(x) and not gc.is_tracked(x[0])
+                           for x in res_emp)
+
+                # Close cycle through an empty inner list from JIT-T comp_empty
+                m = Box()
+                mref = weakref.ref(m)
+                cyc_outer = comp_empty()
+                cyc_outer[0].append(cyc_outer)
+                cyc_outer[0].append(m)
+                assert gc.is_tracked(cyc_outer[0])
+                del cyc_outer, m
+                gc.collect()
+                assert mref() is None
+
+                summary = capi.trace_summary()
+                assert summary["sides_compiled"] == 0, summary
+                assert summary["aborts"].get("thrash", 0) == 0, summary
+                assert summary["trees_unlinked"] == 0, summary
+            """)
+            assert_python_ok("-c", script, PYJIT_TRACE="on")
 
 
 class GCCallbackTests(unittest.TestCase):

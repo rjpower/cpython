@@ -351,6 +351,15 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
             _PyMethodJit_BeStoreAtOff(&ibe, emb, dst_off, v);
         }
     }
+#ifdef _Py_NO_GC_HEAD
+    else {
+        /* Empty `[]` starts untracked (ob_gc_bits == 0 via ob_refcnt_full). */
+        MJBlock *ib = be_block(&ibe);
+        ib->term = MJ_TERM_JUMP;
+        ib->succ[0] = ok_bid;
+        return m->failed ? -1 : 1;
+    }
+#endif
     if (_PyMethodSpecial_EmitGcTrackFreshTo(&ibe, emb, (uint16_t)ok_pslot, ok_bid) < 0) {
         return -1;
     }

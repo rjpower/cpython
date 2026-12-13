@@ -1017,6 +1017,7 @@ _PyRop_ListEnsureRoom(PyListObject *list)
 static inline void
 _PyRop_ListPlaceItem(PyListObject *list, Py_ssize_t i, PyValue item)
 {
+    _PyList_MaintainTracking(list, PyValue_Borrow(item));
     list->ob_item[i] = item;
     _PyValue_CheckHome(item);
 }

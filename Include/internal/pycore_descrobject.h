@@ -8,6 +8,8 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_methodobject.h"  // _PyCFunction_PublicFlags()
+
 typedef struct {
     PyObject_HEAD
     PyValue prop_get;
@@ -91,6 +93,30 @@ extern PyValue _PyMember_GetOneValue(const char *obj_addr, PyMemberDef *l);
 extern int _PyMember_SetOneValue(char *addr, PyMemberDef *l, PyValueBorrow v);
 #define _PyMember_SetOneValue(A, M, V) \
     (_PyMember_SetOneValue)(A, M, PyValue_Borrow(V))
+
+/* Raw ml_flags of a PyMethodDescrObject, including internal METH_VALUE and
+   its paired calling-convention bits. Only core code that explicitly handles
+   the PyValue ABI may inspect these flags. */
+static inline int
+_PyMethodDescr_GET_RAW_FLAGS(PyObject *descr)
+{
+    assert(Py_IS_TYPE(descr, &PyMethodDescr_Type) ||
+           Py_IS_TYPE(descr, &PyClassMethodDescr_Type));
+    return ((PyMethodDescrObject *)descr)->d_method->ml_flags;
+}
+#define _PyMethodDescr_GET_RAW_FLAGS(descr) \
+    _PyMethodDescr_GET_RAW_FLAGS(_PyObject_CAST(descr))
+
+/* Public-safe ml_flags of a PyMethodDescrObject (masks calling-convention
+   bits when METH_VALUE is set, preserving non-calling-convention modifiers
+   like METH_CLASS / METH_STATIC / METH_COEXIST). */
+static inline int
+_PyMethodDescr_GET_FLAGS(PyObject *descr)
+{
+    return _PyCFunction_PublicFlags(_PyMethodDescr_GET_RAW_FLAGS(descr));
+}
+#define _PyMethodDescr_GET_FLAGS(descr) \
+    _PyMethodDescr_GET_FLAGS(_PyObject_CAST(descr))
 
 #ifdef __cplusplus
 }

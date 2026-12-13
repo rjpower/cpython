@@ -32,13 +32,6 @@
 
 /* ---- Unified PEA Types & Tag Model ------------------------------------- */
 
-#define MJ_PEA_MAX_ELEMS   4
-#define MJ_PEA_MAX_ATTRS   6
-#define MJ_PEA_MAX_BLOCKS  48
-#define MJ_PEA_MAX_ALIASES 4
-#define MJ_PEA_MAX_CTPL    32
-#define MJ_PEA_MAX_CLONES  16
-#define MJ_PEA_MAX_CLONE_INSNS 1536u
 #define MJ_PEA_TERM_EXIT0  (UINT16_MAX - 1)
 #define MJ_PEA_TERM_EXIT   UINT16_MAX
 
@@ -5156,7 +5149,7 @@ mj_emit_tuple_track_checks(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
 {
     if (const_must_track) {
         _PyMethodJit_BeStoreTpl(be, tv_slot, tv);
-        return be_emit_gc_track_fresh_to(be, tv, tv_slot, cont_bid);
+        return _PyMethodSpecial_EmitGcTrackFreshTo(be, tv, tv_slot, cont_bid);
     }
     if (ndyn == 0) {
         if (!const_has_counted) {
@@ -5180,7 +5173,7 @@ mj_emit_tuple_track_checks(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
     MJBlockEmit tbe;
     _PyMethodJit_BeInit(&tbe, m, track_bid, py_w, MJ_FRAME_LIVE, NULL);
     _PyJitRef stv_t = _PyMethodJit_BeLoadTpl(&tbe, tv_slot, _PyJIT_REP_PTR);
-    if (be_emit_gc_track_fresh_to(&tbe, stv_t, tv_slot, cont_bid) < 0) {
+    if (_PyMethodSpecial_EmitGcTrackFreshTo(&tbe, stv_t, tv_slot, cont_bid) < 0) {
         return -1;
     }
 

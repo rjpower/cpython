@@ -406,6 +406,20 @@ extern int _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site,
                                                int16_t err_pslot,
                                                int16_t err_sslot);
 
+/* ---- Freelist & mimalloc inline allocators (special_alloc.c) ----------- */
+
+typedef struct {
+    _PyJitRef fls;
+    _PyJitRef fl_sz;
+    int64_t head_off;
+    int64_t size_off;
+} MJTuple2Freelist;
+
+extern int _PyMethodSpecial_GuardTuple2FreelistRecycle(
+    MJBlockEmit *be, _PyJitRef obj, int32_t slow_bid, MJTuple2Freelist *out);
+extern void _PyMethodSpecial_CommitTuple2FreelistRecycle(
+    MJBlockEmit *be, _PyJitRef obj, const MJTuple2Freelist *fl);
+
 /* ---- Builtin & method intrinsics (special_intrinsics.c) ---------------- */
 
 extern int _PyMethodSpecial_TryDispatchBuiltinIntrinsic(

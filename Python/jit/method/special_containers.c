@@ -30,6 +30,7 @@
 #include "pycore_setobject.h"
 #include "pycore_tuple.h"
 #include "pycore_typeobject.h"
+#include "pycore_unicodeobject.h"
 #include "pycore_value.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -159,23 +160,6 @@ be_emit_unpack_publish(MJBlockEmit *be, uint32_t w, int src_slot, int src_local,
 }
 
 #if defined(_Py_NO_GC_HEAD) && !defined(Py_TRACE_REFS) && !defined(Py_STATS)
-static inline void
-be_emit_dec_reftotal(MJBlockEmit *be)
-{
-#ifdef Py_REF_DEBUG
-    _PyJitRef interp = _PyMethodJit_BeLoadAtOff(
-        be, _PyMethodJit_BeThread(be),
-        (int64_t)offsetof(PyThreadState, interp), _PyJIT_REP_PTR);
-    int64_t off = (int64_t)offsetof(PyInterpreterState, object_state.reftotal);
-    _PyJitRef tot = _PyMethodJit_BeLoadAtOff(be, interp, off, _PyJIT_REP_I64);
-    _PyJitRef next = be_arith_i64(be, _PyJIT_OP_arith_Sub, tot,
-                                  _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    _PyMethodJit_BeStoreAtOff(be, interp, off, next);
-#else
-    (void)be;
-#endif
-}
-
 /* Return 1 when Unpack.Tuple(2) at `bid` cannot receive a PEA-sinkable local
  * or inlined tuple allocation (e.g. direct resume from an out-of-line call or
  * dict.items() step), so inline refcnt-1 tuples[1] freelist recycle is safe
@@ -242,39 +226,8 @@ be_emit_unpack_tuple2_recycle(MJBlockEmit *be, uint32_t w, int src_slot,
         return -1;
     }
 
-    static_assert(offsetof(PyObject, ob_refcnt_full) == 0,
-                  "tuple2 recycle expects ob_refcnt_full at offset 0");
-    static_assert(offsetof(PyObject, ob_refcnt) == 0,
-                  "tuple2 recycle expects ob_refcnt at offset 0");
-    static_assert(sizeof(((struct _Py_freelist *)0)->size) == 8,
-                  "tuple2 recycle expects 8-byte _Py_freelist.size");
-
-    _PyJitRef rc = _PyMethodJit_BeLoadU32At(
-        be, obj, (int64_t)offsetof(PyObject, ob_refcnt));
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, rc,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1),
-                     slow_pub_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef tracer_addr = _PyMethodJit_BeConst(
-        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
-    _PyJitRef tracer = _PyMethodJit_BeLoadAtOff(be, tracer_addr, 0, _PyJIT_REP_PTR);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tracer,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0),
-                     slow_pub_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef fls = _PyMethodJit_BeLoadAtOff(
-        be, _PyMethodJit_BeThread(be),
-        (int64_t)offsetof(PyThreadState, freelists), _PyJIT_REP_PTR);
-    const size_t fl_offset = offsetof(struct _Py_freelists, tuples[1]);
-    int64_t head_off = (int64_t)(fl_offset + offsetof(struct _Py_freelist, freelist));
-    int64_t size_off = (int64_t)(fl_offset + offsetof(struct _Py_freelist, size));
-    _PyJitRef fl_sz = _PyMethodJit_BeLoadAtOff(be, fls, size_off, _PyJIT_REP_I64);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, fl_sz,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                          (int64_t)Py_tuple_MAXFREELIST),
-                     slow_pub_bid) < 0) {
+    MJTuple2Freelist fl;
+    if (_PyMethodSpecial_GuardTuple2FreelistRecycle(be, obj, slow_pub_bid, &fl) < 0) {
         return -1;
     }
 
@@ -286,20 +239,7 @@ be_emit_unpack_tuple2_recycle(MJBlockEmit *be, uint32_t w, int src_slot,
         _PyJIT_REP_WORD);
     _PyMethodJit_BeStoreHome(be, src_slot,
                              _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-
-    _PyJitRef head = _PyMethodJit_BeLoadAtOff(be, fls, head_off, _PyJIT_REP_PTR);
-    /* Writing head at offset 0 links the freelist AND zeroes ob_flags (bytes
-     * 6..7 = 0 for canonical pointers, clearing _Py_OBJ_HAVE_GC so GC skips
-     * freelist blocks; ob_gc_bits at byte 5 is overwritten by head and cleared
-     * when the tuple is popped and re-initialized). */
-    _PyMethodJit_BeStoreAtOff(be, obj, 0, head);
-    _PyMethodJit_BeStoreAtOff(be, fls, head_off, obj);
-    _PyJitRef fl_sz1 = be_arith_i64(be, _PyJIT_OP_arith_Add, fl_sz,
-                                    _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    _PyMethodJit_BeStoreAtOff(be, fls, size_off, fl_sz1);
-    /* Stealing elem0/elem1 leaves their refcounts unchanged and drops obj's
-     * sole refcount by 1. */
-    be_emit_dec_reftotal(be);
+    _PyMethodSpecial_CommitTuple2FreelistRecycle(be, obj, &fl);
 
     const _PyIRWord *whead = &m->words[w];
     int dst0 = _PyIR_SpanElement(whead, ROP_HANDLER_Unpack_Generic, 0);
@@ -1117,7 +1057,7 @@ _PyMethodSpecial_EmitSetAsciiBitmapFastpath(MJMethod *m, uint32_t py_word,
     _PyJitRef c128 = _PyMethodJit_BeLoadTpl(&b128, (uint16_t)ch_slot, _PyJIT_REP_I64);
     MJIntrinsicSinkCtx sctx128 = { .be = &b128, .fallback_bid = no_bid };
     _PyJitEmitSink sink128 = mj_make_intrinsic_sink(&sctx128);
-    _PyJitRef hit128 = _pyjit_sink_set_ascii_mask128_bit(&sink128, s128, c128);
+    _PyJitRef hit128 = _PyJitIntrinsic_EmitSetAsciiMask128Bit(&sink128, s128, c128);
     be_block(&b128)->term = MJ_TERM_BRANCH;
     be_block(&b128)->u.branch.cond = hit128;
     be_block(&b128)->succ[0] = yes_bid;
@@ -1136,7 +1076,7 @@ _PyMethodSpecial_EmitSetAsciiBitmapFastpath(MJMethod *m, uint32_t py_word,
     }
     MJIntrinsicSinkCtx sctx64 = { .be = &b64, .fallback_bid = no_bid };
     _PyJitEmitSink sink64 = mj_make_intrinsic_sink(&sctx64);
-    _PyJitRef hit64 = _pyjit_sink_set_ascii_mask64_bit(&sink64, s64, c64);
+    _PyJitRef hit64 = _PyJitIntrinsic_EmitSetAsciiMask64Bit(&sink64, s64, c64);
     be_block(&b64)->term = MJ_TERM_BRANCH;
     be_block(&b64)->u.branch.cond = hit64;
     be_block(&b64)->succ[0] = yes_bid;
@@ -1496,15 +1436,15 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
                 return -1;
             }
         }
-        _PyJitRef ma_values = _PyMethodJit_BeLoadAtOff(
-            be, do_, (int64_t)offsetof(PyDictObject, ma_values), _PyJIT_REP_PTR);
+        _PyJitRef ma_values = _PyMethodJit_BeLoadFieldCached(
+            be, do_, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
         if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ma_values,
                          _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), fb) < 0) {
             return -1;
         }
     }
-    _PyJitRef keys = _PyMethodJit_BeLoadAtOff(
-        be, do_, (int64_t)offsetof(PyDictObject, ma_keys), _PyJIT_REP_PTR);
+    _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
+        be, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
     if (!skip_header_guards) {
         _PyJitRef dk_kind = _PyMethodJit_BeLoadU8At(
             be, keys, (int64_t)offsetof(PyDictKeysObject, dk_kind));
@@ -1565,20 +1505,11 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
                      fb) < 0) {
         return -1;
     }
-    _PyJitRef entry_bytes = is_general
-        ? be_arith_i64(be, _PyJIT_OP_arith_Mul, ix,
-                       _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)sizeof(PyDictKeyEntry)))
-        : be_arith_i64(be, _PyJIT_OP_arith_Shl, ix,
-                       _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 4));
-    _PyJitRef ep_off = be_arith_i64(be, _PyJIT_OP_arith_Add, idx_bytes, entry_bytes);
-    _PyJitRef ep_base = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, keys, ep_off);
-    int64_t key_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
-        (int64_t)(is_general ? offsetof(PyDictKeyEntry, me_key)
-                             : offsetof(PyDictUnicodeEntry, me_key));
-    int64_t val_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
-        (int64_t)(is_general ? offsetof(PyDictKeyEntry, me_value)
-                             : offsetof(PyDictUnicodeEntry, me_value));
+    MJIntrinsicSinkCtx dsctx = { .be = be, .fallback_bid = fb };
+    _PyJitEmitSink dsink = mj_make_intrinsic_sink(&dsctx);
+    int64_t key_disp = 0, val_disp = 0;
+    _PyJitRef ep_base = _PyJitIntrinsic_EmitDictEntryAddr(
+        &dsink, keys, idx_bytes, ix, is_general, &key_disp, &val_disp);
     _PyJitRef me_key = _PyMethodJit_BeLoadAtOff(
         be, ep_base, key_disp, is_general ? _PyJIT_REP_WORD : _PyJIT_REP_PTR);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, me_key, key_cmp,
@@ -1646,8 +1577,8 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
     _PyJitRef k = site_load_slot(spec->site, &p1, spec->key_slot);
     _PyJitRef do_ = _PyMethodJit_BeEmitUnary(&p1, _PyJIT_OP_val_AsObject,
                                              _PyJIT_REP_PTR, d);
-    _PyJitRef keys = _PyMethodJit_BeLoadAtOff(
-        &p1, do_, (int64_t)offsetof(PyDictObject, ma_keys), _PyJIT_REP_PTR);
+    _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
+        &p1, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
     _PyJitRef log2 = _PyMethodJit_BeLoadU8At(
         &p1, keys, (int64_t)offsetof(PyDictKeysObject, dk_log2_size));
     _PyJitRef hash = (const_hash != -1)
@@ -1673,12 +1604,10 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
     }
     /* Soundness guard: if ep0->me_hash == hash (e.g. 1.0/True/custom __eq__),
      * defer to C lookup instead of advancing past slot 0. */
-    _PyJitRef eb0 = be_arith_i64(
-        &p1, _PyJIT_OP_arith_Mul, ix0,
-        _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, (int64_t)sizeof(PyDictKeyEntry)));
-    _PyJitRef ep0_off = be_arith_i64(&p1, _PyJIT_OP_arith_Add, idx_bytes, eb0);
-    _PyJitRef ep0 = _PyMethodJit_BeEmitBinop(
-        &p1, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, keys, ep0_off);
+    MJIntrinsicSinkCtx p1sctx = { .be = &p1, .fallback_bid = fb };
+    _PyJitEmitSink p1sink = mj_make_intrinsic_sink(&p1sctx);
+    _PyJitRef ep0 = _PyJitIntrinsic_EmitDictEntryAddr(
+        &p1sink, keys, idx_bytes, ix0, 1, NULL, NULL);
     int64_t hash_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
                         (int64_t)offsetof(PyDictKeyEntry, me_hash);
     _PyJitRef me_hash0 = _PyMethodJit_BeLoadAtOff(&p1, ep0, hash_disp, _PyJIT_REP_I64);
@@ -1712,16 +1641,9 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
                      fb) < 0) {
         return -1;
     }
-    _PyJitRef eb1 = be_arith_i64(
-        &p1, _PyJIT_OP_arith_Mul, ix1,
-        _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, (int64_t)sizeof(PyDictKeyEntry)));
-    _PyJitRef ep1_off = be_arith_i64(&p1, _PyJIT_OP_arith_Add, idx_bytes, eb1);
-    _PyJitRef ep1 = _PyMethodJit_BeEmitBinop(
-        &p1, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, keys, ep1_off);
-    int64_t key_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
-                       (int64_t)offsetof(PyDictKeyEntry, me_key);
-    int64_t val_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
-                       (int64_t)offsetof(PyDictKeyEntry, me_value);
+    int64_t key_disp = 0, val_disp = 0;
+    _PyJitRef ep1 = _PyJitIntrinsic_EmitDictEntryAddr(
+        &p1sink, keys, idx_bytes, ix1, 1, &key_disp, &val_disp);
     _PyJitRef me_key1 = _PyMethodJit_BeLoadAtOff(&p1, ep1, key_disp, _PyJIT_REP_WORD);
     if (be_guard_cmp(&p1, _PyJIT_OP_arith_Eq, me_key1, k, fb) < 0) {
         return -1;
@@ -1771,8 +1693,8 @@ emit_dict_str_wide_blocks(const MJDictProbeSpec *spec,
     }
     _PyJitRef do_ = _PyMethodJit_BeEmitUnary(&wbe, _PyJIT_OP_val_AsObject,
                                              _PyJIT_REP_PTR, d);
-    _PyJitRef keys = _PyMethodJit_BeLoadAtOff(
-        &wbe, do_, (int64_t)offsetof(PyDictObject, ma_keys), _PyJIT_REP_PTR);
+    _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
+        &wbe, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
     _PyJitRef log2 = _PyMethodJit_BeLoadU8At(
         &wbe, keys, (int64_t)offsetof(PyDictKeysObject, dk_log2_size));
     if (be_guard_cmp(&wbe, _PyJIT_OP_arith_LtU, log2,
@@ -1800,16 +1722,11 @@ emit_dict_str_wide_blocks(const MJDictProbeSpec *spec,
         return -1;
     }
     _PyJitRef idx_bytes = be_arith_i64(&wbe, _PyJIT_OP_arith_Shl, size, idx_shift);
-    _PyJitRef entry_bytes = be_arith_i64(
-        &wbe, _PyJIT_OP_arith_Shl, ix,
-        _PyMethodJit_BeConst(&wbe, _PyJIT_REP_I64, 4));
-    _PyJitRef ep_off = be_arith_i64(&wbe, _PyJIT_OP_arith_Add, idx_bytes, entry_bytes);
-    _PyJitRef ep_base = _PyMethodJit_BeEmitBinop(
-        &wbe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, keys, ep_off);
-    int64_t key_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
-                       (int64_t)offsetof(PyDictUnicodeEntry, me_key);
-    int64_t val_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
-                       (int64_t)offsetof(PyDictUnicodeEntry, me_value);
+    MJIntrinsicSinkCtx wsctx = { .be = &wbe, .fallback_bid = fb };
+    _PyJitEmitSink wsink = mj_make_intrinsic_sink(&wsctx);
+    int64_t key_disp = 0, val_disp = 0;
+    _PyJitRef ep_base = _PyJitIntrinsic_EmitDictEntryAddr(
+        &wsink, keys, idx_bytes, ix, 0, &key_disp, &val_disp);
     _PyJitRef me_key = _PyMethodJit_BeLoadAtOff(&wbe, ep_base, key_disp, _PyJIT_REP_PTR);
     if (be_guard_cmp(&wbe, _PyJIT_OP_arith_Eq, me_key, ko, fb) < 0) {
         return -1;

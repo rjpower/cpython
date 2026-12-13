@@ -882,6 +882,9 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
     }
     int nslots = (int)nslots64;
     int first = mj_frame_alloc_written_prefix(c->ir, k, nslots);
+    if (ins->imm > first && ins->imm <= nslots) {
+        first = (int)ins->imm;
+    }
 
     int tstate_reg;
     if (c->cur[a[0]].where == _PyJIT_LOC_GPR) {

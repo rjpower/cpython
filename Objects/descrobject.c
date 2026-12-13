@@ -1330,6 +1330,18 @@ PyDescr_NewClassMethod(PyTypeObject *type, PyMethodDef *method)
     return (PyObject *)descr;
 }
 
+int
+PyMethodDescr_GetFlags(PyObject *op)
+{
+    if (!Py_IS_TYPE(op, &PyMethodDescr_Type) &&
+        !Py_IS_TYPE(op, &PyClassMethodDescr_Type))
+    {
+        PyErr_BadInternalCall();
+        return -1;
+    }
+    return _PyMethodDescr_GET_FLAGS(op);
+}
+
 PyObject *
 PyDescr_NewMember(PyTypeObject *type, PyMemberDef *member)
 {

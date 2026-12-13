@@ -15,7 +15,7 @@ extern "C" {
  * never-reused heap-type tp_version_tag rather than a raw PyTypeObject * so
  * compiled code cannot dangle if the _collections module is unloaded, and
  * exports exact struct offsets directly from _collectionsmodule.c. */
-typedef struct {
+typedef struct _PyCollectionsDequeAppendInfo {
     uint32_t deque_type_version;
     PyCFunction append_meth;
     const PyMethodDef *append_ml;

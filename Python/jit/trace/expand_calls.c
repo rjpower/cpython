@@ -9,9 +9,12 @@
  * (_PyTrace_EvalContinuation()). */
 
 #include "Python.h"
+#include "pycore_dict.h"
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_pyhash.h"          // _Py_HashPointerInline()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
+#include "pycore_typeobject.h"      // _Py_PRIMARY_SUPERS_DEPTH
+#include "pycore_unicodeobject.h"   // _Py_COMPACT_ASCII_OBJECT
 #include "jit_intrinsic_emit.h"
 #include "jit_intrinsics.h"
 #include "jit_trace.h"           // _Py_TRACE_RECORDING

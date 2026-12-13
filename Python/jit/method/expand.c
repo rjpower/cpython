@@ -1176,7 +1176,7 @@ wc_try_expand_exact_call_op(WordCtx *wc, MJBlockEmit *be,
         const _PyJitIR *ir = be_block(be)->ir;
         if (args[1] < ir->nins && ir->ins[args[1]].op == _PyJIT_OP_trace_Const) {
             int64_t nslots = ir->ins[args[1]].imm;
-            if (nslots >= 0 && nslots <= 12) {
+            if (nslots >= 0) {
                 int skip = 0;
                 const _PyFbCall *baked = wc_baked_exact_call(wc);
                 if (baked != NULL) {
@@ -1187,11 +1187,13 @@ wc_try_expand_exact_call_op(WordCtx *wc, MJBlockEmit *be,
                         skip = filled;
                     }
                 }
-                _PyJitRef child = be_emit_inline_frame_allocate(
-                    be, args[0], (int)nslots, skip);
-                wc_def_val(wc, be, op->dst, child);
-                wc->had_effect = 1;
-                return wc->m->failed ? -1 : 1;
+                if (skip > 0) {
+                    _PyJitRef child = be_emit_frame_allocate(
+                        be, args[0], (int)nslots, skip);
+                    wc_def_val(wc, be, op->dst, child);
+                    wc->had_effect = 1;
+                    return wc->m->failed ? -1 : 1;
+                }
             }
         }
     }
@@ -4521,17 +4523,8 @@ try_expand_planned_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_b
     _PyJitRef frame = _PyMethodJit_BeFrame(ebb_be);
     _PyJitRef zptr = _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_PTR, 0);
     _PyJitRef zword = _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_WORD, 0);
-    _PyJitRef child;
-    if (pc.nslots <= 12 && (pc.nslots - pc.nparams) <= 6) {
-        child = be_emit_inline_frame_allocate(ebb_be, tstate, pc.nslots, pc.nparams);
-    }
-    else {
-        _PyJitRef alloc_args[2] = {
-            tstate, _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_I64, (int64_t)pc.nslots),
-        };
-        child = _PyMethodJit_BeEmitOp(
-            ebb_be, _PyJIT_OP_frame_Allocate, _PyJIT_REP_PTR, 0, 0, alloc_args, 2);
-    }
+    _PyJitRef child = be_emit_frame_allocate(
+        ebb_be, tstate, pc.nslots, pc.nparams);
     int borrow_fn = pc.fn_is_local;
     _PyJitRef fn_owned = fn_word;
     if (!borrow_fn) {

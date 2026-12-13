@@ -14,23 +14,9 @@
 #include "jit_method_target.h"
 #include "jit_target.h"
 #include "jit_zone.h"
+#include "policy.h"
 
 #ifdef _PY_JIT_SUPPORTED
-
-/* Maximum guard/checked-op side exits inside one MJBlock */
-#define MJ_MAX_BLOCK_GUARDS 128
-/* Maximum template blocks supported by the method-JIT template expander */
-#define MJ_MAX_TPL_BLOCKS 128
-/* Maximum C-stack frame bytes (above + frame_size) for a fast_entry callee */
-#define MJ_FAST_ENTRY_MAX_FRAME 512
-/* Maximum IR words for a fast_entry callee */
-#define MJ_FAST_ENTRY_MAX_WORDS 1024
-/* Speculative frameless register-arg leaf_entry limits */
-#define MJ_LEAF_MAX_WORDS  96
-#define MJ_LEAF_MAX_LOCALS 12
-#define MJ_LEAF_MAX_SLOTS  20
-#define MJ_LEAF_MAX_BLOCKS 32
-#define MJ_LEAF_MAX_FRAME  256
 
 typedef struct MJCallPatchSite {
     uint8_t *call_at;             /* 5-byte 0xE8 rel32 site in caller code */
@@ -380,12 +366,6 @@ typedef struct {
 /* Intra-EBB value, fact, unbox, and object-field forwarding state
  * (shared between method_expand.c and method_inline.c). */
 
-#define MJ_EBB_MAX_SLOTS  64
-#define MJ_EBB_MAX_TPL    64
-#define MJ_EBB_MAX_REFS   1024
-#define MJ_EBB_MAX_FIELDS 128
-#define MJ_EBB_MAX_EXPRS  128
-
 #define MJ_FACT_INT       (1u << 0)
 #define MJ_FACT_FLOAT     (1u << 1)
 #define MJ_FACT_NUMBER    (1u << 2)
@@ -606,9 +586,6 @@ extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
 extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
 
 /* Stage 1.5 (Python/jit/method/passes/): CFG/IR optimization & PEA passes */
-#define MJ_MAX_GUARD_FIXUPS 64
-#define MJ_DOM_MAX_SLOTS    64
-#define MJ_DOM_MAX_LOOPS    64
 
 typedef struct {
     uint32_t nb;

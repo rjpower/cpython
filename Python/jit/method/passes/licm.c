@@ -36,9 +36,6 @@ typedef struct {
     int chain_idx;
 } MJLicmUse;
 
-#define MJ_LICM_MAX_CHAINS 4
-#define MJ_LICM_MAX_USES   16
-
 static int
 mj_licm_slot_not_written_before(const _PyJitIR *ir, int sl, uint32_t limit_k)
 {

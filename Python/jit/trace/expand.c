@@ -17,6 +17,7 @@
 #include "pycore_frame.h"
 #include "pycore_object.h"
 #include "pycore_setobject.h"     // _PySet_Dummy
+#include "pycore_unicodeobject.h" // _Py_COMPACT_ASCII_OBJECT
 
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "jit_intrinsic_emit.h"
@@ -1079,20 +1080,13 @@ try_inline_set_contains(compiler *c, const _PyTraceTplOp *op,
     if (!have_const_mask) {
         so = emit_node(c, _PyJitB_val_AsObject(set_v),
                        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef sflags = _pyjit_sink_load_u16(
-            &sink, so, (int64_t)offsetof(PyObject, ob_flags));
-        _PyJitRef state = _pyjit_sink_and(
-            &sink, _PyJIT_REP_I64, sflags,
-            konst(c, _PyJIT_REP_I64, (int64_t)_Py_SET_ASCII_STATE_MASK));
-        if (_pyjit_sink_guard_eq(
-                &sink, state,
-                konst(c, _PyJIT_REP_I64,
-                      (int64_t)_Py_SET_ASCII_STATE_MASK128)) < 0) {
+        if (_PyJitIntrinsic_GuardSetAsciiMask128(&sink, so) < 0) {
             return -1;
         }
     }
 
-    /* 2. Guard key_v is an exact 1-char compact-ASCII PyUnicodeObject. */
+    /* 2. Guard key_v is an exact 1-char compact-ASCII PyUnicodeObject, then
+     *    probe the 128-bit bitmap branchlessly via shared sink helper. */
     if (_PyJitFacts_Decide(_PyTraceEmit_Facts(c->em), _PyTRACE_FACT_OBJECT,
                            NULL, key_v, c->ir->nins) != 1) {
         if (_PyTraceExpand_KindGuard(c, key_v, _PyTRACE_KIND_OBJECT, word) < 0) {
@@ -1101,29 +1095,12 @@ try_inline_set_contains(compiler *c, const _PyTraceTplOp *op,
     }
     _PyJitRef ko = emit_node(c, _PyJitB_val_AsObject(key_v),
                              _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (!key_is_exact_str) {
-        _PyJitRef ktp = _pyjit_sink_load_field(
-            &sink, ko, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-        if (_pyjit_sink_guard_eq(
-                &sink, ktp,
-                konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyUnicode_Type)) < 0) {
-            return -1;
-        }
+    _PyJitRef is_hit = _PyJIT_NO_REF;
+    if (_PyJitIntrinsic_EmitSetAsciiCharProbe128(
+            &sink, so, ko, have_const_mask, const_m0, const_m1,
+            !key_is_exact_str, !key_is_ascii_char, &is_hit) < 0) {
+        return -1;
     }
-    if (!key_is_ascii_char) {
-        _PyJitRef klen = _pyjit_sink_load64(
-            &sink, ko, (int64_t)offsetof(PyASCIIObject, length), _PyJIT_REP_I64);
-        if (_pyjit_sink_guard_eq(&sink, klen, konst(c, _PyJIT_REP_I64, 1)) < 0 ||
-            _pyjit_sink_guard_compact_ascii(&sink, ko) < 0) {
-            return -1;
-        }
-    }
-
-    /* 3. Probe the 128-bit bitmap branchlessly via shared sink helper. */
-    _PyJitRef ch = _pyjit_sink_load_u8(&sink, ko, (int64_t)sizeof(PyASCIIObject));
-    _PyJitRef is_hit = have_const_mask
-        ? _pyjit_sink_set_ascii_const128_bit(&sink, const_m0, const_m1, ch)
-        : _pyjit_sink_set_ascii_mask128_bit(&sink, so, ch);
     if (_PyTraceExpand_GuardWith(c, is_hit, chosen == 0, 0) < 0) {
         return -1;
     }

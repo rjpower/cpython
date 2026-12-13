@@ -410,7 +410,7 @@ call_classify_descriptor(_PyFbCall *fb, PyMethodDescrObject *descr, PyValue self
         return bound;
     }
     int res;
-    switch (descr->d_method->ml_flags & _Py_METH_CALL_FLAGS) {
+    switch (_PyMethodDescr_GET_RAW_FLAGS(descr) & _Py_METH_CALL_FLAGS) {
         case METH_NOARGS:
             return nargs == 1 ? CALL_CASE_DESCRIPTOR_NOARGS : CALL_CASE_OTHER;
         case METH_O:

@@ -196,6 +196,52 @@ class CFunctionFlagsBoundaryTests(unittest.TestCase):
         )
         self.assertIs(_testcapi.cfunction_dispatch_o(_testcapi.get_self_ref, lst.append), lst)
 
+    def test_methoddescr_meth_value_boundary(self):
+        # Unbound METH_VALUE method descriptors must mask out calling-convention
+        # bits (and internal METH_VALUE) via public PyMethodDescr_GetFlags().
+        for descr in (list.copy, list.append, dict.get, str.replace):
+            flags = _testcapi.methoddescr_get_flags(descr)
+            self.assertEqual(flags & self.CALL_CONV_MASK, 0, f"{descr!r}: flags={flags:#x}")
+
+        # Classmethod descriptors preserve METH_CLASS while masking call flags.
+        cm_descr = dict.__dict__['fromkeys']
+        cm_flags = _testcapi.methoddescr_get_flags(cm_descr)
+        self.assertEqual(cm_flags & self.CALL_CONV_MASK, 0)
+        self.assertEqual(cm_flags & self.METH_CLASS, self.METH_CLASS)
+
+        # Regular C-extension method descriptors expose their calling-convention flags.
+        self.assertEqual(
+            _testcapi.methoddescr_get_flags(_testcapi.ObjTpCall.noargs_meth),
+            self.METH_NOARGS,
+        )
+        self.assertEqual(
+            _testcapi.methoddescr_get_flags(_testcapi.ObjTpCall.o_meth),
+            self.METH_O,
+        )
+
+        # Non-descriptors raise SystemError (PyErr_BadInternalCall).
+        with self.assertRaises(SystemError):
+            _testcapi.methoddescr_get_flags(len)
+        with self.assertRaises(SystemError):
+            _testcapi.methoddescr_get_flags(42)
+
+        # Cython-style unbound method descriptor dispatcher is safe on METH_VALUE
+        # descriptors and still takes the direct path on regular C-extension ones.
+        lst = [1, 2]
+        self.assertEqual(_testcapi.methoddescr_dispatch_noargs(list.copy, lst), [1, 2])
+        self.assertIsNone(_testcapi.methoddescr_dispatch_o(list.append, lst, 3))
+        self.assertEqual(lst, [1, 2, 3])
+
+        obj = _testcapi.ObjTpCall()
+        self.assertEqual(
+            _testcapi.methoddescr_dispatch_noargs(_testcapi.ObjTpCall.noargs_meth, obj),
+            123,
+        )
+        self.assertIs(
+            _testcapi.methoddescr_dispatch_o(_testcapi.ObjTpCall.o_meth, obj, lst),
+            lst,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

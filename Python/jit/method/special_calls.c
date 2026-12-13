@@ -416,20 +416,8 @@ emit_call_poly_exact_inline(MJMethod *m, uint32_t w, int32_t entry_bid,
         MJBlockEmit wbe;
         _PyMethodJit_BeInit(&wbe, m, way_hit[i], w, MJ_FRAME_LIVE, NULL);
         _PyJitRef wtstate = _PyMethodJit_BeThread(&wbe);
-        _PyJitRef child;
-        if (ways[i].nslots <= 16) {
-            child = be_emit_inline_frame_allocate(
-                &wbe, wtstate, ways[i].nslots, want_operands);
-        }
-        else {
-            _PyJitRef alloc_args[2] = {
-                wtstate,
-                _PyMethodJit_BeConst(&wbe, _PyJIT_REP_I64, (int64_t)ways[i].nslots),
-            };
-            child = _PyMethodJit_BeEmitOp(
-                &wbe, _PyJIT_OP_frame_Allocate, _PyJIT_REP_PTR, 0, 0,
-                alloc_args, 2);
-        }
+        _PyJitRef child = be_emit_frame_allocate(
+            &wbe, wtstate, ways[i].nslots, want_operands);
         _PyJitRef code_ref = _PyMethodJit_BeConst(
             &wbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)ways[i].exec->code);
         _PyJitRef words_ref = _PyMethodJit_BeConst(
@@ -1192,18 +1180,8 @@ emit_push_init_body(const MJInlineSite *site, uint16_t *next_slot,
 
     _PyJitRef tstate = _PyMethodJit_BeThread(&ibe);
     _PyJitRef frame = _PyMethodJit_BeFrame(&ibe);
-    _PyJitRef child;
-    if (leaf->nslots <= 12) {
-        child = be_emit_inline_frame_allocate(
-            &ibe, tstate, leaf->nslots, 1 + leaf->nargs);
-    }
-    else {
-        _PyJitRef alloc_args[2] = {
-            tstate, _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, (int64_t)leaf->nslots),
-        };
-        child = _PyMethodJit_BeEmitOp(
-            &ibe, _PyJIT_OP_frame_Allocate, _PyJIT_REP_PTR, 0, 0, alloc_args, 2);
-    }
+    _PyJitRef child = be_emit_frame_allocate(
+        &ibe, tstate, leaf->nslots, 1 + leaf->nargs);
     _PyJitRef init_w = _PyMethodJit_BeEmitUnary(
         &ibe, _PyJIT_OP_val_FromObject, _PyJIT_REP_WORD, init_ptr2);
     _PyJitRef init_dup = _PyMethodJit_BeDup(&ibe, init_w);
@@ -1250,7 +1228,7 @@ emit_push_init_body(const MJInlineSite *site, uint16_t *next_slot,
     _PyMethodJit_BeStoreTpl(&ibe, (uint16_t)ok_pslot, child);
     int16_t obj_slot = special_alloc_tpl(m, next_slot);
     _PyMethodJit_BeStoreTpl(&ibe, (uint16_t)obj_slot, obj);
-    if (be_emit_gc_track_fresh_to(&ibe, obj, (uint16_t)obj_slot, ok_bid) < 0) {
+    if (_PyMethodSpecial_EmitGcTrackFreshTo(&ibe, obj, (uint16_t)obj_slot, ok_bid) < 0) {
         return -1;
     }
     return m->failed ? -1 : 1;

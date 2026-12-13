@@ -529,6 +529,7 @@ PYTHON_OBJS=	\
 		Python/jit/ir/facts.o \
 		Python/jit/ir/simplify.o \
 		Python/jit/ir/intrinsics.o \
+		Python/jit/ir/intrinsic_emit.o \
 		Python/jit/target/abi.o \
 		Python/jit/target/alloc.o \
 		Python/jit/target/backend.o \
@@ -3558,6 +3559,10 @@ Python/jit/ir/intrinsics.o: $(srcdir)/Python/jit/ir/intrinsics.c \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+Python/jit/ir/intrinsic_emit.o: $(srcdir)/Python/jit/ir/intrinsic_emit.c \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 
 # JIT Target (core/api + ir/api + target/api + generated only; no method/ or trace/)
 Python/jit/target/abi.o: $(srcdir)/Python/jit/target/abi.c \
@@ -3619,7 +3624,8 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/trace_lower.o: \
 JIT_METHOD_BASE_DEPS= \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_METHOD_TARGET_HEADERS) \
-		$(JIT_METHOD_API_HEADERS) $(srcdir)/Python/jit/method/internal.h
+		$(JIT_METHOD_API_HEADERS) $(srcdir)/Python/jit/method/policy.h \
+		$(srcdir)/Python/jit/method/internal.h
 
 Python/jit/method/jit.o: $(srcdir)/Python/jit/method/jit.c $(JIT_METHOD_BASE_DEPS)
 	@$(MKDIR_P) $(@D)

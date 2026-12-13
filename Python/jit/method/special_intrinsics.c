@@ -22,6 +22,7 @@
 #include "pycore_setobject.h"
 #include "pycore_typecache.h"
 #include "pycore_typeobject.h"
+#include "pycore_unicodeobject.h"
 #include "pycore_value.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -1571,7 +1572,7 @@ emit_intrinsic_str_affix(const MJIntrinsicCtx *ctx, int is_suffix)
         int64_t disp = is_suffix ? 0 : (int64_t)sizeof(PyASCIIObject);
         MJIntrinsicSinkCtx sctx = { .be = be, .fallback_bid = fallback_bid };
         _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
-        match = _pyjit_sink_ascii_bytes_eq(&sink, base, disp, pdata, pat_len);
+        match = _PyJitIntrinsic_EmitAsciiBytesEq(&sink, base, disp, pdata, pat_len);
     }
     else {
         _PyJitRef p_is_obj = _PyMethodJit_BeEmitUnary(

@@ -124,12 +124,31 @@ static PyTypeObject NullVectorcall_Type = {
     .tp_new = null_vc_new,
 };
 
+static PyObject *
+obj_tpcall_noargs_meth(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(ignored))
+{
+    return PyLong_FromLong(123);
+}
+
+static PyObject *
+obj_tpcall_o_meth(PyObject *Py_UNUSED(self), PyObject *arg)
+{
+    return Py_NewRef(arg);
+}
+
+static PyMethodDef obj_tpcall_methods[] = {
+    {"noargs_meth", obj_tpcall_noargs_meth, METH_NOARGS},
+    {"o_meth", obj_tpcall_o_meth, METH_O},
+    {NULL},
+};
+
 static PyTypeObject ObjTpCall_Type = {
     PyVarObject_HEAD_INIT(NULL, 0)
     .tp_name = "_testcapi.ObjTpCall",
     .tp_basicsize = sizeof(PyObject),
     .tp_call = echo_tpcall,
     .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_methods = obj_tpcall_methods,
     .tp_new = PyType_GenericNew,
 };
 
@@ -327,6 +346,66 @@ cfunction_dispatch_o(PyObject *Py_UNUSED(module), PyObject *const *args,
 }
 
 
+static PyObject *
+methoddescr_get_flags(PyObject *Py_UNUSED(module), PyObject *descr)
+{
+    int flags = PyMethodDescr_GetFlags(descr);
+    if (flags == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    return PyLong_FromLong(flags);
+}
+
+/* Simulate a Cython-style unbound method descriptor dispatcher that inspects
+   PyMethodDescr_GetFlags() for METH_NOARGS before falling back to
+   PyObject_CallOneArg(). */
+static PyObject *
+methoddescr_dispatch_noargs(PyObject *Py_UNUSED(module), PyObject *const *args,
+                            Py_ssize_t nargs)
+{
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "expected (descr, obj)");
+        return NULL;
+    }
+    PyObject *descr = args[0];
+    PyObject *obj = args[1];
+    if (Py_IS_TYPE(descr, &PyMethodDescr_Type) &&
+        (PyMethodDescr_GetFlags(descr) & METH_NOARGS))
+    {
+        PyMethodDescrObject *md = (PyMethodDescrObject *)descr;
+        if (PyObject_TypeCheck(obj, md->d_common.d_type)) {
+            return md->d_method->ml_meth(obj, NULL);
+        }
+    }
+    return PyObject_CallOneArg(descr, obj);
+}
+
+/* Simulate a Cython-style unbound method descriptor dispatcher that inspects
+   PyMethodDescr_GetFlags() for METH_O before falling back to vectorcall. */
+static PyObject *
+methoddescr_dispatch_o(PyObject *Py_UNUSED(module), PyObject *const *args,
+                       Py_ssize_t nargs)
+{
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "expected (descr, obj, arg)");
+        return NULL;
+    }
+    PyObject *descr = args[0];
+    PyObject *obj = args[1];
+    PyObject *arg = args[2];
+    if (Py_IS_TYPE(descr, &PyMethodDescr_Type) &&
+        (PyMethodDescr_GetFlags(descr) & METH_O))
+    {
+        PyMethodDescrObject *md = (PyMethodDescrObject *)descr;
+        if (PyObject_TypeCheck(obj, md->d_common.d_type)) {
+            return md->d_method->ml_meth(obj, arg);
+        }
+    }
+    PyObject *call_args[2] = {obj, arg};
+    return PyObject_Vectorcall(descr, call_args, 2, NULL);
+}
+
+
 static PyMethodDef test_methods[] = {
     {"set_vectorcall_replacement", set_vectorcall_replacement, METH_O},
     {"restore_vectorcall", restore_vectorcall, METH_O},
@@ -339,6 +418,11 @@ static PyMethodDef test_methods[] = {
     {"cfunction_dispatch_noargs", cfunction_dispatch_noargs, METH_O},
     {"cfunction_dispatch_o", _PyCFunction_CAST(cfunction_dispatch_o),
      METH_FASTCALL},
+    {"methoddescr_get_flags", methoddescr_get_flags, METH_O},
+    {"methoddescr_dispatch_noargs",
+     _PyCFunction_CAST(methoddescr_dispatch_noargs), METH_FASTCALL},
+    {"methoddescr_dispatch_o",
+     _PyCFunction_CAST(methoddescr_dispatch_o), METH_FASTCALL},
     {NULL},
 };
 

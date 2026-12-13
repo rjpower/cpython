@@ -37,6 +37,10 @@ typedef struct {
 
 typedef struct {
     PyDescr_COMMON;
+    /* Note: d_method may point to an internal METH_VALUE PyMethodDef whose
+       ml_meth uses the PyValue ABI. External callers MUST inspect flags via
+       PyMethodDescr_GetFlags() rather than reading d_method->ml_flags
+       directly. */
     PyMethodDef *d_method;
     vectorcallfunc vectorcall;
     /* The value vectorcall of a METH_VALUE method (opaque storage), else
@@ -69,3 +73,10 @@ typedef struct {
 PyAPI_FUNC(PyObject *) PyDescr_NewWrapper(PyTypeObject *,
                                                 struct wrapperbase *, void *);
 PyAPI_FUNC(int) PyDescr_IsData(PyObject *);
+
+/* Return public-safe ml_flags for a PyMethodDescr_Type or
+   PyClassMethodDescr_Type descriptor.  When internal METH_VALUE is set,
+   all calling-convention bits are masked out (matching PyCFunction_GetFlags)
+   so external callers fall back to vectorcall / PyObject_Call rather than
+   invoking a PyValue-ABI ml_meth directly. */
+PyAPI_FUNC(int) PyMethodDescr_GetFlags(PyObject *);

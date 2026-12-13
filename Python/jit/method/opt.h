@@ -66,7 +66,6 @@ extern int _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx);
 #define MJ_DOM_F_FULL         (MJ_DOM_F_SUMMARY | MJ_DOM_F_COLD_REJOINS | MJ_DOM_F_LOOPS)
 
 /* Cross-block dominator facts (shared between opt.c and licm.c) */
-#define MJ_DOM_MAX_TRACKED    8
 
 typedef struct {
     int16_t slot;

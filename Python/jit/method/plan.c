@@ -28,9 +28,6 @@
 #include "jit_template.h"
 #include "internal.h"
 
-#define MJ_MAX_EBB_WORDS          64
-#define MJ_MAX_EBB_WORDS_BASELINE 16
-
 /* Single authoritative classification of hand-lowered special handlers. */
 MJSpecialHandler
 _PyMethodPlan_SpecialHandler(uint16_t handler)

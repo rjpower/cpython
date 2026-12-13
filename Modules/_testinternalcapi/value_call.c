@@ -9,6 +9,7 @@
 
 #include "parts.h"
 
+#include "pycore_descrobject.h"   // _PyMethodDescr_GET_RAW_FLAGS()
 #include "pycore_function.h"      // _PyFunction_Vectorcall()
 #include "pycore_methodobject.h"  // _PyCFunction_NewValue()
 #include "pycore_tuple.h"         // _PyTuple_FromValueArray()
@@ -192,7 +193,7 @@ meth_flags(PyObject *Py_UNUSED(module), PyObject *arg)
         return PyLong_FromLong(_PyCFunction_GET_RAW_FLAGS(arg));
     }
     if (Py_IS_TYPE(arg, &PyMethodDescr_Type)) {
-        return PyLong_FromLong(((PyMethodDescrObject *)arg)->d_method->ml_flags);
+        return PyLong_FromLong(_PyMethodDescr_GET_RAW_FLAGS(arg));
     }
     PyErr_SetString(PyExc_TypeError,
                     "expected a built-in function or a method descriptor");

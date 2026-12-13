@@ -1,0 +1,95 @@
+/* Centralized compile-time budgets, size limits, and heuristic caps for the
+ * Method JIT (Python/jit/method/). Included by internal.h so all Method JIT
+ * phases share a single source of truth for policy constants. */
+
+#ifndef Py_METHOD_JIT_POLICY_H
+#define Py_METHOD_JIT_POLICY_H
+
+/* ---- Plan & EBB expansion caps ---------------------------------------- */
+
+/* Maximum IR words fused into one EBB (full vs baseline tier). */
+#define MJ_MAX_EBB_WORDS          64
+#define MJ_MAX_EBB_WORDS_BASELINE 16
+
+/* Maximum guard/checked-op side exits inside one MJBlock. */
+#define MJ_MAX_BLOCK_GUARDS 128
+
+/* Maximum template blocks supported by the method-JIT template expander. */
+#define MJ_MAX_TPL_BLOCKS 128
+
+/* Intra-EBB value, fact, field, and expression forwarding table caps. */
+#define MJ_EBB_MAX_SLOTS  64
+#define MJ_EBB_MAX_TPL    64
+#define MJ_EBB_MAX_REFS   1024
+#define MJ_EBB_MAX_FIELDS 128
+#define MJ_EBB_MAX_EXPRS  128
+
+/* Maximum deferred guard-fixup entries tracked per optimization pass. */
+#define MJ_MAX_GUARD_FIXUPS 64
+
+/* ---- Entrypoint & leaf-compilation caps ------------------------------- */
+
+/* Maximum C-stack frame bytes (above + frame_size) for a fast_entry callee. */
+#define MJ_FAST_ENTRY_MAX_FRAME 512
+
+/* Maximum IR words for a fast_entry callee. */
+#define MJ_FAST_ENTRY_MAX_WORDS 1024
+
+/* Speculative frameless register-arg leaf_entry limits. */
+#define MJ_LEAF_MAX_WORDS  96
+#define MJ_LEAF_MAX_LOCALS 12
+#define MJ_LEAF_MAX_SLOTS  20
+#define MJ_LEAF_MAX_BLOCKS 32
+#define MJ_LEAF_MAX_FRAME  256
+
+/* ---- Inliner budgets & caps (inline_{plan,vframe,call}.c) ------------- */
+
+#define MJ_INLINE_MAX_WORDS       384
+#define MJ_INLINE_MAX_LOOP_WORDS   24
+#define MJ_INLINE_MAX_HOT_WORDS   160
+#define MJ_INLINE_PEA_BONUS        64
+#define MJ_INLINE_POLY_HOT_WORDS  220
+#define MJ_INLINE_MAX_SLOTS        64
+#define MJ_INLINE_MAX_ARGS         12
+#define MJ_INLINE_MAX_FREEVARS      8
+#define MJ_INLINE_MAX_DEPTH         3
+#define MJ_INLINE_MAX_WRITES        4
+#define MJ_INLINE_CALLER_BUDGET   640
+#define MJ_INLINE_MAX_CALLER_BLKS 2560
+#define MJ_INLINE_MAX_TPL_BLOCKS  MJ_MAX_TPL_BLOCKS
+
+/* ---- Optimization pass caps (dom, licm, pea, rc) ---------------------- */
+
+/* Dominator analysis & cross-block fact tracking limits. */
+#define MJ_DOM_MAX_SLOTS    64
+#define MJ_DOM_MAX_LOOPS    64
+#define MJ_DOM_MAX_TRACKED   8
+
+/* Loop-invariant code motion chain/use caps (passes/licm.c). */
+#define MJ_LICM_MAX_CHAINS 4
+#define MJ_LICM_MAX_USES   16
+
+/* Partial escape analysis (PEA) object, CFG, and cloning budgets (passes/pea.c). */
+#define MJ_PEA_MAX_ELEMS       4
+#define MJ_PEA_MAX_ATTRS       6
+#define MJ_PEA_MAX_BLOCKS     48
+#define MJ_PEA_MAX_ALIASES     4
+#define MJ_PEA_MAX_CTPL       32
+#define MJ_PEA_MAX_CLONES     16
+#define MJ_PEA_MAX_CLONE_INSNS 1536u
+
+/* Stage-2 virtual-temp block/load tracking caps (passes/rc.c). */
+#define MJ_REG_MAX_BLOCKS 16
+#define MJ_REG_MAX_LOADS   8
+
+/* ---- Codegen & register-allocation caps (codegen.c) ------------------- */
+
+/* Maximum C-stack frame size (bytes) permitted for a compiled method. */
+#define MJ_MAX_FRAME 65536
+
+/* Maximum cross-block carried GPRs, phi predecessors, and carry candidates. */
+#define MJ_MAX_CARRY       6
+#define MJ_MAX_PHI_PREDS   4
+#define MJ_MAX_CARRY_CANDS (MJ_MAX_CARRY * 2)
+
+#endif /* !Py_METHOD_JIT_POLICY_H */

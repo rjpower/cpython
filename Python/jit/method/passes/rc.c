@@ -1022,9 +1022,6 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
 
 /* ---- Stage 2: Frame-slot liveness, dominator virtual temps & dead-local moves */
 
-#define MJ_REG_MAX_BLOCKS 16
-#define MJ_REG_MAX_LOADS  8
-
 typedef struct {
     uint32_t bid;
     int32_t ld_k[MJ_REG_MAX_LOADS];

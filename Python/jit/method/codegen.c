@@ -21,10 +21,6 @@
 
 #include "internal.h"
 
-#define MJ_MAX_FRAME 65536
-#define MJ_MAX_CARRY 6
-#define MJ_MAX_PHI_PREDS 4
-
 /* Worst-case nested fast_entry (64 * 512 = 32 KiB) plus self-recursive
  * leaf_entry (64 * 256 = 16 KiB) = 48 KiB must stay below the 64 KiB
  * C-stack headroom enforced by _PyMethodJit_Compile / recursion checks. */
@@ -1925,8 +1921,6 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     ec->w0_entry_block = w0_entry_block;
     return 0;
 }
-
-#define MJ_MAX_CARRY_CANDS (MJ_MAX_CARRY * 2)
 
 static int
 mj_is_pinned_slot(const MJMethod *m, int slot)

@@ -90,8 +90,8 @@ static inline PyListObject *
 list_new_embedded(Py_ssize_t size, bool zero_items, bool track)
 {
     assert(0 <= size && size <= LIST_EMBEDDED_CAPACITY);
-    _PyEmbeddedListObject *emb = _Py_FREELIST_POP_KNOWN_GC(
-        _PyEmbeddedListObject, embedded_lists, true);
+    _PyEmbeddedListObject *emb = _Py_FREELIST_POP_UNCOUNTED_GC(
+        _PyEmbeddedListObject, embedded_lists);
     if (emb == NULL) {
         size_t presize = _PyType_PreHeaderSize(&PyList_Type);
         char *mem = _PyObject_MallocWithType(&PyList_Type,
@@ -329,7 +329,7 @@ PyList_New(Py_ssize_t size)
     }
 #endif
 
-    PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
+    PyListObject *op = _Py_FREELIST_POP_UNCOUNTED_GC(PyListObject, lists);
     if (op == NULL) {
         op = track
             ? PyObject_GC_New(PyListObject, &PyList_Type)
@@ -369,7 +369,7 @@ list_new_prealloc(Py_ssize_t size, bool track)
         return (PyObject *)list_new_embedded(0, false, track);
     }
 #endif
-    PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
+    PyListObject *op = _Py_FREELIST_POP_UNCOUNTED_GC(PyListObject, lists);
     if (op == NULL) {
         op = track
             ? PyObject_GC_New(PyListObject, &PyList_Type)
@@ -690,7 +690,7 @@ list_dealloc_finish_embedded_inline(PyListObject *op, PyValue *items,
     while (--idx >= 0) {
         PyValue_XCLOSE(items[idx]);
     }
-    _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+    _Py_FREELIST_FREE_UNCOUNTED_GC(embedded_lists, op, PyObject_GC_Del);
 }
 #endif
 
@@ -710,10 +710,10 @@ list_dealloc_slow(PyListObject *op, PyValue *items, bool embedded)
         free_list_items(items, false);
     }
     if (embedded) {
-        _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+        _Py_FREELIST_FREE_UNCOUNTED_GC(embedded_lists, op, PyObject_GC_Del);
     }
     else if (PyList_CheckExact(op)) {
-        _Py_FREELIST_FREE(lists, op, PyObject_GC_Del);
+        _Py_FREELIST_FREE_UNCOUNTED_GC(lists, op, PyObject_GC_Del);
     }
     else {
         PyObject_GC_Del(op);
@@ -744,13 +744,13 @@ list_dealloc(PyObject *self)
                     }
                 }
             }
-            if (Py_UNLIKELY(!_Py_FREELIST_PUSH(embedded_lists, op, Py_embedded_lists_MAXFREELIST))) {
+            if (Py_UNLIKELY(!_Py_FREELIST_PUSH_UNCOUNTED_GC(embedded_lists, op, Py_embedded_lists_MAXFREELIST))) {
                 PyObject_GC_Del(op);
             }
             return;
         }
         if (items == NULL) {
-            if (Py_UNLIKELY(!_Py_FREELIST_PUSH(embedded_lists, op, Py_embedded_lists_MAXFREELIST))) {
+            if (Py_UNLIKELY(!_Py_FREELIST_PUSH_UNCOUNTED_GC(embedded_lists, op, Py_embedded_lists_MAXFREELIST))) {
                 PyObject_GC_Del(op);
             }
             return;
@@ -767,7 +767,7 @@ list_dealloc(PyObject *self)
         while (--i >= 0) {
             PyValue_XCLOSE(items[i]);
         }
-        _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+        _Py_FREELIST_FREE_UNCOUNTED_GC(embedded_lists, op, PyObject_GC_Del);
         return;
     }
     list_dealloc_slow(op, items, embedded);
@@ -3691,7 +3691,7 @@ list_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
          * list_extend_from_values / list_extend_iter_lock_held can use
          * exact preallocation (ob_item == NULL), starting untracked under
          * _Py_NO_GC_HEAD and re-tracking only if a GC element is added. */
-        PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
+        PyListObject *op = _Py_FREELIST_POP_UNCOUNTED_GC(PyListObject, lists);
         if (op == NULL) {
 #ifdef _Py_NO_GC_HEAD
             op = (PyListObject *)_PyObject_GC_NewUntracked(&PyList_Type);

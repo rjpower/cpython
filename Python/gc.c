@@ -4,6 +4,7 @@
 
 #include "Python.h"
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()
+#include "pycore_classobject.h"   // PyMethodObject
 #include "pycore_dict.h"          // _PyInlineValuesSize()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
 #include "pycore_genobject.h"     // _PyGen_FinalizerIsNoop()
@@ -13,7 +14,9 @@
 #include "pycore_interp.h"        // PyInterpreterState.gc
 #include "pycore_interpframe.h"   // _PyFrame_GetLocalsArray()
 #include "pycore_list.h"          // PyList_AppendValue()
+#include "pycore_methodobject.h"  // PyCFunctionObject, PyCMethodObject
 #include "pycore_mimalloc.h"      // _mi_heap_visit_gc_blocks()
+#include "pycore_moduleobject.h"  // PyModuleObject
 #include "pycore_object.h"
 #include "pycore_gc_verify.h"       // _PyGC_TraceAfterCollect()
 #include "pycore_object_alloc.h"  // _PyObject_MallocWithType()
@@ -585,7 +588,7 @@ visit_move_vec(PyObject *op, void *arg)
 static inline void
 gc_visit_decref_val(PyObject *parent, gc_decref_ring *ring, PyValue v)
 {
-    if (PyValue_IsObject(v)) {
+    if (PyValue_RefcountOnObject(v)) {
         gc_decref_ring_push(ring, parent, PyValue_AsKnownObjectBorrow(v));
     }
 }
@@ -593,8 +596,24 @@ gc_visit_decref_val(PyObject *parent, gc_decref_ring *ring, PyValue v)
 static inline void
 gc_visit_reachable_val_fast(gc_reach_ring *ring, PyValue v)
 {
-    if (PyValue_IsObject(v)) {
+    if (PyValue_RefcountOnObject(v)) {
         gc_reach_ring_push(ring, PyValue_AsKnownObjectBorrow(v));
+    }
+}
+
+static inline void
+gc_visit_decref_opt(PyObject *parent, gc_decref_ring *ring, PyObject *child)
+{
+    if (child != NULL) {
+        gc_decref_ring_push(ring, parent, child);
+    }
+}
+
+static inline void
+gc_visit_reachable_opt(gc_reach_ring *ring, PyObject *child)
+{
+    if (child != NULL) {
+        gc_reach_ring_push(ring, child);
     }
 }
 
@@ -622,6 +641,10 @@ gc_prefetch_container_backing(PyObject *op)
         if (so->used != 0) {
             __builtin_prefetch(so->table, 0, 3);
         }
+    }
+    else if (tp == &PyFunction_Type) {
+        __builtin_prefetch((const char *)op + 64, 0, 3);
+        __builtin_prefetch((const char *)op + 128, 0, 3);
     }
 }
 
@@ -924,6 +947,60 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
                 }
             }
         }
+        else if (tp == &PyFunction_Type) {
+            PyFunctionObject *f = (PyFunctionObject *)op;
+            gc_visit_decref_opt(op, &dring, f->func_code);
+            gc_visit_decref_opt(op, &dring, f->func_globals);
+            gc_visit_decref_opt(op, &dring, f->func_defaults);
+            gc_visit_decref_opt(op, &dring, f->func_builtins);
+            gc_visit_decref_opt(op, &dring, f->func_kwdefaults);
+            gc_visit_decref_opt(op, &dring, f->func_closure);
+            gc_visit_decref_opt(op, &dring, f->func_name);
+            gc_visit_decref_opt(op, &dring, f->func_qualname);
+            gc_visit_decref_opt(op, &dring, f->func_doc);
+            gc_visit_decref_opt(op, &dring, f->func_dict);
+            gc_visit_decref_opt(op, &dring, f->func_module);
+            gc_visit_decref_opt(op, &dring, f->func_annotations);
+            gc_visit_decref_opt(op, &dring, f->func_annotate);
+            gc_visit_decref_opt(op, &dring, f->func_typeparams);
+        }
+        else if (tp == &PyMethodDescr_Type || tp == &PyWrapperDescr_Type ||
+                 tp == &PyMemberDescr_Type || tp == &PyGetSetDescr_Type ||
+                 tp == &PyClassMethodDescr_Type)
+        {
+            gc_visit_decref_opt(op, &dring, (PyObject *)((PyDescrObject *)op)->d_type);
+        }
+        else if (tp == &_PyWeakref_RefType || tp == &_PyWeakref_ProxyType ||
+                 tp == &_PyWeakref_CallableProxyType)
+        {
+            gc_visit_decref_opt(op, &dring, ((PyWeakReference *)op)->wr_callback);
+        }
+        else if (tp == &PyCFunction_Type || tp == &PyCMethod_Type) {
+            PyCFunctionObject *cm = (PyCFunctionObject *)op;
+            if (tp == &PyCMethod_Type) {
+                gc_visit_decref_opt(op, &dring, (PyObject *)((PyCMethodObject *)cm)->mm_class);
+            }
+            gc_visit_decref_val(op, &dring, cm->m_self);
+            gc_visit_decref_opt(op, &dring, cm->m_module);
+        }
+        else if (tp == &PyCell_Type) {
+            gc_visit_decref_val(op, &dring, ((PyCellObject *)op)->ob_ref);
+        }
+        else if (tp == &PyMethod_Type) {
+            PyMethodObject *im = (PyMethodObject *)op;
+            gc_visit_decref_opt(op, &dring, im->im_func);
+            gc_visit_decref_val(op, &dring, im->im_self);
+        }
+        else if (tp == &PyModule_Type) {
+            PyModuleObject *mod = (PyModuleObject *)op;
+            if (mod->md_state_traverse &&
+                (mod->md_state_size <= 0 || mod->md_state != NULL))
+            {
+                sctx.parent = op;
+                (void)mod->md_state_traverse(op, _PyGC_VisitDecref, &sctx);
+            }
+            gc_visit_decref_opt(op, &dring, mod->md_dict);
+        }
         else if (tp->tp_traverse == subtype_trav) {
             gc_visit_subtype_decref(op, tp, subtype_trav, &dring, &sctx);
         }
@@ -1056,6 +1133,59 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
                 }
             }
         }
+        else if (tp == &PyFunction_Type) {
+            PyFunctionObject *f = (PyFunctionObject *)op;
+            gc_visit_reachable_opt(&rring, f->func_code);
+            gc_visit_reachable_opt(&rring, f->func_globals);
+            gc_visit_reachable_opt(&rring, f->func_defaults);
+            gc_visit_reachable_opt(&rring, f->func_builtins);
+            gc_visit_reachable_opt(&rring, f->func_kwdefaults);
+            gc_visit_reachable_opt(&rring, f->func_closure);
+            gc_visit_reachable_opt(&rring, f->func_name);
+            gc_visit_reachable_opt(&rring, f->func_qualname);
+            gc_visit_reachable_opt(&rring, f->func_doc);
+            gc_visit_reachable_opt(&rring, f->func_dict);
+            gc_visit_reachable_opt(&rring, f->func_module);
+            gc_visit_reachable_opt(&rring, f->func_annotations);
+            gc_visit_reachable_opt(&rring, f->func_annotate);
+            gc_visit_reachable_opt(&rring, f->func_typeparams);
+        }
+        else if (tp == &PyMethodDescr_Type || tp == &PyWrapperDescr_Type ||
+                 tp == &PyMemberDescr_Type || tp == &PyGetSetDescr_Type ||
+                 tp == &PyClassMethodDescr_Type)
+        {
+            gc_visit_reachable_opt(&rring, (PyObject *)((PyDescrObject *)op)->d_type);
+        }
+        else if (tp == &_PyWeakref_RefType || tp == &_PyWeakref_ProxyType ||
+                 tp == &_PyWeakref_CallableProxyType)
+        {
+            gc_visit_reachable_opt(&rring, ((PyWeakReference *)op)->wr_callback);
+        }
+        else if (tp == &PyCFunction_Type || tp == &PyCMethod_Type) {
+            PyCFunctionObject *cm = (PyCFunctionObject *)op;
+            if (tp == &PyCMethod_Type) {
+                gc_visit_reachable_opt(&rring, (PyObject *)((PyCMethodObject *)cm)->mm_class);
+            }
+            gc_visit_reachable_val_fast(&rring, cm->m_self);
+            gc_visit_reachable_opt(&rring, cm->m_module);
+        }
+        else if (tp == &PyCell_Type) {
+            gc_visit_reachable_val_fast(&rring, ((PyCellObject *)op)->ob_ref);
+        }
+        else if (tp == &PyMethod_Type) {
+            PyMethodObject *im = (PyMethodObject *)op;
+            gc_visit_reachable_opt(&rring, im->im_func);
+            gc_visit_reachable_val_fast(&rring, im->im_self);
+        }
+        else if (tp == &PyModule_Type) {
+            PyModuleObject *mod = (PyModuleObject *)op;
+            if (mod->md_state_traverse &&
+                (mod->md_state_size <= 0 || mod->md_state != NULL))
+            {
+                (void)mod->md_state_traverse(op, visit_reachable_vec, &rring);
+            }
+            gc_visit_reachable_opt(&rring, mod->md_dict);
+        }
         else if (tp->tp_traverse == subtype_trav) {
             gc_visit_subtype_reachable(op, tp, subtype_trav, &rring);
         }
@@ -1111,16 +1241,17 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
         }
         PyObject *op = ritems[i];
         uint8_t bits = op->ob_gc_bits;
+        PyTypeObject *tp = Py_TYPE(op);
         if (bits & _PyGC_BITS_HAS_GC_REF) {
             op->ob_gc_bits = (uint8_t)(bits & ~_PyGC_BITS_HAS_GC_REF);
+            if (tp == &PyTuple_Type) {
+                _PyTuple_MaybeUntrack(op);
+            }
         }
-        else if ((PyDict_CheckExact(op) || PyList_CheckExact(op)) &&
+        else if ((tp == &PyDict_Type || tp == &PyList_Type || tp == &PyTuple_Type) &&
                  (bits & _PyGC_BITS_TRACKED))
         {
             _PyObject_GC_UNTRACK(op);
-        }
-        if (PyTuple_CheckExact(op)) {
-            _PyTuple_MaybeUntrack(op);
         }
         if (_PyObject_GC_IS_TRACKED(op)) {
             surviving++;
@@ -4258,6 +4389,16 @@ PyObject_GC_Del(void *op)
     }
 #endif
     PyObject_Free(((char *)op)-presize);
+}
+
+void
+_PyObject_GC_DelUncounted(void *op)
+{
+    /* Container-freelist entries are already uncounted and bytes 0..7 hold the
+     * freelist next pointer rather than ob_gc_bits, so free directly without
+     * inspecting ob_gc_bits or touching generations[0].count. */
+    size_t presize = _PyType_PreHeaderSize(Py_TYPE(op));
+    PyObject_Free(((char *)op) - presize);
 }
 
 int

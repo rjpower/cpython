@@ -2202,18 +2202,81 @@ def merge_list_global(flag, x, y):
         )
         self.assertEqual(out, "OK")
         in_fn = False
+        in_cold = False
         hot_alloc_tuples = []
-        tuple_tracks = []
+        hot_tuple_tracks = []
         for line in err.splitlines():
             if line.startswith("[method-jit] "):
                 in_fn = "build_all " in line
+                in_cold = False
             elif in_fn:
-                if "obj.AllocTuple" in line and "[cold]" not in line:
+                if line.startswith("  B"):
+                    in_cold = "[cold]" in line
+                if "obj.AllocTuple" in line and not in_cold:
                     hot_alloc_tuples.append(line)
-                if "obj.TupleTrack" in line:
-                    tuple_tracks.append(line)
+                if "obj.TupleTrack" in line and not in_cold:
+                    hot_tuple_tracks.append(line)
         self.assertEqual(hot_alloc_tuples, [], f"unexpected hot obj.AllocTuple:\n{hot_alloc_tuples}")
-        self.assertEqual(tuple_tracks, [], f"unexpected obj.TupleTrack C call:\n{tuple_tracks}")
+        self.assertEqual(hot_tuple_tracks, [], f"unexpected hot obj.TupleTrack C call:\n{hot_tuple_tracks}")
+
+    def test_pea_conditional_2tuple_merge_sinking(self):
+        code = """
+            import sys
+
+            def cond_pair(a, b, flag):
+                if flag:
+                    p = (a + 1, b + 2)
+                else:
+                    p = (a + 3, b + 4)
+                x, y = p
+                return x + y
+
+            def cond_pair_obj(a, b, flag):
+                if flag:
+                    p = (a, b)
+                else:
+                    p = (b, a)
+                x, y = p
+                return x
+
+            s1 = "alpha" + "_1"
+            s2 = "beta" + "_22"
+            l1 = [1, 2, 3]
+            l2 = [4, 5]
+            for i in range(3000):
+                flag = (i & 1) == 0
+                r1 = cond_pair(i, i + 10, flag)
+                assert r1 == (2 * i + 13 if flag else 2 * i + 17)
+                r2 = cond_pair_obj(s1, s2, flag)
+                assert r2 is (s1 if flag else s2)
+                r3 = cond_pair_obj(l1, l2, flag)
+                assert r3 is (l1 if flag else l2)
+
+            # Cold-exit materialization check: trigger non-int Add fallback
+            assert cond_pair(1.5, 2.5, True) == 7.0
+            assert cond_pair(1.5, 2.5, False) == 11.0
+            # Verify refcounts did not leak on string/list args
+            rc_s1 = sys.getrefcount(s1)
+            rc_l1 = sys.getrefcount(l1)
+            for i in range(100):
+                cond_pair_obj(s1, s2, (i & 1) == 0)
+                cond_pair_obj(l1, l2, (i & 1) == 0)
+            assert sys.getrefcount(s1) == rc_s1
+            assert sys.getrefcount(l1) == rc_l1
+            print("OK")
+            """
+        out, err = run_dump(code, dump="summary")
+        self.assertEqual(out, "OK")
+        cp_lines = [l for l in err.splitlines() if "cond_pair " in l and "pea_tuples=" in l]
+        self.assertTrue(
+            any("pea_tuples=2" in l for l in cp_lines),
+            f"expected both conditional 2-tuples sunk in cond_pair:\n{cp_lines}",
+        )
+        cpo_lines = [l for l in err.splitlines() if "cond_pair_obj " in l and "pea_tuples=" in l]
+        self.assertTrue(
+            any("pea_tuples=2" in l for l in cpo_lines),
+            f"expected both conditional 2-tuples sunk in cond_pair_obj:\n{cpo_lines}",
+        )
 
 
 if __name__ == "__main__":

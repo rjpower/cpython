@@ -518,8 +518,13 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     x64_pop(a, RDX);
     x64_jmp(a, t_hit);
 
-    /* Dispatch counted 1- and 2-tuples whose elements won't drop to 0. */
+    /* Dispatch counted 1- and 2-tuples whose elements won't drop to 0.
+     * Only recycle uncounted tuples inline; tracked/counted tuples need
+     * generations[0].count-- in tuple_dealloc before entering the freelist. */
     _PyJitAsm_Bind(a, t_try_counted);
+    x64_load(a, R11, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_gc_bits), 1, 0);
+    x64_test_imm32(a, R11, (int32_t)_PyGC_BITS_UNCOUNTED);
+    x64_jcc(a, CC_E, miss_label);
     x64_load(a, R11, R10, NO_INDEX, 1, (int32_t)offsetof(PyVarObject, ob_size), 8, 0);
     x64_cmp_imm(a, R11, 2);
     x64_jcc(a, CC_E, t_try2);

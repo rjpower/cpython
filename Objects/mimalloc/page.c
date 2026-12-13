@@ -669,10 +669,27 @@ static mi_decl_noinline void mi_page_free_list_extend( mi_page_t* const page, co
   // initialize a sequential free list
   mi_block_t* const last = mi_page_block_at(page, page_area, bsize, page->capacity + extend - 1);
   mi_block_t* block = start;
-  while(block <= last) {
-    mi_block_t* next = (mi_block_t*)((uint8_t*)block + bsize);
-    mi_block_set_next(page,block,next);
-    block = next;
+#if !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD) && \
+    !defined(MI_ENCODE_FREELIST) && !MI_PADDING && !MI_GUARDED && \
+    (MI_DEBUG == 0) && (MI_SECURE == 0) && (MI_INTPTR_SIZE == 8) && \
+    !defined(MI_BIG_ENDIAN)
+  const uint8_t gc_hdr_off = (!page->is_zero_init) ? page->py_gc_hdr_offset : 0;
+  if (mi_unlikely(gc_hdr_off != 0)) {
+    while (block <= last) {
+      mi_block_t* next = (mi_block_t*)((uint8_t*)block + bsize);
+      mi_block_set_next(page, block, next);
+      *(uint64_t*)((uint8_t*)block + gc_hdr_off) = 0;
+      block = next;
+    }
+  }
+  else
+#endif
+  {
+    while (block <= last) {
+      mi_block_t* next = (mi_block_t*)((uint8_t*)block + bsize);
+      mi_block_set_next(page, block, next);
+      block = next;
+    }
   }
   // prepend to free list (usually `NULL`)
   mi_block_set_next(page, last, page->free);
@@ -750,6 +767,25 @@ static void mi_page_init(mi_heap_t* heap, mi_page_t* page, size_t block_size, mi
 #ifndef Py_GIL_DISABLED
   page->py_has_gen1 = 0;                       // CPython
   page->py_gen0_cards = 0;                     // CPython
+  uint8_t gc_hdr_off = 0;
+#  if defined(_Py_NO_GC_HEAD) && !defined(MI_ENCODE_FREELIST) && !MI_PADDING && \
+      !MI_GUARDED && (MI_DEBUG == 0) && (MI_SECURE == 0) && \
+      (MI_INTPTR_SIZE == 8) && !defined(MI_BIG_ENDIAN)
+  if (!_PyMem_DebugEnabled()) {
+    if (heap->tag == _Py_MIMALLOC_HEAP_GC_PRE) {
+      gc_hdr_off = (uint8_t)(2 * sizeof(void*));
+    }
+#    ifdef _Py_OUT_OF_LINE_MANAGED_WEAKREF
+    else if (heap->tag == _Py_MIMALLOC_HEAP_GC_PRE8) {
+      gc_hdr_off = (uint8_t)(sizeof(void*));
+    }
+#    endif
+    if (block_size < (size_t)gc_hdr_off + sizeof(uint64_t)) {
+      gc_hdr_off = 0;
+    }
+  }
+#  endif
+  page->py_gc_hdr_offset = gc_hdr_off;         // CPython
 #endif
   page->debug_offset = heap->debug_offset;     // CPython
   page->block_size = block_size;

@@ -339,6 +339,7 @@ typedef struct mi_py_gc_visit_s {
   uint8_t gen_mask;          // 0 = all pages, 1 = gen0, 3 = gen0|gen1
   bool clear_empty;          // clear gen/card bits on pages with used == 0
   bool verify_skipped_pages; // Py_DEBUG: visit skipped pages to assert invariant
+  bool skip_free_map;        // CPython: freed blocks have _Py_OBJ_HAVE_GC == 0
 } mi_py_gc_visit_t;
 
 mi_decl_export bool _mi_heap_visit_gc_blocks(const mi_heap_t* heap, const mi_py_gc_visit_t* visit);

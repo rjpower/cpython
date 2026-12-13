@@ -53,7 +53,7 @@ static inline PyObject* _Py_FROM_GC(PyGC_Head *gc) {
 #  define _PyGC_BITS_TRACKED        ((uint8_t)(1u << 0))
 #  define _PyGC_BITS_FINALIZED      ((uint8_t)(1u << 1))
 #  define _PyGC_BITS_COLLECTING     ((uint8_t)(1u << 2))
-#  define _PyGC_BITS_UNREACHABLE    ((uint8_t)(1u << 3))
+#  define _PyGC_BITS_HAS_EDGE       ((uint8_t)(1u << 3))
 #  define _PyGC_BITS_GEN_SHIFT      4
 #  define _PyGC_BITS_GEN_MASK       ((uint8_t)(0x3u << _PyGC_BITS_GEN_SHIFT))
 #  define _PyGC_GEN_0               ((uint8_t)(0u << _PyGC_BITS_GEN_SHIFT))

@@ -298,6 +298,198 @@ typedef struct {
     int64_t val_const_word;
 } MJAttrPicOpts;
 
+typedef struct {
+    PyTypeObject *base_tp;
+    uint32_t base_ver;
+    uint8_t base_depth_idx;   /* base_tp->tp_primary_depth - 1 */
+    uint8_t is_obj;           /* 0 = _Py_T_VALUE[_EX], 1 = Py_T_OBJECT[_EX] */
+    uint8_t allow_none;       /* 1 = _Py_T_VALUE / _Py_T_OBJECT */
+    int64_t member_offset;
+} MJBaseSlotSpec;
+
+/* Detect whether >= 2 observed polymorphic receiver types in fh->poly share
+ * the exact same non-after-items PyMemberDescrObject owned by a common heap
+ * base class `base_tp` with no subclass slot shadows (CHA invariant).
+ * Works for both FB_POLY and FB_MEGA sites because fh->poly preserves the
+ * first FB_POLY_SIZE observations on transition to FB_MEGA.
+ * op_mode: 0 = GetAttr, 2 = StoreAttr. */
+static int
+mj_detect_base_slot(const MJInlineSite *site, const _PyFbHeader *fh,
+                    PyObject *name, int op_mode,
+                    MJBaseSlotSpec *out, int *out_all_match)
+{
+    if (out_all_match != NULL) {
+        *out_all_match = 0;
+    }
+    if (fh == NULL || (fh->state != FB_POLY && fh->state != FB_MEGA) ||
+        fh->poly < sizeof(_PyFbPoly) || site->words == NULL)
+    {
+        return 0;
+    }
+    _PyFbBlock *fb_block = _PyIR_FbBlock((_PyIRWord *)site->words);
+    if (fb_block == NULL || fb_block->poly == NULL) {
+        return 0;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(fb_block, fh);
+
+    PyObject *cand_descr[FB_POLY_SIZE];
+    int cand_count[FB_POLY_SIZE];
+    int ncands = 0;
+    uint32_t seen_tv[FB_POLY_SIZE];
+    int nseen = 0;
+    int total_poly = 0;
+
+    for (int i = 0; i < FB_POLY_SIZE; i++) {
+        uint16_t h = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
+        if (h == 0) {
+            break;
+        }
+        total_poly++;
+        if (op_mode == 0 && h == ROP_HANDLER_GetAttr_Class) {
+            continue;
+        }
+        uint32_t tv = poly->type_version[i];
+        if (tv == 0) {
+            continue;
+        }
+        int dup = 0;
+        for (int j = 0; j < nseen; j++) {
+            if (seen_tv[j] == tv) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        seen_tv[nseen++] = tv;
+
+        PyTypeObject *tp = _PyType_LookupByVersion(tv);
+        if (tp == NULL || tp->tp_version_tag != tv || tp->tp_mro_in_primary == 0) {
+            continue;
+        }
+        if (op_mode == 2) {
+            if (_PyType_VALUE_SLOT(tp, setattro) != _PyObject_GenericSetAttrValue) {
+                continue;
+            }
+        }
+        else {
+            if (_PyType_VALUE_SLOT(tp, getattro) != _PyObject_GenericGetAttrValue) {
+                continue;
+            }
+        }
+        PyValue dval = PyValue_NULL;
+        unsigned int dver = 0;
+        if (_PyType_TryLookupValueNoAlloc(tp, name, &dval, &dver) != 1 ||
+            dver != tv || PyValue_IsNull(dval) || !PyValue_IsObject(dval))
+        {
+            PyValue_XCLOSE(dval);
+            continue;
+        }
+        PyObject *descr = PyValue_AsKnownObjectBorrow(dval);
+        if (!Py_IS_TYPE(descr, &PyMemberDescr_Type)) {
+            PyValue_CLOSE(dval);
+            continue;
+        }
+        PyMemberDef *member = ((PyMemberDescrObject *)descr)->d_member;
+        int member_ok =
+            (member->flags & (Py_AUDIT_READ | Py_RELATIVE_OFFSET | _Py_AFTER_ITEMS)) == 0;
+        if (member_ok) {
+            if (op_mode == 2) {
+                member_ok = (member->flags & Py_READONLY) == 0 &&
+                            (member->type == _Py_T_VALUE_EX ||
+                             member->type == _Py_T_VALUE);
+            }
+            else {
+                member_ok = (member->type == _Py_T_VALUE_EX ||
+                             member->type == _Py_T_VALUE ||
+                             member->type == Py_T_OBJECT_EX ||
+                             member->type == _Py_T_OBJECT);
+            }
+        }
+        PyTypeObject *base_tp = member_ok ? PyDescr_TYPE(descr) : NULL;
+        if (!member_ok || base_tp == NULL ||
+            !PyType_HasFeature(base_tp, Py_TPFLAGS_HEAPTYPE) ||
+            (base_tp->tp_flags & (_Py_TPFLAGS_STATIC_BUILTIN | Py_TPFLAGS_IMMUTABLETYPE)))
+        {
+            PyValue_CLOSE(dval);
+            continue;
+        }
+        uint8_t b_depth = base_tp->tp_primary_depth;
+        uint8_t sflags = FT_ATOMIC_LOAD_UINT8_RELAXED(base_tp->_tp_slot_flags);
+        if (b_depth < 1 || b_depth > _Py_PRIMARY_SUPERS_DEPTH ||
+            tp->tp_primary_supers[b_depth - 1u] != base_tp ||
+            (sflags & _Py_TPSLOT_HAS_MEMBERS) == 0 ||
+            (sflags & _Py_TPSLOT_SUBCLASS_SHADOW) != 0)
+        {
+            PyValue_CLOSE(dval);
+            continue;
+        }
+        /* Keep borrowed pointer: descr is kept alive by base_tp->tp_dict
+         * (re-verified under _PyType_TryLookupValueNoAlloc below). */
+        PyValue_CLOSE(dval);
+        int found = -1;
+        for (int c = 0; c < ncands; c++) {
+            if (cand_descr[c] == descr) {
+                found = c;
+                break;
+            }
+        }
+        if (found >= 0) {
+            cand_count[found]++;
+        }
+        else {
+            cand_descr[ncands] = descr;
+            cand_count[ncands] = 1;
+            ncands++;
+        }
+    }
+
+    int best = -1;
+    for (int c = 0; c < ncands; c++) {
+        if (cand_count[c] >= 2 && (best < 0 || cand_count[c] > cand_count[best])) {
+            best = c;
+        }
+    }
+    if (best < 0) {
+        return 0;
+    }
+
+    PyObject *descr = cand_descr[best];
+    PyTypeObject *base_tp = PyDescr_TYPE(descr);
+    PyValue bval = PyValue_NULL;
+    unsigned int bver = 0;
+    if (_PyType_TryLookupValueNoAlloc(base_tp, name, &bval, &bver) != 1 ||
+        bver == 0 || PyValue_IsNull(bval) || !PyValue_IsObject(bval) ||
+        PyValue_AsKnownObjectBorrow(bval) != descr)
+    {
+        PyValue_XCLOSE(bval);
+        return 0;
+    }
+    int guarded = _PyType_MarkBaseSlotGuarded(base_tp, bver);
+    PyMemberDef *member = ((PyMemberDescrObject *)descr)->d_member;
+    int is_obj = (member->type == Py_T_OBJECT_EX || member->type == _Py_T_OBJECT);
+    int allow_none = (member->type == _Py_T_VALUE || member->type == _Py_T_OBJECT);
+    int64_t member_offset = (int64_t)member->offset;
+    PyValue_CLOSE(bval);
+    if (!guarded) {
+        return 0;
+    }
+
+    *out = (MJBaseSlotSpec){
+        .base_tp = base_tp,
+        .base_ver = (uint32_t)bver,
+        .base_depth_idx = (uint8_t)(base_tp->tp_primary_depth - 1u),
+        .is_obj = (uint8_t)is_obj,
+        .allow_none = (uint8_t)allow_none,
+        .member_offset = member_offset,
+    };
+    if (out_all_match != NULL) {
+        *out_all_match = (cand_count[best] == total_poly);
+    }
+    return 1;
+}
+
 /* Snapshot up to FB_POLY_SIZE live polymorphic receiver types from fh->poly
  * (FB_POLY sites only; FB_MEGA sites go directly to the inline L1 probe)
  * and classify their current L1/L2 attribute lookup for a tight PIC ladder.
@@ -1176,6 +1368,73 @@ emit_attr_pic_row_dispatch(const MJInlineSite *site, MJFramePhase phase,
     return emit_setattr_pic_row(site, rbe, row, opts, ok_bid, fallback_bid);
 }
 
+/* Emit O(1) subclass-shared __slots__ / PyMemberDescr fast path (GetAttr.BaseSlot
+ * or StoreAttr.BaseSlot):
+ *   1. sup = tp->tp_primary_supers[base_depth_idx] (from 64B-aligned CL7)
+ *   2. guard sup == base_tp (pointer identity only; never dereferences dead base_tp)
+ *   3. guard sup->tp_version_tag == expected_base_ver (CHA shadow + mutation guard)
+ *   4. guard tp->tp_mro_in_primary != 0 (excludes MI mixins between tp and base_tp)
+ *   5. guard tp->tp_value.{getattro,setattro} == Generic (excludes __getattr__/__getattribute__/__setattr__)
+ *   6. direct member load/store via emit_getattr_pic_row / emit_setattr_pic_row. */
+static int
+emit_base_slot_fastpath(const MJInlineSite *site, MJBlockEmit *be,
+                        _PyJitRef tp, const MJBaseSlotSpec *spec,
+                        const MJAttrPicOpts *opts,
+                        int32_t ok_bid, int16_t ok_pslot,
+                        int32_t miss_bid, int32_t fallback_bid)
+{
+    int64_t sup_off = (int64_t)offsetof(PyTypeObject, tp_primary_supers) +
+                      (int64_t)spec->base_depth_idx * (int64_t)sizeof(PyTypeObject *);
+    _PyJitRef sup = _PyMethodJit_BeLoadAtOff(be, tp, sup_off, _PyJIT_REP_PTR);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, sup,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)spec->base_tp),
+                     miss_bid) < 0) {
+        return -1;
+    }
+    /* `sup` is proven live (loaded from live `tp->tp_primary_supers[]` and equal
+     * to `spec->base_tp`), so loading `sup->tp_version_tag` is memory-safe. */
+    _PyJitRef bver = _PyMethodJit_BeLoadU32At(
+        be, sup, (int64_t)offsetof(PyTypeObject, tp_version_tag));
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, bver,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                          (int64_t)spec->base_ver),
+                     miss_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef mro_prim = _PyMethodJit_BeLoadU8At(
+        be, tp, (int64_t)offsetof(PyTypeObject, tp_mro_in_primary));
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, mro_prim,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0),
+                     miss_bid) < 0) {
+        return -1;
+    }
+    int64_t slot_off = (opts->op_mode == 2)
+        ? (int64_t)offsetof(PyTypeObject, tp_value.setattro)
+        : (int64_t)offsetof(PyTypeObject, tp_value.getattro);
+    uintptr_t slot_fn = (opts->op_mode == 2)
+        ? (uintptr_t)_PyObject_GenericSetAttrValue
+        : (uintptr_t)_PyObject_GenericGetAttrValue;
+    _PyJitRef cur_slot = _PyMethodJit_BeLoadAtOff(be, tp, slot_off, _PyJIT_REP_PTR);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, cur_slot,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)slot_fn),
+                     miss_bid) < 0) {
+        return -1;
+    }
+
+    MJAttrPicRow row = {
+        .kind = spec->is_obj ? MJ_PIC_MEMBER_OBJ : MJ_PIC_MEMBER_VAL,
+        .allow_none = spec->allow_none,
+        .after_items = 0,
+        .member_offset = spec->member_offset,
+    };
+    if (opts->op_mode == 2) {
+        return emit_setattr_pic_row(site, be, &row, opts, ok_bid, fallback_bid);
+    }
+    return emit_getattr_pic_row(site, be->frame_phase, be, &row, opts->obj_slot,
+                                ok_bid, ok_pslot, fallback_bid);
+}
+
 /* Shared compact 1-4 way tp_version_tag PIC ladder for FB_POLY sites across
  * GetAttr (op_mode=0, instance or TypeAttr), GetMethod (op_mode=1), and
  * StoreAttr (op_mode=2). Deduplicates identical row payloads across subclasses
@@ -1653,6 +1912,15 @@ _PyMethodSpecial_TryInlineGetattrL1(const MJInlineSite *site, uint16_t *next_slo
                                                   _PyJIT_FIELD_Object_type,
                                                   _PyJIT_REP_PTR, -1);
 
+    /* Subclass-shared __slots__ / PyMemberDescr fast path (GetAttr.BaseSlot):
+     * handles any number of single-inheritance subclasses of a common base
+     * in O(1) via tp_primary_supers + CHA base version guard, chaining misses
+     * into the inline L1 type-cache probe below. */
+    MJBaseSlotSpec base_slot;
+    int base_all_match = 0;
+    int has_base_slot = mj_detect_base_slot(site, fh, name, 0,
+                                            &base_slot, &base_all_match);
+
     /* Fast 1-4 way tp_version_tag PIC ladder for FB_POLY sites (both instance
      * receivers and TypeAttr / Class-Attr receivers, including custom
      * metaclasses and __getattr__-hooked types with default
@@ -1661,7 +1929,7 @@ _PyMethodSpecial_TryInlineGetattrL1(const MJInlineSite *site, uint16_t *next_slo
      * go straight to the inline L1 probe. */
     MJAttrPicRow pic_rows[FB_POLY_SIZE];
     int total_poly = 0;
-    int npic = is_poly
+    int npic = (!has_base_slot && is_poly)
         ? mj_collect_attr_pic(site, fh, name, 0, pic_rows, &total_poly) : 0;
     if (npic >= 2 && npic == total_poly) {
         MJAttrPicOpts opts = { .op_mode = 0, .obj_slot = obj_slot, .val_slot = -1 };
@@ -1672,7 +1940,7 @@ _PyMethodSpecial_TryInlineGetattrL1(const MJInlineSite *site, uint16_t *next_slo
     int ntpic = 0;
     int t_total_poly = 0;
     uint32_t t_meta_ver = 0;
-    if (is_poly && npic == 0) {
+    if (!has_base_slot && is_poly && npic == 0) {
         ntpic = mj_collect_type_attr_pic(site, fh, name, pic_rows,
                                          &t_total_poly, &t_meta_ver);
         if (ntpic >= 2 && ntpic == t_total_poly) {
@@ -1720,7 +1988,26 @@ _PyMethodSpecial_TryInlineGetattrL1(const MJInlineSite *site, uint16_t *next_slo
     MJBlockEmit l1be;
     MJBlockEmit *l1_cur = be;
     _PyJitRef l1_tp = tp;
-    if (npic >= 1) {
+    if (has_base_slot) {
+        int32_t l1_probe_bid = _PyMethodJit_NewBlock(m, -1, base_all_match ? 1 : 0);
+        if (l1_probe_bid < 0) {
+            return -1;
+        }
+        MJAttrPicOpts bopts = { .op_mode = 0, .obj_slot = obj_slot, .val_slot = -1 };
+        if (emit_base_slot_fastpath(site, be, tp, &base_slot, &bopts,
+                                    ok_bid, ok_pslot, l1_probe_bid,
+                                    fallback_bid) < 0) {
+            return -1;
+        }
+        _PyMethodJit_BeInit(&l1be, m, l1_probe_bid, site->py_word, be->frame_phase, NULL);
+        _PyJitRef l1_obj = _PyMethodJit_BeEmitUnary(
+            &l1be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
+            site_load_slot(site, &l1be, obj_slot));
+        l1_tp = _PyMethodJit_BeLoadFieldCached(
+            &l1be, l1_obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        l1_cur = &l1be;
+    }
+    else if (npic >= 1) {
         int32_t l1_probe_bid = _PyMethodJit_NewBlock(m, -1, 0);
         if (l1_probe_bid < 0) {
             return -1;
@@ -2077,10 +2364,15 @@ _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site, uint16_t *next_slo
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
 
+    MJBaseSlotSpec base_slot;
+    int base_all_match = 0;
+    int has_base_slot = mj_detect_base_slot(site, fh, name, 2,
+                                            &base_slot, &base_all_match);
+
     MJAttrPicRow pic_rows[FB_POLY_SIZE];
     int total_poly = 0;
     int is_poly = (fh->state == FB_POLY);
-    int npic = is_poly
+    int npic = (!has_base_slot && is_poly)
         ? mj_collect_attr_pic(site, fh, name, 2, pic_rows, &total_poly) : 0;
     if (npic >= 2 && npic == total_poly) {
         MJAttrPicOpts opts = {
@@ -2097,7 +2389,31 @@ _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site, uint16_t *next_slo
     MJBlockEmit l1be;
     MJBlockEmit *l1_cur = be;
     _PyJitRef l1_tp = tp;
-    if (npic >= 1) {
+    if (has_base_slot) {
+        int32_t l1_probe_bid = _PyMethodJit_NewBlock(m, -1, base_all_match ? 1 : 0);
+        if (l1_probe_bid < 0) {
+            return -1;
+        }
+        MJAttrPicOpts bopts = {
+            .op_mode = 2,
+            .obj_slot = obj_slot,
+            .val_slot = val_slot,
+            .val_is_const = val_is_const,
+            .val_const_word = val_const_word,
+        };
+        if (emit_base_slot_fastpath(site, be, tp, &base_slot, &bopts,
+                                    ok_bid, -1, l1_probe_bid, fallback_bid) < 0) {
+            return -1;
+        }
+        _PyMethodJit_BeInit(&l1be, m, l1_probe_bid, site->py_word, be->frame_phase, NULL);
+        _PyJitRef l1_obj = _PyMethodJit_BeEmitUnary(
+            &l1be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
+            site_load_slot(site, &l1be, obj_slot));
+        l1_tp = _PyMethodJit_BeLoadFieldCached(
+            &l1be, l1_obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        l1_cur = &l1be;
+    }
+    else if (npic >= 1) {
         int32_t l1_probe_bid = _PyMethodJit_NewBlock(m, -1, 0);
         if (l1_probe_bid < 0) {
             return -1;

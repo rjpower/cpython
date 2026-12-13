@@ -21,6 +21,40 @@
 #include "pycore_value_ops.h"     // _PyValue_GetAttr()
 #include "pycore_weakref.h"       // FT_CLEAR_WEAKREFS()
 
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+static_assert(sizeof(PyFunctionObject) <= 160,
+              "PyFunctionObject must stay <= 160 B (0 B size growth)");
+static_assert(offsetof(PyFunctionObject, func_value_vectorcall) < 64 &&
+              offsetof(PyFunctionObject, func_code) < 64 &&
+              offsetof(PyFunctionObject, func_globals) < 64 &&
+              offsetof(PyFunctionObject, func_defaults) < 64 &&
+              offsetof(PyFunctionObject, vectorcall) < 64 &&
+              offsetof(PyFunctionObject, func_version) < 64 &&
+              offsetof(PyFunctionObject, func_call_meta) < 64,
+              "PyFunctionObject hot call-dispatch fields must fit in CL0");
+#endif
+
+static inline uint32_t
+func_compute_call_meta(const PyCodeObject *code)
+{
+    uint32_t meta = 0;
+    if (code->co_flags & CO_OPTIMIZED) {
+        meta |= _Py_FUNC_META_OPTIMIZED;
+    }
+    if (code->co_kwonlyargcount == 0 &&
+        !(code->co_flags & (CO_VARARGS | CO_VARKEYWORDS |
+                            CO_GENERATOR | CO_COROUTINE |
+                            CO_ASYNC_GENERATOR)) &&
+        (unsigned int)code->co_argcount <= _Py_FUNC_META_ARGCOUNT_MASK)
+    {
+        meta |= _Py_FUNC_META_SIMPLE_DEF | (uint32_t)code->co_argcount;
+        if (code->co_argcount <= 4) {
+            meta |= _Py_FUNC_META_EXACT_FAST;
+        }
+    }
+    return meta;
+}
+
 static const char *
 func_event_name(PyFunction_WatchEvent event) {
     switch (event) {
@@ -163,6 +197,7 @@ _PyFunction_FromConstructor(PyFrameConstructor *constr)
     op->func_qualname = Py_NewRef(constr->fc_qualname);
     _Py_INCREF_CODE((PyCodeObject *)constr->fc_code);
     op->func_code = constr->fc_code;
+    op->func_call_meta = func_compute_call_meta((const PyCodeObject *)constr->fc_code);
     op->func_defaults = Py_XNewRef(constr->fc_defaults);
     op->func_kwdefaults = Py_XNewRef(constr->fc_kwdefaults);
     op->func_closure = Py_XNewRef(constr->fc_closure);
@@ -260,6 +295,7 @@ PyFunction_NewWithQualName(PyObject *code, PyObject *globals, PyObject *qualname
     op->func_name = name;
     op->func_qualname = qualname;
     op->func_code = (PyObject*)code_obj;
+    op->func_call_meta = func_compute_call_meta(code_obj);
     op->func_defaults = NULL;    // No default positional arguments
     op->func_kwdefaults = NULL;  // No default keyword arguments
     op->func_closure = NULL;
@@ -780,6 +816,7 @@ func_set_code(PyObject *self, PyObject *value, void *Py_UNUSED(ignored))
     func_clear_version(interp, op);
     PyObject *old_code = op->func_code;
     op->func_code = Py_NewRef(value);
+    op->func_call_meta = func_compute_call_meta((const PyCodeObject *)value);
     /* The running frames of the function borrow the old code: each takes
      * its own reference before the function drops it */
     _PyFrame_OwnCodeOfFunction(interp, op);

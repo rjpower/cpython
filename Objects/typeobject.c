@@ -775,6 +775,24 @@ type_clear_primary_supers(PyTypeObject *self)
     memset(self->tp_primary_supers, 0, sizeof(self->tp_primary_supers));
 }
 
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+static_assert(sizeof(PyTypeObject) <= 960,
+              "PyTypeObject must stay <= 960 B (0 B size growth)");
+static_assert(offsetof(PyTypeObject, tp_primary_supers) % 64 == 0,
+              "PyTypeObject.tp_primary_supers must be 64-byte aligned");
+static_assert((offsetof(PyTypeObject, tp_primary_supers) / 64) ==
+              ((offsetof(PyTypeObject, tp_primary_supers) +
+                sizeof(((PyTypeObject *)0)->tp_primary_supers) - 1) / 64),
+              "PyTypeObject.tp_primary_supers must fit in a single 64B cache line");
+static_assert((offsetof(PyTypeObject, tp_version_tag) / 64) ==
+              (offsetof(PyTypeObject, tp_primary_depth) / 64) &&
+              (offsetof(PyTypeObject, tp_version_tag) / 64) ==
+              (offsetof(PyTypeObject, tp_mro_in_primary) / 64) &&
+              (offsetof(PyTypeObject, tp_version_tag) / 64) ==
+              (offsetof(PyTypeObject, tp_value_vectorcall) / 64),
+              "PyTypeObject hot tail metadata must share CL6 with tp_version_tag");
+#endif
+
 static void
 type_update_primary_supers(PyTypeObject *self, PyObject *mro)
 {
@@ -1314,6 +1332,11 @@ set_version_unlocked(PyTypeObject *tp, unsigned int version)
     if (version == 0) {
         FT_ATOMIC_STORE_UINT8_RELEASE(tp->_tp_attr_flags, 0);
         FT_ATOMIC_STORE_UINT32_RELAXED(tp->_tp_prop_bloom, 0);
+        uint8_t sf = FT_ATOMIC_LOAD_UINT8_RELAXED(tp->_tp_slot_flags);
+        if (sf & _Py_TPSLOT_BASE_GUARDED) {
+            FT_ATOMIC_STORE_UINT8_RELEASE(
+                tp->_tp_slot_flags, (uint8_t)(sf & ~_Py_TPSLOT_BASE_GUARDED));
+        }
     }
     FT_ATOMIC_STORE_UINT_RELAXED(tp->tp_version_tag, version);
 #ifndef Py_GIL_DISABLED
@@ -1488,6 +1511,199 @@ type_modified(PyTypeObject *type)
     END_TYPE_LOCK();
 }
 
+/* CHA slot-shadow helpers for GetAttr/StoreAttr BaseSlot PIC soundness.
+ * All dict inspections below are non-allocating and never execute Python;
+ * general/non-unicode dicts fall back conservatively to marking a shadow. */
+static int
+dict_has_member_key_locked(PyDictObject *mp, PyObject *name, Py_hash_t hash)
+{
+    if (mp->ma_keys->dk_kind == DICT_KEYS_GENERAL) {
+        return 1;
+    }
+    PyValue val = PyValue_NULL;
+    Py_ssize_t ix = _Py_dict_lookup_threadsafe_value(mp, name, hash, &val);
+    if (ix >= 0 && !PyValue_IsNull(val)) {
+        int hit = PyValue_IsObject(val) &&
+                  Py_IS_TYPE(PyValue_AsKnownObjectBorrow(val), &PyMemberDescr_Type);
+        PyValue_CLOSE(val);
+        return hit;
+    }
+    return 0;
+}
+
+static int
+type_dict_has_member_key(PyTypeObject *anc, PyObject *name)
+{
+    PyObject *dict = lookup_tp_dict(anc);
+    if (dict == NULL || !PyDict_CheckExact(dict) || !PyUnicode_CheckExact(name)) {
+        return 1;
+    }
+    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+    if (hash == -1) {
+        return 1;
+    }
+    int hit;
+    Py_BEGIN_CRITICAL_SECTION(dict);
+    hit = dict_has_member_key_locked((PyDictObject *)dict, name, hash);
+    Py_END_CRITICAL_SECTION();
+    return hit;
+}
+
+static int
+type_dict_contains_member_descr(PyTypeObject *type)
+{
+    PyObject *dict = lookup_tp_dict(type);
+    if (dict == NULL || !PyDict_CheckExact(dict)) {
+        return 0;
+    }
+    int has = 0;
+    Py_BEGIN_CRITICAL_SECTION(dict);
+    Py_ssize_t pos = 0;
+    PyValueBorrow key_v, val_v;
+    while (_PyDict_NextBorrowed(dict, &pos, &key_v, &val_v)) {
+        if (PyValue_IsObject(val_v) &&
+            Py_IS_TYPE(PyValue_AsKnownObjectBorrow(val_v), &PyMemberDescr_Type))
+        {
+            has = 1;
+            break;
+        }
+    }
+    Py_END_CRITICAL_SECTION();
+    return has;
+}
+
+static int
+type_dict_shadows_anc_member(PyTypeObject *sub, PyTypeObject *anc)
+{
+    PyObject *sub_dict = lookup_tp_dict(sub);
+    if (sub_dict == NULL || !PyDict_CheckExact(sub_dict)) {
+        return 0;
+    }
+    PyObject *anc_dict = lookup_tp_dict(anc);
+    if (anc_dict == NULL || !PyDict_CheckExact(anc_dict)) {
+        return 1;
+    }
+    int shadow = 0;
+    Py_BEGIN_CRITICAL_SECTION2(sub_dict, anc_dict);
+    PyDictObject *sub_mp = (PyDictObject *)sub_dict;
+    PyDictObject *anc_mp = (PyDictObject *)anc_dict;
+    if (sub_mp->ma_keys->dk_kind == DICT_KEYS_GENERAL ||
+        anc_mp->ma_keys->dk_kind == DICT_KEYS_GENERAL)
+    {
+        shadow = 1;
+    }
+    else {
+        Py_ssize_t pos = 0;
+        PyValueBorrow key_v, val_v;
+        while (_PyDict_NextBorrowed(sub_dict, &pos, &key_v, &val_v)) {
+            if (!PyValue_IsObject(key_v) ||
+                !PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(key_v)))
+            {
+                shadow = 1;
+                break;
+            }
+            PyObject *key = PyValue_AsKnownObjectBorrow(key_v);
+            Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(key);
+            if (hash == -1 || dict_has_member_key_locked(anc_mp, key, hash)) {
+                shadow = 1;
+                break;
+            }
+        }
+    }
+    Py_END_CRITICAL_SECTION2();
+    return shadow;
+}
+
+static void
+type_mark_anc_slot_shadow_unlocked(PyTypeObject *anc)
+{
+    ASSERT_TYPE_LOCK_HELD();
+    uint8_t flags = FT_ATOMIC_LOAD_UINT8_RELAXED(anc->_tp_slot_flags);
+    FT_ATOMIC_STORE_UINT8_RELEASE(
+        anc->_tp_slot_flags,
+        (uint8_t)((flags | _Py_TPSLOT_SUBCLASS_SHADOW) &
+                  ~_Py_TPSLOT_BASE_GUARDED));
+    if ((flags & _Py_TPSLOT_BASE_GUARDED) &&
+        !(anc->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN))
+    {
+        _PyType_Modified_Unlocked(anc);
+    }
+}
+
+static void
+type_check_ancestor_slot_shadows_unlocked(PyTypeObject *type, int mark_all)
+{
+    ASSERT_TYPE_LOCK_HELD();
+    for (PyTypeObject *anc = type->tp_base; anc != NULL; anc = anc->tp_base) {
+        uint8_t flags = FT_ATOMIC_LOAD_UINT8_RELAXED(anc->_tp_slot_flags);
+        if ((flags & _Py_TPSLOT_HAS_MEMBERS) == 0 ||
+            (flags & _Py_TPSLOT_SUBCLASS_SHADOW) != 0)
+        {
+            continue;
+        }
+        if (mark_all || type_dict_shadows_anc_member(type, anc)) {
+            type_mark_anc_slot_shadow_unlocked(anc);
+        }
+    }
+}
+
+static void
+type_invalidate_ancestor_slot_shadow(PyTypeObject *type, PyObject *name)
+{
+    for (PyTypeObject *anc = type->tp_base; anc != NULL; anc = anc->tp_base) {
+        uint8_t flags = FT_ATOMIC_LOAD_UINT8_RELAXED(anc->_tp_slot_flags);
+        if ((flags & _Py_TPSLOT_HAS_MEMBERS) == 0 ||
+            (flags & _Py_TPSLOT_SUBCLASS_SHADOW) != 0)
+        {
+            continue;
+        }
+        if (type_dict_has_member_key(anc, name)) {
+            BEGIN_TYPE_LOCK();
+            type_mark_anc_slot_shadow_unlocked(anc);
+            END_TYPE_LOCK();
+        }
+    }
+}
+
+static void
+type_update_slot_flags_unlocked(PyTypeObject *type)
+{
+    ASSERT_TYPE_LOCK_HELD();
+    if (PyType_HasFeature(type, Py_TPFLAGS_HEAPTYPE) &&
+        !(type->tp_flags & (_Py_TPFLAGS_STATIC_BUILTIN | Py_TPFLAGS_IMMUTABLETYPE)) &&
+        type_dict_contains_member_descr(type))
+    {
+        uint8_t sf = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_flags);
+        FT_ATOMIC_STORE_UINT8_RELEASE(type->_tp_slot_flags,
+                                      (uint8_t)(sf | _Py_TPSLOT_HAS_MEMBERS));
+    }
+    type_check_ancestor_slot_shadows_unlocked(type, 0);
+}
+
+int
+_PyType_MarkBaseSlotGuarded(PyTypeObject *base_tp, unsigned int expected_ver)
+{
+    if (base_tp == NULL || expected_ver == 0 ||
+        !PyType_HasFeature(base_tp, Py_TPFLAGS_HEAPTYPE) ||
+        (base_tp->tp_flags & (_Py_TPFLAGS_STATIC_BUILTIN | Py_TPFLAGS_IMMUTABLETYPE)))
+    {
+        return 0;
+    }
+    int ok = 0;
+    BEGIN_TYPE_LOCK();
+    uint8_t flags = FT_ATOMIC_LOAD_UINT8_RELAXED(base_tp->_tp_slot_flags);
+    if (base_tp->tp_version_tag == expected_ver &&
+        (flags & _Py_TPSLOT_HAS_MEMBERS) != 0 &&
+        (flags & _Py_TPSLOT_SUBCLASS_SHADOW) == 0)
+    {
+        FT_ATOMIC_STORE_UINT8_RELEASE(base_tp->_tp_slot_flags,
+                                      (uint8_t)(flags | _Py_TPSLOT_BASE_GUARDED));
+        ok = 1;
+    }
+    END_TYPE_LOCK();
+    return ok;
+}
+
 /* The C API's: an extension that stored an object slot by hand calls this,
    so a value field that no longer pairs with its object slot is cleared.
    Subclasses hold their own copies of the object slots, so their pairs are
@@ -1498,6 +1714,7 @@ PyType_Modified(PyTypeObject *type)
     BEGIN_TYPE_LOCK();
     _PyType_Modified_Unlocked(type);
     type_clear_unpaired_value_rows(type);
+    type_check_ancestor_slot_shadows_unlocked(type, 0);
     END_TYPE_LOCK();
 }
 
@@ -2505,6 +2722,10 @@ type_set_bases_unlocked(PyTypeObject *type, PyObject *new_bases, PyTypeObject *b
         }
         /* Clear the VALID_VERSION flag of 'type' and all its subclasses. */
         _PyType_Modified_Unlocked(type);
+        /* Reparenting onto a base with __slots__ may expose existing attrs
+         * on `type` or its subclasses that shadow base member descriptors. */
+        type_check_ancestor_slot_shadows_unlocked(
+            type, _PyType_HasSubclasses(type) ? 1 : 0);
     }
     else {
         res = 0;
@@ -8517,6 +8738,23 @@ type_setattro_value(PyValueBorrow self_value, PyObject *name, PyValueBorrow valu
         goto done;
     }
     type_modified(type);
+    if (!PyValue_IsNull(value)) {
+        if (PyValue_IsObject(value) &&
+            Py_IS_TYPE(PyValue_AsKnownObjectBorrow(value), &PyMemberDescr_Type) &&
+            PyType_HasFeature(type, Py_TPFLAGS_HEAPTYPE) &&
+            !(type->tp_flags & (_Py_TPFLAGS_STATIC_BUILTIN | Py_TPFLAGS_IMMUTABLETYPE)))
+        {
+            BEGIN_TYPE_LOCK();
+            uint8_t sf = FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_slot_flags);
+            sf |= _Py_TPSLOT_HAS_MEMBERS;
+            if (_PyType_HasSubclasses(type)) {
+                sf |= _Py_TPSLOT_SUBCLASS_SHADOW;
+            }
+            FT_ATOMIC_STORE_UINT8_RELEASE(type->_tp_slot_flags, sf);
+            END_TYPE_LOCK();
+        }
+        type_invalidate_ancestor_slot_shadow(type, name);
+    }
     if (lookup_tp_dict(type) == NULL) {
         candidate = PyDict_New();
         if (candidate == NULL) {
@@ -11884,6 +12122,7 @@ type_ready(PyTypeObject *type, int initial, int add_subclasses)
     if (type_ready_set_hash(type) < 0) {
         goto error;
     }
+    type_update_slot_flags_unlocked(type);
     if (add_subclasses) {
         if (type_ready_add_subclasses(type) < 0) {
             goto error;

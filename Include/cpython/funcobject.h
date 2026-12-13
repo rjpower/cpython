@@ -8,18 +8,15 @@ extern "C" {
 #endif
 
 
-#define _Py_COMMON_FIELDS(PREFIX) \
-    PyObject *PREFIX ## globals; \
-    PyObject *PREFIX ## builtins; \
-    PyObject *PREFIX ## name; \
-    PyObject *PREFIX ## qualname; \
-    PyObject *PREFIX ## code;        /* A code object, the __code__ attribute */ \
-    PyObject *PREFIX ## defaults;    /* NULL or a tuple */ \
-    PyObject *PREFIX ## kwdefaults;  /* NULL or a dict */ \
-    PyObject *PREFIX ## closure;     /* NULL or a tuple of cell objects */
-
 typedef struct {
-    _Py_COMMON_FIELDS(fc_)
+    PyObject *fc_globals;
+    PyObject *fc_builtins;
+    PyObject *fc_name;
+    PyObject *fc_qualname;
+    PyObject *fc_code;        /* A code object, the __code__ attribute */
+    PyObject *fc_defaults;    /* NULL or a tuple */
+    PyObject *fc_kwdefaults;  /* NULL or a dict */
+    PyObject *fc_closure;     /* NULL or a tuple of cell objects */
 } PyFrameConstructor;
 
 /* Function objects and code objects should not be confused with each other:
@@ -35,18 +32,14 @@ typedef struct {
 
 typedef struct {
     PyObject_HEAD
-    _Py_COMMON_FIELDS(func_)
-    PyObject *func_doc;         /* The __doc__ attribute, can be anything */
-    PyObject *func_dict;        /* The __dict__ attribute, a dict or NULL */
-    PyObject *func_weakreflist; /* List of weak references */
-    PyObject *func_module;      /* The __module__ attribute, can be anything */
-    PyObject *func_annotations; /* Annotations, a dict or NULL */
-    PyObject *func_annotate;    /* Callable to fill the annotations dictionary */
-    PyObject *func_typeparams;  /* Tuple of active type variables or NULL */
-    vectorcallfunc vectorcall;
+    /* CL0 (bytes 0..63 on 64-bit): hot call-dispatch fields */
     /* The value vectorcall (opaque storage): _PyEval_VectorValue
        while vectorcall is _PyFunction_Vectorcall, else NULL. */
     _Py_valuefunc func_value_vectorcall;
+    PyObject *func_code;        /* A code object, the __code__ attribute */
+    PyObject *func_globals;
+    PyObject *func_defaults;    /* NULL or a tuple */
+    vectorcallfunc vectorcall;
     /* Version number for use by specializer.
      * Can set to non-zero when we want to specialize.
      * Will be set to zero if any of these change:
@@ -56,6 +49,25 @@ typedef struct {
      *     annotations
      *     vectorcall function pointer */
     uint32_t func_version;
+    /* Packed call-dispatch metadata derived from func_code (occupies the
+     * 4-byte alignment hole beside func_version; 0 B size growth). */
+    uint32_t func_call_meta;
+
+    /* CL1 (bytes 64..127 on 64-bit): secondary call + cold reflection fields */
+    PyObject *func_builtins;
+    PyObject *func_kwdefaults;  /* NULL or a dict */
+    PyObject *func_closure;     /* NULL or a tuple of cell objects */
+    PyObject *func_name;
+    PyObject *func_qualname;
+    PyObject *func_doc;         /* The __doc__ attribute, can be anything */
+    PyObject *func_dict;        /* The __dict__ attribute, a dict or NULL */
+    PyObject *func_weakreflist; /* List of weak references */
+
+    /* CL2 (bytes 128..159 on 64-bit): cold reflection fields */
+    PyObject *func_module;      /* The __module__ attribute, can be anything */
+    PyObject *func_annotations; /* Annotations, a dict or NULL */
+    PyObject *func_annotate;    /* Callable to fill the annotations dictionary */
+    PyObject *func_typeparams;  /* Tuple of active type variables or NULL */
 
     /* Invariant:
      *     func_closure contains the bindings for func_code->co_freevars, so
@@ -63,8 +75,6 @@ typedef struct {
      *     (func_closure may be NULL if PyCode_GetNumFree(func_code) == 0).
      */
 } PyFunctionObject;
-
-#undef _Py_COMMON_FIELDS
 
 PyAPI_DATA(PyTypeObject) PyFunction_Type;
 

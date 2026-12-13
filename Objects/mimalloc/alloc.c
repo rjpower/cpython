@@ -55,8 +55,18 @@ extern inline void* _mi_page_malloc_zero(mi_heap_t* heap, mi_page_t* page, size_
   mi_assert_internal(block != NULL && _mi_ptr_page(block) == page);
   if (ppage != NULL) { *ppage = page; };
   // pop from the free list
-  page->free = mi_block_next(page, block);
+  mi_block_t* const next = mi_block_next(page, block);
+  page->free = next;
   page->used++;
+  #if defined(__GNUC__) || defined(__clang__)
+    #if defined(__x86_64__) || defined(__i386__)
+      __builtin_prefetch(next, 0, 3);
+    #else
+      if (mi_likely(next != NULL)) {
+        __builtin_prefetch(next, 0, 3);
+      }
+    #endif
+  #endif
   mi_assert_internal(page->free == NULL || _mi_ptr_page(page->free) == page);
   mi_assert_internal(page->block_size < MI_MAX_ALIGN_SIZE || _mi_is_aligned(block, MI_MAX_ALIGN_SIZE));
 

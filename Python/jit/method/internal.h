@@ -557,8 +557,19 @@ extern int _PyMethodJit_BeEmitFrameSpaceGuard(MJBlockEmit *be, _PyJitRef tstate,
                                               int64_t need_bytes, int32_t fallback_bid);
 extern _PyJitRef _PyMethodJit_BeLoadFieldCached(MJBlockEmit *be, _PyJitRef obj,
                                                   uint16_t field, uint8_t rep, int64_t imm);
+extern _PyJitRef _PyMethodJit_BeLoadFieldIndexed(MJBlockEmit *be, _PyJitRef obj,
+                                                   _PyJitRef idx, uint16_t field, uint8_t rep);
 extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
                                      int64_t imm, _PyJitRef val);
+extern void _PyMethodJit_BeInitFieldIndexed(MJBlockEmit *be, _PyJitRef obj, _PyJitRef idx,
+                                            uint16_t field, _PyJitRef val);
+extern void _PyMethodJit_BeInitChildFrameHeader(MJBlockEmit *be, _PyJitRef child,
+                                                _PyJitRef parent, _PyJitRef code_ref,
+                                                _PyJitRef words_ref, _PyJitRef func_val,
+                                                int borrow_fn);
+extern void _PyMethodJit_BeLinkCalleeFrame(MJBlockEmit *be, _PyJitRef tstate,
+                                           _PyJitRef parent, _PyJitRef child,
+                                           int dst_slot, const _PyIRWord *ret_pc);
 extern _PyJitRef _PyMethodJit_BeLoadAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
                                             int64_t byte_off, uint8_t rep);
 extern void _PyMethodJit_BeStoreAtOff(MJBlockEmit *be, _PyJitRef base_ptr,

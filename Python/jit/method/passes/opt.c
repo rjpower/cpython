@@ -1133,16 +1133,14 @@ mj_dom_check_or_record_eq(MJDomBlockState *st, _PyJitRef lhs, int64_t imm,
 {
     const _PyJitIR *ir = st->b->ir;
     const _PyJitIns *li = &ir->ins[lhs];
-    int is_tv_mem = (li->op == _PyJIT_OP_mem_Load32 && li->nargs == 1 &&
-                     li->imm == (int64_t)offsetof(PyTypeObject, tp_version_tag));
-    if (!is_tv_mem && (li->op != _PyJIT_OP_obj_LoadField || li->nargs != 1)) {
+    if (li->op != _PyJIT_OP_obj_LoadField || li->nargs != 1) {
         return 0;
     }
     _PyJitRef base = _PyJitIR_Operands(ir, li)[0];
     if (base >= ir->nins) {
         return 0;
     }
-    if (is_tv_mem || (li->field == _PyJIT_FIELD_Type_version)) {
+    if (li->field == _PyJIT_FIELD_Type_version) {
         if (imm > 0 && imm <= UINT32_MAX) {
             const _PyJitIns *ti = &ir->ins[base];
             if (ti->op == _PyJIT_OP_obj_LoadField &&
@@ -2383,9 +2381,8 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
 
     static_assert(_Py_IMMORTAL_MINIMUM_REFCNT == (1ULL << 31),
                   "immortal refcnt check assumes bit 31 in ob_refcnt");
-    _PyJitRef fbyte = _PyMethodJit_BeEmitOp(
-        &hbe, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, _PyJIT_FIELD_COUNT,
-        (int64_t)offsetof(_PyInterpreterFrame, flags), &dying_ref, 1);
+    _PyJitRef fbyte = _PyMethodJit_BeLoadFieldCached(
+        &hbe, dying_ref, _PyJIT_FIELD_Frame_flags, _PyJIT_REP_I64, -1);
     _PyJitRef bbit = _PyMethodJit_BeEmitBinop(
         &hbe, _PyJIT_OP_arith_And, _PyJIT_REP_I64, fbyte,
         _PyMethodJit_BeConst(&hbe, _PyJIT_REP_I64, (int64_t)_PyFRAME_F_BORROWED_FUNC));

@@ -1856,11 +1856,10 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         if (_PyMethodJit_BeEmitGuard(be, is_md, mat_miss) < 0) {
             return -2;
         }
-        _PyJitRef ml = _PyMethodJit_BeLoadAtOff(
-            be, fn_o, (int64_t)offsetof(PyMethodDescrObject, d_method),
-            _PyJIT_REP_PTR);
-        _PyJitRef meth = _PyMethodJit_BeLoadAtOff(
-            be, ml, (int64_t)offsetof(PyMethodDef, ml_meth), _PyJIT_REP_PTR);
+        _PyJitRef ml = _PyMethodJit_BeLoadFieldCached(
+            be, fn_o, _PyJIT_FIELD_MethodDescr_method, _PyJIT_REP_PTR, -1);
+        _PyJitRef meth = _PyMethodJit_BeLoadFieldCached(
+            be, ml, _PyJIT_FIELD_MethodDef_meth, _PyJIT_REP_PTR, -1);
         _PyJitRef self_v = _PyMethodInline_ReadVSlot(
             ic, be, _PyIR_CallOperand(head, 0));
         if (has_self) {
@@ -2116,8 +2115,8 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
                                         _PyJIT_REP_PTR, pyv);
     }
 #endif
-    _PyJitRef hash = _PyMethodJit_BeLoadAtOff(
-        pbe, p_xobj, (int64_t)offsetof(PyASCIIObject, hash), _PyJIT_REP_I64);
+    _PyJitRef hash = _PyMethodJit_BeLoadFieldCached(
+        pbe, p_xobj, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
     _PyJitRef has_hash = _PyMethodJit_BeEmitBinop(
         pbe, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
         hash, _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64, -1));

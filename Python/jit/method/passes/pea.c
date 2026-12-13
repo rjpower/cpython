@@ -5043,12 +5043,12 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
     _PyMethodJit_BeStoreAtOff(
         &ibe, tup, (int64_t)offsetof(PyObject, ob_refcnt_full),
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, rc_full));
-    _PyMethodJit_BeStoreAtOff(
-        &ibe, tup, (int64_t)offsetof(PyObject, ob_type),
+    _PyMethodJit_BeInitField(
+        &ibe, tup, _PyJIT_FIELD_Object_type, -1,
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_PTR,
                              (int64_t)(uintptr_t)&PyTuple_Type));
-    _PyMethodJit_BeStoreAtOff(
-        &ibe, tup, (int64_t)offsetof(PyVarObject, ob_size),
+    _PyMethodJit_BeInitField(
+        &ibe, tup, _PyJIT_FIELD_Tuple_size, -1,
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, n));
     _PyMethodJit_BeStoreAtOff(
         &ibe, tup, (int64_t)offsetof(PyTupleObject, ob_hash),
@@ -5221,9 +5221,9 @@ mj_emit_tuple_track_checks(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
         MJBlockEmit cbe;
         _PyMethodJit_BeInit(&cbe, m, obj_chk_bid[d], py_w, MJ_FRAME_LIVE, NULL);
         _PyJitRef ctv = _PyMethodJit_BeLoadTpl(&cbe, tv_slot, _PyJIT_REP_PTR);
-        int64_t off_d = (int64_t)offsetof(PyTupleObject, ob_item) +
-                        (int64_t)dyn_idx[d] * (int64_t)sizeof(PyValue);
-        _PyJitRef w_d = _PyMethodJit_BeLoadAtOff(&cbe, ctv, off_d, _PyJIT_REP_WORD);
+        _PyJitRef w_d = _PyMethodJit_BeLoadFieldCached(
+            &cbe, ctv, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD,
+            (int64_t)dyn_idx[d]);
         _PyJitRef fl_d = mj_pea_load_word_ob_flags(&cbe, w_d);
         _PyJitRef gc_d = be_arith_i64(
             &cbe, _PyJIT_OP_arith_And, fl_d,
@@ -5236,10 +5236,9 @@ mj_emit_tuple_track_checks(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
             _PyJitRef cmask = _PyMethodJit_BeConst(
                 &cbe, _PyJIT_REP_I64, (int64_t)Py_OWNED_MASK);
             for (int j = d + 1; j < ndyn; j++) {
-                int64_t off_j = (int64_t)offsetof(PyTupleObject, ob_item) +
-                                (int64_t)dyn_idx[j] * (int64_t)sizeof(PyValue);
-                _PyJitRef w_j = _PyMethodJit_BeLoadAtOff(
-                    &cbe, ctv, off_j, _PyJIT_REP_WORD);
+                _PyJitRef w_j = _PyMethodJit_BeLoadFieldCached(
+                    &cbe, ctv, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD,
+                    (int64_t)dyn_idx[j]);
                 _PyJitRef bits_j = _PyMethodJit_BeEmitBinop(
                     &cbe, _PyJIT_OP_arith_And, _PyJIT_REP_I64, cmask, w_j);
                 if (be_guard_cmp(&cbe, _PyJIT_OP_arith_Ne, bits_j, czero,

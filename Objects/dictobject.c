@@ -255,32 +255,13 @@ can_modify_dict(PyDictObject *mp)
 #define STORE_KEYS_NENTRIES(keys, nentries) FT_ATOMIC_STORE_SSIZE_RELAXED(keys->dk_nentries, nentries)
 #define STORE_USED(mp, used) FT_ATOMIC_STORE_SSIZE_RELAXED(mp->ma_used, used)
 
-static inline bool
-dict_value_may_be_tracked(PyValueBorrow v)
-{
-#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
-    if (!PyValue_RefcountOnObject(v)) {
-        return false;
-    }
-    PyObject *op = _PyValue_AsKnownObjectBorrowPointer(v);
-    assert((op->ob_flags & _Py_OBJ_HAVE_GC) != 0 || !_PyObject_GC_MAY_BE_TRACKED(op));
-    if ((op->ob_flags & _Py_OBJ_HAVE_GC) == 0) {
-        return false;
-    }
-    return !PyTuple_CheckExact(op) || _PyObject_GC_IS_TRACKED(op);
-#else
-    return PyValue_IsObject(v) &&
-           _PyObject_GC_MAY_BE_TRACKED(PyValue_AsKnownObjectBorrow(v));
-#endif
-}
-
 static inline void
 dict_maintain_tracking_value(PyDictObject *mp, PyValueBorrow value)
 {
 #ifdef _Py_NO_GC_HEAD
     if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(mp) && PyDict_CheckExact(mp))) {
-        if (dict_value_may_be_tracked(value)) {
-            _PyObject_GC_TRACK(mp);
+        if (_PyGC_ValueMayBeTracked(value)) {
+            _PyObject_GC_TrackAndCount((PyObject *)mp);
         }
     }
 #else
@@ -294,10 +275,10 @@ dict_maintain_tracking(PyDictObject *mp, PyValueBorrow key, PyValueBorrow value)
 {
 #ifdef _Py_NO_GC_HEAD
     if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(mp) && PyDict_CheckExact(mp))) {
-        if (dict_value_may_be_tracked(value) ||
-            dict_value_may_be_tracked(key))
+        if (_PyGC_ValueMayBeTracked(value) ||
+            _PyGC_ValueMayBeTracked(key))
         {
-            _PyObject_GC_TRACK(mp);
+            _PyObject_GC_TrackAndCount((PyObject *)mp);
         }
     }
 #else
@@ -1136,7 +1117,7 @@ new_dict_untracked(PyDictKeysObject *keys, PyDictValues *values,
 {
     PyDictObject *mp = _Py_FREELIST_POP_KNOWN_GC(PyDictObject, dicts, true);
     if (mp == NULL) {
-        mp = PyObject_GC_New(PyDictObject, &PyDict_Type);
+        mp = (PyDictObject *)_PyObject_GC_NewUntracked(&PyDict_Type);
     }
     assert(mp == NULL || Py_IS_TYPE(mp, &PyDict_Type));
 
@@ -1148,7 +1129,7 @@ static PyObject*
 new_frozendict_untracked(PyDictKeysObject *keys, PyDictValues *values,
                          Py_ssize_t used, int free_values_on_failure)
 {
-    PyDictObject *mp = PyObject_GC_New(PyDictObject, &PyFrozenDict_Type);
+    PyDictObject *mp = (PyDictObject *)_PyObject_GC_NewUntracked(&PyFrozenDict_Type);
     return new_dict_impl(mp, keys, values, used, free_values_on_failure, 1, 0);
 }
 
@@ -1217,7 +1198,11 @@ PyObject *
 PyDict_New(void)
 {
     /* We don't incref Py_EMPTY_KEYS here because it is immortal. */
+#ifdef _Py_NO_GC_HEAD
+    return new_dict_untracked(Py_EMPTY_KEYS, NULL, 0, 0);
+#else
     return new_dict(Py_EMPTY_KEYS, NULL, 0, 0);
+#endif
 }
 
 /* Search index of hash table from offset of entry table */
@@ -3332,7 +3317,11 @@ dict_new_presized(Py_ssize_t minused, bool unicode)
     new_keys = new_keys_object(log2_newsize, unicode);
     if (new_keys == NULL)
         return NULL;
+#ifdef _Py_NO_GC_HEAD
+    return new_dict_untracked(new_keys, NULL, 0, 0);
+#else
     return new_dict(new_keys, NULL, 0, 0);
+#endif
 }
 
 PyObject *
@@ -5212,9 +5201,15 @@ Done:
         PyObject *copy = _PyObject_CallOneArg(cls, d);
         Py_SETREF(d, copy);
     }
+#ifdef _Py_NO_GC_HEAD
+    else if (!PyDict_CheckExact(d) && !_PyObject_GC_IS_TRACKED(d)) {
+        _PyObject_GC_TRACK(d);
+    }
+#else
     else if (!_PyObject_GC_IS_TRACKED(d)) {
         _PyObject_GC_TRACK(d);
     }
+#endif
     return d;
 }
 
@@ -5444,7 +5439,7 @@ dict_snapshot_values(PyObject *dict, int kind)
         }
         if (kind == 2) {
             for (Py_ssize_t i = 0; i < count; i++) {
-                PyObject *pair = PyTuple_New(2);
+                PyObject *pair = _PyTuple_New2Untracked();
                 if (pair == NULL) {
                     goto error;
                 }
@@ -5459,6 +5454,7 @@ dict_snapshot_values(PyObject *dict, int kind)
         }
         Py_ssize_t pos = 0, index = 0;
         PyValueBorrow key, value;
+        bool dict_untracked = PyDict_CheckExact(mp) && !_PyObject_GC_IS_TRACKED(mp);
         /* Borrowed iteration: the body only retains each word into the list
            or pair made above, which allocates nothing and runs no Python, so
            the dict cannot change under the borrow. */
@@ -5470,8 +5466,21 @@ dict_snapshot_values(PyObject *dict, int kind)
             if (kind == 2) {
                 PyValueBorrow pair_value = PyList_GET_VALUE(result, index);
                 PyObject *pair = PyValue_AsKnownObjectBorrow(pair_value);
-                PyTuple_SET_VALUE(pair, 0, PyValue_DUP(key));
-                PyTuple_SET_VALUE(pair, 1, PyValue_DUP(value));
+                PyValue dup_key = PyValue_DUP(key);
+                PyValue dup_val = PyValue_DUP(value);
+                PyTuple_SET_VALUE(pair, 0, dup_key);
+                PyTuple_SET_VALUE(pair, 1, dup_val);
+                if (!dict_untracked &&
+                    (_PyGC_ValueMayBeTracked(key) ||
+                     _PyGC_ValueMayBeTracked(value)))
+                {
+                    _PyObject_GC_TrackAndCount(pair);
+                }
+                else if (!PyValue_RefcountOnObject(dup_key) &&
+                         !PyValue_RefcountOnObject(dup_val))
+                {
+                    _PyObject_SetNoCountedRefs(pair);
+                }
             }
             else {
                 PyList_SET_VALUE(result, index,
@@ -5804,7 +5813,7 @@ dict_dict_merge(PyDictObject *mp, PyDictObject *other, int override, PyObject **
                     if (!PyDict_CheckExact(other) ||
                         _PyObject_GC_IS_TRACKED(other))
                     {
-                        _PyObject_GC_TRACK(mp);
+                        _PyObject_GC_TrackAndCount((PyObject *)mp);
                     }
                 }
 #endif
@@ -6127,7 +6136,7 @@ PyDict_Copy(PyObject *o)
         if (!_PyObject_GC_IS_TRACKED(res) &&
             (!PyDict_CheckExact(o) || _PyObject_GC_IS_TRACKED(o)))
         {
-            _PyObject_GC_TRACK(res);
+            _PyObject_GC_TrackAndCount(res);
         }
 #else
         _PyObject_GC_TRACK(res);
@@ -6578,19 +6587,15 @@ dict_popitem_impl(PyDictObject *self)
 /*[clinic end generated code: output=8ff069e526686e72 input=ef28b4da5f0f762e]*/
 {
     assert(can_modify_dict(self));
-    PyObject *result = PyTuple_New(2);
-    if (result == NULL) {
-        return PyValue_NULL;
-    }
     int notified = 0;
     for (;;) {
         if (self->ma_used == 0) {
             PyErr_SetString(PyExc_KeyError, "popitem(): dictionary is empty");
-            break;
+            return PyValue_NULL;
         }
         if (_PyDict_HasSplitTable(self)) {
             if (dictresize(self, DK_LOG_SIZE(self->ma_keys), 1) < 0) {
-                break;
+                return PyValue_NULL;
             }
             continue;
         }
@@ -6621,6 +6626,12 @@ dict_popitem_impl(PyDictObject *self)
                 PyValue_XCLOSE(key);
                 continue;
             }
+        }
+        /* Allocate the result pair before mutating self so OOM leaves self
+         * unchanged; tuple allocation runs no Python. */
+        PyObject *result = _PyTuple_FromPairTakeValue(key, value);
+        if (result == NULL) {
+            return PyValue_NULL;
         }
         /* This block allocates/releases nothing. Tuple and dict become valid
          * together before the original table owners can run finalizers. */
@@ -6656,14 +6667,10 @@ dict_popitem_impl(PyDictObject *self)
         }
         STORE_KEYS_NENTRIES(keys, end);
         STORE_USED(self, self->ma_used - 1);
-        PyTuple_SET_VALUE(result, 0, key);
-        PyTuple_SET_VALUE(result, 1, value);
         PyValue_XCLOSE(old_key);
         PyValue_XCLOSE(old_value);
         return _PyValue_FromObjectResult(result);
     }
-    Py_XDECREF(result);
-    return PyValue_NULL;
 }
 
 static int
@@ -6804,9 +6811,18 @@ _PyDict_Or(PyObject *self, PyObject *other)
         Py_DECREF(new);
         return NULL;
     }
+#ifdef _Py_NO_GC_HEAD
+    if (!_PyObject_GC_IS_TRACKED(new) &&
+        (!PyDict_CheckExact(new) || !PyDict_CheckExact(self) ||
+         _PyObject_GC_IS_TRACKED(self)))
+    {
+        _PyObject_GC_TrackAndCount(new);
+    }
+#else
     if (!_PyObject_GC_IS_TRACKED(new)) {
         _PyObject_GC_TRACK(new);
     }
+#endif
     return new;
 }
 
@@ -6965,7 +6981,9 @@ anydict_new_untracked(PyTypeObject *type)
     // dict and frozendict subclasses must implement the GC protocol
     assert(_PyType_IS_GC(type));
 
-    PyObject *self = _PyType_AllocNoTrack(type, 0);
+    PyObject *self = (type == &PyDict_Type || type == &PyFrozenDict_Type)
+        ? _PyObject_GC_NewUntracked(type)
+        : _PyType_AllocNoTrack(type, 0);
     if (self == NULL) {
         return NULL;
     }
@@ -6993,6 +7011,11 @@ static PyObject *
 dict_new(PyTypeObject *type, PyObject *Py_UNUSED(args), PyObject *Py_UNUSED(kwds))
 {
     /* tp_new ignores args/kwds; args/kwds are consumed by dict_init (tp_init). */
+#ifdef _Py_NO_GC_HEAD
+    if (type == &PyDict_Type) {
+        return new_dict_untracked(Py_EMPTY_KEYS, NULL, 0, 0);
+    }
+#endif
     PyObject *self = dict_new_untracked(type);
     if (self == NULL) {
         return NULL;
@@ -7455,24 +7478,29 @@ dictiter_pair(dictiterobject *di, PyValue key, PyValue value)
         pair->ob_item[0] = key;
         pair->ob_item[1] = value;
         /* Hash and GC state are part of publication, before either release. */
-        _PyTuple_RecycleAfterFill(result);
+        _PyTuple_RESET_HASH_CACHE(result);
+        _PyObject_ClearNoCountedRefs(result);
+        if (!_PyObject_GC_IS_TRACKED(result)) {
+            if (_PyGC_ValueMayBeTracked(PyValue_Borrow(key)) ||
+                _PyGC_ValueMayBeTracked(PyValue_Borrow(value)))
+            {
+                _PyObject_GC_TrackAndCount(result);
+            }
+            else if (!PyValue_RefcountOnObject(key) &&
+                     !PyValue_RefcountOnObject(value))
+            {
+                _PyObject_SetNoCountedRefs(result);
+            }
+        }
         PyValue_XCLOSE(old_key);
         PyValue_XCLOSE(old_value);
     }
     else {
-        PyObject *fresh = PyTuple_New(2);
-        if (fresh != NULL) {
-            PyTuple_SET_VALUE(fresh, 0, key);
-            PyTuple_SET_VALUE(fresh, 1, value);
-            if (result == NULL) {
-                // The first pair is the iterator's result for the next. A
-                // loop that unpacks its items never reaches this.
-                di->di_result = Py_NewRef(fresh);
-            }
-        }
-        else {
-            PyValue_XCLOSE(key);
-            PyValue_XCLOSE(value);
+        PyObject *fresh = _PyTuple_FromPairTakeValue(key, value);
+        if (fresh != NULL && result == NULL) {
+            // The first pair is the iterator's result for the next. A
+            // loop that unpacks its items never reaches this.
+            di->di_result = Py_NewRef(fresh);
         }
         result = fresh;
     }
@@ -8173,13 +8201,11 @@ dictitems_xor_lock_held(PyObject *d1, PyObject *d2)
             key = PyValue_NULL;
         }
         else {
-            PyObject *pair = PyTuple_New(2);
+            PyObject *pair = _PyTuple_FromPairTakeValue(key, val2);
+            key = val2 = PyValue_NULL;
             if (pair == NULL) {
                 goto error;
             }
-            PyTuple_SET_VALUE(pair, 0, key);
-            PyTuple_SET_VALUE(pair, 1, val2);
-            key = val2 = PyValue_NULL;
             if (_PySet_AddValueTakeRef((PySetObject *)result_set,
                                      PyValue_FromObjectSteal(pair)) < 0)
             {
@@ -8912,6 +8938,7 @@ make_dict_from_instance_attributes(PyObject *obj)
         dict->ma_values = values;
         dict->ma_used = values->size;
         _PyDictValues_SetShape(values, _Py_SHAPE_NONE);
+        _PyGC_MaintainTrackingArray((PyObject *)dict, values->values, values->capacity);
     }
     _PyObject_ManagedDictPointer(obj)->dict = dict;
     ASSERT_CONSISTENT(dict);

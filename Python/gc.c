@@ -4034,6 +4034,24 @@ _PyObject_GC_Link(PyObject *op)
     }
 }
 
+#ifdef _Py_NO_GC_HEAD
+void
+_PyGC_CountUncountedObject(PyObject *op)
+{
+    _PyObject_ASSERT(op, (op->ob_gc_bits & _PyGC_BITS_UNCOUNTED) != 0);
+    op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_UNCOUNTED;
+    _PyObject_GC_Link(op);
+}
+#endif
+
+void
+_PyObject_GC_TrackAndCount(PyObject *op)
+{
+    if (!_PyObject_GC_IS_TRACKED(op)) {
+        _PyObject_GC_TRACK(op);
+    }
+}
+
 void
 _Py_RunGC(PyThreadState *tstate)
 {
@@ -4045,7 +4063,7 @@ _Py_RunGC(PyThreadState *tstate)
 }
 
 static PyObject *
-gc_alloc(PyTypeObject *tp, size_t basicsize, size_t presize)
+gc_alloc_ex(PyTypeObject *tp, size_t basicsize, size_t presize, bool link)
 {
     PyThreadState *tstate = _PyThreadState_GET();
     if (basicsize > PY_SSIZE_T_MAX - presize) {
@@ -4070,8 +4088,16 @@ gc_alloc(PyTypeObject *tp, size_t basicsize, size_t presize)
         ((PyObject **)mem)[1] = NULL;
 #endif
     }
-    _PyObject_GC_Link(op);
+    if (link) {
+        _PyObject_GC_Link(op);
+    }
     return op;
+}
+
+static PyObject *
+gc_alloc(PyTypeObject *tp, size_t basicsize, size_t presize)
+{
+    return gc_alloc_ex(tp, basicsize, presize, true);
 }
 
 
@@ -4094,6 +4120,30 @@ _PyObject_GC_New(PyTypeObject *tp)
     return op;
 }
 
+PyObject *
+_PyObject_GC_NewUntracked(PyTypeObject *tp)
+{
+#ifdef _Py_NO_GC_HEAD
+    size_t presize = _PyType_PreHeaderSize(tp);
+    size_t size = _PyObject_SIZE(tp);
+    if (_PyType_HasFeature(tp, Py_TPFLAGS_INLINE_VALUES)) {
+        size += _PyInlineValuesSize(tp);
+    }
+    PyObject *op = gc_alloc_ex(tp, size, presize, false);
+    if (op == NULL) {
+        return NULL;
+    }
+    _PyObject_Init(op, tp);
+    if (tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
+        _PyObject_InitInlineValues(op, tp);
+    }
+    op->ob_gc_bits = _PyGC_BITS_UNCOUNTED;
+    return op;
+#else
+    return _PyObject_GC_New(tp);
+#endif
+}
+
 PyVarObject *
 _PyObject_GC_NewVar(PyTypeObject *tp, Py_ssize_t nitems)
 {
@@ -4111,6 +4161,28 @@ _PyObject_GC_NewVar(PyTypeObject *tp, Py_ssize_t nitems)
     }
     _PyObject_InitVar(op, tp, nitems);
     return op;
+}
+
+PyVarObject *
+_PyObject_GC_NewVarUntracked(PyTypeObject *tp, Py_ssize_t nitems)
+{
+#ifdef _Py_NO_GC_HEAD
+    if (nitems < 0) {
+        PyErr_BadInternalCall();
+        return NULL;
+    }
+    size_t presize = _PyType_PreHeaderSize(tp);
+    size_t size = _PyObject_VAR_SIZE(tp, nitems);
+    PyVarObject *op = (PyVarObject *)gc_alloc_ex(tp, size, presize, false);
+    if (op == NULL) {
+        return NULL;
+    }
+    _PyObject_InitVar(op, tp, nitems);
+    ((PyObject *)op)->ob_gc_bits = _PyGC_BITS_UNCOUNTED;
+    return op;
+#else
+    return _PyObject_GC_NewVar(tp, nitems);
+#endif
 }
 
 PyObject *
@@ -4172,10 +4244,19 @@ PyObject_GC_Del(void *op)
         PyErr_SetRaisedException(exc);
 #endif
     }
+#ifdef _Py_NO_GC_HEAD
+    if ((((PyObject *)op)->ob_gc_bits & _PyGC_BITS_UNCOUNTED) == 0) {
+        GCState *gcstate = get_gc_state();
+        if (gcstate->generations[0].count > 0) {
+            gcstate->generations[0].count--;
+        }
+    }
+#else
     GCState *gcstate = get_gc_state();
     if (gcstate->generations[0].count > 0) {
         gcstate->generations[0].count--;
     }
+#endif
     PyObject_Free(((char *)op)-presize);
 }
 

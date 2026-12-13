@@ -14,6 +14,9 @@ extern "C" {
 #include "pycore_interp_structs.h" // PyGC_Head
 #include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "pycore_typedefs.h"      // _PyInterpreterFrame
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+#  include "pycore_pyvalue.h"     // PyValue_Borrow(), PyValue_IsObject()
+#endif
 
 
 /* Get an object's GC head */
@@ -64,10 +67,21 @@ static inline PyObject* _Py_FROM_GC(PyGC_Head *gc) {
  * when a container references any object that may be GC-tracked (across all
  * generations). Cleared before deduce_unreachable_vec returns. */
 #  define _PyGC_BITS_HAS_GC_REF     ((uint8_t)(1u << 6))
+/* Set on GC objects allocated untracked without bumping generations[0].count;
+ * cleared (and counted) if the object later transitions to tracked, or
+ * inspected by PyObject_GC_Del so freeing never underflows count. */
+#  define _PyGC_BITS_UNCOUNTED      ((uint8_t)(1u << 7))
 #  define _PyGC_REFS_OVERFLOW       UINT8_MAX
 
 PyAPI_FUNC(Py_ssize_t) _PyGC_GetHeapSize(PyInterpreterState *interp);
+PyAPI_FUNC(void) _PyGC_CountUncountedObject(PyObject *op);
 #endif
+
+PyAPI_FUNC(void) _PyObject_GC_TrackAndCount(PyObject *op);
+PyAPI_FUNC(PyObject *) _PyObject_GC_NewUntracked(PyTypeObject *tp);
+PyAPI_FUNC(PyVarObject *) _PyObject_GC_NewVarUntracked(PyTypeObject *tp, Py_ssize_t nitems);
+extern PyObject *_PyTuple_FromUntrackedValueArray(const PyValue *src, Py_ssize_t n);
+extern PyObject *_PyTuple_New2Untracked(void);
 
 #ifdef Py_GIL_DISABLED
 
@@ -256,6 +270,9 @@ static inline void _PyObject_GC_TRACK(
                           (op->ob_gc_bits & _PyGC_BITS_COLLECTING) == 0,
                           "object is in generation which is garbage collected",
                           filename, lineno, __func__);
+    if (Py_UNLIKELY((op->ob_gc_bits & _PyGC_BITS_UNCOUNTED) != 0)) {
+        _PyGC_CountUncountedObject(op);
+    }
     op->ob_gc_bits = (uint8_t)((op->ob_gc_bits & _PyGC_BITS_FINALIZED) | _PyGC_BITS_TRACKED);
     /* Inline segment->page lookup without mi_assert_internal so shared
      * Py_BUILD_CORE_MODULE extensions do not reference hidden _mi_assert_fail. */
@@ -349,6 +366,73 @@ _PyObject_GC_UnTrackIfTracked(
 #  define _PyObject_GC_UnTrackIfTracked(op) \
         (_PyObject_GC_UnTrackIfTracked)(__FILE__, __LINE__, _PyObject_CAST(op))
 #endif
+
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+/* Unified GC tracking check for container elements (list, dict, tuple, set).
+ * Returns false for non-objects (inline int51/float/NULL), immortals,
+ * non-_Py_OBJ_HAVE_GC objects, and untracked exact tuples (immutable).
+ * Returns true for all other _Py_OBJ_HAVE_GC heap objects, including
+ * untracked mutable containers (list/dict), for nested-cycle soundness. */
+static inline bool
+_PyGC_ValueMayBeTracked(PyValueBorrow v)
+{
+    /* Py_OWNED_MASK == (((uintptr_t)0xFFFF << 48) | 3): non-zero for inline
+     * values, immortals, and tagged borrows. */
+    if (v.bits == 0 || (v.bits & (((uintptr_t)0xFFFF << 48) | (uintptr_t)3)) != 0) {
+        return false;
+    }
+    PyObject *op = (PyObject *)v.bits;
+    if ((op->ob_flags & _Py_OBJ_HAVE_GC) == 0) {
+        return false;
+    }
+    if (PyTuple_CheckExact(op)) {
+        return _PyObject_GC_IS_TRACKED(op) != 0;
+    }
+    return true;
+}
+
+#ifdef _Py_NO_GC_HEAD
+static inline void
+_PyGC_MaintainTracking(PyObject *container, PyValueBorrow v)
+{
+    if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(container) &&
+                    _PyGC_ValueMayBeTracked(v)))
+    {
+        _PyObject_GC_TrackAndCount(container);
+    }
+}
+
+static inline void
+_PyGC_MaintainTrackingArray(PyObject *container, const PyValue *items,
+                            Py_ssize_t n)
+{
+    if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(container))) {
+        for (Py_ssize_t i = 0; i < n; i++) {
+            if (_PyGC_ValueMayBeTracked(PyValue_Borrow(items[i]))) {
+                _PyObject_GC_TrackAndCount(container);
+                break;
+            }
+        }
+    }
+}
+#else
+static inline void
+_PyGC_MaintainTracking(PyObject *container, PyValueBorrow v)
+{
+    (void)container;
+    (void)v;
+}
+
+static inline void
+_PyGC_MaintainTrackingArray(PyObject *container, const PyValue *items,
+                            Py_ssize_t n)
+{
+    (void)container;
+    (void)items;
+    (void)n;
+}
+#endif /* _Py_NO_GC_HEAD */
+#endif /* SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED) */
 
 
 

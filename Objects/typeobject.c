@@ -1959,16 +1959,12 @@ mro_has_getattr_no_alloc(PyTypeObject *type)
 }
 
 static bool
-mro_has_object_class(PyTypeObject *type)
+mro_inherits_attr_from(PyTypeObject *type, PyTypeObject *owner, PyObject *name)
 {
-    if (_PyType_VALUE_SLOT(type, getattro) != _PyObject_GenericGetAttrValue) {
-        return false;
-    }
     PyObject *mro = lookup_tp_mro(type);
     if (mro == NULL || !PyTuple_CheckExact(mro)) {
         return false;
     }
-    PyObject *name = &_Py_ID(__class__);
     Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
     if (hash == -1) {
         return false;
@@ -1980,7 +1976,7 @@ mro_has_object_class(PyTypeObject *type)
             return false;
         }
         PyObject *base = PyValue_AsKnownObjectBorrow(base_v);
-        if (base == (PyObject *)&PyBaseObject_Type) {
+        if (base == (PyObject *)owner) {
             return true;
         }
         if (!PyType_Check(base)) {
@@ -2011,6 +2007,27 @@ mro_has_object_class(PyTypeObject *type)
         }
     }
     return false;
+}
+
+static bool
+mro_has_object_class(PyTypeObject *type)
+{
+    if (_PyType_VALUE_SLOT(type, getattro) != _PyObject_GenericGetAttrValue) {
+        return false;
+    }
+    return mro_inherits_attr_from(type, &PyBaseObject_Type, &_Py_ID(__class__));
+}
+
+static bool
+mro_has_plain_instancecheck(PyTypeObject *type)
+{
+    if (type == &PyType_Type) {
+        return true;
+    }
+    if ((type->tp_flags & Py_TPFLAGS_TYPE_SUBCLASS) == 0) {
+        return false;
+    }
+    return mro_inherits_attr_from(type, &PyType_Type, &_Py_ID(__instancecheck__));
 }
 
 static void
@@ -2087,6 +2104,9 @@ type_compute_attr_flags(PyTypeObject *type)
     }
     if (mro_has_object_class(type)) {
         flags |= _Py_TPATTR_OBJECT_CLASS;
+    }
+    if (mro_has_plain_instancecheck(type)) {
+        flags |= _Py_TPATTR_PLAIN_INSTANCECHECK;
     }
 
     FT_ATOMIC_STORE_UINT32_RELAXED(type->_tp_prop_bloom, bloom);
@@ -3313,25 +3333,18 @@ _PyType_NewManagedObject(PyTypeObject *type)
 
 static void subtype_inline_leaf_dealloc(PyObject *self);
 
-PyObject *
-_PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
+static inline PyObject *
+type_alloc_no_track_impl(PyTypeObject *type, Py_ssize_t nitems)
 {
     PyObject *obj;
-    /* The +1 on nitems is needed for most types but not all. We could save a
-     * bit of space by allocating one less item in certain cases, depending on
-     * the type. However, given the extra complexity (e.g. an additional type
-     * flag to indicate when that is safe) it does not seem worth the memory
-     * savings. An example type that doesn't need the +1 is a subclass of
-     * tuple. See GH-100659 and GH-81381. */
-    size_t size = _PyObject_VAR_SIZE(type, nitems+1);
-
     const size_t presize = _PyType_PreHeaderSize(type);
     uint8_t alloc_bucket = 0;
     bool from_freelist = false;
     char *alloc = NULL;
+    size_t size;
     if (type->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
         assert(type->tp_itemsize == 0);
-        size += _PyInlineValuesSize(type);
+        size = (size_t)type->tp_basicsize + _PyInlineValuesSize(type);
 #ifndef Py_GIL_DISABLED
         size_t total = size + presize;
         if (type->tp_dealloc == subtype_inline_leaf_dealloc &&
@@ -3355,6 +3368,15 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
             }
         }
 #endif
+    }
+    else {
+        /* The +1 on nitems is needed for most types but not all. We could save a
+         * bit of space by allocating one less item in certain cases, depending on
+         * the type. However, given the extra complexity (e.g. an additional type
+         * flag to indicate when that is safe) it does not seem worth the memory
+         * savings. An example type that doesn't need the +1 is a subclass of
+         * tuple. See GH-100659 and GH-81381. */
+        size = _PyObject_VAR_SIZE(type, nitems+1);
     }
     if (alloc == NULL) {
         alloc = _PyObject_MallocWithType(type, size + presize);
@@ -3418,10 +3440,29 @@ _PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
     return obj;
 }
 
+static inline PyObject *
+type_generic_alloc_zero(PyTypeObject *type)
+{
+    PyObject *obj = type_alloc_no_track_impl(type, 0);
+    if (obj == NULL) {
+        return NULL;
+    }
+    if (_PyType_IS_GC(type)) {
+        _PyObject_GC_TRACK(obj);
+    }
+    return obj;
+}
+
+PyObject *
+_PyType_AllocNoTrack(PyTypeObject *type, Py_ssize_t nitems)
+{
+    return type_alloc_no_track_impl(type, nitems);
+}
+
 PyObject *
 PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems)
 {
-    PyObject *obj = _PyType_AllocNoTrack(type, nitems);
+    PyObject *obj = type_alloc_no_track_impl(type, nitems);
     if (obj == NULL) {
         return NULL;
     }
@@ -6406,39 +6447,111 @@ done:
 }
 
 
+static int
+type_call_materialize_args(const PyValue *args, Py_ssize_t nargs,
+                           PyObject *kwnames, PyObject **tuple_out,
+                           PyObject **kwds_out)
+{
+    if (*tuple_out == NULL) {
+        PyObject *tuple = _PyTuple_FromValueArray(args, nargs);
+        if (tuple == NULL) {
+            return -1;
+        }
+        *tuple_out = tuple;
+        if (kwnames != NULL && PyTuple_GET_SIZE(kwnames) != 0) {
+            PyObject *kwds = _PyValue_StackAsDict(args + nargs, kwnames);
+            if (kwds == NULL) {
+                return -1;
+            }
+            *kwds_out = kwds;
+        }
+    }
+    return 0;
+}
+
 static PyValue
 type_call_value(PyThreadState *tstate, PyTypeObject *type, const PyValue *args,
                 Py_ssize_t nargs, PyObject *kwnames)
 {
-    PyObject *tuple = _PyTuple_FromValueArray(args, nargs);
-    if (tuple == NULL) {
-        return PyValue_NULL;
-    }
-    PyObject *kwds = NULL;
-    PyValue result = PyValue_NULL;
-    if (kwnames != NULL && PyTuple_GET_SIZE(kwnames) != 0) {
-        kwds = _PyValue_StackAsDict(args + nargs, kwnames);
-        if (kwds == NULL) {
-            goto done;
-        }
-    }
-    if (type == &PyType_Type) {
-        if (nargs == 1 && (kwds == NULL || PyDict_GET_SIZE(kwds) == 0)) {
-            result = PyValue_DUP(PyValue_FromObjectBorrow(
+    bool has_kw = (kwnames != NULL && PyTuple_GET_SIZE(kwnames) != 0);
+    if (Py_UNLIKELY(type == &PyType_Type)) {
+        if (nargs == 1 && !has_kw) {
+            return PyValue_DUP(PyValue_FromObjectBorrow(
                 (PyObject *)PyValue_TYPE(PyValue_Borrow(args[0]))));
-            goto done;
         }
         if (nargs != 3) {
             PyErr_SetString(PyExc_TypeError, "type() takes 1 or 3 arguments");
-            goto done;
+            return PyValue_NULL;
         }
     }
     newfunc object_new_fn = type->tp_new;
-    if (object_new_fn == NULL) {
+    if (Py_UNLIKELY(object_new_fn == NULL)) {
         _PyErr_Format(tstate, PyExc_TypeError, "cannot create '%s' instances",
                       type->tp_name);
-        goto done;
+        return PyValue_NULL;
     }
+
+    /* Fast path for object.__new__ (common heap-type instantiation): avoid
+     * allocating temporary args tuple / kwargs dict when tp_alloc is
+     * PyType_GenericAlloc and tp_init is object_init or a value-slot init. */
+    if (object_new_fn == object_new) {
+        initproc init = type->tp_init;
+        if ((nargs != 0 || has_kw) && init == _Py_object_init) {
+            PyErr_Format(PyExc_TypeError, "%.200s() takes no arguments",
+                         type->tp_name);
+            return PyValue_NULL;
+        }
+        if (Py_UNLIKELY(type->tp_flags & Py_TPFLAGS_IS_ABSTRACT)) {
+            PyObject *empty = _PyTuple_FromValueArray(NULL, 0);
+            if (empty == NULL) {
+                return PyValue_NULL;
+            }
+            (void)object_new(type, empty, NULL);
+            Py_DECREF(empty);
+            return PyValue_NULL;
+        }
+        if (!Py_UNLIKELY(type->tp_alloc != PyType_GenericAlloc)) {
+            PyObject *obj = type_generic_alloc_zero(type);
+            if (obj == NULL) {
+                return PyValue_NULL;
+            }
+            if (init == NULL || init == _Py_object_init) {
+                return _PyValue_FromObjectResult(obj);
+            }
+            PyValue result = _PyValue_FromObjectResult(obj);
+            _Py_initvaluefunc value_init = _PyType_VALUE_SLOT(type, init_);
+            int was_in_call;
+            _PyBorrowMark mark = _PyBorrowCall_Enter(tstate, &was_in_call);
+            int status;
+            if (value_init != NULL) {
+                _PyType_CHECK_VALUE_ROW(type, _Py_VALUE_SLOT_INDEX_init_);
+                status = value_init(PyValue_Borrow(result), args, nargs, kwnames);
+            }
+            else {
+                PyObject *tuple = NULL, *kwds = NULL;
+                if (type_call_materialize_args(args, nargs, kwnames,
+                                               &tuple, &kwds) < 0)
+                {
+                    status = -1;
+                }
+                else {
+                    status = init(obj, tuple, kwds);
+                }
+                Py_XDECREF(kwds);
+                Py_XDECREF(tuple);
+            }
+            if (status < 0) {
+                PyValue_CLOSE(result);
+                result = PyValue_NULL;
+            }
+            _PyBorrowCall_Exit(tstate, mark, was_in_call);
+            return result;
+        }
+    }
+
+    PyObject *tuple = NULL;
+    PyObject *kwds = NULL;
+    PyValue result = PyValue_NULL;
     int was_in_call;
     _PyBorrowMark mark = _PyBorrowCall_Enter(tstate, &was_in_call);
     _Py_newvaluefunc value_new = _PyType_VALUE_SLOT(type, new_);
@@ -6447,7 +6560,18 @@ type_call_value(PyThreadState *tstate, PyTypeObject *type, const PyValue *args,
         result = value_new(type, args, nargs, kwnames);
         _PyValue_ASSERT_RESULT(tstate, result);
     }
+    else if (object_new_fn == object_new) {
+        PyObject *object_result = type->tp_alloc(type, 0);
+        object_result = _Py_CheckFunctionResult(tstate, (PyObject *)type,
+                                                 object_result, NULL);
+        result = _PyValue_FromObjectResult(object_result);
+    }
     else {
+        if (type_call_materialize_args(args, nargs, kwnames,
+                                       &tuple, &kwds) < 0)
+        {
+            goto exit_call;
+        }
         PyObject *object_result = object_new_fn(type, tuple, kwds);
         object_result = _Py_CheckFunctionResult(tstate, (PyObject *)type,
                                                  object_result, NULL);
@@ -6455,7 +6579,7 @@ type_call_value(PyThreadState *tstate, PyTypeObject *type, const PyValue *args,
     }
     if (!PyValue_IsNull(result)) {
         PyTypeObject *result_type = PyValue_TYPE(result);
-        if (result_type == type || PyType_IsSubtype(result_type, type)) {
+        if (result_type == type || _PyType_IsSubtypeFast(result_type, type)) {
             initproc init = result_type->tp_init;
             if (init != NULL) {
                 _Py_initvaluefunc value_init = _PyType_VALUE_SLOT(result_type, init_);
@@ -6466,7 +6590,14 @@ type_call_value(PyThreadState *tstate, PyTypeObject *type, const PyValue *args,
                 }
                 else {
                     assert(PyValue_IsObject(result));
-                    status = init(PyValue_AsKnownObjectBorrow(result), tuple, kwds);
+                    if (type_call_materialize_args(args, nargs, kwnames,
+                                                   &tuple, &kwds) < 0)
+                    {
+                        status = -1;
+                    }
+                    else {
+                        status = init(PyValue_AsKnownObjectBorrow(result), tuple, kwds);
+                    }
                 }
                 if (status < 0) {
                     PyValue_CLOSE(result);
@@ -6475,10 +6606,10 @@ type_call_value(PyThreadState *tstate, PyTypeObject *type, const PyValue *args,
             }
         }
     }
+exit_call:
     _PyBorrowCall_Exit(tstate, mark, was_in_call);
-done:
     Py_XDECREF(kwds);
-    Py_DECREF(tuple);
+    Py_XDECREF(tuple);
     return result;
 }
 
@@ -9934,6 +10065,11 @@ _PyType_HasObjectClass(PyTypeObject *tp)
 int
 _PyType_HasPlainInstanceCheck(PyTypeObject *meta)
 {
+    if (!Py_UNLIKELY((FT_ATOMIC_LOAD_UINT8(meta->_tp_attr_flags) &
+                      _Py_TPATTR_PLAIN_INSTANCECHECK) == 0))
+    {
+        return 1;
+    }
     if (meta == &PyType_Type) {
         return 1;
     }

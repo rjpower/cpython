@@ -79,67 +79,28 @@ PyAPI_FUNC(PyValue) _PyList_GetValue(PyListObject *self, Py_ssize_t index);
  * Returns 0 for _PyJIT_COLD_CALL1 compatibility. */
 PyAPI_FUNC(int) _PyList_TrackFromJit(PyObject *op);
 
+static inline bool
+_PyList_ValueMayBeTracked(PyValueBorrow v)
+{
 #ifdef _Py_NO_GC_HEAD
-static inline bool
-_PyList_ValueMayBeTracked(PyValueBorrow v)
-{
-    if (!PyValue_RefcountOnObject(v)) {
-        return false;
-    }
-    PyObject *op = _PyValue_AsKnownObjectBorrowPointer(v);
-    assert((op->ob_flags & _Py_OBJ_HAVE_GC) != 0 || !_PyObject_GC_MAY_BE_TRACKED(op));
-    if ((op->ob_flags & _Py_OBJ_HAVE_GC) == 0) {
-        return false;
-    }
-    if (PyTuple_CheckExact(op)) {
-        return _PyObject_GC_IS_TRACKED(op) != 0;
-    }
-    return true;
-}
-
-static inline void
-_PyList_MaintainTracking(PyListObject *self, PyValueBorrow v)
-{
-    if (!_PyObject_GC_IS_TRACKED(self) && _PyList_ValueMayBeTracked(v)) {
-        _PyObject_GC_TRACK(self);
-    }
-}
-
-static inline void
-_PyList_MaintainTrackingArray(PyListObject *self, const PyValue *src, Py_ssize_t n)
-{
-    if (!_PyObject_GC_IS_TRACKED(self)) {
-        for (Py_ssize_t i = 0; i < n; i++) {
-            if (_PyList_ValueMayBeTracked(PyValue_Borrow(src[i]))) {
-                _PyObject_GC_TRACK(self);
-                break;
-            }
-        }
-    }
-}
+    return _PyGC_ValueMayBeTracked(v);
 #else
-static inline bool
-_PyList_ValueMayBeTracked(PyValueBorrow v)
-{
     (void)v;
     return false;
+#endif
 }
 
 static inline void
 _PyList_MaintainTracking(PyListObject *self, PyValueBorrow v)
 {
-    (void)self;
-    (void)v;
+    _PyGC_MaintainTracking((PyObject *)self, v);
 }
 
 static inline void
 _PyList_MaintainTrackingArray(PyListObject *self, const PyValue *src, Py_ssize_t n)
 {
-    (void)self;
-    (void)src;
-    (void)n;
+    _PyGC_MaintainTrackingArray((PyObject *)self, src, n);
 }
-#endif
 
 /* LIST_APPEND's append: the store is in line while the list has room, and
    growth is _PyList_AppendTakeValue's.  It consumes the value on success and

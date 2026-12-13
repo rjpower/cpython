@@ -1,0 +1,49 @@
+[port]
+name = "httptools"
+version = "0.7.1"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/b5/46/120a669232c7bdedb9d52d4aeae7e6c7dfe151e99dc70802e2fc7a5e1993/httptools-0.7.1.tar.gz"
+sha256 = "abd72556974f8e7c74a259655924a717a2365b236c882c3f6f8a45fe94703ac9"
+
+[build]
+depends = []
+cython_patch = true
+cythonize_files = ["httptools/parser/parser.pyx", "httptools/parser/url_parser.pyx"]
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import httptools
+import httptools.parser.parser as pmod
+
+class Protocol:
+    def __init__(self):
+        self.url = None
+        self.headers = {}
+        self.body = b""
+        self.done = False
+    def on_url(self, url):
+        self.url = url
+    def on_header(self, name, value):
+        self.headers[name] = value
+    def on_body(self, body):
+        self.body += body
+    def on_message_complete(self):
+        self.done = True
+
+proto = Protocol()
+parser = httptools.HttpRequestParser(proto)
+parser.feed_data(b"POST /hello?a=1 HTTP/1.1\\r\\nHost: example.com\\r\\nContent-Length: 5\\r\\n\\r\\nworld")
+assert proto.url == b"/hello?a=1"
+assert proto.headers[b"Host"] == b"example.com"
+assert proto.body == b"world" and proto.done
+parsed = httptools.parse_url(b"http://example.com:8080/foo?bar=baz")
+assert parsed.host == b"example.com" and parsed.port == 8080 and parsed.path == b"/foo"
+print("httptools OK:", httptools.__version__, pmod.__file__)
+"""

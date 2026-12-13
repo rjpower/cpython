@@ -1,0 +1,39 @@
+[port]
+name = "argon2-cffi-bindings"
+version = "25.1.0"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/5c/2d/db8af0df73c1cf454f71b2bbe5e356b8c1f8041c979f505b3d3186e520a9/argon2_cffi_bindings-25.1.0.tar.gz"
+sha256 = "b957f3e6ea4d55d820e40ff76f450952807013d361a65d7f28acc0acbf29229d"
+
+[build]
+depends = ["cffi"]
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["pycparser"]
+import_test = """
+import _argon2_cffi_bindings
+from _argon2_cffi_bindings import ffi, lib
+
+out = ffi.new("char[]", 128)
+rc = lib.argon2_hash(
+    1, 1024, 1,
+    b"password", 8,
+    b"0123456789abcdef", 16,
+    ffi.NULL, 32,
+    out, 128,
+    lib.Argon2_id, lib.ARGON2_VERSION_13,
+)
+assert rc == lib.ARGON2_OK, rc
+encoded = ffi.string(out)
+assert encoded.startswith(b"$argon2id$")
+rc_ver = lib.argon2_verify(encoded, b"password", 8, lib.Argon2_id)
+assert rc_ver == lib.ARGON2_OK, rc_ver
+print("argon2-cffi-bindings OK:", _argon2_cffi_bindings._ffi.__file__)
+"""

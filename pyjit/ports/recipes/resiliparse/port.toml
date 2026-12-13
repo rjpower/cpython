@@ -1,0 +1,35 @@
+[port]
+name = "resiliparse"
+version = "0.17.2"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "git"
+repo = "https://github.com/marin-community/chatnoir-resiliparse.git"
+rev = "main-legacy"
+
+[build]
+depends = []
+subdir = "resiliparse"
+cython_patch = true
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT -include lexbor/selectors/selectors.h -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu", LDFLAGS = "-L/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu -Wl,--disable-new-dtags -Wl,-rpath,/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu", C_INCLUDE_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu", CPLUS_INCLUDE_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu", LIBRARY_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu" }
+
+[verify]
+check_soabi = true
+import_test = """
+from resiliparse.extract.html2text import extract_plain_text
+from resiliparse.parse.html import HTMLTree
+from resiliparse.parse.encoding import detect_encoding
+import resiliparse.extract.html2text as h2t
+
+html = "<html><head><title>Test</title></head><body><h1>Hello PyJIT</h1><p>Marin text extraction works!</p></body></html>"
+tree = HTMLTree.parse(html)
+assert tree.title == "Test"
+txt = extract_plain_text(tree)
+assert "Hello PyJIT" in txt and "Marin text extraction works!" in txt, txt
+enc = detect_encoding(b"Hello world UTF-8 text")
+assert enc.lower() in ("utf-8", "ascii", "windows-1252", "cp1252"), enc
+print("resiliparse OK:", h2t.__file__, repr(txt[:40]))
+"""

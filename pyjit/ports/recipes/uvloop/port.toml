@@ -1,0 +1,38 @@
+[port]
+name = "uvloop"
+version = "0.22.1"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/06/f0/18d39dbd1971d6d62c4629cc7fa67f74821b0dc1f5a77af43719de7936a7/uvloop-0.22.1.tar.gz"
+sha256 = "6c84bae345b9147082b17371e3dd5d42775bddce91f885499017f4607fdaf39f"
+
+[build]
+depends = []
+cython_patch = true
+cythonize_files = [{ src = "uvloop/loop.pyx", args = ["-E", "DEFAULT_FREELIST_SIZE=250"] }]
+patches = ["patches/0001-py316-iscoroutinefunction.patch"]
+env = { LIBUV_CONFIGURE_HOST = "x86_64-linux-gnu", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import asyncio
+import uvloop
+import uvloop.loop as uloop
+
+async def main():
+    fut = asyncio.get_running_loop().create_future()
+    asyncio.get_running_loop().call_soon(fut.set_result, 42)
+    val = await fut
+    assert val == 42
+    r, w = await asyncio.open_connection("127.0.0.1", 0) if False else (None, None)
+    await asyncio.sleep(0.01)
+    return val
+
+res = uvloop.run(main())
+assert res == 42
+print("uvloop OK:", uvloop.__version__, uloop.__file__)
+"""

@@ -1,0 +1,31 @@
+[port]
+name = "soxr"
+version = "1.0.0"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/42/7e/f4b461944662ad75036df65277d6130f9411002bfb79e9df7dff40a31db9/soxr-1.0.0.tar.gz"
+sha256 = "e07ee6c1d659bc6957034f4800c60cb8b98de798823e34d2a2bba1caa85a4509"
+
+[build]
+depends = []
+nanobind_patch = true
+patches = ["patches/0001-no-stable-abi.patch"]
+env = { CMAKE_BUILD_PARALLEL_LEVEL = "4", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_depends = ["numpy"]
+import_test = """
+import numpy as np
+import soxr
+import soxr.soxr_ext as csoxr
+
+t = np.linspace(0, 1.0, 16000, endpoint=False, dtype=np.float32)
+x = np.sin(2 * np.pi * 440.0 * t).astype(np.float32)
+y = soxr.resample(x, 16000, 8000)
+assert y.shape == (8000,) and np.isfinite(y).all()
+print("soxr OK:", soxr.__version__, csoxr.__file__)
+"""

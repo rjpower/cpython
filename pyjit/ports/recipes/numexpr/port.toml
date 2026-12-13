@@ -1,0 +1,29 @@
+[port]
+name = "numexpr"
+version = "2.14.2"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/79/c4/27ea7849eb4a7e3b51db446b0414254326dba8c6bdee09b9f2abf963e55d/numexpr-2.14.2.tar.gz"
+sha256 = "e7144e83ea9e581f2273e0304f15836736c4e470e2bd2e378ce617662a1ca278"
+
+[build]
+depends = ["numpy"]
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import numpy as np
+import numexpr as ne
+import numexpr.interpreter as interp
+
+a = np.arange(1000, dtype=np.float64)
+b = np.linspace(0.0, 1.0, 1000)
+out = ne.evaluate("2 * a + 3 * b - 1")
+assert np.allclose(out, 2 * a + 3 * b - 1)
+print("numexpr OK:", ne.__version__, interp.__file__)
+"""

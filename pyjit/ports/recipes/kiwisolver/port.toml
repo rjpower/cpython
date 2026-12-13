@@ -1,0 +1,37 @@
+[port]
+name = "kiwisolver"
+version = "1.4.9"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/5c/3c/85844f1b0feb11ee581ac23fe5fce65cd049a200c1446708cc1b7f922875/kiwisolver-1.4.9.tar.gz"
+sha256 = "c3b22c26c6fd6811b0ae8363b95ca8ce4ea3c202d3d0975b2914310ceb1bcc4d"
+
+[build]
+depends = []
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import kiwisolver
+import kiwisolver._cext as cext
+
+x1 = kiwisolver.Variable("x1")
+x2 = kiwisolver.Variable("x2")
+xm = kiwisolver.Variable("xm")
+s = kiwisolver.Solver()
+s.addConstraint(x1 >= 0)
+s.addConstraint(x2 <= 100)
+s.addConstraint(x2 >= x1 + 10)
+s.addConstraint(xm == (x1 + x2) / 2)
+s.addConstraint((x1 == 40) | "weak")
+s.addEditVariable(xm, "strong")
+s.suggestValue(xm, 60)
+s.updateVariables()
+assert abs(x1.value() - 40.0) < 1e-6 and abs(x2.value() - 80.0) < 1e-6 and abs(xm.value() - 60.0) < 1e-6
+print("kiwisolver OK:", kiwisolver.__version__, cext.__file__)
+"""

@@ -1,0 +1,11 @@
+--- a/uvloop/includes/stdlib.pxi
++++ b/uvloop/includes/stdlib.pxi
+@@ -37,7 +37,7 @@
+ cdef aio_wrap_future = asyncio.wrap_future
+ cdef aio_logger = asyncio.log.logger
+ cdef aio_iscoroutine = asyncio.iscoroutine
+-cdef aio_iscoroutinefunction = asyncio.iscoroutinefunction
++cdef aio_iscoroutinefunction = getattr(asyncio, 'iscoroutinefunction', inspect.iscoroutinefunction)
+ cdef aio_BaseProtocol = asyncio.BaseProtocol
+ cdef aio_Protocol = asyncio.Protocol
+ cdef aio_isfuture = getattr(asyncio, 'isfuture', None)

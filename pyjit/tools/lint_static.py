@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 18 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 22 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -20,6 +20,10 @@ Implements the 18 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   16. pj-declared-field-offsetof
   17. pj-method-policy-location
   18. pj-intrinsic-emit-purity
+  19. pj-gc-link-boundary
+  20. pj-no-duplicate-gc-may-be-tracked
+  21. pj-cold-call-via-helper
+  22. pj-entry0-sync-parity
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -61,6 +65,10 @@ ALL_RULES = (
     "pj-declared-field-offsetof",
     "pj-method-policy-location",
     "pj-intrinsic-emit-purity",
+    "pj-gc-link-boundary",
+    "pj-no-duplicate-gc-may-be-tracked",
+    "pj-cold-call-via-helper",
+    "pj-entry0-sync-parity",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -1950,6 +1958,184 @@ def check_intrinsic_emit_purity(repo: Path, cache: FileCache) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 19: pj-gc-link-boundary
+# ---------------------------------------------------------------------------
+_GC_LINK_CALL_RE = re.compile(r"\b_PyObject_GC_Link\s*\(")
+_GC_LINK_ALLOWED = frozenset({
+    "Python/gc.c",
+    "Python/gc_free_threading.c",
+    "Objects/listobject.c",
+    "Objects/typeobject.c",
+    "Include/internal/pycore_object.h",
+})
+
+
+def check_gc_link_boundary(repo: Path, cache: FileCache) -> list[Finding]:
+    """Keep direct `_PyObject_GC_Link()` calls confined to GC and audited
+    container/type allocators to prevent phantom `generations[0].count` drift."""
+    rule = "pj-gc-link-boundary"
+    findings: list[Finding] = []
+    files = expand_globs(
+        repo,
+        ("Python/**/*.c", "Python/**/*.h", "Objects/**/*.c", "Include/internal/**/*.h"),
+    )
+    for rel in files:
+        if rel in _GC_LINK_ALLOWED or is_generated_file(rel, cache):
+            continue
+        if "_PyObject_GC_Link" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _GC_LINK_CALL_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "direct `_PyObject_GC_Link()` outside audited GC/allocator files; "
+                            "use `_PyObject_GC_TrackAndCount()` or `gc_alloc_ex()`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 20: pj-no-duplicate-gc-may-be-tracked
+# ---------------------------------------------------------------------------
+_DUP_MAY_BE_TRACKED_DEF_RE = re.compile(
+    r"^\s*(?:static\s+(?:inline\s+)?)?(?:bool|int)\s+\w*(?:value_may_be_tracked|ValueMay(?:Be|be)Tracked)\s*\("
+    r"|^[A-Za-z_]\w*(?:value_may_be_tracked|ValueMay(?:Be|be)Tracked)\s*\([^;]*$"
+)
+_MAY_BE_TRACKED_ALLOWED = frozenset({
+    "Include/internal/pycore_gc.h",
+    "Include/internal/pycore_list.h",
+    "Include/internal/pycore_tuple.h",
+})
+
+
+def check_no_duplicate_gc_may_be_tracked(repo: Path, cache: FileCache) -> list[Finding]:
+    """Enforce single `_PyGC_ValueMayBeTracked()` implementation in `pycore_gc.h`."""
+    rule = "pj-no-duplicate-gc-may-be-tracked"
+    findings: list[Finding] = []
+    files = expand_globs(
+        repo,
+        ("Python/**/*.c", "Python/**/*.h", "Objects/**/*.c", "Objects/**/*.h", "Include/internal/**/*.h"),
+    )
+    for rel in files:
+        if rel in _MAY_BE_TRACKED_ALLOWED or is_generated_file(rel, cache):
+            continue
+        raw = cache.raw(rel)
+        if "may_be_tracked" not in raw.lower() and "maybetracked" not in raw.lower():
+            continue
+        noqa = cache.noqa(rel)
+        lines = cache.code_lines(rel)
+        for lineno, line in enumerate(lines, 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _DUP_MAY_BE_TRACKED_DEF_RE.match(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "duplicate `*ValueMayBeTracked` helper; "
+                            "use `_PyGC_ValueMayBeTracked()` in `Include/internal/pycore_gc.h`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 21: pj-cold-call-via-helper
+# ---------------------------------------------------------------------------
+_RAW_COLD_CALL1_INIT_RE = re.compile(r"\.kind\s*=\s*_PyJIT_COLD_CALL1\b")
+
+
+def check_cold_call_via_helper(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure `_PyJIT_COLD_CALL1` entries are constructed exclusively via
+    `trace_push_cold_call1()` in `Python/jit/backends/x86_64/trace_lower.c`."""
+    rule = "pj-cold-call-via-helper"
+    findings: list[Finding] = []
+    files = expand_globs(repo, ("Python/jit/**/*.c", "Python/jit/**/*.h"))
+    for rel in files:
+        if is_generated_file(rel, cache):
+            continue
+        if "_PyJIT_COLD_CALL1" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        count = 0
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _RAW_COLD_CALL1_INIT_RE.search(line):
+                count += 1
+                if rel != "Python/jit/backends/x86_64/trace_lower.c" or count > 1:
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=1.00,
+                            message=(
+                                "raw `.kind = _PyJIT_COLD_CALL1` construction outside "
+                                "`trace_push_cold_call1()`"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 22: pj-entry0-sync-parity
+# ---------------------------------------------------------------------------
+_JIT_ENTRIES_ASSIGN_RE = re.compile(r"\bexec->jit_entries\s*=(?!=)")
+_JIT_ENTRY0_SYNC_RE = re.compile(r"\b(?:exec->jit_entry0\s*=|_PyJit_SyncEntry0\s*\()")
+
+
+def check_entry0_sync_parity(repo: Path, cache: FileCache) -> list[Finding]:
+    """Every `exec->jit_entries = ...` mutation in `Python/jit/` must keep
+    `exec->jit_entry0` synchronized within the same block."""
+    rule = "pj-entry0-sync-parity"
+    findings: list[Finding] = []
+    files = expand_globs(repo, ("Python/jit/**/*.c", "Python/jit/**/*.h"))
+    for rel in files:
+        if is_generated_file(rel, cache):
+            continue
+        if "jit_entries" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        lines = cache.code_lines(rel)
+        for idx, line in enumerate(lines):
+            lineno = idx + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _JIT_ENTRIES_ASSIGN_RE.search(line):
+                window = "\n".join(lines[idx : min(len(lines), idx + 12)])
+                if not _JIT_ENTRY0_SYNC_RE.search(window):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.98,
+                            message=(
+                                "`exec->jit_entries` assigned without syncing `exec->jit_entry0` "
+                                "(call `_PyJit_SyncEntry0(exec)` or set `exec->jit_entry0 = NULL`)"
+                            ),
+                        )
+                    )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -1969,6 +2155,10 @@ CHECK_DISPATCH = {
     "pj-declared-field-offsetof": check_declared_field_offsetof,
     "pj-method-policy-location": check_method_policy_location,
     "pj-intrinsic-emit-purity": check_intrinsic_emit_purity,
+    "pj-gc-link-boundary": check_gc_link_boundary,
+    "pj-no-duplicate-gc-may-be-tracked": check_no_duplicate_gc_may_be_tracked,
+    "pj-cold-call-via-helper": check_cold_call_via_helper,
+    "pj-entry0-sync-parity": check_entry0_sync_parity,
 }
 
 

@@ -82,6 +82,7 @@ PURE_PY_FALLBACKS: list[dict[str, object]] = [
     {"name": "wrapt", "version": "1.17.3", "mode": "sdist", "env": {"WRAPT_INSTALL_EXTENSIONS": "false"}},
     {"name": "pyyaml", "version": "6.0.3", "mode": "sdist", "env": {"PYYAML_FORCE_LIBYAML": "0", "PYYAML_NO_LIBYAML": "1"}},
     {"name": "google-crc32c", "version": "1.8.0", "mode": "sdist", "env": {"CRC32C_PURE_PYTHON": "1"}},
+    {"name": "ijson", "version": "3.6.0", "mode": "sdist", "env": {}},
 ]
 
 

@@ -11,12 +11,12 @@ sha256 = "692349e588fde322875f8d3025ac01689fead5901e7fb18d6870a44519d62a29"
 
 [build]
 depends = []
-patches = ["patches/0001-pyjit-capi.patch"]
+patches = ["patches/0001-pyjit-capi.patch", "patches/0002-struct-member-object-ex.patch"]
 
 [verify]
 check_soabi = true
 import_test = """
-import msgspec
+import dataclasses, gc, msgspec
 
 class Record(msgspec.Struct):
     id: int
@@ -31,6 +31,41 @@ mb = msgspec.msgpack.encode(rec)
 assert msgspec.msgpack.decode(mb, type=Record) == rec
 assert msgspec.to_builtins(rec) == {"id": 42, "name": "zephyr", "tags": ["a", "b"], "meta": {"x": 1, "y": 2}}
 assert msgspec.convert({"id": 7, "name": "ok", "tags": ("p",), "meta": {"k": 9}}, type=Record).id == 7
+
+# Regression: _Py_T_VALUE_EX -> Py_T_OBJECT_EX normalization for Struct slots (gc=False & gc=True)
+class NoGcEvent(msgspec.Struct, gc=False):
+    x: int = 0
+    args: object = None
+    @property
+    def check_none(self):
+        return True if self.args is None else False
+
+class GcEvent(msgspec.Struct, gc=True):
+    x: int = 0
+    args: object = None
+    @property
+    def check_none(self):
+        return True if self.args is None else False
+
+for cls in (NoGcEvent, GcEvent):
+    ev = cls()
+    assert ev.check_none is True
+    ev2 = msgspec.json.decode(b"{}", type=cls)
+    assert ev2.check_none is True
+    ev2.x = 42
+    ev2.args = None
+    assert ev2.check_none is True
+    assert msgspec.json.encode(ev2) == b'{"x":42,"args":null}'
+
+@dataclasses.dataclass(slots=True)
+class SlottedDC:
+    a: int
+    b: str | None = None
+
+dc = SlottedDC(a=99, b=None)
+assert msgspec.json.encode(dc) == b'{"a":99,"b":null}'
+assert msgspec.to_builtins(dc) == {"a": 99, "b": None}
+gc.collect()
 
 # Large container round-trip (verifies zero borrow-stack overflow / refcount integrity)
 big_list = list(range(50000))

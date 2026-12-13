@@ -1,0 +1,32 @@
+[port]
+name = "contourpy"
+version = "1.3.3"
+phase = "2c"
+kind = "meson"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/58/01/1253e6698a07380cd31a736d248a3f2a50a7c88779a1813da27503cadc2a/contourpy-1.3.3.tar.gz"
+sha256 = "083e12155b210502d0bca491432bb04d56dc3432f95a979b429f2848c3dbe880"
+
+[build]
+depends = ["numpy"]
+patches = []
+config_settings = ["compile-args=-j4"]
+env = { PYTHONPATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11", PKG_CONFIG_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/share/pkgconfig", CMAKE_PREFIX_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/share/cmake/pybind11", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/include" }
+
+[verify]
+check_soabi = true
+import_test = """
+import numpy as np
+import contourpy
+import contourpy._contourpy as cmod
+
+z = np.array([[0.0, 1.0, 2.0], [1.0, 2.0, 3.0], [2.0, 3.0, 4.0]])
+cg = contourpy.contour_generator(z=z)
+lines = cg.lines(1.5)
+assert len(lines) == 1 and lines[0].shape[1] == 2
+filled = cg.filled(1.0, 3.0)
+assert len(filled[0]) >= 1
+print("contourpy OK:", contourpy.__version__, cmod.__file__)
+"""

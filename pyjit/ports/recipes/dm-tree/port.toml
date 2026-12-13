@@ -1,0 +1,30 @@
+[port]
+name = "dm-tree"
+version = "0.1.9"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/a6/83/ce29720ccf934c6cfa9b9c95ebbe96558386e66886626066632b5e44afed/dm_tree-0.1.9.tar.gz"
+sha256 = "a4c7db3d3935a5a2d5e4b383fc26c6b0cd6f78c6d4605d3e7b518800ecd5342b"
+
+[build]
+depends = []
+patches = []
+env = { CMAKE_BUILD_PARALLEL_LEVEL = "4", CMAKE_POLICY_VERSION_MINIMUM = "3.5", CMAKE_ARGS = "-DUSE_SYSTEM_PYBIND11=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5", PYTHONPATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11", CMAKE_PREFIX_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/share/cmake/pybind11", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/include" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["absl-py", "attrs", "wrapt"]
+import_test = """
+import tree
+import tree._tree as _tree
+
+nested = {"a": [1, (2, 3)], "b": {"c": 4}}
+flat = tree.flatten(nested)
+assert flat == [1, 2, 3, 4], flat
+mapped = tree.map_structure(lambda x: x * 2, nested)
+assert mapped == {"a": [2, (4, 6)], "b": {"c": 8}}, mapped
+print("dm-tree OK:", tree.__version__, _tree.__file__)
+"""

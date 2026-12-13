@@ -86,6 +86,10 @@ def compute_stamp(recipe_dir: Path, recipe: dict, soabi: str) -> str:
         p = PATCHES_DIR / "pyo3" / "prepare_pyo3_patch.py"
         if p.is_file():
             h.update(p.read_bytes())
+    if recipe.get("build", {}).get("nanobind_patch"):
+        p = PATCHES_DIR / "nanobind" / "apply_nanobind_patch.py"
+        if p.is_file():
+            h.update(p.read_bytes())
     return h.hexdigest()
 
 
@@ -98,7 +102,7 @@ def ensure_tj95_build_venv(
     prefix_tag = python_exe.resolve().parent.parent.name
     venv_dir = work_dir / f"build-venv-{prefix_tag}"
     venv_py = venv_dir / "bin" / "python"
-    marker = venv_dir / ".ready-v5"
+    marker = venv_dir / ".ready-v9"
     expected_marker = f"{python_exe.resolve()}\n"
     if venv_py.is_file() and marker.is_file() and marker.read_text(encoding="utf-8") == expected_marker:
         return venv_py
@@ -116,7 +120,10 @@ def ensure_tj95_build_venv(
         "build",
         "packaging",
         "pkgconfig",
+        "pycparser",
         "pybind11",
+        "cppy",
+        "nanobind",
         "versioneer",
         "flit-core",
         "hatchling",
@@ -409,6 +416,18 @@ def build_port(
 
         if kind in ("setuptools", "meson", "cmake-cython"):
             build_py = ensure_tj95_build_venv(python_exe, work_dir, buildtools_dir)
+            if build_cfg.get("nanobind_patch"):
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(PATCHES_DIR / "nanobind" / "apply_nanobind_patch.py"),
+                        "--python",
+                        str(build_py),
+                    ],
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
             dep_wheels = []
             for dep in build_cfg.get("depends", []):
                 norm = dep.replace("-", "_").lower()

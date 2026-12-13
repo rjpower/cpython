@@ -1,9 +1,9 @@
 # PyJIT Ports Tree (`boilvalrc3-316`)
 
-Declarative local ports tree, shared Cython/PyO3 patches, Tier 0 zero-`Py*`-symbol
-platform wheel pass-through, and filtering PEP 503 Simple Repository server for
-building and installing native Python extensions against PyJIT (`tj95`,
-`SOABI=boilvalrc3-316-x86_64-linux-gnu`) via `uv`.
+Declarative local ports tree, shared Cython/PyO3/pybind11/nanobind patches,
+Tier 0 zero-`Py*`-symbol platform wheel pass-through, and filtering PEP 503
+Simple Repository server for building and installing native Python extensions
+against PyJIT (`tj95`, `SOABI=boilvalrc3-316-x86_64-linux-gnu`) via `uv`.
 
 All build workspaces, downloaded sdists, buildtools venvs, logs, and wheelhouse
 outputs live **outside git** under:
@@ -14,8 +14,9 @@ outputs live **outside git** under:
 
 - `build_ports.py` — Topological recipe builder, ABI verifier (`EXT_SUFFIX` +
   `nm -D -u` zero-missing-`Py*`-symbols check), automatic `depends` build-venv
-  installation, Cython re-generation (`cythonize_files`), and isolated
-  `PYTHON_JIT=on PYTHON_TRACE=on` smoke-test runner.
+  installation, Cython re-generation (`cythonize_files`), nanobind patching
+  (`nanobind_patch`), and isolated `PYTHON_JIT=on PYTHON_TRACE=on` smoke-test
+  runner.
 - `wheel_retag.py` — Wheel ABI/symbol verifier, `.abi3.so` -> `boilvalrc3-316`
   retagger, Tier 0 `py3-none-manylinux*` verifier & fetcher (`verify-tier0` /
   `fetch-tier0`), read-only `marin-*` local wheel repacker
@@ -38,9 +39,13 @@ outputs live **outside git** under:
   `PyList_GetItem`, `PyTuple_GetItem`, `PyDict_GetItemWithError`, and
   `PyDict_Next` to PyJIT's owning `*Ref` / `PyDict_NextEntryRef` APIs (with
   `_PyBorrow_Keep` for borrowed Rust views).
+- `patches/nanobind/` — Shared nanobind 2.x/3.x patch (`#ifdef Py_VALUE_COMPAT`)
+  routing direct `((PyTupleObject*)x)->ob_item` / `((PyListObject*)x)->ob_item`
+  fast paths in `common.cpp`, `nb_func.cpp`, and `nb_types.h` to nanobind's
+  existing portable `Py_LIMITED_API` / `PYPY_VERSION` fallbacks.
 - `recipes/<pkg>/port.toml` — Declarative per-package port recipes + `patches/`.
 
-## Inventory (46 Native Ports + 7 Prefetched Tier 0 Wheels + 7 Marin Local Wheels)
+## Inventory (60 Native Ports + 8 Prefetched Tier 0 Wheels + 7 Marin Local Wheels + 6 Pure-Py Wheels)
 
 ### Phase 1A / 1B — Core Data, Arrow, Crypto & Iris Native (15 native ports)
 
@@ -51,11 +56,11 @@ outputs live **outside git** under:
 | `duckdb` | `1.5.0` | `cmake-cython` | Shared pybind11/C-API prelude |
 | `hf-xet` | `1.5.1` | `maturin` | Shared PyO3 patch |
 | `marin-iris-native` | `0.1.3` | `maturin` | Local `marin/lib/iris/rust` |
-| `msgspec` | `0.20.0` | `setuptools` | Single-prelude + owned-ref loops |
+| `msgspec` | `0.20.0` | `setuptools` | Single-prelude + owned-ref loops + `_Py_T_VALUE_EX` -> `Py_T_OBJECT_EX` Struct slot normalization |
 | `numpy` | `2.3.5` | `meson` | Shared Cython + C-API prelude |
 | `polars-runtime-32` | `1.42.1` | `maturin` | Shared PyO3 patch |
 | `psutil` | `7.2.2` | `setuptools` | Zero patch |
-| `pyarrow` | `23.0.1` | `cmake-cython` | Shared Cython + C-API prelude |
+| `pyarrow` | `23.0.1` | `cmake-cython` | Rebuilt against `METH_VALUE`-safe shared Cython + C-API prelude |
 | `pydantic-core` | `2.50.0` | `maturin` | Shared PyO3 patch |
 | `pyqwest` | `0.6.1` | `maturin` | Shared PyO3 patch |
 | `vortex-data` | `0.61.0` | `maturin` | Shared PyO3 patch |
@@ -103,20 +108,51 @@ outputs live **outside git** under:
 | `wrapt` | `1.17.3` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` (0 patches; upgraded from pure-Py fallback) |
 | `websockets` | `15.0.1` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` (0 patches; upgraded from pure-Py fallback) |
 
-> **Non-root C library headers (`ports-devlibs`):** `pillow`, `lxml`, and `pyyaml`
-> compile against Ubuntu `-dev` headers (`libjpeg-turbo8-dev`, `libpng-dev`,
-> `libxslt1-dev`, `libyaml-dev`, `libfreetype-dev`) unpacked non-root under
-> `.../build/ports-devlibs/root` with `.so` symlinks pointing to the host's
-> existing `/usr/lib/x86_64-linux-gnu/` runtime libraries.
+### Wave 2C — Marin Ecosystem Finisher: Async/HTTP, Plotting, Web Extraction, Trees & Audio (14 native ports)
+
+| Package | Version | Kind | Patch / Compat Mode |
+| --- | --- | --- | --- |
+| `httptools` | `0.7.1` | `setuptools` | Shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` (0 source patches) |
+| `uvloop` | `0.22.1` | `setuptools` | Shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` + 1-line Py3.16 `asyncio.iscoroutinefunction` patch |
+| `tornado` | `6.6` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` (`TORNADO_EXTENSION=1`, 0 source patches) |
+| `argon2-cffi-bindings` | `25.1.0` | `setuptools` | CFFI + `-DPy_VALUE_BORROW_COMPAT` (0 source patches) |
+| `audioop-lts` | `0.2.2` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` + 1 `setup.py` patch disabling `Py_LIMITED_API` (0 C patches) |
+| `kiwisolver` | `1.4.9` | `setuptools` | `cppy` + `-DPy_VALUE_BORROW_COMPAT` (0 source patches) |
+| `contourpy` | `1.3.3` | `meson` | Shared patched `pybind11` + `-DPy_VALUE_BORROW_COMPAT` (0 source patches) |
+| `matplotlib` | `3.10.8` | `meson` | Shared patched `pybind11` + `-DPy_VALUE_BORROW_COMPAT` + bundled FreeType/Qhull (0 source patches) |
+| `numexpr` | `2.14.2` | `setuptools` | `-DPy_VALUE_BORROW_COMPAT` + `numpy` (0 source patches) |
+| `pyzmq` | `27.1.0` | `setuptools` | Shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` + bundled libzmq/libsodium, `abi3` retagged (0 source patches) |
+| `optree` | `0.18.0` | `setuptools` | Shared patched `pybind11` + `-DPy_VALUE_BORROW_COMPAT` (0 source patches) |
+| `dm-tree` | `0.1.9` | `setuptools` | Shared patched `pybind11` (`USE_SYSTEM_PYBIND11=ON`) + `-DPy_VALUE_BORROW_COMPAT` (0 source patches) |
+| `soxr` | `1.0.0` | `setuptools` | Shared nanobind patch + `-DPy_VALUE_BORROW_COMPAT` + 1-line `CMakeLists.txt` patch removing `STABLE_ABI` (0 C++ patches) |
+| `resiliparse` | `0.17.2` | `setuptools` | `marin-community/chatnoir-resiliparse` (`main-legacy`), shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` + `ports-devlibs` lexbor/re2/uchardet (0 source patches) |
+
+> **Non-root C library headers & runtimes (`ports-devlibs`):** `pillow`, `lxml`,
+> `pyyaml`, and `resiliparse` compile against Ubuntu `-dev` headers
+> (`libjpeg-turbo8-dev`, `libpng-dev`, `libxslt1-dev`, `libyaml-dev`,
+> `libfreetype-dev`, `liblexbor-dev`/`liblexbor2`, `libre2-dev`/`libre2-11`,
+> `libabsl-dev`/`libabsl20260107`, `libuchardet-dev`) unpacked non-root under
+> `.../build/ports-devlibs/root`.
 
 ### Tier 0 — Verified Zero-`Py*`-Symbol `py3-none-manylinux*` Wheels (`tier0.toml`)
 
-- **Prefetched & verified in `ports-wheelhouse/`:** `bubblewrap-bin==0.11.0`,
-  `playwright==1.57.0`, `pyrefly==1.0.0`, `ruff==0.14.3`, `uv==0.13.5`,
-  `wandb==0.26.0`, `watchdog==6.0.0`.
+- **Prefetched & verified in `ports-wheelhouse/` (8):** `bubblewrap-bin==0.11.0`,
+  `playwright==1.57.0`, `pyrefly==1.0.0`, `quicksand-qemu==0.5.12`,
+  `ruff==0.14.3`, `uv==0.13.5`, `wandb==0.26.0`, `watchdog==6.0.0`.
 - **Allowlisted for verified on-demand proxying in `serve_pypi.py`:** `maturin`,
   `cmake`, `ninja`, `patchelf`, `jax-cuda13-pjrt`, `jax-rocm10-pjrt`,
-  `libclang`, `xprof`.
+  `libclang`. (Note: `xprof==2.22.3` was rejected by `nm -D -u` because
+  `xprof/convert/profiler_plugin_c_api.so` imports `PyModule_Create2` and was
+  removed from `tier0.toml`.)
+
+### Pure-Python Fallbacks & Marin Local Wheels (`wheel_retag.py`)
+
+- **Pure-Python fallback / companion wheels (6):** `charset-normalizer==3.4.4`,
+  `google-crc32c==1.8.0`, `ijson==3.6.0`, `polars==1.42.1`, `protobuf==6.33.6`,
+  `sqlalchemy==2.0.46` (C-ext disabled, `greenlet` stripped).
+- **Repacked Marin local pure-Python wheels (7):** `marin-dupekit==0.1.2`,
+  `marin-finelog==0.2.11`, `marin-finestore==0.1.0`, `marin-fray==0.2.0`,
+  `marin-iris==0.2.0`, `marin-rigging==0.2.0`, `marin-zephyr==0.2.0`.
 
 ## Quickstart
 
@@ -129,7 +165,7 @@ python3 pyjit/ports/build_ports.py --list
 # Build specific ports or a whole wave against tj95-pgo-prefix
 python3 pyjit/ports/build_ports.py \
   --python /home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-pgo-prefix/bin/python3 \
-  --phase 2a
+  --phase 2c
 ```
 
 ### 2. Fetch Tier 0 wheels, repack local `marin-*` wheels & pure-Python fallbacks

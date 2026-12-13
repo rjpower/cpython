@@ -1,0 +1,131 @@
+--- a/src/msgspec/_core.c
++++ b/src/msgspec/_core.c
+@@ -72,6 +72,40 @@
+ }
+ #endif
+ 
++#ifdef _Py_T_VALUE_EX
++static MS_INLINE void ms_normalize_struct_member(PyMemberDef *mp) {
++    if (mp->type == _Py_T_VALUE_EX) {
++        mp->type = T_OBJECT_EX;
++    }
++}
++static MS_INLINE bool ms_is_slot_member(const PyMemberDef *mp) {
++    return (mp->type == T_OBJECT_EX || mp->type == _Py_T_VALUE_EX) && !(mp->flags & READONLY);
++}
++static MS_INLINE PyObject *ms_read_slot_ref(PyObject *obj, PyMemberDef *mp) {
++    if (mp->type == _Py_T_VALUE_EX) {
++        PyObject *val = PyMember_GetOne((char *)obj, mp);
++        if (val == NULL) PyErr_Clear();
++        return val;
++    }
++    PyObject *val = *(PyObject **)((char *)obj + mp->offset);
++    Py_XINCREF(val);
++    return val;
++}
++static MS_INLINE PyObject *ms_read_slot_borrowed(PyObject *obj, PyMemberDef *mp) {
++    if (mp->type == _Py_T_VALUE_EX) {
++        PyObject *val = PyMember_GetOne((char *)obj, mp);
++        if (val == NULL) { PyErr_Clear(); return NULL; }
++        return _PyValueCompat_Borrow(val);
++    }
++    return *(PyObject **)((char *)obj + mp->offset);
++}
++#else
++static MS_INLINE void ms_normalize_struct_member(PyMemberDef *mp) { (void)mp; }
++static MS_INLINE bool ms_is_slot_member(const PyMemberDef *mp) { return mp->type == T_OBJECT_EX && !(mp->flags & READONLY); }
++static MS_INLINE PyObject *ms_read_slot_ref(PyObject *obj, PyMemberDef *mp) { PyObject *val = *(PyObject **)((char *)obj + mp->offset); Py_XINCREF(val); return val; }
++static MS_INLINE PyObject *ms_read_slot_borrowed(PyObject *obj, PyMemberDef *mp) { return *(PyObject **)((char *)obj + mp->offset); }
++#endif
++
+ /* Hint to the compiler not to store `x` in a register since it is likely to
+  * change. Results in much higher performance on GCC, with smaller benefits on
+  * clang */
+@@ -6393,6 +6427,7 @@
+ ) {
+     PyMemberDef *mp = MS_PyHeapType_GET_MEMBERS(cls);
+     for (Py_ssize_t i = 0; i < Py_SIZE(cls); i++, mp++) {
++        ms_normalize_struct_member(mp);
+         PyObject *offset = PyLong_FromSsize_t(mp->offset);
+         if (offset == NULL) return -1;
+         bool errored = PyDict_SetItemString(info->offsets_lk, mp->name, offset) < 0;
+@@ -9481,9 +9516,8 @@
+         if (n) {
+             PyMemberDef *mp = MS_PyHeapType_GET_MEMBERS((PyHeapTypeObject *)type);
+             for (Py_ssize_t i = 0; i < n; i++, mp++) {
+-                if (MS_LIKELY(mp->type == T_OBJECT_EX && !(mp->flags & READONLY))) {
+-                    char *addr = (char *)obj + mp->offset;
+-                    PyObject *val = *(PyObject **)addr;
++                if (MS_LIKELY(ms_is_slot_member(mp))) {
++                    PyObject *val = ms_read_slot_borrowed(obj, mp);
+                     if (MS_UNLIKELY(val == UNSET)) continue;
+                     if (MS_UNLIKELY(val == NULL)) continue;
+                     if (MS_UNLIKELY(*mp->name == '_')) continue;
+@@ -13113,14 +13147,13 @@
+         if (n) {
+             PyMemberDef *mp = MS_PyHeapType_GET_MEMBERS((PyHeapTypeObject *)type);
+             for (Py_ssize_t i = 0; i < n; i++, mp++) {
+-                if (MS_LIKELY(mp->type == T_OBJECT_EX && !(mp->flags & READONLY))) {
+-                    char *addr = (char *)obj + mp->offset;
+-                    PyObject *val = *(PyObject **)addr;
+-                    if (MS_UNLIKELY(val == UNSET)) continue;
++                if (MS_LIKELY(ms_is_slot_member(mp))) {
++                    PyObject *val = ms_read_slot_ref(obj, mp);
+                     if (MS_UNLIKELY(val == NULL)) continue;
+-                    if (MS_UNLIKELY(*mp->name == '_')) continue;
+-                    if (MS_UNLIKELY(mpack_encode_cstr(self, mp->name, strlen(mp->name)) < 0)) goto cleanup;
+-                    if (MS_UNLIKELY(mpack_encode(self, val) < 0)) goto cleanup;
++                    if (MS_UNLIKELY(val == UNSET || *mp->name == '_')) { Py_DECREF(val); continue; }
++                    if (MS_UNLIKELY(mpack_encode_cstr(self, mp->name, strlen(mp->name)) < 0)) { Py_DECREF(val); goto cleanup; }
++                    if (MS_UNLIKELY(mpack_encode(self, val) < 0)) { Py_DECREF(val); goto cleanup; }
++                    Py_DECREF(val);
+                     size++;
+                 }
+             }
+@@ -14432,15 +14465,14 @@
+         if (n) {
+             PyMemberDef *mp = MS_PyHeapType_GET_MEMBERS((PyHeapTypeObject *)type);
+             for (Py_ssize_t i = 0; i < n; i++, mp++) {
+-                if (MS_LIKELY(mp->type == T_OBJECT_EX && !(mp->flags & READONLY))) {
+-                    char *addr = (char *)obj + mp->offset;
+-                    PyObject *val = *(PyObject **)addr;
++                if (MS_LIKELY(ms_is_slot_member(mp))) {
++                    PyObject *val = ms_read_slot_ref(obj, mp);
+                     if (MS_UNLIKELY(val == NULL)) continue;
+-                    if (MS_UNLIKELY(val == UNSET)) continue;
+-                    if (MS_UNLIKELY(*mp->name == '_')) continue;
+-                    if (MS_UNLIKELY(json_encode_cstr_noescape(self, mp->name, strlen(mp->name)) < 0)) goto cleanup;
+-                    if (MS_UNLIKELY(ms_write(self, ":", 1) < 0)) goto cleanup;
+-                    if (MS_UNLIKELY(json_encode(self, val) < 0)) goto cleanup;
++                    if (MS_UNLIKELY(val == UNSET || *mp->name == '_')) { Py_DECREF(val); continue; }
++                    if (MS_UNLIKELY(json_encode_cstr_noescape(self, mp->name, strlen(mp->name)) < 0)) { Py_DECREF(val); goto cleanup; }
++                    if (MS_UNLIKELY(ms_write(self, ":", 1) < 0)) { Py_DECREF(val); goto cleanup; }
++                    if (MS_UNLIKELY(json_encode(self, val) < 0)) { Py_DECREF(val); goto cleanup; }
++                    Py_DECREF(val);
+                     if (MS_UNLIKELY(ms_write(self, ",", 1) < 0)) goto cleanup;
+                 }
+             }
+@@ -20225,18 +20257,17 @@
+         if (n) {
+             PyMemberDef *mp = MS_PyHeapType_GET_MEMBERS((PyHeapTypeObject *)type);
+             for (Py_ssize_t i = 0; i < n; i++, mp++) {
+-                if (MS_LIKELY(mp->type == T_OBJECT_EX && !(mp->flags & READONLY))) {
+-                    char *addr = (char *)obj + mp->offset;
+-                    PyObject *val = *(PyObject **)addr;
+-                    if (MS_UNLIKELY(val == UNSET)) continue;
++                if (MS_LIKELY(ms_is_slot_member(mp))) {
++                    PyObject *val = ms_read_slot_ref(obj, mp);
+                     if (MS_UNLIKELY(val == NULL)) continue;
+-                    if (MS_UNLIKELY(*mp->name == '_')) continue;
++                    if (MS_UNLIKELY(val == UNSET || *mp->name == '_')) { Py_DECREF(val); continue; }
+ 
+                     PyObject *key = PyUnicode_InternFromString(mp->name);
+-                    if (key == NULL) goto cleanup;
++                    if (key == NULL) { Py_DECREF(val); goto cleanup; }
+ 
+                     int status = -1;
+                     PyObject *val2 = to_builtins(self, val, false);
++                    Py_DECREF(val);
+                     if (val2 != NULL) {
+                         status = PyDict_SetItem(out, key, val2);
+                         Py_DECREF(val2);

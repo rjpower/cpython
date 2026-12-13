@@ -1,0 +1,29 @@
+[port]
+name = "audioop-lts"
+version = "0.2.2"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/38/53/946db57842a50b2da2e0c1e34bd37f36f5aadba1a929a3971c5d7841dbca/audioop_lts-0.2.2.tar.gz"
+sha256 = "64d0c62d88e67b98a1a5e71987b7aa7b5bcffc7dcee65b635823dbdd0a8dbbd0"
+
+[build]
+depends = []
+patches = ["patches/0001-no-limited-api.patch"]
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import audioop
+import struct
+
+buf = struct.pack("<4h", -1000, 500, 2000, -3000)
+assert audioop.max(buf, 2) == 3000
+assert audioop.rms(buf, 2) > 0
+mul = audioop.mul(buf, 2, 0.5)
+assert struct.unpack("<4h", mul) == (-500, 250, 1000, -1500)
+print("audioop-lts OK:", audioop.__file__)
+"""

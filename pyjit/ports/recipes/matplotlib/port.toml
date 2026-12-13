@@ -1,0 +1,39 @@
+[port]
+name = "matplotlib"
+version = "3.10.8"
+phase = "2c"
+kind = "meson"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/8a/76/d3c6e3a13fe484ebe7718d14e269c9569c4eb0020a968a327acb3b9a8fe6/matplotlib-3.10.8.tar.gz"
+sha256 = "2299372c19d56bcd35cf05a2738308758d32b9eaed2371898d8f5bd33f084aa3"
+
+[build]
+depends = ["numpy", "contourpy", "kiwisolver", "pillow"]
+patches = []
+config_settings = ["compile-args=-j4"]
+env = { PYTHONPATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11", PKG_CONFIG_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/share/pkgconfig:/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu/pkgconfig", CMAKE_PREFIX_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/share/cmake/pybind11", CFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/freetype2", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/include -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/x86_64-linux-gnu -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/include/freetype2", LDFLAGS = "-L/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-devlibs/root/usr/lib/x86_64-linux-gnu" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["cycler", "fonttools", "packaging", "pyparsing", "python-dateutil"]
+import_test = """
+import io
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib._path as mpath
+import matplotlib.ft2font as ft2
+
+fig, ax = plt.subplots(figsize=(3, 2))
+ax.plot([0, 1, 2], [0, 1, 4], label="x^2")
+ax.set_title("PyJIT Matplotlib")
+ax.legend()
+buf = io.BytesIO()
+fig.savefig(buf, format="png")
+plt.close(fig)
+data = buf.getvalue()
+assert data.startswith(b"\\x89PNG\\r\\n\\x1a\\n") and len(data) > 500
+print("matplotlib OK:", matplotlib.__version__, mpath.__file__, ft2.__file__, len(data))
+"""

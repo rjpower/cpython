@@ -1,0 +1,32 @@
+[port]
+name = "optree"
+version = "0.18.0"
+phase = "2c"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/83/8e/09d899ad531d50b79aa24e7558f604980fe4048350172e643bb1b9983aec/optree-0.18.0.tar.gz"
+sha256 = "3804fb6ddc923855db2dc4805b4524c66e00f1ef30b166be4aadd52822b13e06"
+
+[build]
+depends = []
+patches = []
+env = { CMAKE_BUILD_PARALLEL_LEVEL = "4", PYTHONPATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11", CMAKE_PREFIX_PATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/share/cmake/pybind11", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/duckdb-pybind11/pybind11/include" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["typing-extensions"]
+import_test = """
+import optree
+import optree._C as optree_c
+
+tree = {"a": [1, (2, 3)], "b": {"c": 4}}
+leaves, spec = optree.tree_flatten(tree)
+assert leaves == [1, 2, 3, 4]
+rebuilt = optree.tree_unflatten(spec, [x * 10 for x in leaves])
+assert rebuilt == {"a": [10, (20, 30)], "b": {"c": 40}}
+mapped = optree.tree_map(lambda x: x + 1, tree)
+assert mapped == {"a": [2, (3, 4)], "b": {"c": 5}}
+print("optree OK:", optree.__version__, optree_c.__file__)
+"""

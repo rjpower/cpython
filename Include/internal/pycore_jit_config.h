@@ -24,6 +24,27 @@ extern "C" {
 #  define _PY_JIT_SUPPORTED 1
 #endif
 
+/* The jit modes (-X jit, PYTHON_JIT) */
+enum {
+    _PyJIT_OFF,
+    _PyJIT_ON,          // compile a code object after warm-up
+    _PyJIT_ALWAYS,      // compile a code object at its first warm-up event
+};
+
+/* The trace modes (-X trace, PYTHON_TRACE) */
+typedef enum {
+    _PyTRACE_OFF,
+    _PyTRACE_ON,
+    _PyTRACE_ALWAYS,        // every threshold is 1
+    _PyTRACE_EXITS,
+    _PyTRACE_DEOPT,
+} _PyTraceMode;
+
+#define _PyTrace_IsStress(mode) ((mode) >= _PyTRACE_EXITS)
+
+/* Global trace machine-code byte budget default (Python/jit/core/config.c) */
+#define _PyTRACE_CODE_BUDGET         (2 * 1024 * 1024)
+
 /* Diagnostic channels (bit positions in _PyJitLogConfig.enabled_mask) */
 typedef enum {
     _PyJIT_LOG_METHOD_SUMMARY = 0,
@@ -100,6 +121,7 @@ typedef struct _PyJitConfig {
     uint8_t perf_map;                   // 1 if perf map output is enabled
     uint8_t regcfg_dump;                // PYTHONREGCFGDUMP
     uint8_t regcfg_verify;              // PYTHONREGCFGVERIFY (always 1 in Py_DEBUG)
+    uint8_t cpu_has_sse41;              // cached SSE4.1 CPUID support (for roundsd)
     size_t trace_code_budget;
     char trace_log_dir[_PyJIT_LOG_PATH_MAX];
 

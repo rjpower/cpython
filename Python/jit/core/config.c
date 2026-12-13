@@ -8,7 +8,6 @@
 #include "pycore_ir.h"              // IR_MAX_SLOTS
 #include "pycore_jit.h"             // _PyJIT_*, _PyJit_IsAvailable()
 #include "pycore_jit_config.h"
-#include "pycore_jit_trace.h"           // _PyTRACE_*
 #include "jit_pass.h"      // _PyTRACE_PASS_ALL
 
 #include <ctype.h>

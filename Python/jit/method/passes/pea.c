@@ -5041,12 +5041,11 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
             ok_pslot, init_bid, slow_bid) < 0) {
         return -1;
     }
-    m->blocks[bi].succ[1] = -1;
 
     MJBlockEmit ibe;
     _PyMethodJit_BeInit(&ibe, m, init_bid, py_w, MJ_FRAME_LIVE, NULL);
     _PyJitRef tup = _PyMethodJit_BeLoadTpl(&ibe, (uint16_t)ok_pslot, _PyJIT_REP_PTR);
-    int64_t rc_full = (int64_t)1 | ((int64_t)_Py_OBJ_HAVE_GC << 48);
+    int64_t rc_full = mj_pack_refcnt_full(1, _Py_OBJ_HAVE_GC);
     _PyMethodJit_BeStoreAtOff(
         &ibe, tup, (int64_t)offsetof(PyObject, ob_refcnt_full),
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, rc_full));

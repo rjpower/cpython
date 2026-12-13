@@ -19,6 +19,7 @@
 #include "pycore_setobject.h"     // _PySet_Dummy
 
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
+#include "jit_intrinsic_emit.h"
 #include "jit_trace.h"        // _Py_TRACE_RECORDING
 
 #if _Py_TRACE_RECORDING
@@ -931,6 +932,26 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
  * All set-side loads & guards use pure mem.Load* ops on `so` so trace_fold's
  * peeled-loop invariant analysis hoists them completely out of loops with no
  * heap writes.  Returns 1 if inlined, 0 to fall back to the C call, -1 on error. */
+static _PyJitRef
+trace_set_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
+                       int64_t imm, const _PyJitRef *args, int nargs)
+{
+    return emit((compiler *)ctx, op, rep, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+                _PyJIT_NO_SNAP, field, imm, args, nargs);
+}
+
+static _PyJitRef
+trace_set_sink_emit_const(void *ctx, uint8_t rep, int64_t val)
+{
+    return konst((compiler *)ctx, rep, val);
+}
+
+static int
+trace_set_sink_emit_guard(void *ctx, _PyJitRef cond)
+{
+    return _PyTraceExpand_GuardWith((compiler *)ctx, cond, 1, 0);
+}
+
 static int
 try_inline_set_contains(compiler *c, const _PyTraceTplOp *op,
                         _PyJitRef set_v, _PyJitRef key_v, int chosen)
@@ -1016,7 +1037,7 @@ try_inline_set_contains(compiler *c, const _PyTraceTplOp *op,
             }
             else if (PySet_CheckExact(so_obj)) {
                 uint16_t st = so_obj->ob_flags & _Py_SET_ASCII_STATE_MASK;
-                if (st == (uint16_t)(1u << _Py_SET_ASCII_STATE_SHIFT)) {
+                if (st == _Py_SET_ASCII_STATE_NONE) {
                     return 0;
                 }
             }
@@ -1046,24 +1067,27 @@ try_inline_set_contains(compiler *c, const _PyTraceTplOp *op,
 
     uint32_t word = c->w.entry->word;
 
+    _PyJitEmitSink sink = {
+        .ctx = c,
+        .emit_op = trace_set_sink_emit_op,
+        .emit_const = trace_set_sink_emit_const,
+        .emit_guard = trace_set_sink_emit_guard,
+    };
+
     /* 1. Guard set/frozenset ASCII bitmap state (skipped for constant frozenset). */
     _PyJitRef so = _PyJIT_NO_REF;
     if (!have_const_mask) {
         so = emit_node(c, _PyJitB_val_AsObject(set_v),
                        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef sflags = emit_node(
-            c, _PyJitB_mem_Load16(so, (int64_t)offsetof(PyObject, ob_flags)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef state = emit_node(
-            c, _PyJitB_arith_And(
-                sflags, konst(c, _PyJIT_REP_I64, (int64_t)_Py_SET_ASCII_STATE_MASK)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef is_m128 = emit_node(
-            c, _PyJitB_arith_Eq(
-                state, konst(c, _PyJIT_REP_I64,
-                             (int64_t)(3u << _Py_SET_ASCII_STATE_SHIFT))),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (_PyTraceExpand_GuardWith(c, is_m128, 1, 0) < 0) {
+        _PyJitRef sflags = _pyjit_sink_load_u16(
+            &sink, so, (int64_t)offsetof(PyObject, ob_flags));
+        _PyJitRef state = _pyjit_sink_and(
+            &sink, _PyJIT_REP_I64, sflags,
+            konst(c, _PyJIT_REP_I64, (int64_t)_Py_SET_ASCII_STATE_MASK));
+        if (_pyjit_sink_guard_eq(
+                &sink, state,
+                konst(c, _PyJIT_REP_I64,
+                      (int64_t)_Py_SET_ASCII_STATE_MASK128)) < 0) {
             return -1;
         }
     }
@@ -1078,101 +1102,29 @@ try_inline_set_contains(compiler *c, const _PyTraceTplOp *op,
     _PyJitRef ko = emit_node(c, _PyJitB_val_AsObject(key_v),
                              _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (!key_is_exact_str) {
-        _PyJitRef ktp = emit_node(
-            c, _PyJitB_obj_LoadField(ko, _PyJIT_NO_REF, _PyJIT_FIELD_Object_type, -1),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef is_str = emit_node(
-            c, _PyJitB_arith_Eq(
-                ktp, konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyUnicode_Type)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (_PyTraceExpand_GuardWith(c, is_str, 1, 0) < 0) {
+        _PyJitRef ktp = _pyjit_sink_load_field(
+            &sink, ko, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        if (_pyjit_sink_guard_eq(
+                &sink, ktp,
+                konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyUnicode_Type)) < 0) {
             return -1;
         }
     }
     if (!key_is_ascii_char) {
-        _PyJitRef klen = emit_node(
-            c, _PyJitB_mem_Load64(ko, (int64_t)offsetof(PyASCIIObject, length)),
-            _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef len1 = emit_node(
-            c, _PyJitB_arith_Eq(klen, konst(c, _PyJIT_REP_I64, 1)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (_PyTraceExpand_GuardWith(c, len1, 1, 0) < 0) {
-            return -1;
-        }
-
-        _PyJitRef kflags = emit_node(
-            c, _PyJitB_mem_Load16(ko, (int64_t)offsetof(PyASCIIObject, ob_base.ob_flags)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef kmasked = emit_node(
-            c, _PyJitB_arith_And(
-                kflags, konst(c, _PyJIT_REP_I64, _PyUnicode_STATE_COMPACT_ASCII_MASK)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef is_ca = emit_node(
-            c, _PyJitB_arith_Eq(
-                kmasked, konst(c, _PyJIT_REP_I64, _PyUnicode_STATE_COMPACT_ASCII_MASK)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (_PyTraceExpand_GuardWith(c, is_ca, 1, 0) < 0) {
+        _PyJitRef klen = _pyjit_sink_load64(
+            &sink, ko, (int64_t)offsetof(PyASCIIObject, length), _PyJIT_REP_I64);
+        if (_pyjit_sink_guard_eq(&sink, klen, konst(c, _PyJIT_REP_I64, 1)) < 0 ||
+            _pyjit_sink_guard_compact_ascii(&sink, ko) < 0) {
             return -1;
         }
     }
 
-    /* 3. Probe the 128-bit bitmap branchlessly. */
-    _PyJitRef ch = emit_node(
-        c, _PyJitB_mem_Load8(ko, (int64_t)sizeof(PyASCIIObject)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef hi = emit_node(
-        c, _PyJitB_arith_Shr(ch, konst(c, _PyJIT_REP_I64, 6)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef bword;
-    if (have_const_mask) {
-        _PyJitRef w0 = konst(c, _PyJIT_REP_I64, (int64_t)const_m0);
-        if (const_m1 == 0) {
-            _PyJitRef sel = emit_node(
-                c, _PyJitB_arith_Sub(hi, konst(c, _PyJIT_REP_I64, 1)),
-                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            bword = emit_node(
-                c, _PyJitB_arith_And(w0, sel),
-                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        }
-        else {
-            _PyJitRef sel = emit_node(
-                c, _PyJitB_arith_Sub(konst(c, _PyJIT_REP_I64, 0), hi),
-                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            _PyJitRef diff = konst(c, _PyJIT_REP_I64, (int64_t)(const_m0 ^ const_m1));
-            _PyJitRef masked_diff = emit_node(
-                c, _PyJitB_arith_And(diff, sel),
-                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            bword = emit_node(
-                c, _PyJitB_arith_Xor(w0, masked_diff),
-                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        }
-    }
-    else {
-        _PyJitRef woff = emit_node(
-            c, _PyJitB_arith_Shl(hi, konst(c, _PyJIT_REP_I64, 3)),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef wptr = emit_node(
-            c, _PyJitB_obj_AddressAt(so, woff),
-            _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        bword = emit_node(
-            c, _PyJitB_mem_Load64(wptr, (int64_t)offsetof(PySetObject, smalltable)),
-            _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    }
-    _PyJitRef bit = emit_node(
-        c, _PyJitB_arith_And(ch, konst(c, _PyJIT_REP_I64, 63)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef shifted = emit_node(
-        c, _PyJitB_arith_Shr(bword, bit),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef hit = emit_node(
-        c, _PyJitB_arith_And(shifted, konst(c, _PyJIT_REP_I64, 1)),
-        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef match = (chosen == 0)
-        ? emit_node(c, _PyJitB_arith_Ne(hit, konst(c, _PyJIT_REP_I64, 0)),
-                    _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP)
-        : emit_node(c, _PyJitB_arith_Eq(hit, konst(c, _PyJIT_REP_I64, 0)),
-                    _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (_PyTraceExpand_GuardWith(c, match, 1, 0) < 0) {
+    /* 3. Probe the 128-bit bitmap branchlessly via shared sink helper. */
+    _PyJitRef ch = _pyjit_sink_load_u8(&sink, ko, (int64_t)sizeof(PyASCIIObject));
+    _PyJitRef is_hit = have_const_mask
+        ? _pyjit_sink_set_ascii_const128_bit(&sink, const_m0, const_m1, ch)
+        : _pyjit_sink_set_ascii_mask128_bit(&sink, so, ch);
+    if (_PyTraceExpand_GuardWith(c, is_hit, chosen == 0, 0) < 0) {
         return -1;
     }
     return failed(c) ? -1 : 1;

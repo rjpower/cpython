@@ -8,10 +8,8 @@
    inside. */
 
 #include "Python.h"
-#include "pycore_attr_recipe.h"   // template constants
 #include "pycore_ceval.h"         // template constants
 #include "pycore_code.h"
-#include "pycore_dict.h"          // PyDictValues
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_ir.h"            // _PyIR_FbEntry()

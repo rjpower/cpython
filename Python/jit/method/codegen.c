@@ -10,12 +10,11 @@
 #include "pycore_ceval_jit.h"       // _PyEval_JitBadEntry
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
+#include "pycore_jit_config.h"      // _PyTRACE_ALWAYS
 #include "pycore_jit_memory.h"
-#include "pycore_jit_trace.h"       // _PyTRACE_ALWAYS
 #include "pycore_jit_unwind.h"
 #include "jit_method.h"
 #include "jit_osr.h"
-#include "jit_simplify.h"           // _PyJitFold_*
 #include "jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED

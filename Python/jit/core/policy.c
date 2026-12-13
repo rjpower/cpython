@@ -8,7 +8,6 @@
 #include "pycore_interp.h"          // PyInterpreterState
 #include "pycore_jit.h"
 #include "pycore_jit_config.h"
-#include "pycore_jit_trace.h"       // _PyTRACE_ON, _PyTRACE_ALWAYS
 #include "jit_policy.h"
 
 #include <limits.h>
@@ -160,15 +159,6 @@ _PyJitPolicy_MethodWarmup(const PyInterpreterState *interp,
              * compile genuine top-level hot loops. */
             warmup *= 8ULL;
         }
-    }
-    if (is_importing(interp)) {
-        /* While executing module imports (re._parser, typing, dataclasses,
-         * inspect, etc.), raise the compile threshold 16x so cold startup
-         * does not pay Tier-2 compile + W^X page-fault latency on ephemeral
-         * import helpers. Heat still accumulates normally, so functions that
-         * remain hot after import compile on their first post-import call,
-         * and genuinely massive import-time loops still compile. */
-        warmup *= 16ULL;
     }
     return warmup >= (uint64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)warmup;
 }

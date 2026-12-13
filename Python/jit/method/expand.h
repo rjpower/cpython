@@ -308,6 +308,34 @@ mj_can_inline_freelist_alloc(void)
 #endif
 }
 
+static inline int
+mj_can_inline_typecache_l1(void)
+{
+#ifndef Py_STATS
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+/* Pack (ob_refcnt, ob_flags) into a single 64-bit store to ob_refcnt_full. */
+static inline int64_t
+mj_pack_refcnt_full(uint32_t rc, uint16_t flags)
+{
+#ifdef WORDS_BIGENDIAN
+#  error "mj_pack_refcnt_full assumes little-endian PyObject header layout"
+#endif
+    static_assert(offsetof(PyObject, ob_refcnt_full) == 0,
+                  "mj_pack_refcnt_full expects ob_refcnt_full at offset 0");
+    static_assert(offsetof(PyObject, ob_refcnt) == 0,
+                  "mj_pack_refcnt_full expects ob_refcnt at offset 0");
+    static_assert(offsetof(PyObject, ob_flags) == 6,
+                  "mj_pack_refcnt_full expects ob_flags at offset 6");
+    static_assert(sizeof(((PyObject *)0)->ob_refcnt_full) == 8,
+                  "mj_pack_refcnt_full expects 8-byte ob_refcnt_full");
+    return (int64_t)((uint64_t)rc | ((uint64_t)flags << 48));
+}
+
 static inline void
 be_emit_inc_reftotal(MJBlockEmit *be)
 {
@@ -497,49 +525,6 @@ be_emit_gc_track_fresh_to(MJBlockEmit *be, _PyJitRef obj_ptr,
 #endif
 }
 
-/* Inline pop from tstate->freelists at byte offset fl_offset (shared by
- * method_special.c and method_pea.c). Guards non-empty freelist and disabled
- * ref tracer, jumping to slow_bid on miss. */
-static inline _PyJitRef
-be_emit_freelist_pop(MJBlockEmit *be, size_t fl_offset, int32_t slow_bid)
-{
-    static_assert(offsetof(PyObject, ob_refcnt_full) == 0,
-                  "freelist pop expects ob_refcnt_full at offset 0");
-    static_assert(offsetof(PyObject, ob_refcnt) == 0,
-                  "freelist pop expects ob_refcnt at offset 0");
-    static_assert(offsetof(PyObject, ob_flags) == 6,
-                  "freelist pop expects ob_flags at offset 6");
-    static_assert(sizeof(((PyObject *)0)->ob_refcnt_full) == 8,
-                  "freelist pop expects 8-byte ob_refcnt_full");
-    static_assert(sizeof(((struct _Py_freelist *)0)->size) == 8,
-                  "freelist pop expects 8-byte _Py_freelist.size");
-    _PyJitRef fls = _PyMethodJit_BeLoadAtOff(
-        be, _PyMethodJit_BeThread(be),
-        (int64_t)offsetof(PyThreadState, freelists), _PyJIT_REP_PTR);
-    int64_t head_off = (int64_t)(fl_offset + offsetof(struct _Py_freelist, freelist));
-    int64_t size_off = (int64_t)(fl_offset + offsetof(struct _Py_freelist, size));
-    _PyJitRef head = _PyMethodJit_BeLoadAtOff(be, fls, head_off, _PyJIT_REP_PTR);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, head,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), slow_bid) < 0) {
-        return _PyJIT_NO_REF;
-    }
-    _PyJitRef tracer_addr = _PyMethodJit_BeConst(
-        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
-    _PyJitRef tracer = _PyMethodJit_BeLoadAtOff(be, tracer_addr, 0, _PyJIT_REP_PTR);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tracer,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), slow_bid) < 0) {
-        return _PyJIT_NO_REF;
-    }
-    _PyJitRef next = _PyMethodJit_BeLoadAtOff(be, head, 0, _PyJIT_REP_PTR);
-    _PyMethodJit_BeStoreAtOff(be, fls, head_off, next);
-    _PyJitRef sz = _PyMethodJit_BeLoadAtOff(be, fls, size_off, _PyJIT_REP_I64);
-    _PyJitRef sz1 = be_arith_i64(be, _PyJIT_OP_arith_Sub, sz,
-                                 _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    _PyMethodJit_BeStoreAtOff(be, fls, size_off, sz1);
-    be_emit_inc_reftotal(be);
-    return head;
-}
-
 /* Canonical AttrRecipe field order shared by method_expand.c and method_inline.c
  * (first 5 fields for shape/instance probes, all 6 for poly-method probes). */
 static const uint16_t _PyMethodJit_AttrRecipeFields[6] = {
@@ -590,6 +575,18 @@ extern int _PyMethodSpecial_EmitFreelistOrMiHeapPop(MJMethod *m,
                                                     int16_t obj_slot,
                                                     int32_t init_bid,
                                                     int32_t slow_bid);
+#if SIZEOF_VOID_P > 4 && defined(_Py_COMPACT_ASCII_OBJECT) && !defined(WORDS_BIGENDIAN)
+extern int _PyMethodSpecial_EmitSetAsciiBitmapFastpath(MJMethod *m,
+                                                       uint32_t py_word,
+                                                       MJFramePhase phase,
+                                                       uint16_t *next_slot,
+                                                       MJBlockEmit *be,
+                                                       _PyJitRef so,
+                                                       _PyJitRef ko,
+                                                       int32_t yes_bid,
+                                                       int32_t no_bid,
+                                                       int32_t probe0_bid);
+#endif
 
 /* Isolate _Py_COMPACT_ASCII_OBJECT layout check behind inline helpers. */
 static inline int

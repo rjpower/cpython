@@ -1040,6 +1040,38 @@ compact_op_slow(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op,
     return SUCCESS;
 }
 
+static int
+compact_resolve_dst_conflict(const _PyRegCfg *cfg, const occupancy *o,
+                             const _PyRegOp *op, const int *in, int nl, int dst)
+{
+    int bump = 0;
+    int pos = op->depth - op->npop;
+    for (int k = 0; k < op->nread; k++) {
+        int pin = op->depth - op->nread + k;
+        if (in[k] >= nl && pin != pos && _PyRegCfg_Slot(cfg, in[k]) == dst) {
+            bump = 1;
+            break;
+        }
+    }
+    if (!bump) {
+        return dst;
+    }
+    int own = pos - (op->depth - op->nread);
+    if (own >= 0 && own < op->nread && in[own] >= nl &&
+        own >= op->nread - op->npop &&
+        occ_at(o, _PyRegCfg_Slot(cfg, in[own]) - nl) < 0)
+    {
+        return _PyRegCfg_Slot(cfg, in[own]);
+    }
+    int high = dst;
+    for (int k = 0; k < op->nread; k++) {
+        if (in[k] >= nl) {
+            high = Py_MAX(high, _PyRegCfg_Slot(cfg, in[k]) + 1);
+        }
+    }
+    return high;
+}
+
 static inline int
 compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i)
 {
@@ -1119,35 +1151,7 @@ compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i)
         {
             int dst = nl + o->top;
             if (op->nread > 0 && fmt->operands == _PyIR_OPERANDS_NONE) {
-                int bump = 0;
-                int pos = op->depth - op->npop;
-                for (int k = 0; k < op->nread; k++) {
-                    int pin = op->depth - op->nread + k;
-                    if (in[k] >= nl && pin != pos &&
-                        _PyRegCfg_Slot(cfg, in[k]) == dst)
-                    {
-                        bump = 1;
-                        break;
-                    }
-                }
-                if (bump) {
-                    int own = pos - (op->depth - op->nread);
-                    if (own >= 0 && own < op->nread && in[own] >= nl &&
-                        own >= op->nread - op->npop &&
-                        occ_at(o, _PyRegCfg_Slot(cfg, in[own]) - nl) < 0)
-                    {
-                        dst = _PyRegCfg_Slot(cfg, in[own]);
-                    }
-                    else {
-                        int high = dst;
-                        for (int k = 0; k < op->nread; k++) {
-                            if (in[k] >= nl) {
-                                high = Py_MAX(high, _PyRegCfg_Slot(cfg, in[k]) + 1);
-                            }
-                        }
-                        dst = high;
-                    }
-                }
+                dst = compact_resolve_dst_conflict(cfg, o, op, in, nl, dst);
             }
             int v = out[0];
             int idx = cfg->ncanon + (v - o->fresh0);
@@ -1311,6 +1315,72 @@ compact_release_static(int use_static)
     }
 }
 
+static int
+compact_collect_canon_defs(const _PyRegCfg *cfg, int reg_start, int reg_end,
+                           int *canon_head, int *canon_op, int *canon_next)
+{
+    int nl = cfg->nlocalsplus;
+    unsigned ncanon_u = (unsigned)cfg->ncanon;
+    if (ncanon_u == 0) {
+        return 0;
+    }
+    const int *opnds = cfg->operands;
+    const _PyRegOp *ops = cfg->ops;
+    int nentries = 0;
+    const _PyRegOp *op = &ops[reg_end - 1];
+    for (int i = reg_end - 1; i >= reg_start; i--, op--) {
+        if (op->opcode == _PyReg_DEAD) {
+            continue;
+        }
+        int nout = op->nout;
+        const int *out = &opnds[op->out];
+        const int *in = &opnds[op->in];
+        int nin = op->nread + op->nimplicit;
+        for (int j = 0; j < nout; j++) {
+            int v = out[j];
+            unsigned cidx = (unsigned)(v - nl);
+            if (cidx >= ncanon_u) {
+                continue;
+            }
+            int passed = 0;
+            for (int k = 0; k < nin; k++) {
+                passed |= in[k] == v;
+            }
+            if (passed) {
+                continue;
+            }
+            if (nentries == 0) {
+                memset(canon_head, 0xFF, (size_t)cfg->ncanon * sizeof(int));
+            }
+            int h = canon_head[cidx];
+            if (h < 0 || canon_op[h] != i) {
+                canon_op[nentries] = i;
+                canon_next[nentries] = h;
+                canon_head[cidx] = nentries++;
+            }
+        }
+        // A deferred output's staging move defines its parameter
+        const int *stage = &opnds[op->stage];
+        for (int q = 0; q < op->nstage; q++) {
+            int v = stage[2 * q + 1];
+            unsigned cidx = (unsigned)(v - nl);
+            if (cidx >= ncanon_u) {
+                continue;
+            }
+            if (nentries == 0) {
+                memset(canon_head, 0xFF, (size_t)cfg->ncanon * sizeof(int));
+            }
+            int h = canon_head[cidx];
+            if (h < 0 || canon_op[h] != i) {
+                canon_op[nentries] = i;
+                canon_next[nentries] = h;
+                canon_head[cidx] = nentries++;
+            }
+        }
+    }
+    return nentries;
+}
+
 int _Py_NO_STACK_PROTECTOR
 _PyRegCfg_Compact(_PyRegCfg *cfg)
 {
@@ -1401,7 +1471,6 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
         .canon_op = canon_op, .canon_next = canon_next,
     };
     int err = SUCCESS;
-    unsigned ncanon_u = (unsigned)cfg->ncanon;
     for (int b = 0; b < cfg->nblocks && err == SUCCESS; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
         cfg->ntemps = Py_MAX(cfg->ntemps, blk->startdepth);
@@ -1413,68 +1482,9 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
                 last++;
             }
             o.region_end = cfg->blocks[last].end;
-            int nentries = 0;
-            if (ncanon_u > 0) {
-                const int *opnds = cfg->operands;
-                int reg_start = blk->start;
-                int reg_end = cfg->blocks[last].end;
-                _PyRegOp *op = &ops[reg_end - 1];
-                for (int i = reg_end - 1; i >= reg_start; i--, op--) {
-                    if (op->opcode == _PyReg_DEAD) {
-                        continue;
-                    }
-                    int nout = op->nout;
-                    if (nout > 0) {
-                        const int *out = &opnds[op->out];
-                        for (int j = 0; j < nout; j++) {
-                            int v = out[j];
-                            unsigned cidx = (unsigned)(v - nl);
-                            if (cidx >= ncanon_u) {
-                                continue;
-                            }
-                            const int *in = &opnds[op->in];
-                            int passed = 0;
-                            int nin = op->nread + op->nimplicit;
-                            for (int k = 0; k < nin; k++) {
-                                passed |= in[k] == v;
-                            }
-                            if (!passed) {
-                                if (nentries == 0) {
-                                    memset(canon_head, 0xFF,
-                                           (size_t)cfg->ncanon * sizeof(int));
-                                }
-                                int h = canon_head[cidx];
-                                if (h < 0 || canon_op[h] != i) {
-                                    canon_op[nentries] = i;
-                                    canon_next[nentries] = h;
-                                    canon_head[cidx] = nentries++;
-                                }
-                            }
-                        }
-                    }
-                    // A deferred output's staging move defines its parameter
-                    if (op->nstage > 0) {
-                        const int *stage = &opnds[op->stage];
-                        for (int q = 0; q < op->nstage; q++) {
-                            int v = stage[2 * q + 1];
-                            unsigned cidx = (unsigned)(v - nl);
-                            if (cidx >= ncanon_u) {
-                                continue;
-                            }
-                            if (nentries == 0) {
-                                memset(canon_head, 0xFF,
-                                       (size_t)cfg->ncanon * sizeof(int));
-                            }
-                            int h = canon_head[cidx];
-                            if (h < 0 || canon_op[h] != i) {
-                                canon_op[nentries] = i;
-                                canon_next[nentries] = h;
-                                canon_head[cidx] = nentries++;
-                            }
-                        }
-                    }
-                }
-            }
+            int nentries = compact_collect_canon_defs(
+                cfg, blk->start, o.region_end,
+                canon_head, canon_op, canon_next);
             o.has_canon_defs = (nentries > 0);
             if (o.has_canon_defs && !o.take_built) {
                 ensure_take(cfg, &o);

@@ -89,6 +89,9 @@ PyAPI_FUNC(int) _PyJitIntrinsic_Match(
     const _PyFbCall *cfb,
     _PyJitIntrinsicMatch *out);
 
+/* Release per-interpreter cached intrinsic pointers during interpreter fini. */
+PyAPI_FUNC(void) _PyJitIntrinsic_FiniInterpreter(PyInterpreterState *interp);
+
 #ifdef __cplusplus
 }
 #endif

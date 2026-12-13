@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #include "pycore_honesty.h"         // Py_HONESTY_SCOPES
-#include "pycore_jit_trace.h"       // _PyTrace_IsStress
+#include "pycore_jit_config.h"      // _PyTrace_IsStress
 #include "jit_asm.h"                // _PyJitAsm, _PyJitFixup, _PyJitCfiRow
 #include "jit_facts.h"              // _PyJitFacts
 #include "jit_osr.h"                // _PyJitPatchSaved
@@ -630,6 +630,9 @@ extern int _PyJitTarget_PinnedFrameReg(void);
 
 /* Bitmask of allocatable GPRs that entry_abi preserves (pushed by prologue). */
 extern uint32_t _PyJitTarget_SavedRegs(const _PyTraceAbi *entry_abi);
+
+/* Cached target CPU feature check: non-zero if SSE4.1 (roundsd) is available. */
+extern int _PyJitTarget_HasSse41(void);
 
 /* External entry and internal gate diversion.  Returns 0 on success, -1 if
  * dest_code is out of reach or memory cannot be patched.  The *Unsealed

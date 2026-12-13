@@ -9,7 +9,7 @@
 #include "pycore_bitutils.h"          // _Py_popcount32()
 #include "pycore_intrinsics.h"        // MAX_INTRINSIC_1
 #include "pycore_ir.h"                // _PyIR_PURE
-#include "pycore_jit.h"               // _PyJIT_OFF
+#include "pycore_jit_config.h"        // _PyJIT_OFF
 #include "pycore_opcode_utils.h"
 #include "pycore_pystate.h"           // _PyInterpreterState_GET()
 #include "pycore_regcfg.h"

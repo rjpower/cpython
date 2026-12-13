@@ -72,6 +72,15 @@ static_assert(((_Py_TYPECACHE_META_NONINLINE_FUNC_BASE | _Py_TYPECACHE_INST_NOT_
               ((_Py_TYPECACHE_META_NONINLINE_METH_BASE | _Py_TYPECACHE_INST_NO_DICT) &
                _Py_TYPECACHE_META_GETMETHOD_MASK) == _Py_TYPECACHE_META_GETMETHOD_VAL,
               "L1 meta GetMethod mask must match non-inline FUNC/METHOD NOT_IN_KEYS/NO_DICT");
+static_assert(((_Py_TYPECACHE_META_NONINLINE_FUNC_BASE | _Py_TYPECACHE_INST_NOT_IN_KEYS) &
+               _Py_TYPECACHE_META_GETMETHOD_NODICT_BIT) == 0 &&
+              ((_Py_TYPECACHE_META_NONINLINE_FUNC_BASE | _Py_TYPECACHE_INST_NO_DICT) &
+               _Py_TYPECACHE_META_GETMETHOD_NODICT_BIT) != 0 &&
+              ((_Py_TYPECACHE_META_NONINLINE_METH_BASE | _Py_TYPECACHE_INST_NOT_IN_KEYS) &
+               _Py_TYPECACHE_META_GETMETHOD_NODICT_BIT) == 0 &&
+              ((_Py_TYPECACHE_META_NONINLINE_METH_BASE | _Py_TYPECACHE_INST_NO_DICT) &
+               _Py_TYPECACHE_META_GETMETHOD_NODICT_BIT) != 0,
+              "L1 meta GetMethod NODICT_BIT must distinguish NO_DICT from NOT_IN_KEYS");
 
 // Only interned exact strings are looked up and stored.
 #define _Py_TYPECACHE_CACHEABLE_NAME(name) \

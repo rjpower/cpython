@@ -45,14 +45,73 @@ typedef struct {
 } IntrinsicStaticEntry;
 
 typedef struct {
-    PyObject   *builtins_key;      /* interp->builtins key for cached words */
     PyCFunction meth;              /* resolved C function (BUILTIN_FAST / DESCR_FAST) */
     uint64_t    word;              /* resolved descriptor / PyCFunction word */
-} IntrinsicInterpCache;
+} IntrinsicInterpEntry;
+
+struct _PyJitIntrinsicCache {
+    IntrinsicInterpEntry entries[_PyJIT_INTRIN_COUNT];
+};
 
 static _PyOnceFlag g_intrin_once = {0};
+static PyMutex g_intrin_cache_lock = {0};
 static IntrinsicStaticEntry g_intrin_static[_PyJIT_INTRIN_COUNT];
-static IntrinsicInterpCache g_intrin_interp[_PyJIT_INTRIN_COUNT];
+
+void
+_PyJitIntrinsic_FiniInterpreter(PyInterpreterState *interp)
+{
+    if (interp == NULL) {
+        return;
+    }
+    PyMutex_Lock(&g_intrin_cache_lock);
+    struct _PyJitIntrinsicCache *cache = interp->ceval.jit_intrinsics;
+    interp->ceval.jit_intrinsics = NULL;
+    PyMutex_Unlock(&g_intrin_cache_lock);
+    PyMem_RawFree(cache);
+}
+
+static int
+cache_lookup(PyInterpreterState *interp, int idx,
+             PyCFunction *out_meth, uint64_t *out_word)
+{
+    if (interp == NULL) {
+        return 0;
+    }
+    int found = 0;
+    PyMutex_Lock(&g_intrin_cache_lock);
+    struct _PyJitIntrinsicCache *cache = interp->ceval.jit_intrinsics;
+    if (cache != NULL) {
+        const IntrinsicInterpEntry *ic = &cache->entries[idx];
+        if (ic->word != 0 && (out_meth == NULL || ic->meth != NULL)) {
+            if (out_meth != NULL) {
+                *out_meth = ic->meth;
+            }
+            *out_word = ic->word;
+            found = 1;
+        }
+    }
+    PyMutex_Unlock(&g_intrin_cache_lock);
+    return found;
+}
+
+static void
+cache_store(PyInterpreterState *interp, int idx, PyCFunction meth, uint64_t word)
+{
+    if (interp == NULL || word == 0) {
+        return;
+    }
+    PyMutex_Lock(&g_intrin_cache_lock);
+    struct _PyJitIntrinsicCache *cache = interp->ceval.jit_intrinsics;
+    if (cache == NULL) {
+        cache = PyMem_RawCalloc(1, sizeof(*cache));
+        interp->ceval.jit_intrinsics = cache;
+    }
+    if (cache != NULL) {
+        cache->entries[idx].meth = meth;
+        cache->entries[idx].word = word;
+    }
+    PyMutex_Unlock(&g_intrin_cache_lock);
+}
 
 static const PyMethodDef *
 find_static_type_method_def(PyTypeObject *tp, const char *name)
@@ -104,10 +163,7 @@ resolve_descr_fast_word(PyInterpreterState *interp, int idx,
     if (se->ml == NULL || se->meth == NULL) {
         return 0;
     }
-    PyObject *builtins = (interp != NULL) ? interp->builtins : NULL;
-    IntrinsicInterpCache *ic = &g_intrin_interp[idx];
-    if (builtins != NULL && ic->builtins_key == builtins && ic->word != 0) {
-        *out_word = ic->word;
+    if (cache_lookup(interp, idx, NULL, out_word)) {
         return 1;
     }
     PyObject *tp_dict = _PyType_GetDict(d->owner_type);
@@ -135,11 +191,7 @@ resolve_descr_fast_word(PyInterpreterState *interp, int idx,
     if (word == 0) {
         return 0;
     }
-    if (builtins != NULL) {
-        ic->builtins_key = builtins;
-        ic->meth = se->meth;
-        ic->word = word;
-    }
+    cache_store(interp, idx, se->meth, word);
     *out_word = word;
     return 1;
 }
@@ -149,14 +201,14 @@ resolve_builtin_fast(PyInterpreterState *interp, int idx,
                      PyCFunction *out_meth, uint64_t *out_word)
 {
     const _PyJitIntrinsicDesc *d = &_PyJit_Intrinsics[idx];
-    PyObject *builtins = (interp != NULL) ? interp->builtins : NULL;
+    /* Resolve against the immutable builtins snapshot created at interpreter
+     * startup (Python/pylifecycle.c) rather than mutable interp->builtins, so
+     * monkey-patching builtins.<name> can never poison intrinsic matching. */
+    PyObject *builtins = (interp != NULL) ? interp->builtins_copy : NULL;
     if (builtins == NULL || !PyDict_CheckExact(builtins)) {
         return 0;
     }
-    IntrinsicInterpCache *ic = &g_intrin_interp[idx];
-    if (ic->builtins_key == builtins && ic->meth != NULL && ic->word != 0) {
-        *out_meth = ic->meth;
-        *out_word = ic->word;
+    if (cache_lookup(interp, idx, out_meth, out_word)) {
         return 1;
     }
     PyValue v = PyValue_NULL;
@@ -174,7 +226,8 @@ resolve_builtin_fast(PyInterpreterState *interp, int idx,
         PyObject *fn = PyValue_AsKnownObjectBorrow(vb);
         if (PyCFunction_Check(fn)) {
             const PyMethodDef *ml = _PyCFunctionObject_CAST(fn)->m_ml;
-            if (ml != NULL && ml->ml_meth != NULL) {
+            if (ml != NULL && ml->ml_meth != NULL &&
+                ml->ml_name != NULL && strcmp(ml->ml_name, d->name) == 0) {
                 meth = ml->ml_meth;
                 word = _PyValue_Word(vb);
             }
@@ -184,9 +237,7 @@ resolve_builtin_fast(PyInterpreterState *interp, int idx,
     if (meth == NULL || word == 0) {
         return 0;
     }
-    ic->builtins_key = builtins;
-    ic->meth = meth;
-    ic->word = word;
+    cache_store(interp, idx, meth, word);
     *out_meth = meth;
     *out_word = word;
     return 1;
@@ -235,6 +286,11 @@ _PyJitIntrinsic_Match(PyInterpreterState *interp,
                 continue;
             }
             if (arg_n < d->min_args || arg_n > d->max_args) {
+                continue;
+            }
+            if ((d->id == _PyJIT_INTRIN_MATH_FLOOR ||
+                 d->id == _PyJIT_INTRIN_MATH_CEIL) &&
+                (interp == NULL || !interp->ceval.jit_config.cpu_has_sse41)) {
                 continue;
             }
             if (g_intrin_static[i].binding == b) {

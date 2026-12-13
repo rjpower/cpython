@@ -10,10 +10,8 @@
 #include "pycore_ir.h"
 #include "pycore_jit.h"
 #include "jit_ir.h"
-#include "jit_log.h"
 #include "jit_method.h"
 #include "jit_method_target.h"
-#include "jit_osr.h"
 #include "jit_target.h"
 #include "jit_zone.h"
 

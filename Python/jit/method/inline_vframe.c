@@ -2007,130 +2007,18 @@ inl_emit_set_contains_epilogue(MJInlineCtx *ic, int32_t bid,
     return ic->m->failed ? -1 : 0;
 }
 
-#if defined(_Py_COMPACT_ASCII_OBJECT) && !defined(WORDS_BIGENDIAN)
+#if SIZEOF_VOID_P > 4 && defined(_Py_COMPACT_ASCII_OBJECT) && !defined(WORDS_BIGENDIAN)
 /* Emit O(1) 1-char ASCII bitmap check matching Objects/setobject.c
- * set_contains_ascii_lookup (MASK128 in smalltable[0..1], MASK64 in finger).
- * Branches to yes_bid/no_bid directly with 0 collisions and 0 materialization. */
+ * (MASK128 in smalltable[0..1], MASK64 in finger) via shared Method-JIT emitter. */
 static int
 inl_emit_set_ascii_fastpath(MJInlineCtx *ic, MJBlockEmit *be,
                             _PyJitRef so, _PyJitRef x_obj,
                             int32_t yes_bid, int32_t no_bid,
                             int32_t probe0_bid)
 {
-    static_assert(sizeof(PyASCIIObject) == 32,
-                  "Mode-1 set ASCII fast path assumes 32B PyASCIIObject");
-    MJMethod *m = ic->m;
-    const uint16_t ready_bit = (uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT);
-    const uint16_t mask128 = (uint16_t)(3u << _Py_SET_ASCII_STATE_SHIFT);
-
-    _PyJitRef sflags = _PyMethodJit_BeLoadU16At(
-        be, so, (int64_t)offsetof(PyObject, ob_flags));
-    _PyJitRef state = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, sflags,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_Py_SET_ASCII_STATE_MASK));
-    _PyJitRef rbit = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, state,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)ready_bit));
-    _PyJitRef is_ready = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, rbit,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
-    if (_PyMethodJit_BeEmitGuard(be, is_ready, probe0_bid) < 0) {
-        return -1;
-    }
-
-    /* Any non-1-char or non-compact-ASCII str cannot match a MASK64/MASK128 set. */
-    _PyJitRef xlen = _PyMethodJit_BeLoadAtOff(
-        be, x_obj, (int64_t)offsetof(PyASCIIObject, length), _PyJIT_REP_I64);
-    _PyJitRef len1 = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, xlen,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    if (_PyMethodJit_BeEmitGuard(be, len1, no_bid) < 0) {
-        return -1;
-    }
-    if (be_guard_compact_ascii(be, x_obj, no_bid) < 0) {
-        return -1;
-    }
-
-    int32_t m128_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    int32_t m64_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    if (m128_bid < 0 || m64_bid < 0 || *ic->next_tpl_slot + 2u > MJ_EBB_MAX_TPL) {
-        m->failed = 1;
-        return -1;
-    }
-    uint16_t so_slot = (*ic->next_tpl_slot)++;
-    uint16_t ch_slot = (*ic->next_tpl_slot)++;
-    if ((uint32_t)*ic->next_tpl_slot > m->max_tpl_slots) {
-        m->max_tpl_slots = (uint32_t)*ic->next_tpl_slot;
-    }
-    _PyJitRef ch = _PyMethodJit_BeLoadU8At(be, x_obj, (int64_t)sizeof(PyASCIIObject));
-    _PyMethodJit_BeStoreTpl(be, so_slot, so);
-    _PyMethodJit_BeStoreTpl(be, ch_slot, ch);
-    _PyJitRef is_m128 = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, state,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)mask128));
-    inl_block(be)->term = MJ_TERM_BRANCH;
-    inl_block(be)->u.branch.cond = is_m128;
-    inl_block(be)->succ[0] = m128_bid;
-    inl_block(be)->succ[1] = m64_bid;
-
-    /* MASK128: word = *(uint64_t *)((char *)&so->smalltable[0] + ((ch >> 6) << 3)) */
-    MJBlockEmit b128;
-    _PyMethodJit_BeInit(&b128, m, m128_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef s128 = _PyMethodJit_BeLoadTpl(&b128, so_slot, _PyJIT_REP_PTR);
-    _PyJitRef c128 = _PyMethodJit_BeLoadTpl(&b128, ch_slot, _PyJIT_REP_I64);
-    _PyJitRef widx = _PyMethodJit_BeEmitBinop(
-        &b128, _PyJIT_OP_arith_Shr, _PyJIT_REP_I64, c128,
-        _PyMethodJit_BeConst(&b128, _PyJIT_REP_I64, 6));
-    _PyJitRef woff = _PyMethodJit_BeEmitBinop(
-        &b128, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, widx,
-        _PyMethodJit_BeConst(&b128, _PyJIT_REP_I64, 3));
-    _PyJitRef stbl = _PyMethodJit_BeEmitBinop(
-        &b128, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, s128,
-        _PyMethodJit_BeConst(&b128, _PyJIT_REP_I64,
-                             (int64_t)offsetof(PySetObject, smalltable)));
-    _PyJitRef wptr = _PyMethodJit_BeEmitBinop(
-        &b128, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, stbl, woff);
-    _PyJitRef w128 = _PyMethodJit_BeLoadAtOff(&b128, wptr, 0, _PyJIT_REP_I64);
-    _PyJitRef sh128 = _PyMethodJit_BeEmitBinop(
-        &b128, _PyJIT_OP_arith_And, _PyJIT_REP_I64, c128,
-        _PyMethodJit_BeConst(&b128, _PyJIT_REP_I64, 63));
-    _PyJitRef bit128 = _PyMethodJit_BeEmitBinop(
-        &b128, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-        _PyMethodJit_BeEmitBinop(&b128, _PyJIT_OP_arith_Shr, _PyJIT_REP_I64, w128, sh128),
-        _PyMethodJit_BeConst(&b128, _PyJIT_REP_I64, 1));
-    _PyJitRef hit128 = _PyMethodJit_BeEmitBinop(
-        &b128, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, bit128,
-        _PyMethodJit_BeConst(&b128, _PyJIT_REP_I64, 0));
-    inl_block(&b128)->term = MJ_TERM_BRANCH;
-    inl_block(&b128)->u.branch.cond = hit128;
-    inl_block(&b128)->succ[0] = yes_bid;
-    inl_block(&b128)->succ[1] = no_bid;
-
-    /* MASK64: if ch >= 64 -> no_bid; else (so->finger >> ch) & 1 */
-    MJBlockEmit b64;
-    _PyMethodJit_BeInit(&b64, m, m64_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef s64 = _PyMethodJit_BeLoadTpl(&b64, so_slot, _PyJIT_REP_PTR);
-    _PyJitRef c64 = _PyMethodJit_BeLoadTpl(&b64, ch_slot, _PyJIT_REP_I64);
-    _PyJitRef lt64 = _PyMethodJit_BeEmitBinop(
-        &b64, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL, c64,
-        _PyMethodJit_BeConst(&b64, _PyJIT_REP_I64, 64));
-    if (_PyMethodJit_BeEmitGuard(&b64, lt64, no_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef w64 = _PyMethodJit_BeLoadAtOff(
-        &b64, s64, (int64_t)offsetof(PySetObject, finger), _PyJIT_REP_I64);
-    _PyJitRef bit64 = _PyMethodJit_BeEmitBinop(
-        &b64, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-        _PyMethodJit_BeEmitBinop(&b64, _PyJIT_OP_arith_Shr, _PyJIT_REP_I64, w64, c64),
-        _PyMethodJit_BeConst(&b64, _PyJIT_REP_I64, 1));
-    _PyJitRef hit64 = _PyMethodJit_BeEmitBinop(
-        &b64, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, bit64,
-        _PyMethodJit_BeConst(&b64, _PyJIT_REP_I64, 0));
-    inl_block(&b64)->term = MJ_TERM_BRANCH;
-    inl_block(&b64)->u.branch.cond = hit64;
-    inl_block(&b64)->succ[0] = yes_bid;
-    inl_block(&b64)->succ[1] = no_bid;
-    return m->failed ? -1 : 0;
+    return _PyMethodSpecial_EmitSetAsciiBitmapFastpath(
+        ic->m, ic->root_call_w, MJ_FRAME_LIVE, ic->next_tpl_slot,
+        be, so, x_obj, yes_bid, no_bid, probe0_bid);
 }
 #endif
 

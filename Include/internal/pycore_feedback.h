@@ -287,6 +287,8 @@ typedef struct {
 
 // The callable differs from `last`: record its key and make it `last` (Python/specialize.c)
 PyAPI_FUNC(void) _PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, PyValueBorrow fn);
+PyAPI_FUNC(int) _PyRop_ClassifyCallLogged(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
+                                          const _PyIRWord *head);
 
 // The part of the entry that a specialiser rewrites: all but `seen`
 #define _PyFbCall_SPECIALISED_SIZE \

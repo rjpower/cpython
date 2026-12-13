@@ -67,6 +67,29 @@ PyAPI_FUNC(int) _PySet_AddValueTakeRef(PySetObject *so, PyValue key);
 PyObject *
 _PySet_Freeze(PyObject *set);
 
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+/* 2-bit ASCII single-character bitmap cache state in PyObject.ob_flags:
+ *   UNKNOWN: not yet scanned (initial state and after any mutation)
+ *   NONE:    not eligible (empty, >128 items, non-(1-char ASCII) element, or
+ *            no free inline storage available)
+ *   MASK64:  exact frozenset with all elements 1-char ASCII < 64; 64-bit
+ *            bitmap stored in so->finger (unused by frozenset)
+ *   MASK128: set or frozenset with table != smalltable and all elements
+ *            1-char ASCII < 128; 128-bit bitmap stored in so->smalltable[0]
+ */
+#define _Py_SET_ASCII_STATE_UNKNOWN   ((uint16_t)(0u << _Py_SET_ASCII_STATE_SHIFT))
+#define _Py_SET_ASCII_STATE_NONE      ((uint16_t)(1u << _Py_SET_ASCII_STATE_SHIFT))
+#define _Py_SET_ASCII_STATE_MASK64    ((uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT))
+#define _Py_SET_ASCII_STATE_MASK128   ((uint16_t)(3u << _Py_SET_ASCII_STATE_SHIFT))
+#define _Py_SET_ASCII_STATE_READY_BIT ((uint16_t)(2u << _Py_SET_ASCII_STATE_SHIFT))
+
+static_assert((_Py_SET_ASCII_STATE_UNKNOWN & _Py_SET_ASCII_STATE_READY_BIT) == 0 &&
+              (_Py_SET_ASCII_STATE_NONE & _Py_SET_ASCII_STATE_READY_BIT) == 0 &&
+              (_Py_SET_ASCII_STATE_MASK64 & _Py_SET_ASCII_STATE_READY_BIT) != 0 &&
+              (_Py_SET_ASCII_STATE_MASK128 & _Py_SET_ASCII_STATE_READY_BIT) != 0,
+              "_Py_SET_ASCII_STATE_READY_BIT must distinguish MASK64/MASK128");
+#endif
+
 #ifdef __cplusplus
 }
 #endif

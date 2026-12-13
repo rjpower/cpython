@@ -2225,7 +2225,7 @@ class ArmLowerer:
         for i, o in enumerate(conv.outcomes):
             if CSource.out in o.payload:
                 out_type = cases[i].params[o.payload.index(CSource.out)].type
-                out = self.new_temp(c_type(out_type, self.program.layouts), "out")
+                out = self.new_temp(proto_type(out_type, self.program.layouts), "out")
                 break
         if out is not None:
             args.append(f"&{out}")
@@ -2294,7 +2294,7 @@ class ArmLowerer:
             out = f"{ret}.payload"
         else:
             if payload_case is not None:
-                out = self.new_temp(c_type(payload_case.params[0].type, self.program.layouts),
+                out = self.new_temp(proto_type(payload_case.params[0].type, self.program.layouts),
                                     "out")
                 args.append(f"&{out}")
             ret = self.new_temp("int", "ret")

@@ -71,13 +71,6 @@ struct _PyTraceSite;
 
    The JIT runs in the GIL build on Linux x86-64 (_PY_JIT_SUPPORTED). */
 
-/* The jit modes (-X jit, PYTHON_JIT) */
-enum {
-    _PyJIT_OFF,
-    _PyJIT_ON,          // compile a code object after warm-up
-    _PyJIT_ALWAYS,      // compile a code object at its first warm-up event
-};
-
 /* Method JIT compilation tier */
 typedef enum {
     _PyJIT_TIER_BASELINE = 1,   // fast-compile compact Tier-1 baseline unit

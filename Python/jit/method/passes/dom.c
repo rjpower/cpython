@@ -5,7 +5,6 @@
 #include "Python.h"
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
-#include "jit_facts.h"              // _PyTRACE_FACT_*
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "jit_ir.h"

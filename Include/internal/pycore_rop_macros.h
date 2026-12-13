@@ -1576,7 +1576,7 @@ _PyRop_Bind_builtins_len(PyValueBorrow x, PyValue *out)
     const PyTypeObject * exact_tuple2_of;
     bool exact_tuple2_exact;
     bool len1_is_tuple;
-    size_t out1;
+    Py_ssize_t out1;
     int ret2;
     size_t len1_size;
     const PyTupleObject * len1_t;

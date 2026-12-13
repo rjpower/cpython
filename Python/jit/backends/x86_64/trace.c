@@ -22,6 +22,7 @@
 #include "pycore_jit_memory.h"
 #include "pycore_jit_trace.h"
 #include "pycore_jit_unwind.h"      // DWRF_REG_*
+#include "pycore_lock.h"            // _PyOnceFlag
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_value.h"
 #include "jit_facts.h"
@@ -1080,6 +1081,26 @@ _PyTraceTarget_UnlinkExit(_PyCompiledTrace *trace, uint32_t exit)
     if (info->fast_link.start != NULL && info->stub != NULL) {
         (void)_PyJitX64_PatchNop5(info->stub);
     }
+}
+
+static _PyOnceFlag g_sse41_once = {0};
+static int g_has_sse41 = 0;
+
+static int
+init_sse41_support(void *Py_UNUSED(arg))
+{
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_cpu_init();
+    g_has_sse41 = __builtin_cpu_supports("sse4.1") ? 1 : 0;
+#endif
+    return 0;
+}
+
+int
+_PyJitTarget_HasSse41(void)
+{
+    (void)_PyOnceFlag_CallOnce(&g_sse41_once, init_sse41_support, NULL);
+    return g_has_sse41;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

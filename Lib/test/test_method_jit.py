@@ -4739,5 +4739,103 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_builtin_monkeypatch_before_warmup_no_miscompile(self):
+        # P0-1 regression: monkey-patching builtins.getattr / hasattr /
+        # issubclass to another PyCFunction before JIT warmup must NOT poison
+        # the intrinsic matcher (which must resolve against immutable
+        # interp->builtins_copy and verify ml_name).
+        out = run_m8("""
+            import builtins, math, _testinternalcapi as capi
+
+            orig_getattr = builtins.getattr
+            orig_hasattr = builtins.hasattr
+            orig_issubclass = builtins.issubclass
+            capi.set_jit_warmup(16)
+
+            class Obj:
+                x = 42
+
+            def call_copysign(a, b):
+                return math.copysign(a, b)
+
+            def call_patched_getattr(a, b):
+                return getattr(a, b)
+
+            def call_real_getattr(o):
+                return orig_getattr(o, "x")
+
+            def call_real_hasattr(o):
+                return orig_hasattr(o, "x")
+
+            try:
+                builtins.getattr = math.copysign
+                builtins.hasattr = math.atan2
+                builtins.issubclass = math.pow
+                # Warm up while builtins.getattr is hijacked to math.copysign.
+                # Previously this cached math.copysign as the getattr intrinsic!
+                for _ in range(40):
+                    assert call_patched_getattr(3.0, -1.0) == -3.0
+                    assert call_copysign(5.0, -2.0) == -5.0
+            finally:
+                builtins.getattr = orig_getattr
+                builtins.hasattr = orig_hasattr
+                builtins.issubclass = orig_issubclass
+
+            # After restore, math.copysign must still compute copysign (NOT getattr!),
+            # and genuine getattr/hasattr must work and compile normally.
+            obj = Obj()
+            for _ in range(40):
+                assert call_copysign(7.0, -3.0) == -7.0
+                assert call_patched_getattr(obj, "x") == 42
+                assert call_real_getattr(obj) == 42
+                assert call_real_hasattr(obj) is True
+            u = capi.jit_unit(call_real_getattr.__code__)
+            assert u is not None and u["published"]
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_str_affix_9_to_16_bytes_inlined(self):
+        # P1-4: Method JIT str.startswith/endswith routed through
+        # _pyjit_sink_ascii_bytes_eq supports constant ASCII patterns up to 16B.
+        out = run_m8("""
+            import _testinternalcapi as capi
+            capi.set_jit_warmup(16)
+
+            def check_sw(s):
+                return (
+                    s.startswith("abcdefghi"),
+                    s.startswith("0123456789abcdef"),
+                )
+
+            def check_ew(s):
+                return (
+                    s.endswith("abcdefghi"),
+                    s.endswith("0123456789abcdef"),
+                )
+
+            samples = [
+                ("", (False, False), (False, False)),
+                ("short", (False, False), (False, False)),
+                ("abcdefghi", (True, False), (True, False)),
+                ("abcdefghi_tail", (True, False), (False, False)),
+                ("head_abcdefghi", (False, False), (True, False)),
+                ("0123456789abcdef", (False, True), (False, True)),
+                ("0123456789abcdef_x", (False, True), (False, False)),
+                ("x_0123456789abcdef", (False, False), (False, True)),
+                ("0123456789abcdeX", (False, False), (False, False)),
+                ("X123456789abcdef", (False, False), (False, False)),
+                ("café_0123456789abcdef", (False, False), (False, True)),
+            ]
+            for _ in range(40):
+                for s, wsw, wew in samples:
+                    assert check_sw(s) == wsw, f"sw({s!r}) != {wsw}"
+                    assert check_ew(s) == wew, f"ew({s!r}) != {wew}"
+            assert capi.jit_unit(check_sw.__code__)["published"]
+            assert capi.jit_unit(check_ew.__code__)["published"]
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
 if __name__ == "__main__":
     unittest.main()

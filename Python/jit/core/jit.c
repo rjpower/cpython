@@ -17,6 +17,7 @@
 #include "pycore_jit_unwind.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Resume_Warm, _PyRop_Arms
+#include "jit_intrinsics.h"         // _PyJitIntrinsic_FiniInterpreter()
 #include "jit_log.h"
 #include "jit_method.h"
 #include "jit_osr.h"
@@ -35,6 +36,9 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
     interp->ceval.jit_live_hot_bytes = 0;
     interp->ceval.jit_live_cold_bytes = 0;
     interp->ceval.jit_live_tier1_hot_bytes = 0;
+#ifdef _PY_JIT_SUPPORTED
+    interp->ceval.jit_config.cpu_has_sse41 = (uint8_t)_PyJitTarget_HasSse41();
+#endif
     return PyStatus_Ok();
 }
 
@@ -743,6 +747,7 @@ _PyJit_FiniInterpreter(PyInterpreterState *interp)
 {
     free_chain(interp, interp->ceval.jit_dead);
     interp->ceval.jit_dead = NULL;
+    _PyJitIntrinsic_FiniInterpreter(interp);
     _PyMethodJit_FiniInterpreter(interp);
 }
 

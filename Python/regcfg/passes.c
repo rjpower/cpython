@@ -206,16 +206,17 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
                         }
                         continue;
                     }
-                    if (uses == 1 && load->except == op->except) {
-                        for (int k = 0; k < op->nread; k++) {
-                            if (in[k] == v && borrow_field(cfg, op, k) >= 0) {
-                                in[k] = load->oparg;
-                                op->flags |= load->flags & _PyReg_SOURCE_ORIGIN;
-                                load->opcode = _PyReg_DEAD;
-                                load->flags |= _PyReg_LOAD_FOLDED;
-                                load->reader = i;
-                                load->reader_k = k;
-                            }
+                    if (uses != 1 || load->except != op->except) {
+                        continue;
+                    }
+                    for (int k = 0; k < op->nread; k++) {
+                        if (in[k] == v && borrow_field(cfg, op, k) >= 0) {
+                            in[k] = load->oparg;
+                            op->flags |= load->flags & _PyReg_SOURCE_ORIGIN;
+                            load->opcode = _PyReg_DEAD;
+                            load->flags |= _PyReg_LOAD_FOLDED;
+                            load->reader = i;
+                            load->reader_k = k;
                         }
                     }
                 }

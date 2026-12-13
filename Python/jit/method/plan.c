@@ -7,7 +7,6 @@
  * OSR Jump.Warm site numbering, and straight-line EBB grouping. */
 
 #include "Python.h"
-#include "pycore_attr_recipe.h"
 #include "pycore_backoff.h"
 #include "pycore_ceval.h"
 #include "pycore_code.h"

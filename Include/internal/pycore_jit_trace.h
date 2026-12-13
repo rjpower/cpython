@@ -20,19 +20,6 @@ extern "C" {
  * Zero dependency on JIT IR, generated views/ops, or trace compiler internals.
  * Full trace internals live in Python/jit/trace/api/jit_trace.h. */
 
-typedef enum {
-    _PyTRACE_OFF,
-    _PyTRACE_ON,
-    _PyTRACE_ALWAYS,        // every threshold is 1
-    _PyTRACE_EXITS,
-    _PyTRACE_DEOPT,
-} _PyTraceMode;
-
-#define _PyTrace_IsStress(mode) ((mode) >= _PyTRACE_EXITS)
-
-/* Global trace machine-code byte budget default (Python/jit/core/config.c) */
-#define _PyTRACE_CODE_BUDGET         (2 * 1024 * 1024)
-
 /* What the evaluator does after _PyTrace_Hot()'s decision */
 typedef enum {
     _PyTRACE_RESUME,                // go on at the target (unit or evaluator)

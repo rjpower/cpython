@@ -16,7 +16,6 @@
 #include "pycore_interpframe.h"     // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
-#include "jit_log.h"         // _PyJitLog_ChannelOn()
 #include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
 #include "pycore_range.h"           // _PyRangeIterObject
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter

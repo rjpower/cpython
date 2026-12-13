@@ -1,5 +1,4 @@
-/* Private definitions shared between Python/method_special_containers.c and
- * Python/method_special_calls.c. */
+/* Private definitions shared across Python/jit/method/special_*.c. */
 
 #ifndef Py_METHOD_SPECIAL_INTERNAL_H
 #define Py_METHOD_SPECIAL_INTERNAL_H
@@ -144,6 +143,11 @@ static inline _PyJitRef
 be_load_dict_wide_index(MJBlockEmit *be, _PyJitRef keys, _PyJitRef log2,
                         _PyJitRef slot, int64_t idx_disp, _PyJitRef *out_shift)
 {
+#ifdef WORDS_BIGENDIAN
+#  error "be_load_dict_wide_index assumes little-endian 32-bit loads for 16-bit indices"
+#endif
+    static_assert(sizeof(int16_t) == 2 && sizeof(int32_t) == 4,
+                  "be_load_dict_wide_index assumes 16-bit/32-bit dict indices");
     _PyJitRef is_u32 = be_arith_i64(
         be, _PyJIT_OP_arith_Shr, log2,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 4));
@@ -279,6 +283,135 @@ extern int _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
                                                     int nargs, int ncases,
                                                     const int32_t *succ,
                                                     const int16_t *pslot);
+
+/* ---- Cross-TU declarations: special_alloc.c ---------------------------- */
+
+extern int _PyMethodSpecial_TryInlineAllocTuple(const MJInlineSite *site,
+                                                MJBlockEmit *be,
+                                                const _PyJitRef *args,
+                                                int32_t ok_bid,
+                                                int16_t ok_pslot,
+                                                int32_t err_bid);
+extern int _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site,
+                                               uint16_t *next_slot,
+                                               MJBlockEmit *be,
+                                               const _PyJitRef *args,
+                                               int32_t ok_bid,
+                                               int16_t ok_pslot,
+                                               int32_t err_bid);
+extern int _PyMethodSpecial_TryInlineBuildMapEmpty(const MJInlineSite *site,
+                                                   MJBlockEmit *be,
+                                                   const _PyJitRef *args,
+                                                   int32_t ok_bid,
+                                                   int16_t ok_pslot,
+                                                   int32_t err_bid);
+extern int _PyMethodSpecial_TryInlineConcatText(const MJInlineSite *site,
+                                                uint16_t *next_slot,
+                                                MJBlockEmit *be,
+                                                const _PyJitRef *args,
+                                                int32_t ok_bid,
+                                                int16_t ok_pslot,
+                                                int32_t err_bid);
+
+/* ---- L1 type-cache probe & attribute/method PIC (special_attr.c) ------- */
+
+typedef struct {
+    int obj_slot;             /* Frame/tpl slot for reloading tp on way 1..WAYS-1 */
+    int tp_reload_kind;       /* 0 = AsObject(slot)->ob_type, 1 = AsObject(slot), 2 = tpl PTR */
+    int64_t slot_guard_off;   /* If > 0: guard *(tp + slot_guard_off) == slot_guard_fn */
+    uintptr_t slot_guard_fn;  /* Expected tp_value.{getattro,setattro} pointer */
+    int32_t non_generic_bid;  /* Miss target for slot_guard_off check */
+    int32_t fallback_bid;     /* Miss target for L1 lookup / version==0 / l1==NULL */
+    int want_meta;            /* Populate out->meta_slot with u8 set->meta[w] */
+    int want_val;             /* Populate out->val_slot with WORD set->value_bits[w] */
+    int want_val_ptr;         /* Populate out->val_ptr_slot with PTR &set->value_bits[w] */
+} MJL1ProbeSpec;
+
+typedef struct {
+    int32_t hit_bid;
+    int16_t meta_slot;
+    int16_t val_slot;
+    int16_t val_ptr_slot;
+} MJL1ProbeResult;
+
+static inline _PyJitRef
+be_emit_obj_inline_values_ptr(MJBlockEmit *be, _PyJitRef obj, int known_bsize16)
+{
+    if (known_bsize16) {
+        return _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)sizeof(PyObject)));
+    }
+    _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
+        be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    _PyJitRef bsize = _PyMethodJit_BeLoadAtOff(
+        be, tp, (int64_t)offsetof(PyTypeObject, tp_basicsize), _PyJIT_REP_I64);
+    return _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj, bsize);
+}
+
+extern int _PyMethodSpecial_EmitTypeCacheL1Probe(MJMethod *m, uint32_t py_word,
+                                                 MJFramePhase phase,
+                                                 const MJInlineSite *site,
+                                                 uint16_t *next_slot,
+                                                 MJBlockEmit *be, _PyJitRef tp,
+                                                 PyObject *name,
+                                                 const MJL1ProbeSpec *spec,
+                                                 MJL1ProbeResult *out);
+extern int _PyMethodSpecial_MetatypeNameHasNoDataDescr(PyTypeObject *mtp,
+                                                       PyObject *name);
+extern int32_t _PyMethodSpecial_EmitTypeGetattrL1Block(const MJInlineSite *site,
+                                                       MJFramePhase phase,
+                                                       uint16_t *next_slot,
+                                                       int obj_slot,
+                                                       PyObject *name,
+                                                       uint32_t custom_metaver,
+                                                       int32_t ok_bid,
+                                                       int16_t ok_pslot,
+                                                       int32_t fallback_bid,
+                                                       int use_pic);
+extern int _PyMethodSpecial_EmitGetattrL1HitBlocks(const MJInlineSite *site,
+                                                   MJFramePhase phase,
+                                                   uint16_t *next_slot,
+                                                   const MJL1ProbeResult *probe,
+                                                   int obj_slot,
+                                                   int32_t ok_bid,
+                                                   int16_t ok_pslot,
+                                                   int32_t absent_bid,
+                                                   int32_t fallback_bid);
+extern int _PyMethodSpecial_TryInlineGetattrL1(const MJInlineSite *site,
+                                               uint16_t *next_slot,
+                                               MJBlockEmit *be,
+                                               const _PyJitRef *args,
+                                               const _PyFbHeader *fh,
+                                               int32_t ok_bid, int16_t ok_pslot,
+                                               int32_t err_bid, int16_t err_pslot,
+                                               int16_t err_sslot);
+extern int _PyMethodSpecial_TryInlineGetmethodL1(const MJInlineSite *site,
+                                                 uint16_t *next_slot,
+                                                 MJBlockEmit *be,
+                                                 const _PyJitRef *args,
+                                                 const _PyFbHeader *fh,
+                                                 int32_t ok_bid, int16_t ok_pslot,
+                                                 int16_t ok_sslot, int32_t err_bid,
+                                                 int16_t err_pslot,
+                                                 int16_t err_sslot);
+extern int _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site,
+                                               uint16_t *next_slot,
+                                               MJBlockEmit *be,
+                                               const _PyJitRef *args,
+                                               const _PyFbHeader *fh,
+                                               int32_t ok_bid, int16_t ok_pslot,
+                                               int16_t ok_sslot, int32_t err_bid,
+                                               int16_t err_pslot,
+                                               int16_t err_sslot);
+
+/* ---- Builtin & method intrinsics (special_intrinsics.c) ---------------- */
+
+extern int _PyMethodSpecial_TryDispatchBuiltinIntrinsic(
+    const MJInlineSite *site, uint16_t *next_slot, MJBlockEmit *be,
+    uint16_t call_op, const _PyJitRef *args, int nargs, int ncases,
+    const _PyFbHeader *fh, const int32_t *succ, const int16_t *pslot);
 
 #endif  /* _PY_JIT_SUPPORTED */
 #endif  /* !Py_METHOD_SPECIAL_INTERNAL_H */

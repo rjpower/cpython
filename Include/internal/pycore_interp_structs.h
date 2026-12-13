@@ -159,6 +159,9 @@ struct _ceval_state {
     /* Method-JIT watched globals/builtins dict invalidation registry
        (Python/method_jit.c), lazily allocated on first baked global */
     struct _PyMJGlobalWatchState *mj_globals;
+    /* Per-interpreter JIT intrinsic descriptor/builtin cache
+       (Python/jit/ir/intrinsics.c), lazily allocated and freed on fini */
+    struct _PyJitIntrinsicCache *jit_intrinsics;
 };
 
 

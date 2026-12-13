@@ -540,7 +540,10 @@ PYTHON_OBJS=	\
 		Python/jit/method/jit.o \
 		Python/jit/method/plan.o \
 		Python/jit/method/ebb.o \
+		Python/jit/method/special_alloc.o \
+		Python/jit/method/special_attr.o \
 		Python/jit/method/special_containers.o \
+		Python/jit/method/special_intrinsics.o \
 		Python/jit/method/special_calls.o \
 		Python/jit/method/tpl_analyze.o \
 		Python/jit/method/expand.o \
@@ -3627,7 +3630,16 @@ Python/jit/method/plan.o: $(srcdir)/Python/jit/method/plan.c $(JIT_METHOD_BASE_D
 Python/jit/method/ebb.o: $(srcdir)/Python/jit/method/ebb.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/special_alloc.o: $(srcdir)/Python/jit/method/special_alloc.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/special_attr.o: $(srcdir)/Python/jit/method/special_attr.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/special_containers.o: $(srcdir)/Python/jit/method/special_containers.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/special_intrinsics.o: $(srcdir)/Python/jit/method/special_intrinsics.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/special_calls.o: $(srcdir)/Python/jit/method/special_calls.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h

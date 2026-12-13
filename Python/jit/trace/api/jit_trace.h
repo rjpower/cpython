@@ -13,7 +13,6 @@ extern "C" {
 #include "pycore_ir.h"                   // _PyCodeExec, _PyIRWord
 #include "pycore_jit_memory.h"           // _PY_JIT_SUPPORTED, _PyJitCode
 #include "pycore_jit_trace.h"            // runtime facade (_PyTraceMode, _PyTraceAction, ...)
-#include "pycore_jit_unwind.h"           // _PyJitUnwindEntry
 #include "pycore_structs.h"              // _PyInstr
 #include "jit_ir.h"                      // _PyJitIR
 #include "jit_osr.h"                     // _PyTraceSlot, _PyTraceSite, _PyJitPatchSaved

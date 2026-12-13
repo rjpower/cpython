@@ -7,9 +7,13 @@
 #ifndef Py_TRACE_TEMPLATE_H
 #define Py_TRACE_TEMPLATE_H
 
+#include "pycore_attr_recipe.h"     // _PyAttr_SHAPES_BUILT, _PyAttr_GIL_BUILT
 #include "pycore_call.h"            // _Py_METH_CALL_FLAGS, _Py_CALL_*, constants of the templates
+#include "pycore_dict.h"            // PyDictValues, PyDictKeysObject, DICT_KEYS_*
+#include "pycore_feedback.h"        // _PyRop_ClassifyCallLogged
 #include "pycore_frame.h"           // _PyGen_CLAIM_BOUND, a constant of the templates
-#include "pycore_rop_rows.h"        // _PY_ROP_PARK, a constant of the templates
+#include "pycore_interpframe.h"     // FRAME_SPECIALS_SIZE
+#include "pycore_rop_metadata.h"    // _PY_ROP_PARK, ROP_FIRST_HANDLER, ROP_NUM_ARMS
 #include "generated_jit_templates.h"
 
 static inline const _PyTraceTpl *

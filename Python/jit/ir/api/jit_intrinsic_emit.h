@@ -19,6 +19,7 @@ extern "C" {
 #include "pycore_collections.h"
 #include "pycore_dict.h"
 #include "pycore_list.h"
+#include "pycore_setobject.h"
 #include "pycore_unicodeobject.h"
 #include "pycore_value.h"
 #include "jit_ir.h"
@@ -377,7 +378,6 @@ enum {
     _PyJIT_DICT_KEY_CONST_INT = 2,
     _PyJIT_DICT_KEY_DYN_INT   = 3,
     _PyJIT_DICT_KEY_CONST_PTR = 4,
-    _PyJIT_DICT_KEY_DYN_PTR   = 5,
 };
 
 static inline int
@@ -477,26 +477,7 @@ _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
         key_cmp = key_val;
     }
     else {
-        _PyJitRef is_obj = _pyjit_sink_unary(
-            s, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, key_val);
-        if (s->emit_guard(s->ctx, is_obj) < 0) {
-            return -1;
-        }
-        _PyJitRef ko = _pyjit_sink_unary(
-            s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, key_val);
-        _PyJitRef ktp = _pyjit_sink_load_field(
-            s, ko, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-        _PyJitRef hfn = _pyjit_sink_load64(
-            s, ktp, (int64_t)offsetof(PyTypeObject, tp_hash), _PyJIT_REP_PTR);
-        if (_pyjit_sink_guard_eq(
-                s, hfn,
-                s->emit_const(s->ctx, _PyJIT_REP_PTR,
-                              (int64_t)(uintptr_t)PyObject_GenericHash)) < 0) {
-            return -1;
-        }
-        hash = _pyjit_sink_shr_v(s, _PyJIT_REP_PTR, ko,
-                                 s->emit_const(s->ctx, _PyJIT_REP_I64, 4));
-        key_cmp = key_val;
+        Py_UNREACHABLE();
     }
 
     _PyJitRef dk_kind = _pyjit_sink_load_u8(
@@ -584,7 +565,12 @@ _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
     /* Branchless select: empty_mask = 0 - is_empty (-1 on empty, 0 on hit);
      * selected = me_val ^ ((me_val ^ default_val) & empty_mask).
      * Keep all operands in _PyJIT_REP_WORD so commutative canonicalization
-     * preserves _PyJitIR_DeclaredRep() == _PyJIT_REP_WORD. */
+     * preserves _PyJitIR_DeclaredRep() == _PyJIT_REP_WORD.
+     * Ownership invariant: Trace JIT's trace_sink_emit_op tags arith_Xor as
+     * _PyJIT_OWN_BORROWED with me_val's keeper (ep); this is sound ONLY
+     * because s->emit_dup() runs immediately below with no intervening
+     * side effects or snapshots, and trace/passes/rc.c:borrow_holds() stops
+     * propagation at arith_Xor. */
     _PyJitRef empty_mask = _pyjit_sink_binop(
         s, _PyJIT_OP_arith_Sub, _PyJIT_REP_WORD,
         s->emit_const(s->ctx, _PyJIT_REP_WORD, 0), is_empty);
@@ -614,6 +600,10 @@ static inline _PyJitRef
 _pyjit_sink_ascii_bytes_eq(const _PyJitEmitSink *s, _PyJitRef base,
                            int64_t disp, const uint8_t *data, Py_ssize_t len)
 {
+    if (len == 1) {
+        return _pyjit_sink_eq(s, _pyjit_sink_load_u8(s, base, disp),
+                              s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)data[0]));
+    }
     if (len == 2) {
         uint16_t w;
         memcpy(&w, data, 2);
@@ -748,6 +738,72 @@ _PyJitIntrinsic_EmitStrAffix(const _PyJitEmitSink *s, int is_suffix,
         s->emit_const(s->ctx, _PyJIT_REP_BOOL, 0));
     return 0;
 }
+
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+/* Shared 1-char ASCII set bitmap bit probes (Objects/setobject.c):
+ *   MASK128: 128-bit bitmap in so->smalltable[0..1] (2 uint64_t words)
+ *   MASK64:  64-bit bitmap in so->finger (caller guards ch < 64)
+ *   const128: branchless 128-bit probe against constant (m0, m1) */
+static inline _PyJitRef
+_pyjit_sink_test_bit_in_mask(const _PyJitEmitSink *s, _PyJitRef bit_idx,
+                             _PyJitRef mask_word)
+{
+    _PyJitRef shifted = _pyjit_sink_shr_v(s, _PyJIT_REP_I64, mask_word, bit_idx);
+    _PyJitRef lsb = _pyjit_sink_and(
+        s, _PyJIT_REP_I64, shifted, s->emit_const(s->ctx, _PyJIT_REP_I64, 1));
+    return _pyjit_sink_ne(s, lsb, s->emit_const(s->ctx, _PyJIT_REP_I64, 0));
+}
+
+static inline _PyJitRef
+_pyjit_sink_set_ascii_mask128_bit(const _PyJitEmitSink *s, _PyJitRef so,
+                                  _PyJitRef ch)
+{
+    _PyJitRef widx = _pyjit_sink_shr_v(
+        s, _PyJIT_REP_I64, ch, s->emit_const(s->ctx, _PyJIT_REP_I64, 6));
+    _PyJitRef woff = _pyjit_sink_shl(s, widx, 3);
+    _PyJitRef wptr = _pyjit_sink_addr_at(s, so, woff);
+    _PyJitRef word = _pyjit_sink_load64(
+        s, wptr, (int64_t)offsetof(PySetObject, smalltable), _PyJIT_REP_I64);
+    _PyJitRef bit = _pyjit_sink_and(
+        s, _PyJIT_REP_I64, ch, s->emit_const(s->ctx, _PyJIT_REP_I64, 63));
+    return _pyjit_sink_test_bit_in_mask(s, bit, word);
+}
+
+static inline _PyJitRef
+_pyjit_sink_set_ascii_mask64_bit(const _PyJitEmitSink *s, _PyJitRef so,
+                                 _PyJitRef ch)
+{
+    _PyJitRef finger = _pyjit_sink_load64(
+        s, so, (int64_t)offsetof(PySetObject, finger), _PyJIT_REP_I64);
+    return _pyjit_sink_test_bit_in_mask(s, ch, finger);
+}
+
+static inline _PyJitRef
+_pyjit_sink_set_ascii_const128_bit(const _PyJitEmitSink *s, uint64_t m0,
+                                   uint64_t m1, _PyJitRef ch)
+{
+    _PyJitRef hi = _pyjit_sink_shr_v(
+        s, _PyJIT_REP_I64, ch, s->emit_const(s->ctx, _PyJIT_REP_I64, 6));
+    _PyJitRef w0 = s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)m0);
+    _PyJitRef bword;
+    if (m1 == 0) {
+        _PyJitRef sel = _pyjit_sink_sub(
+            s, hi, s->emit_const(s->ctx, _PyJIT_REP_I64, 1));
+        bword = _pyjit_sink_and(s, _PyJIT_REP_I64, w0, sel);
+    }
+    else {
+        _PyJitRef sel = _pyjit_sink_sub(
+            s, s->emit_const(s->ctx, _PyJIT_REP_I64, 0), hi);
+        _PyJitRef diff = s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)(m0 ^ m1));
+        _PyJitRef masked_diff = _pyjit_sink_and(s, _PyJIT_REP_I64, diff, sel);
+        bword = _pyjit_sink_binop(s, _PyJIT_OP_arith_Xor, _PyJIT_REP_I64,
+                                  w0, masked_diff);
+    }
+    _PyJitRef bit = _pyjit_sink_and(
+        s, _PyJIT_REP_I64, ch, s->emit_const(s->ctx, _PyJIT_REP_I64, 63));
+    return _pyjit_sink_test_bit_in_mask(s, bit, bword);
+}
+#endif  /* SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED) */
 #endif  /* _Py_COMPACT_ASCII_OBJECT */
 
 #ifdef __cplusplus

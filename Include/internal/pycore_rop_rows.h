@@ -154,10 +154,6 @@ typedef struct {
     Py_ssize_t count;
 } _PyRopItems;
 
-/* The displaced values that the rest of a publish holds until every home
- * of the park is written (_PyRop_PublishItemsRest()) */
-#define _PY_ROP_PARK 16
-
 PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValueBorrow source, int before,
                                              int after, Py_ssize_t count);
 PyAPI_FUNC(PyObject *) _PyRop_CopyList(PyValueBorrow source, Py_ssize_t n);
@@ -967,14 +963,14 @@ _PyRop_None(void)
 }
 
 /* val.NullBorrow */
-static Py_ALWAYS_INLINE PyValueBorrow
+static inline Py_ALWAYS_INLINE PyValueBorrow
 _PyRop_NullBorrow(void)
 {
     return PyValue_Borrow(PyValue_NULL);
 }
 
 /* val.MaybeBorrow */
-static Py_ALWAYS_INLINE PyValueBorrow
+static inline Py_ALWAYS_INLINE PyValueBorrow
 _PyRop_MaybeBorrow(PyValueBorrow v)
 {
     return v;
@@ -1258,8 +1254,6 @@ PyAPI_FUNC(int) _PyRop_ClassifyGetItem(_PyFbBinary *fb, PyValueBorrow v, PyValue
 PyAPI_FUNC(int) _PyRop_ClassifySetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k);
 PyAPI_FUNC(int) _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                                     const _PyIRWord *head);
-PyAPI_FUNC(int) _PyRop_ClassifyCallLogged(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
-                                          const _PyIRWord *head);
 PyAPI_FUNC(int) _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                                       const _PyIRWord *head);
 PyAPI_FUNC(int) _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,

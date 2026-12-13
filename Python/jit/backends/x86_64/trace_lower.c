@@ -953,17 +953,26 @@ trace_ensure_close_stubs(void)
         off_trace_unicode = a.len;
         {
             int u_miss = _PyJitAsm_Label(&a);
+            x64_cfi(&a, _PyJIT_CFI_REMEMBER, 0, 0);
             x64_push(&a, RAX);
+            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
             x64_push(&a, RDX);
+            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 24);
             _PyJitX64_EmitUnicodeFreelistClose(&a, R10, R11, u_miss);
             x64_pop(&a, RDX);
+            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
             x64_pop(&a, RAX);
+            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
             x64_xor_rr32(&a, R11, R11);
             x64_ret(&a);
             _PyJitAsm_Bind(&a, u_miss);
+            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 24);
             x64_pop(&a, RDX);
+            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
             x64_pop(&a, RAX);
+            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
             x64_jmp(&a, generic_lbl);
+            x64_cfi(&a, _PyJIT_CFI_RESTORE, 0, 0);
         }
 
         /* 4. Pinned-R12 leaf freelist stubs for inline typed close sites. */
@@ -2451,10 +2460,37 @@ double_to_scaled51(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, int64_t ncase,
     }
     int src = use_xmm(c, a, XMM_SCRATCH_A);
     if (round_imm >= 0) {
-        x64_roundsd_rri(&c->a, XMM_SCRATCH_A, src, (uint8_t)round_imm);
-        src = XMM_SCRATCH_A;
+        if (_PyJitTarget_HasSse41()) {
+            x64_roundsd_rri(&c->a, XMM_SCRATCH_A, src, (uint8_t)round_imm);
+            src = XMM_SCRATCH_A;
+        }
+        else {
+            /* Baseline SSE2 fallback when SSE4.1 roundsd is unavailable:
+             * truncate first, validate int51 (rejecting NaN/Inf/out-of-range
+             * so cvtsi2sd is exact), then adjust by -1 (floor) or +1 (ceil)
+             * when a fractional part was truncated away. */
+            x64_cvttsd2si_rr(&c->a, R10, src);
+            x64_mov_rr(&c->a, R11, R10);
+            x64_shl_imm(&c->a, R11, Py_INT_SHIFT);
+            x64_sar_imm(&c->a, R11, Py_INT_SHIFT);
+            x64_cmp_rr(&c->a, R11, R10);
+            x64_jcc(&c->a, CC_NE, exit);
+            x64_cvtsi2sd_rr(&c->a, XMM_SCRATCH_B, R10);
+            x64_ucomisd_rr(&c->a, src, XMM_SCRATCH_B);
+            if (round_imm == X64_ROUNDSD_FLOOR) {
+                x64_setcc(&c->a, CC_B, R11);
+                x64_alu_rr(&c->a, X64_ALU_SUB, R10, R11);
+            }
+            else {
+                assert(round_imm == X64_ROUNDSD_CEIL);
+                x64_setcc(&c->a, CC_A, R11);
+                x64_alu_rr(&c->a, X64_ALU_ADD, R10, R11);
+            }
+            goto check_int51;
+        }
     }
     x64_cvttsd2si_rr(&c->a, R10, src);
+check_int51:
     x64_mov_rr(&c->a, R11, R10);
     x64_shl_imm(&c->a, R11, Py_INT_SHIFT);
     x64_sar_imm(&c->a, R11, Py_INT_SHIFT);

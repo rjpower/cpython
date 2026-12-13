@@ -2140,6 +2140,81 @@ def merge_list_global(flag, x, y):
             f"expected tuple PEA with block cloning on post_retire_join:\n{err}",
         )
 
+    def test_escaping_small_tuples_freelist_and_gc_untrack(self):
+        out, err = run_dump(
+            """
+            import gc, sys, weakref
+
+            class Node:
+                pass
+
+            def build_all(a, b, c, d):
+                t1 = (a,)
+                t2 = ("const_key", a)
+                t3 = (a, b, c)
+                t4 = (a, b, c, d)
+                return t1, t2, t3, t4
+
+            # Exercise empty freelist (mi_heap pop) + warm freelist + GC/atomic mix
+            kept = []
+            for i in range(3000):
+                t1, t2, t3, t4 = build_all(i, f"s{i & 7}", None, float(i))
+                assert not gc.is_tracked(t1), f"t1 tracked at {i}"
+                assert not gc.is_tracked(t2), f"t2 tracked at {i}"
+                assert not gc.is_tracked(t3), f"t3 tracked at {i}"
+                assert not gc.is_tracked(t4), f"t4 tracked at {i}"
+                assert t1 == (i,) and t2 == ("const_key", i)
+                assert t3 == (i, f"s{i & 7}", None)
+                assert t4 == (i, f"s{i & 7}", None, float(i))
+                if i < 64:
+                    kept.append((t1, t2, t3, t4))
+            kept.clear()
+
+            # Dynamic counted non-GC objects (str, bytes, object()) stay untracked
+            o = object()
+            for i in range(200):
+                t1, t2, t3, t4 = build_all(b"abc", o, True, "hello")
+                assert not gc.is_tracked(t1)
+                assert not gc.is_tracked(t2)
+                assert not gc.is_tracked(t3)
+                assert not gc.is_tracked(t4)
+
+            # GC-container elements must be tracked inline and stay cycle-collectable
+            refs = []
+            for i in range(200):
+                n = Node()
+                refs.append(weakref.ref(n))
+                t1, t2, t3, t4 = build_all(n, "x", None, i)
+                assert gc.is_tracked(t1)
+                assert gc.is_tracked(t2)
+                assert gc.is_tracked(t3)
+                assert gc.is_tracked(t4)
+                # Reference cycle through tuple must be collected by GC
+                box = [t4]
+                n.back = box
+                del n, box, t1, t2, t3, t4
+
+            gc.collect()
+            assert sum(1 for r in refs if r() is not None) == 0
+            print("OK")
+            """,
+            dump="ir",
+        )
+        self.assertEqual(out, "OK")
+        in_fn = False
+        hot_alloc_tuples = []
+        tuple_tracks = []
+        for line in err.splitlines():
+            if line.startswith("[method-jit] "):
+                in_fn = "build_all " in line
+            elif in_fn:
+                if "obj.AllocTuple" in line and "[cold]" not in line:
+                    hot_alloc_tuples.append(line)
+                if "obj.TupleTrack" in line:
+                    tuple_tracks.append(line)
+        self.assertEqual(hot_alloc_tuples, [], f"unexpected hot obj.AllocTuple:\n{hot_alloc_tuples}")
+        self.assertEqual(tuple_tracks, [], f"unexpected obj.TupleTrack C call:\n{tuple_tracks}")
+
 
 if __name__ == "__main__":
     unittest.main()

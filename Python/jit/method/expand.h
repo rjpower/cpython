@@ -579,6 +579,17 @@ extern _PyJitRef _PyMethodJit_BeLoadU8At(MJBlockEmit *be, _PyJitRef base_ptr,
 extern void _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr,
                                       int64_t byte_off, _PyJitRef val);
 extern int _PyMethodJit_BeEmitFinalizerDrainCheck(MJBlockEmit *be, uint32_t ret_w);
+extern int _PyMethodSpecial_EmitFreelistOrMiHeapPop(MJMethod *m,
+                                                    uint32_t py_word,
+                                                    MJFramePhase phase,
+                                                    MJBlockEmit *be,
+                                                    size_t fl_offset,
+                                                    int heap_id,
+                                                    size_t alloc_bytes,
+                                                    int is_gc,
+                                                    int16_t obj_slot,
+                                                    int32_t init_bid,
+                                                    int32_t slow_bid);
 
 /* Isolate _Py_COMPACT_ASCII_OBJECT layout check behind inline helpers. */
 static inline int

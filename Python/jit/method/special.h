@@ -5,8 +5,72 @@
 #define Py_METHOD_SPECIAL_INTERNAL_H
 
 #include "expand.h"
+#include "jit_intrinsic_emit.h"
 
 #ifdef _PY_JIT_SUPPORTED
+
+typedef struct {
+    MJBlockEmit *be;
+    int32_t fallback_bid;
+} MJIntrinsicSinkCtx;
+
+static inline _PyJitRef
+mj_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
+                int64_t imm, const _PyJitRef *args, int nargs)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitOp(sc->be, op, rep, field, imm, args, nargs);
+}
+
+static inline _PyJitRef
+mj_sink_emit_const(void *ctx, uint8_t rep, int64_t val)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeConst(sc->be, rep, val);
+}
+
+static inline int
+mj_sink_emit_guard(void *ctx, _PyJitRef cond)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitGuard(sc->be, cond, sc->fallback_bid);
+}
+
+static inline _PyJitRef
+mj_sink_emit_dup(void *ctx, _PyJitRef val)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeDup(sc->be, val);
+}
+
+static inline _PyJitRef
+mj_sink_emit_load_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeLoadAtOff(sc->be, base_ptr, byte_off, _PyJIT_REP_WORD);
+}
+
+static inline void
+mj_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
+                         _PyJitRef owned_val)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    _PyMethodJit_BeStoreAtOff(sc->be, base_ptr, byte_off, owned_val);
+}
+
+static inline _PyJitEmitSink
+mj_make_intrinsic_sink(MJIntrinsicSinkCtx *sctx)
+{
+    return (_PyJitEmitSink){
+        .ctx = sctx,
+        .emit_op = mj_sink_emit_op,
+        .emit_const = mj_sink_emit_const,
+        .emit_guard = mj_sink_emit_guard,
+        .emit_dup = mj_sink_emit_dup,
+        .emit_load_owned = mj_sink_emit_load_owned,
+        .emit_store_owned = mj_sink_emit_store_owned,
+    };
+}
 
 /* ---- Unified site operand helpers for outer and inlined frames --------- */
 
@@ -207,17 +271,6 @@ extern int _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w,
                                                 int is_add, int32_t entry_bid,
                                                 uint8_t force_cold,
                                                 int32_t due_bid);
-extern int _PyMethodSpecial_EmitFreelistOrMiHeapPop(MJMethod *m,
-                                                    uint32_t py_word,
-                                                    MJFramePhase phase,
-                                                    MJBlockEmit *be,
-                                                    size_t fl_offset,
-                                                    int heap_id,
-                                                    size_t alloc_bytes,
-                                                    int is_gc,
-                                                    int16_t obj_slot,
-                                                    int32_t init_bid,
-                                                    int32_t slow_bid);
 extern int _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
                                                     uint16_t *next_slot,
                                                     MJBlockEmit *be,

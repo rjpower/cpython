@@ -14,8 +14,12 @@ extern "C" {
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "pycore_collections.h"
+#include "pycore_dict.h"
+#include "pycore_list.h"
+#include "pycore_unicodeobject.h"
 #include "pycore_value.h"
 #include "jit_ir.h"
 
@@ -27,6 +31,8 @@ typedef struct {
     _PyJitRef (*emit_const)(void *ctx, uint8_t rep, int64_t val);
     int       (*emit_guard)(void *ctx, _PyJitRef cond);
     _PyJitRef (*emit_dup)(void *ctx, _PyJitRef val);
+    _PyJitRef (*emit_load_owned)(void *ctx, _PyJitRef base_ptr,
+                                 int64_t byte_off);
     void      (*emit_store_owned)(void *ctx, _PyJitRef base_ptr,
                                   int64_t byte_off, _PyJitRef owned_val);
 } _PyJitEmitSink;
@@ -54,10 +60,87 @@ _pyjit_sink_add(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
 }
 
 static inline _PyJitRef
+_pyjit_sink_sub(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, a, b);
+}
+
+static inline _PyJitRef
+_pyjit_sink_mul(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Mul, _PyJIT_REP_I64, a, b);
+}
+
+static inline _PyJitRef
+_pyjit_sink_and(const _PyJitEmitSink *s, uint8_t rep, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_And, rep, a, b);
+}
+
+static inline _PyJitRef
+_pyjit_sink_shl_v(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, a, b);
+}
+
+static inline _PyJitRef
 _pyjit_sink_shl(const _PyJitEmitSink *s, _PyJitRef a, int64_t shift)
 {
-    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, a,
-                             s->emit_const(s->ctx, _PyJIT_REP_I64, shift));
+    return _pyjit_sink_shl_v(s, a, s->emit_const(s->ctx, _PyJIT_REP_I64, shift));
+}
+
+static inline _PyJitRef
+_pyjit_sink_shr_v(const _PyJitEmitSink *s, uint8_t rep, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Shr, rep, a, b);
+}
+
+static inline _PyJitRef
+_pyjit_sink_eq(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, a, b);
+}
+
+static inline _PyJitRef
+_pyjit_sink_ne(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, a, b);
+}
+
+static inline _PyJitRef
+_pyjit_sink_le(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_Le, _PyJIT_REP_BOOL, a, b);
+}
+
+static inline _PyJitRef
+_pyjit_sink_ltu(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL, a, b);
+}
+
+static inline int
+_pyjit_sink_guard_eq(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return s->emit_guard(s->ctx, _pyjit_sink_eq(s, a, b));
+}
+
+static inline int
+_pyjit_sink_guard_ne(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return s->emit_guard(s->ctx, _pyjit_sink_ne(s, a, b));
+}
+
+static inline int
+_pyjit_sink_guard_le(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return s->emit_guard(s->ctx, _pyjit_sink_le(s, a, b));
+}
+
+static inline int
+_pyjit_sink_guard_ltu(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
+{
+    return s->emit_guard(s->ctx, _pyjit_sink_ltu(s, a, b));
 }
 
 static inline _PyJitRef
@@ -75,11 +158,64 @@ _pyjit_sink_load_field(const _PyJitEmitSink *s, _PyJitRef obj,
     return s->emit_op(s->ctx, _PyJIT_OP_obj_LoadField, rep, field, imm, args, 1);
 }
 
+static inline void
+_pyjit_sink_store_field(const _PyJitEmitSink *s, _PyJitRef obj,
+                        uint16_t field, _PyJitRef val)
+{
+    _PyJitRef args[2] = {obj, val};
+    (void)s->emit_op(s->ctx, _PyJIT_OP_obj_StoreField, _PyJIT_REP_NONE,
+                     field, -1, args, 2);
+}
+
+static inline _PyJitRef
+_pyjit_sink_load_u8(const _PyJitEmitSink *s, _PyJitRef base, int64_t off)
+{
+    _PyJitRef args[1] = {base};
+    return s->emit_op(s->ctx, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, 0, off, args, 1);
+}
+
+static inline _PyJitRef
+_pyjit_sink_load_u16(const _PyJitEmitSink *s, _PyJitRef base, int64_t off)
+{
+    _PyJitRef args[1] = {base};
+    return s->emit_op(s->ctx, _PyJIT_OP_mem_Load16, _PyJIT_REP_I64, 0, off, args, 1);
+}
+
 static inline _PyJitRef
 _pyjit_sink_load_u32(const _PyJitEmitSink *s, _PyJitRef base, int64_t off)
 {
     _PyJitRef args[1] = {base};
     return s->emit_op(s->ctx, _PyJIT_OP_mem_Load32, _PyJIT_REP_I64, 0, off, args, 1);
+}
+
+static inline int
+_pyjit_sink_cmp_guard(const _PyJitEmitSink *s, uint16_t cmp_op,
+                      _PyJitRef a, _PyJitRef b)
+{
+    _PyJitRef cond = _pyjit_sink_binop(s, cmp_op, _PyJIT_REP_BOOL, a, b);
+    return s->emit_guard(s->ctx, cond);
+}
+
+static inline int
+_pyjit_sink_guard_exact_type(const _PyJitEmitSink *s, _PyJitRef val,
+                             const PyTypeObject *type, _PyJitRef *out_obj)
+{
+    _PyJitRef is_obj = _pyjit_sink_unary(s, _PyJIT_OP_val_IsObject,
+                                         _PyJIT_REP_BOOL, val);
+    if (s->emit_guard(s->ctx, is_obj) < 0) {
+        return -1;
+    }
+    _PyJitRef obj = _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject,
+                                      _PyJIT_REP_PTR, val);
+    _PyJitRef tp = _pyjit_sink_load_field(s, obj, _PyJIT_FIELD_Object_type,
+                                          _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_cmp_guard(
+            s, _PyJIT_OP_arith_Eq, tp,
+            s->emit_const(s->ctx, _PyJIT_REP_PTR, (int64_t)(uintptr_t)type)) < 0) {
+        return -1;
+    }
+    *out_obj = obj;
+    return 0;
 }
 
 static inline _PyJitRef
@@ -176,6 +312,404 @@ _PyJitIntrinsic_EmitDequeAppend(const _PyJitEmitSink *s,
                              (int64_t)_PyValue_Word(PyValue_None));
     return 0;
 }
+
+/* Shared inline list.pop() (0-arg) fast path.  Guards exact list, non-empty,
+ * and no-shrink (new_n >= allocated/2 || allocated <= 32, matching
+ * Objects/listobject.c:list_resize), then transfers ownership of ob_item[n-1]
+ * directly to *out_res without RC traffic. */
+static inline int
+_PyJitIntrinsic_EmitListPop0(const _PyJitEmitSink *s, _PyJitRef self_val,
+                             _PyJitRef *out_res)
+{
+    static_assert(sizeof(PyValue) == 8,
+                  "inline list.pop assumes 8-byte PyValue elements");
+    _PyJitRef lo = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_exact_type(s, self_val, &PyList_Type, &lo) < 0) {
+        return -1;
+    }
+    _PyJitRef n = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_size,
+                                         _PyJIT_REP_SIZE, -1);
+    if (_pyjit_sink_cmp_guard(s, _PyJIT_OP_arith_Lt,
+                              s->emit_const(s->ctx, _PyJIT_REP_I64, 0), n) < 0) {
+        return -1;
+    }
+    _PyJitRef new_n = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Sub, _PyJIT_REP_SIZE, n,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, 1));
+    _PyJitRef alloc = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_allocated,
+                                             _PyJIT_REP_SIZE, -1);
+    _PyJitRef half = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Shr, _PyJIT_REP_SIZE, alloc,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, 1));
+    _PyJitRef no_shrink_half = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Le, _PyJIT_REP_BOOL, half, new_n);
+    _PyJitRef no_shrink_small = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Le, _PyJIT_REP_BOOL, alloc,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, 32));
+    _PyJitRef keep = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Or, _PyJIT_REP_BOOL, no_shrink_half, no_shrink_small);
+    if (s->emit_guard(s->ctx, keep) < 0) {
+        return -1;
+    }
+
+    /* Commit: transfer ownership of ob_item[new_n] and update List.size */
+    _PyJitRef items = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_items,
+                                             _PyJIT_REP_PTR, -1);
+    _PyJitRef elem_off = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Shl, _PyJIT_REP_SIZE, new_n,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
+    _PyJitRef elem_ptr = _pyjit_sink_addr_at(s, items, elem_off);
+    _PyJitRef removed = s->emit_load_owned(s->ctx, elem_ptr, 0);
+    _pyjit_sink_store_field(s, lo, _PyJIT_FIELD_List_size, new_n);
+    *out_res = removed;
+    return 0;
+}
+
+enum {
+    _PyJIT_DICT_KEY_CONST_STR = 0,
+    _PyJIT_DICT_KEY_DYN_STR   = 1,
+    _PyJIT_DICT_KEY_CONST_INT = 2,
+    _PyJIT_DICT_KEY_DYN_INT   = 3,
+    _PyJIT_DICT_KEY_CONST_PTR = 4,
+    _PyJIT_DICT_KEY_DYN_PTR   = 5,
+};
+
+static inline int
+_pyjit_sink_guard_inline_int_hash(const _PyJitEmitSink *s, _PyJitRef key_val,
+                                  _PyJitRef *out_hash)
+{
+    _PyJitRef is_int = _pyjit_sink_binop(
+        s, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, key_val, key_val);
+    if (s->emit_guard(s->ctx, is_int) < 0) {
+        return -1;
+    }
+    _PyJitRef hash = _pyjit_sink_unary(s, _PyJIT_OP_val_IntIndex,
+                                       _PyJIT_REP_I64, key_val);
+    if (_pyjit_sink_guard_ne(s, hash,
+                             s->emit_const(s->ctx, _PyJIT_REP_I64, -1)) < 0) {
+        return -1;
+    }
+    *out_hash = hash;
+    return 0;
+}
+
+/* Shared straight-line single-probe dict.get(key[, default]) fast path on a
+ * combined dict with 1-byte or 2-byte indices (3 <= dk_log2_size <= 15).
+ * Handles exact str (DICT_KEYS_UNICODE), inline int51, and pointer-hashed
+ * objects (DICT_KEYS_GENERAL).  All guards precede the dup so any miss,
+ * collision, split table, or subclass exits cleanly before side effects. */
+static inline int
+_PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
+                               _PyJitRef dict_val, _PyJitRef key_val,
+                               PyObject *const_ko, Py_hash_t const_hash,
+                               _PyJitRef *out_res)
+{
+    static_assert(sizeof(PyDictUnicodeEntry) == 16,
+                  "dict.get fast path assumes 16-byte PyDictUnicodeEntry");
+    static_assert(sizeof(PyDictKeyEntry) == 24,
+                  "dict.get fast path assumes 24-byte PyDictKeyEntry");
+    static_assert(DKIX_EMPTY == -1,
+                  "dict.get fast path assumes DKIX_EMPTY == -1");
+    _PyJitRef do_ = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_exact_type(s, dict_val, &PyDict_Type, &do_) < 0) {
+        return -1;
+    }
+    _PyJitRef ma_values = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_guard_eq(s, ma_values,
+                             s->emit_const(s->ctx, _PyJIT_REP_PTR, 0)) < 0) {
+        return -1;
+    }
+    _PyJitRef keys = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+
+    int is_general = (key_kind != _PyJIT_DICT_KEY_CONST_STR &&
+                      key_kind != _PyJIT_DICT_KEY_DYN_STR);
+    _PyJitRef hash = _PyJIT_NO_REF;
+    _PyJitRef key_cmp = _PyJIT_NO_REF;
+    if (key_kind == _PyJIT_DICT_KEY_CONST_STR) {
+        key_cmp = s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                                (int64_t)(uintptr_t)const_ko);
+        if (const_hash != -1) {
+            hash = s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)const_hash);
+        }
+        else {
+            hash = _pyjit_sink_load64(
+                s, key_cmp, (int64_t)offsetof(PyASCIIObject, hash),
+                _PyJIT_REP_I64);
+            if (_pyjit_sink_guard_ne(
+                    s, hash, s->emit_const(s->ctx, _PyJIT_REP_I64, -1)) < 0) {
+                return -1;
+            }
+        }
+    }
+    else if (key_kind == _PyJIT_DICT_KEY_DYN_STR) {
+        _PyJitRef ko = _PyJIT_NO_REF;
+        if (_pyjit_sink_guard_exact_type(s, key_val, &PyUnicode_Type, &ko) < 0) {
+            return -1;
+        }
+        hash = _pyjit_sink_load64(
+            s, ko, (int64_t)offsetof(PyASCIIObject, hash), _PyJIT_REP_I64);
+        if (_pyjit_sink_guard_ne(
+                s, hash, s->emit_const(s->ctx, _PyJIT_REP_I64, -1)) < 0) {
+            return -1;
+        }
+        key_cmp = ko;
+    }
+    else if (key_kind == _PyJIT_DICT_KEY_CONST_INT ||
+             key_kind == _PyJIT_DICT_KEY_CONST_PTR) {
+        hash = s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)const_hash);
+        key_cmp = key_val;
+    }
+    else if (key_kind == _PyJIT_DICT_KEY_DYN_INT) {
+        if (_pyjit_sink_guard_inline_int_hash(s, key_val, &hash) < 0) {
+            return -1;
+        }
+        key_cmp = key_val;
+    }
+    else {
+        _PyJitRef is_obj = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, key_val);
+        if (s->emit_guard(s->ctx, is_obj) < 0) {
+            return -1;
+        }
+        _PyJitRef ko = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, key_val);
+        _PyJitRef ktp = _pyjit_sink_load_field(
+            s, ko, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        _PyJitRef hfn = _pyjit_sink_load64(
+            s, ktp, (int64_t)offsetof(PyTypeObject, tp_hash), _PyJIT_REP_PTR);
+        if (_pyjit_sink_guard_eq(
+                s, hfn,
+                s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                              (int64_t)(uintptr_t)PyObject_GenericHash)) < 0) {
+            return -1;
+        }
+        hash = _pyjit_sink_shr_v(s, _PyJIT_REP_PTR, ko,
+                                 s->emit_const(s->ctx, _PyJIT_REP_I64, 4));
+        key_cmp = key_val;
+    }
+
+    _PyJitRef dk_kind = _pyjit_sink_load_u8(
+        s, keys, (int64_t)offsetof(PyDictKeysObject, dk_kind));
+    if (_pyjit_sink_guard_eq(
+            s, dk_kind,
+            s->emit_const(s->ctx, _PyJIT_REP_I64,
+                          (int64_t)(is_general ? DICT_KEYS_GENERAL
+                                               : DICT_KEYS_UNICODE))) < 0) {
+        return -1;
+    }
+    /* Guard 3 <= dk_log2_size <= 15 (covers both 1-byte and 2-byte index
+     * tables, and guarantees dk_entries[0..] follows dk_indices in-bounds). */
+    _PyJitRef log2 = _pyjit_sink_load_u8(
+        s, keys, (int64_t)offsetof(PyDictKeysObject, dk_log2_size));
+    _PyJitRef log2_adj = _pyjit_sink_sub(
+        s, log2, s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
+    if (_pyjit_sink_guard_ltu(
+            s, log2_adj, s->emit_const(s->ctx, _PyJIT_REP_I64, 13)) < 0) {
+        return -1;
+    }
+    _PyJitRef c_one = s->emit_const(s->ctx, _PyJIT_REP_I64, 1);
+    _PyJitRef size = _pyjit_sink_shl_v(s, c_one, log2);
+    _PyJitRef mask = _pyjit_sink_sub(s, size, c_one);
+    _PyJitRef slot = _pyjit_sink_and(s, _PyJIT_REP_I64, mask, hash);
+    _PyJitRef wide = _pyjit_sink_shr_v(s, _PyJIT_REP_I64, log2,
+                                       s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
+    _PyJitRef ix_off = _pyjit_sink_shl_v(s, slot, wide);
+    _PyJitRef idx_bytes = _pyjit_sink_shl_v(s, size, wide);
+    _PyJitRef ix_ptr = _pyjit_sink_addr_at(s, keys, ix_off);
+    _PyJitRef raw16 = _pyjit_sink_load_u16(
+        s, ix_ptr, (int64_t)offsetof(PyDictKeysObject, dk_indices));
+    _PyJitRef shift_mask = _pyjit_sink_shl(s, wide, 3);
+    _PyJitRef ix_mask = _pyjit_sink_sub(
+        s,
+        _pyjit_sink_shl_v(s, s->emit_const(s->ctx, _PyJIT_REP_I64, 0x100),
+                          shift_mask),
+        c_one);
+    _PyJitRef limit = _pyjit_sink_shl_v(
+        s, s->emit_const(s->ctx, _PyJIT_REP_I64, 128), shift_mask);
+    _PyJitRef ix = _pyjit_sink_and(s, _PyJIT_REP_I64, raw16, ix_mask);
+    if (_pyjit_sink_guard_ltu(s, ix, limit) < 0) {
+        return -1;
+    }
+    _PyJitRef entry_bytes = is_general
+        ? _pyjit_sink_mul(s, ix,
+                          s->emit_const(s->ctx, _PyJIT_REP_I64,
+                                        (int64_t)sizeof(PyDictKeyEntry)))
+        : _pyjit_sink_shl(s, ix, 4);
+    _PyJitRef ep_off = _pyjit_sink_add(s, idx_bytes, entry_bytes);
+    _PyJitRef ep = _pyjit_sink_addr_at(s, keys, ep_off);
+    int64_t key_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
+        (int64_t)(is_general ? offsetof(PyDictKeyEntry, me_key)
+                             : offsetof(PyDictUnicodeEntry, me_key));
+    int64_t val_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
+        (int64_t)(is_general ? offsetof(PyDictKeyEntry, me_value)
+                             : offsetof(PyDictUnicodeEntry, me_value));
+    _PyJitRef me_key = _pyjit_sink_load64(
+        s, ep, key_disp, is_general ? _PyJIT_REP_WORD : _PyJIT_REP_PTR);
+    if (_pyjit_sink_guard_eq(s, me_key, key_cmp) < 0) {
+        return -1;
+    }
+    _PyJitRef me_val = _pyjit_sink_load64(s, ep, val_disp, _PyJIT_REP_WORD);
+    if (_pyjit_sink_guard_ne(s, me_val,
+                             s->emit_const(s->ctx, _PyJIT_REP_WORD, 0)) < 0) {
+        return -1;
+    }
+    *out_res = s->emit_dup(s->ctx, me_val);
+    return 0;
+}
+
+#ifdef _Py_COMPACT_ASCII_OBJECT
+static inline int
+_pyjit_sink_guard_compact_ascii(const _PyJitEmitSink *s, _PyJitRef str_obj)
+{
+    _PyJitRef flags = _pyjit_sink_load_u16(
+        s, str_obj, (int64_t)offsetof(PyASCIIObject, ob_base.ob_flags));
+    _PyJitRef want = s->emit_const(
+        s->ctx, _PyJIT_REP_I64, (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+    _PyJitRef masked = _pyjit_sink_and(s, _PyJIT_REP_I64, flags, want);
+    return _pyjit_sink_guard_eq(s, masked, want);
+}
+
+static inline _PyJitRef
+_pyjit_sink_ascii_bytes_eq(const _PyJitEmitSink *s, _PyJitRef base,
+                           int64_t disp, const uint8_t *data, Py_ssize_t len)
+{
+    if (len == 2) {
+        uint16_t w;
+        memcpy(&w, data, 2);
+        return _pyjit_sink_eq(s, _pyjit_sink_load_u16(s, base, disp),
+                              s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)w));
+    }
+    if (len == 3) {
+        uint16_t w;
+        memcpy(&w, data, 2);
+        _PyJitRef c0 = _pyjit_sink_eq(
+            s, _pyjit_sink_load_u16(s, base, disp),
+            s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)w));
+        _PyJitRef c1 = _pyjit_sink_eq(
+            s, _pyjit_sink_load_u8(s, base, disp + 2),
+            s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)data[2]));
+        return _pyjit_sink_and(s, _PyJIT_REP_BOOL, c0, c1);
+    }
+    if (len == 4) {
+        uint32_t w;
+        memcpy(&w, data, 4);
+        return _pyjit_sink_eq(s, _pyjit_sink_load_u32(s, base, disp),
+                              s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)w));
+    }
+    if (len < 8) {
+        uint32_t w0, w1;
+        memcpy(&w0, data, 4);
+        memcpy(&w1, data + len - 4, 4);
+        _PyJitRef c0 = _pyjit_sink_eq(
+            s, _pyjit_sink_load_u32(s, base, disp),
+            s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)w0));
+        _PyJitRef c1 = _pyjit_sink_eq(
+            s, _pyjit_sink_load_u32(s, base, disp + (int64_t)(len - 4)),
+            s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)w1));
+        return _pyjit_sink_and(s, _PyJIT_REP_BOOL, c0, c1);
+    }
+    if (len == 8) {
+        int64_t w;
+        memcpy(&w, data, 8);
+        return _pyjit_sink_eq(s, _pyjit_sink_load64(s, base, disp, _PyJIT_REP_I64),
+                              s->emit_const(s->ctx, _PyJIT_REP_I64, w));
+    }
+    int64_t w0, w1;
+    memcpy(&w0, data, 8);
+    memcpy(&w1, data + len - 8, 8);
+    _PyJitRef c0 = _pyjit_sink_eq(
+        s, _pyjit_sink_load64(s, base, disp, _PyJIT_REP_I64),
+        s->emit_const(s->ctx, _PyJIT_REP_I64, w0));
+    _PyJitRef c1 = _pyjit_sink_eq(
+        s, _pyjit_sink_load64(s, base, disp + (int64_t)(len - 8), _PyJIT_REP_I64),
+        s->emit_const(s->ctx, _PyJIT_REP_I64, w1));
+    return _pyjit_sink_and(s, _PyJIT_REP_BOOL, c0, c1);
+}
+
+/* Shared inline str.startswith(prefix) / str.endswith(suffix) fast path
+ * for 1-arg exact compact-ASCII strings (constant patterns 0..16 bytes, or
+ * dynamic 1-byte compact-ASCII patterns). */
+static inline int
+_PyJitIntrinsic_EmitStrAffix(const _PyJitEmitSink *s, int is_suffix,
+                             _PyJitRef self_val, _PyJitRef pat_val,
+                             const uint8_t *const_pat, Py_ssize_t const_pat_len,
+                             _PyJitRef *out_res)
+{
+    static_assert(sizeof(PyASCIIObject) == 32,
+                  "inline str affix assumes 32-byte PyASCIIObject");
+    _PyJitRef so = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_exact_type(s, self_val, &PyUnicode_Type, &so) < 0) {
+        return -1;
+    }
+    if (const_pat != NULL && const_pat_len == 0) {
+        *out_res = s->emit_const(s->ctx, _PyJIT_REP_WORD,
+                                 (int64_t)_PyValue_Word(PyValue_True));
+        return 0;
+    }
+    if (_pyjit_sink_guard_compact_ascii(s, so) < 0) {
+        return -1;
+    }
+    _PyJitRef slen = _pyjit_sink_load64(
+        s, so, (int64_t)offsetof(PyASCIIObject, length), _PyJIT_REP_I64);
+    _PyJitRef match;
+    if (const_pat != NULL) {
+        if (const_pat_len == 1) {
+            /* Branchless 1-byte compare: safe even for "" (NUL at +32,
+             * initialized PyASCIIObject header at +31). */
+            _PyJitRef base = is_suffix ? _pyjit_sink_addr_at(s, so, slen) : so;
+            int64_t disp = is_suffix ? (int64_t)sizeof(PyASCIIObject) - 1
+                                     : (int64_t)sizeof(PyASCIIObject);
+            _PyJitRef ch = _pyjit_sink_load_u8(s, base, disp);
+            _PyJitRef nonempty = _pyjit_sink_ne(
+                s, slen, s->emit_const(s->ctx, _PyJIT_REP_I64, 0));
+            _PyJitRef eq = _pyjit_sink_eq(
+                s, ch, s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)const_pat[0]));
+            match = _pyjit_sink_and(s, _PyJIT_REP_BOOL, nonempty, eq);
+        }
+        else {
+            if (_pyjit_sink_guard_le(
+                    s, s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)const_pat_len),
+                    slen) < 0) {
+                return -1;
+            }
+            _PyJitRef base = is_suffix ? _pyjit_sink_addr_at(s, so, slen) : so;
+            int64_t disp = is_suffix
+                ? (int64_t)sizeof(PyASCIIObject) - (int64_t)const_pat_len
+                : (int64_t)sizeof(PyASCIIObject);
+            match = _pyjit_sink_ascii_bytes_eq(s, base, disp,
+                                               const_pat, const_pat_len);
+        }
+    }
+    else {
+        _PyJitRef po = _PyJIT_NO_REF;
+        if (_pyjit_sink_guard_exact_type(s, pat_val, &PyUnicode_Type, &po) < 0 ||
+            _pyjit_sink_guard_compact_ascii(s, po) < 0) {
+            return -1;
+        }
+        _PyJitRef plen = _pyjit_sink_load64(
+            s, po, (int64_t)offsetof(PyASCIIObject, length), _PyJIT_REP_I64);
+        if (_pyjit_sink_guard_eq(s, plen,
+                                 s->emit_const(s->ctx, _PyJIT_REP_I64, 1)) < 0) {
+            return -1;
+        }
+        _PyJitRef base = is_suffix ? _pyjit_sink_addr_at(s, so, slen) : so;
+        int64_t disp = is_suffix ? (int64_t)sizeof(PyASCIIObject) - 1
+                                 : (int64_t)sizeof(PyASCIIObject);
+        _PyJitRef sc = _pyjit_sink_load_u8(s, base, disp);
+        _PyJitRef pc = _pyjit_sink_load_u8(s, po, (int64_t)sizeof(PyASCIIObject));
+        _PyJitRef nonempty = _pyjit_sink_ne(
+            s, slen, s->emit_const(s->ctx, _PyJIT_REP_I64, 0));
+        _PyJitRef eq = _pyjit_sink_eq(s, sc, pc);
+        match = _pyjit_sink_and(s, _PyJIT_REP_BOOL, nonempty, eq);
+    }
+    *out_res = _pyjit_sink_binop(
+        s, _PyJIT_OP_val_TruthObject, _PyJIT_REP_WORD, match,
+        s->emit_const(s->ctx, _PyJIT_REP_BOOL, 0));
+    return 0;
+}
+#endif  /* _Py_COMPACT_ASCII_OBJECT */
 
 #ifdef __cplusplus
 }

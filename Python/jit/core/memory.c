@@ -62,6 +62,7 @@ typedef struct {
     uint16_t rw_pages;            // currently unsealed (RW) pages in this 2 MiB chunk
     uint16_t whole_pages;         // allocated PAGE_WHOLE pages in this chunk
     uint16_t slab_pages;          // allocated PAGE_SLAB pages in this chunk
+    uint16_t cold_pages;          // allocated _PyJIT_MEM_COLD pages in this chunk
     uint8_t is_thp;               // 1 if chunk is managed as a unified 2 MiB THP VMA
     uint8_t thp_is_rx;            // when is_thp: 1 if PROT_READ|PROT_EXEC, 0 if RW
 } JitChunk;
@@ -287,8 +288,10 @@ chunk_advise_thp(uint8_t *base)
 #endif
 }
 
-/* Promote a 2 MiB chunk to a unified RX THP mapping once it holds at least
-   THP_MIN_PAGES live pages and has zero currently-writable pages. */
+/* Promote a hot-only 2 MiB chunk to a unified RX THP mapping once it holds at
+   least THP_MIN_PAGES live pages and has zero currently-writable or cold pages.
+   Cold chunks stay 4 KiB-paged so they pack densely, never burn 2 MiB THP
+   frames on cold stubs, and never poison COLD_FILTER_NO_THP. */
 static void
 chunk_try_promote(size_t c)
 {
@@ -296,7 +299,9 @@ chunk_try_promote(size_t c)
         return;
     }
     JitChunk *chunk = &memory.chunks[c];
-    if (chunk->is_thp || chunk->rw_pages != 0 || chunk->live_pages < THP_MIN_PAGES) {
+    if (chunk->is_thp || chunk->rw_pages != 0 || chunk->cold_pages != 0 ||
+        chunk->live_pages < THP_MIN_PAGES)
+    {
         return;
     }
     uint8_t *base = chunk_base_ptr(c);
@@ -687,6 +692,9 @@ slab_create_locked(_PyJitMemPool pool)
         chunk->live_pages++;
         chunk->slab_pages++;
         chunk->rw_pages++;
+        if (pool == _PyJIT_MEM_COLD) {
+            chunk->cold_pages++;
+        }
     }
     if (pool == _PyJIT_MEM_HOT) {
         memory.next_hot = first + 1;
@@ -1116,11 +1124,13 @@ _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
                     memset(memory.used + first,
                            make_page_tag(PAGE_WHOLE, pool), count);
                     if (memory.chunks != NULL) {
+                        uint16_t is_cold = (pool == _PyJIT_MEM_COLD) ? 1u : 0u;
                         for (size_t p = first; p < first + count; p++) {
                             JitChunk *chunk = &memory.chunks[chunk_index(p)];
                             chunk->live_pages++;
                             chunk->whole_pages++;
                             chunk->rw_pages++;
+                            chunk->cold_pages += is_cold;
                         }
                     }
                     if (pool == _PyJIT_MEM_HOT) {
@@ -1434,6 +1444,10 @@ slab_free_empty_page(size_t first, uint8_t *page_start, int was_slab_rw,
         assert(chunk->live_pages > 0 && chunk->slab_pages > 0);
         chunk->live_pages--;
         chunk->slab_pages--;
+        if (pool == _PyJIT_MEM_COLD) {
+            assert(chunk->cold_pages > 0);
+            chunk->cold_pages--;
+        }
         if (was_slab_rw) {
             assert(chunk->rw_pages > 0);
             chunk->rw_pages--;
@@ -1447,6 +1461,9 @@ slab_free_empty_page(size_t first, uint8_t *page_start, int was_slab_rw,
                 | (was_slab_rw ? 0 : PAGE_RX_BIT);
             chunk->live_pages++;
             chunk->whole_pages++;
+            if (pool == _PyJIT_MEM_COLD) {
+                chunk->cold_pages++;
+            }
             if (was_slab_rw) {
                 chunk->rw_pages++;
             }
@@ -1464,6 +1481,10 @@ slab_free_empty_page(size_t first, uint8_t *page_start, int was_slab_rw,
             assert(chunk->live_pages > 0 && chunk->slab_pages > 0);
             chunk->live_pages--;
             chunk->slab_pages--;
+            if (pool == _PyJIT_MEM_COLD) {
+                assert(chunk->cold_pages > 0);
+                chunk->cold_pages--;
+            }
             if (was_slab_rw) {
                 assert(chunk->rw_pages > 0);
                 chunk->rw_pages--;
@@ -1561,10 +1582,16 @@ whole_free_chunk_slice(size_t c, size_t p0, size_t p1, _PyJitMemPool pool)
     }
     JitChunk *chunk = &memory.chunks[c];
     assert(chunk->live_pages >= n && chunk->whole_pages >= n && chunk->rw_pages >= nrw);
+    if (pool == _PyJIT_MEM_COLD) {
+        assert(chunk->cold_pages >= n);
+    }
     if (chunk->is_thp) {
         chunk->live_pages -= (uint16_t)n;
         chunk->whole_pages -= (uint16_t)n;
         chunk->rw_pages -= (uint16_t)nrw;
+        if (pool == _PyJIT_MEM_COLD) {
+            chunk->cold_pages -= (uint16_t)n;
+        }
         if (chunk_drop_if_empty(c, chunk)) {
             memset(memory.used + p0, PAGE_FREE, n);
             free_pool_pages_update(pool, PAGE_WHOLE, p0, n);
@@ -1573,6 +1600,9 @@ whole_free_chunk_slice(size_t c, size_t p0, size_t p1, _PyJitMemPool pool)
             chunk->live_pages += (uint16_t)n;
             chunk->whole_pages += (uint16_t)n;
             chunk->rw_pages += (uint16_t)nrw;
+            if (pool == _PyJIT_MEM_COLD) {
+                chunk->cold_pages += (uint16_t)n;
+            }
         }
         return;
     }
@@ -1585,6 +1615,9 @@ whole_free_chunk_slice(size_t c, size_t p0, size_t p1, _PyJitMemPool pool)
         chunk->live_pages -= (uint16_t)n;
         chunk->whole_pages -= (uint16_t)n;
         chunk->rw_pages -= (uint16_t)nrw;
+        if (pool == _PyJIT_MEM_COLD) {
+            chunk->cold_pages -= (uint16_t)n;
+        }
         free_pool_pages_update(pool, PAGE_WHOLE, p0, n);
         if (nrw > 0 && chunk->rw_pages == 0) {
             chunk_try_promote(c);

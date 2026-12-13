@@ -877,6 +877,16 @@ mj_pea_cold_rejoin_is_dead(const MJPeaCtx *ctx, uint32_t bid)
     }
     for (int idx = 0; idx < nset; idx++) {
         int32_t cur = (int32_t)set[idx];
+        if (ctx->dt->is_must_ext[cur]) {
+            return 0;
+        }
+        for (uint32_t w = 0; w < m->nwords; w++) {
+            if (m->winfo[w].is_head && m->winfo[w].lowered &&
+                m->winfo[w].entry_block == cur &&
+                !m->blocks[cur].no_ext_entry) {
+                return 0;
+            }
+        }
         for (int ei = 0; ei < ctx->nexits; ei++) {
             if (ctx->exits[ei].exit_tgt == cur) return 0;
         }
@@ -1979,10 +1989,15 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
                 ? ctx->blks[i].clone_gate_host : ctx->gate_host_bid;
             assert(ob->py_word >= 0 && host >= 0);
             _PyMethodJit_HoistBodyGate(m, orig_bids[i], host);
-            /* Disallow external entry into the uncloned original block so
-             * returning from a cold call/interpreter can never bypass the
-             * hoisted gate on host. */
+            /* Disallow external entry into the uncloned original block (and
+             * any DomOpt cold entry adapter targeting its word) so returning
+             * from a cold call/interpreter can never bypass the hoisted gate
+             * on host. */
             ob->no_ext_entry = 1;
+            int32_t eb = m->winfo[ob->py_word].entry_block;
+            if (eb >= 0) {
+                m->blocks[eb].no_ext_entry = 1;
+            }
         }
         clone_bids[i] = cb;
         ctx->blks[i].bid = (uint32_t)cb;
@@ -3476,6 +3491,10 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
     }
     if (rb->bid != ctx->init_bid && b->py_word >= 0) {
         b->no_ext_entry = 1;
+        int32_t eb = m->winfo[b->py_word].entry_block;
+        if (eb >= 0) {
+            m->blocks[eb].no_ext_entry = 1;
+        }
         _PyMethodJit_HoistBodyGate(m, rb->bid, ctx->gate_host_bid);
     }
 

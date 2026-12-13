@@ -1,0 +1,611 @@
+diff --git a/src/greenlet/PyGreenlet.cpp b/src/greenlet/PyGreenlet.cpp
+index fd62241..5938020 100644
+--- a/src/greenlet/PyGreenlet.cpp
++++ b/src/greenlet/PyGreenlet.cpp
+@@ -218,12 +218,12 @@ _green_dealloc_kill_started_non_main_greenlet(BorrowedGreenlet self)
+     if (self.REFCNT() == 1 && self->active()) {
+         /* Not resurrected, but still not dead!
+            XXX what else should we do? we complain. */
+-        PyObject* f = PySys_GetObject("stderr");
++        OwnedObject f = OwnedObject::consuming(greenlet_sys_get_object_ref("stderr"));
+         Py_INCREF(self.borrow_o()); /* leak! */
+-        if (f != NULL) {
+-            PyFile_WriteString("GreenletExit did not kill ", f);
+-            PyFile_WriteObject(self.borrow_o(), f, 0);
+-            PyFile_WriteString("\n", f);
++        if (f) {
++            PyFile_WriteString("GreenletExit did not kill ", f.borrow());
++            PyFile_WriteObject(self.borrow_o(), f.borrow(), 0);
++            PyFile_WriteString("\n", f.borrow());
+         }
+     }
+     /* Restore the saved exception. */
+diff --git a/src/greenlet/TGreenlet.hpp b/src/greenlet/TGreenlet.hpp
+index 32330e9..5c850de 100644
+--- a/src/greenlet/TGreenlet.hpp
++++ b/src/greenlet/TGreenlet.hpp
+@@ -39,6 +39,8 @@ using greenlet::refs::BorrowedGreenlet;
+ #endif
+ #endif
+ 
++#include "greenlet_pyjit_compat.hpp"
++
+ // XXX: TODO: Work to remove all virtual functions
+ // for speed of calling and size of objects (no vtable).
+ // One pattern is the Curiously Recurring Template
+@@ -117,7 +119,9 @@ namespace greenlet
+         _PyCFrame* cframe;
+         int use_tracing;
+ #endif
+-#if GREENLET_PY314
++#if GREENLET_PYJIT
++        PyJitState pyjit_state;
++#elif GREENLET_PY314
+         int py_recursion_depth;
+         // I think this is only used by the JIT. At least,
+         // we only got errors not switching it when the JIT was enabled.
+@@ -814,9 +818,9 @@ public:
+         if (results
+             && PyTuple_Check(results.borrow())
+             && PyTuple_GET_SIZE(results.borrow()) == 1) {
+-            PyObject* result = PyTuple_GET_ITEM(results.borrow(), 0);
++            PyObject* result = greenlet_tuple_get_item_ref(results.borrow(), 0);
+             assert(result);
+-            return OwnedObject::owning(result);
++            return OwnedObject::consuming(result);
+         }
+         return results;
+     }
+diff --git a/src/greenlet/TPythonState.cpp b/src/greenlet/TPythonState.cpp
+index 6375922..32f710c 100644
+--- a/src/greenlet/TPythonState.cpp
++++ b/src/greenlet/TPythonState.cpp
+@@ -12,7 +12,9 @@ PythonState::PythonState()
+     ,cframe(nullptr)
+     ,use_tracing(0)
+ #endif
+-#if GREENLET_PY314
++#if GREENLET_PYJIT
++    ,pyjit_state()
++#elif GREENLET_PY314
+     ,py_recursion_depth(0)
+     ,current_executor(nullptr)
+     ,stackpointer(nullptr)
+@@ -139,7 +141,9 @@ void PythonState::operator<<(const PyThreadState *const tstate) noexcept
+   #endif
+ #endif // GREENLET_USE_CFRAME
+ #if GREENLET_PY311
+-  #if GREENLET_PY314
++  #if GREENLET_PYJIT
++    this->pyjit_state.save_from(tstate);
++  #elif GREENLET_PY314
+     this->py_recursion_depth = tstate->py_recursion_limit - tstate->py_recursion_remaining;
+     this->current_executor = tstate->current_executor;
+     #ifdef Py_GIL_DISABLED
+@@ -164,7 +168,7 @@ void PythonState::operator<<(const PyThreadState *const tstate) noexcept
+     Py_XDECREF(frame);  // PyThreadState_GetFrame gives us a new
+                         // reference.
+     this->_top_frame.steal(frame);
+-  #if GREENLET_PY314
++  #if GREENLET_PY314 && !GREENLET_PYJIT
+     if (this->top_frame()) {
+         this->stackpointer = this->_top_frame->f_frame->stackpointer;
+     }
+@@ -228,7 +232,10 @@ void PythonState::operator>>(PyThreadState *const tstate) noexcept
+   #endif
+ #endif // GREENLET_USE_CFRAME
+ #if GREENLET_PY311
+-  #if GREENLET_PY314
++  #if GREENLET_PYJIT
++    this->pyjit_state.restore_to(tstate);
++    this->unexpose_frames();
++  #elif GREENLET_PY314
+     tstate->py_recursion_remaining = tstate->py_recursion_limit - this->py_recursion_depth;
+     tstate->current_executor = this->current_executor;
+     #ifdef Py_GIL_DISABLED
+@@ -250,7 +257,7 @@ void PythonState::operator>>(PyThreadState *const tstate) noexcept
+     tstate->datastack_chunk = this->datastack_chunk;
+     tstate->datastack_top = this->datastack_top;
+     tstate->datastack_limit = this->datastack_limit;
+-#if GREENLET_PY314 && defined(Py_GIL_DISABLED)
++#if GREENLET_PY314 && !GREENLET_PYJIT && defined(Py_GIL_DISABLED)
+     if (this->top_frame()) {
+         this->_top_frame->f_frame->stackpointer = this->stackpointer;
+     }
+@@ -286,7 +293,10 @@ inline void PythonState::will_switch_from(PyThreadState *const origin_tstate) no
+ void PythonState::set_initial_state(const PyThreadState* const tstate) noexcept
+ {
+     this->_top_frame = nullptr;
+-#if GREENLET_PY314
++#if GREENLET_PYJIT
++    this->current_frame = tstate->base_frame;
++    this->pyjit_state.set_initial_state(tstate);
++#elif GREENLET_PY314
+     this->py_recursion_depth = tstate->py_recursion_limit - tstate->py_recursion_remaining;
+     this->current_executor = tstate->current_executor;
+ #elif GREENLET_PY312
+@@ -309,7 +319,11 @@ int PythonState::tp_traverse(visitproc visit, void* arg, bool own_top_frame) noe
+     if (own_top_frame) {
+         Py_VISIT(this->_top_frame.borrow());
+     }
+-#if GREENLET_PY314
++#if GREENLET_PYJIT
++    if (int err = this->pyjit_state.tp_traverse(visit, arg)) {
++        return err;
++    }
++#elif GREENLET_PY314
+     // TODO: Should we be visiting the c_stack_refs objects?
+     // CPython uses a specific macro to do that which takes into
+     // account boxing and null values and then calls
+@@ -331,6 +345,9 @@ void PythonState::tp_clear(bool own_top_frame) noexcept
+     if (own_top_frame) {
+         this->_top_frame.CLEAR();
+     }
++#if GREENLET_PYJIT
++    this->pyjit_state.tp_clear(own_top_frame);
++#endif
+ }
+ 
+ #if GREENLET_USE_CFRAME
+@@ -430,6 +447,9 @@ void PythonState::did_finish(PyThreadState* tstate) noexcept
+     this->datastack_chunk = nullptr;
+     this->datastack_limit = nullptr;
+     this->datastack_top = nullptr;
++#if GREENLET_PYJIT
++    this->pyjit_state.did_finish(tstate);
++#endif
+ #endif
+ }
+ 
+diff --git a/src/greenlet/TThreadState.hpp b/src/greenlet/TThreadState.hpp
+index b3451a0..76b7510 100644
+--- a/src/greenlet/TThreadState.hpp
++++ b/src/greenlet/TThreadState.hpp
+@@ -437,31 +437,34 @@ public:
+                         // the stack.
+                         Py_DECREF(old_main_greenlet);
+                     }
+-                    else if (refs
+-                             && refs.size() == 1
+-                             && PyCFunction_Check(refs.at(0))
+-                             && Py_REFCNT(refs.at(0)) == 2) {
+-                        assert(refs.REFCNT() == 1);
+-                        // Ok, we found a C method that refers to the
+-                        // main greenlet, and its only referenced
+-                        // twice, once in the list we just created,
+-                        // once from...somewhere else. If we can't
+-                        // find where else, then this is a leak.
+-                        // This happens in older versions of CPython
+-                        // that create a bound method object somewhere
+-                        // on the stack that we'll never get back to.
+-                        if (PyCFunction_GetFunction(refs.at(0).borrow()) == (PyCFunction)green_switch) {
+-                            BorrowedObject function_w = refs.at(0);
+-                            refs.clear(); // destroy the reference
+-                                          // from the list.
+-                            // back to one reference. Can *it* be
+-                            // found?
+-                            assert(function_w.REFCNT() == 1);
+-                            refs = get_referrers.PyCall(function_w);
+-                            if (refs && refs.empty()) {
+-                                // Nope, it can't be found so it won't
+-                                // ever be GC'd. Drop it.
+-                                Py_CLEAR(function_w);
++                    else if (refs && refs.size() == 1) {
++                        OwnedObject first = refs.at(0);
++                        if (first
++                            && PyCFunction_Check(first.borrow())
++                            && first.REFCNT() == 3) {
++                            assert(refs.REFCNT() == 1);
++                            // Ok, we found a C method that refers to the
++                            // main greenlet, and its only referenced
++                            // three times: once in the list we just created,
++                            // once by ``first``, and once from...somewhere
++                            // else. If we can't find where else, then this is
++                            // a leak.
++                            // This happens in older versions of CPython
++                            // that create a bound method object somewhere
++                            // on the stack that we'll never get back to.
++                            if (PyCFunction_GetFunction(first.borrow()) == (PyCFunction)green_switch) {
++                                refs.clear(); // destroy the reference
++                                              // from the list.
++                                // back to two references (first + leaked).
++                                // Can *it* be found?
++                                assert(first.REFCNT() == 2);
++                                refs = get_referrers.PyCall(first);
++                                if (refs && refs.empty()) {
++                                    // Nope, it can't be found so it won't
++                                    // ever be GC'd. Drop the leaked ref
++                                    // (``first`` drops its own ref on exit).
++                                    Py_DECREF(first.borrow());
++                                }
+                             }
+                         }
+                     }
+diff --git a/src/greenlet/greenlet_cpython_compat.hpp b/src/greenlet/greenlet_cpython_compat.hpp
+index f46d977..a40db67 100644
+--- a/src/greenlet/greenlet_cpython_compat.hpp
++++ b/src/greenlet/greenlet_cpython_compat.hpp
+@@ -153,4 +153,51 @@ static inline void PyThreadState_LeaveTracing(PyThreadState *tstate)
+ #  define Py_C_RECURSION_LIMIT C_RECURSION_LIMIT
+ #endif
+ 
++#ifdef Py_VALUE_COMPAT
++#  define GREENLET_PYJIT 1
++#else
++#  define GREENLET_PYJIT 0
++#endif
++
++static inline PyObject *
++greenlet_tuple_get_item_ref(PyObject *tuple, Py_ssize_t index)
++{
++#if GREENLET_PYJIT
++    return PyTuple_GetItemRef(tuple, index);
++#else
++    PyObject *item = PyTuple_GET_ITEM(tuple, index);
++    Py_XINCREF(item);
++    return item;
++#endif
++}
++
++static inline PyObject *
++greenlet_list_get_item_ref(PyObject *list, Py_ssize_t index)
++{
++#if GREENLET_PYJIT
++    return PyList_GetItemRef(list, index);
++#else
++    PyObject *item = PyList_GET_ITEM(list, index);
++    Py_XINCREF(item);
++    return item;
++#endif
++}
++
++static inline PyObject *
++greenlet_sys_get_object_ref(const char *name)
++{
++#if GREENLET_PYJIT || GREENLET_PY313
++    PyObject *val = NULL;
++    if (PySys_GetOptionalAttrString(name, &val) < 0) {
++        PyErr_Clear();
++        return NULL;
++    }
++    return val;
++#else
++    PyObject *val = PySys_GetObject(name);
++    Py_XINCREF(val);
++    return val;
++#endif
++}
++
+ #endif /* GREENLET_CPYTHON_COMPAT_H */
+diff --git a/src/greenlet/greenlet_pyjit_compat.hpp b/src/greenlet/greenlet_pyjit_compat.hpp
+new file mode 100644
+index 0000000..6ee8e94
+--- /dev/null
++++ b/src/greenlet/greenlet_pyjit_compat.hpp
+@@ -0,0 +1,310 @@
++/* -*- indent-tabs-mode: nil; tab-width: 4; -*- */
++#ifndef GREENLET_PYJIT_COMPAT_HPP
++#define GREENLET_PYJIT_COMPAT_HPP
++
++/**
++ * PyJIT (`Py_VALUE_COMPAT`) runtime state switching support for greenlet.
++ *
++ * Centralizes all PyJIT-specific internal header includes and per-greenlet
++ * thread-state save/restore logic (`_PyThreadStateImpl` activation chain,
++ * borrow stack, JIT departure window, trace recording abort, observer frame,
++ * and eval switch table).
++ */
++
++#include "greenlet_cpython_compat.hpp"
++
++#if GREENLET_PYJIT
++
++#ifndef Py_BUILD_CORE
++#  define Py_BUILD_CORE
++#endif
++
++#include "internal/pycore_tstate.h"
++#include "internal/pycore_borrow.h"
++#include "internal/pycore_ceval.h"
++#include "internal/pycore_jit_trace.h"
++
++namespace greenlet {
++
++class PyJitState
++{
++private:
++    static constexpr Py_ssize_t kBorrowRootSlots = 64;
++
++    int recursion_headroom;
++    struct _PyEvalActivation *eval_activation;
++    uint8_t jit_departing;
++    struct _PyInterpreterFrame *observed_frame;
++
++    /* Per-greenlet eval_switches table (transferred to tstate while running). */
++    using EvalSwitchItem = decltype(((_PyThreadStateImpl *)nullptr)->eval_switches.items);
++    EvalSwitchItem eval_switches_items;
++    int eval_switches_count;
++    int eval_switches_size;
++
++    /* Per-greenlet borrow stack state.
++     *
++     * UserGreenlets own a heap-allocated root `_PyBorrowChunk`
++     * (`borrow_root_chunk`) so each greenlet has an independent LIFO borrow
++     * stack matching its C stack scopes.  MainGreenlet leaves
++     * `borrow_root_chunk == nullptr` and uses the thread state's embedded
++     * `borrow.base.chunk`.
++     *
++     * While a greenlet is running on `tstate`, `borrow_chunk` is `nullptr`
++     * (tstate owns the live pointers).  While suspended, `borrow_chunk` and
++     * `borrow_top` hold the saved stack state.
++     */
++    _PyBorrowChunk *borrow_root_chunk;
++    _PyBorrowChunk *borrow_chunk;
++    PyObject **borrow_top;
++    PyObject **borrow_end;
++    PyObject **borrow_eval_floor;
++    int borrow_in_call;
++    int borrow_release_pending;
++
++    static inline bool is_borrow_skip(PyObject *o) noexcept
++    {
++        return (((uintptr_t)o) & 1u) != 0;
++    }
++
++    static inline Py_ssize_t borrow_skip_count(PyObject *o) noexcept
++    {
++        return (Py_ssize_t)(((uintptr_t)o) >> 1);
++    }
++
++    void cleanup_saved() noexcept
++    {
++        EvalSwitchItem switches = this->eval_switches_items;
++        this->eval_switches_items = nullptr;
++        this->eval_switches_count = 0;
++        this->eval_switches_size = 0;
++        if (switches != nullptr) {
++            PyMem_RawFree(switches);
++        }
++
++        _PyBorrowChunk *root = this->borrow_root_chunk;
++        _PyBorrowChunk *chunk = this->borrow_chunk;
++        PyObject **top = this->borrow_top;
++        this->borrow_chunk = nullptr;
++        this->borrow_top = nullptr;
++        this->borrow_end = nullptr;
++        this->borrow_eval_floor = nullptr;
++        this->borrow_in_call = 0;
++        this->borrow_release_pending = 0;
++
++        if (root == nullptr) {
++            /* MainGreenlet: borrow chunks belong to _PyThreadStateImpl. */
++            return;
++        }
++        this->borrow_root_chunk = nullptr;
++
++        if (chunk == nullptr) {
++            /* Defensive: should not happen unless destroyed while running. */
++            return;
++        }
++
++        while (chunk != nullptr) {
++            PyObject **slots = _PyBorrowChunk_Slots(chunk);
++            while (top > slots) {
++                PyObject *o = *--top;
++                if (is_borrow_skip(o)) {
++                    top -= borrow_skip_count(o);
++                    continue;
++                }
++                Py_XDECREF(o);
++            }
++            _PyBorrowChunk *prev = chunk->previous;
++            top = chunk->previous_top;
++            PyMem_RawFree(chunk);
++            chunk = prev;
++        }
++    }
++
++public:
++    PyJitState() noexcept
++        : recursion_headroom(0),
++          eval_activation(nullptr),
++          jit_departing(0),
++          observed_frame(nullptr),
++          eval_switches_items(nullptr),
++          eval_switches_count(0),
++          eval_switches_size(0),
++          borrow_root_chunk(nullptr),
++          borrow_chunk(nullptr),
++          borrow_top(nullptr),
++          borrow_end(nullptr),
++          borrow_eval_floor(nullptr),
++          borrow_in_call(0),
++          borrow_release_pending(0)
++    {}
++
++    ~PyJitState() noexcept
++    {
++        this->cleanup_saved();
++    }
++
++    inline void save_from(const PyThreadState *const tstate_const) noexcept
++    {
++        PyThreadState *tstate = const_cast<PyThreadState *>(tstate_const);
++        _PyThreadStateImpl *impl = reinterpret_cast<_PyThreadStateImpl *>(tstate);
++
++        /* Abort any in-progress JIT trace recording on this thread before
++         * switching C stacks; otherwise trace_activation (a C-stack address)
++         * could alias another greenlet's activation or outlive this greenlet. */
++        if (impl->trace_recording) {
++            PyObject *exc = tstate->current_exception;
++            tstate->current_exception = nullptr;
++            struct _PyEvalActivation *saved_act = impl->eval_activation;
++            impl->eval_activation = impl->trace_activation;
++            _PyTrace_RecordExit(tstate);
++            impl->eval_activation = saved_act;
++            if (tstate->current_exception != nullptr) {
++                Py_XDECREF(tstate->current_exception);
++            }
++            tstate->current_exception = exc;
++        }
++
++        this->recursion_headroom = tstate->recursion_headroom;
++        this->eval_activation = impl->eval_activation;
++        this->jit_departing = impl->jit_departing;
++        this->observed_frame = impl->observed_frame;
++
++        this->eval_switches_items = impl->eval_switches.items;
++        this->eval_switches_count = impl->eval_switches.count;
++        this->eval_switches_size = impl->eval_switches.size;
++
++        this->borrow_chunk = impl->borrow.chunk;
++        this->borrow_top = impl->borrow.top;
++        this->borrow_end = impl->borrow.end;
++        this->borrow_eval_floor = impl->borrow.eval_floor;
++        this->borrow_in_call = impl->borrow.in_call;
++        this->borrow_release_pending =
++            _Py_eval_breaker_bit_is_set(tstate, _PY_BORROW_RELEASE_BIT);
++        if (this->borrow_release_pending) {
++            _Py_unset_eval_breaker_bit(tstate, _PY_BORROW_RELEASE_BIT);
++        }
++    }
++
++    inline void restore_to(PyThreadState *const tstate) noexcept
++    {
++        _PyThreadStateImpl *impl = reinterpret_cast<_PyThreadStateImpl *>(tstate);
++
++        tstate->recursion_headroom = this->recursion_headroom;
++        impl->eval_activation = this->eval_activation;
++        impl->jit_departing = this->jit_departing;
++        impl->observed_frame = this->observed_frame;
++
++        impl->eval_switches.items = this->eval_switches_items;
++        impl->eval_switches.count = this->eval_switches_count;
++        impl->eval_switches.size = this->eval_switches_size;
++        this->eval_switches_items = nullptr;
++        this->eval_switches_count = 0;
++        this->eval_switches_size = 0;
++
++        impl->borrow.chunk = this->borrow_chunk;
++        impl->borrow.top = this->borrow_top;
++        impl->borrow.end = this->borrow_end;
++        impl->borrow.eval_floor = this->borrow_eval_floor;
++        impl->borrow.in_call = this->borrow_in_call;
++        if (this->borrow_release_pending) {
++            _Py_set_eval_breaker_bit(tstate, _PY_BORROW_RELEASE_BIT);
++        }
++        else {
++            _Py_unset_eval_breaker_bit(tstate, _PY_BORROW_RELEASE_BIT);
++        }
++        this->borrow_chunk = nullptr;
++        this->borrow_top = nullptr;
++        this->borrow_end = nullptr;
++        this->borrow_eval_floor = nullptr;
++        this->borrow_in_call = 0;
++        this->borrow_release_pending = 0;
++    }
++
++    inline void set_initial_state(const PyThreadState *const tstate) noexcept
++    {
++        (void)tstate;
++        this->recursion_headroom = 0;
++        this->eval_activation = nullptr;
++        this->jit_departing = 0;
++        this->observed_frame = nullptr;
++
++        if (this->eval_switches_items != nullptr) {
++            PyMem_RawFree(this->eval_switches_items);
++            this->eval_switches_items = nullptr;
++        }
++        this->eval_switches_count = 0;
++        this->eval_switches_size = 0;
++
++        if (this->borrow_root_chunk == nullptr) {
++            _PyBorrowChunk *root = static_cast<_PyBorrowChunk *>(
++                PyMem_RawMalloc(sizeof(_PyBorrowChunk) +
++                                (size_t)kBorrowRootSlots * sizeof(PyObject *)));
++            if (root == nullptr) {
++                Py_FatalError("greenlet: out of memory allocating PyJIT borrow chunk");
++            }
++            root->previous = nullptr;
++            root->previous_top = nullptr;
++            root->end = _PyBorrowChunk_Slots(root) + kBorrowRootSlots;
++            root->base_depth = 0;
++            this->borrow_root_chunk = root;
++        }
++        this->borrow_chunk = this->borrow_root_chunk;
++        this->borrow_top = _PyBorrowChunk_Slots(this->borrow_root_chunk);
++        this->borrow_end = this->borrow_root_chunk->end;
++        this->borrow_eval_floor = nullptr;
++        this->borrow_in_call = 0;
++        this->borrow_release_pending = 0;
++    }
++
++    inline void did_finish(PyThreadState *tstate) noexcept
++    {
++        if (tstate != nullptr) {
++            _PyThreadStateImpl *impl = reinterpret_cast<_PyThreadStateImpl *>(tstate);
++            if (this->borrow_root_chunk != nullptr) {
++                /* Release any remaining borrow entries down to our root chunk,
++                 * keeping the root chunk live until we switch away to parent. */
++                _PyBorrowScope_Release(tstate, _PyBorrowChunk_Slots(this->borrow_root_chunk));
++            }
++            if (impl->eval_switches.items != nullptr) {
++                PyMem_RawFree(impl->eval_switches.items);
++                impl->eval_switches.items = nullptr;
++                impl->eval_switches.count = 0;
++                impl->eval_switches.size = 0;
++            }
++        }
++        else {
++            this->cleanup_saved();
++        }
++    }
++
++    inline int tp_traverse(visitproc visit, void *arg) noexcept
++    {
++        PyObject **top = this->borrow_top;
++        for (const _PyBorrowChunk *c = this->borrow_chunk; c != nullptr; c = c->previous) {
++            PyObject **slots = _PyBorrowChunk_Slots(c);
++            for (PyObject **q = top; q > slots;) {
++                PyObject *o = *--q;
++                if (is_borrow_skip(o)) {
++                    q -= borrow_skip_count(o);
++                    continue;
++                }
++                Py_VISIT(o);
++            }
++            top = c->previous_top;
++        }
++        return 0;
++    }
++
++    inline void tp_clear(bool own_top_frame) noexcept
++    {
++        if (own_top_frame) {
++            this->cleanup_saved();
++        }
++    }
++};
++
++} // namespace greenlet
++
++#endif /* GREENLET_PYJIT */
++
++#endif /* GREENLET_PYJIT_COMPAT_HPP */
+diff --git a/src/greenlet/greenlet_refs.hpp b/src/greenlet/greenlet_refs.hpp
+index b7e5e3f..88e6d46 100644
+--- a/src/greenlet/greenlet_refs.hpp
++++ b/src/greenlet/greenlet_refs.hpp
+@@ -849,9 +849,9 @@ namespace greenlet {
+             return PyList_GET_SIZE(p);
+         }
+ 
+-        inline BorrowedObject at(const Py_ssize_t index) const
++        inline OwnedObject at(const Py_ssize_t index) const
+         {
+-            return PyList_GET_ITEM(p, index);
++            return OwnedObject::consuming(greenlet_list_get_item_ref(p, index));
+         }
+ 
+         inline void clear()

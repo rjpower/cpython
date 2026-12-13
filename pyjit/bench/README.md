@@ -61,5 +61,6 @@ Other entry points:
 
 - `results/` (here in `pyjit/bench/results/`) holds **sealed Nov 2026**
   early-runtime and interpreter evidence; do not modify or mix with newer runs.
-- Stage 6+ and Iter 1–11 16-app / 29-kernel evaluations live in
-  [`pyjit/results/`](../results/) (current summary in [STATUS](../STATUS.md)).
+- Sealed 16-app / 29-kernel evaluation archives live in
+  [`pyjit/results/`](../results/) (current verified numbers live in
+  [STATUS](../STATUS.md)).

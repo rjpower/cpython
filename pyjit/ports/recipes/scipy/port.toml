@@ -1,0 +1,47 @@
+[port]
+name = "scipy"
+version = "1.17.0"
+phase = "3"
+kind = "meson"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/56/3e/9cca699f3486ce6bc12ff46dc2031f1ec8eb9ccc9a320fdaf925f1417426/scipy-1.17.0.tar.gz"
+sha256 = "2591060c8e648d8b96439e111ac41fd8342fdeff1876be2e19dea3fe8930454e"
+
+[build]
+container = "fortran"
+depends = ["numpy"]
+extra_build_deps = ["pythran"]
+cython_patch = true
+pybind11_patch = true
+patches = []
+bundle_libs = ["libopenblas"]
+config_settings = ["compile-args=-j4"]
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import numpy as np
+import scipy
+import scipy.linalg
+import scipy.fft
+import scipy.optimize
+import scipy.sparse
+import scipy.special
+import scipy.stats
+
+A = np.array([[4.0, 1.0], [1.0, 3.0]])
+b = np.array([1.0, 2.0])
+x = scipy.linalg.solve(A, b)
+assert np.allclose(A @ x, b)
+assert np.isclose(scipy.special.gamma(5.0), 24.0)
+res = scipy.optimize.minimize_scalar(lambda t: (t - 2.5) ** 2)
+assert np.isclose(res.x, 2.5, atol=1e-6)
+sp = scipy.sparse.csr_matrix([[1.0, 0.0], [0.0, 2.0]])
+assert (sp @ np.array([3.0, 4.0])).tolist() == [3.0, 8.0]
+assert np.allclose(scipy.fft.ifft(scipy.fft.fft(np.arange(8.0))).real, np.arange(8.0))
+assert np.isclose(scipy.stats.norm.cdf(0.0), 0.5)
+print("scipy OK:", scipy.__version__, scipy.linalg._fblas.__file__)
+"""

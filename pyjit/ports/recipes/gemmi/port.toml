@@ -1,0 +1,50 @@
+[port]
+name = "gemmi"
+version = "0.7.5"
+phase = "2d"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/60/38/a79d9e672b837ceefa7da1921c33b10479362603c4c6370bc004d69558d6/gemmi-0.7.5.tar.gz"
+sha256 = "3328f26c8a8a0ef6a7fc8bb28e167818e324e4239dd4197d6b6066ae2b6315fe"
+
+[build]
+depends = []
+nanobind_patch = true
+patches = ["patches/0001-nanobind3-compat.patch"]
+env = { CMAKE_BUILD_PARALLEL_LEVEL = "4", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT", SKBUILD_CMAKE_ARGS = "-DBUILD_GEMMI_PROGRAM=OFF;-DINSTALL_DEV_FILES=OFF;-DBUILD_SHARED_LIBS=OFF;-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF" }
+
+[verify]
+check_soabi = true
+import_test = """
+import gemmi
+
+assert gemmi.Op.DEN == 24
+el = gemmi.Element("C")
+assert el.atomic_number == 6 and abs(el.weight - 12.0107) < 1e-3
+
+cell = gemmi.UnitCell(10.0, 20.0, 30.0, 90.0, 90.0, 90.0)
+assert abs(cell.volume - 6000.0) < 1e-6
+
+st = gemmi.Structure()
+st.name = "test"
+st.cell = cell
+m = gemmi.Model(1)
+c = gemmi.Chain("A")
+r = gemmi.Residue()
+r.name = "ALA"
+a = gemmi.Atom()
+a.name = "CA"
+a.element = el
+a.pos = gemmi.Position(1.0, 2.0, 3.0)
+r.add_atom(a)
+c.add_residue(r)
+m.add_chain(c)
+st.add_model(m)
+assert len(st) == 1 and st[0]["A"][0][0].name == "CA"
+
+doc = gemmi.cif.read_string("data_test\\n_cell.length_a 10.0\\nloop_\\n_a\\n1\\n2\\n3\\n")
+assert doc[0].name == "test" and list(doc[0].find_loop("_a")) == ["1", "2", "3"]
+print("gemmi OK:", gemmi.__version__, gemmi.__file__)
+"""

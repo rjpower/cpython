@@ -1,0 +1,38 @@
+[port]
+name = "protobuf"
+version = "6.33.6"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/66/70/e908e9c5e52ef7c3a6c7902c9dfbb34c7e29c25d2f81ade3856445fd5c94/protobuf-6.33.6.tar.gz"
+sha256 = "a6768d25248312c297558af96a9f9c929e8c4cee0659cb07e780731095f38135"
+
+[build]
+container = "base"
+depends = []
+patches = []
+compat_header = true
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import google.protobuf
+from google.protobuf.internal import api_implementation
+from google.protobuf import struct_pb2, timestamp_pb2, json_format
+import google._upb._message as _msg
+
+assert api_implementation.Type() == "upb", f"Expected upb, got {api_implementation.Type()}"
+s = struct_pb2.Struct()
+s.update({"a": 1, "b": [1, 2, 3], "c": {"nested": "ok"}})
+raw = s.SerializeToString()
+s2 = struct_pb2.Struct()
+s2.ParseFromString(raw)
+assert json_format.MessageToDict(s2) == {"a": 1.0, "b": [1.0, 2.0, 3.0], "c": {"nested": "ok"}}
+ts = timestamp_pb2.Timestamp()
+ts.FromSeconds(1700000000)
+assert ts.ToSeconds() == 1700000000
+print("protobuf upb OK:", google.protobuf.__version__, api_implementation.Type(), _msg.__file__)
+"""

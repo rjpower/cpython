@@ -29,8 +29,9 @@ flowchart LR
 `co_code` and `.pyc` files keep upstream stack bytecode with pinned opcode
 numbers. The first call of a code object invokes `_PyCode_GetExec`
 (`Python/ir.c`), which lowers the bytecode through the register CFG pipeline
-(`regcfg.c`, `regcfg_translate.c`, `regcfg_rules.c`, `regcfg_passes.c`,
-`regcfg_compact.c`, `regcfg_verify.c`) and `ir_assemble.c` into immutable
+(`Python/regcfg/regcfg.c`, `Python/regcfg/translate.c`, `Python/regcfg/rules.c`,
+`Python/regcfg/passes.c`, `Python/regcfg/compact.c`, `Python/regcfg/verify.c`)
+and `Python/ir_assemble.c` into immutable
 8-byte IR words. `_PyCodeExec` is one allocation holding the mutable word copy
 rewritten by specialization and instrumentation, the constant image, and the
 feedback pool. A frame points into it and owns the code object; handler IDs are
@@ -47,8 +48,8 @@ The `.rop` files in `Python/register_ops/`, `Python/bltinmodule.rop`,
 `Modules/mathmodule.rop`, and `Objects/listobject.rop` declare every family,
 arm, macro, and extern. `Tools/cases_generator` (`make regen-cases`) checks
 them and emits `generated_rop_cases.c.h`, dispatch tables, metadata headers,
-and the JIT's op table and templates (`generated_trace_ops.c.h`,
-`generated_trace_templates.h`). Every arm declares its exits (`next`, `miss`,
+and the JIT's op table and templates (`Python/jit/generated/generated_jit_ops.c.h`,
+`Python/jit/generated/generated_jit_templates.h`). Every arm declares its exits (`next`, `miss`,
 `raise`), effects, and ownership; the generator verifies them explicitly.
 
 Every handler, label, and routine shares one tail-call signature

@@ -1,0 +1,47 @@
+[port]
+name = "memray"
+version = "1.19.3"
+phase = "2d"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/96/04/5b886a36df947599e0f37cd46e6e44e565299815f044e2303ab2ae9f8870/memray-1.19.3.tar.gz"
+sha256 = "4e0fb29ff0a50c0ec9dc84294d8f2c83419feba561a37628b304c2ae4fe73d03"
+
+[build]
+depends = []
+container = "base"
+cython_patch = true
+patches = ["patches/0001-pyjit-memray.patch"]
+bundle_libs = ["liblz4", "libxxhash", "libunwind"]
+env = { MAKEFLAGS = "-j4", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["rich"]
+import_test = """
+import pathlib
+import tempfile
+import memray
+
+def allocate_stuff():
+    chunks = [bytearray(4096) for _ in range(64)]
+    return sum(len(c) for c in chunks)
+
+with tempfile.TemporaryDirectory() as td:
+    for native in (False, True):
+        out = pathlib.Path(td) / f"trace_{native}.bin"
+        with memray.Tracker(out, native_traces=native, trace_python_allocators=True):
+            assert allocate_stuff() == 64 * 4096
+        with memray.FileReader(out) as reader:
+            recs = list(reader.get_allocation_records())
+            high = list(reader.get_high_watermark_allocation_records(merge_threads=True))
+            assert len(recs) > 0 and len(high) > 0
+            funcs = {fn for r in recs for fn, _, _ in r.stack_trace()}
+            assert "allocate_stuff" in funcs, f"allocate_stuff missing in {funcs}"
+            if native:
+                hfuncs = {fn for r in recs for fn, _, _ in r.hybrid_stack_trace()}
+                assert "allocate_stuff" in hfuncs, f"allocate_stuff missing in hybrid {hfuncs}"
+print("memray OK:", memray.__version__, memray.__file__)
+"""

@@ -1,0 +1,36 @@
+[port]
+name = "h5py"
+version = "3.15.1"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/4d/6a/0d79de0b025aa85dc8864de8e97659c94cf3d23148394a954dc5ca52f8c8/h5py-3.15.1.tar.gz"
+sha256 = "c86e3ed45c4473564de55aa83b6fc9e5ead86578773dfbd93047380042e26b69"
+
+[build]
+container = "base"
+depends = ["numpy"]
+cython_patch = true
+patches = []
+bundle_libs = ["libhdf5", "libsz", "libaec"]
+env = { H5PY_SETUP_REQUIRES = "0", HDF5_DIR = "/usr/lib/x86_64-linux-gnu/hdf5/serial", CFLAGS = "-DPy_VALUE_BORROW_COMPAT -I/usr/include/hdf5/serial" }
+
+[verify]
+check_soabi = true
+import_test = """
+import tempfile, os
+import numpy as np
+import h5py
+
+with tempfile.TemporaryDirectory() as td:
+    p = os.path.join(td, "test.h5")
+    with h5py.File(p, "w") as f:
+        ds = f.create_dataset("arr", data=np.arange(12, dtype=np.float32).reshape(3, 4))
+        ds.attrs["tag"] = "pyjit"
+    with h5py.File(p, "r") as f:
+        assert np.array_equal(f["arr"][:], np.arange(12, dtype=np.float32).reshape(3, 4))
+        assert f["arr"].attrs["tag"] == "pyjit"
+print("h5py OK:", h5py.__version__, h5py.h5.__file__)
+"""

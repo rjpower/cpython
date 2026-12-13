@@ -121,7 +121,7 @@ Header initialization splits by who knows each value:
   frame. `py.Add.PyMethod` and `py.Binary.PyMethod` share this mechanism
   (`py.Binary.Returned`).
 - **Virtual inlined frames (traces).** Traces keep exact inlined callees
-  virtual (`Python/jit/passes/trace/vframe.c`), materializing outermost first through
+  virtual (`Python/jit/trace/passes/vframe.c`), materializing outermost first through
   `_PyFrame_Materialize` only before a declared escape (`PYTHON`, `FRAME`,
   `DRAINS`) or at an exit, with hoisted depth and chunk-space guards so exits
   never allocate or raise.
@@ -286,7 +286,7 @@ After any draining or Python-capable call, a trace tests
 `_PY_FINALIZERS_PENDING_BIT` and exits to drain if set; after a Python-capable
 call it also tests `_PyFRAME_F_DISTURBED` on every live frame. An exit flushes
 dirty homes, takes `_PyFRAME_F_DISTURBED` and resumes in the interpreter
-(`Python/trace_exit.c`).
+(`Python/jit/trace/exit.c`).
 
 ## Known gaps
 

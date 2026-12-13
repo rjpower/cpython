@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+# PyJIT Ports Fortran + BLAS/LAPACK Builder Image (scipy, scikit-learn, faiss-cpu)
+
+FROM pyjit-ports-base:latest
+
+USER root
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gfortran \
+    libopenblas-dev \
+    liblapack-dev \
+    libblas-dev \
+    libgmp-dev \
+    libmpfr-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG BUILDER_UID=1001
+ARG BUILDER_GID=1001
+USER ${BUILDER_UID}:${BUILDER_GID}
+WORKDIR /work

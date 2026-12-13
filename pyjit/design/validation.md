@@ -10,9 +10,9 @@ the scripts, and [measurement](measurement.md) owns timing.
 | Point | Evidence required |
 | --- | --- |
 | Design | benefit, scope, semantics, ownership/effects, recovery and reject criteria |
-| Step (fast inner loop) | `python3 pyjit/tools/lint_static.py --strict` (`<2s`, 7 static `pj-*` rules); smoke set on release (JIT off and `-X jit=always`) and assert; `PYTHON_TRACE` modes; `lower_all` under the verifier; 8-benchmark fast core (`off`/`TRACE=off`/`on` + trace stats); `pyjit/tools/forge.py` (32 workers) for multi-module sweeps |
-| Merge | integrator merge check (`T/int/merge-check.sh`): `release`, `assert`, and `clang` builds; `lint_static.py --strict`; `_testinternalcapi` import check; smoke set; `lower_all` (zero errors); unit test modules; `PYC_MAGIC_NUMBER` guard |
-| Join | full regrtest suite across the 4-config matrix (`release`, `assert`/`asserts`, `clang`, `clang-asserts`) with Method JIT + Trace JIT on via `python3 pyjit/tools/forge.py --matrix all` (32 workers, `--with-shapes --with-mimalloc`, `--timeout` 1200 s release / 3600 s debug), plus local `--local-build release --only-container-excluded` for the 4 container-broken tests (`test_socket`, `test_c_stack_unwind`, `test.test_multiprocessing_forkserver.test_misc`, `test_httplib`), plus `PYTHONMALLOC=debug` and `-X jit=always` sweeps |
+| Step (fast inner loop) | `python3 pyjit/tools/lint_static.py --strict` (`<2s`, 25 mechanical `pj-*` rules); `Tools/build/check_header_deps.py`; smoke set on release (JIT off and `-X jit=always`) and assert (`PYTHONMALLOC=debug`); `PYTHON_TRACE` modes; `lower_all` under the verifier; 8-benchmark fast core (`off`/`TRACE=off`/`on` + trace stats); `pyjit/tools/forge.py` (32 workers) for multi-module sweeps |
+| Merge | integrator merge check (`T/int/merge-check.sh`): `release`, `assert`, and `clang` builds; `lint_static.py --strict`; `check_header_deps.py`; `_testinternalcapi` import check; smoke set; `lower_all` (zero errors); unit test modules; `PYC_MAGIC_NUMBER` guard |
+| Join | full regrtest suite across the 4-config matrix (`assert`, `release`, `clang`, `pgo`) with Method JIT + Trace JIT on via `python3 pyjit/tools/forge.py --matrix all` (32 workers, `--with-shapes --with-mimalloc`, `--timeout` 1200 s release / 3600 s debug), plus local `--local-build release --only-container-excluded` for the 4 container-broken tests (`test_socket`, `test_c_stack_unwind`, `test.test_multiprocessing_forkserver.test_misc`, `test_httplib`), plus `PYTHONMALLOC=debug` and `-X jit=always` sweeps |
 | Promotion | user selects the golden; join suites, census and 45-benchmark timing form its record ([STATUS](../STATUS.md)) |
 
 Correctness gates every row; performance is recorded at the join and never gates
@@ -20,11 +20,11 @@ a step or merge. No gate compares digests of generated output.
 
 ## Builds
 
-The 4-config matrix covers GCC (`release`, `assert`/`asserts` with `-O3 -g
---with-assertions`) and Clang (`clang`, `clang-asserts`, catching Clang-only
-attribute errors GCC misses). `Py_DEBUG` and `PYTHONMALLOC=debug` builds serve
-diagnosis, memory checks, and refleak runs (`-R`). Free-threaded builds do not
-compile; the generator checks their macro bodies only.
+The 4-config matrix covers GCC (`assert` with `-O3 -g --with-assertions`,
+`release` with `-O3`) and Clang (`clang`, `pgo` with ThinLTO+PGO, catching
+Clang-only attribute errors GCC misses). `Py_DEBUG` and `PYTHONMALLOC=debug`
+builds serve diagnosis, memory checks, and refleak runs (`-R`). Free-threaded
+builds do not compile; the generator checks their macro bodies only.
 
 ## Choosing checks for a change
 

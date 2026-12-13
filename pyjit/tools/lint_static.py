@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 22 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 25 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -24,6 +24,9 @@ Implements the 22 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   20. pj-no-duplicate-gc-may-be-tracked
   21. pj-cold-call-via-helper
   22. pj-entry0-sync-parity
+  23. pj-freelist-gc-bits-safety
+  24. pj-no-string-field-classify
+  25. pj-raw-mem-frame-slot-cmask
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -69,6 +72,9 @@ ALL_RULES = (
     "pj-no-duplicate-gc-may-be-tracked",
     "pj-cold-call-via-helper",
     "pj-entry0-sync-parity",
+    "pj-freelist-gc-bits-safety",
+    "pj-no-string-field-classify",
+    "pj-raw-mem-frame-slot-cmask",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -2136,6 +2142,133 @@ def check_entry0_sync_parity(repo: Path, cache: FileCache) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 23: pj-freelist-gc-bits-safety
+# ---------------------------------------------------------------------------
+_UNCOUNTED_FREELIST_BAD_RE = re.compile(
+    r"\b_Py_FREELIST_(?:PUSH|FREE)\s*\(\s*(?:lists|embedded_lists|dicts|tuples\b)"
+    r"|\b_Py_FREELIST_POP(?:_KNOWN_GC)?\s*\([^,]+,\s*(?:lists|embedded_lists|dicts|tuples\b)"
+)
+
+
+def check_freelist_gc_bits_safety(repo: Path, cache: FileCache) -> list[Finding]:
+    """Container freelists (`lists`, `embedded_lists`, `dicts`, `tuples`) store
+    uncounted GC entries and must use `_Py_FREELIST_{PUSH,POP,FREE}_UNCOUNTED_GC`
+    so `generations[0].count` and `_PyGC_BITS_UNCOUNTED` stay exact."""
+    rule = "pj-freelist-gc-bits-safety"
+    findings: list[Finding] = []
+    files = expand_globs(repo, ("Objects/**/*.c", "Python/**/*.c"))
+    for rel in files:
+        if is_generated_file(rel, cache):
+            continue
+        if "_Py_FREELIST_" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _UNCOUNTED_FREELIST_BAD_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "container freelist (`lists`/`embedded_lists`/`dicts`/`tuples`) "
+                            "must use `_Py_FREELIST_{PUSH,POP,FREE}_UNCOUNTED_GC`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 24: pj-no-string-field-classify
+# ---------------------------------------------------------------------------
+_FIELD_NAME_ACCESS_RE = re.compile(r"\b_PyJit_Fields\s*\[[^\]]+\]\.name\b")
+_STR_CLASSIFY_CALL_RE = re.compile(
+    r"\b(?:strncmp|strcmp|strstr|[A-Za-z_]\w*str_has_prefix)\s*\("
+)
+
+
+def check_no_string_field_classify(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid runtime string matching on `_PyJit_Fields[...].name` to classify
+    layout fields; read static generated metadata (`heap_class`, `writes_heap`,
+    `is_init`, etc.) from `generated_jit_ops.c.h` instead."""
+    rule = "pj-no-string-field-classify"
+    findings: list[Finding] = []
+    files = expand_globs(repo, ("Python/jit/**/*.c", "Python/jit/**/*.h"))
+    for rel in files:
+        if rel == "Python/jit/ir/ir.c" or is_generated_file(rel, cache):
+            continue
+        if "_PyJit_Fields" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        lines = cache.code_lines(rel)
+        for idx, line in enumerate(lines):
+            lineno = idx + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _FIELD_NAME_ACCESS_RE.search(line):
+                window = "\n".join(lines[idx : min(len(lines), idx + 14)])
+                if _STR_CLASSIFY_CALL_RE.search(window):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.98,
+                            message=(
+                                "runtime string classification of `_PyJit_Fields[...].name`; "
+                                "read generated `_PyJitFieldInfo` / `_PyJitOpInfo` metadata instead"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 25: pj-raw-mem-frame-slot-cmask
+# ---------------------------------------------------------------------------
+_INS_WRITE_SLOTS_CALL_RE = re.compile(r"\b_PyMethodOpt_InsCanWriteFrameSlots\s*\(")
+_CMASK_REF_RE = re.compile(r"\bcmask\b")
+_RAW_MEM_GUARD_RE = re.compile(r"\b_PyJitOp_IsRawMem\s*\(")
+
+
+def check_raw_mem_frame_slot_cmask(repo: Path, cache: FileCache) -> list[Finding]:
+    """Any frame-slot write handler in `Python/jit/method/passes/{dom,opt}.c`
+    that narrows clobber masks via `cmask` must explicitly handle raw
+    `_PyJitOp_IsRawMem` stores with full `~0ULL` invalidation."""
+    rule = "pj-raw-mem-frame-slot-cmask"
+    findings: list[Finding] = []
+    for rel in ("Python/jit/method/passes/dom.c", "Python/jit/method/passes/opt.c"):
+        if not (repo / rel).is_file():
+            continue
+        noqa = cache.noqa(rel)
+        lines = cache.code_lines(rel)
+        for idx, line in enumerate(lines):
+            lineno = idx + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _INS_WRITE_SLOTS_CALL_RE.search(line):
+                window = "\n".join(lines[idx : min(len(lines), idx + 16)])
+                if _CMASK_REF_RE.search(window) and not _RAW_MEM_GUARD_RE.search(window):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.96,
+                            message=(
+                                "`_PyMethodOpt_InsCanWriteFrameSlots()` computes `cmask` "
+                                "without checking `_PyJitOp_IsRawMem()` for full `~0ULL` kill"
+                            ),
+                        )
+                    )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -2159,6 +2292,9 @@ CHECK_DISPATCH = {
     "pj-no-duplicate-gc-may-be-tracked": check_no_duplicate_gc_may_be_tracked,
     "pj-cold-call-via-helper": check_cold_call_via_helper,
     "pj-entry0-sync-parity": check_entry0_sync_parity,
+    "pj-freelist-gc-bits-safety": check_freelist_gc_bits_safety,
+    "pj-no-string-field-classify": check_no_string_field_classify,
+    "pj-raw-mem-frame-slot-cmask": check_raw_mem_frame_slot_cmask,
 }
 
 

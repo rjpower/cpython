@@ -341,7 +341,7 @@ diff -ruN a/python/setup.py b/python/setup.py
  ext_suffix = sysconfig.get_config_var('EXT_SUFFIX')
  
  
-@@ -250,6 +273,54 @@
+@@ -250,6 +273,58 @@
  
          install_prefix = pjoin(build_lib, "pyarrow")
  
@@ -353,19 +353,23 @@ diff -ruN a/python/setup.py b/python/setup.py
 +            if not os.path.isfile(_arrow_cfg):
 +                _cpp_build = os.environ.get("PYARROW_CPP_BUILD_DIR", _cpp_home + "-build")
 +                os.makedirs(_cpp_build, exist_ok=True)
-+                _par = os.environ.get("PYARROW_PARALLEL", "6")
++                _par = os.environ.get("PYARROW_PARALLEL", "4")
 +                _cpp_cmake = [
 +                    "cmake",
 +                    "-S", _cpp_src,
 +                    "-B", _cpp_build,
 +                    "-G", "Ninja",
 +                    "-DCMAKE_BUILD_TYPE=Release",
++                    "-DCMAKE_C_FLAGS=-Wno-discarded-qualifiers",
++                    "-DZLIB_SOURCE=SYSTEM",
 +                    f"-DCMAKE_INSTALL_PREFIX={_cpp_home}",
 +                    "-DCMAKE_INSTALL_LIBDIR=lib",
 +                    "-DARROW_DEPENDENCY_SOURCE=BUNDLED",
 +                    "-DARROW_PARQUET=ON",
 +                    "-DARROW_DATASET=ON",
 +                    "-DARROW_ACERO=ON",
++                    "-DARROW_SUBSTRAIT=ON",
++                    "-DARROW_S3=ON",
 +                    "-DARROW_COMPUTE=ON",
 +                    "-DARROW_FILESYSTEM=ON",
 +                    "-DARROW_JSON=ON",

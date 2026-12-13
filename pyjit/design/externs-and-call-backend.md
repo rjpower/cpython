@@ -13,10 +13,11 @@ the runtime tree.
 
 - **Shared 3-layer backend.** Both the Method JIT and Trace JIT target one
   shared `_PyJitIR` (`_PyJitRef`, `_PyJIT_OP_*`), one `_PyJitAsm` buffer and
-  placement engine (`jit_asm.c`), one typed x86-64 encoder (`jit_x64_asm.h`),
-  one shared MacroAssembler (`jit_x64_masm.c`), and one linear-scan allocator
-  (`trace_alloc.c`). Only `trace_x64.c` and `method_x64.c` hold tier-specific
-  target glue.
+  placement engine (`Python/jit/core/asm.c`), one typed x86-64 encoder
+  (`Python/jit/backends/x86_64/asm.h`), one shared MacroAssembler
+  (`Python/jit/backends/x86_64/masm.c`), and one linear-scan allocator
+  (`Python/jit/target/alloc.c`). Only `backends/x86_64/trace.c` and
+  `backends/x86_64/method.c` hold tier-specific target glue.
 - **Two hand-written ABIs.** Compiled code emits the C convention (SysV x86-64)
   for extern/helper calls and `Py_IR_TAIL_CC` for interpreter/tier transfers
   (plus Method JIT's direct `fast_entry`/`leaf_entry` native calls). The
@@ -39,19 +40,19 @@ the runtime tree.
 
 | Layer / File | Holds |
 | --- | --- |
-| `Include/internal/pycore_jit_ir.h`, `pycore_jit_ops.h` | Shared `_PyJitIR`, `_PyJitRef`, `_PyJIT_OP_*`, `_PyJitOpInfo`, `_PyTraceCSig`, `_PyTraceCOutcome` |
-| `Include/internal/pycore_jit_asm.h`, `Python/jit_asm.c` | Layer A: tier-agnostic `_PyJitAsm` (hot/cold buffer, labels, fixups, CFI) and `_PyJitAsm_Place{,Split}` |
-| `Include/internal/pycore_jit_target.h` | Target interface: `_PyJitCodegen`, `_PyTraceRegFile`, `_PyTraceAbi`, `_PyTraceCallLayout`, `_PyJitMachineRow` |
-| `Python/trace_backend.c`, `Python/trace_alloc.c`, `Python/trace_abi.c` | Target-neutral driver, `_PyJitCodegen_Call`, forward linear-scan allocator + holds + parallel moves, SysV classifier |
-| `Python/method_codegen.c`, `Python/trace_exit.c` | Method JIT CFG allocation/placement driver; neutral `_PyTrace_Exit` home restorer |
-| `Python/jit/backends/x86_64/jit_x64_asm.h` | Layer B: pure typed x86-64 encoder over `_PyJitAsm *` (zero raw opcodes outside this header; compile-time isolated via `JIT_BACKEND_CFLAGS`) |
-| `Python/jit/backends/x86_64/jit_x64_masm.c`, `jit_x64_unwind.c` | Layer C: shared x86-64 MacroAssembler (prologue/epilogue, stack probe + CFI, caller-save, all `_PyJitTarget_*` patching) and x86-64 DWARF/CFI target descriptor |
-| `Python/jit/backends/x86_64/trace_x64.c`, `trace_x64_lower.c` | Thin Trace x64 adapter (register file, ABI tables, moves, exits, fast-link trampolines) and shared `MACHINE` op isel + typed tuple/unicode close stubs |
-| `Python/jit/backends/x86_64/method_x64.c` | Thin Method x64 adapter (`fast_entry`/`fast_entry_tuple2`/`leaf_entry`, direct dispatch, OSR gates, pinned local sync) |
+| `Python/jit/ir/api/jit_ir.h`, `Python/jit/generated/generated_jit_ops.h` | Shared `_PyJitIR`, `_PyJitRef`, `_PyJIT_OP_*`, `_PyJitOpInfo`, `_PyTraceCSig`, `_PyTraceCOutcome` |
+| `Python/jit/core/api/jit_asm.h`, `Python/jit/core/asm.c` | Layer A: tier-agnostic `_PyJitAsm` (hot/cold buffer, labels, fixups, CFI) and `_PyJitAsm_Place{,Split}` |
+| `Python/jit/target/api/jit_target.h` | Target interface: `_PyJitCodegen`, `_PyTraceRegFile`, `_PyTraceAbi`, `_PyTraceCallLayout`, `_PyJitMachineRow` |
+| `Python/jit/target/backend.c`, `Python/jit/target/alloc.c`, `Python/jit/target/abi.c` | Target-neutral driver, `_PyJitCodegen_Call`, forward linear-scan allocator + holds + parallel moves, SysV classifier |
+| `Python/jit/method/codegen.c`, `Python/jit/trace/exit.c` | Method JIT CFG allocation/placement driver; neutral `_PyTrace_Exit` home restorer |
+| `Python/jit/backends/x86_64/asm.h` | Layer B: pure typed x86-64 encoder over `_PyJitAsm *` (zero raw opcodes outside this header; compile-time isolated via `JIT_BACKEND_CFLAGS`) |
+| `Python/jit/backends/x86_64/masm.c`, `Python/jit/backends/x86_64/unwind.c` | Layer C: shared x86-64 MacroAssembler (prologue/epilogue, stack probe + CFI, caller-save, all `_PyJitTarget_*` patching) and x86-64 DWARF/CFI target descriptor |
+| `Python/jit/backends/x86_64/trace.c`, `Python/jit/backends/x86_64/trace_lower.c` | Thin Trace x64 adapter (register file, ABI tables, moves, exits, fast-link trampolines) and shared `MACHINE` op isel + typed tuple/unicode close stubs |
+| `Python/jit/backends/x86_64/method.c` | Thin Method x64 adapter (`fast_entry`/`fast_entry_tuple2`/`leaf_entry`, direct dispatch, OSR gates, pinned local sync) |
 
 ### 1.2 Target interface, exits, and reach
 
-`pycore_jit_target.h` defines `_PyTraceRegFile` (per class: register count,
+`Python/jit/target/api/jit_target.h` defines `_PyTraceRegFile` (per class: register count,
 `allocatable`/`scratch` masks, parallel-move cycle register, DWARF columns),
 `_PyTraceAbi` (arg/result registers, `preserved` mask, stack alignment),
 `_PyTraceCallLayout` (up to `_PyTRACE_MAX_C_ARGS = 8` args and 0-3 result
@@ -64,18 +65,18 @@ and transfers to the trace handler, which saves GPRs/XMMs into
 `_PyTraceExitState` (16 GPRs + 16 FPRs on x86-64), calls `_PyTrace_Exit()`
 through `_PyJitCodegen_Call`, and tail-calls the returned target. Hot linked
 side exits and depth-0 method exits bypass `_PyTrace_Exit` via direct fast-link
-trampolines emitted in `trace_x64.c`.
+trampolines emitted in `backends/x86_64/trace.c`.
 
-Every internal runtime call is a `rel32` fixup; `Python/jit_memory.c` keeps
+Every internal runtime call is a `rel32` fixup; `Python/jit/core/memory.c` keeps
 the 512 MiB hot/cold reservation within `+-2 GiB` of `libpython`'s text so
 every internal symbol reaches (`_PyJitMemory_InRel32Range()` checks reach for
 external C symbols before emitting a direct call). Only Linux x86-64 GIL
-builds are supported (`_PY_JIT_SUPPORTED` in `pycore_jit_memory.h`);
-`jit_unwind.c` retains an AArch64 unwind branch.
+builds are supported (`_PY_JIT_SUPPORTED` in `Include/internal/pycore_jit_memory.h`);
+`Python/jit/core/unwind.c` retains an AArch64 unwind branch.
 
 ## 2. Calling-convention layer
 
-### 2.1 Signatures and SysV classification (`trace_abi.c`)
+### 2.1 Signatures and SysV classification (`target/abi.c`)
 
 One function, `c_signature(extern)`, drives both the generated C prototype
 (verified by `_Static_assert`) and `_PyTraceCSig` in `_PyJit_Ops[]`:
@@ -106,13 +107,13 @@ One function, `c_signature(extern)`, drives both the generated C prototype
   `rdi`/`rsi`/`rdx`/`rcx` with empty `preserved` under GCC 15
   `no_callee_saved_registers`; SysV `preserved` otherwise). Prologues save
   only `TailAbi.preserved & allocatable` (zero pushes on GCC 15 / clang).
-- **Stack probing (`jit_x64_masm.c`)**: `_PyJitX64_EmitStackAlloc()` supports
+- **Stack probing (`backends/x86_64/masm.c`)**: `_PyJitX64_EmitStackAlloc()` supports
   frames up to `MAX_FRAME = 65536` (`MJ_MAX_FRAME = 65536`), probing every
   4 KiB page (`or qword [rsp], 0`) with lockstep DWARF CFI rows when
   `above + frame_size > 4096` (unrolled up to `STACK_PROBE_UNROLL_MAX = 16 KiB`,
   looped above).
 
-## 3. Register manager (`trace_alloc.c`)
+## 3. Register manager (`target/alloc.c`)
 
 ### 3.1 Declared constraints and debug verification
 
@@ -170,7 +171,7 @@ pure extern arith.FloatPower(%x: F64, %y: F64)
 ```
 
 The generator derives `_PyJitOpInfo.reentry` from the highest applicable
-declared effect; trace compilation (`trace_expand_calls.c`) materializes
+declared effect; trace compilation (`trace/expand_calls.c`) materializes
 solely by class (`emit_call` / `after_call`):
 
 | Class | Declared by | Before call | After followed edge | Kills |
@@ -186,7 +187,7 @@ and check `frame.FinalizersPending` after `frame.Deliver`.
 
 ### 4.2 Call sequence, outcomes, and special conventions
 
-`_PyJitCodegen_Call()` (`Python/trace_backend.c`) is the single call sequence
+`_PyJitCodegen_Call()` (`Python/jit/target/backend.c`) is the single call sequence
 used for all externs, `_PyTrace_Exit`, `_PyTrace_Dealloc`,
 `_PyTrace_DropPayload`, and ref-debug helpers:
 1. Classify `_PyTraceCSig` under `_PyTraceTarget_CAbi`.
@@ -250,7 +251,7 @@ or `bind method "m"(self: Exact<T>, ...) -> target;`). `Tools/cases_generator/ro
 generates: (1) a `MODULE.Bind<Target>` macro returning `value(O)` or restartable
 `refused()`, (2) a C adapter `_PyRop_Bind_<module>_<name>(args..., PyValue *out)`
 that C wrappers call first, (3) `_PyRopBinding` entries in
-`Python/generated_rop_bindings.h` registered at init (`Python/rop_bind.c`), and
+`Python/generated_rop_bindings_*.h` registered at init (`Python/rop_bind.c`), and
 (4) specialized `_PyTrace_BoundTemplates` for `py.Call.Bound1`, `Bound2`, and
 `BoundMethod2`. Refusal restarts the generic call cleanly (bound targets may
 never declare `runs_python`, `polls`, `switches_frame`, or draining release).
@@ -272,7 +273,7 @@ and extern across all `PYTHON_JIT` and `PYTHON_TRACE` modes.
 ## 6. Known gaps
 
 - **Over-6-argument rows (#802)**: Ten externs take >6 integer arguments;
-  `trace_abi.c` supports them (`test_trace_abi`), but `own.RetireSources` has
+  `target/abi.c` supports them (`test_trace_abi`), but `own.RetireSources` has
   no lowering and `py.CallEx` edges remain partially refused in traces.
 - **`Frame` / `Thread` constness**: ~25 externs do not yet mark read-only
   `Frame`/`Thread` handles `const`.

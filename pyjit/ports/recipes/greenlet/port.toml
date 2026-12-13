@@ -1,0 +1,178 @@
+[port]
+name = "greenlet"
+version = "3.3.1"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/8a/99/1cd3411c56a410994669062bd73dd58270c00cc074cac15f385a1fd91f8a/greenlet-3.3.1.tar.gz"
+sha256 = "41848f3230b58c08bb43dee542e74a2a2e34d3c59dc3076cec9151aeeedcae98"
+
+[build]
+depends = []
+patches = ["patches/0001-pyjit-greenlet.patch"]
+
+[verify]
+check_soabi = true
+import_test = """
+import asyncio
+import contextvars
+import gc
+import sys
+import greenlet
+
+assert greenlet.__version__ == "3.3.1", greenlet.__version__
+
+# 1. Bidirectional ping-pong (500+ switches to trigger JIT/tracing)
+def ping_pong(n):
+    total = 0
+    for i in range(n):
+        val = greenlet.getcurrent().parent.switch(i * 2)
+        total += val
+    return total
+
+g = greenlet.greenlet(ping_pong)
+acc = 0
+for i in range(500):
+    acc += g.switch(500 if i == 0 else i)
+res = g.switch(500)
+assert g.dead
+assert acc == sum(i * 2 for i in range(500)), acc
+assert res == sum(range(1, 501)), res
+
+# 2. Periodic switch inside hot loop (compiles loop trace + side-exit to switch)
+def periodic():
+    s = 0
+    for i in range(2000):
+        s += i * 3 - (i >> 1)
+        if (i & 63) == 63:
+            s += greenlet.getcurrent().parent.switch(s)
+    return s
+
+gp = greenlet.greenlet(periodic)
+out = gp.switch()
+switches = 0
+while not gp.dead:
+    switches += 1
+    out = gp.switch(1)
+assert out == sum(i * 3 - (i >> 1) for i in range(2000)) + switches
+
+# 3. Exception propagation: gr.throw() and unhandled bubbling
+def catcher():
+    try:
+        greenlet.getcurrent().parent.switch("ready")
+    except ValueError as e:
+        return f"caught:{e}"
+
+g2 = greenlet.greenlet(catcher)
+assert g2.switch() == "ready"
+assert g2.throw(ValueError("boom")) == "caught:boom"
+assert g2.dead
+
+def raiser():
+    greenlet.getcurrent().parent.switch("go")
+    raise RuntimeError("bubble-up")
+
+g3 = greenlet.greenlet(raiser)
+assert g3.switch() == "go"
+try:
+    g3.switch()
+    assert False, "expected RuntimeError"
+except RuntimeError as e:
+    assert str(e) == "bubble-up"
+assert g3.dead
+
+# 4. Nested greenlets + contextvars.ContextVar isolation
+var = contextvars.ContextVar("v", default="root")
+var.set("main")
+seen_ok = []
+
+def level1():
+    var.set("L1")
+    def level2():
+        var.set("L2")
+        for _ in range(100):
+            greenlet.getcurrent().parent.switch(var.get())
+        return var.get()
+    inner = greenlet.greenlet(level2)
+    for _ in range(100):
+        seen_ok.append((var.get(), inner.switch()))
+    assert inner.switch() == "L2"
+    assert inner.dead
+    assert var.get() == "L1"
+    return "done"
+
+outer = greenlet.greenlet(level1)
+assert outer.switch() == "done"
+assert outer.dead
+assert var.get() == "main"
+assert len(seen_ok) == 100 and all(a == "L1" and b == "L2" for a, b in seen_ok)
+
+# 5. Interleaved C-frame borrow scopes (sorted key callback switching)
+big_a = tuple(range(1000))
+big_b = tuple(range(1000, 2000))
+ga = gb = None
+
+def sort_with_switch(data, other_fn):
+    c = [0]
+    def key_fn(x):
+        c[0] += 1
+        if c[0] % 200 == 0:
+            other_fn()
+        return -x
+    return sorted(data, key=key_fn)
+
+ga = greenlet.greenlet(lambda: sort_with_switch(big_a, lambda: gb.switch()))
+gb = greenlet.greenlet(lambda: sort_with_switch(big_b, lambda: ga.switch()))
+ra = ga.switch()
+rb = gb.switch() if not gb.dead else None
+while not ga.dead or not gb.dead:
+    if not ga.dead:
+        ra = ga.switch()
+    if not gb.dead:
+        rb = gb.switch()
+assert ga.dead and gb.dead
+
+# 6. GC cleanup of live suspended greenlets & gr_frame introspection
+killed = []
+def suspended():
+    try:
+        greenlet.getcurrent().parent.switch("alive")
+    except greenlet.GreenletExit:
+        killed.append(True)
+        raise
+
+g4 = greenlet.greenlet(suspended)
+assert g4.switch() == "alive"
+assert not g4.dead
+assert g4.parent is greenlet.getcurrent()
+assert g4.gr_frame is not None and g4.gr_frame.f_code.co_name == "suspended"
+del g4
+gc.collect()
+assert killed == [True], killed
+
+# 7. SQLAlchemy-style asyncio <-> greenlet bridge
+async def greenlet_spawn(fn, *args):
+    ctx = greenlet.greenlet(fn)
+    res = ctx.switch(*args)
+    while not ctx.dead:
+        try:
+            val = await res
+        except Exception:
+            res = ctx.throw(*sys.exc_info())
+        else:
+            res = ctx.switch(val)
+    return res
+
+async def async_inc(x):
+    await asyncio.sleep(0)
+    return x + 1
+
+def sync_sum(n):
+    return sum(greenlet.getcurrent().parent.switch(async_inc(i)) for i in range(n))
+
+assert asyncio.run(greenlet_spawn(sync_sum, 100)) == sum(range(1, 101))
+
+print("greenlet OK:", greenlet.__version__, greenlet._greenlet.__file__)
+"""

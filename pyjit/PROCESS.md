@@ -1,77 +1,64 @@
-# Development process
+# Development Process
 
-The integrator owns integration, merged validation, measurement, and
-[STATUS](STATUS.md). Start with [GOAL](GOAL.md) and [STATUS](STATUS.md);
-[HANDOFF](HANDOFF.md) has paths, flags, and scripts.
+How PyJIT changes are designed, verified, and landed. See [HANDOFF.md](HANDOFF.md) for paths and
+commands, [design/validation.md](design/validation.md) for test matrices, and
+[design/measurement.md](design/measurement.md) for benchmark methodology.
 
-## Rebuild policy
+## Core Policies
 
-This project rebuilds Python and ports extensions. Hard upstream source or
-binary compatibility is not an admission gate; update affected callers and
-document external edits. Preserve Python behavior, explicit ownership, and
-useful errors. Hard crashes from ordinary code (even only under OOM) are
-recorded and scheduled for a fix; crashes reachable only from hand-crafted code
-objects or `.pyc` files are not must-fix.
+- **Rebuild & port policy**: PyJIT rebuilds CPython and ports extensions. Hard upstream C-API
+  source/binary compatibility is not an admission gate; update affected callers and document
+  changes. Python language behavior, exception semantics, and explicit ownership are non-negotiable.
+- **Minimal-reproducer crash policy**: Any hard crash (segfault, abort, assertion failure, refcount
+  or `PYTHONMALLOC=debug` error) reachable from ordinary Python code — including under OOM — must
+  be reduced to a minimal reproducer, fixed, and covered by a regression test. Crashes reachable
+  only from hand-crafted bytecode or malformed `.pyc` files are not must-fix.
+- **Correctness gates; timing is recorded**: Never gate a merge on noisy intermediate timing or
+  generated-output digests. Only default execution (`PYTHON_JIT=on PYTHON_TRACE=on`) counts for
+  headline performance.
+- **Declarative contracts**: Every `.rop` handler, layout field, stub, and extern declares its
+  effects and ownership explicitly; the generator verifies them rather than inferring them.
 
-## The recurring 4-phase loop (Stage 7+)
+## Build & Static Verification Gates
 
-Stage 7+ advances toward `0.50×` on the 16-app real-world suite in repeating
-4-phase iterations:
+Every runtime change must pass all static and build checks before landing on `pyjit/tj95`:
 
-1. **Reflect & analyze**: profile the 16-app suite (`perf record`/`perf stat`,
-   live JIT asm, latest archive in [results/](results/)) and run
-   `lint_static.py --strict` plus review lanes from
+| Gate | Command / Config | Requirement |
+| --- | --- | --- |
+| **Static lint (25 rules)** | `python3 pyjit/tools/lint_static.py --strict` | `0` findings (`<2s`); pairs with [lint/catalog.yaml](lint/catalog.yaml) |
+| **Header deps** | `python3 Tools/build/check_header_deps.py <builddir>` | Exit `0` (all Makefile header prerequisites present) |
+| **`.rop` / Clinic regen** | `make regen-cases` | Clean regeneration with zero drift |
+| **4-config builds** | `assert`, `release`, `clang`, `pgo` | Zero warnings/errors across GCC 15.2 and Clang 21 |
+| **Memory & debug safety** | `PYTHONMALLOC=debug` on `tj95-assert` + `-X jit=always` | Zero leaks, heap corruption, or verifier/honesty-scope failures |
+| **Full qualification** | `python3 pyjit/tools/forge.py --matrix all` + local `--only-container-excluded` | Green across stdlib + JIT/trace/ROP/C-API suites (1200 s timeout release/assert, 3600 s debug) |
+
+## Iteration Workflow
+
+Work runs in a repeating 4-phase loop (`reflect & analyze → cleanup → speedup → commit`):
+
+1. **Reflect & analyze**: Profile the 16-app suite (`perf record`/`perf stat`, live JIT asm via
+   `-X jit_perf_map`) and run `lint_static.py --strict` plus review lanes from
    [lint/catalog.yaml](lint/catalog.yaml) (`interfaces`, `meta`, `complexity`,
    `confidence_floor: 0.75`).
-2. **Cleanup**: fix high-signal correctness/lint findings (per
-   [design/coding-guide.md](design/coding-guide.md)) and prune merged scratch
-   worktrees/builds before stacking new compiler complexity.
-3. **Speedup**: land focused units targeting the top structural walls in
-   [STATUS](STATUS.md) (skipping separate LIR and inline short strings),
-   iterating on the fast 8-benchmark core and verifying on the full 45-benchmark
-   suite (defined in [design/measurement.md](design/measurement.md)).
-4. **Commit**: run full 4-config qualification (`release`, `asserts`, `clang`,
-   `clang-asserts` + `PYTHONMALLOC=debug` + `-X jit=always` + `lint_static.py --strict`),
-   archive evaluation results, update [STATUS](STATUS.md), and advance the
-   golden per the promotion rule below.
+2. **Cleanup**: Land high-signal correctness, soundness, and layering fixes per
+   [design/coding-guide.md](design/coding-guide.md) before stacking new optimizations.
+3. **Speedup**: Execute disjoint units in parallel worktrees, iterating locally on unit tests and
+   the fast 8-benchmark core ([design/measurement.md](design/measurement.md)), then verifying on
+   the full 16-app + 29-kernel suites.
+4. **Commit & qualify**: Run the 4-config qualification sweep (`assert`, `release`, `clang`, `pgo`)
+   with `PYTHONMALLOC=debug`, `lint_static.py --strict`, and `check_header_deps.py`; update
+   [STATUS.md](STATUS.md); advance the local golden.
 
-## Rounds and units
+## Git & Local Golden Tagging
 
-A round plan orders independent units in parallel and dependent units after
-merges. Each unit follows:
-
-1. **Brief**: goal, disjoint file ownership, small-first test ladder, and scope
-   cut.
-2. **Work**: own worktree and builds; update all callers and generated `.rop`
-   products together; leave edits uncommitted for review.
-3. **Fast inner loop**: iterate on targeted unit tests and the 8-benchmark core
-   ([design/measurement.md](design/measurement.md)); use `forge.py`
-   (`--workers 32`, `--rerun-failed`, `--prebuilt-dir` or `--matrix`) for
-   distributed test sweeps.
-4. **Merge check**: integrator runs `merge-check.sh` (GCC release/assert + Clang
-   builds, smoke set, `lower_all.py`, unit tests). Correctness gates merges;
-   performance does not.
-5. **Join**: full 4-config suites via `forge.py --matrix all` plus local
-   `--only-container-excluded` (falling back to local 4-config builds if forge
-   is unavailable). Every regrtest run passes `--timeout` (1200 s release/assert,
-   3600 s debug).
-6. **Promotion (local-only policy)**: fast-forward `pyjit/golden` locally
-   (`git branch -f pyjit/golden HEAD`) and create a local tag
-   `pyjit-golden-DATE-NAME`. Do **not** run `pyjit/tools/promote.py` or
-   `git push` until remote promotion is explicitly re-enabled.
-
-## Rules
-
-- Gate on correctness, never on intermediate timing or digest/identity checks;
-  only default mode (`PYTHON_JIT=on`, `PYTHON_TRACE=on`) counts for performance.
-- Every declared `.rop` handler, stub, and extern has an explicit contract
-  verified by the generator, never inferred.
-- Never amend or rebase pushed commits; fixes are new commits; no co-author
-  trailers.
-- Assert sweeps use release builds with `-O3 -g --with-assertions`; debug builds
-  serve diagnosis and refleak runs.
-- If a review tool fails, run one review by another reviewer rather than
-  rewording around a filter.
-
-See [validation](design/validation.md) for test gates and
-[measurement](design/measurement.md) for benchmark lists and timing rules.
+- **Local-only golden policy**: Fast-forward the local golden branch and tag locally:
+  ```bash
+  git branch -f pyjit/golden HEAD
+  git tag pyjit-golden-YYYYMMDD-NAME HEAD
+  ```
+  Do **not** run `pyjit/tools/promote.py` or `git push` unless remote promotion is explicitly
+  re-enabled.
+- **History hygiene**: Never amend or rebase published commits; land fixes as new commits; no
+  co-author trailers.
+- **Coordinator ownership**: The coordinator owns integration merges onto `pyjit/tj95`, merged
+  qualification, [STATUS.md](STATUS.md) updates, and commits to the docs checkout.

@@ -4,6 +4,8 @@ Declarative local ports tree, shared Cython/PyO3/pybind11/nanobind patches,
 Tier 0 zero-`Py*`-symbol platform wheel pass-through, and filtering PEP 503
 Simple Repository server for building and installing native Python extensions
 against PyJIT (`tj95`, `SOABI=boilvalrc3-316-x86_64-linux-gnu`) via `uv`.
+See [PyJIT README](../README.md) for the runtime overview and
+[STATUS](../STATUS.md) for current golden and Marin test results.
 
 All build workspaces, downloaded sdists, buildtools venvs, logs, and wheelhouse
 outputs live **outside git** under:
@@ -12,11 +14,39 @@ outputs live **outside git** under:
 
 ## Layout
 
-- `build_ports.py` — Topological recipe builder, ABI verifier (`EXT_SUFFIX` +
-  `nm -D -u` zero-missing-`Py*`-symbols check), automatic `depends` build-venv
-  installation, Cython re-generation (`cythonize_files`), nanobind patching
-  (`nanobind_patch`), and isolated `PYTHON_JIT=on PYTHON_TRACE=on` smoke-test
-  runner.
+- `build_ports.py` — Topological recipe builder, minimal-privilege container
+  dispatcher (`--container auto|none|base|fortran|bazel` and per-recipe
+  `container = "base" | "fortran" | "bazel"`), ABI verifier (`EXT_SUFFIX` +
+  `nm -D -u` zero-missing-`Py*`-symbols + `ldd` check), shared-library wheel
+  bundler (`bundle_libs` via `patchelf`), automatic `depends` / `extra_build_deps`
+  build-venv installation, Cython re-generation (`cythonize_files`), shared
+  `nanobind_patch` / `pybind11_patch` / `compat_header` injection, custom
+  `kind = "script"` builds, and host-side isolated `PYTHON_JIT=on PYTHON_TRACE=on`
+  smoke-test runner.
+- `docker/` — Layered builder Dockerfiles matching host Ubuntu 26.04 (glibc 2.43)
+  so host `tj95-pgo-prefix` (`math.so` requires `GLIBC_2.41`) runs natively
+  read-only inside minimal-privilege containers (`--user uid:gid --cap-drop=ALL
+  --security-opt=no-new-privileges:true`, `:ro` bind mount at the exact host
+  prefix path):
+  - `Dockerfile.base` (`pyjit-ports-base:latest`): Ubuntu 26.04 + GCC 15, Clang/LLD,
+    CMake, Ninja, `uv`, Rust stable (`/opt/rust`), `/opt/buildtools` (Cython,
+    maturin, meson, ninja, patchelf), and standard C/C++ dev headers (`libffi-dev`,
+    `libssl-dev`, `libxml2-dev`, `libxslt1-dev`, `libjpeg-turbo8-dev`, `libpng-dev`,
+    `libyaml-dev`, `libfreetype-dev`, `liblz4-dev`, `libunwind-dev`, `libelf-dev`,
+    `libdw-dev`, `libcurl4-openssl-dev`, `libhdf5-dev`, `libre2-dev`,
+    `liblexbor-dev`, `libabsl-dev`, `libuchardet-dev`, etc.).
+  - `Dockerfile.fortran` (`pyjit-ports-fortran:latest`, `FROM pyjit-ports-base`):
+    adds `gfortran`, `libopenblas-dev`, `liblapack-dev`, `libblas-dev`,
+    `libgmp-dev`, `libmpfr-dev` (for `scipy`, `scikit-learn`).
+  - `Dockerfile.bazel` (`pyjit-ports-bazel:latest`, `FROM pyjit-ports-base`):
+    adds `bazelisk` (`/usr/local/bin/bazel`), JRE, `rsync` (for `tensorstore`,
+    CPU `jaxlib`).
+- `compat/pyjit_port_compat.h` — Shared C/C++ compatibility header (injectable
+  via `compat_header = true` -> `-include .../pyjit_port_compat.h`) providing
+  unified owned-reference container accessors (`pyjit_port_list_get_item_ref`,
+  `pyjit_port_tuple_get_item_ref`, `pyjit_port_seq_fast_get_item_ref`,
+  `pyjit_port_dict_next_ref`), `pyjit_port_sys_get_object_ref`, and
+  `pyjit_port_weakref_get_borrowed` on top of `<cpython/pyvalue_borrow_compat.h>`.
 - `wheel_retag.py` — Wheel ABI/symbol verifier, `.abi3.so` -> `boilvalrc3-316`
   retagger, Tier 0 `py3-none-manylinux*` verifier & fetcher (`verify-tier0` /
   `fetch-tier0`), read-only `marin-*` local wheel repacker
@@ -42,10 +72,17 @@ outputs live **outside git** under:
 - `patches/nanobind/` — Shared nanobind 2.x/3.x patch (`#ifdef Py_VALUE_COMPAT`)
   routing direct `((PyTupleObject*)x)->ob_item` / `((PyListObject*)x)->ob_item`
   fast paths in `common.cpp`, `nb_func.cpp`, and `nb_types.h` to nanobind's
-  existing portable `Py_LIMITED_API` / `PYPY_VERSION` fallbacks.
+  existing portable `Py_LIMITED_API` / `PYPY_VERSION` fallbacks, plus guarding
+  `{ members ? Py_tp_members : 0, members }` in `nb_static_property.cpp` because
+  PyJIT's `PyProperty_Type.tp_members` is `NULL` (fixes `gemmi` and static
+  properties in `jaxlib`).
+- `patches/pybind11/` — Shared pybind11 2.x/3.x patch (`apply_pybind11_patch.py`,
+  `#ifdef Py_VALUE_COMPAT`) avoiding opaque `PyCFunctionObject` docstring access
+  in `pybind11.h` and replacing `PySequence_Fast_ITEMS` in `pytypes.h`
+  (`sequence_fast_readonly`) with owned `PyList_GetItemRef`/`PyTuple_GetItemRef`.
 - `recipes/<pkg>/port.toml` — Declarative per-package port recipes + `patches/`.
 
-## Inventory (60 Native Ports + 8 Prefetched Tier 0 Wheels + 7 Marin Local Wheels + 6 Pure-Py Wheels)
+## Inventory (89 Verified Wheels: 70 Native + 8 Tier 0 + 11 Pure-Py [7 Marin Local + 4 Fallbacks], Plus 1 Staged Bazel Recipe)
 
 ### Phase 1A / 1B — Core Data, Arrow, Crypto & Iris Native (15 native ports)
 
@@ -60,7 +97,7 @@ outputs live **outside git** under:
 | `numpy` | `2.3.5` | `meson` | Shared Cython + C-API prelude |
 | `polars-runtime-32` | `1.42.1` | `maturin` | Shared PyO3 patch |
 | `psutil` | `7.2.2` | `setuptools` | Zero patch |
-| `pyarrow` | `23.0.1` | `cmake-cython` | Rebuilt against `METH_VALUE`-safe shared Cython + C-API prelude |
+| `pyarrow` | `23.0.1` | `cmake-cython` | Rebuilt in `pyjit-ports-base` with `ARROW_SUBSTRAIT=ON` + `ARROW_S3=ON` (`S3FileSystem` + `pyarrow.substrait`), `METH_VALUE`-safe shared Cython + C-API prelude |
 | `pydantic-core` | `2.50.0` | `maturin` | Shared PyO3 patch |
 | `pyqwest` | `0.6.1` | `maturin` | Shared PyO3 patch |
 | `vortex-data` | `0.61.0` | `maturin` | Shared PyO3 patch |
@@ -127,6 +164,22 @@ outputs live **outside git** under:
 | `soxr` | `1.0.0` | `setuptools` | Shared nanobind patch + `-DPy_VALUE_BORROW_COMPAT` + 1-line `CMakeLists.txt` patch removing `STABLE_ABI` (0 C++ patches) |
 | `resiliparse` | `0.17.2` | `setuptools` | `marin-community/chatnoir-resiliparse` (`main-legacy`), shared Cython patch + `-DPy_VALUE_BORROW_COMPAT` + `ports-devlibs` lexbor/re2/uchardet (0 source patches) |
 
+### Wave 3 — Containerized Builds, Deep C/C++/Rust Ports & Bazel (10 built + 1 staged)
+
+| Package | Version | Kind | Container | Patch / Compat Mode |
+| --- | --- | --- | --- | --- |
+| `protobuf` | `6.33.6` | `setuptools` | `base` | Native `upb` (`google._upb._message`), `compat_header = true` + `-DPy_VALUE_BORROW_COMPAT` (0 source patches; upgraded from pure-Py fallback) |
+| `scipy` | `1.17.0` | `meson` | `fortran` | Shared Cython + `pybind11_patch` + `-DPy_VALUE_BORROW_COMPAT` + bundled `libopenblas` (0 source patches) |
+| `scikit-learn` | `1.8.0` | `meson` | `fortran` | Shared Cython + `-DPy_VALUE_BORROW_COMPAT` + `numpy`/`scipy` (0 source patches) |
+| `greenlet` | `3.3.1` | `setuptools` | host | `greenlet_pyjit_compat.hpp` (`PyJitState`: per-greenlet `_PyBorrowStack`, `eval_activation`, `_PyTrace_RecordExit`, owned-ref helpers); 133/140 upstream unittest, 0 crashes |
+| `orjson` | `3.11.9` | `maturin` | host | Owned-ref `PyList_GetItemRef`/`PyTuple_GetItemRef`/`PyDict_NextEntryRef`, PyJIT compact unicode & 32-bit `ob_refcnt` fix; 819/819 upstream pytest |
+| `memray` | `1.19.3` | `setuptools` | `base` | Owned `PyDict_GetItemStringRef`, optional `libdebuginfod`, PyJIT SOABI `_inject`, bundled `liblz4`/`libunwind`/`libxxhash`; Python + native hybrid traces |
+| `gemmi` | `0.7.5` | `setuptools` | host | Fixed nanobind `nb_static_property.cpp` `NULL` `Py_tp_members` abort + nanobind 3.x compat; 208/208 upstream unittest |
+| `h5py` | `3.15.1` | `setuptools` | `base` | Shared Cython + `-DPy_VALUE_BORROW_COMPAT` + bundled `libhdf5`/`libsz`/`libaec` (0 source patches) |
+| `sqlalchemy` | `2.0.46` | `setuptools` | `base` | Shared Cython + `-DPy_VALUE_BORROW_COMPAT` + `greenlet_spawn`/`await_only` verified (0 source patches; upgraded from pure-Py fallback) |
+| `tensorstore` | `0.1.84` | `setuptools` | `bazel` | Bazel 8.5.1 + patched `pybind11` 3.0.2 + `PyWeakref_GetRef` + portable `PySliceObject` `.attr()` + `PySequence_Fast_ITEMS` -> `*GetItemRef` |
+| `jaxlib` *(staged)* | `0.12.0` | `script` | `bazel` | Bazel 9.2.0 Bzlmod `local_runtime_repo` PyJIT 3.16 toolchain + `nanobind`/`pybind11`/`jax_jit.cc`/`python_hooks.h` patches; 654/654 smoke actions + 7,008/21,139 full actions verified with 0 errors (resume with `build_ports.py jaxlib`) |
+
 > **Non-root C library headers & runtimes (`ports-devlibs`):** `pillow`, `lxml`,
 > `pyyaml`, and `resiliparse` compile against Ubuntu `-dev` headers
 > (`libjpeg-turbo8-dev`, `libpng-dev`, `libxslt1-dev`, `libyaml-dev`,
@@ -147,25 +200,41 @@ outputs live **outside git** under:
 
 ### Pure-Python Fallbacks & Marin Local Wheels (`wheel_retag.py`)
 
-- **Pure-Python fallback / companion wheels (6):** `charset-normalizer==3.4.4`,
-  `google-crc32c==1.8.0`, `ijson==3.6.0`, `polars==1.42.1`, `protobuf==6.33.6`,
-  `sqlalchemy==2.0.46` (C-ext disabled, `greenlet` stripped).
+- **Pure-Python fallback / companion wheels (4):** `charset-normalizer==3.4.4`,
+  `google-crc32c==1.8.0`, `ijson==3.6.0`, `polars==1.42.1` (`protobuf` and
+  `sqlalchemy` were promoted to native wheels in Wave 3).
 - **Repacked Marin local pure-Python wheels (7):** `marin-dupekit==0.1.2`,
   `marin-finelog==0.2.11`, `marin-finestore==0.1.0`, `marin-fray==0.2.0`,
   `marin-iris==0.2.0`, `marin-rigging==0.2.0`, `marin-zephyr==0.2.0`.
 
 ## Quickstart
 
+### 0. Build minimal-privilege container images (one-time)
+
+```bash
+docker build --build-arg BUILDER_UID=$(id -u) --build-arg BUILDER_GID=$(id -g) \
+  -t pyjit-ports-base:latest -f pyjit/ports/docker/Dockerfile.base pyjit/ports/docker/
+docker build --build-arg BUILDER_UID=$(id -u) --build-arg BUILDER_GID=$(id -g) \
+  -t pyjit-ports-fortran:latest -f pyjit/ports/docker/Dockerfile.fortran pyjit/ports/docker/
+docker build --build-arg BUILDER_UID=$(id -u) --build-arg BUILDER_GID=$(id -g) \
+  -t pyjit-ports-bazel:latest -f pyjit/ports/docker/Dockerfile.bazel pyjit/ports/docker/
+```
+
 ### 1. Build native ports
 
 ```bash
-# List available recipes
+# List available recipes (shows container image metadata)
 python3 pyjit/ports/build_ports.py --list
 
-# Build specific ports or a whole wave against tj95-pgo-prefix
+# Build ports against tj95-pgo-prefix (auto-dispatches to container when port.toml sets container = ...)
 python3 pyjit/ports/build_ports.py \
   --python /home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-pgo-prefix/bin/python3 \
-  --phase 2c
+  scipy scikit-learn pyarrow protobuf memray tensorstore
+
+# Force any recipe to run inside pyjit-ports-base
+python3 pyjit/ports/build_ports.py \
+  --python /home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-pgo-prefix/bin/python3 \
+  --container base --force wrapt
 ```
 
 ### 2. Fetch Tier 0 wheels, repack local `marin-*` wheels & pure-Python fallbacks

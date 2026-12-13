@@ -54,9 +54,9 @@ encoding and no boxed mode. Only the representation readers listed in
 | `Py_OWNED_MASK` | `(0xFFFF << 48) \| Py_TAG_BITS` | `pycore_value.h` |
 | `PyValue_NULL_BITS` | `0` | `pycore_value.h` |
 
-`pycore_pyvalue.h` is `Include/internal/pycore_pyvalue.h`; there is no public
-`Include/pyvalue.h`. The C type, not these bits, distinguishes an owner from a
-borrow.
+`pycore_pyvalue.h` is `Include/internal/pycore_pyvalue.h` (there is no public
+pyvalue header under `Include/`). The C type, not these bits, distinguishes an
+owner from a borrow.
 
 | Top 16 bits | Low 48 bits | Region | Meaning |
 |---|---|---|---|

@@ -1,0 +1,261 @@
+diff --git a/bazel/repo_rules/third_party_pypa_package.bzl b/bazel/repo_rules/third_party_pypa_package.bzl
+--- a/bazel/repo_rules/third_party_pypa_package.bzl
++++ b/bazel/repo_rules/third_party_pypa_package.bzl
+@@ -170,13 +170,22 @@
+         content = _requirements_frozen_content(ctx.attr.requirement),
+         executable = False,
+     )
+-    _pip_install(
+-        ctx,
+-        requirement_filename = "_requirements_frozen.txt",
+-        postinstall_fix = ctx.attr._postinstall_fix,
+-        interpreter_path = interpreter_path,
+-        logger = logger,
+-    )
++    if target in ("numpy", "ml_dtypes"):
++        exec_result = repo_utils.execute_unchecked(
++            ctx,
++            op = "UseInstalled({})".format(target),
++            arguments = [
++                interpreter_path,
++                "-c",
++                "import importlib.util, os, pathlib; p = pathlib.Path(importlib.util.find_spec(%r).origin).parent; os.symlink(p, %r)" % (target, target),
++            ],
++            quiet = True,
++            logger = logger,
++        )
++        if exec_result.return_code != 0:
++            logger.fail(lambda: "UseInstalled({}) failed: {}".format(target, exec_result.describe_failure()))
++    else:
++        _pip_install(ctx, requirement_filename = "_requirements_frozen.txt", postinstall_fix = ctx.attr._postinstall_fix, interpreter_path = interpreter_path, logger = logger)
+ 
+     build_file_content = _PYPA_BUILD_FILE_TEMPLATE.format(
+         target = ctx.attr.target,
+diff --git a/python/tensorstore/dim_expression.cc b/python/tensorstore/dim_expression.cc
+--- a/python/tensorstore/dim_expression.cc
++++ b/python/tensorstore/dim_expression.cc
+@@ -1570,9 +1570,12 @@
+     std::vector<py::object> seq_objs;
+     Py_ssize_t seq_size = PySequence_Fast_GET_SIZE(seq.ptr());
+     seq_objs.reserve(seq_size);
+-    PyObject** elems = PySequence_Fast_ITEMS(seq.ptr());
+     for (Py_ssize_t i = 0; i < seq_size; ++i) {
+-      seq_objs.push_back(py::reinterpret_borrow<py::object>(elems[i]));
++      PyObject* elem = PyList_Check(seq.ptr())
++          ? PyList_GetItemRef(seq.ptr(), i)
++          : PyTuple_GetItemRef(seq.ptr(), i);
++      if (!elem) throw py::error_already_set();
++      seq_objs.push_back(py::reinterpret_steal<py::object>(elem));
+     }
+     for (const auto& obj : seq_objs) {
+       if (!CastToDimensionSelection(obj, out)) return false;
+@@ -1656,9 +1659,10 @@
+   if (PySlice_Unpack(src.ptr(), &start, &stop, &step) != 0) {
+     return false;
+   }
+-  auto* slice_obj = reinterpret_cast<PySliceObject*>(src.ptr());
+-  if (slice_obj->start != Py_None) value.inclusive_start = start;
+-  if (slice_obj->stop != Py_None) value.exclusive_stop = stop;
++  pybind11::object s_start = src.attr("start");
++  pybind11::object s_stop = src.attr("stop");
++  if (!s_start.is_none()) value.inclusive_start = start;
++  if (!s_stop.is_none()) value.exclusive_stop = stop;
+   value.step = step;
+   return true;
+ }
+diff --git a/python/tensorstore/garbage_collection.cc b/python/tensorstore/garbage_collection.cc
+--- a/python/tensorstore/garbage_collection.cc
++++ b/python/tensorstore/garbage_collection.cc
+@@ -105,11 +105,11 @@
+     }
+ 
+     // Actual weak reference.
+-    PyObject* python_obj = PyWeakref_GET_OBJECT(weak_ref.get());
+-    if (python_obj == Py_None) return;
++    PyObject* python_obj = nullptr;
++    if (PyWeakref_GetRef(weak_ref.get(), &python_obj) <= 0 || !python_obj) return;
+ 
+-    if (manager_.python_refs_.insert(python_obj).second) {
+-      Py_INCREF(python_obj);
++    if (!manager_.python_refs_.insert(python_obj).second) {
++      Py_DECREF(python_obj);
+     }
+     return;
+   }
+@@ -198,11 +198,18 @@
+     // Actually a strong reference.
+     return weak_ref.get();
+   }
+-  PyObject* obj = PyWeakref_GET_OBJECT(weak_ref.get());
+-  if (obj == Py_None) {
++  PyObject* obj = nullptr;
++  int rc = PyWeakref_GetRef(weak_ref.get(), &obj);
++  if (rc <= 0 || !obj) {
++    if (rc < 0) PyErr_Clear();
+     // Since `None` does not support weak references, we know that the actual
+     // value was not `None`.
+     return pybind11::handle();
+   }
++#ifdef Py_VALUE_COMPAT
++  obj = _PyBorrow_Keep(obj);
++#else
++  Py_DECREF(obj);
++#endif
+   auto* python_type = Py_TYPE(obj);
+   if (python_type == &WeakRefAdapterType) {
+     return reinterpret_cast<WeakRefAdapterObject*>(obj)->owned_object;
+diff --git a/python/tensorstore/numpy_indexing_spec.cc b/python/tensorstore/numpy_indexing_spec.cc
+--- a/python/tensorstore/numpy_indexing_spec.cc
++++ b/python/tensorstore/numpy_indexing_spec.cc
+@@ -101,7 +101,6 @@
+       return builder.AddNewAxis();
+     }
+     if (PySlice_Check(term.ptr())) {
+-      auto* slice_obj = reinterpret_cast<PySliceObject*>(term.ptr());
+       const auto get_slice_index = [](py::handle handle) {
+         return ToIndexVectorOrScalarContainer(
+             CastOrTypeError<OptionallyImplicitIndexVectorOrScalarContainer>(
+@@ -109,9 +108,12 @@
+                 "slice indices must be integers or None or have an __index__ "
+                 "method"));
+       };
+-      auto start = get_slice_index(slice_obj->start);
+-      auto stop = get_slice_index(slice_obj->stop);
+-      auto step = get_slice_index(slice_obj->step);
++      py::object s_start = term.attr("start");
++      py::object s_stop = term.attr("stop");
++      py::object s_step = term.attr("step");
++      auto start = get_slice_index(s_start);
++      auto stop = get_slice_index(s_stop);
++      auto step = get_slice_index(s_step);
+       return builder.AddSlice(start, stop, step);
+     }
+     // Check for an integer index.  Bool scalars are not treated as integer
+diff --git a/python/tensorstore/typed_slice.h b/python/tensorstore/typed_slice.h
+--- a/python/tensorstore/typed_slice.h
++++ b/python/tensorstore/typed_slice.h
+@@ -54,10 +54,12 @@
+     pybind11::detail::make_caster<Stop> stop_caster;
+     pybind11::detail::make_caster<Step> step_caster;
+     if (!PySlice_Check(src.ptr())) return false;
+-    auto* slice_obj = reinterpret_cast<PySliceObject*>(src.ptr());
+-    if (!start_caster.load(slice_obj->start, convert) ||
+-        !stop_caster.load(slice_obj->stop, convert) ||
+-        !step_caster.load(slice_obj->step, convert)) {
++    pybind11::object s_start = src.attr("start");
++    pybind11::object s_stop = src.attr("stop");
++    pybind11::object s_step = src.attr("step");
++    if (!start_caster.load(s_start, convert) ||
++        !stop_caster.load(s_stop, convert) ||
++        !step_caster.load(s_step, convert)) {
+       return false;
+     }
+     value.start = pybind11::detail::cast_op<Start&&>(std::move(start_caster));
+diff --git a/third_party/com_github_pybind_pybind11/patches/pyjit.diff b/third_party/com_github_pybind_pybind11/patches/pyjit.diff
+new file mode 100644
+--- /dev/null
++++ b/third_party/com_github_pybind_pybind11/patches/pyjit.diff
+@@ -0,0 +1,89 @@
++diff --git a/include/pybind11/pybind11.h b/include/pybind11/pybind11.h
++index 0f31262..49a05ab 100644
++--- a/include/pybind11/pybind11.h
+++++ b/include/pybind11/pybind11.h
++@@ -782,11 +782,29 @@ protected:
++             }
++         }
++ 
++-        auto *func = reinterpret_cast<PyCFunctionObject *>(m_ptr);
++         // Install docstring if it's non-empty (when at least one option is enabled)
++         auto *doc = signatures.empty() ? nullptr : PYBIND11_COMPAT_STRDUP(signatures.c_str());
+++#ifdef Py_VALUE_COMPAT
+++        PyObject *orig_func = m_ptr;
+++        PyMethodDef *method_def = nullptr;
+++        for (auto *it = chain_start; it != nullptr; it = it->next) {
+++            if (it->def != nullptr) {
+++                method_def = it->def;
+++                break;
+++            }
+++        }
+++        if (method_def != nullptr) {
+++            std::free(const_cast<char *>(method_def->ml_doc));
+++            method_def->ml_doc = doc;
+++        } else {
+++            std::free(doc);
+++        }
+++#else
+++        auto *func = reinterpret_cast<PyCFunctionObject *>(m_ptr);
+++        PyObject *orig_func = reinterpret_cast<PyObject *>(func);
++         std::free(const_cast<char *>(PYBIND11_PYCFUNCTION_GET_DOC(func)));
++         PYBIND11_PYCFUNCTION_SET_DOC(func, doc);
+++#endif
++ 
++         if (rec->is_method) {
++             m_ptr = PYBIND11_INSTANCE_METHOD_NEW(m_ptr, rec->scope.ptr());
++@@ -794,7 +812,7 @@ protected:
++                 pybind11_fail(
++                     "cpp_function::cpp_function(): Could not allocate instance method object");
++             }
++-            Py_DECREF(func);
+++            Py_DECREF(orig_func);
++         }
++     }
++ 
++diff --git a/include/pybind11/pytypes.h b/include/pybind11/pytypes.h
++index 30eae09..0e15f04 100644
++--- a/include/pybind11/pytypes.h
+++++ b/include/pybind11/pytypes.h
++@@ -1317,6 +1317,32 @@ protected:
++     using reference = const handle; // PR #3263
++     using pointer = arrow_proxy<const handle>;
++ 
+++#ifdef Py_VALUE_COMPAT
+++    sequence_fast_readonly(handle obj, ssize_t n) : obj(obj), index(n) {}
+++    sequence_fast_readonly() = default;
+++
+++    // NOLINTNEXTLINE(readability-const-return-type) // PR #3263
+++    reference dereference() const {
+++        PyObject *item = PyList_Check(obj.ptr())
+++            ? PyList_GetItemRef(obj.ptr(), index)
+++            : PyTuple_GetItemRef(obj.ptr(), index);
+++        if (!item) {
+++            throw error_already_set();
+++        }
+++        cur_item = reinterpret_steal<object>(item);
+++        return cur_item;
+++    }
+++    void increment() { ++index; }
+++    void decrement() { --index; }
+++    void advance(ssize_t n) { index += n; }
+++    bool equal(const sequence_fast_readonly &b) const { return index == b.index; }
+++    ssize_t distance_to(const sequence_fast_readonly &b) const { return index - b.index; }
+++
+++private:
+++    handle obj;
+++    ssize_t index = 0;
+++    mutable object cur_item;
+++#else
++     sequence_fast_readonly(handle obj, ssize_t n) : ptr(PySequence_Fast_ITEMS(obj.ptr()) + n) {}
++     sequence_fast_readonly() = default;
++ 
++@@ -1330,6 +1356,7 @@ protected:
++ 
++ private:
++     PyObject **ptr;
+++#endif
++ };
++ 
++ /// Full read and write access using the sequence protocol: see ``detail::sequence_accessor``
+diff --git a/third_party/com_github_pybind_pybind11/workspace.bzl b/third_party/com_github_pybind_pybind11/workspace.bzl
+--- a/third_party/com_github_pybind_pybind11/workspace.bzl
++++ b/third_party/com_github_pybind_pybind11/workspace.bzl
+@@ -32,6 +32,10 @@
+         sha256 = "2f20a0af0b921815e0e169ea7fec63909869323581b89d7de1553468553f6a2d",
+         build_file = Label("//third_party:com_github_pybind_pybind11/pybind11.BUILD.bazel"),
+         system_build_file = Label("//third_party:com_github_pybind_pybind11/system.BUILD.bazel"),
++        patch_args = ["-p1"],
++        patches = [
++            Label("//third_party:com_github_pybind_pybind11/patches/pyjit.diff"),
++        ],
+         # documentation-only
+         doc_name = "pybind11",
+         doc_homepage = "https://pybind11.readthedocs.io/en/stable/",

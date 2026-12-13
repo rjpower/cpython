@@ -81,6 +81,18 @@ def patch_nb_types_h(path: Path) -> bool:
     return False
 
 
+def patch_nb_static_property_cpp(path: Path) -> bool:
+    text = path.read_text(encoding="utf-8")
+    old = "{ Py_tp_members, members },"
+    new = "{ members ? Py_tp_members : 0, members },"
+    if new in text:
+        return False
+    if old not in text:
+        raise RuntimeError(f"Expected snippet not found in {path}: {old!r}")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python", required=True, type=Path, help="Python executable where nanobind is installed")
@@ -97,6 +109,7 @@ def main() -> int:
     changed |= patch_common_cpp(nb_dir / "src" / "common.cpp")
     changed |= patch_nb_func_cpp(nb_dir / "src" / "nb_func.cpp")
     changed |= patch_nb_types_h(nb_dir / "include" / "nanobind" / "nb_types.h")
+    changed |= patch_nb_static_property_cpp(nb_dir / "src" / "nb_static_property.cpp")
 
     print(f"[nanobind-patch] {'applied' if changed else 'already applied'} in {nb_dir}")
     return 0

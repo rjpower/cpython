@@ -11,27 +11,41 @@ and publishes verified wheels into `ports-wheelhouse/`.
 from __future__ import annotations
 
 import argparse
+import base64
+import csv
 import hashlib
+import io
 import json
 import os
+import posixpath
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 import urllib.request
+import zipfile
 from pathlib import Path
 
 PORTS_DIR = Path(__file__).resolve().parent
 RECIPES_DIR = PORTS_DIR / "recipes"
 PATCHES_DIR = PORTS_DIR / "patches"
+COMPAT_DIR = PORTS_DIR / "compat"
+DOCKER_DIR = PORTS_DIR / "docker"
 
 DEFAULT_BASE = Path("/home/power/code/cpython/.worktrees/python-boil-the-ocean/build")
 DEFAULT_PYTHON = DEFAULT_BASE / "tj95-ports-prefix" / "bin" / "python3"
+DEFAULT_CPYTHON_SRC = DEFAULT_BASE / "worktrees" / "tj95"
 DEFAULT_BUILDTOOLS = DEFAULT_BASE / "ports-buildtools"
 DEFAULT_WORK = DEFAULT_BASE / "ports-work"
 DEFAULT_WHEELHOUSE = DEFAULT_BASE / "ports-wheelhouse"
 DEFAULT_LOGS = DEFAULT_BASE / "ports-logs"
+
+CONTAINER_IMAGES: dict[str, str] = {
+    "base": "pyjit-ports-base:latest",
+    "fortran": "pyjit-ports-fortran:latest",
+    "bazel": "pyjit-ports-bazel:latest",
+}
 
 sys.path.insert(0, str(PORTS_DIR))
 import wheel_retag  # noqa: E402
@@ -90,7 +104,132 @@ def compute_stamp(recipe_dir: Path, recipe: dict, soabi: str) -> str:
         p = PATCHES_DIR / "nanobind" / "apply_nanobind_patch.py"
         if p.is_file():
             h.update(p.read_bytes())
+    if recipe.get("build", {}).get("pybind11_patch"):
+        p = PATCHES_DIR / "pybind11" / "apply_pybind11_patch.py"
+        if p.is_file():
+            h.update(p.read_bytes())
+    if recipe.get("build", {}).get("compat_header"):
+        p = COMPAT_DIR / "pyjit_port_compat.h"
+        if p.is_file():
+            h.update(p.read_bytes())
+    script_rel = recipe.get("build", {}).get("script")
+    if script_rel:
+        p = recipe_dir / script_rel
+        if p.is_file():
+            h.update(p.read_bytes())
     return h.hexdigest()
+
+
+def _expand_env_value(val: str, ctx: dict[str, str]) -> str:
+    for k, v in ctx.items():
+        token = "{" + k + "}"
+        if token in val:
+            val = val.replace(token, v)
+    return val
+
+
+def bundle_wheel_libs(
+    wheel_path: Path,
+    lib_prefixes: list[str],
+    out_dir: Path,
+    log_fp,
+) -> Path:
+    """Bundle container-only shared libraries matching `lib_prefixes` into `<pkg>.libs/` and fix RPATHs."""
+    if not lib_prefixes:
+        return wheel_path
+    out_dir.mkdir(parents=True, exist_ok=True)
+    norm_dist = wheel_path.name.split("-")[0].lower()
+    libs_subdir = f"{norm_dist}.libs"
+
+    with tempfile.TemporaryDirectory(prefix="pyjit-bundle-") as tmpdir:
+        tmp = Path(tmpdir)
+        with zipfile.ZipFile(wheel_path, "r") as zf:
+            zf.extractall(tmp)
+
+        so_files = [
+            p for p in tmp.rglob("*")
+            if p.is_file() and (p.name.endswith(".so") or ".so." in p.name)
+        ]
+        libs_to_copy: dict[str, Path] = {}
+        so_needing_rpath: set[Path] = set()
+
+        def scan_elf(elf: Path) -> None:
+            ldd_res = subprocess.run(["ldd", str(elf)], capture_output=True, text=True, check=False)
+            if ldd_res.returncode != 0:
+                return
+            for line in ldd_res.stdout.splitlines():
+                if "=>" not in line:
+                    continue
+                left, right = line.split("=>", 1)
+                soname = left.strip()
+                resolved_str = right.strip().split(" ", 1)[0]
+                if not resolved_str.startswith("/"):
+                    continue
+                if any(soname.startswith(pref) for pref in lib_prefixes):
+                    so_needing_rpath.add(elf)
+                    if soname not in libs_to_copy:
+                        libs_to_copy[soname] = Path(resolved_str).resolve()
+
+        for elf in so_files:
+            scan_elf(elf)
+
+        if not libs_to_copy:
+            log_fp.write(f"=== bundle_libs: no libs matching {lib_prefixes} found ===\n")
+            return wheel_path
+
+        libs_dir = tmp / libs_subdir
+        libs_dir.mkdir(parents=True, exist_ok=True)
+        for soname, real_src in sorted(libs_to_copy.items()):
+            dst = libs_dir / soname
+            shutil.copy2(real_src, dst)
+            dst.chmod(0o755)
+            subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(dst)], check=True, stdout=log_fp, stderr=log_fp)
+            log_fp.write(f"=== Bundled {soname} <- {real_src} ===\n")
+
+        for elf in sorted(so_needing_rpath):
+            rel_dir = elf.parent.relative_to(tmp)
+            rel_to_libs = posixpath.relpath(libs_subdir, str(rel_dir) if str(rel_dir) != "." else ".")
+            new_entry = "$ORIGIN" if rel_to_libs == "." else f"$ORIGIN/{rel_to_libs}"
+            cur = subprocess.run(
+                ["patchelf", "--print-rpath", str(elf)], capture_output=True, text=True, check=False
+            ).stdout.strip()
+            parts = [p for p in cur.split(":") if p]
+            if new_entry not in parts:
+                parts.append(new_entry)
+            subprocess.run(
+                ["patchelf", "--set-rpath", ":".join(parts), str(elf)],
+                check=True,
+                stdout=log_fp,
+                stderr=log_fp,
+            )
+
+        # Regenerate RECORD
+        dist_infos = list(tmp.glob("*.dist-info"))
+        if len(dist_infos) != 1:
+            raise RuntimeError(f"Expected 1 .dist-info in {wheel_path.name}, found {dist_infos}")
+        record_path = dist_infos[0] / "RECORD"
+        rows: list[tuple[str, str, str]] = []
+        for p in sorted(tmp.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(tmp).as_posix()
+            if p == record_path:
+                rows.append((rel, "", ""))
+            else:
+                data = p.read_bytes()
+                digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+                rows.append((rel, f"sha256={digest}", str(len(data))))
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerows(rows)
+        record_path.write_text(buf.getvalue(), encoding="utf-8")
+
+        out_whl = out_dir / wheel_path.name
+        with zipfile.ZipFile(out_whl, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(tmp.rglob("*")):
+                if p.is_file():
+                    zf.write(p, p.relative_to(tmp).as_posix())
+        return out_whl
 
 
 def ensure_tj95_build_venv(
@@ -367,8 +506,23 @@ def build_port(
         env = os.environ.copy()
         env["PATH"] = f"{buildtools_dir / 'bin'}:{python_exe.parent}:{env.get('PATH', '')}"
         env.setdefault("SETUPTOOLS_SCM_PRETEND_VERSION", version)
+        env_ctx = {
+            "PORTS_DIR": str(PORTS_DIR),
+            "COMPAT_DIR": str(COMPAT_DIR),
+            "WHEELHOUSE": str(wheelhouse),
+            "WORK_DIR": str(work_dir),
+            "BUILDTOOLS": str(buildtools_dir),
+            "PYTHON": str(python_exe),
+        }
         for k, v in build_cfg.get("env", {}).items():
-            env[str(k)] = str(v)
+            env[str(k)] = _expand_env_value(str(v), env_ctx)
+
+        if build_cfg.get("compat_header"):
+            compat_inc = f"-include {COMPAT_DIR / 'pyjit_port_compat.h'}"
+            for flag_var in ("CFLAGS", "CXXFLAGS"):
+                cur_flags = env.get(flag_var, "")
+                if compat_inc not in cur_flags:
+                    env[flag_var] = f"{cur_flags} {compat_inc}".strip()
 
         if build_cfg.get("cython_patch"):
             subprocess.run(
@@ -382,16 +536,17 @@ def build_port(
                 stdout=log_fp,
                 stderr=log_fp,
             )
-            if "PYTHONPATH" not in env:
-                bt_site = subprocess.check_output(
-                    [
-                        str(buildtools_dir / "bin" / "python"),
-                        "-c",
-                        "import Cython, pathlib; print(pathlib.Path(Cython.__file__).resolve().parent.parent)",
-                    ],
-                    text=True,
-                ).strip()
-                env["PYTHONPATH"] = bt_site
+            bt_site = subprocess.check_output(
+                [
+                    str(buildtools_dir / "bin" / "python"),
+                    "-c",
+                    "import Cython, pathlib; print(pathlib.Path(Cython.__file__).resolve().parent.parent)",
+                ],
+                text=True,
+            ).strip()
+            cur_pp = env.get("PYTHONPATH", "")
+            if bt_site and bt_site not in cur_pp.split(":"):
+                env["PYTHONPATH"] = f"{bt_site}:{cur_pp}" if cur_pp else bt_site
             for item in build_cfg.get("cythonize_files", []):
                 if isinstance(item, dict):
                     pyx_path = src_tree / item["src"]
@@ -416,11 +571,24 @@ def build_port(
 
         if kind in ("setuptools", "meson", "cmake-cython"):
             build_py = ensure_tj95_build_venv(python_exe, work_dir, buildtools_dir)
+            env["PATH"] = f"{build_py.parent}:{buildtools_dir / 'bin'}:{python_exe.parent}:{os.environ.get('PATH', '')}"
             if build_cfg.get("nanobind_patch"):
                 subprocess.run(
                     [
                         sys.executable,
                         str(PATCHES_DIR / "nanobind" / "apply_nanobind_patch.py"),
+                        "--python",
+                        str(build_py),
+                    ],
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
+            if build_cfg.get("pybind11_patch"):
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(PATCHES_DIR / "pybind11" / "apply_pybind11_patch.py"),
                         "--python",
                         str(build_py),
                     ],
@@ -450,6 +618,26 @@ def build_port(
                     stdout=log_fp,
                     stderr=log_fp,
                 )
+            extra_build_deps = [str(d) for d in build_cfg.get("extra_build_deps", [])]
+            if extra_build_deps:
+                subprocess.run(
+                    [
+                        "uv",
+                        "pip",
+                        "install",
+                        "--python",
+                        str(build_py),
+                        "--find-links",
+                        str(wheelhouse),
+                        "--only-binary",
+                        ":all:",
+                        *extra_build_deps,
+                    ],
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
+            if dep_wheels:
                 if build_cfg.get("cython_patch"):
                     # Expose depends' .pxd files (e.g. numpy) to buildtools' cython CLI
                     bv_site = subprocess.check_output(
@@ -586,6 +774,92 @@ def build_port(
             log_fp.flush()
             subprocess.run(cmd, cwd=target_dir, env=env, check=True, stdout=log_fp, stderr=log_fp)
 
+        elif kind == "script":
+            script_rel = build_cfg.get("script")
+            if not script_rel:
+                raise ValueError(f"Port '{name}' has kind='script' but no build.script")
+            script_path = (recipe_dir / script_rel).resolve()
+            build_py = ensure_tj95_build_venv(python_exe, work_dir, buildtools_dir)
+            if build_cfg.get("nanobind_patch"):
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(PATCHES_DIR / "nanobind" / "apply_nanobind_patch.py"),
+                        "--python",
+                        str(build_py),
+                    ],
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
+            if build_cfg.get("pybind11_patch"):
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(PATCHES_DIR / "pybind11" / "apply_pybind11_patch.py"),
+                        "--python",
+                        str(build_py),
+                    ],
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
+            extra_build_deps = [str(d) for d in build_cfg.get("extra_build_deps", [])]
+            if extra_build_deps:
+                subprocess.run(
+                    [
+                        "uv",
+                        "pip",
+                        "install",
+                        "--python",
+                        str(build_py),
+                        "--only-binary",
+                        ":all:",
+                        *extra_build_deps,
+                    ],
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
+            dep_wheels = []
+            for dep in build_cfg.get("depends", []):
+                norm = dep.replace("-", "_").lower()
+                for whl in sorted(wheelhouse.glob("*.whl")):
+                    if whl.name.split("-")[0].lower() == norm:
+                        dep_wheels.append(str(whl))
+                        break
+            if dep_wheels:
+                subprocess.run(
+                    [
+                        "uv",
+                        "pip",
+                        "install",
+                        "--python",
+                        str(build_py),
+                        "--no-deps",
+                        *dep_wheels,
+                    ],
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
+            env["SRC_TREE"] = str(src_tree)
+            env["DIST_DIR"] = str(dist_dir)
+            env["PYTHON_EXE"] = str(python_exe)
+            env["BUILD_PY"] = str(build_py)
+            env["BUILDTOOLS_DIR"] = str(buildtools_dir)
+            env["WHEELHOUSE"] = str(wheelhouse)
+            env["WORK_DIR"] = str(work_dir)
+            env["PORTS_DIR"] = str(PORTS_DIR)
+            env["COMPAT_DIR"] = str(COMPAT_DIR)
+            env["RECIPE_DIR"] = str(recipe_dir)
+            env["PORT_NAME"] = name
+            env["PORT_VERSION"] = version
+            cmd = ["bash", str(script_path)]
+            log_fp.write(f"=== Running script: {' '.join(cmd)} ===\n")
+            log_fp.flush()
+            subprocess.run(cmd, cwd=src_tree, env=env, check=True, stdout=log_fp, stderr=log_fp)
+
         else:
             raise ValueError(f"Unsupported port kind: {kind}")
 
@@ -599,6 +873,10 @@ def build_port(
             raise RuntimeError(
                 f"Built wheel version mismatch for {name}: expected {version}, got {built_ver} ({built_whl.name})"
             )
+
+        bundle_prefixes = build_cfg.get("bundle_libs", [])
+        if bundle_prefixes:
+            built_whl = bundle_wheel_libs(built_whl, [str(p) for p in bundle_prefixes], dist_dir / "bundled", log_fp)
 
         if build_cfg.get("retag_abi3_to_pyjit"):
             built_whl = wheel_retag.retag_wheel(
@@ -649,6 +927,143 @@ def build_port(
         return final_whl
 
 
+def run_port_in_container(
+    name: str,
+    recipe_dir: Path,
+    recipe: dict,
+    container_kind: str,
+    *,
+    python_exe: Path,
+    cpython_src: Path | None,
+    work_dir: Path,
+    wheelhouse: Path,
+    logs_dir: Path,
+    force: bool = False,
+    run_smoke: bool = True,
+) -> Path:
+    """Build a port inside a minimal-privilege Docker container, then verify & smoke-test on host."""
+    if container_kind not in CONTAINER_IMAGES:
+        raise ValueError(f"Unknown container image kind '{container_kind}'; expected one of {sorted(CONTAINER_IMAGES)}")
+    image = CONTAINER_IMAGES[container_kind]
+    version = recipe["port"]["version"]
+    build_cfg = recipe.get("build", {})
+    verify_cfg = recipe.get("verify", {})
+
+    info = wheel_retag.get_python_info(python_exe)
+    soabi = info["soabi"]
+    wheelhouse.mkdir(parents=True, exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    stamps_dir = wheelhouse / ".stamps"
+    stamps_dir.mkdir(parents=True, exist_ok=True)
+    stamp_file = stamps_dir / f"{name}.stamp"
+    stamp_val = compute_stamp(recipe_dir, recipe, soabi)
+
+    if not force and stamp_file.is_file():
+        saved = json.loads(stamp_file.read_text(encoding="utf-8"))
+        cached_whl = wheelhouse / saved.get("wheel", "")
+        if saved.get("hash") == stamp_val and cached_whl.is_file():
+            print(f"[skip] {name}=={version} (up-to-date: {cached_whl.name})")
+            return cached_whl
+
+    # Ensure Docker image exists
+    inspect = subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True, check=False)
+    if inspect.returncode != 0:
+        raise RuntimeError(
+            f"Docker image '{image}' not found. Build it first:\n"
+            f"  docker build -t {image} -f {DOCKER_DIR}/Dockerfile.{container_kind} {DOCKER_DIR}"
+        )
+
+    container_work = (work_dir / "container").resolve()
+    for sub in ("home", "cargo", "uv-cache", "pip-cache", "bazel"):
+        (container_work / sub).mkdir(parents=True, exist_ok=True)
+
+    python_resolved = python_exe.resolve()
+    python_prefix = python_resolved.parent.parent
+    uid, gid = os.getuid(), os.getgid()
+
+    docker_cmd = [
+        "docker", "run", "--rm",
+        "--user", f"{uid}:{gid}",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
+        "-v", f"{python_prefix}:{python_prefix}:ro",
+        "-v", f"{PORTS_DIR.resolve()}:/ports:ro",
+        "-v", f"{wheelhouse.resolve()}:/wheelhouse:rw",
+        "-v", f"{container_work}:/work:rw",
+        "-v", f"{logs_dir.resolve()}:/logs:rw",
+        "-e", "HOME=/work/home",
+        "-e", "CARGO_HOME=/work/cargo",
+        "-e", "UV_CACHE_DIR=/work/uv-cache",
+        "-e", "PIP_CACHE_DIR=/work/pip-cache",
+        "-e", "BAZEL_OUTPUT_USER_ROOT=/work/bazel",
+        "-e", "TEST_TMPDIR=/work/bazel",
+        "-e", "PYJIT_IN_CONTAINER=1",
+        "-e", "MAKEFLAGS=-j4",
+        "-e", "CMAKE_BUILD_PARALLEL_LEVEL=4",
+        "-e", "CARGO_BUILD_JOBS=4",
+    ]
+    if cpython_src and cpython_src.is_dir():
+        docker_cmd.extend(["-v", f"{cpython_src.resolve()}:/src/cpython:ro"])
+    if recipe.get("source", {}).get("type") == "local":
+        local_src = Path(recipe["source"]["path"]).resolve()
+        docker_cmd.extend(["-v", f"{local_src}:{local_src}:ro"])
+
+    docker_cmd.extend([
+        image,
+        "python3", "/ports/build_ports.py",
+        "--in-container",
+        "--python", str(python_resolved),
+        "--buildtools", "/opt/buildtools",
+        "--work-dir", "/work",
+        "--wheelhouse", "/wheelhouse",
+        "--logs-dir", "/logs",
+        "--no-smoke",
+    ])
+    if force:
+        docker_cmd.append("--force")
+    docker_cmd.append(name)
+
+    print(f"[container:{container_kind}] {name}=={version} (image={image})")
+    subprocess.run(docker_cmd, check=True)
+
+    # Locate the wheel published by the container build and run host-side verification + smoke test.
+    saved = json.loads(stamp_file.read_text(encoding="utf-8"))
+    final_whl = wheelhouse / saved["wheel"]
+    log_path = logs_dir / f"{name}-{version}.log"
+    try:
+        with log_path.open("a", encoding="utf-8") as log_fp:
+            if verify_cfg.get("check_soabi", True):
+                expect_native = verify_cfg.get("expect_native", True)
+                ver_res = wheel_retag.verify_wheel(
+                    final_whl, python_exe=python_exe, expect_native=expect_native
+                )
+                log_fp.write(f"=== Host ABI verify PASSED ===\n{json.dumps(ver_res, indent=2)}\n")
+                log_fp.flush()
+
+            import_test = verify_cfg.get("import_test")
+            if run_smoke and import_test:
+                smoke_deps = list(build_cfg.get("depends", [])) + list(verify_cfg.get("smoke_depends", []))
+                run_smoke_test(
+                    final_whl,
+                    import_test,
+                    python_exe,
+                    wheelhouse,
+                    smoke_deps,
+                    log_fp,
+                    smoke_pypi_deps=verify_cfg.get("smoke_pypi_deps"),
+                )
+                log_fp.write("=== Host smoke test PASSED ===\n")
+                log_fp.flush()
+    except Exception:
+        # Remove stamp so broken container wheels are never treated as cached-good.
+        if stamp_file.is_file():
+            stamp_file.unlink()
+        raise
+
+    print(f"[host-ok] {name}=={version} -> {final_whl.name}")
+    return final_whl
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ports", nargs="*", help="Specific port names to build")
@@ -657,7 +1072,15 @@ def main() -> int:
     parser.add_argument("--list", action="store_true", help="List available recipes")
     parser.add_argument("--force", action="store_true", help="Rebuild ignoring cached stamps")
     parser.add_argument("--no-smoke", action="store_true", help="Skip isolated import smoke test")
+    parser.add_argument(
+        "--container",
+        choices=["auto", "none", *sorted(CONTAINER_IMAGES)],
+        default="auto",
+        help="Container execution mode: 'auto' uses recipe build.container, 'none' forces host, or force an image",
+    )
+    parser.add_argument("--in-container", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--python", type=Path, default=DEFAULT_PYTHON)
+    parser.add_argument("--cpython-src", type=Path, default=DEFAULT_CPYTHON_SRC)
     parser.add_argument("--buildtools", type=Path, default=DEFAULT_BUILDTOOLS)
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK)
     parser.add_argument("--wheelhouse", type=Path, default=DEFAULT_WHEELHOUSE)
@@ -668,8 +1091,10 @@ def main() -> int:
     if args.list:
         for name, (_, data) in sorted(recipes.items()):
             p = data["port"]
-            deps = data.get("build", {}).get("depends", [])
-            print(f"{name:22s} {p['version']:10s} phase={p.get('phase','-'):4s} kind={p['kind']:12s} deps={deps}")
+            b = data.get("build", {})
+            deps = b.get("depends", [])
+            ctr = b.get("container", "-")
+            print(f"{name:22s} {p['version']:10s} phase={p.get('phase','-'):4s} kind={p['kind']:12s} ctr={ctr:7s} deps={deps}")
         return 0
 
     if args.all:
@@ -695,18 +1120,41 @@ def main() -> int:
 
     for name in ordered:
         rdir, rdata = recipes[name]
-        build_port(
-            name,
-            rdir,
-            rdata,
-            python_exe=args.python,
-            buildtools_dir=args.buildtools,
-            work_dir=args.work_dir,
-            wheelhouse=args.wheelhouse,
-            logs_dir=args.logs_dir,
-            force=args.force,
-            run_smoke=not args.no_smoke,
-        )
+        recipe_ctr = rdata.get("build", {}).get("container")
+        effective_ctr: str | None = None
+        if not args.in_container:
+            if args.container in CONTAINER_IMAGES:
+                effective_ctr = args.container
+            elif args.container == "auto" and recipe_ctr:
+                effective_ctr = str(recipe_ctr)
+
+        if effective_ctr:
+            run_port_in_container(
+                name,
+                rdir,
+                rdata,
+                effective_ctr,
+                python_exe=args.python,
+                cpython_src=args.cpython_src,
+                work_dir=args.work_dir,
+                wheelhouse=args.wheelhouse,
+                logs_dir=args.logs_dir,
+                force=args.force,
+                run_smoke=not args.no_smoke,
+            )
+        else:
+            build_port(
+                name,
+                rdir,
+                rdata,
+                python_exe=args.python,
+                buildtools_dir=args.buildtools,
+                work_dir=args.work_dir,
+                wheelhouse=args.wheelhouse,
+                logs_dir=args.logs_dir,
+                force=args.force,
+                run_smoke=not args.no_smoke,
+            )
     return 0
 
 

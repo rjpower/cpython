@@ -1,0 +1,118 @@
+diff --git a/BUILD.bazel b/BUILD.bazel
+index 5c4e8ab..57bde9f 100644
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -1,4 +1,4 @@
+ # Bazel extensions for pybind11
+ licenses(["notice"])
+ 
+-exports_files(["LICENSE"])
++exports_files(["LICENSE", "pyjit.patch"])
+diff --git a/internal_configure.bzl b/internal_configure.bzl
+index afaf9d5..f471ff9 100644
+--- a/internal_configure.bzl
++++ b/internal_configure.bzl
+@@ -26,6 +26,8 @@ def _internal_configure_extension_impl(module_ctx):
+         strip_prefix = "pybind11-%s" % version,
+         url = "https://github.com/pybind/pybind11/archive/refs/tags/v%s.tar.gz" % version,
+         integrity = _INTEGRITIES.get(version),
++        patches = ["//:pyjit.patch"],
++        patch_args = ["-p1"],
+     )
+ 
+     if bazel_features.external_deps.extension_metadata_has_reproducible:
+diff --git a/pyjit.patch b/pyjit.patch
+new file mode 100644
+index 0000000..2e81fe1
+--- /dev/null
++++ b/pyjit.patch
+@@ -0,0 +1,89 @@
++diff --git a/include/pybind11/pybind11.h b/include/pybind11/pybind11.h
++index 06be7f1..2d978f9 100644
++--- a/include/pybind11/pybind11.h
+++++ b/include/pybind11/pybind11.h
++@@ -724,11 +724,29 @@ protected:
++             }
++         }
++ 
++-        auto *func = (PyCFunctionObject *) m_ptr;
++         // Install docstring if it's non-empty (when at least one option is enabled)
++         auto *doc = signatures.empty() ? nullptr : PYBIND11_COMPAT_STRDUP(signatures.c_str());
+++#ifdef Py_VALUE_COMPAT
+++        PyObject *orig_func = m_ptr;
+++        PyMethodDef *method_def = nullptr;
+++        for (auto *it = chain_start; it != nullptr; it = it->next) {
+++            if (it->def != nullptr) {
+++                method_def = it->def;
+++                break;
+++            }
+++        }
+++        if (method_def != nullptr) {
+++            std::free(const_cast<char *>(method_def->ml_doc));
+++            method_def->ml_doc = doc;
+++        } else {
+++            std::free(doc);
+++        }
+++#else
+++        auto *func = (PyCFunctionObject *) m_ptr;
+++        PyObject *orig_func = reinterpret_cast<PyObject *>(func);
++         std::free(const_cast<char *>(PYBIND11_PYCFUNCTION_GET_DOC(func)));
++         PYBIND11_PYCFUNCTION_SET_DOC(func, doc);
+++#endif
++ 
++         if (rec->is_method) {
++             m_ptr = PYBIND11_INSTANCE_METHOD_NEW(m_ptr, rec->scope.ptr());
++@@ -736,7 +754,7 @@ protected:
++                 pybind11_fail(
++                     "cpp_function::cpp_function(): Could not allocate instance method object");
++             }
++-            Py_DECREF(func);
+++            Py_DECREF(orig_func);
++         }
++     }
++ 
++diff --git a/include/pybind11/pytypes.h b/include/pybind11/pytypes.h
++index 9c60c94..412b1f5 100644
++--- a/include/pybind11/pytypes.h
+++++ b/include/pybind11/pytypes.h
++@@ -1270,6 +1270,32 @@ protected:
++     using reference = const handle; // PR #3263
++     using pointer = arrow_proxy<const handle>;
++ 
+++#ifdef Py_VALUE_COMPAT
+++    sequence_fast_readonly(handle obj, ssize_t n) : obj(obj), index(n) {}
+++    sequence_fast_readonly() = default;
+++
+++    // NOLINTNEXTLINE(readability-const-return-type) // PR #3263
+++    reference dereference() const {
+++        PyObject *item = PyList_Check(obj.ptr())
+++            ? PyList_GetItemRef(obj.ptr(), index)
+++            : PyTuple_GetItemRef(obj.ptr(), index);
+++        if (!item) {
+++            throw error_already_set();
+++        }
+++        cur_item = reinterpret_steal<object>(item);
+++        return cur_item;
+++    }
+++    void increment() { ++index; }
+++    void decrement() { --index; }
+++    void advance(ssize_t n) { index += n; }
+++    bool equal(const sequence_fast_readonly &b) const { return index == b.index; }
+++    ssize_t distance_to(const sequence_fast_readonly &b) const { return index - b.index; }
+++
+++private:
+++    handle obj;
+++    ssize_t index = 0;
+++    mutable object cur_item;
+++#else
++     sequence_fast_readonly(handle obj, ssize_t n) : ptr(PySequence_Fast_ITEMS(obj.ptr()) + n) {}
++     sequence_fast_readonly() = default;
++ 
++@@ -1283,6 +1309,7 @@ protected:
++ 
++ private:
++     PyObject **ptr;
+++#endif
++ };
++ 
++ /// Full read and write access using the sequence protocol: see ``detail::sequence_accessor``

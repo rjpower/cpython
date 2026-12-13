@@ -1,0 +1,1399 @@
+diff --git a/build.rs b/build.rs
+index 09b723e..86fb569 100644
+--- a/build.rs
++++ b/build.rs
+@@ -47,6 +47,7 @@ fn main() {
+     println!("cargo:rustc-check-cfg=cfg(Py_3_13)");
+     println!("cargo:rustc-check-cfg=cfg(Py_3_14)");
+     println!("cargo:rustc-check-cfg=cfg(Py_3_15)");
++    println!("cargo:rustc-check-cfg=cfg(Py_3_16)");
+     println!("cargo:rustc-check-cfg=cfg(Py_GIL_DISABLED)");
+     println!("cargo:rustc-check-cfg=cfg(Py_LIMITED_ABI)");
+     println!("cargo:rustc-check-cfg=cfg(PyPy)");
+diff --git a/include/cargo/pyo3-build-config-0.28.3/.cargo-checksum.json b/include/cargo/pyo3-build-config-0.28.3/.cargo-checksum.json
+index 7ddbebc..3242e32 100644
+--- a/include/cargo/pyo3-build-config-0.28.3/.cargo-checksum.json
++++ b/include/cargo/pyo3-build-config-0.28.3/.cargo-checksum.json
+@@ -1 +1 @@
+-{"files":{".cargo_vcs_info.json":"5662fd1d469ae26eb407f3e6d973fd1d5b64a90d7cd06ae5db5d0356c88557ec","Cargo.lock":"7d2d759e7cee8ec178d59dfc017783595f53e968ee7a52e43713f1c6d96a0136","Cargo.toml":"a865554445c84324f2a2c902e66882f3e43404175ea38db2116c96abe67ea487","Cargo.toml.orig":"a54555995103125617ea5cb097d13a8b13e554ba08b8ebbbec79666f4207f8b4","LICENSE-APACHE":"32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9","LICENSE-MIT":"afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6","build.rs":"740424df00b207733d7f1ac3f22b133615cd85d182de0cdc3666edc343c45f84","src/errors.rs":"64cf02f4dcc9a512bef51e01252f01b24a4d7a147570aa66593112212d7257e9","src/impl_.rs":"034d33928f41e1e14ca8c10aa9131417f4c43c0e4745a5b923cd19a7e0cc4b13","src/import_lib.rs":"0bb8cd1ef0711a14e0ec133d2e93330e685241ca4c5ab1c2a9f164ac323f8a1d","src/lib.rs":"5ec1d6b69759045674eb6c9163abaa95a1e9eb55b33a5fda99a3ed85b711ddc9"},"package":"e368e7ddfdeb98c9bca7f8383be1648fd84ab466bf2bc015e94008db6d35611e"}
+\ No newline at end of file
++{"files":{".cargo_vcs_info.json":"5662fd1d469ae26eb407f3e6d973fd1d5b64a90d7cd06ae5db5d0356c88557ec","Cargo.lock":"7d2d759e7cee8ec178d59dfc017783595f53e968ee7a52e43713f1c6d96a0136","Cargo.toml":"a865554445c84324f2a2c902e66882f3e43404175ea38db2116c96abe67ea487","Cargo.toml.orig":"a54555995103125617ea5cb097d13a8b13e554ba08b8ebbbec79666f4207f8b4","LICENSE-APACHE":"32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9","LICENSE-MIT":"afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6","build.rs":"740424df00b207733d7f1ac3f22b133615cd85d182de0cdc3666edc343c45f84","src/errors.rs":"64cf02f4dcc9a512bef51e01252f01b24a4d7a147570aa66593112212d7257e9","src/impl_.rs":"bec4cb805e08da809fbcf290244cd69b05fcb3f362493260fbd1133f2066be63","src/import_lib.rs":"0bb8cd1ef0711a14e0ec133d2e93330e685241ca4c5ab1c2a9f164ac323f8a1d","src/lib.rs":"5ec1d6b69759045674eb6c9163abaa95a1e9eb55b33a5fda99a3ed85b711ddc9"},"package":"e368e7ddfdeb98c9bca7f8383be1648fd84ab466bf2bc015e94008db6d35611e"}
+\ No newline at end of file
+diff --git a/include/cargo/pyo3-build-config-0.28.3/src/impl_.rs b/include/cargo/pyo3-build-config-0.28.3/src/impl_.rs
+index 167013f..5db5417 100644
+--- a/include/cargo/pyo3-build-config-0.28.3/src/impl_.rs
++++ b/include/cargo/pyo3-build-config-0.28.3/src/impl_.rs
+@@ -874,7 +874,6 @@ fn have_python_interpreter() -> bool {
+ /// Must be called from a PyO3 crate build script.
+ fn is_abi3() -> bool {
+     cargo_env_var("CARGO_FEATURE_ABI3").is_some()
+-        || env_var("PYO3_USE_ABI3_FORWARD_COMPATIBILITY").is_some_and(|os_str| os_str == "1")
+ }
+ 
+ /// Gets the minimum supported Python version from PyO3 `abi3-py*` features.
+diff --git a/include/cargo/pyo3-ffi-0.28.3/.cargo-checksum.json b/include/cargo/pyo3-ffi-0.28.3/.cargo-checksum.json
+index 4f89be9..5c26ad4 100644
+--- a/include/cargo/pyo3-ffi-0.28.3/.cargo-checksum.json
++++ b/include/cargo/pyo3-ffi-0.28.3/.cargo-checksum.json
+@@ -1 +1 @@
+-{"files":{".cargo_vcs_info.json":"5d0ff91cc2d952e944dca7117dc8cc1ee87439db5da830d254b4fd1d9c9f934d","ACKNOWLEDGEMENTS":"417ebd38ebf3dfb26a3796b69b6f657215a81bd43032d0efa658515ebd5a9d21","Cargo.lock":"b439b1be90b37328de99b497c0ad107f85f5b6cc6f94dd8dd1393f01a84ec2e9","Cargo.toml":"7053ef2cb58e92a182952fac8c4c7eaa79d3645afa09d53355ef57ceeecc6687","Cargo.toml.orig":"c0e56f87dd3154ac2c62ac89ab338002fb62e5b11695a55f6e38007ecd09c946","LICENSE-APACHE":"32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9","LICENSE-MIT":"afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6","README.md":"6e06a4cc03681ef2233e58e94ad9850f9bbdc5086c66180d83eb7b6380a18b38","build.rs":"4fedb4e28d205c3d23346ae2fa333221365f0fb6b487729b8a31d46452db3763","examples/README.md":"598f11a10ce25ac2bd5cfa6311d53ea0595e8a7ee63cedbf94c92b8398e945ef","src/abstract_.rs":"3394aa56388fa029316e1d7b02cb9d07038d1c337621762cf28c1700eee440e4","src/bltinmodule.rs":"05f18e034fffafba89d8255a7502b05d6debec5ef79f37c9657fd605f2a6a39b","src/boolobject.rs":"256049b3dd48bf488e4b2397df9d1aa7348835c0b88b45970b9f6e67eb008fec","src/bytearrayobject.rs":"701d2b102a9f90f5c78a1830933ebff2159bdf8cf0edb890cefd5a326228aef7","src/bytesobject.rs":"5f294890964b4f278e533f6110d6719eab9ea8c98482c23187d3f6625130a9e5","src/ceval.rs":"e406b59c9218563118957462da2430694b884b29e0500f5cd35448710bb0d3b7","src/codecs.rs":"2a80661c832a8212e2224477fc4ba9c735c27f6f2c47d3956ccff33eaaeec684","src/compat/mod.rs":"9a8d3a4c4c01ad8a43633c64113a7708a2ed4da3a6ae7ede0295d19927be8e4d","src/compat/py_3_10.rs":"ddce05d5cba307b14f4e1be2c073f60a8b397e4aa33a474542b6e18e717ce010","src/compat/py_3_13.rs":"90d8c5b089e976963565bc3fcd7a00c90a48e7c5325ad414c9fbc1f3d600fb6c","src/compat/py_3_14.rs":"9ca52f99c532dca5cee359b201cfeca486bf188f5626e7911c4202f06d2c932d","src/compat/py_3_15.rs":"d7262225a9664fe16cb4dcb02d5eb55e7a80b7dd10e3b5172b52684637de8ad1","src/compat/py_3_9.rs":"263243680a60d72017ba8853e8ff7ffe786a079d6db8affeebe093652daeba0a","src/compile.rs":"87934413defc36561decf44dcb36f84c6a4ef688df19d020e599bc2b8554fd6f","src/complexobject.rs":"40bc201ed1a920ba5c1431f07a7f9fd941a07550190c3063a61af0e046105d51","src/context.rs":"912cf74de599cfe67f212f898b59067dbe7e2c07935ea3b944f05f46bdb7a557","src/cpython/abstract_.rs":"ace83757c14555d37dde7e074c142e3e85e2e7bff4879869ff9df07ff5be5071","src/cpython/bytesobject.rs":"52ff15fccc01e355e02ee15ac03f7357ba8baa83f24976ee2ed463f609ba4337","src/cpython/ceval.rs":"2708d0cf5df9e0205586bc1da832f378868d8f0f406986eb382ee2f24bd0dc61","src/cpython/code.rs":"a0ac87991ddadbf79858dd34cd4dc4a085790beca50d12824fe74f6dc46e1400","src/cpython/compile.rs":"394a5d4cc586be553d296f3e763b6ccb4ec2cdbe897b1b6264fcb9a28083e69d","src/cpython/complexobject.rs":"82b5c874e9b5534129971f34a82aff4f85f49a93d1d061eea26a6dad24247061","src/cpython/critical_section.rs":"8d892842f5918a1e4c17b43ebfa3984c303f9aaca9c6cd428175a5a612a8b926","src/cpython/descrobject.rs":"c53a73ed60beb87618b2f2869a983857404311b524fbc0be683978c53512c442","src/cpython/dictobject.rs":"8b0ee9c7d6f3f9e0b4c0f2c7d30c962fc3b7908dcac7d74d72b24f3d46c752c9","src/cpython/floatobject.rs":"c38cf1f1b3c5e56ec4887b9b8d7427482770babb45e9b7efa3a9fdc313a28a49","src/cpython/frameobject.rs":"e7c88a642b69ee1a71bc49d0e3929bf67352e5f10089da14aa7284b9b5026a9d","src/cpython/funcobject.rs":"0905c75833f876d299e4311e8ab0a361afbab6815f1d83aed85e3b291b0b8d56","src/cpython/genobject.rs":"794d6d558b09e984e65e49a3199ac7c0e4dd2ba6476cf0b3d9828ac34b3e91b8","src/cpython/import.rs":"9f621fd764b8d3600a198458f8f7e9fc56cfd4250e6c07aec4800447e50d38d6","src/cpython/initconfig.rs":"1624532bcb922cdf62ab33f36c2147b74d74a28745f9eeb469a2ff0cf07df7de","src/cpython/listobject.rs":"c12728abb478c1201269c2cf137f2a0b8f39e1fa6d072daafbb299c2028c2eb0","src/cpython/lock.rs":"a2af2eef7549190cac164befbbb0637df05f0788eb1de97ec6b0a8d63a0e518a","src/cpython/longobject.rs":"c96f078685e6152972c33622694a0d4b6b5b095d9c8b71c4890a68923ee88549","src/cpython/methodobject.rs":"1fe19c09c25c59a4a47b346be7cc03624aa1474511ede9148f6f359bc34c520b","src/cpython/mod.rs":"d45a3e90d02a600c81d2c04a377e18eb4c0f8f7277a7a3615e24fa6b2dce39c5","src/cpython/object.rs":"955e3fb9411d9727055e534c1f2f24cc0f13c01ec8899392d03b37baa67a29d5","src/cpython/objimpl.rs":"5a58e2e1d2d060f3e7126f8712258f6e6ae3ae5d455920383cf2c2bbe8cc6949","src/cpython/pydebug.rs":"85e7f5b111f0b258ae4823c3d3fb88a09067b6b4c92b12b44aa547456d0af7fa","src/cpython/pyerrors.rs":"21cab54701badb7d1b0639aa9512e3ccd12c1cf30f83e7b7fbb6cf6c1015bff3","src/cpython/pyframe.rs":"02663a1e957c5784f13ecfd83b6d0893f3c2d19b787a8fcfa5f460c163920d2c","src/cpython/pyhash.rs":"f31e5fa67a0e1a7d628fc7684e34bc6a1f5103b13a5da0d91eb79d7dd9329f12","src/cpython/pylifecycle.rs":"afb164d73e1b82c3f47db85170c0eb0ccbe0e6664ec8bb0cdb4acd30197040b3","src/cpython/pymem.rs":"3e4b73905d966b73ddea9821f0eaa85b55c9631099558618b1b3bddf27c1db5d","src/cpython/pystate.rs":"a139f406702ce29afb875a966d2d0c371ece718033e03ac8ed898478492b22fb","src/cpython/pythonrun.rs":"e9cee83237de623c622865f88c062991900cc5f03a306f316fbfc8a30d7f8a52","src/cpython/tupleobject.rs":"e5541fb0f5a3e793db8456d76ba34712a64d3749de737ff3047a34917b70ccdd","src/cpython/unicodeobject.rs":"0affb26b65e7f9d594224f7b1b9a8db3c9ce164eacbd2b97966acf6e49a37aef","src/cpython/weakrefobject.rs":"8ac87ae940a47e9fa1045f894b2f452123c8c049f626298f77e2500889337a3c","src/datetime.rs":"08d07a280544b746feb5fc13d2260c3e917d33cc576d3a5a76f196cea40aab26","src/descrobject.rs":"3812e190312de6a353948d7785d24b0078ae58a46eaadf8c867301e5d190bedd","src/dictobject.rs":"47fde7133ee6c3dddfec77993342277ef9f049433895f6f17a7298e1ca9dc117","src/enumobject.rs":"1c0f2ab3f7ab48d92147a3bebc0c0f1251adfed6904d53a9b2bf64f32560aeda","src/fileobject.rs":"7c977586ee47191cf5c4f4edf0ac28e72a2549013086699389e3ed5f406beb9d","src/fileutils.rs":"0a3652ffef126adc301410fc238ada2d7dc03ab285cb2e83667bf53e6eddbf26","src/floatobject.rs":"baa0b3174c5f53f14197ce2a5a2262743c54b38a39af3cdbd7016b1c156fcbd9","src/genericaliasobject.rs":"f5d4cffe65c7e6e54ce6324de9f21cbaeaad7a3583d6bbe854126e299fb14838","src/impl_/mod.rs":"5c4bb383dc719d25246b4fe431a66b39f8fff9eb90bcecf7fd3b9736562bb932","src/import.rs":"7bf90eafcbf6a7cdfd0968fcc01a65cd6f4de609aaffc846e4a3a1d9544a0d9a","src/intrcheck.rs":"93e2b2ff9ed7ef586a962736c68a990956904139b4b395343527cbfc5312b203","src/iterobject.rs":"5894cf0b22b2bd8fce32eb02483c3433f9ceba234e4a7ad347630b4a3fbe3baf","src/lib.rs":"bab2c65b3ea606a55c339204bc0133f2960a76ccefa0b9240abafc81095bbf10","src/listobject.rs":"6fc6fe994a59f77cbc760547f643f6b9801564ed7b9de7e8990727ebabb9bc0d","src/longobject.rs":"458d39f00778d4a837a64d07dd8f5203174675d28a164ce281a7260890672f8c","src/marshal.rs":"85b74bb9a0ed3dcc8e37c3dc45df4a7e26a81101c32e657f66ddf44b02c3e0c6","src/memoryobject.rs":"a2b0e148a34657cda541905d68b9b13b4f37b4aa07ae044d7b52fdb0d38bc313","src/methodobject.rs":"bd54efd4cab5c90e9609230651a1c19f4efcb2d4f47eb8f69ab6d74b27c8d9f6","src/modsupport.rs":"18636feee2960bde8ca1b29a72de6d3cc175807c829190b134a235c3b0fdb1bc","src/moduleobject.rs":"d09106b317105bc4ab8e4716ffd05ad45936200f3db8c8580ff35ef823eef837","src/object.rs":"e04aa40a1642fa33056f474e93d237184ddd498bfb3983e8883af238e83704bf","src/objimpl.rs":"6fec17eae1b2bf6c182336a20c0e910e6daf1e57ce1e87c6217704083db592a2","src/osmodule.rs":"522f0e9265167d67675d01c14f657a31a95795e3dec423dee8af7f830f6946ac","src/pyarena.rs":"d174216593b1aff58383c0c68d3fe2bd7144ed7fe75a0eadae5b50cba615cf30","src/pybuffer.rs":"5fdf2f15da1a52277bdc9f41acf3ceaac96301fd27c234186c412ac9af3b88d9","src/pycapsule.rs":"09e2d652d03cf8fab8d47fcd8b1cfeb7a09dde96e3c898b7c6a63592dd586646","src/pyerrors.rs":"4b0d482d6c3c4646f6134baf17f12ed824d40dacc07496bb614d02e66417ca93","src/pyframe.rs":"6a13d0eac4eb319e7c20ea1fb60acb4414d3c4314c744f8fc361ccf5b967e33e","src/pyhash.rs":"48983da9406f5402f67df2dd55723dce9bc67f219d60738264704e0b6da76375","src/pylifecycle.rs":"ac44b0c9aa332d757c34966e69f342d0425e18ed014d3a736c461f3bf41ff812","src/pymem.rs":"673165e1b6d184fc71053dcace80a15ab18180e6e4649cac290bc0484046ffe2","src/pyport.rs":"0343dbc6f6f6273f3c16f16d1f78d094ec8f21ce00292b2df8ffab0ebd78321b","src/pystate.rs":"12e6dcab35e391c1622db8475757454613b1f7c224f573bdcfc768c84e423e53","src/pystrtod.rs":"9c9d3b53a4a2cdb45f23b7a69732698f6335bdff8d71c5c5ea650eabff1af62a","src/pythonrun.rs":"fdc476f3c5de619e12d08e52bdc5ffc57d0556acd8d01fd81ddd30004379037a","src/pytypedefs.rs":"4bf7c412602a5c867d5e7435b28d92aeadb2f014cffe5c3f3d5754e0e814922e","src/rangeobject.rs":"f039e7ccac3db3782e05366dd4cf37d18aff1400530294ac88d117845713c7ca","src/refcount.rs":"69866be1567b73ddcfc71c85100f41b80a8ef911434e5a4f93cd458cb42b4da0","src/setobject.rs":"8425b3a54ff952b5210faa2e868728054cb9028b4650bb31592d2baca071243c","src/sliceobject.rs":"ea220276ec673571f92a44174c38c75c8a4e0add1258491383ce7170fad9b7b6","src/structmember.rs":"0c51e377f5608dbc7387b7c8e664f06786ec29da9f61bf643e415c92dde1634b","src/structseq.rs":"685bb89e56fa1ef7a1d78d57b52e61aaf9a32c74663f635143e81ef4d5e9ba00","src/sysmodule.rs":"64eb50a2d6c49c3f925e6d57db688393858b1e7041d5f48d626995489bf422b4","src/traceback.rs":"709170cd63c116d335af01a8e2cc75bb5f3889ff634f4d351a1d31293decdf2f","src/tupleobject.rs":"4dd2c6167c2e783c68ce52596c8171e2022203713ff119b3368f8d798be0e6b0","src/typeslots.rs":"aeb15ab4988d113f6e4000bc268d3882ae7abb72479f45d0185927d1332aaf24","src/unicodeobject.rs":"400ca5564d7794bf17ddc325b1cbd8ffb8bc6dda719cd8b657db89c905e8fc4b","src/warnings.rs":"8de2da15df7b3924a187c547877779850c9c43eaf94add502d41676a20e129e4","src/weakrefobject.rs":"c6959d84c34e6ca1de9964b0684da3ed4acc9516b542f5b738f979242e61cdce"},"package":"7f29e10af80b1f7ccaf7f69eace800a03ecd13e883acfacc1e5d0988605f651e"}
+\ No newline at end of file
++{"files":{".cargo_vcs_info.json":"5d0ff91cc2d952e944dca7117dc8cc1ee87439db5da830d254b4fd1d9c9f934d","ACKNOWLEDGEMENTS":"417ebd38ebf3dfb26a3796b69b6f657215a81bd43032d0efa658515ebd5a9d21","Cargo.lock":"b439b1be90b37328de99b497c0ad107f85f5b6cc6f94dd8dd1393f01a84ec2e9","Cargo.toml":"7053ef2cb58e92a182952fac8c4c7eaa79d3645afa09d53355ef57ceeecc6687","Cargo.toml.orig":"c0e56f87dd3154ac2c62ac89ab338002fb62e5b11695a55f6e38007ecd09c946","LICENSE-APACHE":"32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9","LICENSE-MIT":"afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6","README.md":"6e06a4cc03681ef2233e58e94ad9850f9bbdc5086c66180d83eb7b6380a18b38","build.rs":"c29baa3e0620957345e41f8b8048d943da61c66b8ff19c014e2cc01884e4c1ba","examples/README.md":"598f11a10ce25ac2bd5cfa6311d53ea0595e8a7ee63cedbf94c92b8398e945ef","src/abstract_.rs":"3394aa56388fa029316e1d7b02cb9d07038d1c337621762cf28c1700eee440e4","src/bltinmodule.rs":"05f18e034fffafba89d8255a7502b05d6debec5ef79f37c9657fd605f2a6a39b","src/boolobject.rs":"256049b3dd48bf488e4b2397df9d1aa7348835c0b88b45970b9f6e67eb008fec","src/bytearrayobject.rs":"701d2b102a9f90f5c78a1830933ebff2159bdf8cf0edb890cefd5a326228aef7","src/bytesobject.rs":"5f294890964b4f278e533f6110d6719eab9ea8c98482c23187d3f6625130a9e5","src/ceval.rs":"e406b59c9218563118957462da2430694b884b29e0500f5cd35448710bb0d3b7","src/codecs.rs":"2a80661c832a8212e2224477fc4ba9c735c27f6f2c47d3956ccff33eaaeec684","src/compat/mod.rs":"9a8d3a4c4c01ad8a43633c64113a7708a2ed4da3a6ae7ede0295d19927be8e4d","src/compat/py_3_10.rs":"ddce05d5cba307b14f4e1be2c073f60a8b397e4aa33a474542b6e18e717ce010","src/compat/py_3_13.rs":"90d8c5b089e976963565bc3fcd7a00c90a48e7c5325ad414c9fbc1f3d600fb6c","src/compat/py_3_14.rs":"9ca52f99c532dca5cee359b201cfeca486bf188f5626e7911c4202f06d2c932d","src/compat/py_3_15.rs":"d7262225a9664fe16cb4dcb02d5eb55e7a80b7dd10e3b5172b52684637de8ad1","src/compat/py_3_9.rs":"263243680a60d72017ba8853e8ff7ffe786a079d6db8affeebe093652daeba0a","src/compile.rs":"87934413defc36561decf44dcb36f84c6a4ef688df19d020e599bc2b8554fd6f","src/complexobject.rs":"40bc201ed1a920ba5c1431f07a7f9fd941a07550190c3063a61af0e046105d51","src/context.rs":"912cf74de599cfe67f212f898b59067dbe7e2c07935ea3b944f05f46bdb7a557","src/cpython/abstract_.rs":"ace83757c14555d37dde7e074c142e3e85e2e7bff4879869ff9df07ff5be5071","src/cpython/bytesobject.rs":"52ff15fccc01e355e02ee15ac03f7357ba8baa83f24976ee2ed463f609ba4337","src/cpython/ceval.rs":"2708d0cf5df9e0205586bc1da832f378868d8f0f406986eb382ee2f24bd0dc61","src/cpython/code.rs":"a0ac87991ddadbf79858dd34cd4dc4a085790beca50d12824fe74f6dc46e1400","src/cpython/compile.rs":"394a5d4cc586be553d296f3e763b6ccb4ec2cdbe897b1b6264fcb9a28083e69d","src/cpython/complexobject.rs":"82b5c874e9b5534129971f34a82aff4f85f49a93d1d061eea26a6dad24247061","src/cpython/critical_section.rs":"8d892842f5918a1e4c17b43ebfa3984c303f9aaca9c6cd428175a5a612a8b926","src/cpython/descrobject.rs":"c53a73ed60beb87618b2f2869a983857404311b524fbc0be683978c53512c442","src/cpython/dictobject.rs":"8b0ee9c7d6f3f9e0b4c0f2c7d30c962fc3b7908dcac7d74d72b24f3d46c752c9","src/cpython/floatobject.rs":"c38cf1f1b3c5e56ec4887b9b8d7427482770babb45e9b7efa3a9fdc313a28a49","src/cpython/frameobject.rs":"e7c88a642b69ee1a71bc49d0e3929bf67352e5f10089da14aa7284b9b5026a9d","src/cpython/funcobject.rs":"0905c75833f876d299e4311e8ab0a361afbab6815f1d83aed85e3b291b0b8d56","src/cpython/genobject.rs":"794d6d558b09e984e65e49a3199ac7c0e4dd2ba6476cf0b3d9828ac34b3e91b8","src/cpython/import.rs":"9f621fd764b8d3600a198458f8f7e9fc56cfd4250e6c07aec4800447e50d38d6","src/cpython/initconfig.rs":"1624532bcb922cdf62ab33f36c2147b74d74a28745f9eeb469a2ff0cf07df7de","src/cpython/listobject.rs":"c12728abb478c1201269c2cf137f2a0b8f39e1fa6d072daafbb299c2028c2eb0","src/cpython/lock.rs":"a2af2eef7549190cac164befbbb0637df05f0788eb1de97ec6b0a8d63a0e518a","src/cpython/longobject.rs":"c96f078685e6152972c33622694a0d4b6b5b095d9c8b71c4890a68923ee88549","src/cpython/methodobject.rs":"1fe19c09c25c59a4a47b346be7cc03624aa1474511ede9148f6f359bc34c520b","src/cpython/mod.rs":"d45a3e90d02a600c81d2c04a377e18eb4c0f8f7277a7a3615e24fa6b2dce39c5","src/cpython/object.rs":"955e3fb9411d9727055e534c1f2f24cc0f13c01ec8899392d03b37baa67a29d5","src/cpython/objimpl.rs":"5a58e2e1d2d060f3e7126f8712258f6e6ae3ae5d455920383cf2c2bbe8cc6949","src/cpython/pydebug.rs":"85e7f5b111f0b258ae4823c3d3fb88a09067b6b4c92b12b44aa547456d0af7fa","src/cpython/pyerrors.rs":"21cab54701badb7d1b0639aa9512e3ccd12c1cf30f83e7b7fbb6cf6c1015bff3","src/cpython/pyframe.rs":"02663a1e957c5784f13ecfd83b6d0893f3c2d19b787a8fcfa5f460c163920d2c","src/cpython/pyhash.rs":"f31e5fa67a0e1a7d628fc7684e34bc6a1f5103b13a5da0d91eb79d7dd9329f12","src/cpython/pylifecycle.rs":"afb164d73e1b82c3f47db85170c0eb0ccbe0e6664ec8bb0cdb4acd30197040b3","src/cpython/pymem.rs":"3e4b73905d966b73ddea9821f0eaa85b55c9631099558618b1b3bddf27c1db5d","src/cpython/pystate.rs":"a139f406702ce29afb875a966d2d0c371ece718033e03ac8ed898478492b22fb","src/cpython/pythonrun.rs":"e9cee83237de623c622865f88c062991900cc5f03a306f316fbfc8a30d7f8a52","src/cpython/tupleobject.rs":"e5541fb0f5a3e793db8456d76ba34712a64d3749de737ff3047a34917b70ccdd","src/cpython/unicodeobject.rs":"836789deaff6c718a482dadd3600598849071c15370856269a45708407267a25","src/cpython/weakrefobject.rs":"8ac87ae940a47e9fa1045f894b2f452123c8c049f626298f77e2500889337a3c","src/datetime.rs":"08d07a280544b746feb5fc13d2260c3e917d33cc576d3a5a76f196cea40aab26","src/descrobject.rs":"3812e190312de6a353948d7785d24b0078ae58a46eaadf8c867301e5d190bedd","src/dictobject.rs":"47fde7133ee6c3dddfec77993342277ef9f049433895f6f17a7298e1ca9dc117","src/enumobject.rs":"1c0f2ab3f7ab48d92147a3bebc0c0f1251adfed6904d53a9b2bf64f32560aeda","src/fileobject.rs":"7c977586ee47191cf5c4f4edf0ac28e72a2549013086699389e3ed5f406beb9d","src/fileutils.rs":"0a3652ffef126adc301410fc238ada2d7dc03ab285cb2e83667bf53e6eddbf26","src/floatobject.rs":"baa0b3174c5f53f14197ce2a5a2262743c54b38a39af3cdbd7016b1c156fcbd9","src/genericaliasobject.rs":"f5d4cffe65c7e6e54ce6324de9f21cbaeaad7a3583d6bbe854126e299fb14838","src/impl_/mod.rs":"5c4bb383dc719d25246b4fe431a66b39f8fff9eb90bcecf7fd3b9736562bb932","src/import.rs":"7bf90eafcbf6a7cdfd0968fcc01a65cd6f4de609aaffc846e4a3a1d9544a0d9a","src/intrcheck.rs":"93e2b2ff9ed7ef586a962736c68a990956904139b4b395343527cbfc5312b203","src/iterobject.rs":"5894cf0b22b2bd8fce32eb02483c3433f9ceba234e4a7ad347630b4a3fbe3baf","src/lib.rs":"bab2c65b3ea606a55c339204bc0133f2960a76ccefa0b9240abafc81095bbf10","src/listobject.rs":"6fc6fe994a59f77cbc760547f643f6b9801564ed7b9de7e8990727ebabb9bc0d","src/longobject.rs":"458d39f00778d4a837a64d07dd8f5203174675d28a164ce281a7260890672f8c","src/marshal.rs":"85b74bb9a0ed3dcc8e37c3dc45df4a7e26a81101c32e657f66ddf44b02c3e0c6","src/memoryobject.rs":"a2b0e148a34657cda541905d68b9b13b4f37b4aa07ae044d7b52fdb0d38bc313","src/methodobject.rs":"bd54efd4cab5c90e9609230651a1c19f4efcb2d4f47eb8f69ab6d74b27c8d9f6","src/modsupport.rs":"18636feee2960bde8ca1b29a72de6d3cc175807c829190b134a235c3b0fdb1bc","src/moduleobject.rs":"d09106b317105bc4ab8e4716ffd05ad45936200f3db8c8580ff35ef823eef837","src/object.rs":"e04aa40a1642fa33056f474e93d237184ddd498bfb3983e8883af238e83704bf","src/objimpl.rs":"6fec17eae1b2bf6c182336a20c0e910e6daf1e57ce1e87c6217704083db592a2","src/osmodule.rs":"522f0e9265167d67675d01c14f657a31a95795e3dec423dee8af7f830f6946ac","src/pyarena.rs":"d174216593b1aff58383c0c68d3fe2bd7144ed7fe75a0eadae5b50cba615cf30","src/pybuffer.rs":"5fdf2f15da1a52277bdc9f41acf3ceaac96301fd27c234186c412ac9af3b88d9","src/pycapsule.rs":"09e2d652d03cf8fab8d47fcd8b1cfeb7a09dde96e3c898b7c6a63592dd586646","src/pyerrors.rs":"4b0d482d6c3c4646f6134baf17f12ed824d40dacc07496bb614d02e66417ca93","src/pyframe.rs":"6a13d0eac4eb319e7c20ea1fb60acb4414d3c4314c744f8fc361ccf5b967e33e","src/pyhash.rs":"48983da9406f5402f67df2dd55723dce9bc67f219d60738264704e0b6da76375","src/pylifecycle.rs":"ac44b0c9aa332d757c34966e69f342d0425e18ed014d3a736c461f3bf41ff812","src/pymem.rs":"673165e1b6d184fc71053dcace80a15ab18180e6e4649cac290bc0484046ffe2","src/pyport.rs":"0343dbc6f6f6273f3c16f16d1f78d094ec8f21ce00292b2df8ffab0ebd78321b","src/pystate.rs":"12e6dcab35e391c1622db8475757454613b1f7c224f573bdcfc768c84e423e53","src/pystrtod.rs":"9c9d3b53a4a2cdb45f23b7a69732698f6335bdff8d71c5c5ea650eabff1af62a","src/pythonrun.rs":"fdc476f3c5de619e12d08e52bdc5ffc57d0556acd8d01fd81ddd30004379037a","src/pytypedefs.rs":"4bf7c412602a5c867d5e7435b28d92aeadb2f014cffe5c3f3d5754e0e814922e","src/rangeobject.rs":"f039e7ccac3db3782e05366dd4cf37d18aff1400530294ac88d117845713c7ca","src/refcount.rs":"cdedb20db9a0fd95fa6a18d41aef25dc80d3a97b555c07a93df0d1d138604814","src/setobject.rs":"8425b3a54ff952b5210faa2e868728054cb9028b4650bb31592d2baca071243c","src/sliceobject.rs":"ea220276ec673571f92a44174c38c75c8a4e0add1258491383ce7170fad9b7b6","src/structmember.rs":"0c51e377f5608dbc7387b7c8e664f06786ec29da9f61bf643e415c92dde1634b","src/structseq.rs":"685bb89e56fa1ef7a1d78d57b52e61aaf9a32c74663f635143e81ef4d5e9ba00","src/sysmodule.rs":"64eb50a2d6c49c3f925e6d57db688393858b1e7041d5f48d626995489bf422b4","src/traceback.rs":"709170cd63c116d335af01a8e2cc75bb5f3889ff634f4d351a1d31293decdf2f","src/tupleobject.rs":"4dd2c6167c2e783c68ce52596c8171e2022203713ff119b3368f8d798be0e6b0","src/typeslots.rs":"aeb15ab4988d113f6e4000bc268d3882ae7abb72479f45d0185927d1332aaf24","src/unicodeobject.rs":"400ca5564d7794bf17ddc325b1cbd8ffb8bc6dda719cd8b657db89c905e8fc4b","src/warnings.rs":"8de2da15df7b3924a187c547877779850c9c43eaf94add502d41676a20e129e4","src/weakrefobject.rs":"c6959d84c34e6ca1de9964b0684da3ed4acc9516b542f5b738f979242e61cdce"},"package":"7f29e10af80b1f7ccaf7f69eace800a03ecd13e883acfacc1e5d0988605f651e"}
+\ No newline at end of file
+diff --git a/include/cargo/pyo3-ffi-0.28.3/build.rs b/include/cargo/pyo3-ffi-0.28.3/build.rs
+index 2b2acb9..5c7614a 100644
+--- a/include/cargo/pyo3-ffi-0.28.3/build.rs
++++ b/include/cargo/pyo3-ffi-0.28.3/build.rs
+@@ -18,7 +18,7 @@ const SUPPORTED_VERSIONS_CPYTHON: SupportedVersions = SupportedVersions {
+     min: PythonVersion { major: 3, minor: 7 },
+     max: PythonVersion {
+         major: 3,
+-        minor: 14,
++        minor: 16,
+     },
+ };
+ 
+diff --git a/include/cargo/pyo3-ffi-0.28.3/src/cpython/unicodeobject.rs b/include/cargo/pyo3-ffi-0.28.3/src/cpython/unicodeobject.rs
+index ae1a907..155d74b 100644
+--- a/include/cargo/pyo3-ffi-0.28.3/src/cpython/unicodeobject.rs
++++ b/include/cargo/pyo3-ffi-0.28.3/src/cpython/unicodeobject.rs
+@@ -304,6 +304,9 @@ pub struct PyASCIIObject {
+     /// unsigned int statically_allocated:1;
+     /// unsigned int :24;
+     /// on 3.14 and higher PyO3 doesn't access the internal state
++    /// On PyJIT 3.16 (64-bit, GIL-enabled), _Py_COMPACT_ASCII_OBJECT packs
++    /// state into PyObject.ob_flags, shrinking PyASCIIObject from 40B to 32B.
++    #[cfg(not(all(Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64")))]
+     pub state: u32,
+     #[cfg(not(Py_3_12))]
+     pub wstr: *mut wchar_t,
+diff --git a/include/cargo/pyo3-ffi-0.28.3/src/refcount.rs b/include/cargo/pyo3-ffi-0.28.3/src/refcount.rs
+index 0fefba0..412d6d1 100644
+--- a/include/cargo/pyo3-ffi-0.28.3/src/refcount.rs
++++ b/include/cargo/pyo3-ffi-0.28.3/src/refcount.rs
+@@ -100,7 +100,12 @@ pub unsafe fn Py_REFCNT(ob: *mut PyObject) -> Py_ssize_t {
+         Py_REFCNT(ob)
+     }
+ 
+-    #[cfg(all(not(Py_GIL_DISABLED), not(all(Py_LIMITED_API, Py_3_14)), Py_3_12))]
++    #[cfg(all(not(Py_GIL_DISABLED), not(all(Py_LIMITED_API, Py_3_14)), Py_3_14, target_pointer_width = "64"))]
++    {
++        (*ob).ob_refcnt.refcnt_and_flags.ob_refcnt as Py_ssize_t
++    }
++
++    #[cfg(all(not(Py_GIL_DISABLED), not(all(Py_LIMITED_API, Py_3_14)), Py_3_12, not(all(Py_3_14, target_pointer_width = "64"))))]
+     {
+         (*ob).ob_refcnt.ob_refcnt
+     }
+@@ -119,7 +124,12 @@ pub unsafe fn Py_REFCNT(ob: *mut PyObject) -> Py_ssize_t {
+ #[cfg(Py_3_12)]
+ #[inline(always)]
+ unsafe fn _Py_IsImmortal(op: *mut PyObject) -> c_int {
+-    #[cfg(all(target_pointer_width = "64", not(Py_GIL_DISABLED)))]
++    #[cfg(all(target_pointer_width = "64", not(Py_GIL_DISABLED), Py_3_14))]
++    {
++        (((*op).ob_refcnt.refcnt_and_flags.ob_refcnt as crate::PY_INT32_T) < 0) as c_int
++    }
++
++    #[cfg(all(target_pointer_width = "64", not(Py_GIL_DISABLED), not(Py_3_14)))]
+     {
+         (((*op).ob_refcnt.ob_refcnt as crate::PY_INT32_T) < 0) as c_int
+     }
+@@ -207,11 +217,11 @@ pub unsafe fn Py_INCREF(op: *mut PyObject) {
+     {
+         #[cfg(all(Py_3_14, target_pointer_width = "64"))]
+         {
+-            let cur_refcnt = (*op).ob_refcnt.ob_refcnt;
+-            if (cur_refcnt as i32) < 0 {
++            let cur_refcnt = (*op).ob_refcnt.refcnt_and_flags.ob_refcnt;
++            if cur_refcnt >= (3u32 << 30) {
+                 return;
+             }
+-            (*op).ob_refcnt.ob_refcnt = cur_refcnt.wrapping_add(1);
++            (*op).ob_refcnt.refcnt_and_flags.ob_refcnt = cur_refcnt.wrapping_add(1);
+         }
+ 
+         #[cfg(all(Py_3_12, not(Py_3_14), target_pointer_width = "64"))]
+@@ -292,7 +302,24 @@ pub unsafe fn Py_DECREF(op: *mut PyObject) {
+         #[cfg(py_sys_config = "Py_REF_DEBUG")]
+         _Py_DECREF_DecRefTotal();
+ 
+-        #[cfg(Py_3_12)]
++        #[cfg(all(Py_3_14, target_pointer_width = "64"))]
++        {
++            let new_refcnt = (*op).ob_refcnt.refcnt_and_flags.ob_refcnt.wrapping_sub(1);
++            (*op).ob_refcnt.refcnt_and_flags.ob_refcnt = new_refcnt;
++
++            #[cfg(py_sys_config = "Py_REF_DEBUG")]
++            if (new_refcnt as i32) < 0 {
++                let location = std::panic::Location::caller();
++                let filename = std::ffi::CString::new(location.file()).unwrap();
++                _Py_NegativeRefcount(filename.as_ptr(), location.line() as i32, op);
++            }
++
++            if new_refcnt == 0 {
++                _Py_Dealloc(op);
++            }
++        }
++
++        #[cfg(all(Py_3_12, not(all(Py_3_14, target_pointer_width = "64"))))]
+         {
+             (*op).ob_refcnt.ob_refcnt -= 1;
+ 
+diff --git a/src/ffi/compat.rs b/src/ffi/compat.rs
+index 6974d19..1b2369d 100644
+--- a/src/ffi/compat.rs
++++ b/src/ffi/compat.rs
+@@ -20,12 +20,30 @@ pub(crate) const _Py_IMMORTAL_REFCNT: pyo3_ffi::Py_ssize_t = {
+         (core::ffi::c_uint::MAX >> 2) as pyo3_ffi::Py_ssize_t
+     }
+ };
++#[repr(transparent)]
++pub(crate) struct OwnedPyPtr(pub(crate) *mut pyo3_ffi::PyObject);
++
++impl Drop for OwnedPyPtr {
++    #[inline(always)]
++    fn drop(&mut self) {
++        unsafe {
++            pyo3_ffi::Py_DECREF(self.0);
++        }
++    }
++}
++
+ #[cfg(all(Py_3_12, not(Py_GIL_DISABLED)))]
+ #[inline(always)]
+ #[allow(non_snake_case)]
+ pub(crate) unsafe fn _Py_IsImmortal(op: *mut pyo3_ffi::PyObject) -> core::ffi::c_int {
+     unsafe {
+-        #[cfg(all(target_pointer_width = "64", not(Py_GIL_DISABLED)))]
++        #[cfg(all(target_pointer_width = "64", not(Py_GIL_DISABLED), Py_3_14))]
++        {
++            (((*op).ob_refcnt.refcnt_and_flags.ob_refcnt as pyo3_ffi::PY_INT32_T) < 0)
++                as core::ffi::c_int
++        }
++
++        #[cfg(all(target_pointer_width = "64", not(Py_GIL_DISABLED), not(Py_3_14)))]
+         {
+             (((*op).ob_refcnt.ob_refcnt as pyo3_ffi::PY_INT32_T) < 0) as core::ffi::c_int
+         }
+@@ -149,7 +167,7 @@ pub(crate) unsafe fn Py_SET_SIZE(op: *mut pyo3_ffi::PyVarObject, size: pyo3_ffi:
+     unsafe { (*op)._ob_size_graalpy = size }
+ }
+ 
+-#[cfg(CPython)]
++#[cfg(all(CPython, not(Py_3_16)))]
+ #[inline(always)]
+ #[allow(non_snake_case)]
+ pub(crate) unsafe fn PyTuple_GET_ITEM(
+@@ -164,7 +182,7 @@ pub(crate) unsafe fn PyTuple_GET_ITEM(
+     }
+ }
+ 
+-#[cfg(not(CPython))]
++#[cfg(all(not(CPython), not(Py_3_16)))]
+ #[inline(always)]
+ #[allow(non_snake_case)]
+ pub(crate) unsafe fn PyTuple_GET_ITEM(
+@@ -174,7 +192,7 @@ pub(crate) unsafe fn PyTuple_GET_ITEM(
+     unsafe { pyo3_ffi::PyTuple_GetItem(op, i) }
+ }
+ 
+-#[cfg(CPython)]
++#[cfg(all(CPython, not(Py_3_16)))]
+ #[inline(always)]
+ #[allow(non_snake_case)]
+ pub(crate) unsafe fn PyTuple_SET_ITEM(
+@@ -190,7 +208,7 @@ pub(crate) unsafe fn PyTuple_SET_ITEM(
+     }
+ }
+ 
+-#[cfg(not(CPython))]
++#[cfg(all(not(CPython), not(Py_3_16)))]
+ #[inline(always)]
+ #[allow(non_snake_case)]
+ pub(crate) unsafe fn PyTuple_SET_ITEM(
+@@ -268,6 +286,40 @@ pub(crate) unsafe fn PyType_GetFlags(type_: *mut pyo3_ffi::PyTypeObject) -> core
+ }
+ 
+ unsafe extern "C" {
++    #[cfg(Py_3_16)]
++    pub fn PyList_GetItemRef(
++        op: *mut pyo3_ffi::PyObject,
++        i: pyo3_ffi::Py_ssize_t,
++    ) -> *mut pyo3_ffi::PyObject;
++
++    #[cfg(Py_3_16)]
++    pub fn PyTuple_GetItemRef(
++        op: *mut pyo3_ffi::PyObject,
++        i: pyo3_ffi::Py_ssize_t,
++    ) -> *mut pyo3_ffi::PyObject;
++
++    #[cfg(Py_3_16)]
++    pub fn PyDict_NextEntryRef(
++        mp: *mut pyo3_ffi::PyObject,
++        pos: *mut pyo3_ffi::Py_ssize_t,
++        key: *mut *mut pyo3_ffi::PyObject,
++        value: *mut *mut pyo3_ffi::PyObject,
++    ) -> core::ffi::c_int;
++
++    #[cfg(Py_3_16)]
++    pub fn PyList_SET_ITEM(
++        op: *mut pyo3_ffi::PyObject,
++        i: pyo3_ffi::Py_ssize_t,
++        v: *mut pyo3_ffi::PyObject,
++    );
++
++    #[cfg(Py_3_16)]
++    pub fn PyTuple_SET_ITEM(
++        op: *mut pyo3_ffi::PyObject,
++        i: pyo3_ffi::Py_ssize_t,
++        v: *mut pyo3_ffi::PyObject,
++    );
++
+     #[cfg(CPython)]
+     pub fn _PyBytes_Resize(
+         pv: *mut *mut pyo3_ffi::PyObject,
+diff --git a/src/ffi/fragment.rs b/src/ffi/fragment.rs
+index b26eeec..69bc2c0 100644
+--- a/src/ffi/fragment.rs
++++ b/src/ffi/fragment.rs
+@@ -1,8 +1,10 @@
+ // SPDX-License-Identifier: MPL-2.0
+ // Copyright ijl (2020-2026)
+ 
++#[cfg(not(Py_3_16))]
++use crate::ffi::Py_INCREF;
+ use crate::ffi::{
+-    Py_DECREF, Py_INCREF, Py_TPFLAGS_DEFAULT, Py_TPFLAGS_IMMUTABLETYPE, Py_tp_dealloc, Py_tp_new,
++    Py_DECREF, Py_TPFLAGS_DEFAULT, Py_TPFLAGS_IMMUTABLETYPE, Py_tp_dealloc, Py_tp_new,
+     PyErr_SetObject, PyExc_TypeError, PyObject, PyTupleRef, PyType_FromSpec, PyType_Slot,
+     PyType_Spec, PyTypeObject, PyUnicode_FromStringAndSize,
+ };
+@@ -70,8 +72,14 @@ pub(crate) unsafe extern "C" fn orjson_fragment_tp_new(
+             raise_args_exception();
+             null_mut()
+         } else {
+-            let contents = argsob.get(0);
+-            Py_INCREF(contents);
++            #[cfg(Py_3_16)]
++            let contents = argsob.get_owned(0);
++            #[cfg(not(Py_3_16))]
++            let contents = {
++                let c = argsob.get(0);
++                Py_INCREF(c);
++                c
++            };
+             let obj = Box::new(Fragment {
+                 #[cfg(Py_GIL_DISABLED)]
+                 ob_tid: 0,
+diff --git a/src/ffi/mod.rs b/src/ffi/mod.rs
+index b33af1f..81742cd 100644
+--- a/src/ffi/mod.rs
++++ b/src/ffi/mod.rs
+@@ -78,21 +78,27 @@ pub(crate) use pyo3_ffi::{
+     PyDateTime_DateTime, PyDateTime_GET_DAY, PyDateTime_GET_MONTH, PyDateTime_GET_YEAR,
+     PyDateTime_IMPORT, PyDateTime_TIME_GET_HOUR, PyDateTime_TIME_GET_MICROSECOND,
+     PyDateTime_TIME_GET_MINUTE, PyDateTime_TIME_GET_SECOND, PyDateTime_Time, PyDict_Contains,
+-    PyDict_Next, PyDict_SetItem, PyDict_Type, PyDictObject, PyErr_Clear, PyErr_NewException,
++    PyDict_SetItem, PyDict_Type, PyDictObject, PyErr_Clear, PyErr_NewException,
+     PyErr_Occurred, PyErr_SetObject, PyExc_TypeError, PyException_SetCause, PyFloat_AS_DOUBLE,
+-    PyFloat_FromDouble, PyFloat_Type, PyImport_ImportModule, PyList_GET_ITEM, PyList_New,
+-    PyList_SET_ITEM, PyList_Type, PyListObject, PyLong_AsLong, PyLong_AsLongLong,
++    PyFloat_FromDouble, PyFloat_Type, PyImport_ImportModule, PyList_New,
++    PyList_Type, PyLong_AsLong, PyLong_AsLongLong,
+     PyLong_AsUnsignedLongLong, PyLong_FromLongLong, PyLong_FromUnsignedLongLong, PyLong_Type,
+     PyLongObject, PyMapping_GetItemString, PyMem_Free, PyMem_Malloc, PyMem_Realloc,
+     PyMemoryView_Type, PyMethodDef, PyMethodDefPointer, PyModule_AddIntConstant,
+     PyModule_AddObject, PyModuleDef, PyModuleDef_HEAD_INIT, PyModuleDef_Init, PyModuleDef_Slot,
+     PyObject, PyObject_CallFunctionObjArgs, PyObject_CallMethodObjArgs, PyObject_GenericGetDict,
+     PyObject_GetAttr, PyObject_HasAttr, PyObject_Hash, PyObject_Vectorcall, PyTuple_New,
+-    PyTuple_Type, PyTupleObject, PyType_FromSpec, PyType_Slot, PyType_Spec, PyTypeObject,
++    PyTuple_Type, PyType_FromSpec, PyType_Slot, PyType_Spec, PyTypeObject,
+     PyUnicode_AsUTF8AndSize, PyUnicode_FromStringAndSize, PyUnicode_InternFromString,
+     PyUnicode_New, PyUnicode_Type, PyVarObject, PyVectorcall_NARGS,
+ };
+ 
++#[cfg(not(Py_3_16))]
++#[allow(unused_imports)]
++pub(crate) use pyo3_ffi::{
++    PyDict_Next, PyList_GET_ITEM, PyList_SET_ITEM, PyListObject, PyTupleObject,
++};
++
+ #[allow(unused_imports, deprecated)]
+ pub(crate) use pyo3_ffi::PyErr_Restore;
+ 
+diff --git a/src/ffi/numpy/datetime.rs b/src/ffi/numpy/datetime.rs
+index ab3104a..7250166 100644
+--- a/src/ffi/numpy/datetime.rs
++++ b/src/ffi/numpy/datetime.rs
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: (Apache-2.0 OR MIT)
+ // Copyright ijl (2022-2026), Ben Sully (2021)
+ 
+-use crate::ffi::{Py_DECREF, PyListRef, PyObject, PyObject_GetAttr, PyStrRef, PyTupleRef};
++use crate::ffi::{PyListRef, PyObject, PyObject_GetAttr, PyStrRef, PyTupleRef};
+ use crate::opt::Opt;
+ use crate::typeref::{DESCR_STR, DTYPE_STR};
+ use jiff::Timestamp;
+@@ -86,8 +86,20 @@ impl NumpyDatetimeUnit {
+     #[inline(never)]
+     pub fn from_pyobject(ptr: *mut PyObject) -> Self {
+         let dtype = unsafe { PyObject_GetAttr(ptr, DTYPE_STR) };
++        let _dtype_guard = crate::ffi::OwnedPyPtr(dtype);
+         let descr = unsafe { PyObject_GetAttr(dtype, DESCR_STR) };
++        let _descr_guard = crate::ffi::OwnedPyPtr(descr);
++        #[cfg(Py_3_16)]
++        let el0 = unsafe { PyListRef::from_ptr_unchecked(descr).get_owned(0) };
++        #[cfg(Py_3_16)]
++        let _el0_guard = crate::ffi::OwnedPyPtr(el0);
++        #[cfg(not(Py_3_16))]
+         let el0 = unsafe { PyListRef::from_ptr_unchecked(descr).get(0) };
++        #[cfg(Py_3_16)]
++        let descr_str = unsafe { PyTupleRef::from_ptr_unchecked(el0).get_owned(1) };
++        #[cfg(Py_3_16)]
++        let _descr_str_guard = crate::ffi::OwnedPyPtr(descr_str);
++        #[cfg(not(Py_3_16))]
+         let descr_str = unsafe { PyTupleRef::from_ptr_unchecked(el0).get(1) };
+         match PyStrRef::from_ptr(descr_str) {
+             Ok(uni) => {
+@@ -98,7 +110,7 @@ impl NumpyDatetimeUnit {
+                         }
+                         // unit descriptions are found at
+                         // https://github.com/numpy/numpy/blob/b235f9e701e14ed6f6f6dcba885f7986a833743f/numpy/core/src/multiarray/datetime.c#L79-L96.
+-                        let ret = match &as_str[4..as_str.len() - 1] {
++                        match &as_str[4..as_str.len() - 1] {
+                             "Y" => Self::Years,
+                             "M" => Self::Months,
+                             "W" => Self::Weeks,
+@@ -114,12 +126,7 @@ impl NumpyDatetimeUnit {
+                             "as" => Self::Attoseconds,
+                             "generic" => Self::Generic,
+                             _ => unreachable!(),
+-                        };
+-                        unsafe {
+-                            Py_DECREF(dtype);
+-                            Py_DECREF(descr);
+-                        };
+-                        ret
++                        }
+                     }
+                     None => Self::NaT,
+                 }
+diff --git a/src/ffi/pylistref.rs b/src/ffi/pylistref.rs
+index 0ad1719..c788464 100644
+--- a/src/ffi/pylistref.rs
++++ b/src/ffi/pylistref.rs
+@@ -57,25 +57,39 @@ impl PyListRef {
+         self.ptr
+     }
+ 
+-    #[cfg(CPython)]
++    #[cfg(all(CPython, not(Py_3_16)))]
+     #[inline]
+     pub fn data_ptr(&self) -> *const *mut pyo3_ffi::PyObject {
+         unsafe { (*self.ptr.as_ptr().cast::<pyo3_ffi::PyListObject>()).ob_item }
+     }
+ 
+-    #[cfg(CPython)]
++    #[cfg(all(CPython, not(Py_3_16)))]
+     #[inline]
+     pub fn get(&mut self, i: usize) -> *mut pyo3_ffi::PyObject {
+         unsafe { *((self.data_ptr()).add(i)) }
+     }
+ 
+-    #[cfg(not(CPython))]
++    #[cfg(all(not(CPython), not(Py_3_16)))]
+     #[inline]
+     pub fn get(&mut self, i: usize) -> *mut pyo3_ffi::PyObject {
+         unsafe { pyo3_ffi::PyList_GetItem(self.ptr.as_ptr(), crate::util::usize_to_isize(i)) }
+     }
+ 
+-    #[cfg(CPython)]
++    #[cfg(Py_3_16)]
++    #[inline]
++    pub fn get_owned(&self, i: usize) -> *mut pyo3_ffi::PyObject {
++        unsafe { crate::ffi::PyList_GetItemRef(self.ptr.as_ptr(), crate::util::usize_to_isize(i)) }
++    }
++
++    #[cfg(Py_3_16)]
++    #[inline]
++    pub fn set(&mut self, i: usize, val: *mut pyo3_ffi::PyObject) {
++        unsafe {
++            crate::ffi::PyList_SET_ITEM(self.ptr.as_ptr(), crate::util::usize_to_isize(i), val);
++        }
++    }
++
++    #[cfg(all(CPython, not(Py_3_16)))]
+     #[inline]
+     pub fn set(&mut self, i: usize, val: *mut pyo3_ffi::PyObject) {
+         unsafe {
+@@ -83,7 +97,7 @@ impl PyListRef {
+         }
+     }
+ 
+-    #[cfg(not(CPython))]
++    #[cfg(all(not(CPython), not(Py_3_16)))]
+     pub fn set(&mut self, i: usize, val: *mut pyo3_ffi::PyObject) {
+         unsafe { pyo3_ffi::PyList_SetItem(self.ptr.as_ptr(), crate::util::usize_to_isize(i), val) };
+     }
+diff --git a/src/ffi/pystrref/object.rs b/src/ffi/pystrref/object.rs
+index 69f8d4d..b465fdb 100644
+--- a/src/ffi/pystrref/object.rs
++++ b/src/ffi/pystrref/object.rs
+@@ -39,16 +39,41 @@ pub fn set_str_create_fn() {
+     }
+ }
+ 
++#[cfg(all(feature = "inline_str", Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))]
++const PYJIT_STATE_KIND_SHIFT: u16 = 10;
++
++#[cfg(all(feature = "inline_str", Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))]
++const PYJIT_STATE_KIND_MASK: u16 = 7 << PYJIT_STATE_KIND_SHIFT;
++
++#[cfg(all(feature = "inline_str", Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))]
++const PYJIT_STATE_COMPACT_BIT: u16 = 1 << 13;
++
++#[cfg(all(feature = "inline_str", Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))]
++const PYJIT_STATE_ASCII_BIT: u16 = 1 << 14;
++
++#[cfg(all(feature = "inline_str", Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))]
++const PYJIT_STATE_COMPACT_ASCII: u16 = PYJIT_STATE_COMPACT_BIT | PYJIT_STATE_ASCII_BIT;
++
+ #[cfg(all(feature = "inline_str", Py_3_14, Py_GIL_DISABLED))]
+ const STATE_KIND_SHIFT: usize = 8;
+ 
+-#[cfg(all(feature = "inline_str", not(all(Py_3_14, Py_GIL_DISABLED))))]
++#[cfg(all(
++    feature = "inline_str",
++    not(all(Py_3_14, Py_GIL_DISABLED)),
++    not(all(Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))
++))]
+ const STATE_KIND_SHIFT: usize = 2;
+ 
+-#[cfg(feature = "inline_str")]
++#[cfg(all(
++    feature = "inline_str",
++    not(all(Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))
++))]
+ const STATE_KIND_MASK: u32 = 7 << STATE_KIND_SHIFT;
+ 
+-#[cfg(feature = "inline_str")]
++#[cfg(all(
++    feature = "inline_str",
++    not(all(Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))
++))]
+ const STATE_COMPACT_ASCII: u32 =
+     1 << STATE_KIND_SHIFT | 1 << (STATE_KIND_SHIFT + 3) | 1 << (STATE_KIND_SHIFT + 4);
+ 
+@@ -166,7 +191,33 @@ impl PyStrRef {
+         unsafe { crate::ffi::PyUnstable_Unicode_GET_CACHED_HASH(self.as_ptr()) }
+     }
+ 
+-    #[cfg(feature = "inline_str")]
++    #[cfg(all(feature = "inline_str", Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))]
++    fn set_hash(&mut self) {
++        unsafe {
++            let op = self.as_ptr();
++            let flags = (*op).ob_refcnt.refcnt_and_flags.ob_flags;
++            let ptr = op.cast::<PyASCIIObject>();
++            let data_ptr: *mut core::ffi::c_void =
++                if flags & PYJIT_STATE_COMPACT_ASCII == PYJIT_STATE_COMPACT_ASCII {
++                    ptr.offset(1).cast::<core::ffi::c_void>()
++                } else {
++                    ptr.cast::<PyCompactUnicodeObject>()
++                        .offset(1)
++                        .cast::<core::ffi::c_void>()
++                };
++            #[allow(clippy::cast_possible_wrap)]
++            let num_bytes = (*ptr).length
++                * (((flags & PYJIT_STATE_KIND_MASK) >> PYJIT_STATE_KIND_SHIFT) as isize);
++            let hash = Py_HashBuffer(data_ptr, num_bytes);
++            (*ptr).hash = hash;
++            debug_assert!((*ptr).hash != -1);
++        }
++    }
++
++    #[cfg(all(
++        feature = "inline_str",
++        not(all(Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))
++    ))]
+     fn set_hash(&mut self) {
+         unsafe {
+             let ptr = self.as_ptr().cast::<PyASCIIObject>();
+@@ -200,7 +251,34 @@ impl PyStrRef {
+     }
+ 
+     #[inline(always)]
+-    #[cfg(feature = "inline_str")]
++    #[cfg(all(feature = "inline_str", Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))]
++    pub fn as_str(&self) -> Option<&'static str> {
++        unsafe {
++            let op = self.as_ptr();
++            let flags = (*op).ob_refcnt.refcnt_and_flags.ob_flags;
++            if flags & PYJIT_STATE_COMPACT_ASCII == PYJIT_STATE_COMPACT_ASCII {
++                let ptr = op.cast::<PyASCIIObject>().offset(1).cast::<u8>();
++                let len = crate::util::isize_to_usize((*op.cast::<PyASCIIObject>()).length);
++                Some(str_from_slice!(ptr, len))
++            } else if flags & PYJIT_STATE_COMPACT_BIT == 0 {
++                cold_path!();
++                to_str_via_ffi(op)
++            } else if (*op.cast::<PyCompactUnicodeObject>()).utf8_length != 0 {
++                let ptr = ((*op.cast::<PyCompactUnicodeObject>()).utf8).cast::<u8>();
++                let len =
++                    crate::util::isize_to_usize((*op.cast::<PyCompactUnicodeObject>()).utf8_length);
++                Some(str_from_slice!(ptr, len))
++            } else {
++                to_str_via_ffi(op)
++            }
++        }
++    }
++
++    #[inline(always)]
++    #[cfg(all(
++        feature = "inline_str",
++        not(all(Py_3_16, not(Py_GIL_DISABLED), target_pointer_width = "64"))
++    ))]
+     pub fn as_str(&self) -> Option<&'static str> {
+         unsafe {
+             let op = self.as_ptr();
+diff --git a/src/ffi/pytupleref.rs b/src/ffi/pytupleref.rs
+index c6dbd11..ab73840 100644
+--- a/src/ffi/pytupleref.rs
++++ b/src/ffi/pytupleref.rs
+@@ -55,10 +55,19 @@ impl PyTupleRef {
+         self.ptr
+     }
+ 
++    #[cfg(not(Py_3_16))]
+     pub fn get(&self, i: usize) -> *mut pyo3_ffi::PyObject {
+         unsafe { crate::ffi::PyTuple_GET_ITEM(self.ptr.as_ptr(), crate::util::usize_to_isize(i)) }
+     }
+ 
++    #[cfg(Py_3_16)]
++    #[inline]
++    pub fn get_owned(&self, i: usize) -> *mut pyo3_ffi::PyObject {
++        unsafe {
++            crate::ffi::PyTuple_GetItemRef(self.ptr.as_ptr(), crate::util::usize_to_isize(i))
++        }
++    }
++
+     #[inline]
+     pub fn set(&mut self, i: usize, val: *mut pyo3_ffi::PyObject) {
+         unsafe {
+diff --git a/src/lib.rs b/src/lib.rs
+index 92280e9..8ef2a55 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -268,6 +268,11 @@ pub(crate) unsafe extern "C" fn dumps(
+             cold_path!();
+             let kwob = PyTupleRef::from_ptr_unchecked(kwnames);
+             for i in 0..=Py_SIZE(kwnames).saturating_sub(1) {
++                #[cfg(Py_3_16)]
++                let arg = kwob.get_owned(i.cast_unsigned());
++                #[cfg(Py_3_16)]
++                let _arg_guard = crate::ffi::OwnedPyPtr(arg);
++                #[cfg(not(Py_3_16))]
+                 let arg = kwob.get(i.cast_unsigned());
+                 if matches_kwarg!(arg, typeref::OPTION) {
+                     if num_args & 3 == 3 {
+diff --git a/src/serialize/non_str.rs b/src/serialize/non_str.rs
+index aef782f..bbd84b6 100644
+--- a/src/serialize/non_str.rs
++++ b/src/serialize/non_str.rs
+@@ -115,10 +115,8 @@ pub(crate) fn pyobject_to_string(
+             ObType::Uuid => non_str_uuid(PyUuidRef::from_ptr_unchecked(key)),
+             ObType::Enum => {
+                 let value = unsafe { crate::ffi::PyObject_GetAttr(key, VALUE_STR) };
+-                debug_assert!(unsafe { crate::ffi::Py_REFCNT(value) >= 2 });
+-                let ret = pyobject_to_string(value, opts);
+-                unsafe { crate::ffi::Py_DECREF(value) };
+-                ret
++                let _val_guard = crate::ffi::OwnedPyPtr(value);
++                pyobject_to_string(value, opts)
+             }
+             ObType::Str => non_str_str(PyStrRef::from_ptr_unchecked(key)),
+             ObType::StrSubclass => non_str_str_subclass(PyStrSubclassRef::from_ptr_unchecked(key)),
+diff --git a/src/serialize/per_type/dataclass.rs b/src/serialize/per_type/dataclass.rs
+index 2aea1eb..5d284fe 100644
+--- a/src/serialize/per_type/dataclass.rs
++++ b/src/serialize/per_type/dataclass.rs
+@@ -98,22 +98,45 @@ impl Serialize for DataclassFastSerializer {
+         }
+         let mut map = serializer.serialize_map(None).unwrap();
+ 
+-        let mut pos = 0;
+-        let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
+-        let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
+-
+-        unsafe {
+-            crate::ffi::PyDict_Next(
+-                self.ptr,
+-                &raw mut pos,
+-                &raw mut next_key,
+-                &raw mut next_value,
+-            );
++        #[cfg(Py_3_16)]
++        {
++            let mut pos: crate::ffi::Py_ssize_t = 0;
++            let mut key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut value: *mut crate::ffi::PyObject = core::ptr::null_mut();
++
++            while unsafe {
++                crate::ffi::PyDict_NextEntryRef(self.ptr, &raw mut pos, &raw mut key, &raw mut value)
++                    > 0
++            } {
++                let _key_guard = crate::ffi::OwnedPyPtr(key);
++                let _val_guard = crate::ffi::OwnedPyPtr(value);
++
++                let key_as_str = {
++                    let key_ob_type = unsafe { crate::ffi::PyObject_Type(key) };
++                    if !is_class_by_type!(key_ob_type, STR_TYPE) {
++                        cold_path!();
++                        err!(SerializeError::KeyMustBeStr)
++                    }
++                    match unsafe { PyStrRef::from_ptr_unchecked(key).as_str() } {
++                        Some(uni) => uni,
++                        None => err!(SerializeError::InvalidStr),
++                    }
++                };
++                if key_as_str.as_bytes()[0] == b'_' {
++                    cold_path!();
++                    continue;
++                }
++                let pyvalue = PyObjectSerializer::new(value, self.state, self.default);
++                map.serialize_key(key_as_str).unwrap();
++                map.serialize_value(&pyvalue)?;
++            }
+         }
+ 
+-        for _ in 0..len {
+-            let key = next_key;
+-            let value = next_value;
++        #[cfg(not(Py_3_16))]
++        {
++            let mut pos = 0;
++            let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
+ 
+             unsafe {
+                 crate::ffi::PyDict_Next(
+@@ -124,24 +147,38 @@ impl Serialize for DataclassFastSerializer {
+                 );
+             }
+ 
+-            let key_as_str = {
+-                let key_ob_type = unsafe { crate::ffi::PyObject_Type(key) };
+-                if !is_class_by_type!(key_ob_type, STR_TYPE) {
+-                    cold_path!();
+-                    err!(SerializeError::KeyMustBeStr)
++            for _ in 0..len {
++                let key = next_key;
++                let value = next_value;
++
++                unsafe {
++                    crate::ffi::PyDict_Next(
++                        self.ptr,
++                        &raw mut pos,
++                        &raw mut next_key,
++                        &raw mut next_value,
++                    );
+                 }
+-                match unsafe { PyStrRef::from_ptr_unchecked(key).as_str() } {
+-                    Some(uni) => uni,
+-                    None => err!(SerializeError::InvalidStr),
++
++                let key_as_str = {
++                    let key_ob_type = unsafe { crate::ffi::PyObject_Type(key) };
++                    if !is_class_by_type!(key_ob_type, STR_TYPE) {
++                        cold_path!();
++                        err!(SerializeError::KeyMustBeStr)
++                    }
++                    match unsafe { PyStrRef::from_ptr_unchecked(key).as_str() } {
++                        Some(uni) => uni,
++                        None => err!(SerializeError::InvalidStr),
++                    }
++                };
++                if key_as_str.as_bytes()[0] == b'_' {
++                    cold_path!();
++                    continue;
+                 }
+-            };
+-            if key_as_str.as_bytes()[0] == b'_' {
+-                cold_path!();
+-                continue;
++                let pyvalue = PyObjectSerializer::new(value, self.state, self.default);
++                map.serialize_key(key_as_str).unwrap();
++                map.serialize_value(&pyvalue)?;
+             }
+-            let pyvalue = PyObjectSerializer::new(value, self.state, self.default);
+-            map.serialize_key(key_as_str).unwrap();
+-            map.serialize_value(&pyvalue)?;
+         }
+         map.end()
+     }
+@@ -175,8 +212,7 @@ impl Serialize for DataclassFallbackSerializer {
+         S: Serializer,
+     {
+         let fields = ffi!(PyObject_GetAttr(self.ptr, DATACLASS_FIELDS_STR));
+-        debug_assert!(ffi!(Py_REFCNT(fields)) >= 2);
+-        ffi!(Py_DECREF(fields));
++        let _fields_guard = crate::ffi::OwnedPyPtr(fields);
+         let len = isize_to_usize(ffi!(Py_SIZE(fields)));
+         if len == 0 {
+             cold_path!();
+@@ -184,50 +220,93 @@ impl Serialize for DataclassFallbackSerializer {
+         }
+         let mut map = serializer.serialize_map(None).unwrap();
+ 
+-        let mut pos = 0;
+-        let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
+-        let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
++        #[cfg(Py_3_16)]
++        {
++            let mut pos: crate::ffi::Py_ssize_t = 0;
++            let mut attr: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut field: *mut crate::ffi::PyObject = core::ptr::null_mut();
++
++            while unsafe {
++                crate::ffi::PyDict_NextEntryRef(fields, &raw mut pos, &raw mut attr, &raw mut field)
++                    > 0
++            } {
++                let _attr_guard = crate::ffi::OwnedPyPtr(attr);
++                let _field_guard = crate::ffi::OwnedPyPtr(field);
++
++                let field_type = ffi!(PyObject_GetAttr(field, FIELD_TYPE_STR));
++                let is_field = unsafe {
++                    core::ptr::eq(field_type.cast::<crate::ffi::PyTypeObject>(), FIELD_TYPE)
++                };
++                ffi!(Py_DECREF(field_type));
++                if !is_field {
++                    continue;
++                }
++
++                let key_as_str = match unsafe { PyStrRef::from_ptr_unchecked(attr).as_str() } {
++                    Some(uni) => uni,
++                    None => err!(SerializeError::InvalidStr),
++                };
++                if key_as_str.as_bytes()[0] == b'_' {
++                    cold_path!();
++                    continue;
++                }
+ 
+-        unsafe {
+-            crate::ffi::PyDict_Next(fields, &raw mut pos, &raw mut next_key, &raw mut next_value);
++                let value = ffi!(PyObject_GetAttr(self.ptr, attr));
++                let _value_guard = crate::ffi::OwnedPyPtr(value);
++                let pyvalue = PyObjectSerializer::new(value, self.state, self.default);
++
++                map.serialize_key(key_as_str).unwrap();
++                map.serialize_value(&pyvalue)?;
++            }
+         }
+ 
+-        for _ in 0..len {
+-            let attr = next_key;
+-            let field = next_value;
++        #[cfg(not(Py_3_16))]
++        {
++            let mut pos = 0;
++            let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
++
+             unsafe {
+-                crate::ffi::PyDict_Next(
+-                    fields,
+-                    &raw mut pos,
+-                    &raw mut next_key,
+-                    &raw mut next_value,
+-                );
++                crate::ffi::PyDict_Next(fields, &raw mut pos, &raw mut next_key, &raw mut next_value);
+             }
+ 
+-            let field_type = ffi!(PyObject_GetAttr(field, FIELD_TYPE_STR));
+-            debug_assert!(ffi!(Py_REFCNT(field_type)) >= 2);
+-            ffi!(Py_DECREF(field_type));
+-            if unsafe { !core::ptr::eq(field_type.cast::<crate::ffi::PyTypeObject>(), FIELD_TYPE) }
+-            {
+-                continue;
+-            }
++            for _ in 0..len {
++                let attr = next_key;
++                let field = next_value;
++                unsafe {
++                    crate::ffi::PyDict_Next(
++                        fields,
++                        &raw mut pos,
++                        &raw mut next_key,
++                        &raw mut next_value,
++                    );
++                }
+ 
+-            let key_as_str = match unsafe { PyStrRef::from_ptr_unchecked(attr).as_str() } {
+-                Some(uni) => uni,
+-                None => err!(SerializeError::InvalidStr),
+-            };
+-            if key_as_str.as_bytes()[0] == b'_' {
+-                cold_path!();
+-                continue;
+-            }
++                let field_type = ffi!(PyObject_GetAttr(field, FIELD_TYPE_STR));
++                let is_field = unsafe {
++                    core::ptr::eq(field_type.cast::<crate::ffi::PyTypeObject>(), FIELD_TYPE)
++                };
++                ffi!(Py_DECREF(field_type));
++                if !is_field {
++                    continue;
++                }
+ 
+-            let value = ffi!(PyObject_GetAttr(self.ptr, attr));
+-            debug_assert!(ffi!(Py_REFCNT(value)) >= 2);
+-            ffi!(Py_DECREF(value));
+-            let pyvalue = PyObjectSerializer::new(value, self.state, self.default);
++                let key_as_str = match unsafe { PyStrRef::from_ptr_unchecked(attr).as_str() } {
++                    Some(uni) => uni,
++                    None => err!(SerializeError::InvalidStr),
++                };
++                if key_as_str.as_bytes()[0] == b'_' {
++                    cold_path!();
++                    continue;
++                }
+ 
+-            map.serialize_key(key_as_str).unwrap();
+-            map.serialize_value(&pyvalue)?;
++                let value = ffi!(PyObject_GetAttr(self.ptr, attr));
++                let _value_guard = crate::ffi::OwnedPyPtr(value);
++                let pyvalue = PyObjectSerializer::new(value, self.state, self.default);
++
++                map.serialize_key(key_as_str).unwrap();
++                map.serialize_value(&pyvalue)?;
++            }
+         }
+         map.end()
+     }
+diff --git a/src/serialize/per_type/dict.rs b/src/serialize/per_type/dict.rs
+index 71add10..54f8cf6 100644
+--- a/src/serialize/per_type/dict.rs
++++ b/src/serialize/per_type/dict.rs
+@@ -249,27 +249,45 @@ impl Serialize for Dict {
+     where
+         S: Serializer,
+     {
+-        let mut pos = 0;
+-        let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
+-        let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
+-        unsafe {
+-            crate::ffi::PyDict_Next(
+-                self.dict.as_ptr(),
+-                &raw mut pos,
+-                &raw mut next_key,
+-                &raw mut next_value,
+-            );
+-        }
+-
+-        let mut map = serializer.serialize_map(None).unwrap();
++        #[cfg(Py_3_16)]
++        {
++            let mut map = serializer.serialize_map(None).unwrap();
++            let mut pos: crate::ffi::Py_ssize_t = 0;
++            let mut key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut value: *mut crate::ffi::PyObject = core::ptr::null_mut();
++
++            while unsafe {
++                crate::ffi::PyDict_NextEntryRef(
++                    self.dict.as_ptr(),
++                    &raw mut pos,
++                    &raw mut key,
++                    &raw mut value,
++                ) > 0
++            } {
++                let _key_guard = crate::ffi::OwnedPyPtr(key);
++                let _val_guard = crate::ffi::OwnedPyPtr(value);
++
++                // key
++                let uni = PyStrRef::from_ptr(key)
++                    .map_err(|_| serde::ser::Error::custom(SerializeError::KeyMustBeStr))?
++                    .as_str();
++                if uni.is_none() {
++                    cold_path!();
++                    err!(SerializeError::InvalidStr);
++                }
+ 
+-        let len = self.dict.len();
+-        assume!(len > 0);
++                // value
++                impl_serialize_entry!(map, self, uni.unwrap(), value);
++            }
+ 
+-        for _ in 0..len {
+-            let key = next_key;
+-            let value = next_value;
++            map.end()
++        }
+ 
++        #[cfg(not(Py_3_16))]
++        {
++            let mut pos = 0;
++            let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
+             unsafe {
+                 crate::ffi::PyDict_Next(
+                     self.dict.as_ptr(),
+@@ -279,20 +297,39 @@ impl Serialize for Dict {
+                 );
+             }
+ 
+-            // key
+-            let uni = PyStrRef::from_ptr(key)
+-                .map_err(|_| serde::ser::Error::custom(SerializeError::KeyMustBeStr))?
+-                .as_str();
+-            if uni.is_none() {
+-                cold_path!();
+-                err!(SerializeError::InvalidStr);
++            let mut map = serializer.serialize_map(None).unwrap();
++
++            let len = self.dict.len();
++            assume!(len > 0);
++
++            for _ in 0..len {
++                let key = next_key;
++                let value = next_value;
++
++                unsafe {
++                    crate::ffi::PyDict_Next(
++                        self.dict.as_ptr(),
++                        &raw mut pos,
++                        &raw mut next_key,
++                        &raw mut next_value,
++                    );
++                }
++
++                // key
++                let uni = PyStrRef::from_ptr(key)
++                    .map_err(|_| serde::ser::Error::custom(SerializeError::KeyMustBeStr))?
++                    .as_str();
++                if uni.is_none() {
++                    cold_path!();
++                    err!(SerializeError::InvalidStr);
++                }
++
++                // value
++                impl_serialize_entry!(map, self, uni.unwrap(), value);
+             }
+ 
+-            // value
+-            impl_serialize_entry!(map, self, uni.unwrap(), value);
++            map.end()
+         }
+-
+-        map.end()
+     }
+ }
+ 
+@@ -308,27 +345,67 @@ impl Serialize for DictSortedKey {
+     where
+         S: Serializer,
+     {
+-        let mut pos = 0;
+-        let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
+-        let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
++        #[cfg(Py_3_16)]
++        {
++            struct OwnedSortedItem {
++                key: &'static str,
++                _key_obj: crate::ffi::OwnedPyPtr,
++                val: crate::ffi::OwnedPyPtr,
++            }
+ 
+-        unsafe {
+-            crate::ffi::PyDict_Next(
+-                self.dict.as_ptr(),
+-                &raw mut pos,
+-                &raw mut next_key,
+-                &raw mut next_value,
+-            );
+-        }
++            let len = self.dict.len();
++            assume!(len > 0);
+ 
+-        let len = self.dict.len();
+-        assume!(len > 0);
++            let mut items: Vec<OwnedSortedItem> = Vec::with_capacity(len);
++            let mut pos: crate::ffi::Py_ssize_t = 0;
++            let mut key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut value: *mut crate::ffi::PyObject = core::ptr::null_mut();
++
++            while unsafe {
++                crate::ffi::PyDict_NextEntryRef(
++                    self.dict.as_ptr(),
++                    &raw mut pos,
++                    &raw mut key,
++                    &raw mut value,
++                ) > 0
++            } {
++                let key_guard = crate::ffi::OwnedPyPtr(key);
++                let val_guard = crate::ffi::OwnedPyPtr(value);
++
++                if unsafe { !core::ptr::eq(crate::ffi::PyObject_Type(key), STR_TYPE) } {
++                    err!(SerializeError::KeyMustBeStr)
++                }
++                let pystr = unsafe { PyStrRef::from_ptr_unchecked(key) };
++                let uni = pystr.as_str();
++                if uni.is_none() {
++                    err!(SerializeError::InvalidStr)
++                }
++                let key_as_str = uni.unwrap();
++
++                items.push(OwnedSortedItem {
++                    key: key_as_str,
++                    _key_obj: key_guard,
++                    val: val_guard,
++                });
++            }
++
++            items.sort_unstable_by(|a, b| a.key.cmp(b.key));
++
++            let mut map = serializer.serialize_map(None).unwrap();
++            for item in items.iter() {
++                let pyvalue = PyObjectSerializer::new(item.val.0, self.state, self.default);
++                map.serialize_key(item.key).unwrap();
++                map.serialize_value(&pyvalue)?;
++            }
++            map.end()
++        }
+ 
+-        let mut items: Vec<(&str, *mut crate::ffi::PyObject)> = Vec::with_capacity(len);
++        #[cfg(not(Py_3_16))]
++        {
++            let mut pos = 0;
++            let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
+ 
+-        for _ in 0..len {
+-            let key = next_key;
+-            let value = next_value;
+             unsafe {
+                 crate::ffi::PyDict_Next(
+                     self.dict.as_ptr(),
+@@ -338,28 +415,46 @@ impl Serialize for DictSortedKey {
+                 );
+             }
+ 
+-            if unsafe { !core::ptr::eq(crate::ffi::PyObject_Type(key), STR_TYPE) } {
+-                err!(SerializeError::KeyMustBeStr)
+-            }
+-            let pystr = unsafe { PyStrRef::from_ptr_unchecked(key) };
+-            let uni = pystr.as_str();
+-            if uni.is_none() {
+-                err!(SerializeError::InvalidStr)
+-            }
+-            let key_as_str = uni.unwrap();
++            let len = self.dict.len();
++            assume!(len > 0);
+ 
+-            items.push((key_as_str, value));
+-        }
++            let mut items: Vec<(&str, *mut crate::ffi::PyObject)> = Vec::with_capacity(len);
+ 
+-        sort_dict_items(&mut items);
++            for _ in 0..len {
++                let key = next_key;
++                let value = next_value;
++                unsafe {
++                    crate::ffi::PyDict_Next(
++                        self.dict.as_ptr(),
++                        &raw mut pos,
++                        &raw mut next_key,
++                        &raw mut next_value,
++                    );
++                }
+ 
+-        let mut map = serializer.serialize_map(None).unwrap();
+-        for (key, val) in items.iter() {
+-            let pyvalue = PyObjectSerializer::new(*val, self.state, self.default);
+-            map.serialize_key(key).unwrap();
+-            map.serialize_value(&pyvalue)?;
++                if unsafe { !core::ptr::eq(crate::ffi::PyObject_Type(key), STR_TYPE) } {
++                    err!(SerializeError::KeyMustBeStr)
++                }
++                let pystr = unsafe { PyStrRef::from_ptr_unchecked(key) };
++                let uni = pystr.as_str();
++                if uni.is_none() {
++                    err!(SerializeError::InvalidStr)
++                }
++                let key_as_str = uni.unwrap();
++
++                items.push((key_as_str, value));
++            }
++
++            sort_dict_items(&mut items);
++
++            let mut map = serializer.serialize_map(None).unwrap();
++            for (key, val) in items.iter() {
++                let pyvalue = PyObjectSerializer::new(*val, self.state, self.default);
++                map.serialize_key(key).unwrap();
++                map.serialize_value(&pyvalue)?;
++            }
++            map.end()
+         }
+-        map.end()
+     }
+ }
+ #[cold]
+@@ -491,10 +586,8 @@ impl DictNonStrKey {
+                 ObType::Uuid => non_str_uuid(PyUuidRef::from_ptr_unchecked(key)),
+                 ObType::Enum => {
+                     let value = ffi!(PyObject_GetAttr(key, VALUE_STR));
+-                    debug_assert!(ffi!(Py_REFCNT(value)) >= 2);
+-                    let ret = Self::pyobject_to_string(value, opts);
+-                    ffi!(Py_DECREF(value));
+-                    ret
++                    let _val_guard = crate::ffi::OwnedPyPtr(value);
++                    Self::pyobject_to_string(value, opts)
+                 }
+                 ObType::Str => non_str_str(PyStrRef::from_ptr_unchecked(key)),
+                 ObType::StrSubclass => {
+@@ -519,29 +612,50 @@ impl Serialize for DictNonStrKey {
+     where
+         S: Serializer,
+     {
+-        let mut pos = 0;
+-        let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
+-        let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
+-
+-        unsafe {
+-            crate::ffi::PyDict_Next(
+-                self.dict.as_ptr(),
+-                &raw mut pos,
+-                &raw mut next_key,
+-                &raw mut next_value,
+-            );
+-        }
+-
+         let opts = self.state.opts() & NOT_PASSTHROUGH;
+ 
+         let len = self.dict.len();
+         assume!(len > 0);
+ 
+-        let mut items: Vec<(String, *mut crate::ffi::PyObject)> = Vec::with_capacity(len);
++        #[cfg(Py_3_16)]
++        let items: Vec<(String, crate::ffi::OwnedPyPtr)> = {
++            let mut items: Vec<(String, crate::ffi::OwnedPyPtr)> = Vec::with_capacity(len);
++            let mut pos: crate::ffi::Py_ssize_t = 0;
++            let mut key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut value: *mut crate::ffi::PyObject = core::ptr::null_mut();
+ 
+-        for _ in 0..len {
+-            let key = next_key;
+-            let value = next_value;
++            while unsafe {
++                crate::ffi::PyDict_NextEntryRef(
++                    self.dict.as_ptr(),
++                    &raw mut pos,
++                    &raw mut key,
++                    &raw mut value,
++                ) > 0
++            } {
++                let _key_guard = crate::ffi::OwnedPyPtr(key);
++                let val_guard = crate::ffi::OwnedPyPtr(value);
++
++                match PyStrRef::from_ptr(key) {
++                    Ok(pystr) => match pystr.as_str() {
++                        Some(uni) => {
++                            items.push((String::from(uni), val_guard));
++                        }
++                        None => err!(SerializeError::InvalidStr),
++                    },
++                    Err(_) => match Self::pyobject_to_string(key, opts) {
++                        Ok(key_as_str) => items.push((key_as_str, val_guard)),
++                        Err(err) => err!(err),
++                    },
++                }
++            }
++            items
++        };
++
++        #[cfg(not(Py_3_16))]
++        let items: Vec<(String, *mut crate::ffi::PyObject)> = {
++            let mut pos = 0;
++            let mut next_key: *mut crate::ffi::PyObject = core::ptr::null_mut();
++            let mut next_value: *mut crate::ffi::PyObject = core::ptr::null_mut();
+ 
+             unsafe {
+                 crate::ffi::PyDict_Next(
+@@ -552,21 +666,43 @@ impl Serialize for DictNonStrKey {
+                 );
+             }
+ 
+-            match PyStrRef::from_ptr(key) {
+-                Ok(pystr) => match pystr.as_str() {
+-                    Some(uni) => {
+-                        items.push((String::from(uni), value));
+-                    }
+-                    None => err!(SerializeError::InvalidStr),
+-                },
+-                Err(_) => match Self::pyobject_to_string(key, opts) {
+-                    Ok(key_as_str) => items.push((key_as_str, value)),
+-                    Err(err) => err!(err),
+-                },
++            let mut items: Vec<(String, *mut crate::ffi::PyObject)> = Vec::with_capacity(len);
++
++            for _ in 0..len {
++                let key = next_key;
++                let value = next_value;
++
++                unsafe {
++                    crate::ffi::PyDict_Next(
++                        self.dict.as_ptr(),
++                        &raw mut pos,
++                        &raw mut next_key,
++                        &raw mut next_value,
++                    );
++                }
++
++                match PyStrRef::from_ptr(key) {
++                    Ok(pystr) => match pystr.as_str() {
++                        Some(uni) => {
++                            items.push((String::from(uni), value));
++                        }
++                        None => err!(SerializeError::InvalidStr),
++                    },
++                    Err(_) => match Self::pyobject_to_string(key, opts) {
++                        Ok(key_as_str) => items.push((key_as_str, value)),
++                        Err(err) => err!(err),
++                    },
++                }
+             }
+-        }
++            items
++        };
+ 
+-        let mut items_as_str: Vec<(&str, *mut crate::ffi::PyObject)> = Vec::with_capacity(len);
++        let mut items_as_str: Vec<(&str, *mut crate::ffi::PyObject)> = Vec::with_capacity(items.len());
++        #[cfg(Py_3_16)]
++        items
++            .iter()
++            .for_each(|(key, val)| items_as_str.push(((*key).as_str(), val.0)));
++        #[cfg(not(Py_3_16))]
+         items
+             .iter()
+             .for_each(|(key, val)| items_as_str.push(((*key).as_str(), *val)));
+diff --git a/src/serialize/per_type/list.rs b/src/serialize/per_type/list.rs
+index 8003ee9..2f16365 100644
+--- a/src/serialize/per_type/list.rs
++++ b/src/serialize/per_type/list.rs
+@@ -40,7 +40,12 @@ impl Serialize for ZeroListSerializer {
+ }
+ 
+ pub(crate) struct ListTupleSerializer {
++    #[cfg(not(Py_3_16))]
+     data_ptr: *const *mut crate::ffi::PyObject,
++    #[cfg(Py_3_16)]
++    ptr: *mut crate::ffi::PyObject,
++    #[cfg(Py_3_16)]
++    is_tuple: bool,
+     state: SerializerState,
+     default: Option<NonNull<crate::ffi::PyObject>>,
+     len: usize,
+@@ -53,7 +58,12 @@ impl ListTupleSerializer {
+         default: Option<NonNull<crate::ffi::PyObject>>,
+     ) -> Self {
+         Self {
++            #[cfg(not(Py_3_16))]
+             data_ptr: ob.data_ptr(),
++            #[cfg(Py_3_16)]
++            ptr: ob.as_ptr(),
++            #[cfg(Py_3_16)]
++            is_tuple: false,
+             len: ob.len(),
+             state: state.copy_for_recursive_call(),
+             default: default,
+@@ -72,10 +82,16 @@ impl ListTupleSerializer {
+                     Py_TPFLAGS_TUPLE_SUBCLASS
+                 )
+         );
++        #[cfg(not(Py_3_16))]
+         let data_ptr = unsafe { (*ptr.cast::<crate::ffi::PyTupleObject>()).ob_item.as_ptr() };
+         let len = isize_to_usize(ffi!(Py_SIZE(ptr)));
+         Self {
++            #[cfg(not(Py_3_16))]
+             data_ptr: data_ptr,
++            #[cfg(Py_3_16)]
++            ptr: ptr,
++            #[cfg(Py_3_16)]
++            is_tuple: true,
+             len: len,
+             state: state.copy_for_recursive_call(),
+             default: default,
+@@ -96,7 +112,18 @@ impl Serialize for ListTupleSerializer {
+         debug_assert!(self.len >= 1);
+         let mut seq = serializer.serialize_seq(None).unwrap();
+         for idx in 0..self.len {
++            #[cfg(not(Py_3_16))]
+             let value = unsafe { *((self.data_ptr).add(idx)) };
++            #[cfg(Py_3_16)]
++            let value = unsafe {
++                if self.is_tuple {
++                    crate::ffi::PyTuple_GetItemRef(self.ptr, crate::util::usize_to_isize(idx))
++                } else {
++                    crate::ffi::PyList_GetItemRef(self.ptr, crate::util::usize_to_isize(idx))
++                }
++            };
++            #[cfg(Py_3_16)]
++            let _value_guard = crate::ffi::OwnedPyPtr(value);
+             match pyobject_to_obtype(value, self.state.opts()) {
+                 ObType::Str => {
+                     seq.serialize_element(&StrSerializer::new(unsafe {
+diff --git a/src/serialize/per_type/pyenum.rs b/src/serialize/per_type/pyenum.rs
+index 7ced8b6..1417383 100644
+--- a/src/serialize/per_type/pyenum.rs
++++ b/src/serialize/per_type/pyenum.rs
+@@ -23,10 +23,8 @@ impl Serialize for EnumSerializer<'_> {
+         S: Serializer,
+     {
+         let value = ffi!(PyObject_GetAttr(self.previous.ptr, VALUE_STR));
+-        debug_assert!(ffi!(Py_REFCNT(value)) >= 2);
+-        let ret = PyObjectSerializer::new(value, self.previous.state, self.previous.default)
+-            .serialize(serializer);
+-        ffi!(Py_DECREF(value));
+-        ret
++        let _val_guard = crate::ffi::OwnedPyPtr(value);
++        PyObjectSerializer::new(value, self.previous.state, self.previous.default)
++            .serialize(serializer)
+     }
+ }
+diff --git a/src/util.rs b/src/util.rs
+index bfeccbf..711cad5 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -69,7 +69,7 @@ macro_rules! str_from_slice {
+     };
+ }
+ 
+-#[cfg(all(Py_3_12, not(Py_GIL_DISABLED)))]
++#[cfg(all(Py_3_12, not(Py_GIL_DISABLED), not(Py_3_16)))]
+ macro_rules! reverse_pydict_incref {
+     ($op:expr) => {
+         unsafe {
+@@ -80,7 +80,7 @@ macro_rules! reverse_pydict_incref {
+     };
+ }
+ 
+-#[cfg(Py_GIL_DISABLED)]
++#[cfg(any(Py_GIL_DISABLED, Py_3_16))]
+ macro_rules! reverse_pydict_incref {
+     ($op:expr) => {
+         unsafe { crate::ffi::Py_DECREF($op) }
+@@ -121,7 +121,12 @@ macro_rules! ffi {
+ #[cfg(all(CPython, Py_3_13))]
+ macro_rules! pydict_contains {
+     ($obj1:expr, $obj2:expr) => {
+-        unsafe { crate::ffi::PyDict_Contains(crate::ffi::PyType_GetDict($obj1), $obj2) == 1 }
++        unsafe {
++            let dict = crate::ffi::PyType_GetDict($obj1);
++            let res = crate::ffi::PyDict_Contains(dict, $obj2) == 1;
++            crate::ffi::Py_DECREF(dict);
++            res
++        }
+     };
+ }
+ 

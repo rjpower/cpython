@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1
+# Shared base image for PyJIT vs Upstream CPython 3.13 containerized benchmarks.
+# Pre-installs official Upstream CPython 3.13 (PGO+LTO via uv python-build-standalone)
+# once so individual benchmark images build quickly and reproducibly.
+
+FROM pyjit-ports-base:latest
+
+USER root
+
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+    UV_PYTHON_PREFERENCE=only-managed \
+    UV_NO_CACHE=1
+
+RUN mkdir -p /opt/uv-python /bench /tmp/bench-cache && \
+    uv python install 3.13 && \
+    chmod -R a+rX /opt/uv-python && \
+    chown -R 1001:1001 /bench /tmp/bench-cache
+
+ARG BUILDER_UID=1001
+ARG BUILDER_GID=1001
+USER ${BUILDER_UID}:${BUILDER_GID}
+WORKDIR /bench

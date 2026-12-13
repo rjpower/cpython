@@ -21,12 +21,13 @@ Register families in `.rop` define every operation once. From them,
 `Tools/cases_generator/rop_*.py` (`make regen-cases`) generates:
 - the interpreter's C handlers (`Python/generated_rop_cases.c.h`) and metadata
   (`Python/generated_rop_*.h`, `Include/internal/pycore_rop_metadata.h`);
-- the shared JIT op table (`Include/internal/pycore_jit_ops.h`,
-  `Python/generated_trace_ops.c.h`), machine/x64 tables
-  (`generated_trace_machine.c.h`, `generated_trace_x64.c.h`), and arm templates
-  (`Python/generated_trace_templates.h`) consumed by both the **Method JIT**
-  and **Trace JIT**;
-- module binding adapters and templates (`Python/generated_rop_bindings.h`)
+- the shared JIT op table (`Python/jit/generated/generated_jit_ops.h`,
+  `Python/jit/generated/generated_jit_ops.c.h`), machine/x64/rule/pattern tables
+  (`Python/jit/generated/generated_jit_{machine,x64,rules,patterns}.c.h`), views
+  (`Python/jit/generated/generated_jit_views.h`), and arm templates
+  (`Python/jit/generated/generated_jit_templates.h`) consumed by both the
+  **Method JIT** and **Trace JIT**;
+- module binding adapters and templates (`Python/generated_rop_bindings_*.h`)
   from `Python/bltinmodule.rop`, `Modules/mathmodule.rop`, and
   `Objects/listobject.rop`;
 - the reference evaluator input (`Tools/cases_generator/rop_eval.py`).
@@ -43,29 +44,29 @@ stay macros over visible primitives unless declared as reviewed externs.
 flowchart TD
     SRC["Python source"] --> AST["AST and code generation (compile.c)"]
     AST --> SCFG["Optimized stack CFG (flowgraph.c)"]
-    SCFG --> REG["Register CFG translation (regcfg.c, regcfg_translate.c, regcfg_rules.c)"]
-    REG --> PASS["Register passes (regcfg_passes.c: rename, copy-prop, store/truth simplify)"]
-    PASS --> COMP["Liveness, slot compaction and verify (regcfg_compact.c, regcfg_verify.c)"]
-    COMP --> ASM["Direct word and metadata assembly (ir_assemble.c)"]
+    SCFG --> REG["Register CFG translation (Python/regcfg/{regcfg,translate,rules}.c)"]
+    REG --> PASS["Register passes (Python/regcfg/passes.c: rename, copy-prop, store/truth simplify)"]
+    PASS --> COMP["Liveness, slot compaction and verify (Python/regcfg/{compact,verify}.c)"]
+    COMP --> ASM["Direct word and metadata assembly (Python/ir_assemble.c)"]
     ASM --> CODE["Code object (_PyCodeIR immutable words + co_fbinit)"]
-    CODE --> EXEC["Lazy executing copy (ir.c: make_exec -> _PyCodeExec)"]
+    CODE --> EXEC["Lazy executing copy (Python/ir.c: make_exec -> _PyCodeExec)"]
 ```
 
 `Python/compile.c` sequences stack CFG optimization,
 `_PyCfg_OptimizedCfgToRegCfg()` (`Python/flowgraph.c`), `_PyRegCfg_Build()`
-(`Python/regcfg.c`), and direct IR assembly (`Python/ir_assemble.c`).
+(`Python/regcfg/regcfg.c`), and direct IR assembly (`Python/ir_assemble.c`).
 `co_code` and `.pyc` files retain upstream stack bytecode (transport level
 `stack`); handler IDs are internal and dense.
 
 Lowering invariants:
 - The stack CFG supplies control flow, exception edges, and source locations;
-  `regcfg_translate.c` and `regcfg_rules.c` assign virtual registers and
+  `Python/regcfg/translate.c` and `Python/regcfg/rules.c` assign virtual registers and
   explicit operands.
 - Eligible local loads and result stores fold into consumers/producers without
   breaking reentrancy (a borrowed local is never snapshotted across a
   `runs_python` call).
 - Hidden control flow, exceptional results, and call windows are explicit
-  inputs/outputs. `regcfg_verify.c` verifies every pass in debug builds and
+  inputs/outputs. `Python/regcfg/verify.c` verifies every pass in debug builds and
   encoding invariants in all builds.
 - `ir_assemble.c` directly emits words, `co_fbinit`, exception tables, and
   position/recovery records together in word-index coordinates.
@@ -124,7 +125,7 @@ to CFG/SSA).
 - **`mem` & `trace.Tpl*`**: first-class width-explicit raw memory ops
   (`mem.Load{8,16,32,64}`, `mem.Store{8,16,32,64}`) and Method JIT template
   spill-slot ops (`trace.TplLoad`, `trace.TplStore`), classified by
-  `_PyJitMemKind` (`FIELD`, `RAW`, `TPL`) in `pycore_jit_ir.h` so JIT passes
+  `_PyJitMemKind` (`FIELD`, `RAW`, `TPL`) in `Python/jit/ir/api/jit_ir.h` so JIT passes
   never spoof unrelated struct fields or overload `trace.Slot(0)`.
 - **`own` & `frame`**: `own.{Dup,Close,Take,Evict,TakeRange}`;
   `frame.{Use,Publish,Allocate,Slot,EnterLinks,Enter,Depart,Disturbed,MarkDeparture}`.
@@ -134,10 +135,10 @@ to CFG/SSA).
   `cf.Branch`, `cf.Match`, `cf.Goto`, `cf.Exit`, `cf.Miss`, `cf.Raise`,
   bounded `cf.Each`).
 
-### Shared `_PyJitIR` operation aspects (`pycore_jit_ir.h`)
+### Shared `_PyJitIR` operation aspects (`Python/jit/ir/api/jit_ir.h`)
 
 The generator populates a bitmask of `_PyJIT_ASPECT_*` flags on every
-`_PyJitOpInfo` row (queried via `_PyJitOp_*` predicates in `pycore_jit_ir.h`)
+`_PyJitOpInfo` row (queried via `_PyJitOp_*` predicates in `jit_ir.h`)
 so Method JIT, Trace JIT, DCE, and verifiers never maintain duplicate op
 switch tables:
 
@@ -186,10 +187,10 @@ layout List : Object c PyListObject dealloc owns(items) {
 
 Mutability is `init` (set once by `obj.InitField` or `alloc(... sets(...))`
 before escape), `mutable`, `atomic`, `shared`, or `acquire`. `Frame` fields
-add `virtual(...)` derivation clauses consumed by `trace_vframe.c`. Destructor
-classes (`leaf`, `owns(...)`, `custom(SYM)`) record release cost. Storing to
-an owned field returns the displaced owner and optionally names a dominating
-load as its **keeper** (checked by `trace_verify.c`).
+add `virtual(...)` derivation clauses consumed by `Python/jit/trace/passes/vframe.c`.
+Destructor classes (`leaf`, `owns(...)`, `custom(SYM)`) record release cost.
+Storing to an owned field returns the displaced owner and optionally names a
+dominating load as its **keeper** (checked by `Python/jit/trace/passes/verify.c`).
 
 ### Facts (`lib/facts.rop`) and rules (`lib/rules.rop`)
 

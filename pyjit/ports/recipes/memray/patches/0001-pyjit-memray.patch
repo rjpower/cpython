@@ -1,0 +1,133 @@
+--- a/setup.py
++++ b/setup.py
+@@ -72,12 +72,14 @@
+         if libbacktrace_target is not None:
+             configure_cmd.extend(["--host", libbacktrace_target])
+ 
++        if IS_LINUX and not HAS_DEBUGINFOD:
++            configure_cmd.append("CPPFLAGS=-DMEMRAY_NO_DEBUGINFOD=1")
+         with tempfile.TemporaryDirectory() as tmpdirname:
+             self.announce_and_run(
+                 configure_cmd,
+                 cwd=tmpdirname,
+             )
+-            self.announce_and_run(["make", "-j"], cwd=tmpdirname)
++            self.announce_and_run(["make", "-j4"], cwd=tmpdirname)
+             self.announce_and_run(["make", "install"], cwd=tmpdirname)
+ 
+     def build_js_files(self):
+@@ -217,10 +219,18 @@
+ BINARY_FORMATS = {"darwin": "macho", "linux": "elf"}
+ BINARY_FORMAT = BINARY_FORMATS.get(sys.platform, "elf")
+ 
++HAS_DEBUGINFOD = False
+ library_flags = {"libraries": ["lz4"]}
+ if IS_LINUX:
+     library_flags["libraries"].append("unwind")
+-    library_flags["libraries"].append("debuginfod")
++    try:
++        HAS_DEBUGINFOD = pkgconfig.exists("libdebuginfod")
++    except EnvironmentError:
++        HAS_DEBUGINFOD = False
++    if HAS_DEBUGINFOD:
++        library_flags["libraries"].append("debuginfod")
++    else:
++        DEFINE_MACROS.append(("MEMRAY_NO_DEBUGINFOD", "1"))
+ 
+ try:
+     library_flags = pkgconfig.parse(
+@@ -287,7 +297,6 @@
+     extra_link_args=["-std=c++17", *EXTRA_LINK_ARGS],
+     define_macros=DEFINE_MACROS,
+     undef_macros=UNDEF_MACROS,
+-    py_limited_api=True,
+ )
+ 
+ 
+--- a/src/memray/_memray/tracking_api.cpp
++++ b/src/memray/_memray/tracking_api.cpp
+@@ -532,9 +532,25 @@
+         return;
+     }
+ 
+-    // Borrowed reference
+     // Look directly at `sys.modules` since we only want to do something if
+     // `greenlet._greenlet` has already been imported.
++#ifdef Py_VALUE_COMPAT
++    PyObject* _greenlet = nullptr;
++    if (PyDict_GetItemStringRef(modules, "greenlet._greenlet", &_greenlet) <= 0) {
++        PyErr_Clear();
++        if (PyDict_GetItemStringRef(modules, "greenlet", &_greenlet) <= 0) {
++            PyErr_Clear();
++            return;
++        }
++    }
++
++    PyObject* _memray = nullptr;
++    if (PyDict_GetItemStringRef(modules, "memray._memray", &_memray) <= 0) {
++        PyErr_Clear();
++        Py_DECREF(_greenlet);
++        return;
++    }
++#else
+     PyObject* _greenlet = PyDict_GetItemString(modules, "greenlet._greenlet");
+     if (!_greenlet) {
+         // Before greenlet 1.0, the extension module was just named "greenlet"
+@@ -549,6 +565,7 @@
+     if (!_memray) {
+         return;
+     }
++#endif
+ 
+     PyObject* ret = PyObject_CallMethod(
+             _greenlet,
+@@ -578,6 +595,10 @@
+             _exit(1);
+         }
+     }
++#ifdef Py_VALUE_COMPAT
++    Py_DECREF(_memray);
++    Py_DECREF(_greenlet);
++#endif
+ }
+ 
+ void
+--- a/src/memray/commands/attach.py
++++ b/src/memray/commands/attach.py
+@@ -133,7 +133,11 @@
+ 
+ def debugger_inject(debugger: str, pid: int, port: int, verbose: bool) -> str | None:
+     """Execute a file in a running Python process using a debugger."""
+-    injecter = pathlib.Path(memray.__file__).parent / "_inject.abi3.so"
++    import sysconfig
++    ext_suffix = sysconfig.get_config_var("EXT_SUFFIX") or ".abi3.so"
++    injecter = pathlib.Path(memray.__file__).parent / f"_inject{ext_suffix}"
++    if not injecter.exists():
++        injecter = pathlib.Path(memray.__file__).parent / "_inject.abi3.so"
+     assert injecter.exists()
+ 
+     gdb_cmd = [
+--- a/src/vendor/libbacktrace/elf.c
++++ b/src/vendor/libbacktrace/elf.c
+@@ -869,6 +869,13 @@
+ 			       backtrace_error_callback error_callback,
+ 			       void *data)
+ {
++#ifdef MEMRAY_NO_DEBUGINFOD
++  (void)buildid_data;
++  (void)buildid_size;
++  (void)error_callback;
++  (void)data;
++  return -1;
++#else
+   char* path = NULL;
+   const unsigned char* bi = (const unsigned char*)buildid_data;
+ 
+@@ -891,6 +898,7 @@
+   close(fd);
+ 
+   return ret;
++#endif
+ }
+ 
+ 

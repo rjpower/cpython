@@ -9,7 +9,7 @@ See [HANDOFF](../HANDOFF.md) for workflow context.
 | Tool | Use |
 | --- | --- |
 | `forge.py` | Default PyJIT wrapper around `iris-forge` (`--workers 32`, `--repo-root BASE/worktrees/tj95`, `--with-shapes --with-mimalloc`, auto-omits the 4 container-broken tests on full suites). Supports `--build-type`, `--matrix all`, `--rerun-failed`, `--local-build release --only-container-excluded`, and passthrough `status`/`results`/`build-log` |
-| `lint_static.py` | Fast (`<2s`) deterministic static checker implementing the 7 mechanical `pj-*` rules paired with [lint/catalog.yaml](../lint/catalog.yaml). Usage: `--repo PATH`, `--json`, `--strict` |
+| `lint_static.py` | Fast (`<2s`) deterministic static checker implementing all 25 mechanical `pj-*` rules paired with [lint/catalog.yaml](../lint/catalog.yaml). Usage: `--repo PATH`, `--json`, `--strict`, `--rules` |
 | `promote.py` | HTTPS branch push and golden-promotion script (`pyjit/golden` + annotated tag). **Local-only policy: do not invoke `promote.py` during local-tag periods** (use local `git branch -f pyjit/golden HEAD` + `git tag`; see [PROCESS](../PROCESS.md)) |
 
 ## Timing

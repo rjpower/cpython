@@ -1,0 +1,45 @@
+[port]
+name = "sqlalchemy"
+version = "2.0.46"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/06/aa/9ce0f3e7a9829ead5c8ce549392f33a12c4555a6c0609bb27d882e9c7ddf/sqlalchemy-2.0.46.tar.gz"
+sha256 = "cf36851ee7219c170bb0793dbc3da3e80c582e04a5437bc601bfe8c85c9216d7"
+
+[build]
+container = "base"
+depends = []
+cython_patch = true
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_depends = ["greenlet"]
+smoke_pypi_deps = ["typing-extensions"]
+import_test = """
+import asyncio
+import sqlalchemy as sa
+import sqlalchemy.cyextension.resultproxy as cyrp
+from sqlalchemy.util.concurrency import greenlet_spawn, await_only
+
+engine = sa.create_engine("sqlite:///:memory:")
+with engine.begin() as conn:
+    conn.execute(sa.text("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)"))
+    conn.execute(sa.text("INSERT INTO items (name) VALUES (:n)"), [{"n": "a"}, {"n": "b"}])
+    rows = conn.execute(sa.text("SELECT id, name FROM items ORDER BY id")).all()
+    assert rows == [(1, "a"), (2, "b")]
+
+async def _async_add(x, y):
+    await asyncio.sleep(0)
+    return x + y
+
+async def _run():
+    return await greenlet_spawn(lambda: await_only(_async_add(20, 22)))
+
+assert asyncio.run(_run()) == 42
+print("sqlalchemy native+greenlet OK:", sa.__version__, cyrp.__file__)
+"""

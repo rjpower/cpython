@@ -10,11 +10,12 @@ url = "https://archive.apache.org/dist/arrow/arrow-23.0.1/apache-arrow-23.0.1.ta
 sha256 = "bd09adb4feac11fe49d1604f296618866702be610c86e2d513b561d877de6b18"
 
 [build]
+container = "base"
 depends = ["numpy"]
 subdir = "python"
 cython_patch = true
 patches = ["patches/0001-pyjit-capi.patch"]
-env = { PYTHONPATH = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-buildtools/lib/python3.15/site-packages", PYARROW_PYJIT_WHEELHOUSE = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-wheelhouse", PYARROW_CPP_HOME = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/arrow-cpp-23.0.1-prefix", PYARROW_CPP_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/arrow-cpp-23.0.1-build", PYARROW_BUNDLE_ARROW_CPP = "1", PYARROW_CMAKE_GENERATOR = "Ninja", PYARROW_PARALLEL = "6", CMAKE_BUILD_PARALLEL_LEVEL = "6", PYARROW_BUILD_TYPE = "release", PYARROW_WITH_PARQUET = "1", PYARROW_WITH_DATASET = "1", PYARROW_WITH_ACERO = "1", PYARROW_WITH_JSON = "1", PYARROW_WITH_CSV = "1", PYARROW_WITH_IPC = "1", SETUPTOOLS_SCM_PRETEND_VERSION = "23.0.1" }
+env = { PYARROW_PYJIT_WHEELHOUSE = "{WHEELHOUSE}", PYARROW_CPP_HOME = "{WORK_DIR}/arrow-cpp-23.0.1-s3-substrait-prefix", PYARROW_CPP_BUILD_DIR = "{WORK_DIR}/arrow-cpp-23.0.1-s3-substrait-build", PYARROW_BUNDLE_ARROW_CPP = "1", PYARROW_CMAKE_GENERATOR = "Ninja", PYARROW_PARALLEL = "4", CMAKE_BUILD_PARALLEL_LEVEL = "4", PYARROW_BUILD_TYPE = "release", PYARROW_WITH_PARQUET = "1", PYARROW_WITH_DATASET = "1", PYARROW_WITH_ACERO = "1", PYARROW_WITH_SUBSTRAIT = "1", PYARROW_WITH_S3 = "1", PYARROW_WITH_JSON = "1", PYARROW_WITH_CSV = "1", PYARROW_WITH_IPC = "1", SETUPTOOLS_SCM_PRETEND_VERSION = "23.0.1" }
 
 [verify]
 check_soabi = true
@@ -26,6 +27,11 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pyarrow.dataset as ds
 import pyarrow.ipc as ipc
+import pyarrow.substrait as substrait
+import pyarrow.fs as pafs
+
+assert hasattr(pafs, "S3FileSystem"), "S3FileSystem missing"
+assert hasattr(substrait, "run_query"), "substrait.run_query missing"
 
 # Build Arrow Table from Python lists, dicts, and NumPy arrays
 n = 20000

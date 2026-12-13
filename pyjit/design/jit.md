@@ -29,34 +29,33 @@ to the runtime tree; [Status](../STATUS.md) owns benchmark numbers.
 - **Implicit allocation failure.** Every allocation carries a cold failure
   edge; no trace exit allocates. Computed NaNs map to two static immortal
   floats (`_PyFloat_NaN[signbit]`).
-- **Shared W^X hot/cold code memory.** `Python/jit_memory.c` reserves one
+- **Shared W^X hot/cold code memory.** `Python/jit/core/memory.c` reserves one
   512 MiB region within `+-2 GiB` of `libpython`'s text so every C helper call
   and hot/cold jump fits in a single `rel32`. Upward-growing `_PyJIT_MEM_HOT`
   pages (promoted to 2 MiB transparent huge pages once a chunk holds `>= 4`
   live pages) stay isolated from downward-growing `_PyJIT_MEM_COLD` pages
-  (stubs, trampolines, constant pools). Blocks `< 4 KiB` pack 16-byte-aligned
-  into 8-bucket sub-page slabs; blocks `>= 4 KiB` take whole pages.
-  `Python/jit_unwind.c` builds heap `.eh_frame` entries, GDB JIT ELFs, and
-  optional `/tmp/perf-PID.map` records (`-X jit_perf_map`).
+  (kept 4 KiB-paged to avoid THP poisoning; holds stubs, trampolines, constant
+  pools). Blocks `< 4 KiB` pack 16-byte-aligned into 8-bucket sub-page slabs;
+  blocks `>= 4 KiB` take whole pages. `Python/jit/core/unwind.c` builds heap
+  `.eh_frame` entries, GDB JIT ELFs, and optional `/tmp/perf-PID.map` records
+  (`-X jit_perf_map`).
 
 ### Source map
 
 | Files | Owns |
 | --- | --- |
-| `Python/jit.c`, `jit_config.c`, `jit_log.c` | Method JIT lifecycle, tiering, unit publication/reclamation, single-owner `-X`/`PYTHON_*` config, channel logger |
-| `Python/jit_memory.c`, `jit_unwind.c`, `jit_asm.c` | 512 MiB hot/cold W^X allocator (THP + slabs), DWARF/GDB/perf unwind, `_PyJitAsm` & `_PyJitAsm_Place{,Split}` |
-| `Python/jit/backends/x86_64/jit_x64_asm.h`, `jit_x64_masm.c`, `jit_x64_unwind.c` | Typed x86-64 encoder (compile-time isolated); shared MacroAssembler (prologue/epilogue, stack probe + CFI, caller-save, `_PyJitTarget_*` patching); x86-64 DWARF descriptor |
-| `Python/method_jit.c`, `method_plan.c`, `method_ebb.c`, `method_tpl_analyze.c` | Method JIT driver, single-owner `MJWordInfo` planner, EBB CSE/fact emitter, template SCCP/liveness |
-| `Python/method_expand.c`, `method_special_calls.c`, `method_special_containers.c` | Generic `.rop` template-to-CFG expansion and hand-lowered call/attr/container/generator specializations |
-| `Python/method_inline_plan.c`, `method_inline_vframe.c`, `method_inline_call.c` | Small-callee inliner (Mode-0 pure/2PC and Mode-1 owned + lazy materialization) |
-| `Python/jit/passes/method/{dom,licm,rc,opt,pea,verify}.c` | Compartmentalized Method CFG passes (dominators, LICM, RC elision, CSE/forwarding/retire inlining, unified PEA, assert-mode CFG-SSA/ownership verifier) |
-| `Python/method_codegen.c`, `Python/jit/backends/x86_64/method_x64.c` | Target-neutral CFG allocation/placement, cross-block carry, `fast_entry`/`fast_entry_tuple2`/`leaf_entry`, OSR gates |
-| `Python/trace_manager.c`, `trace_policy.c`, `trace_tree.c`, `trace_telemetry.c` | Trace lifecycle, single-owner admission/heat/budget/thrash policy, tree linking/unlinking, telemetry |
-| `Python/trace_record.c`, `trace_loop.c`, `trace_reduce.c`, `trace_expand{,_calls,_spans}.c`, `trace_state.c`, `trace_carry.c` | Path-log recorder, log-to-SSA compiler, template/call/span expansion, frame model, carry analysis |
-| `Python/trace_ir.c`, `trace_zone.c`, `trace_eval.c`, `trace_analysis.c` | Shared `_PyJitIR`, bump zone, template evaluator, and trace analyses |
-| `Python/jit/passes/trace/{pass,fold,mem,facts,vframe,rewrite,rc,dce,nan,share,sink,verify}.c` | Compartmentalized Trace-JIT pass pipeline (online fold/CSE/load-forwarding/vframe, whole-trace RC/sink/DCE/NaN/share, structural + trace proof verifier) |
-| `Python/trace_backend.c`, `trace_alloc.c`, `trace_abi.c`, `trace_x64.c`, `trace_x64_lower.c`, `trace_exit.c` | Shared linear-scan allocator, SysV/tail ABI classifier, x86-64 `MACHINE` isel, typed close stubs, exit & fast-link trampolines |
-| `Include/internal/pycore_jit*.h`, `pycore_method_jit.h`, `pycore_trace.h` | Shared `_PyJitIR`/`_PyJitAsm`/`_PyJitCodegen` interfaces, Method JIT & Trace JIT contracts |
+| `Python/jit/core/{jit,config,log,policy,zone}.c`, `Python/jit/core/api/*.h` | Method JIT lifecycle, tiering, unit publication/reclamation, single-owner `-X`/`PYTHON_*` config, channel logger, pass pipeline metadata (`jit_pipeline.h`), bump zone |
+| `Python/jit/core/{memory,unwind,asm}.c` | 512 MiB hot/cold W^X allocator (THP + slabs), DWARF/GDB/perf unwind, `_PyJitAsm` & `_PyJitAsm_Place{,Split}` |
+| `Python/jit/ir/{ir,analysis,facts,simplify,intrinsics,intrinsic_emit}.c`, `Python/jit/ir/intrinsics.def`, `Python/jit/ir/api/*.h` | Shared `_PyJitIR`, analyses, fact derivation, pattern/rule simplifier, declarative shared intrinsic table (`intrinsics.def`) and `_PyJitEmitSink` emitters |
+| `Python/jit/generated/generated_jit_*.{h,c.h}` | Generated op/field tables (`heap_class`, `writes_heap`, aspects), typed views, templates, rules, pure-IR patterns, machine & x64 tables |
+| `Python/jit/target/{abi,alloc,backend}.c`, `Python/jit/target/api/*.h` | Target-neutral driver, `_PyJitCodegen_Call`, linear-scan allocator, SysV/tail ABI classifier |
+| `Python/jit/backends/x86_64/{asm.h,masm.h,masm.c,method.c,trace.c,trace_lower.c,unwind.c}` | Typed x86-64 encoder (compile-time isolated); shared MacroAssembler (prologue/epilogue, stack probe + CFI, caller-save, `_PyJitTarget_*` patching); Method & Trace x64 lowering; DWARF descriptor |
+| `Python/jit/method/{jit,plan,ebb,tpl_analyze,expand,codegen}.c`, `policy.h` | Method JIT driver, centralized caps (`policy.h`), `MJWordInfo` planner, EBB CSE/fact emitter, template SCCP/liveness, `.rop` expansion, target-neutral CFG codegen |
+| `Python/jit/method/special_{alloc,attr,calls,containers,intrinsics}.c`, `inline_{plan,vframe,call}.c` | Modular call/attr/alloc/container/intrinsic specializations and Mode-0/Mode-1 small-callee inliner |
+| `Python/jit/method/passes/{pass,dom,licm,rc,opt,pea,verify}.c` | Method CFG pass pipeline (dominators, stratified 3-bit heap effects, LICM, RC elision, CSE/forwarding/retire inlining, unified PEA, assert-mode CFG-SSA/ownership verifier) |
+| `Python/jit/trace/{manager,policy,tree,telemetry,record,loop,reduce,expand,expand_calls,expand_spans,state,carry,eval,exit}.c` | Trace lifecycle, single-owner policy, tree linking, telemetry, recorder, log-to-SSA compiler, template/call/span expansion, frame model, carry analysis, continuation evaluator, exit restorer |
+| `Python/jit/trace/passes/{pass,fold,mem,vframe,rewrite,rc,dce,nan,share,sink,verify}.c` | Trace-JIT pass pipeline (online fold/CSE/load-forwarding/vframe, whole-trace RC/sink/DCE/NaN/share, structural + trace proof verifier) |
+| `Include/internal/pycore_jit*.h`, `Include/internal/pycore_ceval_jit.h` | Thin CPython-facing JIT facades (enforced free of IR/backend internals by `pj-facade-bloat`) |
 
 ## Values, frames, and calling conventions
 
@@ -93,8 +92,8 @@ saves the C caller's registers once per activation.
 ## Shared `_PyJitIR`
 
 Both the Method JIT (per `MJBlock`) and the Trace JIT (linear SSA with at most
-one `trace.Loop`) share `_PyJitIR` (`Include/internal/pycore_jit_ir.h`,
-`Python/trace_ir.c`), allocated from a chunked bump zone (`trace_zone.c`).
+one `trace.Loop`) share `_PyJitIR` (`Python/jit/ir/api/jit_ir.h`,
+`Python/jit/ir/ir.c`), allocated from a chunked bump zone (`Python/jit/core/zone.c`).
 Each `_PyJitIns` is 24 bytes (op, rep, ownership, 16-bit `_PyJitRef` operands,
 snapshot/guard index, keeper, field, immediate). Generated typed views
 (`_PyJitV_<op>_of`) and builders (`_PyJitB_<op>`) eliminate untyped field
@@ -118,7 +117,7 @@ alive by `keeper`; an exit runs `own.Dup` before storing), or `UNCOUNTED`
 (inline number, `NULL`, or immortal). `own.Dup` and `own.Close` specialize on
 operand facts; zero-refcount paths for 1-tuples, 2-tuples, and short unicode
 strings call shared leaf freelist stubs (`emit_typed_close_tuple_stub` in
-`trace_x64_lower.c`) before falling back to `_PyTrace_Dealloc`.
+`Python/jit/backends/x86_64/trace_lower.c`) before falling back to `_PyTrace_Dealloc`.
 
 ### Memory, template-slot, and trace ops
 
@@ -144,19 +143,19 @@ strings call shared leaf freelist stubs (`emit_typed_close_tuple_stub` in
 
 The Method JIT compiles a whole `_PyCodeExec` directly from `.rop` templates
 (`_PyTraceTpl`) into a flat CFG of `_PyJitIR` blocks (`MJMethod`, `MJBlock`),
-optimizes the CFG, allocates registers with `trace_alloc.c`, and emits split
+optimizes the CFG, allocates registers with `Python/jit/target/alloc.c`, and emits split
 hot/cold x86-64 machine code via `_PyJitAsm_PlaceSplit`.
 
 ### Compilation pipeline and canonical memory invariant
 
-1. **Plan (`method_plan.c`)**: Builds one immutable `MJWordInfo` table deciding
+1. **Plan (`method/plan.c`)**: Builds one immutable `MJWordInfo` table deciding
    CFG leaders (including `_PyIR_ExceptionNext()`), lowerability, the single
    `MJSpecialHandler` dispatch table (jumps, frame start, `Call.PolyExact`,
    unpacks, generic binary/add, `GetAttr.PointerSlot`, generator iter/send/yield/return),
    body-gate placement, miss fallback (`_PySpec_FbHasMissed`), OSR `Jump.Warm`
    site indices, and straight-line EBB grouping (up to 64 words at Tier-2, 16
    at Tier-1).
-2. **Expand & specialize (`method_expand.c`, `method_ebb.c`, `method_special_*.c`)**:
+2. **Expand & specialize (`method/expand.c`, `method/ebb.c`, `method/special_*.c`)**:
    Expands each lowerable word from its `_PyTraceTpl` (or special handler) into
    block-local `_PyJitIR` with EBB CSE/fact propagation (`MJEbbState`).
    **Canonical memory invariant**: every Python home (`frame->slots[s]`) is
@@ -164,7 +163,7 @@ hot/cold x86-64 machine code via `_PyJitAsm_PlaceSplit`.
    or exit, so guard misses and exceptions require zero snapshot
    reconstruction. Template-internal cross-block values travel in dedicated
    `trace.Tpl{Load,Store}` slots.
-3. **Small-callee inlining (`method_inline_{plan,vframe,call}.c`)**: Inlines
+3. **Small-callee inlining (`method/inline_{plan,vframe,call}.c`)**: Inlines
    hot callees up to depth 2 (covering `Call.Exact`, `Call.BoundExact`,
    `Call.Init`, planned `Call.PyGeneral`/`CallKw.Plan`, `Binary`/`Add.PyMethod`,
    `GetAttr.Property`, and `GetItem.Getitem`) in two modes:
@@ -173,7 +172,7 @@ hot/cold x86-64 machine code via `_PyJitAsm_PlaceSplit`.
    - **Mode-1 (owned + lazy materialization)**: virtual callee slots backed by
      `tpl` slots with read-only borrowed caller params and cold materialization
      via `_PyMethodJit_MaterializeInlined` on guards/calls/raises.
-4. **CFG optimization (`method_opt.c`, `method_pea.c`)**:
+4. **CFG optimization (`method/passes/{dom,licm,opt,pea,rc,verify}.c`)**:
    - Empty-jump threading, exit deduplication, and constant `TplStore` jump
      folding.
    - Intra- and cross-block RC elision (`own.Dup`/`own.Close` cancellation and
@@ -181,21 +180,21 @@ hot/cold x86-64 machine code via `_PyJitAsm_PlaceSplit`.
    - Dominator-scoped fact propagation & **LICM** (`mj_licm_hoist_loop`: hoists
      loop-invariant guards and function-globals / object-field pointer chains),
      plus `ForIter` index optimization.
-   - **Unified Partial Escape Analysis (`method_pea.c`)**: scalarizes
+   - **Unified Partial Escape Analysis (`method/passes/pea.c`)**: scalarizes
      non-escaping tuples up to 4 elements (PEA-1), fixed-length lists up to 4
      elements (PEA-2B), and small shaped instances up to 6 inline attributes
      (PEA-2A), followed by post-PEA inline 2/3-tuple lowering.
    - Dominator-scoped virtual temps, dead-local move elimination, and
      frame-slot forwarding, verified by `_PyJitIR_VerifyBlockStruct`.
-5. **Codegen & placement (`method_codegen.c`, `method_x64.c`)**: Pins `tstate`
+5. **Codegen & placement (`method/codegen.c`, `backends/x86_64/method.c`)**: Pins `tstate`
    and `frame` in callee-saved registers (`_PyJitTarget_PinnedThreadReg/FrameReg`),
    selects up to 3 hot loop locals to pin in callee-saved registers (`r15`,
    `r14`, `rbx`) with cold write-back flush stubs, plans cross-block register
-   carry (`MJCarry`, up to 6 slots across `<= 4` preds), runs `trace_alloc.c`
+   carry (`MJCarry`, up to 6 slots across `<= 4` preds), runs `target/alloc.c`
    per block, emits hot blocks into `_PyJIT_MEM_HOT` and cold stubs/constants
    into `_PyJIT_MEM_COLD`, and seals both RX.
 
-### Two-tier lifecycle and budgets (`jit.c`, `jit_config.c`)
+### Two-tier lifecycle and budgets (`core/jit.c`, `core/config.c`)
 
 - **Modes**: `PYTHON_JIT=off|on|always` (`-X jit=...`). `always` compiles on
   the first event (up to `_PyJIT_MAX_COMPILES = 8` recompiles); `on` compiles
@@ -218,7 +217,7 @@ hot/cold x86-64 machine code via `_PyJitAsm_PlaceSplit`.
 
 ### Fast call conventions, PICs, and inline fast paths
 
-- **Native call/return entries (`method_x64.c`)**:
+- **Native call/return entries (`backends/x86_64/method.c`)**:
   - `fast_entry`: direct `call`/`ret` entry for units with `<= 1024` words and
     `<= 512 B` native frame (bounded to native depth `MJ_FAST_CALL_MAX_DEPTH = 64`),
     paying zero callee-save overhead in caller-clobbered tail-call ABIs and
@@ -258,9 +257,9 @@ the observing evaluator, compiles linear SSA traces with speculative guards,
 virtual inlined frames, and loop peeling, and links hot side exits directly
 in machine code.
 
-### Policy (`trace_policy.c`, `pycore_trace.h`)
+### Policy (`trace/policy.c`, `trace/api/jit_trace.h`)
 
-`Python/trace_policy.c` is the sole owner of trace admission, budgets,
+`Python/jit/trace/policy.c` is the sole owner of trace admission, budgets,
 eviction, backoff, side-exit state (`_PyTraceSideState`), and thrash
 retirement (`PYTHON_TRACE=off|on|always|exits|deopt`, default `on` when Method
 JIT is on):
@@ -301,13 +300,13 @@ JIT is on):
 
 ### Recording, compilation, and guards
 
-- **Path log (`trace_record.c`)**: Recording sets the thread's recording bit in
+- **Path log (`trace/record.c`)**: Recording sets the thread's recording bit in
   `ceval_observing.c` and logs up to 2,000 word entries (word index, arm ID,
   edge, frame event, operand tag/type/shape facts, and `IR_LOG_CASE` trails).
   Recording closes when depth 0 returns to the header; aborts classify into
   `_PyTrace_ABORT_*` (`return`, `raise`, `generator`, `observed`, `length`,
   `leaves`, `refused`, `frame`, `thrash`, etc.).
-- **Log-to-SSA expansion (`trace_loop.c`, `trace_reduce.c`, `trace_expand*.c`)**:
+- **Log-to-SSA expansion (`trace/loop.c`, `trace/reduce.c`, `trace/expand*.c`)**:
   Walks the log synchronously under the GIL, expanding each word's `_PyTraceTpl`
   with per-frame slot maps, trace-local specialization of generic arms (via
   `decides` / `sufficient(...)` facts), per-operand admission (`admit_operands`),
@@ -319,7 +318,7 @@ JIT is on):
   checked ops like `arith.AddChecked`). Restartable edges resume before the
   word; post-action edges resume at a declared point or through a
   **continuation snapshot** (`_PyTRACE_SNAP_CONT`, finishing the word in
-  `trace_eval.c`). Snapshots list active frames (root to innermost), dirty or
+  `trace/eval.c`). Snapshots list active frames (root to innermost), dirty or
   committed homes (`KEEP`/`STORE`/`DUP`/`INT`/`INDEX`/`BOOL`/`DOUBLE`), and
   releases closed after homes are written.
 
@@ -332,7 +331,7 @@ JIT is on):
 | Function / dict-keys version, bounds (`ListStep`) | version / `InBounds` | no |
 | `trace.PollGuard`, `Frame.disturbed`, `trace.CStackOk` | runtime safety checks | per backedge / call |
 
-- **Calls & virtual frames (`trace_vframe.c`, pass `vframe`)**: Call
+- **Calls & virtual frames (`trace/passes/vframe.c`, pass `vframe`)**: Call
   materialization is driven solely by `_PyJitOpInfo.reentry` (`NONE`, `FRAME`,
   `DRAINS`, `PYTHON`; see [externs](externs-and-call-backend.md)). Inlined
   exact/bound calls (`py.Call.Exact`, `Call.BoundExact`) start **virtual**
@@ -343,19 +342,19 @@ JIT is on):
   `Call.PyGeneral`, `CallKw.Plan`, and `Call.Init` inline with real frames;
   residual calls run under `trace.CStackOk`.
 
-### Optimizer passes (`trace_pass.c`)
+### Optimizer passes (`trace/passes/pass.c`)
 
 All passes operate in `O(n)` or `O(n log n)` (checked by scaling tests), using
 word-root identity through `own.Dup`. Assert builds verify the IR after every
-pass (`trace_verify.c`).
+pass (`trace/passes/verify.c`).
 
 | Pass | Form | Role |
 | --- | --- | --- |
 | `fold`, `cse`, `guards`, `load_cse`, `forward` | online rules | Constant/pattern folding (`lib/rules.rop`), pure CSE, guard elimination, field load CSE, store-to-load forwarding |
 | `peel` | online rules | Emits peeled iteration before `trace.Loop`, hoisting invariant guards/loads (`<= 4000` ops pure, `<= 900` with flushes) |
-| `vframe` | online rules | Virtual frame placement and lazy materialization (`trace_vframe.c`) |
-| `sink` | whole-trace | Allocation sinking (`trace_sink.c`, e.g., eliding `enumerate` tuples) |
-| `refcount` | whole-trace | Uncounted RC elision and `own.Dup`/`own.Close` pair cancellation (`trace_rc.c`) |
+| `vframe` | online rules | Virtual frame placement and lazy materialization (`trace/passes/vframe.c`) |
+| `sink` | whole-trace | Allocation sinking (`trace/passes/sink.c`, e.g., eliding `enumerate` tuples) |
+| `refcount` | whole-trace | Uncounted RC elision and `own.Dup`/`own.Close` pair cancellation (`trace/passes/rc.c`) |
 | `dce`, `nan`, `share` | whole-trace | Dead code removal, boundary-only NaN checks (`val.FloatWord`), snapshot sharing |
 | `compact`, `verify` | mandatory | Renumber live snapshots/ops; prove ownership, facts, reps, keepers, and flushes |
 
@@ -364,17 +363,17 @@ unboxed `SCALED`/`F64`/`SIZE` phis so boxing disappears from loop bodies.
 
 ### Backend, exits, and direct fast-link trampolines
 
-- **Code generation (`trace_backend.c`, `trace_alloc.c`, `trace_x64.c`, `trace_x64_lower.c`)**:
+- **Code generation (`target/{backend,alloc}.c`, `backends/x86_64/{trace,trace_lower}.c`)**:
   Forward linear-scan allocation (`xmm0`-`xmm13` for doubles, 12 allocatable
   GPRs), max `64 KiB` stack frame (`MAX_FRAME = 65536`) with page-by-page stack
-  probing (`jit_x64_masm.c`) and DWARF CFI.
-- **Slow exit path (`trace_exit.c`)**: Guard jumps to a stub that writes its
+  probing (`backends/x86_64/masm.c`) and DWARF CFI.
+- **Slow exit path (`trace/exit.c`)**: Guard jumps to a stub that writes its
   exit ID and jumps to the shared handler, saving GPRs/XMMs into
   `_PyTraceExitState` and calling `_PyTrace_Exit()`, which materializes any
   virtual frames, writes dirty homes by restore action (`STORE`/`DUP`/`INT`/
   `INDEX`/`BOOL`/`DOUBLE`, never allocating), closes releases, drains
   finalizers, updates counters, and tail-calls the target.
-- **Direct fast-link trampolines (`trace_x64.c`)**: Instead of routing hot
+- **Direct fast-link trampolines (`backends/x86_64/trace.c`)**: Instead of routing hot
   linked exits through `_PyTrace_Exit`, `_PyTraceTarget_LinkExit()` (for side
   traces) and `_PyTraceTarget_LinkMethodExit()` (lazily installed after
   `_PyTRACE_METHOD_EXIT_MIN_HITS = 4` hits on terminal depth-0 exits to Method

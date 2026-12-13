@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1
+# PyJIT Ports Bazel Builder Image (protobuf upb, tensorstore, jaxlib, xprof)
+
+FROM pyjit-ports-base:latest
+
+USER root
+ARG DEBIAN_FRONTEND=noninteractive
+ARG BAZELISK_VERSION=v1.25.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    default-jre-headless \
+    libtinfo6 \
+    rsync \
+    && rm -rf /var/lib/apt/lists/* && \
+    curl -fsSL "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64" \
+      -o /usr/local/bin/bazelisk && \
+    chmod 0755 /usr/local/bin/bazelisk && \
+    ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel
+
+ARG BUILDER_UID=1001
+ARG BUILDER_GID=1001
+USER ${BUILDER_UID}:${BUILDER_GID}
+WORKDIR /work

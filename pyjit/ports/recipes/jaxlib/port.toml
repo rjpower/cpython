@@ -1,0 +1,31 @@
+[port]
+name = "jaxlib"
+version = "0.12.0"
+phase = "3"
+kind = "script"
+
+[source]
+type = "pypi-sdist"
+url = "https://github.com/jax-ml/jax/archive/refs/tags/jax-v0.12.0.tar.gz"
+sha256 = "341203199c5f331beefb73ecb3a8eec239b44e58aca63c5fdf85b0c97a638b1d"
+
+[build]
+container = "bazel"
+script = "build.sh"
+depends = ["numpy", "ml-dtypes", "scipy"]
+patches = ["patches/0001-pyjit-jaxlib.patch"]
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["jax==0.12.0", "opt-einsum"]
+import_test = """
+import jax
+import jax.numpy as jnp
+import jaxlib
+import jaxlib._jax as _jax
+
+x = jnp.arange(10.0)
+y = jax.jit(lambda a: jnp.sum(a * a))(x)
+assert float(y) == 285.0, f"Expected 285.0, got {float(y)}"
+print("jaxlib OK:", jaxlib.__version__, jax.__version__, _jax.__file__)
+"""

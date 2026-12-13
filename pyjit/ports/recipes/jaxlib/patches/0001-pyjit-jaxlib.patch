@@ -1,0 +1,125 @@
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 6cef658..66c195b 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -15,6 +15,12 @@ bazel_dep(name = "grpc", version = "1.83.0", repo_name = "com_github_grpc_grpc")
+ bazel_dep(name = "platforms", version = "1.1.0")
+ bazel_dep(name = "protobuf", version = "35.1", repo_name = "com_google_protobuf")
+ bazel_dep(name = "pybind11_bazel", version = "3.0.0")
++single_version_override(
++    module_name = "pybind11_bazel",
++    patch_strip = 1,
++    patches = ["//third_party/py:pybind11_bazel_pyjit.patch"],
++    version = "3.0.0",
++)
+ bazel_dep(name = "rules_cc", version = "0.2.25")
+ bazel_dep(name = "rules_python", version = "2.2.0")
+ bazel_dep(name = "rules_shell", version = "0.8.0")
+@@ -38,6 +44,7 @@ archive_override(
+     patches = [
+         "//third_party:xla/xpu_triton_hook.patch",
+         "//third_party:xla/nvptx_compiler_target.patch",
++        "//third_party:xla/pyjit_nanobind.patch",
+     ],
+     strip_prefix = "xla-d867969800d4a8fd045505eabc65e1e66f30794f",
+     urls = ["https://github.com/openxla/xla/archive/d867969800d4a8fd045505eabc65e1e66f30794f.tar.gz"],
+@@ -163,10 +170,27 @@ python.override(
+         "3.15": "3.15.0rc1",
+     },
+ )
++local_runtime_repo = use_repo_rule(
++    "@rules_python//python/local_toolchains:repos.bzl",
++    "local_runtime_repo",
++)
++local_runtime_toolchains_repo = use_repo_rule(
++    "@rules_python//python/local_toolchains:repos.bzl",
++    "local_runtime_toolchains_repo",
++)
++local_runtime_repo(
++    name = "local_pyjit_python",
++    interpreter_path = "python3",
++    on_failure = "fail",
++)
++local_runtime_toolchains_repo(
++    name = "local_pyjit_toolchains",
++    runtimes = ["local_pyjit_python"],
++)
++register_toolchains("@local_pyjit_toolchains//:all")
++
+ python.defaults(
+-    # The environment variable takes precedence if set.
+     python_version = DEFAULT_PYTHON_VERSION,
+-    python_version_env = "HERMETIC_PYTHON_VERSION",
+ )
+ python.toolchain(python_version = "3.12")
+ python.toolchain(python_version = "3.13")
+diff --git a/jaxlib/jax_jit.cc b/jaxlib/jax_jit.cc
+index e4daa23..56378c0 100644
+--- a/jaxlib/jax_jit.cc
++++ b/jaxlib/jax_jit.cc
+@@ -465,12 +465,47 @@ void BuildJaxjitSubmodule(nb::module_& m) {
+         if (!keyword_args_seq.ptr()) {
+           throw nb::python_error();
+         }
++#ifdef Py_VALUE_COMPAT
++        Py_ssize_t n_pos = PySequence_Fast_GET_SIZE(positional_args_seq.ptr());
++        absl::InlinedVector<nb::object, 8> pos_refs;
++        absl::InlinedVector<PyObject*, 8> pos_ptrs;
++        pos_refs.reserve(n_pos);
++        pos_ptrs.reserve(n_pos);
++        for (Py_ssize_t i = 0; i < n_pos; ++i) {
++          PyObject* item = PyList_Check(positional_args_seq.ptr())
++              ? PyList_GetItemRef(positional_args_seq.ptr(), i)
++              : PyTuple_GetItemRef(positional_args_seq.ptr(), i);
++          if (!item) {
++            throw nb::python_error();
++          }
++          pos_refs.push_back(nb::steal<nb::object>(item));
++          pos_ptrs.push_back(item);
++        }
++        Py_ssize_t n_kw = PySequence_Fast_GET_SIZE(keyword_args_seq.ptr());
++        absl::InlinedVector<nb::object, 8> kw_refs;
++        absl::InlinedVector<PyObject*, 8> kw_ptrs;
++        kw_refs.reserve(n_kw);
++        kw_ptrs.reserve(n_kw);
++        for (Py_ssize_t i = 0; i < n_kw; ++i) {
++          PyObject* item = PyList_Check(keyword_args_seq.ptr())
++              ? PyList_GetItemRef(keyword_args_seq.ptr(), i)
++              : PyTuple_GetItemRef(keyword_args_seq.ptr(), i);
++          if (!item) {
++            throw nb::python_error();
++          }
++          kw_refs.push_back(nb::steal<nb::object>(item));
++          kw_ptrs.push_back(item);
++        }
++        absl::Span<PyObject* const> positional_args_span = pos_ptrs;
++        absl::Span<PyObject* const> keyword_args_span = kw_ptrs;
++#else
+         absl::Span<PyObject* const> positional_args_span =
+             absl::MakeSpan(PySequence_Fast_ITEMS(positional_args_seq.ptr()),
+                            PySequence_Fast_GET_SIZE(positional_args_seq.ptr()));
+         absl::Span<PyObject* const> keyword_args_span =
+             absl::MakeSpan(PySequence_Fast_ITEMS(keyword_args_seq.ptr()),
+                            PySequence_Fast_GET_SIZE(keyword_args_seq.ptr()));
++#endif
+ 
+         // Intern the static argument names.
+         std::vector<nb::str> static_argnames_interned;
+diff --git a/jaxlib/tools/build_wheel.py b/jaxlib/tools/build_wheel.py
+index a1041c3..e57fc6e 100644
+--- a/jaxlib/tools/build_wheel.py
++++ b/jaxlib/tools/build_wheel.py
+@@ -480,6 +480,13 @@ try:
+       cpu=args.cpu,
+       wheel_sources=args.srcs,
+   )
++  import sysconfig as _sysconfig
++  _ext_suffix = _sysconfig.get_config_var("EXT_SUFFIX") or ".so"
++  if not build_utils.is_windows() and not _is_mac() and _ext_suffix != ".so":
++    for _p in sorted(pathlib.Path(sources_path).rglob("*.so")):
++      if _p.name.startswith("lib") or _p.name.endswith(_ext_suffix):
++        continue
++      _p.rename(_p.with_name(_p.stem + _ext_suffix))
+   package_name = "jaxlib"
+   if args.editable:
+     build_utils.build_editable(sources_path, args.output_path, package_name)

@@ -1,0 +1,118 @@
+[port]
+name = "orjson"
+version = "3.11.9"
+phase = "3"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/7e/0c/964746fcafbd16f8ff53219ad9f6b412b34f345c75f384ad434ceaadb538/orjson-3.11.9.tar.gz"
+sha256 = "4fef17e1f8722c11587a6ef18e35902450221da0028e65dbaaa543619e68e48f"
+
+[build]
+depends = []
+pyo3_patch = false
+patches = ["patches/0001-pyjit-orjson.patch"]
+env = { CARGO_BUILD_JOBS = "4" }
+
+[verify]
+check_soabi = true
+smoke_depends = ["numpy"]
+import_test = """
+import dataclasses
+import datetime
+import enum
+import gc
+import sys
+import uuid
+
+import numpy as np
+import orjson
+
+assert orjson.__version__ == "3.11.9", orjson.__version__
+
+# Nested dicts, lists, tuples, ints (small + 64-bit), floats, bools, None, Unicode kinds
+payload = {
+    "none": None,
+    "bool_t": True,
+    "bool_f": False,
+    "int_small": 42,
+    "int_neg": -123456,
+    "int_i64_max": (1 << 63) - 1,
+    "int_i64_min": -(1 << 63),
+    "int_u64_max": (1 << 64) - 1,
+    "float": 3.141592653589793,
+    "ascii": "hello, PyJIT!",
+    "latin1": "café naïve",
+    "ucs2": "こんにちは世界",
+    "ucs4": "🚀🔥🐍",
+    "tuple": (1, "two", 3.5, None, True, False, (4, 5)),
+    "nested": {"a": [{"b": [1, 2, {"c": "d"}]}]},
+}
+rt = orjson.loads(orjson.dumps(payload))
+assert rt["int_u64_max"] == (1 << 64) - 1
+assert rt["tuple"] == [1, "two", 3.5, None, True, False, [4, 5]]
+assert rt["ucs4"] == "🚀🔥🐍"
+assert orjson.loads(bytearray(b'{"k": [1, 2]}')) == {"k": [1, 2]}
+assert orjson.loads(memoryview(b'{"k": [1, 2]}')) == {"k": [1, 2]}
+
+# Options: OPT_SORT_KEYS, OPT_INDENT_2, OPT_NON_STR_KEYS
+assert orjson.dumps({"b": 1, "a": 2}, option=orjson.OPT_SORT_KEYS) == b'{"a":2,"b":1}'
+assert orjson.dumps({"b": 1, "a": 2}, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2) == b'{\\n  "a": 2,\\n  "b": 1\\n}'
+
+uid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+dt = datetime.datetime(2026, 12, 13, 10, 20, 30, 123456, tzinfo=datetime.timezone.utc)
+ns = orjson.loads(orjson.dumps({2: "two", uid: "u", dt: "d"}, option=orjson.OPT_NON_STR_KEYS | orjson.OPT_SORT_KEYS))
+assert ns == {"2": "two", str(uid): "u", "2026-12-13T10:20:30.123456+00:00": "d"}, ns
+
+# Dataclasses (normal + slots=True), Enum, Fragment, NumPy
+@dataclasses.dataclass
+class Point:
+    x: int
+    y: float
+    _secret: int = 1
+
+@dataclasses.dataclass(slots=True)
+class SlottedPoint:
+    x: int
+    y: float
+    name: str
+
+class Color(enum.Enum):
+    RED = 7
+
+assert orjson.loads(orjson.dumps(Point(1, 2.5))) == {"x": 1, "y": 2.5}
+assert orjson.loads(orjson.dumps(SlottedPoint(3, -4.5, "ok"))) == {"x": 3, "y": -4.5, "name": "ok"}
+assert orjson.dumps(Color.RED) == b"7"
+assert orjson.dumps({"f": orjson.Fragment(b"[1,2]")}) == b'{"f":[1,2]}'
+
+arr = np.array([[1, 2], [3, 4]], dtype=np.int32)
+dt64 = np.array(["2026-12-13"], dtype="datetime64[D]")
+np_rt = orjson.loads(orjson.dumps({"a": arr, "d": dt64, "s": np.int64(9)}, option=orjson.OPT_SERIALIZE_NUMPY))
+assert np_rt == {"a": [[1, 2], [3, 4]], "d": ["2026-12-13T00:00:00"], "s": 9}, np_rt
+
+# Large containers (10,000+ items): verify zero borrow-stack overflow / refcount leaks
+big_list = [i if i % 3 else f"s_{i}" for i in range(10000)]
+assert orjson.loads(orjson.dumps(big_list)) == big_list
+big_tuple = tuple(range(10000))
+assert orjson.loads(orjson.dumps(big_tuple)) == list(big_tuple)
+big_dict = {f"k{i}": i for i in range(10000)}
+assert orjson.loads(orjson.dumps(big_dict)) == big_dict
+assert orjson.loads(orjson.dumps(big_dict, option=orjson.OPT_SORT_KEYS)) == big_dict
+
+# Refcount stability check
+s = "non_interned_" + "x" * 64
+box = {s: [s, 123, 4.5], "t": (s, 99)}
+for _ in range(5):
+    orjson.loads(orjson.dumps(box))
+gc.collect()
+rc0 = sys.getrefcount(s)
+for _ in range(100):
+    orjson.loads(orjson.dumps(box))
+    orjson.dumps(box, option=orjson.OPT_SORT_KEYS)
+    orjson.dumps(box, option=orjson.OPT_NON_STR_KEYS)
+gc.collect()
+assert sys.getrefcount(s) == rc0, f"refcount leak: {rc0} -> {sys.getrefcount(s)}"
+
+print("orjson OK:", orjson.__version__)
+"""

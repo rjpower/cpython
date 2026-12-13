@@ -109,8 +109,8 @@ change in one place:
    is permitted only in `ENCODING_FILES` — `Include/internal/pycore_pyvalue.h`,
    `pycore_value.h`, `pycore_value_api.h`, `pycore_typecache.h`,
    `pycore_debug_offsets.h`, `Python/pyvalue.c`, the JIT/trace emitters and
-   exits (`Python/jit_*`, `Python/jit/backends/x86_64/{jit_x64_asm.h,jit_x64_masm.c,trace_x64.c,trace_x64_lower.c}`, `Python/trace_exit.c`,
-   `Python/generated_trace_ops.c.h`), `Modules/_remote_debugging/`, and the
+   exits (`Python/jit/core/{asm,memory,unwind}.c`, `Python/jit/backends/x86_64/{asm.h,masm.c,trace.c,trace_lower.c}`, `Python/jit/trace/exit.c`,
+   `Python/jit/generated/generated_jit_ops.c.h`), `Modules/_remote_debugging/`, and the
    encoding/reference-evaluator test modules — plus `ENCODING_FUNCTIONS`
    (`_PyIR_AdoptTemp`, `_PyDataStack_Slots`, `_PyDataStack_Address`).
 2. **Opaque public headers.** `Include/pytypedefs.h` declares `PyValue` and

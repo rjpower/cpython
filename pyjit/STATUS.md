@@ -4,42 +4,45 @@ Single source of truth for the selected golden, benchmark progression, known gap
 
 ## Live state
 
-- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`fbbf8b9a2e4`** (2026-12-13),
-  tag `pyjit-golden-20261212-neon18` (**Iter 16** [`ac8576e8455`] + **Neon #18** [`0cd25332fa5`,
-  `1728f0d054b`, `fbbf8b9a2e4`]: unified `list.append` onto `_PyJIT_OP_obj_ListPlaceItem` &
-  `isinstance` [incl. constant 1..4-tuples & runtime 2-tuples across both tiers, deleting ~750 LOC
-  of legacy `try_inline_isinstance` + dead `_PyMethodSpecial_EmitListAppendStore`], migrated **187**
-  declared `offsetof()` loads across `intrinsic_emit.c` & `Python/jit/method/` to typed
-  `_PyJIT_FIELD_*`, deleted `is_tv_mem` hacks, declared `frame.Allocate` `skip` imm aspect,
-  migrated `pycore_rop_externs_call.h` off raw `->ml_flags`, + 3 new 0-FP lint rules & extended
-  Check 13; local-only policy: advance `pyjit/golden` and tag locally — do not run `promote.py` or
-  `git push`).
-- **Validation**: `fbbf8b9a2e4` verified across `tj95-assert` (`PYTHONMALLOC=debug`), `tj95-release`,
-  `tj95-clang`, and **Clang 21 + ThinLTO + PGO** `tj95-pgo-prefix`: **29/29** merged core/JIT/
-  trace/ROP/C-API/GC suites (**2,209 tests** PASS, `Ports ABI OK` across `numpy`/`pyarrow`/`polars`/
-  `pydantic`/`zephyr`), `check_header_deps.py` exit 0, `lint_static.py --strict == 0` across **all
-  18 rules**.
-- **Iter 16 Broad 16-App + Zephyr `perf` Breakthrough (`ac8576e8455`, quiet CPU 15)**:
-  - **Full 16-App Suite (14 baseline-comparable, Clang 21 ThinLTO+PGO, `TRACE=on`)**: **`0.5704×`**
-    (**`1.75×` faster than CPython**, `14/14` beat CPython, `on/off = 0.9994×`):
-    - **Core 8**: **`0.5212×`** (**`1.92×` faster — just `4.1%` from `2.00×`!**).
-    - **Other 8**: **`0.6242×`** (`1.60×` faster).
-  - **6-App Core Progression (R1 → R2 → Iter 16)**:
-    - **Clang 21 ThinLTO+PGO (`TRACE=on`)**: `0.6067×` → `0.6046×` → **`0.5861×`** (**−3.06% bn /
-      −2.57% raw vs R2**, `on/off` flipped `1.0123× → 0.9976×`, 6/6 apps faster; `sqlglot_optimize`
-      **`−9.9%`**, `on/off 1.093× → 1.002×`, `compile_ms −93%`).
-    - **GCC `tj95-release` (`TRACE=on`)**: `0.7085×` → `0.6958×` → **`0.6871×`**; full 16-app GCC =
-      **`0.6501×`** (`on/off = 0.9926×`, `pprint_pformat` broke `<0.50×` on GCC at **`0.496×`**).
+- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`a97d6af3fae`** (2026-12-13),
+  tag `pyjit-golden-20261212-iter17` (**Iter 17 Wave 1** [`49db7be63d2`]: generalized rejoining
+  `c->colds` `_PyJIT_COLD_CALL1` [`obj.ListEnsureRoom` / `trace.ColdCallIfFalse`], shared `.rop`
+  `obj.AppendOwnedList` + direct `JIT-M` `_PyTrace_BoundTemplates[]` expansion [`1456412e255`],
+  mirrored `exec->jit_entry0`, 512-entry `super_cache` + `JIT-M` probe, tightened `_PyRop_CallNative`
+  + gated 0–2 arg C-call inlining, 2-int51-tuple dict probe, unboxed `list_contains_value`, 2-iter
+  `zip` [`6ceb4bae041`, `49db7be63d2`]; **Iter 17 Wave 2** [`a97d6af3fae`]: sound primitive-only
+  `list` GC untracking across C, ROP, and both JIT tiers using rejoining `_PyJIT_COLD_CALL1`;
+  local-only policy: advance `pyjit/golden` and tag locally — do not run `promote.py` or `git push`).
+- **Validation**: `a97d6af3fae` verified across `tj95-assert` (`PYTHONMALLOC=debug`), `tj95-release`,
+  `tj95-clang`, and fresh **Clang 21 + ThinLTO + PGO** `tj95-pgo-prefix`: **33/33** merged core/JIT/
+  trace/ROP/C-API/GC suites (**3,032 tests** PASS, `Ports ABI + GC OK` across `numpy`/`pyarrow`/
+  `polars`/`pydantic`/`zephyr`), `check_header_deps.py` exit 0, `lint_static.py --strict == 0`
+  across **all 18 rules**.
+- **Iter 17 Broad 16-App + Zephyr `perf` Results (`a97d6af3fae`, quiet CPU 15)**:
+  - **Full 16-App Suite (14 baseline-comparable, Clang 21 ThinLTO+PGO, `TRACE=on`)**: **`0.5657×`**
+    (**`1.77×` faster than CPython**, `14/14` beat CPython, `on/off = 0.9978×`):
+    - **Core 8**: **`0.5175×`** (**`1.93×` faster — just `3.4%` from `0.500×` (`2.00×`)!**
+      `tomli_loads 0.342×`, `mako 0.387×` [`−4.2%`, `on/off 0.877×`], `django_template 0.502×`).
+    - **Other 8**: **`0.6183×`** (`1.62×` faster; `bpe_tokeniser −5.0%`, `chameleon −4.1%`,
+      `docutils −1.7%`).
+  - **6-App Core Progression (PGO `TRACE=on`)**: `0.6067×` (R1) → `0.6046×` (R2) → `0.5861×` (I16)
+    → **`0.5842×`** (I17, **`on/off = 0.9797×`**).
+  - **GCC `tj95-release` (`TRACE=on`)**: ALL 16 **`0.6433×`** (broke `<0.645×`), Core 8 **`0.5893×`**
+    (broke `<0.59×`), Other 8 **`0.7022×`**, 6-App **`0.6817×`** (`hexiom −8.7%`, `bpe −6.6%`).
   - **Real-world rollout (`marin-zephyr` + 46 Wave 2B Marin ports)**:
     - Declarative ports tree in [ports/](ports/README.md): **46 native recipes** (14/15 Wave 2B with
       0 source patches; shared Cython `METH_VALUE` fix) + 7 ELF-verified **Tier 0** wheels.
-    - **Cold import (median of 5, `tj95-pgo-prefix`)**: `import zephyr` **`21.51 ms`**; 4-stack
-      `import polars, pyarrow, pydantic, zephyr` **`270.83 ms`**.
-    - **Zephyr Shuffle (`ports-zephyr-pgo-venv`, CPU 15)**: `4×50k` **`3.21 s` med / `2.96 s` best**
-      (vs CPy 3.12 `3.74 s`, `1.17×`); `8×50k` **`6.23 s`** (vs CPy 3.12 `7.37 s`, `1.18×`). Live
-      disassembly verified `Random.choices` eliminated `int51` NaN-box & `_PyRop_StrInBounds` (`0.00%`),
-      and caught `obj.ListHasRoom` emitting a `JIT-T` guard exit on list growth (`thrash=2` dumping to
-      `JIT-M` — generalizing `c->colds` to a rejoining `cold_call` recovers `~9–12%` → `~2.75–2.85 s`).
+    - **Cold import (median of 5, `tj95-pgo-prefix`)**: `import zephyr` **`21.83 ms`**; 4-stack
+      `import polars, pyarrow, pydantic, zephyr` **`271.50 ms`**; `argparse_many_optionals`
+      **`0.61 ms`** (`0.886×` vs CPython).
+    - **Zephyr Shuffle (`ports-zephyr-pgo-venv`, CPU 15)**: **`4×50k` `2.91 s` med (`2.88 s` best)**
+      — **smashed `<3.0 s` median (`−9.3%` vs I16, `1.33×` faster than CPython 3.12's `3.88 s`)**;
+      **`8×50k` `5.78 s` med (`5.62 s` best)** (`−7.2%` vs I16, **`1.30×`** vs CPy 3.12 `7.52 s`).
+      `Random.choices:17` stayed live in `JIT-T` (`33.4M` iters, **0 thrash, 0 growth/retrack exits**,
+      `−4.41B` retired insns `[−10.9%]`).
+    - **Key verified counter drops**: `deduce_unreachable_vec` **`−33%` (`1.81% → 1.21%`)**,
+      `_PyEval_VectorValue` **`−35%` (`0.49% → 0.32%`)**, `chameleon` `super()` **`−48%`
+      (`9.59% → 4.96%`)**, `list_contains_value` **`−40%`**, `bpe` `listiter_next_value` **`−100%`**.
 - **Full Iter 13 archive**: [results/iter13_16app_eval/README.md](results/iter13_16app_eval/README.md)
   (quiet CPU 15 in `bench.slice`, interleaved rounds, `perf stat`/`perf record`, live JIT-M asm).
 
@@ -87,6 +90,8 @@ faster). Earlier stage milestones live in [ROADMAP.md](ROADMAP.md) and `pyjit-go
 | **Iter 13** | **`6145b941815`** | **0.6503×** | **0.5917×** | **0.7147×** | **0.6657×** | **0.4342×** | **0** |
 | **Iter 16 (GCC)** | **`ac8576e8455`** | **0.6501×** | **0.5982×** | **0.7064×** | — | — | **0 (15 rules)** |
 | **Iter 16 (Clang PGO)** | **`ac8576e8455`** | **0.5704×** | **0.5212×** | **0.6242×** | — | — | **0 (15 rules)** |
+| **Iter 17 (GCC)** | **`a97d6af3fae`** | **0.6433×** | **0.5893×** | **0.7022×** | — | — | **0 (18 rules)** |
+| **Iter 17 (Clang PGO)** | **`a97d6af3fae`** | **0.5657×** | **0.5175×** | **0.6183×** | — | — | **0 (18 rules)** |
 
 ## Iter 13 highlights & 10-app cycle buckets
 
@@ -156,16 +161,28 @@ faster). Earlier stage milestones live in [ROADMAP.md](ROADMAP.md) and `pyjit-go
     `->ml_flags` & `expand.h` stale headers; enabled **18/18** 0-FP lint rules (added
     `pj-declared-field-offsetof`, `pj-method-policy-location`, `pj-intrinsic-emit-purity`, extended
     Check 13).
+  - **Iter 17 (`a97d6af3fae`)**: Generalized rejoining `c->colds` (`_PyJIT_COLD_CALL1`,
+    `obj.ListEnsureRoom`, `trace.ColdCallIfFalse`), shared `.rop` `obj.AppendOwnedList` + direct
+    `JIT-M` `_PyTrace_BoundTemplates[]` expansion, `exec->jit_entry0`, 512-entry `super_cache` +
+    `JIT-M` probe, tightened `_PyRop_CallNative`, 2-int51-tuple dict probe, unboxed
+    `list_contains_value`, 2-iter `zip`, and sound primitive-only `list` GC untracking.
 - **Open follow-ups**:
-  - **Generalize JIT-T `c->colds` into a declarative `.rop`/IR rejoining `cold_call` + wire `JIT-M`
-    to expand `.rop` `bind` templates directly** (`displays.rop`/`listobject.rop` `cold ^Grow`,
-    `deque.append`, `list.pop` shrink): fixes `Random.choices` `thrash=2` (`−9–12%` Zephyr →
-    `<3.0 s` median) and retires C emitter duplication into `.rop`.
-  - **Mirror `exec->jit_entry0` on `_PyCodeExec`**: eliminates the remaining 4-hop `jit_unit →
-    rejoin_bits` chase (`29.6%` stall in `_PyEval_VectorValue` `0.64%`).
-  - **Primitive-only `list` GC untracking** (`bpe 4.68%` `99.95%` `list[int]`, `docutils 4.01%`
-    `51.7%` `list`, `html5lib 3.33%` `49.7%` `list`, `Zephyr 4.17%`).
-  - Remaining cold-import gap (`271 ms` vs `199 ms`): on-the-fly RegCFG lowering for imported
+  - **Stratified `JIT-M` heap-effect guard GVN (`{CONTAINERS, SHAPES, PYTHON}`) + selective
+    frame-slot zeroing**: `JIT-M` is now the `#1` bucket (`21.95%`, `guard_branch_alu` `7.13%` +
+    `frame_slot_rw` `2.79%` + `stack_spill_tpl` `1.37%` = `11.29%` of all cycles across 15/16 apps).
+  - **Unified GC tracking + fix phantom `gc->generations[0].count` drift + primitive `tuple`
+    untracking**: `gc_alloc()` still bumps `young.count` on untracked `list`/`dict` allocs (`8,464`
+    empty Gen-0 colls in `bpe`, `152 ms` Gen-2 cascades in Zephyr); unify 3× copy-pasted
+    `ValueMayBeTracked` helpers into `_PyGC_ValueMayBeTracked`/`_PyGC_MaintainTracking`, skip
+    bulk-slice scan on untracked source lists (cures `pyflate` `+2.4%`), and untrack primitive
+    tuples from `PyList_AsTuple` / `dictobject.c`.
+  - **1-bit `TPFLAGS_PLAIN_INSTANCECHECK` + `Call.Bound1`/`Bound2` `.rop` expansion**: eliminates
+    `sqlglot`'s `1.85%` `_PyType_HasPlainInstanceCheck` custom-metaclass regression, unlocks the
+    other 23/24 `_PyTrace_BoundTemplates[]` in `JIT-M` (`abs`/`min`/`max`/`math.*`), and polishes
+    rejoining `cold_call` (single cold OOM branch + declarative `writes_internal` effect).
+  - **Pack `_PyRegOp` (`120 B → ≤64 B`)** to hit compile-time `#3` `assemble_words` (`0.80%`) and
+    `#20` `_PyRegCfg_Compact` (`0.39%`) across 9/10 apps.
+  - Remaining cold-import gap (`272 ms` vs `199 ms`): on-the-fly RegCFG lowering for imported
     `CO_OPTIMIZED` functions + no BOLT binary layout.
   - `_pickle` optimization (deferred by user): static link + borrowed-scan / `PyShape`-specialized
     `save_dict` fast path.
@@ -173,17 +190,20 @@ faster). Earlier stage milestones live in [ROADMAP.md](ROADMAP.md) and `pyjit-go
   `Call.DescriptorFast_TT` refleak (#803), >6-arg row tracing (#802), and pre-existing `Py_DEBUG`
   freelist `next`-pointer bit-40 warning in `clear_freelist`.
 
-## Next steps (Iter 17 & Wave 2C Marin Ports)
+## Next steps (Iter 18 & Wave 2C Marin Ports)
 
-1. **Iter 17 systemic `.rop` unification & perf wave (pushes PGO Core 8 `<0.50×`, ALL 16 toward
-   `~0.52–0.54×`, & Zephyr `<2.85 s`)**:
-   - Rejoining `cold_call` in `.rop` + `JIT-T` `c->colds` (`list`/`deque` grow/shrink → `−9–12%`
-     Zephyr) + wire `JIT-M` to expand `.rop` `bind` templates directly (factoring `list.AppendOwned`).
-   - Mirror `exec->jit_entry0` on `_PyCodeExec` + cached zero-arg `super()` PIC (`chameleon 9.6%`) +
-     inline 1–2 arg `METH_O`/`METH_FASTCALL` (`_PyRop_CallNative 0.89%`).
-   - Primitive-only `list` GC untracking / untracked-on-empty `PyList_New(0)` (`deduce_unreachable_vec`
-     `#1` at `1.81%` 10-app / `4.17%` Zephyr).
-   - Container hot loops: fused `zip(list1, list2)` (`bpe 12.7%`), 2-int-tuple key dict probe
-     (`bpe 11.9%`), inline `x in list` (`hexiom 4.3%`).
+1. **Iter 18 broad cross-cutting perf & abstraction wave (breaks Core 8 PGO `<0.500×` & pushes ALL 16 toward `~0.52×`)**:
+   - **JIT-M optimizer & frame diet:** 3-bit heap effects (`CONTAINERS`/`SHAPES`/`PYTHON`) +
+     `MJ_DOM_MAX_TRACKED 8 → 16` + immutable-type preservation + selective frame-slot zeroing
+     (`est. −3% to −5% ALL 16`).
+   - **Unified GC tracking & `young.count` fix:** `_PyGC_ValueMayBeTracked` / `_PyGC_MaintainTracking`
+     + `gc_alloc_ex(..., count_gen0)` + untracked-source list-slice skip + primitive tuple untracking
+     (`est. −2.5% to −4.0% Zephyr`, `−1.5% to −2.5% ALL 16`).
+   - **`.rop` & dispatch polish:** 1-bit `TPFLAGS_PLAIN_INSTANCECHECK` (`sqlglot −1.8%`), enable
+     `Call.Bound1`/`Bound2` in `JIT-M` `_PyTrace_BoundTemplates[]`, clean up rejoining `cold_call`
+     (hoist OOM check into `.cold`, add `mutation_depth` guard on `TryInlineSuperLookup`), and pack
+     `_PyRegOp` `120 B → ≤64 B` (`assemble_words` + `_PyRegCfg_Compact` `1.19%`).
+   - **4 new 0-FP lint rules (Neon #19):** `pj-gc-link-only-in-gc`, `pj-no-duplicate-gc-may-be-tracked`,
+     `pj-cold-call-via-helper`, `pj-bound-tpl-guard-parity` + top 5 `layouts.rop` additions.
 2. **Wave 2C Marin ports**: rebuild `pyarrow` against fixed Cython patch; add `scipy` (once
    `gfortran` + OpenBLAS dev installed), `tensorstore`, and CPU-only `jaxlib` (`nanobind` prelude).

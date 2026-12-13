@@ -42,8 +42,9 @@ enum {
 };
 
 enum {
-    _PyJIT_ISINSTANCE_X_OBJ    = 0,  /* x is expected to be a heap object */
-    _PyJIT_ISINSTANCE_X_NONOBJ = 1,  /* x is expected to be an inline int/float */
+    _PyJIT_ISINSTANCE_X_OBJ       = 0,  /* guard val.IsObject(x), then heap-object path */
+    _PyJIT_ISINSTANCE_X_NONOBJ    = 1,  /* guard inline int/float, then non-object path */
+    _PyJIT_ISINSTANCE_X_KNOWN_OBJ = 2,  /* caller already proved val.IsObject(x) */
 };
 
 /* Shared inline collections.deque.append fast path (unbounded deque with room
@@ -109,12 +110,22 @@ extern int _PyJitIntrinsic_EmitSetAsciiCharProbe128(
     int guard_exact_str, int guard_ascii_char, _PyJitRef *out_hit);
 
 /* Shared straight-line isinstance(obj, cls) fast path for exact PyTypeObject
- * with 1 <= cls->tp_primary_depth <= _Py_PRIMARY_SUPERS_DEPTH. */
+ * (or constant 1..4-tuple of immutable exact PyTypeObjects) with
+ * 1 <= tp_primary_depth <= _Py_PRIMARY_SUPERS_DEPTH.
+ * When ntypes > 0, cls_known != 0 means the caller already proved cls_val
+ * equals the expected type/tuple.  When ntypes == 0, cls_known != 0 means the
+ * caller already proved cls_val is an exact &PyType_Type object. */
 extern int _PyJitIntrinsic_EmitIsInstance(
     const _PyJitEmitSink *s, int x_kind,
     _PyJitRef x_val, _PyJitRef cls_val,
-    const PyTypeObject *expected_cls, int cls_is_const,
-    _PyJitRef *out_res);
+    const PyTypeObject *const *expected_types, int ntypes,
+    int cls_known, _PyJitRef *out_res);
+
+/* Shared straight-line isinstance(obj, (t0, t1)) fast path for a runtime
+ * 2-tuple of exact PyTypeObjects with 1 <= tp_primary_depth <= 8. */
+extern int _PyJitIntrinsic_EmitIsInstanceTuple2(
+    const _PyJitEmitSink *s, int x_kind,
+    _PyJitRef x_val, _PyJitRef cls_val, _PyJitRef *out_res);
 
 #ifdef __cplusplus
 }

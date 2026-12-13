@@ -403,12 +403,12 @@ _PyJitB_own_Close(_PyJitRef value)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_own_Close, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {value}};
 }
 
-typedef struct { _PyJitRef thread; _PyJitRef nslots; } _PyJitV_frame_Allocate;
+typedef struct { _PyJitRef thread; _PyJitRef nslots; int64_t skip; } _PyJitV_frame_Allocate;
 static inline _PyJitV_frame_Allocate
 _PyJitV_frame_Allocate_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
     _PyJitView_Check(ins, _PyJIT_OP_frame_Allocate, 2, 2);
-    return (_PyJitV_frame_Allocate){x[0], x[1]};
+    return (_PyJitV_frame_Allocate){x[0], x[1], ins->imm};
 }
 static inline _PyJitV_frame_Allocate
 _PyJitV_frame_Allocate_in(const _PyJitIR *ir, const _PyJitIns *ins)
@@ -421,9 +421,9 @@ _PyJitV_frame_Allocate_of(const _PyJitIR *ir, uint32_t k)
     return _PyJitV_frame_Allocate_in(ir, &ir->ins[k]);
 }
 static inline _PyJitNode
-_PyJitB_frame_Allocate(_PyJitRef thread, _PyJitRef nslots)
+_PyJitB_frame_Allocate(_PyJitRef thread, _PyJitRef nslots, int64_t skip)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_Allocate, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {thread, nslots}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_Allocate, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = skip, .nargs = 2}, .args = {thread, nslots}};
 }
 
 typedef struct { _PyJitRef a; _PyJitRef b; } _PyJitV_arith_Add;

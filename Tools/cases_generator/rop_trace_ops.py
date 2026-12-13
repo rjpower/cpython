@@ -191,7 +191,7 @@ SNAP_OPS = frozenset(("trace.Guard", "trace.PollGuard", "trace.Flush",
 ALWAYS_IMM_OPS = frozenset(("trace.Const", "trace.TplLoad", "trace.TplStore",
                             "mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64",
                             "mem.Store8", "mem.Store16", "mem.Store32", "mem.Store64",
-                            "mem.Prefetch"))
+                            "mem.Prefetch", FRAME_ALLOCATE))
 CONCRETE_REP_OPS = frozenset(("trace.TplLoad", "mem.Load64"))
 DCE_ROOT_OPS = frozenset(("trace.Guard", "trace.Loop", "trace.Phi",
                           "trace.Thread", "trace.Frame", "own.Dup",
@@ -292,9 +292,10 @@ BUILTIN_OPS = (
     TraceOp("own.Dup", (Rep.WORD,), ("value",), Rep.WORD),
     TraceOp("own.Close", (Rep.WORD,), ("value",), Rep.NONE, frozenset({Effect.releases})),
     # A frame of n slots on the thread's arena (rop_check.FRAME_ALLOCATE),
-    # whose room a dominating frame.Space proved: no failure
+    # whose room a dominating frame.Space proved: no failure.  `skip` is the
+    # optional leading slot-zeroing skip count hint for inline lowering.
     TraceOp(FRAME_ALLOCATE, (Rep.PTR, Rep.I64), ("thread", "nslots"), Rep.PTR,
-            frozenset({Effect.writes})),
+            frozenset({Effect.writes}), imm="skip"),
     *(TraceOp(name, (A, A), ("a", "b"), A) for name in rop_layouts.ARITH),
     *(TraceOp(name, (A, A), ("a", "b"), Rep.BOOL) for name in sorted(rop_layouts.COMPARES)),
 )

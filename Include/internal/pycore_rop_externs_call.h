@@ -12,6 +12,7 @@ extern "C" {
 
 #include "pycore_call.h"            // _Py_METH_CALL_FLAGS
 #include "pycore_code.h"            // CO_GENERATOR
+#include "pycore_descrobject.h"     // _PyMethodDescr_GET_RAW_FLAGS()
 #include "pycore_dict.h"            // _PyDict_GetUnicodeValue()
 #include "pycore_emscripten_signal.h" // _Py_CHECK_EMSCRIPTEN_SIGNALS_PERIODICALLY()
 #include "pycore_feedback.h"        // _PyFbCall, _PyFbCallee
@@ -19,6 +20,7 @@ extern "C" {
 #include "pycore_function.h"        // _PyFunction_Vectorcall()
 #include "pycore_interpframe.h"     // _PyFrame_Slots(), _PyFrame_InitPushHead()
 #include "pycore_ir.h"              // _PyIRWord, _PyIR_CallOperand()
+#include "pycore_methodobject.h"    // _PyCFunction_GET_RAW_FLAGS()
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_*
 #include "pycore_pyerrors.h"        // _PyErr_Occurred()
 #include "pycore_pystats.h"         // CALL_STAT_INC()
@@ -719,7 +721,7 @@ _PyRop_CallBuiltinValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     PyCFunctionObject *func =
         (PyCFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    int flags = func->m_ml->ml_flags;
+    int flags = _PyCFunction_GET_RAW_FLAGS(func);
     const PyValue *slots = _PyFrame_Slots(frame);
     int first = 0;
     uint64_t fields = 0;
@@ -851,7 +853,7 @@ _PyRop_CallDescriptorValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
     int n = total - first;
     PyMethodDescrObject *descr =
         (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    int flags = descr->d_method->ml_flags;
+    int flags = _PyMethodDescr_GET_RAW_FLAGS(descr);
     assert(n > 0);
     assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 2 : 1));
     assert(PyValue_TYPE(self) == descr->d_common.d_type);

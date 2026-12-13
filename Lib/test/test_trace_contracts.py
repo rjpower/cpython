@@ -669,3 +669,12 @@ class HonestyScopeTests(unittest.TestCase):
                     raise ValueError
                 except ValueError:
                     pass
+
+
+class TraceOpMetadataTests(unittest.TestCase):
+    def test_frame_allocate_declares_skip_imm_aspect(self):
+        op = next(o for o in rop_trace_ops.BUILTIN_OPS
+                  if o.name == rop_check.FRAME_ALLOCATE)
+        self.assertEqual(op.imm, "skip")
+        aspects = rop_trace_ops.op_aspects(op.name, op.cases, op.effects, op.test_only)
+        self.assertTrue(aspects & rop_trace_ops.Aspect.HAS_IMM)

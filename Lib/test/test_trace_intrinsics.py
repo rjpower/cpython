@@ -669,6 +669,66 @@ print(repr(out))
 """
 
 
+ISINSTANCE_ALIAS_PRIMITIVES_LOOP = """
+NONE_TYPE = type(None)
+def loop(n, fn):
+    c = 0
+    for i in range(n):
+        if fn(42, int):
+            c += 1
+        if fn(True, int):
+            c += 1
+        if fn(3.14, float):
+            c += 1
+        if fn(None, NONE_TYPE):
+            c += 1
+    return c
+assert loop(100, isinstance) == 400
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+ISINSTANCE_CONST_TUPLE_LOOP = """
+INT_STR = (int, str)
+INT_FLOAT = (int, float)
+def loop(items, fn):
+    c = 0
+    for x in items:
+        if isinstance(x, INT_STR):
+            c += 1
+        if fn(x, INT_FLOAT):
+            c += 1
+    return c
+assert loop([1] * 100, isinstance) == 200
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+ISINSTANCE_RUNTIME_TUPLE2_LOOP = """
+class Base: pass
+class Sub(Base): pass
+def loop(items, pair):
+    c = 0
+    for x in items:
+        if isinstance(x, pair):
+            c += 1
+    return c
+assert loop([Sub()] * 100, (Base, str)) == 100
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+LIST_APPEND_BOUND_CFUNC_PLACE_ITEM_LOOP = """
+t.trace_configure(16)
+def loop(n):
+    out = [0] * (n + 10)
+    out.clear()
+    ap = out.append
+    for i in range(n):
+        ap(i)
+    return len(out)
+assert loop(100) == 100
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+
 @JIT
 class IsInstanceIntrinsicTests(unittest.TestCase):
     def test_isinstance_direct_and_aliased_loops_have_no_call(self):
@@ -681,6 +741,24 @@ class IsInstanceIntrinsicTests(unittest.TestCase):
                 self.assertIn("Type.primary_supers", text)
                 self.assertNotIn("call.Bound2", text)
                 self.assertNotIn("call.CValue2", text)
+
+    def test_isinstance_aliased_primitives_and_tuples_have_no_call(self):
+        for label, src in (("alias_primitives", ISINSTANCE_ALIAS_PRIMITIVES_LOOP),
+                           ("const_tuple", ISINSTANCE_CONST_TUPLE_LOOP),
+                           ("runtime_tuple2", ISINSTANCE_RUNTIME_TUPLE2_LOOP)):
+            with self.subTest(label=label):
+                lines = loop_lines(child(src))
+                text = "\n".join(ins for _, body in lines for ins in body)
+                self.assertEqual(calls_of(lines), [])
+                self.assertNotIn("call.Bound2", text)
+                self.assertNotIn("call.CValue2", text)
+
+    def test_list_append_bound_cfunc_uses_list_place_item(self):
+        lines = loop_lines(child(LIST_APPEND_BOUND_CFUNC_PLACE_ITEM_LOOP))
+        text = "\n".join(ins for _, body in lines for ins in body)
+        self.assertEqual(calls_of(lines), [])
+        self.assertIn("obj.ListPlaceItem", text)
+        self.assertNotIn("mem.Store64", text)
 
     def test_isinstance_edges_every_mode(self):
         same_in_every_mode(self, ISINSTANCE_EDGES)

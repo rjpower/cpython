@@ -1019,16 +1019,6 @@ check_loop_mean_trip(PyInterpreterState *interp, const _PyTraceManager *mgr,
     else {
         entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
         propagate_header_retirement(interp, entry, 0);
-        _Py_DLIST_FOR_EACH(sib, entry->exec->trace_entries, code_next) {
-            if (sib == entry || entry_header_word(sib) != header) {
-                continue;
-            }
-            if (sib->site.slot != NULL) {
-                sib->site.slot->entries = 0;
-            }
-            sib->window_entries = 0;
-            sib->window_backedges = 0;
-        }
     }
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
     return 0;
@@ -1426,6 +1416,10 @@ propagate_header_retirement(PyInterpreterState *interp, _PyTraceEntry *entry,
             sib->threshold = entry->threshold;
         }
         _PyTrace_Arm(sib, _PyTrace_ArmedCount(sib));
+        if (sib->site.slot == NULL) {
+            sib->window_entries = 0;
+            sib->window_backedges = 0;
+        }
     }
 }
 

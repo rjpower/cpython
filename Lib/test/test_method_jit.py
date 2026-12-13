@@ -4965,5 +4965,107 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")
 
+    def test_unified_isinstance_builtin_fast_primitives_and_list_append(self):
+        # Verify unified isinstance (including Call.BuiltinFast with inline
+        # int/float primitives, bool, None, constant tuples, and runtime
+        # 2-tuples) and unified list.append (both Call.BoundMethod2 and bound
+        # PyCFunction Call.BuiltinFast using obj.ListPlaceItem).
+        code = textwrap.dedent("""
+            import sys
+            import _testinternalcapi as capi
+            capi.set_jit_warmup(16)
+
+            def check_alias_primitives(fn):
+                assert fn(42, int) is True
+                assert fn(True, int) is True
+                assert fn(3.14, float) is True
+                assert fn(None, type(None)) is True
+                assert fn(42, float) is False
+                assert fn(3.14, int) is False
+                assert fn(42, (int, float)) is True
+                assert fn(3.14, (int, float)) is True
+                assert fn("x", (int, float)) is False
+
+            def check_alias_dyn(x, cls, fn):
+                return fn(x, cls)
+
+            def check_alias_pair(x, t0, t1, fn):
+                return fn(x, (t0, t1))
+
+            def append_method(xs, v):
+                xs.append(v)
+
+            def append_bound(ap, v):
+                ap(v)
+
+            class CustomList:
+                def __init__(self):
+                    self.items = []
+                def append(self, v):
+                    self.items.append(v)
+
+            for _ in range(40):
+                check_alias_primitives(isinstance)
+                assert check_alias_dyn(42, int, isinstance) is True
+                assert check_alias_dyn(True, int, isinstance) is True
+                assert check_alias_dyn(3.14, float, isinstance) is True
+                assert check_alias_dyn(None, type(None), isinstance) is True
+                assert check_alias_dyn(42, str, isinstance) is False
+                assert check_alias_pair(42, int, str, isinstance) is True
+                assert check_alias_pair(3.14, int, float, isinstance) is True
+                assert check_alias_pair(None, int, float, isinstance) is False
+
+            # Unified list.append: growth, refcounts, and non-list fallback
+            sentinel = object()
+            rc0 = sys.getrefcount(sentinel)
+            xs = []
+            ap = xs.append
+            for i in range(60):
+                append_method(xs, sentinel)
+                append_bound(ap, sentinel)
+            assert len(xs) == 120
+            assert sys.getrefcount(sentinel) == rc0 + 120
+            xs.clear()
+            assert sys.getrefcount(sentinel) == rc0
+
+            assert capi.jit_unit(check_alias_primitives.__code__)["published"]
+            assert capi.jit_unit(check_alias_dyn.__code__)["published"]
+            assert capi.jit_unit(check_alias_pair.__code__)["published"]
+            assert capi.jit_unit(append_method.__code__)["published"]
+            assert capi.jit_unit(append_bound.__code__)["published"]
+
+            c = CustomList()
+            append_method(c, 99)
+            append_bound(c.append, 100)
+            assert c.items == [99, 100]
+            print("OK")
+        """)
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=ir",
+            "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        err = res.err.decode()
+        # Verify both list.append shapes emit obj.ListPlaceItem
+        for fn_name in ("append_method", "append_bound"):
+            marker = f"[method-jit] {fn_name} "
+            idx = err.find(marker)
+            self.assertNotEqual(idx, -1, f"missing IR dump for {fn_name}")
+            next_idx = err.find("[method-jit] ", idx + len(marker))
+            section = err[idx:next_idx] if next_idx != -1 else err[idx:]
+            self.assertIn("obj.ListPlaceItem", section,
+                          f"expected obj.ListPlaceItem in {fn_name}:\n{section}")
+        # Verify Call.BuiltinFast isinstance handles inline int/float inline
+        marker = "[method-jit] check_alias_dyn "
+        idx = err.find(marker)
+        self.assertNotEqual(idx, -1)
+        next_idx = err.find("[method-jit] ", idx + len(marker))
+        section = err[idx:next_idx] if next_idx != -1 else err[idx:]
+        self.assertIn("val.BothInlineInt", section)
+        self.assertIn("val.BothInlineFloat", section)
+        self.assertIn("Type.primary_supers", section)
+
 if __name__ == "__main__":
     unittest.main()

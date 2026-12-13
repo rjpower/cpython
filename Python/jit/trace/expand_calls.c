@@ -879,7 +879,8 @@ trace_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
         if (op == _PyJIT_OP_val_TruthObject) {
             own = _PyJIT_OWN_UNCOUNTED;
         }
-        else if (op == _PyJIT_OP_mem_Load64 && nargs >= 1) {
+        else if ((op == _PyJIT_OP_mem_Load64 || op == _PyJIT_OP_obj_LoadField) &&
+                 nargs >= 1) {
             own = _PyJIT_OWN_BORROWED;
             keeper = args[0];
         }
@@ -896,8 +897,17 @@ trace_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
             }
         }
     }
-    return emit(c, op, rep, own, keeper, _PyJIT_NO_SNAP,
-                field, imm, args, nargs);
+    _PyJitRef r = emit(c, op, rep, own, keeper, _PyJIT_NO_SNAP,
+                       field, imm, args, nargs);
+    uint8_t spends = _PyJit_Ops[op].spends;
+    if (spends != 0) {
+        for (int i = 0; i < nargs && i < 8; i++) {
+            if (spends & (1u << i)) {
+                pending_remove(c, args[i]);
+            }
+        }
+    }
+    return r;
 }
 
 static _PyJitRef
@@ -1363,13 +1373,10 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
         case _PyJIT_INTRIN_ISINSTANCE: {
             _PyJitRef x_val = is_bound2 ? args[1] : args[2];
             _PyJitRef cls_val = is_bound2 ? args[2] : args[3];
-            if (_PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
-                                   _PyTRACE_FACT_EXACT, &PyType_Type,
-                                   cls_val, c->ir->nins) == 0) {
-                return 0;
-            }
-            const PyTypeObject *expected_cls = NULL;
-            int cls_is_const = 0;
+            const PyTypeObject *expected_types[4] = {NULL, NULL, NULL, NULL};
+            int ntypes = 0;
+            int cls_known = 0;
+            int use_tuple2 = 0;
             int64_t cword = 0;
             if (trace_resolve_const_word(c, cls_val, &cword)) {
                 PyValueBorrow cv = {(uintptr_t)cword};
@@ -1377,19 +1384,68 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                     return 0;
                 }
                 PyObject *co = PyValue_AsKnownObjectBorrow(cv);
-                if (!Py_IS_TYPE(co, &PyType_Type)) {
+                if (Py_IS_TYPE(co, &PyType_Type)) {
+                    const PyTypeObject *ctp = (const PyTypeObject *)co;
+                    if (ctp->tp_primary_depth < 1 ||
+                        ctp->tp_primary_depth > _Py_PRIMARY_SUPERS_DEPTH) {
+                        return 0;
+                    }
+                    if ((ctp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
+                        _Py_IsImmortal(co)) {
+                        expected_types[0] = ctp;
+                        ntypes = 1;
+                        cls_known = 1;
+                    }
+                }
+                else if (PyTuple_CheckExact(co)) {
+                    Py_ssize_t n = PyTuple_GET_SIZE(co);
+                    int all_const = (n >= 1 && n <= 4);
+                    for (Py_ssize_t i = 0; all_const && i < n; i++) {
+                        PyValueBorrow iv = PyTuple_GET_VALUE(co, i);
+                        if (!PyValue_IsObject(iv)) {
+                            all_const = 0;
+                            break;
+                        }
+                        PyObject *io = PyValue_AsKnownObjectBorrow(iv);
+                        if (!Py_IS_TYPE(io, &PyType_Type)) {
+                            all_const = 0;
+                            break;
+                        }
+                        const PyTypeObject *ctp = (const PyTypeObject *)io;
+                        if (!(ctp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ||
+                            !_Py_IsImmortal(io) ||
+                            ctp->tp_primary_depth < 1 ||
+                            ctp->tp_primary_depth > _Py_PRIMARY_SUPERS_DEPTH) {
+                            all_const = 0;
+                            break;
+                        }
+                        expected_types[i] = ctp;
+                    }
+                    if (all_const) {
+                        ntypes = (int)n;
+                        cls_known = 1;
+                    }
+                    else if (n == 2) {
+                        use_tuple2 = 1;
+                    }
+                    else {
+                        return 0;
+                    }
+                }
+                else {
                     return 0;
                 }
-                const PyTypeObject *ctp = (const PyTypeObject *)co;
-                if (ctp->tp_primary_depth < 1 ||
-                    ctp->tp_primary_depth > _Py_PRIMARY_SUPERS_DEPTH) {
-                    return 0;
+            }
+            else {
+                const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
+                uint32_t at = c->ir->nins;
+                if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT,
+                                       &PyTuple_Type, cls_val, at) == 1) {
+                    use_tuple2 = 1;
                 }
-                if ((ctp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
-                    _Py_IsImmortal(co)) {
-                    expected_cls = ctp;
-                    cls_is_const = (cls_val < c->ir->nins &&
-                                    c->ir->ins[cls_val].op == _PyJIT_OP_trace_Const);
+                else if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT,
+                                            &PyType_Type, cls_val, at) == 0) {
+                    return 0;
                 }
             }
             if (!is_bound2 &&
@@ -1397,9 +1453,15 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                 return -1;
             }
             int x_kind = trace_isinstance_x_kind(c, x_val);
-            if (_PyJitIntrinsic_EmitIsInstance(&sink, x_kind, x_val, cls_val,
-                                               expected_cls, cls_is_const,
-                                               &res) < 0) {
+            if (use_tuple2) {
+                if (_PyJitIntrinsic_EmitIsInstanceTuple2(
+                        &sink, x_kind, x_val, cls_val, &res) < 0) {
+                    return -1;
+                }
+            }
+            else if (_PyJitIntrinsic_EmitIsInstance(
+                         &sink, x_kind, x_val, cls_val,
+                         expected_types, ntypes, cls_known, &res) < 0) {
                 return -1;
             }
             break;

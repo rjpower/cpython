@@ -7,12 +7,9 @@
 #define Py_METHOD_EXPAND_INTERNAL_H
 
 #include "pycore_attr_recipe.h"
-#include "pycore_freelist_state.h"
-#include "pycore_gc.h"
 #include "pycore_interp_structs.h"
 #include "pycore_interpframe.h"
 #include "pycore_jit_config.h"
-#include "pycore_runtime.h"
 #include "jit_ir.h"
 
 #ifdef _PY_JIT_SUPPORTED

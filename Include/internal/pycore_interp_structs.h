@@ -769,6 +769,10 @@ struct types_state {
     struct _type_cache_l1_set *type_cache_l1;
     void *type_cache_l1_raw;
 
+    /* Per-interpreter direct-mapped super() descriptor lookup cache
+     * (512 x 32B = 16 KiB, heap-allocated alongside type_cache_l1). */
+    struct _super_lookup_entry *super_cache;
+
     /* 3x64-bit partitioned Bloom filter (~2% FP) over data-descriptor names on
      * PyType_Type (including object.__class__). Zero until initialized once
      * PyType_Type is ready; lets _Py_type_getattro_impl skip the redundant L1

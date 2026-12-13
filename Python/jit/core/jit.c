@@ -120,6 +120,24 @@ rewrite_heads(_PyCodeExec *exec, int from, int to)
  * delegation chain skip them as they skip any Resume.Poll that would do
  * nothing (_PyRop_StartSkips()), and the start goes on through the entries
  * (IR_JIT_SWITCH() in IR_RUN_FRAME(), or the unit's own switch). */
+void
+_PyJit_SyncEntry0(_PyCodeExec *exec)
+{
+    const void *entry0 = NULL;
+    if (exec->jit_entries != NULL &&
+        exec->observe == NULL &&
+        exec->code != NULL &&
+        (exec->code->co_flags & CO_OPTIMIZED) != 0 &&
+        exec->jit_unit != NULL &&
+        _PyJitUnit_CanRejoin(exec->jit_unit, 0) &&
+        exec->nwords > 0 &&
+        IR_HANDLER(exec->words[0]) == ROP_HANDLER_Start_Frame)
+    {
+        entry0 = exec->jit_entries[0];
+    }
+    exec->jit_entry0 = entry0;
+}
+
 static void
 publish(_PyCodeExec *exec, _PyJitUnit *unit)
 {
@@ -132,6 +150,7 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
     exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
     exec->jit_leaf_entry = unit->leaf_entry;
     exec->jit_leaf_pure = unit->leaf_pure;
+    _PyJit_SyncEntry0(exec);
     _PyMethodJit_SyncCallSites(exec);
 }
 
@@ -146,6 +165,7 @@ unpublish(_PyCodeExec *exec)
         rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
     }
     exec->jit_entries = NULL;
+    exec->jit_entry0 = NULL;
     exec->jit_fast_entry = NULL;
     exec->jit_fast_entry_tuple2 = NULL;
     exec->jit_leaf_entry = NULL;
@@ -715,6 +735,7 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
     assert(unit != NULL || exec->trace_entries == NULL);
     /* The words go with the exec: no head to give back */
     exec->jit_entries = NULL;
+    exec->jit_entry0 = NULL;
     exec->jit_fast_entry = NULL;
     exec->jit_fast_entry_tuple2 = NULL;
     exec->jit_leaf_entry = NULL;

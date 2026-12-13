@@ -614,6 +614,11 @@ typedef struct _PyCodeExec {
      * for; and those that words newly missing in compiled code asked for. */
     struct _PyJitUnit *jit_unit;
     const void *const *jit_entries;
+    /* Direct Start.Frame word-0 entry mirrored from jit_unit while published,
+     * unobstructed, CO_OPTIMIZED, rejoinable at word 0, and words[0] is
+     * Start.Frame; else NULL. Collapses the 4-hop rejoin_bits check in
+     * _PyEval_VectorValue to a single pointer load. */
+    const void *jit_entry0;
     /* Direct native call/ret entry points mirrored from jit_unit while
      * published, else NULL (Python/jit.c). */
     const void *jit_fast_entry;

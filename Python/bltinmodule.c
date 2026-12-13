@@ -3775,14 +3775,10 @@ zip_next_value(PyObject *self)
                 PyValue_XCLOSE(old1);
                 return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
             }
-            result = PyTuple_New(2);
+            result = _PyTuple_FromPairTakeValue(v0, v1);
             if (result == NULL) {
-                PyValue_CLOSE(v0);
-                PyValue_CLOSE(v1);
                 return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
             }
-            PyTuple_SET_VALUE(result, 0, v0);
-            PyTuple_SET_VALUE(result, 1, v1);
             return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
         }
     }

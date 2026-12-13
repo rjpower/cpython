@@ -377,7 +377,7 @@ chunk_page_allowed_for_cold(size_t page_idx, ColdChunkFilter filter)
    from memory.next_hot for hot, downward from cursor for cold),
    wrapping once; returns npages if there is none.  For cold allocations,
    `filter` isolates permanently-RW whole pages (e.g. trace slot tables) from
-   THP-promoted cold RX slabs. */
+   cold RX slabs and any active hot 2 MiB THP chunks. */
 static size_t
 find_run_with_filter(size_t count, _PyJitMemPool pool, size_t start_cursor,
                      ColdChunkFilter filter)

@@ -920,7 +920,13 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
             PyTupleObject *tup = (PyTupleObject *)op;
             Py_ssize_t tn = Py_SIZE(tup);
             for (Py_ssize_t j = 0; j < tn; j++) {
-                gc_visit_decref_val(op, &dring, tup->ob_item[j]);
+                PyValue tv = tup->ob_item[j];
+                if (PyValue_IsNull(tv)) {
+                    op->ob_gc_bits |= _PyGC_BITS_HAS_GC_REF;
+                }
+                else {
+                    gc_visit_decref_val(op, &dring, tv);
+                }
             }
         }
         else if (tp == &PyList_Type) {

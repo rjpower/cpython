@@ -2739,17 +2739,24 @@ mj_select_pinned_locals(MJEmitCtx *ec)
             uint32_t loop_ops = ps.loop_loads[s] + ps.loop_stores[s];
             int loop_hot_clean = (loop_ops >= 2u && ps.loop_clobbers == 0);
             if (is_ro) {
-                /* Post-call reloads are cold-only (_PyFRAME_F_DISTURBED test):
-                 * do not penalize read-only params by hot_clobbers so `self`
-                 * stays pinned in call-heavy OO methods. */
-                uint32_t min_raw = (p == 2) ? 4u : 2u;
-                uint32_t min_blks = (ps.loop_loads[s] >= 1u || ps.raw_clobbers >= 1u)
-                    ? 1u : 2u;
-                uint32_t clob_cost = (p == 2) ? 3u : 1u;
-                if (ps.raw_loads[s] < min_raw && ps.loop_loads[s] < 1u) {
+                /* Post-call reloads are cold-only (_PyFRAME_F_DISTURBED test),
+                 * but pinning a callee-saved register still reduces regalloc
+                 * pressure and adds a 7-byte flags check at every call site.
+                 * Reserve p==2 (RBX) for hot loops and require enough reads to
+                 * amortize spills and code size across call-heavy methods. */
+                if (p >= 2 && ps.loop_loads[s] < 4u) {
                     continue;
                 }
-                if (ps.hot_blocks[s] < min_blks || ps.hot_loads[s] <= clob_cost) {
+                uint32_t min_raw = (p == 0) ? 4u : 6u;
+                uint32_t min_loop = (p == 0) ? 2u : 3u;
+                uint32_t min_blks = (ps.loop_loads[s] >= min_loop) ? 1u : 2u;
+                uint32_t clob_cost = (p == 0 ? 3u : 5u) + (ps.raw_clobbers / 2u);
+                if (ps.raw_loads[s] < min_raw && ps.loop_loads[s] < min_loop) {
+                    continue;
+                }
+                if (ps.hot_blocks[s] < min_blks ||
+                    (ps.loop_loads[s] < min_loop && ps.hot_loads[s] < clob_cost))
+                {
                     continue;
                 }
             }
@@ -3169,6 +3176,15 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
         }
     }
 #undef MJ_REMAP_TPL_SLOT
+    if (m->epoch_tpl_slot_plus1 != 0) {
+        uint32_t es = (uint32_t)(m->epoch_tpl_slot_plus1 - 1u);
+        if (es < orig_max && remap[es] >= 0) {
+            m->epoch_tpl_slot_plus1 = (uint16_t)(remap[es] + 1);
+        }
+        else {
+            m->epoch_tpl_slot_plus1 = 0;
+        }
+    }
     m->max_tpl_slots = (uint32_t)next_slot;
 }
 
@@ -3724,6 +3740,7 @@ mj_sync_emit_desc(MJEmitCtx *ec, const _PyJitMethodWordEntry *word_entries)
         me->pinned_slot[i] = m->pinned_slot[i];
         me->pinned_reg[i] = m->pinned_reg[i];
     }
+    me->epoch_tpl_slot_plus1 = m->epoch_tpl_slot_plus1;
     me->has_fast_entry = m->has_fast_entry;
     me->has_fast_tuple2 = m->has_fast_tuple2;
     me->fast_saved_mask = m->fast_saved_mask;

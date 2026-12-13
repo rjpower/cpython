@@ -167,6 +167,9 @@ _Py_NewReferenceKnownGC_Uncounted(PyObject *op)
     }
 #else
     _Py_NewReferenceKnownGC(op, true);
+#ifdef _Py_NO_GC_HEAD
+    op->ob_gc_bits = _PyGC_BITS_UNCOUNTED;
+#endif
 #endif
 }
 

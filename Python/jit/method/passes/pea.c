@@ -1737,7 +1737,9 @@ mj_pea_find_clone_gate_host(const MJPeaCtx *ctx, uint32_t bid)
         }
     }
 
-    if (ctx->kind != MJ_PEA_KIND_TUPLE || ctx->dt->is_must_ext[bid]) {
+    if (ctx->kind != MJ_PEA_KIND_TUPLE || ctx->dt->is_must_ext[bid] ||
+        ctx->dt->is_cold_rejoin[bid])
+    {
         return -1;
     }
     int32_t cur = ctx->dt->idom[bid];
@@ -1750,7 +1752,9 @@ mj_pea_find_clone_gate_host(const MJPeaCtx *ctx, uint32_t bid)
             break;
         }
         if (!cb->is_cold && cb->has_body_gate && cb->py_word >= 0 &&
-            !mj_pea_is_cloned_blk(ctx, (uint32_t)cur)) {
+            !mj_pea_is_cloned_blk(ctx, (uint32_t)cur) &&
+            !mj_pea_block_may_reenter(cb))
+        {
             host = cur;
             break;
         }

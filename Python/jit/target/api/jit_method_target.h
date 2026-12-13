@@ -295,6 +295,7 @@ typedef struct _PyJitMethodEmit {
     int npinned_locals;
     uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
     uint8_t pinned_reg[MJ_MAX_PINNED_LOCALS];
+    uint16_t epoch_tpl_slot_plus1;
 
     uint8_t has_fast_entry;
     uint8_t has_fast_tuple2;

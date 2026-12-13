@@ -385,6 +385,22 @@ emit_fast_bail_ret(_PyJitCodegen *c, MJTrampolines *tramps, MJFastBailKind kind)
 }
 
 static void
+emit_seed_entry_epoch(_PyJitCodegen *c, const _PyJitMethodEmit *m)
+{
+    if (m->epoch_tpl_slot_plus1 == 0) {
+        return;
+    }
+    int32_t disp = (int32_t)(c->spill_base_off +
+                             8u * (uint32_t)(m->epoch_tpl_slot_plus1 - 1u));
+    assert(disp >= 0 && (uint32_t)(disp + 8) <= c->frame_size);
+    x64_load(&c->a, R10, MJ_PIN_TSTATE, NO_INDEX, 1,
+             _PyJit_Fields[_PyJIT_FIELD_Thread_interp].offset, 8, 0);
+    x64_load(&c->a, R10, R10, NO_INDEX, 1,
+             (int32_t)offsetof(PyInterpreterState, types.type_epoch), 8, 0);
+    x64_store(&c->a, R10, RSP, NO_INDEX, 1, disp, 8);
+}
+
+static void
 emit_prologue_body(_PyJitCodegen *c, const _PyJitMethodEmit *m)
 {
     /* RBP stays reserved to keep the caller's frame-pointer chain intact. */
@@ -408,6 +424,7 @@ emit_prologue_body(_PyJitCodegen *c, const _PyJitMethodEmit *m)
     x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
     x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
     _PyMethodTarget_ReloadPinnedLocals(c, m);
+    emit_seed_entry_epoch(c, m);
 }
 
 void
@@ -455,6 +472,7 @@ _PyMethodTarget_EmitW0FastEntries(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
     x64_mov_rr(&c->a, MJ_PIN_FRAME, RDI);
     _PyMethodTarget_ReloadPinnedLocals(c, m);
+    emit_seed_entry_epoch(c, m);
 }
 
 uint32_t
@@ -495,6 +513,7 @@ _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
         x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
         _PyMethodTarget_ReloadPinnedLocals(c, m);
+        emit_seed_entry_epoch(c, m);
         uint32_t after = c->a.len - after_endbr;
         while (after < X64_NOP5_SIZE) {
             x64_nop1(&c->a);
@@ -3316,6 +3335,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
             x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
             _PyMethodTarget_ReloadPinnedLocals(c, m);
+            emit_seed_entry_epoch(c, m);
             x64_jmp(&c->a, m->blocks[m->word_entries[w].entry_block].label);
             if (total > 0) {
                 x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);

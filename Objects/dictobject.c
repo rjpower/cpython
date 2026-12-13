@@ -1287,7 +1287,8 @@ compare_unicode_generic(PyDictObject *mp, PyDictKeysObject *dk,
             return 0;
         }
         PyObject *ko = _PyValue_AsKnownObjectBorrowPointer(key);
-        if (PyBytes_CheckExact(ko) || ko == Py_None || PyTuple_CheckExact(ko) ||
+        if ((PyBytes_CheckExact(ko) && !_Py_GetConfig()->bytes_warning) ||
+            ko == Py_None || PyTuple_CheckExact(ko) ||
             Py_TYPE(ko)->tp_richcompare == PyBaseObject_Type.tp_richcompare ||
             (PyType_FastSubclass(Py_TYPE(ko), Py_TPFLAGS_LONG_SUBCLASS) &&
              Py_TYPE(ko)->tp_richcompare == PyLong_Type.tp_richcompare))

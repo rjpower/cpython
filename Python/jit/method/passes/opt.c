@@ -1713,6 +1713,7 @@ mj_dom_record_guard_facts(MJDomBlockState *st, _PyJitRef cond)
         int sl = mj_dom_ref_is_live_slot(st, a);
         if (sl >= 0) {
             mj_dom_sync_slot_from_ref(&st->cur, sl, st->rf[a], st->runc[a], st->rtp[a]);
+            st->cur.slot_epoch_tentative &= ~(1ULL << sl);
             st->in_slot_active &= ~(1ULL << sl);
         }
     }
@@ -3660,24 +3661,19 @@ static int
 mj_dom_seed_entry_epochs(MJMethod *m, const MJDomTree *dt,
                          const uint8_t *fc_has_ext, uint16_t epoch_slot)
 {
+    /* All external method entries (entry0, fast_entry*, shared_prologue,
+     * inline hot prologues) seed epoch_slot once in their prologue. Here we
+     * only need to refresh epoch_slot at unsafe in-method cold rejoins where
+     * a cold path may have mutated types and jumped back into hot code. */
     for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
         uint32_t bi = dt->rpo_order[ri];
-        int needs_seed = dt->is_must_ext[bi] ||
-            (dt->is_cold_rejoin[bi] &&
-             (dt->cold_rejoin_safe == NULL || !dt->cold_rejoin_safe[bi]));
+        int needs_seed = dt->is_cold_rejoin[bi] &&
+            (dt->cold_rejoin_safe == NULL || !dt->cold_rejoin_safe[bi]);
         if (!needs_seed || (fc_has_ext != NULL && fc_has_ext[bi])) {
             continue;
         }
         MJBlock *b = &m->blocks[bi];
         if (b->is_cold) {
-            continue;
-        }
-        /* Skip Start.Frame when its sole successor is itself seeded. */
-        if (b->py_word == 0 && b->term == MJ_TERM_JUMP && b->succ[0] >= 0 &&
-            (uint32_t)b->succ[0] < dt->nb &&
-            dt->is_must_ext[b->succ[0]] &&
-            (fc_has_ext == NULL || !fc_has_ext[b->succ[0]]))
-        {
             continue;
         }
         if (mj_dom_prepend_save_epoch(m, b, epoch_slot) < 0) {

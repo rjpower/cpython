@@ -132,6 +132,7 @@ typedef struct {
     int32_t retire_fixed_k;
     int32_t clr_store_k;
     int32_t const_branch_succ;
+    int32_t clone_gate_host;
     /* Tuple element-transfer tracking: */
     int32_t move_store_k;
     uint16_t elem_reads[MJ_PEA_MAX_ELEMS];
@@ -1337,6 +1338,7 @@ mj_pea_add_blk(MJPeaCtx *ctx, uint32_t bid, uint32_t start_k,
     rb->clr_store_k = -1;
     rb->move_store_k = -1;
     rb->const_branch_succ = -1;
+    rb->clone_gate_host = -1;
     for (int i = 0; i < MJ_PEA_MAX_ELEMS; i++) {
         rb->elem_k[i] = -1;
         rb->elem_dup_k[i] = -1;
@@ -1642,7 +1644,163 @@ mj_pea_classify_guard_usage(const MJBlock *pb, const MJPeaBlk *rb, uint16_t g)
 }
 
 static int
-mj_pea_verify_region(const MJPeaCtx *ctx)
+mj_pea_block_may_reenter(const MJBlock *b)
+{
+    if (b->term == MJ_TERM_CASES) {
+        const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
+        if (b->u.cases.drain_after ||
+            (cinfo->effects & (_PyJIT_EFFECT_runs_python |
+                               _PyJIT_EFFECT_polls |
+                               _PyJIT_EFFECT_switches_frame)) != 0) {
+            return 1;
+        }
+    }
+    else if (b->term != MJ_TERM_JUMP && b->term != MJ_TERM_BRANCH) {
+        return 1;
+    }
+    const _PyJitIR *ir = b->ir;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        if ((info->effects & (_PyJIT_EFFECT_runs_python |
+                              _PyJIT_EFFECT_polls |
+                              _PyJIT_EFFECT_switches_frame)) != 0) {
+            return 1;
+        }
+        if (ins->op == _PyJIT_OP_own_Close &&
+            (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+mj_pea_is_cloned_blk(const MJPeaCtx *ctx, uint32_t bid)
+{
+    for (int j = 0; j < ctx->nblks; j++) {
+        if (ctx->blks[j].bid == bid) {
+            return ctx->blks[j].need_clone != 0;
+        }
+    }
+    return 0;
+}
+
+/* Choose a sound host block to receive a hoisted body gate for cloned block
+ * `bid`. Preserves the existing ctx->gate_host_bid path for inlined-callee
+ * return merges, and for MJ_PEA_KIND_TUPLE additionally allows hoisting to a
+ * dominating gated block in the same loop (e.g. an `if/else` branch feeding
+ * a shared `Unpack.Tuple` merge) when no intervening hot block can re-enter
+ * Python or respecialize bytecode. */
+static int32_t
+mj_pea_find_clone_gate_host(const MJPeaCtx *ctx, uint32_t bid)
+{
+    const MJMethod *m = ctx->m;
+    uint32_t nb = m->nblocks;
+    if (m->blocks[bid].py_word < 0) {
+        return -1;
+    }
+    if (ctx->gate_host_bid >= 0 &&
+        (ctx->dt->loop_hdr == NULL ||
+         ctx->dt->loop_hdr[bid] == ctx->dt->loop_hdr[ctx->gate_host_bid]))
+    {
+        int ok = 1;
+        for (uint32_t pi = ctx->dt->pred_off[bid];
+             pi < ctx->dt->pred_off[bid + 1]; pi++) {
+            uint32_t p = ctx->dt->pred_edges[pi];
+            if (p >= nb || m->blocks[p].is_cold) continue;
+            int found = 0;
+            for (int j = 0; j < ctx->nblks; j++) {
+                if (ctx->blks[j].bid == p) { found = 1; break; }
+            }
+            if (found) continue;
+            if (m->blocks[p].py_word < 0 &&
+                (mj_dom_dominates(ctx->dt, (uint32_t)ctx->gate_host_bid, p) ||
+                 mj_pea_find_internal_gate_host(m, p) == ctx->gate_host_bid)) {
+                continue;
+            }
+            ok = 0;
+            break;
+        }
+        if (ok) {
+            return ctx->gate_host_bid;
+        }
+    }
+
+    if (ctx->kind != MJ_PEA_KIND_TUPLE || ctx->dt->is_must_ext[bid]) {
+        return -1;
+    }
+    int32_t cur = ctx->dt->idom[bid];
+    int32_t blh = (ctx->dt->loop_hdr != NULL) ? ctx->dt->loop_hdr[bid] : -1;
+    int32_t host = -1;
+    while (cur >= 0 && (uint32_t)cur < nb) {
+        const MJBlock *cb = &m->blocks[cur];
+        int32_t clh = (ctx->dt->loop_hdr != NULL) ? ctx->dt->loop_hdr[cur] : -1;
+        if (clh != blh) {
+            break;
+        }
+        if (!cb->is_cold && cb->has_body_gate && cb->py_word >= 0 &&
+            !mj_pea_is_cloned_blk(ctx, (uint32_t)cur)) {
+            host = cur;
+            break;
+        }
+        int32_t next = ctx->dt->idom[cur];
+        if (next == cur) {
+            break;
+        }
+        cur = next;
+    }
+    if (host < 0) {
+        return -1;
+    }
+
+    /* Backward BFS from all hot predecessors of `bid` up to `host`: verify
+     * every intervening hot block is dominated by `host`, in the same loop,
+     * has no cold rejoin, and cannot run Python / respecialize. */
+    uint32_t q[64];
+    int qh = 0, qt = 0;
+    for (uint32_t pi = ctx->dt->pred_off[bid];
+         pi < ctx->dt->pred_off[bid + 1]; pi++) {
+        uint32_t p = ctx->dt->pred_edges[pi];
+        if (p >= nb || m->blocks[p].is_cold || p == (uint32_t)host) continue;
+        int seen = 0;
+        for (int j = 0; j < qt; j++) {
+            if (q[j] == p) { seen = 1; break; }
+        }
+        if (!seen) {
+            if (qt >= 64) return -1;
+            q[qt++] = p;
+        }
+    }
+    while (qh < qt) {
+        uint32_t u = q[qh++];
+        const MJBlock *ub = &m->blocks[u];
+        if (ub->is_cold ||
+            !mj_dom_dominates(ctx->dt, (uint32_t)host, u) ||
+            (ctx->dt->loop_hdr != NULL && ctx->dt->loop_hdr[u] != blh) ||
+            ctx->dt->is_cold_rejoin[u] ||
+            mj_pea_block_may_reenter(ub)) {
+            return -1;
+        }
+        for (uint32_t pi = ctx->dt->pred_off[u];
+             pi < ctx->dt->pred_off[u + 1]; pi++) {
+            uint32_t p = ctx->dt->pred_edges[pi];
+            if (p >= nb || m->blocks[p].is_cold || p == (uint32_t)host) continue;
+            int seen = 0;
+            for (int j = 0; j < qt; j++) {
+                if (q[j] == p) { seen = 1; break; }
+            }
+            if (!seen) {
+                if (qt >= 64) return -1;
+                q[qt++] = p;
+            }
+        }
+    }
+    return host;
+}
+
+static int
+mj_pea_verify_region(MJPeaCtx *ctx)
 {
     const MJMethod *m = ctx->m;
     uint32_t nb = m->nblocks;
@@ -1662,36 +1820,19 @@ mj_pea_verify_region(const MJPeaCtx *ctx)
             }
         }
     }
+    int used_idom_host = 0;
     for (int i = 1; i < ctx->nblks; i++) {
         uint32_t bid = ctx->blks[i].bid;
         if (ctx->blks[i].need_clone) {
             if (!m->blocks[bid].has_body_gate) continue;
-            if (m->blocks[bid].py_word < 0 || ctx->gate_host_bid < 0) {
+            int32_t host = mj_pea_find_clone_gate_host(ctx, bid);
+            if (host < 0) {
                 return 0;
             }
-            if (ctx->dt->loop_hdr != NULL &&
-                ctx->dt->loop_hdr[bid] != ctx->dt->loop_hdr[ctx->gate_host_bid]) {
-                return 0;
+            if (host != ctx->gate_host_bid) {
+                used_idom_host = 1;
             }
-            for (uint32_t pi = ctx->dt->pred_off[bid];
-                 pi < ctx->dt->pred_off[bid + 1]; pi++) {
-                uint32_t p = ctx->dt->pred_edges[pi];
-                if (p >= nb || m->blocks[p].is_cold) continue;
-                int found = 0;
-                for (int j = 0; j < ctx->nblks; j++) {
-                    if (ctx->blks[j].bid == p) { found = 1; break; }
-                }
-                if (found) continue;
-                /* Sibling internal return arms of the same inlined callee
-                 * (py_word < 0) are safe iff all entry paths pass through the
-                 * same gate_host_bid (which receives the hoisted body gate). */
-                if (m->blocks[p].py_word < 0 &&
-                    (mj_dom_dominates(ctx->dt, (uint32_t)ctx->gate_host_bid, p) ||
-                     mj_pea_find_internal_gate_host(m, p) == ctx->gate_host_bid)) {
-                    continue;
-                }
-                return 0;
-            }
+            ctx->blks[i].clone_gate_host = host;
             continue;
         }
         if (ctx->dt->is_cold_rejoin[bid] &&
@@ -1707,6 +1848,32 @@ mj_pea_verify_region(const MJPeaCtx *ctx)
                 if (ctx->blks[j].bid == p) { found = 1; break; }
             }
             if (!found) return 0;
+        }
+    }
+    /* If any cloned gated block used an idom host above ctx->gate_host_bid
+     * (e.g. a merge block with an external hot predecessor), ensure every
+     * downstream cloned gated block whose original copy is reachable from
+     * outside ctx->gate_host_bid ALSO hoists to a dominating idom host rather
+     * than ctx->gate_host_bid (which does not dominate the external arm). */
+    if (used_idom_host) {
+        for (int i = 1; i < ctx->nblks; i++) {
+            uint32_t bid = ctx->blks[i].bid;
+            if (!ctx->blks[i].need_clone || !m->blocks[bid].has_body_gate) {
+                continue;
+            }
+            int32_t cur_host = ctx->blks[i].clone_gate_host;
+            if (cur_host >= 0 &&
+                !mj_dom_dominates(ctx->dt, (uint32_t)cur_host, bid))
+            {
+                /* Force idom-based host lookup by temporarily checking idom. */
+                MJPeaCtx tmp = *ctx;
+                tmp.gate_host_bid = -1;
+                int32_t idom_host = mj_pea_find_clone_gate_host(&tmp, bid);
+                if (idom_host < 0) {
+                    return 0;
+                }
+                ctx->blks[i].clone_gate_host = idom_host;
+            }
         }
     }
     for (int ei = 0; ei < ctx->nexits; ei++) {
@@ -1808,11 +1975,13 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
         if (cb < 0) return -1;
         if (m->blocks[orig_bids[i]].has_body_gate) {
             MJBlock *ob = &m->blocks[orig_bids[i]];
-            assert(ob->py_word >= 0 && ctx->gate_host_bid >= 0);
-            _PyMethodJit_HoistBodyGate(m, orig_bids[i], ctx->gate_host_bid);
+            int32_t host = ctx->blks[i].clone_gate_host >= 0
+                ? ctx->blks[i].clone_gate_host : ctx->gate_host_bid;
+            assert(ob->py_word >= 0 && host >= 0);
+            _PyMethodJit_HoistBodyGate(m, orig_bids[i], host);
             /* Disallow external entry into the uncloned original block so
              * returning from a cold call/interpreter can never bypass the
-             * hoisted gate on gate_host_bid. */
+             * hoisted gate on host. */
             ob->no_ext_entry = 1;
         }
         clone_bids[i] = cb;
@@ -5029,9 +5198,14 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
                     (size_t)(n - 1) * sizeof(struct _Py_freelist);
     size_t alloc_bytes = (sizeof(PyTupleObject) - sizeof(PyValue)) +
                          (size_t)n * sizeof(PyValue);
+#ifdef _Py_NO_GC_HEAD
+    int is_gc_pop = 0;
+#else
+    int is_gc_pop = 1;
+#endif
     if (_PyMethodSpecial_EmitFreelistOrMiHeapPop(
             m, py_w, MJ_FRAME_LIVE, &be, fl_off,
-            (int)_Py_MIMALLOC_HEAP_GC, alloc_bytes, 1,
+            (int)_Py_MIMALLOC_HEAP_GC, alloc_bytes, is_gc_pop,
             ok_pslot, init_bid, slow_bid) < 0) {
         return -1;
     }
@@ -5040,6 +5214,11 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
     _PyMethodJit_BeInit(&ibe, m, init_bid, py_w, MJ_FRAME_LIVE, NULL);
     _PyJitRef tup = _PyMethodJit_BeLoadTpl(&ibe, (uint16_t)ok_pslot, _PyJIT_REP_PTR);
     int64_t rc_full = mj_pack_refcnt_full(1, _Py_OBJ_HAVE_GC);
+#ifdef _Py_NO_GC_HEAD
+    static_assert(offsetof(PyObject, ob_gc_bits) == 5,
+                  "post-PEA tuple alloc expects ob_gc_bits at byte 5");
+    rc_full |= ((int64_t)_PyGC_BITS_UNCOUNTED << 40);
+#endif
     _PyMethodJit_BeStoreAtOff(
         &ibe, tup, (int64_t)offsetof(PyObject, ob_refcnt_full),
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, rc_full));
@@ -5142,6 +5321,57 @@ mj_pea_load_word_ob_flags(MJBlockEmit *be, _PyJitRef word_val)
 }
 
 static int
+mj_emit_tuple_track_and_count_to(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
+                                 uint16_t tv_slot, int32_t cont_bid, _PyJitRef tv)
+{
+#ifdef _Py_NO_GC_HEAD
+    static_assert(sizeof(((struct gc_generation *)0)->count) == 4 &&
+                  sizeof(((struct gc_generation *)0)->threshold) == 4,
+                  "inline tuple track expects 32-bit gen0 count/threshold");
+    int32_t cold_track_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (cold_track_bid < 0) {
+        return -1;
+    }
+    MJBlockEmit ctbe;
+    _PyMethodJit_BeInit(&ctbe, m, cold_track_bid, py_w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef ctv = _PyMethodJit_BeLoadTpl(&ctbe, tv_slot, _PyJIT_REP_PTR);
+    (void)_PyMethodJit_BeEmitOp(
+        &ctbe, _PyJIT_OP_obj_TupleTrack, _PyJIT_REP_NONE, 0, 0, &ctv, 1);
+    MJBlock *ctb = be_block(&ctbe);
+    ctb->term = MJ_TERM_JUMP;
+    ctb->succ[0] = cont_bid;
+    ctb->succ[1] = -1;
+
+    _PyJitRef tstate = _PyMethodJit_BeThread(be);
+    _PyJitRef interp = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_interp, _PyJIT_REP_PTR, -1);
+    int64_t cnt_off = (int64_t)offsetof(
+        PyInterpreterState, gc.generations[0].count);
+    int64_t thr_off = (int64_t)offsetof(
+        PyInterpreterState, gc.generations[0].threshold);
+    _PyJitRef thr = _PyMethodJit_BeLoadU32At(be, interp, thr_off);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, thr,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                          (int64_t)0x80000000u),
+                     cold_track_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef cnt = _PyMethodJit_BeLoadU32At(be, interp, cnt_off);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, cnt, thr,
+                     cold_track_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef cnt1 = be_arith_i64(
+        be, _PyJIT_OP_arith_Add, cnt,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+    _PyMethodJit_BeStoreU32At(be, interp, cnt_off, cnt1);
+#else
+    (void)m; (void)py_w;
+#endif
+    return _PyMethodSpecial_EmitGcTrackFreshTo(be, tv, tv_slot, cont_bid);
+}
+
+static int
 mj_emit_tuple_track_checks(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
                            uint16_t tv_slot, int32_t cont_bid, _PyJitRef tv,
                            const uint8_t *dyn_idx, const _PyJitRef *dyn_ref,
@@ -5149,7 +5379,7 @@ mj_emit_tuple_track_checks(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
 {
     if (const_must_track) {
         _PyMethodJit_BeStoreTpl(be, tv_slot, tv);
-        return _PyMethodSpecial_EmitGcTrackFreshTo(be, tv, tv_slot, cont_bid);
+        return mj_emit_tuple_track_and_count_to(m, be, py_w, tv_slot, cont_bid, tv);
     }
     if (ndyn == 0) {
         if (!const_has_counted) {
@@ -5173,7 +5403,7 @@ mj_emit_tuple_track_checks(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
     MJBlockEmit tbe;
     _PyMethodJit_BeInit(&tbe, m, track_bid, py_w, MJ_FRAME_LIVE, NULL);
     _PyJitRef stv_t = _PyMethodJit_BeLoadTpl(&tbe, tv_slot, _PyJIT_REP_PTR);
-    if (_PyMethodSpecial_EmitGcTrackFreshTo(&tbe, stv_t, tv_slot, cont_bid) < 0) {
+    if (mj_emit_tuple_track_and_count_to(m, &tbe, py_w, tv_slot, cont_bid, stv_t) < 0) {
         return -1;
     }
 

@@ -1907,6 +1907,161 @@ class DictTest(unittest.TestCase):
         self.assertEqual(len(d), len(items), d)
         self.assertEqual(d, dict(items))
 
+    def test_general_dict_borrowed_key_equality_and_collisions(self):
+        # Exercise borrowed-key lookup fast paths for int, str, bytes, None,
+        # identity-eq objects, and 2/3/4-tuples under collisions & tombstones,
+        # while preserving exact Python equality semantics for floats, bools,
+        # subclasses, and custom __eq__.
+        d = {}
+        o1, o2 = object(), object()
+        # Populate mixed-type general dict with probe collisions and tombstones.
+        for i in range(200):
+            d[i] = f"int-{i}"
+            d[(i, i + 1)] = f"pair-{i}"
+            d[(f"k{i}", f"v{i}")] = f"spair-{i}"
+            d[(b"b" + bytes([i & 255]), i)] = f"bpair-{i}"
+            d[b"key_" + str(i).encode()] = f"bytes-{i}"
+            d[f"str_{i}"] = f"str-{i}"
+        d[None] = "none"
+        d[o1] = "o1"
+        d[(o1, o2, None)] = "triple"
+        # Create tombstones to force multi-probe walks.
+        for i in range(0, 200, 3):
+            del d[i]
+            del d[(i, i + 1)]
+            del d[b"key_" + str(i).encode()]
+            del d[f"str_{i}"]
+
+        for i in range(200):
+            nonintern_str = "str_" + str(i)
+            nonintern_bytes = b"key_" + str(i).encode()
+            if i % 3 == 0:
+                self.assertNotIn(i, d)
+                self.assertNotIn((i, i + 1), d)
+                self.assertNotIn(nonintern_bytes, d)
+                self.assertNotIn(nonintern_str, d)
+            else:
+                self.assertEqual(d[i], f"int-{i}")
+                self.assertEqual(d[(i, i + 1)], f"pair-{i}")
+                self.assertEqual(d[nonintern_bytes], f"bytes-{i}")
+                self.assertEqual(d[nonintern_str], f"str-{i}")
+            self.assertEqual(d[(f"k{i}", f"v{i}")], f"spair-{i}")
+            self.assertEqual(d[(b"b" + bytes([i & 255]), i)], f"bpair-{i}")
+        self.assertEqual(d[None], "none")
+        self.assertEqual(d[o1], "o1")
+        self.assertNotIn(o2, d)
+        self.assertEqual(d[(o1, o2, None)], "triple")
+
+        # Numeric cross-type equality: 1 == 1.0 == True, (1, 2) == (1.0, True)
+        dm = {(1, 2): "a", 1: "one", 0: "zero"}
+        self.assertEqual(dm[(1.0, 2.0)], "a")
+        self.assertEqual(dm[(True, 2)], "a")
+        self.assertEqual(dm[(True, 2.0)], "a")
+        self.assertEqual(dm[1.0], "one")
+        self.assertEqual(dm[True], "one")
+        self.assertEqual(dm[False], "zero")
+        self.assertEqual(dm[0.0], "zero")
+        dm2 = {(1.0, True): "b", 1.0: "fone"}
+        self.assertEqual(dm2[(1, 1)], "b")
+        self.assertEqual(dm2[1], "fone")
+
+        # Subclasses with custom __eq__ must still invoke __eq__.
+        eq_calls = []
+
+        class CustomInt(int):
+            def __eq__(self, other):
+                eq_calls.append(("int", other))
+                return int.__eq__(self, other)
+            __hash__ = int.__hash__
+
+        class CustomStr(str):
+            def __eq__(self, other):
+                eq_calls.append(("str", other))
+                return str.__eq__(self, other)
+            __hash__ = str.__hash__
+
+        class CustomBytes(bytes):
+            def __eq__(self, other):
+                eq_calls.append(("bytes", other))
+                return bytes.__eq__(self, other)
+            __hash__ = bytes.__hash__
+
+        class CustomTuple(tuple):
+            def __eq__(self, other):
+                eq_calls.append(("tuple", other))
+                return tuple.__eq__(self, other)
+            __hash__ = tuple.__hash__
+
+        dc = {1: "i", "abc": "s", b"xyz": "b", (1, 2): "t"}
+        self.assertEqual(dc[CustomInt(1)], "i")
+        self.assertEqual(dc[CustomStr("abc")], "s")
+        self.assertEqual(dc[CustomBytes(b"xyz")], "b")
+        self.assertEqual(dc[CustomTuple((1, 2))], "t")
+        self.assertEqual({k for k, _ in eq_calls}, {"int", "str", "bytes", "tuple"})
+
+        # Equal-to-anything custom key colliding with identity-eq object or None.
+        class Wild:
+            def __init__(self, h):
+                self._h = h
+            def __hash__(self):
+                return self._h
+            def __eq__(self, other):
+                return True
+
+        o = object()
+        dw = {o: "obj", None: "none", "hi": "str", b"by": "bytes", (1, 2): "tup"}
+        self.assertEqual(dw[Wild(hash(o))], "obj")
+        self.assertEqual(dw[Wild(hash(None))], "none")
+        self.assertEqual(dw[Wild(hash("hi"))], "str")
+        self.assertEqual(dw[Wild(hash(b"by"))], "bytes")
+        self.assertEqual(dw[Wild(hash((1, 2)))], "tup")
+
+        # Tuple short-circuit equality: first unequal element must NOT call
+        # __eq__ on later elements.
+        class Boom:
+            def __hash__(self):
+                return 7
+            def __eq__(self, other):
+                raise AssertionError("should not be called")
+
+        boom = Boom()
+        dt = {(1, boom): "v"}
+        self.assertNotIn((2, boom), dt)
+
+        # NaN keys: identity matches, distinct NaN does not.
+        nan1 = float("nan")
+        nan2 = float("nan")
+        dn = {nan1: "n1", (nan1, 1): "tn1"}
+        self.assertEqual(dn[nan1], "n1")
+        self.assertNotIn(nan2, dn)
+        self.assertEqual(dn[(nan1, 1)], "tn1")
+        self.assertNotIn((nan2, 1), dn)
+
+        # Custom __eq__ mutating dict mid-lookup restarts safely.
+        class MutateOnEq:
+            def __init__(self, target):
+                self.target = target
+                self.done = False
+            def __hash__(self):
+                return hash((1, 2))
+            def __eq__(self, other):
+                if not self.done:
+                    self.done = True
+                    for j in range(100):
+                        self.target[j + 1000] = j
+                return other == (1, 2)
+
+        dmut = {(1, 2): "ok"}
+        self.assertEqual(dmut[MutateOnEq(dmut)], "ok")
+
+        # Non-str lookup colliding in unicode-only dict.
+        du = {"a": 1, "b": 2}
+        self.assertNotIn(1, du)
+        self.assertNotIn(b"a", du)
+        self.assertNotIn(None, du)
+        self.assertNotIn((1, 2), du)
+        self.assertEqual(du[Wild(hash("a"))], 1)
+
     def test_clear_reentrant_embedded(self):
         # gh-130555: dict.clear() must be safe when values are embedded
         # in an object and a destructor mutates the dict.

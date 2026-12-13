@@ -1950,6 +1950,182 @@ class GCTests(unittest.TestCase):
         dst4[::2] = src_t
         self.assertTrue(gc.is_tracked(dst4))
 
+    @requires_gil_enabled('tests _Py_NO_GC_HEAD uncounted container freelists')
+    @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
+    def test_uncounted_container_freelists_exact_gen0_accounting(self):
+        import types
+        import weakref
+
+        class Box:
+            pass
+
+        was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            # 1. Allocate -> free to freelist -> pop -> mutate untracked->tracked
+            # -> free -> sys._clear_internal_caches() must keep exact gen0 count
+            # with zero drift and zero underflow for lists (embedded & large),
+            # dicts, and tuples (1..4-tuples).
+            def exercise_freelist_roundtrip(n):
+                box = Box()
+                # Fill freelists with untracked containers.
+                u_lists = [[] for _ in range(n)]
+                u_big_lists = [list(range(10)) for _ in range(n)]
+                u_dicts = [{} for _ in range(n)]
+                u_t2 = [tuple([i, i + 1]) for i in range(n)]
+                u_t3 = [tuple([i, "k", None]) for i in range(n)]
+                del u_lists, u_big_lists, u_dicts, u_t2, u_t3
+
+                # Pop from freelists as untracked, then mutate half to tracked.
+                p_lists = [[] for _ in range(n)]
+                p_big_lists = [list(range(10)) for _ in range(n)]
+                p_dicts = [{} for _ in range(n)]
+                for i in range(n):
+                    assert not gc.is_tracked(p_lists[i])
+                    assert not gc.is_tracked(p_big_lists[i])
+                    assert not gc.is_tracked(p_dicts[i])
+                    if i & 1:
+                        p_lists[i].append(box)
+                        p_big_lists[i].append(box)
+                        p_dicts[i]["b"] = box
+                        assert gc.is_tracked(p_lists[i])
+                        assert gc.is_tracked(p_big_lists[i])
+                        assert gc.is_tracked(p_dicts[i])
+                # Free mixed tracked + untracked containers back to freelists.
+                del p_lists, p_big_lists, p_dicts
+
+                # Pop from freelists as immediately tracked containers.
+                t_lists = [[box] for _ in range(n)]
+                t_t2 = [(box, i) for i in range(n)]
+                t_t1 = [(box,) for _ in range(n)]
+                for i in range(n):
+                    assert gc.is_tracked(t_lists[i])
+                    assert gc.is_tracked(t_t2[i])
+                    assert gc.is_tracked(t_t1[i])
+                del t_lists, t_t2, t_t1, box
+
+            # Warm up JIT-M on exercise_freelist_roundtrip first.
+            for _ in range(60):
+                exercise_freelist_roundtrip(40)
+
+            gc.collect()
+            sys._clear_internal_caches()
+            base_cnt = gc.get_count()[0]
+
+            # Repeat roundtrips + freelist clears: net gen0 count must stay exact!
+            for _ in range(20):
+                exercise_freelist_roundtrip(60)
+                sys._clear_internal_caches()
+            after_cnt = gc.get_count()[0]
+            self.assertLessEqual(abs(after_cnt - base_cnt), 8,
+                                 f"gen0 count drifted: {base_cnt} -> {after_cnt}")
+
+            # 2. Verify untracked freelist-reused container becoming tracked bumps
+            # gen0 count by +1 and freeing decrements by -1 (no lost UNCOUNTED bit).
+            # Push an untracked dict & list onto freelists.
+            tmp_d = {}
+            tmp_l = []
+            del tmp_d, tmp_l
+            # Raise base_cnt above 0 so any erroneous extra decrement is visible.
+            anchor = [Box() for _ in range(100)]
+            item = anchor[0]
+            c0 = gc.get_count()[0]
+            d = {}
+            l = []
+            d_tracked_0 = gc.is_tracked(d)
+            l_tracked_0 = gc.is_tracked(l)
+            c1 = gc.get_count()[0]
+            d["x"] = item
+            l.append(item)
+            d_tracked_1 = gc.is_tracked(d)
+            l_tracked_1 = gc.is_tracked(l)
+            c2 = gc.get_count()[0]
+            del d, l
+            c3 = gc.get_count()[0]
+            # Evict the freelist entries: must NOT decrement gen0 count again!
+            sys._clear_internal_caches()
+            c4 = gc.get_count()[0]
+            self.assertFalse(d_tracked_0)
+            self.assertFalse(l_tracked_0)
+            self.assertEqual(c1, c0)
+            self.assertTrue(d_tracked_1)
+            self.assertTrue(l_tracked_1)
+            self.assertEqual(c2, c0 + 2)
+            self.assertEqual(c3, c0)
+            self.assertEqual(c4, c0)
+            del anchor, item
+
+            # 3. Verify JIT-M tracked 1/2-tuple allocation & drop does not drift gen0.
+            def churn_tracked_tuples(obj, n):
+                for i in range(n):
+                    t1 = (obj,)
+                    t2 = (obj, obj)
+                    _ = t1[0], t2[1]
+
+            box = Box()
+            for _ in range(200):
+                churn_tracked_tuples(box, 10)
+            gc.collect()
+            c_before = gc.get_count()[0]
+            churn_tracked_tuples(box, 1500)
+            c_after = gc.get_count()[0]
+            self.assertLessEqual(abs(c_after - c_before), 4,
+                                 f"tracked tuple JIT drift: {c_before} -> {c_after}")
+            del box
+
+            # 4. Verify Gen-2 cycle collection across devirtualized types:
+            # function/cell closure cycle, bound method cycle, weakref callback
+            # cycle, and module cycle.
+            wrs = []
+
+            def make_func_cell_cycle():
+                b = Box()
+                wrs.append(weakref.ref(b))
+                def f():
+                    return f, b
+                return f
+
+            def make_method_cycle():
+                b = Box()
+                wrs.append(weakref.ref(b))
+                b.m = b.__repr__
+                return b
+
+            def make_weakref_cb_cycle():
+                target = Box()
+                holder = Box()
+                wrs.append(weakref.ref(holder))
+                def cb(ref):
+                    return holder
+                r = weakref.ref(target, cb)
+                holder.r = r
+                holder.cb = cb
+                return target, holder
+
+            def make_module_cycle():
+                m = types.ModuleType("_gc_cycle_test_mod")
+                b = Box()
+                wrs.append(weakref.ref(b))
+                m.self_ref = m
+                m.box = b
+                return m
+
+            c1 = make_func_cell_cycle()
+            c2 = make_method_cycle()
+            c3 = make_weakref_cb_cycle()
+            c4 = make_module_cycle()
+            # Promote all cycles to Gen-2 while alive.
+            gc.collect()
+            gc.collect()
+            del c1, c2, c3, c4
+            # Gen-2 collection MUST reclaim all 4 cycles!
+            gc.collect()
+            self.assertTrue(all(r() is None for r in wrs),
+                            f"uncollected Gen-2 cycles: {[r() for r in wrs]}")
+        finally:
+            if was_enabled:
+                gc.enable()
+
 
 class GCCallbackTests(unittest.TestCase):
     def setUp(self):

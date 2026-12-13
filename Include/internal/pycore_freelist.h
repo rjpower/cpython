@@ -9,7 +9,9 @@ extern "C" {
 #endif
 
 #include "pycore_freelist_state.h"      // struct _Py_freelists
+#include "pycore_gc.h"                  // _PyGC_BITS_UNCOUNTED
 #include "pycore_interp_structs.h"      // PyInterpreterState
+#include "pycore_object.h"              // _Py_NewReferenceKnownGC
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_STORE_PTR_RELAXED()
 #include "pycore_pystate.h"             // _PyThreadState_GET
 #include "pycore_stats.h"               // OBJECT_STAT_INC
@@ -46,6 +48,17 @@ _Py_freelists_GET(void)
 // freelist is empty.
 #define _Py_FREELIST_POP_MEM(NAME) \
     _PyFreeList_PopMem(&_Py_freelists_GET()->NAME)
+
+// Pushes `op` to an uncounted container GC freelist, calling `freefunc` if full
+#define _Py_FREELIST_FREE_UNCOUNTED_GC(NAME, op, freefunc) \
+    _PyFreeList_FreeUncountedGC(&_Py_freelists_GET()->NAME, _PyObject_CAST(op), \
+                                Py_ ## NAME ## _MAXFREELIST, freefunc)
+// Pushes `op` to an uncounted container GC freelist, returns 1 if pushed, 0 if full
+#define _Py_FREELIST_PUSH_UNCOUNTED_GC(NAME, op, limit) \
+    _PyFreeList_PushUncountedGC(&_Py_freelists_GET()->NAME, _PyObject_CAST(op), limit)
+// Pops a PyObject from an uncounted container GC freelist with _PyGC_BITS_UNCOUNTED set
+#define _Py_FREELIST_POP_UNCOUNTED_GC(TYPE, NAME) \
+    _Py_CAST(TYPE *, _PyFreeList_PopUncountedGC(_Py_FREELIST_POP_MEM(NAME)))
 
 #define _Py_FREELIST_SIZE(NAME) (int)((_Py_freelists_GET()->NAME).size)
 
@@ -102,6 +115,68 @@ _PyFreeList_PopMem(struct _Py_freelist *fl)
         OBJECT_STAT_INC(from_freelist);
     }
     return op;
+}
+
+static inline int
+_PyFreeList_PushUncountedGC(struct _Py_freelist *fl, PyObject *op, Py_ssize_t maxsize)
+{
+    if (fl->size < maxsize && fl->size >= 0) {
+#ifdef _Py_NO_GC_HEAD
+        _PyGC_UncountForFreeList(op);
+#endif
+        FT_ATOMIC_STORE_PTR_RELAXED(*(void **)op, fl->freelist);
+        fl->freelist = op;
+        fl->size++;
+        OBJECT_STAT_INC(to_freelist);
+        return 1;
+    }
+    return 0;
+}
+
+static inline void
+_PyFreeList_FreeUncountedGC(struct _Py_freelist *fl, PyObject *op,
+                            Py_ssize_t maxsize, freefunc dofree)
+{
+    if (!_PyFreeList_PushUncountedGC(fl, op, maxsize)) {
+        dofree(op);
+    }
+}
+
+/* Re-initialize a popped container-freelist GC object as uncounted in a single
+ * 64-bit ob_refcnt_full store (zero extra instructions). */
+static inline void
+_Py_NewReferenceKnownGC_Uncounted(PyObject *op)
+{
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4 && !defined(Py_TRACE_REFS) && defined(_Py_NO_GC_HEAD)
+    _PyHonesty_CHECK(_PyHonesty_ALLOC, "the object allocator");
+#ifdef Py_REF_DEBUG
+    _Py_IncRefTotal(_PyThreadState_GET());
+#endif
+    assert(Py_TYPE(op) != NULL);
+    assert((Py_TYPE(op)->tp_flags & Py_TPFLAGS_HAVE_GC) != 0);
+    static_assert(offsetof(PyObject, ob_gc_bits) == 5,
+                  "uncounted refcnt_full expects ob_gc_bits at byte 5");
+    op->ob_refcnt_full = ((int64_t)1
+                          | ((int64_t)_PyGC_BITS_UNCOUNTED << 40)
+                          | ((int64_t)_Py_OBJ_HAVE_GC << 48));
+    assert(op->ob_refcnt == 1);
+    assert(op->ob_gc_bits == _PyGC_BITS_UNCOUNTED);
+    assert(op->ob_flags == _Py_OBJ_HAVE_GC);
+    if (Py_UNLIKELY(_PyRuntime.ref_tracer.tracer_func != NULL)) {
+        _Py_NewReference_ReftracerSlow(op);
+    }
+#else
+    _Py_NewReferenceKnownGC(op, true);
+#endif
+}
+
+static inline PyObject *
+_PyFreeList_PopUncountedGC(void *mem)
+{
+    if (mem != NULL) {
+        _Py_NewReferenceKnownGC_Uncounted((PyObject *)mem);
+    }
+    return (PyObject *)mem;
 }
 
 extern void _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization);

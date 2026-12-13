@@ -75,9 +75,23 @@ static inline PyObject* _Py_FROM_GC(PyGC_Head *gc) {
 
 PyAPI_FUNC(Py_ssize_t) _PyGC_GetHeapSize(PyInterpreterState *interp);
 PyAPI_FUNC(void) _PyGC_CountUncountedObject(PyObject *op);
+
+/* Decrement generations[0].count when a counted GC container is pushed onto an
+ * uncounted container freelist (before bytes 0..7 are overwritten by next). */
+static inline void
+_PyGC_UncountForFreeList(PyObject *op)
+{
+    if ((op->ob_gc_bits & _PyGC_BITS_UNCOUNTED) == 0) {
+        struct _gc_runtime_state *gcstate = &_PyInterpreterState_GET()->gc;
+        if (gcstate->generations[0].count > 0) {
+            gcstate->generations[0].count--;
+        }
+    }
+}
 #endif
 
 PyAPI_FUNC(void) _PyObject_GC_TrackAndCount(PyObject *op);
+PyAPI_FUNC(void) _PyObject_GC_DelUncounted(void *op);
 PyAPI_FUNC(PyObject *) _PyObject_GC_NewUntracked(PyTypeObject *tp);
 PyAPI_FUNC(PyVarObject *) _PyObject_GC_NewVarUntracked(PyTypeObject *tp, Py_ssize_t nitems);
 extern PyObject *_PyTuple_FromUntrackedValueArray(const PyValue *src, Py_ssize_t n);

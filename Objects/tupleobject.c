@@ -71,7 +71,7 @@ tuple_alloc(Py_ssize_t size)
         PyTupleObject *op = (PyTupleObject *)_Py_FREELIST_POP_MEM(tuples[size - 1]);
         if (!Py_UNLIKELY(op == NULL)) {
             _PyTuple_RESET_HASH_CACHE(op);
-            _Py_NewReferenceKnownGC((PyObject *)op, true);
+            _Py_NewReferenceKnownGC_Uncounted((PyObject *)op);
             return op;
         }
     }
@@ -425,7 +425,7 @@ tuple_dealloc_finish_dealloc(PyTupleObject *op, Py_ssize_t n,
          * queue, so closing elements cannot re-enter Python to read op. */
         PyValue_XCLOSE(op->ob_item[idx]);
     }
-    if (Py_UNLIKELY(!_Py_FREELIST_PUSH(tuples[n - 1], op, Py_tuple_MAXFREELIST))) {
+    if (Py_UNLIKELY(!_Py_FREELIST_PUSH_UNCOUNTED_GC(tuples[n - 1], op, Py_tuple_MAXFREELIST))) {
         PyTuple_Type.tp_free((PyObject *)op);
     }
 }
@@ -479,7 +479,7 @@ tuple_dealloc(PyObject *self)
 #endif
         Py_ssize_t index = Py_SIZE(op) - 1;
         if (!Py_UNLIKELY((size_t)index >= PyTuple_MAXSAVESIZE)) {
-            if (!Py_UNLIKELY(!_Py_FREELIST_PUSH(tuples[index], op, Py_tuple_MAXFREELIST))) {
+            if (!Py_UNLIKELY(!_Py_FREELIST_PUSH_UNCOUNTED_GC(tuples[index], op, Py_tuple_MAXFREELIST))) {
                 return;
             }
         }
@@ -504,7 +504,7 @@ tuple_dealloc(PyObject *self)
                 }
             }
         }
-        if (Py_UNLIKELY(!_Py_FREELIST_PUSH(tuples[n - 1], op, Py_tuple_MAXFREELIST))) {
+        if (Py_UNLIKELY(!_Py_FREELIST_PUSH_UNCOUNTED_GC(tuples[n - 1], op, Py_tuple_MAXFREELIST))) {
             PyTuple_Type.tp_free(self);
         }
         return;
@@ -1720,7 +1720,7 @@ maybe_freelist_push(PyTupleObject *op)
     }
     Py_ssize_t index = Py_SIZE(op) - 1;
     if (index < PyTuple_MAXSAVESIZE) {
-        return _Py_FREELIST_PUSH(tuples[index], op, Py_tuple_MAXFREELIST);
+        return _Py_FREELIST_PUSH_UNCOUNTED_GC(tuples[index], op, Py_tuple_MAXFREELIST);
     }
     return 0;
 }

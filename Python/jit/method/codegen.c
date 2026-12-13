@@ -872,6 +872,9 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             uint8_t close_typed = (ir->ins[k].op == _PyJIT_OP_own_Close)
                 ? (uint8_t)(ir->ins[k].imm >> _PyJIT_CLOSE_TYPE_SHIFT) : 0;
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
+                if (c->colds[ci].kind != _PyJIT_COLD_CLOSE) {
+                    continue;
+                }
                 c->colds[ci].ip_word = close_ip;
                 if (close_typed == _PyJIT_CLOSE_TYPE_UNICODE &&
                     c->colds[ci].nodrain != 0) {

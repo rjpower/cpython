@@ -637,6 +637,12 @@ python_row(int op)
 static inline int
 effectful(int op)
 {
+    if (op == _PyJIT_OP_obj_ListEnsureRoom) {
+        /* Capacity-only growth leaves the list unchanged and no exception
+         * pending on failure; the word stays cleanly restartable before its
+         * commit (obj.ListPlaceItem / List.size store). */
+        return 0;
+    }
     return (_PyJit_Ops[op].effects &
             (_PyJIT_EFFECT_writes | _PyJIT_EFFECT_releases | _PyJIT_EFFECT_runs_python |
              _PyJIT_EFFECT_polls | _PyJIT_EFFECT_switches_frame)) != 0;

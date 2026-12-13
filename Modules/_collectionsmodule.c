@@ -3395,6 +3395,30 @@ static struct PyModuleDef _collectionsmodule = {
     .m_free = collections_free,
 };
 
+/* Reserve a fresh rightblock for an unbounded deque whose rightblock is full
+ * (rightindex == BLOCKLEN - 1), setting rightindex = -1 so the caller's
+ * inline ridx + 1 writes into b->data[0].  Returns 0 on success, -1 on OOM
+ * with MemoryError cleared and the deque unchanged. */
+static int
+deque_reserve_right_unlocked(PyObject *obj)
+{
+    dequeobject *deque = (dequeobject *)obj;
+    assert(deque->maxlen < 0);
+    assert(deque->rightindex == BLOCKLEN - 1);
+    block *b = newblock(deque);
+    if (b == NULL) {
+        PyErr_Clear();
+        return -1;
+    }
+    b->leftlink = deque->rightblock;
+    CHECK_END(deque->rightblock->rightlink);
+    deque->rightblock->rightlink = b;
+    deque->rightblock = b;
+    MARK_END(b->rightlink);
+    deque->rightindex = -1;
+    return 0;
+}
+
 int
 _PyCollections_GetDequeAppendInfo(PyInterpreterState *interp,
                                   _PyCollectionsDequeAppendInfo *out)
@@ -3477,6 +3501,7 @@ _PyCollections_GetDequeAppendInfo(PyInterpreterState *interp,
     out->append_meth = _PyCFunction_CAST(deque_append);
     out->append_ml = append_ml;
     out->append_descr_word = descr_word;
+    out->reserve_right = deque_reserve_right_unlocked;
     out->blocklen = BLOCKLEN;
     out->off_rightblock = (int32_t)offsetof(dequeobject, rightblock);
     out->off_rightindex = (int32_t)offsetof(dequeobject, rightindex);

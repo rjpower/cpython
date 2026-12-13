@@ -24,6 +24,7 @@ lower x64 trace.Link family trace;
 lower x64 trace.Flush family trace;
 lower x64 frame.MarkDeparture family trace;
 lower x64 trace.CStackOk family trace;
+lower x64 trace.ColdCallIfFalse family memory;
 
 // Memory and counts
 lower x64 obj.LoadField family memory;
@@ -39,6 +40,7 @@ lower x64 mem.Store32 family memory;
 lower x64 mem.Store64 family memory;
 lower x64 mem.Prefetch family memory;
 lower x64 obj.AddressAt family memory;
+lower x64 obj.ListEnsureRoom family memory;
 lower x64 obj.ListPlaceItem family memory;
 lower x64 obj.AsciiCharAt family memory;
 lower x64 own.Dup family count;

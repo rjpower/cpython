@@ -890,10 +890,13 @@ class LoweringTests(unittest.TestCase):
         checked = []
         for name in sorted(rop_trace_ops.machine_ops(PROGRAM)):
             x = PROGRAM.externs.get(name)
-            # obj.ListPlaceItem writes past a list's size and obj.AsciiCharAt
-            # takes a raw Obj<Unicode> pointer + in-bounds Size; both are
-            # exercised in trace/method tests.
-            if x is None or not HARNESS.leaves.has(x) or name in ("obj.ListPlaceItem", "obj.AsciiCharAt"):
+            # obj.ListEnsureRoom / obj.ListPlaceItem take a raw Obj<List>
+            # pointer (with ListPlaceItem writing past ob_size) and
+            # obj.AsciiCharAt takes a raw Obj<Unicode> pointer + in-bounds
+            # Size; all three are exercised in trace/method tests.
+            if x is None or not HARNESS.leaves.has(x) or name in (
+                "obj.ListEnsureRoom", "obj.ListPlaceItem", "obj.AsciiCharAt",
+            ):
                 continue
             with self.subTest(op=name):
                 self.assertTrue(self.check_row(name, x, [0]), name)

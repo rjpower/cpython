@@ -36880,8 +36880,6 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Observed_Reraise) {
             PROCESS_ERROR_AT(RAISE, 39, this_instr);
         }
 
-#ifdef Py_GIL_DISABLED
-
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow container_v;
 } rop_in_Cold_AddElement_Append_TT_Grow;
@@ -36898,13 +36896,13 @@ IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
     PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow container_v;
     PyListObject * l;
-    size_t size;
+    bool ok;
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
     PyValue v;
-    size_t next;
+    size_t append_owned_list1_size;
+    size_t append_owned_list1_next;
     PyValue v2;
     int ret1;
-    bool fits;
     { const rop_in_Cold_AddElement_Append_TT_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_TT_Grow);
       container_v = ir_in->container_v;
     }
@@ -36913,7 +36911,6 @@ IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
     IR_OUTLINE_DISPATCH();
     rop_AddElement_Append_TT_Grow:
     v2 = IR_HOME_TAKE(home_item, B, 0);
-    IR_PUBLISH_IP();
     ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v2));
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_AddElement_Append_TT_AllocFailed1;
@@ -36935,26 +36932,27 @@ IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
             PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow container_v;
             PyListObject * l;
-            size_t size;
+            bool ok;
             PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
             PyValue v;
-            size_t next;
+            size_t append_owned_list1_size;
+            size_t append_owned_list1_next;
             PyValue v2;
             int ret1;
-            bool fits;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
             container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, A, 0));
             l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(container_v)));
-            fits = false;
-            if (Py_UNLIKELY(!(fits))) {
+            IR_PUBLISH_IP();
+            ok = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListEnsureRoom", _PyRop_ListEnsureRoom(l));
+            if (Py_UNLIKELY(!(ok))) {
                 goto rop_AddElement_Append_TT_Grow;
             }
-            size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
             v = IR_HOME_TAKE(home_item, B, 0);
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, size, v));
-            next = ((size_t)(size) + (size_t)(1));
-            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, next);
+            append_owned_list1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, append_owned_list1_size, v));
+            append_owned_list1_next = ((size_t)(append_owned_list1_size) + (size_t)(1));
+            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, append_owned_list1_next);
             DISPATCH();
             rop_AddElement_Append_TT_Grow:
             { rop_in_Cold_AddElement_Append_TT_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_TT_Grow);
@@ -36962,102 +36960,6 @@ IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
             }
             IR_OUTLINE_GOTO(Cold_AddElement_Append_TT_Grow);
         }
-
-#else
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow container_v;
-} rop_in_Cold_AddElement_Append_TT_Grow;
-static_assert(sizeof(rop_in_Cold_AddElement_Append_TT_Grow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow);
-
-IR_OUTLINED_FN(Cold_AddElement_Append_TT_Grow) {
-    // AddElement.Append_TT: the cold region from rop_AddElement_Append_TT_Grow
-    int opcode = ROP_HANDLER_AddElement_Append_TT;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow container_v;
-    PyListObject * l;
-    size_t list_has_room1_size;
-    size_t list_has_room1_room;
-    bool list_has_room1_fits;
-    size_t size;
-    PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-    PyValue v;
-    size_t next;
-    PyValue v2;
-    int ret1;
-    bool fits;
-    { const rop_in_Cold_AddElement_Append_TT_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_TT_Grow);
-      container_v = ir_in->container_v;
-    }
-    goto rop_AddElement_Append_TT_Grow;
-    rop_AddElement_Append_TT_Finish:
-    IR_OUTLINE_DISPATCH();
-    rop_AddElement_Append_TT_Grow:
-    v2 = IR_HOME_TAKE(home_item, B, 0);
-    IR_PUBLISH_IP();
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v2));
-    if (Py_UNLIKELY(ret1 < 0)) {
-        goto rop_AddElement_Append_TT_AllocFailed1;
-    }
-    goto rop_AddElement_Append_TT_Finish;
-    rop_AddElement_Append_TT_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 5, this_instr);
-}
-
-        TARGET(AddElement_Append_TT) {
-            // AddElement.Append_TT (shared)
-            int opcode = ROP_HANDLER_AddElement_Append_TT;
-            (void)opcode;
-            _PyIRWord *const this_instr = next_instr;
-            (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
-            next_instr += 1;
-            INSTRUCTION_STATS(ROP_HANDLER_AddElement_Append_TT);
-            PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow container_v;
-            PyListObject * l;
-            size_t list_has_room1_size;
-            size_t list_has_room1_room;
-            bool list_has_room1_fits;
-            size_t size;
-            PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-            PyValue v;
-            size_t next;
-            PyValue v2;
-            int ret1;
-            bool fits;
-            assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
-            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
-            container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, A, 0));
-            l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(container_v)));
-            list_has_room1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
-            list_has_room1_room = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->allocated);
-            list_has_room1_fits = ((int64_t)(list_has_room1_size) < (int64_t)(list_has_room1_room));
-            fits = list_has_room1_fits;
-            if (Py_UNLIKELY(!(fits))) {
-                goto rop_AddElement_Append_TT_Grow;
-            }
-            size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
-            v = IR_HOME_TAKE(home_item, B, 0);
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, size, v));
-            next = ((size_t)(size) + (size_t)(1));
-            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, next);
-            DISPATCH();
-            rop_AddElement_Append_TT_Grow:
-            { rop_in_Cold_AddElement_Append_TT_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_TT_Grow);
-              ir_in->container_v = container_v;
-            }
-            IR_OUTLINE_GOTO(Cold_AddElement_Append_TT_Grow);
-        }
-
-#endif
-
-#ifdef Py_GIL_DISABLED
 
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow container_v;
@@ -37075,13 +36977,13 @@ IR_OUTLINED_FN(Cold_AddElement_Append_Grow) {
     PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow container_v;
     PyListObject * l;
-    size_t size;
+    bool ok;
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
     PyValue v;
-    size_t next;
+    size_t append_owned_list1_size;
+    size_t append_owned_list1_next;
     PyValue v2;
     int ret1;
-    bool fits;
     { const rop_in_Cold_AddElement_Append_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_Grow);
       container_v = ir_in->container_v;
     }
@@ -37090,7 +36992,6 @@ IR_OUTLINED_FN(Cold_AddElement_Append_Grow) {
     IR_OUTLINE_DISPATCH();
     rop_AddElement_Append_Grow:
     v2 = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
-    IR_PUBLISH_IP();
     ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v2));
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_AddElement_Append_AllocFailed1;
@@ -37112,25 +37013,26 @@ IR_OUTLINED_FN(Cold_AddElement_Append_Grow) {
             PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow container_v;
             PyListObject * l;
-            size_t size;
+            bool ok;
             PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
             PyValue v;
-            size_t next;
+            size_t append_owned_list1_size;
+            size_t append_owned_list1_next;
             PyValue v2;
             int ret1;
-            bool fits;
             assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
             container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, A, 0));
             l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(container_v)));
-            fits = false;
-            if (Py_UNLIKELY(!(fits))) {
+            IR_PUBLISH_IP();
+            ok = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListEnsureRoom", _PyRop_ListEnsureRoom(l));
+            if (Py_UNLIKELY(!(ok))) {
                 goto rop_AddElement_Append_Grow;
             }
-            size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
             v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, size, v));
-            next = ((size_t)(size) + (size_t)(1));
-            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, next);
+            append_owned_list1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, append_owned_list1_size, v));
+            append_owned_list1_next = ((size_t)(append_owned_list1_size) + (size_t)(1));
+            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, append_owned_list1_next);
             DISPATCH();
             rop_AddElement_Append_Grow:
             { rop_in_Cold_AddElement_Append_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_Grow);
@@ -37138,99 +37040,6 @@ IR_OUTLINED_FN(Cold_AddElement_Append_Grow) {
             }
             IR_OUTLINE_GOTO(Cold_AddElement_Append_Grow);
         }
-
-#else
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow container_v;
-} rop_in_Cold_AddElement_Append_Grow;
-static_assert(sizeof(rop_in_Cold_AddElement_Append_Grow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_AddElement_Append_Grow);
-
-IR_OUTLINED_FN(Cold_AddElement_Append_Grow) {
-    // AddElement.Append: the cold region from rop_AddElement_Append_Grow
-    int opcode = ROP_HANDLER_AddElement_Append;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow container_v;
-    PyListObject * l;
-    size_t list_has_room1_size;
-    size_t list_has_room1_room;
-    bool list_has_room1_fits;
-    size_t size;
-    PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-    PyValue v;
-    size_t next;
-    PyValue v2;
-    int ret1;
-    bool fits;
-    { const rop_in_Cold_AddElement_Append_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_Grow);
-      container_v = ir_in->container_v;
-    }
-    goto rop_AddElement_Append_Grow;
-    rop_AddElement_Append_Finish:
-    IR_OUTLINE_DISPATCH();
-    rop_AddElement_Append_Grow:
-    v2 = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
-    IR_PUBLISH_IP();
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(container_v, v2));
-    if (Py_UNLIKELY(ret1 < 0)) {
-        goto rop_AddElement_Append_AllocFailed1;
-    }
-    goto rop_AddElement_Append_Finish;
-    rop_AddElement_Append_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 5, this_instr);
-}
-
-        TARGET(AddElement_Append) {
-            // AddElement.Append (shared)
-            int opcode = ROP_HANDLER_AddElement_Append;
-            (void)opcode;
-            _PyIRWord *const this_instr = next_instr;
-            (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
-            next_instr += 1;
-            INSTRUCTION_STATS(ROP_HANDLER_AddElement_Append);
-            PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow container_v;
-            PyListObject * l;
-            size_t list_has_room1_size;
-            size_t list_has_room1_room;
-            bool list_has_room1_fits;
-            size_t size;
-            PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-            PyValue v;
-            size_t next;
-            PyValue v2;
-            int ret1;
-            bool fits;
-            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
-            container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, A, 0));
-            l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(container_v)));
-            list_has_room1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
-            list_has_room1_room = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->allocated);
-            list_has_room1_fits = ((int64_t)(list_has_room1_size) < (int64_t)(list_has_room1_room));
-            fits = list_has_room1_fits;
-            if (Py_UNLIKELY(!(fits))) {
-                goto rop_AddElement_Append_Grow;
-            }
-            size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);
-            v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(l, size, v));
-            next = ((size_t)(size) + (size_t)(1));
-            FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, next);
-            DISPATCH();
-            rop_AddElement_Append_Grow:
-            { rop_in_Cold_AddElement_Append_Grow *ir_in = IR_OUTLINE_IN(rop_in_Cold_AddElement_Append_Grow);
-              ir_in->container_v = container_v;
-            }
-            IR_OUTLINE_GOTO(Cold_AddElement_Append_Grow);
-        }
-
-#endif
 
         TARGET(AddElement_Add) {
             // AddElement.Add (shared)

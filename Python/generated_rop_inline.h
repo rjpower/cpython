@@ -596,8 +596,6 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MathIsNan), bool (
               "extern math.IsNanDouble: _PyRop_MathIsNan has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MathIsInf), bool (*)(double)),
               "extern math.IsInfDouble: _PyRop_MathIsInf has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListReserve), int (*)(PyListObject *)),
-              "extern list.Reserve: _PyRop_ListReserve has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinSizeOf), int (*)(PyValueBorrow, Py_ssize_t *)),
               "extern builtins.SizeOf: _PyRop_BuiltinSizeOf has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsInstanceOfType), bool (*)(PyValueBorrow, const PyTypeObject *)),
@@ -1072,6 +1070,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallMethodDescrO),
               "extern call.MethodDescrO: _PyRop_CallMethodDescrO has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(const PyDictObject *)),
               "extern obj.DictReadableUnlocked: _PyDict_ReadableUnlocked has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListEnsureRoom), bool (*)(PyListObject *)),
+              "extern obj.ListEnsureRoom: _PyRop_ListEnsureRoom has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListPlaceItem), void (*)(PyListObject *, Py_ssize_t, PyValue)),
               "extern obj.ListPlaceItem: _PyRop_ListPlaceItem has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_frame_Materialize), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const PyCodeObject *)),

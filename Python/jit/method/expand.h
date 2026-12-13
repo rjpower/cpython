@@ -90,6 +90,10 @@ typedef struct {
     uint8_t pending_record_call;
     int16_t record_fn_slot;
     int16_t record_fb_slot;
+
+    /* Compile-time pinned feedback for bound .rop templates (_PyTrace_BoundTemplates) */
+    const void *baked_bound_def;
+    const void *baked_binding;
 } WordCtx;
 
 /* ---- Shared inline helpers --------------------------------------------- */

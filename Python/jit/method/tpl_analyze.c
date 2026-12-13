@@ -365,7 +365,7 @@ typedef struct {
     TplFullVariant full[2];
 } TplAnalyzeEntry;
 
-static TplAnalyzeEntry *tpl_analyze_cache[ROP_NUM_ARMS];
+static TplAnalyzeEntry *tpl_analyze_cache[_PyTRACE_TPL_NTEMPLATES];
 static PyMutex tpl_analyze_mutex = {0};
 
 static const TplAnalyzeEntry *tpl_analyze_cache_get(const _PyTraceTpl *t);
@@ -1712,7 +1712,8 @@ tpl_build_full_variant(TplAnalyzeEntry *ce, TplFullVariant *fv,
     tmp.m = &dummy_m;
     tmp.tpl = t;
     memcpy(tmp.consts, static_consts, sizeof(tmp.consts));
-    tmp.is_return_arm = (_PyIR_HandlerFamily[ROP_FIRST_HANDLER + tid] == IR_FAMILY_Return);
+    tmp.is_return_arm = (tid < ROP_NUM_ARMS &&
+                         _PyIR_HandlerFamily[ROP_FIRST_HANDLER + tid] == IR_FAMILY_Return);
     tmp.force_cold = 0;
     tmp.entry_bid = 0;
     tmp.next_slot = 0;
@@ -1863,7 +1864,7 @@ tpl_analyze_cache_get(const _PyTraceTpl *t)
         return NULL;
     }
     ptrdiff_t tid = t - _PyTrace_Templates;
-    if (tid < 0 || tid >= ROP_NUM_ARMS) {
+    if (tid < 0 || tid >= _PyTRACE_TPL_NTEMPLATES) {
         return NULL;
     }
     const TplAnalyzeEntry *ce = (const TplAnalyzeEntry *)

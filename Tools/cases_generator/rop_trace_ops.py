@@ -321,6 +321,10 @@ TRACE_OPS = (
     # before its retirement
     TraceOp("trace.Flush", (), (), Rep.NONE, frozenset({Effect.writes}), imm="window"),
     TraceOp("trace.CStackOk", (), (), Rep.BOOL),
+    # Rejoining cold helper: when cond is false, calls int (*fn)(void *arg) out-of-line
+    # preserving all live registers, returning true iff cond was true or fn(arg) == 0.
+    TraceOp("trace.ColdCallIfFalse", (Rep.BOOL, Rep.PTR, Rep.PTR), ("cond", "arg", "fn"),
+            Rep.BOOL, frozenset({Effect.writes, Effect.allocates})),
     TraceOp("trace.Link", (), (), Rep.NONE),
     # size bytes of the trace's machine frame, zeroed here: a struct that a
     # row's C function reads or writes (the module docstring)
@@ -1436,8 +1440,12 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
             csig = call_csig(BUILTIN_CALLS[op.name])
             outcomes = builtin_outcomes(BUILTIN_CALLS[op.name])
             scope = BUILTIN_CALLS[op.name].scope
-        writes = ALL_FIELDS if Effect.runs_python in op.effects else frozenset(
-            index[f] for f in TRACE_WRITES.get(op.name, ()))
+        if Effect.runs_python in op.effects:
+            writes = ALL_FIELDS
+        elif op.name == "trace.ColdCallIfFalse":
+            writes = frozenset(i for name, i in index.items() if name != "Frame.slots")
+        else:
+            writes = frozenset(index[f] for f in TRACE_WRITES.get(op.name, ()))
         cases = op.cases or (op.result,)
         entries.append(Entry(op.name, op.args, op.names, "ncase" if op.cases else op.imm, cases,
                              op.effects, lowering, op.test_only, callee=callee, csig=csig,

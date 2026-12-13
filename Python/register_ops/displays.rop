@@ -157,22 +157,6 @@ extern obj.SetAdd(%set: B, %item: O)
     contract: "The item is taken on every outcome. The container is read and kept. A hash or"
               "equality of the item can run Python.");
 
-macro obj.ListHasRoom(%l: Obj<List>)
-  -> Bool
-  effects(reads(List.size, List.allocated))
-  feedback()
-gil {
-^entry:
-  %size = obj.LoadField %l, List.size : Size
-  %room = obj.LoadField %l, List.allocated : Size
-  %fits = arith.Lt %size, %room : Bool
-  cf.Exit %fits
-}
-free_threaded {
-^entry:
-  cf.Exit false
-}
-
 arm py.AddElement.Append(container: Src<list>) shared select(append) over(locals: TT; rest)
   effects(reads(List.size, List.allocated, List.items), writes(Frame.slots, List.*),
           allocates, releases)
@@ -182,15 +166,11 @@ arm py.AddElement.Append(container: Src<list>) shared select(append) over(locals
 ^entry:
   %container_v = frame.Use container : B
   %l = obj.As %container_v, List : Obj<List>
-  %fits = obj.ListHasRoom %l : Bool
-  cf.Branch %fits -> ^Place, cold ^Grow
+  %ok = obj.ListEnsureRoom %l : Bool
+  cf.Branch %ok -> ^Place, cold ^Grow
 ^Place:
-  %size = obj.LoadField %l, List.size : Size
   %v = own.Take item : O
-  obj.ListPlaceItem %l, %size, %v : Unit
-  %next = arith.Add %size, 1 : Size
-  obj.StoreField %l, List.size, %next : Unit
-  cf.Goto ^Finish
+  obj.AppendOwnedList %l, %v -> ok ^Finish
 ^Grow:
   %v2 = own.Take item : O
   obj.ListAppend %container_v, %v2 : Unit

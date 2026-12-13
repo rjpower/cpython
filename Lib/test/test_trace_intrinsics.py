@@ -326,11 +326,11 @@ class ListAppendTraceTests(unittest.TestCase):
             with self.subTest(item=item):
                 dump = self.dump(item)
                 lines = loop_lines(dump)
-                # the guarded inline append: the room test, the store and the new size
+                # the rejoining cold-grow inline append: ensure room, store, and new size
                 text = "\n".join(ins for _, body in lines for ins in body)
+                self.assertIn("obj.ListEnsureRoom", text)
                 self.assertIn("obj.ListPlaceItem", text)
                 self.assertIn("obj.StoreField List.size", text)
-                self.assertIn("arith.Lt", text)
                 self.assertEqual(calls_of(lines), [])
                 self.assertNotIn("list.Reserve", text)
 
@@ -718,14 +718,78 @@ print(repr(t.trace_compile_last()["trace"]))
 LIST_APPEND_BOUND_CFUNC_PLACE_ITEM_LOOP = """
 t.trace_configure(16)
 def loop(n):
-    out = [0] * (n + 10)
-    out.clear()
+    out = []
     ap = out.append
     for i in range(n):
         ap(i)
     return len(out)
-assert loop(100) == 100
+assert loop(200) == 200
 print(repr(t.trace_compile_last()["trace"]))
+"""
+
+DEQUE_APPEND_GROW_LOOP = """
+import collections
+t.trace_configure(16)
+def loop(n):
+    d = collections.deque()
+    ap = d.append
+    for i in range(n):
+        ap(i)
+    return len(d)
+assert loop(250) == 250
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+DEQUE_AND_LIST_GROW_EDGES = """
+import collections, sys
+
+class SubList(list):
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+    def append(self, x):
+        self.count += 1
+        super().append(x)
+
+def program():
+    sentinel = object()
+    rc0 = sys.getrefcount(sentinel)
+
+    # Exact list method + bound cfunc + listcomp growing from 0 across many doublings
+    xs = []
+    for i in range(260):
+        xs.append(sentinel if i % 5 == 0 else i)
+    ys = []
+    ap = ys.append
+    for i in range(260):
+        ap(sentinel if i % 5 == 0 else i)
+    zs = [sentinel if i % 5 == 0 else i for i in range(260)]
+    assert xs == ys == zs
+
+    # Subclass fallback
+    sl = SubList()
+    for i in range(40):
+        sl.append(i)
+    assert sl == list(range(40)) and sl.count == 40
+
+    # Unbounded deque crossing 4+ 64-item blocks + bounded deque fallback
+    d = collections.deque()
+    dap = d.append
+    for i in range(260):
+        dap(sentinel if i % 5 == 0 else i)
+    assert list(d) == xs
+
+    bd = collections.deque(maxlen=16)
+    bdap = bd.append
+    for i in range(100):
+        bdap(i)
+    assert list(bd) == list(range(84, 100))
+
+    expected_rc = rc0 + 4 * (260 // 5)
+    assert sys.getrefcount(sentinel) == expected_rc
+    xs.clear(); ys.clear(); zs.clear(); d.clear()
+    assert sys.getrefcount(sentinel) == rc0
+    return (len(bd), sl.count, bd[-1])
 """
 
 
@@ -757,8 +821,18 @@ class IsInstanceIntrinsicTests(unittest.TestCase):
         lines = loop_lines(child(LIST_APPEND_BOUND_CFUNC_PLACE_ITEM_LOOP))
         text = "\n".join(ins for _, body in lines for ins in body)
         self.assertEqual(calls_of(lines), [])
+        self.assertIn("obj.ListEnsureRoom", text)
         self.assertIn("obj.ListPlaceItem", text)
         self.assertNotIn("mem.Store64", text)
+
+    def test_deque_append_uses_cold_call_if_false(self):
+        lines = loop_lines(child(DEQUE_APPEND_GROW_LOOP))
+        text = "\n".join(ins for _, body in lines for ins in body)
+        self.assertEqual(calls_of(lines), [])
+        self.assertIn("trace.ColdCallIfFalse", text)
+
+    def test_deque_and_list_grow_edges_every_mode(self):
+        same_in_every_mode(self, DEQUE_AND_LIST_GROW_EDGES)
 
     def test_isinstance_edges_every_mode(self):
         same_in_every_mode(self, ISINSTANCE_EDGES)

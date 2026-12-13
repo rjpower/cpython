@@ -5048,15 +5048,22 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         )
         self.assertEqual(res.out.decode().strip(), "OK")
         err = res.err.decode()
-        # Verify both list.append shapes emit obj.ListPlaceItem
+        # Verify both list.append shapes emit obj.ListEnsureRoom + obj.ListPlaceItem
+        # (append_method expanded directly from .rop Call.BoundMethod2.append,
+        # append_bound via shared _PyJitIntrinsic_EmitListAppend).
         for fn_name in ("append_method", "append_bound"):
             marker = f"[method-jit] {fn_name} "
             idx = err.find(marker)
             self.assertNotEqual(idx, -1, f"missing IR dump for {fn_name}")
             next_idx = err.find("[method-jit] ", idx + len(marker))
             section = err[idx:next_idx] if next_idx != -1 else err[idx:]
+            self.assertIn("obj.ListEnsureRoom", section,
+                          f"expected obj.ListEnsureRoom in {fn_name}:\n{section}")
             self.assertIn("obj.ListPlaceItem", section,
                           f"expected obj.ListPlaceItem in {fn_name}:\n{section}")
+            if fn_name == "append_method":
+                self.assertNotIn("call.BoundMethod2", section,
+                                 f"expected .rop bind expansion without call.BoundMethod2:\n{section}")
         # Verify Call.BuiltinFast isinstance handles inline int/float inline
         marker = "[method-jit] check_alias_dyn "
         idx = err.find(marker)
@@ -5066,6 +5073,84 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         self.assertIn("val.BothInlineInt", section)
         self.assertIn("val.BothInlineFloat", section)
         self.assertIn("Type.primary_supers", section)
+
+    def test_rop_bound_list_append_and_deque_cold_growth_edges(self):
+        # Verify Method-JIT .rop Call.BoundMethod2.append expansion and
+        # trace.ColdCallIfFalse deque block growth across capacity doublings,
+        # 64-item block crossings, subclasses, bounded deques, and refcounts.
+        code = textwrap.dedent("""
+            import collections, sys
+            import _testinternalcapi as capi
+            capi.set_jit_warmup(16)
+
+            class SubList(list):
+                def __init__(self):
+                    super().__init__()
+                    self.calls = 0
+                def append(self, x):
+                    self.calls += 1
+                    super().append(x)
+
+            def listcomp_grow(n, item):
+                return [item if i % 7 == 0 else i for i in range(n)]
+
+            def list_method_grow(xs, n, item):
+                for i in range(n):
+                    xs.append(item if i % 7 == 0 else i)
+                return xs
+
+            def deque_grow(d, n, item):
+                ap = d.append
+                for i in range(n):
+                    ap(item if i % 7 == 0 else i)
+                return d
+
+            sentinel = object()
+            rc0 = sys.getrefcount(sentinel)
+            for _ in range(30):
+                lc = listcomp_grow(200, sentinel)
+                lm = list_method_grow([], 200, sentinel)
+                dq = deque_grow(collections.deque(), 260, sentinel)
+                assert lc == lm
+                assert list(dq)[:200] == lm
+                assert len(dq) == 260
+            lc = lm = dq = None
+            assert sys.getrefcount(sentinel) == rc0
+
+            assert capi.jit_unit(listcomp_grow.__code__)["published"]
+            assert capi.jit_unit(list_method_grow.__code__)["published"]
+            assert capi.jit_unit(deque_grow.__code__)["published"]
+
+            # Subclass & bounded deque fallback safety after compilation
+            sl = list_method_grow(SubList(), 50, sentinel)
+            assert sl.calls == 50 and len(sl) == 50
+            sl.clear()
+            bd = deque_grow(collections.deque(maxlen=12), 100, sentinel)
+            assert len(bd) == 12 and bd[-1] == 99
+            bd.clear()
+            assert sys.getrefcount(sentinel) == rc0
+            print("OK")
+        """)
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=ir",
+            "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        err = res.err.decode()
+        for fn_name, expected_op in (
+            ("listcomp_grow", "obj.ListEnsureRoom"),
+            ("list_method_grow", "obj.ListEnsureRoom"),
+            ("deque_grow", "trace.ColdCallIfFalse"),
+        ):
+            marker = f"[method-jit] {fn_name} "
+            idx = err.find(marker)
+            self.assertNotEqual(idx, -1, f"missing IR dump for {fn_name}")
+            next_idx = err.find("[method-jit] ", idx + len(marker))
+            section = err[idx:next_idx] if next_idx != -1 else err[idx:]
+            self.assertIn(expected_op, section,
+                          f"expected {expected_op} in {fn_name}:\n{section}")
 
 if __name__ == "__main__":
     unittest.main()

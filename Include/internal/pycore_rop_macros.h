@@ -1483,40 +1483,38 @@ _PyRop_Bind_math_isinf(PyValueBorrow x, PyValue *out)
 static inline int
 _PyRop_Bind_list_append(PyValueBorrow self, PyValueBorrow x, PyValue *out)
 {
-    bool exact_list2_is_object;
-    PyObject * exact_list2_o;
-    PyTypeObject * exact_list2_type;
-    PyTypeObject * exact_list2_of;
-    bool exact_list2_exact;
+    bool exact_list3_is_object;
+    PyObject * exact_list3_o;
+    PyTypeObject * exact_list3_type;
+    PyTypeObject * exact_list3_of;
+    bool exact_list3_exact;
     bool self_admitted;
     PyListObject * append1_l;
-    size_t append1_size;
-    size_t append1_room;
-    bool append1_fits;
-    int ret1;
+    bool append1_ok;
     PyValue append1_item;
-    size_t append1_next;
+    size_t append_owned_list2_size;
+    size_t append_owned_list2_next;
     PyValue append1_none;
     PyValue r0;
     PyValue z;
-    goto L_exact_list2_entry;
-    L_exact_list2_entry:
-    exact_list2_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(self));
-    if (exact_list2_is_object) {
-        goto L_exact_list2_Object;
+    goto L_exact_list3_entry;
+    L_exact_list3_entry:
+    exact_list3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(self));
+    if (exact_list3_is_object) {
+        goto L_exact_list3_Object;
     }
-    goto L_exact_list2_No;
-    L_exact_list2_No:
+    goto L_exact_list3_No;
+    L_exact_list3_No:
     self_admitted = false;
-    goto L_exact_list2_rest;
-    L_exact_list2_Object:
-    exact_list2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(self));
-    exact_list2_type = ((PyObject *)(exact_list2_o))->ob_type;
-    exact_list2_of = (&PyList_Type);
-    exact_list2_exact = (exact_list2_type == exact_list2_of);
-    self_admitted = exact_list2_exact;
-    goto L_exact_list2_rest;
-    L_exact_list2_rest:
+    goto L_exact_list3_rest;
+    L_exact_list3_Object:
+    exact_list3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(self));
+    exact_list3_type = ((PyObject *)(exact_list3_o))->ob_type;
+    exact_list3_of = (&PyList_Type);
+    exact_list3_exact = (exact_list3_type == exact_list3_of);
+    self_admitted = exact_list3_exact;
+    goto L_exact_list3_rest;
+    L_exact_list3_rest:
     (void)self_admitted;
     if (self_admitted) {
         goto L_Admitted_self;
@@ -1526,16 +1524,8 @@ _PyRop_Bind_list_append(PyValueBorrow self, PyValueBorrow x, PyValue *out)
     goto L_append1_entry;
     L_append1_entry:
     append1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(self)));
-    append1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(append1_l))->ob_base.ob_size);
-    append1_room = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(append1_l))->allocated);
-    append1_fits = ((int64_t)(append1_size) < (int64_t)(append1_room));
-    if (Py_UNLIKELY(!(append1_fits))) {
-        goto L_append1_Grow;
-    }
-    goto L_append1_Place;
-    L_append1_Grow:
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "list.Reserve", _PyRop_ListReserve(append1_l));
-    if (Py_UNLIKELY(ret1 == 1)) {
+    append1_ok = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListEnsureRoom", _PyRop_ListEnsureRoom(append1_l));
+    if (Py_UNLIKELY(!(append1_ok))) {
         goto L_append1_Refused;
     }
     goto L_append1_Place;
@@ -1545,9 +1535,14 @@ _PyRop_Bind_list_append(PyValueBorrow self, PyValueBorrow x, PyValue *out)
     return 1;
     L_append1_Place:
     append1_item = PyValue_DUP(x);
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(append1_l, append1_size, append1_item));
-    append1_next = ((size_t)(append1_size) + (size_t)(1));
-    FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(append1_l))->ob_base.ob_size, append1_next);
+    goto L_append_owned_list2_entry;
+    L_append_owned_list2_entry:
+    append_owned_list2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(append1_l))->ob_base.ob_size);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListPlaceItem", _PyRop_ListPlaceItem(append1_l, append_owned_list2_size, append1_item));
+    append_owned_list2_next = ((size_t)(append_owned_list2_size) + (size_t)(1));
+    FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(append1_l))->ob_base.ob_size, append_owned_list2_next);
+    goto L_append1_Done;
+    L_append1_Done:
     append1_none = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.None", _PyRop_None());
     r0 = append1_none;
     goto L_Case0;

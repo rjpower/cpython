@@ -248,6 +248,15 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
         case _PyJIT_OP_trace_CStackOk:
             *out = !_Py_ReachedRecursionLimit(e->tstate);
             return 0;
+        case _PyJIT_OP_trace_ColdCallIfFalse:
+            if (args[0]) {
+                *out = 1;
+            }
+            else {
+                int (*fn)(void *) = (int (*)(void *))(uintptr_t)args[2];
+                *out = (fn((void *)(uintptr_t)args[1]) == 0);
+            }
+            return 0;
     }
     int64_t v;
     if (n == 2 && _PyJitFold_Builtin(op->op, (int64_t)args[0], (int64_t)args[1], &v)) {

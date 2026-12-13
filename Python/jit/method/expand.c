@@ -1428,6 +1428,20 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
         return -1;
     }
 
+    if (!guarded && wc->baked_bound_def != NULL) {
+        if (op->aux == _PyJIT_FIELD_CallEntry_bound_def) {
+            wc_def_val(wc, be, op->dst,
+                       _PyMethodJit_BeConst(be, op->rep,
+                                            (int64_t)(uintptr_t)wc->baked_bound_def));
+            return wc->m->failed ? -1 : 0;
+        }
+        if (op->aux == _PyJIT_FIELD_CallEntry_binding) {
+            wc_def_val(wc, be, op->dst,
+                       _PyMethodJit_BeConst(be, op->rep,
+                                            (int64_t)(uintptr_t)wc->baked_binding));
+            return wc->m->failed ? -1 : 0;
+        }
+    }
     if (!guarded && op->aux == _PyJIT_FIELD_CallEntry_func_version) {
         const _PyFbCall *baked = wc_baked_exact_call(wc);
         if (baked != NULL) {
@@ -3385,7 +3399,24 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
     WordCtx wc;
     wc.m = m;
     wc.w = w;
-    wc.tpl = template_of(handler);
+    const _PyTraceTpl *base_tpl = template_of(handler);
+    wc.tpl = _PyMethodJit_TemplateForWord(m, w, handler);
+    wc.baked_bound_def = NULL;
+    wc.baked_binding = NULL;
+    if (wc.tpl != base_tpl) {
+        uint32_t fb_idx = IR_D(m->words[w]);
+        if (fb_idx != IR_FB_SHARED) {
+            const _PyFbHeader *fh = _PyIR_FbEntry(m->words, fb_idx);
+            if (fh != NULL && fh->kind == FB_CALL) {
+                const _PyFbCall *cfb = (const _PyFbCall *)fh;
+                wc.baked_bound_def = cfb->bound.def;
+                wc.baked_binding = cfb->bound.binding;
+            }
+        }
+        if (wc.baked_bound_def == NULL) {
+            wc.tpl = base_tpl;
+        }
+    }
     wc.wlen = (raw_miss_bid < 0 && wc.tpl->size)
         ? wc.tpl->size : (uint32_t)_PyIR_WordLength(m->words[w]);
     wc.is_return_arm = (_PyIR_HandlerFamily[handler] == IR_FAMILY_Return);

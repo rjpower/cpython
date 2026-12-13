@@ -166,14 +166,22 @@ typedef struct _PyTraceExitState {
 
 /* ---- The neutral half of code generation (Python/trace_backend.c) ------ */
 
-/* Deferred cold code: own.Close's zero path */
+/* Deferred cold code: own.Close's zero path, or a rejoining cold C helper
+ * call (int (*fn)(void *arg0) -> 0 ok, !=0 fail) preserving all live regs. */
+enum {
+    _PyJIT_COLD_CLOSE = 0,
+    _PyJIT_COLD_CALL1 = 1,
+};
+
 typedef struct {
     int label;              // the cold code
     int back;               // where it goes back to
-    uint8_t reg;            // the object
-    int exit;               // the exit taken when the finalizer queue has entries
-    uint8_t nodrain;        // own.Close with _PyJIT_CLOSE_NODRAIN (method JIT)
-    int32_t ip_word;        // lazy instr_ptr word index for cold close, or -1
+    uint8_t reg;            // arg0 register (object for close, pointer for cold call)
+    uint8_t kind;           // _PyJIT_COLD_CLOSE or _PyJIT_COLD_CALL1
+    int exit;               // close: exit taken when finalizers pending (-1 in JIT-M)
+    uint8_t nodrain;        // close: _PyJIT_CLOSE_NODRAIN (JIT-M) / typed hint (JIT-T)
+    int32_t ip_word;        // close: lazy instr_ptr word index, or -1
+    const void *fn;         // _PyJIT_COLD_CALL1: C helper int (*)(void *)
 } _PyJitColdClose;
 
 /* An exit: one per guard, fused guard, close and trace.Exit, with the

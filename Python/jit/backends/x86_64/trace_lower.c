@@ -14,6 +14,7 @@
 #include "pycore_interpframe.h"
 #include "pycore_jit_memory.h"
 #include "pycore_jit_unwind.h"
+#include "pycore_list.h"            // _PyList_ReserveOne()
 #include "pycore_lock.h"            // PyMutex
 #include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
 #include "pycore_rop_metadata.h"    // ROP_RELATION_EQ, ROP_RELATION_NE
@@ -1087,7 +1088,16 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain, uint8_t 
         /* For Trace JIT (exit >= 0), nodrain is unused; carry typed hint to
          * _PyTraceTarget_ColdClose with zero .hot code growth. */
         uint8_t aux = (exit >= 0) ? typed : nodrain;
-        c->colds[c->ncolds++] = (_PyJitColdClose){cold, done, (uint8_t)r, exit, aux, -1};
+        c->colds[c->ncolds++] = (_PyJitColdClose){
+            .label = cold,
+            .back = done,
+            .reg = (uint8_t)r,
+            .kind = _PyJIT_COLD_CLOSE,
+            .exit = exit,
+            .nodrain = aux,
+            .ip_word = -1,
+            .fn = NULL,
+        };
     }
 }
 #endif
@@ -1135,10 +1145,31 @@ lower_close(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins, _PyJitRef v)
 #endif
 }
 
-/* The zero path of a close, out of line */
+/* Deferred out-of-line cold code: own.Close zero path or rejoining cold C call */
 void
 _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
 {
+    if (cc->kind == _PyJIT_COLD_CALL1) {
+        assert(cc->fn != NULL);
+        assert(_PyJitX64_CallerSavedBytes() <= sizeof(_PyTraceExitState));
+        _PyJitAsm_Bind(&c->a, cc->label);
+        _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)c->state_off, 0);
+        _PyTraceCallArg arg = value_arg(gpr_loc(cc->reg));
+        _PyTraceCallLayout layout;
+        if (_PyJitCodegen_Call(c, cc->fn, &DEALLOC_SIG, &arg, NULL, &layout) < 0) {
+            return;
+        }
+        /* Keep int return (0=ok, !=0=fail) in R11 across caller-saved restore,
+         * then set flags via `cmp r11, 1` after normalizing 0->0 / nz->1 so
+         * CC_L, CC_B, and CC_NE all hold iff return == 0. */
+        _PyTraceTarget_Move(c, gpr_loc(R11), layout.result[0].at, _PyTRACE_GPR);
+        _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)c->state_off, 1);
+        x64_test_r_width(&c->a, R11, 4);
+        x64_setcc(&c->a, CC_NE, R11);
+        x64_cmp_imm(&c->a, R11, 1);
+        x64_jmp(&c->a, cc->back);
+        return;
+    }
     assert(cc->exit >= 0);
     assert(_PyJitX64_CallerSavedBytes() <= sizeof(_PyTraceExitState));
     _PyJitAsm_Bind(&c->a, cc->label);
@@ -2237,6 +2268,69 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             _PyJitV_mem_Prefetch v = _PyJitV_mem_Prefetch_of(ir, k);
             int base = use_gpr(c, v.base, R10);
             x64_prefetcht0(&c->a, base, (int32_t)v.offset);
+            return;
+        }
+        case _PyJIT_OP_obj_ListEnsureRoom: {
+#ifdef Py_GIL_DISABLED
+            x64_xor_rr(&c->a, R11, R11);
+            test_done(c, k, CC_NE);
+            return;
+#else
+            _PyJitV_obj_ListEnsureRoom v = _PyJitV_obj_ListEnsureRoom_of(ir, k);
+            int r = use_gpr(c, v.l, R10);
+            int cold = _PyJitAsm_Label(&c->a);
+            int done = _PyJitAsm_Label(&c->a);
+            x64_load(&c->a, R11, r, NO_INDEX, 1,
+                     (int32_t)offsetof(PyVarObject, ob_size), 8, 0);
+            x64_cmp_r_mem(&c->a, R11, r,
+                          (int32_t)offsetof(PyListObject, allocated));
+            x64_jcc(&c->a, CC_GE, cold);
+            _PyJitAsm_Bind(&c->a, done);
+            if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
+                               sizeof(_PyJitColdClose)) == 0) {
+                c->colds[c->ncolds++] = (_PyJitColdClose){
+                    .label = cold,
+                    .back = done,
+                    .reg = (uint8_t)r,
+                    .kind = _PyJIT_COLD_CALL1,
+                    .exit = -1,
+                    .nodrain = 0,
+                    .ip_word = -1,
+                    .fn = (const void *)_PyList_ReserveOne,
+                };
+            }
+            test_done(c, k, CC_L);
+            return;
+#endif
+        }
+        case _PyJIT_OP_trace_ColdCallIfFalse: {
+            _PyJitV_trace_ColdCallIfFalse v = _PyJitV_trace_ColdCallIfFalse_of(ir, k);
+            if (!is_const(c, v.fn)) {
+                _PyTRACE_FAIL(c, "%%%u: trace.ColdCallIfFalse requires constant fn", k);
+                return;
+            }
+            const void *fn = (const void *)(uintptr_t)_PyJitV_trace_Const_of(ir, v.fn).value;
+            int r = use_gpr(c, v.arg, R10);
+            int rc = use_gpr(c, v.cond, R11);
+            int cold = _PyJitAsm_Label(&c->a);
+            int done = _PyJitAsm_Label(&c->a);
+            x64_test_rr(&c->a, rc, rc);
+            x64_jcc(&c->a, CC_E, cold);
+            _PyJitAsm_Bind(&c->a, done);
+            if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
+                               sizeof(_PyJitColdClose)) == 0) {
+                c->colds[c->ncolds++] = (_PyJitColdClose){
+                    .label = cold,
+                    .back = done,
+                    .reg = (uint8_t)r,
+                    .kind = _PyJIT_COLD_CALL1,
+                    .exit = -1,
+                    .nodrain = 0,
+                    .ip_word = -1,
+                    .fn = fn,
+                };
+            }
+            test_done(c, k, CC_NE);
             return;
         }
         case _PyJIT_OP_obj_ListPlaceItem: {

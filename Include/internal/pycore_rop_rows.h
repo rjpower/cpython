@@ -996,6 +996,23 @@ _PyRop_ListReserve(PyListObject *list)
     return _PyList_ReserveOne(list) < 0;
 }
 
+/* obj.ListEnsureRoom: true when the array has room for one more element
+ * (growing via _PyList_ReserveOne on the rare slow path); false on OOM
+ * (no exception pending, list unchanged) or free-threaded builds. */
+static inline bool
+_PyRop_ListEnsureRoom(PyListObject *list)
+{
+#ifdef Py_GIL_DISABLED
+    (void)list;
+    return false;
+#else
+    if (Py_UNLIKELY(Py_SIZE(list) >= list->allocated)) {
+        return _PyList_ReserveOne(list) == 0;
+    }
+    return true;
+#endif
+}
+
 /* list.PlaceItem: the item is the element at i, which is past the size */
 static inline void
 _PyRop_ListPlaceItem(PyListObject *list, Py_ssize_t i, PyValue item)

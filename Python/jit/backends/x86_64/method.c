@@ -1051,6 +1051,7 @@ static _PyJitCode mj_shared_dealloc_code;
 static _PyJitUnwindEntry mj_shared_dealloc_unwind;
 static const void *mj_shared_dealloc_fn[2][2][2];  /* [nodrain][rem8][with_ip] */
 static const void *mj_shared_unicode_dealloc_fn[2]; /* [rem8] for statically-known str */
+static const void *mj_shared_call1_fn[2];           /* [rem8] for _PyJIT_COLD_CALL1 */
 static int mj_shared_dealloc_state;                /* 0=uninit, 1=ready, -1=failed */
 
 static void
@@ -1100,6 +1101,7 @@ _PyMethodTarget_FiniSharedDealloc(void)
         mj_shared_dealloc_code = (_PyJitCode){0};
         memset(mj_shared_dealloc_fn, 0, sizeof(mj_shared_dealloc_fn));
         memset(mj_shared_unicode_dealloc_fn, 0, sizeof(mj_shared_unicode_dealloc_fn));
+        memset(mj_shared_call1_fn, 0, sizeof(mj_shared_call1_fn));
     }
     _Py_atomic_store_int_release(&mj_shared_dealloc_state, 0);
     PyMutex_Unlock(&mj_shared_dealloc_lock);
@@ -1132,6 +1134,36 @@ emit_shared_unicode_dealloc_entry(_PyJitAsm *a, int fallback_lbl)
 }
 #endif
 
+/* Shared trampoline body for _PyJIT_COLD_CALL1:
+ * Entered via `call` with R10 = arg0, R11 = int (*fn)(void *).
+ * Preserves all allocatable caller-saved regs, sets CC_L / CC_B / CC_NE
+ * iff fn(arg0) == 0, and returns to the cold site (ret preserves flags). */
+static void
+emit_call1_trampoline_body(_PyJitAsm *a, uint32_t cfa_on_call,
+                           int emit_entry_cfa, uint32_t cold_frame,
+                           uint32_t save_off)
+{
+    assert(_PyTraceTarget_CAbi.args[_PyTRACE_GPR][0] == RDI);
+    x64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
+    if (emit_entry_cfa) {
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
+    }
+    x64_sub_imm(a, RSP, (int32_t)cold_frame);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + cold_frame);
+    _PyJitX64_SaveCallerSavedAt(a, (int32_t)save_off, 0);
+    x64_mov_rr(a, RDI, R10);
+    x64_call_r64(a, R11);
+    x64_mov_rr(a, R11, RAX);
+    _PyJitX64_SaveCallerSavedAt(a, (int32_t)save_off, 1);
+    x64_add_imm(a, RSP, (int32_t)cold_frame);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
+    x64_test_r_width(a, R11, 4);
+    x64_setcc(a, CC_NE, R11);
+    x64_cmp_imm(a, R11, 1);
+    x64_ret(a);
+    x64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
+}
+
 static const void *
 mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
 {
@@ -1158,6 +1190,7 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
         int nd1_lbl[2] = { _PyJitAsm_Label(&a), _PyJitAsm_Label(&a) };
         uint32_t u_offs[2] = {0, 0};
 #endif
+        uint32_t c1_offs[2] = {0, 0};
         for (int nd = 0; nd < 2 && !a.failed; nd++) {
             const void *helper = nd
                 ? (const void *)_PyJit_DeallocNoDrain
@@ -1188,6 +1221,16 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
             emit_shared_unicode_dealloc_entry(&a, nd1_lbl[r8]);
         }
 #endif
+        for (int r8 = 0; r8 < 2 && !a.failed; r8++) {
+            while (a.len & 15u) {
+                x64_int3(&a);
+            }
+            uint32_t rem = r8 ? 8u : 0u;
+            uint32_t cold_frame =
+                (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
+            c1_offs[r8] = a.len;
+            emit_call1_trampoline_body(&a, 8u, 0, cold_frame, save_off);
+        }
 
         _PyJitPlaceOpts opts = {
             .pool = _PyJIT_MEM_HOT,
@@ -1213,6 +1256,10 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
                     mj_shared_dealloc_code.start + u_offs[r8];
             }
 #endif
+            for (int r8 = 0; r8 < 2; r8++) {
+                mj_shared_call1_fn[r8] =
+                    mj_shared_dealloc_code.start + c1_offs[r8];
+            }
             state = 1;
         }
         else {
@@ -1237,6 +1284,25 @@ emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
                                  save_off, helper, nodrain, with_ip);
 }
 
+static void
+emit_mj_cold_call1_site(_PyJitCodegen *c, const _PyJitColdClose *cc,
+                        const void *shared_fn, int local_lbl)
+{
+    assert(cc->fn != NULL);
+    _PyJitAsm_Bind(&c->a, cc->label);
+    if (cc->reg != R10) {
+        x64_mov_rr(&c->a, R10, cc->reg);
+    }
+    x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)cc->fn);
+    if (shared_fn != NULL) {
+        x64_call_abs(&c->a, shared_fn);
+    }
+    else {
+        x64_call_rel32_label(&c->a, local_lbl);
+    }
+    x64_jmp(&c->a, cc->back);
+}
+
 void
 _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                const uint8_t *cold_wb_flush)
@@ -1254,8 +1320,13 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     };
     if (global_fn[0][0] != NULL) {
         const void *unicode_fn = mj_shared_unicode_dealloc_fn[rem8];
+        const void *call1_fn = mj_shared_call1_fn[rem8];
         for (int i = 0; i < c->ncolds && !c->a.failed; i++) {
             const _PyJitColdClose *cc = &c->colds[i];
+            if (cc->kind == _PyJIT_COLD_CALL1) {
+                emit_mj_cold_call1_site(c, cc, call1_fn, -1);
+                continue;
+            }
             int32_t pw = cc->ip_word;
             int is_nodrain = (cc->nodrain & 1u) != 0;
             int is_unicode = (cc->nodrain & 2u) != 0 && unicode_fn != NULL && pw < 0;
@@ -1291,8 +1362,16 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     int shared_drain_ip = -1;
     int shared_nodrain = -1;
     int shared_nodrain_ip = -1;
+    int shared_call1 = -1;
     for (int i = 0; i < c->ncolds && !c->a.failed; i++) {
         const _PyJitColdClose *cc = &c->colds[i];
+        if (cc->kind == _PyJIT_COLD_CALL1) {
+            if (shared_call1 < 0) {
+                shared_call1 = _PyJitAsm_Label(&c->a);
+            }
+            emit_mj_cold_call1_site(c, cc, NULL, shared_call1);
+            continue;
+        }
         int32_t pw = cc->ip_word;
         int *target_lbl;
         if (cc->nodrain) {
@@ -1336,6 +1415,10 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     if (shared_nodrain_ip >= 0 && !c->a.failed) {
         emit_mj_cold_trampoline(c, shared_nodrain_ip, above, cold_frame, save_off,
                                 (const void *)_PyJit_DeallocNoDrain, 1, 1);
+    }
+    if (shared_call1 >= 0 && !c->a.failed) {
+        _PyJitAsm_Bind(&c->a, shared_call1);
+        emit_call1_trampoline_body(&c->a, cfa_on_call, 1, cold_frame, save_off);
     }
 }
 

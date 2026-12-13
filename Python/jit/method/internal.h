@@ -485,6 +485,10 @@ _PyMethodJit_Verify(const MJMethod *Py_UNUSED(m))
 
 /* Stage 0 (method_plan.c): single-owner method compilation planner */
 extern MJSpecialHandler _PyMethodPlan_SpecialHandler(uint16_t handler);
+#ifdef _PyTRACE_TPL_NTEMPLATES
+extern const _PyTraceTpl *_PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w,
+                                                       int handler);
+#endif
 extern int _PyMethodPlan_NeedsDrainAfter(int op);
 extern int _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler);
 extern int _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w);

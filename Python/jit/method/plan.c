@@ -18,6 +18,7 @@
 #include "pycore_lock.h"
 #include "jit_method.h"
 #include "pycore_pystate.h"
+#include "pycore_rop_bind.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_tuple.h"
 #include "pycore_value.h"
@@ -95,8 +96,8 @@ typedef struct {
     uint8_t span16_opd_mask;
 } TplPlanEntry;
 
-static TplPlanEntry tpl_plan_cache[ROP_NUM_ARMS];
-static int tpl_plan_ready[ROP_NUM_ARMS];
+static TplPlanEntry tpl_plan_cache[_PyTRACE_TPL_NTEMPLATES];
+static int tpl_plan_ready[_PyTRACE_TPL_NTEMPLATES];
 static PyMutex tpl_plan_mutex = {0};
 
 static int tpl_can_fallthrough_ebb_raw(const _PyTraceTpl *t);
@@ -270,7 +271,7 @@ tpl_plan_cache_get(const _PyTraceTpl *t)
         return NULL;
     }
     ptrdiff_t tid = t - _PyTrace_Templates;
-    if (tid < 0 || tid >= ROP_NUM_ARMS) {
+    if (tid < 0 || tid >= _PyTRACE_TPL_NTEMPLATES) {
         return NULL;
     }
     if (_Py_atomic_load_int_acquire(&tpl_plan_ready[tid])) {
@@ -285,10 +286,49 @@ tpl_plan_cache_get(const _PyTraceTpl *t)
     return &tpl_plan_cache[tid];
 }
 
+/* Resolve the _PyTraceTpl for word w: returns a bound-method .rop template
+ * from _PyTrace_BoundTemplates[] (e.g. Call.BoundMethod2.append from
+ * Objects/listobject.rop) when the site's feedback pins a matching binding,
+ * else the handler's base arm template. */
+const _PyTraceTpl *
+_PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w, int handler)
+{
+    const _PyTraceTpl *t = template_of(handler);
+    if (t == NULL || m == NULL || m->words == NULL ||
+        handler != ROP_HANDLER_Call_BoundMethod2 ||
+        (int)IR_HANDLER(m->words[w]) != handler) {
+        return t;
+    }
+    uint32_t fb_idx = IR_D(m->words[w]);
+    if (fb_idx == IR_FB_SHARED) {
+        return t;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(m->words, fb_idx);
+    if (fh == NULL || fh->kind != FB_CALL) {
+        return t;
+    }
+    const _PyFbCall *fb = (const _PyFbCall *)fh;
+    if (fb->bound.binding == NULL || fb->bound.def == NULL) {
+        return t;
+    }
+    for (int i = 0; i < _PyTRACE_TPL_NBOUND; i++) {
+        if (_PyTrace_BoundTemplates[i].handler == handler &&
+            _PyTrace_BoundTemplates[i].binding == fb->bound.binding->id) {
+            const _PyTraceTpl *v = &_PyTrace_Templates[_PyTrace_BoundTemplates[i].slot];
+            if (v->traceable && v->nblocks <= MJ_MAX_TPL_BLOCKS &&
+                v->nvalues <= _PyTRACE_TPL_MAX_VALUES) {
+                return v;
+            }
+            break;
+        }
+    }
+    return t;
+}
+
 int
 _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler)
 {
-    const _PyTraceTpl *t = template_of(handler);
+    const _PyTraceTpl *t = _PyMethodJit_TemplateForWord(m, w, handler);
     const TplPlanEntry *pe = tpl_plan_cache_get(t);
     if (pe == NULL || !pe->static_ok) {
         return 0;
@@ -721,7 +761,7 @@ plan_ebb_groups(MJMethod *m)
         if (m->tier != MJ_TIER_BASELINE && _PyMethodInline_IsCandidateHandler(h)) {
             continue;
         }
-        if (!tpl_can_fallthrough_ebb(template_of(h))) {
+        if (!tpl_can_fallthrough_ebb(_PyMethodJit_TemplateForWord(m, w, h))) {
             continue;
         }
         uint32_t cur_w = w;
@@ -739,7 +779,8 @@ plan_ebb_groups(MJMethod *m)
             }
             cur_w = next_w;
             ebb_words++;
-            if (!tpl_can_fallthrough_ebb(template_of(m->winfo[cur_w].handler))) {
+            if (!tpl_can_fallthrough_ebb(
+                    _PyMethodJit_TemplateForWord(m, cur_w, m->winfo[cur_w].handler))) {
                 break;
             }
         }

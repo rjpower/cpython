@@ -271,13 +271,7 @@ _PyJitIntrinsic_EmitDequeAppend(const _PyJitEmitSink *s,
     if (s->emit_guard(s->ctx, g_ver) < 0) {
         return -1;
     }
-    _PyJitRef ridx = _pyjit_sink_load_u32(s, dq, (int64_t)info->off_rightindex);
-    _PyJitRef g_room = _pyjit_sink_binop(
-        s, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL, ridx,
-        s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)(info->blocklen - 1)));
-    if (s->emit_guard(s->ctx, g_room) < 0) {
-        return -1;
-    }
+    /* Guard maxlen < 0 BEFORE any cold rightblock allocation. */
     _PyJitRef maxlen = _pyjit_sink_load64(s, dq, (int64_t)info->off_maxlen,
                                           _PyJIT_REP_I64);
     _PyJitRef g_unb = _pyjit_sink_binop(
@@ -286,11 +280,39 @@ _PyJitIntrinsic_EmitDequeAppend(const _PyJitEmitSink *s,
     if (s->emit_guard(s->ctx, g_unb) < 0) {
         return -1;
     }
+    _PyJitRef ridx0 = _pyjit_sink_load_u32(s, dq, (int64_t)info->off_rightindex);
+    _PyJitRef has_room = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL, ridx0,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)(info->blocklen - 1)));
+    if (info->reserve_right != NULL) {
+        _PyJitRef fn_ref = s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                                         (int64_t)(uintptr_t)info->reserve_right);
+        _PyJitRef ok = _pyjit_sink_ternary(
+            s, _PyJIT_OP_trace_ColdCallIfFalse, _PyJIT_REP_BOOL,
+            has_room, dq, fn_ref);
+        if (s->emit_guard(s->ctx, ok) < 0) {
+            return -1;
+        }
+    }
+    else if (s->emit_guard(s->ctx, has_room) < 0) {
+        return -1;
+    }
 
-    /* Commit: unbounded deque with space in rightblock (no guards past here) */
+    /* Commit: unbounded deque with space in rightblock (no guards past here).
+     * Reload rightindex after ColdCallIfFalse: if reserve_right allocated a
+     * fresh rightblock it set rightindex = -1 (0xffffffff), so masking
+     * (ridx + 1) to 32 bits wraps cleanly to 0 for both store32 and indexing. */
     _PyJitRef owned = s->emit_dup(s->ctx, item_val);
     _PyJitRef c_one = s->emit_const(s->ctx, _PyJIT_REP_I64, 1);
+    _PyJitRef ridx = (info->reserve_right != NULL)
+        ? _pyjit_sink_load_u32(s, dq, (int64_t)info->off_rightindex)
+        : ridx0;
     _PyJitRef ridx1 = _pyjit_sink_add(s, ridx, c_one);
+    if (info->reserve_right != NULL) {
+        ridx1 = _pyjit_sink_binop(
+            s, _PyJIT_OP_arith_And, _PyJIT_REP_I64, ridx1,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, 0xffffffffLL));
+    }
     _pyjit_sink_store32(s, dq, (int64_t)info->off_rightindex, ridx1);
     _PyJitRef rb = _pyjit_sink_load64(s, dq, (int64_t)info->off_rightblock,
                                       _PyJIT_REP_PTR);
@@ -315,9 +337,10 @@ _PyJitIntrinsic_EmitDequeAppend(const _PyJitEmitSink *s,
     return 0;
 }
 
-/* Shared inline list.append(item) fast path (exact list with spare capacity
- * ob_size < allocated).  Emits all guards before duping/storing item_val and
- * writes PyValue_None to *out_res.  Returns 0 on success, -1 on failure. */
+/* Shared inline list.append(item) fast path (exact list with rejoining cold
+ * capacity growth via obj.ListEnsureRoom).  Emits all guards before duping or
+ * storing item_val and writes PyValue_None to *out_res.  Returns 0 on success,
+ * -1 on failure. */
 int
 _PyJitIntrinsic_EmitListAppend(const _PyJitEmitSink *s, _PyJitRef self_val,
                                _PyJitRef item_val, _PyJitRef *out_res)
@@ -328,15 +351,15 @@ _PyJitIntrinsic_EmitListAppend(const _PyJitEmitSink *s, _PyJitRef self_val,
     if (_pyjit_sink_guard_exact_type(s, self_val, &PyList_Type, &lo) < 0) {
         return -1;
     }
-    _PyJitRef n = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_size,
-                                         _PyJIT_REP_SIZE, -1);
-    _PyJitRef alloc = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_allocated,
-                                             _PyJIT_REP_SIZE, -1);
-    if (_pyjit_sink_cmp_guard(s, _PyJIT_OP_arith_Lt, n, alloc) < 0) {
+    _PyJitRef ok = _pyjit_sink_unary(s, _PyJIT_OP_obj_ListEnsureRoom,
+                                     _PyJIT_REP_BOOL, lo);
+    if (s->emit_guard(s->ctx, ok) < 0) {
         return -1;
     }
 
     /* Commit: dup item, place into ob_item[n], increment ob_size. */
+    _PyJitRef n = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_size,
+                                         _PyJIT_REP_SIZE, -1);
     _PyJitRef owned = s->emit_dup(s->ctx, item_val);
     (void)_pyjit_sink_ternary(s, _PyJIT_OP_obj_ListPlaceItem, _PyJIT_REP_NONE,
                               lo, n, owned);

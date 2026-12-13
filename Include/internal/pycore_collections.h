@@ -20,6 +20,7 @@ typedef struct _PyCollectionsDequeAppendInfo {
     PyCFunction append_meth;
     const PyMethodDef *append_ml;
     uintptr_t append_descr_word;
+    int (*reserve_right)(PyObject *);
     int32_t blocklen;
     int32_t off_rightblock;
     int32_t off_rightindex;

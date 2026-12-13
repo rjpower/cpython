@@ -1401,6 +1401,91 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertEqual(roots, 0)
         self.assertTrue(st and all(s == BLACKLISTED for s in st))
 
+    def test_growing_listcomp_append_and_deque_zero_growth_exits_and_zero_thrash(self):
+        # Rejoining cold growth (obj.ListEnsureRoom / trace.ColdCallIfFalse)
+        # handles list capacity doublings and deque 64-item block allocations
+        # out-of-line without side-exits, side traces, or thrash unlinks.
+        got = run_eval("""
+            import collections, math, random, sys
+            import _testinternalcapi as t
+
+            pop = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+            rng = random.Random(42)
+            expected_rng = random.Random(42)
+
+            def choices_comp(k):
+                floor = math.floor
+                r = rng.random
+                return [pop[floor(r() * 62)] for _ in range(k)]
+
+            # Drive via C map() so choices_comp's listcomp is itself the root trace.
+            comp_results = list(map(lambda _: choices_comp(200), range(1200)))
+            for got_list in comp_results[:5]:
+                exp = [pop[math.floor(expected_rng.random() * 62)] for _ in range(200)]
+                assert got_list == exp
+            assert all(len(x) == 200 for x in comp_results)
+
+            sentinel = object()
+            rc0 = sys.getrefcount(sentinel)
+
+            def grow_method(n):
+                out = []
+                for i in range(n):
+                    out.append(sentinel if i == 0 else i)
+                return out
+
+            def grow_bound(n):
+                out = []
+                ap = out.append
+                for i in range(n):
+                    ap(sentinel if i == 0 else i)
+                return out
+
+            def grow_deque(n):
+                d = collections.deque()
+                ap = d.append
+                for i in range(n):
+                    ap(sentinel if i == 0 else i)
+                return d
+
+            for _ in range(200):
+                lm = grow_method(200)
+                lb = grow_bound(200)
+                dq = grow_deque(250)
+                assert len(lm) == 200 and lm[0] is sentinel and lm[-1] == 199
+                assert len(lb) == 200 and lb[0] is sentinel and lb[-1] == 199
+                assert len(dq) == 250 and dq[0] is sentinel and dq[-1] == 249
+            lm = lb = dq = None
+            assert sys.getrefcount(sentinel) == rc0
+
+            summary = t.trace_summary()
+            trees = {tr["qualname"]: tr for tr in summary["top_trees"]}
+            print((
+                summary["sides_compiled"],
+                summary["aborts"].get("thrash", 0),
+                summary["trees_unlinked"],
+                {k: (v["iterations"], v["exits_total"], v["sides"])
+                 for k, v in trees.items()
+                 if k in ("choices_comp", "grow_method", "grow_bound", "grow_deque")},
+            ))
+        """, jit="always", trace="on")
+        sides, thrash, unlinked, trees = got
+        self.assertEqual(sides, 0, f"unexpected side traces on growth: {trees}")
+        self.assertEqual(thrash, 0, f"unexpected thrash aborts: {trees}")
+        self.assertEqual(unlinked, 0, f"unexpected unlinks: {trees}")
+        self.assertIn("choices_comp", trees)
+        self.assertIn("grow_method", trees)
+        self.assertIn("grow_bound", trees)
+        self.assertIn("grow_deque", trees)
+        # Each call of 200/250 iters exits ONLY once (ForIter exhaustion), never on growth!
+        for name, k in (("choices_comp", 200), ("grow_method", 200),
+                        ("grow_bound", 200), ("grow_deque", 250)):
+            iters, exits, tsides = trees[name]
+            self.assertEqual(tsides, 0, (name, trees[name]))
+            self.assertGreater(iters, 0, (name, trees[name]))
+            # Every compiled call executes (k - 1) backedge iters per 1 loop-end exit
+            self.assertGreaterEqual(iters / max(exits, 1), k - 2, (name, trees[name]))
+
 
 if __name__ == "__main__":
     unittest.main()

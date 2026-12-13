@@ -853,6 +853,29 @@ _PyJitB_trace_CStackOk(void)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_CStackOk, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
 }
 
+typedef struct { _PyJitRef cond; _PyJitRef arg; _PyJitRef fn; } _PyJitV_trace_ColdCallIfFalse;
+static inline _PyJitV_trace_ColdCallIfFalse
+_PyJitV_trace_ColdCallIfFalse_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_trace_ColdCallIfFalse, 3, 3);
+    return (_PyJitV_trace_ColdCallIfFalse){x[0], x[1], x[2]};
+}
+static inline _PyJitV_trace_ColdCallIfFalse
+_PyJitV_trace_ColdCallIfFalse_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_trace_ColdCallIfFalse_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_trace_ColdCallIfFalse
+_PyJitV_trace_ColdCallIfFalse_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_trace_ColdCallIfFalse_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_trace_ColdCallIfFalse(_PyJitRef cond, _PyJitRef arg, _PyJitRef fn)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_ColdCallIfFalse, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {cond, arg, fn}};
+}
+
 static inline _PyJitNode
 _PyJitB_trace_Link(void)
 {
@@ -1438,29 +1461,6 @@ static inline _PyJitNode
 _PyJitB_math_IsInfDouble(_PyJitRef x)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_math_IsInfDouble, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {x}};
-}
-
-typedef struct { _PyJitRef l; int64_t ncase; } _PyJitV_list_Reserve;
-static inline _PyJitV_list_Reserve
-_PyJitV_list_Reserve_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_list_Reserve, 1, 1);
-    return (_PyJitV_list_Reserve){x[0], ins->imm};
-}
-static inline _PyJitV_list_Reserve
-_PyJitV_list_Reserve_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_list_Reserve_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_list_Reserve
-_PyJitV_list_Reserve_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_list_Reserve_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_list_Reserve(_PyJitRef l, int64_t ncase)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_list_Reserve, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 1}, .args = {l}};
 }
 
 typedef struct { _PyJitRef x; int64_t ncase; } _PyJitV_builtins_SizeOf;
@@ -7178,6 +7178,29 @@ static inline _PyJitNode
 _PyJitB_obj_DictReadableUnlocked(_PyJitRef d)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_DictReadableUnlocked, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {d}};
+}
+
+typedef struct { _PyJitRef l; } _PyJitV_obj_ListEnsureRoom;
+static inline _PyJitV_obj_ListEnsureRoom
+_PyJitV_obj_ListEnsureRoom_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_ListEnsureRoom, 1, 1);
+    return (_PyJitV_obj_ListEnsureRoom){x[0]};
+}
+static inline _PyJitV_obj_ListEnsureRoom
+_PyJitV_obj_ListEnsureRoom_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_ListEnsureRoom_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_ListEnsureRoom
+_PyJitV_obj_ListEnsureRoom_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_ListEnsureRoom_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_ListEnsureRoom(_PyJitRef l)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_ListEnsureRoom, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {l}};
 }
 
 typedef struct { _PyJitRef l; _PyJitRef i; _PyJitRef item; } _PyJitV_obj_ListPlaceItem;

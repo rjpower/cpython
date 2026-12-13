@@ -1699,9 +1699,13 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
             isinstance(callee.result, Returns)
             and callee.result.type == HandleType(Handle.DeadFrame))):
         st.marked = (span, what)
-    # A bound body that refuses has changed nothing (rop_bind), so the word
-    # may restart after it; a value's publish is the action
-    if effects - {Effect.reads} and callee.name not in BOUND_OPS.values():
+    # A bound body that refuses has changed nothing (rop_bind), and a
+    # capacity-ensuring helper (obj.ListEnsureRoom) only grows internal
+    # backing storage (leaving the object unchanged with no exception on
+    # false), so the word may restart cleanly after either.
+    if (effects - {Effect.reads}
+            and callee.name not in BOUND_OPS.values()
+            and callee.name != "obj.ListEnsureRoom"):
         adapt = is_feedback_write(c) and effects <= ADAPTATION
         set_action(w, st, span, what, adaptation=adapt)
     # A feedback argument is the definition's own entry however it was

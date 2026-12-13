@@ -678,3 +678,24 @@ class TraceOpMetadataTests(unittest.TestCase):
         self.assertEqual(op.imm, "skip")
         aspects = rop_trace_ops.op_aspects(op.name, op.cases, op.effects, op.test_only)
         self.assertTrue(aspects & rop_trace_ops.Aspect.HAS_IMM)
+
+    def test_rejoining_cold_ensure_ops_declare_write_effects_and_dce_root(self):
+        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        self.assertFalse(program.diagnostics)
+        ensure = program.externs["obj.ListEnsureRoom"]
+        eff_map = {e.effect: set(e.fields) for e in ensure.contract.effects}
+        self.assertEqual(eff_map[rop_trace_ops.Effect.reads], {"List.size", "List.allocated"})
+        self.assertEqual(eff_map[rop_trace_ops.Effect.writes], {"List.items", "List.allocated"})
+        self.assertIn(rop_trace_ops.Effect.allocates, eff_map)
+
+        machine = rop_trace_ops.machine_ops(program)
+        self.assertIn("obj.ListEnsureRoom", machine)
+        self.assertIn("trace.ColdCallIfFalse", machine)
+
+        cold_op = next(o for o in rop_trace_ops.TRACE_OPS
+                       if o.name == "trace.ColdCallIfFalse")
+        self.assertIn(rop_trace_ops.Effect.writes, cold_op.effects)
+        self.assertIn(rop_trace_ops.Effect.allocates, cold_op.effects)
+        aspects = rop_trace_ops.op_aspects(
+            cold_op.name, cold_op.cases, cold_op.effects, cold_op.test_only)
+        self.assertTrue(aspects & rop_trace_ops.Aspect.DCE_ROOT)

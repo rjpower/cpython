@@ -2528,7 +2528,7 @@ _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
     return 0;
 #else
     MJMethod *m = site->m;
-    if (ok_pslot < 0 || (is_method && ok_sslot < 0) ||
+    if (ok_pslot < 0 || (is_method && ok_sslot < 0) || be_block(be)->is_cold ||
         be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 12) {
         return 0;
     }

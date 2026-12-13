@@ -1558,18 +1558,21 @@ emit_native_mdescr_dispatch(const MJInlineSite *site, MJBlockEmit *be,
 
 static int
 try_inline_call_native(const MJInlineSite *site, MJBlockEmit *be,
-                       const _PyJitRef *args,
+                       const _PyJitRef *args, const _PyFbHeader *fh,
                        int32_t ok_bid, int16_t ok_pslot,
                        int32_t err_bid, int16_t err_pslot)
 {
     MJMethod *m = site->m;
-    if (site->ic != NULL || ok_pslot < 0 ||
+    if (site->ic != NULL || ok_pslot < 0 || be_block(be)->is_cold ||
+        fh == NULL ||
+        (fh->state != FB_MONO && fh->state != FB_POLY && fh->state != FB_MEGA) ||
         be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 10) {
         return 0;
     }
     const _PyIRWord *head = &site->words[site->word_idx];
     _PyIRWord word = head[0];
-    if (IR_IS_KW_WORD(word) || IR_IS_EX_WORD(word)) {
+    if (IR_HANDLER(word) != ROP_HANDLER_Call_Generic ||
+        IR_IS_KW_WORD(word) || IR_IS_EX_WORD(word)) {
         return 0;
     }
     int no_self = (word & IR_F_NO_SELF) != 0;
@@ -1789,7 +1792,7 @@ _PyMethodJit_TryInlineCasesOp(const MJInlineSite *site, uint16_t *next_slot,
         return 0;
     }
     if (call_op == _PyJIT_OP_call_Native && ncases == 2 && nargs == 4) {
-        return try_inline_call_native(site, be, args,
+        return try_inline_call_native(site, be, args, fh,
                                       succ[0], pslot[0], succ[1], pslot[1]);
     }
     if (call_op == _PyJIT_OP_obj_ValueGetattr && ncases == 2 && nargs == 2) {

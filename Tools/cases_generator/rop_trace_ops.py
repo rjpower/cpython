@@ -167,6 +167,7 @@ class Aspect(enum.IntFlag):
     KERNEL_FORBIDDEN = 1 << 9
     LINK_WRITER = 1 << 10
     INLINE_CASES = 1 << 11
+    RESTARTABLE = 1 << 12
 
 
 MEM_OPS: dict[str, tuple[MemRole, MemKind, int]] = {
@@ -208,7 +209,7 @@ INLINE_CASES_OPS = frozenset(("frame.Unobserved", "fb.PolyShape",
 
 
 def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
-               test_only: bool) -> Aspect:
+               test_only: bool, restartable: bool = False) -> Aspect:
     bits = Aspect(0)
     has_cases = len(cases) > 1
     if name == "trace.Guard" or has_cases:
@@ -235,6 +236,8 @@ def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
         bits |= Aspect.LINK_WRITER
     if name in INLINE_CASES_OPS:
         bits |= Aspect.INLINE_CASES
+    if restartable:
+        bits |= Aspect.RESTARTABLE
     return bits
 
 
@@ -1009,6 +1012,9 @@ class Entry:
     sufficient_decides: bool = False
     # `commutative`: the order of its two operands does not matter
     commutative: bool = False
+    # `restartable`: internal backing-storage mutation only (leaves observable
+    # state unchanged with no exception on failure)
+    restartable: bool = False
     requires: tuple = ()        # its required facts of operands (row_requires)
     # Its required facts of the values in homes it takes by address
     # (row_requires), which pass 7 proves of what the slot holds
@@ -1075,7 +1081,8 @@ class Entry:
         object.__setattr__(self, "mem_kind", kind)
         object.__setattr__(self, "mem_width", width)
         object.__setattr__(self, "aspects",
-                           op_aspects(self.name, self.cases, self.effects, self.test_only))
+                           op_aspects(self.name, self.cases, self.effects,
+                                      self.test_only, self.restartable))
 
 
 def field_index(program: Program) -> dict[str, int]:
@@ -1475,6 +1482,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                         tests_decide=x.test_decides, sufficient=sufficient_facts(x),
                         sufficient_decides=x.sufficient_decides,
                         commutative=x.commutative,
+                        restartable=x.restartable,
                         requires=requires, home_requires=home_requires,
                         witnessed=witnessed, ensures=ensures, provides=provides,
                         sets=allocator_set(program, allocators.get(x.name)),

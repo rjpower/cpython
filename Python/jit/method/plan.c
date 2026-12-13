@@ -286,16 +286,19 @@ tpl_plan_cache_get(const _PyTraceTpl *t)
     return &tpl_plan_cache[tid];
 }
 
-/* Resolve the _PyTraceTpl for word w: returns a bound-method .rop template
- * from _PyTrace_BoundTemplates[] (e.g. Call.BoundMethod2.append from
- * Objects/listobject.rop) when the site's feedback pins a matching binding,
+/* Resolve the _PyTraceTpl for word w: returns a bound .rop template from
+ * _PyTrace_BoundTemplates[] (Call.Bound1.*, Call.Bound2[_TT].*,
+ * Call.BoundMethod2.*) when the site's feedback pins a matching binding,
  * else the handler's base arm template. */
 const _PyTraceTpl *
 _PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w, int handler)
 {
     const _PyTraceTpl *t = template_of(handler);
     if (t == NULL || m == NULL || m->words == NULL ||
-        handler != ROP_HANDLER_Call_BoundMethod2 ||
+        (handler != ROP_HANDLER_Call_Bound1 &&
+         handler != ROP_HANDLER_Call_Bound2 &&
+         handler != ROP_HANDLER_Call_Bound2_TT &&
+         handler != ROP_HANDLER_Call_BoundMethod2) ||
         (int)IR_HANDLER(m->words[w]) != handler) {
         return t;
     }
@@ -309,6 +312,15 @@ _PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w, int handler)
     }
     const _PyFbCall *fb = (const _PyFbCall *)fh;
     if (fb->bound.binding == NULL || fb->bound.def == NULL) {
+        return t;
+    }
+    /* Keep len and isinstance on their base arm templates so
+     * special_intrinsics.c lowers them with zero C calls (handling
+     * str/dict/set inline for len, and constant/dynamic types branchlessly
+     * for isinstance; matches trace/reduce.c for isinstance). */
+    const char *bname = fb->bound.binding->name;
+    if (bname != NULL &&
+        (strcmp(bname, "isinstance") == 0 || strcmp(bname, "len") == 0)) {
         return t;
     }
     for (int i = 0; i < _PyTRACE_TPL_NBOUND; i++) {

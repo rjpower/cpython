@@ -1700,12 +1700,12 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
             and callee.result.type == HandleType(Handle.DeadFrame))):
         st.marked = (span, what)
     # A bound body that refuses has changed nothing (rop_bind), and a
-    # capacity-ensuring helper (obj.ListEnsureRoom) only grows internal
-    # backing storage (leaving the object unchanged with no exception on
-    # false), so the word may restart cleanly after either.
+    # `restartable` extern only updates internal backing storage (leaving
+    # observable state unchanged with no exception on failure), so the word
+    # may restart cleanly after either.
     if (effects - {Effect.reads}
             and callee.name not in BOUND_OPS.values()
-            and callee.name != "obj.ListEnsureRoom"):
+            and not (isinstance(callee, Extern) and callee.restartable)):
         adapt = is_feedback_write(c) and effects <= ADAPTATION
         set_action(w, st, span, what, adaptation=adapt)
     # A feedback argument is the definition's own entry however it was

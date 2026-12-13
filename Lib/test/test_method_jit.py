@@ -5156,5 +5156,124 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
             self.assertIn(expected_op, section,
                           f"expected {expected_op} in {fn_name}:\n{section}")
 
+    def test_rop_bound_templates_builtins_and_math(self):
+        # Verify JIT-M expands _PyTrace_BoundTemplates[] directly from .rop
+        # for Call.Bound1 (abs, math.sqrt/fabs/floor/ceil) and Call.Bound2[_TT]
+        # (min, max) with zero call.Bound* calls on the fast path, while
+        # preserving refusal fallbacks and binding-identity guards.
+        code = textwrap.dedent("""
+            import math
+            import _testinternalcapi as capi
+            capi.set_jit_warmup(16)
+
+            from math import sqrt, fabs, floor, ceil
+
+            def jit_abs(x):
+                return abs(x)
+
+            def jit_min(a, b):
+                return min(a, b)
+
+            def jit_max(a, b):
+                return max(a, b)
+
+            def jit_sqrt(x):
+                return sqrt(x)
+
+            def jit_fabs(x):
+                return fabs(x)
+
+            def jit_floor(x):
+                return floor(x)
+
+            def jit_ceil(x):
+                return ceil(x)
+
+            # Warm up and verify fast paths (int + float)
+            for i in range(40):
+                assert jit_abs(-i - 1) == i + 1
+                assert jit_abs(-1.5 - i) == 1.5 + i
+                assert jit_min(i, 20) == (i if i < 20 else 20)
+                assert jit_min(float(i), 20.5) == (float(i) if i < 20.5 else 20.5)
+                assert jit_max(i, 20) == (20 if i < 20 else i)
+                assert jit_max(float(i), 20.5) == (20.5 if i < 20.5 else float(i))
+                assert jit_sqrt(float(i * i)) == float(i)
+                assert jit_fabs(-0.5 - i) == 0.5 + i
+                assert jit_floor(i + 0.75) == i
+                assert jit_floor(-i - 0.25) == -i - 1
+                assert jit_floor(i) == i
+                assert jit_ceil(i + 0.25) == i + 1
+                assert jit_ceil(-i - 0.75) == -i
+                assert jit_ceil(i) == i
+
+            for fn in (jit_abs, jit_min, jit_max, jit_sqrt, jit_fabs,
+                       jit_floor, jit_ceil):
+                assert capi.jit_unit(fn.__code__)["published"], fn.__name__
+
+            # Refusal / fallback edge cases after compilation
+            assert jit_abs(-(1 << 50)) == (1 << 50)
+            assert jit_min(3, 2.5) == 2.5
+            assert jit_max(2.5, 3) == 3
+
+            class Custom:
+                def __abs__(self): return 42
+                def __floor__(self): return -7
+                def __ceil__(self): return 8
+
+            c = Custom()
+            assert jit_abs(c) == 42
+            assert jit_floor(c) == -7
+            assert jit_ceil(c) == 8
+
+            for bad_fn, bad_arg, exc in (
+                (jit_sqrt, -1.0, ValueError),
+                (jit_floor, float("nan"), ValueError),
+                (jit_ceil, float("inf"), OverflowError),
+            ):
+                try:
+                    bad_fn(bad_arg)
+                except exc:
+                    pass
+                else:
+                    raise AssertionError(f"{bad_fn.__name__}({bad_arg}) did not raise")
+
+            # Soundness of binding identity guard: rebinding global must miss cleanly
+            saved_floor = floor
+            floor = lambda x: 999
+            try:
+                assert jit_floor(1.5) == 999
+            finally:
+                floor = saved_floor
+            assert jit_floor(1.5) == 1
+            print("OK")
+        """)
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=ir",
+            "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        err = res.err.decode()
+        for fn_name, expected_ops, forbidden_op in (
+            ("jit_abs", ("arith.AbsChecked", "arith.AbsDouble"), "call.Bound1"),
+            ("jit_min", ("arith.MinScaled", "arith.MinDoubles"), "call.Bound2"),
+            ("jit_max", ("arith.MaxScaled", "arith.MaxDoubles"), "call.Bound2"),
+            ("jit_sqrt", ("arith.SqrtDouble",), "call.Bound1"),
+            ("jit_fabs", ("arith.AbsDouble",), "call.Bound1"),
+            ("jit_floor", ("math.FloorDouble",), "call.Bound1"),
+            ("jit_ceil", ("math.CeilDouble",), "call.Bound1"),
+        ):
+            marker = f"[method-jit] {fn_name} "
+            idx = err.find(marker)
+            self.assertNotEqual(idx, -1, f"missing IR dump for {fn_name}")
+            next_idx = err.find("[method-jit] ", idx + len(marker))
+            section = err[idx:next_idx] if next_idx != -1 else err[idx:]
+            for op in expected_ops:
+                self.assertIn(op, section,
+                              f"expected {op} in {fn_name}:\n{section}")
+            self.assertNotIn(forbidden_op, section,
+                             f"unexpected {forbidden_op} in {fn_name}:\n{section}")
+
 if __name__ == "__main__":
     unittest.main()

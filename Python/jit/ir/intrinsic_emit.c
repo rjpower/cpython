@@ -561,8 +561,8 @@ _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
      * tables, and guarantees dk_entries[0..] has >=5 allocated readable slots
      * right after dk_indices so speculative slot-0 loads on DKIX_EMPTY are
      * always in-bounds). */
-    _PyJitRef log2 = _pyjit_sink_load_u8(
-        s, keys, (int64_t)offsetof(PyDictKeysObject, dk_log2_size));
+    _PyJitRef log2 = _pyjit_sink_load_field(
+        s, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
     _PyJitRef log2_adj = _pyjit_sink_sub(
         s, log2, s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
     if (_pyjit_sink_guard_ltu(
@@ -832,8 +832,8 @@ _PyJitRef
 _PyJitIntrinsic_EmitSetAsciiMask64Bit(const _PyJitEmitSink *s, _PyJitRef so,
                                       _PyJitRef ch)
 {
-    _PyJitRef finger = _pyjit_sink_load64(
-        s, so, (int64_t)offsetof(PySetObject, finger), _PyJIT_REP_I64);
+    _PyJitRef finger = _pyjit_sink_load_field(
+        s, so, _PyJIT_FIELD_Set_finger, _PyJIT_REP_I64, -1);
     return _pyjit_sink_test_bit_in_mask(s, ch, finger);
 }
 

@@ -1136,8 +1136,9 @@ emit_shared_unicode_dealloc_entry(_PyJitAsm *a, int fallback_lbl)
 
 /* Shared trampoline body for _PyJIT_COLD_CALL1:
  * Entered via `call` with R10 = arg0, R11 = int (*fn)(void *).
- * Preserves all allocatable caller-saved regs, sets CC_L / CC_B / CC_NE
- * iff fn(arg0) == 0, and returns to the cold site (ret preserves flags). */
+ * Preserves all allocatable caller-saved regs, sets ZF iff fn(arg0) == 0
+ * (leaving the int return value in R11), and returns to the cold site
+ * (ret preserves flags). */
 static void
 emit_call1_trampoline_body(_PyJitAsm *a, uint32_t cfa_on_call,
                            int emit_entry_cfa, uint32_t cold_frame,
@@ -1158,8 +1159,6 @@ emit_call1_trampoline_body(_PyJitAsm *a, uint32_t cfa_on_call,
     x64_add_imm(a, RSP, (int32_t)cold_frame);
     x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
     x64_test_r_width(a, R11, 4);
-    x64_setcc(a, CC_NE, R11);
-    x64_cmp_imm(a, R11, 1);
     x64_ret(a);
     x64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
 }
@@ -1299,6 +1298,9 @@ emit_mj_cold_call1_site(_PyJitCodegen *c, const _PyJitColdClose *cc,
     }
     else {
         x64_call_rel32_label(&c->a, local_lbl);
+    }
+    if (cc->exit >= 0) {
+        x64_jcc(&c->a, CC_NE, cc->exit);
     }
     x64_jmp(&c->a, cc->back);
 }

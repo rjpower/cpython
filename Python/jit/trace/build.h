@@ -637,10 +637,10 @@ python_row(int op)
 static inline int
 effectful(int op)
 {
-    if (op == _PyJIT_OP_obj_ListEnsureRoom) {
-        /* Capacity-only growth leaves the list unchanged and no exception
-         * pending on failure; the word stays cleanly restartable before its
-         * commit (obj.ListPlaceItem / List.size store). */
+    if ((_PyJit_Ops[op].aspects & _PyJIT_ASPECT_RESTARTABLE) != 0) {
+        /* Restartable internal-storage-only helper (e.g. capacity growth)
+         * leaves observable state unchanged with no exception pending on
+         * failure; the word stays cleanly restartable before its commit. */
         return 0;
     }
     return (_PyJit_Ops[op].effects &

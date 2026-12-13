@@ -3,11 +3,14 @@
 
 Serves on 127.0.0.1:<port>:
   1. All locally built/repacked wheels from --wheelhouse (native PyJIT-ABI wheels,
-     repacked marin-* wheels, and pure-Python fallbacks).
-  2. For packages NOT in --wheelhouse, proxies & caches STRICTLY `*-none-any.whl`
-     pure-Python wheels from upstream PyPI — STRIPPING all upstream non-`none-any`
-     wheels (including `abi3`!) and all sdists so `uv pip install --only-binary :all:`
-     can NEVER silently install an ABI-incompatible wheel.
+     repacked marin-* wheels, prefetched Tier 0 wheels, and pure-Python fallbacks).
+  2. For packages NOT in --wheelhouse, proxies & caches:
+     - STRICTLY `*-none-any.whl` pure-Python wheels from upstream PyPI, plus
+     - Verified Tier 0 `py3-none-manylinux*x86_64*` / `py3-none-linux_x86_64`
+       wheels for packages explicitly allowlisted in `tier0.toml`, verified via
+       `nm -D -u` to import ZERO `Py*`/`_Py*` symbols before caching/serving.
+     ALL other platform wheels, ALL `abi3` wheels, and ALL sdists are stripped so
+     `uv pip install --only-binary :all:` can NEVER install an ABI-incompatible wheel.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import html.parser
 import os
 import re
 import socketserver
+import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -28,9 +32,14 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+PORTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(PORTS_DIR))
+import wheel_retag  # noqa: E402
+
 DEFAULT_BASE = Path("/home/power/code/cpython/.worktrees/python-boil-the-ocean/build")
 DEFAULT_WHEELHOUSE = DEFAULT_BASE / "ports-wheelhouse"
 DEFAULT_CACHE = DEFAULT_BASE / "ports-cache"
+DEFAULT_TIER0_CONFIG = PORTS_DIR / "tier0.toml"
 UPSTREAM_SIMPLE = "https://pypi.org/simple"
 
 
@@ -92,6 +101,7 @@ class WheelIndexState:
         *,
         upstream: str = UPSTREAM_SIMPLE,
         offline: bool = False,
+        tier0_config: Path = DEFAULT_TIER0_CONFIG,
     ) -> None:
         self.wheelhouse = wheelhouse
         self.cache_dir = cache_dir
@@ -99,10 +109,18 @@ class WheelIndexState:
         self.wheel_cache.mkdir(parents=True, exist_ok=True)
         self.upstream = upstream.rstrip("/")
         self.offline = offline
+        self.tier0_allowlist: set[str] = set(wheel_retag.load_tier0_config(tier0_config).keys())
         self._lock = threading.Lock()
         self._local_meta_cache: dict[tuple[str, int, int], tuple[str, str | None]] = {}
         self._upstream_index_cache: dict[str, list[dict[str, str | None]]] = {}
         self._proxy_urls: dict[str, tuple[str, str | None]] = {}
+
+    def _is_allowed_upstream_wheel(self, norm_pkg: str, filename: str) -> bool:
+        if filename.endswith("-none-any.whl"):
+            return True
+        if norm_pkg in self.tier0_allowlist and wheel_retag.is_tier0_linux_wheel_filename(filename):
+            return True
+        return False
 
     def _local_wheel_info(self, path: Path) -> tuple[str, str | None]:
         st = path.stat()
@@ -132,11 +150,11 @@ class WheelIndexState:
                 return self._upstream_index_cache[norm_pkg]
 
         if self.offline:
-            # Serve already-cached pure-Python wheels if present
-            cached_files = sorted(self.wheel_cache.glob("*-none-any.whl"))
+            # Serve already-cached pure-Python or verified Tier 0 wheels if present
+            cached_files = sorted(self.wheel_cache.glob("*.whl"))
             entries = []
             for p in cached_files:
-                if wheel_dist_name(p.name) == norm_pkg:
+                if wheel_dist_name(p.name) == norm_pkg and self._is_allowed_upstream_wheel(norm_pkg, p.name):
                     sha, req_py = self._local_wheel_info(p)
                     entries.append(
                         {
@@ -174,9 +192,11 @@ class WheelIndexState:
             parsed = urllib.parse.urlsplit(href)
             fname = text or Path(urllib.parse.unquote(parsed.path)).name
 
-            # STRICT FILTER: ONLY `*-none-any.whl` pure-Python wheels pass through!
-            # Strips ALL platform wheels, ALL abi3 wheels, and ALL sdists (.tar.gz/.zip).
-            if not fname.endswith("-none-any.whl"):
+            # STRICT FILTER: ONLY `*-none-any.whl` pure-Python wheels, PLUS allowlisted
+            # Tier 0 `py3-none-manylinux*x86_64*` / `linux_x86_64` wheels (verified by
+            # `nm -D -u` on download before caching/serving).
+            # Strips ALL cp3*/abi3 wheels, non-allowlisted platform wheels, and ALL sdists.
+            if not self._is_allowed_upstream_wheel(norm_pkg, fname):
                 continue
 
             sha256 = None
@@ -204,7 +224,10 @@ class WheelIndexState:
         return filtered
 
     def resolve_cached_proxy_wheel(self, filename: str) -> Path | None:
-        if not filename.endswith("-none-any.whl") or "/" in filename or "\\" in filename:
+        if "/" in filename or "\\" in filename or not filename.endswith(".whl"):
+            return None
+        norm_pkg = wheel_dist_name(filename)
+        if not self._is_allowed_upstream_wheel(norm_pkg, filename):
             return None
         target = self.wheel_cache / filename
         if target.is_file():
@@ -216,7 +239,7 @@ class WheelIndexState:
             entry = self._proxy_urls.get(filename)
         if not entry:
             # Refresh index for this package in case server restarted
-            self.get_upstream_pure_wheels(wheel_dist_name(filename))
+            self.get_upstream_pure_wheels(norm_pkg)
             with self._lock:
                 entry = self._proxy_urls.get(filename)
         if not entry:
@@ -232,7 +255,29 @@ class WheelIndexState:
                 raise RuntimeError(f"SHA256 mismatch downloading {filename}")
         tmp = target.with_suffix(".whl.tmp")
         tmp.write_bytes(data)
-        tmp.replace(target)
+        if not filename.endswith("-none-any.whl"):
+            # Mandatory Tier 0 verification before exposing/caching any platform wheel!
+            try:
+                # Rename to real wheel filename in a staging path so tag check sees true name
+                stage = target.parent / f".verify-{os.getpid()}-{threading.get_ident()}"
+                stage.mkdir(exist_ok=True)
+                staged_whl = stage / filename
+                tmp.replace(staged_whl)
+                try:
+                    wheel_retag.verify_tier0_wheel(staged_whl)
+                except Exception:
+                    staged_whl.unlink(missing_ok=True)
+                    raise
+                staged_whl.replace(target)
+            finally:
+                tmp.unlink(missing_ok=True)
+                if "stage" in locals():
+                    try:
+                        stage.rmdir()
+                    except OSError:
+                        pass
+        else:
+            tmp.replace(target)
         return target
 
 
@@ -417,6 +462,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--wheelhouse", type=Path, default=DEFAULT_WHEELHOUSE)
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE)
+    parser.add_argument("--tier0-config", type=Path, default=DEFAULT_TIER0_CONFIG)
     parser.add_argument("--upstream", default=UPSTREAM_SIMPLE)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--quiet", action="store_true")
@@ -427,11 +473,12 @@ def main() -> int:
         args.cache_dir,
         upstream=args.upstream,
         offline=args.offline,
+        tier0_config=args.tier0_config,
     )
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state, quiet=args.quiet))
     print(
         f"PyJIT PEP 503 Simple Index listening on http://{args.host}:{args.port}/simple "
-        f"(wheelhouse={args.wheelhouse}, offline={args.offline})",
+        f"(wheelhouse={args.wheelhouse}, tier0={len(state.tier0_allowlist)} pkgs, offline={args.offline})",
         flush=True,
     )
     try:

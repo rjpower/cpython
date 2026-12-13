@@ -1,0 +1,64 @@
+# Declarative Tier 0 zero-Py*-symbol platform wheel allowlist.
+#
+# Every Tier 0 wheel accepted by `wheel_retag.py fetch-tier0` or proxied on
+# demand by `serve_pypi.py` MUST satisfy all three invariants:
+#   1. Wheel tag is `py3-none-manylinux*x86_64*`, `py2.py3-none-manylinux*x86_64*`,
+#      `py3-none-linux_x86_64`, or `*-none-any` (NEVER `cp3*` or `abi3`).
+#   2. Zero Python C-API extension modules (`*.cpython-*.so`, `*.abi3.so`, etc.).
+#   3. Zero undefined `Py*` or `_Py*` dynamic symbols across EVERY ELF binary
+#      and shared library inside the wheel (verified via `nm -D -u`).
+#
+# Packages with a pinned `version` can be prefetched into `ports-wheelhouse/` via:
+#   python3 pyjit/ports/wheel_retag.py fetch-tier0 [pkg ...]
+
+[packages.bubblewrap-bin]
+version = "0.11.0"
+description = "Static bwrap binary (marin-shellbox, evalrecords, taskforge, core)"
+
+[packages.wandb]
+version = "0.26.0"
+description = "Go wandb-core binary + pure-Python client (levanter, core)"
+
+[packages.watchdog]
+version = "6.0.0"
+description = "Pure-Python Linux inotify watcher (marin-root, haliax, levanter)"
+
+[packages.playwright]
+version = "1.57.0"
+description = "Node/Playwright CLI driver + pure-Python client (marina)"
+
+[packages.ruff]
+version = "0.14.3"
+description = "Standalone Rust linter/formatter CLI binary"
+
+[packages.uv]
+version = "0.13.5"
+description = "Standalone Rust package manager CLI binary"
+
+[packages.pyrefly]
+version = "1.0.0"
+description = "Standalone Rust type-checker CLI binary"
+
+[packages.maturin]
+description = "Standalone Rust/Python wheel builder binary"
+
+[packages.cmake]
+description = "Standalone CMake binary bundle"
+
+[packages.ninja]
+description = "Standalone Ninja binary bundle"
+
+[packages.patchelf]
+description = "Standalone patchelf binary bundle"
+
+[packages.jax-cuda13-pjrt]
+description = "Pure C-ABI CUDA PJRT plugin shared library"
+
+[packages.jax-rocm10-pjrt]
+description = "Pure C-ABI ROCm PJRT plugin shared library"
+
+[packages.libclang]
+description = "Pure C-ABI libclang shared library"
+
+[packages.xprof]
+description = "Standalone XProf binary/plugin bundle"

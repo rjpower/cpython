@@ -1,0 +1,31 @@
+[port]
+name = "jiter"
+version = "0.11.1"
+phase = "2a"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/a3/68/0357982493a7b20925aece061f7fb7a2678e3b232f8d73a6edb7e5304443/jiter-0.11.1.tar.gz"
+sha256 = "849dcfc76481c0ea0099391235b7ca97d7279e0fa4c86005457ac7c88e8b76dc"
+
+[build]
+depends = []
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/jiter", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/jiter" }
+
+[verify]
+check_soabi = true
+import_test = """
+import jiter
+
+obj = jiter.from_json(b'{"id": 42, "tags": ["a", "b"], "nested": {"x": 1.5, "ok": true}}')
+assert obj == {"id": 42, "tags": ["a", "b"], "nested": {"x": 1.5, "ok": True}}, obj
+partial = jiter.from_json(b'{"a": [1, 2, 3', partial_mode="on")
+assert partial == {"a": [1, 2, 3]}, partial
+big = jiter.from_json(("[" + ",".join(str(i) for i in range(10000)) + "]").encode())
+assert len(big) == 10000 and big[-1] == 9999
+print("jiter OK:", jiter.__version__, obj["id"])
+"""

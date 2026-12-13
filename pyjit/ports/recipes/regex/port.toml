@@ -1,0 +1,30 @@
+[port]
+name = "regex"
+version = "2026.1.14"
+phase = "2a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/ad/f2/638ef50852dc5741dc3bb3c7d4e773d637bc20232965ef8b6e7f6f7d4445/regex-2026.1.14.tar.gz"
+sha256 = "7bdd569b6226498001619751abe6ba3c9e3050f79cfe097e84f25b2856120e78"
+
+[build]
+depends = []
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import regex
+import regex._regex as _r
+
+m = regex.match(r"(?P<word>\\p{L}+)-(?P<num>\\d+)", "café-42")
+assert m and m.group("word") == "café" and m.group("num") == "42"
+assert regex.findall(r"\\d+", "a1b22c333") == ["1", "22", "333"]
+# Fuzzy matching + repeated captures
+fm = regex.search(r"(?:hello){e<=1}", "hxllo world")
+assert fm and fm.group(0) == "hxllo"
+print("regex OK:", regex.__version__, _r.__file__)
+"""

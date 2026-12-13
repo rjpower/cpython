@@ -1,0 +1,31 @@
+[port]
+name = "ml-dtypes"
+version = "0.5.4"
+phase = "2a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/0e/4a/c27b42ed9b1c7d13d9ba8b6905dece787d6259152f2309338aed29b2447b/ml_dtypes-0.5.4.tar.gz"
+sha256 = "8ab06a50fb9bf9666dd0fe5dfb4676fa2b0ac0f31ecff72a6c3af8e22c063453"
+
+[build]
+depends = ["numpy"]
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import numpy as np
+import ml_dtypes
+
+for dt in (ml_dtypes.bfloat16, ml_dtypes.float8_e4m3fn, ml_dtypes.float8_e5m2, ml_dtypes.int4):
+    arr = np.array([0, 1, 2, 3], dtype=dt)
+    assert arr.dtype == np.dtype(dt)
+    assert arr.astype(np.float32).tolist() == [0.0, 1.0, 2.0, 3.0]
+
+bf = np.arange(1000, dtype=np.float32).astype(ml_dtypes.bfloat16)
+assert bf.shape == (1000,) and float(bf[10]) == 10.0
+print("ml-dtypes OK:", ml_dtypes.__version__, ml_dtypes._ml_dtypes_ext.__file__)
+"""

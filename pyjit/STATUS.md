@@ -4,30 +4,30 @@ Single source of truth for the selected golden, benchmark progression, known gap
 
 ## Live state
 
-- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`e07385f76b0`** (2026-12-12),
-  tag `pyjit-golden-20261212-jit-policy-startup` (Stage A API firewalls + Hydrogen #14 P1/P2
-  [`c2b909ab262`] + C-API borrow-pinning & `cpython/pyvalue_borrow_compat.h` [`ed1e6c9c63c`,
-  `5051c384cff`] + subinterpreter W^X guard [`3dcbc4d63a6`] + single-owner `JitPolicy`, fast 1-pass
-  `<module>`/`<class>` lowering, import-time JIT deferral, `fixup_yield_from_getiter` flag gate,
-  and expanded `pyvalue_borrow_compat.h` [`e07385f76b0`]; local-only policy: advance `pyjit/golden`
-  and tag locally — do not run `promote.py` or `git push`).
-- **Validation**: Stage A (`c2b909ab262`) **4/4 local configs 635/635 PASS** (52,346 subtests each,
-  0 `verify.c` asserts, 0 warnings) + `PYTHONMALLOC=debug` 51/51; `e07385f76b0` verified on
-  `tj95-assert` (`PYTHONMALLOC=debug`), `tj95-release`, `tj95-clang`, and `tj95-pgo-prefix`
-  (Clang 21 + ThinLTO + PGO): `test_jit` (`85/85` incl. `TestJitPolicy`), 14 method/trace JIT suites
-  (`372` tests), `test_ir`, `test_import`, `test_importlib`, `test_capi.test_borrow_scope`,
-  `test_struct`, `check_header_deps.py` exit 0, `lint_static.py --strict == 0` across all 9 rules.
-- **Real-world rollout (`marin-zephyr` E2E + Clang 21 ThinLTO+PGO parity)**: Declarative ports tree
-  in [ports/](ports/README.md) (prelude-refactored: `#ifdef Py_VALUE_COMPAT` `100 → 20`, 0 inside
-  function bodies, `compileall` `.pyc` precompilation) built all 14 native wheels
-  (`boilvalrc3-316-x86_64-linux-gnu`), installed 90 packages via localhost PEP 503 mirror + `uv`,
-  and passed **420/420** runnable Zephyr pytest tests under `PYTHON_JIT=on PYTHON_TRACE=on`.
+- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`fd1b689144f`** (2026-12-12),
+  tag `pyjit-golden-20261212-iter14` (Stage A API firewalls + C-API borrow-pinning + `JitPolicy`
+  startup polish [`e07385f76b0`] + unified pass pipeline/shared `jit/ir/` simplifier/declarative
+  `intrinsics.def` [`44bced78ad1`] + **Iter 14A/B/C** [`79c4002c313`] + `JitPolicy` import-heat
+  suppression & branchless `DKIX_EMPTY` `dict.get` [`fd1b689144f`]; local-only policy: advance
+  `pyjit/golden` and tag locally — do not run `promote.py` or `git push`).
+- **Validation**: `fd1b689144f` / `79c4002c313` verified across `tj95-assert` (`PYTHONMALLOC=debug`),
+  `tj95-release`, `tj95-clang`, and `tj95-pgo-prefix` (Clang 21 + ThinLTO + PGO): **39/39** core,
+  IR, JIT, trace, typecache, GC, container, and `rop_generator` suites (`2,043` tests),
+  `check_header_deps.py` exit 0, `lint_static.py --strict == 0` across all 9 rules.
+- **Real-world rollout (`marin-zephyr` + Wave 2A Marin ports + Clang 21 ThinLTO+PGO)**:
+  - Declarative ports tree in [ports/](ports/README.md) expanded to **31 native recipes** (**+16
+    Wave 2A wheels**, `54` total wheels in wheelhouse, **0 per-package C patches / 0 `#ifdef
+    Py_VALUE_COMPAT` added** via `-DPy_VALUE_BORROW_COMPAT` + shared Cython/PyO3 patches) plus
+    ELF-verified **Tier 0** `py3-none-manylinux*` pass-through (`tier0.toml`, 7 pinned wheels).
+  - `marin-finelog-server` unblocked all 11 previously-failing Zephyr runner tests (`test_runners.py`:
+    **24 passed, 1 xfailed, 0 failed**); `marin-dupekit` passes **15/15** under `JIT=on TRACE=on`.
   - **Cold import (`import polars, pyarrow, pydantic, zephyr`, median of 5)**: **`835.2 ms → 265.8 ms`**
-    (**`3.14×` faster**, **`1.34×`** vs Clang+ThinLTO+PGO+BOLT CPython 3.12's `198.9 ms`; `JIT=on`
-    now has **0** import-time compiles vs 54 previously).
-  - **Zephyr `benchmark_shuffle.py` (`8×50k`, Clang 21 ThinLTO+PGO)**: `stage0_max` **`5.00 s`**
-    (`5.73 s` total, `23.67 s` user CPU) vs CPython 3.12 **`6.24 s`** (`6.86 s` total, `26.81 s`
-    user CPU) = **`1.25×` faster active compute** (`1.20×` end-to-end, `1.37×` over `JIT=off`).
+    (**`3.14×` faster**, **`1.34×`** vs Clang+ThinLTO+PGO+BOLT CPython 3.12's `198.9 ms`; **0**
+    import-time JIT compiles).
+  - **Zephyr `benchmark_shuffle.py` (`8×50k`, Iter 14 Clang 21 ThinLTO+PGO)**: `stage0_max`
+    **`4.74 s`** (`5.52 s` total, `22.53 s` user CPU) vs pre-Iter 14 `5.00 s` (**−5.2%**) vs
+    CPython 3.12 **`6.20 s`** (`6.85 s` best / `10.35 s` med, `26.59 s` user CPU) = **`1.31×`
+    faster active compute** (`0.765×` walltime, **−15.3%** user CPU).
 - **Full Iter 13 archive**: [results/iter13_16app_eval/README.md](results/iter13_16app_eval/README.md)
   (quiet CPU 15 in `bench.slice`, interleaved rounds, `perf stat`/`perf record`, live JIT-M asm).
 
@@ -103,26 +103,33 @@ faster). Earlier stage milestones live in [ROADMAP.md](ROADMAP.md) and `pyjit-go
 
 ## Known gaps
 
-- **Resolved since Iter 13**: Stage A API Consolidation (`Python/jit/{core,ir,target,method,trace,backends/x86_64}`
-  with compile-time `-I` firewalls), Hydrogen #14 P1-1..P2-4, C-API `Py*_SetItem` borrow-pinning +
-  shared `cpython/pyvalue_borrow_compat.h`, subinterpreter JIT W^X guard, single-owner `JitPolicy` +
-  import-time JIT deferral + fast `<module>`/`<class>` lowering + `.pyc` precompilation + Clang 21
-  ThinLTO+PGO build (`cold import 835ms → 266ms`, `Zephyr shuffle 1.25×` over CPy 3.12).
-- **Remaining cold-import gap (`265.8 ms` vs `198.9 ms`, `+66.9 ms`)**: on-the-fly RegCFG lowering
-  for imported `CO_OPTIMIZED` functions (no `.pyreg` cache yet) + no BOLT binary layout.
-- **Remaining `TRACE=on` drags**: `sqlglot_optimize` (`on/off 1.052×`), `networkx_k_core`
-  (`on/off 1.032×`), `django_template` (`on/off 1.026×`, `exits.interpret 2,548 → 5,473`).
+- **Resolved in Iter 14 (`44bced78ad1` → `fd1b689144f`)**:
+  - Unified pass pipeline metadata (`Python/jit/core/api/jit_pipeline.h`, `method/passes/pass.c`,
+    normalized `_PyMethodPass_*` naming), relocated shared simplifier/facts to `Python/jit/ir/` +
+    pure-IR `generated_jit_patterns.c.h`, and declarative `intrinsics.def` + `_PyJitEmitSink`.
+  - Inline `math.floor`/`ceil`/`int(float)` (`roundsd`+`cvttsd2si`+`int51` guard) + wide `str_u16`/`str_u32`
+    dict probes; 64 KiB 3-way SoA single-line L1 type cache + zero-frame leaf `_PyObject_GenericGetAttrValue`;
+    inline 1..4-tuple freelist/mi_heap pop + GC young-gen untrack; shared `JIT-T` `deque.append`
+    (`mako` broke `0.40×` at **`0.395×`**, `on/off 0.838×`), `list.pop()`, `dict.get()` (branchless
+    `DKIX_EMPTY`, curing `networkx_k_core` `on/off 1.032× → 0.996×`), and `str.startswith`/`endswith`
+    (curing `django_template` `on/off 1.026× → 0.998×`).
+- **Open follow-ups**:
+  - Re-run full quiet CPU-15 16-app + 29-kernel evaluation on `fd1b689144f` (after the `JitPolicy`
+    import-heat fix restored `argparse_many_optionals` to `0.69 ms`), and evaluate 3-way vs 4-way
+    L1 cache miss rate on `dulwich_log`/`html5lib`/`docutils` (`+1–2%` vs Iter 13).
+  - Remaining cold-import gap (`265.8 ms` vs `198.9 ms`, `+66.9 ms`): on-the-fly RegCFG lowering for
+    imported `CO_OPTIMIZED` functions + no BOLT binary layout.
+  - `_pickle` optimization (deferred by user): static link + borrowed-scan / `PyShape`-specialized
+    `save_dict` fast path.
 - **Accepted / deferred**: separate LIR tier, inline short strings, `PYTHON_TRACE=exits`
   `Call.DescriptorFast_TT` refleak (#803), >6-arg row tracing (#802), and pre-existing `Py_DEBUG`
   freelist `next`-pointer bit-40 warning in `clear_freelist`.
 
-## Next steps (Iter 14 toward `0.50×`, −23.1% wall left)
+## Next steps (Iter 15 & Wave 2B Marin Ports)
 
-1. **Compact Single-Line L1 Type Cache (`128 → 64 KiB`, 16B/way) + Zero-Frame `_PyObject_GenericGetAttrValue`**:
-   cut `53.8%` L1d→L2 stalls on `#10` (`0.50%`), `#12` (`0.49%`), `#14` (`0.46%`), and live `JIT-M` probes.
-2. **Inline `tuple`/Small-`PyObject` Freelist Pop + PEA-3 Instance/List/Range Sinking + GC Young-Gen Untrack**:
-   attacks ALL Top 4 + #6 + #8 symbols (`Mem/GC + GC = 10.99%`).
-3. **`JIT-T` Inline `deque.append` (`6.28%` `mako`) + `sqlglot`/`networkx`/`django` `TRACE=on` Parity**:
-   plus `str_u16`/`str_u32` inside `_PyMethodSpecial_EmitDictProbe0` (`−4.3%` `networkx_k_core`).
-4. **Inline `GenReturn`/`GenSend` + Deeper `Call.Exact`/`BoundExact` Inlining + Compile/Cold-Import Diet**:
-   `coroutines` is now `47.8%` generator C helpers; `_PyJitFacts_Add` + cold-import lowering/regalloc.
+1. **Iter 14 full quiet re-eval + L1 cache tuning**: full 16-app/29-kernel/perf eval on `fd1b689144f`
+   (including Clang ThinLTO+PGO parity) and A/B test 3-way 64 KiB vs 4-way L1 cache on megamorphic apps.
+2. **Iter 15 core JIT speedups**: inline `GenReturn`/`GenSend`, deeper `Call.Exact`/`BoundExact`
+   inlining, PEA-3 instance/list/range sinking, and `sqlglot` `TRACE=on` parity.
+3. **Wave 2B Marin ports**: `tokenizers`, `tiktoken`, `openai-harmony`, `grpcio`, `pillow`, `lxml`,
+   `scipy`, `pandas`.

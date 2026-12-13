@@ -1,0 +1,10 @@
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -49,7 +49,6 @@
+ module-name = "shellsim._native"
+ python-source = "python"
+ features = ["pyo3/extension-module"]
+-locked = true
+ strip = true
+ 
+ [tool.pytest.ini_options]

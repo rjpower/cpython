@@ -1,0 +1,47 @@
+[port]
+name = "marin-dupekit-native"
+version = "0.1.2"
+phase = "2a"
+kind = "maturin"
+
+[source]
+type = "local"
+path = "/home/power/code/marin/lib/dupekit/rust"
+
+[build]
+depends = ["numpy", "pyarrow"]
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/marin-dupekit-native", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/marin-dupekit-native" }
+
+[verify]
+check_soabi = true
+import_test = """
+import pyarrow as pa
+import dupekit_native as dk
+
+# Hashing functions
+h64 = dk.hash_xxh3_64(b"pyjit-dupekit")
+assert isinstance(h64, int) and h64 > 0
+h128 = dk.hash_xxh3_128(b"pyjit-dupekit")
+assert isinstance(h128, int) and h128 > 0
+assert len(bytes(dk.hash_blake3(b"pyjit-dupekit"))) == 32
+assert len(bytes(dk.hash_blake2(b"pyjit-dupekit"))) == 64
+batch = dk.hash_xxh3_64_batch([b"a", b"b", b"pyjit-dupekit"])
+assert len(batch) == 3 and batch[2] == h64
+
+# Bloom filter (takes u64 hashes)
+bf = dk.Bloom(1000, 0.01)
+h_alpha = dk.hash_xxh3_64(b"alpha")
+h_beta = dk.hash_xxh3_64(b"beta")
+bf.add(h_alpha)
+bf.add(h_beta)
+assert h_alpha in bf and h_beta in bf
+
+# Arrow RecordBatch transformation via FFI boundary with PyArrow
+rb = pa.record_batch({"id": ["d1", "d2"], "text": ["hello world", "pyjit rocks"]})
+out = dk.transform(rb, [dk.Transformation.Hash(input_col="text", output_col="h", algo=dk.HashAlgorithm.Xxh3_64)])
+assert out.num_rows == 2 and "h" in out.schema.names
+print("marin-dupekit-native OK:", out.schema.names, "bloom_bits:", bf.size_in_bits)
+"""

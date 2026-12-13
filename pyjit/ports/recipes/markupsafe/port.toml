@@ -1,0 +1,26 @@
+[port]
+name = "markupsafe"
+version = "3.0.3"
+phase = "2a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/7e/99/7690b6d4034fffd95959cbe0c02de8deb3098cc577c67bb6a24fe5d7caa7/markupsafe-3.0.3.tar.gz"
+sha256 = "722695808f4b6457b320fdc131280796bdceb04ab50fe1795cd540799ebe1698"
+
+[build]
+depends = []
+patches = []
+
+[verify]
+check_soabi = true
+import_test = """
+import markupsafe
+from markupsafe import Markup, escape, _speedups
+
+assert hasattr(_speedups, "_escape_inner")
+assert str(escape("<script>alert('x&y')</script>")) == "&lt;script&gt;alert(&#39;x&amp;y&#39;)&lt;/script&gt;"
+assert str(Markup("<b>%s</b>") % "<tag>") == "<b>&lt;tag&gt;</b>"
+print("markupsafe OK:", markupsafe.__version__, _speedups.__file__)
+"""

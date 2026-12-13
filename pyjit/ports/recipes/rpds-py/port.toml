@@ -1,0 +1,38 @@
+[port]
+name = "rpds-py"
+version = "0.30.0"
+phase = "2a"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/20/af/3f2f423103f1113b36230496629986e0ef7e199d2aa8392452b484b38ced/rpds_py-0.30.0.tar.gz"
+sha256 = "dd8ff7cf90014af0c0f787eea34794ebf6415242ee1d6fa91eaba725cc441e84"
+
+[build]
+depends = []
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/rpds-py", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/rpds-py" }
+
+[verify]
+check_soabi = true
+import_test = """
+from rpds import HashTrieMap, HashTrieSet, List
+
+m = HashTrieMap({"a": 1, "b": 2})
+m2 = m.insert("c", 3).remove("a")
+assert dict(m) == {"a": 1, "b": 2}
+assert dict(m2) == {"b": 2, "c": 3}
+
+s = HashTrieSet(["x", "y"]).insert("z")
+assert "x" in s and "z" in s and len(s) == 3
+
+lst = List([1, 2, 3]).push_front(0)
+assert list(lst) == [0, 1, 2, 3]
+
+big = HashTrieMap({f"k{i}": i for i in range(5000)})
+assert len(big) == 5000 and big["k4999"] == 4999
+print("rpds-py OK:", len(big))
+"""

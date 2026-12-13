@@ -1,0 +1,41 @@
+[port]
+name = "marin-finelog-server"
+version = "0.2.0"
+phase = "2a"
+kind = "maturin"
+
+[source]
+type = "local"
+path = "/home/power/code/marin/lib/finelog/rust"
+
+[build]
+depends = []
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+cargo_profile = "release"
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/marin-finelog-server", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/marin-finelog-server" }
+
+[verify]
+check_soabi = true
+import_test = """
+import tempfile, urllib.request
+import finelog_server
+
+with tempfile.TemporaryDirectory() as td:
+    with finelog_server.EmbeddedServer(log_dir=td, host="127.0.0.1", port=0) as srv:
+        assert isinstance(srv.port, int) and srv.port > 0, srv.port
+        assert srv.address == f"http://127.0.0.1:{srv.port}", srv.address
+        # Probe the live HTTP listener to confirm axum is serving
+        try:
+            with urllib.request.urlopen(f"{srv.address}/health", timeout=5) as resp:
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            status = e.code
+        assert status in (200, 404, 405), status
+        addr = srv.address
+    # Idempotent stop after context exit
+    srv.stop()
+
+print("marin-finelog-server OK:", addr)
+"""

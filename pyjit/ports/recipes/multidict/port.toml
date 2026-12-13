@@ -1,0 +1,30 @@
+[port]
+name = "multidict"
+version = "6.9.1"
+phase = "2a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/d6/99/1d4d69c3512d0ddbfa3a1b69cfd9a151012ab2eb4eabbb096201b1f0b7d8/multidict-6.9.1.tar.gz"
+sha256 = "0f06e60fa190aa7abd0914c2a766736fdc8e9f34878c4346338534b73d1b20e2"
+
+[build]
+depends = []
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import multidict
+from multidict import MultiDict, CIMultiDict, _multidict
+
+assert _multidict.__file__.endswith(".so")
+d = CIMultiDict([("Content-Type", "application/json"), ("X-Tag", "a"), ("x-tag", "b")])
+assert d["content-type"] == "application/json"
+assert d.getall("X-TAG") == ["a", "b"]
+big = MultiDict((f"k{i}", i) for i in range(5000))
+assert len(big) == 5000 and big["k4999"] == 4999
+print("multidict OK:", multidict.__version__, _multidict.__file__)
+"""

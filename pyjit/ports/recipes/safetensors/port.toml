@@ -1,0 +1,32 @@
+[port]
+name = "safetensors"
+version = "0.6.2"
+phase = "2a"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/ac/cc/738f3011628920e027a11754d9cae9abec1aed00f7ae860abbf843755233/safetensors-0.6.2.tar.gz"
+sha256 = "43ff2aa0e6fa2dc3ea5524ac7ad93a9839256b8703761e76e2d0b2a3fa4f15d9"
+
+[build]
+depends = ["numpy"]
+cargo_manifest = "bindings/python/Cargo.toml"
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/safetensors", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/safetensors" }
+
+[verify]
+check_soabi = true
+import_test = """
+import numpy as np
+from safetensors.numpy import save, load
+
+arr = np.arange(1024, dtype=np.float32).reshape(32, 32)
+raw = save({"w": arr, "b": np.ones(32, dtype=np.int64)})
+rt = load(raw)
+assert np.array_equal(rt["w"], arr)
+assert np.array_equal(rt["b"], np.ones(32, dtype=np.int64))
+print("safetensors OK:", len(raw), list(rt.keys()))
+"""

@@ -1,0 +1,27 @@
+[port]
+name = "mmh3"
+version = "5.3.0"
+phase = "2a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/aa/69/d00269fee7a3102fcc0f04f0a312e41c6b237762bdcad4c19426f18e697c/mmh3-5.3.0.tar.gz"
+sha256 = "95832419b87b882bec9dcd7d041d74887ba7745b3659c14be1ae1db5cfa35cad"
+
+[build]
+depends = []
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import mmh3
+
+h32 = mmh3.hash("pyjit-mmh3", 42)
+h128 = mmh3.hash128("pyjit-mmh3", 42)
+assert isinstance(h32, int) and isinstance(h128, int)
+assert mmh3.hash_bytes("pyjit-mmh3", 42) == h128.to_bytes(16, "little", signed=False)
+print("mmh3 OK:", h32, mmh3.__file__)
+"""

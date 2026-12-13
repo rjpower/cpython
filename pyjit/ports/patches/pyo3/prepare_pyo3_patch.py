@@ -120,7 +120,7 @@ def patch_pyo3_ffi(crate_dir: Path) -> None:
         text = compat_file.read_text(encoding="utf-8")
         # Replace body of compat PyDict_GetItemRef
         text = re.sub(
-            r"(pub unsafe fn PyDict_GetItemRef\(\s*dp: \*mut crate::PyObject,\s*key: \*mut crate::PyObject,\s*result: \*mut \*mut crate::PyObject,\s*\)\s*->\s*(?:core|std)::ffi::c_int\s*\{)(.*?)(\n\s*\}\n\);)",
+            r"(pub unsafe fn PyDict_GetItemRef\(\s*dp: \*mut crate::PyObject,\s*key: \*mut crate::PyObject,\s*result: \*mut \*mut crate::PyObject,\s*\)\s*->\s*(?:core::ffi|std::ffi|std::os::raw)::c_int\s*\{)(.*?)(\n\s*\}\n\);)",
             r"\1\n        crate::PyDict_GetItemRef(dp, key, result)\3",
             text,
             count=1,
@@ -281,7 +281,7 @@ def prepare(version: str, work_dir: Path, force: bool = False) -> dict[str, str]
     out_root = work_dir / "pyo3-patched" / version
     pyo3_dst = out_root / "pyo3"
     ffi_dst = out_root / "pyo3-ffi"
-    stamp = out_root / ".pyjit-patched-v2"
+    stamp = out_root / ".pyjit-patched-v3"
 
     if stamp.is_file() and not force:
         return {"version": version, "pyo3": str(pyo3_dst), "pyo3-ffi": str(ffi_dst)}

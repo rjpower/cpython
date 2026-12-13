@@ -16,10 +16,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
 
+PORTS_DIR = Path(__file__).resolve().parent
+TIER0_CONFIG = PORTS_DIR / "tier0.toml"
 DEFAULT_BASE = Path("/home/power/code/cpython/.worktrees/python-boil-the-ocean/build")
 DEFAULT_PYTHON = DEFAULT_BASE / "tj95-ports-prefix" / "bin" / "python3"
 DEFAULT_BUILDTOOLS = DEFAULT_BASE / "ports-buildtools" / "bin" / "python"
@@ -34,25 +37,33 @@ MARIN_PACKAGES = [
     ("marin-iris", "lib/iris"),
     ("marin-finelog", "lib/finelog"),
     ("marin-finestore", "lib/finestore"),
+    ("marin-dupekit", "lib/dupekit"),
 ]
 
 # Local workspace / non-local cloud-controller dependency adjustments applied ONLY
 # to repacked PyJIT wheel metadata (never modifying the marin checkout):
 # - marin-iris: strip GCP TPU/gRPC controller-only deps (grpcio, google-cloud-tpu),
 #   drop uvicorn's optional native [standard] extra (uvloop/httptools/watchfiles),
-#   and relax dev-timestamp pin on local marin-iris-native (0.1.3 in local Cargo.toml).
+#   and relax dev-timestamp pins on local marin-iris-native / marin-finelog-server.
 # - marin-finestore: relax dev-timestamp pin on local marin-rigging (0.2.0 in local pyproject.toml).
+# - marin-dupekit: relax dev-timestamp pin on local marin-dupekit-native (0.1.2 in local Cargo.toml).
 MARIN_REPACK_ADJUSTMENTS: dict[str, dict[str, object]] = {
     "marin-iris": {
         "strip_requires_dist": ["grpcio", "google-cloud-tpu"],
         "rewrite_requires_dist": {
             "uvicorn[standard]": "uvicorn>=0.23.0",
             "marin-iris-native": "marin-iris-native",
+            "marin-finelog-server": "marin-finelog-server",
         },
     },
     "marin-finestore": {
         "rewrite_requires_dist": {
             "marin-rigging": "marin-rigging",
+        },
+    },
+    "marin-dupekit": {
+        "rewrite_requires_dist": {
+            "marin-dupekit-native": "marin-dupekit-native",
         },
     },
 }
@@ -193,6 +204,249 @@ def verify_wheel(
     }
 
 
+_PY_EXT_RE = re.compile(r"\.(?:cpython|abi3|pypy|boilvalrc)[^/]*\.so$")
+
+
+def _parse_wheel_tags(filename: str) -> tuple[str, str, str] | None:
+    if not filename.endswith(".whl"):
+        return None
+    parts = filename[:-4].split("-")
+    if len(parts) < 5:
+        return None
+    return parts[-3], parts[-2], parts[-1]
+
+
+def is_tier0_linux_wheel_filename(filename: str) -> bool:
+    """Return True if wheel filename is a Tier 0 Linux x86_64 `py3-none-manylinux*` / `linux_x86_64` wheel."""
+    tags = _parse_wheel_tags(filename)
+    if tags is None:
+        return False
+    py_tag, abi_tag, plat_tag = tags
+    if abi_tag != "none":
+        return False
+    py_parts = py_tag.split(".")
+    if "py3" not in py_parts or any(p.startswith("cp") for p in py_parts):
+        return False
+    plat_parts = plat_tag.split(".")
+    return any(
+        p == "linux_x86_64" or ("manylinux" in p and "x86_64" in p)
+        for p in plat_parts
+    )
+
+
+def is_tier0_wheel_filename(filename: str) -> bool:
+    """Return True if wheel filename is eligible for Tier 0 verification (Linux x86_64 or none-any)."""
+    if filename.endswith("-none-any.whl"):
+        return True
+    return is_tier0_linux_wheel_filename(filename)
+
+
+def verify_tier0_wheel(wheel_path: Path) -> dict[str, object]:
+    """Verify a Tier 0 wheel has `none` ABI, zero Python C-API extensions, and zero `Py*`/`_Py*` imports."""
+    if not is_tier0_wheel_filename(wheel_path.name):
+        raise ValueError(
+            f"Tier 0 rejected {wheel_path.name}: must be a py3-none-manylinux*x86_64*, "
+            f"py3-none-linux_x86_64, or *-none-any wheel (never cp3*/abi3)."
+        )
+
+    errors: list[str] = []
+    elf_files: list[str] = []
+
+    with tempfile.TemporaryDirectory(prefix="pyjit-tier0-") as tmpdir:
+        tmp = Path(tmpdir)
+        with zipfile.ZipFile(wheel_path, "r") as zf:
+            for name in zf.namelist():
+                if name.endswith("/"):
+                    continue
+                if _PY_EXT_RE.search(name):
+                    errors.append(f"Python C-API extension filename found: {name}")
+                if name.endswith(".dist-info/WHEEL"):
+                    wheel_meta = zf.read(name).decode("utf-8", errors="replace")
+                    for line in wheel_meta.splitlines():
+                        if line.startswith("Tag:"):
+                            tag_val = line.split(":", 1)[1].strip()
+                            tparts = tag_val.split("-")
+                            if len(tparts) != 3 or tparts[1] != "none" or tparts[0].startswith("cp"):
+                                errors.append(f"Disallowed WHEEL Tag in metadata: {tag_val}")
+                with zf.open(name, "r") as fp:
+                    magic = fp.read(4)
+                if magic == b"\x7fELF":
+                    elf_files.append(name)
+                    zf.extract(name, tmp)
+
+        for name in elf_files:
+            extracted = tmp / name
+            # Check undefined dynamic symbols via `nm -D -u` (works on stripped ELFs too;
+            # static binaries have no .dynsym and therefore zero dynamic Py* imports).
+            nm_res = subprocess.run(
+                ["nm", "-D", "-u", str(extracted)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if nm_res.returncode == 0:
+                py_syms: list[str] = []
+                for line in nm_res.stdout.splitlines():
+                    parts = line.split()
+                    if not parts:
+                        continue
+                    sym = parts[-1].split("@")[0]
+                    if sym.startswith("Py") or sym.startswith("_Py"):
+                        py_syms.append(sym)
+                if py_syms:
+                    errors.append(
+                        f"ELF {name} imports {len(py_syms)} Python C-API symbol(s): "
+                        + ", ".join(sorted(set(py_syms))[:15])
+                    )
+            else:
+                # Confirm static / non-dynamic ELF via `readelf -d` before allowing `nm` non-zero exit.
+                re_res = subprocess.run(
+                    ["readelf", "-d", str(extracted)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if "There is no dynamic section in this file" not in re_res.stdout:
+                    # Also check if `nm` just reported "no symbols" on a dynamic ELF without dynsym
+                    if "no symbols" not in nm_res.stderr.lower():
+                        errors.append(
+                            f"Failed to inspect ELF dynamic symbols for {name}: {nm_res.stderr.strip()}"
+                        )
+
+    if errors:
+        raise ValueError(
+            f"Tier 0 verification failed for {wheel_path.name}:\n  - " + "\n  - ".join(errors)
+        )
+
+    return {
+        "wheel": str(wheel_path),
+        "tier0_verified": True,
+        "elf_files": elf_files,
+        "py_symbols": 0,
+    }
+
+
+def load_tier0_config(config_path: Path = TIER0_CONFIG) -> dict[str, dict[str, object]]:
+    """Load declarative Tier 0 allowlist from `tier0.toml`."""
+    if not config_path.is_file():
+        return {}
+    raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    pkgs = raw.get("packages", {})
+    out: dict[str, dict[str, object]] = {}
+    for name, cfg in pkgs.items():
+        norm = re.sub(r"[-_.]+", "-", name).lower().strip("-")
+        out[norm] = dict(cfg) if isinstance(cfg, dict) else {}
+    return out
+
+
+def fetch_tier0_wheels(
+    out_dir: Path = DEFAULT_WHEELHOUSE,
+    work_dir: Path = DEFAULT_WORK,
+    config_path: Path = TIER0_CONFIG,
+    only: set[str] | None = None,
+) -> list[Path]:
+    """Fetch, verify (zero Py* symbols), and publish pinned Tier 0 wheels from `tier0.toml`."""
+    cfg = load_tier0_config(config_path)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = work_dir / "tier0-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    norm_only = {re.sub(r"[-_.]+", "-", n).lower().strip("-") for n in only} if only else None
+    fetched: list[Path] = []
+
+    for norm_name, entry in sorted(cfg.items()):
+        if norm_only and norm_name not in norm_only:
+            continue
+        version = entry.get("version")
+        if not version:
+            if norm_only:
+                raise ValueError(f"Tier 0 package '{norm_name}' has no pinned version in {config_path}")
+            continue
+        version = str(version)
+
+        norm_dist = norm_name.replace("-", "_")
+        existing = [
+            whl
+            for whl in sorted(out_dir.glob("*.whl"))
+            if whl.name.split("-")[0].lower() == norm_dist
+            and whl.name.split("-")[1] == version
+            and is_tier0_wheel_filename(whl.name)
+        ]
+        if existing:
+            res = verify_tier0_wheel(existing[0])
+            print(
+                f"[tier0] {norm_name}=={version} already present: {existing[0].name} "
+                f"(ELFs={len(res['elf_files'])}, Py*=0)"
+            )
+            fetched.append(existing[0])
+            continue
+
+        url = f"https://pypi.org/pypi/{norm_name}/{version}/json"
+        req = urllib.request.Request(url, headers={"User-Agent": "pyjit-ports/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            meta = json.loads(resp.read().decode("utf-8"))
+
+        linux_candidates = []
+        any_candidates = []
+        for item in meta.get("urls", []):
+            fn = item.get("filename", "")
+            if is_tier0_linux_wheel_filename(fn):
+                linux_candidates.append(item)
+            elif fn.endswith("-none-any.whl"):
+                any_candidates.append(item)
+
+        # Prefer manylinux2014 / lower glibc manylinux_2_17 if multiple exist
+        def _plat_rank(item: dict) -> tuple[int, str]:
+            fn = item["filename"]
+            if "manylinux2014" in fn or "manylinux_2_17" in fn:
+                return (0, fn)
+            if "manylinux" in fn:
+                return (1, fn)
+            return (2, fn)
+
+        selected = None
+        if linux_candidates:
+            linux_candidates.sort(key=_plat_rank)
+            selected = linux_candidates[0]
+        elif any_candidates:
+            selected = any_candidates[0]
+        else:
+            raise RuntimeError(
+                f"No Tier 0 py3-none-manylinux*x86_64* or *-none-any wheel found on PyPI for {norm_name}=={version}"
+            )
+
+        target_cache = cache_dir / selected["filename"]
+        expected_sha = selected.get("digests", {}).get("sha256")
+        if not (
+            target_cache.is_file()
+            and (not expected_sha or hashlib.sha256(target_cache.read_bytes()).hexdigest() == expected_sha)
+        ):
+            req = urllib.request.Request(selected["url"], headers={"User-Agent": "pyjit-ports/1.0"})
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                data = resp.read()
+            if expected_sha:
+                actual = hashlib.sha256(data).hexdigest()
+                if actual != expected_sha:
+                    raise RuntimeError(f"SHA256 mismatch for {selected['filename']}")
+            tmp = target_cache.with_suffix(".whl.tmp")
+            tmp.write_bytes(data)
+            tmp.replace(target_cache)
+
+        res = verify_tier0_wheel(target_cache)
+        for old in out_dir.glob("*.whl"):
+            if old.name.split("-")[0].lower() == norm_dist:
+                old.unlink()
+        dst = out_dir / target_cache.name
+        shutil.copy2(target_cache, dst)
+        print(
+            f"[tier0] {norm_name}=={version} -> {dst.name} "
+            f"(ELFs={len(res['elf_files'])}, Py*=0)"
+        )
+        fetched.append(dst)
+
+    return fetched
+
+
 def _record_hash(data: bytes) -> tuple[str, str]:
     digest = hashlib.sha256(data).digest()
     b64 = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
@@ -286,7 +540,11 @@ def retag_wheel(
                         if low.startswith(pref) and (
                             len(low) == len(pref) or low[len(pref)] in " ;>=<!~[("
                         ):
-                            new_lines.append(f"Requires-Dist: {replacement}")
+                            if ";" in line and ";" not in replacement:
+                                marker = line.split(";", 1)[1]
+                                new_lines.append(f"Requires-Dist: {replacement};{marker}")
+                            else:
+                                new_lines.append(f"Requires-Dist: {replacement}")
                             rewritten = True
                             break
                     if rewritten:
@@ -473,6 +731,17 @@ def build_pure_py_fallbacks(
             continue
 
         norm = name.replace("-", "_")
+        # Skip if a native PyJIT wheel already exists in out_dir for this package
+        existing_native = [
+            whl
+            for whl in out_dir.glob("*.whl")
+            if whl.name.split("-")[0].lower() == norm.lower()
+            and not whl.name.endswith("-none-any.whl")
+        ]
+        if existing_native:
+            print(f"[pure-fallback] {name}=={version} skipped (native wheel present: {existing_native[0].name})")
+            built.append(existing_native[0])
+            continue
         existing = list(out_dir.glob(f"{norm}-{version}-*none-any.whl")) + list(
             out_dir.glob(f"{name}-{version}-*none-any.whl")
         )
@@ -598,6 +867,15 @@ def main() -> int:
     p_pure.add_argument("--buildtools-python", type=Path, default=DEFAULT_BUILDTOOLS)
     p_pure.add_argument("--work-dir", type=Path, default=DEFAULT_WORK)
 
+    p_t0v = sub.add_parser("verify-tier0", help="Verify a Tier 0 wheel has zero Py* symbols")
+    p_t0v.add_argument("wheel", type=Path)
+
+    p_t0f = sub.add_parser("fetch-tier0", help="Fetch and verify pinned Tier 0 wheels from tier0.toml")
+    p_t0f.add_argument("packages", nargs="*", help="Optional subset of Tier 0 packages")
+    p_t0f.add_argument("--outdir", type=Path, default=DEFAULT_WHEELHOUSE)
+    p_t0f.add_argument("--work-dir", type=Path, default=DEFAULT_WORK)
+    p_t0f.add_argument("--config", type=Path, default=TIER0_CONFIG)
+
     args = parser.parse_args()
     if args.cmd == "verify":
         expect = False if args.expect_pure else args.expect_native
@@ -624,6 +902,12 @@ def main() -> int:
     elif args.cmd == "pure-fallbacks":
         only = set(args.packages) if args.packages else None
         build_pure_py_fallbacks(args.outdir, args.buildtools_python, args.work_dir, only=only)
+    elif args.cmd == "verify-tier0":
+        res = verify_tier0_wheel(args.wheel)
+        print(json.dumps(res, indent=2))
+    elif args.cmd == "fetch-tier0":
+        only = set(args.packages) if args.packages else None
+        fetch_tier0_wheels(args.outdir, args.work_dir, args.config, only=only)
     return 0
 
 

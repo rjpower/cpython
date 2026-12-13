@@ -1,0 +1,25 @@
+[port]
+name = "shellsim"
+version = "0.1.39"
+phase = "2a"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/63/6e/ea456ac8f4f365417443d552c5a4ab031377bb938589ed84e6076051d5a5/shellsim-0.1.39.tar.gz"
+sha256 = "ab03e3f16ed84381c2f509ca355443333b2772519eccc1af6e83eebca5967db6"
+
+[build]
+depends = []
+cargo_manifest = "python/native/Cargo.toml"
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = ["patches/0001-unlock-cargo.patch"]
+env = { CARGO_BUILD_JOBS = "8", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/shellsim", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/shellsim" }
+
+[verify]
+check_soabi = true
+import_test = """
+import shellsim
+print("shellsim OK:", dir(shellsim)[:10])
+"""

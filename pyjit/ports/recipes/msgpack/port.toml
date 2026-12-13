@@ -1,0 +1,32 @@
+[port]
+name = "msgpack"
+version = "1.2.3"
+phase = "2a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/0a/e7/bb605a7bab2d8425a64b3fa762b39dc1bf1c7e3f11ba6fb5413d6db0ff8c/msgpack-1.2.3.tar.gz"
+sha256 = "32edb81a2b5eb7cd7c9d941b2bfbbb082fd2cd09e0e725930316af6b708db186"
+
+[build]
+depends = []
+cython_patch = true
+cythonize_files = ["msgpack/_cmsgpack.pyx"]
+patches = []
+
+[verify]
+check_soabi = true
+import_test = """
+import msgpack
+import msgpack._cmsgpack as cmod
+
+obj = {"id": 42, "tags": ["a", "b", "c"], "nested": {"x": [1, 2, 3], "f": 3.5}}
+raw = msgpack.packb(obj)
+assert msgpack.unpackb(raw) == obj
+
+# Large container round-trip (verifies zero borrow-stack overflow)
+big = {f"k{i}": list(range(5)) for i in range(5000)}
+assert msgpack.unpackb(msgpack.packb(big)) == big
+print("msgpack OK:", msgpack.__version__, cmod.__file__)
+"""

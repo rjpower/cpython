@@ -94,11 +94,13 @@ def ensure_tj95_build_venv(
     work_dir: Path,
     buildtools_dir: Path,
 ) -> Path:
-    """Create/reuse a clean tj95 venv containing pure-Python PEP 517 build backends."""
-    venv_dir = work_dir / "tj95-build-venv"
+    """Create/reuse a clean PyJIT build venv matching python_exe with pure-Python PEP 517 backends."""
+    prefix_tag = python_exe.resolve().parent.parent.name
+    venv_dir = work_dir / f"build-venv-{prefix_tag}"
     venv_py = venv_dir / "bin" / "python"
-    marker = venv_dir / ".ready-v2"
-    if venv_py.is_file() and marker.is_file():
+    marker = venv_dir / ".ready-v3"
+    expected_marker = f"{python_exe.resolve()}\n"
+    if venv_py.is_file() and marker.is_file() and marker.read_text(encoding="utf-8") == expected_marker:
         return venv_py
 
     if venv_dir.exists():
@@ -135,7 +137,7 @@ def ensure_tj95_build_venv(
         [str(venv_py), "-m", "compileall", "-q", str(venv_dir / "lib")],
         check=False,
     )
-    marker.write_text("ok\n", encoding="utf-8")
+    marker.write_text(expected_marker, encoding="utf-8")
     return venv_py
 
 
@@ -352,9 +354,53 @@ def build_port(
                 stdout=log_fp,
                 stderr=log_fp,
             )
+            if "PYTHONPATH" not in env:
+                bt_site = subprocess.check_output(
+                    [
+                        str(buildtools_dir / "bin" / "python"),
+                        "-c",
+                        "import Cython, pathlib; print(pathlib.Path(Cython.__file__).resolve().parent.parent)",
+                    ],
+                    text=True,
+                ).strip()
+                env["PYTHONPATH"] = bt_site
+            for rel_pyx in build_cfg.get("cythonize_files", []):
+                pyx_path = src_tree / rel_pyx
+                log_fp.write(f"=== Cythonizing {pyx_path} ===\n")
+                log_fp.flush()
+                subprocess.run(
+                    [str(buildtools_dir / "bin" / "cython"), "-3", str(pyx_path)],
+                    cwd=src_tree,
+                    env=env,
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
 
         if kind in ("setuptools", "meson", "cmake-cython"):
             build_py = ensure_tj95_build_venv(python_exe, work_dir, buildtools_dir)
+            dep_wheels = []
+            for dep in build_cfg.get("depends", []):
+                norm = dep.replace("-", "_").lower()
+                for whl in sorted(wheelhouse.glob("*.whl")):
+                    if whl.name.split("-")[0].lower() == norm:
+                        dep_wheels.append(str(whl))
+                        break
+            if dep_wheels:
+                subprocess.run(
+                    [
+                        "uv",
+                        "pip",
+                        "install",
+                        "--python",
+                        str(build_py),
+                        "--no-deps",
+                        *dep_wheels,
+                    ],
+                    check=True,
+                    stdout=log_fp,
+                    stderr=log_fp,
+                )
             subdir = build_cfg.get("subdir")
             target_dir = src_tree / subdir if subdir else src_tree
             cmd = [
@@ -380,20 +426,32 @@ def build_port(
             env["PYO3_PYTHON"] = str(python_exe)
             env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
             env["PYO3_USE_STABLE_ABI_FORWARD_COMPATIBILITY"] = "1"
+            cargo_profile = build_cfg.get("cargo_profile")
+            profile_args = ["--profile", str(cargo_profile)] if cargo_profile else ["--release"]
             cmd = [
                 str(buildtools_dir / "bin" / "maturin"),
                 "build",
-                "--release",
+                *profile_args,
                 "-i",
                 str(python_exe),
                 "-o",
                 str(dist_dir),
+                *[str(a) for a in build_cfg.get("maturin_args", [])],
             ]
             if build_cfg.get("pyo3_patch"):
+                cargo_manifest = build_cfg.get("cargo_manifest")
+                fetch_cmd = ["cargo", "fetch"]
+                if cargo_manifest:
+                    manifest_path = target_dir / cargo_manifest
+                    fetch_cmd.extend(["--manifest-path", str(manifest_path)])
+                    cargo_lock = manifest_path.parent / "Cargo.lock"
+                else:
+                    cargo_lock = target_dir / "Cargo.lock"
                 subprocess.run(
-                    ["cargo", "fetch"], cwd=target_dir, env=env, check=True, stdout=log_fp, stderr=log_fp
+                    fetch_cmd, cwd=target_dir, env=env, check=True, stdout=log_fp, stderr=log_fp
                 )
-                cargo_lock = target_dir / "Cargo.lock"
+                if not cargo_lock.is_file():
+                    cargo_lock = target_dir / "Cargo.lock"
                 if not cargo_lock.is_file():
                     cargo_lock = src_tree / "Cargo.lock"
                 patch_info = json.loads(

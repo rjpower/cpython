@@ -1,0 +1,33 @@
+[port]
+name = "frozenlist"
+version = "1.8.0"
+phase = "2a"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/2d/f5/c831fac6cc817d26fd54c7eaccd04ef7e0288806943f7cc5bbf69f3ac1f0/frozenlist-1.8.0.tar.gz"
+sha256 = "3ede829ed8d842f6cd48fc7081d7a41001a56f1f38603f9d49bf3020d59a31ad"
+
+[build]
+depends = []
+cython_patch = true
+patches = []
+
+[verify]
+check_soabi = true
+import_test = """
+import frozenlist
+from frozenlist import FrozenList, _frozenlist
+
+fl = FrozenList([1, 2, 3])
+fl.append(4)
+fl.freeze()
+assert fl.frozen and list(fl) == [1, 2, 3, 4]
+try:
+    fl.append(5)
+    raise AssertionError("expected RuntimeError")
+except RuntimeError:
+    pass
+print("frozenlist OK:", frozenlist.__version__, _frozenlist.__file__)
+"""

@@ -629,54 +629,22 @@ PyList_Append(PyObject *op, PyObject *newitem)
 
 /* Methods */
 
-static void
-list_dealloc(PyObject *self)
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED) && !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
+static Py_NO_INLINE void
+list_dealloc_finish_embedded_inline(PyListObject *op, PyValue *items,
+                                    Py_ssize_t idx, PyObject *dealloc_obj)
 {
-    PyListObject *op = (PyListObject *)self;
-    _PyObject_GC_UnTrackIfTracked(op);
-    PyValue *items = op->ob_item;
-    if (!Py_UNLIKELY(!list_is_embedded(op))) {
-        assert(PyList_CheckExact(op));
-        if (!Py_UNLIKELY(items != NULL && !list_items_are_inline(op, items))) {
-            Py_ssize_t n = Py_SIZE(op);
-            op->ob_item = NULL;
-            if (n == 0) {
-                /* empty embedded list: nothing to close */
-            }
-            else if (n == 1) {
-                PyValue_XCLOSE(items[0]);
-            }
-            else if (n == 2) {
-                PyValue v1 = items[1];
-                PyValue v0 = items[0];
-                PyValue_XCLOSE(v1);
-                PyValue_XCLOSE(v0);
-            }
-            else if (n == 3) {
-                PyValue v2 = items[2];
-                PyValue v1 = items[1];
-                PyValue v0 = items[0];
-                PyValue_XCLOSE(v2);
-                PyValue_XCLOSE(v1);
-                PyValue_XCLOSE(v0);
-            }
-            else {
-                while (--n >= 0) {
-                    PyValue_XCLOSE(items[n]);
-                }
-            }
-            _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
-            return;
-        }
-        Py_ssize_t i = Py_SIZE(op);
-        op->ob_item = NULL;
-        while (--i >= 0) {
-            PyValue_XCLOSE(items[i]);
-        }
-        free_list_items(items, false);
-        _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
-        return;
+    _Py_Dealloc(dealloc_obj);
+    while (--idx >= 0) {
+        PyValue_XCLOSE(items[idx]);
     }
+    _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+}
+#endif
+
+static Py_NO_INLINE void
+list_dealloc_slow(PyListObject *op, PyValue *items, bool embedded)
+{
     if (items != NULL) {
         /* Do it backwards, for Christian Tismer.
            There's a simple test case where somehow this reduces
@@ -684,36 +652,74 @@ list_dealloc(PyObject *self)
            immediately deleted. */
         Py_ssize_t i = Py_SIZE(op);
         op->ob_item = NULL;
-        if (i == 1) {
-            PyValue_XCLOSE(items[0]);
-        }
-        else if (i == 2) {
-            PyValue v1 = items[1];
-            PyValue v0 = items[0];
-            PyValue_XCLOSE(v1);
-            PyValue_XCLOSE(v0);
-        }
-        else if (i == 3) {
-            PyValue v2 = items[2];
-            PyValue v1 = items[1];
-            PyValue v0 = items[0];
-            PyValue_XCLOSE(v2);
-            PyValue_XCLOSE(v1);
-            PyValue_XCLOSE(v0);
-        }
-        else {
-            while (--i >= 0) {
-                PyValue_XCLOSE(items[i]);
-            }
+        while (--i >= 0) {
+            PyValue_XCLOSE(items[i]);
         }
         free_list_items(items, false);
     }
-    if (PyList_CheckExact(op)) {
+    if (embedded) {
+        _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+    }
+    else if (PyList_CheckExact(op)) {
         _Py_FREELIST_FREE(lists, op, PyObject_GC_Del);
     }
     else {
         PyObject_GC_Del(op);
     }
+}
+
+static void
+list_dealloc(PyObject *self)
+{
+    PyListObject *op = (PyListObject *)self;
+    _PyObject_GC_UnTrackIfTracked(op);
+    PyValue *items = op->ob_item;
+#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED) && !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
+    if (!Py_UNLIKELY(!list_is_embedded(op))) {
+        assert(PyList_CheckExact(op));
+        if (!Py_UNLIKELY(items != list_inline_items(op))) {
+            Py_ssize_t i = Py_SIZE(op);
+            op->ob_item = NULL;
+            while (--i >= 0) {
+                PyValue v = items[i];
+                if (PyValue_RefcountOnObject(v)) {
+                    PyObject *o = (PyObject *)_PyValue_BITS(v);
+                    assert(!_Py_IsStaticImmortal(o));
+                    _Py_DECREF_STAT_INC();
+                    if (Py_UNLIKELY(--o->ob_refcnt == 0)) {
+                        list_dealloc_finish_embedded_inline(op, items, i, o);
+                        return;
+                    }
+                }
+            }
+            if (Py_UNLIKELY(!_Py_FREELIST_PUSH(embedded_lists, op, Py_embedded_lists_MAXFREELIST))) {
+                PyObject_GC_Del(op);
+            }
+            return;
+        }
+        if (items == NULL) {
+            if (Py_UNLIKELY(!_Py_FREELIST_PUSH(embedded_lists, op, Py_embedded_lists_MAXFREELIST))) {
+                PyObject_GC_Del(op);
+            }
+            return;
+        }
+        list_dealloc_slow(op, items, true);
+        return;
+    }
+    list_dealloc_slow(op, items, false);
+#else
+    bool embedded = list_is_embedded(op);
+    if (embedded && list_items_are_inline(op, items)) {
+        Py_ssize_t i = Py_SIZE(op);
+        op->ob_item = NULL;
+        while (--i >= 0) {
+            PyValue_XCLOSE(items[i]);
+        }
+        _Py_FREELIST_FREE(embedded_lists, op, PyObject_GC_Del);
+        return;
+    }
+    list_dealloc_slow(op, items, embedded);
+#endif
 }
 
 /*[clinic input]

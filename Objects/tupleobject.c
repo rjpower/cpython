@@ -387,25 +387,28 @@ _PyStolenTuple_Free(PyObject *obj)
     }
 }
 
-static void
-tuple_dealloc(PyObject *self)
+#if !defined(Py_GIL_DISABLED) && !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
+static Py_NO_INLINE void
+tuple_dealloc_finish_dealloc(PyTupleObject *op, Py_ssize_t n,
+                             Py_ssize_t idx, PyObject *dealloc_obj)
 {
-    PyTupleObject *op = _PyTuple_CAST(self);
-    if (_PyObject_HasNoCountedRefs(self)) {
-        assert(Py_SIZE(op) != 0);
-        assert(Py_IS_TYPE(op, &PyTuple_Type));
-        assert(!_PyObject_GC_IS_TRACKED(op));
-#ifndef NDEBUG
-        for (Py_ssize_t i = 0; i < Py_SIZE(op); i++) {
-            assert(!PyValue_RefcountOnObject(op->ob_item[i]));
-        }
-#endif
-        if (!maybe_freelist_push(op)) {
-            PyTuple_Type.tp_free(self);
-        }
-        return;
+    _Py_Dealloc(dealloc_obj);
+    while (--idx >= 0) {
+        /* Finalizers and weakref callbacks are deferred by the finalizer
+         * queue, so closing elements cannot re-enter Python to read op. */
+        PyValue_XCLOSE(op->ob_item[idx]);
     }
-    if (Py_SIZE(op) == 0) {
+    if (Py_UNLIKELY(!_Py_FREELIST_PUSH(tuples[n - 1], op, Py_tuple_MAXFREELIST))) {
+        PyTuple_Type.tp_free((PyObject *)op);
+    }
+}
+#endif
+
+static Py_NO_INLINE void
+tuple_dealloc_slow(PyTupleObject *op)
+{
+    Py_ssize_t n = Py_SIZE(op);
+    if (n == 0) {
         /* The empty tuple is statically allocated. */
         if (op == &_Py_SINGLETON(tuple_empty)) {
 #ifdef Py_DEBUG
@@ -422,31 +425,6 @@ tuple_dealloc(PyObject *self)
 
     _PyObject_GC_UnTrackIfTracked(op);
 
-    Py_ssize_t n = Py_SIZE(op);
-    if (!Py_UNLIKELY(!Py_IS_TYPE(op, &PyTuple_Type))) {
-        if (n == 2) {
-            PyValue v1 = op->ob_item[1];
-            PyValue v0 = op->ob_item[0];
-            PyValue_XCLOSE(v1);
-            PyValue_XCLOSE(v0);
-            goto push_exact_fl;
-        }
-        if (n == 1) {
-            PyValue v0 = op->ob_item[0];
-            PyValue_XCLOSE(v0);
-            goto push_exact_fl;
-        }
-        if (n == 3) {
-            PyValue v2 = op->ob_item[2];
-            PyValue v1 = op->ob_item[1];
-            PyValue v0 = op->ob_item[0];
-            PyValue_XCLOSE(v2);
-            PyValue_XCLOSE(v1);
-            PyValue_XCLOSE(v0);
-            goto push_exact_fl;
-        }
-    }
-
     Py_ssize_t i = n;
     while (--i >= 0) {
         /* Finalizers and weakref callbacks are deferred by the finalizer
@@ -457,12 +435,55 @@ tuple_dealloc(PyObject *self)
     if (!maybe_freelist_push(op)) {
         Py_TYPE(op)->tp_free((PyObject *)op);
     }
-    return;
+}
 
-push_exact_fl:
-    if (Py_UNLIKELY(!_Py_FREELIST_PUSH(tuples[n - 1], op, Py_tuple_MAXFREELIST))) {
-        PyTuple_Type.tp_free((PyObject *)op);
+static void
+tuple_dealloc(PyObject *self)
+{
+    PyTupleObject *op = _PyTuple_CAST(self);
+    if (_PyObject_HasNoCountedRefs(self)) {
+        assert(Py_SIZE(op) != 0);
+        assert(Py_IS_TYPE(op, &PyTuple_Type));
+        assert(!_PyObject_GC_IS_TRACKED(op));
+#ifndef NDEBUG
+        for (Py_ssize_t i = 0; i < Py_SIZE(op); i++) {
+            assert(!PyValue_RefcountOnObject(op->ob_item[i]));
+        }
+#endif
+        Py_ssize_t index = Py_SIZE(op) - 1;
+        if (!Py_UNLIKELY((size_t)index >= PyTuple_MAXSAVESIZE)) {
+            if (!Py_UNLIKELY(!_Py_FREELIST_PUSH(tuples[index], op, Py_tuple_MAXFREELIST))) {
+                return;
+            }
+        }
+        PyTuple_Type.tp_free(self);
+        return;
     }
+#if !defined(Py_GIL_DISABLED) && !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
+    Py_ssize_t n = Py_SIZE(op);
+    if (!Py_UNLIKELY(!Py_IS_TYPE(op, &PyTuple_Type) ||
+                     (size_t)(n - 1) >= PyTuple_MAXSAVESIZE))
+    {
+        _PyObject_GC_UnTrackIfTracked(op);
+        for (Py_ssize_t i = n - 1; i >= 0; i--) {
+            PyValue v = op->ob_item[i];
+            if (PyValue_RefcountOnObject(v)) {
+                PyObject *o = (PyObject *)_PyValue_BITS(v);
+                assert(!_Py_IsStaticImmortal(o));
+                _Py_DECREF_STAT_INC();
+                if (Py_UNLIKELY(--o->ob_refcnt == 0)) {
+                    tuple_dealloc_finish_dealloc(op, n, i, o);
+                    return;
+                }
+            }
+        }
+        if (Py_UNLIKELY(!_Py_FREELIST_PUSH(tuples[n - 1], op, Py_tuple_MAXFREELIST))) {
+            PyTuple_Type.tp_free(self);
+        }
+        return;
+    }
+#endif
+    tuple_dealloc_slow(op);
 }
 
 static PyObject *

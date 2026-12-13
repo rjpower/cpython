@@ -320,6 +320,45 @@ _PyJitIntrinsic_EmitDequeAppend(const _PyJitEmitSink *s,
     return 0;
 }
 
+/* Shared inline list.append(item) fast path (exact list with spare capacity
+ * ob_size < allocated).  Emits all guards before duping/storing item_val and
+ * writes PyValue_None to *out_res.  Returns 0 on success, -1 on failure. */
+static inline int
+_PyJitIntrinsic_EmitListAppend(const _PyJitEmitSink *s, _PyJitRef self_val,
+                               _PyJitRef item_val, _PyJitRef *out_res)
+{
+    static_assert(sizeof(PyValue) == 8,
+                  "inline list.append assumes 8-byte PyValue elements");
+    _PyJitRef lo = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_exact_type(s, self_val, &PyList_Type, &lo) < 0) {
+        return -1;
+    }
+    _PyJitRef n = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_size,
+                                         _PyJIT_REP_SIZE, -1);
+    _PyJitRef alloc = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_allocated,
+                                             _PyJIT_REP_SIZE, -1);
+    if (_pyjit_sink_cmp_guard(s, _PyJIT_OP_arith_Lt, n, alloc) < 0) {
+        return -1;
+    }
+
+    /* Commit: dup item, store into ob_item[n], increment ob_size. */
+    _PyJitRef owned = s->emit_dup(s->ctx, item_val);
+    _PyJitRef items = _pyjit_sink_load_field(s, lo, _PyJIT_FIELD_List_items,
+                                             _PyJIT_REP_PTR, -1);
+    _PyJitRef elem_off = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Shl, _PyJIT_REP_SIZE, n,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
+    _PyJitRef dst = _pyjit_sink_addr_at(s, items, elem_off);
+    s->emit_store_owned(s->ctx, dst, 0, owned);
+    _PyJitRef next_n = _pyjit_sink_binop(
+        s, _PyJIT_OP_arith_Add, _PyJIT_REP_SIZE, n,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, 1));
+    _pyjit_sink_store_field(s, lo, _PyJIT_FIELD_List_size, next_n);
+    *out_res = s->emit_const(s->ctx, _PyJIT_REP_WORD,
+                             (int64_t)_PyValue_Word(PyValue_None));
+    return 0;
+}
+
 /* Shared inline list.pop() (0-arg) fast path.  Guards exact list, non-empty,
  * and no-shrink (new_n >= allocated/2 || allocated <= 32, matching
  * Objects/listobject.c:list_resize), then transfers ownership of ob_item[n-1]

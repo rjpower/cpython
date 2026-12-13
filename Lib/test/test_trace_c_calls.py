@@ -585,8 +585,9 @@ assert run(3000) == 9000
         self.assertNotIn("call.IsBuiltinFast", out)
         self.assertNotIn("frame.RecursionClear", out)
         self.assertIn("trace.CStackOk", out)
-        # Direct METH_VALUE C-call lowering replaces wrapper calls in traces
-        self.assertIn("call.CValue1", out)
+        # Bound deque.append is inlined via shared intrinsic (0 call.CValue1),
+        # while non-intrinsic str.replace keeps direct METH_VALUE C-call lowering
+        self.assertNotIn("call.CValue1", out)
         self.assertIn("call.CValue2", out)
         self.assertNotIn("call.BuiltinValues", out)
         self.assertNotIn("call.DescriptorValues", out)
@@ -975,6 +976,159 @@ assert check_edges(edge_items, "a", "abc") == oracle(edge_items, "a", "abc")
         loop_body = first_trace.split("trace.Loop", 1)[1]
         self.assertNotIn("call.CValue1", loop_body)
         self.assertIn("val.TruthObject", loop_body)
+
+    def test_bound_cfunction_shared_intrinsics(self):
+        # Bound PyCFunctionObject calls (Call.BuiltinFast / Call.BuiltinFastKeywords)
+        # for deque.append, list.append, list.pop, dict.get, and str.startswith/endswith
+        # share the exact same inline IR as unbound descriptors in both JIT-T and JIT-M,
+        # while preserving subclass/maxlen/monkeypatch/refcount semantics.
+        code = """
+import collections
+import gc
+import weakref
+
+def run_bound_deque(items):
+    d = collections.deque()
+    w = d.append
+    for x in items:
+        w(x)
+    return len(d)
+
+def run_bound_list(items):
+    lst = []
+    app = lst.append
+    pop = lst.pop
+    acc = 0
+    for x in items:
+        app(x)
+        acc += pop()
+    return acc
+
+def run_bound_dict_and_str(keys, s):
+    d = {"a": 10, "b": 20, "c": 30}
+    get = d.get
+    sw = s.startswith
+    ew = s.endswith
+    acc = 0
+    for k in keys:
+        v = get(k)
+        if v is not None:
+            acc += v
+        acc += get(k, 5)
+        if sw("pre"):
+            acc += 1
+        if ew("suf"):
+            acc += 2
+    return acc
+
+items = list(range(2500))
+assert run_bound_deque(items) == 2500
+assert run_bound_list(items) == sum(items)
+keys = ["a", "b", "missing", "c"] * 600
+assert run_bound_dict_and_str(keys, "pre_mid_suf") == (10 + 20 + 30) * 600 + (10 + 20 + 5 + 30) * 600 + 3 * len(keys)
+
+# Edge cases: maxlen deque, subclasses, monkeypatched callables, empty pop, attribute-stored bound method
+class SubDeque(collections.deque):
+    def append(self, x):
+        super().append(x * 2)
+
+class SubList(list):
+    def append(self, x):
+        super().append(x + 100)
+
+class SubDict(dict):
+    def get(self, k, default=None):
+        return super().get(k, default)
+
+class SubStr(str):
+    def startswith(self, prefix):
+        return False
+
+class Holder:
+    def __init__(self, w):
+        self.w = w
+
+def call_writer(fns, n):
+    out = []
+    for i in range(n):
+        fn = fns[i % len(fns)]
+        fn(i)
+    return out
+
+dq_plain = collections.deque()
+dq_max = collections.deque(maxlen=4)
+dq_sub = SubDeque()
+lst_plain = []
+lst_sub = SubList()
+patched = []
+call_writer([dq_plain.append] * 300 + [dq_max.append, dq_sub.append, lst_plain.append, lst_sub.append, lambda x: patched.append(x)], 310)
+assert len(dq_max) <= 4
+assert len(dq_sub) >= 1 and dq_sub[0] % 2 == 0
+assert len(lst_sub) >= 1 and lst_sub[0] >= 100
+assert len(patched) >= 1
+
+# Bound method stored on instance attribute (Mako-style __M_writer)
+dq_attr = collections.deque()
+h = Holder(dq_attr.append)
+for i in range(1500):
+    h.w(i)
+assert len(dq_attr) == 1500 and dq_attr[-1] == 1499
+
+# Empty list.pop raises IndexError
+empty_pop = [].pop
+try:
+    empty_pop()
+    assert False
+except IndexError:
+    pass
+
+# dict.get subclass + non-str key + str.startswith subclass/tuple
+sd = SubDict(a=1)
+assert sd.get("a") == 1 and sd.get("z", 9) == 9
+d_int = {1: 42}
+dg = d_int.get
+assert sum(dg(1, 0) for _ in range(1200)) == 42 * 1200
+ss = SubStr("pre_suf")
+assert ss.startswith("pre") is False
+sw_fn = "prefix".startswith
+assert sw_fn(("x", "pre")) is True
+
+# Refcount / weakref balance across bound deque.append and list.append
+class Tracked:
+    pass
+
+refs = []
+dq_rc = collections.deque()
+dq_w = dq_rc.append
+lst_rc = []
+lst_w = lst_rc.append
+lst_p = lst_rc.pop
+for _ in range(1500):
+    t = Tracked()
+    refs.append(weakref.ref(t))
+    dq_w(t)
+    lst_w(t)
+    dq_rc.pop()
+    lst_p()
+del t
+gc.collect()
+assert sum(1 for r in refs if r() is not None) == 0
+"""
+        for trace in ("on", "off"):
+            with self.subTest(trace=trace):
+                args = ["-c", code]
+                if trace == "on":
+                    args = ["-X", "trace_dump=basic", "-X", "trace_filter=run_bound_deque", "-c", code]
+                res = script_helper.assert_python_ok(
+                    *args, PYTHON_JIT="on", PYTHON_TRACE=trace,
+                )
+                if trace == "on":
+                    out = (res.out + res.err).decode("utf-8", errors="replace")
+                    self.assertIn("pytrace-trace 1", out)
+                    first_trace = out.split("pytrace-trace 1", 1)[1].split("pytrace-trace 1", 1)[0]
+                    self.assertIn("trace.Loop", first_trace)
+                    loop_body = first_trace.split("trace.Loop", 1)[1]
+                    self.assertNotIn("call.CValue1", loop_body)
 
 
 if __name__ == "__main__":

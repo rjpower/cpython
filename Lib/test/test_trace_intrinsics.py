@@ -194,10 +194,16 @@ class MathTraceTests(unittest.TestCase):
                 self.assertEqual(ops, [f"math.{name.capitalize()}Double"])
 
     def test_fabs_floor_and_tests(self):
-        for name, extern in (("floor", "math.FloorDouble"), ("ceil", "math.CeilDouble")):
+        for name, op in (("floor", "math.FloorDouble"), ("ceil", "math.CeilDouble")):
             with self.subTest(name=name):
-                ops = loop_ops(f"from math import {name}", f"{name}(y) * 0.5")
-                self.assertEqual(ops, [extern])
+                lines = loop_lines(child(LOOP_SOURCE.format(
+                    prelude=f"from math import {name}",
+                    body=f"{name}(y) * 0.5",
+                )))
+                self.assertEqual(calls_of(lines), [])
+                all_ops = [ins.split(" = ")[-1].split(" ")[0]
+                           for _, body in lines for ins in body]
+                self.assertIn(op, all_ops)
         with self.subTest(name="fabs"):
             self.assertEqual(loop_ops("from math import fabs", "fabs(y - x)"), [])
         with self.subTest(name="isfinite"):

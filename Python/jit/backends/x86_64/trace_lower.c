@@ -1470,6 +1470,11 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             x64_shl_imm(&c->a, dst, Py_INT_SHIFT);
             x64_sar_imm(&c->a, dst, Py_INT_SHIFT);
             break;
+        case _PyJIT_OP_val_ScaledIndex:
+            dst = def_reg(c, k);
+            x64_mov_rr(&c->a, dst, use_gpr(c, _PyJitV_val_ScaledIndex_of(ir, k).s, R10));
+            x64_sar_imm(&c->a, dst, Py_INT_SHIFT);
+            break;
         case _PyJIT_OP_val_UntagIndex:
             dst = def_reg(c, k);
             x64_mov_rr(&c->a, dst, use_gpr(c, _PyJitV_val_UntagIndex_of(ir, k).c, R10));
@@ -2224,6 +2229,12 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         return;
     }
     switch (ins->op) {
+        case _PyJIT_OP_mem_Prefetch: {
+            _PyJitV_mem_Prefetch v = _PyJitV_mem_Prefetch_of(ir, k);
+            int base = use_gpr(c, v.base, R10);
+            x64_prefetcht0(&c->a, base, (int32_t)v.offset);
+            return;
+        }
         case _PyJIT_OP_list_PlaceItem: {
             /* The item into the element at i of the list's array, past the
              * size: it holds no count to release */

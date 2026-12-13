@@ -1156,6 +1156,73 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertFalse(is_compiled)
         self.assertGreaterEqual(thrash, 1)
 
+    def test_prefilter_rejects_generator_and_megamorphic_attr_loops(self):
+        # Under default heat-gated mode, pre-record filters blacklist:
+        #  1. Loops whose body directly executes YIELD_VALUE (0 generator aborts)
+        #  2. Loops iterating directly over a Python generator (0 generator aborts)
+        #  3. Loops with saturated FB_MEGA attribute dispatch (0 roots compiled)
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def gen_body(n):
+                for i in range(n):
+                    yield i * 2
+
+            def consume_gen(n):
+                s = 0
+                for x in gen_body(n):
+                    s += x
+                return s
+
+            # Warm past Method JIT warmup (1024) + T_LOOP (500) under default heat gating
+            assert consume_gen(2000) == sum(i * 2 for i in range(2000))
+            s1 = t.trace_summary()
+
+            # Megamorphic attribute loop (6 distinct shapes -> FB_MEGA GetAttr)
+            classes = [type(f"MegaAttr{k}", (), {}) for k in range(6)]
+            objs = []
+            for k, cls in enumerate(classes):
+                o = cls()
+                for pad in range(k):
+                    setattr(o, f"p{pad}", pad)
+                o.v = k + 1
+                objs.append(o)
+
+            def sum_mega_attr(items, reps):
+                total = 0
+                k = len(items)
+                for i in range(reps):
+                    total += items[i % k].v
+                return total
+
+            # Saturate GetAttr to FB_MEGA before T_LOOP, then run hot
+            assert sum_mega_attr(objs, 200) == sum((i % 6) + 1 for i in range(200))
+            assert sum_mega_attr(objs, 2000) == sum((i % 6) + 1 for i in range(2000))
+            s2 = t.trace_summary()
+            BLACKLISTED = 3
+            gen_states = [e[1] for e in t.trace_entries(gen_body.__code__)]
+            cons_states = [e[1] for e in t.trace_entries(consume_gen.__code__)]
+            mega_states = [e[1] for e in t.trace_entries(sum_mega_attr.__code__)]
+            print((
+                s1["roots_compiled"],
+                s1["aborts"].get("generator", 0),
+                s2["roots_compiled"],
+                s2["aborts"].get("thrash", 0),
+                gen_states,
+                cons_states,
+                mega_states,
+            ))
+        """, jit="on", trace="on")
+        r1, gen_aborts, r2, thrash, gen_st, cons_st, mega_st = got
+        BLACKLISTED = 3
+        self.assertEqual(r1, 0)
+        self.assertEqual(gen_aborts, 0)
+        self.assertEqual(r2, 0)
+        self.assertEqual(thrash, 0)
+        self.assertTrue(gen_st and all(s == BLACKLISTED for s in gen_st))
+        self.assertTrue(cons_st and all(s == BLACKLISTED for s in cons_st))
+        self.assertTrue(mega_st and all(s == BLACKLISTED for s in mega_st))
+
 
 if __name__ == "__main__":
     unittest.main()

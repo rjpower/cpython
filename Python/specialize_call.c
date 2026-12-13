@@ -349,26 +349,34 @@ call_classify_bound(_PyFbCall *fb, PyObject *callable, int nargs, int self_prese
 /* The old specialize_c_call: a builtin function by its call flags.  nargs
  * counts the arguments that the callee receives. */
 static int
-call_classify_c_function(PyObject *callable, int nargs)
+call_classify_c_function(_PyFbCall *fb, PyObject *callable, int nargs)
 {
     if (PyCFunction_GET_FUNCTION(callable) == NULL) {
         return CALL_CASE_OTHER;
     }
+    int res;
     switch (PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS) {
         case METH_O:
             return nargs == 1 ? CALL_CASE_BUILTIN_O : CALL_CASE_OTHER;
         case METH_FASTCALL:
-            return CALL_CASE_BUILTIN_FAST;
+            res = CALL_CASE_BUILTIN_FAST;
+            break;
         case METH_FASTCALL | METH_KEYWORDS:
         case METH_VALUE | METH_KEYWORDS:
-            return CALL_CASE_BUILTIN_FAST_KEYWORDS;
+            res = CALL_CASE_BUILTIN_FAST_KEYWORDS;
+            break;
         case METH_VALUE:
         case METH_VALUE | METH_NOARGS:
         case METH_VALUE | METH_O:
-            return CALL_CASE_BUILTIN_FAST;
+            res = CALL_CASE_BUILTIN_FAST;
+            break;
         default:
             return CALL_CASE_OTHER;
     }
+    /* Record observed PyMethodDef* hint for JIT bound-method intrinsic matching
+     * (address-compared only, never dereferenced by consumers). */
+    fb->bound.def = ((PyCFunctionObject *)callable)->m_ml;
+    return res;
 }
 
 /* A method descriptor with a binding of nargs arguments (rop_bind), called
@@ -401,6 +409,7 @@ call_classify_descriptor(_PyFbCall *fb, PyMethodDescrObject *descr, PyValue self
     if (bound >= 0) {
         return bound;
     }
+    int res;
     switch (descr->d_method->ml_flags & _Py_METH_CALL_FLAGS) {
         case METH_NOARGS:
             return nargs == 1 ? CALL_CASE_DESCRIPTOR_NOARGS : CALL_CASE_OTHER;
@@ -409,15 +418,20 @@ call_classify_descriptor(_PyFbCall *fb, PyMethodDescrObject *descr, PyValue self
         case METH_VALUE:
         case METH_VALUE | METH_NOARGS:
         case METH_VALUE | METH_O:
-            return CALL_CASE_DESCRIPTOR_FAST;
+            res = CALL_CASE_DESCRIPTOR_FAST;
+            break;
         case METH_FASTCALL:
-            return CALL_CASE_DESCRIPTOR_FAST;
+            res = CALL_CASE_DESCRIPTOR_FAST;
+            break;
         case METH_FASTCALL | METH_KEYWORDS:
         case METH_VALUE | METH_KEYWORDS:
-            return CALL_CASE_DESCRIPTOR_FAST_KEYWORDS;
+            res = CALL_CASE_DESCRIPTOR_FAST_KEYWORDS;
+            break;
         default:
             return CALL_CASE_OTHER;
     }
+    fb->bound.def = descr->d_method;
+    return res;
 }
 
 /* The old specialize_class_call's builtin types: the three types with an
@@ -680,7 +694,7 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     }
     if (PyCFunction_CheckExact(callable)) {
         int bound = call_classify_bound(fb, callable, nargs, self_present, word);
-        return bound >= 0 ? bound : call_classify_c_function(callable, nargs);
+        return bound >= 0 ? bound : call_classify_c_function(fb, callable, nargs);
     }
     if (Py_IS_TYPE(callable, &PyMethodDescr_Type)) {
         return call_classify_descriptor(

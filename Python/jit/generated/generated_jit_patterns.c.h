@@ -24,6 +24,21 @@ _PyJitPattern_unscale_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const
 }
 
 static inline _PyJitRewrite
+_PyJitPattern_index_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_val_IntIndex v = _PyJitV_val_IntIndex_from(proto, args);
+    if (v.k >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.k];
+    if (p0->op != _PyJIT_OP_val_FromIntScaled) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_OP, .rep = _PyJIT_REP_SIZE, .nargs = 1, .op = _PyJIT_OP_val_ScaledIndex, .args = {v0.s, _PyJIT_NO_REF}};
+}
+
+static inline _PyJitRewrite
 _PyJitPattern_double_of_float_word(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
 {
     _PyJitV_val_AsDouble v = _PyJitV_val_AsDouble_from(proto, args);
@@ -147,6 +162,13 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
     switch (proto->op) {
         case _PyJIT_OP_val_IntScaled: {
             _PyJitRewrite rw = _PyJitPattern_unscale_of_scale(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_val_IntIndex: {
+            _PyJitRewrite rw = _PyJitPattern_index_of_scale(ir, proto, args);
             if (rw.kind != _PyJIT_REWRITE_NONE) {
                 return rw;
             }

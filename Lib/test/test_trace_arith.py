@@ -629,6 +629,95 @@ class InlineRoundAndIntTests(unittest.TestCase):
                     __isolated=False)
                 self.assertEqual(res.out.decode().strip(), "OK")
 
+    def test_unboxed_index_forwarding_from_floor_ceil_int(self):
+        # math.floor / math.ceil / int(float) feeding sequence indexing must
+        # forward the unboxed int51 via val.ScaledIndex without boxing and
+        # immediately unboxing (no val.FromIntScaled -> val.IntIndex pair).
+        got = run(textwrap.dedent(FLOAT_LOOPS) + textwrap.dedent("""
+            import math
+            def index_loop(pop, n):
+                s = 0
+                k = len(pop)
+                for i in range(n):
+                    f = (i % k) + 0.25
+                    s += pop[math.floor(f)] + pop[int(f)]
+                    c = (i % (k - 1)) + 0.25
+                    s += pop[math.ceil(c)]
+                return s
+            pop = list(range(10, 40))
+            res = index_loop(pop, 40)
+            trace = t.trace_compile_last()["trace"]
+            loop_part = trace.split("trace.Loop", 1)[1]
+            ops = [op for _, body in lines(loop_part) for op in names(body)]
+            print(repr((res, ops)))
+        """))
+        res, ops = got
+        pop = list(range(10, 40))
+        k = len(pop)
+        expected = sum(
+            pop[(i % k)] + pop[(i % k)] + pop[(i % (k - 1)) + 1]
+            for i in range(40)
+        )
+        self.assertEqual(res, expected)
+        self.assertIn("val.ScaledIndex", ops)
+        self.assertNotIn("val.IntIndex", ops)
+        self.assertNotIn("val.FromIntScaled", ops)
+
+        # Edge cases across list/tuple/str in both JIT-T and JIT-M:
+        # negative indices, NaN, +/-inf, overflow (2**55), IndexError side-exits
+        edge_script = textwrap.dedent("""
+            import math
+
+            def get_list_floor(seq, xs):
+                return [seq[math.floor(x)] for x in xs]
+
+            def get_tuple_ceil(seq, xs):
+                return [seq[math.ceil(x)] for x in xs]
+
+            def get_str_int(seq, xs):
+                return [seq[int(x)] for x in xs]
+
+            lst = [10, 20, 30, 40, 50]
+            tup = (100, 200, 300, 400, 500)
+            s = "abcde"
+
+            # Warm up on valid non-negative indices
+            warm = [0.2, 1.7, 2.1, 3.9, 4.0] * 400
+            assert get_list_floor(lst, warm) == [lst[math.floor(x)] for x in warm]
+            assert get_tuple_ceil(tup, [0.1, 1.2, 2.3, 3.4] * 400) == [tup[math.ceil(x)] for x in [0.1, 1.2, 2.3, 3.4] * 400]
+            assert get_str_int(s, warm) == [s[int(x)] for x in warm]
+
+            # Negative indices
+            neg = [-0.2, -1.2, -2.5, -4.1]
+            assert get_list_floor(lst, neg) == [50, 40, 30, 10]
+            assert get_tuple_ceil(tup, [-0.9, -1.9, -4.9]) == [100, 500, 200]
+            assert get_str_int(s, [-0.5, -1.5, -4.9]) == ["a", "e", "b"]
+
+            # Out-of-range, overflow (2**55), NaN, +/-inf
+            for bad, exc in (
+                (5.0, IndexError),
+                (-6.0, IndexError),
+                (float(1 << 55), IndexError),
+                (-float(1 << 55), IndexError),
+                (float("nan"), ValueError),
+                (float("inf"), OverflowError),
+                (float("-inf"), OverflowError),
+            ):
+                for fn, seq in ((get_list_floor, lst), (get_tuple_ceil, tup), (get_str_int, s)):
+                    try:
+                        fn(seq, [0.5, 1.5, bad])
+                        assert False, f"{fn.__name__}({bad}) did not raise {exc}"
+                    except exc:
+                        pass
+            print("OK")
+        """)
+        for trace in ("always", "on", "off"):
+            with self.subTest(trace=trace):
+                res = script_helper.assert_python_ok(
+                    "-c", edge_script, PYTHON_JIT="on", PYTHON_TRACE=trace,
+                    __isolated=False)
+                self.assertEqual(res.out.decode().strip(), "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

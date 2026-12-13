@@ -109,6 +109,15 @@ _PyJitFold_Algebraic(const _PyJitIR *ir, uint16_t op, uint8_t rep,
                      _PyJitRef *out_ref, uint8_t *out_const_rep,
                      int64_t *out_const_val)
 {
+    if (nargs == 1 && op == _PyJIT_OP_val_IntIndex && args[0] < ir->nins &&
+        ir->ins[args[0]].op == _PyJIT_OP_val_FromInlineInt) {
+        _PyJitRef inner = _PyJitV_val_FromInlineInt_of(ir, args[0]).v;
+        if (inner < ir->nins &&
+            rep_matches_fold(rep, ir->ins[inner].rep, exact_rep)) {
+            *out_ref = inner;
+            return 1;
+        }
+    }
     if (nargs != 2) {
         return 0;
     }

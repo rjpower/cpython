@@ -1101,6 +1101,17 @@ trace_guard_expected_meth(compiler *c, _PyJitRef meth_ref, PyCFunction meth)
 }
 
 static int
+trace_guard_present(compiler *c, _PyJitRef val)
+{
+    _PyJitRef ok = emit_pure(c, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL,
+                             _PyJIT_OWN_NONE, 0, 0, &val, 1);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static int
 trace_resolve_const_word(compiler *c, _PyJitRef ref, int64_t *out_word)
 {
     const _PyJitIR *ir = c->ir;
@@ -1217,7 +1228,7 @@ trace_classify_dict_key(compiler *c, _PyJitRef dict_val, _PyJitRef key_val,
 static int
 trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                              const _PyJitRef *args, int arg_n,
-                             _PyJitRef *out_payload)
+                             int is_bound_cfunc, _PyJitRef *out_payload)
 {
     _PyJitEmitSink sink = {
         .ctx = c,
@@ -1232,14 +1243,25 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
     switch (match->desc->id) {
         case _PyJIT_INTRIN_DEQUE_APPEND:
             if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
+                (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
                 _PyJitIntrinsic_EmitDequeAppend(&sink, &match->deque_append,
                                                 args[1], args[2], &res) < 0) {
                 return -1;
             }
             c->w.effect = 1;
             break;
+        case _PyJIT_INTRIN_LIST_APPEND:
+            if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
+                (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
+                _PyJitIntrinsic_EmitListAppend(&sink, args[1], args[2],
+                                               &res) < 0) {
+                return -1;
+            }
+            c->w.effect = 1;
+            break;
         case _PyJIT_INTRIN_LIST_POP0:
             if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
+                (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
                 _PyJitIntrinsic_EmitListPop0(&sink, args[1], &res) < 0) {
                 return -1;
             }
@@ -1257,6 +1279,7 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                 ? args[3]
                 : konst(c, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(PyValue_None));
             if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
+                (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
                 _PyJitIntrinsic_EmitDictGetHit(&sink, kkind, args[1], args[2],
                                                def_val, const_ko, const_hash,
                                                &res) < 0) {
@@ -1289,6 +1312,7 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
             }
             int is_suffix = (match->desc->id == _PyJIT_INTRIN_STR_ENDSWITH);
             if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
+                (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
                 _PyJitIntrinsic_EmitStrAffix(&sink, is_suffix, args[1], args[2],
                                              const_pat, const_pat_len,
                                              &res) < 0) {
@@ -1333,25 +1357,44 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
     if (n != arg_n + 2) {
         return 0;
     }
-    if (arm != ROP_HANDLER_Call_DescriptorFast &&
-        arm != ROP_HANDLER_Call_DescriptorFastKeywords) {
+    int is_descr = (arm == ROP_HANDLER_Call_DescriptorFast ||
+                    arm == ROP_HANDLER_Call_DescriptorFastKeywords);
+    int is_bound_cfunc = (arm == ROP_HANDLER_Call_BuiltinFast ||
+                          arm == ROP_HANDLER_Call_BuiltinFastKeywords);
+    if (!is_descr && !is_bound_cfunc) {
         return 0;
     }
     const _PyFbHeader *fh = _PyTraceExpand_FbEntry(c);
+    if (fh == NULL) {
+        const _PyIRWord *wp = &c->act.words[c->w.entry->word];
+        if (IR_D(wp[0]) != IR_FB_SHARED) {
+            fh = _PyIR_FbEntry(c->act.words, (uint32_t)IR_D(wp[0]));
+        }
+    }
     const _PyFbCall *cfb = (fh != NULL && fh->kind == FB_CALL)
         ? (const _PyFbCall *)fh : NULL;
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyJitIntrinsicMatch match;
-    if (!_PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_TRACE,
-                               _PyJIT_INTRIN_DESCR_FAST, arg_n, c->ir, args[0],
-                               cfb, &match) &&
-        !(arg_n == 1 &&
-          _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_TRACE,
-                                _PyJIT_INTRIN_DESCR_EXT, 1, c->ir, args[0],
-                                cfb, &match))) {
-        return 0;
+    if (is_descr) {
+        if (!_PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_TRACE,
+                                   _PyJIT_INTRIN_DESCR_FAST, arg_n, c->ir, args[0],
+                                   cfb, &match) &&
+            !(arg_n == 1 &&
+              _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_TRACE,
+                                    _PyJIT_INTRIN_DESCR_EXT, 1, c->ir, args[0],
+                                    cfb, &match))) {
+            return 0;
+        }
     }
-    return trace_emit_matched_intrinsic(c, &match, args, arg_n, out_payload);
+    else {
+        if (!_PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_TRACE,
+                                   _PyJIT_INTRIN_BOUND_CFUNC, arg_n, c->ir, args[0],
+                                   cfb, &match)) {
+            return 0;
+        }
+    }
+    return trace_emit_matched_intrinsic(c, &match, args, arg_n,
+                                        is_bound_cfunc, out_payload);
 #else
     (void)c; (void)op; (void)args; (void)n; (void)chosen; (void)out_payload;
     return 0;

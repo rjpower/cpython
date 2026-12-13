@@ -784,9 +784,14 @@ prefilter_short_total_and_rem(_PyTraceEntry *entry, Py_ssize_t total,
     return 1;
 }
 
+static void propagate_header_retirement(PyInterpreterState *interp,
+                                        _PyTraceEntry *entry,
+                                        int blacklisted);
+
 static int
-prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
-                        const _PyInterpreterFrame *frame, const _PyInstr *target)
+prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
+                        _PyTraceEntry *entry, const _PyInterpreterFrame *frame,
+                        const _PyInstr *target)
 {
     if (mgr->mode != _PyTRACE_ON || !mgr->use_heat_gate ||
         frame == NULL || target == NULL)
@@ -882,6 +887,92 @@ prefilter_short_foriter(const _PyTraceManager *mgr, _PyTraceEntry *entry,
         Py_ssize_t total = (si->si_set != NULL) ? si->si_used : 0;
         return prefilter_short_total_and_rem(entry, total, si->len, min_len);
     }
+    if (tp == &PyGen_Type) {
+        /* Iterating directly over a Python generator enters a generator frame
+         * on every iteration and always aborts with _PyTrace_ABORT_GENERATOR. */
+        entry->state = _PyTRACE_BLACKLISTED;
+        propagate_header_retirement(interp, entry, 1);
+        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        return 0;
+    }
+    return 1;
+}
+
+/* Lightweight static pre-record filter over [header, backedge] (default
+ * heat-gated mode only):
+ *  - Reject and blacklist loops whose body directly executes Yield /
+ *    YieldFrom / Send or a specialized ForIter.Gen (guaranteed
+ *    _PyTrace_ABORT_GENERATOR without entering the observing evaluator).
+ *  - Reject and blacklist loops whose body already has saturated megamorphic
+ *    (FB_MEGA) attribute/method/call/iter dispatch sites, which otherwise
+ *    compile and thrash-unlink under polymorphic AST/graph workloads while
+ *    disabling Method JIT fast_entry during their thrash window. */
+static int
+prefilter_loop_body(PyInterpreterState *interp, const _PyTraceManager *mgr,
+                    _PyTraceEntry *entry, const _PyInterpreterFrame *frame,
+                    const _PyInstr *target)
+{
+    if (mgr->mode != _PyTRACE_ON || !mgr->use_heat_gate ||
+        frame == NULL || target == NULL ||
+        entry->exec == NULL || entry->exec->words == NULL)
+    {
+        return 1;
+    }
+    uint32_t header = (uint32_t)(target - frame->ir_words);
+    uint32_t backedge = entry->word;
+    if (header >= backedge || backedge >= entry->exec->nwords) {
+        return 1;
+    }
+    const _PyIRWord *words = entry->exec->words;
+    int mega_sites = 0;
+    for (uint32_t w = header; w < backedge; ) {
+        _PyIRWord word = words[w];
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
+        if (wlen == 0) {
+            break;
+        }
+        int handler = (int)IR_HANDLER(word);
+        if (handler >= ROP_FIRST_HANDLER &&
+            handler < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS)
+        {
+            int family = _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
+            if (family == ROP_FAMILY_Yield ||
+                family == ROP_FAMILY_YieldFrom ||
+                family == ROP_FAMILY_Send ||
+                handler == ROP_HANDLER_ForIter_Gen)
+            {
+                entry->state = _PyTRACE_BLACKLISTED;
+                propagate_header_retirement(interp, entry, 1);
+                _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                return 0;
+            }
+            /* Note: FB_MEGA Call/CallKw sites stay residual inside traces by
+             * design (no side-trace explosion); only pre-reject megamorphic
+             * attribute/method/iter dispatch sites that thrash under AST/graph
+             * polymorphism. */
+            if (family == ROP_FAMILY_GetAttr || family == ROP_FAMILY_GetMethod ||
+                family == ROP_FAMILY_AttrWrite || family == ROP_FAMILY_ForIter)
+            {
+                const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+                if (fmt->fb == _PyIR_LOC_D) {
+                    uint32_t fb_idx = (uint32_t)IR_D(word);
+                    if (fb_idx != IR_FB_SHARED) {
+                        const _PyFbHeader *fb = _PyIR_FbEntry(words, fb_idx);
+                        if (fb != NULL && fb->state == FB_MEGA) {
+                            mega_sites++;
+                        }
+                    }
+                }
+            }
+        }
+        w += wlen;
+    }
+    if (mega_sites > 0) {
+        entry->state = _PyTRACE_BLACKLISTED;
+        propagate_header_retirement(interp, entry, 1);
+        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        return 0;
+    }
     return 1;
 }
 
@@ -919,7 +1010,10 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
             }
         }
     }
-    if (!prefilter_short_foriter(mgr, entry, frame, target)) {
+    if (!prefilter_loop_body(interp, mgr, entry, frame, target)) {
+        return 0;
+    }
+    if (!prefilter_short_foriter(interp, mgr, entry, frame, target)) {
         return 0;
     }
     if (!_PyTracePolicy_GlobalBudgetFull(mgr, 1)) {

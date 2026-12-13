@@ -1070,6 +1070,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_FromIntScaled), 
               "extern val.FromIntScaled: _PyValue_FromIntScaled has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntIndex), Py_ssize_t (*)(PyValueBorrow)),
               "extern val.IntIndex: _PyRop_IntIndex has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ScaledIndex), Py_ssize_t (*)(int64_t)),
+              "extern val.ScaledIndex: _PyRop_ScaledIndex has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_NumberAsDouble), double (*)(PyValueBorrow)),
               "extern val.AsDouble: PyValue_NumberAsDouble has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsPointerSpace), bool (*)(PyValueBorrow)),

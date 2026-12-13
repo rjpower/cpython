@@ -132,12 +132,12 @@ trace_apply_pattern(_PyTraceEmitter *em, _PyJitRewrite rw)
 static _PyJitRef
 fold_algebraic(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
-    if (proto->nargs != 2) {
+    if (proto->nargs != 1 && proto->nargs != 2) {
         return _PyTRACE_RULE_NEXT;
     }
     const _PyJitIR *ir = em->ir;
     /* Canonicalize arith.SameBool(0, x) -> arith.Eq(x, 0) and retry rules. */
-    if (proto->op == _PyJIT_OP_arith_SameBool) {
+    if (proto->nargs == 2 && proto->op == _PyJIT_OP_arith_SameBool) {
         int c0 = is_const(ir, args[0]);
         int c1 = is_const(ir, args[1]);
         if (c0 != c1) {

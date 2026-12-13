@@ -3435,6 +3435,7 @@ _PyCollections_GetDequeAppendInfo(PyInterpreterState *interp,
         return 0;
     }
     uintptr_t descr_word = 0;
+    const PyMethodDef *append_ml = NULL;
     PyObject *tp_dict = _PyType_GetDict(dq_tp);
     if (tp_dict != NULL && PyDict_CheckExact(tp_dict)) {
         PyValue dv = PyValue_NULL;
@@ -3452,6 +3453,7 @@ _PyCollections_GetDequeAppendInfo(PyInterpreterState *interp,
                         _PyCFunction_CAST(deque_append))
                 {
                     descr_word = (uintptr_t)_PyValue_Word(db);
+                    append_ml = ((PyMethodDescrObject *)dobj)->d_method;
                 }
             }
             PyValue_CLOSE(dv);
@@ -3473,6 +3475,7 @@ _PyCollections_GetDequeAppendInfo(PyInterpreterState *interp,
 #endif
     out->deque_type_version = (uint32_t)ver;
     out->append_meth = _PyCFunction_CAST(deque_append);
+    out->append_ml = append_ml;
     out->append_descr_word = descr_word;
     out->blocklen = BLOCKLEN;
     out->off_rightblock = (int32_t)offsetof(dequeobject, rightblock);

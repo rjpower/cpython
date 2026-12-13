@@ -190,6 +190,8 @@ _PyMethodSpecial_EmitFreelistOrMiHeapPop(MJMethod *m, uint32_t py_word,
 
         /* Commit mimalloc fast pop: page->free = block->next; page->used++; */
         _PyJitRef next = _PyMethodJit_BeLoadAtOff(&mbe, block, 0, _PyJIT_REP_PTR);
+        (void)_PyMethodJit_BeEmitOp(
+            &mbe, _PyJIT_OP_mem_Prefetch, _PyJIT_REP_NONE, 0, 0, &next, 1);
         _PyMethodJit_BeStoreAtOff(
             &mbe, page, (int64_t)offsetof(mi_page_t, free), next);
         _PyJitRef used = _PyMethodJit_BeLoadU16At(
@@ -235,6 +237,8 @@ _PyMethodSpecial_EmitFreelistOrMiHeapPop(MJMethod *m, uint32_t py_word,
         return -1;
     }
     _PyJitRef fl_next = _PyMethodJit_BeLoadAtOff(be, head, 0, _PyJIT_REP_PTR);
+    (void)_PyMethodJit_BeEmitOp(
+        be, _PyJIT_OP_mem_Prefetch, _PyJIT_REP_NONE, 0, 0, &fl_next, 1);
     _PyMethodJit_BeStoreAtOff(be, fls, head_off, fl_next);
     _PyJitRef sz = _PyMethodJit_BeLoadAtOff(be, fls, size_off, _PyJIT_REP_I64);
     _PyJitRef sz1 = be_arith_i64(

@@ -190,11 +190,12 @@ SNAP_OPS = frozenset(("trace.Guard", "trace.PollGuard", "trace.Flush",
                       "trace.Exit", "trace.Link"))
 ALWAYS_IMM_OPS = frozenset(("trace.Const", "trace.TplLoad", "trace.TplStore",
                             "mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64",
-                            "mem.Store8", "mem.Store16", "mem.Store32", "mem.Store64"))
+                            "mem.Store8", "mem.Store16", "mem.Store32", "mem.Store64",
+                            "mem.Prefetch"))
 CONCRETE_REP_OPS = frozenset(("trace.TplLoad", "mem.Load64"))
 DCE_ROOT_OPS = frozenset(("trace.Guard", "trace.Loop", "trace.Phi",
                           "trace.Thread", "trace.Frame", "own.Dup",
-                          "trace.Exit", "trace.Link"))
+                          "trace.Exit", "trace.Link", "mem.Prefetch"))
 PINNED_OPS = frozenset(("trace.Thread", "trace.Frame"))
 METHOD_ONLY_OPS = frozenset(("trace.TplLoad", "trace.TplStore"))
 METHOD_FORBIDDEN_OPS = frozenset(("trace.Loop", "trace.Phi", "trace.Link",
@@ -286,6 +287,7 @@ BUILTIN_OPS = (
             frozenset({Effect.writes}), imm="offset"),
     TraceOp("mem.Store64", (Rep.PTR, A), ("base", "value"), Rep.NONE,
             frozenset({Effect.writes}), imm="offset"),
+    TraceOp("mem.Prefetch", (Rep.PTR,), ("base",), Rep.NONE, imm="offset"),
     TraceOp("obj.AddressAt", (Rep.PTR, A), ("obj", "offset"), Rep.PTR),
     TraceOp("own.Dup", (Rep.WORD,), ("value",), Rep.WORD),
     TraceOp("own.Close", (Rep.WORD,), ("value",), Rep.NONE, frozenset({Effect.releases})),

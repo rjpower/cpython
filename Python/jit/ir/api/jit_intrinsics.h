@@ -43,6 +43,7 @@ enum {
     _PyJIT_INTRIN_DESCR_EXT     = 4,
     _PyJIT_INTRIN_BUILTIN_FAST  = 5,
     _PyJIT_INTRIN_TYPE_CALL     = 6,
+    _PyJIT_INTRIN_BOUND_CFUNC   = 7,
 };
 
 enum {

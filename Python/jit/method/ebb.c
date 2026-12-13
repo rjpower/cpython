@@ -823,6 +823,12 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
             }
             return _PyJIT_NO_REF;
         case _PyJIT_OP_val_IntIndex:
+            if (nargs == 1 && args[0] < ebb->nrefs &&
+                ebb->int_of[args[0]] != _PyJIT_NO_REF) {
+                _PyJitRef s = ebb->int_of[args[0]];
+                return _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_ScaledIndex,
+                                                _PyJIT_REP_SIZE, s);
+            }
             if (nargs == 1 && ir->ins[args[0]].op == _PyJIT_OP_trace_Const) {
                 PyValue v = {.bits = (uint64_t)ir->ins[args[0]].imm};
                 if (PyValue_IsInlineInt(v)) {

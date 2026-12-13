@@ -311,6 +311,29 @@ _PyJitB_mem_Store64(_PyJitRef base, _PyJitRef value, int64_t offset)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_mem_Store64, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = offset, .nargs = 2}, .args = {base, value}};
 }
 
+typedef struct { _PyJitRef base; int64_t offset; } _PyJitV_mem_Prefetch;
+static inline _PyJitV_mem_Prefetch
+_PyJitV_mem_Prefetch_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_mem_Prefetch, 1, 1);
+    return (_PyJitV_mem_Prefetch){x[0], ins->imm};
+}
+static inline _PyJitV_mem_Prefetch
+_PyJitV_mem_Prefetch_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_mem_Prefetch_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_mem_Prefetch
+_PyJitV_mem_Prefetch_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_mem_Prefetch_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_mem_Prefetch(_PyJitRef base, int64_t offset)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_mem_Prefetch, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = offset, .nargs = 1}, .args = {base}};
+}
+
 typedef struct { _PyJitRef obj; _PyJitRef offset; } _PyJitV_obj_AddressAt;
 static inline _PyJitV_obj_AddressAt
 _PyJitV_obj_AddressAt_from(const _PyJitIns *ins, const _PyJitRef *x)
@@ -7431,6 +7454,29 @@ static inline _PyJitNode
 _PyJitB_val_IntIndex(_PyJitRef k)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_val_IntIndex, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {k}};
+}
+
+typedef struct { _PyJitRef s; } _PyJitV_val_ScaledIndex;
+static inline _PyJitV_val_ScaledIndex
+_PyJitV_val_ScaledIndex_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_val_ScaledIndex, 1, 1);
+    return (_PyJitV_val_ScaledIndex){x[0]};
+}
+static inline _PyJitV_val_ScaledIndex
+_PyJitV_val_ScaledIndex_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_val_ScaledIndex_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_val_ScaledIndex
+_PyJitV_val_ScaledIndex_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_val_ScaledIndex_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_val_ScaledIndex(_PyJitRef s)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_val_ScaledIndex, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {s}};
 }
 
 typedef struct { _PyJitRef v; } _PyJitV_val_AsDouble;

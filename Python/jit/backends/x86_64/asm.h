@@ -349,6 +349,18 @@ x64_load(_PyJitAsm *a, int dst, int base, int index, int scale, int32_t disp,
     x64_enc_mem(a, dst, base, index, scale, disp);
 }
 
+/* Prefetch cache line at [base + disp] into all cache levels (prefetcht0).
+ * Architectural no-op on unmapped/NULL addresses; does not modify registers
+ * or flags. */
+static inline void
+x64_prefetcht0(_PyJitAsm *a, int base, int32_t disp)
+{
+    x64_enc_rex(a, 0, 0, 0, base, 0);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, 0x18);
+    x64_enc_mem(a, 1, base, NO_INDEX, 1, disp);
+}
+
 /* Store width bytes (1, 2, 4, 8) from src to [base + index*scale + disp]. */
 static inline void
 x64_store(_PyJitAsm *a, int src, int base, int index, int scale, int32_t disp,

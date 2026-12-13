@@ -73,6 +73,15 @@ pure extern val.IntIndex(%k: B)
     review: "pycore_value.h: PyValue_InlineInt64 of an inline int.",
     contract: "Bit arithmetic on the word: no memory, no failure.");
 
+// A scaled int51 as an unboxed index (avoids FromIntScaled -> IntIndex round-trip)
+pure extern val.ScaledIndex(%s: Scaled51)
+  -> Size
+  effects()
+  c _PyRop_ScaledIndex as scalar
+  evidence(
+    review: "pycore_value.h: arithmetic right shift of a Scaled51 by Py_INT_SHIFT.",
+    contract: "s is a multiple of 2**Py_INT_SHIFT; pure bit arithmetic, no memory, no failure.");
+
 // An operand of an admitted pair, decoded once for the compute that follows
 pure extern val.AsDouble(%v: B)
   -> F64

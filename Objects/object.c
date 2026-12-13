@@ -2488,6 +2488,26 @@ generic_getattr_value_slow(PyValueBorrow v, PyObject *name, PyObject *dict,
    Py_T_OBJECT_EX) without going through _PyValue_DescrGet -> member_get_value.
    Returns 1 if handled (*out holds the result or PyValue_NULL on suppressed
    miss), 0 to fall back to generic_getattr_value_slow(). */
+#ifndef Py_GIL_DISABLED
+static Py_NO_INLINE int
+try_fast_member_get_scalar(const char *addr, int mtype, PyValue *out)
+{
+    if (mtype == Py_T_PYSSIZET) {
+        *out = PyValue_FromInt64((int64_t)*(const Py_ssize_t *)addr);
+        return 1;
+    }
+    if (mtype == Py_T_INT) {
+        *out = PyValue_FromInt64((int64_t)*(const int *)addr);
+        return 1;
+    }
+    if (mtype == Py_T_BOOL) {
+        *out = PyValue_FromBool(*(const char *)addr != 0);
+        return 1;
+    }
+    return 0;
+}
+#endif
+
 static inline int
 try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
                     int suppress, PyValue *out)
@@ -2495,9 +2515,10 @@ try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
 #ifndef Py_GIL_DISABLED
     PyMemberDef *member = ((PyMemberDescrObject *)descr)->d_member;
     PyTypeObject *dtype = PyDescr_TYPE(descr);
-    if ((member->flags & (Py_AUDIT_READ | Py_RELATIVE_OFFSET)) ||
-        (tp != dtype && !_PyType_IsSubtypeFast(tp, dtype)))
-    {
+    if (Py_UNLIKELY(member->flags & (Py_AUDIT_READ | Py_RELATIVE_OFFSET))) {
+        return 0;
+    }
+    if (tp != dtype && Py_UNLIKELY(!_PyType_IsSubtypeFast(tp, dtype))) {
         return 0;
     }
     const char *addr = (const char *)obj + member->offset;
@@ -2505,15 +2526,14 @@ try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
         addr += _Py_SIZE_ROUND_UP(Py_SIZE(obj) * tp->tp_itemsize, SIZEOF_VOID_P);
     }
     int mtype = member->type;
-    if (mtype == _Py_T_VALUE_EX || mtype == _Py_T_VALUE) {
+    /* Hot path: Python __slots__ (_Py_T_VALUE_EX) handled directly before rare
+     * C member types (outlined to try_fast_member_get_scalar) so the compiler
+     * emits a branch-predicted direct path rather than an indirect jump table. */
+    if (!Py_UNLIKELY(mtype != _Py_T_VALUE_EX)) {
         PyValueBorrow val = PyValue_Borrow(*(const PyValue *)addr);
         _PyValue_RecheckHome(val);
-        if (!PyValue_IsNull(val)) {
+        if (!Py_UNLIKELY(PyValue_IsNull(val))) {
             *out = PyValue_DUP(val);
-            return 1;
-        }
-        if (mtype == _Py_T_VALUE) {
-            *out = PyValue_None;
             return 1;
         }
         if (suppress) {
@@ -2524,7 +2544,7 @@ try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
     }
     if (mtype == Py_T_OBJECT_EX || mtype == _Py_T_OBJECT) {
         PyObject *val = *(PyObject *const *)addr;
-        if (val != NULL) {
+        if (!Py_UNLIKELY(val == NULL)) {
             *out = PyValue_FromObjectSteal(Py_NewRef(val));
             return 1;
         }
@@ -2538,22 +2558,17 @@ try_fast_member_get(PyObject *obj, PyTypeObject *tp, PyObject *descr,
         }
         return 0;
     }
-    if (mtype == Py_T_PYSSIZET) {
-        *out = PyValue_FromInt64((int64_t)*(const Py_ssize_t *)addr);
+    if (mtype == _Py_T_VALUE) {
+        PyValueBorrow val = PyValue_Borrow(*(const PyValue *)addr);
+        _PyValue_RecheckHome(val);
+        *out = !PyValue_IsNull(val) ? PyValue_DUP(val) : PyValue_None;
         return 1;
     }
-    if (mtype == Py_T_INT) {
-        *out = PyValue_FromInt64((int64_t)*(const int *)addr);
-        return 1;
-    }
-    if (mtype == Py_T_BOOL) {
-        *out = PyValue_FromBool(*(const char *)addr != 0);
-        return 1;
-    }
+    return try_fast_member_get_scalar(addr, mtype, out);
 #else
     (void)obj; (void)tp; (void)descr; (void)suppress; (void)out;
-#endif
     return 0;
+#endif
 }
 
 /* Direct fast path for PyGetSetDescr_Type when suppress == 0 and obj != NULL,

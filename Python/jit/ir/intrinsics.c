@@ -135,9 +135,16 @@ init_static_intrinsics(void *Py_UNUSED(arg))
         switch (d->call_kind) {
             case _PyJIT_INTRIN_BOUND1:
             case _PyJIT_INTRIN_BOUND2:
-            case _PyJIT_INTRIN_BOUND_METHOD2:
+            case _PyJIT_INTRIN_BOUND_METHOD2: {
                 g_intrin_static[i].binding = _PyRop_BindingNamed(d->name);
+                const PyMethodDef *ml =
+                    find_static_type_method_def(d->owner_type, d->name);
+                if (ml != NULL && ml->ml_meth != NULL) {
+                    g_intrin_static[i].ml = ml;
+                    g_intrin_static[i].meth = ml->ml_meth;
+                }
                 break;
+            }
             case _PyJIT_INTRIN_DESCR_FAST: {
                 const PyMethodDef *ml =
                     find_static_type_method_def(d->owner_type, d->name);
@@ -314,7 +321,9 @@ _PyJitIntrinsic_Match(PyInterpreterState *interp,
             if (meth == NULL) {
                 continue;
             }
-            if (ref_is_const_ptr(ir, callee_or_meth_ref, (uintptr_t)meth)) {
+            if (ref_is_const_ptr(ir, callee_or_meth_ref, (uintptr_t)meth) ||
+                (cfb != NULL && g_intrin_static[i].ml != NULL &&
+                 cfb->bound.def == g_intrin_static[i].ml)) {
                 memset(out, 0, sizeof(*out));
                 out->desc = d;
                 out->meth = meth;
@@ -343,6 +352,10 @@ _PyJitIntrinsic_Match(PyInterpreterState *interp,
             if (_PyCollections_GetDequeAppendInfo(interp, &info)) {
                 int matched = ref_is_const_ptr(ir, callee_or_meth_ref,
                                                (uintptr_t)info.append_meth);
+                if (!matched && cfb != NULL && info.append_ml != NULL &&
+                    cfb->bound.def == info.append_ml) {
+                    matched = 1;
+                }
                 if (!matched && info.append_descr_word != 0 &&
                     cfb != NULL && cfb->seen.key == _PyFbCallKey_OBJECT &&
                     cfb->seen.last == info.append_descr_word) {
@@ -382,6 +395,51 @@ _PyJitIntrinsic_Match(PyInterpreterState *interp,
                 out->meth = meth;
                 out->descr_word = word;
                 return 1;
+            }
+        }
+        return 0;
+    }
+
+    if (call_kind == _PyJIT_INTRIN_BOUND_CFUNC) {
+        /* Bound PyCFunctionObject calls (Call.BuiltinFast*): match any
+         * receiver-method intrinsic (list.append, list.pop, dict.get,
+         * str.startswith/endswith, deque.append) by constant ml_meth or
+         * observed PyMethodDef* hint (address-compared only). */
+        for (int i = 0; i < _PyJIT_INTRIN_COUNT; i++) {
+            const _PyJitIntrinsicDesc *d = &_PyJit_Intrinsics[i];
+            if (!(d->tiers & tier_bit) ||
+                arg_n < d->min_args || arg_n > d->max_args) {
+                continue;
+            }
+            if (d->call_kind == _PyJIT_INTRIN_DESCR_FAST ||
+                d->call_kind == _PyJIT_INTRIN_BOUND_METHOD2) {
+                const IntrinsicStaticEntry *se = &g_intrin_static[i];
+                if (se->meth == NULL) {
+                    continue;
+                }
+                if (ref_is_const_ptr(ir, callee_or_meth_ref, (uintptr_t)se->meth) ||
+                    (cfb != NULL && se->ml != NULL && cfb->bound.def == se->ml)) {
+                    memset(out, 0, sizeof(*out));
+                    out->desc = d;
+                    out->meth = se->meth;
+                    return 1;
+                }
+            }
+            else if (d->call_kind == _PyJIT_INTRIN_DESCR_EXT &&
+                     d->id == _PyJIT_INTRIN_DEQUE_APPEND) {
+                _PyCollectionsDequeAppendInfo info;
+                if (_PyCollections_GetDequeAppendInfo(interp, &info) &&
+                    (ref_is_const_ptr(ir, callee_or_meth_ref,
+                                      (uintptr_t)info.append_meth) ||
+                     (cfb != NULL && info.append_ml != NULL &&
+                      cfb->bound.def == info.append_ml))) {
+                    memset(out, 0, sizeof(*out));
+                    out->desc = d;
+                    out->meth = info.append_meth;
+                    out->descr_word = info.append_descr_word;
+                    out->deque_append = info;
+                    return 1;
+                }
             }
         }
         return 0;

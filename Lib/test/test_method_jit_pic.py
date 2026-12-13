@@ -1412,6 +1412,141 @@ class TestMethodJitRegallocV2(unittest.TestCase):
         for c in classes[:16]:
             self.assertEqual(getattr(c, "definitely_missing_attr", -1), -1)
 
+    def test_member_descr_slots_fast_path_and_after_items(self):
+        """Exercise PyMemberDescr (__slots__, tuple+__slots__ _Py_AFTER_ITEMS,
+        and C scalar/object member descriptors) in JIT-M attr PIC and
+        generic_getattr_value_nonfast_way0."""
+        class SlotBase:
+            __slots__ = ("a", "b")
+            def __init__(self, a, b):
+                self.a = a
+                self.b = b
+
+        class SlotSub(SlotBase):
+            __slots__ = ("c",)
+            def __init__(self, a, b, c):
+                super().__init__(a, b)
+                self.c = c
+
+        class SlotOverride(SlotBase):
+            __slots__ = ()
+            def __init__(self, b):
+                self.b = b
+            @property
+            def a(self):
+                return 999
+
+        class TupleSlot(tuple):
+            __slots__ = ("tag", "extra")
+            def __new__(cls, items, tag, extra=None):
+                self = super().__new__(cls, items)
+                self.tag = tag
+                if extra is not None:
+                    self.extra = extra
+                return self
+
+        class TupleSlotSub(TupleSlot):
+            __slots__ = ("meta",)
+            def __new__(cls, items, tag, extra, meta):
+                self = super().__new__(cls, items, tag, extra)
+                self.meta = meta
+                return self
+
+        def read_a(obj):
+            return obj.a
+
+        def read_tag(obj):
+            return obj.tag
+
+        def read_extra(obj):
+            return obj.extra
+
+        def read_c_members(sl, z):
+            return (sl.start, sl.stop, sl.step, z.real, z.imag)
+
+        def make_tuples(n):
+            out = []
+            for i in range(n):
+                out.append((i,))
+                out.append((i, i + 1))
+                out.append((i, i + 1, i + 2))
+                out.append((i, i + 1, i + 2, i + 3))
+            return out
+
+        sb = SlotBase(1, 2)
+        ss = SlotSub(3, 4, 5)
+        so = SlotOverride(6)
+        ts0 = TupleSlot((), "t0", 10)
+        ts2 = TupleSlot((1, 2), "t2", 20)
+        ts4 = TupleSlot((1, 2, 3, 4), "t4")
+        tss = TupleSlotSub((7, 8, 9), "sub", 30, "m")
+
+        # Warm up monomorphic, polymorphic, and _Py_AFTER_ITEMS sites
+        for _ in range(1500):
+            self.assertEqual(read_a(sb), 1)
+            self.assertEqual(read_a(ss), 3)
+            self.assertEqual(read_a(so), 999)
+            self.assertEqual(read_tag(ts0), "t0")
+            self.assertEqual(read_tag(ts2), "t2")
+            self.assertEqual(read_tag(ts4), "t4")
+            self.assertEqual(read_tag(tss), "sub")
+            self.assertEqual(read_extra(ts0), 10)
+            self.assertEqual(read_extra(ts2), 20)
+            self.assertEqual(read_extra(tss), 30)
+            self.assertEqual(read_c_members(slice(1, 10, 2), 3 + 4j),
+                             (1, 10, 2, 3.0, 4.0))
+
+        # Unset __slots__ (both regular and _Py_AFTER_ITEMS) must raise AttributeError
+        unset_base = SlotBase.__new__(SlotBase)
+        with self.assertRaises(AttributeError):
+            read_a(unset_base)
+        with self.assertRaises(AttributeError):
+            read_extra(ts4)
+
+        # Mutate _Py_AFTER_ITEMS slot and verify read-back
+        ts4.extra = 44
+        self.assertEqual(read_extra(ts4), 44)
+        self.assertEqual(tuple(ts4), (1, 2, 3, 4))
+
+        # Polymorphic megamorphic __slots__ lookup (hits generic_getattr_value_nonfast_way0)
+        slot_classes = [
+            type(f"PolySlot{i}", (), {"__slots__": ("v",)})
+            for i in range(12)
+        ]
+        slot_objs = []
+        for i, cls in enumerate(slot_classes):
+            inst = cls()
+            inst.v = i * 10
+            slot_objs.append(inst)
+
+        def read_v(o):
+            return o.v
+
+        for _ in range(300):
+            self.assertEqual([read_v(o) for o in slot_objs],
+                             [i * 10 for i in range(12)])
+
+        # Unset slot on megamorphic site
+        unset_poly = slot_classes[5]()
+        with self.assertRaises(AttributeError):
+            read_v(unset_poly)
+
+        # Descriptor shadowing on subclass must invalidate/bypass cleanly
+        slot_classes[0].v = property(lambda self: -777)
+        self.assertEqual(read_v(slot_objs[0]), -777)
+
+        # Read-only C member descriptor cannot be written
+        with self.assertRaises(AttributeError):
+            slice(1, 2, 3).start = 9
+
+        # Inline 1..4-tuple freelist allocation bursts (exercises mem.Prefetch on pop)
+        for _ in range(150):
+            make_tuples(4)
+        burst = make_tuples(400)
+        self.assertEqual(len(burst), 1600)
+        self.assertEqual(burst[-1], (399, 400, 401, 402))
+        del burst
+
 
 if __name__ == "__main__":
     unittest.main()

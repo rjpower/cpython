@@ -18,6 +18,7 @@ extern "C" {
 typedef struct {
     uint32_t deque_type_version;
     PyCFunction append_meth;
+    const PyMethodDef *append_ml;
     uintptr_t append_descr_word;
     int32_t blocklen;
     int32_t off_rightblock;

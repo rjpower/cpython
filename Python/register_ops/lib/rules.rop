@@ -32,6 +32,10 @@ rule unscale_of_scale in fold
   val.IntScaled(val.FromIntScaled(%s))
   => %s;
 
+rule index_of_scale in fold
+  val.IntIndex(val.FromIntScaled(%s))
+  => val.ScaledIndex(%s);
+
 rule double_of_float_word in fold
   val.AsDouble(val.FloatWord.hit(%z))
   => %z;

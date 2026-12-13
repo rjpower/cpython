@@ -3884,100 +3884,8 @@ try_inline_dict_slot_step(const MJInlineSite *site, uint16_t *next_slot,
     return m->failed ? -1 : 1;
 }
 
-/* ---- Inline collections.deque.append fast path ------------------------- */
-
-static int
-try_inline_deque_append(const MJInlineSite *site, MJBlockEmit *be,
-                        const _PyJitRef *args,
-                        int32_t ok_bid, int16_t ok_pslot, int32_t err_bid)
-{
-    MJMethod *m = site->m;
-    if (site->ic != NULL || m->tier == MJ_TIER_BASELINE ||
-        be_block(be)->is_cold || ok_pslot < 0 ||
-        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 10)
-    {
-        return 0;
-    }
-    int arm = _PyIR_DeclaredArm(site->handler);
-    if (arm != ROP_HANDLER_Call_DescriptorFast &&
-        arm != ROP_HANDLER_Call_DescriptorFastKeywords)
-    {
-        return 0;
-    }
-    const _PyIRFormat *fmt = _PyIR_FormatOf(site->handler);
-    if (fmt->operands != _PyIR_OPERANDS_CALL) {
-        return 0;
-    }
-    const _PyIRWord *wp = &site->words[site->word_idx];
-    if ((int)IR_C(wp[0]) != 2) {
-        return 0;
-    }
-    int fn_slot = (int)IR_B(wp[0]);
-    int self_slot = _PyIR_CallOperand(wp, 0);
-    int arg0_slot = _PyIR_CallOperand(wp, 1);
-
-    const _PyFbHeader *fh = _PyIR_InstrFeedback(m->code, m->exec, wp);
-    const _PyFbCall *cfb = (fh != NULL && fh->kind == FB_CALL)
-        ? (const _PyFbCall *)fh : NULL;
-    _PyJitIntrinsicMatch match;
-    if (!_PyJitIntrinsic_Match(_PyInterpreterState_GET(), _PyJIT_INTRIN_METHOD,
-                               _PyJIT_INTRIN_DESCR_EXT, 1, be_block(be)->ir,
-                               args[0], cfb, &match) ||
-        match.desc->id != _PyJIT_INTRIN_DEQUE_APPEND) {
-        return 0;
-    }
-
-    int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    if (fallback_bid < 0) {
-        return -1;
-    }
-    MJBlockEmit fbe;
-    _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
-    _PyJitRef f_fn = _PyMethodJit_BeLoadHome(&fbe, fn_slot);
-    _PyJitRef f_md = _PyMethodJit_BeEmitUnary(
-        &fbe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, f_fn);
-    _PyJitRef f_ml = _PyMethodJit_BeLoadAtOff(
-        &fbe, f_md, (int64_t)offsetof(PyMethodDescrObject, d_method),
-        _PyJIT_REP_PTR);
-    _PyJitRef fb_meth = _PyMethodJit_BeLoadFieldCached(
-        &fbe, f_ml, _PyJIT_FIELD_MethodDef_meth, _PyJIT_REP_PTR, -1);
-    _PyJitRef fb_self = _PyMethodJit_BeLoadHome(&fbe, self_slot);
-    _PyJitRef fb_item = _PyMethodJit_BeLoadHome(&fbe, arg0_slot);
-    MJBlock *fb_blk = be_block(&fbe);
-    fb_blk->term = MJ_TERM_CASES;
-    fb_blk->u.cases.call_op = _PyJIT_OP_call_CValue1;
-    fb_blk->u.cases.call_nargs = 3;
-    fb_blk->u.cases.ncases = 2;
-    fb_blk->u.cases.drain_after = site_needs_drain(site, _PyJIT_OP_call_CValue1);
-    fb_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
-    fb_blk->u.cases.call_args[0] = fb_meth;
-    fb_blk->u.cases.call_args[1] = fb_self;
-    fb_blk->u.cases.call_args[2] = fb_item;
-    fb_blk->succ[0] = ok_bid;
-    fb_blk->succ[1] = err_bid;
-    fb_blk->u.cases.payload_slot[0] = ok_pslot;
-    fb_blk->u.cases.payload_slot[1] = -1;
-    fb_blk->u.cases.second_slot[0] = -1;
-    fb_blk->u.cases.second_slot[1] = -1;
-
-    _PyJitRef want_meth = _PyMethodJit_BeConst(
-        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)match.meth);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, args[0], want_meth,
-                     fallback_bid) < 0) {
-        return -1;
-    }
-    MJIntrinsicSinkCtx sctx = {be, fallback_bid};
-    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
-    _PyJitRef res = _PyJIT_NO_REF;
-    if (_PyJitIntrinsic_EmitDequeAppend(&sink, &match.deque_append,
-                                        args[1], args[2], &res) < 0) {
-        return -1;
-    }
-    _PyMethodJit_BeStoreTpl(be, (uint16_t)ok_pslot, res);
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = ok_bid;
-    return m->failed ? -1 : 1;
-}
+/* collections.deque.append (unbound DescriptorFast & bound BuiltinFast) is
+ * handled through special_intrinsics.c via the shared intrinsic registry. */
 #endif
 
 int
@@ -4034,10 +3942,6 @@ _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
         return try_inline_dict_slot_step(site, next_slot, be, args,
                                          succ[0], pslot[0],
                                          succ[1], pslot[1], succ[2]);
-    }
-    if (call_op == _PyJIT_OP_call_CValue1 && ncases == 2 && nargs == 3) {
-        return try_inline_deque_append(site, be, args,
-                                       succ[0], pslot[0], succ[1]);
     }
 #endif
     return 0;

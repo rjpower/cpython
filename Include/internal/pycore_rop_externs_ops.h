@@ -155,6 +155,12 @@ _PyRop_IntIndex(PyValueBorrow k)
     return PyValue_InlineInt64(k);
 }
 
+static inline Py_ssize_t
+_PyRop_ScaledIndex(int64_t s)
+{
+    return (Py_ssize_t)Py_ARITHMETIC_RIGHT_SHIFT(int64_t, s, Py_INT_SHIFT);
+}
+
 /* displays.rop */
 PyAPI_FUNC(int) _PyRop_SetAdd(PyValueBorrow set, PyValue item);
 PyAPI_FUNC(int) _PyRop_DictPut(PyValueBorrow dict, PyValue key, PyValue value);

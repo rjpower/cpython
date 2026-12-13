@@ -75,6 +75,9 @@ machine arith.RshiftScaled (gpr, gpr) -> gpr reads any;
 
 // Doubles
 machine arith.IntToDouble (gpr) -> fpr reads any;
+machine arith.TruncDoubleToInt51 (fpr) -> gpr reads reg;
+machine math.FloorDouble (fpr) -> gpr reads reg;
+machine math.CeilDouble (fpr) -> gpr reads reg;
 machine arith.AddDoubles (fpr, fpr) -> fpr reads any reuse;
 machine arith.SubDoubles (fpr, fpr) -> fpr reads any reuse;
 machine arith.MulDoubles (fpr, fpr) -> fpr reads any reuse;

@@ -68,6 +68,9 @@ lower x64 arith.RshiftScaled family scaled clobbers(rcx);
 
 // Doubles
 lower x64 arith.IntToDouble family numeric;
+lower x64 arith.TruncDoubleToInt51 family doubles;
+lower x64 math.FloorDouble family doubles;
+lower x64 math.CeilDouble family doubles;
 lower x64 arith.AddDoubles family doubles;
 lower x64 arith.SubDoubles family doubles;
 lower x64 arith.MulDoubles family doubles;

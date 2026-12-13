@@ -910,6 +910,145 @@ trace_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     pending_remove(c, owned_val);
 }
+static int
+try_inline_int_call(compiler *c, const _PyJitRef *args, _PyJitRef *out_payload)
+{
+    const _PyIRWord *wp = &c->act.words[c->w.entry->word];
+    int has_self = _PyIR_CallHasSelf(wp[0]);
+    if ((int)IR_C(wp[0]) != has_self + 1) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyTraceExpand_FbEntry(c);
+    if (fh == NULL && IR_D(wp[0]) != IR_FB_SHARED) {
+        fh = _PyIR_FbEntry(c->act.words, (uint32_t)IR_D(wp[0]));
+    }
+    const _PyFbCall *cfb = (fh != NULL && fh->kind == FB_CALL)
+        ? (const _PyFbCall *)fh : NULL;
+    _PyJitIntrinsicMatch match;
+    if (!_PyJitIntrinsic_Match(_PyInterpreterState_GET(), _PyJIT_INTRIN_TRACE,
+                               _PyJIT_INTRIN_TYPE_CALL, 1, c->ir, args[2],
+                               cfb, &match) ||
+        match.desc->id != _PyJIT_INTRIN_INT_CALL) {
+        return 0;
+    }
+
+    int arg_slot = _PyIR_CallOperand(wp, has_self);
+    _PyJitRef x = _PyTraceState_Home(c, arg_slot);
+    if (x == _PyJIT_NO_REF) {
+        x = _PyTraceState_ReadSlot(c, arg_slot, _PyTrace_TAG_ABSENT);
+    }
+    if (x == _PyJIT_NO_REF || failed(c)) {
+        return failed(c) ? -1 : 0;
+    }
+
+    uint8_t xrep = c->ir->ins[x].rep;
+    int is_int = 0;
+    if (xrep == _PyJIT_REP_F64) {
+        /* Raw double: convert directly via TruncDoubleToInt51 */
+    }
+    else if (xrep == _PyJIT_REP_SCALED) {
+        is_int = 1;
+    }
+    else if (xrep == _PyJIT_REP_WORD) {
+        if (is_const(c, x)) {
+            PyValueBorrow cv = {(uint64_t)const_value(c, x)};
+            if (PyValue_IsInlineInt(cv)) {
+                is_int = 1;
+            }
+            else if (!PyValue_IsInlineFloat(cv)) {
+                return 0;
+            }
+        }
+        else {
+            uint8_t k = kind_of(c, x);
+            if (k == _PyTRACE_KIND_INT) {
+                is_int = 1;
+            }
+            else if (k == _PyTRACE_KIND_OBJECT || k == _PyTRACE_KIND_IMMORTAL) {
+                return 0;
+            }
+            /* _PyTRACE_KIND_FLOAT or unknown: speculate inline float; a side
+             * trace on guard failure enters with c->w.k == 0 and falls back. */
+        }
+    }
+    else {
+        return 0;
+    }
+
+    if (has_self) {
+        _PyJitRef self_v = _PyTraceState_Home(c, _PyIR_CallOperand(wp, 0));
+        if (self_v == _PyJIT_NO_REF) {
+            self_v = _PyTraceState_ReadSlot(c, _PyIR_CallOperand(wp, 0),
+                                            _PyTrace_TAG_ABSENT);
+        }
+        if (self_v == _PyJIT_NO_REF || failed(c)) {
+            return failed(c) ? -1 : 0;
+        }
+        _PyJitRef sp = emit_pure(c, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL,
+                                 _PyJIT_OWN_NONE, 0, 0, &self_v, 1);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, sp, 0, 0) < 0) {
+            return -1;
+        }
+    }
+
+    /* Guard exact &PyLong_Type callee (call.IsBuiltinClass already proved
+     * args[2] is an object). */
+    _PyJitRef fn_obj = emit_pure(c, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
+                                 _PyJIT_OWN_NONE, 0, 0, &args[2], 1);
+    _PyJitRef want_tp = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyLong_Type);
+    _PyJitRef tp_ok = emit_node(c, _PyJitB_arith_Eq(fn_obj, want_tp),
+                                _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+                                _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, tp_ok, 1, 0) < 0) {
+        return -1;
+    }
+
+    if (is_int) {
+        if (xrep == _PyJIT_REP_SCALED) {
+            *out_payload = word_of(c, x);
+            return failed(c) ? -1 : 1;
+        }
+        if (kind_of(c, x) != _PyTRACE_KIND_INT &&
+            _PyTraceExpand_KindGuard(c, x, _PyTRACE_KIND_INT,
+                                     c->w.entry->word) < 0) {
+            return -1;
+        }
+        *out_payload = x;
+        return failed(c) ? -1 : 1;
+    }
+
+    _PyJitRef d = x;
+    if (xrep == _PyJIT_REP_WORD) {
+        if (kind_of(c, x) != _PyTRACE_KIND_FLOAT &&
+            _PyTraceExpand_KindGuard(c, x, _PyTRACE_KIND_FLOAT,
+                                     c->w.entry->word) < 0) {
+            return -1;
+        }
+        d = emit_pure(c, _PyJIT_OP_val_AsDouble, _PyJIT_REP_F64,
+                      _PyJIT_OWN_NONE, 0, 0, &x, 1);
+        if (failed(c)) {
+            return -1;
+        }
+    }
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE,
+                                           c->w.entry->word);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyJitRef scaled = emit_node(c, _PyJitB_arith_TruncDoubleToInt51(d, 0),
+                                 _PyJIT_REP_SCALED, _PyJIT_OWN_NONE,
+                                 _PyJIT_NO_REF, snap);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyJitRef res = emit_pure(c, _PyJIT_OP_val_FromIntScaled, _PyJIT_REP_WORD,
+                              _PyJIT_OWN_UNCOUNTED, 0, 0, &scaled, 1);
+    if (failed(c)) {
+        return -1;
+    }
+    *out_payload = res;
+    return 1;
+}
 #endif
 
 int
@@ -921,14 +1060,18 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
     if (chosen != 0 || c->w.effect || (c->lp.side && c->w.k == 0)) {
         return 0;
     }
-    if (op->op != _PyJIT_OP_call_CValue1 || n != 3) {
-        return 0;
-    }
     if (c->w.tpl - _PyTrace_Templates >= ROP_NUM_ARMS) {
         return 0;
     }
     int handler = (int)(ROP_FIRST_HANDLER + (c->w.tpl - _PyTrace_Templates));
     int arm = _PyIR_DeclaredArm(handler);
+    if (op->op == _PyJIT_OP_call_ClassValues && n == 4 &&
+        arm == ROP_HANDLER_Call_BuiltinClass) {
+        return try_inline_int_call(c, args, out_payload);
+    }
+    if (op->op != _PyJIT_OP_call_CValue1 || n != 3) {
+        return 0;
+    }
     if (arm != ROP_HANDLER_Call_DescriptorFast &&
         arm != ROP_HANDLER_Call_DescriptorFastKeywords) {
         return 0;

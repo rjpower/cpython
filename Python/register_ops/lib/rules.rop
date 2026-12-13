@@ -48,6 +48,18 @@ rule untag_of_tag in fold
   val.UntagIndex(val.TagIndex(%i))
   => %i;
 
+rule floor_of_int_to_double in fold
+  math.FloorDouble.value(arith.IntToDouble(%s))
+  => %s;
+
+rule ceil_of_int_to_double in fold
+  math.CeilDouble.value(arith.IntToDouble(%s))
+  => %s;
+
+rule trunc_of_int_to_double in fold
+  arith.TruncDoubleToInt51.value(arith.IntToDouble(%s))
+  => %s;
+
 // A trace builds the enumerate's pair and sinks it; it never recycles the
 // enumerate's own (obj.EnumerateListStep)
 rule no_pair_recycling in mandatory on obj.PairIdle operands_only false c _PyTraceRule_NoPairRecycling;

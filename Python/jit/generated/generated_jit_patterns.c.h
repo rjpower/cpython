@@ -87,6 +87,60 @@ _PyJitPattern_untag_of_tag(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
 }
 
 static inline _PyJitRewrite
+_PyJitPattern_floor_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_math_FloorDouble v = _PyJitV_math_FloorDouble_from(proto, args);
+    if (proto->imm != 0) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.x >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.x];
+    if (p0->op != _PyJIT_OP_arith_IntToDouble) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_ceil_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_math_CeilDouble v = _PyJitV_math_CeilDouble_from(proto, args);
+    if (proto->imm != 0) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.x >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.x];
+    if (p0->op != _PyJIT_OP_arith_IntToDouble) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_trunc_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_TruncDoubleToInt51 v = _PyJitV_arith_TruncDoubleToInt51_from(proto, args);
+    if (proto->imm != 0) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.x >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.x];
+    if (p0->op != _PyJIT_OP_arith_IntToDouble) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
 _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
                        const _PyJitRef *args)
 {
@@ -115,6 +169,27 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
         }
         case _PyJIT_OP_val_UntagIndex: {
             _PyJitRewrite rw = _PyJitPattern_untag_of_tag(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_math_FloorDouble: {
+            _PyJitRewrite rw = _PyJitPattern_floor_of_int_to_double(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_math_CeilDouble: {
+            _PyJitRewrite rw = _PyJitPattern_ceil_of_int_to_double(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_TruncDoubleToInt51: {
+            _PyJitRewrite rw = _PyJitPattern_trunc_of_int_to_double(ir, proto, args);
             if (rw.kind != _PyJIT_REWRITE_NONE) {
                 return rw;
             }

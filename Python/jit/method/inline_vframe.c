@@ -1842,6 +1842,16 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         args[1] = self_m;
         args[2] = _PyMethodInline_ReadVSlot(ic, be, _PyIR_CallOperand(head, 1));
     }
+    else if (arm == ROP_HANDLER_Call_BuiltinClass) {
+        _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
+        call_op = _PyJIT_OP_call_ClassValues;
+        nargs = 4;
+        args[0] = _PyMethodJit_BeThread(be);
+        args[1] = _PyMethodJit_BeFrame(be);
+        args[2] = fn_v;
+        args[3] = _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head);
+        err_tgt = mat_interp;
+    }
     else {
         int arg_n = total - 1;
         _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);

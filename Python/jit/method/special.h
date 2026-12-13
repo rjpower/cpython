@@ -72,6 +72,35 @@ be_ptr_at_indexed_off(MJBlockEmit *be, _PyJitRef base, _PyJitRef idx,
                                     _PyJIT_REP_PTR, base, off);
 }
 
+/* Sign-extended u16 (log2 8..15) or u32 (log2 16..31) dict entry index at
+ * keys + idx_disp + (slot << idx_shift), returning idx_shift (1 or 2) via
+ * *out_shift.  The 32-bit load is always in-bounds because dk_entries
+ * (>= 170 * 16B) immediately follows dk_indices. */
+static inline _PyJitRef
+be_load_dict_wide_index(MJBlockEmit *be, _PyJitRef keys, _PyJitRef log2,
+                        _PyJitRef slot, int64_t idx_disp, _PyJitRef *out_shift)
+{
+    _PyJitRef is_u32 = be_arith_i64(
+        be, _PyJIT_OP_arith_Shr, log2,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 4));
+    _PyJitRef idx_shift = be_arith_i64(
+        be, _PyJIT_OP_arith_Add, is_u32,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+    *out_shift = idx_shift;
+    _PyJitRef slot_bytes = be_arith_i64(be, _PyJIT_OP_arith_Shl, slot, idx_shift);
+    _PyJitRef ix_ptr = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, keys, slot_bytes);
+    _PyJitRef raw = _PyMethodJit_BeLoadU32At(be, ix_ptr, idx_disp);
+    _PyJitRef bit16 = be_arith_i64(
+        be, _PyJIT_OP_arith_And, log2,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 16));
+    _PyJitRef shift_bits = be_arith_i64(
+        be, _PyJIT_OP_arith_Sub,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 48), bit16);
+    _PyJitRef hi = be_arith_i64(be, _PyJIT_OP_arith_Shl, raw, shift_bits);
+    return be_arith_i64(be, _PyJIT_OP_arith_Shr, hi, shift_bits);
+}
+
 static inline _PyJitRef
 be_test_bit_in_mask(MJBlockEmit *be, _PyJitRef bit_idx, _PyJitRef mask_ref)
 {

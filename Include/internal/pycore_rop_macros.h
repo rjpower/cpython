@@ -1195,6 +1195,8 @@ static inline int
 _PyRop_Bind_math_floor(PyValueBorrow x, PyValue *out)
 {
     bool floor1_is_float;
+    bool floor1_is_int;
+    int64_t floor1_s;
     double floor1_d;
     _PyRopCaseInt ret1;
     int64_t floor1_i;
@@ -1207,7 +1209,17 @@ _PyRop_Bind_math_floor(PyValueBorrow x, PyValue *out)
     if (floor1_is_float) {
         goto L_floor1_Float;
     }
+    goto L_floor1_NotFloat;
+    L_floor1_NotFloat:
+    floor1_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(x, x));
+    if (floor1_is_int) {
+        goto L_floor1_Int;
+    }
     goto L_floor1_Refused;
+    L_floor1_Int:
+    floor1_s = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntScaled", _PyValue_IntScaled(x));
+    r0 = floor1_s;
+    goto L_Case0;
     L_floor1_Float:
     floor1_d = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(x));
     ret1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "math.FloorDouble", _PyRop_MathFloor(floor1_d));
@@ -1239,6 +1251,8 @@ static inline int
 _PyRop_Bind_math_ceil(PyValueBorrow x, PyValue *out)
 {
     bool ceil1_is_float;
+    bool ceil1_is_int;
+    int64_t ceil1_s;
     double ceil1_d;
     _PyRopCaseInt ret1;
     int64_t ceil1_i;
@@ -1251,7 +1265,17 @@ _PyRop_Bind_math_ceil(PyValueBorrow x, PyValue *out)
     if (ceil1_is_float) {
         goto L_ceil1_Float;
     }
+    goto L_ceil1_NotFloat;
+    L_ceil1_NotFloat:
+    ceil1_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(x, x));
+    if (ceil1_is_int) {
+        goto L_ceil1_Int;
+    }
     goto L_ceil1_Refused;
+    L_ceil1_Int:
+    ceil1_s = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntScaled", _PyValue_IntScaled(x));
+    r0 = ceil1_s;
+    goto L_Case0;
     L_ceil1_Float:
     ceil1_d = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(x));
     ret1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "math.CeilDouble", _PyRop_MathCeil(ceil1_d));

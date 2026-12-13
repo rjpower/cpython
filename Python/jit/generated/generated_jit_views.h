@@ -6196,6 +6196,29 @@ _PyJitB_arith_IntToDouble(_PyJitRef a)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_arith_IntToDouble, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {a}};
 }
 
+typedef struct { _PyJitRef x; int64_t ncase; } _PyJitV_arith_TruncDoubleToInt51;
+static inline _PyJitV_arith_TruncDoubleToInt51
+_PyJitV_arith_TruncDoubleToInt51_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_arith_TruncDoubleToInt51, 1, 1);
+    return (_PyJitV_arith_TruncDoubleToInt51){x[0], ins->imm};
+}
+static inline _PyJitV_arith_TruncDoubleToInt51
+_PyJitV_arith_TruncDoubleToInt51_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_arith_TruncDoubleToInt51_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_arith_TruncDoubleToInt51
+_PyJitV_arith_TruncDoubleToInt51_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_arith_TruncDoubleToInt51_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_arith_TruncDoubleToInt51(_PyJitRef x, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_arith_TruncDoubleToInt51, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 1}, .args = {x}};
+}
+
 typedef struct { _PyJitRef a; _PyJitRef b; } _PyJitV_arith_SubDoubles;
 static inline _PyJitV_arith_SubDoubles
 _PyJitV_arith_SubDoubles_from(const _PyJitIns *ins, const _PyJitRef *x)

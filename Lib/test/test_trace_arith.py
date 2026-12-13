@@ -467,5 +467,168 @@ for k in range(3):
                 self.assertEqual(res.out.decode().split(), ["True"] * 3)
 
 
+@JIT
+class InlineRoundAndIntTests(unittest.TestCase):
+    """Inline math.floor / math.ceil / int(float) in Trace JIT:
+    machine roundsd+cvttsd2si+int51 ops, IntToDouble folding, and edge-case exits."""
+
+    def test_trace_emits_inline_machine_ops(self):
+        import math
+        got = run(textwrap.dedent(FLOAT_LOOPS) + textwrap.dedent("""
+            import math
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    x = i * 0.7 + 0.3
+                    s += math.floor(x) + math.ceil(x) + int(x)
+                return s
+            res = loop(30)
+            trace = t.trace_compile_last()["trace"]
+            ops = [op for _, body in lines(trace) for op in names(body)]
+            print(repr((res, ops)))
+        """))
+        res, ops = got
+        expected = sum(
+            math.floor(i * 0.7 + 0.3) + math.ceil(i * 0.7 + 0.3) + int(i * 0.7 + 0.3)
+            for i in range(30)
+        )
+        self.assertEqual(res, expected)
+        self.assertIn("math.FloorDouble", ops)
+        self.assertIn("math.CeilDouble", ops)
+        self.assertIn("arith.TruncDoubleToInt51", ops)
+        self.assertNotIn("call.ClassValues", ops)
+        self.assertNotIn("call.Bound1", ops)
+
+    def test_rules_fold_round_of_int_to_double(self):
+        got = run(textwrap.dedent(FLOAT_LOOPS) + textwrap.dedent("""
+            import math
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    d = i + 0.0
+                    s += math.floor(d) + math.ceil(d) + int(d)
+                return s
+            res = loop(30)
+            trace = t.trace_compile_last()["trace"]
+            ops = [op for _, body in lines(trace) for op in names(body)]
+            print(repr((res, ops)))
+        """))
+        res, ops = got
+        self.assertEqual(res, 3 * sum(range(30)))
+        self.assertNotIn("call.ClassValues", ops)
+        self.assertNotIn("call.Bound1", ops)
+
+    def test_edge_cases_and_guard_exits(self):
+        script = textwrap.dedent("""
+            import math
+
+            class MyFloat(float):
+                def __floor__(self): return 777
+                def __ceil__(self): return 888
+                def __int__(self): return 999
+
+            class MyInt(int):
+                def __floor__(self): return 111
+                def __ceil__(self): return 222
+                def __int__(self): return 333
+
+            class CustomObj:
+                def __floor__(self): return -42
+                def __ceil__(self): return 42
+                def __int__(self): return 123
+
+            def run_floor(xs):
+                out = []
+                for x in xs:
+                    out.append(math.floor(x))
+                return out
+
+            def run_ceil(xs):
+                out = []
+                for x in xs:
+                    out.append(math.ceil(x))
+                return out
+
+            def run_int(xs):
+                out = []
+                for x in xs:
+                    out.append(int(x))
+                return out
+
+            # Warm traces on normal floats
+            warm = [i * 0.37 - 5.0 for i in range(50)]
+            assert run_floor(warm) == [math.floor(x) for x in warm]
+            assert run_ceil(warm) == [math.ceil(x) for x in warm]
+            assert run_int(warm) == [math.trunc(x) for x in warm]
+
+            b50 = 1 << 50
+            edge_vals = [
+                0.0, -0.0, 0.5, -0.5, 3.7, -3.7, 3.0, -3.0,
+                float(b50 - 1), float(b50) - 0.5, float(b50),
+                float(-b50), float(-b50) - 0.5, float(-b50) - 1.0,
+                1e20, -1e20,
+                42, -42, b50 - 1, -b50, b50 + 5,
+                True, False,
+                MyFloat(2.5), MyInt(5), CustomObj(),
+            ]
+            # Repeat 40x to exercise both main trace exits and side traces
+            seq = edge_vals * 4
+            got_f = run_floor(seq)
+            got_c = run_ceil(seq)
+            got_i = run_int(seq)
+            expected_f = [
+                0, 0, 0, -1, 3, -4, 3, -3,
+                b50 - 1, b50 - 1, b50,
+                -b50, -b50 - 1, -b50 - 1,
+                100000000000000000000, -100000000000000000000,
+                42, -42, b50 - 1, -b50, b50 + 5,
+                1, 0, 777, 111, -42,
+            ] * 4
+            expected_c = [
+                0, 0, 1, 0, 4, -3, 3, -3,
+                b50 - 1, b50, b50,
+                -b50, -b50, -b50 - 1,
+                100000000000000000000, -100000000000000000000,
+                42, -42, b50 - 1, -b50, b50 + 5,
+                1, 0, 888, 222, 42,
+            ] * 4
+            expected_i = [
+                0, 0, 0, 0, 3, -3, 3, -3,
+                b50 - 1, b50 - 1, b50,
+                -b50, -b50, -b50 - 1,
+                100000000000000000000, -100000000000000000000,
+                42, -42, b50 - 1, -b50, b50 + 5,
+                1, 0, 999, 333, 123,
+            ] * 4
+            assert got_f == expected_f
+            assert got_c == expected_c
+            assert got_i == expected_i
+            # bool inputs must return exact int
+            assert type(got_f[21]) is int and type(got_c[21]) is int and type(got_i[21]) is int
+            # int-only hot loop (hits int51 inline path in Trace JIT)
+            ints = list(range(50))
+            assert run_floor(ints) == ints
+            assert run_ceil(ints) == ints
+            assert run_int(ints) == ints
+            # NaN / +/-inf raise exact errors
+            for bad, exc in ((float("nan"), ValueError),
+                             (float("inf"), OverflowError),
+                             (float("-inf"), OverflowError)):
+                for fn in (run_floor, run_ceil, run_int):
+                    try:
+                        fn([1.5, 2.5, bad])
+                        assert False, f"{fn.__name__}({bad}) did not raise"
+                    except exc:
+                        pass
+            print("OK")
+        """)
+        for trace in ("always", "on"):
+            with self.subTest(trace=trace):
+                res = script_helper.assert_python_ok(
+                    "-c", script, PYTHON_JIT="on", PYTHON_TRACE=trace,
+                    __isolated=False)
+                self.assertEqual(res.out.decode().strip(), "OK")
+
+
 if __name__ == "__main__":
     unittest.main()

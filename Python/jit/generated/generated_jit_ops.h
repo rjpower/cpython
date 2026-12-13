@@ -284,6 +284,7 @@ typedef enum {
     _PyJIT_OP_arith_FloorDivChecked,
     _PyJIT_OP_arith_ModScaled,
     _PyJIT_OP_arith_IntToDouble,
+    _PyJIT_OP_arith_TruncDoubleToInt51,
     _PyJIT_OP_arith_SubDoubles,
     _PyJIT_OP_arith_MulDoubles,
     _PyJIT_OP_arith_DivDoubles,

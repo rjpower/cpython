@@ -301,10 +301,16 @@ macro math.Floor(%x: B)
 {
 ^entry:
   %is_float = val.BothInlineFloat %x, %x : Bool
-  cf.Branch %is_float -> ^Float, ^Refused
+  cf.Branch %is_float -> ^Float, ^NotFloat
 ^Float:
   %d = val.AsDouble %x : F64
   math.FloorDouble %d -> value ^Ok, refused ^Refused
+^NotFloat:
+  %is_int = val.BothInlineInt %x, %x : Bool
+  cf.Branch %is_int -> ^Int, ^Refused
+^Int:
+  %s = val.IntScaled %x : Scaled51
+  cf.Exit value(%s)
 ^Ok(%i: Scaled51):
   cf.Exit value(%i)
 ^Refused:
@@ -330,10 +336,16 @@ macro math.Ceil(%x: B)
 {
 ^entry:
   %is_float = val.BothInlineFloat %x, %x : Bool
-  cf.Branch %is_float -> ^Float, ^Refused
+  cf.Branch %is_float -> ^Float, ^NotFloat
 ^Float:
   %d = val.AsDouble %x : F64
   math.CeilDouble %d -> value ^Ok, refused ^Refused
+^NotFloat:
+  %is_int = val.BothInlineInt %x, %x : Bool
+  cf.Branch %is_int -> ^Int, ^Refused
+^Int:
+  %s = val.IntScaled %x : Scaled51
+  cf.Exit value(%s)
 ^Ok(%i: Scaled51):
   cf.Exit value(%i)
 ^Refused:

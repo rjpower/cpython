@@ -2438,6 +2438,34 @@ lower_checked(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     }
 }
 
+/* Round (if round_imm >= 0) and convert double a to Scaled51, exiting on NaN,
+ * infinity, or any result outside int51 (cvttsd2si yields INT64_MIN on NaN/Inf/
+ * overflow, which fails the sign-extension check alongside out-of-int51 values). */
+static void
+double_to_scaled51(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, int64_t ncase,
+                   int round_imm)
+{
+    int exit = case_exit(c, k, ncase);
+    if (exit < 0) {
+        return;
+    }
+    int src = use_xmm(c, a, XMM_SCRATCH_A);
+    if (round_imm >= 0) {
+        x64_roundsd_rri(&c->a, XMM_SCRATCH_A, src, (uint8_t)round_imm);
+        src = XMM_SCRATCH_A;
+    }
+    x64_cvttsd2si_rr(&c->a, R10, src);
+    x64_mov_rr(&c->a, R11, R10);
+    x64_shl_imm(&c->a, R11, Py_INT_SHIFT);
+    x64_sar_imm(&c->a, R11, Py_INT_SHIFT);
+    x64_cmp_rr(&c->a, R11, R10);
+    x64_jcc(&c->a, CC_NE, exit);
+    int dst = def_reg(c, k);
+    x64_mov_rr(&c->a, dst, R10);
+    x64_shl_imm(&c->a, dst, Py_INT_SHIFT);
+    def_done(c, k, dst);
+}
+
 /* Double arithmetic */
 static void
 lower_doubles(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
@@ -2474,6 +2502,22 @@ lower_doubles(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             int x = def_reg(c, k);
             x64_sqrtsd_rr(&c->a, x, a);
             def_done(c, k, x);
+            return;
+        }
+        case _PyJIT_OP_math_FloorDouble: {
+            _PyJitV_math_FloorDouble v = _PyJitV_math_FloorDouble_of(ir, k);
+            double_to_scaled51(c, k, v.x, v.ncase, X64_ROUNDSD_FLOOR);
+            return;
+        }
+        case _PyJIT_OP_math_CeilDouble: {
+            _PyJitV_math_CeilDouble v = _PyJitV_math_CeilDouble_of(ir, k);
+            double_to_scaled51(c, k, v.x, v.ncase, X64_ROUNDSD_CEIL);
+            return;
+        }
+        case _PyJIT_OP_arith_TruncDoubleToInt51: {
+            _PyJitV_arith_TruncDoubleToInt51 v =
+                _PyJitV_arith_TruncDoubleToInt51_of(ir, k);
+            double_to_scaled51(c, k, v.x, v.ncase, -1);
             return;
         }
         default:

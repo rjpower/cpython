@@ -116,6 +116,18 @@ pure extern arith.IntToDouble(%a: Scaled51)
             "an inline int; 2**53 exceeds every int51, so the conversion is exact.",
     contract: "Pure: no memory, no failure.");
 
+// Truncation of a double towards zero as an inline int: value(i), or
+// refused() for a NaN, an infinity or a result outside int51
+pure extern arith.TruncDoubleToInt51(%x: F64)
+  cases(value(%i: Scaled51), cold refused())
+  effects()
+  c _PyRop_TruncDoubleToInt51 as case_payload
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_TruncDoubleToInt51: trunc(x) of a double, then"
+            "_PyValue_FromDoubleIntegral, which is an inline int when the value is in int51.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python. The payload is the"
+              "scaled int51.");
+
 // IEEE double operations (C's, on doubles: float_sub, float_mul, float_div
 // and float_neg before their checks).  NaN propagates; signed zero is kept.
 

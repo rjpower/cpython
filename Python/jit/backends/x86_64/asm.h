@@ -1067,6 +1067,39 @@ x64_cvtsi2sd_rr(_PyJitAsm *a, int dst_xmm, int src_gpr)
     x64_enc_sse_rr(a, 0xF2, 1, 0x2A, dst_xmm, src_gpr);
 }
 
+/* cvttsd2si r64, xmm (F2 REX.W 0F 2C /r) */
+static inline void
+x64_cvttsd2si_rr(_PyJitAsm *a, int dst_gpr, int src_xmm)
+{
+    X64_WROTE(a, dst_gpr);
+    _PyJitAsm_Byte(a, 0xF2);
+    x64_enc_rex(a, 1, dst_gpr, 0, src_xmm, 0);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, 0x2C);
+    x64_enc_modrm_rr(a, dst_gpr, src_xmm);
+}
+
+/* SSE4.1 roundsd rounding modes (bit 3 = suppress precision exception) */
+enum {
+    X64_ROUNDSD_FLOOR = 0x09,
+    X64_ROUNDSD_CEIL  = 0x0A,
+    X64_ROUNDSD_TRUNC = 0x0B,
+};
+
+/* roundsd dst_xmm, src_xmm, imm8 (SSE4.1: 66 [REX] 0F 3A 0B /r ib) */
+static inline void
+x64_roundsd_rri(_PyJitAsm *a, int dst_xmm, int src_xmm, uint8_t imm8)
+{
+    X64_WROTE_X(a, dst_xmm);
+    _PyJitAsm_Byte(a, 0x66);
+    x64_enc_rex(a, 0, dst_xmm, 0, src_xmm, 0);
+    _PyJitAsm_Byte(a, 0x0F);
+    _PyJitAsm_Byte(a, 0x3A);
+    _PyJitAsm_Byte(a, 0x0B);
+    x64_enc_modrm_rr(a, dst_xmm, src_xmm);
+    _PyJitAsm_Byte(a, imm8);
+}
+
 /* ucomisd lhs_xmm, rhs_xmm */
 static inline void
 x64_ucomisd_rr(_PyJitAsm *a, int lhs_xmm, int rhs_xmm)

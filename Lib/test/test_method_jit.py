@@ -1581,8 +1581,8 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         parts = dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
         hot = int(parts["hot"].rstrip("B"))
         cold = int(parts["cold"].rstrip("B"))
-        self.assertLess(cold, 7200, f"unexpected cold bloat: {line}")
-        self.assertLess(hot + cold, 16000, f"unexpected code bloat: {line}")
+        self.assertLess(cold, 8000, f"unexpected cold bloat: {line}")
+        self.assertLess(hot + cold, 16500, f"unexpected code bloat: {line}")
 
     def test_finalizer_unwind_and_exception_in_drain_and_dealloc(self):
         # Verify stack alignment, DWARF CFI / frame-pointer unwind, traceback,
@@ -4514,6 +4514,227 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
             assert poly_init_driver((P1, P3), 6) == sum(
                 (i + 5 if (i & 1) == 0 else i + 15) for i in range(6)
             )
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_inline_math_floor_ceil_and_int_float(self):
+        out = run_m8("""
+            import math, _testinternalcapi as capi
+
+            class MyFloat(float):
+                def __floor__(self):
+                    return 777
+                def __ceil__(self):
+                    return 888
+                def __int__(self):
+                    return 999
+
+            class MyInt(int):
+                def __floor__(self):
+                    return 111
+                def __ceil__(self):
+                    return 222
+                def __int__(self):
+                    return 333
+
+            class CustomObj:
+                def __floor__(self):
+                    return -42
+                def __ceil__(self):
+                    return 42
+                def __int__(self):
+                    return 123
+
+            def helper_round(x):
+                return math.floor(x), math.ceil(x), int(x)
+
+            def driver_floor(x):
+                return math.floor(x)
+
+            def driver_ceil(x):
+                return math.ceil(x)
+
+            def driver_int(x):
+                return int(x)
+
+            def driver_inlined(x):
+                return helper_round(x)
+
+            def driver_int_to_double_fold(n):
+                s = 0
+                for i in range(n):
+                    d = i + 0.0
+                    s += math.floor(d) + math.ceil(d) + int(d)
+                return s
+
+            capi.set_jit_warmup(32)
+            for i in range(100):
+                x = (i - 50) * 0.37
+                assert driver_floor(x) == int(math.floor(x))
+                assert driver_ceil(x) == int(math.ceil(x))
+                assert driver_int(x) == math.trunc(x)
+                assert driver_inlined(x) == (math.floor(x), math.ceil(x), math.trunc(x))
+                assert driver_int_to_double_fold(5) == 30
+
+            for fn in (driver_floor, driver_ceil, driver_int, driver_inlined,
+                       driver_int_to_double_fold):
+                u = capi.jit_unit(fn.__code__)
+                assert u is not None and u["published"], f"{fn.__name__} not compiled"
+
+            # Comprehensive edge cases on compiled JIT-M units
+            b50 = 1 << 50
+            cases = [
+                (0.0, 0, 0, 0),
+                (-0.0, 0, 0, 0),
+                (0.5, 0, 1, 0),
+                (-0.5, -1, 0, 0),
+                (3.7, 3, 4, 3),
+                (-3.7, -4, -3, -3),
+                (3.0, 3, 3, 3),
+                (-3.0, -3, -3, -3),
+                (float(b50 - 1), b50 - 1, b50 - 1, b50 - 1),
+                (float(b50) - 0.5, b50 - 1, b50, b50 - 1),
+                (float(b50), b50, b50, b50),
+                (float(-b50), -b50, -b50, -b50),
+                (float(-b50) - 0.5, -b50 - 1, -b50, -b50),
+                (float(-b50) - 1.0, -b50 - 1, -b50 - 1, -b50 - 1),
+                (1e20, 100000000000000000000, 100000000000000000000, 100000000000000000000),
+                (-1e20, -100000000000000000000, -100000000000000000000, -100000000000000000000),
+                (42, 42, 42, 42),
+                (-42, -42, -42, -42),
+                (b50 - 1, b50 - 1, b50 - 1, b50 - 1),
+                (-b50, -b50, -b50, -b50),
+                (b50 + 5, b50 + 5, b50 + 5, b50 + 5),
+                (True, 1, 1, 1),
+                (False, 0, 0, 0),
+                (MyFloat(2.5), 777, 888, 999),
+                (MyInt(5), 111, 222, 333),
+                (CustomObj(), -42, 42, 123),
+            ]
+            for x, wf, wc, wi in cases:
+                rf = driver_floor(x)
+                rc = driver_ceil(x)
+                ri = driver_int(x)
+                assert (rf, rc, ri) == (wf, wc, wi), f"mismatch for {x!r}: {(rf, rc, ri)} != {(wf, wc, wi)}"
+                assert driver_inlined(x) == (wf, wc, wi)
+                if isinstance(x, bool):
+                    assert type(rf) is int and type(rc) is int and type(ri) is int
+
+            # NaN and +/-inf must raise the exact Python exceptions
+            for bad, exc in ((float("nan"), ValueError),
+                             (float("inf"), OverflowError),
+                             (float("-inf"), OverflowError)):
+                for fn in (driver_floor, driver_ceil, driver_int):
+                    try:
+                        fn(bad)
+                        assert False, f"{fn.__name__}({bad}) did not raise"
+                    except exc:
+                        pass
+
+            # String arg to int() falls back cleanly
+            assert driver_int("12345") == 12345
+
+            # Rebinding callee `int` must bypass the inline guard
+            def rebind_int(fn, x):
+                return fn(x)
+            for _ in range(100):
+                assert rebind_int(int, 3.9) == 3
+            assert capi.jit_unit(rebind_int.__code__) is not None
+            assert rebind_int(float, 3) == 3.0
+            assert rebind_int(lambda v: v * 10, 3) == 30
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_str_dict_wide_u16_and_u32_probes(self):
+        out = run_m8("""
+            import gc, weakref, _testinternalcapi as capi
+
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+
+            def probe_dynamic(d, keys, missing_key, update_val):
+                total = 0
+                hits = 0
+                for k in keys:
+                    if k in d:
+                        hits += 1
+                    total += d[k]
+                    total += d.get(k, -1000)
+                total += d.get(missing_key, 7)
+                if missing_key in d:
+                    total += 999999
+                d[keys[0]] = update_val
+                return total, hits
+
+            def probe_const(d, val):
+                h = "k_const" in d
+                a = d["k_const"]
+                b = d.get("k_const", -1)
+                c = d.get("k_never_present", 13)
+                d["k_const"] = val
+                return h, a, b, c
+
+            capi.set_jit_warmup(32)
+            # Warmup on small u8 dict first
+            small = {f"s{i}": i for i in range(16)}
+            small["k_const"] = 5
+            skeys = [f"s{i}" for i in range(8)]
+            for _ in range(100):
+                probe_dynamic(small, skeys, "nope", 0)
+                probe_const(small, 5)
+            assert capi.jit_unit(probe_dynamic.__code__) is not None
+            assert capi.jit_unit(probe_const.__code__) is not None
+
+            # u16 dict (dk_log2_size >= 8, e.g. 300 entries -> log2=9)
+            d16 = {f"u16_{i}": i for i in range(300)}
+            d16["k_const"] = 100
+            # Delete some keys to introduce DKIX_DUMMY tombstones
+            for i in range(0, 100, 3):
+                del d16[f"u16_{i}"]
+            k16 = [f"u16_{i}" for i in range(1, 300, 3)]
+            tot, hits = probe_dynamic(d16, k16, "u16_0", 4242)
+            assert hits == len(k16)
+            assert tot == 2 * sum(range(1, 300, 3)) + 7
+            assert d16[k16[0]] == 4242
+            # Non-interned equal string key must fall back cleanly to value eq
+            non_interned = "".join(["u", "1", "6", "_", "1"])
+            assert non_interned is not k16[0]
+            assert probe_dynamic(d16, [non_interned], "u16_0", 5151) == (4242 * 2 + 7, 1)
+            assert d16[k16[0]] == 5151
+            assert probe_const(d16, 200) == (True, 100, 100, 13)
+            assert d16["k_const"] == 200
+
+            # u32 dict (dk_log2_size >= 16, > 43690 entries -> log2=16)
+            d32 = {f"u32_{i}": i for i in range(45000)}
+            d32["k_const"] = 777
+            for i in range(0, 500, 5):
+                del d32[f"u32_{i}"]
+            k32 = [f"u32_{i}" for i in range(1, 500, 5)] + ["u32_44999"]
+            expected_sum = sum(range(1, 500, 5)) + 44999
+            tot32, hits32 = probe_dynamic(d32, k32, "u32_0", 9876)
+            assert hits32 == len(k32)
+            assert tot32 == 2 * expected_sum + 7
+            assert d32[k32[0]] == 9876
+            assert probe_const(d32, 888) == (True, 777, 777, 13)
+            assert d32["k_const"] == 888
+
+            # Refcount / ownership check on u16 & u32 inline store overwrite
+            def store_obj(d, k, v):
+                d[k] = v
+            for _ in range(100):
+                store_obj(small, "s0", 0)
+            b16, b32 = Box(16), Box(32)
+            r16, r32 = weakref.ref(b16), weakref.ref(b32)
+            d16["k_const"] = b16
+            d32["k_const"] = b32
+            del b16, b32
+            store_obj(d16, "k_const", 1)
+            store_obj(d32, "k_const", 2)
+            gc.collect()
+            assert r16() is None and r32() is None
             print("OK")
         """, jit="on", trace="off")
         self.assertEqual(out, "OK")

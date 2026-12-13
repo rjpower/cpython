@@ -966,6 +966,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ModScaled), int (*
               "extern arith.ModScaled: _PyRop_ModScaled has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntToDouble), double (*)(int64_t)),
               "extern arith.IntToDouble: _PyRop_IntToDouble has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TruncDoubleToInt51), _PyRopCaseInt (*)(double)),
+              "extern arith.TruncDoubleToInt51: _PyRop_TruncDoubleToInt51 has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SubDoubles), double (*)(double, double)),
               "extern arith.SubDoubles: _PyRop_SubDoubles has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MulDoubles), double (*)(double, double)),

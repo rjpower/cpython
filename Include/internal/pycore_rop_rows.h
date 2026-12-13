@@ -1372,6 +1372,12 @@ _PyRop_MathCeil(double x)
     return _PyRop_MathRoundOf(x, ceil);
 }
 
+static inline _PyRopCaseInt
+_PyRop_TruncDoubleToInt51(double x)
+{
+    return _PyRop_MathRoundOf(x, trunc);
+}
+
 static inline Py_ALWAYS_INLINE bool
 _PyRop_MathIsFinite(double x)
 {

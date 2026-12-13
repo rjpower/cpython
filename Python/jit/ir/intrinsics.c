@@ -200,6 +200,17 @@ ref_is_const_ptr(const _PyJitIR *ir, _PyJitRef ref, uintptr_t want)
            (uintptr_t)ir->ins[ref].imm == want;
 }
 
+static inline int
+ref_is_const_object(const _PyJitIR *ir, _PyJitRef ref, PyObject *want)
+{
+    if (ir == NULL || ref >= ir->nins ||
+        ir->ins[ref].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    PyValueBorrow cv = {(uint64_t)ir->ins[ref].imm};
+    return PyValue_IsObject(cv) && PyValue_AsKnownObjectBorrow(cv) == want;
+}
+
 int
 _PyJitIntrinsic_Match(PyInterpreterState *interp,
                       uint8_t tier_bit, uint8_t call_kind, int arg_n,
@@ -314,6 +325,36 @@ _PyJitIntrinsic_Match(PyInterpreterState *interp,
                 out->desc = d;
                 out->meth = meth;
                 out->descr_word = word;
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    if (call_kind == _PyJIT_INTRIN_TYPE_CALL) {
+        for (int i = 0; i < _PyJIT_INTRIN_COUNT; i++) {
+            const _PyJitIntrinsicDesc *d = &_PyJit_Intrinsics[i];
+            if (d->call_kind != _PyJIT_INTRIN_TYPE_CALL ||
+                d->owner_type == NULL ||
+                !(d->tiers & tier_bit) ||
+                arg_n < d->min_args || arg_n > d->max_args) {
+                continue;
+            }
+            PyObject *tp_obj = (PyObject *)d->owner_type;
+            int matched = ref_is_const_object(ir, callee_or_meth_ref, tp_obj);
+            if (!matched && cfb != NULL &&
+                cfb->seen.key == _PyFbCallKey_OBJECT) {
+                PyValueBorrow seen_v = {(uint64_t)cfb->seen.last};
+                if (PyValue_IsObject(seen_v) &&
+                    PyValue_AsKnownObjectBorrow(seen_v) == tp_obj) {
+                    matched = 1;
+                }
+            }
+            if (matched) {
+                memset(out, 0, sizeof(*out));
+                out->desc = d;
+                out->descr_word = _PyValue_Word(
+                    _PyValue_FromImmortalNonNumberBorrow(tp_obj));
                 return 1;
             }
         }

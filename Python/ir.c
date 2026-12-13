@@ -445,7 +445,8 @@ _PyIR_LowerCode(PyCodeObject *co)
 {
     _PyRegCfg *cfg;
     _PyCodeIR *ir = NULL;
-    if (_PyCfg_LowerCode(co, &cfg) == 0) {
+    int fast_lower = _PyJit_UseFastLowering(_PyInterpreterState_GET(), co);
+    if (_PyCfg_LowerCode(co, fast_lower, &cfg) == 0) {
         if (_PyIR_Assemble(co, cfg, &ir) < 0) {
             ir = NULL;
         }

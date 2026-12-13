@@ -521,6 +521,7 @@ PYTHON_OBJS=	\
 		Python/jit/core/config.o \
 		Python/jit/core/log.o \
 		Python/jit/core/memory.o \
+		Python/jit/core/policy.o \
 		Python/jit/core/unwind.o \
 		Python/jit/core/zone.o \
 		Python/jit/ir/ir.o \
@@ -3443,6 +3444,7 @@ JIT_CORE_API_HEADERS= \
 		$(srcdir)/Python/jit/core/api/jit_asm.h \
 		$(srcdir)/Python/jit/core/api/jit_log.h \
 		$(srcdir)/Python/jit/core/api/jit_osr.h \
+		$(srcdir)/Python/jit/core/api/jit_policy.h \
 		$(srcdir)/Python/jit/core/api/jit_zone.h
 
 JIT_IR_API_HEADERS= \
@@ -3508,6 +3510,9 @@ Python/jit/core/log.o: $(srcdir)/Python/jit/core/log.c $(JIT_CORE_API_HEADERS) $
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) $(JIT_IR_API_INC) -o $@ $<
 Python/jit/core/memory.o: $(srcdir)/Python/jit/core/memory.c
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
+Python/jit/core/policy.o: $(srcdir)/Python/jit/core/policy.c $(JIT_CORE_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
 Python/jit/core/unwind.o: $(srcdir)/Python/jit/core/unwind.c $(JIT_CORE_API_HEADERS)

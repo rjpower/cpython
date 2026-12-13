@@ -20,6 +20,7 @@
 #include "jit_log.h"
 #include "jit_method.h"
 #include "jit_osr.h"
+#include "jit_policy.h"
 #include "jit_target.h"             // _PyJitTarget_IsEntryDiverted()
 #include "jit_trace.h"              // _PyTrace_UnitTransition()
 
@@ -67,15 +68,6 @@ static void
 never_again(_PyCodeExec *exec)
 {
     exec->jit_compiles = UINT8_MAX;
-}
-
-/* The code of exec may compile again: its compiles are under the cap, which
- * the recompiles that newly missing words asked for (_PyJit_MissReached())
- * raise, so that they take no compile from the code's other changes */
-static inline int
-compiles_left(const _PyCodeExec *exec)
-{
-    return exec->jit_compiles < _PyJIT_MAX_COMPILES + exec->jit_miss_recompiles;
 }
 
 int
@@ -202,7 +194,7 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     /* The recompile raises the cap that it is under: a code at the cap
      * still recompiles, one that compiles no more does not */
     exec->jit_miss_recompiles++;
-    if (!compiles_left(exec)) {
+    if (!_PyJitPolicy_CompilesLeft(exec)) {
         return;
     }
     exec->jit_heat = 0;
@@ -238,59 +230,6 @@ jit_live_sub(PyInterpreterState *interp, const _PyJitUnit *unit)
     if (!unit->superseded) {
         jit_live_sub_tier1(interp, unit);
     }
-}
-
-/* Adjust the effective warm-up threshold from current live hot/cold code bytes */
-static void
-update_jit_warmup(PyInterpreterState *interp)
-{
-    const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
-    uint64_t live_cold = interp->ceval.jit_live_cold_bytes;
-    if (live_hot > cfg->jit_code_budget ||
-        (cfg->jit_code_budget != UINT64_MAX && live_cold > _PyJIT_COLD_BUDGET)) {
-        interp->ceval.jit_warmup = Py_MAX(cfg->jit_warmup_base,
-                                          cfg->jit_warmup_over);
-    }
-    else {
-        interp->ceval.jit_warmup = cfg->jit_warmup_base;
-    }
-}
-
-static int
-tier1_active(const PyInterpreterState *interp)
-{
-    const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    if (cfg->jit != _PyJIT_ON || cfg->jit_tier1_warmup == 0) {
-        return 0;
-    }
-    if (!cfg->jit_tier1_explicit) {
-        if (interp->ceval.jit_warmup != _PyJIT_WARMUP ||
-            cfg->trace_mode >= _PyTRACE_ALWAYS) {
-            return 0;
-        }
-    }
-    return cfg->jit_tier1_warmup <= interp->ceval.jit_warmup;
-}
-
-static int
-can_compile_tier1(const PyInterpreterState *interp, const _PyCodeExec *exec)
-{
-    if (!tier1_active(interp) || exec->nwords > _PyJIT_TIER1_MAX_WORDS) {
-        return 0;
-    }
-    const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    if (interp->ceval.jit_live_tier1_hot_bytes >= cfg->jit_tier1_code_budget) {
-        return 0;
-    }
-    if (cfg->jit_code_budget != UINT64_MAX) {
-        uint64_t hot_soft = cfg->jit_code_budget - (cfg->jit_code_budget >> 3);
-        if (interp->ceval.jit_live_hot_bytes >= hot_soft ||
-            interp->ceval.jit_live_cold_bytes > _PyJIT_COLD_BUDGET) {
-            return 0;
-        }
-    }
-    return 1;
 }
 
 /* Word instr of exec's code changed its arm (set_opcode() in
@@ -332,7 +271,7 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     if (unit->invalid & _PyJIT_STALE) {
         return;
     }
-    if (!compiles_left(exec)) {
+    if (!_PyJitPolicy_CompilesLeft(exec)) {
         return;
     }
     /* A word that the unit compiled as its family's generic arm has new
@@ -372,7 +311,7 @@ free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
     _PyJitMemory_Free(&unit->cold_code);
     if (interp != NULL) {
         jit_live_sub(interp, unit);
-        update_jit_warmup(interp);
+        _PyJitPolicy_UpdateWarmup(interp);
         release_sites(interp, unit);
     }
     else {
@@ -493,7 +432,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
     if (old != NULL) {
         supersede(interp, old, evaluating);
     }
-    update_jit_warmup(interp);
+    _PyJitPolicy_UpdateWarmup(interp);
     return unit;
 }
 
@@ -517,41 +456,20 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
     if (unit != NULL && unit->invalid == 0) {
         return unit;
     }
-    if (interp->ceval.jit_config.jit == _PyJIT_OFF) {
-        /* A code lowered with the JIT on may run in an interpreter that has
-         * it off. */
-        return NULL;
-    }
-    if (unit != NULL && unit->invalid == _PyJIT_STALE &&
-        !unit->stale_nongated && !compiles_left(exec)) {
-        unit->invalid = 0;
-        publish(exec, unit);
-        return unit;
-    }
-    if (!compiles_left(exec)) {
-        return NULL;
-    }
-    ++exec->jit_heat;
-    if (unit == NULL && can_compile_tier1(interp, exec)) {
-        uint32_t t1 = interp->ceval.jit_config.jit_tier1_warmup;
-        if (exec->jit_heat < t1) {
-            exec->jit_tier2_countdown = (int32_t)t1;
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    switch (_PyJitPolicy_OnMethodEvent(interp, code, exec)) {
+        case _PyJIT_DECISION_STAY:
             return NULL;
-        }
-        exec->jit_heat = 0;
-        exec->jit_tier2_countdown = 0;
-        return compile(_PyFrame_GetCode(frame), exec, frame, _PyJIT_TIER_BASELINE);
+        case _PyJIT_DECISION_REPRIEVE:
+            unit->invalid = 0;
+            publish(exec, unit);
+            return unit;
+        case _PyJIT_DECISION_COMPILE_T1:
+            return compile(code, exec, frame, _PyJIT_TIER_BASELINE);
+        case _PyJIT_DECISION_COMPILE_T2:
+            return compile(code, exec, frame, _PyJIT_TIER_OPT);
     }
-    if (unit == NULL) {
-        exec->jit_tier2_countdown = 0;
-    }
-    /* A first Tier-2 compile, or a stale unit's recompile, once the code has
-     * earned a warm-up since it went stale */
-    if (exec->jit_heat < interp->ceval.jit_warmup) {
-        return NULL;
-    }
-    exec->jit_heat = 0;
-    return compile(_PyFrame_GetCode(frame), exec, frame, _PyJIT_TIER_OPT);
+    return NULL;
 }
 
 _PyJitUnit *
@@ -565,19 +483,9 @@ _PyJit_PromoteTier2(PyThreadState *tstate, _PyInterpreterFrame *frame)
     }
     PyInterpreterState *interp = tstate->interp;
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    if (cfg->jit == _PyJIT_OFF || !compiles_left(exec)) {
-        exec->jit_tier2_countdown = INT32_MAX;
-        publish(exec, unit);
-        return unit;
-    }
-    uint64_t hot_without_t1 = interp->ceval.jit_live_hot_bytes >= unit->hot_bytes
-        ? interp->ceval.jit_live_hot_bytes - unit->hot_bytes : 0;
-    if (hot_without_t1 > cfg->jit_code_budget ||
-        (cfg->jit_code_budget != UINT64_MAX &&
-         interp->ceval.jit_live_cold_bytes > _PyJIT_COLD_BUDGET)) {
-        uint32_t backoff = Py_MAX(cfg->jit_tier2_promote, cfg->jit_warmup_over);
-        exec->jit_tier2_countdown = backoff > (uint32_t)INT32_MAX
-            ? INT32_MAX : (int32_t)backoff;
+    int32_t backoff = 0;
+    if (!_PyJitPolicy_CanPromoteTier2(interp, exec, unit, &backoff)) {
+        exec->jit_tier2_countdown = backoff;
         publish(exec, unit);
         return unit;
     }
@@ -586,7 +494,7 @@ _PyJit_PromoteTier2(PyThreadState *tstate, _PyInterpreterFrame *frame)
         return tier2;
     }
     if (exec->jit_unit == unit && unit->invalid == 0) {
-        exec->jit_tier2_countdown = compiles_left(exec)
+        exec->jit_tier2_countdown = _PyJitPolicy_CompilesLeft(exec)
             ? (int32_t)cfg->jit_tier2_promote : INT32_MAX;
         publish(exec, unit);
         return unit;

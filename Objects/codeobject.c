@@ -582,7 +582,11 @@ init_code(PyCodeObject *co, struct _PyCodeConstructor *con)
 
     memcpy(_PyCode_CODE(co), PyBytes_AS_STRING(con->code),
            PyBytes_GET_SIZE(con->code));
-    fixup_yield_from_getiter(co);
+    if (co->co_flags & (CO_GENERATOR | CO_COROUTINE |
+                        CO_ASYNC_GENERATOR | CO_ITERABLE_COROUTINE))
+    {
+        fixup_yield_from_getiter(co);
+    }
     notify_code_watchers(PY_CODE_EVENT_CREATE, co);
     return 0;
 }

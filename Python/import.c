@@ -3979,10 +3979,10 @@ import_find_and_load_with_name(PyThreadState *tstate, PyObject *abs_name,
      * Anyway, importlib._find_and_load is much slower than
      * _PyDict_GetItemIdWithError().
      */
+    import_level++;
     if (import_time) {
         _IMPORT_TIME_HEADER(interp);
 
-        import_level++;
         // ignore error: don't block import if reading the clock fails
         (void)PyTime_PerfCounterRaw(&t1);
         accumulated = 0;
@@ -4000,12 +4000,12 @@ import_find_and_load_with_name(PyThreadState *tstate, PyObject *abs_name,
                                        found);
     }
 
+    import_level--;
     if (import_time) {
         PyTime_t t2;
         (void)PyTime_PerfCounterRaw(&t2);
         PyTime_t cum = t2 - t1;
 
-        import_level--;
         PyObject *encoded_name = get_importtime_name(abs_name);
         fprintf(stderr, "import time: %9ld | %10ld | %*s%s\n",
                 (long)_PyTime_AsMicroseconds(cum - accumulated, _PyTime_ROUND_CEILING),

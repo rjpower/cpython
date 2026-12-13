@@ -17,6 +17,7 @@ extern "C" {
 #endif
 
 PyAPI_FUNC(PyObject *) _PyBorrow_Keep(PyObject *owned);
+PyAPI_FUNC(PyObject *) _PyType_LookupRef(PyTypeObject *type, PyObject *name);
 
 static inline PyObject *
 _PyValueCompat_Borrow(PyObject *owned)
@@ -118,6 +119,18 @@ _PyValueCompat_CFunctionGetSelf(PyObject *func)
 }
 
 static inline PyObject *
+_PyValueCompat_MethodGetSelf(PyObject *meth)
+{
+    return _PyValueCompat_Borrow(PyMethod_GetSelfRef(meth));
+}
+
+static inline PyObject *
+_PyValueCompat_TypeLookup(PyTypeObject *type, PyObject *name)
+{
+    return _PyValueCompat_Borrow(_PyType_LookupRef(type, name));
+}
+
+static inline PyObject *
 _PyValueCompat_SeqFastGetItemRef(PyObject *seq, Py_ssize_t i)
 {
     return PyList_Check(seq) ? PyList_GetItemRef(seq, i) : PyTuple_GetItemRef(seq, i);
@@ -129,6 +142,78 @@ _PyValueCompat_SeqFastGetItem(PyObject *seq, Py_ssize_t i)
     return _PyValueCompat_Borrow(_PyValueCompat_SeqFastGetItemRef(seq, i));
 }
 
+/* Owned-reference helpers shared across ports (no borrow-stack growth). */
+static inline int
+_PyValueCompat_SliceGetComponents(PyObject *slice, PyObject **start,
+                                  PyObject **stop, PyObject **step)
+{
+    *start = PyObject_GetAttrString(slice, "start");
+    if (*start == NULL) {
+        *stop = NULL;
+        *step = NULL;
+        return -1;
+    }
+    *stop = PyObject_GetAttrString(slice, "stop");
+    if (*stop == NULL) {
+        Py_CLEAR(*start);
+        *step = NULL;
+        return -1;
+    }
+    *step = PyObject_GetAttrString(slice, "step");
+    if (*step == NULL) {
+        Py_CLEAR(*start);
+        Py_CLEAR(*stop);
+        return -1;
+    }
+    return 0;
+}
+
+static inline int
+_PyValueCompat_SeqFastCopyItemRefs(PyObject *seq, Py_ssize_t n,
+                                   PyObject **stack_buf, Py_ssize_t stack_cap,
+                                   PyObject ***out_items)
+{
+    PyObject **items = (n <= stack_cap)
+        ? stack_buf
+        : (PyObject **)PyMem_Malloc(sizeof(PyObject *) * (size_t)n);
+    if (n > 0 && items == NULL) {
+        PyErr_NoMemory();
+        *out_items = NULL;
+        return -1;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        items[i] = _PyValueCompat_SeqFastGetItemRef(seq, i);
+        if (items[i] == NULL) {
+            for (Py_ssize_t j = 0; j < i; j++) {
+                Py_DECREF(items[j]);
+            }
+            if (items != stack_buf) {
+                PyMem_Free(items);
+            }
+            *out_items = NULL;
+            return -1;
+        }
+    }
+    *out_items = items;
+    return 0;
+}
+
+static inline void
+_PyValueCompat_SeqFastFreeItemRefs(PyObject **items, Py_ssize_t n,
+                                   PyObject **stack_buf)
+{
+    if (items == NULL) {
+        return;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        Py_XDECREF(items[i]);
+    }
+    if (items != stack_buf) {
+        PyMem_Free(items);
+    }
+}
+
+#ifndef Py_VALUE_NO_BORROW_MACROS
 #ifndef PyList_GetItem
 #  define PyList_GetItem(op, i) _PyValueCompat_ListGetItem(_PyObject_CAST(op), (i))
 #endif
@@ -153,6 +238,10 @@ _PyValueCompat_SeqFastGetItem(PyObject *seq, Py_ssize_t i)
 #  define PyDict_GetItemString(mp, key) \
        _PyValueCompat_DictGetItemString(_PyObject_CAST(mp), (key))
 #endif
+#ifndef _PyDict_GetItem_KnownHash
+#  define _PyDict_GetItem_KnownHash(mp, key, hash) \
+       ((void)(hash), _PyValueCompat_DictGetItemWithError(_PyObject_CAST(mp), _PyObject_CAST(key)))
+#endif
 #ifndef PyDict_SetDefault
 #  define PyDict_SetDefault(mp, key, defval) \
        _PyValueCompat_DictSetDefault(_PyObject_CAST(mp), _PyObject_CAST(key), _PyObject_CAST(defval))
@@ -167,8 +256,27 @@ _PyValueCompat_SeqFastGetItem(PyObject *seq, Py_ssize_t i)
 #ifndef PyCFunction_GET_SELF
 #  define PyCFunction_GET_SELF(func) _PyValueCompat_CFunctionGetSelf(_PyObject_CAST(func))
 #endif
+#ifndef PyCFunction_GetSelf
+#  define PyCFunction_GetSelf(func) _PyValueCompat_CFunctionGetSelf(_PyObject_CAST(func))
+#endif
+#ifndef PyMethod_GET_SELF
+#  define PyMethod_GET_SELF(meth) _PyValueCompat_MethodGetSelf(_PyObject_CAST(meth))
+#endif
+#ifndef PyMethod_Self
+#  define PyMethod_Self(meth) _PyValueCompat_MethodGetSelf(_PyObject_CAST(meth))
+#endif
+#ifndef _PyType_Lookup
+#  define _PyType_Lookup(type, name) _PyValueCompat_TypeLookup((type), _PyObject_CAST(name))
+#endif
+#ifndef PyCell_GET
+#  define PyCell_GET(cell) _PyValueCompat_Borrow(PyCell_Get(_PyObject_CAST(cell)))
+#endif
+#ifndef PyCell_SET
+#  define PyCell_SET(cell, val) ((void)PyCell_Set(_PyObject_CAST(cell), _PyObject_CAST(val)))
+#endif
 #undef PySequence_Fast_GET_ITEM
 #define PySequence_Fast_GET_ITEM(o, i) _PyValueCompat_SeqFastGetItem(_PyObject_CAST(o), (i))
+#endif /* !Py_VALUE_NO_BORROW_MACROS */
 
 #ifdef __cplusplus
 }

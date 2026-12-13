@@ -2852,5 +2852,74 @@ class TestUnwind(unittest.TestCase):
         self.assertEqual(out.strip(), "ok")
 
 
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestJitPolicy(unittest.TestCase):
+    def test_import_defers_jit_until_post_import_use(self):
+        out = run("""
+            import importlib, os, sys, tempfile, _testinternalcapi as t
+            with tempfile.TemporaryDirectory() as td:
+                path = os.path.join(td, "_jit_policy_mod.py")
+                with open(path, "w") as f:
+                    f.write(
+                        "import _testinternalcapi as t\\n"
+                        "def helper(x):\\n"
+                        "    return x + 1\\n"
+                        "acc = 0\\n"
+                        "for i in range(1100):\\n"
+                        "    acc += helper(i)\\n"
+                        "COMPILED_DURING_IMPORT = t.jit_unit(helper.__code__) is not None\\n"
+                    )
+                sys.path.insert(0, td)
+                try:
+                    mod = __import__("_jit_policy_mod")
+                    after_import = t.jit_unit(mod.helper.__code__) is not None
+                    # One post-import call should immediately compile since heat
+                    # accumulated past the normal warmup threshold (1024) during import.
+                    res = mod.helper(41)
+                    after_call = t.jit_unit(mod.helper.__code__) is not None
+                    print(mod.COMPILED_DURING_IMPORT, after_import, after_call, res)
+                finally:
+                    sys.path.remove(td)
+        """, "jit=on")
+        self.assertEqual(out.split(), ["False", "False", "True", "42"])
+
+    def test_import_compiles_under_jit_always(self):
+        out = run("""
+            import importlib, os, sys, tempfile, _testinternalcapi as t
+            with tempfile.TemporaryDirectory() as td:
+                path = os.path.join(td, "_jit_policy_always.py")
+                with open(path, "w") as f:
+                    f.write(
+                        "import _testinternalcapi as t\\n"
+                        "def helper(x):\\n"
+                        "    return x + 1\\n"
+                        "helper(1)\\n"
+                        "helper(2)\\n"
+                        "COMPILED_DURING_IMPORT = t.jit_unit(helper.__code__) is not None\\n"
+                    )
+                sys.path.insert(0, td)
+                try:
+                    mod = importlib.import_module("_jit_policy_always")
+                    print(mod.COMPILED_DURING_IMPORT)
+                finally:
+                    sys.path.remove(td)
+        """, "jit=always")
+        self.assertEqual(out.strip(), "True")
+
+    def test_module_fast_lowering_and_hot_top_level_loop(self):
+        out = run("""
+            ns = {}
+            exec(
+                "s = 0\\n"
+                "for i in range(6000):\\n"
+                "    s += i\\n"
+                "RESULT = s\\n",
+                ns,
+            )
+            print(ns["RESULT"])
+        """, "jit=on")
+        self.assertEqual(out.strip(), str(sum(range(6000))))
+
+
 if __name__ == "__main__":
     unittest.main()

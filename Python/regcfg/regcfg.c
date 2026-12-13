@@ -491,13 +491,14 @@ typedef int (*pass_fn)(_PyRegCfg *);
 static const struct {
     const char *name;
     pass_fn fn;
+    int required;   /* 1: mandatory for valid IR encoding; 0: pure opt */
 } passes[] = {
-    {"copy propagation", _PyRegPass_CopyProp},
-    {"store elimination", _PyRegPass_StoreElim},
-    {"truth folding", _PyRegPass_TruthFold},
-    {"call keyword names", _PyRegPass_KwNames},
-    {"null elision", _PyRegPass_ElideNull},
-    {"call input roles", _PyRegPass_CallRoles},
+    {"copy propagation", _PyRegPass_CopyProp, 0},
+    {"store elimination", _PyRegPass_StoreElim, 0},
+    {"truth folding", _PyRegPass_TruthFold, 0},
+    {"call keyword names", _PyRegPass_KwNames, 1},
+    {"null elision", _PyRegPass_ElideNull, 1},
+    {"call input roles", _PyRegPass_CallRoles, 1},
 };
 
 static int
@@ -509,6 +510,9 @@ run_passes(_PyRegCfg *cfg)
         RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "conversion", 0));
     }
     for (size_t i = 0; i < Py_ARRAY_LENGTH(passes); i++) {
+        if (cfg->fast_lower && !passes[i].required) {
+            continue;
+        }
         RETURN_IF_ERROR(passes[i].fn(cfg));
         if (verify) {
             RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, passes[i].name, 0));
@@ -537,8 +541,11 @@ _PyRegCfg_Build(_PyRegCfg *cfg)
 int
 _PyRegCfg_AssignConstSlots(_PyRegCfg *cfg, PyObject *consts)
 {
-    int n = _PyRegPass_ConstSlots(cfg, consts);
-    RETURN_IF_ERROR(n);
+    int n = 0;
+    if (!cfg->fast_lower) {
+        n = _PyRegPass_ConstSlots(cfg, consts);
+        RETURN_IF_ERROR(n);
+    }
     _PyRegPass_DiscardSlot(cfg);
     maybe_dump(cfg, "constant slots");
     if (verify_wanted()) {

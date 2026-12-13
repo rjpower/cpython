@@ -211,6 +211,10 @@ _PyJitUnit_CanRejoin(const _PyJitUnit *unit, uint32_t idx)
  * reserved leaves the JIT off. */
 extern PyStatus _PyJit_InitInterpreter(PyInterpreterState *interp);
 
+/* Whether `co` should use fast 1-pass RegCFG lowering (Python/jit/core/policy.c). */
+extern int _PyJit_UseFastLowering(const PyInterpreterState *interp,
+                                  const PyCodeObject *co);
+
 /* Whether the JIT can run in this process (its code memory is reserved). */
 PyAPI_FUNC(int) _PyJit_IsAvailable(void);
 

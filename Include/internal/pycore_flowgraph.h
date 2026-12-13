@@ -39,7 +39,7 @@ struct _PyRegCfg;
 /* Decode the stack bytecode of co into the register CFG (Python/regcfg.c),
  * with its passes run and its slots assigned: the first half of
  * _PyIR_LowerCode() (Python/ir.c). */
-int _PyCfg_LowerCode(PyCodeObject *co, struct _PyRegCfg **result);
+int _PyCfg_LowerCode(PyCodeObject *co, int fast_lower, struct _PyRegCfg **result);
 
 // Export for '_testinternalcapi' shared extension
 PyAPI_FUNC(PyObject*) _PyCompile_OptimizeCfg(

@@ -5071,7 +5071,7 @@ error:
 }
 
 int
-_PyCfg_LowerCode(PyCodeObject *co, _PyRegCfg **result)
+_PyCfg_LowerCode(PyCodeObject *co, int fast_lower, _PyRegCfg **result)
 {
     *result = NULL;
     cfg_builder g = {0};
@@ -5086,14 +5086,14 @@ _PyCfg_LowerCode(PyCodeObject *co, _PyRegCfg **result)
     /* The passes that the compiler runs for the register IR alone, on the
      * stack bytecode as it was before upstream's passes inserted the TO_BOOL
      * before a truth test and fused and borrowed the loads. */
-    if (arena.saw_to_bool || arena.saw_unary_not) {
+    if (!fast_lower && (arena.saw_to_bool || arena.saw_unary_not)) {
         arena.saw_nop |= fold_truth_tests(g.g_entryblock);
     }
     int stackdepth = calculate_stackdepth(&g);
     if (stackdepth < 0) {
         goto done;
     }
-    if (arena.saw_load_fast && optimize_load_fast(&g) < 0) {
+    if (!fast_lower && arena.saw_load_fast && optimize_load_fast(&g) < 0) {
         goto done;
     }
     if (arena.saw_nop && remove_redundant_nops(&g) < 0) {
@@ -5109,6 +5109,7 @@ _PyCfg_LowerCode(PyCodeObject *co, _PyRegCfg **result)
     cfg->generator =
         (flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
     cfg->namespace_locals = (flags & CO_OPTIMIZED) == 0;
+    cfg->fast_lower = fast_lower != 0;
     if ((flags & (CO_OPTIMIZED | CO_VARKEYWORDS)) ==
             (CO_OPTIMIZED | CO_VARKEYWORDS) &&
         !(flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)))

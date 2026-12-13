@@ -17,6 +17,7 @@
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
 #include "jit_log.h"         // _PyJitLog_ChannelOn()
+#include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
 #include "pycore_range.h"           // _PyRangeIterObject
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
 #include "pycore_value.h"           // PyValue_IsTaggedIndex(), PyValue_UntagIndex()
@@ -891,6 +892,10 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
                             const _PyInterpreterFrame *frame,
                             const _PyInstr *target)
 {
+    if (!_PyJitPolicy_AllowTraceRoot(interp, _PyFrame_GetCode(frame))) {
+        _PyTrace_Arm(entry, INT32_MAX);
+        return 0;
+    }
     /* In default mode, deduplicate sibling backedges (e.g. `continue` paths)
      * that target the same loop header: if a sibling already blacklisted this
      * header for thrashing, blacklist this backedge too; if a sibling already

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 11 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 15 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -13,6 +13,10 @@ Implements the 11 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   9. pj-facade-bloat
   10. pj-header-linkage-and-bloat
   11. pj-raw-layout-magic
+  12. pj-raw-datastack-guard
+  13. pj-cfunction-meth-value-boundary
+  14. pj-mimalloc-internals-boundary
+  15. pj-api-header-inline-bloat
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -47,6 +51,10 @@ ALL_RULES = (
     "pj-facade-bloat",
     "pj-header-linkage-and-bloat",
     "pj-raw-layout-magic",
+    "pj-raw-datastack-guard",
+    "pj-cfunction-meth-value-boundary",
+    "pj-mimalloc-internals-boundary",
+    "pj-api-header-inline-bloat",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -1466,6 +1474,323 @@ def check_raw_layout_magic(repo: Path, cache: FileCache) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 12: pj-raw-datastack-guard
+# ---------------------------------------------------------------------------
+_DATASTACK_OFFSETOF_RE = re.compile(
+    r"\boffsetof\s*\(\s*PyThreadState\s*,\s*datastack_(?:top|limit)\s*\)"
+)
+_DATASTACK_ARITH_RE = re.compile(
+    r"\bdatastack_limit\b[^;\n]*-[^;\n]*\bdatastack_top\b"
+)
+_DATASTACK_ARITH_ALLOWED_PREFIXES = (
+    "Python/pystate.c",
+    "Python/ceval",
+    "Include/internal/pycore_interpframe.h",
+)
+
+
+def check_raw_datastack_guard(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid raw datastack_limit - datastack_top arithmetic outside core frame
+    push helpers (pystate.c / ceval* / pycore_interpframe.h / ebb.c) and forbid
+    raw offsetof(PyThreadState, datastack_{top,limit}) in Python/jit/method/."""
+    rule = "pj-raw-datastack-guard"
+    findings: list[Finding] = []
+
+    method_files = expand_globs(
+        repo,
+        (
+            "Python/jit/method/**/*.c",
+            "Python/jit/method/**/*.h",
+        ),
+    )
+    for rel in method_files:
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _DATASTACK_OFFSETOF_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            "raw `offsetof(PyThreadState, datastack_{top,limit})` in Method JIT; "
+                            "use `_PyMethodJit_BeEmitFrameSpaceGuard()` or `_PyJIT_FIELD_Thread_datastack_*`"
+                        ),
+                    )
+                )
+
+    arith_files = expand_globs(
+        repo,
+        (
+            "Python/**/*.c",
+            "Python/**/*.h",
+            "Include/internal/**/*.h",
+        ),
+    )
+    for rel in arith_files:
+        if is_generated_file(rel, cache):
+            continue
+        if rel == "Python/jit/method/ebb.c" or any(
+            rel.startswith(p) for p in _DATASTACK_ARITH_ALLOWED_PREFIXES
+        ):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _DATASTACK_ARITH_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "raw `datastack_limit - datastack_top` arithmetic outside "
+                            "pystate.c / ceval* / _PyMethodJit_BeEmitFrameSpaceGuard"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 13: pj-cfunction-meth-value-boundary
+# ---------------------------------------------------------------------------
+_DEFINE_METH_VALUE_RE = re.compile(r"^\s*#\s*define\s+METH_VALUE\b")
+_PUBLIC_FLAGS_MASK_METH_VALUE_RE = re.compile(
+    r"\b(?:PyCFunction_GET_FLAGS|PyCFunction_GetFlags|PyMethodDescr_GetFlags)\s*\([^;\n]*\)"
+    r"[^;\n]*&\s*(?:METH_VALUE|_Py_METH_CALL_FLAGS)\b"
+)
+_RAW_MML_FLAGS_CALL_RE = re.compile(
+    r"->\s*m_ml\s*->\s*ml_flags\s*&\s*(?:METH_VALUE|_Py_METH_CALL_FLAGS)\b"
+)
+
+
+def check_cfunction_meth_value_boundary(repo: Path, cache: FileCache) -> list[Finding]:
+    """Enforce single-source-of-truth METH_VALUE definition in pycore_methodobject.h,
+    require _PyCFunction_GET_RAW_FLAGS() for core METH_VALUE flag inspection, and
+    verify public flag getters never return raw m_ml->ml_flags directly."""
+    rule = "pj-cfunction-meth-value-boundary"
+    findings: list[Finding] = []
+
+    files = expand_globs(
+        repo,
+        (
+            "Include/**/*.h",
+            "Objects/**/*.c",
+            "Objects/**/*.h",
+            "Python/**/*.c",
+            "Python/**/*.h",
+            "Modules/**/*.c",
+            "Modules/**/*.h",
+        ),
+    )
+    for rel in files:
+        if is_generated_file(rel, cache):
+            continue
+        # Fast pre-filter to keep total runtime fast
+        raw_text = cache.raw(rel)
+        if (
+            "METH_VALUE" not in raw_text
+            and "_Py_METH_CALL_FLAGS" not in raw_text
+            and "PyCFunction_GET_FLAGS" not in raw_text
+            and "PyCFunction_GetFlags" not in raw_text
+            and "PyMethodDescr_GetFlags" not in raw_text
+        ):
+            continue
+        noqa = cache.noqa(rel)
+        is_core_c = rel.startswith(("Python/", "Objects/")) and rel not in (
+            "Objects/methodobject.c",
+            "Objects/descrobject.c",
+        )
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if (
+                rel != "Include/internal/pycore_methodobject.h"
+                and _DEFINE_METH_VALUE_RE.match(line)
+            ):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            "duplicate `#define METH_VALUE` outside "
+                            "Include/internal/pycore_methodobject.h"
+                        ),
+                    )
+                )
+            if _PUBLIC_FLAGS_MASK_METH_VALUE_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            "public flags getter masks METH_VALUE/_Py_METH_CALL_FLAGS "
+                            "(masked out publicly); use `_PyCFunction_GET_RAW_FLAGS()` / "
+                            "`_PyMethodDescr_GET_RAW_FLAGS()` in core"
+                        ),
+                    )
+                )
+            if is_core_c and _RAW_MML_FLAGS_CALL_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "raw `->m_ml->ml_flags & (METH_VALUE|_Py_METH_CALL_FLAGS)` in core; "
+                            "use `_PyCFunction_GET_RAW_FLAGS()`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 14: pj-mimalloc-internals-boundary
+# ---------------------------------------------------------------------------
+_MIMALLOC_INTERNAL_RE = re.compile(
+    r'(?:mimalloc/internal\.h|\b(?:mi_heap_t|mi_page_t|mi_block_t|mi_slice_t|mi_segment_t'
+    r'|pages_free_direct|MI_SMALL_SIZE_MAX|MI_PAGES_DIRECT|MI_SMALL_PAGE_SIZE'
+    r'|MI_SEGMENT_MASK|py_gen0_cards)\b)'
+)
+_MIMALLOC_JIT_ALLOWLIST = frozenset({"Python/jit/method/special_alloc.c"})
+
+
+def check_mimalloc_internals_boundary(repo: Path, cache: FileCache) -> list[Finding]:
+    """Confine mimalloc internal headers and struct layouts inside Python/jit/
+    exclusively to Python/jit/method/special_alloc.c."""
+    rule = "pj-mimalloc-internals-boundary"
+    findings: list[Finding] = []
+
+    jit_files = expand_globs(
+        repo,
+        (
+            "Python/jit/**/*.c",
+            "Python/jit/**/*.h",
+        ),
+    )
+    for rel in jit_files:
+        if rel in _MIMALLOC_JIT_ALLOWLIST or is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_keep_strings_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            m = _MIMALLOC_INTERNAL_RE.search(line)
+            if m:
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            f"mimalloc internal `{m.group(0)}` leaked outside "
+                            f"Python/jit/method/special_alloc.c"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 15: pj-api-header-inline-bloat
+# ---------------------------------------------------------------------------
+_STATIC_INLINE_DEF_RE = re.compile(
+    r"\bstatic\s+(?:Py_ALWAYS_INLINE\s+)?inline\b"
+)
+_API_HDR_MAX_TOTAL_INLINE_LOC = 350
+_API_HDR_MAX_SINGLE_INLINE_LOC = 100
+
+
+def _measure_static_inline_bodies(code_lines: list[str]) -> tuple[int, list[tuple[int, int]]]:
+    """Return (total_body_loc, [(start_line, body_loc), ...]) for static inline defs,
+    properly handling `extern \"C\" {` wrappers."""
+    total = 0
+    bodies: list[tuple[int, int]] = []
+    n = len(code_lines)
+    i = 0
+    while i < n:
+        if _STATIC_INLINE_DEF_RE.search(code_lines[i]):
+            j = i
+            while j < min(n, i + 10) and "{" not in code_lines[j] and ";" not in code_lines[j]:
+                j += 1
+            if j < n and "{" in code_lines[j]:
+                depth = 0
+                k = j
+                while k < n:
+                    depth += code_lines[k].count("{") - code_lines[k].count("}")
+                    if depth <= 0:
+                        break
+                    k += 1
+                loc = k - j + 1
+                total += loc
+                bodies.append((i + 1, loc))
+                i = k + 1
+                continue
+        i += 1
+    return total, bodies
+
+
+def check_api_header_inline_bloat(repo: Path, cache: FileCache) -> list[Finding]:
+    """Prevent large `static inline` implementation dumps inside Python/jit/*/api/*.h
+    public subsystem API headers (move non-trivial emitters to .c files)."""
+    rule = "pj-api-header-inline-bloat"
+    findings: list[Finding] = []
+
+    api_headers = expand_globs(repo, ("Python/jit/*/api/*.h",))
+    for rel in api_headers:
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        total_loc, bodies = _measure_static_inline_bodies(cache.code_lines(rel))
+        if total_loc > _API_HDR_MAX_TOTAL_INLINE_LOC and not is_suppressed(noqa, 1, rule):
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=1,
+                    rule=rule,
+                    confidence=0.98,
+                    message=(
+                        f"API header has {total_loc} LOC of `static inline` bodies "
+                        f"(>{_API_HDR_MAX_TOTAL_INLINE_LOC}); move implementations to a `.c` file"
+                    ),
+                )
+            )
+        for start_line, loc in bodies:
+            if (
+                loc > _API_HDR_MAX_SINGLE_INLINE_LOC
+                and not is_suppressed(noqa, start_line, rule)
+            ):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=start_line,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            f"`static inline` function in API header is {loc} LOC "
+                            f"(>{_API_HDR_MAX_SINGLE_INLINE_LOC}); move implementation to a `.c` file"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -1478,6 +1803,10 @@ CHECK_DISPATCH = {
     "pj-facade-bloat": check_facade_bloat,
     "pj-header-linkage-and-bloat": check_header_linkage_and_bloat,
     "pj-raw-layout-magic": check_raw_layout_magic,
+    "pj-raw-datastack-guard": check_raw_datastack_guard,
+    "pj-cfunction-meth-value-boundary": check_cfunction_meth_value_boundary,
+    "pj-mimalloc-internals-boundary": check_mimalloc_internals_boundary,
+    "pj-api-header-inline-bloat": check_api_header_inline_bloat,
 }
 
 

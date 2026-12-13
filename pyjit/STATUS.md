@@ -4,18 +4,16 @@ Single source of truth for the selected golden, benchmark progression, known gap
 
 ## Live state
 
-- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`68aac2e0fb1`** (2026-12-12),
-  tag `pyjit-golden-20261212-iter15` (**Hydrogen #15** P0/P1/P2 cleanups [`9c9fb0e1d94`] +
-  **Iter 15C** `mi_heap_malloc` prefetch, zero-frame `tuple_dealloc`/`list_dealloc`, trimmed
-  `_PyEval_VectorValue`/`call_bind_general` [`6b5ca2d3ad5`] + **Iter 15A** cyclic GC overhaul
-  [`64d3a17dfc7`] + **Iter 15B** bound `PyCFunction` shared intrinsics, `val.ScaledIndex`,
-  `mem.Prefetch`, `PyMemberDescr` fast path, and generator/mega trace pre-filter [`68aac2e0fb1`];
-  local-only policy: advance `pyjit/golden` and tag locally — do not run `promote.py` or `git push`).
-- **Validation**: `68aac2e0fb1` verified across `tj95-assert` (`PYTHONMALLOC=debug`), `tj95-release`,
-  `tj95-clang`, and fresh **Clang 21 + ThinLTO + PGO** `tj95-pgo-prefix`: **26/26** core, IR, JIT,
-  trace, typecache, GC, container, and `rop_*` suites (**2,058 tests** PASS), `check_header_deps.py`
-  exit 0, `lint_static.py --strict == 0` across **all 11 rules** (including new
-  `pj-header-linkage-and-bloat` & `pj-raw-layout-magic`).
+- **Selected golden**: `pyjit/tj95` and local `pyjit/golden` at **`279d428b3e8`** (2026-12-12),
+  tag `pyjit-golden-20261212-neon16` (**Iter 15** [`68aac2e0fb1`] + **Neon #16** off-by-1
+  datastack headroom fix for `docutils` `_PyThreadState_PopChunk` [`11b33522b87`], public
+  `PyCFunction_GET_FLAGS`/`GetFlags` `METH_VALUE` mask [`bb65bf99a38`], and unified
+  `_PyMethodJit_BeEmitFrameSpaceGuard` + `mj_match_intrinsic` [`279d428b3e8`]; local-only policy:
+  advance `pyjit/golden` and tag locally — do not run `promote.py` or `git push`).
+- **Validation**: `279d428b3e8` verified across `tj95-assert` (`PYTHONMALLOC=debug`), `tj95-release`,
+  `tj95-clang`, and **Clang 21 + ThinLTO + PGO** `tj95-pgo-prefix`: **20/20** merged core/JIT/trace/
+  C-API/GC suites (**1,303 tests** PASS + `docutils` under `PYTHONMALLOC=debug`),
+  `check_header_deps.py` exit 0, `lint_static.py --strict == 0` across **all 11 rules**.
 - **Real-world rollout (`marin-zephyr` + Wave 2B Marin ports + Clang 21 ThinLTO+PGO)**:
   - Declarative ports tree in [ports/](ports/README.md) expanded to **46 native recipes** (**+15
     Wave 2B wheels**: `tokenizers`, `tiktoken`, `openai-harmony`, `py-rust-stemmers`, `watchfiles`,

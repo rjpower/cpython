@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 15 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 18 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -17,6 +17,9 @@ Implements the 15 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   13. pj-cfunction-meth-value-boundary
   14. pj-mimalloc-internals-boundary
   15. pj-api-header-inline-bloat
+  16. pj-declared-field-offsetof
+  17. pj-method-policy-location
+  18. pj-intrinsic-emit-purity
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -55,6 +58,9 @@ ALL_RULES = (
     "pj-cfunction-meth-value-boundary",
     "pj-mimalloc-internals-boundary",
     "pj-api-header-inline-bloat",
+    "pj-declared-field-offsetof",
+    "pj-method-policy-location",
+    "pj-intrinsic-emit-purity",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -1569,14 +1575,20 @@ _PUBLIC_FLAGS_MASK_METH_VALUE_RE = re.compile(
     r"[^;\n]*&\s*(?:METH_VALUE|_Py_METH_CALL_FLAGS)\b"
 )
 _RAW_MML_FLAGS_CALL_RE = re.compile(
-    r"->\s*m_ml\s*->\s*ml_flags\s*&\s*(?:METH_VALUE|_Py_METH_CALL_FLAGS)\b"
+    r"->\s*(?:m_ml|d_method)\s*->\s*ml_flags\b"
 )
+_METH_VALUE_BOUNDARY_ALLOW = frozenset({
+    "Objects/methodobject.c",
+    "Objects/descrobject.c",
+    "Include/internal/pycore_methodobject.h",
+    "Include/internal/pycore_descrobject.h",
+})
 
 
 def check_cfunction_meth_value_boundary(repo: Path, cache: FileCache) -> list[Finding]:
     """Enforce single-source-of-truth METH_VALUE definition in pycore_methodobject.h,
-    require _PyCFunction_GET_RAW_FLAGS() for core METH_VALUE flag inspection, and
-    verify public flag getters never return raw m_ml->ml_flags directly."""
+    require _PyCFunction_GET_RAW_FLAGS() / _PyMethodDescr_GET_RAW_FLAGS() for core
+    raw ml_flags inspection, and verify public flag getters never return raw flags."""
     rule = "pj-cfunction-meth-value-boundary"
     findings: list[Finding] = []
 
@@ -1603,12 +1615,13 @@ def check_cfunction_meth_value_boundary(repo: Path, cache: FileCache) -> list[Fi
             and "PyCFunction_GET_FLAGS" not in raw_text
             and "PyCFunction_GetFlags" not in raw_text
             and "PyMethodDescr_GetFlags" not in raw_text
+            and "ml_flags" not in raw_text
         ):
             continue
         noqa = cache.noqa(rel)
-        is_core_c = rel.startswith(("Python/", "Objects/")) and rel not in (
-            "Objects/methodobject.c",
-            "Objects/descrobject.c",
+        is_core_code = (
+            rel.startswith(("Python/", "Objects/", "Include/internal/"))
+            and rel not in _METH_VALUE_BOUNDARY_ALLOW
         )
         for lineno, line in enumerate(cache.code_lines(rel), 1):
             if is_suppressed(noqa, lineno, rule):
@@ -1643,7 +1656,7 @@ def check_cfunction_meth_value_boundary(repo: Path, cache: FileCache) -> list[Fi
                         ),
                     )
                 )
-            if is_core_c and _RAW_MML_FLAGS_CALL_RE.search(line):
+            if is_core_code and _RAW_MML_FLAGS_CALL_RE.search(line):
                 findings.append(
                     Finding(
                         path=rel,
@@ -1651,8 +1664,8 @@ def check_cfunction_meth_value_boundary(repo: Path, cache: FileCache) -> list[Fi
                         rule=rule,
                         confidence=0.98,
                         message=(
-                            "raw `->m_ml->ml_flags & (METH_VALUE|_Py_METH_CALL_FLAGS)` in core; "
-                            "use `_PyCFunction_GET_RAW_FLAGS()`"
+                            "raw `->m_ml->ml_flags` / `->d_method->ml_flags` read in core; "
+                            "use `_PyCFunction_GET_RAW_FLAGS()` / `_PyMethodDescr_GET_RAW_FLAGS()`"
                         ),
                     )
                 )
@@ -1791,6 +1804,152 @@ def check_api_header_inline_bloat(repo: Path, cache: FileCache) -> list[Finding]
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 16: pj-declared-field-offsetof
+# ---------------------------------------------------------------------------
+_JIT_SCALAR_FIELD_RE = re.compile(
+    r"\[(_PyJIT_FIELD_\w+)\]\s*=\s*\{[^}]*offsetof\(\s*(\w+)\s*,\s*([\w.]+)\s*\)"
+    r"[^}]*_PyJIT_SHAPE_SCALAR"
+)
+_RAW_LOAD_OFFSETOF_RE = re.compile(
+    r"\b(?:_PyMethodJit_BeLoad(?:U8|U16|U32|I32|U64|I64|64|Ptr|Word|AtOff)At"
+    r"|_PyMethodJit_BeLoadAtOff"
+    r"|_pyjit_sink_load_(?:u8|u16|u32|i32|i64|ptr|word|at))\s*\([^;]*?"
+    r"offsetof\(\s*(\w+)\s*,\s*([\w.]+)\s*\)",
+    re.DOTALL,
+)
+# Intentional WORD-rep loads where layouts.rop declares PTR (avoiding C val.FromObject).
+_DECLARED_FIELD_REP_EXCEPTIONS = frozenset({
+    ("PyDictUnicodeEntry", "me_key"),
+    ("_PyInterpreterFrame", "f_funcobj"),
+})
+
+
+def check_declared_field_offsetof(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid raw `BeLoad*At(..., offsetof(Struct, field))` / `_pyjit_sink_load_*`
+    when `(Struct, field)` is already declared as a scalar `_PyJIT_FIELD_*` in
+    `layouts.rop` (`generated_jit_ops.c.h`)."""
+    rule = "pj-declared-field-offsetof"
+    findings: list[Finding] = []
+
+    ops_rel = "Python/jit/generated/generated_jit_ops.c.h"
+    if not (repo / ops_rel).is_file():
+        return findings
+    declared: dict[tuple[str, str], str] = {}
+    for m in _JIT_SCALAR_FIELD_RE.finditer(cache.raw(ops_rel)):
+        field_enum, struct_name, member_name = m.group(1), m.group(2), m.group(3)
+        declared[(struct_name, member_name)] = field_enum
+
+    targets = expand_globs(
+        repo,
+        (
+            "Python/jit/ir/intrinsic_emit.c",
+            "Python/jit/method/**/*.c",
+        ),
+    )
+    for rel in targets:
+        if is_generated_file(rel, cache):
+            continue
+        code_text = "\n".join(cache.code_lines(rel))
+        if "offsetof(" not in code_text:
+            continue
+        noqa = cache.noqa(rel)
+        for m in _RAW_LOAD_OFFSETOF_RE.finditer(code_text):
+            key = (m.group(1), m.group(2))
+            if key not in declared or key in _DECLARED_FIELD_REP_EXCEPTIONS:
+                continue
+            lineno = code_text.count("\n", 0, m.start()) + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=lineno,
+                    rule=rule,
+                    confidence=0.98,
+                    message=(
+                        f"raw `offsetof({key[0]}, {key[1]})` load bypasses already-declared "
+                        f"`{declared[key]}`; use typed `obj.LoadField`"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 17: pj-method-policy-location
+# ---------------------------------------------------------------------------
+_MJ_POLICY_CAP_RE = re.compile(
+    r"^\s*#\s*define\s+MJ_(?:MAX|INLINE_MAX|PEA_MAX|LICM_MAX|DOM_MAX|"
+    r"LEAF_MAX|FAST_ENTRY_MAX|EBB_MAX|REG_MAX)_[A-Z0-9_]+\b"
+)
+
+
+def check_method_policy_location(repo: Path, cache: FileCache) -> list[Finding]:
+    """Keep Method JIT compile-time cap/budget macros centralized in
+    `Python/jit/method/policy.h`."""
+    rule = "pj-method-policy-location"
+    findings: list[Finding] = []
+    files = expand_globs(repo, ("Python/jit/method/**/*.c", "Python/jit/method/**/*.h"))
+    for rel in files:
+        if rel == "Python/jit/method/policy.h" or is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            m = _MJ_POLICY_CAP_RE.match(line)
+            if m:
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            "Method JIT budget/cap macro defined outside "
+                            "`Python/jit/method/policy.h`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 18: pj-intrinsic-emit-purity
+# ---------------------------------------------------------------------------
+_INTRINSIC_EMIT_FORBIDDEN_HDR_RE = re.compile(
+    r'^\s*#\s*include\s+"pycore_(?:dict|list|setobject|typeobject|unicodeobject|collections)\.h"'
+)
+
+
+def check_intrinsic_emit_purity(repo: Path, cache: FileCache) -> list[Finding]:
+    """Keep internal object-layout headers out of `Python/jit/ir/api/jit_intrinsic_emit.h`."""
+    rule = "pj-intrinsic-emit-purity"
+    findings: list[Finding] = []
+    rel = "Python/jit/ir/api/jit_intrinsic_emit.h"
+    if not (repo / rel).is_file():
+        return findings
+    noqa = cache.noqa(rel)
+    for lineno, line in enumerate(cache.code_keep_strings_lines(rel), 1):
+        if is_suppressed(noqa, lineno, rule):
+            continue
+        if _INTRINSIC_EMIT_FORBIDDEN_HDR_RE.match(line):
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=lineno,
+                    rule=rule,
+                    confidence=1.00,
+                    message=(
+                        "internal object-layout header included in public IR API header "
+                        "`jit_intrinsic_emit.h`; keep layout headers in `intrinsic_emit.c`"
+                    ),
+                )
+            )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -1807,6 +1966,9 @@ CHECK_DISPATCH = {
     "pj-cfunction-meth-value-boundary": check_cfunction_meth_value_boundary,
     "pj-mimalloc-internals-boundary": check_mimalloc_internals_boundary,
     "pj-api-header-inline-bloat": check_api_header_inline_bloat,
+    "pj-declared-field-offsetof": check_declared_field_offsetof,
+    "pj-method-policy-location": check_method_policy_location,
+    "pj-intrinsic-emit-purity": check_intrinsic_emit_purity,
 }
 
 

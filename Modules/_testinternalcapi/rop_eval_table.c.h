@@ -3941,15 +3941,10 @@ static int rop_leaf_310(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_311(const uint64_t *in, uint64_t *out)
 {
-    PyValue o;
-    memset(&o, 0, sizeof o);
-    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.SizeInline", _PyRop_SizeInline((Py_ssize_t)in[0], &o));
-    if (r) {
-        out[0] = (uint64_t)(o).bits;
+    int64_t r = ((int64_t)(Py_INT_MAX));
+    if (1) {
+        out[0] = (uint64_t)(r);
         return 0;
-    }
-    if (!r) {
-        return 1;
     }
     return -1;
 }
@@ -5348,7 +5343,7 @@ static const _RopLeaf rop_leaves[] = {
     {"val.NullBorrow", rop_leaf_308, 0},
     {"val.MaybeBorrow", rop_leaf_309, 1},
     {"val.IntOutsideInline", rop_leaf_310, 1},
-    {"val.SizeInline", rop_leaf_311, 1},
+    {"val.InlineIntMax", rop_leaf_311, 0},
     {"val.FromInlineInt", rop_leaf_312, 1},
     {"val.OwnerPresent", rop_leaf_313, 1},
     {"frame.LoadGlobal", rop_leaf_314, 2},

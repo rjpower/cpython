@@ -227,15 +227,27 @@ pure extern val.IntOutsideInline(%v: I64)
     review: "pycore_value.h: !_PyValue_IntFitsInline(v), the test of PyValue_FromInt64.",
     contract: "A comparison: no memory, no failure.");
 
-// A size as an int: hit(z), inline, within int51; absent past it
-pure extern val.SizeInline(%n: Size)
+// Py_INT_MAX = (1 << 50) - 1: upper bound of non-negative inline int sizes
+const val.InlineIntMax: I64 c Py_INT_MAX = 1125899906842623;
+
+// A size as an int: hit(z), inline, within [0, Py_INT_MAX]; absent past it
+macro val.SizeInline(%n: Size)
   cases(hit(%z: O), cold absent())
   effects()
-  c _PyRop_SizeInline as bool_out_hit
-  evidence(
-    review: "pycore_rop_rows.h _PyRop_SizeInline: _PyValue_IntFitsInline, then"
-            "PyValue_FromInlineInt, PyValue_FromInt64's inline path.",
-    contract: "An inline word: no memory, no count, no failure.");
+  feedback()
+{
+^entry:
+  %v = arith.Add %n, 0 : I64
+  %max = val.InlineIntMax : I64
+  %lim = arith.Add %max, 1 : I64
+  %fits = arith.LtU %v, %lim : Bool
+  cf.Branch %fits -> ^Hit, cold ^Absent
+^Hit:
+  %z = val.FromInlineInt %v : O
+  cf.Exit hit(%z)
+^Absent:
+  cf.Exit absent
+}
 
 pure extern val.FromInlineInt(%v: I64)
   -> O

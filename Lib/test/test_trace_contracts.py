@@ -699,3 +699,31 @@ class TraceOpMetadataTests(unittest.TestCase):
         aspects = rop_trace_ops.op_aspects(
             cold_op.name, cold_op.cases, cold_op.effects, cold_op.test_only)
         self.assertTrue(aspects & rop_trace_ops.Aspect.DCE_ROOT)
+
+    def test_field_heap_class_and_op_writes_heap_table(self):
+        program = rop_verify.load(rop_check.source_files())
+        self.assertFalse(program.diagnostics)
+        HC = rop_trace_ops.HeapClass
+        all_fields = rop_trace_ops.fields(program)
+        field_hc = [rop_trace_ops.field_heap_class(lay, f) for lay, f in all_fields]
+        entries, _, _ = rop_trace_ops.table(program)
+        by_op = {e.name: e for e in entries}
+
+        def op_writes_hc(name):
+            e = by_op[name]
+            if e.writes is rop_trace_ops.ALL_FIELDS:
+                return HC.CONTAINERS | HC.SHAPES | HC.PYTHON
+            acc = HC.NONE
+            for fi in e.writes:
+                acc |= field_hc[fi]
+            return acc
+
+        self.assertEqual(op_writes_hc("obj.ListPlaceItem"), HC.CONTAINERS)
+        self.assertEqual(op_writes_hc("obj.ListEnsureRoom"), HC.CONTAINERS)
+        self.assertEqual(op_writes_hc("obj.AppendShapeSlot"), HC.SHAPES)
+        self.assertEqual(op_writes_hc("obj.StoreHintedLocked"),
+                         HC.CONTAINERS | HC.SHAPES)
+        self.assertEqual(op_writes_hc("call.Classify"), HC.PYTHON)
+        self.assertEqual(op_writes_hc("trace.Flush"), HC.NONE)
+        self.assertNotIn("val.SizeInline", program.externs)
+        self.assertIn("val.SizeInline", program.macros)

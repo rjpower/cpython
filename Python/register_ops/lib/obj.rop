@@ -276,6 +276,71 @@ macro obj.ExactDictObject(%o: Obj<Object>)
   cf.Exit %exact
 }
 
+macro obj.ExactListObj(%o: Obj)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(o, list)) decides
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject list : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+macro obj.ExactStrObj(%o: Obj)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(o, str)) decides
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject str : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+macro obj.ExactDictObj(%o: Obj)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(o, dict)) decides
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject dict : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+macro obj.ExactTupleObj(%o: Obj)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(o, tuple)) decides
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject tuple : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+macro obj.ExactSetObj(%o: Obj)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(o, set)) decides
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject set : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
 macro obj.ExactMethod(%v: B)
   -> Bool
   effects(reads(Object.type))

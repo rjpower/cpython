@@ -3212,6 +3212,74 @@ class TraceCallTests(unittest.TestCase):
         ):
             self.assertIn(field_name, index)
 
+    def test_static_field_heap_class_and_guard(self):
+        HC = rop_trace_ops.HeapClass
+        by_name = {f"{lay.name}.{f.name}": rop_trace_ops.field_heap_class(lay, f)
+                   for lay, f in rop_trace_ops.fields(self.program)}
+        for name in (
+            "List.size", "List.items", "List.allocated",
+            "Tuple.items",
+            "Dict.used", "Dict.keys", "Dict.values", "Dict.watcher_tag",
+            "DictKeys.version", "DictKeys.nentries", "DictKeys.indices",
+            "DictKeyEntry.hash", "DictKeyEntry.key", "DictKeyEntry.value",
+            "UnicodeEntry.key", "UnicodeEntry.value",
+            "Set.fill", "Set.used", "Set.mask", "Set.table", "Set.finger",
+            "DictIter.dict", "DictIter.used", "DictIter.pos", "DictIter.len",
+            "ListIter.seq", "ListIter.index", "TupleIter.seq",
+            "Enumerate.index", "RangeIter.start", "RangeIter.len",
+        ):
+            self.assertEqual(by_name[name], HC.CONTAINERS, name)
+        for name in (
+            "InlineValues.size", "InlineValues.valid",
+            "InlineValues.shape", "InlineValues.values",
+            "ManagedDictPointer.dict",
+        ):
+            self.assertEqual(by_name[name], HC.SHAPES, name)
+        for name in (
+            "Object.type", "Type.version", "Type.flags", "Type.attr_flags",
+            "HeapType.getitem", "HeapType.init",
+        ):
+            self.assertEqual(by_name[name], HC.PYTHON, name)
+        for name in (
+            "Tuple.size", "Type.basicsize", "Type.as_mapping",
+            "DictKeys.kind", "InlineValues.capacity",
+            "Unicode.flags", "Unicode.length", "Unicode.hash",
+            "Frame.slots", "Frame.flags", "Thread.eval_breaker",
+            "AttrEntry.shape", "CallEntry.binding",
+        ):
+            self.assertEqual(by_name[name], HC.NONE, name)
+        # Unrecognized layout with a mutable field must fail code generation
+        fake_lay = rop_model.Layout(
+            name="UnclassifiedContainer", parent=None,
+            ctype="PyFakeObject", fields=(),
+        )
+        fake_field = rop_model.LayoutField(
+            name="items",
+            kind=rop_model.ScalarType(rop_catalog.Scalar.Size),
+            mutability=rop_catalog.Mutability.mutable,
+            member="items",
+        )
+        with self.assertRaisesRegex(ValueError, "LAYOUT_HEAP_CLASS"):
+            rop_trace_ops.field_heap_class(fake_lay, fake_field)
+
+    def test_size_inline_is_macro_and_len_inlines_five_containers(self):
+        self.assertNotIn("val.SizeInline", self.entries)
+        self.assertIn("val.SizeInline", self.program.macros)
+        len_macro = self.program.macros["builtins.Len"]
+        fields_loaded = {
+            f"{arg.layout}.{arg.field}"
+            for blk in len_macro.graph.blocks
+            for stmt in blk.stmts
+            if isinstance(stmt, rop_model.Let)
+            and isinstance(stmt.value, rop_model.Call)
+            and stmt.value.callee == "obj.LoadField"
+            for arg in stmt.value.args
+            if isinstance(arg, rop_model.FieldRef)
+        }
+        for expected in ("List.size", "Unicode.length", "Dict.used",
+                         "Tuple.size", "Set.used"):
+            self.assertIn(expected, fields_loaded)
+
 
 if __name__ == "__main__":
     unittest.main()

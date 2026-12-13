@@ -720,7 +720,8 @@ _PyJitIntrinsic_EmitAsciiBytesEq(const _PyJitEmitSink *s, _PyJitRef base,
  * for 1-arg exact compact-ASCII strings (constant patterns 0..16 bytes, or
  * dynamic 1-byte compact-ASCII patterns). */
 int
-_PyJitIntrinsic_EmitStrAffix(const _PyJitEmitSink *s, int is_suffix,
+_PyJitIntrinsic_EmitStrAffix(const _PyJitEmitSink *s,
+                             const _PyJitEmitSink *short_s, int is_suffix,
                              _PyJitRef self_val, _PyJitRef pat_val,
                              const uint8_t *const_pat, Py_ssize_t const_pat_len,
                              _PyJitRef *out_res)
@@ -757,8 +758,10 @@ _PyJitIntrinsic_EmitStrAffix(const _PyJitEmitSink *s, int is_suffix,
             match = _pyjit_sink_and(s, _PyJIT_REP_BOOL, nonempty, eq);
         }
         else {
+            const _PyJitEmitSink *len_s = (short_s != NULL) ? short_s : s;
             if (_pyjit_sink_guard_le(
-                    s, s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)const_pat_len),
+                    len_s,
+                    s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)const_pat_len),
                     slen) < 0) {
                 return -1;
             }

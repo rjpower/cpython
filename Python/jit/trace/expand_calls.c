@@ -1362,7 +1362,7 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
             int is_suffix = (match->desc->id == _PyJIT_INTRIN_STR_ENDSWITH);
             if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
                 (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
-                _PyJitIntrinsic_EmitStrAffix(&sink, is_suffix, args[1], args[2],
+                _PyJitIntrinsic_EmitStrAffix(&sink, NULL, is_suffix, args[1], args[2],
                                              const_pat, const_pat_len,
                                              &res) < 0) {
                 return -1;

@@ -1559,109 +1559,184 @@ _PyRop_Bind_list_append(PyValueBorrow self, PyValueBorrow x, PyValue *out)
 static inline int
 _PyRop_Bind_builtins_len(PyValueBorrow x, PyValue *out)
 {
-    bool exact_list3_is_object;
-    PyObject * exact_list3_o;
-    const PyTypeObject * exact_list3_type;
-    const PyTypeObject * exact_list3_of;
-    bool exact_list3_exact;
-    bool len1_is_list;
-    bool exact_tuple2_is_object;
-    PyObject * exact_tuple2_o;
-    const PyTypeObject * exact_tuple2_type;
-    const PyTypeObject * exact_tuple2_of;
-    bool exact_tuple2_exact;
-    bool len1_is_tuple;
+    bool len2_is_obj;
+    PyObject * len2_o;
+    const PyTypeObject * exact_list_obj7_type;
+    const PyTypeObject * exact_list_obj7_of;
+    bool exact_list_obj7_exact;
+    bool len2_is_list;
+    const PyTypeObject * exact_str_obj6_type;
+    const PyTypeObject * exact_str_obj6_of;
+    bool exact_str_obj6_exact;
+    bool len2_is_str;
+    const PyTypeObject * exact_dict_obj5_type;
+    const PyTypeObject * exact_dict_obj5_of;
+    bool exact_dict_obj5_exact;
+    bool len2_is_dict;
+    const PyTypeObject * exact_tuple_obj4_type;
+    const PyTypeObject * exact_tuple_obj4_of;
+    bool exact_tuple_obj4_exact;
+    bool len2_is_tuple;
+    const PyTypeObject * exact_set_obj3_type;
+    const PyTypeObject * exact_set_obj3_of;
+    bool exact_set_obj3_exact;
+    bool len2_is_set;
     Py_ssize_t out1;
     int ret2;
-    size_t len1_size;
-    const PyTupleObject * len1_t;
-    size_t len1_tuple_size;
-    const PyListObject * len1_l;
-    size_t len1_list_size;
+    size_t len2_size;
+    const PySetObject * len2_s;
+    size_t len2_set_used;
+    const PyTupleObject * len2_t;
+    size_t len2_tuple_size;
+    const PyDictObject * len2_d;
+    size_t len2_dict_used;
+    const PyASCIIObject * len2_u;
+    size_t len2_str_len;
+    const PyListObject * len2_l;
+    size_t len2_list_size;
     size_t r0;
-    PyValue out3;
+    int64_t size_inline1_v;
+    int64_t size_inline1_max;
+    int64_t size_inline1_lim;
+    bool size_inline1_fits;
+    PyValue size_inline1_z;
     PyValue z;
-    goto L_len1_entry;
-    L_len1_entry:
-    goto L_exact_list3_entry;
-    L_exact_list3_entry:
-    exact_list3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(x));
-    if (exact_list3_is_object) {
-        goto L_exact_list3_Object;
+    goto L_len2_entry;
+    L_len2_entry:
+    len2_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(x));
+    if (Py_UNLIKELY(!(len2_is_obj))) {
+        goto L_len2_Refused;
     }
-    goto L_exact_list3_No;
-    L_exact_list3_No:
-    len1_is_list = false;
-    goto L_exact_list3_rest;
-    L_exact_list3_Object:
-    exact_list3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(x));
-    exact_list3_type = ((PyObject *)(exact_list3_o))->ob_type;
-    exact_list3_of = (&PyList_Type);
-    exact_list3_exact = (exact_list3_type == exact_list3_of);
-    len1_is_list = exact_list3_exact;
-    goto L_exact_list3_rest;
-    L_exact_list3_rest:
-    (void)len1_is_list;
-    if (len1_is_list) {
-        goto L_len1_List;
+    goto L_len2_Object;
+    L_len2_Object:
+    len2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(x));
+    goto L_exact_list_obj7_entry;
+    L_exact_list_obj7_entry:
+    exact_list_obj7_type = ((PyObject *)(len2_o))->ob_type;
+    exact_list_obj7_of = (&PyList_Type);
+    exact_list_obj7_exact = (exact_list_obj7_type == exact_list_obj7_of);
+    len2_is_list = exact_list_obj7_exact;
+    goto L_exact_list_obj7_rest;
+    L_exact_list_obj7_rest:
+    (void)len2_is_list;
+    if (len2_is_list) {
+        goto L_len2_List;
     }
-    goto L_len1_NotList;
-    L_len1_NotList:
-    goto L_exact_tuple2_entry;
-    L_exact_tuple2_entry:
-    exact_tuple2_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(x));
-    if (exact_tuple2_is_object) {
-        goto L_exact_tuple2_Object;
+    goto L_len2_NotList;
+    L_len2_NotList:
+    goto L_exact_str_obj6_entry;
+    L_exact_str_obj6_entry:
+    exact_str_obj6_type = ((PyObject *)(len2_o))->ob_type;
+    exact_str_obj6_of = (&PyUnicode_Type);
+    exact_str_obj6_exact = (exact_str_obj6_type == exact_str_obj6_of);
+    len2_is_str = exact_str_obj6_exact;
+    goto L_exact_str_obj6_rest;
+    L_exact_str_obj6_rest:
+    (void)len2_is_str;
+    if (len2_is_str) {
+        goto L_len2_Str;
     }
-    goto L_exact_tuple2_No;
-    L_exact_tuple2_No:
-    len1_is_tuple = false;
-    goto L_exact_tuple2_rest;
-    L_exact_tuple2_Object:
-    exact_tuple2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(x));
-    exact_tuple2_type = ((PyObject *)(exact_tuple2_o))->ob_type;
-    exact_tuple2_of = (&PyTuple_Type);
-    exact_tuple2_exact = (exact_tuple2_type == exact_tuple2_of);
-    len1_is_tuple = exact_tuple2_exact;
-    goto L_exact_tuple2_rest;
-    L_exact_tuple2_rest:
-    (void)len1_is_tuple;
-    if (len1_is_tuple) {
-        goto L_len1_Tuple;
+    goto L_len2_NotStr;
+    L_len2_NotStr:
+    goto L_exact_dict_obj5_entry;
+    L_exact_dict_obj5_entry:
+    exact_dict_obj5_type = ((PyObject *)(len2_o))->ob_type;
+    exact_dict_obj5_of = (&PyDict_Type);
+    exact_dict_obj5_exact = (exact_dict_obj5_type == exact_dict_obj5_of);
+    len2_is_dict = exact_dict_obj5_exact;
+    goto L_exact_dict_obj5_rest;
+    L_exact_dict_obj5_rest:
+    (void)len2_is_dict;
+    if (len2_is_dict) {
+        goto L_len2_Dict;
     }
-    goto L_len1_NotTuple;
-    L_len1_NotTuple:
+    goto L_len2_NotDict;
+    L_len2_NotDict:
+    goto L_exact_tuple_obj4_entry;
+    L_exact_tuple_obj4_entry:
+    exact_tuple_obj4_type = ((PyObject *)(len2_o))->ob_type;
+    exact_tuple_obj4_of = (&PyTuple_Type);
+    exact_tuple_obj4_exact = (exact_tuple_obj4_type == exact_tuple_obj4_of);
+    len2_is_tuple = exact_tuple_obj4_exact;
+    goto L_exact_tuple_obj4_rest;
+    L_exact_tuple_obj4_rest:
+    (void)len2_is_tuple;
+    if (len2_is_tuple) {
+        goto L_len2_Tuple;
+    }
+    goto L_len2_NotTuple;
+    L_len2_NotTuple:
+    goto L_exact_set_obj3_entry;
+    L_exact_set_obj3_entry:
+    exact_set_obj3_type = ((PyObject *)(len2_o))->ob_type;
+    exact_set_obj3_of = (&PySet_Type);
+    exact_set_obj3_exact = (exact_set_obj3_type == exact_set_obj3_of);
+    len2_is_set = exact_set_obj3_exact;
+    goto L_exact_set_obj3_rest;
+    L_exact_set_obj3_rest:
+    (void)len2_is_set;
+    if (len2_is_set) {
+        goto L_len2_Set;
+    }
+    goto L_len2_NotSet;
+    L_len2_NotSet:
     ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.SizeOf", _PyRop_BuiltinSizeOf(x, &out1));
     if (ret2 == 0) {
-        len1_size = out1;
-        goto L_len1_Sized;
+        len2_size = out1;
+        goto L_len2_Sized;
     }
-    goto L_len1_Refused;
-    L_len1_Refused:
+    goto L_len2_Refused;
+    L_len2_Refused:
     goto L_Refused;
-    L_len1_Sized:
-    (void)len1_size;
-    r0 = len1_size;
+    L_len2_Sized:
+    (void)len2_size;
+    r0 = len2_size;
     goto L_Case0;
-    L_len1_Tuple:
-    len1_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(x)));
-    len1_tuple_size = ((PyTupleObject *)(len1_t))->ob_base.ob_size;
-    r0 = len1_tuple_size;
+    L_len2_Set:
+    len2_s = ((PySetObject *)(len2_o));
+    len2_set_used = ((PySetObject *)(len2_s))->used;
+    r0 = len2_set_used;
     goto L_Case0;
-    L_len1_List:
-    len1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(x)));
-    len1_list_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(len1_l))->ob_base.ob_size);
-    r0 = len1_list_size;
+    L_len2_Tuple:
+    len2_t = ((PyTupleObject *)(len2_o));
+    len2_tuple_size = ((PyTupleObject *)(len2_t))->ob_base.ob_size;
+    r0 = len2_tuple_size;
+    goto L_Case0;
+    L_len2_Dict:
+    len2_d = ((PyDictObject *)(len2_o));
+    len2_dict_used = ((PyDictObject *)(len2_d))->ma_used;
+    r0 = len2_dict_used;
+    goto L_Case0;
+    L_len2_Str:
+    len2_u = ((PyASCIIObject *)(len2_o));
+    len2_str_len = ((PyASCIIObject *)(len2_u))->length;
+    r0 = len2_str_len;
+    goto L_Case0;
+    L_len2_List:
+    len2_l = ((PyListObject *)(len2_o));
+    len2_list_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(len2_l))->ob_base.ob_size);
+    r0 = len2_list_size;
     goto L_Case0;
     L_Case0:
     (void)r0;
-    if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.SizeInline", _PyRop_SizeInline(r0, &out3)))) {
-        goto L_Refused;
+    goto L_size_inline1_entry;
+    L_size_inline1_entry:
+    size_inline1_v = ((int64_t)((uint64_t)(r0) + (uint64_t)(0)));
+    size_inline1_max = ((int64_t)(Py_INT_MAX));
+    size_inline1_lim = ((int64_t)((uint64_t)(size_inline1_max) + (uint64_t)(1)));
+    size_inline1_fits = ((uint64_t)(size_inline1_v) < (uint64_t)(size_inline1_lim));
+    if (Py_UNLIKELY(!(size_inline1_fits))) {
+        goto L_size_inline1_Absent;
     }
-    z = out3;
-    goto L_Value;
+    goto L_size_inline1_Hit;
+    L_size_inline1_Absent:
+    goto L_Refused;
     L_Refused:
     return 1;
+    L_size_inline1_Hit:
+    size_inline1_z = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromInlineInt", PyValue_FromInlineInt(size_inline1_v));
+    z = size_inline1_z;
+    goto L_Value;
     L_Value:
     (void)z;
     *out = z;

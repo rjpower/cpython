@@ -84,9 +84,11 @@ extern _PyJitRef _PyJitIntrinsic_EmitAsciiBytesEq(
     const _PyJitEmitSink *s, _PyJitRef base, int64_t disp,
     const uint8_t *data, Py_ssize_t len);
 
-/* Shared inline str.startswith(prefix) / str.endswith(suffix) fast path. */
+/* Shared inline str.startswith(prefix) / str.endswith(suffix) fast path.
+ * When short_s != NULL, slen < const_pat_len guards through short_s (e.g.
+ * jumping directly to an inline False block in JIT-M); otherwise through s. */
 extern int _PyJitIntrinsic_EmitStrAffix(
-    const _PyJitEmitSink *s, int is_suffix,
+    const _PyJitEmitSink *s, const _PyJitEmitSink *short_s, int is_suffix,
     _PyJitRef self_val, _PyJitRef pat_val,
     const uint8_t *const_pat, Py_ssize_t const_pat_len, _PyJitRef *out_res);
 

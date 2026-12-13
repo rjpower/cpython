@@ -1639,6 +1639,86 @@ class FieldShape(enum.Enum):
     POINTED = 2     # Ptr<Array<K>>: element i of the array the member points to
 
 
+class HeapClass(enum.IntFlag):
+    """Stratified heap effect class for layout fields (_PyJitHeapClass).
+    Bit values match MJ_HEAP_* in Python/jit/method/opt.h."""
+    NONE = 0
+    CONTAINERS = 1 << 0
+    SHAPES = 1 << 1
+    PYTHON = 1 << 2
+
+
+# Explicit classification for every non-schema layout with non-immutable fields.
+# Adding a new layout with mutable/atomic/shared/acquire fields to
+# lib/layouts.rop without classifying it here fails code generation so
+# optimizer alias tables cannot silently drift.
+LAYOUT_HEAP_CLASS: dict[str, HeapClass] = {
+    # Type / class metadata (kills type versions, non-immutable exact types, shapes, containers)
+    "Object": HeapClass.PYTHON,
+    "Type": HeapClass.PYTHON,
+    "HeapType": HeapClass.PYTHON,
+    # Per-instance attribute storage / shape transitions
+    "InlineValues": HeapClass.SHAPES,
+    "ManagedDictPointer": HeapClass.SHAPES,
+    # Mutable Python containers & their iterators / internal tables
+    "List": HeapClass.CONTAINERS,
+    "Tuple": HeapClass.CONTAINERS,
+    "Dict": HeapClass.CONTAINERS,
+    "DictKeys": HeapClass.CONTAINERS,
+    "DictKeyEntry": HeapClass.CONTAINERS,
+    "UnicodeEntry": HeapClass.CONTAINERS,
+    "Set": HeapClass.CONTAINERS,
+    "DictIter": HeapClass.CONTAINERS,
+    "ListIter": HeapClass.CONTAINERS,
+    "TupleIter": HeapClass.CONTAINERS,
+    "Enumerate": HeapClass.CONTAINERS,
+    "RangeIter": HeapClass.CONTAINERS,
+    # VM-internal / orthogonal mutable state (frame slots, thread/interp state,
+    # lazy string hash, closure cells, generator state, JIT entry points, feedback)
+    "Unicode": HeapClass.NONE,
+    "Cell": HeapClass.NONE,
+    "Function": HeapClass.NONE,
+    "CFunction": HeapClass.NONE,
+    "Method": HeapClass.NONE,
+    "Gen": HeapClass.NONE,
+    "CodeExec": HeapClass.NONE,
+    "Frame": HeapClass.NONE,
+    "Thread": HeapClass.NONE,
+    "Interp": HeapClass.NONE,
+    "Callee": HeapClass.NONE,
+}
+
+
+def field_is_immutable(f: LayoutField) -> bool:
+    """Whether a layout field is immutable after publication (matches
+    _PyJitField_IsImmutable in Python/jit/ir/api/jit_ir.h)."""
+    shape = field_shape(f.kind)
+    element = element_of(f.kind)
+    rep = kind_rep(element)
+    return (f.mutability is Mutability.init and shape is FieldShape.SCALAR
+            and not owns_elements(f.kind) and rep is not Rep.WORD)
+
+
+def field_heap_class(lay: Layout, f: LayoutField) -> HeapClass:
+    """Static heap effect class for layout field lay.f (_PyJitFieldInfo.heap_class)."""
+    if field_is_immutable(f) or lay.schema is not None:
+        return HeapClass.NONE
+    cls = LAYOUT_HEAP_CLASS.get(lay.name)
+    if cls is None:
+        raise ValueError(
+            f"layout {lay.name!r} has mutable field {f.name!r} with no "
+            f"LAYOUT_HEAP_CLASS entry in Tools/cases_generator/rop_trace_ops.py"
+        )
+    return cls
+
+
+def heap_class_text(hc: HeapClass) -> str:
+    bits = [f"_PyJIT_HEAP_{c.name}" for c in (HeapClass.CONTAINERS,
+                                              HeapClass.SHAPES,
+                                              HeapClass.PYTHON) if c in hc]
+    return " | ".join(bits) if bits else "_PyJIT_HEAP_NONE"
+
+
 def field_shape(kind) -> FieldShape:
     if isinstance(kind, InlineKind):
         return FieldShape.INLINE
@@ -1933,11 +2013,19 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                       f"{outcomes_text(e.outcomes)};\n")
     out.write("\nconst _PyJitOpInfo _PyJit_Ops[_PyJIT_OP_COUNT] = {\n")
     nwords = field_words(program)
+    all_fields = fields(program)
+    field_hclasses = [field_heap_class(lay, f) for lay, f in all_fields]
     for e in entries:
         call = (f"(const void *){call_symbol(calls[e.callee])}"
                 if e.lowering is Lowering.CALL else "NULL")
         eval_ = f"_PyTraceEval_{e.callee}" if e.callee is not None else "NULL"
         outcomes = f"_PyTraceOutcomes_{e.callee}" if e.outcomes else "NULL"
+        if e.writes is ALL_FIELDS:
+            writes_hc = HeapClass.CONTAINERS | HeapClass.SHAPES | HeapClass.PYTHON
+        else:
+            writes_hc = HeapClass.NONE
+            for fi in e.writes:
+                writes_hc |= field_hclasses[fi]
         out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyJIT_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
@@ -1957,7 +2045,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{int(e.sufficient_decides)}, _PyJIT_REENTRY_{e.reentry.name}, '
                   f'{e.virtual_case}, _PyJIT_MEM_{e.mem_role.name}, '
                   f'_PyJIT_MEMKIND_{e.mem_kind.name}, {e.mem_width}, '
-                  f'{aspects_text(e.aspects)}}},\n')
+                  f'{aspects_text(e.aspects)}, {heap_class_text(writes_hc)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")
@@ -1975,7 +2063,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     for t in exact_types(program):
         out.write(f"    {{(const void *)&{t.value}, {facts_mask(exact_implies(program, t))}}},\n")
     out.write("};\n\nconst _PyJitFieldInfo _PyJit_Fields[_PyJIT_FIELD_COUNT] = {\n")
-    for lay, f in fields(program):
+    for (lay, f), hc in zip(all_fields, field_hclasses):
         shape = field_shape(f.kind)
         element = element_of(f.kind)
         rep = kind_rep(element)
@@ -1994,7 +2082,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
                   f'offsetof({lay.ctype}, {f.member}), {size}, _PyJIT_SHAPE_{shape.name}, '
                   f'_PyJIT_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}, '
-                  f'{int(f.mutability is Mutability.init)}, '
+                  f'{int(f.mutability is Mutability.init)}, {heap_class_text(hc)}, '
                   f'_PyJIT_DERIVE_{derive}, {via}}},\n')
     out.write("};\n")
     if refused:

@@ -475,6 +475,7 @@ typedef struct {
     uint8_t mem_kind;       // _PyJitMemKind
     uint8_t mem_width;      // bytes (1/2/4/8), or 0 for field-dependent / non-mem
     uint16_t aspects;       // _PyJIT_ASPECT_* bitmask
+    uint8_t writes_heap;    // bitwise OR of _PyJitHeapClass across writes[]
 } _PyJitOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
@@ -523,6 +524,16 @@ typedef enum {
     _PyJIT_DERIVE_ESCAPE,     // none: a read materializes the frame
 } _PyTraceDerive;
 
+/* Stratified heap effect class for layout fields (_PyJitFieldInfo.heap_class)
+ * and op write summaries (_PyJitOpInfo.writes_heap).  Bitmask values match
+ * MJ_HEAP_* in Python/jit/method/opt.h. */
+typedef enum {
+    _PyJIT_HEAP_NONE = 0,
+    _PyJIT_HEAP_CONTAINERS = 1 << 0,
+    _PyJIT_HEAP_SHAPES = 1 << 1,
+    _PyJIT_HEAP_PYTHON = 1 << 2,
+} _PyJitHeapClass;
+
 typedef struct {
     const char *name;       // "Frame.slots"
     int32_t offset;         // of the C member in its struct
@@ -532,6 +543,7 @@ typedef struct {
     uint8_t is_signed;      // a narrow load sign-extends
     uint8_t owned;          // a word that owns: a store yields the old owner
     uint8_t is_init;        // immutable after publication (layout field `init`)
+    uint8_t heap_class;     // _PyJitHeapClass: stratified heap effect class
     uint8_t derive;         // _PyTraceDerive: how it derives for a virtual frame
     uint16_t derive_via;    // _PyJIT_DERIVE_VIA: the function's field
 } _PyJitFieldInfo;

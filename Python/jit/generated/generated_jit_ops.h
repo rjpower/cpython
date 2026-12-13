@@ -354,7 +354,6 @@ typedef enum {
     _PyJIT_OP_val_NullBorrow,
     _PyJIT_OP_val_MaybeBorrow,
     _PyJIT_OP_val_IntOutsideInline,
-    _PyJIT_OP_val_SizeInline,
     _PyJIT_OP_val_FromInlineInt,
     _PyJIT_OP_val_OwnerPresent,
     _PyJIT_OP_frame_LoadGlobal,

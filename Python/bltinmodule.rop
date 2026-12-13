@@ -21,28 +21,53 @@ extern builtins.SizeOf(%x: B)
     contract: "Reads the type and the size field: no memory, no failure. 0: *out is the size;"
               "1: another type.");
 
-// len of an exact list or tuple, inline, or of another container whose size
-// SizeOf reads; anything else is the generic call's (__len__)
+// len of an exact list, str, dict, tuple, or set inline, or of frozenset/bytes
+// via SizeOf; anything else is the generic call's (__len__)
 macro builtins.Len(%x: B)
   cases(value(%n: Size), refused())
   effects(reads)
   feedback()
 {
 ^entry:
-  %is_list = obj.ExactList %x : Bool
+  %is_obj = val.IsObject %x : Bool
+  cf.Branch %is_obj -> ^Object, cold ^Refused
+^Object:
+  %o = val.AsObject %x : Obj
+  %is_list = obj.ExactListObj %o : Bool
   cf.Branch %is_list -> ^List, ^NotList
 ^List:
-  %l = obj.As %x, List : Obj<List>
+  %l = obj.As %o, List : Obj<List>
   %list_size = obj.LoadField %l, List.size : Size
   cf.Exit value(%list_size)
 ^NotList:
-  %is_tuple = obj.ExactTuple %x : Bool
+  %is_str = obj.ExactStrObj %o : Bool
+  cf.Branch %is_str -> ^Str, ^NotStr
+^Str:
+  %u = obj.As %o, Unicode : Obj<Unicode>
+  %str_len = obj.LoadField %u, Unicode.length : Size
+  cf.Exit value(%str_len)
+^NotStr:
+  %is_dict = obj.ExactDictObj %o : Bool
+  cf.Branch %is_dict -> ^Dict, ^NotDict
+^Dict:
+  %d = obj.As %o, Dict : Obj<Dict>
+  %dict_used = obj.LoadField %d, Dict.used : Size
+  cf.Exit value(%dict_used)
+^NotDict:
+  %is_tuple = obj.ExactTupleObj %o : Bool
   cf.Branch %is_tuple -> ^Tuple, ^NotTuple
 ^Tuple:
-  %t = obj.As %x, Tuple : Obj<Tuple>
+  %t = obj.As %o, Tuple : Obj<Tuple>
   %tuple_size = obj.LoadField %t, Tuple.size : Size
   cf.Exit value(%tuple_size)
 ^NotTuple:
+  %is_set = obj.ExactSetObj %o : Bool
+  cf.Branch %is_set -> ^Set, ^NotSet
+^Set:
+  %s = obj.As %o, Set : Obj<Set>
+  %set_used = obj.LoadField %s, Set.used : Size
+  cf.Exit value(%set_used)
+^NotSet:
   builtins.SizeOf %x -> size ^Sized, other ^Refused
 ^Sized(%size: Size):
   cf.Exit value(%size)

@@ -583,6 +583,12 @@ emit_intrinsic_deque_append(const MJIntrinsicCtx *ctx)
 #endif
 }
 
+/* Single-block fast path for len(x).  Top-level JIT-M lowers Call.Bound1(len)
+ * directly from the .rop bound template (Python/bltinmodule.rop) via
+ * plan.c:_PyMethodJit_TemplateForWord with zero C calls; this helper only
+ * serves Mode-1 virtual-frame inlining (site->ic != NULL) and local
+ * Build.Tuple/Build.List PEA candidates until inline_vframe.c and pea.c
+ * handle bound .rop templates directly. */
 static int
 emit_intrinsic_len(const MJIntrinsicCtx *ctx)
 {
@@ -614,30 +620,34 @@ emit_intrinsic_len(const MJIntrinsicCtx *ctx)
     int a0_slot = _PyIR_CallOperand(wp, has_self);
 
     int32_t set_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    if (set_bid < 0 || fallback_bid < 0) {
+    if (set_bid < 0) {
         return -1;
     }
-
-    /* Cold fallback: call.Bound1(b, x) -> ok_bid / miss_bid */
-    MJBlockEmit fbe;
-    _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
-    MJBlock *fb_blk = be_block(&fbe);
-    fb_blk->term = MJ_TERM_CASES;
-    fb_blk->u.cases.call_op = _PyJIT_OP_call_Bound1;
-    fb_blk->u.cases.call_nargs = 2;
-    fb_blk->u.cases.ncases = 2;
-    fb_blk->u.cases.drain_after = site_needs_drain(site, _PyJIT_OP_call_Bound1);
-    fb_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
-    fb_blk->u.cases.call_args[0] = _PyMethodJit_BeConst(
-        &fbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)b);
-    fb_blk->u.cases.call_args[1] = site_load_slot(site, &fbe, a0_slot);
-    fb_blk->succ[0] = ok_bid;
-    fb_blk->succ[1] = miss_bid;
-    fb_blk->u.cases.payload_slot[0] = ok_pslot;
-    fb_blk->u.cases.payload_slot[1] = -1;
-    fb_blk->u.cases.second_slot[0] = -1;
-    fb_blk->u.cases.second_slot[1] = -1;
+    int32_t fallback_bid = miss_bid;
+    if (site->ic == NULL) {
+        fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        if (fallback_bid < 0) {
+            return -1;
+        }
+        MJBlockEmit fbe;
+        _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
+        MJBlock *fb_blk = be_block(&fbe);
+        fb_blk->term = MJ_TERM_CASES;
+        fb_blk->u.cases.call_op = _PyJIT_OP_call_Bound1;
+        fb_blk->u.cases.call_nargs = 2;
+        fb_blk->u.cases.ncases = 2;
+        fb_blk->u.cases.drain_after = site_needs_drain(site, _PyJIT_OP_call_Bound1);
+        fb_blk->u.cases.call_out_slot = _PyJIT_NO_REF;
+        fb_blk->u.cases.call_args[0] = _PyMethodJit_BeConst(
+            &fbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)b);
+        fb_blk->u.cases.call_args[1] = site_load_slot(site, &fbe, a0_slot);
+        fb_blk->succ[0] = ok_bid;
+        fb_blk->succ[1] = miss_bid;
+        fb_blk->u.cases.payload_slot[0] = ok_pslot;
+        fb_blk->u.cases.payload_slot[1] = -1;
+        fb_blk->u.cases.second_slot[0] = -1;
+        fb_blk->u.cases.second_slot[1] = -1;
+    }
 
     /* Cold set/frozenset path: size at offset 24 */
     MJBlockEmit sbe;
@@ -980,11 +990,17 @@ emit_intrinsic_dict_get(const MJIntrinsicCtx *ctx)
     return m->failed ? -1 : 1;
 }
 
+/* Unified str.startswith(prefix) / str.endswith(suffix) lowering via the
+ * shared _PyJitIntrinsic_EmitStrAffix emitter (Python/jit/ir/intrinsic_emit.c).
+ * Preserves compile-time constant 0..16-byte compact-ASCII immediate folding
+ * (1-2 unaligned mem.Load* + immediate cmp, zero C calls) and branchless
+ * 1-char dynamic compares.  Full .rop `bind method` migration awaits a .rop
+ * constant-ASCII byte-fold primitive so django_template/docutils never regress
+ * constant-prefix folding to an out-of-line C helper call. */
 static int
 emit_intrinsic_str_affix(const MJIntrinsicCtx *ctx, int is_suffix)
 {
-    static_assert(sizeof(PyASCIIObject) == 32,
-                  "inline str affix assumes 32-byte PyASCIIObject");
+#ifdef _Py_COMPACT_ASCII_OBJECT
     const MJInlineSite *site = ctx->site;
     MJMethod *m = site->m;
     MJBlockEmit *be = ctx->be;
@@ -1022,112 +1038,47 @@ emit_intrinsic_str_affix(const MJIntrinsicCtx *ctx, int is_suffix)
         be_guard_bound_cfunc_self(be, ctx, fallback_bid) < 0) {
         return -1;
     }
-    _PyJitRef self_v = ctx->args[1];
-    _PyJitRef s_is_obj = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, self_v);
-    if (_PyMethodJit_BeEmitGuard(be, s_is_obj, fallback_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef so = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, self_v);
-    _PyJitRef stp = _PyMethodJit_BeLoadFieldCached(
-        be, so, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, stp,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)&PyUnicode_Type),
-                     fallback_bid) < 0) {
-        return -1;
-    }
-    if (const_ascii && pat_len == 0) {
+
+    const uint8_t *pdata = const_ascii
+        ? (const uint8_t *)((const PyASCIIObject *)pat_obj + 1) : NULL;
+    MJIntrinsicSinkCtx short_ctx = { .be = be, .fallback_bid = -1 };
+    _PyJitEmitSink short_sink;
+    const _PyJitEmitSink *short_sink_ptr = NULL;
+    if (const_ascii && pat_len >= 2) {
+        int32_t false_bid = _PyMethodJit_NewBlock(m, -1, 0);
+        if (false_bid < 0) {
+            return -1;
+        }
+        MJBlockEmit fls;
+        _PyMethodJit_BeInit(&fls, m, false_bid, site->py_word, be->frame_phase, NULL);
         _PyMethodJit_BeStoreTpl(
-            be, (uint16_t)ok_pslot,
-            _PyMethodJit_BeConst(be, _PyJIT_REP_WORD,
-                                 (int64_t)_PyValue_Word(PyValue_True)));
-        be_block(be)->term = MJ_TERM_JUMP;
-        be_block(be)->succ[0] = ok_bid;
-        return m->failed ? -1 : 1;
-    }
-    if (be_guard_compact_ascii(be, so, fallback_bid) < 0) {
-        return -1;
+            &fls, (uint16_t)ok_pslot,
+            _PyMethodJit_BeConst(&fls, _PyJIT_REP_WORD,
+                                 (int64_t)_PyValue_Word(PyValue_False)));
+        be_block(&fls)->term = MJ_TERM_JUMP;
+        be_block(&fls)->succ[0] = ok_bid;
+        short_ctx.fallback_bid = false_bid;
+        short_sink = mj_make_intrinsic_sink(&short_ctx);
+        short_sink_ptr = &short_sink;
     }
 
-    int32_t false_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    if (false_bid < 0) {
+    MJIntrinsicSinkCtx sctx = { .be = be, .fallback_bid = fallback_bid };
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
+    _PyJitRef res = _PyJIT_NO_REF;
+    if (_PyJitIntrinsic_EmitStrAffix(&sink, short_sink_ptr, is_suffix,
+                                     ctx->args[1], pat_ref,
+                                     pdata, pat_len, &res) < 0) {
         return -1;
     }
-    MJBlockEmit fls;
-    _PyMethodJit_BeInit(&fls, m, false_bid, site->py_word, be->frame_phase, NULL);
-    _PyMethodJit_BeStoreTpl(
-        &fls, (uint16_t)ok_pslot,
-        _PyMethodJit_BeConst(&fls, _PyJIT_REP_WORD,
-                             (int64_t)_PyValue_Word(PyValue_False)));
-    be_block(&fls)->term = MJ_TERM_JUMP;
-    be_block(&fls)->succ[0] = ok_bid;
-
-    _PyJitRef slen = _PyMethodJit_BeLoadFieldCached(
-        be, so, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
-    _PyJitRef match;
-    if (const_ascii) {
-        if (be_guard_cmp(be, _PyJIT_OP_arith_Le,
-                         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)pat_len),
-                         slen, false_bid) < 0) {
-            return -1;
-        }
-        const uint8_t *pdata = (const uint8_t *)((const PyASCIIObject *)pat_obj + 1);
-        _PyJitRef base = is_suffix
-            ? be_ptr_at_indexed_off(be, so, slen, 0,
-                                    (int64_t)sizeof(PyASCIIObject) - (int64_t)pat_len)
-            : so;
-        int64_t disp = is_suffix ? 0 : (int64_t)sizeof(PyASCIIObject);
-        MJIntrinsicSinkCtx sctx = { .be = be, .fallback_bid = fallback_bid };
-        _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
-        match = _PyJitIntrinsic_EmitAsciiBytesEq(&sink, base, disp, pdata, pat_len);
-    }
-    else {
-        _PyJitRef p_is_obj = _PyMethodJit_BeEmitUnary(
-            be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, pat_ref);
-        if (_PyMethodJit_BeEmitGuard(be, p_is_obj, fallback_bid) < 0) {
-            return -1;
-        }
-        _PyJitRef po = _PyMethodJit_BeEmitUnary(
-            be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, pat_ref);
-        _PyJitRef ptp = _PyMethodJit_BeLoadFieldCached(
-            be, po, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-        if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ptp,
-                         _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                              (int64_t)(uintptr_t)&PyUnicode_Type),
-                         fallback_bid) < 0 ||
-            be_guard_compact_ascii(be, po, fallback_bid) < 0) {
-            return -1;
-        }
-        _PyJitRef plen = _PyMethodJit_BeLoadFieldCached(
-            be, po, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
-        if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, plen,
-                         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1),
-                         fallback_bid) < 0) {
-            return -1;
-        }
-        if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, slen,
-                         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0),
-                         false_bid) < 0) {
-            return -1;
-        }
-        _PyJitRef sc = is_suffix
-            ? _PyMethodJit_BeLoadU8At(
-                  be, be_ptr_at_indexed_off(be, so, slen, 0,
-                                            (int64_t)sizeof(PyASCIIObject) - 1), 0)
-            : _PyMethodJit_BeLoadU8At(be, so, (int64_t)sizeof(PyASCIIObject));
-        _PyJitRef pc = _PyMethodJit_BeLoadU8At(
-            be, po, (int64_t)sizeof(PyASCIIObject));
-        match = be_cmp_bool(be, _PyJIT_OP_arith_Eq, sc, pc);
-    }
-    _PyJitRef res = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_val_TruthObject, _PyJIT_REP_WORD,
-        match, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0));
     _PyMethodJit_BeStoreTpl(be, (uint16_t)ok_pslot, res);
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = ok_bid;
     return m->failed ? -1 : 1;
+#else
+    (void)ctx;
+    (void)is_suffix;
+    return 0;
+#endif
 }
 
 static int

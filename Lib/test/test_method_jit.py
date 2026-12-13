@@ -5275,5 +5275,132 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
             self.assertNotIn(forbidden_op, section,
                              f"unexpected {forbidden_op} in {fn_name}:\n{section}")
 
+    def test_rop_bound_len_and_unified_str_affix(self):
+        # Verify JIT-M expands Call.Bound1(len) from Python/bltinmodule.rop
+        # with zero C calls for list/str/dict/tuple/set (no call.Bound1, no
+        # val.SizeInline), and that unified str.startswith/endswith preserves
+        # constant-pattern immediate folding + short-string False + dynamic
+        # 1-char compares and fallback paths.
+        code = textwrap.dedent("""
+            import _testinternalcapi as capi
+            capi.set_jit_warmup(16)
+
+            def jit_len(x):
+                return len(x)
+
+            def jit_sw_http(s):
+                return s.startswith("http")
+
+            def jit_sw_1(s):
+                return s.startswith("/")
+
+            def jit_sw_empty(s):
+                return s.startswith("")
+
+            def jit_ew_py(s):
+                return s.endswith(".py")
+
+            def jit_sw_dyn(s, p):
+                return s.startswith(p)
+
+            def jit_ew_dyn(s, p):
+                return s.endswith(p)
+
+            class CustomLen:
+                def __len__(self): return 77
+
+            class SubList(list):
+                def __len__(self): return 99
+
+            class SubStr(str):
+                pass
+
+            for i in range(40):
+                assert jit_len([1, 2, 3]) == 3
+                assert jit_len("hello") == 5
+                assert jit_len({"a": 1, "b": 2}) == 2
+                assert jit_len((1, 2, 3, 4)) == 4
+                assert jit_len({10, 20}) == 2
+                assert jit_sw_http("http://example") is True
+                assert jit_sw_http("https://x") is True
+                assert jit_sw_http("ftp://x") is False
+                assert jit_sw_http("ht") is False
+                assert jit_sw_http("") is False
+                assert jit_sw_1("/abc") is True
+                assert jit_sw_1("abc") is False
+                assert jit_sw_1("") is False
+                assert jit_sw_empty("abc") is True
+                assert jit_sw_empty("") is True
+                assert jit_ew_py("mod.py") is True
+                assert jit_ew_py("mod.c") is False
+                assert jit_ew_py("py") is False
+                assert jit_ew_py("") is False
+                assert jit_sw_dyn("abc", "a") is True
+                assert jit_sw_dyn("abc", "z") is False
+                assert jit_sw_dyn("", "a") is False
+                assert jit_ew_dyn("abc", "c") is True
+                assert jit_ew_dyn("abc", "z") is False
+                assert jit_ew_dyn("", "c") is False
+
+            for fn in (jit_len, jit_sw_http, jit_sw_1, jit_sw_empty,
+                       jit_ew_py, jit_sw_dyn, jit_ew_dyn):
+                assert capi.jit_unit(fn.__code__)["published"], fn.__name__
+
+            # Fallbacks after compilation
+            assert jit_len(frozenset((1, 2, 3))) == 3
+            assert jit_len(b"abcdef") == 6
+            assert jit_len(CustomLen()) == 77
+            assert jit_len(SubList([1, 2])) == 99
+            try:
+                jit_len(42)
+            except TypeError:
+                pass
+            else:
+                raise AssertionError("len(42) did not raise TypeError")
+
+            assert jit_sw_http("http\\xe9") is True
+            assert jit_sw_dyn("hello", "he") is True
+            assert jit_sw_dyn("hello", ("xx", "he")) is True
+            assert jit_sw_dyn("héllo", "hé") is True
+            assert jit_ew_dyn("hellö", "lö") is True
+            assert jit_sw_http(SubStr("http_sub")) is True
+
+            # Rebinding len global must miss cleanly
+            saved_len = len
+            len = lambda x: 555
+            try:
+                assert jit_len([1, 2, 3]) == 555
+            finally:
+                len = saved_len
+            assert jit_len([1, 2, 3]) == 3
+            print("OK")
+        """)
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=ir",
+            "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        err = res.err.decode()
+        marker = "[method-jit] jit_len "
+        idx = err.find(marker)
+        self.assertNotEqual(idx, -1, "missing IR dump for jit_len")
+        next_idx = err.find("[method-jit] ", idx + len(marker))
+        section = err[idx:next_idx] if next_idx != -1 else err[idx:]
+        for op in ("List.size", "Unicode.length", "Dict.used",
+                   "Tuple.size", "Set.used", "val.FromInlineInt"):
+            self.assertIn(op, section, f"expected {op} in jit_len:\n{section}")
+        self.assertNotIn("call.Bound1", section)
+        self.assertNotIn("val.SizeInline", section)
+        # Constant-prefix startswith("http") must fold to immediate mem.Load32
+        sw_marker = "[method-jit] jit_sw_http "
+        sidx = err.find(sw_marker)
+        self.assertNotEqual(sidx, -1, "missing IR dump for jit_sw_http")
+        snext = err.find("[method-jit] ", sidx + len(sw_marker))
+        ssec = err[sidx:snext] if snext != -1 else err[sidx:]
+        self.assertIn("mem.Load32", ssec)
+        self.assertIn("Unicode.length", ssec)
+
 if __name__ == "__main__":
     unittest.main()

@@ -286,6 +286,38 @@ tpl_plan_cache_get(const _PyTraceTpl *t)
     return &tpl_plan_cache[tid];
 }
 
+/* Return 1 if Call.Bound1(len)'s argument slot is written by an earlier
+ * Build.Tuple or Build.List in the same method (a PEA scalar-replacement
+ * candidate).  passes/pea.c (owned by sibling 19C) currently rejects virtual
+ * tuples/lists whose AsObject ptr is spilled to a TplSlot across a multi-block
+ * .rop branch chain (pea.c:1983 dead_spill_tpls on MJ_TERM_BRANCH and
+ * pea.c:2914 unowned TPL aliases at own.RetireFixed), so keep those sites on
+ * the single-block intrinsic until pea.c handles TPL_OBJ aliases across
+ * branches. */
+static int
+len_arg_is_local_pea_container(const MJMethod *m, uint32_t w)
+{
+    const _PyIRWord *wp = &m->words[w];
+    int has_self = _PyIR_CallHasSelf(wp[0]);
+    if ((int)IR_C(wp[0]) != has_self + 1) {
+        return 0;
+    }
+    int a0_slot = _PyIR_CallOperand(wp, has_self);
+    for (uint32_t u = 0; u < w; ) {
+        uint32_t ulen = (uint32_t)_PyIR_WordLength(m->words[u]);
+        if (ulen == 0) {
+            break;
+        }
+        int uh = (int)IR_HANDLER(m->words[u]);
+        if ((uh == ROP_HANDLER_Build_Tuple || uh == ROP_HANDLER_Build_List) &&
+            (int)IR_A(m->words[u]) == a0_slot) {
+            return 1;
+        }
+        u += ulen;
+    }
+    return 0;
+}
+
 /* Resolve the _PyTraceTpl for word w: returns a bound .rop template from
  * _PyTrace_BoundTemplates[] (Call.Bound1.*, Call.Bound2[_TT].*,
  * Call.BoundMethod2.*) when the site's feedback pins a matching binding,
@@ -314,13 +346,15 @@ _PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w, int handler)
     if (fb->bound.binding == NULL || fb->bound.def == NULL) {
         return t;
     }
-    /* Keep len and isinstance on their base arm templates so
-     * special_intrinsics.c lowers them with zero C calls (handling
-     * str/dict/set inline for len, and constant/dynamic types branchlessly
-     * for isinstance; matches trace/reduce.c for isinstance). */
+    /* Keep isinstance on its base arm template so special_intrinsics.c lowers
+     * it with zero C calls (constant/dynamic types branchlessly; matches
+     * trace/reduce.c until Wave 3 migrates isinstance to .rop).  Also keep
+     * len(local_tuple/list) PEA candidates on the single-block intrinsic until
+     * pea.c supports TPL_OBJ aliases across Call.Bound1.len's .rop branches. */
     const char *bname = fb->bound.binding->name;
     if (bname != NULL &&
-        (strcmp(bname, "isinstance") == 0 || strcmp(bname, "len") == 0)) {
+        (strcmp(bname, "isinstance") == 0 ||
+         (strcmp(bname, "len") == 0 && len_arg_is_local_pea_container(m, w)))) {
         return t;
     }
     for (int i = 0; i < _PyTRACE_TPL_NBOUND; i++) {

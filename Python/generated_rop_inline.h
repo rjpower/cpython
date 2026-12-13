@@ -616,6 +616,8 @@ static_assert((FRAME_SUSPENDED_YIELD_FROM) == 2,
               "const obj.FrameSuspendedYieldFrom: FRAME_SUSPENDED_YIELD_FROM is not 2");
 static_assert((FRAME_SUSPENDED_YIELD_FROM_LOCKED) == 3,
               "const obj.FrameSuspendedYieldFromLocked: FRAME_SUSPENDED_YIELD_FROM_LOCKED is not 3");
+static_assert((Py_INT_MAX) == 1125899906842623,
+              "const val.InlineIntMax: Py_INT_MAX is not 1125899906842623");
 
 /* Rows declared inline: always inlined into every arm that calls them.
  * Each definition carries Py_ALWAYS_INLINE: clang ignores the attribute
@@ -1192,8 +1194,6 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_None), PyValue (*)
               "extern val.None: _PyRop_None has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntOutsideInline), bool (*)(int64_t)),
               "extern val.IntOutsideInline: _PyRop_IntOutsideInline has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SizeInline), bool (*)(Py_ssize_t, PyValue *)),
-              "extern val.SizeInline: _PyRop_SizeInline has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_FromInlineInt), PyValue (*)(int64_t)),
               "extern val.FromInlineInt: PyValue_FromInlineInt has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OwnerPresent), bool (*)(PyValue)),

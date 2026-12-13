@@ -838,5 +838,111 @@ class IsInstanceIntrinsicTests(unittest.TestCase):
         same_in_every_mode(self, ISINSTANCE_EDGES)
 
 
+LEN_CONTAINER_LOOP = """
+def loop(xs):
+    s = 0
+    for x in xs:
+        s += len(x)
+    return s
+x = {expr}
+assert loop([x] * 100) == 100 * len(x)
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+LEN_EDGES = """
+class CustomLen:
+    def __len__(self): return 42
+
+class SubList(list):
+    def __len__(self): return 123
+
+def measure(items):
+    out = []
+    for x in items:
+        try:
+            out.append(len(x))
+        except TypeError:
+            out.append("TypeError")
+    return out
+
+samples = [
+    [], [1, 2, 3], "", "hello", "héllo", {}, {"a": 1, "b": 2},
+    (), (1, 2, 3, 4), set(), {1, 2}, frozenset((1, 2, 3)), b"abc",
+    CustomLen(), SubList([1]), 42, None,
+] * 12
+print(repr(measure(samples)))
+"""
+
+STR_AFFIX_LOOP = """
+def loop(n, s, p):
+    c = 0
+    for i in range(n):
+        if {expr}:
+            c += 1
+    return c
+assert loop(100, {s!r}, {p!r}) == {want}
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+STR_AFFIX_EDGES = """
+def run_all(strings, pats):
+    out = []
+    for s in strings:
+        out.append(s.startswith(""))
+        out.append(s.startswith("/"))
+        out.append(s.startswith("http"))
+        out.append(s.endswith(".py"))
+        out.append(s.endswith("/"))
+        for p in pats:
+            out.append(s.startswith(p))
+            out.append(s.endswith(p))
+    return out
+
+strings = ["", "/", "ht", "http://x.py", "ftp://a/", "héllo.py", "a" * 20] * 8
+pats = ["", "/", "h", "y", "http", ".py", "é", ("xx", "http")]
+print(repr(run_all(strings, pats)))
+"""
+
+
+@JIT
+class LenAndStrAffixTraceTests(unittest.TestCase):
+    def test_len_loops_inline_all_five_containers_with_zero_calls(self):
+        for label, expr, expected_field in (
+            ("list", "[1, 2, 3]", "List.size"),
+            ("str", "'abcd'", "Unicode.length"),
+            ("dict", "{'a': 1, 'b': 2}", "Dict.used"),
+            ("tuple", "(1, 2, 3, 4)", "Tuple.size"),
+            ("set", "{1, 2}", "Set.used"),
+        ):
+            with self.subTest(label=label):
+                lines = loop_lines(child(LEN_CONTAINER_LOOP.format(expr=expr)))
+                text = "\n".join(ins for _, body in lines for ins in body)
+                self.assertEqual(calls_of(lines), [])
+                self.assertIn(expected_field, text)
+                self.assertNotIn("builtins.SizeOf", text)
+                self.assertNotIn("val.SizeInline", text)
+                self.assertNotIn("call.Bound1", text)
+
+    def test_len_edges_every_mode(self):
+        same_in_every_mode(self, LEN_EDGES)
+
+    def test_str_affix_loops_have_zero_calls(self):
+        for label, expr, s, p, want in (
+            ("sw_const4", 's.startswith("http")', "http://x", "", 100),
+            ("sw_const1", 's.startswith("/")', "/abc", "", 100),
+            ("sw_const0", 's.startswith("")', "abc", "", 100),
+            ("ew_const3", 's.endswith(".py")', "mod.py", "", 100),
+            ("sw_dyn1", "s.startswith(p)", "abc", "a", 100),
+            ("ew_dyn1", "s.endswith(p)", "abc", "c", 100),
+        ):
+            with self.subTest(label=label):
+                lines = loop_lines(child(STR_AFFIX_LOOP.format(
+                    expr=expr, s=s, p=p, want=want)))
+                self.assertEqual(calls_of(lines), [])
+
+    def test_str_affix_edges_every_mode(self):
+        same_in_every_mode(self, STR_AFFIX_EDGES)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@
 struct _PyRegTr {
     _PyRegCfg *cfg;
     _PyRegOp *ops;          // the translated ops
+    _PyRegOpCold *op_cold;  // parallel cold fields for translated ops
     int nops;
     int aops;
     int *stack;             // the identity at each stack position
@@ -84,11 +85,28 @@ _PyRegCfg_HandlerBase(const _PyRegCfg *cfg, int h)
     return hb->startdepth - 1 - hb->preserve_lasti;
 }
 
+static inline const _PyRegOpCold *
+_PyRegTr_SrcCold(const _PyRegTr *t, const _PyRegOp *src)
+{
+    const _PyRegCfg *cfg = t->cfg;
+    if (src >= cfg->ops && src < cfg->ops + cfg->nops) {
+        return &cfg->op_cold[src - cfg->ops];
+    }
+    static const _PyRegOpCold zero_cold = {.reader = -1};
+    return &zero_cold;
+}
+
+static inline _PyRegOpCold *
+_PyRegTr_OpCold(const _PyRegTr *t, const _PyRegOp *op)
+{
+    return &t->op_cold[op - t->ops];
+}
+
 static inline int
-_PyRegTr_StackUnderflow(const _PyRegOp *src)
+_PyRegTr_StackUnderflow(const _PyRegTr *t, const _PyRegOp *src)
 {
     PyErr_Format(PyExc_SystemError, "stack underflow at line %d",
-                 src->loc.lineno);
+                 _PyRegTr_SrcCold(t, src)->loc.lineno);
     return ERROR;
 }
 
@@ -109,6 +127,8 @@ _PyRegTr_MaybeAbsent(const _PyRegTr *t, int v)
 
 /* Python/regcfg.c */
 int _PyRegCfg_GrowSlow(void **array, int *alloc, int needed, size_t item);
+int _PyRegCfg_GrowOpsSlow(_PyRegOp **ops, _PyRegOpCold **cold,
+                          int *alloc, int needed);
 
 static inline int
 _PyRegCfg_Grow(void **array, int *alloc, int needed, size_t item)
@@ -117,6 +137,15 @@ _PyRegCfg_Grow(void **array, int *alloc, int needed, size_t item)
         return SUCCESS;
     }
     return _PyRegCfg_GrowSlow(array, alloc, needed, item);
+}
+
+static inline int
+_PyRegCfg_GrowOps(_PyRegOp **ops, _PyRegOpCold **cold, int *alloc, int needed)
+{
+    if (needed <= *alloc) {
+        return SUCCESS;
+    }
+    return _PyRegCfg_GrowOpsSlow(ops, cold, alloc, needed);
 }
 
 static inline int

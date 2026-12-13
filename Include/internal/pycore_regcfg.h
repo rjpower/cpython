@@ -145,50 +145,57 @@ _PyStack_Extent(_PyStackExtent e, int oparg)
                                     // holds its two counts, then its
                                     // destination and source slots
 
+/* Cold per-op fields kept in a parallel array (_PyRegCfg.op_cold) so the hot
+ * _PyRegOp array packs into a single 64-byte cache line for _PyRegCfg_Compact
+ * and assemble_words scans. */
+typedef struct _PyRegOpCold {
+    _Py_SourceLocation loc;
+    int32_t srcoff;         // the code-unit offset in co_code of the stack
+                            // instruction that the op stands for
+    int32_t recipe;         // operands[recipe ...] when op.nrecipe > 0
+    int32_t stage;          // operands[stage ...] when op.nstage > 0
+    int32_t reader;         // a folded load: the op that reads the local, or -1
+    int32_t reader_k;       // and its input index
+    int32_t completion;     // index + 1 of the frontend END_SEND whose
+                            // allocated recipient this semantic producer owns
+    int32_t kwnames;        // a CALL_KW: the index in co_consts of the tuple
+                            // of its names, plus one, set by _PyRegPass_KwNames()
+} _PyRegOpCold;
+
 typedef struct _PyRegOp {
-    int opcode;             // the stack instruction, or _PyReg_DEAD
-    int oparg;
+    int32_t opcode;         // the stack instruction, or _PyReg_DEAD
+    int32_t oparg;
+    uint32_t flags;
+    int32_t in;             // index of in[0] in the operand pool
+    int32_t out;            // index of out[0]
+    int32_t dst;            // the local that dst names instead of out[], -1
+    int32_t target;         // the block a jump goes to, or -1
+    int32_t except;         // the exception handler's block, or -1
+    int32_t depth;          // stack depth before the op
+    int32_t word;           // set by the assembler
     int16_t nread;          // registers read, the popped ones on top
     int16_t npop;
     int16_t nimplicit;      // registers live until the op, after in[nread]
     int16_t nout;
     /* The ingress recipe of the exceptional edge: the handler finds the
      * last nrecipe implicit inputs at the parameter homes that
-     * operands[recipe ...] number by stack position.  The unwinder moves
-     * them there. */
+     * operands[cold.recipe ...] number by stack position. */
     int16_t nrecipe;
-    int recipe;
     /* Moves that allocation put before the op, run in parallel: pairs of a
-     * source register and the register that takes its value, whose later
-     * reads name it, in operands[stage ...] */
+     * source register and the register that takes its value, in
+     * operands[cold.stage ...] */
     int16_t nstage;
-    int stage;
-    int in;                 // index of in[0] in the operand pool
-    int out;                // index of out[0]
-    int dst;                // the local that dst names instead of out[], -1
-    int target;             // the block a jump goes to, or -1
-    int except;             // the exception handler's block, or -1
-    int depth;              // stack depth before the op
-    int flags;
-    int reader;             // a folded load: the op that reads the local,
-    int reader_k;           // and its input index
-    int completion;         // index + 1 of the frontend END_SEND whose
-                            // allocated recipient this semantic producer owns
-    int noperands;          // a call: the number of operand fields, set by
-                            // the assembler (IR_C of its head)
-    int kwnames;            // a CALL_KW: the index in co_consts of the tuple
-                            // of its names, plus one, set by
-                            // _PyRegPass_KwNames()
-    _Py_SourceLocation loc;
-    int srcoff;             // the code-unit offset in co_code of the stack
-                            // instruction that the op stands for
-    int base;               // the slot of a window, set by compaction
+    int16_t base;           // the slot of a window, set by compaction
     /* Set by the assembler */
-    int handler;
-    int fb;
-    int word;
-    int nwords;
+    uint16_t handler;
+    int16_t fb;
+    int16_t nwords;
+    int16_t noperands;      // a call: the number of operand fields (IR_C)
+    uint16_t _pad;
 } _PyRegOp;
+
+static_assert(sizeof(_PyRegOp) <= 64,
+              "_PyRegOp must fit within a single 64-byte cache line");
 
 typedef struct _PyRegBlock {
     int start;              // its ops are cfg->ops[start .. end - 1]
@@ -211,6 +218,7 @@ typedef struct _PyRegCfg {
     int fast_lower;         // 1: fast 1-pass lowering (skip opt passes & 2nd compact)
     int nvregs;             // registers allocated, fresh included
     _PyRegOp *ops;
+    _PyRegOpCold *op_cold;
     int nops;
     int aops;
     int *operands;          // in[] and out[] of the ops
@@ -250,6 +258,12 @@ int _PyRegCfg_PrepareKwargs(_PyRegCfg *cfg, int slot);
     ((V) >= (CFG)->nlocalsplus && (V) < _PyReg_FRESH0(CFG))
 #define _PyReg_IN(CFG, OP)      (&(CFG)->operands[(OP)->in])
 #define _PyReg_OUT(CFG, OP)     (&(CFG)->operands[(OP)->out])
+
+static inline _PyRegOpCold *
+_PyRegCfg_OpCold(const _PyRegCfg *cfg, const _PyRegOp *op)
+{
+    return &cfg->op_cold[op - cfg->ops];
+}
 
 /* The number of leading outputs of a register-style op that pass an input
  * through, those below the output that dst names.  A call reads its inputs
@@ -466,8 +480,9 @@ int _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result);
 static inline int
 _PyRegOp_RecipeDst(const _PyRegCfg *cfg, const _PyRegOp *op, int k)
 {
+    int recipe = _PyRegCfg_OpCold(cfg, op)->recipe;
     for (int q = 0; q < op->nrecipe; q++) {
-        if (cfg->operands[op->recipe + q] == k) {
+        if (cfg->operands[recipe + q] == k) {
             return 1;
         }
     }

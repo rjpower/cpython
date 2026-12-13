@@ -246,7 +246,8 @@ mark_blocks(_PyRegCfg *cfg)
                         break;
                     }
                     PyErr_Format(PyExc_SystemError,
-                                 "stack underflow at line %d", op->loc.lineno);
+                                 "stack underflow at line %d",
+                                 _PyRegCfg_OpCold(cfg, op)->loc.lineno);
                     goto error;
                 }
                 if (op->except >= 0) {
@@ -347,13 +348,14 @@ resolve_next_locations(_PyRegCfg *cfg)
 {
     for (int i = cfg->nops - 1; i >= 0; i--) {
         _PyRegOp *op = &cfg->ops[i];
-        if (op->loc.lineno == NEXT_LOCATION.lineno) {
+        _PyRegOpCold *cold = &cfg->op_cold[i];
+        if (cold->loc.lineno == NEXT_LOCATION.lineno) {
             if (IS_TERMINATOR_OPCODE(op->opcode)) {
-                op->loc = NO_LOCATION;
+                cold->loc = NO_LOCATION;
             }
             else {
                 assert(i < cfg->nops - 1);
-                op->loc = op[1].loc;
+                cold->loc = cfg->op_cold[i + 1].loc;
             }
         }
     }
@@ -722,17 +724,18 @@ bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src)
     }
     _PyRegOp *op;
     RETURN_IF_ERROR(new_op(t, src, nmv + nrec, nmv, &op));
+    _PyRegOpCold *cold = _PyRegTr_OpCold(t, op);
     if (nrec) {
-        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe));
+        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &cold->recipe));
     }
     op->opcode = SWAP;
     op->oparg = 0;
     op->flags = _PyReg_MOVES;
     op->target = -1;
     op->dst = -1;
-    op->reader = -1;
-    op->completion = 0;
-    op->kwnames = 0;
+    cold->reader = -1;
+    cold->completion = 0;
+    cold->kwnames = 0;
     // Its sources are implicit: no word reads them
     op->nread = op->npop = 0;
     op->nimplicit = (int16_t)nmv;
@@ -745,7 +748,7 @@ bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src)
     _PyRegTr_NoteOp(t, op);
     for (int q = 0; q < nrec; q++) {
         in[nmv + q] = t->rec[2 * q];
-        cfg->operands[op->recipe + q] = t->rec[2 * q + 1];
+        cfg->operands[cold->recipe + q] = t->rec[2 * q + 1];
     }
     op->nimplicit = (int16_t)(nmv + nrec);
     op->nrecipe = (int16_t)nrec;
@@ -770,10 +773,13 @@ new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
         RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, nuses, &in));
         RETURN_IF_ERROR(_PyRegCfg_AddOperands(cfg, ndefs, &out));
     }
-    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->ops, &t->aops, t->nops + 1,
-                         sizeof(_PyRegOp)));
-    _PyRegOp *op = &t->ops[t->nops++];
+    RETURN_IF_ERROR(_PyRegCfg_GrowOps(&t->ops, &t->op_cold, &t->aops,
+                                      t->nops + 1));
+    int idx = t->nops++;
+    _PyRegOp *op = &t->ops[idx];
+    _PyRegOpCold *cold = &t->op_cold[idx];
     *op = *src;
+    *cold = *_PyRegTr_SrcCold(t, src);
     op->in = in;
     op->out = out;
     op->nread = (int16_t)nuses;
@@ -781,7 +787,7 @@ new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
     op->nimplicit = 0;
     op->nout = (int16_t)ndefs;
     op->nrecipe = 0;
-    op->recipe = 0;
+    cold->recipe = 0;
     op->depth = t->sp;
     *result = op;
     return SUCCESS;
@@ -893,8 +899,9 @@ _PyRegTr_EmitTaking(_PyRegTr *t, const _PyRegOp *src, int opcode,
     int nrec = t->nrec;
     _PyRegOp *op;
     RETURN_IF_ERROR(new_op(t, src, nuses + nrec, ndefs, &op));
+    _PyRegOpCold *cold = _PyRegTr_OpCold(t, op);
     if (nrec) {
-        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe));
+        RETURN_IF_ERROR(_PyRegCfg_AddOperandsFast(cfg, nrec, &cold->recipe));
     }
     op->opcode = opcode;
     op->nread = (int16_t)nuses;
@@ -909,7 +916,7 @@ _PyRegTr_EmitTaking(_PyRegTr *t, const _PyRegOp *src, int opcode,
     _PyRegTr_NoteOp(t, op);
     for (int q = 0; q < nrec; q++) {
         in[nuses + q] = t->rec[2 * q];
-        cfg->operands[op->recipe + q] = t->rec[2 * q + 1];
+        cfg->operands[cold->recipe + q] = t->rec[2 * q + 1];
     }
     op->nimplicit = (int16_t)nrec;
     op->nrecipe = (int16_t)nrec;
@@ -1071,8 +1078,9 @@ _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
     }
     _PyRegOp *op;
     int err = new_op(t, src, nuses + nleft + nrec, 0, &op);
+    _PyRegOpCold *cold = (err == SUCCESS) ? _PyRegTr_OpCold(t, op) : NULL;
     if (err == SUCCESS && nrec) {
-        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe);
+        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &cold->recipe);
     }
     if (err == SUCCESS) {
         op->opcode = cfg_op;
@@ -1087,7 +1095,7 @@ _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
         _PyRegTr_NoteOp(t, op);
         for (int q = 0; q < nrec; q++) {
             in[nuses + nleft + q] = t->rec[2 * q];
-            cfg->operands[op->recipe + q] = t->rec[2 * q + 1];
+            cfg->operands[cold->recipe + q] = t->rec[2 * q + 1];
         }
         op->nimplicit = (int16_t)(nleft + nrec);
         op->nrecipe = (int16_t)nrec;
@@ -1135,7 +1143,7 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
     int nread = window ? popped : Py_MAX(popped, fmt->ninputs);
     if (nread > depth) {
         PyErr_Format(PyExc_SystemError, "stack underflow at line %d",
-                     instr->loc.lineno);
+                     _PyRegTr_SrcCold(t, instr)->loc.lineno);
         return ERROR;
     }
     // Register style: the outputs below dst pass their inputs through
@@ -1177,8 +1185,9 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
     if (err == SUCCESS) {
         err = new_op(t, instr, nread + nrec, pushed, &op);
     }
+    _PyRegOpCold *cold = (err == SUCCESS) ? _PyRegTr_OpCold(t, op) : NULL;
     if (err == SUCCESS && nrec) {
-        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &op->recipe);
+        err = _PyRegCfg_AddOperandsFast(cfg, nrec, &cold->recipe);
     }
     if (err == SUCCESS) {
         int *in = _PyReg_IN(cfg, op);
@@ -1196,7 +1205,7 @@ _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr)
         // The recipe's identities live until the op, which takes none
         for (int q = 0; q < nrec; q++) {
             in[nread + q] = t->rec[2 * q];
-            cfg->operands[op->recipe + q] = t->rec[2 * q + 1];
+            cfg->operands[cold->recipe + q] = t->rec[2 * q + 1];
         }
         op->nimplicit = (int16_t)nrec;
         op->nrecipe = (int16_t)nrec;
@@ -1252,7 +1261,7 @@ translate_instr(_PyRegTr *t, const _PyRegOp *instr)
  * COMPARE_OP whose result is not converted (bit 16) has a TO_BOOL between
  * and is not adjacent. */
 static int
-feeds_branch(const _PyRegOp *cmp, const _PyRegOp *next)
+feeds_branch(const _PyRegCfg *cfg, const _PyRegOp *cmp, const _PyRegOp *next)
 {
     switch (cmp->opcode) {
         case COMPARE_OP:
@@ -1267,7 +1276,7 @@ feeds_branch(const _PyRegOp *cmp, const _PyRegOp *next)
             return 0;
     }
     return (next->opcode == POP_JUMP_IF_FALSE || next->opcode == POP_JUMP_IF_TRUE)
-           && next->loc.lineno == cmp->loc.lineno
+           && _PyRegCfg_OpCold(cfg, next)->loc.lineno == _PyRegCfg_OpCold(cfg, cmp)->loc.lineno
            && next->except == cmp->except && _PyRegCfg_OpJumps(next);
 }
 
@@ -1323,7 +1332,7 @@ static int
 translate_test_branch(_PyRegTr *t, const _PyRegOp *cmp, const _PyRegOp *jump)
 {
     if (t->sp < 2) {
-        return _PyRegTr_StackUnderflow(cmp);
+        return _PyRegTr_StackUnderflow(t, cmp);
     }
     _PyRegCfg *cfg = t->cfg;
     t->src_sp = t->sp;
@@ -1404,9 +1413,10 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
     }
     // Pre-size translated ops and operand pool to avoid repeated reallocs
     int init_ops = Py_MAX(cfg->nops + (cfg->nops >> 3) + 4, 16);
-    if (_PyRegCfg_Grow((void **)&t.ops, &t.aops, init_ops,
-                       sizeof(_PyRegOp)) < 0)
+    if (_PyRegCfg_GrowOps(&t.ops, &t.op_cold, &t.aops, init_ops) < 0)
     {
+        PyMem_Free(t.ops);
+        PyMem_Free(t.op_cold);
         if (range != range_buf) {
             PyMem_Free(range);
         }
@@ -1418,6 +1428,7 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
                        sizeof(int)) < 0)
     {
         PyMem_Free(t.ops);
+        PyMem_Free(t.op_cold);
         if (range != range_buf) {
             PyMem_Free(range);
         }
@@ -1467,7 +1478,7 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
             int op = src->opcode;
             if (i + 1 < end &&
                 (op == COMPARE_OP || op == IS_OP || op == CONTAINS_OP) &&
-                feeds_branch(src, src + 1))
+                feeds_branch(cfg, src, src + 1))
             {
                 int stood;
                 err = hoist_edge(&t, src, src + 1, &stood);
@@ -1488,7 +1499,7 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
             // The moves of the edge into the next region go at the end of
             // the block, under the handler of its last op
             _PyRegOp edge = {.except = -1, .dst = -1, .target = -1,
-                             .reader = -1, .depth = -1, .fb = -1};
+                             .depth = -1, .fb = -1};
             mark_maybe(&t, t.sp);
             err = bind_edge(&t, t.sp, end > start ? &cfg->ops[end - 1] : &edge);
         }
@@ -1527,10 +1538,13 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
     PyMem_Free(t.copies);
     if (err != SUCCESS) {
         PyMem_Free(t.ops);
+        PyMem_Free(t.op_cold);
         return ERROR;
     }
     PyMem_Free(cfg->ops);
+    PyMem_Free(cfg->op_cold);
     cfg->ops = t.ops;
+    cfg->op_cold = t.op_cold;
     cfg->nops = t.nops;
     cfg->aops = t.aops;
     // The passes rename registers to parameters that exist, so no register

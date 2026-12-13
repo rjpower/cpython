@@ -418,7 +418,7 @@ emit_call_poly_exact_inline(MJMethod *m, uint32_t w, int32_t entry_bid,
         _PyMethodJit_BeInit(&wbe, m, way_hit[i], w, MJ_FRAME_LIVE, NULL);
         _PyJitRef wtstate = _PyMethodJit_BeThread(&wbe);
         _PyJitRef child = be_emit_frame_allocate(
-            &wbe, wtstate, ways[i].nslots, want_operands);
+            &wbe, wtstate, ways[i].nslots, want_operands, ways[i].exec);
         _PyJitRef code_ref = _PyMethodJit_BeConst(
             &wbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)ways[i].exec->code);
         _PyJitRef words_ref = _PyMethodJit_BeConst(
@@ -1131,7 +1131,7 @@ emit_push_init_body(const MJInlineSite *site, uint16_t *next_slot,
     _PyJitRef tstate = _PyMethodJit_BeThread(&ibe);
     _PyJitRef frame = _PyMethodJit_BeFrame(&ibe);
     _PyJitRef child = be_emit_frame_allocate(
-        &ibe, tstate, leaf->nslots, 1 + leaf->nargs);
+        &ibe, tstate, leaf->nslots, 1 + leaf->nargs, leaf->init_exec);
     _PyJitRef init_w = _PyMethodJit_BeEmitUnary(
         &ibe, _PyJIT_OP_val_FromObject, _PyJIT_REP_WORD, init_ptr2);
     _PyJitRef init_dup = _PyMethodJit_BeDup(&ibe, init_w);

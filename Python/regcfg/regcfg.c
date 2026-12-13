@@ -60,6 +60,7 @@ _PyRegCfg_Free(_PyRegCfg *cfg)
         return;
     }
     PyMem_Free(cfg->ops);
+    PyMem_Free(cfg->op_cold);
     PyMem_Free(cfg->operands);
     PyMem_Free(cfg->blocks);
     PyMem_Free(cfg->slot);
@@ -97,7 +98,10 @@ _PyRegCfg_PrepareKwargs(_PyRegCfg *cfg, int slot)
         }
     }
     _PyRegOp *ops = PyMem_Calloc((size_t)cfg->nops + reads, sizeof(*ops));
-    if (ops == NULL) {
+    _PyRegOpCold *op_cold = PyMem_Calloc((size_t)cfg->nops + reads, sizeof(*op_cold));
+    if (ops == NULL || op_cold == NULL) {
+        PyMem_Free(ops);
+        PyMem_Free(op_cold);
         PyErr_NoMemory();
         return ERROR;
     }
@@ -108,23 +112,32 @@ _PyRegCfg_PrepareKwargs(_PyRegCfg *cfg, int slot)
         block->start = next;
         for (int i = start; i < end; i++) {
             _PyRegOp *op = &cfg->ops[i];
+            const _PyRegOpCold *cold = &cfg->op_cold[i];
             if (kwargs_read(op, slot)) {
-                ops[next++] = (_PyRegOp) {
+                ops[next] = (_PyRegOp) {
                     .opcode = MATERIALIZE_KWARGS,
                     .oparg = slot,
                     .target = -1,
                     .except = op->except,
                     .dst = -1,
-                    .loc = op->loc,
-                    .srcoff = op->srcoff,
                 };
+                op_cold[next] = (_PyRegOpCold) {
+                    .loc = cold->loc,
+                    .srcoff = cold->srcoff,
+                    .reader = -1,
+                };
+                next++;
             }
-            ops[next++] = *op;
+            ops[next] = *op;
+            op_cold[next] = *cold;
+            next++;
         }
         block->end = next;
     }
     PyMem_Free(cfg->ops);
+    PyMem_Free(cfg->op_cold);
     cfg->ops = ops;
+    cfg->op_cold = op_cold;
     cfg->nops = cfg->aops = next;
     cfg->virtual_kwargs = 1;
     return SUCCESS;
@@ -147,6 +160,33 @@ _PyRegCfg_GrowSlow(void **array, int *alloc, int needed, size_t item)
         return ERROR;
     }
     *array = p;
+    *alloc = n;
+    return SUCCESS;
+}
+
+int
+_PyRegCfg_GrowOpsSlow(_PyRegOp **ops, _PyRegOpCold **cold, int *alloc, int needed)
+{
+    int n = Py_MAX(32, *alloc);
+    while (n < needed) {
+        if (n > INT_MAX / 2) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        n *= 2;
+    }
+    _PyRegOp *new_ops = PyMem_Realloc(*ops, (size_t)n * sizeof(_PyRegOp));
+    if (new_ops == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    *ops = new_ops;
+    _PyRegOpCold *new_cold = PyMem_Realloc(*cold, (size_t)n * sizeof(_PyRegOpCold));
+    if (new_cold == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    *cold = new_cold;
     *alloc = n;
     return SUCCESS;
 }
@@ -180,8 +220,8 @@ _PyRegCfg_AddInstr(_PyRegCfg *cfg, int opcode, int oparg,
                    _Py_SourceLocation loc, int srcoff, int target, int except)
 {
     assert(cfg->nblocks > 0);
-    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&cfg->ops, &cfg->aops, cfg->nops + 1,
-                         sizeof(_PyRegOp)));
+    RETURN_IF_ERROR(_PyRegCfg_GrowOps(&cfg->ops, &cfg->op_cold, &cfg->aops,
+                                      cfg->nops + 1));
     int self = cfg->nblocks - 1;
     // The direction of an unconditional jump follows from the layout
     if (opcode == JUMP) {
@@ -191,7 +231,8 @@ _PyRegCfg_AddInstr(_PyRegCfg *cfg, int opcode, int oparg,
         opcode = target > self ? JUMP_FORWARD : JUMP_BACKWARD_NO_INTERRUPT;
     }
     assert(!IS_PSEUDO_INSTR(opcode));
-    _PyRegOp *op = &cfg->ops[cfg->nops++];
+    int op_idx = cfg->nops++;
+    _PyRegOp *op = &cfg->ops[op_idx];
     *op = (_PyRegOp){
         .opcode = opcode,
         .oparg = oparg,
@@ -201,10 +242,12 @@ _PyRegCfg_AddInstr(_PyRegCfg *cfg, int opcode, int oparg,
                    & (_PyIR_JUMPS | _PyIR_FORWARD)) ? target : -1,
         .except = except,
         .depth = -1,
-        .reader = -1,
+        .fb = -1,
+    };
+    cfg->op_cold[op_idx] = (_PyRegOpCold){
         .loc = loc,
         .srcoff = srcoff,
-        .fb = -1,
+        .reader = -1,
     };
     cfg->blocks[self].end = cfg->nops;
     return SUCCESS;
@@ -238,10 +281,12 @@ _PyRegCfg_RenameOps(_PyRegCfg *cfg, _PyRegOp *ops, int from_op, int to_op,
                 out[j] = to;
             }
         }
-        int *stage = &cfg->operands[op->stage];
-        for (int q = 0; q < op->nstage; q++) {
-            if (stage[2 * q] == from) {
-                stage[2 * q] = to;
+        if (op->nstage > 0) {
+            int *stage = &cfg->operands[_PyRegCfg_OpCold(cfg, op)->stage];
+            for (int q = 0; q < op->nstage; q++) {
+                if (stage[2 * q] == from) {
+                    stage[2 * q] = to;
+                }
             }
         }
     }
@@ -407,11 +452,12 @@ dump(const PyInterpreterState *interp, const _PyRegCfg *cfg, const char *after)
                      blk->falls_through ? "" : " ends");
         for (int i = blk->start; i < blk->end; i++) {
             const _PyRegOp *op = &cfg->ops[i];
+            const _PyRegOpCold *cold = &cfg->op_cold[i];
             const char *name = op->opcode == _PyReg_DEAD ? "(dead)"
                                : op->opcode >= ROP_CFG_BASE ? "(arm)"
                                : _PyOpcode_OpName[op->opcode];
             JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, "  %4d %-24s %3d",
-                         op->loc.lineno, name, op->oparg);
+                         cold->loc.lineno, name, op->oparg);
             const int *out = _PyReg_OUT(cfg, op);
             for (int j = 0; j < op->nout; j++) {
                 dump_reg(interp, cfg, out[j]);
@@ -438,9 +484,9 @@ dump(const PyInterpreterState *interp, const _PyRegCfg *cfg, const char *after)
             }
             for (int q = 0; q < op->nstage; q++) {
                 JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, q ? "," : " staged");
-                dump_reg(interp, cfg, cfg->operands[op->stage + 2 * q]);
+                dump_reg(interp, cfg, cfg->operands[cold->stage + 2 * q]);
                 JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " ->");
-                dump_reg(interp, cfg, cfg->operands[op->stage + 2 * q + 1]);
+                dump_reg(interp, cfg, cfg->operands[cold->stage + 2 * q + 1]);
             }
             if (op->opcode != _PyReg_DEAD && op->nread == 0
                 && (_PyRegCfg_FormatOf(op->opcode)->flags
@@ -452,12 +498,12 @@ dump(const PyInterpreterState *interp, const _PyRegCfg *cfg, const char *after)
                 JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, q ? "," : " recipe");
                 if (op->flags & _PyReg_SLOT_RECIPE) {
                     JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " %d->%d",
-                                 cfg->operands[op->recipe + 2 * q],
-                                 cfg->operands[op->recipe + 2 * q + 1]);
+                                 cfg->operands[cold->recipe + 2 * q],
+                                 cfg->operands[cold->recipe + 2 * q + 1]);
                 }
                 else {
                     JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " C%d",
-                                 cfg->operands[op->recipe + q]);
+                                 cfg->operands[cold->recipe + q]);
                 }
             }
             JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, "\n");

@@ -52,19 +52,179 @@ mj_dom_block_succs(const MJBlock *b, int32_t out[MJ_MAX_CASES])
 }
 
 int
-_PyMethodOpt_InsMayMutateHeap(const _PyJitIns *ins)
+_PyMethodOpt_TypeIsImmutableClass(const void *tp_ptr)
 {
-    if (ins->op == _PyJIT_OP_own_Close && (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
+    if (tp_ptr == NULL) {
         return 0;
     }
-    if (_PyMethodOpt_OpWritesNonFrameMem(ins)) {
-        return 1;
+    const PyTypeObject *tp = (const PyTypeObject *)tp_ptr;
+    return (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
+           !PyType_IsSubtype((PyTypeObject *)tp, &PyModule_Type);
+}
+
+static int mj_field_heap_tables_ready = 0;
+static uint8_t mj_field_heap_class[_PyJIT_FIELD_COUNT];
+static uint64_t mj_writes_mask_python[_PyJIT_FIELD_WORDS];
+static uint64_t mj_writes_mask_shapes[_PyJIT_FIELD_WORDS];
+static uint64_t mj_writes_mask_containers[_PyJIT_FIELD_WORDS];
+
+static int
+mj_str_has_prefix(const char *s, const char *pfx)
+{
+    while (*pfx != '\0') {
+        if (*s++ != *pfx++) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void
+mj_init_field_heap_tables(void)
+{
+    uint64_t py_mask[_PyJIT_FIELD_WORDS] = {0};
+    uint64_t sh_mask[_PyJIT_FIELD_WORDS] = {0};
+    uint64_t ct_mask[_PyJIT_FIELD_WORDS] = {0};
+    for (uint16_t f = 0; f < _PyJIT_FIELD_COUNT; f++) {
+        const char *name = _PyJit_Fields[f].name;
+        uint8_t cls = MJ_HEAP_NONE;
+        if (name != NULL) {
+            if (f == _PyJIT_FIELD_Object_type ||
+                mj_str_has_prefix(name, "Type.") ||
+                mj_str_has_prefix(name, "HeapType."))
+            {
+                cls = MJ_HEAP_PYTHON;
+            }
+            else if (mj_str_has_prefix(name, "InlineValues.") ||
+                     mj_str_has_prefix(name, "ManagedDictPointer."))
+            {
+                cls = MJ_HEAP_SHAPES;
+            }
+            else if (mj_str_has_prefix(name, "List.") ||
+                     mj_str_has_prefix(name, "Dict.") ||
+                     mj_str_has_prefix(name, "DictKeys.") ||
+                     mj_str_has_prefix(name, "UnicodeEntry.") ||
+                     mj_str_has_prefix(name, "Tuple."))
+            {
+                cls = MJ_HEAP_CONTAINERS;
+            }
+        }
+        mj_field_heap_class[f] = cls;
+        uint64_t bit = UINT64_C(1) << (f % 64);
+        if (cls == MJ_HEAP_PYTHON) {
+            py_mask[f / 64] |= bit;
+        }
+        else if (cls == MJ_HEAP_SHAPES) {
+            sh_mask[f / 64] |= bit;
+        }
+        else if (cls == MJ_HEAP_CONTAINERS) {
+            ct_mask[f / 64] |= bit;
+        }
+    }
+    for (int i = 0; i < _PyJIT_FIELD_WORDS; i++) {
+        mj_writes_mask_python[i] = py_mask[i];
+        mj_writes_mask_shapes[i] = sh_mask[i];
+        mj_writes_mask_containers[i] = ct_mask[i];
+    }
+    _Py_atomic_store_int_release(&mj_field_heap_tables_ready, 1);
+}
+
+static inline void
+mj_ensure_field_heap_tables(void)
+{
+    if (!_Py_atomic_load_int_acquire(&mj_field_heap_tables_ready)) {
+        mj_init_field_heap_tables();
+    }
+}
+
+static inline uint8_t
+mj_field_heap_effects(uint16_t field, int is_init)
+{
+    if (field >= _PyJIT_FIELD_COUNT) {
+        return MJ_HEAP_ALL;
+    }
+    if (is_init && field == _PyJIT_FIELD_Object_type) {
+        return MJ_HEAP_NONE;
+    }
+    mj_ensure_field_heap_tables();
+    return mj_field_heap_class[field];
+}
+
+static uint8_t
+mj_op_writes_heap_effects(uint16_t op)
+{
+    mj_ensure_field_heap_tables();
+    const uint64_t *w = _PyJit_Ops[op].writes;
+    uint8_t eff = MJ_HEAP_NONE;
+    for (int i = 0; i < _PyJIT_FIELD_WORDS; i++) {
+        uint64_t v = w[i];
+        if (v & mj_writes_mask_python[i]) {
+            eff |= MJ_HEAP_PYTHON;
+        }
+        if (v & mj_writes_mask_shapes[i]) {
+            eff |= MJ_HEAP_SHAPES;
+        }
+        if (v & mj_writes_mask_containers[i]) {
+            eff |= MJ_HEAP_CONTAINERS;
+        }
+    }
+    return eff;
+}
+
+uint8_t
+_PyMethodOpt_InsHeapEffects(const _PyJitIns *ins)
+{
+    if (ins->op == _PyJIT_OP_own_Close) {
+        return (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0 ? MJ_HEAP_NONE : MJ_HEAP_ALL;
+    }
+    if (_PyJitOp_IsTplSlot(ins->op)) {
+        return MJ_HEAP_NONE;
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    return (info->effects & (_PyJIT_EFFECT_runs_python |
-                             _PyJIT_EFFECT_polls |
-                             _PyJIT_EFFECT_switches_frame)) != 0 ||
-           info->reentry >= _PyJIT_REENTRY_DRAINS;
+    if ((info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame |
+                          _PyJIT_EFFECT_releases)) != 0 ||
+        info->reentry >= _PyJIT_REENTRY_DRAINS) {
+        return MJ_HEAP_ALL;
+    }
+    if (_PyJitOp_IsFieldOp(ins->op)) {
+        if (!_PyJitOp_IsStore(ins->op)) {
+            return MJ_HEAP_NONE;
+        }
+        return mj_field_heap_effects(
+            ins->field, ins->op == _PyJIT_OP_obj_InitField);
+    }
+    if (_PyJitOp_IsRawMem(ins->op)) {
+        return _PyJitOp_IsStore(ins->op) ? MJ_HEAP_CONTAINERS : MJ_HEAP_NONE;
+    }
+    if ((info->effects & _PyJIT_EFFECT_writes) == 0) {
+        return MJ_HEAP_NONE;
+    }
+    return mj_op_writes_heap_effects(ins->op);
+}
+
+uint8_t
+_PyMethodOpt_CallHeapEffects(uint16_t op)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if ((info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame |
+                          _PyJIT_EFFECT_releases)) != 0 ||
+        info->reentry >= _PyJIT_REENTRY_DRAINS) {
+        return MJ_HEAP_ALL;
+    }
+    if ((info->effects & _PyJIT_EFFECT_writes) == 0) {
+        return MJ_HEAP_NONE;
+    }
+    return mj_op_writes_heap_effects(op);
+}
+
+int
+_PyMethodOpt_InsMayMutateHeap(const _PyJitIns *ins)
+{
+    return _PyMethodOpt_InsHeapEffects(ins) != MJ_HEAP_NONE;
 }
 
 int
@@ -485,16 +645,16 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
             }
             continue;
         }
-        if (ws != ~0ULL && _PyMethodJit_OpCanWriteFrameSlots(ins)) {
+        if (ws != ~0ULL && _PyMethodOpt_InsCanWriteFrameSlots(ir, ins)) {
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             ws |= (info->binds_args || info->dead_frame ||
                    _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots))
                 ? ~0ULL : local_mask;
         }
-        if (mh == 0 && _PyMethodOpt_InsMayMutateHeap(ins)) {
-            mh = 1;
+        if (mh != MJ_HEAP_ALL) {
+            mh |= _PyMethodOpt_InsHeapEffects(ins);
         }
-        if (ws == ~0ULL && mh != 0) {
+        if (ws == ~0ULL && mh == MJ_HEAP_ALL) {
             break;
         }
     }
@@ -507,14 +667,15 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                                         _PyJIT_FIELD_Frame_slots))
                 ? ~0ULL : local_mask;
         }
-        if (mh == 0 &&
-            (b->u.cases.drain_after || _PyMethodOpt_CallMayMutateHeap(b->u.cases.call_op))) {
-            mh = 1;
+        if (mh != MJ_HEAP_ALL) {
+            mh |= b->u.cases.drain_after
+                ? MJ_HEAP_ALL
+                : _PyMethodOpt_CallHeapEffects(b->u.cases.call_op);
         }
     }
     else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
         ws = ~0ULL;
-        mh = 1;
+        mh = MJ_HEAP_ALL;
     }
     dt->blk_writes_slot[bi] = ws;
     dt->blk_may_mutate_heap[bi] = mh;
@@ -826,6 +987,17 @@ mj_dom_build_all_preds(MJMethod *m, const MJDomTree *dt,
     return 0;
 }
 
+static inline int
+mj_dom_block_guards_target(const MJBlock *b, int32_t target)
+{
+    for (uint16_t g = 0; g < b->nguards; g++) {
+        if (b->guard_targets[g] == target) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void
 mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                                const uint8_t *is_cold,
@@ -853,57 +1025,57 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
     }
     uint64_t kill_slots = 0;
     uint8_t kill_heap = 0;
-    while (cqh < cqt) {
-        uint32_t c = cold_q[cqh++];
-        if (is_ext[c]) {
-            goto cleanup;
-        }
-        mj_dom_ensure_block_summary(m, dt, c, local_mask, sum_done);
-        kill_slots |= dt->blk_writes_slot[c];
-        kill_heap |= dt->blk_may_mutate_heap[c];
-        for (uint32_t pi = ap_off[c]; pi < ap_off[c + 1]; pi++) {
-            uint32_t p = ap_edges[pi];
-            if (is_cold[p] && !cold_vis[p]) {
-                cold_vis[p] = 1;
-                cold_q[cqt++] = p;
-            }
-        }
-    }
-
     int d_guard_enters = 0;
     const MJBlock *db = &m->blocks[d];
-    for (uint32_t ci = 0; ci < cqt; ci++) {
-        uint32_t c = cold_q[ci];
-        for (uint32_t pi = ap_off[c]; pi < ap_off[c + 1]; pi++) {
-            uint32_t hb = ap_edges[pi];
-            if (is_cold[hb]) {
-                continue;
-            }
-            if (dt->rpo_idx[hb] < 0 || !mj_dom_dominates(dt, (uint32_t)d, hb)) {
+    while (cqh < cqt || hqh < hqt) {
+        if (cqh < cqt) {
+            uint32_t c = cold_q[cqh++];
+            if (is_ext[c]) {
                 goto cleanup;
             }
-            if (hb == (uint32_t)d) {
-                for (uint16_t g = 0; g < db->nguards; g++) {
-                    if (db->guard_targets[g] == (int32_t)c) {
+            mj_dom_ensure_block_summary(m, dt, c, local_mask, sum_done);
+            kill_slots |= dt->blk_writes_slot[c];
+            kill_heap |= dt->blk_may_mutate_heap[c];
+            for (uint32_t pi = ap_off[c]; pi < ap_off[c + 1]; pi++) {
+                uint32_t p = ap_edges[pi];
+                if (is_cold[p]) {
+                    if (!cold_vis[p]) {
+                        cold_vis[p] = 1;
+                        cold_q[cqt++] = p;
+                    }
+                    continue;
+                }
+                if (dt->rpo_idx[p] < 0 || !mj_dom_dominates(dt, (uint32_t)d, p)) {
+                    goto cleanup;
+                }
+                if (p == (uint32_t)d) {
+                    if (mj_dom_block_guards_target(db, (int32_t)c)) {
                         d_guard_enters = 1;
-                        break;
                     }
                 }
+                else if (!hot_vis[p]) {
+                    hot_vis[p] = 1;
+                    hot_q[hqt++] = p;
+                }
             }
-            else if (!hot_vis[hb]) {
-                hot_vis[hb] = 1;
-                hot_q[hqt++] = hb;
-            }
+            continue;
         }
-    }
-    while (hqh < hqt) {
         uint32_t h = hot_q[hqh++];
-        if (dt->is_cold_rejoin[h] || dt->is_must_ext[h]) {
+        if (dt->is_must_ext[h]) {
             goto cleanup;
         }
         mj_dom_ensure_block_summary(m, dt, h, local_mask, sum_done);
         kill_slots |= dt->blk_writes_slot[h];
         kill_heap |= dt->blk_may_mutate_heap[h];
+        if (dt->is_cold_rejoin[h]) {
+            for (uint32_t pi = ap_off[h]; pi < ap_off[h + 1]; pi++) {
+                uint32_t p = ap_edges[pi];
+                if (is_cold[p] && !cold_vis[p]) {
+                    cold_vis[p] = 1;
+                    cold_q[cqt++] = p;
+                }
+            }
+        }
         for (uint32_t pi = dt->pred_off[h]; pi < dt->pred_off[h + 1]; pi++) {
             uint32_t p = dt->pred_edges[pi];
             if (p == (uint32_t)d) {

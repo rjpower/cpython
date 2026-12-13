@@ -139,9 +139,11 @@ reads_count(const _PyRegCfg *cfg, const _PyRegOp *op, int v)
         n += out[j] == v;
     }
     // A staging move that allocation put before op reads its source
-    const int *stage = &cfg->operands[op->stage];
-    for (int q = 0; q < op->nstage; q++) {
-        n += stage[2 * q] == v;
+    if (op->nstage > 0) {
+        const int *stage = &cfg->operands[_PyRegCfg_OpCold(cfg, op)->stage];
+        for (int q = 0; q < op->nstage; q++) {
+            n += stage[2 * q] == v;
+        }
     }
     return n;
 }
@@ -193,7 +195,7 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
                 for (int p = 0; p < npend; p++) {
                     _PyRegOp *load = pend[p].load;
                     int v = pend[p].reg;
-                    if (load->loc.lineno != op->loc.lineno) {
+                    if (_PyRegCfg_OpCold(cfg, load)->loc.lineno != cfg->op_cold[i].loc.lineno) {
                         continue;
                     }
                     int uses = reads_count(cfg, op, v);
@@ -215,8 +217,9 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
                             op->flags |= load->flags & _PyReg_SOURCE_ORIGIN;
                             load->opcode = _PyReg_DEAD;
                             load->flags |= _PyReg_LOAD_FOLDED;
-                            load->reader = i;
-                            load->reader_k = k;
+                            _PyRegOpCold *lcold = _PyRegCfg_OpCold(cfg, load);
+                            lcold->reader = i;
+                            lcold->reader_k = k;
                         }
                     }
                 }
@@ -295,7 +298,7 @@ store_producer(_PyRegCfg *cfg, int region_start, int s)
         }
         // An op that writes a local releases its old value, which may run
         // other code, as STORE_FAST does
-        if (op->loc.lineno != store->loc.lineno || op->target >= 0
+        if (cfg->op_cold[i].loc.lineno != cfg->op_cold[s].loc.lineno || op->target >= 0
             || op->dst >= 0 || written_local(op) >= 0
             || (_PyRegCfg_FormatOf(op->opcode)->effects
                 & (_PyIR_RAISES | _PyIR_ESCAPES))
@@ -327,7 +330,7 @@ _PyRegPass_StoreElim(_PyRegCfg *cfg)
             _PyRegOp *p = store_producer(cfg, region_start, i);
             if (p == NULL
                 || p->opcode == PUSH_NULL || p->dst >= 0
-                || p->loc.lineno != op->loc.lineno)
+                || _PyRegCfg_OpCold(cfg, p)->loc.lineno != cfg->op_cold[i].loc.lineno)
             {
                 continue;
             }
@@ -402,14 +405,19 @@ live_neighbour(_PyRegCfg *cfg, int start, int end, int i, int step)
  * is on the line under the same handler and either states its span or has
  * op's own, which is all that a propagated location can be. */
 static int
-holds_line(const _PyRegOp *neighbour, const _PyRegOp *op)
+holds_line(const _PyRegCfg *cfg, const _PyRegOp *neighbour, const _PyRegOp *op)
 {
-    return neighbour != NULL && neighbour->loc.lineno == op->loc.lineno &&
+    if (neighbour == NULL) {
+        return 0;
+    }
+    const _Py_SourceLocation *nloc = &_PyRegCfg_OpCold(cfg, neighbour)->loc;
+    const _Py_SourceLocation *oloc = &_PyRegCfg_OpCold(cfg, op)->loc;
+    return nloc->lineno == oloc->lineno &&
            neighbour->except == op->except &&
            ((neighbour->flags & _PyReg_SOURCE_ORIGIN) ||
-            (neighbour->loc.end_lineno == op->loc.end_lineno &&
-             neighbour->loc.col_offset == op->loc.col_offset &&
-             neighbour->loc.end_col_offset == op->loc.end_col_offset));
+            (nloc->end_lineno == oloc->end_lineno &&
+             nloc->col_offset == oloc->col_offset &&
+             nloc->end_col_offset == oloc->end_col_offset));
 }
 
 
@@ -445,7 +453,7 @@ fall_through_pop(_PyRegCfg *cfg, int start, int end, _PyRegOp *jump, int v)
     _PyRegOp *next = live_neighbour(cfg, start, end, j, 1);
     if (next == NULL || next->opcode != ROP_OP_Retire_Close
         || next->nread != 1 || next->nout != 0
-        || next->loc.lineno != jump->loc.lineno
+        || _PyRegCfg_OpCold(cfg, next)->loc.lineno != cfg->op_cold[j].loc.lineno
         || _PyReg_IN(cfg, next)[0] != v)
     {
         return NULL;
@@ -509,7 +517,7 @@ fold_local_truth(_PyRegCfg *cfg, int start, int end, _PyRegOp *load)
     _PyRegOp *jump = live_neighbour(cfg, start, end,
                                     (int)(load - cfg->ops), 1);
     if (jump == NULL || keep_mode(jump) < 0 || jump->nread != 1
-        || jump->loc.lineno != load->loc.lineno
+        || _PyRegCfg_OpCold(cfg, jump)->loc.lineno != _PyRegCfg_OpCold(cfg, load)->loc.lineno
         || _PyReg_IN(cfg, jump)[0] != load->oparg
         || !_PyReg_IS_CANON(cfg, v))
     {
@@ -542,7 +550,7 @@ truth_fold_region(_PyRegCfg *cfg, int start, int end)
         _PyRegOp *prod = live_neighbour(cfg, start, end, i, -1);
         _PyRegOp *jump = live_neighbour(cfg, start, end, i, 1);
         if (prod == NULL || jump == NULL
-            || jump->loc.lineno != copy->loc.lineno
+            || _PyRegCfg_OpCold(cfg, jump)->loc.lineno != cfg->op_cold[i].loc.lineno
             || keep_mode(jump) < 0 || jump->nread != 1
             || _PyReg_IN(cfg, jump)[0] != _PyReg_OUT(cfg, copy)[0]
             || !_PyReg_IS_CANON(cfg, v) || prod->nout != 1
@@ -687,7 +695,7 @@ find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold *folds_buf,
                 for (int p = 0; p < npend; p++) {
                     _PyRegOp *load = pend[p].load;
                     int v = pend[p].reg;
-                    if (load->loc.lineno != op->loc.lineno) {
+                    if (_PyRegCfg_OpCold(cfg, load)->loc.lineno != cfg->op_cold[i].loc.lineno) {
                         continue;
                     }
                     int uses = reads_count(cfg, op, v);
@@ -752,10 +760,12 @@ shift_slots(_PyRegCfg *cfg, int first_free, int k)
         if (op->dst >= first_free) {
             op->dst += k;
         }
-        int *stage = &cfg->operands[op->stage];
-        for (int j = 0; j < 2 * op->nstage; j++) {
-            if (stage[j] >= first_free) {
-                stage[j] += k;
+        if (op->nstage > 0) {
+            int *stage = &cfg->operands[cfg->op_cold[i].stage];
+            for (int j = 0; j < 2 * op->nstage; j++) {
+                if (stage[j] >= first_free) {
+                    stage[j] += k;
+                }
             }
         }
         if (op->opcode == _PyReg_DEAD) {
@@ -845,8 +855,9 @@ _PyRegPass_ConstSlots(_PyRegCfg *cfg, PyObject *consts)
         load->oparg = slot;
         load->opcode = _PyReg_DEAD;
         load->flags |= _PyReg_LOAD_FOLDED;
-        load->reader = folds[f].reader;
-        load->reader_k = folds[f].reader_k;
+        _PyRegOpCold *lcold = &cfg->op_cold[folds[f].load];
+        lcold->reader = folds[f].reader;
+        lcold->reader_k = folds[f].reader_k;
     }
     cfg->const_first = first_free;
     cfg->nconst = nconst;
@@ -911,10 +922,10 @@ kw_names_region(_PyRegCfg *cfg, int start, int end)
             || load->except != call->except)
         {
             PyErr_Format(PyExc_SystemError, "the names of the call at line "
-                         "%d are not a constant", call->loc.lineno);
+                         "%d are not a constant", cfg->op_cold[i].loc.lineno);
             return ERROR;
         }
-        call->kwnames = load->oparg + 1;
+        cfg->op_cold[i].kwnames = load->oparg + 1;
         load->flags |= _PyReg_KWNAMES;
     }
     return SUCCESS;
@@ -947,7 +958,7 @@ elide_null_region(_PyRegCfg *cfg, int start, int end)
         assert(op->dst < 0 && op->nout == 1);
         _PyRegOp *before = live_neighbour(cfg, start, end, i, -1);
         _PyRegOp *after = live_neighbour(cfg, start, end, i, 1);
-        int keeps_line = holds_line(before, op) || holds_line(after, op);
+        int keeps_line = holds_line(cfg, before, op) || holds_line(cfg, after, op);
         op->flags |= _PyReg_ELIDED | (keeps_line ? 0 : _PyReg_ELIDED_NOP);
     }
     return SUCCESS;

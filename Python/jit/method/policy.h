@@ -63,7 +63,7 @@
 /* Dominator analysis & cross-block fact tracking limits. */
 #define MJ_DOM_MAX_SLOTS    64
 #define MJ_DOM_MAX_LOOPS    64
-#define MJ_DOM_MAX_TRACKED   8
+#define MJ_DOM_MAX_TRACKED  16
 
 /* Loop-invariant code motion chain/use caps (passes/licm.c). */
 #define MJ_LICM_MAX_CHAINS 4

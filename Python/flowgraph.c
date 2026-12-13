@@ -4987,7 +4987,8 @@ cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
     }
     if (total_ops > 0) {
         cfg->ops = PyMem_Calloc((size_t)total_ops, sizeof(_PyRegOp));
-        if (cfg->ops == NULL) {
+        cfg->op_cold = PyMem_Calloc((size_t)total_ops, sizeof(_PyRegOpCold));
+        if (cfg->ops == NULL || cfg->op_cold == NULL) {
             PyErr_NoMemory();
             goto error;
         }
@@ -5037,8 +5038,10 @@ cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
             int except = instr->i_except != NULL
                 ? instr->i_except->b_predecessors : -1;
             assert(cfg->nops < cfg->aops);
-            _PyRegOp *op = &cfg->ops[cfg->nops++];
-            // cfg->ops is zero-initialized by PyMem_Calloc above
+            int op_idx = cfg->nops++;
+            _PyRegOp *op = &cfg->ops[op_idx];
+            _PyRegOpCold *cold = &cfg->op_cold[op_idx];
+            // cfg->ops and cfg->op_cold are zero-initialized by PyMem_Calloc above
             op->opcode = opcode;
             op->oparg = instr->i_oparg;
             op->dst = -1;
@@ -5050,10 +5053,10 @@ cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
             if (instr->i_source) {
                 op->flags = _PyReg_SOURCE_ORIGIN;
             }
-            op->reader = -1;
-            op->loc = instr->i_loc;
-            op->srcoff = instr->i_srcoff;
             op->fb = -1;
+            cold->reader = -1;
+            cold->loc = instr->i_loc;
+            cold->srcoff = instr->i_srcoff;
         }
         rb->end = cfg->nops;
     }

@@ -83,13 +83,14 @@ stable_local(const _PyRegTr *t, int v, const _PyRegOp *src)
         return -1;
     }
     int x = read->oparg;
-    if (src->loc.lineno != read->loc.lineno) {
+    int read_lineno = t->op_cold[p].loc.lineno;
+    if (_PyRegTr_SrcCold(t, src)->loc.lineno != read_lineno) {
         return -1;
     }
     for (int i = p + 1; i < t->nops; i++) {
         const _PyRegOp *op = &t->ops[i];
         if (op->opcode != _PyReg_DEAD &&
-            (op->loc.lineno != read->loc.lineno || may_change_local(t->cfg, op, x)))
+            (t->op_cold[i].loc.lineno != read_lineno || may_change_local(t->cfg, op, x)))
         {
             return -1;
         }
@@ -126,7 +127,7 @@ rule_copy(_PyRegTr *t, const _PyRegOp *src)
 {
     int n = src->oparg;
     if (n < 1 || n > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int v = t->stack[t->sp - n];
     int x = stable_local(t, v, src);
@@ -171,7 +172,7 @@ rule_swap(_PyRegTr *t, const _PyRegOp *src)
     int n = src->oparg;
     if (n < 2 || n > t->sp) {
         PyErr_Format(PyExc_SystemError, "stack underflow at line %d",
-                     src->loc.lineno);
+                     _PyRegTr_SrcCold(t, src)->loc.lineno);
         return ERROR;
     }
     int top = t->stack[t->sp - 1];
@@ -277,9 +278,10 @@ sole_producer(_PyRegTr *t, int v)
 static _PyRegOp *
 joinable_retire(_PyRegTr *t, const _PyRegOp *src)
 {
+    int src_lineno = _PyRegTr_SrcCold(t, src)->loc.lineno;
     for (int i = t->nops - 1; i >= t->block_op; i--) {
         _PyRegOp *op = &t->ops[i];
-        if (op->loc.lineno != src->loc.lineno || op->except != src->except) {
+        if (t->op_cold[i].loc.lineno != src_lineno || op->except != src->except) {
             return NULL;
         }
         if (op->opcode == ROP_OP_Retire_Close) {
@@ -358,17 +360,23 @@ static int
 rule_pop_top(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int v = t->stack[t->sp - 1];
     _PyRegOp *prod = sole_producer(t, v);
-    _PyRegOp *retire = NULL, *dead = NULL;
+    _PyRegOp *retire = NULL;
     int emitted = NOP;  // a CFG op number: NOP or the tagged Retire.Close
-    if (prod != NULL && prod->loc.lineno == src->loc.lineno &&
+    int src_lineno = _PyRegTr_SrcCold(t, src)->loc.lineno;
+    _Py_SourceLocation dead_loc = NO_LOCATION;
+    uint32_t dead_src_flag = 0;
+    int has_dead = 0;
+    if (prod != NULL && _PyRegTr_OpCold(t, prod)->loc.lineno == src_lineno &&
         prod->except == src->except && only_makes_value(t->cfg, prod))
     {
         prod->opcode = _PyReg_DEAD;
-        dead = prod;
+        dead_loc = _PyRegTr_OpCold(t, prod)->loc;
+        dead_src_flag = prod->flags & _PyReg_SOURCE_ORIGIN;
+        has_dead = 1;
     }
     else if (prod != NULL &&
              (_PyRegCfg_FormatOf(prod->opcode)->flags
@@ -388,10 +396,10 @@ rule_pop_top(_PyRegTr *t, const _PyRegOp *src)
     _PyRegOp *op;
     RETURN_IF_ERROR(_PyRegTr_Emit(t, src, emitted, &v,
                                   emitted == NOP ? 0 : 1, NULL, 0, &op));
-    if (dead != NULL) {
+    if (has_dead) {
         // The source-only op stands for both, with the producer's span
-        op->loc = dead->loc;
-        op->flags |= dead->flags & _PyReg_SOURCE_ORIGIN;
+        _PyRegTr_OpCold(t, op)->loc = dead_loc;
+        op->flags |= dead_src_flag;
     }
     return _PyRegTr_Pop(t, 1, NULL);
 }
@@ -409,7 +417,7 @@ rule_load_attr(_PyRegTr *t, const _PyRegOp *src)
     int name = src->oparg >> 1;
     _PyRegOp *op;
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int obj = t->stack[t->sp - 1];
     if (!(src->oparg & 1)) {
@@ -473,7 +481,7 @@ rule_binary_op(_PyRegTr *t, const _PyRegOp *src)
         : src->oparg == NB_SUBSCR ? ROP_OP_GetItem_Generic
         : ROP_OP_Binary_Generic;
     if (t->sp < 2) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
@@ -491,7 +499,7 @@ static int
 emit_unary(_PyRegTr *t, const _PyRegOp *src, int op_kind)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
@@ -519,7 +527,7 @@ item_op(_PyRegTr *t, const _PyRegOp *src, int cfg_op, const int *depth,
         int nuses, int has_dst)
 {
     if (t->sp < nuses) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int uses[4];
     for (int i = 0; i < nuses; i++) {
@@ -573,7 +581,7 @@ rule_build_slice(_PyRegTr *t, const _PyRegOp *src)
 {
     int n = src->oparg;
     if (t->sp < n) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
@@ -591,7 +599,7 @@ static int
 rule_truth(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
@@ -613,7 +621,7 @@ static int
 rule_test(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 2) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int cfg_op, imm;
     switch (src->opcode) {
@@ -768,7 +776,7 @@ static int
 rule_with_except_start(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 5) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int uses[3] = {t->stack[t->sp - 5], t->stack[t->sp - 4], t->stack[t->sp - 1]};
     int dst;
@@ -837,7 +845,7 @@ static int
 write_local(_PyRegTr *t, const _PyRegOp *src, int local)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int value = t->stack[t->sp - 1];
     _PyRegOp *op;
@@ -952,7 +960,7 @@ static int
 rule_load_from_dict_or_deref(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -969,7 +977,7 @@ static int
 rule_store_deref(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     _PyRegOp *op;
     RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_CellStore_Set,
@@ -1037,7 +1045,7 @@ rule_call(_PyRegTr *t, const _PyRegOp *src)
 {
     int nuses = 2 + src->oparg;
     if (nuses > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     // The call that follows a special-method lookup (`with` and `async
@@ -1087,7 +1095,7 @@ rule_call_kw(_PyRegTr *t, const _PyRegOp *src)
 {
     int nuses = 3 + src->oparg;
     if (nuses > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
@@ -1104,7 +1112,7 @@ static int
 rule_call_function_ex(_PyRegTr *t, const _PyRegOp *src)
 {
     if (4 > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
@@ -1121,7 +1129,7 @@ static int
 rule_make_function(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1146,7 +1154,7 @@ rule_set_function_attribute(_PyRegTr *t, const _PyRegOp *src)
     _PyRegCfg *cfg = t->cfg;
     int flag = src->oparg;
     if (t->sp < 2) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     if (flag <= 0 || flag > MAKE_FUNCTION_ANNOTATE || (flag & (flag - 1))) {
         PyErr_SetString(PyExc_SystemError, "bad SET_FUNCTION_ATTRIBUTE flag");
@@ -1169,7 +1177,7 @@ rule_set_function_attribute(_PyRegTr *t, const _PyRegOp *src)
     {
         PyErr_Format(PyExc_SystemError,
                      "SET_FUNCTION_ATTRIBUTE at line %d does not follow its MAKE_FUNCTION",
-                     src->loc.lineno);
+                     _PyRegTr_SrcCold(t, src)->loc.lineno);
         return ERROR;
     }
     int n = make->nread + make->nimplicit;
@@ -1230,7 +1238,7 @@ rule_call_intrinsic(_PyRegTr *t, const _PyRegOp *src)
             n < INTRINSIC_GETATTR ? ROP_SELECT_BINARY : ROP_SELECT_ATTR);
     }
     if (t->sp < nuses) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
@@ -1249,7 +1257,7 @@ static int
 rule_get_awaitable(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1266,7 +1274,7 @@ static int
 rule_get_aiter(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1283,7 +1291,7 @@ static int
 rule_get_anext(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1301,7 +1309,7 @@ rule_yield_value(_PyRegTr *t, const _PyRegOp *src)
 {
     int delegated = src->oparg == 1;
     if (t->sp < (delegated ? 3 : 1)) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &dst));
@@ -1324,7 +1332,7 @@ static int
 rule_return_value(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int cfg_op = _PyRop_SelectReturn(
         t->cfg->generator ? ROP_SELECT_GENERATOR_FRAME
@@ -1374,7 +1382,7 @@ static int
 rule_load_from_dict_or_globals(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1393,7 +1401,7 @@ static int
 store_namespace(_PyRegTr *t, const _PyRegOp *src, int cfg_op)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     _PyRegOp *op;
     RETURN_IF_ERROR(_PyRegTr_Emit(t, src, cfg_op, &t->stack[t->sp - 1], 1,
@@ -1430,7 +1438,7 @@ static int
 rule_store_attr(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 2) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int uses[2] = {t->stack[t->sp - 1], t->stack[t->sp - 2]};
     _PyRegOp *op;
@@ -1450,7 +1458,7 @@ static int
 rule_load_super_attr(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 3) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     bool method = src->oparg & 1;
     bool explicit = src->oparg & 2;
@@ -1482,7 +1490,7 @@ static int
 rule_load_special(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int defs[2];
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &defs[0]));
@@ -1502,7 +1510,7 @@ static int
 rule_import_name(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 2) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int cfg_op = (src->oparg & 0x02) ? ROP_SELECT_Import_eager_import
                 : (src->oparg & 0x01) ? ROP_SELECT_Import_lazy_import
@@ -1523,7 +1531,7 @@ static int
 rule_import_from(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1547,7 +1555,7 @@ rule_build(_PyRegTr *t, const _PyRegOp *src)
 {
     int n = src->opcode == BUILD_MAP ? 2 * src->oparg : src->oparg;
     if (n > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int cfg_op;
     switch (src->opcode) {
@@ -1573,7 +1581,7 @@ static int
 rule_unpack(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int star = src->opcode == UNPACK_EX;
     int n = star ? (src->oparg & 0xFF) + 1 + (src->oparg >> 8) : src->oparg;
@@ -1627,7 +1635,7 @@ rule_insert(_PyRegTr *t, const _PyRegOp *src)
     int oparg = src->oparg;
     int container = t->sp - popped - oparg;
     if (oparg < 1 || container - extra < 0) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int uses[3], n = 0;
     if (extra) {
@@ -1669,7 +1677,7 @@ rule_build_text(_PyRegTr *t, const _PyRegOp *src)
             break;
     }
     if (n > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1687,7 +1695,7 @@ static int
 rule_convert_value(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     assert(src->oparg >= FVC_STR && src->oparg <= FVC_ASCII);
     int dst;
@@ -1707,7 +1715,7 @@ rule_format(_PyRegTr *t, const _PyRegOp *src)
 {
     int n = src->opcode == FORMAT_WITH_SPEC ? 2 : 1;
     if (n > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int cfg_op = n == 2 ? ROP_OP_FormatSpec_Value : ROP_OP_Format_Simple;
     int dst;
@@ -1727,7 +1735,7 @@ peek_rule(_PyRegTr *t, const _PyRegOp *src, int cfg_op, int nuses, int npop,
           int imm)
 {
     if (t->sp < nuses) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1778,7 +1786,7 @@ rule_raise_varargs(_PyRegTr *t, const _PyRegOp *src)
 {
     int n = src->oparg;
     if (n > 2 || n > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int pos[2] = {t->sp - n, t->sp - n + 1};
     return _PyRegTr_EmitTerminalRaise(t, src, ROP_OP_Raise_Throw, pos, n, n, n);
@@ -1792,7 +1800,7 @@ rule_reraise(_PyRegTr *t, const _PyRegOp *src)
 {
     int n = src->oparg;
     if (n > 2 || n + 1 > t->sp) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int top = t->sp - 1;
     int pos[2] = {top - n, top};
@@ -1807,7 +1815,7 @@ static int
 rule_push_exc_info(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int defs[2];
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &defs[0]));
@@ -1823,7 +1831,7 @@ static int
 rule_pop_except(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 1) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_ExceptLeave_Restore,
                                   &t->stack[t->sp - 1], 1, NULL, 0, NULL));
@@ -1835,7 +1843,7 @@ static int
 rule_check_exc_match(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 2) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int dst;
     _PyRegOp *op;
@@ -1852,7 +1860,7 @@ static int
 rule_check_eg_match(_PyRegTr *t, const _PyRegOp *src)
 {
     if (t->sp < 2) {
-        return _PyRegTr_StackUnderflow(src);
+        return _PyRegTr_StackUnderflow(t, src);
     }
     int defs[2];  // the rest, then the match: the stack order
     RETURN_IF_ERROR(_PyRegTr_Fresh(t, &defs[0]));

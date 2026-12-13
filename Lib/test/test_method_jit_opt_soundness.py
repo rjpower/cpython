@@ -1027,6 +1027,429 @@ class TestMethodJitOptSoundness(unittest.TestCase):
                 out, _ = run_code(code, jit=jit, trace=trace)
                 self.assertEqual(out, "OK")
 
+    def test_stratified_heap_gvn_guard_elimination_and_soundness(self):
+        """Stratified 3-bit heap effects must preserve type_ver/shape/exact_tp
+        across container mutations (list.append, dict setitem) while strictly
+        invalidating on heap-class __class__ reassignment, ModuleType subclass
+        __class__ reassignment, PyType_Modified, globals dict store, shape
+        transitions, and __del__ side-effects."""
+        # 1. IR-level guard-elimination check across list.append & dict store
+        ir_code = """
+            class Node:
+                def __init__(self, a, b, c):
+                    self.a = a
+                    self.b = b
+                    self.c = c
+
+            def append_and_read(node, out):
+                out.append(node.a)
+                out.append(node.b)
+                out.append(node.c)
+                return node.a + node.b + node.c
+
+            def alloc_and_read(node, out):
+                t1 = (node.a, node.b)
+                out.append(t1)
+                t2 = (node.b, node.c)
+                out.append(t2)
+                return node.a + node.b + node.c
+
+            n = Node(1, 2, 3)
+            out = []
+            for _ in range(200):
+                out.clear()
+                assert append_and_read(n, out) == 6
+                assert out == [1, 2, 3]
+                out.clear()
+                assert alloc_and_read(n, out) == 6
+                assert out == [(1, 2), (2, 3)]
+            print("OK")
+        """
+        for fname in ("append_and_read", "alloc_and_read"):
+            res = script_helper.assert_python_ok(
+                "-c", textwrap.dedent(ir_code),
+                PYTHON_JIT="on",
+                PYTHON_TRACE="off",
+                PYTHON_JIT_TIER1_WARMUP="10",
+                PYTHON_JIT_TIER2_PROMOTE="20",
+                PYTHON_METHOD_DUMP="ir",
+                PYTHON_METHOD_FILTER=fname,
+                __isolated=False,
+            )
+            self.assertEqual(res.out.decode().strip(), "OK")
+            err = res.err.decode()
+            # Take the final (Tier 2 OPT) method dump
+            parts = err.split("[method-jit]")
+            self.assertGreaterEqual(len(parts), 3, err)
+            opt_dump = parts[-1]
+            self.assertIn("tier=2", opt_dump)
+            self.assertEqual(
+                opt_dump.count("InlineValues.shape"), 1,
+                f"expected redundant InlineValues.shape guards eliminated in {fname}:\n{opt_dump}",
+            )
+
+        # 2. Soundness tests across all invalidation edges
+        sound_code = """
+            import types
+
+            # 2a. Heap-class __class__ reassignment across Python call
+            class A:
+                tag = "A"
+                def __init__(self, v):
+                    self.v = v
+
+            class B:
+                tag = "B"
+                def __init__(self, v):
+                    self.v = v
+
+            def flip_class(obj, do_flip):
+                if do_flip:
+                    obj.__class__ = B
+
+            def read_across_class_flip(obj, do_flip):
+                t1 = obj.tag
+                v1 = obj.v
+                flip_class(obj, do_flip)
+                t2 = obj.tag
+                v2 = obj.v
+                return (t1, v1, t2, v2)
+
+            for i in range(400):
+                o = A(i)
+                flip = (i >= 350)
+                res = read_across_class_flip(o, flip)
+                expected = ("A", i, "B" if flip else "A", i)
+                assert res == expected, (i, res, expected)
+
+            # 2b. ModuleType subclass __class__ reassignment across Python call
+            class Mod1(types.ModuleType):
+                @property
+                def kind(self):
+                    return 1
+
+            class Mod2(types.ModuleType):
+                @property
+                def kind(self):
+                    return 2
+
+            def flip_mod(m, do_flip):
+                if do_flip:
+                    m.__class__ = Mod2
+
+            def read_mod_across_flip(m, do_flip):
+                a = m.kind
+                flip_mod(m, do_flip)
+                b = m.kind
+                return a, b
+
+            for i in range(400):
+                m = Mod1("m")
+                flip = (i >= 350)
+                a, b = read_mod_across_flip(m, flip)
+                assert (a, b) == (1, 2 if flip else 1), (i, a, b)
+
+            # 2c. PyType_Modified across Python call (data descriptor shadows attr)
+            class Box:
+                def __init__(self, x):
+                    self.x = x
+
+            def maybe_patch_box(flag):
+                if flag:
+                    Box.x = property(lambda self: 999, lambda self, v: None)
+
+            def read_box_across_type_mod(b, flag):
+                v1 = b.x
+                maybe_patch_box(flag)
+                v2 = b.x
+                return v1, v2
+
+            for i in range(400):
+                b = Box(i)
+                v1, v2 = read_box_across_type_mod(b, i == 350)
+                if i < 350:
+                    assert (v1, v2) == (i, i), (i, v1, v2)
+                elif i == 350:
+                    assert (v1, v2) == (350, 999), (i, v1, v2)
+                else:
+                    assert (v1, v2) == (999, 999), (i, v1, v2)
+
+            # 2d. globals()['G'] mutation via dict store invalidates globals_valid_ok
+            G = 10
+            def read_global_across_dict_store(d, k, val):
+                a = G
+                d[k] = val
+                b = G
+                return a, b
+
+            g = globals()
+            other = {}
+            for i in range(400):
+                if i < 350:
+                    assert read_global_across_dict_store(other, "G", i) == (10, 10)
+                else:
+                    G = 10
+                    assert read_global_across_dict_store(g, "G", i) == (10, i)
+
+            # 2e. Shape transition invalidates shape while preserving type_ver
+            class Growing:
+                def __init__(self, a, b):
+                    self.a = a
+                    self.b = b
+
+            def grow_and_read(obj, add_extra):
+                x = obj.a
+                if add_extra:
+                    obj.c = x + 1
+                    obj.d = x + 2
+                    obj.e = x + 3
+                    obj.f = x + 4
+                y = obj.b
+                z = obj.a
+                return x, y, z
+
+            for i in range(400):
+                gr = Growing(i, i + 10)
+                assert grow_and_read(gr, i % 2 == 0) == (i, i + 10, i)
+
+            # 2f. __del__ triggered by list/dict overwrite invalidates type_ver
+            class Target:
+                def __init__(self, v):
+                    self.v = v
+
+            class Evil:
+                def __del__(self):
+                    Target.v = property(lambda self: -42, lambda self, v: None)
+
+            def overwrite_and_read(t, lst, val):
+                r1 = t.v
+                lst[0] = val
+                r2 = t.v
+                return r1, r2
+
+            for i in range(400):
+                t = Target(i)
+                lst = [Evil() if i == 350 else i]
+                r1, r2 = overwrite_and_read(t, lst, 0)
+                if i < 350:
+                    assert (r1, r2) == (i, i), (i, r1, r2)
+                elif i == 350:
+                    assert (r1, r2) == (350, -42), (i, r1, r2)
+                else:
+                    assert (r1, r2) == (-42, -42), (i, r1, r2)
+
+            class Target2:
+                def __init__(self, v):
+                    self.v = v
+
+            class Evil2:
+                def __del__(self):
+                    Target2.v = property(lambda self: -99, lambda self, v: None)
+
+            def dict_overwrite_and_read(t, d, val):
+                r1 = t.v
+                d["k"] = val
+                r2 = t.v
+                return r1, r2
+
+            for i in range(400):
+                t2 = Target2(i)
+                dd = {"k": Evil2() if i == 350 else i}
+                r1, r2 = dict_overwrite_and_read(t2, dd, 0)
+                if i < 350:
+                    assert (r1, r2) == (i, i), (i, r1, r2)
+                elif i == 350:
+                    assert (r1, r2) == (350, -99), (i, r1, r2)
+                else:
+                    assert (r1, r2) == (-99, -99), (i, r1, r2)
+
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(sound_code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
+    def test_selective_frame_slot_zeroing_soundness(self):
+        """Selective frame-slot zeroing in lower_inline_frame_allocate must skip
+        Start.Frame-overwritten freevar/const holes while preserving GC safety,
+        UnboundLocalError detection, exception unwind, RecursionError, poly
+        calls, and __init__."""
+        # 1. Verify packed hole hint appears in compiled IR for closure callee
+        ir_code = """
+            def make_fn():
+                f0 = "a"; f1 = "b"; f2 = "c"; f3 = "d"; f4 = "e"; f5 = "f"
+                def callee(out, x):
+                    for _ in range(1):
+                        out.append(f0); out.append(f1); out.append(f2)
+                        out.append(f3); out.append(f4); out.append(f5)
+                        out.append(x)
+                    return len(out)
+                return callee
+
+            fn = make_fn()
+            def caller_hole(out, x):
+                return fn(out, x)
+
+            out = []
+            for i in range(200):
+                out.clear()
+                assert caller_hole(out, i) == 7
+            print("OK")
+        """
+        res = script_helper.assert_python_ok(
+            "-c", textwrap.dedent(ir_code),
+            PYTHON_JIT="on",
+            PYTHON_TRACE="off",
+            PYTHON_JIT_TIER1_WARMUP="10",
+            PYTHON_JIT_TIER2_PROMOTE="20",
+            PYTHON_METHOD_DUMP="ir",
+            PYTHON_METHOD_FILTER="caller_hole",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        err = res.err.decode()
+        # frame.Allocate immediate must have non-zero hole_end in bits [32..47]
+        found_hole = False
+        for line in err.splitlines():
+            if "frame.Allocate" in line and "#" in line:
+                imm = int(line.rsplit("#", 1)[1].split()[0])
+                if (imm >> 32) > 0:
+                    found_hole = True
+                    break
+        self.assertTrue(found_hole, f"expected packed hole hint in frame.Allocate:\n{err}")
+
+        # 2. Soundness: 0-arg, split hole, contiguous hole, UnboundLocalError,
+        #    gc.collect inside callee, exception unwind, RecursionError, poly & __init__
+        code = """
+            import gc
+            import sys
+
+            # 2a. 0-arg closure with freevars + uninitialized local + gc.collect
+            def make_zero_arg():
+                c1, c2, c3, c4, c5, c6 = "k1", "k2", "k3", "k4", "k5", "k6"
+                def callee():
+                    for _ in range(1):
+                        res = (c1, c2, c3, c4, c5, c6)
+                    if len(res) == 6:
+                        tmp = len(res)
+                    return res, tmp
+                return callee
+
+            zfn = make_zero_arg()
+            def call_zero():
+                return zfn()
+
+            # 2b. Split hole: args [0..2), local u at [2..4), freevars [4..10)
+            def make_split():
+                v1, v2, v3, v4, v5, v6 = 10, 20, 30, 40, 50, 60
+                def callee(flag, do_gc):
+                    if do_gc:
+                        gc.collect()
+                    if flag == 1:
+                        return unbound_local  # must raise UnboundLocalError
+                    if flag == 2:
+                        raise ValueError("boom")
+                    unbound_local = v1 + v2 + v3 + v4 + v5 + v6
+                    extra = unbound_local + 1
+                    for _ in range(1):
+                        out = extra
+                    return out
+                return callee
+
+            sfn = make_split()
+            def call_split(flag, do_gc):
+                return sfn(flag, do_gc)
+
+            # 2c. Contiguous hole: skip == hole_start (no locals between args & freevars)
+            def make_contig():
+                a1, a2, a3, a4, a5, a6, a7, a8 = 1, 2, 3, 4, 5, 6, 7, 8
+                def callee(x, y):
+                    if y:
+                        gc.collect()
+                    return x + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8
+                return callee
+
+            cfn = make_contig()
+            def call_contig(x, y):
+                return cfn(x, y)
+
+            # 2d. Polymorphic call & __init__ with freevars + consts
+            def make_classes():
+                k1, k2, k3, k4, k5 = "p", "q", "r", "s", "t"
+                class C1:
+                    def __init__(self, x):
+                        for _ in range(1):
+                            self.val = (x, k1, k2, k3, k4, k5)
+                    def get(self):
+                        return self.val[0]
+                class C2:
+                    def __init__(self, x):
+                        for _ in range(1):
+                            self.val = (x + 1, k5, k4, k3, k2, k1)
+                    def get(self):
+                        return self.val[0]
+                return C1, C2
+
+            C1, C2 = make_classes()
+            def call_poly(cls_or_fn, x):
+                return cls_or_fn(x)
+
+            # 2e. Recursive closure hitting RecursionError cleanly
+            def make_rec():
+                r1, r2, r3, r4, r5 = 1, 2, 3, 4, 5
+                def rec(n):
+                    if n <= 0:
+                        return r1 + r2 + r3 + r4 + r5
+                    return rec(n - 1) + 1
+                return rec
+
+            rfn = make_rec()
+            def call_rec(n):
+                return rfn(n)
+
+            for i in range(400):
+                r, t = call_zero()
+                assert r == ("k1", "k2", "k3", "k4", "k5", "k6") and t == 6
+                do_gc = (i in (10, 200, 399))
+                assert call_split(0, do_gc) == 211
+                assert call_contig(i, do_gc) == i + 36
+                obj = call_poly(C1 if i % 2 == 0 else C2, i)
+                assert obj.get() == (i if i % 2 == 0 else i + 1)
+                assert call_rec(5) == 20
+
+            # Verify UnboundLocalError and ValueError after JIT compilation
+            try:
+                call_split(1, True)
+                assert False, "expected UnboundLocalError"
+            except UnboundLocalError:
+                pass
+            try:
+                call_split(2, True)
+                assert False, "expected ValueError"
+            except ValueError as e:
+                assert str(e) == "boom"
+
+            # Verify RecursionError unwind with freevar hole
+            old_lim = sys.getrecursionlimit()
+            try:
+                sys.setrecursionlimit(80)
+                try:
+                    call_rec(500)
+                    assert False, "expected RecursionError"
+                except RecursionError:
+                    pass
+            finally:
+                sys.setrecursionlimit(old_lim)
+
+            gc.collect()
+            print("OK")
+        """
+        for jit in ("on", "always"):
+            for trace in ("off", "on"):
+                out, _ = run_code(code, jit=jit, trace=trace)
+                self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

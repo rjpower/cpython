@@ -47,7 +47,10 @@ _PyRegCfg_FreeLiveness(_PyRegLiveness *lv)
 static void
 transfer_stage(_PyRegCfg *cfg, _PyRegOp *op, uint64_t *live)
 {
-    const int *stage = &cfg->operands[op->stage];
+    if (op->nstage == 0) {
+        return;
+    }
+    const int *stage = &cfg->operands[_PyRegCfg_OpCold(cfg, op)->stage];
     for (int q = 0; q < op->nstage; q++) {
         BIT_CLEAR(live, temp_bit(cfg, stage[2 * q + 1]));
     }
@@ -215,10 +218,11 @@ reads_of(const _PyRegCfg *cfg, const _PyRegOp *o, int v)
  * releases every live temporary. */
 
 static int
-verify_error(const char *after, const _PyRegOp *op, const char *what)
+verify_error(const _PyRegCfg *cfg, const char *after, const _PyRegOp *op, const char *what)
 {
     PyErr_Format(PyExc_SystemError, "register CFG after %s: %s at line %d "
-                 "(opcode %d)", after, what, op ? op->loc.lineno : -1,
+                 "(opcode %d)", after, what,
+                 op ? _PyRegCfg_OpCold(cfg, op)->loc.lineno : -1,
                  op ? op->opcode : -1);
     return ERROR;
 }
@@ -235,22 +239,23 @@ static int
 check_folded_load(_PyRegCfg *cfg, const char *after, int i)
 {
     const _PyRegOp *load = &cfg->ops[i];
+    const _PyRegOpCold *lcold = &cfg->op_cold[i];
     int x = load->oparg;
     if (x >= cfg->const_first && x < cfg->const_first + cfg->nconst) {
         // A constant slot is written by nobody (checked in _PyRegCfg_Verify())
         return SUCCESS;
     }
-    if (load->reader <= i || load->reader >= cfg->nops) {
-        return verify_error(after, load, "a folded load without a reader "
+    if (lcold->reader <= i || lcold->reader >= cfg->nops) {
+        return verify_error(cfg, after, load, "a folded load without a reader "
                             "after it");
     }
-    const _PyRegOp *reader = &cfg->ops[load->reader];
-    if (reader->opcode == _PyReg_DEAD || load->reader_k >= reader->nread
-        || _PyReg_IN(cfg, reader)[load->reader_k] != x)
+    const _PyRegOp *reader = &cfg->ops[lcold->reader];
+    if (reader->opcode == _PyReg_DEAD || lcold->reader_k >= reader->nread
+        || _PyReg_IN(cfg, reader)[lcold->reader_k] != x)
     {
         return SUCCESS;
     }
-    for (int j = i + 1; j < load->reader; j++) {
+    for (int j = i + 1; j < lcold->reader; j++) {
         const _PyRegOp *op = &cfg->ops[j];
         if (op->opcode == _PyReg_DEAD) {
             continue;
@@ -261,11 +266,11 @@ check_folded_load(_PyRegCfg *cfg, const char *after, int i)
                                                 || role == _PyIR_ROLE_LOCAL_CLEAR
                                                 || role == _PyIR_ROLE_LOCAL_MOVE)))
         {
-            return verify_error(after, op, "a write to the local of a folded "
+            return verify_error(cfg, after, op, "a write to the local of a folded "
                                 "load before its reader");
         }
         if (_PyStack_MayRunPython(fmt, op->dst >= 0)) {
-            return verify_error(after, op, "code that may rebind the local "
+            return verify_error(cfg, after, op, "code that may rebind the local "
                                 "of a folded load before its reader");
         }
     }
@@ -330,18 +335,19 @@ verify_owners(_PyRegCfg *cfg, const char *after)
             }
             const int *in = _PyReg_IN(cfg, op);
             const int *out = _PyReg_OUT(cfg, op);
-            const int *stage = &cfg->operands[op->stage];
+            const int *stage = op->nstage > 0
+                ? &cfg->operands[cfg->op_cold[i].stage] : NULL;
             int nin = op->nread + op->nimplicit;
             for (int k = 0; k < nin && err == SUCCESS; k++) {
                 if (is_temporary(cfg, in[k]) && taken[in[k] - nl] == region) {
-                    err = verify_error(after, op, "a value named after the "
+                    err = verify_error(cfg, after, op, "a value named after the "
                                        "op that took it");
                 }
             }
             for (int q = 0; q < op->nstage && err == SUCCESS; q++) {
                 int v = stage[2 * q];
                 if (is_temporary(cfg, v) && taken[v - nl] == region) {
-                    err = verify_error(after, op, "a value named after the "
+                    err = verify_error(cfg, after, op, "a value named after the "
                                        "op that took it");
                 }
             }
@@ -356,11 +362,11 @@ verify_owners(_PyRegCfg *cfg, const char *after)
                 ntake = op->nout;
             }
             if (has_duplicate(cfg, &in[first], ntake)) {
-                err = verify_error(after, op, "a value that the op takes "
+                err = verify_error(cfg, after, op, "a value that the op takes "
                                    "twice");
             }
             else if (has_duplicate(cfg, &in[nin - op->nrecipe], op->nrecipe)) {
-                err = verify_error(after, op, "a value that a recipe moves "
+                err = verify_error(cfg, after, op, "a value that a recipe moves "
                                    "twice");
             }
             if (err != SUCCESS) {
@@ -414,11 +420,11 @@ verify_slots(_PyRegCfg *cfg, _PyRegLiveness *lv, const uint64_t *live,
                 : _PyReg_FRESH0(cfg) + bit - cfg->ncanon;
         int s = _PyRegCfg_Slot(cfg, v) - nl;
         if (s < 0 || s >= cfg->ntemps) {
-            return verify_error(after, op, "a live temporary outside the "
+            return verify_error(cfg, after, op, "a live temporary outside the "
                                 "frame");
         }
         if ((seen[s >> 6] >> (s & 63)) & 1) {
-            return verify_error(after, op, "two live temporaries in one "
+            return verify_error(cfg, after, op, "two live temporaries in one "
                                 "slot");
         }
         seen[s >> 6] |= (uint64_t)1 << (s & 63);
@@ -454,12 +460,12 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                 continue;
             }
             if (bit >= limit && (b == 0 || blk->is_handler)) {
-                err = verify_error(after, NULL, "a temporary used before "
+                err = verify_error(cfg, after, NULL, "a temporary used before "
                                    "it is defined");
                 break;
             }
             if (!blk->continued && bit >= cfg->ncanon) {
-                err = verify_error(after, NULL, "a fresh temporary live "
+                err = verify_error(cfg, after, NULL, "a fresh temporary live "
                                    "into a block that is not continued");
                 break;
             }
@@ -485,13 +491,13 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                         // Only a source that its field borrows may be a local
                         int f = k - nwin;
                         if (f < 0 || !(fmt->borrow_mask & (1 << f))) {
-                            err = verify_error(after, op, "a local in a window");
+                            err = verify_error(cfg, after, op, "a local in a window");
                         }
                     }
                     else if (physical && k < nwin && _PyRegCfg_Slot(cfg, in[k])
                              != _PyRegCfg_Slot(cfg, in[0]) + k)
                     {
-                        err = verify_error(after, op, "a window that is not "
+                        err = verify_error(cfg, after, op, "a window that is not "
                                            "consecutive");
                     }
                 }
@@ -499,7 +505,7 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                     int base = op->nread > 0 ? _PyRegCfg_Slot(cfg, in[0])
                                              : op->base;
                     if (out[j] >= nl && _PyRegCfg_Slot(cfg, out[j]) != base + j) {
-                        err = verify_error(after, op, "a window output out "
+                        err = verify_error(cfg, after, op, "a window output out "
                                            "of place");
                     }
                 }
@@ -507,7 +513,7 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
             else if (_PyIR_CALL_SHAPED(fmt->operands)) {
                 for (int k = 0; k < op->nread; k++) {
                     if (in[k] < nl && !_PyRegOp_CallBorrows(op, k)) {
-                        err = verify_error(after, op, "a local in an input "
+                        err = verify_error(cfg, after, op, "a local in an input "
                                            "that takes it");
                     }
                 }
@@ -520,14 +526,14 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                     }
                     int f = k - first;
                     if (f < 0 || !(fmt->borrow_mask & (1 << f))) {
-                        err = verify_error(after, op, "a local in a field "
+                        err = verify_error(cfg, after, op, "a local in a field "
                                            "that takes its input");
                     }
                 }
             }
             if (op->dst >= 0
                 && !(fmt->flags & _PyStack_STORE_DST)) {
-                err = verify_error(after, op, "a local dst");
+                err = verify_error(cfg, after, op, "a local dst");
             }
             // A jump gives a temporary where it goes by leaving it in
             // place (a constant slot's readers name the slot itself)
@@ -536,7 +542,7 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                     || (in[0] >= nl && _PyRegCfg_Slot(cfg, in[0])
                                        != _PyRegCfg_Slot(cfg, out[0]))))
             {
-                err = verify_error(after, op, "a jump output that is not "
+                err = verify_error(cfg, after, op, "a jump output that is not "
                                    "its input's slot");
             }
             if (cfg->nconst) {
@@ -551,13 +557,13 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                 if (written >= cfg->const_first
                     && written < cfg->const_first + cfg->nconst)
                 {
-                    err = verify_error(after, op, "a write to a constant slot");
+                    err = verify_error(cfg, after, op, "a write to a constant slot");
                 }
             }
             if ((op->flags & _PyReg_ELIDED)
                 && ((op->opcode != PUSH_NULL && !(op->flags & _PyReg_KWNAMES))
                     || op->dst >= 0 || op->nout != 1 || out[0] < nl)) {
-                err = verify_error(after, op, "an elided op that is not a "
+                err = verify_error(cfg, after, op, "an elided op that is not a "
                                    "PUSH_NULL or the names of a call");
             }
             if (op->flags & _PyReg_DISCARD) {
@@ -574,7 +580,7 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                 if (!(fmt->flags & _PyStack_DISCARDS) || op->dst >= 0
                     || op->nout != 1 || reads != 0)
                 {
-                    err = verify_error(after, op, "a discarded result that "
+                    err = verify_error(cfg, after, op, "a discarded result that "
                                        "is read or cannot be discarded");
                 }
             }
@@ -630,7 +636,7 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                             continue;
                         }
                         if (bit < hd ? s != nl + bit : s < first) {
-                            err = verify_error(after, op, "a temporary that "
+                            err = verify_error(cfg, after, op, "a temporary that "
                                                "the unwinder would not find "
                                                "or would release");
                             break;

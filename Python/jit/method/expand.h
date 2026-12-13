@@ -17,6 +17,9 @@
 #include "jit_template.h"
 #include "internal.h"
 
+extern int _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb,
+                                           uint16_t field, int64_t *out_val);
+
 #define MJ_REF_RECIPE _PyJIT_REF_RECIPE_BASE
 static_assert(MJ_REF_RECIPE >= _PyJIT_MAX_INS,
               "MJ_REF_RECIPE must not overlap SSA instruction refs");
@@ -183,22 +186,60 @@ op_splits_push_head(uint16_t op)
 #endif
 }
 
-/* Emit frame.Allocate(tstate, nslots) with optional skip_slots hint in imm.
+/* Pack frame.Allocate zeroing hint into ins->imm:
+ *   bits [0..15]:  leading caller-written prefix [0 .. skip)
+ *   bits [16..31]: Start.Frame-overwritten hole start (freevars + consts)
+ *   bits [32..47]: Start.Frame-overwritten hole end   (const_first + nconst)
  * Hot blocks with constant nslots are lowered inline by the backend
- * (x86_64/method.c:lower_inline_frame_allocate) using unrolled 16B movupd
- * zeroing of slots[first..nslots-1]. */
+ * (x86_64/method.c:lower_inline_frame_allocate), skipping both ranges. */
+static inline int64_t
+mj_pack_frame_alloc_hint(int nslots, int skip_slots, const _PyCodeExec *exec)
+{
+    int skip = (skip_slots > 0 && skip_slots <= nslots) ? skip_slots : 0;
+    int hole_start = 0;
+    int hole_end = 0;
+    if (exec != NULL && exec->code != NULL && exec->nwords > 0 &&
+        _PyIR_IsStartWord(exec->words[0]) &&
+        (exec->code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) == 0)
+    {
+        int nfree = exec->code->co_nfreevars;
+        int nconst = (int)exec->nconst;
+        int cfirst = (int)exec->const_first;
+        int nlocals = exec->code->co_nlocalsplus;
+        if ((nconst > 0 || nfree > 0) &&
+            (nconst == 0 || cfirst == nlocals))
+        {
+            int hs = nlocals - nfree;
+            int he = nlocals + nconst;
+            if (hs >= 0 && he > hs && he <= nslots) {
+                hole_start = hs;
+                hole_end = he;
+            }
+        }
+    }
+    return (int64_t)(uint16_t)skip |
+           ((int64_t)(uint16_t)hole_start << 16) |
+           ((int64_t)(uint16_t)hole_end << 32);
+}
+
 static inline _PyJitRef
-be_emit_frame_allocate(MJBlockEmit *be, _PyJitRef tstate,
-                       int nslots, int skip_slots)
+be_emit_frame_allocate_hint(MJBlockEmit *be, _PyJitRef tstate,
+                            int nslots, int64_t hint)
 {
     _PyJitRef alloc_args[2] = {
         tstate,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)nslots),
     };
-    int64_t skip = (skip_slots > 0 && skip_slots <= nslots)
-        ? (int64_t)skip_slots : 0;
     return _PyMethodJit_BeEmitOp(
-        be, _PyJIT_OP_frame_Allocate, _PyJIT_REP_PTR, 0, skip, alloc_args, 2);
+        be, _PyJIT_OP_frame_Allocate, _PyJIT_REP_PTR, 0, hint, alloc_args, 2);
+}
+
+static inline _PyJitRef
+be_emit_frame_allocate(MJBlockEmit *be, _PyJitRef tstate,
+                       int nslots, int skip_slots, const _PyCodeExec *exec)
+{
+    int64_t hint = mj_pack_frame_alloc_hint(nslots, skip_slots, exec);
+    return be_emit_frame_allocate_hint(be, tstate, nslots, hint);
 }
 
 static inline int

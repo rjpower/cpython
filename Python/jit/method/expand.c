@@ -1183,13 +1183,15 @@ wc_try_expand_exact_call_op(WordCtx *wc, MJBlockEmit *be,
                     if (filled >= 0 && filled <= (int)nslots) {
                         skip = filled;
                     }
-                }
-                if (skip > 0) {
-                    _PyJitRef child = be_emit_frame_allocate(
-                        be, args[0], (int)nslots, skip);
-                    wc_def_val(wc, be, op->dst, child);
-                    wc->had_effect = 1;
-                    return wc->m->failed ? -1 : 1;
+                    int64_t hint = mj_pack_frame_alloc_hint(
+                        (int)nslots, skip, baked->callee.exec);
+                    if (hint != 0) {
+                        _PyJitRef child = be_emit_frame_allocate_hint(
+                            be, args[0], (int)nslots, hint);
+                        wc_def_val(wc, be, op->dst, child);
+                        wc->had_effect = 1;
+                        return wc->m->failed ? -1 : 1;
+                    }
                 }
             }
         }
@@ -1448,6 +1450,34 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
             wc_def_val(wc, be, op->dst,
                        _PyMethodJit_BeConst(be, op->rep, (int64_t)baked->func_version));
             return wc->m->failed ? -1 : 0;
+        }
+    }
+    if (!guarded && a->kind == _PyTRACE_TPLARG_FB &&
+        wc->m->tier == MJ_TIER_OPT &&
+        op->aux != _PyJIT_FIELD_AttrEntry_class_value)
+    {
+        int h = wc->m->winfo[wc->w].handler;
+        int is_shape_get = (h == ROP_HANDLER_GetAttr_Shape ||
+                            h == ROP_HANDLER_GetAttr_Shape_TL);
+        int is_shape_set = (h == ROP_HANDLER_AttrWrite_Shape ||
+                            h == ROP_HANDLER_AttrWrite_Shape_LL ||
+                            h == ROP_HANDLER_AttrWrite_Shape_TT);
+        int is_shape_add = (h == ROP_HANDLER_AttrWrite_ShapeAdd ||
+                            h == ROP_HANDLER_AttrWrite_ShapeAdd_LL);
+        if (is_shape_get || is_shape_set || is_shape_add) {
+            const _PyFbHeader *fb = word_fb_entry(wc);
+            if (fb != NULL && fb->kind == FB_ATTR) {
+                const _PyFbAttr *afb = (const _PyFbAttr *)fb;
+                int valid = (afb->type_version != 0 && afb->shape != 0 &&
+                             (!is_shape_get || afb->read_kind == _Py_FB_READ_SHAPE) &&
+                             (!is_shape_add || afb->shape_to != 0));
+                int64_t cval = 0;
+                if (valid && _PyMethodInline_SnapshotFbField(fb, op->aux, &cval)) {
+                    wc_def_val(wc, be, op->dst,
+                               _PyMethodJit_BeConst(be, op->rep, cval));
+                    return wc->m->failed ? -1 : 0;
+                }
+            }
         }
     }
     _PyJitRef base = wc_arg_ref(wc, be, a, _PyJIT_REP_PTR);
@@ -4549,7 +4579,7 @@ try_expand_planned_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_b
     _PyJitRef frame = _PyMethodJit_BeFrame(ebb_be);
     _PyJitRef zword = _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_WORD, 0);
     _PyJitRef child = be_emit_frame_allocate(
-        ebb_be, tstate, pc.nslots, pc.nparams);
+        ebb_be, tstate, pc.nslots, pc.nparams, pc.callee_exec);
     int borrow_fn = pc.fn_is_local;
     _PyJitRef fn_owned = fn_word;
     if (!borrow_fn) {

@@ -44,7 +44,7 @@ mj_licm_slot_not_written_before(const _PyJitIR *ir, int sl, uint32_t limit_k)
         if (mj_is_cur_frame_slot_store(ir, &ir->ins[k], &ws) && ws == sl) {
             return 0;
         }
-        if (_PyMethodJit_OpCanWriteFrameSlots(&ir->ins[k])) {
+        if (_PyMethodOpt_InsCanWriteFrameSlots(ir, &ir->ins[k])) {
             return 0;
         }
     }
@@ -125,6 +125,7 @@ mj_licm_record_guard(const MJMethod *m, const _PyJitIR *ir, uint32_t guard_k,
                 const PyTypeObject *tp = (const PyTypeObject *)info->tests[ti].type;
                 const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
                 if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) &&
+                    (_PyMethodOpt_TypeIsImmutableClass(tp) || !(lmh & MJ_HEAP_PYTHON)) &&
                     (hso == NULL || hso->exact_tp != tp)) {
                     hoist_f->slot_is_obj |= bit;
                     MJSlotObjFact *so = _PyMethodOpt_DomFindObj(hoist_f, sl, 1);
@@ -138,7 +139,8 @@ mj_licm_record_guard(const MJMethod *m, const _PyJitIR *ir, uint32_t guard_k,
     }
     _PyJitRef lhs = _PyJIT_NO_REF;
     int64_t imm = 0;
-    if (ci->op == _PyJIT_OP_arith_Ne && !lmh &&
+    if (ci->op == _PyJIT_OP_arith_Ne &&
+        !(lmh & (MJ_HEAP_CONTAINERS | MJ_HEAP_PYTHON)) &&
         _PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm) && imm == 0 &&
         ir->ins[lhs].op == _PyJIT_OP_mem_Load8 &&
         ir->ins[lhs].imm == 0 && ir->ins[lhs].nargs == 1) {
@@ -197,6 +199,7 @@ mj_licm_record_guard(const MJMethod *m, const _PyJitIR *ir, uint32_t guard_k,
         const PyTypeObject *tp = (const PyTypeObject *)(uintptr_t)imm;
         int sl = -1;
         if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
+            (!_PyMethodOpt_TypeIsImmutableClass(tp) && (lmh & MJ_HEAP_PYTHON)) ||
             !mj_licm_ref_is_inv_slot(ir, _PyMethodOpt_DomUnwrapAsObj(ir, base), lws, &sl)) {
             return;
         }
@@ -210,7 +213,7 @@ mj_licm_record_guard(const MJMethod *m, const _PyJitIR *ir, uint32_t guard_k,
         }
         return;
     }
-    if (li->field == _PyJIT_FIELD_Type_version && !lmh &&
+    if (li->field == _PyJIT_FIELD_Type_version && !(lmh & MJ_HEAP_PYTHON) &&
         imm > 0 && imm <= UINT32_MAX &&
         ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
         ir->ins[base].field == _PyJIT_FIELD_Object_type &&
@@ -230,7 +233,8 @@ mj_licm_record_guard(const MJMethod *m, const _PyJitIR *ir, uint32_t guard_k,
         }
         return;
     }
-    if (li->field == _PyJIT_FIELD_InlineValues_shape && !lmh &&
+    if (li->field == _PyJIT_FIELD_InlineValues_shape &&
+        !(lmh & (MJ_HEAP_SHAPES | MJ_HEAP_PYTHON)) &&
         imm != 0 && ir->ins[base].op == _PyJIT_OP_obj_AddressAt &&
         ir->ins[base].nargs >= 1) {
         _PyJitRef obj_r = _PyJitIR_Operands(ir, &ir->ins[base])[0];
@@ -286,8 +290,9 @@ mj_licm_scan_block_chains(const MJMethod *m, uint32_t bi, uint64_t lws,
         }
         else if (ins->field == _PyJIT_FIELD_Tuple_size ||
                  (ins->field == _PyJIT_FIELD_Tuple_items && ins->imm >= 0) ||
-                 (!lmh && (ins->field == _PyJIT_FIELD_List_items ||
-                           ins->field == _PyJIT_FIELD_List_size))) {
+                 (!(lmh & (MJ_HEAP_CONTAINERS | MJ_HEAP_PYTHON)) &&
+                  (ins->field == _PyJIT_FIELD_List_items ||
+                   ins->field == _PyJIT_FIELD_List_size))) {
             int sl = -1;
             if (mj_licm_ref_is_inv_slot(ir, _PyMethodOpt_DomUnwrapAsObj(ir, base), lws, &sl)) {
                 const void *want_tp = (ins->field == _PyJIT_FIELD_Tuple_size ||

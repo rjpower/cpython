@@ -857,9 +857,79 @@ mj_frame_alloc_written_prefix(const _PyJitIR *ir, _PyJitRef alloc_ref, int nslot
     return first;
 }
 
+static inline int
+mj_zero_range_stores(int n)
+{
+    if (n <= 0) {
+        return 0;
+    }
+    return (n == 1) ? 1 : ((n + 1) >> 1);
+}
+
+static void
+mj_emit_zero_slot_range(_PyJitCodegen *c, int child_reg, int32_t slots_off,
+                        int start, int end, int r10_is_end, int *xorpd_emitted)
+{
+    int rem = end - start;
+    if (rem <= 0) {
+        return;
+    }
+    if (rem == 1) {
+        x64_store_imm32(&c->a, 0, child_reg, NO_INDEX, 1,
+                        slots_off + start * 8, 8);
+        return;
+    }
+    if (!*xorpd_emitted) {
+        x64_xorpd_rr(&c->a, XMM_SCRATCH_A, XMM_SCRATCH_A);
+        *xorpd_emitted = 1;
+    }
+    if (rem <= 12) {
+        for (int s = start; s + 2 <= end; s += 2) {
+            x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
+                             slots_off + s * 8);
+        }
+        if ((rem & 1) != 0) {
+            x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
+                             slots_off + (end - 2) * 8);
+        }
+        return;
+    }
+    int cur = start;
+    int end_slot = end;
+    if (((end_slot - cur) & 1) != 0) {
+        x64_movsd_store(&c->a, XMM_SCRATCH_A, child_reg,
+                        slots_off + (end_slot - 1) * 8);
+        end_slot--;
+    }
+    if (((end_slot - cur) & 2) != 0) {
+        x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
+                         slots_off + cur * 8);
+        cur += 2;
+    }
+    x64_lea(&c->a, R11, child_reg, NO_INDEX, 1,
+            slots_off + cur * 8);
+    if (r10_is_end && end_slot == end) {
+        /* R10 already holds child_reg + slots_off + end * 8. */
+    }
+    else if (r10_is_end && end_slot < end) {
+        x64_sub_imm(&c->a, R10, (int32_t)((end - end_slot) * 8));
+    }
+    else {
+        x64_lea(&c->a, R10, child_reg, NO_INDEX, 1,
+                slots_off + end_slot * 8);
+    }
+    int loop_lbl = _PyJitAsm_Label(&c->a);
+    _PyJitAsm_Bind(&c->a, loop_lbl);
+    x64_movupd_store(&c->a, XMM_SCRATCH_A, R11, 0);
+    x64_movupd_store(&c->a, XMM_SCRATCH_A, R11, 16);
+    x64_add_imm(&c->a, R11, 32);
+    x64_cmp_rr(&c->a, R11, R10);
+    x64_jcc(&c->a, CC_B, loop_lbl);
+}
+
 /* Inline _PyThreadState_PushFrameUnchecked(tstate, const_nslots) on hot blocks:
- * bumps tstate->datastack_top and zeroes only slots[first..nslots-1] using
- * unrolled 16B movupd (rem <= 12) or a tight 32B/iter movupd loop (rem > 12). */
+ * bumps tstate->datastack_top and zeroes only slots not overwritten by caller
+ * args [0..first) or Start.Frame freevars+consts [hole_start..hole_end). */
 static int
 lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
 {
@@ -881,9 +951,12 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
         return 0;
     }
     int nslots = (int)nslots64;
+    int skip = (int)((uint64_t)ins->imm & 0xFFFFu);
+    int hole_start = (int)(((uint64_t)ins->imm >> 16) & 0xFFFFu);
+    int hole_end = (int)(((uint64_t)ins->imm >> 32) & 0xFFFFu);
     int first = mj_frame_alloc_written_prefix(c->ir, k, nslots);
-    if (ins->imm > first && ins->imm <= nslots) {
-        first = (int)ins->imm;
+    if (skip > first && skip <= nslots) {
+        first = skip;
     }
 
     int tstate_reg;
@@ -912,54 +985,33 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
     x64_store(&c->a, R10, tstate_reg, NO_INDEX, 1,
               (int32_t)offsetof(PyThreadState, datastack_top), 8);
 
-    int rem = nslots - first;
-    if (rem == 1) {
-        x64_store_imm32(&c->a, 0, child_reg, NO_INDEX, 1,
-                        slots_off + first * 8, 8);
-    }
-    else if (rem >= 2) {
-        x64_xorpd_rr(&c->a, XMM_SCRATCH_A, XMM_SCRATCH_A);
-        if (rem <= 12) {
-            for (int s = first; s + 2 <= nslots; s += 2) {
-                x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                                 slots_off + s * 8);
-            }
-            if ((rem & 1) != 0) {
-                x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                                 slots_off + (nslots - 2) * 8);
-            }
+    int xorpd_emitted = 0;
+    int split_done = 0;
+    if (hole_end > hole_start && hole_end <= nslots) {
+        if (hole_end <= first) {
+            /* Entire hole already covered by caller-written prefix. */
+        }
+        else if (hole_start <= first) {
+            first = hole_end;
         }
         else {
-            int start = first;
-            int end_slot = nslots;
-            if (((end_slot - start) & 1) != 0) {
-                if (start > 0) {
-                    start--;
-                }
-                else {
-                    x64_movsd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                                    slots_off + (end_slot - 1) * 8);
-                    end_slot--;
-                }
+            int merged = mj_zero_range_stores(nslots - first);
+            int split = mj_zero_range_stores(hole_start - first) +
+                        mj_zero_range_stores(nslots - hole_end);
+            if (split < merged) {
+                int r1_clobbers_r10 = (hole_start - first) > 12;
+                mj_emit_zero_slot_range(c, child_reg, slots_off,
+                                        first, hole_start, 0, &xorpd_emitted);
+                mj_emit_zero_slot_range(c, child_reg, slots_off,
+                                        hole_end, nslots, !r1_clobbers_r10,
+                                        &xorpd_emitted);
+                split_done = 1;
             }
-            if (((end_slot - start) & 2) != 0) {
-                x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                                 slots_off + start * 8);
-                start += 2;
-            }
-            x64_lea(&c->a, R11, child_reg, NO_INDEX, 1,
-                    slots_off + start * 8);
-            if (end_slot < nslots) {
-                x64_sub_imm(&c->a, R10, (int32_t)((nslots - end_slot) * 8));
-            }
-            int loop_lbl = _PyJitAsm_Label(&c->a);
-            _PyJitAsm_Bind(&c->a, loop_lbl);
-            x64_movupd_store(&c->a, XMM_SCRATCH_A, R11, 0);
-            x64_movupd_store(&c->a, XMM_SCRATCH_A, R11, 16);
-            x64_add_imm(&c->a, R11, 32);
-            x64_cmp_rr(&c->a, R11, R10);
-            x64_jcc(&c->a, CC_B, loop_lbl);
         }
+    }
+    if (!split_done) {
+        mj_emit_zero_slot_range(c, child_reg, slots_off,
+                                first, nslots, 1, &xorpd_emitted);
     }
 
     if (c->loc[k].where != _PyJIT_LOC_NONE &&

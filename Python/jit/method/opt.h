@@ -88,9 +88,24 @@ typedef struct {
     MJSlotObjFact obj[MJ_DOM_MAX_TRACKED];
 } MJDomFacts;
 
+/* Stratified heap-mutation effect bits (shared by dom.c, opt.c, licm.c). */
+#define MJ_HEAP_NONE        0u
+#define MJ_HEAP_CONTAINERS  (1u << 0) /* container/dict/list/raw stores: kills container
+                                       * fields and globals/builtins valid; preserves
+                                       * exact_tp, type_ver, and shape */
+#define MJ_HEAP_SHAPES      (1u << 1) /* InlineValues/managed-dict shape transitions:
+                                       * kills shape; preserves exact_tp and type_ver */
+#define MJ_HEAP_PYTHON      (1u << 2) /* arbitrary Python, draining close, type writes:
+                                       * kills type_ver, shape, globals/builtins valid,
+                                       * and non-immutable exact_tp */
+#define MJ_HEAP_ALL         (MJ_HEAP_CONTAINERS | MJ_HEAP_SHAPES | MJ_HEAP_PYTHON)
+
 /* ---- dom.c: dominator tree, natural loops, and block IR cleanup -------- */
 extern int _PyMethodOpt_InsMayMutateHeap(const _PyJitIns *ins);
 extern int _PyMethodOpt_CallMayMutateHeap(uint16_t op);
+extern uint8_t _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins);
+extern uint8_t _PyMethodOpt_CallHeapEffects(uint16_t op);
+extern int _PyMethodOpt_TypeIsImmutableClass(const void *tp_ptr);
 extern void _PyMethodOpt_CompactBlockGuards(MJBlock *b);
 extern void _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b);
 extern void _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be);
@@ -109,6 +124,8 @@ extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
 
 /* ---- opt.c: frame-slot predicates & dominator fact helpers ------------- */
 extern int _PyMethodOpt_OpCanObserveFrameSlots(const _PyJitIns *ins);
+extern int _PyMethodOpt_InsCanWriteFrameSlots(const _PyJitIR *ir,
+                                              const _PyJitIns *ins);
 extern MJSlotObjFact *_PyMethodOpt_DomFindObj(MJDomFacts *f, int slot,
                                               int create);
 extern const MJSlotObjFact *_PyMethodOpt_DomFindObjConst(const MJDomFacts *f,

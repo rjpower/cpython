@@ -62,84 +62,6 @@ _PyMethodOpt_TypeIsImmutableClass(const void *tp_ptr)
            !PyType_IsSubtype((PyTypeObject *)tp, &PyModule_Type);
 }
 
-static int mj_field_heap_tables_ready = 0;
-static uint8_t mj_field_heap_class[_PyJIT_FIELD_COUNT];
-static uint64_t mj_writes_mask_python[_PyJIT_FIELD_WORDS];
-static uint64_t mj_writes_mask_shapes[_PyJIT_FIELD_WORDS];
-static uint64_t mj_writes_mask_containers[_PyJIT_FIELD_WORDS];
-
-static int
-mj_str_has_prefix(const char *s, const char *pfx)
-{
-    while (*pfx != '\0') {
-        if (*s++ != *pfx++) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static void
-mj_init_field_heap_tables(void)
-{
-    uint64_t py_mask[_PyJIT_FIELD_WORDS] = {0};
-    uint64_t sh_mask[_PyJIT_FIELD_WORDS] = {0};
-    uint64_t ct_mask[_PyJIT_FIELD_WORDS] = {0};
-    for (uint16_t f = 0; f < _PyJIT_FIELD_COUNT; f++) {
-        const char *name = _PyJit_Fields[f].name;
-        uint8_t cls = MJ_HEAP_NONE;
-        if (name != NULL) {
-            if (f == _PyJIT_FIELD_Object_type ||
-                mj_str_has_prefix(name, "Type.") ||
-                mj_str_has_prefix(name, "HeapType."))
-            {
-                cls = MJ_HEAP_PYTHON;
-            }
-            else if (mj_str_has_prefix(name, "InlineValues.") ||
-                     mj_str_has_prefix(name, "ManagedDictPointer."))
-            {
-                cls = MJ_HEAP_SHAPES;
-            }
-            else if (mj_str_has_prefix(name, "List.") ||
-                     mj_str_has_prefix(name, "Dict.") ||
-                     mj_str_has_prefix(name, "DictKeys.") ||
-                     mj_str_has_prefix(name, "DictKeyEntry.") ||
-                     mj_str_has_prefix(name, "DictIter.") ||
-                     mj_str_has_prefix(name, "UnicodeEntry.") ||
-                     mj_str_has_prefix(name, "Set.") ||
-                     mj_str_has_prefix(name, "Tuple."))
-            {
-                cls = MJ_HEAP_CONTAINERS;
-            }
-        }
-        mj_field_heap_class[f] = cls;
-        uint64_t bit = UINT64_C(1) << (f % 64);
-        if (cls == MJ_HEAP_PYTHON) {
-            py_mask[f / 64] |= bit;
-        }
-        else if (cls == MJ_HEAP_SHAPES) {
-            sh_mask[f / 64] |= bit;
-        }
-        else if (cls == MJ_HEAP_CONTAINERS) {
-            ct_mask[f / 64] |= bit;
-        }
-    }
-    for (int i = 0; i < _PyJIT_FIELD_WORDS; i++) {
-        mj_writes_mask_python[i] = py_mask[i];
-        mj_writes_mask_shapes[i] = sh_mask[i];
-        mj_writes_mask_containers[i] = ct_mask[i];
-    }
-    _Py_atomic_store_int_release(&mj_field_heap_tables_ready, 1);
-}
-
-static inline void
-mj_ensure_field_heap_tables(void)
-{
-    if (!_Py_atomic_load_int_acquire(&mj_field_heap_tables_ready)) {
-        mj_init_field_heap_tables();
-    }
-}
-
 static inline uint8_t
 mj_field_heap_effects(uint16_t field, int is_init)
 {
@@ -149,29 +71,13 @@ mj_field_heap_effects(uint16_t field, int is_init)
     if (is_init && field == _PyJIT_FIELD_Object_type) {
         return MJ_HEAP_NONE;
     }
-    mj_ensure_field_heap_tables();
-    return mj_field_heap_class[field];
+    return _PyJit_Fields[field].heap_class;
 }
 
-static uint8_t
+static inline uint8_t
 mj_op_writes_heap_effects(uint16_t op)
 {
-    mj_ensure_field_heap_tables();
-    const uint64_t *w = _PyJit_Ops[op].writes;
-    uint8_t eff = MJ_HEAP_NONE;
-    for (int i = 0; i < _PyJIT_FIELD_WORDS; i++) {
-        uint64_t v = w[i];
-        if (v & mj_writes_mask_python[i]) {
-            eff |= MJ_HEAP_PYTHON;
-        }
-        if (v & mj_writes_mask_shapes[i]) {
-            eff |= MJ_HEAP_SHAPES;
-        }
-        if (v & mj_writes_mask_containers[i]) {
-            eff |= MJ_HEAP_CONTAINERS;
-        }
-    }
-    return eff;
+    return _PyJit_Ops[op].writes_heap;
 }
 
 uint8_t

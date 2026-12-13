@@ -89,17 +89,18 @@ typedef struct {
     MJSlotObjFact obj[MJ_DOM_MAX_TRACKED];
 } MJDomFacts;
 
-/* Stratified heap-mutation effect bits (shared by dom.c, opt.c, licm.c). */
-#define MJ_HEAP_NONE        0u
-#define MJ_HEAP_CONTAINERS  (1u << 0) /* container/dict/list/raw stores: kills container
-                                       * fields and globals/builtins valid; preserves
-                                       * exact_tp, type_ver, and shape */
-#define MJ_HEAP_SHAPES      (1u << 1) /* InlineValues/managed-dict shape transitions:
-                                       * kills shape; preserves exact_tp and type_ver */
-#define MJ_HEAP_PYTHON      (1u << 2) /* arbitrary Python, draining close, type writes:
-                                       * kills type_ver, shape, globals/builtins valid,
-                                       * and non-immutable exact_tp */
-#define MJ_HEAP_ALL         (MJ_HEAP_CONTAINERS | MJ_HEAP_SHAPES | MJ_HEAP_PYTHON)
+/* Stratified heap-mutation effect bits (shared by dom.c, opt.c, licm.c).
+ * Aliased directly to _PyJIT_HEAP_* generated in generated_jit_ops.c.h. */
+#define MJ_HEAP_NONE        ((uint8_t)_PyJIT_HEAP_NONE)
+#define MJ_HEAP_CONTAINERS  ((uint8_t)_PyJIT_HEAP_CONTAINERS) /* container/dict/list/raw stores: kills container
+                                                               * fields and globals/builtins valid; preserves
+                                                               * exact_tp, type_ver, and shape */
+#define MJ_HEAP_SHAPES      ((uint8_t)_PyJIT_HEAP_SHAPES)     /* InlineValues/managed-dict shape transitions:
+                                                               * kills shape; preserves exact_tp and type_ver */
+#define MJ_HEAP_PYTHON      ((uint8_t)_PyJIT_HEAP_PYTHON)     /* arbitrary Python, draining close, type writes:
+                                                               * kills type_ver, shape, globals/builtins valid,
+                                                               * and non-immutable exact_tp */
+#define MJ_HEAP_ALL         ((uint8_t)(MJ_HEAP_CONTAINERS | MJ_HEAP_SHAPES | MJ_HEAP_PYTHON))
 
 /* ---- dom.c: dominator tree, natural loops, and block IR cleanup -------- */
 extern int _PyMethodOpt_InsMayMutateHeap(const _PyJitIns *ins);

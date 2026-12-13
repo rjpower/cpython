@@ -30,6 +30,19 @@
 #include "clinic/codeobject.c.h"
 #include <stdbool.h>
 
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+static_assert(sizeof(PyCodeObject) <= 208,
+              "PyCodeObject must stay <= 208 B (0 B size growth)");
+static_assert(offsetof(PyCodeObject, _co_exec) < 64 &&
+              offsetof(PyCodeObject, co_flags) < 64 &&
+              offsetof(PyCodeObject, co_argcount) < 64 &&
+              offsetof(PyCodeObject, co_kwonlyargcount) < 64 &&
+              offsetof(PyCodeObject, co_framesize) < 64 &&
+              offsetof(PyCodeObject, co_version) < 64 &&
+              offsetof(PyCodeObject, co_consts) < 64,
+              "PyCodeObject hot call-dispatch fields must fit in CL0");
+#endif
+
 
 #define INITIAL_SPECIALIZED_CODE_SIZE 16
 

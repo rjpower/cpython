@@ -24,6 +24,19 @@ PyAPI_FUNC(PyObject *) _PyFunction_Vectorcall(
 #define FUNC_VERSION_CLEARED 1
 #define FUNC_VERSION_FIRST_VALID 2
 
+/* Packed call-dispatch metadata stored in PyFunctionObject.func_call_meta,
+ * synchronized whenever func_code is initialized or reassigned:
+ *   bits [0..15]:  co_argcount (valid when SIMPLE_DEF or EXACT_FAST is set)
+ *   bit  16:       _Py_FUNC_META_EXACT_FAST — co_kwonlyargcount == 0,
+ *                  0 <= co_argcount <= 4, no VARARGS/VARKEYWORDS/GEN/CORO/AGEN
+ *   bit  17:       _Py_FUNC_META_OPTIMIZED  — (co_flags & CO_OPTIMIZED) != 0
+ *   bit  18:       _Py_FUNC_META_SIMPLE_DEF — co_kwonlyargcount == 0,
+ *                  0 <= co_argcount <= 0xFFFF, no VARARGS/VARKEYWORDS/GEN/CORO/AGEN */
+#define _Py_FUNC_META_ARGCOUNT_MASK 0xFFFFu
+#define _Py_FUNC_META_EXACT_FAST    (1u << 16)
+#define _Py_FUNC_META_OPTIMIZED     (1u << 17)
+#define _Py_FUNC_META_SIMPLE_DEF    (1u << 18)
+
 extern PyFunctionObject* _PyFunction_FromConstructor(PyFrameConstructor *constr);
 
 

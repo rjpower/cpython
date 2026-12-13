@@ -2570,16 +2570,14 @@ static Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
 eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                        const PyValue *args, size_t nargsf, PyObject *kwnames)
 {
-    PyCodeObject *code = (PyCodeObject *)function->func_code;
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
-    if (kwnames == NULL &&
-        code->co_kwonlyargcount == 0 &&
-        !(code->co_flags & (CO_VARARGS | CO_VARKEYWORDS |
-                            CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)))
+    uint32_t meta = function->func_call_meta;
+    if (kwnames == NULL && (meta & _Py_FUNC_META_SIMPLE_DEF) != 0)
     {
-        Py_ssize_t argcount = code->co_argcount;
+        Py_ssize_t argcount = (Py_ssize_t)(meta & _Py_FUNC_META_ARGCOUNT_MASK);
         PyObject *defaults = function->func_defaults;
         if (nargs < argcount && defaults != NULL) {
+            PyCodeObject *code = (PyCodeObject *)function->func_code;
             Py_ssize_t ndefaults = PyTuple_GET_SIZE(defaults);
             Py_ssize_t need = argcount - nargs;
             if ((size_t)(ndefaults - need) <= (size_t)(argcount - need)) {
@@ -2642,13 +2640,16 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
     EVAL_CALL_STAT_INC(EVAL_CALL_FUNCTION_VECTORCALL);
     PyFunctionObject *function = (PyFunctionObject *)func;
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
-    PyCodeObject *code = (PyCodeObject *)function->func_code;
+    uint32_t meta = function->func_call_meta;
     if (Py_UNLIKELY(kwnames != NULL ||
-                    !code_binds_exactly(code, nargs) ||
-                    code_creates_generator(code) ||
-                    nargs > 4)) {
+                    ((uint64_t)(meta & (_Py_FUNC_META_EXACT_FAST |
+                                        _Py_FUNC_META_ARGCOUNT_MASK)) !=
+                     ((uint64_t)_Py_FUNC_META_EXACT_FAST + (uint64_t)nargs)))) {
         return eval_vector_value_slow(tstate, function, args, nargsf, kwnames);
     }
+    PyCodeObject *code = (PyCodeObject *)function->func_code;
+    assert(code_binds_exactly(code, nargs) && !code_creates_generator(code) &&
+           nargs <= 4);
     const _PyCodeExec *exec =
         (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
     if (Py_UNLIKELY(exec == NULL)) {

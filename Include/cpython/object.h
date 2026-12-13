@@ -300,7 +300,12 @@ struct _typeobject {
     destructor tp_finalize;
     vectorcallfunc tp_vectorcall;
 
-    /* Below here all fields are internal to the VM */
+    /* Below here all fields are internal to the VM.
+     * On 64-bit builds:
+     *   CL6 (+0x180..+0x1bf): tp_version_tag, tp_vectorcall, primary-supers
+     *     metadata, attr/slot flags, prop bloom, value vectorcall, _tp_iteritem.
+     *   CL7 (+0x1c0..+0x1ff, 64B-aligned): tp_primary_supers[8] (single CL).
+     *   CL8..CL9 (+0x200..+0x27f, 64B-aligned): 16 hot _PyValueSlots. */
 
     /* bitset of which type-watchers care about this type */
     unsigned char tp_watched;
@@ -309,6 +314,13 @@ struct _typeobject {
      * Zero means uncomputed/invalidated; valid only while tp_version_tag != 0. */
     uint8_t _tp_attr_flags;
 
+    /* Primary-supers metadata (display array sits 64B-aligned in CL7 below).
+     * tp_primary_depth is biased by +1: 0 means unready/overflow/custom MRO,
+     * 1.._Py_PRIMARY_SUPERS_DEPTH means this type sits at index (depth - 1).
+     * tp_mro_in_primary is 1 iff tp_mro contains solely tp_primary_supers[0..depth-1]. */
+    uint8_t tp_primary_depth;
+    uint8_t tp_mro_in_primary;
+
     /* Number of tp_version_tag values used.
      * Set to _Py_ATTR_CACHE_UNUSED if the attribute cache is
      * disabled for this type (e.g. due to custom MRO entries).
@@ -316,32 +328,34 @@ struct _typeobject {
      */
     uint16_t tp_versions_used;
 
+    /* CHA slot-shadow tracking flags (pycore_typeobject.h: _Py_TPSLOT_*). */
+    uint8_t _tp_slot_flags;
+    uint8_t _tp_slot_pad;
+
     /* 32-bit bloom filter over cached hashes of exact PyProperty_Type
      * descriptors in this type's MRO (valid when _tp_attr_flags & _Py_TPATTR_VALID). */
     uint32_t _tp_prop_bloom;
+    uint32_t _tp_tail_pad;
+
+    _Py_valuefunc tp_value_vectorcall;
+    Py_ssize_t tp_value_vectorcall_offset;
 
      /* Virtual iterator next function.
       * This function must escape to any code that can result in
       * the GC being run, such as Py_DECREF.  */
     _Py_iteritemfunc _tp_iteritem;
 
-    void *_tp_cache;
-
-    /* Value slots. PyType_Ready() inherits them beside the object slots.
-     * A positional static initialiser leaves them 0. */
-    _PyValueSlots tp_value;
-    Py_ssize_t tp_value_vectorcall_offset;
-    _Py_valuefunc tp_value_vectorcall;
-
-    /* Fixed-depth primary-supers display for O(1) PyType_IsSubtype().
-     * tp_primary_supers[d] holds the ancestor at primary depth d (0 = object).
-     * tp_primary_depth is biased by +1: 0 means unready/overflow/custom MRO,
-     * 1.._Py_PRIMARY_SUPERS_DEPTH means this type sits at index (depth - 1).
-     * tp_mro_in_primary is 1 iff tp_mro contains solely tp_primary_supers[0..depth-1]. */
+    /* Fixed-depth primary-supers display for O(1) PyType_IsSubtype() and
+     * BaseSlot PIC.  tp_primary_supers[d] holds the ancestor at primary
+     * depth d (0 = object).  64B-aligned at +0x1c0 on 64-bit builds. */
 #define _Py_PRIMARY_SUPERS_DEPTH 8
     PyTypeObject *tp_primary_supers[_Py_PRIMARY_SUPERS_DEPTH];
-    uint8_t tp_primary_depth;
-    uint8_t tp_mro_in_primary;
+
+    /* Value slots. PyType_Ready() inherits them beside the object slots.
+     * A positional static initialiser leaves them 0.  Starts at +0x200 (CL8). */
+    _PyValueSlots tp_value;
+
+    void *_tp_cache;
 };
 
 #define _Py_ATTR_CACHE_UNUSED (30000)  // (see tp_versions_used)

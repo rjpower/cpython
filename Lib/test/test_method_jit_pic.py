@@ -1547,6 +1547,262 @@ class TestMethodJitRegallocV2(unittest.TestCase):
         self.assertEqual(burst[-1], (399, 400, 401, 402))
         del burst
 
+    def test_base_slot_pic_polymorphic_subclasses_and_cha_invalidation(self):
+        # 12+ subclasses inheriting Base.__slots__ ('x', 'y') -> FB_MEGA
+        # exercises GetAttr.BaseSlot and StoreAttr.BaseSlot CHA fast paths.
+        class Base:
+            __slots__ = ("x", "y")
+
+        # Build 12 clean subclasses (mix of empty slots, extra slots, __dict__,
+        # and 3-level grandchildren).
+        subs = []
+        for i in range(10):
+            if i % 3 == 0:
+                c = type(f"BaseSlotSub{i}", (Base,), {"__slots__": ()})
+            elif i % 3 == 1:
+                c = type(f"BaseSlotSub{i}", (Base,), {"__slots__": (f"extra_{i}",)})
+            else:
+                # Has __dict__: __slots__ data descriptor still wins over __dict__
+                c = type(f"BaseSlotSub{i}", (Base,), {})
+            subs.append(c)
+        # 2 grandchildren (depth 4)
+        grand0 = type("BaseSlotGrand0", (subs[0],), {"__slots__": ("g0",)})
+        grand1 = type("BaseSlotGrand1", (subs[1],), {"__slots__": ()})
+        subs.extend([grand0, grand1])
+
+        objs = []
+        for i, cls in enumerate(subs):
+            o = cls()
+            o.x = i * 10
+            o.y = i + 100
+            if hasattr(o, "__dict__"):
+                # Instance __dict__ entry must NEVER shadow __slots__ data descr
+                o.__dict__["x"] = "dict_must_not_win"
+            objs.append(o)
+
+        def read_x(o):
+            return o.x
+
+        def write_x(o, v):
+            o.x = v
+
+        # Warm well past Tier-2 JIT compilation across all 12 subclasses
+        for r in range(600):
+            for i, o in enumerate(objs):
+                self.assertEqual(read_x(o), i * 10 + r)
+                write_x(o, i * 10 + r + 1)
+                self.assertEqual(read_x(o), i * 10 + r + 1)
+
+        # Unset slot on subclass must raise AttributeError
+        unset_obj = subs[7]()
+        with self.assertRaises(AttributeError):
+            read_x(unset_obj)
+
+        # Subclass with __getattr__: returns slot when set, calls __getattr__ when unset
+        class WithGetattr(Base):
+            __slots__ = ()
+            def __getattr__(self, name):
+                return f"fallback:{name}"
+
+        wg_set = WithGetattr()
+        wg_set.x = "present"
+        wg_unset = WithGetattr()
+        self.assertEqual(read_x(wg_set), "present")
+        self.assertEqual(read_x(wg_unset), "fallback:x")
+
+        # Subclass with __getattribute__ and __setattr__
+        set_log = []
+        class WithCustomHooks(Base):
+            __slots__ = ()
+            def __getattribute__(self, name):
+                if name == "x":
+                    return "custom_getattribute"
+                return super().__getattribute__(name)
+            def __setattr__(self, name, value):
+                set_log.append((name, value))
+                super().__setattr__(name, value)
+
+        wch = WithCustomHooks()
+        write_x(wch, 1234)
+        self.assertEqual(set_log, [("x", 1234)])
+        self.assertEqual(read_x(wch), "custom_getattribute")
+
+        # Multiple-inheritance mixin before Base (tp_mro_in_primary == 0):
+        # Mixin.x MUST shadow Base.x
+        class Mixin:
+            x = "from_mixin"
+
+        class MISub(Mixin, Base):
+            __slots__ = ()
+
+        mi = MISub()
+        self.assertEqual(read_x(mi), "from_mixin")
+
+        # Creating a NEW subclass with a static shadow AFTER JIT compilation
+        # must immediately invalidate BaseSlot guards on Base!
+        class StaticShadowSub(Base):
+            __slots__ = ()
+            x = "static_shadow"
+
+        self.assertEqual(read_x(StaticShadowSub()), "static_shadow")
+        # Duplicate __slots__ = ('x',) allocates a distinct slot at a new offset
+        class DupSlotSub(Base):
+            __slots__ = ("x",)
+
+        ds = DupSlotSub()
+        Base.x.__set__(ds, "base_slot_val")
+        DupSlotSub.x.__set__(ds, "sub_slot_val")
+        self.assertEqual(read_x(ds), "sub_slot_val")
+        write_x(ds, "sub_slot_v2")
+        self.assertEqual(DupSlotSub.x.__get__(ds), "sub_slot_v2")
+        self.assertEqual(Base.x.__get__(ds), "base_slot_val")
+
+        # Dynamic shadowing on an already-warmed clean Base2 hierarchy:
+        class Base2:
+            __slots__ = ("x",)
+
+        b2_subs = [type(f"B2Sub{i}", (Base2,), {"__slots__": ()}) for i in range(8)]
+        b2_objs = []
+        for i, cls in enumerate(b2_subs):
+            o = cls()
+            o.x = i
+            b2_objs.append(o)
+
+        def read_x2(o):
+            return o.x
+
+        def write_x2(o, v):
+            o.x = v
+
+        for _ in range(600):
+            for i, o in enumerate(b2_objs):
+                self.assertEqual(read_x2(o), i)
+                write_x2(o, i)
+
+        # Dynamically shadow with a property, then a plain class attr, then delete & re-add
+        prop_writes = []
+        b2_subs[2].x = property(
+            lambda self: "dyn_prop",
+            lambda self, v: prop_writes.append(v),
+        )
+        self.assertEqual(read_x2(b2_objs[2]), "dyn_prop")
+        write_x2(b2_objs[2], "pw1")
+        self.assertEqual(prop_writes, ["pw1"])
+        # Other siblings stay unaffected
+        self.assertEqual(read_x2(b2_objs[3]), 3)
+
+        b2_subs[4].x = 4242
+        self.assertEqual(read_x2(b2_objs[4]), 4242)
+        del b2_subs[4].x
+        self.assertEqual(read_x2(b2_objs[4]), 4)
+        b2_subs[4].x = 9999
+        self.assertEqual(read_x2(b2_objs[4]), 9999)
+
+        # Lifetime / GC safety: compile BaseSlot against an ephemeral Base3,
+        # destroy Base3 + subclasses, allocate unrelated types, and call again.
+        def read_ephem(o):
+            return o.x
+
+        def make_and_warm():
+            class EphemBase:
+                __slots__ = ("x",)
+            ephem_subs = [
+                type(f"EphemSub{i}", (EphemBase,), {"__slots__": ()})
+                for i in range(6)
+            ]
+            ephem_objs = []
+            for i, c in enumerate(ephem_subs):
+                inst = c()
+                inst.x = i
+                ephem_objs.append(inst)
+            for _ in range(600):
+                for i, inst in enumerate(ephem_objs):
+                    self.assertEqual(read_ephem(inst), i)
+
+        make_and_warm()
+        gc.collect()
+
+        class Unrelated:
+            __slots__ = ("x",)
+        u = Unrelated()
+        u.x = "still_safe"
+        self.assertEqual(read_ephem(u), "still_safe")
+
+    def test_function_call_meta_and_code_reassignment(self):
+        # Exercises _PyEval_VectorValue CL0 func_call_meta fast path (0..4 args),
+        # defaults slow path, varargs/kwonly, and dynamic f.__code__ mutation.
+        def f0():
+            return 10
+
+        def f1(a):
+            return a + 1
+
+        def f2(a, b=5):
+            return a + b
+
+        def f4(a, b, c, d):
+            return a + b + c + d
+
+        def f5(a, b, c, d, e):
+            return a + b + c + d + e
+
+        def f_kw(*, k=7):
+            return k
+
+        def f_var(*args):
+            return len(args)
+
+        # Call via C vectorcall (map / sorted / operator-like C callers hit _PyEval_VectorValue)
+        for _ in range(300):
+            self.assertEqual(f0(), 10)
+            self.assertEqual(list(map(f1, [1, 2, 3])), [2, 3, 4])
+            self.assertEqual(list(map(f2, [1, 2])), [6, 7])
+            self.assertEqual(list(map(f2, [1, 2], [10, 20])), [11, 22])
+            self.assertEqual(f4(1, 2, 3, 4), 10)
+            self.assertEqual(f5(1, 2, 3, 4, 5), 15)
+            self.assertEqual(f_kw(), 7)
+            self.assertEqual(f_kw(k=9), 9)
+            self.assertEqual(f_var(1, 2, 3), 3)
+
+        # Reassign __code__ dynamically: func_call_meta must update immediately!
+        def target_1(x):
+            return x * 2
+
+        def target_2(x, y):
+            return x * 10 + y
+
+        def target_var(*xs):
+            return sum(xs)
+
+        def target_kw(x, *, scale=3):
+            return x * scale
+
+        def mut(x):
+            return x + 100
+
+        for _ in range(200):
+            self.assertEqual(list(map(mut, [1, 2])), [101, 102])
+
+        mut.__code__ = target_2.__code__
+        with self.assertRaises(TypeError):
+            list(map(mut, [1]))
+        self.assertEqual(list(map(mut, [1, 2], [3, 4])), [13, 24])
+
+        mut.__code__ = target_var.__code__
+        self.assertEqual(list(map(mut, [5, 6])), [5, 6])
+        self.assertEqual(mut(1, 2, 3, 4), 10)
+
+        mut.__code__ = target_kw.__code__
+        with self.assertRaises(TypeError):
+            mut(4)
+        self.assertEqual(mut(4, scale=5), 20)
+        mut.__kwdefaults__ = {"scale": 3}
+        self.assertEqual(mut(4), 12)
+        mut.__kwdefaults__ = None
+
+        mut.__code__ = target_1.__code__
+        self.assertEqual(list(map(mut, [3, 4])), [6, 8])
+
 
 if __name__ == "__main__":
     unittest.main()

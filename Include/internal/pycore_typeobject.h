@@ -273,6 +273,24 @@ _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **re
 #define _Py_TPATTR_PROP_BLOOM      (1u << 2)
 #define _Py_TPATTR_OBJECT_CLASS    (1u << 3)
 
+/* CHA slot-shadow tracking flags in PyTypeObject._tp_slot_flags.
+ * _Py_TPSLOT_HAS_MEMBERS:
+ *   This heap type's own tp_dict contains at least one PyMemberDescrObject
+ *   (e.g. __slots__).
+ * _Py_TPSLOT_SUBCLASS_SHADOW:
+ *   At least one subclass has defined an attribute shadowing a member
+ *   descriptor on this type; BaseSlot PIC must not anchor on this type.
+ * _Py_TPSLOT_BASE_GUARDED:
+ *   At least one compiled JIT BaseSlot guard currently depends on this type's
+ *   tp_version_tag implying no subclass shadow; setting SUBCLASS_SHADOW clears
+ *   this bit and invalidates tp_version_tag via _PyType_Modified_Unlocked(). */
+#define _Py_TPSLOT_HAS_MEMBERS     (1u << 0)
+#define _Py_TPSLOT_SUBCLASS_SHADOW (1u << 1)
+#define _Py_TPSLOT_BASE_GUARDED    (1u << 2)
+
+extern int _PyType_MarkBaseSlotGuarded(PyTypeObject *base_tp,
+                                       unsigned int expected_ver);
+
 static inline uint32_t
 _PyType_PropBloomBit(Py_hash_t hash)
 {

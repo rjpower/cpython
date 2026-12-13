@@ -244,9 +244,6 @@ extern int _PyMethodSpecial_EmitBakedHintGuard(MJBlockEmit *be,
                                                int is_builtin,
                                                int need_cell_guard,
                                                int32_t fallback_bid);
-extern int _PyMethodSpecial_EmitListAppendStore(MJBlockEmit *be, _PyJitRef lo,
-                                                _PyJitRef item, int dup_item,
-                                                int32_t grow_bid);
 extern MJDictKeyKind _PyMethodSpecial_DictClassifyKey(const MJBlockEmit *be,
                                                       _PyJitRef key_ref,
                                                       PyObject **out_ko,

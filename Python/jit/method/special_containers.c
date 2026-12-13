@@ -2175,33 +2175,6 @@ try_inline_dict_store(const MJInlineSite *site, MJBlockEmit *be,
     return m->failed ? -1 : 1;
 }
 
-/* Shared inline store of a PyValue into an exact PyListObject when
- * ob_size < allocated; jumps to grow_bid when reallocation is needed.
- * When dup_item is non-zero, dups item AFTER the capacity guard so the
- * fallback path borrows untouched homes. */
-int
-_PyMethodSpecial_EmitListAppendStore(MJBlockEmit *be, _PyJitRef lo, _PyJitRef item,
-                          int dup_item, int32_t grow_bid)
-{
-    _PyJitRef n = _PyMethodJit_BeLoadFieldCached(
-        be, lo, _PyJIT_FIELD_List_size, _PyJIT_REP_I64, -1);
-    _PyJitRef alloc = _PyMethodJit_BeLoadFieldCached(
-        be, lo, _PyJIT_FIELD_List_allocated, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Lt, n, alloc, grow_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef items = _PyMethodJit_BeLoadFieldCached(
-        be, lo, _PyJIT_FIELD_List_items, _PyJIT_REP_PTR, -1);
-    _PyJitRef stored = dup_item ? _PyMethodJit_BeDup(be, item) : item;
-    _PyJitRef dst = be_ptr_at_indexed_off(be, items, n, 3, 0);
-    _PyMethodJit_BeStoreAtOff(be, dst, 0, stored);
-    _PyJitRef next_n = be_arith_i64(
-        be, _PyJIT_OP_arith_Add, n, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    _PyMethodJit_BeInitField(be, lo, _PyJIT_FIELD_List_size, -1, next_n);
-    return be->m->failed ? -1 : 0;
-}
-
-
 /* Inline guard-predicates immediately consumed by _PyTRACE_TPL_CHECK:
  * obj.DictSubscriptSlot, obj.DictAssignSlot, obj.ExactAnyDict,
  * obj.ExactAnySet, obj.ExactSequence, obj.ExactRangeIter,

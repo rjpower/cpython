@@ -137,8 +137,6 @@ typedef struct MJMatChain {
     uint16_t inner_vframe_off;
 } MJMatChain;
 
-#define MJ_MAX_TERM_REFS (_PyJIT_MAX_ARGS + 2)
-
 /* Collect pointers to every live SSA _PyJitRef slot owned by b's terminator.
  * Single source of truth across method_opt.c and method_pea.c so no pass can
  * silently omit a terminator kind (such as MJ_TERM_ALLOC_INIT). */

@@ -92,4 +92,7 @@
 #define MJ_MAX_PHI_PREDS   4
 #define MJ_MAX_CARRY_CANDS (MJ_MAX_CARRY * 2)
 
+/* Maximum SSA refs owned by a single block terminator (internal.h). */
+#define MJ_MAX_TERM_REFS (_PyJIT_MAX_ARGS + 2)
+
 #endif /* !Py_METHOD_JIT_POLICY_H */

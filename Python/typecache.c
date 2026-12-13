@@ -101,8 +101,11 @@ cache_set(PyTypeObject *type, struct type_cache *cache)
  *   slots can ever change). */
 static inline void
 l1_compute_inst_info(PyTypeObject *type, PyObject *name, PyValueBorrow val,
-                     uint16_t *basicsize_out, uint8_t *kind_out, uint8_t *ix_out)
+                     uint16_t *basicsize_out, uint8_t *kind_out, uint8_t *ix_out,
+                     uint8_t *meta_out)
 {
+    static_assert(SHARED_KEYS_MAX_SIZE <= _Py_TYPECACHE_META_IX_MASK + 1u,
+                  "L1 compact meta inline-slot index assumes SHARED_KEYS_MAX_SIZE <= 32");
     uint8_t dkind = _Py_TYPECACHE_DESCR_UNKNOWN;
     PyObject *descr = PyValue_ObjectOrNull(val);
     if (descr == NULL) {
@@ -136,7 +139,7 @@ l1_compute_inst_info(PyTypeObject *type, PyObject *name, PyValueBorrow val,
         if (keys != NULL) {
             Py_ssize_t ix = _PyDictKeys_StringLookupSplit(keys, name);
             bsize = (uint16_t)type->tp_basicsize;
-            if (ix >= 0 && ix <= UINT8_MAX) {
+            if (ix >= 0 && ix <= (Py_ssize_t)_Py_TYPECACHE_META_IX_MASK) {
                 ikind = _Py_TYPECACHE_INST_INLINE_SLOT;
                 ix_u8 = (uint8_t)ix;
             }
@@ -157,16 +160,20 @@ l1_compute_inst_info(PyTypeObject *type, PyObject *name, PyValueBorrow val,
     *basicsize_out = bsize;
     *kind_out = (uint8_t)(ikind | dkind);
     *ix_out = ix_u8;
+    *meta_out = _PyTypeCache_EncodeMeta(
+        ikind, dkind, ix_u8, bsize == (uint16_t)sizeof(PyObject));
 }
 #else
 static inline void
 l1_compute_inst_info(PyTypeObject *type, PyObject *name, PyValueBorrow val,
-                     uint16_t *basicsize_out, uint8_t *kind_out, uint8_t *ix_out)
+                     uint16_t *basicsize_out, uint8_t *kind_out, uint8_t *ix_out,
+                     uint8_t *meta_out)
 {
     (void)type; (void)name; (void)val;
     *basicsize_out = 0;
     *kind_out = _Py_TYPECACHE_INST_UNKNOWN;
     *ix_out = 0;
+    *meta_out = _Py_TYPECACHE_META_NONINLINE_UNK_BASE;
 }
 #endif
 
@@ -182,7 +189,7 @@ _PyTypeCache_InitInterp(PyInterpreterState *interp)
         }
         interp->types.type_cache_l1_raw = raw;
         uintptr_t aligned = ((uintptr_t)raw + align_mask) & ~(uintptr_t)align_mask;
-        interp->types.type_cache_l1 = (struct _type_cache_l1_entry *)aligned;
+        interp->types.type_cache_l1 = (struct _type_cache_l1_set *)aligned;
         assert(((uintptr_t)interp->types.type_cache_l1 & align_mask) == 0);
     }
 #else
@@ -212,13 +219,15 @@ _PyTypeCache_ClearL1(PyInterpreterState *interp)
 static void
 l1_purge_version(PyInterpreterState *interp, unsigned int version)
 {
-    struct _type_cache_l1_entry *l1 = interp->types.type_cache_l1;
+    struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
     if (l1 == NULL || version == 0) {
         return;
     }
-    for (uint32_t i = 0; i < _Py_TYPECACHE_L1_SIZE; i++) {
-        if (l1[i].version_tag == version) {
-            l1[i].version_tag = 0;
+    for (uint32_t s = 0; s < _Py_TYPECACHE_L1_SETS; s++) {
+        for (uint32_t w = 0; w < _Py_TYPECACHE_L1_WAYS; w++) {
+            if (l1[s].version_tag[w] == version) {
+                l1[s].version_tag[w] = 0;
+            }
         }
     }
 }
@@ -311,9 +320,9 @@ void
     uint16_t inst_basicsize = 0;
     uint8_t inst_kind = _Py_TYPECACHE_INST_UNKNOWN;
     uint8_t inst_ix = 0;
-    l1_compute_inst_info(type, name, value, &inst_basicsize, &inst_kind, &inst_ix);
-    _PyTypeCache_L1Store(interp, expected_version, name, guarded,
-                         inst_basicsize, inst_kind, inst_ix);
+    uint8_t meta = _Py_TYPECACHE_META_NONINLINE_UNK_BASE;
+    l1_compute_inst_info(type, name, value, &inst_basicsize, &inst_kind, &inst_ix, &meta);
+    _PyTypeCache_L1Store(interp, expected_version, name, guarded, meta);
 }
 
 /* The lookup path reads the version tag and nothing else; it does not ask the
@@ -368,10 +377,10 @@ _PyTypeCache_LookupSlow(PyTypeObject *type, PyObject *name)
             uint16_t inst_basicsize = 0;
             uint8_t inst_kind = _Py_TYPECACHE_INST_UNKNOWN;
             uint8_t inst_ix = 0;
+            uint8_t meta = _Py_TYPECACHE_META_NONINLINE_UNK_BASE;
             PyValueBorrow val = _PyValueGuarded_Load(guarded);
-            l1_compute_inst_info(type, name, val, &inst_basicsize, &inst_kind, &inst_ix);
-            _PyTypeCache_L1Store(_PyInterpreterState_GET(), version, name, guarded,
-                                 inst_basicsize, inst_kind, inst_ix);
+            l1_compute_inst_info(type, name, val, &inst_basicsize, &inst_kind, &inst_ix, &meta);
+            _PyTypeCache_L1Store(_PyInterpreterState_GET(), version, name, guarded, meta);
             OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
             OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
             return (_PyTypeCacheResult){

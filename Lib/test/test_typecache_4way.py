@@ -1,5 +1,5 @@
-"""Tests for 4-way 128B-set L1 type cache, Class-Attr/SetAttr PICs,
-and P0-2 Call.PolyExact compile-time callee liveness validation."""
+"""Tests for 3-way 64B single-line SoA L1 type cache (64 KiB), Class-Attr/SetAttr
+PICs, and P0-2 Call.PolyExact compile-time callee liveness validation."""
 
 import gc
 import sys
@@ -400,6 +400,78 @@ for _ in range(200):
             for _ in range(300):
                 self.assertEqual(poly_caller(live_a, 7), 107)
                 self.assertEqual(poly_caller(live_b, 7), 207)
+
+    def test_l1_compact_meta_basicsize_and_descr_kinds(self):
+        """Exercise compact 8-bit L1 meta encodings across basicsize==16,
+        basicsize>16 (__slots__+__dict__, Exception subclass), NO_DICT,
+        NOT_IN_KEYS, DESCR_DATA, DESCR_FUNC, and DESCR_METHOD on colliding
+        3-way sets for getattr, hasattr, setattr, and method calls."""
+        name = sys.intern("meta_probe_field")
+
+        def mk(i):
+            k = i % 6
+            if k == 0:
+                # basicsize == 16 inline slot (meta < 0x20)
+                return type(f"MB16_{i}", (), {name: f"cls16_{i}"})
+            if k == 1:
+                # basicsize > 16 inline slot via __slots__ + __dict__ (meta 0x20..0x3F)
+                return type(f"MBGenSlot_{i}", (), {"__slots__": ("extra", "__dict__"), name: f"clsgen_{i}"})
+            if k == 2:
+                # basicsize > 16 inline slot via C base subclass (Exception)
+                return type(f"MBExc_{i}", (Exception,), {name: f"clsexc_{i}"})
+            if k == 3:
+                # NO_DICT | DESCR_NONE (meta == 0x8B)
+                return type(f"MBNoDict_{i}", (), {"__slots__": (), name: f"clsnd_{i}"})
+            if k == 4:
+                # DESCR_DATA via __slots__ (meta == 0x8C)
+                return type(f"MBData_{i}", (), {"__slots__": (name,)})
+            # NOT_IN_KEYS | DESCR_FUNC (meta == 0x82)
+            def meth(self, v, k=i):
+                return v + k
+            return type(f"MBFunc_{i}", (), {name: meth})
+
+        classes = make_colliding_classes(name, 6, mk)
+        objs = []
+        for i, cls in enumerate(classes):
+            o = cls()
+            cname = cls.__name__
+            if cname.startswith(("MB16_", "MBGenSlot_", "MBExc_", "MBData_")):
+                setattr(o, name, f"v_{i}")
+            elif cname.startswith("MBFunc_"):
+                o.other = 1
+            objs.append(o)
+
+        def read_attr(items):
+            out = []
+            for o in items:
+                val = o.meta_probe_field
+                out.append(val(10) if callable(val) else val)
+            return out
+
+        def check_hasattr(items):
+            return [hasattr(o, "meta_probe_field") for o in items]
+
+        def check_getattr(items):
+            out = []
+            for o in items:
+                val = getattr(o, "meta_probe_field")
+                out.append(val(10) if callable(val) else val)
+            return out
+
+        def write_inline(items, tag):
+            for o in items:
+                o.meta_probe_field = tag
+
+        writable = [o for o in objs if type(o).__name__.startswith(("MB16_", "MBGenSlot_", "MBExc_"))]
+        expected = read_attr(objs)
+        for _ in range(300):
+            self.assertEqual(read_attr(objs), expected)
+            self.assertEqual(check_getattr(objs), expected)
+            self.assertEqual(check_hasattr(objs), [True] * len(objs))
+
+        for round_i in range(300):
+            write_inline(writable, f"w_{round_i}")
+            self.assertEqual([o.meta_probe_field for o in writable], [f"w_{round_i}"] * len(writable))
 
 
 if __name__ == "__main__":

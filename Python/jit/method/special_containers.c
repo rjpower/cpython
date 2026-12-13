@@ -4627,48 +4627,6 @@ try_inline_dict_slot_step(const MJInlineSite *site, uint16_t *next_slot,
 
 /* ---- Inline collections.deque.append fast path ------------------------- */
 
-typedef struct {
-    MJBlockEmit *be;
-    int32_t fallback_bid;
-} MJIntrinsicSinkCtx;
-
-static _PyJitRef
-mj_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
-                int64_t imm, const _PyJitRef *args, int nargs)
-{
-    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    return _PyMethodJit_BeEmitOp(sc->be, op, rep, field, imm, args, nargs);
-}
-
-static _PyJitRef
-mj_sink_emit_const(void *ctx, uint8_t rep, int64_t val)
-{
-    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    return _PyMethodJit_BeConst(sc->be, rep, val);
-}
-
-static int
-mj_sink_emit_guard(void *ctx, _PyJitRef cond)
-{
-    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    return _PyMethodJit_BeEmitGuard(sc->be, cond, sc->fallback_bid);
-}
-
-static _PyJitRef
-mj_sink_emit_dup(void *ctx, _PyJitRef val)
-{
-    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    return _PyMethodJit_BeDup(sc->be, val);
-}
-
-static void
-mj_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
-                         _PyJitRef owned_val)
-{
-    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    _PyMethodJit_BeStoreAtOff(sc->be, base_ptr, byte_off, owned_val);
-}
-
 static int
 try_inline_deque_append(const MJInlineSite *site, MJBlockEmit *be,
                         const _PyJitRef *args,
@@ -4750,14 +4708,7 @@ try_inline_deque_append(const MJInlineSite *site, MJBlockEmit *be,
         return -1;
     }
     MJIntrinsicSinkCtx sctx = {be, fallback_bid};
-    _PyJitEmitSink sink = {
-        .ctx = &sctx,
-        .emit_op = mj_sink_emit_op,
-        .emit_const = mj_sink_emit_const,
-        .emit_guard = mj_sink_emit_guard,
-        .emit_dup = mj_sink_emit_dup,
-        .emit_store_owned = mj_sink_emit_store_owned,
-    };
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
     _PyJitRef res = _PyJIT_NO_REF;
     if (_PyJitIntrinsic_EmitDequeAppend(&sink, &match.deque_append,
                                         args[1], args[2], &res) < 0) {

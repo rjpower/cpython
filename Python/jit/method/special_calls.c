@@ -2266,8 +2266,6 @@ emit_cvalue_fallback(const MJIntrinsicCtx *ctx)
 static int
 emit_intrinsic_list_pop0(const MJIntrinsicCtx *ctx)
 {
-    static_assert(sizeof(PyValue) == 8,
-                  "inline list.pop assumes 8-byte PyValue elements");
     MJMethod *m = ctx->site->m;
     MJBlockEmit *be = ctx->be;
     int32_t ok_bid = ctx->succ[0];
@@ -2286,50 +2284,12 @@ emit_intrinsic_list_pop0(const MJIntrinsicCtx *ctx)
                      fallback_bid) < 0) {
         return -1;
     }
-    _PyJitRef self_v = ctx->args[1];
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, self_v);
-    if (_PyMethodJit_BeEmitGuard(be, is_obj, fallback_bid) < 0) {
+    MJIntrinsicSinkCtx sctx = {be, fallback_bid};
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
+    _PyJitRef removed = _PyJIT_NO_REF;
+    if (_PyJitIntrinsic_EmitListPop0(&sink, ctx->args[1], &removed) < 0) {
         return -1;
     }
-    _PyJitRef lo = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, self_v);
-    _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
-        be, lo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)&PyList_Type),
-                     fallback_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef n = _PyMethodJit_BeLoadAtOff(
-        be, lo, (int64_t)offsetof(PyVarObject, ob_size), _PyJIT_REP_I64);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Lt,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0), n,
-                     fallback_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef new_n = be_arith_i64(
-        be, _PyJIT_OP_arith_Sub, n, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    _PyJitRef alloc = _PyMethodJit_BeLoadAtOff(
-        be, lo, (int64_t)offsetof(PyListObject, allocated), _PyJIT_REP_I64);
-    _PyJitRef half = be_arith_i64(
-        be, _PyJIT_OP_arith_Shr, alloc, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    /* Match Objects/listobject.c:list_resize no-shrink condition (<= 32 or >= alloc/2). */
-    _PyJitRef no_shrink_half = be_cmp_bool(be, _PyJIT_OP_arith_Le, half, new_n);
-    _PyJitRef no_shrink_small = be_cmp_bool(
-        be, _PyJIT_OP_arith_Le, alloc, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 32));
-    _PyJitRef keep = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Or, _PyJIT_REP_BOOL, no_shrink_half, no_shrink_small);
-    if (_PyMethodJit_BeEmitGuard(be, keep, fallback_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef items = _PyMethodJit_BeLoadFieldCached(
-        be, lo, _PyJIT_FIELD_List_items, _PyJIT_REP_PTR, -1);
-    _PyJitRef elem_ptr = be_ptr_at_indexed_off(be, items, new_n, 3, 0);
-    _PyJitRef removed = _PyMethodJit_BeLoadAtOff(be, elem_ptr, 0, _PyJIT_REP_WORD);
-    _PyMethodJit_BeStoreAtOff(
-        be, lo, (int64_t)offsetof(PyVarObject, ob_size), new_n);
     /* Ownership transfers directly from list->ob_item[new_n] to ok_pslot (0 RC). */
     _PyMethodJit_BeStoreTpl(be, (uint16_t)ok_pslot, removed);
     be_block(be)->term = MJ_TERM_JUMP;

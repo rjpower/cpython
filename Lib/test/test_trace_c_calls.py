@@ -700,6 +700,282 @@ assert dov.calls == 200 and dov[-1] == 199
         self.assertIn("mem.Store32", loop_body)
         self.assertIn("mem.Store64", loop_body)
 
+    def test_trace_inlines_list_pop(self):
+        code = """
+import gc, weakref
+
+class Tracked:
+    pass
+
+def drain_list(n):
+    total = 0
+    for i in range(n):
+        xs = [i, i + 1, i + 2, i + 3]
+        total += xs.pop()
+        total += xs.pop()
+    return total
+
+assert drain_list(3000) == sum((i + 3) + (i + 2) for i in range(3000))
+
+# Shrink trigger (allocated > 32 dropping below half must fall back cleanly)
+def pop_until_empty(xs):
+    acc = 0
+    while xs:
+        acc += xs.pop()
+    return acc
+
+big = list(range(200))
+assert pop_until_empty(big) == sum(range(200))
+assert big == []
+
+# Empty list must raise IndexError cleanly
+def pop_once(xs):
+    return xs.pop()
+
+for _ in range(2500):
+    assert pop_once([1]) == 1
+try:
+    pop_once([])
+    raise AssertionError("expected IndexError")
+except IndexError:
+    pass
+
+# Counted objects: ownership transfer from ob_item[n-1] must preserve refcounts
+refs = []
+def pop_objs(n):
+    for _ in range(n):
+        t = Tracked()
+        refs.append(weakref.ref(t))
+        xs = [t, t]
+        a = xs.pop()
+        b = xs.pop()
+        assert a is t and b is t
+
+pop_objs(2500)
+gc.collect()
+assert sum(1 for r in refs if r() is not None) == 0
+
+# Subclasses (inheriting and overriding pop)
+class SubList(list):
+    pass
+
+class OverrideList(list):
+    def __init__(self, items):
+        super().__init__(items)
+        self.calls = 0
+    def pop(self):
+        self.calls += 1
+        return super().pop()
+
+def pop_from_all(seq):
+    acc = 0
+    for xs in seq:
+        acc += xs.pop()
+    return acc
+
+sl = SubList([10, 20])
+ol = OverrideList([30, 40])
+mixed = [[1, 2] for _ in range(2500)] + [sl, ol]
+assert pop_from_all(mixed) == 2500 * 2 + 20 + 40
+assert ol.calls == 1 and sl == [10] and ol == [30]
+"""
+        res = script_helper.assert_python_ok(
+            "-X", "trace_dump=basic", "-X", "trace_filter=drain_list", "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="on",
+        )
+        out = (res.out + res.err).decode("utf-8", errors="replace")
+        self.assertIn("pytrace-trace 1", out)
+        first_trace = out.split("pytrace-trace 1", 1)[1].split("pytrace-trace 1", 1)[0]
+        self.assertIn("trace.Loop", first_trace)
+        loop_body = first_trace.split("trace.Loop", 1)[1]
+        self.assertNotIn("call.CValue0", loop_body)
+        self.assertIn("List.size", loop_body)
+        self.assertIn("mem.Load64", loop_body)
+
+    def test_trace_inlines_dict_get(self):
+        code = """
+import gc, weakref
+
+class Tracked:
+    pass
+
+def sum_str_dict(d, keys):
+    total = 0
+    for k in keys:
+        total += d.get(k)
+        total += d.get(k, 0)
+    return total
+
+d_small = {"alpha": 1, "beta": 2, "gamma": 3}
+assert sum_str_dict(d_small, ["alpha", "beta", "gamma"] * 1000) == 12000
+
+# Large dict (>128 slots, 2-byte dk_indices)
+d_wide = {f"k{i}": i for i in range(250)}
+wide_keys = list(d_wide.keys()) * 12
+assert sum_str_dict(d_wide, wide_keys) == 2 * 12 * sum(range(250))
+
+# Inline int keys (DICT_KEYS_GENERAL, both 1B and 2B indices)
+def sum_int_dict(d, n):
+    total = 0
+    for i in range(n):
+        total += d.get(i % 200, -1)
+    return total
+
+d_int = {i: i * 3 for i in range(200)}
+assert sum_int_dict(d_int, 3000) == sum((i % 200) * 3 for i in range(3000))
+
+# Missing key, custom default (including counted object), non-interned str,
+# uncached-hash str, non-ASCII str, split-table instance __dict__, subclasses.
+class Holder:
+    def __init__(self, a, b):
+        self.a = a
+        self.b = b
+
+class SubDict(dict):
+    pass
+
+class OverrideDict(dict):
+    def get(self, k, default=None):
+        return ("override", super().get(k, default))
+
+refs = []
+def exercise_edges(d, keys):
+    out = []
+    for k in keys:
+        t = Tracked()
+        refs.append(weakref.ref(t))
+        v1 = d.get(k)
+        v2 = d.get(k, t)
+        out.append((v1, v2 is t))
+    return out
+
+h = Holder(11, 22)
+non_interned = "".join(["al", "pha"])
+non_ascii = "caf\u00e9"
+d_edge = {"alpha": 7, non_ascii: 9}
+edge_keys = ["alpha"] * 2500 + [non_interned, "missing", non_ascii, 123]
+res = exercise_edges(d_edge, edge_keys)
+assert res[0] == (7, False)
+assert res[-4] == (7, False)
+assert res[-3] == (None, True)
+assert res[-2] == (9, False)
+assert res[-1] == (None, True)
+del res
+gc.collect()
+assert sum(1 for r in refs if r() is not None) == 0
+
+assert sum_str_dict(h.__dict__, ["a", "b"] * 100) == 2 * 100 * (11 + 22)
+sd = SubDict({"alpha": 5})
+assert sum_str_dict(sd, ["alpha"] * 100) == 1000
+od = OverrideDict({"alpha": 5})
+assert od.get("alpha") == ("override", 5)
+"""
+        res = script_helper.assert_python_ok(
+            "-X", "trace_dump=basic", "-X", "trace_filter=sum_str_dict", "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="on",
+        )
+        out = (res.out + res.err).decode("utf-8", errors="replace")
+        self.assertIn("pytrace-trace 1", out)
+        first_trace = out.split("pytrace-trace 1", 1)[1].split("pytrace-trace 1", 1)[0]
+        self.assertIn("trace.Loop", first_trace)
+        loop_body = first_trace.split("trace.Loop", 1)[1]
+        self.assertNotIn("call.CValue1", loop_body)
+        self.assertNotIn("call.CValue2", loop_body)
+        # Dict.keys is hoisted out of the loop body into the pre-loop prologue
+        self.assertIn("Dict.keys", first_trace)
+        self.assertNotIn("Dict.keys", loop_body)
+        self.assertIn("mem.Load16", loop_body)
+
+    def test_trace_inlines_str_startswith_endswith(self):
+        code = """
+def count_affixes(items):
+    total = 0
+    for s in items:
+        if s.startswith("SELECT "):
+            total += 1
+        if s.endswith(".py"):
+            total += 2
+        if s.startswith("_"):
+            total += 4
+        if s.endswith("application/json"):
+            total += 8
+    return total
+
+data = [
+    "SELECT * FROM t.py",
+    "_internal_application/json",
+    "plain_string_value",
+    "foo.py",
+] * 750
+expected = 750 * ((1 + 2) + (4 + 8) + 0 + 2)
+assert count_affixes(data) == expected
+
+# Edge cases: empty string, empty pattern, short strings, lengths 1..16,
+# dynamic 1-char and multi-char patterns, tuple of prefixes, non-ASCII, subclasses.
+def check_edges(items, dyn1, dyn3):
+    hits = 0
+    for s in items:
+        hits += int(s.startswith(""))
+        hits += int(s.endswith(""))
+        hits += int(s.startswith("a"))
+        hits += int(s.endswith("z"))
+        hits += int(s.startswith("ab"))
+        hits += int(s.endswith("xyz"))
+        hits += int(s.startswith("abcd"))
+        hits += int(s.endswith("12345678"))
+        hits += int(s.startswith(dyn1))
+        hits += int(s.endswith(dyn1))
+        hits += int(s.startswith(dyn3))
+        hits += int(s.startswith(("a", "c")))
+    return hits
+
+class SubStr(str):
+    pass
+
+class OverrideStr(str):
+    def startswith(self, prefix):
+        return True
+    def endswith(self, suffix):
+        return True
+
+edge_items = ["abcd12345678xyz"] * 2500 + [
+    "",
+    "a",
+    "z",
+    "caf\u00e9",
+    "\U0001f600abc",
+    SubStr("abcd12345678xyz"),
+    OverrideStr("nope"),
+]
+# Verify exact parity with CPython builtins via direct oracle check
+def oracle(items, dyn1, dyn3):
+    hits = 0
+    for s in items:
+        for fn, arg in (
+            (s.startswith, ""), (s.endswith, ""),
+            (s.startswith, "a"), (s.endswith, "z"),
+            (s.startswith, "ab"), (s.endswith, "xyz"),
+            (s.startswith, "abcd"), (s.endswith, "12345678"),
+            (s.startswith, dyn1), (s.endswith, dyn1),
+            (s.startswith, dyn3), (s.startswith, ("a", "c")),
+        ):
+            hits += int(fn(arg))
+    return hits
+
+assert check_edges(edge_items, "a", "abc") == oracle(edge_items, "a", "abc")
+"""
+        res = script_helper.assert_python_ok(
+            "-X", "trace_dump=basic", "-X", "trace_filter=count_affixes", "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="on",
+        )
+        out = (res.out + res.err).decode("utf-8", errors="replace")
+        self.assertIn("pytrace-trace 1", out)
+        first_trace = out.split("pytrace-trace 1", 1)[1].split("pytrace-trace 1", 1)[0]
+        self.assertIn("trace.Loop", first_trace)
+        loop_body = first_trace.split("trace.Loop", 1)[1]
+        self.assertNotIn("call.CValue1", loop_body)
+        self.assertIn("val.TruthObject", loop_body)
+
 
 if __name__ == "__main__":
     unittest.main()

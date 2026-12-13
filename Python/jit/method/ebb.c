@@ -1233,4 +1233,23 @@ _PyMethodJit_BeEmitFinalizerDrainCheck(MJBlockEmit *be, uint32_t ret_w)
     return m->failed ? -1 : 0;
 }
 
+/* Guard strict datastack headroom matching _PyThreadState_HasStackSpace():
+ * `need_bytes < (datastack_limit - datastack_top)`, preserving the strict
+ * `datastack_top < datastack_limit` invariant after pushing the callee frame. */
+int
+_PyMethodJit_BeEmitFrameSpaceGuard(MJBlockEmit *be, _PyJitRef tstate,
+                                   int64_t need_bytes, int32_t fallback_bid)
+{
+    _PyJitRef top = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_datastack_top, _PyJIT_REP_PTR, -1);
+    _PyJitRef lim = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_datastack_limit, _PyJIT_REP_PTR, -1);
+    _PyJitRef avail = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Sub, _PyJIT_REP_PTR, lim, top);
+    _PyJitRef fits = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, need_bytes), avail);
+    return _PyMethodJit_BeEmitGuard(be, fits, fallback_bid);
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

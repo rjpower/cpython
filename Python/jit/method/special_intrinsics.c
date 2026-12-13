@@ -2306,6 +2306,50 @@ mj_builtin_emitter(_PyJitIntrinsicId id)
     }
 }
 
+static int
+mj_match_intrinsic(PyInterpreterState *interp, uint8_t kind, int arg_n,
+                   int allow_builtin_fast, const _PyJitIR *ir,
+                   _PyJitRef match_ref, const _PyFbCall *cfb,
+                   _PyJitIntrinsicMatch *out, int *out_is_bound_cfunc)
+{
+    if (out_is_bound_cfunc != NULL) {
+        *out_is_bound_cfunc = 0;
+    }
+    if (kind == _PyJIT_INTRIN_DESCR_FAST) {
+        if (_PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
+                                  _PyJIT_INTRIN_DESCR_FAST, arg_n,
+                                  ir, match_ref, cfb, out)) {
+            return 1;
+        }
+        if (arg_n == 1) {
+            return _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
+                                         _PyJIT_INTRIN_DESCR_EXT, 1,
+                                         ir, match_ref, cfb, out);
+        }
+        return 0;
+    }
+    if (kind == _PyJIT_INTRIN_BUILTIN_FAST) {
+        if (allow_builtin_fast &&
+            _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
+                                  _PyJIT_INTRIN_BUILTIN_FAST, arg_n,
+                                  ir, match_ref, cfb, out)) {
+            return 1;
+        }
+        if (arg_n <= 2 &&
+            _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
+                                  _PyJIT_INTRIN_BOUND_CFUNC, arg_n,
+                                  ir, match_ref, cfb, out)) {
+            if (out_is_bound_cfunc != NULL) {
+                *out_is_bound_cfunc = 1;
+            }
+            return 1;
+        }
+        return 0;
+    }
+    return _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
+                                 kind, arg_n, ir, match_ref, cfb, out);
+}
+
 int
 _PyMethodSpecial_TryDispatchBuiltinIntrinsic(const MJInlineSite *site, uint16_t *next_slot,
                                MJBlockEmit *be, uint16_t call_op,
@@ -2416,38 +2460,9 @@ _PyMethodSpecial_TryDispatchBuiltinIntrinsic(const MJInlineSite *site, uint16_t 
 
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyJitIntrinsicMatch match;
-    int matched = 0;
-    if (kind == _PyJIT_INTRIN_DESCR_FAST) {
-        matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                        _PyJIT_INTRIN_DESCR_FAST, match_arg_n,
-                                        be_block(be)->ir, match_ref, cfb, &match);
-        if (!matched && match_arg_n == 1) {
-            matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                            _PyJIT_INTRIN_DESCR_EXT, 1,
-                                            be_block(be)->ir, match_ref, cfb, &match);
-        }
-    }
-    else if (kind == _PyJIT_INTRIN_BUILTIN_FAST) {
-        if (ctx.arg_base == 0) {
-            matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                            _PyJIT_INTRIN_BUILTIN_FAST, match_arg_n,
-                                            be_block(be)->ir, match_ref, cfb, &match);
-        }
-        if (!matched && match_arg_n <= 2) {
-            matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                            _PyJIT_INTRIN_BOUND_CFUNC, match_arg_n,
-                                            be_block(be)->ir, match_ref, cfb, &match);
-            if (matched) {
-                ctx.is_bound_cfunc = 1;
-            }
-        }
-    }
-    else {
-        matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                        kind, match_arg_n, be_block(be)->ir,
-                                        match_ref, cfb, &match);
-    }
-    if (!matched) {
+    if (!mj_match_intrinsic(interp, kind, match_arg_n, ctx.arg_base == 0,
+                            be_block(be)->ir, match_ref, cfb,
+                            &match, &ctx.is_bound_cfunc)) {
         return 0;
     }
     MJIntrinsicEmitFn emit_fn = mj_builtin_emitter(match.desc->id);
@@ -2529,35 +2544,8 @@ _PyMethodSpecial_CanInlineBuiltinWord(const MJMethod *m,
 
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyJitIntrinsicMatch match;
-    int matched = 0;
-    if (kind == _PyJIT_INTRIN_DESCR_FAST) {
-        matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                        _PyJIT_INTRIN_DESCR_FAST, arg_n,
-                                        NULL, _PyJIT_NO_REF, cfb, &match);
-        if (!matched && arg_n == 1) {
-            matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                            _PyJIT_INTRIN_DESCR_EXT, 1,
-                                            NULL, _PyJIT_NO_REF, cfb, &match);
-        }
-    }
-    else if (kind == _PyJIT_INTRIN_BUILTIN_FAST) {
-        if (!has_self && arg_n >= 2) {
-            matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                            _PyJIT_INTRIN_BUILTIN_FAST, arg_n,
-                                            NULL, _PyJIT_NO_REF, cfb, &match);
-        }
-        if (!matched && arg_n <= 2) {
-            matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                            _PyJIT_INTRIN_BOUND_CFUNC, arg_n,
-                                            NULL, _PyJIT_NO_REF, cfb, &match);
-        }
-    }
-    else {
-        matched = _PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
-                                        kind, arg_n, NULL, _PyJIT_NO_REF,
-                                        cfb, &match);
-    }
-    if (!matched) {
+    if (!mj_match_intrinsic(interp, kind, arg_n, !has_self,
+                            NULL, _PyJIT_NO_REF, cfb, &match, NULL)) {
         return 0;
     }
     if (mj_builtin_emitter(match.desc->id) == NULL) {

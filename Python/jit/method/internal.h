@@ -573,6 +573,8 @@ extern void _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t 
 extern _PyJitRef _PyMethodJit_BeEmitBinop(MJBlockEmit *be, uint16_t op, uint8_t rep,
                                             _PyJitRef a, _PyJitRef b);
 extern int _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyJitRef cond, int32_t target_bid);
+extern int _PyMethodJit_BeEmitFrameSpaceGuard(MJBlockEmit *be, _PyJitRef tstate,
+                                              int64_t need_bytes, int32_t fallback_bid);
 extern _PyJitRef _PyMethodJit_BeLoadFieldCached(MJBlockEmit *be, _PyJitRef obj,
                                                   uint16_t field, uint8_t rep, int64_t imm);
 extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, uint16_t field,

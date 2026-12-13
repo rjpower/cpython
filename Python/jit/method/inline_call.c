@@ -872,17 +872,9 @@ inl_emit_depth_and_space_guards(MJBlockEmit *be, const MJInlinePlan *plan,
     }
 
     if (plan->use_owned) {
-        _PyJitRef top = _PyMethodJit_BeLoadFieldCached(
-            be, tstate, _PyJIT_FIELD_Thread_datastack_top, _PyJIT_REP_PTR, -1);
-        _PyJitRef lim = _PyMethodJit_BeLoadFieldCached(
-            be, tstate, _PyJIT_FIELD_Thread_datastack_limit, _PyJIT_REP_PTR, -1);
         int64_t need_bytes = (int64_t)((size_t)plan->max_mat_slots * sizeof(PyObject *));
-        _PyJitRef end = _PyMethodJit_BeEmitBinop(
-            be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR,
-            top, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, need_bytes));
-        _PyJitRef fits = _PyMethodJit_BeEmitBinop(
-            be, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL, end, lim);
-        if (_PyMethodJit_BeEmitGuard(be, fits, fallback_bid) < 0) {
+        if (_PyMethodJit_BeEmitFrameSpaceGuard(be, tstate, need_bytes,
+                                               fallback_bid) < 0) {
             return -1;
         }
     }

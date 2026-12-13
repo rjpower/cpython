@@ -381,17 +381,8 @@ emit_call_poly_exact_inline(MJMethod *m, uint32_t w, int32_t entry_bid,
 
     int64_t need_bytes = (int64_t)(offsetof(_PyInterpreterFrame, slots) +
                                    (size_t)max_nslots * sizeof(PyValue));
-    _PyJitRef dtop = _PyMethodJit_BeLoadAtOff(
-        &ebe, tstate, (int64_t)offsetof(PyThreadState, datastack_top),
-        _PyJIT_REP_I64);
-    _PyJitRef dlim = _PyMethodJit_BeLoadAtOff(
-        &ebe, tstate, (int64_t)offsetof(PyThreadState, datastack_limit),
-        _PyJIT_REP_I64);
-    _PyJitRef avail = _PyMethodJit_BeEmitBinop(
-        &ebe, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64, dlim, dtop);
-    if (be_guard_cmp(&ebe, _PyJIT_OP_arith_LtU,
-                     _PyMethodJit_BeConst(&ebe, _PyJIT_REP_I64, need_bytes),
-                     avail, probe_bid) < 0) {
+    if (_PyMethodJit_BeEmitFrameSpaceGuard(&ebe, tstate, need_bytes,
+                                           probe_bid) < 0) {
         return -1;
     }
 

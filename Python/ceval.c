@@ -908,10 +908,6 @@ _PyEval_value_load_from_dict(PyThreadState *tstate, PyObject *namespace,
     return found;
 }
 
-static _PyStatusValue
-_PyForIter_VirtualIteratorNext(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                               PyValueBorrow iter, PyValue *index_ptr);
-
 void
 _PyEval_dtrace_function_return(_PyInterpreterFrame *frame)
 {
@@ -3323,17 +3319,6 @@ _PyForIter_StopIsExhaustion(PyThreadState *tstate, _PyInterpreterFrame *frame)
     _PyEval_MonitorRaise(tstate, frame, frame->instr_ptr);
     _PyErr_Clear(tstate);
     return 1;
-}
-
-/* Out of line, as when it was exported, for the steps that are not
- * FOR_ITER's own. */
-static Py_NO_INLINE _PyStatusValue
-_PyForIter_VirtualIteratorNext(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                               PyValueBorrow iter, PyValue *index_ptr)
-{
-    _PyForIterStep step = _PyForIter_VirtualIteratorNextInline(tstate, frame, iter, *index_ptr);
-    *index_ptr = step.cursor;
-    return (_PyStatusValue){step.status, step.value};
 }
 
 int

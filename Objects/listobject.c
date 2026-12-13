@@ -104,8 +104,18 @@ list_new_embedded(Py_ssize_t size, bool zero_items, bool track)
             ((PyObject **)mem)[1] = NULL;
         }
         emb = (_PyEmbeddedListObject *)(mem + presize);
+#ifdef _Py_NO_GC_HEAD
+        if (track) {
+            _PyObject_GC_Link((PyObject *)emb);
+        }
+        _PyObject_InitKnownGC((PyObject *)emb, &PyList_Type, true);
+        if (!track) {
+            ((PyObject *)emb)->ob_gc_bits = _PyGC_BITS_UNCOUNTED;
+        }
+#else
         _PyObject_GC_Link((PyObject *)emb);
         _PyObject_InitKnownGC((PyObject *)emb, &PyList_Type, true);
+#endif
     }
     ((PyObject *)emb)->ob_flags |= _Py_OBJ_LIST_EMBEDDED;
     PyListObject *op = &emb->base;
@@ -295,9 +305,7 @@ int
 _PyList_TrackFromJit(PyObject *op)
 {
     assert(PyList_CheckExact(op));
-    if (!_PyObject_GC_IS_TRACKED(op)) {
-        _PyObject_GC_TRACK(op);
-    }
+    _PyObject_GC_TrackAndCount(op);
     return 0;
 }
 
@@ -323,7 +331,9 @@ PyList_New(Py_ssize_t size)
 
     PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
     if (op == NULL) {
-        op = PyObject_GC_New(PyListObject, &PyList_Type);
+        op = track
+            ? PyObject_GC_New(PyListObject, &PyList_Type)
+            : (PyListObject *)_PyObject_GC_NewUntracked(&PyList_Type);
         if (op == NULL) {
             return NULL;
         }
@@ -361,7 +371,9 @@ list_new_prealloc(Py_ssize_t size, bool track)
 #endif
     PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
     if (op == NULL) {
-        op = PyObject_GC_New(PyListObject, &PyList_Type);
+        op = track
+            ? PyObject_GC_New(PyListObject, &PyList_Type)
+            : (PyListObject *)_PyObject_GC_NewUntracked(&PyList_Type);
         if (op == NULL) {
             return NULL;
         }
@@ -370,7 +382,9 @@ list_new_prealloc(Py_ssize_t size, bool track)
     if (op->ob_item == NULL) {
         Py_SET_SIZE(op, 0);
         op->allocated = 0;
-        _PyObject_GC_TRACK(op);
+        if (track) {
+            _PyObject_GC_TRACK(op);
+        }
         Py_DECREF(op);
         return PyErr_NoMemory();
     }
@@ -1198,7 +1212,12 @@ list_ass_slice_lock_held(PyListObject *a, Py_ssize_t ilow, Py_ssize_t ihigh, PyO
         item = a->ob_item;
         ptr_wise_atomic_memmove(a, &item[ihigh+d], &item[ihigh], k - ihigh);
     }
-    _PyList_MaintainTrackingArray(a, vitem, n);
+    if (v_as_SF != NULL && !_PyObject_GC_IS_TRACKED(a) &&
+        (_PyObject_GC_IS_TRACKED(v_as_SF) ||
+         (!PyList_CheckExact(v_as_SF) && !PyTuple_CheckExact(v_as_SF))))
+    {
+        _PyGC_MaintainTrackingArray((PyObject *)a, vitem, n);
+    }
     for (k = 0; k < n; k++, ilow++) {
         PyValueBorrow w = PyValue_Borrow(vitem[k]);
         item[ilow] = PyValue_DUP(w);
@@ -1410,7 +1429,8 @@ list_append_impl(PyListObject *self, PyValueBorrow object)
  * so the distinct source array remains valid across resize without copying
  * into a temporary tuple snapshot. */
 static int
-list_extend_from_values(PyListObject *self, const PyValue *src, Py_ssize_t n)
+list_extend_from_values(PyListObject *self, const PyValue *src, Py_ssize_t n,
+                        bool src_untracked)
 {
     if (n == 0) {
         return 0;
@@ -1433,7 +1453,9 @@ list_extend_from_values(PyListObject *self, const PyValue *src, Py_ssize_t n)
         return -1;
     }
 
-    _PyList_MaintainTrackingArray(self, src, n);
+    if (!src_untracked) {
+        _PyGC_MaintainTrackingArray((PyObject *)self, src, n);
+    }
     PyValue *dest = self->ob_item + m;
     for (Py_ssize_t i = 0; i < n; i++) {
         dest[i] = PyValue_DUP(PyValue_Borrow(src[i]));
@@ -1524,13 +1546,15 @@ _list_extend(PyListObject *self, PyObject *iterable)
     else if (PyList_CheckExact(iterable)) {
         Py_BEGIN_CRITICAL_SECTION2(self, iterable);
         res = list_extend_from_values(
-            self, _PyList_ITEMS(iterable), PyList_GET_SIZE(iterable));
+            self, _PyList_ITEMS(iterable), PyList_GET_SIZE(iterable),
+            !_PyObject_GC_IS_TRACKED(iterable));
         Py_END_CRITICAL_SECTION2();
     }
     else if (PyTuple_CheckExact(iterable)) {
         Py_BEGIN_CRITICAL_SECTION(self);
         res = list_extend_from_values(
-            self, _PyTuple_ITEMS(iterable), PyTuple_GET_SIZE(iterable));
+            self, _PyTuple_ITEMS(iterable), PyTuple_GET_SIZE(iterable),
+            !_PyObject_GC_IS_TRACKED(iterable));
         Py_END_CRITICAL_SECTION();
     }
     else if (PyAnySet_CheckExact(iterable)) {
@@ -3310,12 +3334,12 @@ PyList_AsTuple(PyObject *v)
     if (v == NULL || !PyList_Check(v)) { PyErr_BadInternalCall(); return NULL; }
     PyListObject *self = (PyListObject *)v;
     Py_ssize_t size = Py_SIZE(self);
-    PyObject *result = PyTuple_New(size);
-    if (result == NULL) return NULL;
-    for (Py_ssize_t i = 0; i < size; i++) {
-        PyTuple_SET_VALUE(result, i, PyValue_DUP(self->ob_item[i]));
+#ifdef _Py_NO_GC_HEAD
+    if (PyList_CheckExact(self) && !_PyObject_GC_IS_TRACKED(self)) {
+        return _PyTuple_FromUntrackedValueArray(self->ob_item, size);
     }
-    return result;
+#endif
+    return _PyTuple_FromValueArray(self->ob_item, size);
 }
 
 PyObject *
@@ -3669,7 +3693,11 @@ list_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
          * _Py_NO_GC_HEAD and re-tracking only if a GC element is added. */
         PyListObject *op = _Py_FREELIST_POP_KNOWN_GC(PyListObject, lists, true);
         if (op == NULL) {
+#ifdef _Py_NO_GC_HEAD
+            op = (PyListObject *)_PyObject_GC_NewUntracked(&PyList_Type);
+#else
             op = PyObject_GC_New(PyListObject, &PyList_Type);
+#endif
             if (op == NULL) {
                 return PyValue_NULL;
             }
@@ -4074,7 +4102,12 @@ allocate_garbage:;
 
         selfitems = self->ob_item;
         seqitems = PyList_Check(seq) ? _PyList_ITEMS(seq) : _PyTuple_ITEMS(seq);
-        _PyList_MaintainTrackingArray(self, seqitems, slicelength);
+        if (!_PyObject_GC_IS_TRACKED(self) &&
+            (_PyObject_GC_IS_TRACKED(seq) ||
+             (!PyList_CheckExact(seq) && !PyTuple_CheckExact(seq))))
+        {
+            _PyGC_MaintainTrackingArray((PyObject *)self, seqitems, slicelength);
+        }
         for (cur = start, i = 0; i < slicelength;
              cur += (size_t)step, i++) {
             garbage[i] = selfitems[cur];

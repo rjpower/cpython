@@ -56,7 +56,8 @@ tuple_alloc_slow(Py_ssize_t size)
                 sizeof(PyValue))) / sizeof(PyValue)) {
         return (PyTupleObject *)PyErr_NoMemory();
     }
-    PyTupleObject *result = PyObject_GC_NewVar(PyTupleObject, &PyTuple_Type, size);
+    PyTupleObject *result = (PyTupleObject *)_PyObject_GC_NewVarUntracked(
+        &PyTuple_Type, size);
     if (result != NULL) {
         _PyTuple_RESET_HASH_CACHE(result);
     }
@@ -226,22 +227,11 @@ _PyTuple_MaybeUntrack(PyObject *op)
     _PyObject_GC_UNTRACK(op);
 }
 
-/* Fast, but conservative check if an object maybe tracked
-   May return true for an object that is not tracked,
-   Will always return true for an object that is tracked.
-   This is a temporary workaround until _PyObject_GC_IS_TRACKED
-   becomes fast and safe to call on non-GC objects.
-*/
 static inline bool
 maybe_tracked(PyValue value)
 {
-#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
-    if (!PyValue_RefcountOnObject(value)) {
-        return false;
-    }
-    PyObject *op = _PyValue_AsKnownObjectBorrowPointer(value);
-    assert((op->ob_flags & _Py_OBJ_HAVE_GC) != 0 || !_PyObject_GC_MAY_BE_TRACKED(op));
-    return (op->ob_flags & _Py_OBJ_HAVE_GC) != 0;
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    return _PyGC_ValueMayBeTracked(PyValue_Borrow(value));
 #else
     return _PyTuple_ValueMaybeTracked(value);
 #endif
@@ -256,6 +246,43 @@ tuple_finish_track(PyTupleObject *tuple, bool track, bool has_counted)
     else if (!has_counted) {
         _PyObject_SetNoCountedRefs((PyObject *)tuple);
     }
+}
+
+PyObject *
+_PyTuple_New2Untracked(void)
+{
+    PyTupleObject *op = tuple_alloc(2);
+    if (op == NULL) {
+        return NULL;
+    }
+    op->ob_item[0] = PyValue_NULL;
+    op->ob_item[1] = PyValue_NULL;
+    return (PyObject *)op;
+}
+
+PyObject *
+_PyTuple_FromUntrackedValueArray(const PyValue *src, Py_ssize_t n)
+{
+    if (n == 0) {
+        return tuple_get_empty();
+    }
+    PyTupleObject *tuple = tuple_alloc(n);
+    if (tuple == NULL) {
+        return NULL;
+    }
+    bool has_counted = false;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        assert(PyValue_IsLanguageValue(src[i]));
+        PyValue v = PyValue_DUP(src[i]);
+        tuple->ob_item[i] = v;
+        _PyValue_CheckHome(v);
+        assert(!maybe_tracked(v));
+        has_counted |= PyValue_RefcountOnObject(v);
+    }
+    if (!has_counted) {
+        _PyObject_SetNoCountedRefs((PyObject *)tuple);
+    }
+    return (PyObject *)tuple;
 }
 
 PyObject *
@@ -769,12 +796,10 @@ tuple_track_check_item(PyValue v, bool *has_counted)
 {
     _PyValue_CheckHome(v);
     assert(!PyValue_IsNull(v));
-#if SIZEOF_VOID_P > 4 && !defined(Py_GIL_DISABLED)
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
     if (_PyValue_OwnsCountNotNull(v)) {
         *has_counted = true;
-        PyObject *op = _PyValue_AsKnownObjectBorrowPointer(v);
-        assert((op->ob_flags & _Py_OBJ_HAVE_GC) != 0 || !_PyObject_GC_MAY_BE_TRACKED(op));
-        if (op->ob_flags & _Py_OBJ_HAVE_GC) {
+        if (_PyGC_ValueMayBeTracked(PyValue_Borrow(v))) {
             return 1;
         }
     }

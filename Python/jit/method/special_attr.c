@@ -2529,7 +2529,7 @@ _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
 #else
     MJMethod *m = site->m;
     if (ok_pslot < 0 || (is_method && ok_sslot < 0) || be_block(be)->is_cold ||
-        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 12) {
+        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 13) {
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
@@ -2649,6 +2649,15 @@ _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
     _PyJitRef interp = _PyMethodJit_BeLoadFieldCached(
         be, _PyMethodJit_BeThread(be), _PyJIT_FIELD_Thread_interp,
         _PyJIT_REP_PTR, -1);
+    static_assert(sizeof(((PyInterpreterState *)0)->types.mutation_depth) == 4,
+                  "super_cache mutation_depth guard expects 32-bit unsigned int");
+    _PyJitRef mut_depth = _PyMethodJit_BeLoadU32At(
+        be, interp, (int64_t)offsetof(PyInterpreterState, types.mutation_depth));
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, mut_depth,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0),
+                     fallback_bid) < 0) {
+        return -1;
+    }
     _PyJitRef cache = _PyMethodJit_BeLoadAtOff(
         be, interp, (int64_t)offsetof(PyInterpreterState, types.super_cache),
         _PyJIT_REP_PTR);

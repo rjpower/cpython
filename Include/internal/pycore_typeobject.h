@@ -268,10 +268,11 @@ _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **re
  * _Py_TPATTR_PROP_BLOOM:
  *   _PyAttr_FrameTarget(owner, name) can only be non-NULL for an exact str
  *   whose cached hash hits _tp_prop_bloom. */
-#define _Py_TPATTR_VALID           (1u << 0)
-#define _Py_TPATTR_NO_FRAME_TARGET (1u << 1)
-#define _Py_TPATTR_PROP_BLOOM      (1u << 2)
-#define _Py_TPATTR_OBJECT_CLASS    (1u << 3)
+#define _Py_TPATTR_VALID               (1u << 0)
+#define _Py_TPATTR_NO_FRAME_TARGET     (1u << 1)
+#define _Py_TPATTR_PROP_BLOOM          (1u << 2)
+#define _Py_TPATTR_OBJECT_CLASS        (1u << 3)
+#define _Py_TPATTR_PLAIN_INSTANCECHECK (1u << 4)
 
 /* CHA slot-shadow tracking flags in PyTypeObject._tp_slot_flags.
  * _Py_TPSLOT_HAS_MEMBERS:
@@ -326,6 +327,19 @@ _PyType_HasObjectClassFast(PyTypeObject *tp)
         return 1;
     }
     return _PyType_HasObjectClass(tp);
+}
+
+/* O(1) inline fast path for _PyType_HasPlainInstanceCheck(meta) using the
+ * cached _Py_TPATTR_PLAIN_INSTANCECHECK bit in meta->_tp_attr_flags. */
+static inline int
+_PyType_HasPlainInstanceCheckFast(PyTypeObject *meta)
+{
+    if (!Py_UNLIKELY((FT_ATOMIC_LOAD_UINT8(meta->_tp_attr_flags) &
+                      _Py_TPATTR_PLAIN_INSTANCECHECK) == 0))
+    {
+        return 1;
+    }
+    return _PyType_HasPlainInstanceCheck(meta);
 }
 
 #ifdef __cplusplus

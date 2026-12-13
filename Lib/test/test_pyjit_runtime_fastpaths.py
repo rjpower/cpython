@@ -671,5 +671,183 @@ class ContainerFastPathTests(unittest.TestCase):
         self.assertEqual(reentered, [(3, 30)])
 
 
+class PlainInstanceCheckAndTypeCallTests(unittest.TestCase):
+    def test_plain_instancecheck_flag_metaclass_mutations(self):
+        import abc
+
+        # 1. Plain metaclass (no __instancecheck__ override): fast path.
+        class PlainMeta(type):
+            pass
+
+        class SubPlainMeta(PlainMeta):
+            pass
+
+        class Expr(metaclass=PlainMeta):
+            pass
+
+        class SubExpr(Expr):
+            pass
+
+        class DeepExpr(metaclass=SubPlainMeta):
+            pass
+
+        e = SubExpr()
+        d = DeepExpr()
+        other = object()
+
+        def check_hot(obj, cls):
+            return isinstance(obj, cls)
+
+        for _ in range(300):
+            self.assertTrue(check_hot(e, Expr))
+            self.assertFalse(check_hot(other, Expr))
+            self.assertTrue(check_hot(d, DeepExpr))
+            self.assertFalse(check_hot(e, DeepExpr))
+            self.assertTrue(isinstance(e, (int, Expr)))
+            self.assertFalse(isinstance(other, (int, Expr)))
+
+        # 2. Dynamic PlainMeta.__instancecheck__ override must immediately
+        # invalidate the flag on PlainMeta AND SubPlainMeta.
+        calls = []
+
+        def custom_check(cls, inst):
+            calls.append((cls, inst))
+            return getattr(inst, "magic", False)
+
+        PlainMeta.__instancecheck__ = custom_check
+        try:
+            class Fake:
+                magic = True
+
+            f = Fake()
+            self.assertTrue(check_hot(f, Expr))
+            self.assertTrue(check_hot(f, DeepExpr))
+            self.assertFalse(check_hot(other, Expr))
+            self.assertEqual(len(calls), 3)
+        finally:
+            del PlainMeta.__instancecheck__
+
+        # After deleting the override, plain behavior returns.
+        self.assertTrue(check_hot(e, Expr))
+        self.assertFalse(check_hot(other, Expr))
+
+        # 3. Metaclass with static __instancecheck__ override.
+        class CustomMeta(type):
+            def __instancecheck__(cls, inst):
+                return inst == 42
+
+        class Only42(metaclass=CustomMeta):
+            pass
+
+        for _ in range(200):
+            self.assertTrue(check_hot(42, Only42))
+            self.assertFalse(check_hot(43, Only42))
+
+        # 4. abc.ABCMeta virtual subclass registration.
+        class MyABC(metaclass=abc.ABCMeta):
+            pass
+
+        class VirtualImpl:
+            pass
+
+        MyABC.register(VirtualImpl)
+        v = VirtualImpl()
+        for _ in range(200):
+            self.assertTrue(check_hot(v, MyABC))
+            self.assertFalse(check_hot(other, MyABC))
+
+        # 5. Mutating Meta.__bases__ from PlainMeta -> CustomMeta.
+        class MutableMeta(PlainMeta):
+            pass
+
+        class Target(metaclass=MutableMeta):
+            pass
+
+        class SubTarget(Target):
+            pass
+
+        st = SubTarget()
+        for _ in range(100):
+            self.assertTrue(check_hot(st, Target))
+            self.assertFalse(check_hot(42, Target))
+
+        MutableMeta.__bases__ = (CustomMeta,)
+        self.assertTrue(check_hot(42, Target))
+        self.assertFalse(check_hot(st, Target))
+
+    def test_object_new_and_type_call_fast_paths(self):
+        import abc
+
+        # Default object.__new__ + object.__init__
+        class Bare:
+            pass
+
+        for _ in range(200):
+            b = Bare()
+            self.assertIs(type(b), Bare)
+        with self.assertRaises(TypeError):
+            Bare(1)
+        with self.assertRaises(TypeError):
+            Bare(x=1)
+
+        # Default object.__new__ + Python __init__ (pos & kw args, error path)
+        class Point:
+            def __init__(self, x, y=0):
+                if x < 0:
+                    raise ValueError("neg")
+                self.x = x
+                self.y = y
+
+        for i in range(200):
+            p = Point(i, y=i + 1)
+            self.assertEqual((p.x, p.y), (i, i + 1))
+        with self.assertRaises(ValueError):
+            Point(-1)
+
+        # Abstract class: excess args error precedes abstract error
+        class Abs(abc.ABC):
+            @abc.abstractmethod
+            def f(self):
+                pass
+
+        with self.assertRaisesRegex(TypeError, "Can't instantiate abstract class"):
+            Abs()
+        with self.assertRaisesRegex(TypeError, "takes no arguments"):
+            Abs(1)
+
+        # Custom __new__ returning instance, subclass, or non-instance
+        inits = []
+
+        class CustomNew:
+            def __new__(cls, mode, val=0):
+                if mode == "other":
+                    return val
+                return super().__new__(cls)
+
+            def __init__(self, mode, val=0):
+                inits.append((mode, val))
+
+        for i in range(100):
+            self.assertEqual(CustomNew("other", val=i), i)
+        self.assertEqual(inits, [])
+        inst = CustomNew("self", val=7)
+        self.assertIsInstance(inst, CustomNew)
+        self.assertEqual(inits, [("self", 7)])
+
+        # C-API __init__ subclass (dict) with kwargs
+        class MyDict(dict):
+            pass
+
+        d = MyDict(a=1, b=2)
+        self.assertEqual(d, {"a": 1, "b": 2})
+
+        # type() 1-arg and 3-arg calls
+        self.assertIs(type(42), int)
+        Dyn = type("Dyn", (), {"k": 9})
+        self.assertEqual(Dyn().k, 9)
+        with self.assertRaises(TypeError):
+            type(1, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

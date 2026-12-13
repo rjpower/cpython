@@ -609,6 +609,40 @@ class TestSuper(unittest.TestCase):
         self.assertIs(u.__thisclass__, C)
         self.assertIs(u.__self_class__, E)
 
+    def test_super_cache_reentrant_type_mutation(self):
+        # Warm up JIT-M TryInlineSuperLookup, then invoke super() re-entrantly
+        # during a metaclass mro() call while interp->types.mutation_depth > 0.
+        observed = []
+
+        class Base1:
+            def m(self):
+                return "base1"
+
+        class Base2:
+            def m(self):
+                return "base2"
+
+        class HotMeta(type):
+            def mro(cls):
+                if cls.__name__ == "Sub" and target_inst[0] is not None:
+                    observed.append(target_inst[0].call_super())
+                return super().mro()
+
+        target_inst = [None]
+
+        class Sub(Base1, metaclass=HotMeta):
+            def call_super(self):
+                return super().m()
+
+        inst = Sub()
+        for _ in range(500):
+            self.assertEqual(inst.call_super(), "base1")
+
+        target_inst[0] = inst
+        Sub.__bases__ = (Base2,)
+        self.assertEqual(inst.call_super(), "base2")
+        self.assertEqual(observed, ["base1"])
+
 
 if __name__ == "__main__":
     unittest.main()

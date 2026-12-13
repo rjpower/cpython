@@ -395,14 +395,14 @@ class GCTests(unittest.TestCase):
     def test_get_count(self):
         gc.collect()
         a, b, c = gc.get_count()
-        x = []
+        x = set()
         d, e, f = gc.get_count()
         self.assertEqual((b, c), (0, 0))
         self.assertEqual((e, f), (0, 0))
         # This is less fragile than asserting that a equals 0.
         self.assertLess(a, 5)
-        # Between the two calls to get_count(), at least one object was
-        # created (the list).
+        # Between the two calls to get_count(), at least one tracked object
+        # was created.
         self.assertGreater(d, a)
 
     @refcount_test
@@ -1813,6 +1813,143 @@ class GCTests(unittest.TestCase):
             """)
             assert_python_ok("-c", script, PYJIT_TRACE="on")
 
+    @requires_gil_enabled('tests _Py_NO_GC_HEAD untracked gen0 accounting')
+    @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
+    def test_untracked_containers_no_phantom_gen0_count(self):
+        import weakref
+
+        class Box:
+            pass
+
+        # 1. Primitive-only tuples from list/dict/nested-tuple start untracked
+        # immediately (without waiting for a GC collection).
+        prim_list = [1, 2, "abc", None, 3.5]
+        self.assertFalse(gc.is_tracked(prim_list))
+        t_from_list = tuple(prim_list)
+        self.assertFalse(gc.is_tracked(t_from_list))
+
+        nested_prim_tuple = ((1, 2), ("a", "b"))
+        self.assertFalse(gc.is_tracked(nested_prim_tuple))
+
+        d_prim = {"a": 1, "b": "two", "c": (3, 4)}
+        self.assertFalse(gc.is_tracked(d_prim))
+        self.assertFalse(gc.is_tracked({}))
+        self.assertFalse(gc.is_tracked(dict()))
+        self.assertFalse(gc.is_tracked(d_prim | {"d": 5}))
+        self.assertFalse(gc.is_tracked(dict.fromkeys(["x", "y"], 0)))
+
+        for pair in d_prim.items():
+            self.assertFalse(gc.is_tracked(pair))
+        d_pop = {"k": 1, "k2": "v"}
+        self.assertFalse(gc.is_tracked(d_pop.popitem()))
+
+        # GC-containing tuples from list/dict MUST still be tracked.
+        b = Box()
+        self.assertTrue(gc.is_tracked(tuple([b, 1])))
+        self.assertTrue(gc.is_tracked(next(iter({"k": b}.items()))))
+        self.assertTrue(gc.is_tracked({"k": b}.popitem()))
+        self.assertTrue(gc.is_tracked(((1, 2), [])))
+
+        # 2. Allocating 100,000 untracked containers must NOT bump gen-0 count
+        # or fire phantom gen-0 collections (with automatic GC enabled).
+        was_enabled = gc.isenabled()
+        gc.enable()
+        try:
+            def churn_untracked():
+                for i in range(25_000):
+                    _ = []
+                    _ = {}
+                    _ = [1, 2, 3]
+                    _ = tuple([i, i + 1])
+
+            # Warm up JIT-M on churn_untracked first.
+            churn_untracked()
+            gc.collect()
+            colls_before = gc.get_stats()[0]["collections"]
+            cnt_before = gc.get_count()[0]
+            churn_untracked()
+            cnt_after = gc.get_count()[0]
+            colls_after = gc.get_stats()[0]["collections"]
+            self.assertEqual(colls_after, colls_before)
+            self.assertLess(cnt_after - cnt_before, 50)
+
+            # Also test live (non-freelist-recycled) untracked containers overflowing
+            # freelists: neither allocation nor deletion should trigger phantom GC
+            # or underflow gen-0 count.
+            gc.collect()
+            colls_before = gc.get_stats()[0]["collections"]
+            cnt_before = gc.get_count()[0]
+            live_tuples = [tuple([i, i + 1]) for i in range(5000)]
+            self.assertFalse(gc.is_tracked(live_tuples[0]))
+            self.assertFalse(gc.is_tracked(live_tuples[-1]))
+            colls_after = gc.get_stats()[0]["collections"]
+            cnt_after = gc.get_count()[0]
+            self.assertEqual(colls_after, colls_before)
+            self.assertLess(cnt_after - cnt_before, 50)
+            del live_tuples
+
+            # 3. Untracked -> tracked transitions on cyclic leaks MUST still count
+            # and trigger automatic Gen-0 collection cleanly (both list and dict).
+            def leak_list_cycles():
+                wrs = []
+                for _ in range(3000):
+                    a = []
+                    b_obj = Box()
+                    a.append(a)
+                    a.append(b_obj)
+                    wrs.append(weakref.ref(b_obj))
+                return wrs
+
+            def leak_dict_cycles():
+                wrs = []
+                for _ in range(3000):
+                    d = {}
+                    b_obj = Box()
+                    d["self"] = d
+                    d["b"] = b_obj
+                    wrs.append(weakref.ref(b_obj))
+                return wrs
+
+            gc.collect()
+            c0 = gc.get_stats()[0]["collections"]
+            wrs_l = leak_list_cycles()
+            self.assertGreater(gc.get_stats()[0]["collections"], c0)
+            gc.collect()
+            self.assertTrue(all(r() is None for r in wrs_l))
+
+            c0 = gc.get_stats()[0]["collections"]
+            wrs_d = leak_dict_cycles()
+            self.assertGreater(gc.get_stats()[0]["collections"], c0)
+            gc.collect()
+            self.assertTrue(all(r() is None for r in wrs_d))
+        finally:
+            if not was_enabled:
+                gc.disable()
+
+        # 4. O(1) untracked-source list slice/extend skip vs tracked-source retrack.
+        src_u = [1, 2, 3, 4, 5]
+        dst = [10, 20]
+        self.assertFalse(gc.is_tracked(src_u))
+        self.assertFalse(gc.is_tracked(dst))
+        dst.extend(src_u)
+        self.assertFalse(gc.is_tracked(dst))
+        dst[1:3] = src_u
+        self.assertFalse(gc.is_tracked(dst))
+        dst[::2] = [9] * len(dst[::2])
+        self.assertFalse(gc.is_tracked(dst))
+
+        src_t = [1, Box()]
+        self.assertTrue(gc.is_tracked(src_t))
+        dst2 = [10, 20]
+        dst2.extend(src_t)
+        self.assertTrue(gc.is_tracked(dst2))
+        dst3 = [10, 20, 30]
+        dst3[0:2] = src_t
+        self.assertTrue(gc.is_tracked(dst3))
+        dst4 = [10, 20, 30, 40]
+        dst4[::2] = src_t
+        self.assertTrue(gc.is_tracked(dst4))
+
 
 class GCCallbackTests(unittest.TestCase):
     def setUp(self):
@@ -2081,7 +2218,7 @@ class GCTogglingTests(unittest.TestCase):
             if i > 10000:
                 self.fail("gc didn't happen after 10000 iterations")
             self.assertEqual(len(ouch), 0)
-            junk.append([])  # this will eventually trigger gc
+            junk.append(set())  # this will eventually trigger gc
 
         self.assertEqual(len(ouch), 1)  # else the callback wasn't invoked
         for x in ouch:
@@ -2154,7 +2291,7 @@ class GCTogglingTests(unittest.TestCase):
             if i > 10000:
                 self.fail("gc didn't happen after 10000 iterations")
             self.assertEqual(len(ouch), 0)
-            junk.append([])  # this will eventually trigger gc
+            junk.append(set())  # this will eventually trigger gc
 
         self.assertEqual(len(ouch), 1)  # else __del__ wasn't invoked
         for x in ouch:
@@ -2173,7 +2310,7 @@ class GCTogglingTests(unittest.TestCase):
             i += 1
             if i > 10000:
                 self.fail("gc didn't happen after 10000 iterations")
-            junk.append([])  # this will eventually trigger gc
+            junk.append(set())  # this will eventually trigger gc
 
         try:
             gc.disable()
@@ -2184,7 +2321,7 @@ class GCTogglingTests(unittest.TestCase):
                 i += 1
                 if i > 10000:
                     break
-                junk.append([])  # this may eventually trigger gc (if it is enabled)
+                junk.append(set())  # this may eventually trigger gc (if it is enabled)
 
             self.assertEqual(i, 10001)
         finally:
@@ -2204,7 +2341,7 @@ class GCTogglingTests(unittest.TestCase):
         gc.collect()
         detector = GC_Detector()
         for _ in range(10000):
-            junk.append([])
+            junk.append(set())
             gc.get_count()
             if detector.gc_happened:
                 break
@@ -2221,7 +2358,7 @@ class GCTogglingTests(unittest.TestCase):
             i += 1
             if i > 50000:
                 break
-            junk.append([])  # this may eventually trigger gc (if it is enabled)
+            junk.append(set())  # this may eventually trigger gc (if it is enabled)
 
         self.assertEqual(i, 50001)
 

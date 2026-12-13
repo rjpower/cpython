@@ -4021,8 +4021,14 @@ object_isinstance_value(PyValueBorrow inst, PyObject *obj, PyObject *cls)
 static inline int
 isinstance_plain_type(PyObject *cls)
 {
-    return PyType_CheckExact(cls) ||
-           (PyType_Check(cls) && _PyType_HasPlainInstanceCheck(Py_TYPE(cls)));
+    PyTypeObject *meta = Py_TYPE(cls);
+    if (!Py_UNLIKELY((FT_ATOMIC_LOAD_UINT8(meta->_tp_attr_flags) &
+                      _Py_TPATTR_PLAIN_INSTANCECHECK) == 0))
+    {
+        assert(PyType_Check(cls));
+        return 1;
+    }
+    return PyType_Check(cls) && _PyType_HasPlainInstanceCheck(meta);
 }
 
 static inline int

@@ -1750,6 +1750,206 @@ class GCTogglingTests(unittest.TestCase):
 
 
 
+class GCDevirtAndHeapScanTests(unittest.TestCase):
+    def test_subtype_traverse_deep_hierarchy_and_slots(self):
+        # Multi-level inheritance with __slots__ across levels, inline values,
+        # materialized __dict__, and weakrefs.
+        class BaseSlots:
+            __slots__ = ("a", "b", "__weakref__")
+
+        class MidSlots(BaseSlots):
+            __slots__ = ("c", "d")
+
+        class LeafSlots(MidSlots):
+            __slots__ = ("e",)
+
+        class LeafWithDict(MidSlots):
+            pass
+
+        class TupleWithSlots(tuple):
+            __slots__ = ("extra", "__weakref__")
+
+        class DictWithSlots(dict):
+            __slots__ = ("extra", "__weakref__")
+
+        class ListWithSlots(list):
+            __slots__ = ("extra", "__weakref__")
+
+        gc.collect()
+        wrs = []
+
+        # 1. Pure multi-level __slots__ cycle (partially unset slots too)
+        s1 = LeafSlots()
+        s2 = LeafSlots()
+        s1.a = s2
+        s2.e = s1
+        s1.c = 42  # inline int alongside heap object slots
+        wrs.append(weakref.ref(s1))
+        wrs.append(weakref.ref(s2))
+        del s1, s2
+
+        # 2. Mixed __slots__ + inline values AND materialized __dict__
+        d1 = LeafWithDict()
+        d2 = LeafWithDict()
+        d1.a = d2
+        d2.x = d1
+        d2.y = "payload"
+        self.assertIsInstance(d2.__dict__, dict)  # materialize managed dict
+        wrs.append(weakref.ref(d1))
+        wrs.append(weakref.ref(d2))
+        del d1, d2
+
+        # 3. Variable-size tuple subclass with _Py_AFTER_ITEMS __slots__
+        t1 = TupleWithSlots((1, 2, 3))
+        t2 = TupleWithSlots((4, t1))
+        t1.extra = t2
+        wrs.append(weakref.ref(t1))
+        wrs.append(weakref.ref(t2))
+        del t1, t2
+
+        # 4. Builtin dict/list subclasses with __slots__ + C basetraverse
+        md = DictWithSlots(k="v")
+        ml = ListWithSlots([1, 2])
+        md.extra = ml
+        ml.extra = md
+        md["self_list"] = ml
+        ml.append(md)
+        wrs.append(weakref.ref(md))
+        wrs.append(weakref.ref(ml))
+        del md, ml
+
+        # 5. Heap type self-reference cycle through instance
+        class Ephemeral:
+            __slots__ = ("x", "__weakref__")
+        inst = Ephemeral()
+        Ephemeral.holder = inst
+        wrs.append(weakref.ref(Ephemeral))
+        wrs.append(weakref.ref(inst))
+        del Ephemeral, inst
+
+        gc.collect()
+        for wr in wrs:
+            self.assertIsNone(wr())
+
+    def test_fragmented_heap_churn_and_generations(self):
+        # Exercise free-list-free mimalloc page scanning across HEAP_GC,
+        # HEAP_GC_PRE8, and HEAP_GC_PRE with heavy fragmentation and page reuse.
+        class InlineObj:
+            def __init__(self, v):
+                self.v = v
+
+        class SlotWRObj:
+            __slots__ = ("v", "w", "__weakref__")
+            def __init__(self, v):
+                self.v = v
+
+        gc.collect()
+        survivors = []
+        dead_wrs = []
+
+        for round_idx in range(6):
+            batch = []
+            for i in range(600):
+                d = {"key": f"k{i}", "seq": i, "payload": "x" * 64}
+                lst = [d, i]
+                inl = InlineObj(lst)
+                sl = SlotWRObj(inl)
+                if i % 3 == 0:
+                    # Drop alternating blocks to fragment mimalloc pages
+                    continue
+                if i % 7 == 0:
+                    # Create collectible cycle across all 3 GC heap kinds
+                    sl.w = sl
+                    d["cycle"] = sl
+                    dead_wrs.append(weakref.ref(sl))
+                    continue
+                batch.append((d, lst, inl, sl))
+            # Keep a sparse subset alive across generations
+            survivors.extend(batch[::15])
+            del batch
+            gc.collect(round_idx % 3)
+
+        gc.collect()
+        for wr in dead_wrs:
+            self.assertIsNone(wr())
+
+        # Verify gc.get_objects() and surviving objects remain intact
+        objs = gc.get_objects()
+        self.assertGreater(len(objs), len(survivors))
+        for d, lst, inl, sl in survivors:
+            self.assertIs(sl.v, inl)
+            self.assertIs(inl.v, lst)
+            self.assertIs(lst[0], d)
+
+    def test_prefetch_ring_and_edge_skip_boundary_cycles(self):
+        # Exercise 16-slot prefetch ring wraparound, duplicate edges,
+        # primitive-only dicts mixed with cyclic graphs, and resurrection.
+        class Node:
+            __slots__ = ("next", "meta", "__weakref__")
+            def __init__(self, meta):
+                self.next = None
+                self.meta = meta
+
+        gc.collect()
+        wrs = []
+        # Primitive-only dicts (zero collecting edges in Step 2 -> skipped in Step 4)
+        prim_dicts = [{"k": f"v{i}", "n": i, "f": float(i)} for i in range(400)]
+
+        # Cycles of lengths around prefetch ring boundary (1, 2, 15, 16, 17, 33)
+        for clen in (1, 2, 15, 16, 17, 33):
+            nodes = [Node({"id": j, "tag": "p"}) for j in range(clen)]
+            for j in range(clen):
+                nodes[j].next = nodes[(j + 1) % clen]
+            # Duplicate edges to stress multi-decrement in ring
+            dup = [nodes[0], nodes[0], nodes[0]]
+            nodes[0].meta = dup
+            for nd in nodes:
+                wrs.append(weakref.ref(nd))
+            del nodes, dup, nd
+
+        gc.collect()
+        for wr in wrs:
+            self.assertIsNone(wr())
+        self.assertEqual(len(prim_dicts), 400)
+        self.assertEqual(prim_dicts[399]["n"], 399)
+
+    def test_cross_thread_free_with_gc(self):
+        # Exercise mi_free_block_mt clearing pre-header GC objects freed by
+        # another thread before a GC heap scan.
+        import threading
+
+        class SlotWR:
+            __slots__ = ("x", "__weakref__")
+            def __init__(self, x):
+                self.x = x
+
+        class InlineInst:
+            def __init__(self, x):
+                self.x = x
+
+        box = []
+        ready = threading.Event()
+        done = threading.Event()
+
+        def worker():
+            objs = [(SlotWR(i), InlineInst(i), {"k": i}) for i in range(400)]
+            box.extend(objs)
+            ready.set()
+            done.wait()
+
+        t = threading.Thread(target=worker)
+        t.start()
+        ready.wait()
+        # Free objects allocated by worker on the main thread (cross-thread free)
+        del box[::2]
+        gc.collect(0)
+        gc.collect(2)
+        del box[:]
+        done.set()
+        t.join()
+        gc.collect()
+
+
 class PythonFinalizationTests(unittest.TestCase):
     def test_ast_fini(self):
         # bpo-44184: Regression test for subtype_dealloc() when deallocating

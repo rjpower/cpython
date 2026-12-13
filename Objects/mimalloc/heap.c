@@ -754,45 +754,11 @@ bool mi_heap_visit_blocks(const mi_heap_t* heap, bool visit_blocks, mi_block_vis
   return mi_heap_visit_areas(heap, &mi_heap_area_visitor, &args);
 }
 
-bool _mi_gc_visit_page(mi_page_t* page, const mi_py_gc_visit_t* v) {
-  if (page == NULL) return true;
-#ifndef Py_GIL_DISABLED
-  bool matches;
-  if (v->gen_mask == 0) {
-    matches = true;
-  }
-  else if (v->gen_mask == 1) {
-    matches = (page->py_gen0_cards != 0);
-  }
-  else {
-    matches = (page->py_gen0_cards != 0 || page->py_has_gen1 != 0);
-  }
-  if (!matches && !v->verify_skipped_pages) {
-    return true;
-  }
-#else
-  bool matches = true;
-#endif
-  _mi_page_free_collect(page, true);
-  if (page->used == 0) {
-#ifndef Py_GIL_DISABLED
-    if (matches && v->clear_empty) {
-      page->py_gen0_cards = 0;
-      page->py_has_gen1 = 0;
-    }
-#endif
-    return true;
-  }
-
+static mi_decl_noinline bool _mi_gc_visit_page_with_free_map(
+  mi_page_t* page, size_t capacity, size_t bsize, const mi_py_gc_visit_t* v)
+{
   size_t psize;
   uint8_t* const pstart = _mi_segment_page_start(_mi_page_segment(page), page, &psize);
-  const size_t bsize = mi_page_block_size(page);
-  const size_t capacity = page->capacity;
-
-  if (page->used == capacity) {
-    return v->page_visitor(page, pstart, capacity, bsize, NULL, v->arg);
-  }
-
   // Build free-block bitmap (same algorithm as _mi_heap_area_visit_blocks).
   #define MI_GC_MAX_BLOCKS (MI_SMALL_PAGE_SIZE / sizeof(void*))
   uintptr_t free_map[MI_GC_MAX_BLOCKS / MI_INTPTR_BITS];
@@ -816,6 +782,50 @@ bool _mi_gc_visit_page(mi_page_t* page, const mi_py_gc_visit_t* v) {
     free_map[bitidx] |= ((uintptr_t)1 << bit);
   }
   return v->page_visitor(page, pstart, capacity, bsize, free_map, v->arg);
+}
+
+bool _mi_gc_visit_page(mi_page_t* page, const mi_py_gc_visit_t* v) {
+  if (page == NULL) return true;
+#ifndef Py_GIL_DISABLED
+  bool matches;
+  if (v->gen_mask == 0) {
+    matches = true;
+  }
+  else if (v->gen_mask == 1) {
+    matches = (page->py_gen0_cards != 0);
+  }
+  else {
+    matches = (page->py_gen0_cards != 0 || page->py_has_gen1 != 0);
+  }
+  if (!matches && !v->verify_skipped_pages) {
+    return true;
+  }
+  const bool can_skip_free_map = v->skip_free_map &&
+    (page->heap_tag == _Py_MIMALLOC_HEAP_GC || page->py_gc_hdr_offset != 0);
+#else
+  bool matches = true;
+  const bool can_skip_free_map = false;
+#endif
+  _mi_page_free_collect(page, !can_skip_free_map);
+  if (page->used == 0) {
+#ifndef Py_GIL_DISABLED
+    if (matches && v->clear_empty) {
+      page->py_gen0_cards = 0;
+      page->py_has_gen1 = 0;
+    }
+#endif
+    return true;
+  }
+
+  const size_t bsize = mi_page_block_size(page);
+  const size_t capacity = page->capacity;
+
+  if (mi_likely(can_skip_free_map || page->used == capacity)) {
+    uint8_t* const pstart = mi_page_start(page);
+    return v->page_visitor(page, pstart, capacity, bsize, NULL, v->arg);
+  }
+
+  return _mi_gc_visit_page_with_free_map(page, capacity, bsize, v);
 }
 
 static bool mi_heap_visit_gc_page(mi_heap_t* heap, mi_page_queue_t* pq, mi_page_t* page, void* arg1, void* arg2) {

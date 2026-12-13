@@ -44,6 +44,14 @@ static inline void mi_free_block_local(mi_page_t* page, mi_block_t* block, bool 
   if (track_stats) { mi_track_free_size(block, mi_page_usable_size_of(page, block, was_guarded)); } // faster then mi_usable_size as we already know the page and that p is unaligned
 
   // actual free: push on the local free list
+#if !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD) && \
+    !defined(MI_ENCODE_FREELIST) && !MI_PADDING && !MI_GUARDED && \
+    (MI_DEBUG == 0) && (MI_SECURE == 0) && (MI_INTPTR_SIZE == 8) && \
+    !defined(MI_BIG_ENDIAN)
+  if (mi_unlikely(page->py_gc_hdr_offset != 0)) {
+    *(uint64_t*)((uint8_t*)block + page->py_gc_hdr_offset) = 0;
+  }
+#endif
   mi_block_set_next(page, block, page->local_free);
   page->local_free = block;
   if mi_unlikely(--page->used == 0) {
@@ -344,6 +352,14 @@ static void mi_decl_noinline mi_free_block_mt(mi_page_t* page, mi_segment_t* seg
     #if (MI_DEBUG>0) && !MI_TRACK_ENABLED  && !MI_TSAN       // note: when tracking, cannot use mi_usable_size with multi-threading
     size_t dbgsize = mi_usable_size(block); if (dbgsize > 1*MI_MiB) { dbgsize = 1*MI_MiB; }
     mi_debug_fill(page, block, MI_DEBUG_FREED, dbgsize);
+    #endif
+    #if !defined(Py_GIL_DISABLED) && defined(_Py_NO_GC_HEAD) && \
+        !defined(MI_ENCODE_FREELIST) && !MI_PADDING && !MI_GUARDED && \
+        (MI_DEBUG == 0) && (MI_SECURE == 0) && (MI_INTPTR_SIZE == 8) && \
+        !defined(MI_BIG_ENDIAN)
+    if (mi_unlikely(page->py_gc_hdr_offset != 0)) {
+      *(uint64_t*)((uint8_t*)block + page->py_gc_hdr_offset) = 0;
+    }
     #endif
   }
 

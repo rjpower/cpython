@@ -346,6 +346,9 @@ typedef struct mi_page_s {
   uint8_t               py_has_gen1:1;     // CPython: page may contain tracked gen1 GC objects
 #endif
   uint8_t               debug_offset;      // CPython: number of bytes to preserve when filling freed or uninitialized memory
+#ifndef Py_GIL_DISABLED
+  uint8_t               py_gc_hdr_offset;  // CPython: PyObject header offset to zero on free for pre-header GC heaps
+#endif
                                            // padding
   size_t                block_size;        // size available in each block (always `>0`)
   uint8_t*              page_start;        // start of the page area containing the blocks

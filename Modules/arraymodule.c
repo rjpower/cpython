@@ -3557,6 +3557,8 @@ array_modexec(PyObject *m)
     ADD_INTERNED(state, iter);
 
     CREATE_TYPE(m, state->ArrayType, &array_spec);
+    _PyType_EnableDirectBufferStore(state->ArrayType);
+    _PyType_EnableDirectBufferLoad(state->ArrayType);
     CREATE_TYPE(m, state->ArrayIterType, &arrayiter_spec);
     Py_SET_TYPE(state->ArrayIterType, &PyType_Type);
 

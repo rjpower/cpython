@@ -653,34 +653,31 @@ rop_buffer_store_scalar(void *dst, int fmt_code, PyValueBorrow val)
     }
 }
 
-/* Value-native C Buffer Protocol 1D store: args = {idx0, val}.
- * Returns PyValue_True on success, PyValue_False on fallback (never raises). */
-PyValue
-_PyRop_BufferSet1D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
-                   PyObject *kwnames)
+/* Value-native C Buffer Protocol 1D store.
+ * Returns true on success, false on fallback (never raises). */
+bool
+_PyRop_BufferSet1D(PyValueBorrow self, PyValueBorrow idx, PyValueBorrow val)
 {
-    assert(nargs == 2 && kwnames == NULL);
-    (void)nargs; (void)kwnames;
-    if (!PyValue_IsObject(self) || !PyValue_IsInlineInt(args[0])) {
-        return PyValue_False;
+    if (!PyValue_IsObject(self) || !PyValue_IsInlineInt(idx)) {
+        return false;
     }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self);
     PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
     if (bp == NULL || bp->bf_getbuffer == NULL) {
-        return PyValue_False;
+        return false;
     }
     Py_buffer view;
     if (bp->bf_getbuffer(obj, &view,
                          PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
     {
         PyErr_Clear();
-        return PyValue_False;
+        return false;
     }
     int ok = 0;
     if (view.ndim == 1 && view.suboffsets == NULL && !view.readonly &&
         view.shape != NULL && view.strides != NULL)
     {
-        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(args[0]);
+        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(idx);
         Py_ssize_t n0 = view.shape[0];
         if (i < 0) {
             i += n0;
@@ -689,45 +686,43 @@ _PyRop_BufferSet1D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
             int fmt = rop_parse_buffer_format(view.format, view.itemsize);
             if (fmt != _Py_BUF_FMT_UNSUPPORTED) {
                 char *dst = (char *)view.buf + i * view.strides[0];
-                ok = rop_buffer_store_scalar(dst, fmt, PyValue_Borrow(args[1]));
+                ok = rop_buffer_store_scalar(dst, fmt, val);
             }
         }
     }
     PyBuffer_Release(&view);
-    return ok ? PyValue_True : PyValue_False;
+    return ok != 0;
 }
 
-/* Value-native C Buffer Protocol 2D store: args = {idx0, idx1, val}.
- * Returns PyValue_True on success, PyValue_False on fallback (never raises). */
-PyValue
-_PyRop_BufferSet2D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
-                   PyObject *kwnames)
+/* Value-native C Buffer Protocol 2D store.
+ * Returns true on success, false on fallback (never raises). */
+bool
+_PyRop_BufferSet2D(PyValueBorrow self, PyValueBorrow i0, PyValueBorrow i1,
+                   PyValueBorrow val)
 {
-    assert(nargs == 3 && kwnames == NULL);
-    (void)nargs; (void)kwnames;
     if (!PyValue_IsObject(self) ||
-        !PyValue_IsInlineInt(args[0]) || !PyValue_IsInlineInt(args[1]))
+        !PyValue_IsInlineInt(i0) || !PyValue_IsInlineInt(i1))
     {
-        return PyValue_False;
+        return false;
     }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self);
     PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
     if (bp == NULL || bp->bf_getbuffer == NULL) {
-        return PyValue_False;
+        return false;
     }
     Py_buffer view;
     if (bp->bf_getbuffer(obj, &view,
                          PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
     {
         PyErr_Clear();
-        return PyValue_False;
+        return false;
     }
     int ok = 0;
     if (view.ndim == 2 && view.suboffsets == NULL && !view.readonly &&
         view.shape != NULL && view.strides != NULL)
     {
-        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(args[0]);
-        Py_ssize_t j = (Py_ssize_t)PyValue_InlineInt64(args[1]);
+        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(i0);
+        Py_ssize_t j = (Py_ssize_t)PyValue_InlineInt64(i1);
         Py_ssize_t n0 = view.shape[0];
         Py_ssize_t n1 = view.shape[1];
         if (i < 0) {
@@ -741,24 +736,21 @@ _PyRop_BufferSet2D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
             if (fmt != _Py_BUF_FMT_UNSUPPORTED) {
                 char *dst = (char *)view.buf +
                             i * view.strides[0] + j * view.strides[1];
-                ok = rop_buffer_store_scalar(dst, fmt, PyValue_Borrow(args[2]));
+                ok = rop_buffer_store_scalar(dst, fmt, val);
             }
         }
     }
     PyBuffer_Release(&view);
-    return ok ? PyValue_True : PyValue_False;
+    return ok != 0;
 }
 
 /* Value-native C Buffer Protocol 1D scalar load for types whose __getitem__
  * returns exact Python int/float (e.g. array.array). Returns
  * PyValue_NotImplemented on fallback (never raises). */
 PyValue
-_PyRop_BufferGet1D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
-                   PyObject *kwnames)
+_PyRop_BufferGet1D(PyValueBorrow self, PyValueBorrow idx)
 {
-    assert(nargs == 1 && kwnames == NULL);
-    (void)nargs; (void)kwnames;
-    if (!PyValue_IsObject(self) || !PyValue_IsInlineInt(args[0])) {
+    if (!PyValue_IsObject(self) || !PyValue_IsInlineInt(idx)) {
         return PyValue_NotImplemented;
     }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self);
@@ -775,7 +767,7 @@ _PyRop_BufferGet1D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
     if (view.ndim == 1 && view.suboffsets == NULL &&
         view.shape != NULL && view.strides != NULL)
     {
-        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(args[0]);
+        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(idx);
         Py_ssize_t n0 = view.shape[0];
         if (i < 0) {
             i += n0;
@@ -857,46 +849,43 @@ _PyRop_BufferGet1D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
 #ifndef Py_GIL_DISABLED
 _PyBufferLeaseView _PyRop_ActiveBufferLease;
 
-/* Acquire a short-lived 2D writable Py_buffer lease for a pure JIT-M store
- * window (zero Python calls inside the window, guaranteed released on every
- * exit edge). Returns inline int fmt_code (1..5) on success, PyValue_False
- * on fallback (never raises). */
-PyValue
-_PyRop_BufferLeaseAcquire2D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
-                            PyObject *kwnames)
+/* Acquire a short-lived 2D writable Py_buffer lease for a pure non-reentrant
+ * JIT-M store window (zero Python calls or object closes inside the window,
+ * guaranteed released on every exit edge). Returns true on success, false on
+ * fallback (never raises). */
+bool
+_PyRop_BufferLeaseAcquire2D(PyValueBorrow self)
 {
-    assert(nargs == 0 && kwnames == NULL);
-    (void)args; (void)nargs; (void)kwnames;
     if (_PyRop_ActiveBufferLease.active) {
-        return PyValue_False;
+        return false;
     }
     if (!PyValue_IsObject(self)) {
-        return PyValue_False;
+        return false;
     }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self);
     PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
     if (bp == NULL || bp->bf_getbuffer == NULL) {
-        return PyValue_False;
+        return false;
     }
     _PyBufferLeaseView *L = &_PyRop_ActiveBufferLease;
     if (bp->bf_getbuffer(obj, &L->view,
                          PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
     {
         PyErr_Clear();
-        return PyValue_False;
+        return false;
     }
     if (L->view.ndim != 2 || L->view.suboffsets != NULL || L->view.readonly ||
         L->view.shape == NULL || L->view.strides == NULL)
     {
         PyBuffer_Release(&L->view);
-        return PyValue_False;
+        return false;
     }
     int fmt = rop_parse_buffer_format(L->view.format, L->view.itemsize);
     if (fmt != _Py_BUF_FMT_F64 && fmt != _Py_BUF_FMT_I64 &&
         fmt != _Py_BUF_FMT_I32 && fmt != _Py_BUF_FMT_U8)
     {
         PyBuffer_Release(&L->view);
-        return PyValue_False;
+        return false;
     }
     L->buf = L->view.buf;
     L->shape0 = L->view.shape[0];
@@ -905,18 +894,26 @@ _PyRop_BufferLeaseAcquire2D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
     L->stride1 = L->view.strides[1];
     L->fmt_code = fmt;
     L->active = 1;
-    return PyValue_FromInlineInt(fmt);
+    return true;
 }
 
-PyValue
-_PyRop_BufferLeaseRelease(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
-                          PyObject *kwnames)
+void
+_PyRop_BufferLeaseRelease(void)
 {
-    assert(nargs == 0 && kwnames == NULL);
     assert(_PyRop_ActiveBufferLease.active);
-    (void)self; (void)args; (void)nargs; (void)kwnames;
     _PyRop_ActiveBufferLease.active = 0;
     PyBuffer_Release(&_PyRop_ActiveBufferLease.view);
-    return PyValue_None;
+}
+#else
+bool
+_PyRop_BufferLeaseAcquire2D(PyValueBorrow self)
+{
+    (void)self;
+    return false;
+}
+
+void
+_PyRop_BufferLeaseRelease(void)
+{
 }
 #endif

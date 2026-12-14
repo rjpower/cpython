@@ -2051,6 +2051,40 @@ class TestMethodJitRegallocV2(unittest.TestCase):
             for t in types_list:
                 self.assertGreater(read_basicsize(t), 0)
 
+    def test_scalar_member_descr_baseslot_and_l1(self):
+        """Unified MJMemberDesc emits scalar PyMemberDef fast paths across
+        BaseSlot (megamorphic complex subclasses) and L1 (megamorphic mix)."""
+        import math
+
+        # 8 subclasses of complex inheriting Py_T_DOUBLE real/imag PyMemberDef
+        complex_subs = [type(f"CSub{i}", (complex,), {}) for i in range(8)]
+        objs = [cls(i + 0.5, -(i + 0.25)) for i, cls in enumerate(complex_subs)]
+
+        def read_real(z):
+            return z.real
+
+        def read_imag(z):
+            return z.imag
+
+        for _ in range(400):
+            for i, z in enumerate(objs):
+                self.assertEqual(read_real(z), i + 0.5)
+                self.assertEqual(read_imag(z), -(i + 0.25))
+
+        # NaN / Inf round-trip accurately
+        nan_sub = complex_subs[3](float("nan"), float("inf"))
+        self.assertTrue(math.isnan(read_real(nan_sub)))
+        self.assertTrue(math.isinf(read_imag(nan_sub)))
+
+        # Dynamic property override on one subclass invalidates BaseSlot/L1
+        complex_subs[2].real = property(lambda self: 999.0)
+        try:
+            self.assertEqual(read_real(objs[2]), 999.0)
+            self.assertEqual(read_real(objs[0]), 0.5)
+        finally:
+            del complex_subs[2].real
+        self.assertEqual(read_real(objs[2]), 2.5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,7 +42,7 @@ typedef enum {
     MJ_TIER_OPT      = _PyJIT_TIER_OPT,
 } MJCompileTier;
 
-/* Special hand-lowered handlers (single table in Python/jit/method/plan.c). */
+/* Special hand-lowered handlers (unified descriptor table in special_calls.c). */
 typedef enum {
     MJ_SPECIAL_NONE = 0,
     MJ_SPECIAL_JUMP_WARM,
@@ -59,7 +59,54 @@ typedef enum {
     MJ_SPECIAL_SEND_GEN,
     MJ_SPECIAL_YIELD,
     MJ_SPECIAL_RETURN_GENERATOR,
+    MJ_SPECIAL_COUNT
 } MJSpecialHandler;
+
+typedef enum {
+    MJ_SPCHK_NONE = 0,
+    MJ_SPCHK_STATIC_TGT,        /* StaticTarget in [0, nwords) */
+    MJ_SPCHK_START_FRAME,       /* StaticTarget in [0, nwords) && w + 1 < nwords */
+    MJ_SPCHK_NEXT_WORD,         /* w + 1 < nwords */
+    MJ_SPCHK_WORD_BOUNDS,       /* wlen > 0 && w + wlen <= nwords */
+    MJ_SPCHK_SINGLE_WORD_NEXT,  /* wlen == 1 && w + 1 < nwords */
+    MJ_SPCHK_UNPACK_COUNT,      /* wlen > 0 && w + wlen <= nwords && IR_A <= _PY_ROP_PARK */
+    MJ_SPCHK_GENERIC_FALLBACK,  /* generic fallback (min_wlen or unpack count) + !cold_generic */
+} MJSpecialCheckKind;
+
+typedef struct MJMethod MJMethod;
+
+typedef struct {
+    uint16_t handlers[2];       /* up to 2 ROP_HANDLER_* arms (0 = unused) */
+    uint8_t check_kind;         /* MJSpecialCheckKind */
+    uint8_t is_generic_fb;      /* 1 = valid target of ExpandGenericFallback */
+    uint8_t generic_min_wlen;   /* min wlen for generic fallback (0 = unpack count check) */
+    int (*expand)(MJMethod *m, uint32_t w);
+    int (*expand_generic)(MJMethod *m, uint32_t w, int32_t entry_bid,
+                          uint8_t force_cold, int32_t due_bid);
+} MJSpecialDesc;
+
+extern const MJSpecialDesc _PyMethodJit_SpecialDescs[MJ_SPECIAL_COUNT];
+
+/* Unified guard-fact parser shared by dom.c, opt.c, and licm.c. */
+typedef enum {
+    MJ_GFACT_NONE = 0,
+    MJ_GFACT_GLOBALS_VALID,     /* globals_cell->valid != 0 */
+    MJ_GFACT_BUILTINS_VALID,    /* builtins_cell->valid != 0 */
+    MJ_GFACT_GLOBALS_DICT,      /* frame.funcobj.globals == compile_globals */
+    MJ_GFACT_BUILTINS_DICT,     /* frame.funcobj.builtins == compile_builtins */
+    MJ_GFACT_EXACT_TYPE,        /* obj.ob_type == tp (val_ref = unwrapped obj) */
+    MJ_GFACT_TYPE_VERSION,      /* obj.ob_type.tp_version_tag == ver (val_ref = unwrapped obj) */
+    MJ_GFACT_SHAPE,             /* InlineValues(obj).shape == shape (val_ref = unwrapped obj) */
+} MJGuardFactKind;
+
+typedef struct {
+    MJGuardFactKind kind;
+    _PyJitRef val_ref;          /* unwrapped value ref for EXACT_TYPE / TYPE_VERSION / SHAPE */
+    uint64_t uval;              /* pointer (EXACT_TYPE) or version/shape integer */
+} MJGuardFact;
+
+extern int _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
+                                       _PyJitRef cond, MJGuardFact *out);
 
 /* Frame lifecycle phase inside an MJBlockEmit. */
 typedef enum {
@@ -119,16 +166,7 @@ mj_call_writes_slots_directly(uint16_t op)
 static inline int
 mj_call_may_write_slots(uint16_t op)
 {
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (info->reentry >= _PyJIT_REENTRY_PYTHON ||
-        info->binds_args || info->dead_frame ||
-        (info->effects & (_PyJIT_EFFECT_runs_python |
-                          _PyJIT_EFFECT_polls |
-                          _PyJIT_EFFECT_switches_frame)) != 0) {
-        return 1;
-    }
-    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
-           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
+    return (_PyJit_OpEffectAspects[op] & _PyJIT_EFF_WRITES_FRAME_SLOTS) != 0;
 }
 
 typedef struct MJMatChain {
@@ -302,7 +340,7 @@ typedef struct {
 } MJWordInfo;
 
 /* Whole-method compilation state (allocated on stack/zone during compile) */
-typedef struct {
+struct MJMethod {
     PyCodeObject *code;
     _PyCodeExec *exec;
     _PyJitUnit *unit;
@@ -375,7 +413,7 @@ typedef struct {
     uint8_t leaf_nslots;
 
     int failed;
-} MJMethod;
+};
 
 /* Intra-EBB value, fact, unbox, and object-field forwarding state
  * (shared between method_expand.c and method_inline.c). */

@@ -708,8 +708,8 @@ emit_intrinsic_len(const MJIntrinsicCtx *ctx)
     if (_PyMethodJit_BeEmitGuard(be, hit16, set_bid) < 0) {
         return -1;
     }
-    _PyJitRef n = _PyMethodJit_BeLoadAtOff(
-        be, obj, (int64_t)offsetof(PyVarObject, ob_size), _PyJIT_REP_I64);
+    _PyJitRef n = _PyMethodJit_BeLoadFieldCached(
+        be, obj, _PyJIT_FIELD_VarObject_size, _PyJIT_REP_I64, -1);
     _PyJitRef res = _PyMethodJit_BeEmitUnary(
         be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, n);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)ok_pslot, res);

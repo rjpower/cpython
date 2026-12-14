@@ -242,6 +242,10 @@ static_assert(sizeof(((_PyTupleIterObject *)0)->it_seq) == sizeof(PyTupleObject 
               "layout TupleIter.seq: _PyTupleIterObject.it_seq is not the size of PyTupleObject *");
 static_assert(_Generic(((_PyTupleIterObject *)0)->it_seq, PyTupleObject *: 1, const PyTupleObject *: 1, default: 0),
               "layout TupleIter.seq: _PyTupleIterObject.it_seq is not PyTupleObject *");
+static_assert(sizeof(((_PyTupleIterObject *)0)->it_index) == sizeof(Py_ssize_t),
+              "layout TupleIter.index: _PyTupleIterObject.it_index is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyTupleIterObject *)0)->it_index, Py_ssize_t: 1, default: 0),
+              "layout TupleIter.index: _PyTupleIterObject.it_index is not Py_ssize_t");
 static_assert(sizeof(((_PyRangeIterObject *)0)->start) == sizeof(int64_t),
               "layout RangeIter.start: _PyRangeIterObject.start is not the size of int64_t");
 static_assert(_Generic(((_PyRangeIterObject *)0)->start, int64_t: 1, default: 0),
@@ -310,7 +314,7 @@ static_assert(_Generic(((PyMethodObject *)0)->im_weakreflist, PyObject *: 1, con
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not PyObject *");
 static_assert(sizeof(((PyGenObject *)0)->gi_frame_state) == sizeof(int8_t),
               "layout Gen.frame_state: PyGenObject.gi_frame_state is not the size of int8_t");
-static_assert(_Generic(((PyGenObject *)0)->gi_frame_state, int8_t: 1, default: 0),
+static_assert(_Generic(((PyGenObject *)0)->gi_frame_state, int8_t: 1, char: 1, default: 0),
               "layout Gen.frame_state: PyGenObject.gi_frame_state is not int8_t");
 static_assert(sizeof(((PyCodeObject *)0)->co_framesize) == sizeof(int32_t),
               "layout Code.framesize: PyCodeObject.co_framesize is not the size of int32_t");
@@ -340,6 +344,10 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->instr_ptr) == sizeof(_PyInstr *
               "layout Frame.instr_ptr: _PyInterpreterFrame.instr_ptr is not the size of _PyInstr *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->instr_ptr, _PyInstr *: 1, default: 0),
               "layout Frame.instr_ptr: _PyInterpreterFrame.instr_ptr is not _PyInstr *");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->ir_words) == sizeof(_PyInstr *),
+              "layout Frame.ir_words: _PyInterpreterFrame.ir_words is not the size of _PyInstr *");
+static_assert(_Generic(((_PyInterpreterFrame *)0)->ir_words, _PyInstr *: 1, default: 0),
+              "layout Frame.ir_words: _PyInterpreterFrame.ir_words is not _PyInstr *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->slots[0]) == sizeof(PyValue),
               "layout Frame.slots: _PyInterpreterFrame.slots holds PyValue elements");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_funcobj) == sizeof(PyFunctionObject *),
@@ -356,6 +364,10 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->return_pc) == sizeof(_PyInstr *
               "layout Frame.return_pc: _PyInterpreterFrame.return_pc is not the size of _PyInstr *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->return_pc, _PyInstr *: 1, default: 0),
               "layout Frame.return_pc: _PyInterpreterFrame.return_pc is not _PyInstr *");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->owner) == sizeof(int8_t),
+              "layout Frame.owner: _PyInterpreterFrame.owner is not the size of int8_t");
+static_assert(_Generic(((_PyInterpreterFrame *)0)->owner, int8_t: 1, char: 1, default: 0),
+              "layout Frame.owner: _PyInterpreterFrame.owner is not int8_t");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == sizeof(uint8_t),
               "layout Frame.flags: _PyInterpreterFrame.flags is not the size of uint8_t");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->flags, uint8_t: 1, default: 0),
@@ -392,6 +404,114 @@ static_assert(sizeof(((PyInterpreterState *)0)->common_consts[0]) == sizeof(PyVa
               "layout Interp.common_consts: PyInterpreterState.common_consts holds PyValue elements");
 static_assert(sizeof(((PyInterpreterState *)0)->eval_frame) == sizeof(void *),
               "layout Interp.eval_frame: PyInterpreterState.eval_frame is a pointer");
+static_assert(sizeof(((PyInterpreterState *)0)->types.type_cache_l1) == sizeof(void *),
+              "layout Interp.type_cache_l1: PyInterpreterState.types.type_cache_l1 is a pointer");
+static_assert(sizeof(((PyVarObject *)0)->ob_size) == sizeof(Py_ssize_t),
+              "layout VarObject.size: PyVarObject.ob_size is not the size of Py_ssize_t");
+static_assert(_Generic(((PyVarObject *)0)->ob_size, Py_ssize_t: 1, default: 0),
+              "layout VarObject.size: PyVarObject.ob_size is not Py_ssize_t");
+static_assert(sizeof(((PyBytesObject *)0)->ob_base.ob_size) == sizeof(Py_ssize_t),
+              "layout Bytes.size: PyBytesObject.ob_base.ob_size is not the size of Py_ssize_t");
+static_assert(_Generic(((PyBytesObject *)0)->ob_base.ob_size, Py_ssize_t: 1, default: 0),
+              "layout Bytes.size: PyBytesObject.ob_base.ob_size is not Py_ssize_t");
+static_assert(sizeof(((PyBytesObject *)0)->ob_sval[0]) == sizeof(uint8_t),
+              "layout Bytes.sval: PyBytesObject.ob_sval holds uint8_t elements");
+static_assert(sizeof(((PyByteArrayObject *)0)->ob_base.ob_size) == sizeof(Py_ssize_t),
+              "layout ByteArray.size: PyByteArrayObject.ob_base.ob_size is not the size of Py_ssize_t");
+static_assert(_Generic(((PyByteArrayObject *)0)->ob_base.ob_size, Py_ssize_t: 1, default: 0),
+              "layout ByteArray.size: PyByteArrayObject.ob_base.ob_size is not Py_ssize_t");
+static_assert(sizeof(((PyByteArrayObject *)0)->ob_start) == sizeof(void *),
+              "layout ByteArray.start: PyByteArrayObject.ob_start is a pointer");
+static_assert(sizeof(((PyLongObject *)0)->long_value.lv_tag) == sizeof(uint64_t),
+              "layout Long.lv_tag: PyLongObject.long_value.lv_tag is not the size of uint64_t");
+static_assert(_Generic(((PyLongObject *)0)->long_value.lv_tag, uint64_t: 1, default: 0),
+              "layout Long.lv_tag: PyLongObject.long_value.lv_tag is not uint64_t");
+static_assert(sizeof(((PyLongObject *)0)->long_value.ob_digit[0]) == sizeof(uint32_t),
+              "layout Long.ob_digit: PyLongObject.long_value.ob_digit holds uint32_t elements");
+static_assert(sizeof(((PyFloatObject *)0)->ob_fval) == sizeof(double),
+              "layout Float.fval: PyFloatObject.ob_fval is not the size of double");
+static_assert(_Generic(((PyFloatObject *)0)->ob_fval, double: 1, default: 0),
+              "layout Float.fval: PyFloatObject.ob_fval is not double");
+static_assert(sizeof(((PyMemoryViewObject *)0)->flags) == sizeof(int32_t),
+              "layout MemoryView.flags: PyMemoryViewObject.flags is not the size of int32_t");
+static_assert(_Generic(((PyMemoryViewObject *)0)->flags, int32_t: 1, default: 0),
+              "layout MemoryView.flags: PyMemoryViewObject.flags is not int32_t");
+static_assert(sizeof(((PyMemoryViewObject *)0)->view.readonly) == sizeof(int32_t),
+              "layout MemoryView.readonly: PyMemoryViewObject.view.readonly is not the size of int32_t");
+static_assert(_Generic(((PyMemoryViewObject *)0)->view.readonly, int32_t: 1, default: 0),
+              "layout MemoryView.readonly: PyMemoryViewObject.view.readonly is not int32_t");
+static_assert(sizeof(((PyMemoryViewObject *)0)->view.ndim) == sizeof(int32_t),
+              "layout MemoryView.ndim: PyMemoryViewObject.view.ndim is not the size of int32_t");
+static_assert(_Generic(((PyMemoryViewObject *)0)->view.ndim, int32_t: 1, default: 0),
+              "layout MemoryView.ndim: PyMemoryViewObject.view.ndim is not int32_t");
+static_assert(sizeof(((PyMemoryViewObject *)0)->view.itemsize) == sizeof(Py_ssize_t),
+              "layout MemoryView.itemsize: PyMemoryViewObject.view.itemsize is not the size of Py_ssize_t");
+static_assert(_Generic(((PyMemoryViewObject *)0)->view.itemsize, Py_ssize_t: 1, default: 0),
+              "layout MemoryView.itemsize: PyMemoryViewObject.view.itemsize is not Py_ssize_t");
+static_assert(sizeof(((PyMemoryViewObject *)0)->view.suboffsets) == sizeof(void *),
+              "layout MemoryView.suboffsets: PyMemoryViewObject.view.suboffsets is a pointer");
+static_assert(sizeof(((PyMemoryViewObject *)0)->view.format) == sizeof(void *),
+              "layout MemoryView.format: PyMemoryViewObject.view.format is a pointer");
+static_assert(sizeof(((PyMemoryViewObject *)0)->view.shape) == sizeof(void *),
+              "layout MemoryView.shape: PyMemoryViewObject.view.shape is a pointer");
+static_assert(sizeof(((PyMemoryViewObject *)0)->view.strides) == sizeof(void *),
+              "layout MemoryView.strides: PyMemoryViewObject.view.strides is a pointer");
+static_assert(sizeof(((PyMemoryViewObject *)0)->view.buf) == sizeof(void *),
+              "layout MemoryView.buf: PyMemoryViewObject.view.buf is a pointer");
+static_assert(sizeof(((_PyBufferLeaseView *)0)->buf) == sizeof(void *),
+              "layout BufferLeaseView.buf: _PyBufferLeaseView.buf is a pointer");
+static_assert(sizeof(((_PyBufferLeaseView *)0)->shape0) == sizeof(Py_ssize_t),
+              "layout BufferLeaseView.shape0: _PyBufferLeaseView.shape0 is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyBufferLeaseView *)0)->shape0, Py_ssize_t: 1, default: 0),
+              "layout BufferLeaseView.shape0: _PyBufferLeaseView.shape0 is not Py_ssize_t");
+static_assert(sizeof(((_PyBufferLeaseView *)0)->shape1) == sizeof(Py_ssize_t),
+              "layout BufferLeaseView.shape1: _PyBufferLeaseView.shape1 is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyBufferLeaseView *)0)->shape1, Py_ssize_t: 1, default: 0),
+              "layout BufferLeaseView.shape1: _PyBufferLeaseView.shape1 is not Py_ssize_t");
+static_assert(sizeof(((_PyBufferLeaseView *)0)->stride0) == sizeof(Py_ssize_t),
+              "layout BufferLeaseView.stride0: _PyBufferLeaseView.stride0 is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyBufferLeaseView *)0)->stride0, Py_ssize_t: 1, default: 0),
+              "layout BufferLeaseView.stride0: _PyBufferLeaseView.stride0 is not Py_ssize_t");
+static_assert(sizeof(((_PyBufferLeaseView *)0)->stride1) == sizeof(Py_ssize_t),
+              "layout BufferLeaseView.stride1: _PyBufferLeaseView.stride1 is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyBufferLeaseView *)0)->stride1, Py_ssize_t: 1, default: 0),
+              "layout BufferLeaseView.stride1: _PyBufferLeaseView.stride1 is not Py_ssize_t");
+static_assert(sizeof(((_PyBufferLeaseView *)0)->fmt_code) == sizeof(int64_t),
+              "layout BufferLeaseView.fmt_code: _PyBufferLeaseView.fmt_code is not the size of int64_t");
+static_assert(_Generic(((_PyBufferLeaseView *)0)->fmt_code, int64_t: 1, default: 0),
+              "layout BufferLeaseView.fmt_code: _PyBufferLeaseView.fmt_code is not int64_t");
+static_assert(sizeof(((_PyBufferLeaseView *)0)->active) == sizeof(int32_t),
+              "layout BufferLeaseView.active: _PyBufferLeaseView.active is not the size of int32_t");
+static_assert(_Generic(((_PyBufferLeaseView *)0)->active, int32_t: 1, default: 0),
+              "layout BufferLeaseView.active: _PyBufferLeaseView.active is not int32_t");
+static_assert(sizeof(((PyMemberDef *)0)->type) == sizeof(int32_t),
+              "layout MemberDef.type: PyMemberDef.type is not the size of int32_t");
+static_assert(_Generic(((PyMemberDef *)0)->type, int32_t: 1, default: 0),
+              "layout MemberDef.type: PyMemberDef.type is not int32_t");
+static_assert(sizeof(((PyMemberDef *)0)->offset) == sizeof(Py_ssize_t),
+              "layout MemberDef.offset: PyMemberDef.offset is not the size of Py_ssize_t");
+static_assert(_Generic(((PyMemberDef *)0)->offset, Py_ssize_t: 1, default: 0),
+              "layout MemberDef.offset: PyMemberDef.offset is not Py_ssize_t");
+static_assert(sizeof(((PyMemberDef *)0)->flags) == sizeof(int32_t),
+              "layout MemberDef.flags: PyMemberDef.flags is not the size of int32_t");
+static_assert(_Generic(((PyMemberDef *)0)->flags, int32_t: 1, default: 0),
+              "layout MemberDef.flags: PyMemberDef.flags is not int32_t");
+static_assert(sizeof(((_PyFbHeader *)0)->counter.value_and_backoff) == sizeof(uint16_t),
+              "layout FbHeader.counter: _PyFbHeader.counter.value_and_backoff is not the size of uint16_t");
+static_assert(_Generic(((_PyFbHeader *)0)->counter.value_and_backoff, uint16_t: 1, default: 0),
+              "layout FbHeader.counter: _PyFbHeader.counter.value_and_backoff is not uint16_t");
+static_assert(sizeof(((_PyFbHeader *)0)->poly) == sizeof(uint32_t),
+              "layout FbHeader.poly: _PyFbHeader.poly is not the size of uint32_t");
+static_assert(_Generic(((_PyFbHeader *)0)->poly, uint32_t: 1, default: 0),
+              "layout FbHeader.poly: _PyFbHeader.poly is not uint32_t");
+static_assert(sizeof(((_PyFbPoly *)0)->type_version[0]) == sizeof(uint32_t),
+              "layout FbPoly.type_version: _PyFbPoly.type_version holds uint32_t elements");
+static_assert(sizeof(((_PyFbPoly *)0)->aux[0]) == sizeof(uint32_t),
+              "layout FbPoly.aux: _PyFbPoly.aux holds uint32_t elements");
+static_assert(sizeof(((_PyFbPoly *)0)->index[0]) == sizeof(uint32_t),
+              "layout FbPoly.index: _PyFbPoly.index holds uint32_t elements");
+static_assert(sizeof(((_PyFbPoly *)0)->handler[0]) == sizeof(uint16_t),
+              "layout FbPoly.handler: _PyFbPoly.handler holds uint16_t elements");
 static_assert(sizeof(((_PyFbCallee *)0)->nslots) == sizeof(uint16_t),
               "layout Callee.nslots: _PyFbCallee.nslots is not the size of uint16_t");
 static_assert(_Generic(((_PyFbCallee *)0)->nslots, uint16_t: 1, default: 0),
@@ -1152,6 +1272,16 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListEnsureRoom), b
               "extern obj.ListEnsureRoom: _PyRop_ListEnsureRoom has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListPlaceItem), void (*)(PyListObject *, Py_ssize_t, PyValue)),
               "extern obj.ListPlaceItem: _PyRop_ListPlaceItem has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BufferGet1D), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.BufferGet1D: _PyRop_BufferGet1D has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BufferSet1D), bool (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern obj.BufferSet1D: _PyRop_BufferSet1D has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BufferSet2D), bool (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern obj.BufferSet2D: _PyRop_BufferSet2D has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BufferLeaseAcquire2D), bool (*)(PyValueBorrow)),
+              "extern obj.BufferLeaseAcquire2D: _PyRop_BufferLeaseAcquire2D has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BufferLeaseRelease), void (*)(void)),
+              "extern obj.BufferLeaseRelease: _PyRop_BufferLeaseRelease has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_frame_Materialize), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const PyCodeObject *)),
               "extern frame.Materialize: _PyRop_frame_Materialize has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_BothInlineInt), bool (*)(PyValueBorrow, PyValueBorrow)),

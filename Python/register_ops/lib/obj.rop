@@ -517,3 +517,52 @@ macro obj.IsType(%o: Obj)
   %is_type = arith.Ne %subclass, 0 : Bool
   cf.Exit %is_type
 }
+
+// Value-native C Buffer Protocol helpers (Python/rop_externs_ops.c)
+
+extern obj.BufferGet1D(%obj: B, %idx: B)
+  -> O
+  effects(reads(Object.type, MemoryView.*, ByteArray.*), allocates(absorbed))
+  c _PyRop_BufferGet1D as value
+  evidence(
+    review: "Python/rop_externs_ops.c _PyRop_BufferGet1D: acquires 1D C buffer view,"
+            "reads native scalar as inline PyValue or returns PyValue_NotImplemented.",
+    contract: "Both operands borrowed; returns inline scalar or NotImplemented (never raises).");
+
+extern obj.BufferSet1D(%obj: B, %idx: B, %val: B)
+  cases(ok(), fallback())
+  effects(reads(Object.type, MemoryView.*, ByteArray.*),
+          writes(MemoryView.buf, ByteArray.start), allocates(absorbed))
+  c _PyRop_BufferSet1D as bool_cases
+  evidence(
+    review: "Python/rop_externs_ops.c _PyRop_BufferSet1D: acquires 1D writable C buffer,"
+            "writes native scalar directly and releases view.",
+    contract: "All operands borrowed; returns true on store, false on fallback (never raises).");
+
+extern obj.BufferSet2D(%obj: B, %i0: B, %i1: B, %val: B)
+  cases(ok(), fallback())
+  effects(reads(Object.type, MemoryView.*, ByteArray.*),
+          writes(MemoryView.buf, ByteArray.start), allocates(absorbed))
+  c _PyRop_BufferSet2D as bool_cases
+  evidence(
+    review: "Python/rop_externs_ops.c _PyRop_BufferSet2D: acquires 2D writable C buffer,"
+            "writes native scalar directly and releases view.",
+    contract: "All operands borrowed; returns true on store, false on fallback (never raises).");
+
+extern obj.BufferLeaseAcquire2D(%obj: B)
+  cases(ok(), fallback())
+  effects(reads(Object.type, BufferLeaseView.*), writes(BufferLeaseView.*),
+          allocates(absorbed))
+  c _PyRop_BufferLeaseAcquire2D as bool_cases
+  evidence(
+    review: "Python/rop_externs_ops.c _PyRop_BufferLeaseAcquire2D: acquires short-lived 2D"
+            "writable Py_buffer into _PyRop_ActiveBufferLease for a non-reentrant window.",
+    contract: "Operand borrowed; returns true on acquire, false on fallback (never raises).");
+
+extern obj.BufferLeaseRelease()
+  -> Unit
+  effects(reads(BufferLeaseView.*), writes(BufferLeaseView.*))
+  c _PyRop_BufferLeaseRelease as unit
+  evidence(
+    review: "Python/rop_externs_ops.c _PyRop_BufferLeaseRelease: releases active 2D buffer lease.",
+    contract: "Clears _PyRop_ActiveBufferLease.active and calls PyBuffer_Release.");

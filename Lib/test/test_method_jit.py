@@ -5610,5 +5610,186 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         bsec = err[bidx:bnext] if bnext != -1 else err[bidx:]
         self.assertIn("mem.Store8", bsec)
 
+    def test_neon22_buffer_soundness_and_super_class_receiver(self):
+        """Regression tests for Neon #22 soundness fixes and super() class-receiver
+        fast path:
+        1. P0: ctypes 2D array ((c_double * 4) * 4)()[1, 2] = 3.5 MUST raise
+           TypeError (not silently mutate memory via direct buffer store).
+        2. P1: memoryview format/itemsize edge cases (multi-char / endian
+           formats, all table-driven scalar formats) and reentrant __del__
+           between buffer stores.
+        3. super().__new__(cls, s) class-receiver fast path and unbound
+           super(Sub, Sub).method."""
+        code = textwrap.dedent("""
+            import array, ctypes, struct
+
+            # 1. P0: ctypes 2D array must raise TypeError, never silently mutate
+            def store_fused_2d(a, i, j, v):
+                a[i, j] = v
+
+            def store_key_2d(a, k, v):
+                a[k] = v
+
+            # Warm with valid 2D memoryview first, then pass ctypes 2D array
+            mv_warm = memoryview(bytearray(4 * 4 * 8)).cast("d", shape=(4, 4))
+            for _ in range(400):
+                store_fused_2d(mv_warm, 1, 2, 3.5)
+                store_key_2d(mv_warm, (1, 2), 3.5)
+
+            ct_arr = ((ctypes.c_double * 4) * 4)()
+            for _ in range(400):
+                try:
+                    store_fused_2d(ct_arr, 1, 2, 3.5)
+                    raise AssertionError("ctypes 2D fused store should raise TypeError")
+                except TypeError:
+                    pass
+                try:
+                    store_key_2d(ct_arr, (1, 2), 3.5)
+                    raise AssertionError("ctypes 2D key store should raise TypeError")
+                except TypeError:
+                    pass
+            assert ct_arr[1][2] == 0.0, f"silent corruption: {ct_arr[1][2]}"
+
+            # Also test hot function warmed ONLY on ctypes 2D array
+            def store_ctypes_only(a, i, j, v):
+                a[i, j] = v
+
+            for _ in range(400):
+                try:
+                    store_ctypes_only(ct_arr, 1, 2, 7.25)
+                    raise AssertionError("ctypes-only store should raise TypeError")
+                except TypeError:
+                    pass
+            assert ct_arr[1][2] == 0.0
+
+            # bytearray subclass overriding __getitem__/__setitem__ must NOT bypass
+            class TrackedBA(bytearray):
+                def __init__(self, n):
+                    super().__init__(n)
+                    self.gets = 0
+                    self.sets = 0
+                def __getitem__(self, idx):
+                    self.gets += 1
+                    return super().__getitem__(idx)
+                def __setitem__(self, idx, val):
+                    self.sets += 1
+                    super().__setitem__(idx, val)
+
+            def ba_rw(b, idx, v):
+                b[idx] = v
+                return b[idx]
+
+            plain_ba = bytearray(16)
+            for _ in range(400):
+                assert ba_rw(plain_ba, 3, 77) == 77
+            tba = TrackedBA(16)
+            for i in range(50):
+                assert ba_rw(tba, 3, i) == i
+            assert tba.gets == 50 and tba.sets == 50
+
+            # 2. P1: table-driven BufScalarFmtDesc formats + non-native format fallback
+            def mv1_rw(m, i, v):
+                m[i] = v
+                return m[i]
+
+            def mv2_rw(m, i, j, v):
+                m[i, j] = v
+                return m[i, j]
+
+            for fmt, val in [
+                ("d", 3.25), ("f", 1.5), ("q", -123456789012), ("Q", 123456789012),
+                ("i", -42), ("I", 42), ("l", -99), ("L", 99),
+                ("h", -7), ("H", 7), ("b", -3), ("B", 200),
+            ]:
+                sz = struct.calcsize(fmt)
+                m1 = memoryview(bytearray(sz * 8)).cast(fmt)
+                m2 = memoryview(bytearray(sz * 16)).cast(fmt, shape=(4, 4))
+                for _ in range(60):
+                    assert mv1_rw(m1, 3, val) == val
+                    assert mv2_rw(m2, 2, 1, val) == val
+
+            # Non-native / multi-char format falls back cleanly without crash
+            import _testbuffer
+            nd_be = _testbuffer.ndarray([1.0, 2.0, 3.0, 4.0], shape=[2, 2],
+                                        format="@d", flags=_testbuffer.ND_WRITABLE)
+            mv_at = memoryview(nd_be)
+            for _ in range(200):
+                assert mv2_rw(mv_at, 1, 0, 9.5) == 9.5
+
+            # Reentrant __del__ between adjacent 2D buffer stores
+            events = []
+            extra_buf = bytearray(32)
+            class ProbeDel:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    events.append(self.tag)
+                    extra_buf.append(1)
+
+            def loop_with_del(m, n):
+                holder = None
+                for i in range(n):
+                    m[i % 4, 0] = float(i)
+                    holder = ProbeDel(i)
+                    m[i % 4, 1] = float(i + 1)
+                return holder
+
+            m_del = memoryview(bytearray(4 * 4 * 8)).cast("d", shape=(4, 4))
+            for _ in range(5):
+                events.clear()
+                h = loop_with_del(m_del, 100)
+                del h
+                assert len(events) == 100
+            assert m_del[3, 0] == 99.0 and m_del[3, 1] == 100.0
+
+            # 3. super().__new__(cls, s) class-receiver fast path + unbound super
+            class MarkupLike(str):
+                def __new__(cls, s):
+                    return super().__new__(cls, s)
+
+            class MarkupSub(MarkupLike):
+                pass
+
+            def make_markups(n):
+                out = None
+                for i in range(n):
+                    out = MarkupLike("hello")
+                return out
+
+            for _ in range(20):
+                m = make_markups(50)
+                assert type(m) is MarkupLike and m == "hello"
+            ms = MarkupSub("world")
+            assert type(ms) is MarkupSub and ms == "world"
+
+            class BaseM:
+                def f(self, x):
+                    return (self, x + 1)
+                @classmethod
+                def cm(cls, x):
+                    return (cls.__name__, x + 2)
+
+            class SubM(BaseM):
+                @classmethod
+                def call_cm(cls, x):
+                    return super().cm(x)
+                @classmethod
+                def call_unbound(cls, inst, x):
+                    return super().f(inst, x)
+
+            inst = SubM()
+            for _ in range(400):
+                assert SubM.call_cm(10) == ("SubM", 12)
+                assert SubM.call_unbound(inst, 10) == (inst, 11)
+
+            print("OK")
+        """)
+        res = script_helper.assert_python_ok(
+            "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+
 if __name__ == "__main__":
     unittest.main()

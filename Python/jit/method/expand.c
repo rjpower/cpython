@@ -1933,18 +1933,13 @@ be_expand_poly_shape(WordCtx *wc, MJBlockEmit *be, _PyJitRef o_ref,
     if (_PyMethodJit_BeEmitGuard(be, rk_ok, miss_bid) < 0) {
         return -1;
     }
-    _PyJitRef off4 = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
-        idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 2));
-    _PyJitRef row4_base = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off4);
-    _PyJitRef want_shape = _PyMethodJit_BeLoadU32At(
-        be, row4_base, (int64_t)offsetof(_PyFbPoly, aux));
+    _PyJitRef want_shape = _PyMethodJit_BeLoadFieldIndexed(
+        be, poly_ptr, idx, _PyJIT_FIELD_FbPoly_aux, _PyJIT_REP_I64);
     if (_PyMethodJit_BeEmitInlineShapeGuard(be, o_ref, tp, want_shape, miss_bid) < 0) {
         return -1;
     }
-    _PyJitRef slot_off = _PyMethodJit_BeLoadU32At(
-        be, row4_base, (int64_t)offsetof(_PyFbPoly, index));
+    _PyJitRef slot_off = _PyMethodJit_BeLoadFieldIndexed(
+        be, poly_ptr, idx, _PyJIT_FIELD_FbPoly_index, _PyJIT_REP_I64);
     _PyJitRef fvals[5] = {
         ver, want_shape, slot_off, rk_want,
         _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1),
@@ -1966,12 +1961,9 @@ be_expand_poly_instance(WordCtx *wc, MJBlockEmit *be,
                         int32_t miss_bid, int use_recipe, int ridx,
                         _PyJitRef out_slot)
 {
-    _PyJitRef off2 = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, idx, one);
-    _PyJitRef row2_base = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off2);
-    _PyJitRef h = _PyMethodJit_BeLoadU16At(
-        be, row2_base, (int64_t)offsetof(_PyFbPoly, handler));
+    (void)one;
+    _PyJitRef h = _PyMethodJit_BeLoadFieldIndexed(
+        be, poly_ptr, idx, _PyJIT_FIELD_FbPoly_handler, _PyJIT_REP_I64);
     _PyJitRef is_shape = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         h, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ROP_HANDLER_GetAttr_Shape));
@@ -1985,13 +1977,8 @@ be_expand_poly_instance(WordCtx *wc, MJBlockEmit *be,
     if (_PyMethodJit_BeEmitGuard(be, h_ok, miss_bid) < 0) {
         return -1;
     }
-    _PyJitRef off4 = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
-        idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 2));
-    _PyJitRef row4_base = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off4);
-    _PyJitRef slot_off = _PyMethodJit_BeLoadU32At(
-        be, row4_base, (int64_t)offsetof(_PyFbPoly, index));
+    _PyJitRef slot_off = _PyMethodJit_BeLoadFieldIndexed(
+        be, poly_ptr, idx, _PyJIT_FIELD_FbPoly_index, _PyJIT_REP_I64);
     _PyJitRef fvals[5] = {
         ver, zero, slot_off, zero,
         _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1),
@@ -2046,8 +2033,8 @@ wc_expand_poly_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     if (_PyMethodJit_BeEmitGuard(be, ver_nz, miss_bid) < 0) {
         return -1;
     }
-    _PyJitRef poly_off = _PyMethodJit_BeLoadU32At(
-        be, fb_ref, (int64_t)offsetof(_PyFbHeader, poly));
+    _PyJitRef poly_off = _PyMethodJit_BeLoadFieldCached(
+        be, fb_ref, _PyJIT_FIELD_FbHeader_poly, _PyJIT_REP_I64, -1);
     _PyJitRef poly_nz = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, poly_off, zero);
     if (_PyMethodJit_BeEmitGuard(be, poly_nz, miss_bid) < 0) {
@@ -2066,9 +2053,8 @@ wc_expand_poly_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     /* Probe all 4 type_version entries branchlessly with first-match priority */
     _PyJitRef m[4];
     for (int i = 0; i < 4; i++) {
-        _PyJitRef tv = _PyMethodJit_BeLoadU32At(
-            be, poly_ptr,
-            (int64_t)(offsetof(_PyFbPoly, type_version) + i * sizeof(uint32_t)));
+        _PyJitRef tv = _PyMethodJit_BeLoadFieldCached(
+            be, poly_ptr, _PyJIT_FIELD_FbPoly_type_version, _PyJIT_REP_I64, i);
         m[i] = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tv, ver);
     }
     _PyJitRef m01 = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Or, _PyJIT_REP_I64, m[0], m[1]);
@@ -2125,12 +2111,8 @@ wc_expand_poly_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         }
         else {
             /* fb.PolyMethod */
-            _PyJitRef off2 = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64, idx, one);
-            _PyJitRef row2_base = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, poly_ptr, off2);
-            _PyJitRef h = _PyMethodJit_BeLoadU16At(
-                be, row2_base, (int64_t)offsetof(_PyFbPoly, handler));
+            _PyJitRef h = _PyMethodJit_BeLoadFieldIndexed(
+                be, poly_ptr, idx, _PyJIT_FIELD_FbPoly_handler, _PyJIT_REP_I64);
             _PyJitRef vlayout = _PyMethodJit_BeEmitBinop(
                 be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
                 h, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ROP_HANDLER_GetMethod_MethodValues));
@@ -2388,8 +2370,8 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
         }
         _PyJitRef fb_ptr = _PyMethodJit_BeConst(
             be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)fh);
-        _PyJitRef cur = _PyMethodJit_BeLoadU16At(
-            be, fb_ptr, (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff));
+        _PyJitRef cur = _PyMethodJit_BeLoadFieldCached(
+            be, fb_ptr, _PyJIT_FIELD_FbHeader_counter, _PyJIT_REP_I64, -1);
         /* Fast path: cur >= (1 << BACKOFF_BITS) (value >= 1) decrements safely
          * without wrapping UNREACHABLE_BACKOFF (7) to 0xFFFF. Cold low_bid
          * splits UNREACHABLE_BACKOFF (quiet, no store) from 0..6 (due). */
@@ -2404,16 +2386,16 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             cur, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS));
         _PyJitRef sa[2] = {fb_ptr, next};
         (void)_PyMethodJit_BeEmitOp(
-            be, _PyJIT_OP_mem_Store16, _PyJIT_REP_NONE, 0,
-            (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff), sa, 2);
+            be, _PyJIT_OP_obj_StoreField, _PyJIT_REP_NONE,
+            _PyJIT_FIELD_FbHeader_counter, -1, sa, 2);
         wc_term_jump(wc, be, succ[0]);
 
         MJBlockEmit lbe;
         _PyMethodJit_BeInit(&lbe, wc->m, low_bid, wc->w, be->frame_phase, NULL);
         _PyJitRef l_fb = _PyMethodJit_BeConst(
             &lbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)fh);
-        _PyJitRef l_cur = _PyMethodJit_BeLoadU16At(
-            &lbe, l_fb, (int64_t)offsetof(_PyFbHeader, counter.value_and_backoff));
+        _PyJitRef l_cur = _PyMethodJit_BeLoadFieldCached(
+            &lbe, l_fb, _PyJIT_FIELD_FbHeader_counter, _PyJIT_REP_I64, -1);
         _PyJitRef is_unreach = _PyMethodJit_BeEmitBinop(
             &lbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             l_cur, _PyMethodJit_BeConst(&lbe, _PyJIT_REP_I64, UNREACHABLE_BACKOFF));

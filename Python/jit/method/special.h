@@ -115,6 +115,15 @@ special_alloc_tpl(MJMethod *m, uint16_t *next_slot)
     return s;
 }
 
+static inline void
+be_store_field(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
+               int64_t imm, _PyJitRef val)
+{
+    _PyJitRef sa[2] = {obj, val};
+    (void)_PyMethodJit_BeEmitOp(
+        be, _PyJIT_OP_obj_StoreField, _PyJIT_REP_NONE, field, imm, sa, 2);
+}
+
 static inline _PyJitRef
 be_ptr_at_indexed_off(MJBlockEmit *be, _PyJitRef base, _PyJitRef idx,
                       int shift, int64_t disp)
@@ -303,18 +312,6 @@ extern int _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w,
                                                 int is_add, int32_t entry_bid,
                                                 uint8_t force_cold,
                                                 int32_t due_bid);
-extern PyValue _PyRop_BufferSet1D(PyValueBorrow self, PyValue *args,
-                                  Py_ssize_t nargs, PyObject *kwnames);
-extern PyValue _PyRop_BufferSet2D(PyValueBorrow self, PyValue *args,
-                                  Py_ssize_t nargs, PyObject *kwnames);
-extern PyValue _PyRop_BufferGet1D(PyValueBorrow self, PyValue *args,
-                                  Py_ssize_t nargs, PyObject *kwnames);
-#ifndef Py_GIL_DISABLED
-extern PyValue _PyRop_BufferLeaseAcquire2D(PyValueBorrow self, PyValue *args,
-                                           Py_ssize_t nargs, PyObject *kwnames);
-extern PyValue _PyRop_BufferLeaseRelease(PyValueBorrow self, PyValue *args,
-                                         Py_ssize_t nargs, PyObject *kwnames);
-#endif
 extern int _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
                                                     uint16_t *next_slot,
                                                     MJBlockEmit *be,
@@ -453,6 +450,7 @@ extern int _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site,
                                                int16_t err_pslot,
                                                int16_t err_sslot);
 extern int _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
+                                                 int16_t *next_slot,
                                                  MJBlockEmit *be,
                                                  uint16_t call_op,
                                                  const _PyJitRef *args,

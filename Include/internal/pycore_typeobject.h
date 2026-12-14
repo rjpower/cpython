@@ -287,13 +287,16 @@ _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **re
  *   At least one compiled JIT BaseSlot guard currently depends on this type's
  *   tp_version_tag implying no subclass shadow; setting SUBCLASS_SHADOW clears
  *   this bit and invalidates tp_version_tag via _PyType_Modified_Unlocked(). */
-#define _Py_TPSLOT_HAS_MEMBERS     (1u << 0)
-#define _Py_TPSLOT_SUBCLASS_SHADOW (1u << 1)
-#define _Py_TPSLOT_BASE_GUARDED    (1u << 2)
+#define _Py_TPSLOT_HAS_MEMBERS         (1u << 0)
+#define _Py_TPSLOT_SUBCLASS_SHADOW     (1u << 1)
+#define _Py_TPSLOT_BASE_GUARDED        (1u << 2)
+#define _Py_TPSLOT_DIRECT_BUFFER_STORE (1u << 3)
+#define _Py_TPSLOT_DIRECT_BUFFER_LOAD  (1u << 4)
 
 extern int _PyType_MarkBaseSlotGuarded(PyTypeObject *base_tp,
                                        unsigned int expected_ver);
 extern int _PyType_IsNativeBufferStoreEligible(PyTypeObject *tp);
+extern int _PyType_IsNativeBufferLoadEligible(PyTypeObject *tp);
 
 static inline uint32_t
 _PyType_PropBloomBit(Py_hash_t hash)

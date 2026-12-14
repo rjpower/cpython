@@ -104,9 +104,6 @@ _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins)
         return mj_field_heap_effects(
             ins->field, ins->op == _PyJIT_OP_obj_InitField);
     }
-    if (_PyJitOp_IsRawMem(ins->op)) {
-        return _PyJitOp_IsStore(ins->op) ? MJ_HEAP_CONTAINERS : MJ_HEAP_NONE;
-    }
     if ((info->effects & _PyJIT_EFFECT_writes) == 0) {
         return MJ_HEAP_NONE;
     }
@@ -1525,6 +1522,127 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
         }
     }
     return ro;
+}
+
+int
+_PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
+                            _PyJitRef cond, MJGuardFact *out)
+{
+    out->kind = MJ_GFACT_NONE;
+    out->val_ref = _PyJIT_NO_REF;
+    out->uval = 0;
+    if (cond >= ir->nins) {
+        return 0;
+    }
+    const _PyJitIns *ci = &ir->ins[cond];
+    _PyJitRef lhs = _PyJIT_NO_REF;
+    int64_t imm = 0;
+    if (ci->op == _PyJIT_OP_arith_Ne) {
+        if (!_PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm) ||
+            imm != 0 || lhs >= ir->nins ||
+            ir->ins[lhs].op != _PyJIT_OP_mem_Load8 ||
+            ir->ins[lhs].imm != 0 || ir->ins[lhs].nargs != 1)
+        {
+            return 0;
+        }
+        _PyJitRef ptr = _PyJitIR_Operands(ir, &ir->ins[lhs])[0];
+        if (ptr >= lhs || ir->ins[ptr].op != _PyJIT_OP_trace_Const) {
+            return 0;
+        }
+        uintptr_t addr = (uintptr_t)ir->ins[ptr].imm;
+        if (m->globals_cell != NULL &&
+            addr == (uintptr_t)&m->globals_cell->valid)
+        {
+            out->kind = MJ_GFACT_GLOBALS_VALID;
+            return 1;
+        }
+        if (m->builtins_cell != NULL &&
+            addr == (uintptr_t)&m->builtins_cell->valid)
+        {
+            out->kind = MJ_GFACT_BUILTINS_VALID;
+            return 1;
+        }
+        return 0;
+    }
+    if (ci->op != _PyJIT_OP_arith_Eq ||
+        !_PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm) ||
+        lhs >= ir->nins)
+    {
+        return 0;
+    }
+    const _PyJitIns *li = &ir->ins[lhs];
+    if (li->op != _PyJIT_OP_obj_LoadField || li->nargs != 1) {
+        return 0;
+    }
+    _PyJitRef base = _PyJitIR_Operands(ir, li)[0];
+    if (base >= lhs) {
+        return 0;
+    }
+    switch (li->field) {
+        case _PyJIT_FIELD_Object_type:
+            if (imm != 0) {
+                out->kind = MJ_GFACT_EXACT_TYPE;
+                out->val_ref = _PyMethodOpt_DomUnwrapAsObj(ir, base);
+                out->uval = (uint64_t)imm;
+                return 1;
+            }
+            return 0;
+        case _PyJIT_FIELD_Type_version:
+            if (imm > 0 && imm <= UINT32_MAX &&
+                ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
+                ir->ins[base].field == _PyJIT_FIELD_Object_type &&
+                ir->ins[base].nargs == 1)
+            {
+                _PyJitRef obj_r = _PyJitIR_Operands(ir, &ir->ins[base])[0];
+                out->kind = MJ_GFACT_TYPE_VERSION;
+                out->val_ref = _PyMethodOpt_DomUnwrapAsObj(ir, obj_r);
+                out->uval = (uint64_t)(uint32_t)imm;
+                return 1;
+            }
+            return 0;
+        case _PyJIT_FIELD_InlineValues_shape:
+            if (imm != 0 &&
+                ir->ins[base].op == _PyJIT_OP_obj_AddressAt &&
+                ir->ins[base].nargs >= 1)
+            {
+                _PyJitRef obj_r = _PyJitIR_Operands(ir, &ir->ins[base])[0];
+                out->kind = MJ_GFACT_SHAPE;
+                out->val_ref = _PyMethodOpt_DomUnwrapAsObj(ir, obj_r);
+                out->uval = (uint64_t)imm;
+                return 1;
+            }
+            return 0;
+        case _PyJIT_FIELD_Function_globals:
+            if (m->compile_globals != NULL &&
+                (uintptr_t)imm == (uintptr_t)m->compile_globals &&
+                ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
+                ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
+                ir->ins[base].nargs == 1)
+            {
+                _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
+                if (fr < base && ir->ins[fr].op == _PyJIT_OP_trace_Frame) {
+                    out->kind = MJ_GFACT_GLOBALS_DICT;
+                    return 1;
+                }
+            }
+            return 0;
+        case _PyJIT_FIELD_Function_builtins:
+            if (m->compile_builtins != NULL &&
+                (uintptr_t)imm == (uintptr_t)m->compile_builtins &&
+                ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
+                ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
+                ir->ins[base].nargs == 1)
+            {
+                _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
+                if (fr < base && ir->ins[fr].op == _PyJIT_OP_trace_Frame) {
+                    out->kind = MJ_GFACT_BUILTINS_DICT;
+                    return 1;
+                }
+            }
+            return 0;
+        default:
+            return 0;
+    }
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

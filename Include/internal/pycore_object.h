@@ -1269,7 +1269,6 @@ enum {
     _Py_BUF_FMT_U64 = 10,
 };
 
-#ifndef Py_GIL_DISABLED
 typedef struct _PyBufferLeaseView {
     Py_buffer view;
     void *buf;
@@ -1281,8 +1280,24 @@ typedef struct _PyBufferLeaseView {
     int active;
 } _PyBufferLeaseView;
 
+#ifndef Py_GIL_DISABLED
 extern _PyBufferLeaseView _PyRop_ActiveBufferLease;
 #endif
+
+/* Explicit opt-in capability bits for direct C Buffer Protocol JIT access
+ * (defined in Objects/typeobject.c). */
+PyAPI_FUNC(void) _PyType_EnableDirectBufferStore(PyTypeObject *tp);
+PyAPI_FUNC(void) _PyType_EnableDirectBufferLoad(PyTypeObject *tp);
+
+/* First-class .rop externs for value-native C Buffer Protocol access
+ * (defined in Python/rop_externs_ops.c). */
+extern PyValue _PyRop_BufferGet1D(PyValueBorrow obj, PyValueBorrow idx);
+extern bool _PyRop_BufferSet1D(PyValueBorrow obj, PyValueBorrow idx,
+                               PyValueBorrow val);
+extern bool _PyRop_BufferSet2D(PyValueBorrow obj, PyValueBorrow i0,
+                               PyValueBorrow i1, PyValueBorrow val);
+extern bool _PyRop_BufferLeaseAcquire2D(PyValueBorrow obj);
+extern void _PyRop_BufferLeaseRelease(void);
 
 #ifdef __cplusplus
 }

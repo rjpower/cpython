@@ -2416,8 +2416,17 @@ mj_pea_tuple_step_obj(MJPeaStep *st, uint32_t k)
             st->cval[k] = (int64_t)(uintptr_t)&PyTuple_Type;
             return 1;
         }
-        if (ins->field == _PyJIT_FIELD_Tuple_size) {
-            st->tag[k] = MJ_PEA_TAG_CONST_SIZE;
+        if (ins->field == _PyJIT_FIELD_Tuple_size ||
+            ins->field == _PyJIT_FIELD_VarObject_size) {
+            if (ins->rep == _PyJIT_REP_I64) {
+                st->tag[k] = MJ_PEA_TAG_CONST_I64;
+            }
+            else if (ins->rep == _PyJIT_REP_SIZE) {
+                st->tag[k] = MJ_PEA_TAG_CONST_SIZE;
+            }
+            else {
+                return -1;
+            }
             st->is_const[k] = 1;
             st->cval[k] = (int64_t)ctx->n;
             return 1;
@@ -2534,8 +2543,17 @@ mj_pea_list_step_obj(MJPeaStep *st, uint32_t k)
             cval[k] = (int64_t)(uintptr_t)&PyList_Type;
             return 1;
         }
-        if (ins->field == _PyJIT_FIELD_List_size && ins->nargs == 1) {
-            tag[k] = MJ_PEA_TAG_CONST_SIZE;
+        if ((ins->field == _PyJIT_FIELD_List_size ||
+             ins->field == _PyJIT_FIELD_VarObject_size) && ins->nargs == 1) {
+            if (ins->rep == _PyJIT_REP_I64) {
+                tag[k] = MJ_PEA_TAG_CONST_I64;
+            }
+            else if (ins->rep == _PyJIT_REP_SIZE) {
+                tag[k] = MJ_PEA_TAG_CONST_SIZE;
+            }
+            else {
+                return -1;
+            }
             st->is_const[k] = 1;
             cval[k] = (int64_t)st->ctx->n;
             return 1;

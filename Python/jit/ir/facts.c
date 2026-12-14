@@ -395,7 +395,8 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
         case _PyJIT_OP_val_FromObject: {
             /* The word of a new object (an allocator's case 0) has no tag:
              * no new object is immortal.  A pointer with a proven exact type
-             * or object fact keeps that fact when wrapped as a word. */
+             * other than int/float keeps that exact type when wrapped as a
+             * word; an unknown PyObject* may unbox to an inline int/float. */
             _PyJitRef obj = _PyJitV_val_FromObject_of(ir, k).o;
             const _PyJitIns *o = &ir->ins[obj];
             if (_PyJit_Ops[o->op].fresh && _PyJitIR_Case(o) == 0) {
@@ -407,9 +408,6 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
                     oroot->type != (const void *)&PyFloat_Type) {
                     establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, oroot->type, k);
                 }
-            }
-            else if (oroot->facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT)) {
-                establish(f, (_PyJitRef)k, _PyTRACE_FACT_OBJECT, NULL, k);
             }
             break;
         }

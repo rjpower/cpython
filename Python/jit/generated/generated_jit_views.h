@@ -7226,6 +7226,104 @@ _PyJitB_obj_ListPlaceItem(_PyJitRef l, _PyJitRef i, _PyJitRef item)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_ListPlaceItem, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {l, i, item}};
 }
 
+typedef struct { _PyJitRef obj; _PyJitRef idx; } _PyJitV_obj_BufferGet1D;
+static inline _PyJitV_obj_BufferGet1D
+_PyJitV_obj_BufferGet1D_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_BufferGet1D, 2, 2);
+    return (_PyJitV_obj_BufferGet1D){x[0], x[1]};
+}
+static inline _PyJitV_obj_BufferGet1D
+_PyJitV_obj_BufferGet1D_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_BufferGet1D_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_BufferGet1D
+_PyJitV_obj_BufferGet1D_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_BufferGet1D_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_BufferGet1D(_PyJitRef obj, _PyJitRef idx)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_BufferGet1D, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {obj, idx}};
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef idx; _PyJitRef val; int64_t ncase; } _PyJitV_obj_BufferSet1D;
+static inline _PyJitV_obj_BufferSet1D
+_PyJitV_obj_BufferSet1D_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_BufferSet1D, 3, 3);
+    return (_PyJitV_obj_BufferSet1D){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyJitV_obj_BufferSet1D
+_PyJitV_obj_BufferSet1D_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_BufferSet1D_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_BufferSet1D
+_PyJitV_obj_BufferSet1D_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_BufferSet1D_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_BufferSet1D(_PyJitRef obj, _PyJitRef idx, _PyJitRef val, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_BufferSet1D, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 3}, .args = {obj, idx, val}};
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef i0; _PyJitRef i1; _PyJitRef val; int64_t ncase; } _PyJitV_obj_BufferSet2D;
+static inline _PyJitV_obj_BufferSet2D
+_PyJitV_obj_BufferSet2D_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_BufferSet2D, 4, 4);
+    return (_PyJitV_obj_BufferSet2D){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_obj_BufferSet2D
+_PyJitV_obj_BufferSet2D_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_BufferSet2D_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_BufferSet2D
+_PyJitV_obj_BufferSet2D_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_BufferSet2D_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_BufferSet2D(_PyJitRef obj, _PyJitRef i0, _PyJitRef i1, _PyJitRef val, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_BufferSet2D, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {obj, i0, i1, val}};
+}
+
+typedef struct { _PyJitRef obj; int64_t ncase; } _PyJitV_obj_BufferLeaseAcquire2D;
+static inline _PyJitV_obj_BufferLeaseAcquire2D
+_PyJitV_obj_BufferLeaseAcquire2D_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_BufferLeaseAcquire2D, 1, 1);
+    return (_PyJitV_obj_BufferLeaseAcquire2D){x[0], ins->imm};
+}
+static inline _PyJitV_obj_BufferLeaseAcquire2D
+_PyJitV_obj_BufferLeaseAcquire2D_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_BufferLeaseAcquire2D_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_BufferLeaseAcquire2D
+_PyJitV_obj_BufferLeaseAcquire2D_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_BufferLeaseAcquire2D_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_BufferLeaseAcquire2D(_PyJitRef obj, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_BufferLeaseAcquire2D, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 1}, .args = {obj}};
+}
+
+static inline _PyJitNode
+_PyJitB_obj_BufferLeaseRelease(void)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_BufferLeaseRelease, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
+}
+
 typedef struct { _PyJitRef t; _PyJitRef prev; _PyJitRef func; _PyJitRef code; } _PyJitV_frame_Materialize;
 static inline _PyJitV_frame_Materialize
 _PyJitV_frame_Materialize_from(const _PyJitIns *ins, const _PyJitRef *x)

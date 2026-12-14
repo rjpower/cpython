@@ -1805,8 +1805,8 @@ inl_try_emit_len_fallback(MJInlineCtx *ic, const _PyFbCall *cfb,
     if (_PyMethodJit_BeEmitGuard(&fbe, hit, bound_bid) < 0) {
         return -2;
     }
-    _PyJitRef sz = _PyMethodJit_BeLoadAtOff(
-        &fbe, a0_o, (int64_t)offsetof(PyVarObject, ob_size), _PyJIT_REP_I64);
+    _PyJitRef sz = _PyMethodJit_BeLoadFieldCached(
+        &fbe, a0_o, _PyJIT_FIELD_VarObject_size, _PyJIT_REP_I64, -1);
     _PyJitRef res = _PyMethodJit_BeEmitUnary(
         &fbe, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, sz);
     _PyMethodJit_BeStoreTpl(&fbe, (uint16_t)ok_pslot, res);

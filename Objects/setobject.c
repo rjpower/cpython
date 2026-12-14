@@ -582,7 +582,10 @@ set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
     set_ascii_invalidate(so);
     if ((size_t)so->fill*5 < mask*3)
         return 0;
-    return set_table_resize(so, so->used>50000 ? so->used*2 : so->used*4);
+    Py_ssize_t minused = (mask <= PySet_MINSIZE * 2 - 1)
+        ? so->used * 2
+        : (so->used > 50000 ? so->used * 2 : so->used * 4);
+    return set_table_resize(so, minused);
 
   found_active:
     PyValue_XCLOSE(key);
@@ -749,7 +752,7 @@ set_lookkey_threadsafe(PySetObject *so, PyObject *key, Py_hash_t hash)
 }
 #endif
 
-#define SET_FREELIST_TABLE_SIZE (PySet_MINSIZE * 4)
+#define SET_FREELIST_TABLE_SIZE (PySet_MINSIZE * 2)
 
 static void free_entries(setentry *entries, size_t size, bool use_qsbr)
 {

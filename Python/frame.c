@@ -319,6 +319,11 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
     assert(frame->owner != FRAME_OWNED_BY_GENERATOR ||
            FT_ATOMIC_LOAD_INT8_RELAXED(
                _PyGen_GetGeneratorFromFrame(frame)->gi_frame_state) == FRAME_CLEARED);
+#ifndef Py_GIL_DISABLED
+    if (Py_UNLIKELY(_PyFrame_HasLazyTB(frame))) {
+        _PyFrame_MaterializeLazyTB(frame);
+    }
+#endif
     PyFrameObject *f = FT_ATOMIC_LOAD_PTR_RELAXED(frame->frame_obj);
     // The owners parked by writes to the frame's locals while it waited: no
     // operation of the frame can read them now.  They close last.

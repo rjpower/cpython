@@ -15,6 +15,7 @@
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION
 #include "pycore_descrobject.h"   // _PyMethodWrapper_Type
 #include "pycore_dict.h"          // _PyObject_MaterializeManagedDict()
+#include "pycore_exceptions.h"    // _PyErr_SetAttributeErrorInstance()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushDying()
 #include "pycore_honesty.h"      // _PyHonesty_CHECK()
 #include "pycore_floatobject.h"   // _PyFloat_DebugMallocStats()
@@ -1066,6 +1067,9 @@ _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization)
     clear_freelist(&freelists->ascii_64, is_finalization, PyObject_Free);
     clear_freelist(&freelists->functions, is_finalization, PyObject_GC_Del);
     clear_freelist(&freelists->generators, is_finalization, PyObject_GC_Del);
+    clear_freelist(&freelists->base_exceptions, is_finalization, free_object_uncounted_gc);
+    clear_freelist(&freelists->attr_errors, is_finalization, free_object_uncounted_gc);
+    clear_freelist(&freelists->stop_iterations, is_finalization, free_object_uncounted_gc);
 }
 
 /*
@@ -1538,11 +1542,22 @@ int
 _PyObject_SetAttributeErrorContext(PyObject* v, PyObject* name)
 {
     assert(PyErr_Occurred());
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyObject *exc = tstate->current_exception;
+    if (exc != NULL && Py_IS_TYPE(exc, (PyTypeObject *)PyExc_AttributeError)) {
+        PyAttributeErrorObject *the_exc = (PyAttributeErrorObject *)exc;
+        if (the_exc->name == NULL && the_exc->obj == NULL) {
+            assert(the_exc->lazy_tp == 0);
+            the_exc->name = Py_NewRef(name);
+            the_exc->obj = Py_NewRef(v);
+        }
+        return 0;
+    }
     if (!PyErr_ExceptionMatches(PyExc_AttributeError)){
         return 0;
     }
-    // Intercept AttributeError exceptions and augment them to offer suggestions later.
-    PyObject *exc = PyErr_GetRaisedException();
+    // Intercept AttributeError subclasses and augment them to offer suggestions later.
+    exc = PyErr_GetRaisedException();
     if (!PyErr_GivenExceptionMatches(exc, PyExc_AttributeError)) {
         goto restore;
     }
@@ -1658,7 +1673,14 @@ PyValue
     }
     PyValue result = call_getattro(PyValue_TYPE(v), v, name);
     if (PyValue_IsNull(result)) {
-        value_attribute_error_context(v, name);
+        PyThreadState *tstate = _PyThreadState_GET();
+        PyObject *cur = tstate->current_exception;
+        if (!(cur != NULL && Py_IS_TYPE(cur, (PyTypeObject *)PyExc_AttributeError) &&
+              (((PyAttributeErrorObject *)cur)->name != NULL ||
+               ((PyAttributeErrorObject *)cur)->obj != NULL)))
+        {
+            value_attribute_error_context(v, name);
+        }
     }
     return result;
 }
@@ -2059,10 +2081,19 @@ member_field_missing(PyObject *obj, PyObject *descr)
 static _Py_COLD_FUNCTION Py_NO_INLINE void
 attribute_missing(PyTypeObject *tp, PyValueBorrow v, PyObject *name)
 {
-    PyErr_Format(PyExc_AttributeError,
-                 "'%.100s' object has no attribute '%U'",
-                 tp->tp_name, name);
-    value_attribute_error_context(v, name);
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (!PyValue_IsInline(v)) {
+        _PyErr_SetAttributeErrorInstance(
+            tstate, tp, PyValue_AsKnownObjectBorrow(v), name);
+        return;
+    }
+    PyObject *obj = _PyValue_AsObjectAt(v, BOX_SITE_ATTRIBUTE);
+    if (obj == NULL) {
+        // Keep the AttributeError; boxing inline context is best effort.
+        _PyErr_Clear(tstate);
+    }
+    _PyErr_SetAttributeErrorInstance(tstate, tp, obj, name);
+    Py_XDECREF(obj);
 }
 
 /* Probe an INLINE_VALUES instance using the L1 type cache's slot metadata.

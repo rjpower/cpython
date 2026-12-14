@@ -2349,6 +2349,23 @@ class TestSetLazyGCAndFreelist(unittest.TestCase):
         gc.collect()
         self.assertIsNone(wr())
 
+    def test_small_set_growth_8_to_16_and_reuse(self):
+        # Exercise 8 -> 16 -> 32+ growth, copy, discard/re-add, and freelist churn.
+        for n in range(1, 40):
+            items = [f"f_{i}" for i in range(n)]
+            for _ in range(10):
+                s = set()
+                for item in items:
+                    s.add(item)
+                self.assertEqual(len(s), n)
+                s_copy = s.copy()
+                self.assertEqual(s_copy, s)
+                if n >= 6:
+                    s.remove("f_0")
+                    s.add("f_0_new")
+                    self.assertIn("f_0_new", s)
+                    self.assertNotIn("f_0", s)
+
 
 #==============================================================================
 

@@ -5674,6 +5674,127 @@ class TestLazyImportSuggestions(unittest.TestCase):
         self.assertNotIn(b"BAR_MODULE_LOADED", stdout)
 
 
+class DeferredLazyTracebackTest(unittest.TestCase):
+    def test_same_frame_escape_and_inspect(self):
+        def catch_and_return():
+            local_val = 99
+            try:
+                1 / 0
+            except ZeroDivisionError as e:
+                saved = e
+            return saved
+
+        exc = catch_and_return()
+        tb = exc.__traceback__
+        self.assertIsNotNone(tb)
+        self.assertEqual(tb.tb_frame.f_code.co_name, "catch_and_return")
+        self.assertEqual(tb.tb_frame.f_locals["local_val"], 99)
+
+    def test_same_frame_nested_and_sys_exc_info(self):
+        def nested():
+            try:
+                raise KeyError("outer")
+            except KeyError as e1:
+                outer_line = e1.__traceback__.tb_lineno
+                try:
+                    raise ValueError("inner")
+                except ValueError as e2:
+                    t, v, tb = sys.exc_info()
+                    self.assertIs(t, ValueError)
+                    self.assertIs(v, e2)
+                    self.assertIsNotNone(tb)
+                    self.assertGreater(tb.tb_lineno, outer_line)
+                    return e1, e2
+        e1, e2 = nested()
+        self.assertIsNotNone(e1.__traceback__)
+        self.assertIsNotNone(e2.__traceback__)
+        self.assertNotEqual(e1.__traceback__.tb_lineno, e2.__traceback__.tb_lineno)
+
+    def test_deep_nesting_exceeds_lazy_tb_slots(self):
+        # Exceeds 16 simultaneous live lazy TB slots to exercise eviction
+        captured = []
+        def recurse(depth):
+            try:
+                raise KeyError(depth)
+            except KeyError as e:
+                if depth > 0:
+                    recurse(depth - 1)
+                captured.append((depth, e))
+        recurse(24)
+        self.assertEqual(len(captured), 25)
+        for depth, e in captured:
+            tb = e.__traceback__
+            self.assertIsNotNone(tb)
+            self.assertEqual(tb.tb_frame.f_code.co_name, "recurse")
+            self.assertEqual(tb.tb_frame.f_locals["depth"], depth)
+
+    def test_reraise_and_traceback_setter_and_gc(self):
+        import gc
+        # Explicit raise e, bare raise, raise from, and __traceback__ setter
+        def reraise_explicit():
+            try:
+                raise KeyError("k")
+            except KeyError as e:
+                raise e
+        caught = None
+        try:
+            reraise_explicit()
+        except KeyError as e:
+            caught = e
+        self.assertIsNotNone(caught)
+        tb = caught.__traceback__
+        self.assertIsNotNone(tb)
+        self.assertIsNotNone(tb.tb_next)
+        self.assertIsNotNone(tb.tb_next.tb_next)
+
+        def bad_tb_set():
+            try:
+                raise ValueError("v")
+            except ValueError as e:
+                with self.assertRaises(TypeError):
+                    e.__traceback__ = 123
+                # Lazy TB must remain intact after failed setter
+                self.assertIsNotNone(e.__traceback__)
+                e.__traceback__ = None
+                self.assertIsNone(e.__traceback__)
+        bad_tb_set()
+
+        # GC while lazy TB is live and cyclic exception collected in same frame
+        def gc_with_lazy_tb():
+            try:
+                raise ValueError("cyc")
+            except ValueError as e:
+                e.cycle = e
+                gc.collect()
+                self.assertIsNotNone(e.__traceback__)
+            gc.collect()
+            # Also collect an uninspected lazy-TB cycle before frame exit
+            def inner():
+                try:
+                    raise KeyError("uninspected")
+                except KeyError as e:
+                    holder = [e]
+                    e.holder = holder
+                del holder
+                gc.collect()
+            inner()
+        gc_with_lazy_tb()
+
+        # Generator raising, catching, yielding exception
+        def gen():
+            try:
+                raise AttributeError("g")
+            except AttributeError as e:
+                yield e
+        g = gen()
+        ge = next(g)
+        g.close()
+        del g
+        gc.collect()
+        self.assertIsNotNone(ge.__traceback__)
+        self.assertEqual(ge.__traceback__.tb_frame.f_code.co_name, "gen")
+
+
 class LazyImportTest(unittest.TestCase):
     @support.cpython_only
     def test_lazy_import(self):

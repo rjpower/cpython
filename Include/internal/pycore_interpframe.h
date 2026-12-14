@@ -167,7 +167,18 @@ static inline int _PyThreadState_FrameDepth(PyThreadState *tstate) {
 }
 
 /* Frame flags accessors (_PyFRAME_F_COLD, _PyFRAME_F_OWNS_CODE,
- * _PyFRAME_F_BORROWED_FUNC). */
+ * _PyFRAME_F_BORROWED_FUNC, _PyFRAME_F_HAS_LAZY_TB). */
+#ifndef Py_GIL_DISABLED
+#define _PyFRAME_F_HAS_LAZY_TB    (1u << 7)
+
+static inline bool
+_PyFrame_HasLazyTB(const _PyInterpreterFrame *f)
+{
+    return (f->flags & _PyFRAME_F_HAS_LAZY_TB) != 0;
+}
+
+extern void _PyFrame_MaterializeLazyTB(_PyInterpreterFrame *frame);
+#endif
 static inline bool
 _PyFrame_HasBorrowedFunc(const _PyInterpreterFrame *f)
 {

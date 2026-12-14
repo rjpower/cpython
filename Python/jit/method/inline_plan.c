@@ -2127,8 +2127,44 @@ inl_allow_hot_mat_fastpath(const MJInlinePlan *plan)
     return 0;
 }
 
+/* Return 1 if any non-inlined error/raise block or exception handler in the
+ * callee has warm/specialized feedback (executed >1 time during warmup).
+ * Inlining such a callee in Mode 1 triggers hot materialize_one_frame() calls
+ * (e.g. Jinja2's Environment.getattr catching AttributeError or asyncio's
+ * Queue.get_nowait raising QueueEmpty). */
 static int
-inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode)
+inl_has_hot_exception_or_raise_path(const MJInlinePlan *plan,
+                                    const uint8_t *raw_live)
+{
+    /* Leaf-loop callees (e.g. `try: while src[i] in cs: i += 1 except IndexError: pass`)
+     * amortize rare EOF exceptions over the inlined loop body. */
+    if (plan->has_loop) {
+        return 0;
+    }
+    _Py_BackoffCounter wc = adaptive_counter_warmup();
+    uint16_t warmup = wc.value_and_backoff;
+    uint16_t once = advance_backoff_counter(wc).value_and_backoff;
+    if (!inl_callee_has_profile(plan, warmup, once)) {
+        return 0;
+    }
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t nw = exec->nwords;
+    for (uint32_t cw = plan->start_w; cw < nw; cw++) {
+        if (!plan->is_head[cw]) {
+            continue;
+        }
+        if (plan->reach[cw] && (!plan->mat_only[cw] || raw_live[cw])) {
+            continue;
+        }
+        if (inl_word_fb_status(plan->code, exec, cw, warmup, once) == 2) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
 {
     if (plan->nreturns == 0) {
         return 0;
@@ -2176,13 +2212,18 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode)
     plan->nreturns = nret;
     plan->returns_tuple = ret_tup;
     plan->hot_words = (uint16_t)hot_w;
-    if (owned_mode && has_non_err_mat &&
-        !inl_allow_hot_mat_fastpath(plan) &&
-        !inl_all_non_err_mat_branches_cold(plan, raw_live)) {
-        return 0;
+    if (owned_mode && !inl_allow_hot_mat_fastpath(plan)) {
+        if (has_non_err_mat && !inl_all_non_err_mat_branches_cold(plan, raw_live)) {
+            return 0;
+        }
+        if (inl_has_hot_exception_or_raise_path(plan, raw_live)) {
+            return 0;
+        }
     }
-    uint32_t max_hot = MJ_INLINE_MAX_HOT_WORDS +
-        ((ret_tup && plan->caller_unpacks) ? MJ_INLINE_PEA_BONUS : 0);
+    uint32_t max_hot = (owned_mode && depth >= 1)
+        ? 64u
+        : (MJ_INLINE_MAX_HOT_WORDS +
+           ((ret_tup && plan->caller_unpacks) ? MJ_INLINE_PEA_BONUS : 0));
     if (nret == 0 || hot_w == 0 || hot_w > max_hot || non_err_w > max_hot) {
         return 0;
     }
@@ -2462,7 +2503,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         }
     }
 
-    return inl_finalize_plan_budget(plan, owned_mode);
+    return inl_finalize_plan_budget(plan, owned_mode, depth);
 }
 
 int

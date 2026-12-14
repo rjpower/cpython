@@ -558,6 +558,60 @@ class TraceRecordTests(unittest.TestCase):
         self.assertEqual(statuses(dumped), ["closed"] * 4)
         self.assertEqual(dumped, logs_of(logs, "target"))
 
+    def test_abort_redirects_out_of_observing_mode(self):
+        # Regression test: when trace recording aborts in a non-generator
+        # callee (raise/return) or during a generator yield/switch, end_recording()
+        # must redirect the thread out of the observing evaluator so the outer
+        # loop returns to compiled Method-JIT code rather than staying trapped
+        # in ir_observe_*.
+        script = textwrap.dedent("""
+            import sys
+            import _testinternalcapi as capi
+
+            def raising_helper(x):
+                if x == 12:
+                    raise ValueError("abort")
+                return x + 1
+
+            def gen_worker(n):
+                for i in range(n):
+                    yield i * 2
+
+            def caller_raise():
+                acc = 0
+                active_after = []
+                for i in range(40):
+                    try:
+                        acc += raising_helper(i)
+                    except ValueError:
+                        pass
+                    if i >= 20:
+                        active_after.append(sys._jit.is_active())
+                return acc, all(active_after)
+
+            def caller_gen():
+                g = gen_worker(40)
+                acc = 0
+                active_after = []
+                for i in range(40):
+                    acc += next(g)
+                    if i >= 20:
+                        active_after.append(sys._jit.is_active())
+                return acc, all(active_after)
+
+            # Warm & compile, trigger recording aborts, verify JIT-M resumes.
+            capi.trace_configure(10, 0)
+            r1 = caller_raise()
+            r2 = caller_gen()
+            result = (r1, r2)
+        """)
+        _, result, _ = run_child(script)
+        (acc1, ok1), (acc2, ok2) = result
+        self.assertEqual(acc1, sum(i + 1 for i in range(40) if i != 12))
+        self.assertTrue(ok1, "outer loop stayed trapped in observing evaluator after raise abort")
+        self.assertEqual(acc2, sum(i * 2 for i in range(40)))
+        self.assertTrue(ok2, "outer loop stayed trapped in observing evaluator after generator abort")
+
 
 if __name__ == "__main__":
     unittest.main()

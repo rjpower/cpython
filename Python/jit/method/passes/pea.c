@@ -20,6 +20,7 @@
 #include "jit_simplify.h"
 #include "pycore_object.h"
 #include "pycore_runtime.h"
+#include "pycore_typeobject.h"
 #include "pycore_value.h"
 
 #include <stdint.h>
@@ -4624,9 +4625,7 @@ mj_pea_inst_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
         }
     }
     if (tp == NULL) {
-        PyInterpreterState *interp = _PyInterpreterState_GET();
-        PyTypeObject *cand =
-            interp->types.type_version_cache[expected_tv % TYPE_VERSION_CACHE_SIZE];
+        PyTypeObject *cand = _PyType_LookupByVersion(expected_tv);
         if (mj_pea_type_is_inline_leaf(cand, expected_tv, &k_slots)) {
             tp = cand;
         }
@@ -5331,11 +5330,7 @@ static int
 mj_classify_tuple_track_item(const _PyJitIR *ir, _PyJitRef ref)
 {
     const _PyJitIns *ins = &ir->ins[ref];
-    if (ins->op == _PyJIT_OP_val_FromInlineInt ||
-        ins->op == _PyJIT_OP_val_FromIntScaled ||
-        ins->op == _PyJIT_OP_val_DoubleWord ||
-        ins->op == _PyJIT_OP_val_FloatWord ||
-        ins->op == _PyJIT_OP_val_TruthObject) {
+    if (_PyMethodOpt_InsResultIsUncounted(ins)) {
         return MJ_TTRACK_UNCOUNTED;
     }
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
@@ -5357,8 +5352,8 @@ mj_pea_load_word_ob_flags(MJBlockEmit *be, _PyJitRef word_val)
 {
     _PyJitRef o = _PyMethodJit_BeEmitUnary(
         be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, word_val);
-    return _PyMethodJit_BeLoadU16At(
-        be, o, (int64_t)offsetof(PyObject, ob_flags));
+    return _PyMethodJit_BeLoadFieldCached(
+        be, o, _PyJIT_FIELD_Object_ob_flags, _PyJIT_REP_I64, -1);
 }
 
 static int

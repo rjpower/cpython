@@ -4749,4 +4749,37 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
     return any;
 }
 
+int
+_PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins)
+{
+    if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+        PyValueBorrow v = { (uintptr_t)ins->imm };
+        return PyValue_IsNull(v) || !PyValue_RefcountOnObject(v);
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    int64_t ncase = _PyJitIR_Case(ins);
+    for (int i = 0; i < info->nensures; i++) {
+        if (info->ensures[i].ncase != ncase ||
+            info->ensures[i].subject != _PyTRACE_FACT_RESULT)
+        {
+            continue;
+        }
+        uint8_t f = info->ensures[i].fact;
+        if ((_PyTrace_Facts[f].implies & _PyTRACE_FACTS_UNCOUNTED) != 0) {
+            return 1;
+        }
+        if (f == _PyTRACE_FACT_EXACT && info->ensures[i].type != NULL) {
+            for (int e = 0; e < _PyJIT_EXACT_TYPES; e++) {
+                if (_PyTrace_ExactTypes[e].type == info->ensures[i].type) {
+                    if ((_PyTrace_ExactTypes[e].implies & _PyTRACE_FACTS_UNCOUNTED) != 0) {
+                        return 1;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

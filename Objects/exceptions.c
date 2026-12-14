@@ -10,7 +10,7 @@
 #include "pycore_ceval.h"         // _Py_EnterRecursiveCall
 #include "pycore_dict.h"          // PyDict_SetValue()
 #include "pycore_exceptions.h"    // struct _Py_exc_state
-#include "pycore_freelist.h"      // _Py_FREELIST_POP_UNCOUNTED_GC()
+#include "pycore_freelist.h"      // _Py_FREELIST_ALLOC_UNCOUNTED_GC()
 #include "pycore_initconfig.h"
 #include "pycore_interpframe.h"   // _PyFrame_GetFrameObject()
 #include "pycore_list.h"          // PyList_GET_VALUE(), PyList_AppendValue()
@@ -92,15 +92,8 @@ alloc_exception_untracked(PyTypeObject *type)
 {
     PyBaseExceptionObject *self;
     if (type == (PyTypeObject *)PyExc_AttributeError) {
-        self = (PyBaseExceptionObject *)_Py_FREELIST_POP_UNCOUNTED_GC(
-            PyAttributeErrorObject, attr_errors);
-        if (self == NULL) {
-#ifdef _Py_NO_GC_HEAD
-            self = (PyBaseExceptionObject *)_PyObject_GC_NewUntracked(type);
-#else
-            self = PyObject_GC_New(PyBaseExceptionObject, type);
-#endif
-        }
+        self = (PyBaseExceptionObject *)_Py_FREELIST_ALLOC_UNCOUNTED_GC(
+            PyAttributeErrorObject, attr_errors, type, false);
         if (self != NULL) {
             PyAttributeErrorObject *ae = (PyAttributeErrorObject *)self;
             ae->obj = NULL;
@@ -110,31 +103,16 @@ alloc_exception_untracked(PyTypeObject *type)
         return self;
     }
     if (type == (PyTypeObject *)PyExc_StopIteration) {
-        self = (PyBaseExceptionObject *)_Py_FREELIST_POP_UNCOUNTED_GC(
-            PyStopIterationObject, stop_iterations);
-        if (self == NULL) {
-#ifdef _Py_NO_GC_HEAD
-            self = (PyBaseExceptionObject *)_PyObject_GC_NewUntracked(type);
-#else
-            self = PyObject_GC_New(PyBaseExceptionObject, type);
-#endif
-        }
+        self = (PyBaseExceptionObject *)_Py_FREELIST_ALLOC_UNCOUNTED_GC(
+            PyStopIterationObject, stop_iterations, type, false);
         if (self != NULL) {
             ((PyStopIterationObject *)self)->value = PyValue_NULL;
         }
         return self;
     }
     if (is_base_exception_freelist_type(type)) {
-        self = _Py_FREELIST_POP_UNCOUNTED_GC(PyBaseExceptionObject, base_exceptions);
-        if (self != NULL) {
-            Py_SET_TYPE(self, type);
-            return self;
-        }
-#ifdef _Py_NO_GC_HEAD
-        return (PyBaseExceptionObject *)_PyObject_GC_NewUntracked(type);
-#else
-        return PyObject_GC_New(PyBaseExceptionObject, type);
-#endif
+        return _Py_FREELIST_ALLOC_UNCOUNTED_GC(
+            PyBaseExceptionObject, base_exceptions, type, false);
     }
     return PyObject_GC_New(PyBaseExceptionObject, type);
 }

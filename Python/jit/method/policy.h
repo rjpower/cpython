@@ -65,10 +65,13 @@
 #define MJ_DOM_MAX_LOOPS        64
 #define MJ_DOM_MAX_TRACKED      16
 #define MJ_DOM_MAX_EPOCH_CHECKS 4
+#define MJ_DOM_MAX_HOT_SUCCS    (MJ_MAX_CASES + 32)
 
-/* Loop-invariant code motion chain/use caps (passes/licm.c). */
-#define MJ_LICM_MAX_CHAINS 4
-#define MJ_LICM_MAX_USES   16
+/* Loop-invariant code motion chain/use/guard/block caps (passes/licm.c). */
+#define MJ_LICM_MAX_CHAINS   12
+#define MJ_LICM_MAX_USES     256
+#define MJ_LICM_MAX_FGUARDS  16
+#define MJ_LICM_MAX_DOM_BLKS 64
 
 /* Partial escape analysis (PEA) object, CFG, and cloning budgets (passes/pea.c). */
 #define MJ_PEA_MAX_ELEMS       4

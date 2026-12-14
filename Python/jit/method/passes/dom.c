@@ -262,8 +262,6 @@ _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b)
     }
 }
 
-#define MJ_DOM_MAX_HOT_SUCCS (MJ_MAX_CASES + 32)
-
 /* Collect deduplicated hot successors of b (terminator successors plus hot
  * guard targets when b itself is hot).  If b has more distinct hot guard
  * targets than fit in MJ_DOM_MAX_HOT_SUCCS, *out_overflow is set to 1. */

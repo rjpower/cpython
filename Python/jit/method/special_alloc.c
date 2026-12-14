@@ -1369,8 +1369,8 @@ _PyMethodSpecial_GuardTuple2FreelistRecycle(MJBlockEmit *be, _PyJitRef obj,
 #ifdef _Py_NO_GC_HEAD
     /* Only recycle uncounted 2-tuples inline; tracked/counted 2-tuples fall
      * back to own.Close -> tuple_dealloc to decrement generations[0].count. */
-    _PyJitRef gc_bits = _PyMethodJit_BeLoadU8At(
-        be, obj, (int64_t)offsetof(PyObject, ob_gc_bits));
+    _PyJitRef gc_bits = _PyMethodJit_BeLoadFieldCached(
+        be, obj, _PyJIT_FIELD_Object_gc_bits, _PyJIT_REP_I64, -1);
     _PyJitRef is_uncounted = be_arith_i64(
         be, _PyJIT_OP_arith_And, gc_bits,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_PyGC_BITS_UNCOUNTED));

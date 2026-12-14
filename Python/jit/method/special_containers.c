@@ -5690,26 +5690,6 @@ lease_term_nsucc(const MJBlock *b)
     }
 }
 
-/* Guard that home[slot] is NULL (0) or a non-object inline scalar (int/float),
- * so overwriting or closing it while _PyRop_ActiveBufferLease is held cannot
- * drop a heap refcount or run __del__/weakref callbacks. */
-static int
-be_guard_slot_no_object_close(MJBlockEmit *be, int slot, int32_t bail_bid)
-{
-    _PyJitRef v = _PyMethodJit_BeLoadHome(be, slot);
-    _PyJitRef is_zero = be_cmp_bool(
-        be, _PyJIT_OP_arith_Eq, v,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
-    _PyJitRef not_obj = be_cmp_bool(
-        be, _PyJIT_OP_arith_Eq, is_obj,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0));
-    _PyJitRef safe = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Or, _PyJIT_REP_BOOL, is_zero, not_obj);
-    return _PyMethodJit_BeEmitGuard(be, safe, bail_bid);
-}
-
 static int32_t
 emit_lease_release_block(MJMethod *m, int32_t target_bid, uint8_t is_cold)
 {
@@ -5777,11 +5757,11 @@ emit_leased_store2d(MJMethod *m, uint32_t u, uint32_t sw, int32_t ubid,
     _PyMethodJit_BeInit(&sbe, m, ubid, u, MJ_FRAME_LIVE, NULL);
     /* Guard retired slots hold NULL or inline scalar BEFORE writing to the
      * buffer so retiring them requires zero own.Close inside the lease. */
-    if (be_guard_slot_no_object_close(&sbe, dst_slot, bail_bid) < 0) {
+    if (_PyMethodJit_BeEmitSlotNoObjectCloseGuard(&sbe, dst_slot, bail_bid) < 0) {
         return -1;
     }
     if (!val_is_local &&
-        be_guard_slot_no_object_close(&sbe, val_slot, bail_bid) < 0) {
+        _PyMethodJit_BeEmitSlotNoObjectCloseGuard(&sbe, val_slot, bail_bid) < 0) {
         return -1;
     }
     _PyJitRef k0 = _PyMethodJit_BeLoadHome(&sbe, src0);
@@ -6038,7 +6018,7 @@ _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w)
                     may_close = 1;
                 }
                 if (may_close &&
-                    be_guard_slot_no_object_close(&gbe, (int)ufields[f], bail_u) < 0)
+                    _PyMethodJit_BeEmitSlotNoObjectCloseGuard(&gbe, (int)ufields[f], bail_u) < 0)
                 {
                     return -1;
                 }

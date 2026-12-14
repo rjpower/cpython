@@ -2238,8 +2238,8 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
         idx, _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64, 4));
     _PyJitRef eptr = _PyMethodJit_BeEmitBinop(
         pbe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, table, off);
-    _PyJitRef ekey = _PyMethodJit_BeLoadAtOff(
-        pbe, eptr, (int64_t)offsetof(setentry, key), _PyJIT_REP_WORD);
+    _PyJitRef ekey = _PyMethodJit_BeLoadFieldCached(
+        pbe, eptr, _PyJIT_FIELD_SetEntry_key, _PyJIT_REP_WORD, -1);
     _PyMethodJit_BeStoreTpl(pbe, ekey_slot, ekey);
     _PyJitRef hit = _PyMethodJit_BeEmitBinop(
         pbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, ekey, p_xv);

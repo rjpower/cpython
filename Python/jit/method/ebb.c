@@ -1328,4 +1328,24 @@ _PyMethodJit_BeEmitFrameSpaceGuard(MJBlockEmit *be, _PyJitRef tstate,
     return _PyMethodJit_BeEmitGuard(be, fits, fallback_bid);
 }
 
+/* Guard that frame slot `slot` holds NULL or an uncounted/inline scalar so
+ * closing it cannot drop a heap refcount or run __del__/weakref callbacks. */
+int
+_PyMethodJit_BeEmitSlotNoObjectCloseGuard(MJBlockEmit *be, int slot,
+                                          int32_t bail_bid)
+{
+    _PyJitRef v = _PyMethodJit_BeLoadHome(be, slot);
+    _PyJitRef is_zero = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, v,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
+    _PyJitRef not_obj = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, is_obj,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0));
+    _PyJitRef safe = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Or, _PyJIT_REP_BOOL, is_zero, not_obj);
+    return _PyMethodJit_BeEmitGuard(be, safe, bail_bid);
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

@@ -17,6 +17,7 @@
 #include "pycore_opcode_utils.h"
 #include "pycore_pystate.h"
 #include "pycore_rop_metadata.h"
+#include "pycore_typeobject.h"
 #include "pycore_value.h"
 #include "jit_ir.h"
 #include "jit_method.h"
@@ -2792,8 +2793,7 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
         if (tv == 0) {
             return 0;
         }
-        PyInterpreterState *interp = _PyInterpreterState_GET();
-        PyTypeObject *tp = interp->types.type_version_cache[tv % TYPE_VERSION_CACHE_SIZE];
+        PyTypeObject *tp = _PyType_LookupByVersion(tv);
         if (tp == NULL || !PyType_Check(tp) ||
             !(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) || tp->tp_version_tag != tv) {
             return 0;

@@ -571,6 +571,10 @@ _PyJitField_IsImmutable(uint16_t field)
            !f->owned && f->rep != _PyJIT_REP_WORD;
 }
 
+/* True if an object with known exact type `exact_tp` (or any PyObject when
+ * `exact_tp` is NULL for PyObject header fields) owns the C layout of `field`. */
+PyAPI_FUNC(int) _PyJitField_OwnerMatchesType(uint16_t field, const void *exact_tp);
+
 typedef uint16_t _PyJitRef;
 #define _PyJIT_NO_REF          ((_PyJitRef)0xFFFF)
 #define _PyJIT_NO_SNAP         ((uint16_t)0xFFFF)

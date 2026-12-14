@@ -754,4 +754,63 @@ _PyJit_NumericBinopInfo(int nb_op)
     return &NUMERIC_BINOPS[nb_op];
 }
 
+int
+_PyJitField_OwnerMatchesType(uint16_t field, const void *exact_tp)
+{
+    if (field == _PyJIT_FIELD_Object_type) {
+        return 1;
+    }
+    if (exact_tp == NULL) {
+        return 0;
+    }
+    if (field == _PyJIT_FIELD_VarObject_size) {
+        return ((const PyTypeObject *)exact_tp)->tp_itemsize != 0;
+    }
+    static_assert(_PyJIT_FIELD_Tuple_items - _PyJIT_FIELD_Tuple_size == 1,
+                  "Tuple layout fields must remain contiguous");
+    static_assert(_PyJIT_FIELD_List_allocated - _PyJIT_FIELD_List_size == 2,
+                  "List layout fields must remain contiguous");
+    static_assert(_PyJIT_FIELD_Dict_watcher_tag - _PyJIT_FIELD_Dict_used == 3,
+                  "Dict layout fields must remain contiguous");
+    static_assert(_PyJIT_FIELD_Set_finger - _PyJIT_FIELD_Set_flags == 6,
+                  "Set layout fields must remain contiguous");
+    static_assert(_PyJIT_FIELD_Unicode_length - _PyJIT_FIELD_Unicode_flags == 1,
+                  "Unicode layout fields must remain contiguous");
+    static_assert(_PyJIT_FIELD_ByteArray_start - _PyJIT_FIELD_ByteArray_size == 1,
+                  "ByteArray layout fields must remain contiguous");
+    static_assert(_PyJIT_FIELD_MemoryView_buf - _PyJIT_FIELD_MemoryView_flags == 8,
+                  "MemoryView layout fields must remain contiguous");
+    static_assert(_PyJIT_FIELD_Function_builtins - _PyJIT_FIELD_Function_globals == 1,
+                  "Function layout fields must remain contiguous");
+
+    static const struct {
+        uint16_t lo;
+        uint16_t hi;
+        const PyTypeObject *tp1;
+        const PyTypeObject *tp2;
+    } layout_owners[] = {
+        {_PyJIT_FIELD_Tuple_size, _PyJIT_FIELD_Tuple_items, &PyTuple_Type, NULL},
+        {_PyJIT_FIELD_List_size, _PyJIT_FIELD_List_allocated, &PyList_Type, NULL},
+        {_PyJIT_FIELD_Dict_used, _PyJIT_FIELD_Dict_watcher_tag, &PyDict_Type, &PyFrozenDict_Type},
+        {_PyJIT_FIELD_Set_flags, _PyJIT_FIELD_Set_finger, &PySet_Type, &PyFrozenSet_Type},
+        {_PyJIT_FIELD_Unicode_flags, _PyJIT_FIELD_Unicode_length, &PyUnicode_Type, NULL},
+        {_PyJIT_FIELD_Bytes_size, _PyJIT_FIELD_Bytes_size, &PyBytes_Type, NULL},
+        {_PyJIT_FIELD_ByteArray_size, _PyJIT_FIELD_ByteArray_start, &PyByteArray_Type, NULL},
+        {_PyJIT_FIELD_Long_lv_tag, _PyJIT_FIELD_Long_lv_tag, &PyLong_Type, NULL},
+        {_PyJIT_FIELD_Float_fval, _PyJIT_FIELD_Float_fval, &PyFloat_Type, NULL},
+        {_PyJIT_FIELD_MemoryView_flags, _PyJIT_FIELD_MemoryView_buf, &PyMemoryView_Type, NULL},
+        {_PyJIT_FIELD_Module_dict, _PyJIT_FIELD_Module_dict, &PyModule_Type, NULL},
+        {_PyJIT_FIELD_Function_globals, _PyJIT_FIELD_Function_builtins, &PyFunction_Type, NULL},
+        {_PyJIT_FIELD_RangeIter_step, _PyJIT_FIELD_RangeIter_step, &PyRangeIter_Type, NULL},
+    };
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(layout_owners); i++) {
+        if (field >= layout_owners[i].lo && field <= layout_owners[i].hi) {
+            return exact_tp == (const void *)layout_owners[i].tp1 ||
+                   (layout_owners[i].tp2 != NULL &&
+                    exact_tp == (const void *)layout_owners[i].tp2);
+        }
+    }
+    return 0;
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

@@ -126,6 +126,7 @@ extern int _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt,
 extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
 
 /* ---- opt.c: frame-slot predicates & dominator fact helpers ------------- */
+extern int _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins);
 extern int _PyMethodOpt_OpCanObserveFrameSlots(const _PyJitIns *ins);
 extern int _PyMethodOpt_RawMemCanWriteFrameSlots(const _PyJitIR *ir,
                                                  const _PyJitIns *ins);

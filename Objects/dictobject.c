@@ -1086,10 +1086,8 @@ static PyObject*
 new_dict(PyDictKeysObject *keys, PyDictValues *values,
          Py_ssize_t used, int free_values_on_failure)
 {
-    PyDictObject *mp = _Py_FREELIST_POP_UNCOUNTED_GC(PyDictObject, dicts);
-    if (mp == NULL) {
-        mp = PyObject_GC_New(PyDictObject, &PyDict_Type);
-    }
+    PyDictObject *mp = _Py_FREELIST_ALLOC_UNCOUNTED_GC(
+        PyDictObject, dicts, &PyDict_Type, true);
     assert(mp == NULL || Py_IS_TYPE(mp, &PyDict_Type));
 
     return new_dict_impl(mp, keys, values, used, free_values_on_failure, 0, 1);
@@ -1100,10 +1098,8 @@ static PyObject*
 new_dict_untracked(PyDictKeysObject *keys, PyDictValues *values,
                    Py_ssize_t used, int free_values_on_failure)
 {
-    PyDictObject *mp = _Py_FREELIST_POP_UNCOUNTED_GC(PyDictObject, dicts);
-    if (mp == NULL) {
-        mp = (PyDictObject *)_PyObject_GC_NewUntracked(&PyDict_Type);
-    }
+    PyDictObject *mp = _Py_FREELIST_ALLOC_UNCOUNTED_GC(
+        PyDictObject, dicts, &PyDict_Type, false);
     assert(mp == NULL || Py_IS_TYPE(mp, &PyDict_Type));
 
     return new_dict_impl(mp, keys, values, used, free_values_on_failure, 0, 0);

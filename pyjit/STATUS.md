@@ -8,8 +8,8 @@ under [results/](results/) (e.g., [results/iter13_16app_eval/README.md](results/
 
 | Field | Value |
 | --- | --- |
-| **Commit** | `d3a671f50ab` |
-| **Local tag** | `pyjit-golden-20261214-iter21` |
+| **Commit** | `a85b22d6c6b` |
+| **Local tag** | `pyjit-golden-20261214-iter22` |
 | **Branches** | `pyjit/tj95`, local `pyjit/golden` (local-only tagging policy; no `git push`) |
 | **Supported profile** | Linux x86-64, GIL enabled (`Py_GIL_DISABLED` and 32-bit unsupported) |
 
@@ -23,35 +23,35 @@ the 16-app suite).
 
 | Build / Baseline | ALL 16 | Core 8 | Other 8 | Beats Baseline |
 | --- | ---: | ---: | ---: | ---: |
-| **Clang 21 Full-LTO + PGO + BOLT** vs **`main-bolt`** (identical CPy 3.16 BOLT+tail-call, all 16) | **`0.7466×`** (`1.34×` faster) | **`0.7117×`** (`1.41×`) | **`0.7832×`** (`1.28×`) | **13 / 16** |
-| **Clang 21 Full-LTO + PGO + BOLT** vs `baseline-default` (14 comparable) | **`0.5222×`** (`1.92×` faster, record) | **`0.4813×`** (`2.08×`, sub-`0.50×`) | **`0.5665×`** (`1.77×`, record) | **14 / 14** |
-| **GCC 15.2 `-O3`** vs `baseline-default` (14 comparable) | **`0.6304×`** (`1.59×` faster, record) | **`0.5868×`** (`1.70×`) | **`0.6773×`** (`1.48×`) | **14 / 14** |
+| **Clang 21 Full-LTO + PGO + BOLT** vs **`main-bolt`** (identical CPy 3.16 BOLT+tail-call, all 16) | **`0.7491×`** (`1.33×` faster) | **`0.7114×`** (`1.41×`) | **`0.7888×`** (`1.27×`) | **13 / 16** |
+| **Clang 21 Full-LTO + PGO + BOLT** vs `baseline-default` (14 comparable) | **`0.5244×`** (`1.91×` faster) | **`0.4814×`** (`2.08×`, sub-`0.50×`) | **`0.5713×`** (`1.75×`) | **14 / 14** |
+| **GCC 15.2 `-O3`** vs `baseline-default` (14 comparable) | **`0.6296×`** (`1.59×` faster, record) | **`0.5842×`** (`1.71×`, record) | **`0.6785×`** (`1.47×`) | **14 / 14** |
 
 Representative Clang 21 Full-LTO+PGO+BOLT per-app ratios (`TRACE=on` vs `main-bolt` / `baseline-default`):
 
 | App | vs `main-bolt` (Speedup) | vs `baseline-default` (Speedup) |
 | --- | ---: | ---: |
-| `tomli_loads` | `0.483×` (`2.07×`) | `0.335×` (`2.99×`) |
-| `mako` | `0.500×` (`2.00×`) | `0.383×` (`2.61×`) |
-| `hexiom` | `0.530×` (`1.89×`) | `0.410×` (`2.44×`) |
-| `pyflate` | `0.564×` (`1.77×`) | `0.488×` (`2.05×`) |
-| `pprint_pformat` | `0.621×` (`1.61×`) | `0.391×` (`2.56×`) |
-| `html5lib` | `0.666×` (`1.50×`) | `0.497×` (`2.01×`) |
-| `chameleon` | `0.797×` (`1.25×`) | `0.580×` (`1.72×`) |
-| `sqlglot_optimize` | `0.837×` (`1.19×`) | `0.542×` (`1.85×`) |
+| `tomli_loads` | `0.477×` (`2.10×`) | `0.331×` (`3.02×`) |
+| `mako` | `0.501×` (`2.00×`) | `0.383×` (`2.61×`) |
+| `hexiom` | `0.594×` (`1.68×`) | `0.460×` (`2.17×`) |
+| `pyflate` | `0.599×` (`1.67×`) | `0.518×` (`1.93×`) |
+| `pprint_pformat` | `0.626×` (`1.60×`) | `0.395×` (`2.53×`) |
+| `html5lib` | `0.647×` (`1.55×`) | `0.483×` (`2.07×`) |
+| `dulwich_log` | `0.810×` (`1.23×`) | `0.621×` (`1.61×`) |
+| `docutils` | `0.872×` (`1.15×`) | `0.653×` (`1.53×`) |
 
 ### Real-World Containerized Ecosystem Suite (8 Fair ~2–3s Apps vs CPython 3.15.1)
 
 Compared on quiet CPU 15 (2 interleaved repeats × `warmup=2, iters=3`, 8/8 SHA-256 byte-identical, pure-C OpenBLAS/SQLite/`libxml2`/PyArrow parity within 1.6%, single-threaded) against **official Upstream CPython 3.15.1** (`Clang 23.1.3 + tail-call + Full-LTO + PGO + BOLT + mimalloc`). See [ports/benchmarks/README.md](ports/benchmarks/README.md).
 
-- **8-App Geomean**: **`1.096×` (`1.10×` faster, `TRACE=on`) / `1.099×` (`TRACE=off`) — 8 / 8 beat CPython 3.15.1** (`api_json_validation` **`1.27×`**, `nlp_text_protobuf` **`1.14×`**, `etl_parquet_pipeline` **`1.13×`**, `orm_sqlite_analytics` **`1.12×`**, `async_greenlet_broker` **`1.08×–1.12×`**, `graph_config_policy` **`1.03×`**, `template_doc_render` **`1.01×`**, `ml_tabular_workflow` **`1.00×`**).
-- **10 Pure-Python Stages Geomean**: **`1.20×` faster** (up to **`1.73×`** on `api_json_validation.python_business_rules` and **`1.64×`** on `ml_tabular_workflow.python_eval_calibration`).
+- **8-App Geomean**: **`1.139×` (`1.14×` faster, `TRACE=on`) / `1.146×` (`1.15×`, `TRACE=off`) — 8 / 8 beat CPython 3.15.1** (`api_json_validation` **`1.29×–1.32×`**, `graph_config_policy` **`1.23×–1.24×`**, `template_doc_render` **`1.14×`** [with `jinja2` **`1.53×`**!], `orm_sqlite_analytics` **`1.13×`**, `etl_parquet_pipeline` **`1.12×`**, `nlp_text_protobuf` **`1.10×`**, `async_greenlet_broker` **`1.10×–1.14×`** [with `asyncio` **`1.34×`**!], `ml_tabular_workflow` **`1.01×–1.02×`**).
+- **10 Pure-Python Stages Geomean**: **`1.26×` faster** (up to **`1.76×`** on `api_json_validation.python_business_rules`, **`1.74×`** on `ml_tabular_workflow.python_eval_calibration`, **`1.53×`** on `jinja2_template_render`, **`1.36×`** on `python_networkx_dag_analysis`, **`1.34×`** on `python_asyncio_msgpack_broker`).
 
 ### Real-World Workload: Zephyr Shuffle (`ports-zephyr-pgo-venv` vs CPython 3.12)
 
 | Benchmark | PyJIT (Clang BOLT) | CPython 3.12 | Speedup |
 | --- | ---: | ---: | ---: |
-| Zephyr Shuffle `4×50k` | **`2.65 s` best / `2.80 s` med** | `3.84 s` med | **`1.37×` faster** |
+| Zephyr Shuffle `4×50k` | **`2.65 s` best / `2.80–3.24 s` med** | `3.84 s` med | **`1.19–1.37×` faster** |
 | Zephyr Shuffle `8×50k` | **`5.87–5.92 s`** | `7.48 s` | **`1.26×` faster** |
 | Cold `import zephyr` | **`21.65 ms`** | — | — |
 
@@ -59,7 +59,7 @@ Compared on quiet CPU 15 (2 interleaved repeats × `warmup=2, iters=3`, 8/8 SHA-
 
 | Gate | Status |
 | --- | --- |
-| **`PYTHONMALLOC=debug` test suites (`tj95-assert`)** | **76 / 76 suites PASS** (5,613 tests, 0 failures) |
+| **`PYTHONMALLOC=debug` test suites (`tj95-assert`)** | **84 / 84 suites PASS** (6,669 tests, 0 failures) |
 | **`PYTHON_JIT=always` THP safety suites** | **2 / 2 suites PASS** (164 tests, 0 failures) |
 | **4-config stdlib sweep (`assert`, `release`, `clang`, `bolt`)** | **117 / 117 stdlib modules PASS** across all 4 configs |
 | **Static lint (`pyjit/tools/lint_static.py --strict`)** | **27 / 27 rules = 0 findings** (`<4s`) |

@@ -2595,6 +2595,35 @@ class DictClearValueStorageTests(unittest.TestCase):
         self.assertEqual(mapping, {2.5: (1 << 31) - 1})
         self.assertEqual(instance.__dict__, {"replacement": 1.25})
 
+    def test_fresh_unhashed_str_keys_and_value_replacement(self):
+        # Exercise _PyDict_SetValue fast paths: fresh unhashed UTF-8 keys,
+        # empty-slot inserts, existing-key updates with refcount-0 replacement,
+        # growth past small table, and lazy GC tracking on tracked values.
+        raw_keys = [f"fresh_field_{i}".encode("utf-8") for i in range(40)]
+        d = {}
+        for i, raw in enumerate(raw_keys):
+            k = raw.decode("utf-8")
+            d[k] = i
+        self.assertEqual(len(d), 40)
+        self.assertFalse(gc.is_tracked(d))
+
+        # Replace existing keys with mortal objects whose __del__ runs on overwrite
+        destroyed = []
+        class Dropper:
+            def __init__(self, idx):
+                self.idx = idx
+            def __del__(self):
+                destroyed.append(self.idx)
+
+        k0 = "fresh_field_0"
+        d[k0] = Dropper(0)
+        self.assertTrue(gc.is_tracked(d))
+        d[k0] = Dropper(1)
+        self.assertEqual(destroyed, [0])
+        d[k0] = 999
+        self.assertEqual(destroyed, [0, 1])
+        self.assertEqual(d[k0], 999)
+
 
 if __name__ == "__main__":
     unittest.main()

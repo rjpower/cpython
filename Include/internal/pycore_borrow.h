@@ -21,6 +21,7 @@ extern "C" {
 #endif
 
 #include "pycore_tstate.h"        // _PyThreadStateImpl, _PyBorrowStack
+#include "pycore_value.h"         // PyValue_IsObject(), PyValue_InlineInt64()
 
 typedef PyObject **_PyBorrowMark;
 
@@ -75,6 +76,32 @@ _PyBorrowCall_Exit(PyThreadState *tstate, _PyBorrowMark mark, int was_in_call)
  * valid until the current scope exits.  On allocation failure, release
  * `owned`, set MemoryError and return NULL. */
 PyAPI_FUNC(PyObject *) _PyBorrow_Keep(PyObject *owned);
+
+/* Return a borrowed PyObject * for canonical value v: NULL for PyValue_NULL,
+ * the underlying pointer for an object, a small-int singleton for small inline
+ * ints, or a freshly boxed number kept alive on the current thread's borrow
+ * stack for larger inline ints and inline floats. */
+static inline PyObject *
+_PyValue_BorrowAsObject(PyValueBorrow v)
+{
+    if (PyValue_IsNull(v)) {
+        return NULL;
+    }
+    if (PyValue_IsObject(v)) {
+        return PyValue_AsKnownObjectBorrow(v);
+    }
+    if (PyValue_IsInlineInt(v)) {
+        int64_t ival = PyValue_InlineInt64(v);
+        if (_PY_IS_SMALL_INT(ival)) {
+            return (PyObject *)&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS + ival];
+        }
+        PyObject *box = PyLong_FromLongLong(ival);
+        return box != NULL ? _PyBorrow_Keep(box) : NULL;
+    }
+    assert(PyValue_IsInlineFloat(v));
+    PyObject *box = PyFloat_FromDouble(PyValue_InlineFloat(v));
+    return box != NULL ? _PyBorrow_Keep(box) : NULL;
+}
 
 /* Return the first n items of `tuple` (0 <= n <= its size) as one contiguous
  * run, which the caller must keep alive until the scope exits.  The items are

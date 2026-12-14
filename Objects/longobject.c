@@ -938,65 +938,164 @@ _Py_VALUE_INT_EXTRACTOR(_PyValue_IntAsDouble, double, -1.0, ,
 
 /* The object extractors: thunks of the rows. */
 
-long
-PyLong_AsLongAndOverflow(PyObject *vv, int *overflow)
+static Py_NO_INLINE long
+long_as_long_and_overflow_slow(PyObject *vv, int *overflow)
 {
-    *overflow = 0;
     if (vv == NULL) {
         PyErr_BadInternalCall();
         return -1;
+    }
+    if (PyLong_CheckExact(vv)) {
+        return as_long_overflow_from_span(_PyLong_SpanOf((PyLongObject *)vv),
+                                          overflow);
     }
     return _PyValue_AsLongAndOverflow(_Py_VALUE_ARG(vv), overflow);
 }
 
 long
-PyLong_AsLong(PyObject *obj)
+PyLong_AsLongAndOverflow(PyObject *vv, int *overflow)
+{
+    *overflow = 0;
+    if (vv != NULL && PyLong_CheckExact(vv) &&
+        _PyLong_IsCompact((PyLongObject *)vv))
+    {
+        return (long)_PyLong_CompactValue((PyLongObject *)vv);
+    }
+    return long_as_long_and_overflow_slow(vv, overflow);
+}
+
+static Py_NO_INLINE long
+long_as_long_slow(PyObject *obj)
 {
     if (obj == NULL) {
         PyErr_BadInternalCall();
         return -1;
     }
+    if (PyLong_CheckExact(obj)) {
+        return as_long_from_span(_PyLong_SpanOf((PyLongObject *)obj));
+    }
     return _PyValue_AsLong(_Py_VALUE_ARG(obj));
+}
+
+long
+PyLong_AsLong(PyObject *obj)
+{
+    if (obj != NULL && PyLong_CheckExact(obj) &&
+        _PyLong_IsCompact((PyLongObject *)obj))
+    {
+        return (long)_PyLong_CompactValue((PyLongObject *)obj);
+    }
+    return long_as_long_slow(obj);
+}
+
+static Py_NO_INLINE int
+long_as_int_slow(PyObject *obj)
+{
+    if (obj == NULL) {
+        PyErr_BadInternalCall();
+        return -1;
+    }
+    if (PyLong_CheckExact(obj)) {
+        return as_int_from_span(_PyLong_SpanOf((PyLongObject *)obj));
+    }
+    return _PyValue_AsInt(_Py_VALUE_ARG(obj));
 }
 
 int
 PyLong_AsInt(PyObject *obj)
 {
-    if (obj == NULL) {
+    if (obj != NULL && PyLong_CheckExact(obj) &&
+        _PyLong_IsCompact((PyLongObject *)obj))
+    {
+        Py_ssize_t val = _PyLong_CompactValue((PyLongObject *)obj);
+        assert(val >= INT_MIN && val <= INT_MAX);
+        return (int)val;
+    }
+    return long_as_int_slow(obj);
+}
+
+static Py_NO_INLINE Py_ssize_t
+long_as_ssize_t_slow(PyObject *vv)
+{
+    if (vv == NULL) {
         PyErr_BadInternalCall();
         return -1;
     }
-    return _PyValue_AsInt(_Py_VALUE_ARG(obj));
+    if (PyLong_CheckExact(vv)) {
+        return as_ssize_t_from_span(_PyLong_SpanOf((PyLongObject *)vv));
+    }
+    return _PyValue_IntAsSsize_t(_Py_VALUE_ARG(vv));
 }
 
 Py_ssize_t
 PyLong_AsSsize_t(PyObject *vv)
 {
-    if (vv == NULL) {
-        PyErr_BadInternalCall();
-        return -1;
+    if (vv != NULL && PyLong_CheckExact(vv) &&
+        _PyLong_IsCompact((PyLongObject *)vv))
+    {
+        return _PyLong_CompactValue((PyLongObject *)vv);
     }
-    return _PyValue_IntAsSsize_t(_Py_VALUE_ARG(vv));
+    return long_as_ssize_t_slow(vv);
 }
 
-unsigned long
-PyLong_AsUnsignedLong(PyObject *vv)
+static Py_NO_INLINE unsigned long
+long_as_unsigned_long_slow(PyObject *vv)
 {
     if (vv == NULL) {
         PyErr_BadInternalCall();
         return (unsigned long)-1;
     }
+    if (PyLong_CheckExact(vv)) {
+        if (_PyLong_IsCompact((PyLongObject *)vv)) {
+            return as_unsigned_long_from_word(_PyLong_CompactValue((PyLongObject *)vv));
+        }
+        return as_unsigned_long_from_span(_PyLong_SpanOf((PyLongObject *)vv));
+    }
     return _PyValue_IntAsUnsignedLong(_Py_VALUE_ARG(vv));
 }
 
-size_t
-PyLong_AsSize_t(PyObject *vv)
+unsigned long
+PyLong_AsUnsignedLong(PyObject *vv)
+{
+    if (vv != NULL && PyLong_CheckExact(vv) &&
+        _PyLong_IsCompact((PyLongObject *)vv))
+    {
+        Py_ssize_t val = _PyLong_CompactValue((PyLongObject *)vv);
+        if (val >= 0) {
+            return (unsigned long)val;
+        }
+    }
+    return long_as_unsigned_long_slow(vv);
+}
+
+static Py_NO_INLINE size_t
+long_as_size_t_slow(PyObject *vv)
 {
     if (vv == NULL) {
         PyErr_BadInternalCall();
         return (size_t)-1;
     }
+    if (PyLong_CheckExact(vv)) {
+        if (_PyLong_IsCompact((PyLongObject *)vv)) {
+            return as_size_t_from_word(_PyLong_CompactValue((PyLongObject *)vv));
+        }
+        return as_size_t_from_span(_PyLong_SpanOf((PyLongObject *)vv));
+    }
     return _PyValue_IntAsSize_t(_Py_VALUE_ARG(vv));
+}
+
+size_t
+PyLong_AsSize_t(PyObject *vv)
+{
+    if (vv != NULL && PyLong_CheckExact(vv) &&
+        _PyLong_IsCompact((PyLongObject *)vv))
+    {
+        Py_ssize_t val = _PyLong_CompactValue((PyLongObject *)vv);
+        if (val >= 0) {
+            return (size_t)val;
+        }
+    }
+    return long_as_size_t_slow(vv);
 }
 
 unsigned long
@@ -1731,24 +1830,58 @@ PyLong_FromSsize_t(Py_ssize_t ival)
     PYLONG_FROM_INT(size_t, Py_ssize_t, ival);
 }
 
-long long
-PyLong_AsLongLong(PyObject *vv)
+static Py_NO_INLINE long long
+long_as_long_long_slow(PyObject *vv)
 {
     if (vv == NULL) {
         PyErr_BadInternalCall();
         return -1;
     }
+    if (PyLong_CheckExact(vv)) {
+        return as_long_long_from_span(_PyLong_SpanOf((PyLongObject *)vv));
+    }
     return _PyValue_AsLongLong(_Py_VALUE_ARG(vv));
 }
 
-unsigned long long
-PyLong_AsUnsignedLongLong(PyObject *vv)
+long long
+PyLong_AsLongLong(PyObject *vv)
+{
+    if (vv != NULL && PyLong_CheckExact(vv) &&
+        _PyLong_IsCompact((PyLongObject *)vv))
+    {
+        return (long long)_PyLong_CompactValue((PyLongObject *)vv);
+    }
+    return long_as_long_long_slow(vv);
+}
+
+static Py_NO_INLINE unsigned long long
+long_as_unsigned_long_long_slow(PyObject *vv)
 {
     if (vv == NULL) {
         PyErr_BadInternalCall();
         return (unsigned long long)-1;
     }
+    if (PyLong_CheckExact(vv)) {
+        if (_PyLong_IsCompact((PyLongObject *)vv)) {
+            return as_unsigned_long_long_from_word(_PyLong_CompactValue((PyLongObject *)vv));
+        }
+        return as_unsigned_long_long_from_span(_PyLong_SpanOf((PyLongObject *)vv));
+    }
     return _PyValue_IntAsUnsignedLongLong(_Py_VALUE_ARG(vv));
+}
+
+unsigned long long
+PyLong_AsUnsignedLongLong(PyObject *vv)
+{
+    if (vv != NULL && PyLong_CheckExact(vv) &&
+        _PyLong_IsCompact((PyLongObject *)vv))
+    {
+        Py_ssize_t val = _PyLong_CompactValue((PyLongObject *)vv);
+        if (val >= 0) {
+            return (unsigned long long)val;
+        }
+    }
+    return long_as_unsigned_long_long_slow(vv);
 }
 
 unsigned long long
@@ -1761,15 +1894,30 @@ PyLong_AsUnsignedLongLongMask(PyObject *op)
     return _PyValue_AsUnsignedLongLongMask(_Py_VALUE_ARG(op));
 }
 
-long long
-PyLong_AsLongLongAndOverflow(PyObject *vv, int *overflow)
+static Py_NO_INLINE long long
+long_as_long_long_and_overflow_slow(PyObject *vv, int *overflow)
 {
-    *overflow = 0;
     if (vv == NULL) {
         PyErr_BadInternalCall();
         return -1;
     }
+    if (PyLong_CheckExact(vv)) {
+        return as_long_long_overflow_from_span(_PyLong_SpanOf((PyLongObject *)vv),
+                                               overflow);
+    }
     return _PyValue_AsLongLongAndOverflow(_Py_VALUE_ARG(vv), overflow);
+}
+
+long long
+PyLong_AsLongLongAndOverflow(PyObject *vv, int *overflow)
+{
+    *overflow = 0;
+    if (vv != NULL && PyLong_CheckExact(vv) &&
+        _PyLong_IsCompact((PyLongObject *)vv))
+    {
+        return (long long)_PyLong_CompactValue((PyLongObject *)vv);
+    }
+    return long_as_long_long_and_overflow_slow(vv, overflow);
 }
 
 #define UNSIGNED_INT_CONVERTER(NAME, TYPE)                          \

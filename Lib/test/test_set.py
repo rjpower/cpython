@@ -2278,6 +2278,78 @@ class TestGraphs(unittest.TestCase):
                 self.assertIn(cubevert, g)
 
 
+class TestSetLazyGCAndFreelist(unittest.TestCase):
+    @support.cpython_only
+    def test_primitive_sets_stay_untracked_and_freelist_reuses(self):
+        # Empty and primitive-only exact sets stay untracked across add,
+        # resize (8 -> 32 slots), copy, set algebra, and freelist reuse.
+        fields = [f"field_{i}" for i in range(8)]
+        gc.collect()
+        count_before = gc.get_count()[0]
+        for _ in range(200):
+            s = set()
+            self.assertFalse(gc.is_tracked(s))
+            for f in fields:
+                s.add(f)
+            self.assertFalse(gc.is_tracked(s))
+            self.assertFalse(gc.is_tracked(s.copy()))
+            self.assertFalse(gc.is_tracked(s | {"extra"}))
+            self.assertFalse(gc.is_tracked(s & {"field_0", "field_1"}))
+            self.assertFalse(gc.is_tracked(s - {"field_0"}))
+            self.assertFalse(gc.is_tracked(s ^ {"field_0", "other"}))
+            s.discard("field_2")
+            s.add("field_2_new")
+            self.assertFalse(gc.is_tracked(s))
+        count_after = gc.get_count()[0]
+        self.assertLessEqual(count_after - count_before, 20)
+
+    @support.cpython_only
+    def test_tracked_elements_and_cycles_collected(self):
+        class Node:
+            pass
+
+        # Inserting a tracked object tracks the set and allows cycle collection.
+        s = set()
+        self.assertFalse(gc.is_tracked(s))
+        n = Node()
+        n.s = s
+        s.add(n)
+        self.assertTrue(gc.is_tracked(s))
+
+        # Merging / copying / symmetric_difference / swap-bodies propagate tracking.
+        s2 = set()
+        s2.update(s)
+        self.assertTrue(gc.is_tracked(s2))
+        self.assertTrue(gc.is_tracked(s.copy()))
+        s3 = {"a", "b"}
+        self.assertFalse(gc.is_tracked(s3))
+        s3.symmetric_difference_update(s)
+        self.assertTrue(gc.is_tracked(s3))
+
+        class TrackedOne:
+            def __hash__(self):
+                return hash(1)
+            def __eq__(self, other):
+                return other == 1
+
+        s4 = {1, 2, 3}
+        self.assertFalse(gc.is_tracked(s4))
+        s4.intersection_update({TrackedOne()})
+        self.assertTrue(gc.is_tracked(s4))
+        del s2, s3, s4
+
+        # Subclasses are always tracked even when empty.
+        class SetSub(set):
+            pass
+        self.assertTrue(gc.is_tracked(SetSub()))
+
+        # Cycle through set + Node is collected.
+        wr = weakref.ref(n)
+        del s, n
+        gc.collect()
+        self.assertIsNone(wr())
+
+
 #==============================================================================
 
 if __name__ == "__main__":

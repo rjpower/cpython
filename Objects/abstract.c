@@ -2291,6 +2291,9 @@ PyValue
 PyObject *
 _PyNumber_Index(PyObject *item)
 {
+    if (item != NULL && PyLong_Check(item)) {
+        return Py_NewRef(item);
+    }
     return _PyValue_THUNK_EXIT((_PyValue_Index)(_Py_VALUE_ARG(item)),
                                BOX_SITE_NUMBER);
 }
@@ -2317,6 +2320,9 @@ PyValue
 PyObject *
 PyNumber_Index(PyObject *item)
 {
+    if (item != NULL && PyLong_CheckExact(item)) {
+        return Py_NewRef(item);
+    }
     return _PyValue_THUNK_EXIT((_PyValue_IndexExact)(_Py_VALUE_ARG(item)),
                                BOX_SITE_NUMBER);
 }
@@ -2382,6 +2388,11 @@ Py_ssize_t
 Py_ssize_t
 PyNumber_AsSsize_t(PyObject *item, PyObject *err)
 {
+    if (item != NULL && PyLong_CheckExact(item) &&
+        _PyLong_IsCompact((PyLongObject *)item))
+    {
+        return _PyLong_CompactValue((PyLongObject *)item);
+    }
     return (_PyValue_AsSsize_t)(_Py_VALUE_ARG(item), err);
 }
 

@@ -1002,6 +1002,10 @@ _PyValue_Identity(PyValueBorrow value)
    with no count taken (B1). NULL gives PyValue_NULL. PyValue_DUP() makes an
    owner of it. Only an exact int or float calls out of line. Like Py_NewRef(),
    the macro accepts a pointer to any object struct. */
+#if defined(__GNUC__) && !defined(__clang__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
 static inline PyValueBorrow
 PyValue_FromObjectBorrow(PyObject *obj)
 {
@@ -1010,7 +1014,14 @@ PyValue_FromObjectBorrow(PyObject *obj)
         return value;
     }
     assert((uintptr_t)obj < Py_PTR_LIMIT);
-    if (_PyValue_IsNumberType(Py_TYPE(obj))) {
+    PyTypeObject *tp = Py_TYPE(obj);
+    if (tp == &PyLong_Type) {
+        PyLongObject *lo = (PyLongObject *)(uintptr_t)obj;
+        if (_PyLong_IsCompact(lo)) {
+            OBJECT_STAT_INC(entry_unbox);
+            value.bits = _PyValue_IntBits(_PyLong_CompactValue(lo));
+            return value;
+        }
         uintptr_t identity = _PyObject_ValueIdentity(obj);
         if (identity >= Py_DOUBLE_OFFSET) {
             OBJECT_STAT_INC(entry_unbox);
@@ -1018,8 +1029,20 @@ PyValue_FromObjectBorrow(PyObject *obj)
             return value;
         }
     }
+    else if (tp == &PyFloat_Type) {
+        PyFloatObject *fo = (PyFloatObject *)(uintptr_t)obj;
+        double d = fo->ob_fval;
+        if (!isnan(d)) {
+            OBJECT_STAT_INC(entry_unbox);
+            value.bits = _PyValue_DoubleBits(d);
+            return value;
+        }
+    }
     return _PyValue_PointerBorrow(obj);
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#  pragma GCC diagnostic pop
+#endif
 #define PyValue_FromObjectBorrow(obj) (PyValue_FromObjectBorrow)(_PyObject_CAST(obj))
 
 static inline PyValue
@@ -1563,6 +1586,16 @@ PyValue_AsObject(PyValueBorrow ref _PyBox_AT_PARAM)
 {
     assert(PyValue_IsLanguageValue(ref));
     if (PyValue_IsInline(ref)) {
+#ifndef Py_STATS
+        if (PyValue_IsInlineInt(ref)) {
+            int64_t ival = PyValue_InlineInt64(ref);
+            if ((uint64_t)(ival + _PY_NSMALLNEGINTS)
+                < (uint64_t)(_PY_NSMALLNEGINTS + _PY_NSMALLPOSINTS))
+            {
+                return (PyObject *)&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS + ival];
+            }
+        }
+#endif
         PyValue box = (_PyValue_BoxInlineValue)(PyValue_Borrow(ref)
                                                 _PyBox_AT_ARG(at));
         return PyValue_IsInline(box) ? NULL : PyValue_AsKnownObjectSteal(box);

@@ -393,9 +393,11 @@ class GCTests(unittest.TestCase):
     @refcount_test
     @requires_gil_enabled('needs precise allocation counts')
     def test_get_count(self):
+        class _Tracked:
+            pass
         gc.collect()
         a, b, c = gc.get_count()
-        x = set()
+        x = _Tracked()
         d, e, f = gc.get_count()
         self.assertEqual((b, c), (0, 0))
         self.assertEqual((e, f), (0, 0))
@@ -643,7 +645,8 @@ class GCTests(unittest.TestCase):
         self.assertTrue(gc.is_tracked(UserInt()))
         self.assertFalse(gc.is_tracked([]))
         self.assertTrue(gc.is_tracked([[]]))
-        self.assertTrue(gc.is_tracked(set()))
+        self.assertFalse(gc.is_tracked(set()))
+        self.assertTrue(gc.is_tracked({UserClass()}))
         self.assertTrue(gc.is_tracked(UserClassSlots()))
         self.assertTrue(gc.is_tracked(UserFloatSlots()))
         self.assertTrue(gc.is_tracked(UserIntSlots()))
@@ -1309,8 +1312,10 @@ class GCTests(unittest.TestCase):
     @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
     @unittest.skipIf(_testinternalcapi is None, "requires _testinternalcapi")
     def test_heap_size(self):
+        class _Tracked:
+            pass
         count = _testinternalcapi.get_tracked_heap_size()
-        s = set()
+        s = _Tracked()
         self.assertEqual(count + 1, _testinternalcapi.get_tracked_heap_size())
         del s
         self.assertEqual(count, _testinternalcapi.get_tracked_heap_size())
@@ -2461,12 +2466,14 @@ class GCTogglingTests(unittest.TestCase):
             # generations, so just trigger a GC manually.
             gc.collect()
         assert not detector.gc_happened
+        class _Tracked:
+            pass
         while not detector.gc_happened:
             i += 1
             if i > 10000:
                 self.fail("gc didn't happen after 10000 iterations")
             self.assertEqual(len(ouch), 0)
-            junk.append(set())  # this will eventually trigger gc
+            junk.append(_Tracked())  # this will eventually trigger gc
 
         self.assertEqual(len(ouch), 1)  # else the callback wasn't invoked
         for x in ouch:
@@ -2534,12 +2541,14 @@ class GCTogglingTests(unittest.TestCase):
             # The free-threaded and Py_GC builds don't have multiple
             # generations, so just trigger a GC manually.
             gc.collect()
+        class _Tracked:
+            pass
         while not detector.gc_happened:
             i += 1
             if i > 10000:
                 self.fail("gc didn't happen after 10000 iterations")
             self.assertEqual(len(ouch), 0)
-            junk.append(set())  # this will eventually trigger gc
+            junk.append(_Tracked())  # this will eventually trigger gc
 
         self.assertEqual(len(ouch), 1)  # else __del__ wasn't invoked
         for x in ouch:
@@ -2551,6 +2560,8 @@ class GCTogglingTests(unittest.TestCase):
     @unittest.skipIf(support.Py_GC, "Py_GC's trigger is at least the live "
                      "heap")
     def test_indirect_calls_with_gc_disabled(self):
+        class _Tracked:
+            pass
         junk = []
         i = 0
         detector = GC_Detector()
@@ -2558,7 +2569,7 @@ class GCTogglingTests(unittest.TestCase):
             i += 1
             if i > 10000:
                 self.fail("gc didn't happen after 10000 iterations")
-            junk.append(set())  # this will eventually trigger gc
+            junk.append(_Tracked())  # this will eventually trigger gc
 
         try:
             gc.disable()
@@ -2569,7 +2580,7 @@ class GCTogglingTests(unittest.TestCase):
                 i += 1
                 if i > 10000:
                     break
-                junk.append(set())  # this may eventually trigger gc (if it is enabled)
+                junk.append(_Tracked())  # this may eventually trigger gc (if it is enabled)
 
             self.assertEqual(i, 10001)
         finally:
@@ -2585,11 +2596,13 @@ class GCTogglingTests(unittest.TestCase):
     @unittest.skipIf(support.Py_GC, "Py_GC's trigger is at least the live "
                      "heap")
     def test_get_count_does_not_prevent_collection(self):
+        class _Tracked:
+            pass
         junk = []
         gc.collect()
         detector = GC_Detector()
         for _ in range(10000):
-            junk.append(set())
+            junk.append(_Tracked())
             gc.get_count()
             if detector.gc_happened:
                 break

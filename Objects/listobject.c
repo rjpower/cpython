@@ -2,6 +2,7 @@
 
 #include "Python.h"
 #include "pycore_abstract.h"      // _PyIndex_Check()
+#include "pycore_borrow.h"        // _PyValue_BorrowAsObject()
 #include "pycore_ceval.h"         // _PyEval_GetBuiltin()
 #include "pycore_critical_section.h"  // _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED()
 #include "pycore_freelist.h"      // _Py_FREELIST_FREE(), _Py_FREELIST_POP()
@@ -472,38 +473,28 @@ PyList_GetItemRef(PyObject *op, Py_ssize_t i)
         PyErr_SetObject(PyExc_IndexError, &_Py_STR(list_err));
         return NULL;
     }
-    /* NULL is an unpublished slot (no exception) or a failed box of an
-       inline item (exception set). */
-    return _PyValue_THUNK_EXIT(_PyList_GetValue((PyListObject *)op, i),
-                              BOX_SITE_LIST);
+    PyValueBorrow v = PyValue_Borrow(((PyListObject *)op)->ob_item[i]);
+    if (PyValue_IsObject(v)) {
+        return Py_NewRef(PyValue_AsKnownObjectBorrow(v));
+    }
+    if (PyValue_IsNull(v)) {
+        return NULL;
+    }
+    /* Failed box of an inline item sets an exception. */
+    return _PyValue_THUNK_EXIT(PyValue_DUP(v), BOX_SITE_LIST);
 }
 
 Py_VALUE_ENTRY PyObject *
 _PyList_GetItemRef(PyListObject *list, Py_ssize_t i)
 {
-    return _PyValue_THUNK_EXIT(_PyList_GetValue(list, i), BOX_SITE_LIST);
-}
-
-static inline PyObject *
-list_borrow_value(PyValueBorrow v)
-{
+    PyValueBorrow v = PyValue_Borrow(list->ob_item[i]);
+    if (PyValue_IsObject(v)) {
+        return Py_NewRef(PyValue_AsKnownObjectBorrow(v));
+    }
     if (PyValue_IsNull(v)) {
         return NULL;
     }
-    if (PyValue_IsObject(v)) {
-        return PyValue_AsKnownObjectBorrow(v);
-    }
-    if (PyValue_IsInlineInt(v)) {
-        int64_t ival = PyValue_InlineInt64(v);
-        if (_PY_IS_SMALL_INT(ival)) {
-            return (PyObject *)&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS + ival];
-        }
-        PyObject *box = PyLong_FromLongLong(ival);
-        return box != NULL ? _PyBorrow_Keep(box) : NULL;
-    }
-    assert(PyValue_IsInlineFloat(v));
-    PyObject *box = PyFloat_FromDouble(PyValue_InlineFloat(v));
-    return box != NULL ? _PyBorrow_Keep(box) : NULL;
+    return _PyValue_THUNK_EXIT(PyValue_DUP(v), BOX_SITE_LIST);
 }
 
 PyAPI_FUNC(PyObject *)
@@ -519,7 +510,7 @@ _PyList_BorrowItem(PyObject *op, Py_ssize_t i)
         return NULL;
     }
     PyValueBorrow v = PyValue_Borrow(((PyListObject *)op)->ob_item[i]);
-    return list_borrow_value(v);
+    return _PyValue_BorrowAsObject(v);
 }
 
 PyAPI_FUNC(PyObject *)
@@ -528,7 +519,7 @@ _PyList_BorrowItemUnchecked(PyObject *op, Py_ssize_t i)
     PyListObject *list = _PyList_CAST(op);
     assert(0 <= i && i < Py_SIZE(list));
     PyValueBorrow v = PyValue_Borrow(list->ob_item[i]);
-    return list_borrow_value(v);
+    return _PyValue_BorrowAsObject(v);
 }
 
 

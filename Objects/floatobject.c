@@ -279,6 +279,14 @@ float_known(PyValueBorrow v)
 double
 PyFloat_AsDouble(PyObject *op)
 {
+    if (op != NULL) {
+        if (PyFloat_CheckExact(op)) {
+            return PyFloat_AS_DOUBLE(op);
+        }
+        if (PyLong_CheckExact(op) && _PyLong_IsCompact((PyLongObject *)op)) {
+            return (double)_PyLong_CompactValue((PyLongObject *)op);
+        }
+    }
     return _PyValue_AsDouble(_Py_VALUE_ARG(op));
 }
 

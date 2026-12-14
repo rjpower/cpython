@@ -462,6 +462,77 @@ class BorrowCompatTests(unittest.TestCase):
         self.assertEqual(c_val3, 3.14159)
         self.assertEqual(d_c3, 1)
 
+    def test_zero_roundtrip_numeric_and_list_capi(self):
+        import math
+        import _testlimitedcapi
+
+        class IntSub(int):
+            pass
+
+        class FloatSub(float):
+            pass
+
+        class IdxObj:
+            def __init__(self, v):
+                self._v = v
+            def __index__(self):
+                return self._v
+
+        # PyNumber_Index: exact ints (small, compact, 64-bit), subclasses, __index__
+        for v in (-5, 0, 42, 1024, (1 << 29) - 1, -(1 << 29), (1 << 60) + 7):
+            res = _testcapi.number_index(v)
+            self.assertEqual(res, v)
+            self.assertIs(type(res), int)
+        self.assertIs(type(_testcapi.number_index(IntSub(9))), int)
+        self.assertEqual(_testcapi.number_index(IntSub(9)), 9)
+        self.assertEqual(_testcapi.number_index(IdxObj(123456)), 123456)
+        with self.assertRaises(TypeError):
+            _testcapi.number_index(1.5)
+
+        # PyLong_As* direct exact-int fast paths (compact & non-compact spans)
+        for v in (-5, 0, 1024, (1 << 29) - 1, -(1 << 29), (1 << 62) - 1, -(1 << 62)):
+            self.assertEqual(_testlimitedcapi.pylong_aslonglong(v), v)
+            self.assertEqual(_testlimitedcapi.pylong_aslong(v), v)
+            self.assertEqual(_testlimitedcapi.pylong_as_ssize_t(v), v)
+            self.assertEqual(_testlimitedcapi.pylong_aslonglongandoverflow(v), (v, 0))
+            self.assertEqual(_testlimitedcapi.pylong_aslongandoverflow(v), (v, 0))
+            if v >= 0:
+                self.assertEqual(_testlimitedcapi.pylong_asunsignedlonglong(v), v)
+                self.assertEqual(_testlimitedcapi.pylong_asunsignedlong(v), v)
+                self.assertEqual(_testlimitedcapi.pylong_as_size_t(v), v)
+            else:
+                with self.assertRaises(OverflowError):
+                    _testlimitedcapi.pylong_asunsignedlonglong(v)
+                with self.assertRaises(OverflowError):
+                    _testlimitedcapi.pylong_asunsignedlong(v)
+                with self.assertRaises(OverflowError):
+                    _testlimitedcapi.pylong_as_size_t(v)
+
+        # Overflow & subclass / __index__ fallbacks
+        self.assertEqual(_testlimitedcapi.pylong_aslonglongandoverflow(1 << 80), (-1, 1))
+        self.assertEqual(_testlimitedcapi.pylong_aslonglongandoverflow(-(1 << 80)), (-1, -1))
+        self.assertEqual(_testlimitedcapi.pylong_aslonglong(IntSub(77)), 77)
+        self.assertEqual(_testlimitedcapi.pylong_aslonglong(IdxObj(88)), 88)
+        self.assertEqual(_testlimitedcapi.pylong_asunsignedlonglong((1 << 64) - 1), (1 << 64) - 1)
+        with self.assertRaises(OverflowError):
+            _testlimitedcapi.pylong_asunsignedlonglong(1 << 64)
+
+        # PyFloat_AsDouble: exact float (normal, NaN, inf), compact int, subclass
+        self.assertEqual(_testlimitedcapi.float_asdouble(3.25), 3.25)
+        self.assertTrue(math.isnan(_testlimitedcapi.float_asdouble(float("nan"))))
+        self.assertEqual(_testlimitedcapi.float_asdouble(float("inf")), float("inf"))
+        self.assertEqual(_testlimitedcapi.float_asdouble(-42), -42.0)
+        self.assertEqual(_testlimitedcapi.float_asdouble(FloatSub(2.5)), 2.5)
+
+        # PyList_GetItemRef: mortal objects, immortals, small ints, big ints, floats
+        mortal_str = "item_" + "xyz"
+        lst = [mortal_str, None, -5, 1024, 1 << 40, 2.75]
+        for i, expected in enumerate(lst):
+            got = _testlimitedcapi.list_get_item_ref(lst, i)
+            self.assertEqual(got, expected)
+            if i < 2:
+                self.assertIs(got, expected)
+
 
 if __name__ == "__main__":
     unittest.main()

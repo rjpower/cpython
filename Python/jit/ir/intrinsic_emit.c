@@ -330,10 +330,10 @@ _PyJitIntrinsic_EmitDequeAppend(const _PyJitEmitSink *s,
     _PyJitRef dst = _pyjit_sink_addr_at(s, rb, off);
     s->emit_store_owned(s->ctx, dst, 0, owned);
 
-    _PyJitRef sz = _pyjit_sink_load64(
-        s, dq, (int64_t)offsetof(PyVarObject, ob_size), _PyJIT_REP_I64);
-    _pyjit_sink_store64(s, dq, (int64_t)offsetof(PyVarObject, ob_size),
-                        _pyjit_sink_add(s, sz, c_one));
+    _PyJitRef sz = _pyjit_sink_load_field(
+        s, dq, _PyJIT_FIELD_VarObject_size, _PyJIT_REP_I64, -1);
+    _pyjit_sink_store_field(s, dq, _PyJIT_FIELD_VarObject_size,
+                            _pyjit_sink_add(s, sz, c_one));
 
     _PyJitRef st = _pyjit_sink_load64(s, dq, (int64_t)info->off_state,
                                       _PyJIT_REP_I64);
@@ -581,13 +581,14 @@ _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
     _PyJitRef size = _pyjit_sink_shl_v(s, c_one, log2);
     _PyJitRef mask = _pyjit_sink_sub(s, size, c_one);
     _PyJitRef slot = _pyjit_sink_and(s, _PyJIT_REP_I64, mask, hash);
-    _PyJitRef ix_ptr = _PyJIT_NO_REF, idx_bytes = _PyJIT_NO_REF;
-    _PyJitRef ix_mask = _PyJIT_NO_REF, limit = _PyJIT_NO_REF;
+    _PyJitRef ix_ptr = _PyJIT_NO_REF, ix_shift = _PyJIT_NO_REF;
+    _PyJitRef idx_bytes = _PyJIT_NO_REF, ix_mask = _PyJIT_NO_REF;
+    _PyJitRef limit = _PyJIT_NO_REF;
     _PyJitIntrinsic_EmitDictIndexGeom(
-        s, keys, log2, size, slot, &ix_ptr, &idx_bytes, &ix_mask, &limit);
-    _PyJitRef raw16 = _pyjit_sink_load_u16(
-        s, ix_ptr, (int64_t)offsetof(PyDictKeysObject, dk_indices));
-    _PyJitRef ix = _pyjit_sink_and(s, _PyJIT_REP_I64, raw16, ix_mask);
+        s, keys, log2, size, slot,
+        &ix_ptr, &ix_shift, &idx_bytes, &ix_mask, &limit);
+    _PyJitRef ix = _PyJitIntrinsic_EmitDictLoadIndex(
+        s, ix_ptr, ix_shift, ix_mask);
 
     /* Handle BOTH probe-0 hit (ix < limit) AND probe-0 DKIX_EMPTY miss
      * (ix == ix_mask: 0xff for u8, 0xffff for u16) without guard exits;
@@ -646,6 +647,7 @@ _PyJitIntrinsic_EmitDictIndexGeom(const _PyJitEmitSink *s, _PyJitRef keys,
                                   _PyJitRef log2, _PyJitRef size,
                                   _PyJitRef slot,
                                   _PyJitRef *out_ix_ptr,
+                                  _PyJitRef *out_ix_shift,
                                   _PyJitRef *out_idx_bytes,
                                   _PyJitRef *out_ix_mask,
                                   _PyJitRef *out_ix_limit)
@@ -654,6 +656,16 @@ _PyJitIntrinsic_EmitDictIndexGeom(const _PyJitEmitSink *s, _PyJitRef keys,
     _PyJitRef wide = _pyjit_sink_shr_v(s, _PyJIT_REP_I64, log2,
                                        s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
     _PyJitRef ix_off = _pyjit_sink_shl_v(s, slot, wide);
+    if (out_ix_shift != NULL) {
+        /* Neon #23 F9: for u8 index tables (wide == 0) at slot == size - 1,
+         * back up by 1 byte into dk_indices[size - 2] and shift by 8 bits so
+         * 16-bit loads never read uninitialized dk_entries[0].
+         * Since wide, is_last in {0, 1}, (wide < is_last) iff !wide && is_last. */
+        _PyJitRef is_last = _pyjit_sink_eq(s, slot, _pyjit_sink_sub(s, size, c_one));
+        _PyJitRef back = _pyjit_sink_ltu(s, wide, is_last);
+        ix_off = _pyjit_sink_sub(s, ix_off, back);
+        *out_ix_shift = _pyjit_sink_shl(s, back, 3);
+    }
     *out_idx_bytes = _pyjit_sink_shl_v(s, size, wide);
     *out_ix_ptr = _pyjit_sink_addr_at(s, keys, ix_off);
     _PyJitRef shift_mask = _pyjit_sink_shl(s, wide, 3);
@@ -666,6 +678,16 @@ _PyJitIntrinsic_EmitDictIndexGeom(const _PyJitEmitSink *s, _PyJitRef keys,
         *out_ix_limit = _pyjit_sink_shl_v(
             s, s->emit_const(s->ctx, _PyJIT_REP_I64, 128), shift_mask);
     }
+}
+
+_PyJitRef
+_PyJitIntrinsic_EmitDictLoadIndex(const _PyJitEmitSink *s, _PyJitRef ix_ptr,
+                                  _PyJitRef ix_shift, _PyJitRef ix_mask)
+{
+    _PyJitRef raw16 = _pyjit_sink_load_u16(
+        s, ix_ptr, (int64_t)offsetof(PyDictKeysObject, dk_indices));
+    _PyJitRef aligned = _pyjit_sink_shr_v(s, _PyJIT_REP_I64, raw16, ix_shift);
+    return _pyjit_sink_and(s, _PyJIT_REP_I64, aligned, ix_mask);
 }
 
 int
@@ -774,7 +796,7 @@ _PyJitIntrinsic_EmitSetAddCommitEmpty(const _PyJitEmitSink *s, int take_key,
     _PyJitRef used = _pyjit_sink_load_field(
         s, so, _PyJIT_FIELD_Set_used, _PyJIT_REP_I64, -1);
     _PyJitRef dk = (take_key || is_int51) ? key_val : s->emit_dup(s->ctx, key_val);
-    _pyjit_sink_store64(s, ep, (int64_t)offsetof(setentry, hash), hash);
+    _pyjit_sink_store_field(s, ep, _PyJIT_FIELD_SetEntry_hash, hash);
     s->emit_store_owned(s->ctx, ep, (int64_t)offsetof(setentry, key), dk);
     _pyjit_sink_store_field(s, so, _PyJIT_FIELD_Set_fill, fill1);
     _pyjit_sink_store_field(s, so, _PyJIT_FIELD_Set_used,
@@ -1018,8 +1040,8 @@ _PyJitIntrinsic_EmitSetAsciiConst128Bit(const _PyJitEmitSink *s, uint64_t m0,
 int
 _PyJitIntrinsic_GuardSetAsciiMask128(const _PyJitEmitSink *s, _PyJitRef so)
 {
-    _PyJitRef sflags = _pyjit_sink_load_u16(
-        s, so, (int64_t)offsetof(PyObject, ob_flags));
+    _PyJitRef sflags = _pyjit_sink_load_field(
+        s, so, _PyJIT_FIELD_Set_flags, _PyJIT_REP_I64, -1);
     _PyJitRef state = _pyjit_sink_and(
         s, _PyJIT_REP_I64, sflags,
         s->emit_const(s->ctx, _PyJIT_REP_I64,

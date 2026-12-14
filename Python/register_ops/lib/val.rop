@@ -190,6 +190,47 @@ pure extern val.TagIndex(%i: Size)
     review: "pycore_value.h: PyValue_TagIndex, for -1 <= i < 2**47 (asserted).",
     contract: "An inline word: no memory, no count, so closing it is a no-op.");
 
+// Packed (used: 23 bits | pos: 24 bits) tagged cursor for zero-alloc dict/set iteration.
+// Fits strictly within PyValue_TagIndex's 47-bit unsigned range [0, 2**47 - 1].
+macro val.PackIterCursor(%used: Size, %pos: Size)
+  -> O
+  effects()
+  feedback()
+  ensures(result.val.IsTaggedIndex(result))
+{
+^entry:
+  %hi = arith.Shl %used, 24 : Size
+  %raw = arith.Or %hi, %pos : Size
+  %tag = val.TagIndex %raw : O
+  cf.Exit %tag
+}
+
+macro val.CursorPos(%c: B)
+  -> Size
+  effects()
+  feedback()
+  requires(val.IsTaggedIndex(c))
+{
+^entry:
+  %raw = val.UntagIndex %c : Size
+  %pos = arith.And %raw, 16777215 : Size
+  cf.Exit %pos
+}
+
+macro val.CursorUsed(%c: B)
+  -> Size
+  effects()
+  feedback()
+  requires(val.IsTaggedIndex(c))
+{
+^entry:
+  %raw = val.UntagIndex %c : Size
+  %raw_i = arith.Add %raw, 0 : I64
+  %used_i = arith.Shr %raw_i, 24 : I64
+  %used = arith.Add %used_i, 0 : Size
+  cf.Exit %used
+}
+
 // None, which is immortal
 pure extern val.None()
   -> O

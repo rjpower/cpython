@@ -453,6 +453,8 @@ class BuiltinType(enum.Enum):
     list_iterator = "PyListIter_Type"
     tuple_iterator = "PyTupleIter_Type"
     dict_itemiterator = "PyDictIterItem_Type"
+    dict_items = "PyDictItems_Type"
+    dict_values = "PyDictValues_Type"
     enumerate = "PyEnum_Type"
     slice = "PySlice_Type"
     function = "PyFunction_Type"

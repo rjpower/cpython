@@ -52,6 +52,14 @@ rule untag_of_tag in fold
   val.UntagIndex(val.TagIndex(%i))
   => %i;
 
+rule tag_of_untag in fold
+  val.TagIndex(val.UntagIndex(%c))
+  => %c;
+
+rule index_of_inline_int in fold
+  val.IntIndex(val.FromInlineInt(%x))
+  => %x;
+
 rule bool_of_truth_object in fold
   val.BoolIsTrue(val.TruthObject(%t, 0))
   => %t;
@@ -59,6 +67,112 @@ rule bool_of_truth_object in fold
 rule trunc_of_int_to_double in fold
   arith.TruncDoubleToInt51.value(arith.IntToDouble(%s))
   => %s;
+
+// Known object-ness of inline / boxed value constructors
+rule is_object_of_inline_int in fold
+  val.IsObject(val.FromInlineInt(%x))
+  => false;
+
+rule is_object_of_int_scaled in fold
+  val.IsObject(val.FromIntScaled(%s))
+  => false;
+
+rule is_object_of_double_word in fold
+  val.IsObject(val.DoubleWord(%z))
+  => false;
+
+rule is_object_of_tag_index in fold
+  val.IsObject(val.TagIndex(%i))
+  => false;
+
+rule is_object_of_truth_object in fold
+  val.IsObject(val.TruthObject(%t, %inv))
+  => true;
+
+// Algebraic identities (shared by Trace JIT and Method JIT via _PyJitSimplify_Pattern)
+rule eq_self in fold
+  arith.Eq(%x, %x)
+  => true;
+
+rule ne_self in fold
+  arith.Ne(%x, %x)
+  => false;
+
+rule sub_self in fold
+  arith.Sub(%x, %x) when rep(%x) == Int
+  => 0;
+
+rule xor_self in fold
+  arith.Xor(%x, %x) when rep(%x) == Int
+  => 0;
+
+rule and_self in fold
+  arith.And(%x, %x)
+  => %x;
+
+rule or_self in fold
+  arith.Or(%x, %x)
+  => %x;
+
+rule fold_from_end_nonneg in fold
+  arith.FoldFromEnd(%k, %n) when %k >= 0
+  => %k;
+
+rule same_bool_true in fold
+  arith.SameBool(%x, %k) when %k != 0 and rep(%x) == Bool
+  => %x;
+
+rule same_bool_double_not in fold
+  arith.SameBool(arith.Eq(%x, 0), 0) when rep(%x) == Bool
+  => %x;
+
+rule eq_bool_true in fold
+  arith.Eq(%x, 1) when rep(%x) == Bool
+  => %x;
+
+rule eq_double_not in fold
+  arith.Eq(arith.Eq(%x, 0), 0) when rep(%x) == Bool
+  => %x;
+
+rule ne_bool_zero in fold
+  arith.Ne(%x, 0) when rep(%x) == Bool
+  => %x;
+
+rule add_zero in fold
+  arith.Add(%x, 0)
+  => %x;
+
+rule or_zero in fold
+  arith.Or(%x, 0)
+  => %x;
+
+rule xor_zero in fold
+  arith.Xor(%x, 0)
+  => %x;
+
+rule sub_zero in fold
+  arith.Sub(%x, 0)
+  => %x;
+
+rule shl_zero in fold
+  arith.Shl(%x, 0)
+  => %x;
+
+rule shr_zero in fold
+  arith.Shr(%x, 0)
+  => %x;
+
+rule mul_one in fold
+  arith.Mul(%x, 1)
+  => %x;
+
+rule mul_zero in fold
+  arith.Mul(%x, 0) when rep(%x) == Int
+  => 0;
+
+rule and_zero in fold
+  arith.And(%x, 0) when rep(%x) == Int
+  => 0;
 
 // A trace builds the enumerate's pair and sinks it; it never recycles the
 // enumerate's own (obj.EnumerateListStep)

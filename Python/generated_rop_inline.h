@@ -8,6 +8,14 @@ static_assert(sizeof(((PyObject *)0)->ob_type) == sizeof(PyTypeObject *),
               "layout Object.type: PyObject.ob_type is not the size of PyTypeObject *");
 static_assert(_Generic(((PyObject *)0)->ob_type, PyTypeObject *: 1, const PyTypeObject *: 1, default: 0),
               "layout Object.type: PyObject.ob_type is not PyTypeObject *");
+static_assert(sizeof(((PyObject *)0)->ob_flags) == sizeof(uint16_t),
+              "layout Object.ob_flags: PyObject.ob_flags is not the size of uint16_t");
+static_assert(_Generic(((PyObject *)0)->ob_flags, uint16_t: 1, default: 0),
+              "layout Object.ob_flags: PyObject.ob_flags is not uint16_t");
+static_assert(sizeof(((PyObject *)0)->ob_gc_bits) == sizeof(uint8_t),
+              "layout Object.gc_bits: PyObject.ob_gc_bits is not the size of uint8_t");
+static_assert(_Generic(((PyObject *)0)->ob_gc_bits, uint8_t: 1, default: 0),
+              "layout Object.gc_bits: PyObject.ob_gc_bits is not uint8_t");
 static_assert(sizeof(((PyTypeObject *)0)->tp_version_tag) == sizeof(uint32_t),
               "layout Type.version: PyTypeObject.tp_version_tag is not the size of uint32_t");
 static_assert(_Generic(((PyTypeObject *)0)->tp_version_tag, uint32_t: 1, default: 0),
@@ -188,6 +196,36 @@ static_assert(sizeof(((PySetObject *)0)->weakreflist) == sizeof(PyObject *),
               "layout Set.weakreflist: PySetObject.weakreflist is not the size of PyObject *");
 static_assert(_Generic(((PySetObject *)0)->weakreflist, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Set.weakreflist: PySetObject.weakreflist is not PyObject *");
+static_assert(sizeof(((PySetObject *)0)->fill) == sizeof(Py_ssize_t),
+              "layout FrozenSet.fill: PySetObject.fill is not the size of Py_ssize_t");
+static_assert(_Generic(((PySetObject *)0)->fill, Py_ssize_t: 1, default: 0),
+              "layout FrozenSet.fill: PySetObject.fill is not Py_ssize_t");
+static_assert(sizeof(((PySetObject *)0)->used) == sizeof(Py_ssize_t),
+              "layout FrozenSet.used: PySetObject.used is not the size of Py_ssize_t");
+static_assert(_Generic(((PySetObject *)0)->used, Py_ssize_t: 1, default: 0),
+              "layout FrozenSet.used: PySetObject.used is not Py_ssize_t");
+static_assert(sizeof(((PySetObject *)0)->mask) == sizeof(Py_ssize_t),
+              "layout FrozenSet.mask: PySetObject.mask is not the size of Py_ssize_t");
+static_assert(_Generic(((PySetObject *)0)->mask, Py_ssize_t: 1, default: 0),
+              "layout FrozenSet.mask: PySetObject.mask is not Py_ssize_t");
+static_assert(sizeof(((PySetObject *)0)->table) == sizeof(void *),
+              "layout FrozenSet.table: PySetObject.table is a pointer");
+static_assert(sizeof(((setentry *)0)->key) == sizeof(PyValue),
+              "layout SetEntry.key: setentry.key is not the size of PyValue");
+static_assert(_Generic(((setentry *)0)->key, PyValue: 1, default: 0),
+              "layout SetEntry.key: setentry.key is not PyValue");
+static_assert(sizeof(((setentry *)0)->hash) == sizeof(Py_ssize_t),
+              "layout SetEntry.hash: setentry.hash is not the size of Py_ssize_t");
+static_assert(_Generic(((setentry *)0)->hash, Py_ssize_t: 1, default: 0),
+              "layout SetEntry.hash: setentry.hash is not Py_ssize_t");
+static_assert(sizeof(((_PyDictViewObject *)0)->dv_dict) == sizeof(PyDictObject *),
+              "layout DictItemsView.dict: _PyDictViewObject.dv_dict is not the size of PyDictObject *");
+static_assert(_Generic(((_PyDictViewObject *)0)->dv_dict, PyDictObject *: 1, const PyDictObject *: 1, default: 0),
+              "layout DictItemsView.dict: _PyDictViewObject.dv_dict is not PyDictObject *");
+static_assert(sizeof(((_PyDictViewObject *)0)->dv_dict) == sizeof(PyDictObject *),
+              "layout DictValuesView.dict: _PyDictViewObject.dv_dict is not the size of PyDictObject *");
+static_assert(_Generic(((_PyDictViewObject *)0)->dv_dict, PyDictObject *: 1, const PyDictObject *: 1, default: 0),
+              "layout DictValuesView.dict: _PyDictViewObject.dv_dict is not PyDictObject *");
 static_assert(sizeof(((_PyDictIterObject *)0)->di_dict) == sizeof(PyDictObject *),
               "layout DictIter.dict: _PyDictIterObject.di_dict is not the size of PyDictObject *");
 static_assert(_Generic(((_PyDictIterObject *)0)->di_dict, PyDictObject *: 1, const PyDictObject *: 1, default: 0),
@@ -442,6 +480,10 @@ static_assert(_Generic(((PyByteArrayObject *)0)->ob_base.ob_size, Py_ssize_t: 1,
               "layout ByteArray.size: PyByteArrayObject.ob_base.ob_size is not Py_ssize_t");
 static_assert(sizeof(((PyByteArrayObject *)0)->ob_start) == sizeof(void *),
               "layout ByteArray.start: PyByteArrayObject.ob_start is a pointer");
+static_assert(sizeof(((PyByteArrayObject *)0)->ob_exports) == sizeof(Py_ssize_t),
+              "layout ByteArray.exports: PyByteArrayObject.ob_exports is not the size of Py_ssize_t");
+static_assert(_Generic(((PyByteArrayObject *)0)->ob_exports, Py_ssize_t: 1, default: 0),
+              "layout ByteArray.exports: PyByteArrayObject.ob_exports is not Py_ssize_t");
 static_assert(sizeof(((PyLongObject *)0)->long_value.lv_tag) == sizeof(uint64_t),
               "layout Long.lv_tag: PyLongObject.long_value.lv_tag is not the size of uint64_t");
 static_assert(_Generic(((PyLongObject *)0)->long_value.lv_tag, uint64_t: 1, default: 0),
@@ -1170,6 +1212,16 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SlotStep), _PyStat
               "extern obj.SlotStep: _PyRop_SlotStep has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictItemsStep), _PyStatusValue (*)(PyValueBorrow)),
               "extern obj.DictItemsStep: _PyRop_DictItemsStep has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictSizeChangedErr), void (*)(void)),
+              "extern obj.DictSizeChangedErr: _PyRop_DictSizeChangedErr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetSizeChangedErr), void (*)(void)),
+              "extern obj.SetSizeChangedErr: _PyRop_SetSizeChangedErr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictMaterializeIter), _PyStatusValue (*)(PyDictObject *, Py_ssize_t, Py_ssize_t, uint32_t, PyValue *)),
+              "extern obj.DictMaterializeIter: _PyRop_DictMaterializeIter has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetScanStep), _PyStatusValue (*)(PyValueBorrow, Py_ssize_t, Py_ssize_t, PyValue *)),
+              "extern obj.SetScanStep: _PyRop_SetScanStep has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetMaterializeIter), _PyStatusValue (*)(PyValueBorrow, Py_ssize_t, Py_ssize_t, PyValue *)),
+              "extern obj.SetMaterializeIter: _PyRop_SetMaterializeIter has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PairIdle), bool (*)(const PyObject *)),
               "extern obj.PairIdle: _PyRop_PairIdle has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RefillPair), void (*)(PyValue, PyValue, PyValue)),

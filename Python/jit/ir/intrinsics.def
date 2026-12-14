@@ -16,6 +16,8 @@ JIT_INTRINSIC(INT_CALL,       TYPE_CALL,     &PyLong_Type,    "int",        1, 1
 JIT_INTRINSIC(LIST_APPEND,    BOUND_METHOD2, &PyList_Type,    "append",     1, 1, MUTATES_RECV, BOTH,   _PyJIT_OP_obj_ListPlaceItem)
 JIT_INTRINSIC(LIST_POP0,      DESCR_FAST,    &PyList_Type,    "pop",        0, 0, MUTATES_RECV, BOTH,   _PyJIT_OP_COUNT)
 JIT_INTRINSIC(DICT_GET,       DESCR_FAST,    &PyDict_Type,    "get",        1, 2, READS,        BOTH,   _PyJIT_OP_COUNT)
+JIT_INTRINSIC(SET_ADD,        DESCR_FAST,    &PySet_Type,     "add",        1, 1, MUTATES_RECV, BOTH,   _PyJIT_OP_COUNT)
+JIT_INTRINSIC(SET_NEW0,       TYPE_CALL,     &PySet_Type,     "set",        0, 0, READS,        BOTH,   _PyJIT_OP_COUNT)
 JIT_INTRINSIC(DEQUE_APPEND,   DESCR_EXT,     NULL,            "append",     1, 1, MUTATES_RECV, BOTH,   _PyJIT_OP_COUNT)
 JIT_INTRINSIC(STR_STARTSWITH, DESCR_FAST,    &PyUnicode_Type, "startswith", 1, 1, READS,        BOTH,   _PyJIT_OP_COUNT)
 JIT_INTRINSIC(STR_ENDSWITH,   DESCR_FAST,    &PyUnicode_Type, "endswith",   1, 1, READS,        BOTH,   _PyJIT_OP_COUNT)

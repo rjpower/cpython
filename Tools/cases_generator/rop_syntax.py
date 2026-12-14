@@ -22,7 +22,7 @@ from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Derive,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, TestKind, Wrap)
 from rop_model import (ADAPTS_COUNTER, LowerRow, MachineRow, Cond, ConstCond, EngineRule, FactCond, PatternApp, PatternNum,
-                       PatternTerm, PatternVar, RewriteRule, SameCond, Admission, Bind, BindParam, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Build, Call,
+                       PatternTerm, PatternVar, RepCond, RewriteRule, SameCond, Admission, Bind, BindParam, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Build, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
@@ -45,7 +45,7 @@ PUNCT = {
     lexer.LPAREN: "(", lexer.RPAREN: ")", lexer.LBRACKET: "[", lexer.RBRACKET: "]",
     lexer.LBRACE: "{", lexer.RBRACE: "}", lexer.COMMA: ",", lexer.PERIOD: ".",
     lexer.SEMI: ";", lexer.COLON: ":", lexer.ARROW: "->", lexer.EQUALS: "=",
-    lexer.LT: "<", lexer.GT: ">", lexer.MOD: "%", lexer.XOR: "^", lexer.TIMES: "*",
+    lexer.LT: "<", lexer.GT: ">", lexer.LE: "<=", lexer.MOD: "%", lexer.XOR: "^", lexer.TIMES: "*",
     lexer.EQ: "==", lexer.NE: "!=",
 }
 DIALECTS = frozenset(("val", "arith", "obj", "own", "frame", "fb", "call", "cf"))
@@ -963,20 +963,43 @@ class Parser:
                           tok.span)
 
     def cond(self) -> Cond:
-        """`%x == N`, `%x != N`, `%x == %y` or `fact(%x, ...)`"""
+        """`%x OP N`, `%x == %y`, `const(%x)`, `rep(%x) == R` or `fact(%x, ...)`"""
         if self.peek("%"):
             span = self.take().span
             x = self.ident("a value name").text
-            equal = self.peek("==")
-            if not (equal or self.peek("!=")):
-                raise self.error("expected '==' or '!=' after the value")
-            self.take()
-            if self.accept("%"):
-                y = self.ident("a value name").text
-                if not equal:
+            if self.accept("=="):
+                if self.accept("%"):
+                    y = self.ident("a value name").text
+                    return SameCond(x, y, span)
+                return ConstCond(x, self.nat(), "==", span)
+            if self.accept("!="):
+                if self.accept("%"):
                     raise self.error("'!=' compares a value with a number", self.toks[self.pos - 1])
-                return SameCond(x, y, span)
-            return ConstCond(x, self.nat(), equal, span)
+                return ConstCond(x, self.nat(), "!=", span)
+            if self.accept("<="):
+                return ConstCond(x, self.nat(), "<=", span)
+            if self.accept("<"):
+                return ConstCond(x, self.nat(), "<", span)
+            if self.accept(">"):
+                op = ">=" if self.accept("=") else ">"
+                return ConstCond(x, self.nat(), op, span)
+            raise self.error("expected '==', '!=', '<', '<=', '>' or '>=' after the value")
+        if self.peek("const") and self.pos + 1 < len(self.toks) and self.toks[self.pos + 1].kind == "(":
+            span = self.take().span
+            self.expect("(")
+            self.expect("%")
+            x = self.ident("a value name").text
+            self.expect(")")
+            return ConstCond(x, 0, "const", span)
+        if self.peek("rep") and self.pos + 1 < len(self.toks) and self.toks[self.pos + 1].kind == "(":
+            span = self.take().span
+            self.expect("(")
+            self.expect("%")
+            x = self.ident("a value name").text
+            self.expect(")")
+            self.expect("==")
+            rep = self.ident("a representation name").text
+            return RepCond(x, rep, span)
         tok = self.qname()
         self.expect("(")
         subjects: list[str] = []

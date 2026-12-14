@@ -48,6 +48,9 @@ INLINE_VALUES = "obj.InlineValues"
 # Entry i of unicode keys k, after the index table: `obj.UnicodeEntry %k, %i`,
 # which obj.UnicodeKeys(k) and obj.EntryIn(k, i) admit
 UNICODE_ENTRY = "obj.UnicodeEntry"
+# Entry i of general keys k, after the index table: `obj.GeneralEntry %k, %i`,
+# which obj.EntryIn(k, i) admits
+GENERAL_ENTRY = "obj.GeneralEntry"
 # The dictionary in an object's managed dictionary pointer, 0 when it has
 # none: `obj.ManagedDict %o`, which a managed-dict recipe of o's type admits
 MANAGED_DICT = "obj.ManagedDict"
@@ -143,7 +146,7 @@ SLOT_STORES = {
 }
 
 FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, MAKE_RECIPE, AS, FB_LOAD,
-                        TYPE_OBJECT, INLINE_VALUES, UNICODE_ENTRY, MANAGED_DICT,
+                        TYPE_OBJECT, INLINE_VALUES, UNICODE_ENTRY, GENERAL_ENTRY, MANAGED_DICT,
                         *SLOT_VIEWS, *SLOT_STORES))
              | COMPARES | frozenset(ARITH))
 # The typed views: no operation, the value's own identity.  `val.AsObject`

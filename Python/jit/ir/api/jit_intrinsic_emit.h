@@ -80,22 +80,32 @@ extern int _PyJitIntrinsic_EmitDictGetHit(
     PyObject *const_ko, Py_hash_t const_hash, _PyJitRef *out_res);
 
 /* Compute branchless u8/u16 (3 <= log2 <= 15) index-table geometry for a
- * combined PyDictKeysObject: outputs ix_ptr (&keys->dk_indices[slot << wide]
- * minus offsetof(dk_indices)), idx_bytes (size << wide), ix_mask (0xFF or
- * 0xFFFF), and optional ix_limit (128 or 32768). */
+ * combined PyDictKeysObject: outputs ix_ptr, idx_bytes (size << wide),
+ * ix_mask (0xFF or 0xFFFF), optional ix_limit (128 or 32768), and optional
+ * ix_shift (0 or 8).  When out_ix_shift != NULL, backs ix_ptr up by 1 byte
+ * when wide == 0 && slot == size - 1 so a 16-bit read stays strictly inside
+ * dk_indices[0..size-1] and never reads uninitialized dk_entries[0]. */
 extern void _PyJitIntrinsic_EmitDictIndexGeom(
     const _PyJitEmitSink *s, _PyJitRef keys, _PyJitRef log2,
     _PyJitRef size, _PyJitRef slot,
-    _PyJitRef *out_ix_ptr, _PyJitRef *out_idx_bytes,
-    _PyJitRef *out_ix_mask, _PyJitRef *out_ix_limit);
+    _PyJitRef *out_ix_ptr, _PyJitRef *out_ix_shift,
+    _PyJitRef *out_idx_bytes, _PyJitRef *out_ix_mask,
+    _PyJitRef *out_ix_limit);
+
+/* Load the unsigned u8/u16 dict index from safe 16-bit address `ix_ptr`:
+ *   (load_u16(ix_ptr + offsetof(dk_indices)) >> ix_shift) & ix_mask. */
+extern _PyJitRef _PyJitIntrinsic_EmitDictLoadIndex(
+    const _PyJitEmitSink *s, _PyJitRef ix_ptr, _PyJitRef ix_shift,
+    _PyJitRef ix_mask);
 
 /* Shared empty-slot insert into a combined PyDictObject (3 <= dk_log2_size <= 15).
  * Caller has verified exact PyDict_Type, unwatched, ma_values == NULL, dk_kind
  * matches is_general, key is exact str (cached hash) or inline int51 (hash != -1),
  * GC tracking is satisfied, ix_ptr addresses dk_indices[slot << wide] == DKIX_EMPTY,
  * ix_mask is 0xFF (u8) or 0xFFFF (u16), and idx_bytes == (1 << log2) << wide.
- * Guards dk_usable > 0, then commits entry, dk_indices[slot], dk_version = 0,
- * dk_usable--, dk_nentries++, and ma_used++.
+ * Guards dk_usable > 0, then commits entry (initializing dk_entries[n] before
+ * the 16-bit masked write to dk_indices[slot]), dk_version = 0, dk_usable--,
+ * dk_nentries++, and ma_used++.
  * When take_kv != 0, key_val and val_val are already owned and moved directly. */
 extern int _PyJitIntrinsic_EmitDictInsertEmpty(
     const _PyJitEmitSink *s, int is_general, int take_kv,

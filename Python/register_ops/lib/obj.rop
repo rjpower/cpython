@@ -191,6 +191,101 @@ macro obj.ExactList(%v: B)
   cf.Exit false
 }
 
+macro obj.ExactDict(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, dict)) decides
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject dict : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+macro obj.ExactDictItems(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, dict_items)) decides
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject dict_items : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+macro obj.ExactDictValues(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, dict_values)) decides
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject dict_values : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+macro obj.ExactSet(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, set)) decides
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject set : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+macro obj.ExactFrozenSet(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, frozenset)) decides
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject frozenset : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
 macro obj.ExactType(%v: B)
   -> Bool
   effects(reads(Object.type))

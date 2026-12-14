@@ -36,7 +36,7 @@ import rop_trace_ops
 from generators_common import write_header
 from rop_check import Program
 from rop_model import (ConstCond, Diagnostic, EngineRule, FactCond, PatternApp, PatternNum,
-                       PatternTerm, PatternVar, RewriteRule, SameCond, SrcSpan)
+                       PatternTerm, PatternVar, RepCond, RewriteRule, SameCond, SrcSpan)
 from rop_print import Signatures, decl_lines
 from rop_trace_ops import FACTS, Entry, Rep, fact_implies, op_id
 
@@ -49,6 +49,17 @@ C_SYMBOL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The reps of a rule's constants and of the instructions a rule builds
 SCALARS = frozenset((Rep.I64, Rep.BOOL, Rep.SCALED, Rep.SIZE, Rep.F64, Rep.ANY))
 INTEGERS = frozenset((Rep.I64, Rep.BOOL, Rep.SCALED, Rep.SIZE, Rep.ANY))
+CONST_OPS = frozenset(("const", "==", "!=", ">=", "<=", ">", "<"))
+REP_CHECKS = {
+    "Bool": "ir->ins[{r}].rep == _PyJIT_REP_BOOL",
+    "I64": "ir->ins[{r}].rep == _PyJIT_REP_I64",
+    "Size": "ir->ins[{r}].rep == _PyJIT_REP_SIZE",
+    "Scaled51": "ir->ins[{r}].rep == _PyJIT_REP_SCALED",
+    "F64": "ir->ins[{r}].rep == _PyJIT_REP_F64",
+    "Ptr": "ir->ins[{r}].rep == _PyJIT_REP_PTR",
+    "Word": "ir->ins[{r}].rep == _PyJIT_REP_WORD",
+    "Int": "_PyJitRep_IsInt(ir->ins[{r}].rep)",
+}
 
 
 @dataclass(frozen=True)
@@ -72,7 +83,8 @@ def pass_macro(pass_name: str) -> str:
 # Checks
 
 def compatible(a: Rep, b: Rep) -> bool:
-    return a is b or Rep.ANY in (a, b)
+    return (a is b or Rep.ANY in (a, b)
+            or (a in (Rep.I64, Rep.SIZE) and b in (Rep.I64, Rep.SIZE)))
 
 
 class Checker:
@@ -164,8 +176,12 @@ def check_pattern(c: Checker, rule: RewriteRule, term: PatternTerm, want: Rep,
 
 
 def check_cond(c: Checker, rule: RewriteRule, cond, binds: dict[str, Rep]) -> None:
-    names = ([cond.fact.subjects] if isinstance(cond, FactCond) else
-             [(cond.var,)] if isinstance(cond, ConstCond) else [(cond.a, cond.b)])[0]
+    if isinstance(cond, FactCond):
+        names = cond.fact.subjects
+    elif isinstance(cond, (ConstCond, RepCond)):
+        names = (cond.var,)
+    else:
+        names = (cond.a, cond.b)
     for n in names:
         if n not in binds:
             c.report(cond.span, rule.name, f"%{n} is not a value of the pattern")
@@ -174,7 +190,14 @@ def check_cond(c: Checker, rule: RewriteRule, cond, binds: dict[str, Rep]) -> No
         if f.fact not in FACTS or len(f.subjects) != 1:
             c.report(cond.span, rule.name, f"{f.fact} is not a fact of one value that the "
                      "trace states")
-    if isinstance(cond, SameCond) and cond.a == cond.b:
+    elif isinstance(cond, ConstCond):
+        if cond.op not in CONST_OPS:
+            c.report(cond.span, rule.name, f"unknown constant predicate {cond.op!r}")
+    elif isinstance(cond, RepCond):
+        if cond.rep not in REP_CHECKS:
+            c.report(cond.span, rule.name, f"{cond.rep} is not a representation "
+                     f"({', '.join(REP_CHECKS)})")
+    elif isinstance(cond, SameCond) and cond.a == cond.b:
         c.report(cond.span, rule.name, f"%{cond.a} == %{cond.a} is always true")
 
 
@@ -336,6 +359,40 @@ class Matcher:
         for arg, name in zip(app.args, e.names):
             self.match(arg, f"{view}.{name}")
 
+    def view_needed(self, app: PatternApp) -> bool:
+        if not app.args:
+            return False
+        used = set()
+        for c in self.rule.conds:
+            if isinstance(c, FactCond):
+                used.update(c.fact.subjects)
+            elif isinstance(c, (ConstCond, RepCond)):
+                used.add(c.var)
+            elif isinstance(c, SameCond):
+                used.add(c.a)
+                used.add(c.b)
+        def walk_res(t: PatternTerm) -> None:
+            if isinstance(t, PatternVar):
+                used.add(t.name)
+            elif isinstance(t, PatternApp):
+                for a in t.args:
+                    walk_res(a)
+        walk_res(self.rule.result)
+        counts: dict[str, int] = {}
+        def count_pat(t: PatternTerm) -> None:
+            if isinstance(t, PatternVar):
+                counts[t.name] = counts.get(t.name, 0) + 1
+            elif isinstance(t, PatternApp):
+                for a in t.args:
+                    count_pat(a)
+        count_pat(self.pattern)
+        for a in app.args:
+            if not isinstance(a, PatternVar):
+                return True
+            if a.name in used or counts.get(a.name, 0) > 1:
+                return True
+        return False
+
     def match(self, term: PatternTerm, ref: str) -> None:
         if isinstance(term, PatternVar):
             if term.name in self.refs:
@@ -354,9 +411,10 @@ class Matcher:
         case = self.case_of(term)
         if case is not None:
             self.miss(f"p{k}->imm != {case}")
-        self.emit(f"_PyJitV_{view_name(term.op)} v{k} = "
-                  f"_PyJitV_{view_name(term.op)}_in(ir, p{k});")
-        self.match_args(term, f"v{k}")
+        if self.view_needed(term):
+            self.emit(f"_PyJitV_{view_name(term.op)} v{k} = "
+                      f"_PyJitV_{view_name(term.op)}_in(ir, p{k});")
+            self.match_args(term, f"v{k}")
 
     def cond(self, cond) -> None:
         if isinstance(cond, FactCond):
@@ -367,10 +425,18 @@ class Matcher:
                       f"{self.refs[f.subjects[0]]}, ir->nins) != 1")
         elif isinstance(cond, ConstCond):
             r = self.refs[cond.var]
-            if cond.equal:
+            if cond.op == "const":
+                self.miss(f"!is_const(ir, {r})")
+            elif cond.op == "==":
                 self.miss(f"!rule_is_const(ir, {r}, {cond.value})")
-            else:
+            elif cond.op == "!=":
                 self.miss(f"!rule_is_const_other(ir, {r}, {cond.value})")
+            else:
+                self.miss(f"!(is_const(ir, {r}) && "
+                          f"_PyJitV_trace_Const_of(ir, {r}).value {cond.op} {cond.value}LL)")
+        elif isinstance(cond, RepCond):
+            r = self.refs[cond.var]
+            self.miss(f"!({REP_CHECKS[cond.rep].format(r=r)})")
         else:
             self.miss(f"_PyTraceRoots_Word(&em->roots, {self.refs[cond.a]}) != "
                       f"_PyTraceRoots_Word(&em->roots, {self.refs[cond.b]})")
@@ -548,11 +614,9 @@ def _pattern_has_dup_vars(term: PatternTerm, seen: set[str]) -> bool:
 
 
 def is_pure_ir_rule(rule: RewriteRule) -> bool:
-    """Whether a pattern rule depends only on pure IR (no _PyJitFacts or
-    _PyTraceRoots) and produces a single _PyJitRewrite (ref, const, or 1-2 arg op)."""
-    if any(isinstance(c, (FactCond, SameCond)) for c in rule.conds):
-        return False
-    if _pattern_has_dup_vars(rule.pattern, set()):
+    """Whether a pattern rule depends only on pure IR (no _PyJitFacts)
+    and produces a single _PyJitRewrite (ref, const, or 1-2 arg op)."""
+    if any(isinstance(c, FactCond) for c in rule.conds):
         return False
     res = rule.result
     if isinstance(res, (PatternVar, PatternNum)):
@@ -576,6 +640,7 @@ class PurePatternMatcher:
         self.lines: list[str] = []
         self.refs: dict[str, str] = {}
         self.nviews = 0
+        self.uses_has_const = False
         self.uses_const = False
         self.uses_const_other = False
 
@@ -598,9 +663,44 @@ class PurePatternMatcher:
         for arg, name in zip(app.args, e.names):
             self.match(arg, f"{view}.{name}")
 
+    def view_needed(self, app: PatternApp) -> bool:
+        if not app.args:
+            return False
+        used = set()
+        for c in self.rule.conds:
+            if isinstance(c, (ConstCond, RepCond)):
+                used.add(c.var)
+            elif isinstance(c, SameCond):
+                used.add(c.a)
+                used.add(c.b)
+        def walk_res(t: PatternTerm) -> None:
+            if isinstance(t, PatternVar):
+                used.add(t.name)
+            elif isinstance(t, PatternApp):
+                for a in t.args:
+                    walk_res(a)
+        walk_res(self.rule.result)
+        counts: dict[str, int] = {}
+        def count_pat(t: PatternTerm) -> None:
+            if isinstance(t, PatternVar):
+                counts[t.name] = counts.get(t.name, 0) + 1
+            elif isinstance(t, PatternApp):
+                for a in t.args:
+                    count_pat(a)
+        count_pat(self.pattern)
+        for a in app.args:
+            if not isinstance(a, PatternVar):
+                return True
+            if a.name in used or counts.get(a.name, 0) > 1:
+                return True
+        return False
+
     def match(self, term: PatternTerm, ref: str) -> None:
         if isinstance(term, PatternVar):
-            self.refs[term.name] = ref
+            if term.name in self.refs:
+                self.miss(f"{ref} != {self.refs[term.name]}")
+            else:
+                self.refs[term.name] = ref
             return
         if isinstance(term, PatternNum):
             self.uses_const = True
@@ -614,19 +714,34 @@ class PurePatternMatcher:
         case = self.case_of(term)
         if case is not None:
             self.miss(f"p{k}->imm != {case}")
-        self.emit(f"_PyJitV_{view_name(term.op)} v{k} = "
-                  f"_PyJitV_{view_name(term.op)}_in(ir, p{k});")
-        self.match_args(term, f"v{k}")
+        if self.view_needed(term):
+            self.emit(f"_PyJitV_{view_name(term.op)} v{k} = "
+                      f"_PyJitV_{view_name(term.op)}_in(ir, p{k});")
+            self.match_args(term, f"v{k}")
 
     def cond(self, cond) -> None:
-        assert isinstance(cond, ConstCond)
-        r = self.refs[cond.var]
-        if cond.equal:
-            self.uses_const = True
-            self.miss(f"!_pyjit_pat_is_const(ir, {r}, {cond.value})")
+        if isinstance(cond, ConstCond):
+            r = self.refs[cond.var]
+            if cond.op == "const":
+                self.uses_has_const = True
+                self.miss(f"!_pyjit_pat_has_const(ir, {r})")
+            elif cond.op == "==":
+                self.uses_const = True
+                self.miss(f"!_pyjit_pat_is_const(ir, {r}, {cond.value})")
+            elif cond.op == "!=":
+                self.uses_const_other = True
+                self.miss(f"!_pyjit_pat_is_const_other(ir, {r}, {cond.value})")
+            else:
+                self.uses_has_const = True
+                self.miss(f"!(_pyjit_pat_has_const(ir, {r}) && "
+                          f"_PyJitV_trace_Const_of(ir, {r}).value {cond.op} {cond.value}LL)")
+        elif isinstance(cond, RepCond):
+            r = self.refs[cond.var]
+            self.miss(f"{r} >= ir->nins || !({REP_CHECKS[cond.rep].format(r=r)})")
+        elif isinstance(cond, SameCond):
+            self.miss(f"{self.refs[cond.a]} != {self.refs[cond.b]}")
         else:
-            self.uses_const_other = True
-            self.miss(f"!_pyjit_pat_is_const_other(ir, {r}, {cond.value})")
+            raise AssertionError(f"unsupported pure condition {cond!r}")
 
     def function(self, name: str) -> str:
         view = view_name(self.pattern.op)
@@ -639,8 +754,19 @@ class PurePatternMatcher:
             self.cond(cond)
         res = self.rule.result
         if isinstance(res, PatternVar):
+            r = self.refs[res.name]
+            is_const_var = any(isinstance(c, ConstCond) and c.var == res.name
+                               for c in self.rule.conds)
+            self.miss(f"{r} >= ir->nins")
+            if is_const_var:
+                self.emit(f"if (proto->rep != _PyJIT_REP_NONE && ir->ins[{r}].rep != proto->rep) {{")
+                self.emit(f"    return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_CONST, "
+                          f".rep = proto->rep, .imm = _PyJitV_trace_Const_of(ir, {r}).value}};")
+                self.emit("}")
+            else:
+                self.miss(f"proto->rep != _PyJIT_REP_NONE && ir->ins[{r}].rep != proto->rep")
             self.emit(f"return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_REF, "
-                      f".ref = {self.refs[res.name]}}};")
+                      f".ref = {r}}};")
         elif isinstance(res, PatternNum):
             root_e = self.entries[self.pattern.op]
             root_rep = result_rep(root_e, case)
@@ -675,6 +801,7 @@ def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
     entries = {e.name: e for e in entries_list}
     by_op: dict[str, list[str]] = {}
     fn_texts: list[str] = []
+    uses_has_const = False
     uses_const = False
     uses_const_other = False
     for rule in rules_of(program):
@@ -685,6 +812,7 @@ def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
             sym = f"_PyJitPattern_{shown}"
             m = PurePatternMatcher(program, entries, rule, pattern)
             fn_texts.append(m.function(sym))
+            uses_has_const |= m.uses_has_const
             uses_const |= m.uses_const
             uses_const_other |= m.uses_const_other
             by_op.setdefault(rule.pattern.op, []).append(sym)
@@ -693,6 +821,10 @@ def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
               "#define Py_INTERNAL_JIT_PATTERNS_C_H\n\n"
               "/* Pure-IR pattern matchers generated from rules.rop — zero\n"
               " * _PyTraceEmitter coupling, shared by Method JIT and Trace JIT. */\n\n")
+    if uses_has_const:
+        out.write("static inline int\n"
+                  "_pyjit_pat_has_const(const _PyJitIR *ir, _PyJitRef r)\n{\n"
+                  "    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const;\n}\n\n")
     if uses_const:
         out.write("static inline int\n"
                   "_pyjit_pat_is_const(const _PyJitIR *ir, _PyJitRef r, int64_t v)\n{\n"

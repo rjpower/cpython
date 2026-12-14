@@ -706,7 +706,9 @@ class Builder:
         if callee == rop_layouts.MANAGED_DICT:
             return self.managed_dict(args[0], dst, rep)
         if callee == rop_layouts.UNICODE_ENTRY:
-            return self.unicode_entry(args[0], args[1], dst)
+            return self.dict_entry(args[0], args[1], dst, "PyDictUnicodeEntry")
+        if callee == rop_layouts.GENERAL_ENTRY:
+            return self.dict_entry(args[0], args[1], dst, "PyDictKeyEntry")
         if callee in rop_layouts.SLOT_VIEWS:
             return self.slot_view(callee, args, dst, rep)
         if callee in rop_layouts.SLOT_STORES:
@@ -784,9 +786,10 @@ class Builder:
         return Op(Code.FB_LOAD, dst=dst, args=[self.arg(base)],
                   aux=rop_trace_ops.field_id(lay.name, f.name), rep=rep, flags=flags)
 
-    def unicode_entry(self, keys: Operand, index: Operand, dst: int) -> list[Op]:
-        """obj.UnicodeEntry %k, %i: entry i after the keys' index table, as
-        DK_UNICODE_ENTRIES computes it"""
+    def dict_entry(self, keys: Operand, index: Operand, dst: int,
+                   entry_ctype: str) -> list[Op]:
+        """obj.UnicodeEntry / obj.GeneralEntry %k, %i: entry i after the keys'
+        index table, as DK_UNICODE_ENTRIES / DK_ENTRIES computes it"""
         log2, table, at, scaled, off = (self.temp("I64") for _ in range(5))
         k = self.arg(keys)
 
@@ -799,7 +802,7 @@ class Builder:
             arith("arith.Add", at, (Arg.VALUE, table),
                   self.const("(int64_t)offsetof(PyDictKeysObject, dk_indices)")),
             arith("arith.Mul", scaled, self.arg(index),
-                  self.const("(int64_t)sizeof(PyDictUnicodeEntry)")),
+                  self.const(f"(int64_t)sizeof({entry_ctype})")),
             arith("arith.Add", off, (Arg.VALUE, at), (Arg.VALUE, scaled)),
             Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [k, (Arg.VALUE, off)],
                rep="PTR"),

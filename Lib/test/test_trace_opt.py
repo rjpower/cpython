@@ -162,13 +162,14 @@ class TableTests(unittest.TestCase):
         cls.fields = [f"{lay.name}.{f.name}" for lay, f in rop_trace_ops.fields(cls.program)]
 
     def test_rules_of_each_op_are_the_declared_rules_in_order(self):
-        rules = rop_rules.rules_of(self.program)
+        entries_by_name = {e.name: e for e in self.entries}
+        fns = rop_rules.matchers(self.program, entries_by_name)
         passes = {name: bit for name, bit, form, *_ in capi.trace_passes() if form == "rules"}
         self.assertTrue(set(rop_rules.PASSES[1:]) <= set(passes))
         for e in self.entries:
-            want = [(r.name, 0 if r.pass_name == "mandatory" else passes[r.pass_name],
-                     int(isinstance(r, rop_rules.RewriteRule) or r.operands_only))
-                    for r in rules if e.name in rop_rules.selects(r, self.entries)]
+            want = [(f.name, 0 if f.rule.pass_name == "mandatory" else passes[f.rule.pass_name],
+                     int(isinstance(f.rule, rop_rules.RewriteRule) or f.rule.operands_only))
+                    for f in fns if e.name in rop_rules.selects(f.rule, self.entries)]
             with self.subTest(op=e.name):
                 self.assertEqual(capi.trace_rules(e.name), want)
 

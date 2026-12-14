@@ -7,6 +7,8 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+#include "generated_jit_patterns.c.h"
+
 int
 _PyJitFold_Builtin(int op, int64_t a, int64_t b, int64_t *out)
 {
@@ -109,153 +111,27 @@ _PyJitFold_Algebraic(const _PyJitIR *ir, uint16_t op, uint8_t rep,
                      _PyJitRef *out_ref, uint8_t *out_const_rep,
                      int64_t *out_const_val)
 {
-    if (nargs == 1 && op == _PyJIT_OP_val_IntIndex && args[0] < ir->nins &&
-        ir->ins[args[0]].op == _PyJIT_OP_val_FromInlineInt) {
-        _PyJitRef inner = _PyJitV_val_FromInlineInt_of(ir, args[0]).v;
-        if (inner < ir->nins &&
-            rep_matches_fold(rep, ir->ins[inner].rep, exact_rep)) {
-            *out_ref = inner;
-            return 1;
-        }
-    }
-    if (nargs != 2) {
+    if (nargs != 1 && nargs != 2) {
         return 0;
     }
-    uint8_t rrep = rep != _PyJIT_REP_NONE ? rep : _PyJit_Ops[op].cases[0];
-    if (rrep == _PyJIT_REP_ANY) {
-        rrep = ir->ins[args[0]].rep;
+    _PyJitIns proto = {0};
+    proto.op = op;
+    proto.rep = exact_rep ? rep : _PyJIT_REP_NONE;
+    proto.nargs = (uint8_t)nargs;
+    _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, &proto, args);
+    if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < ir->nins &&
+        rep_matches_fold(rep, ir->ins[rw.ref].rep, exact_rep))
+    {
+        *out_ref = rw.ref;
+        return 1;
     }
-
-    if (args[0] == args[1]) {
-        if (op == _PyJIT_OP_arith_Eq) {
-            *out_const_rep = _PyJIT_REP_BOOL;
-            *out_const_val = 1;
-            return 2;
-        }
-        if (op == _PyJIT_OP_arith_Ne) {
-            *out_const_rep = _PyJIT_REP_BOOL;
-            *out_const_val = 0;
-            return 2;
-        }
-        if ((op == _PyJIT_OP_arith_Sub || op == _PyJIT_OP_arith_Xor) &&
-            _PyJitRep_IsInt(rrep)) {
-            *out_const_rep = rrep;
-            *out_const_val = 0;
-            return 2;
-        }
-        if ((op == _PyJIT_OP_arith_And || op == _PyJIT_OP_arith_Or) &&
-            rep_matches_fold(rep, ir->ins[args[0]].rep, exact_rep)) {
-            *out_ref = args[0];
-            return 1;
-        }
-    }
-    if (op == _PyJIT_OP_arith_FoldFromEnd && is_const(ir, args[0]) &&
-        _PyJitV_trace_Const_of(ir, args[0]).value >= 0) {
-        int64_t v = _PyJitV_trace_Const_of(ir, args[0]).value;
-        if (rep_matches_fold(rep, ir->ins[args[0]].rep, exact_rep)) {
-            *out_ref = args[0];
-            return 1;
-        }
-        *out_const_rep = rep != _PyJIT_REP_NONE ? rep : ir->ins[args[0]].rep;
-        *out_const_val = v;
+    if (rw.kind == _PyJIT_REWRITE_CONST) {
+        uint8_t crep = (rep != _PyJIT_REP_NONE &&
+                        _PyJit_Ops[op].cases[0] == _PyJIT_REP_ANY)
+            ? rep : rw.rep;
+        *out_const_rep = crep;
+        *out_const_val = rw.imm;
         return 2;
-    }
-
-    int c0 = is_const(ir, args[0]);
-    int c1 = is_const(ir, args[1]);
-    if (c0 == c1) {
-        return 0;
-    }
-    _PyJitRef c_ref = c0 ? args[0] : args[1];
-    _PyJitRef x = c0 ? args[1] : args[0];
-    int64_t cv = _PyJitV_trace_Const_of(ir, c_ref).value;
-
-    switch (op) {
-        case _PyJIT_OP_arith_SameBool:
-            if (cv != 0 && (!exact_rep || ir->ins[x].rep == _PyJIT_REP_BOOL)) {
-                *out_ref = x;
-                return 1;
-            }
-            if (cv == 0 && ir->ins[x].rep == _PyJIT_REP_BOOL &&
-                ir->ins[x].op == _PyJIT_OP_arith_Eq) {
-                _PyJitV_arith_Eq inner = _PyJitV_arith_Eq_of(ir, x);
-                if (is_const(ir, inner.b) &&
-                    _PyJitV_trace_Const_of(ir, inner.b).value == 0 &&
-                    ir->ins[inner.a].rep == _PyJIT_REP_BOOL) {
-                    *out_ref = inner.a;
-                    return 1;
-                }
-                if (is_const(ir, inner.a) &&
-                    _PyJitV_trace_Const_of(ir, inner.a).value == 0 &&
-                    ir->ins[inner.b].rep == _PyJIT_REP_BOOL) {
-                    *out_ref = inner.b;
-                    return 1;
-                }
-            }
-            return 0;
-        case _PyJIT_OP_arith_Eq:
-            if (ir->ins[x].rep == _PyJIT_REP_BOOL) {
-                if (cv == 1) {
-                    *out_ref = x;
-                    return 1;
-                }
-                if (cv == 0 && ir->ins[x].op == _PyJIT_OP_arith_Eq) {
-                    _PyJitV_arith_Eq inner = _PyJitV_arith_Eq_of(ir, x);
-                    if (is_const(ir, inner.b) &&
-                        _PyJitV_trace_Const_of(ir, inner.b).value == 0 &&
-                        ir->ins[inner.a].rep == _PyJIT_REP_BOOL) {
-                        *out_ref = inner.a;
-                        return 1;
-                    }
-                    if (is_const(ir, inner.a) &&
-                        _PyJitV_trace_Const_of(ir, inner.a).value == 0 &&
-                        ir->ins[inner.b].rep == _PyJIT_REP_BOOL) {
-                        *out_ref = inner.b;
-                        return 1;
-                    }
-                }
-            }
-            return 0;
-        case _PyJIT_OP_arith_Ne:
-            if (cv == 0 && ir->ins[x].rep == _PyJIT_REP_BOOL) {
-                *out_ref = x;
-                return 1;
-            }
-            return 0;
-        case _PyJIT_OP_arith_Add:
-        case _PyJIT_OP_arith_Or:
-        case _PyJIT_OP_arith_Xor:
-            if (cv == 0 && rep_matches_fold(rep, ir->ins[x].rep, exact_rep)) {
-                *out_ref = x;
-                return 1;
-            }
-            return 0;
-        case _PyJIT_OP_arith_Sub:
-        case _PyJIT_OP_arith_Shl:
-        case _PyJIT_OP_arith_Shr:
-            if (c1 && cv == 0 && rep_matches_fold(rep, ir->ins[x].rep, exact_rep)) {
-                *out_ref = x;
-                return 1;
-            }
-            return 0;
-        case _PyJIT_OP_arith_Mul:
-            if (cv == 1 && rep_matches_fold(rep, ir->ins[x].rep, exact_rep)) {
-                *out_ref = x;
-                return 1;
-            }
-            if (cv == 0 && _PyJitRep_IsInt(rrep)) {
-                *out_const_rep = rrep;
-                *out_const_val = 0;
-                return 2;
-            }
-            return 0;
-        case _PyJIT_OP_arith_And:
-            if (cv == 0 && _PyJitRep_IsInt(rrep)) {
-                *out_const_rep = rrep;
-                *out_const_val = 0;
-                return 2;
-            }
-            return 0;
     }
     return 0;
 }

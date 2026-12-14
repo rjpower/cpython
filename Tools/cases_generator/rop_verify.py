@@ -1363,15 +1363,18 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
             # The slot's old owner, if any, comes back to the writer
             st.live[vid] = Token(e.span, f"the old owner of the slot at {expr_text(e.args[1])}")
         kill(w, st, frozenset({Effect.writes}), e.span, what, written)
-    elif e.callee == rop_layouts.UNICODE_ENTRY:
+    elif e.callee in (rop_layouts.UNICODE_ENTRY, rop_layouts.GENERAL_ENTRY):
         use_effect(w, st, Effect.reads, e.span, what, ENTRY_READS)
         # A pointer into the keys: it dies at any heap kill
         st.refs[vid] = Ref(RefKind.interior, e.span, what)
         if None not in args:
             k, i = (st.canonical(a) for a in args)
             shown = [expr_text(a) for a in e.args]
-            for need in (FactT(rop_facts.UNICODE_KEYS, None, (k,)),
-                         FactT(rop_facts.ENTRY_IN, None, (k, i))):
+            needs = ((FactT(rop_facts.UNICODE_KEYS, None, (k,)),
+                      FactT(rop_facts.ENTRY_IN, None, (k, i)))
+                     if e.callee == rop_layouts.UNICODE_ENTRY
+                     else (FactT(rop_facts.ENTRY_IN, None, (k, i)),))
+            for need in needs:
                 if not st.has(need):
                     text = fact_text(need.fact, None, shown[:len(need.subjects)])
                     w.report(e.span, Rule.facts, f"{what} requires {text}, which no "

@@ -241,12 +241,10 @@ _PyTrace_StartSide(PyThreadState *tstate, _PyInterpreterFrame *const *frames,
 }
 
 /* Recording ends with status: the bit clears, the log takes its final form
- * and goes to _PyTrace_Recorded().  A generator frame stays in the observing
- * evaluator (_PyEval_SwitchesLoop()), and so would every frame below it, for
- * the rest of their activations (the generators kernel ran its whole loop
- * there, 1.95 times the instructions of tracing off): the frames below go to
- * the switch word, so that each goes on in the evaluator its code asks for
- * when its child returns. */
+ * and goes to _PyTrace_Recorded().  Redirect the thread's frame stack back
+ * out of the observing evaluator unconditionally so neither generator frames,
+ * ancestor frames, nor fiber/coroutine stacks (e.g. greenlet.switch()) can
+ * remain trapped in observing mode after recording aborts or closes. */
 static int
 end_recording(PyThreadState *tstate, _PyTraceRecorder *rec, int status)
 {
@@ -255,13 +253,14 @@ end_recording(PyThreadState *tstate, _PyTraceRecorder *rec, int status)
     impl->trace_activation = NULL;
     rec->logging = 0;
     rec->log.status = status;
-    _PyInterpreterFrame *current = tstate->current_frame;
-    if (current != NULL && current->owner == FRAME_OWNED_BY_GENERATOR) {
-        if (_PyEval_RedirectThread(tstate) < 0) {
-            /* Out of memory: the frames stay where they are, which is
-             * slow but correct */
-            PyErr_Clear();
-        }
+    PyObject *saved_exc = _PyErr_GetRaisedException(tstate);
+    if (_PyEval_RedirectThread(tstate) < 0) {
+        /* Out of memory: the frames stay where they are, which is
+         * slow but correct */
+        PyErr_Clear();
+    }
+    if (saved_exc != NULL) {
+        _PyErr_SetRaisedException(tstate, saved_exc);
     }
     _PyTrace_Recorded(tstate, &rec->log);
     return 1;

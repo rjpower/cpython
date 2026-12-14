@@ -82,25 +82,31 @@ static PF_GET_THREAD_DESCRIPTION pGetThreadDescription = NULL;
 #endif
 
 
-static PyObject *
-tb_create_raw(PyTracebackObject *next, PyFrameObject *frame, int lasti,
-              int lineno)
+static inline PyObject *
+tb_create_unchecked(PyTracebackObject *next, PyFrameObject *frame, int lasti,
+                    int lineno)
 {
-    PyTracebackObject *tb;
-    if ((next != NULL && !PyTraceBack_Check(next)) ||
-                    frame == NULL || !PyFrame_Check(frame)) {
-        PyErr_BadInternalCall();
-        return NULL;
-    }
-    tb = PyObject_GC_New(PyTracebackObject, &PyTraceBack_Type);
+    PyTracebackObject *tb = PyObject_GC_New(PyTracebackObject, &PyTraceBack_Type);
     if (tb != NULL) {
-        tb->tb_next = (PyTracebackObject*)Py_XNewRef(next);
-        tb->tb_frame = (PyFrameObject*)Py_XNewRef(frame);
+        tb->tb_next = (PyTracebackObject *)Py_XNewRef(next);
+        tb->tb_frame = (PyFrameObject *)Py_NewRef(frame);
         tb->tb_lasti = lasti;
         tb->tb_lineno = lineno;
         PyObject_GC_Track(tb);
     }
     return (PyObject *)tb;
+}
+
+static PyObject *
+tb_create_raw(PyTracebackObject *next, PyFrameObject *frame, int lasti,
+              int lineno)
+{
+    if ((next != NULL && !PyTraceBack_Check(next)) ||
+                    frame == NULL || !PyFrame_Check(frame)) {
+        PyErr_BadInternalCall();
+        return NULL;
+    }
+    return tb_create_unchecked(next, frame, lasti, lineno);
 }
 
 /*[clinic input]
@@ -320,25 +326,36 @@ _PyTraceBack_FromFrame(PyObject *tb_next, PyFrameObject *frame)
     assert(frame != NULL);
     int addr = PyUnstable_InterpreterFrame_GetLasti(frame->f_frame);
     int source_line = frame->f_source_event_error >= 0 ? frame->f_lineno : -1;
-    return tb_create_raw((PyTracebackObject *)tb_next, frame, addr, source_line);
+    return tb_create_unchecked((PyTracebackObject *)tb_next, frame, addr, source_line);
 }
 
 
 int
 PyTraceBack_Here(PyFrameObject *frame)
 {
-    PyObject *exc = PyErr_GetRaisedException();
-    assert(PyExceptionInstance_Check(exc));
-    PyObject *tb = PyException_GetTraceback(exc);
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyObject *exc = tstate->current_exception;
+    assert(exc != NULL && PyExceptionInstance_Check(exc));
+    PyBaseExceptionObject *bexc = (PyBaseExceptionObject *)exc;
+    tstate->current_exception = NULL;
+#ifdef Py_GIL_DISABLED
+    PyObject *tb;
+    Py_BEGIN_CRITICAL_SECTION(exc);
+    tb = Py_XNewRef(bexc->traceback);
+    Py_END_CRITICAL_SECTION();
     PyObject *newtb = _PyTraceBack_FromFrame(tb, frame);
     Py_XDECREF(tb);
+#else
+    PyObject *newtb = _PyTraceBack_FromFrame(bexc->traceback, frame);
+#endif
     if (newtb == NULL) {
         _PyErr_ChainExceptions1(exc);
         return -1;
     }
-    PyException_SetTraceback(exc, newtb);
-    Py_XDECREF(newtb);
-    PyErr_SetRaisedException(exc);
+    Py_BEGIN_CRITICAL_SECTION(exc);
+    Py_XSETREF(bexc->traceback, newtb);
+    Py_END_CRITICAL_SECTION();
+    tstate->current_exception = exc;
     return 0;
 }
 

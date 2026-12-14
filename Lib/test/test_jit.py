@@ -2924,6 +2924,73 @@ class TestJitPolicy(unittest.TestCase):
         """, "jit=on")
         self.assertEqual(out.strip(), str(sum(range(6000))))
 
+    @unittest.skipIf(_testinternalcapi is None, "needs _testinternalcapi")
+    def test_inlined_len_deque_and_hot_except_no_materialize_miss(self):
+        out = run("""
+            import collections, sys, _testinternalcapi as t
+
+            class QueueLike:
+                def __init__(self, seq):
+                    self._q = seq
+                    self._max = 4
+                def qsize(self):
+                    return len(self._q)
+                def full(self):
+                    if self._max <= 0:
+                        return False
+                    return self.qsize() >= self._max
+                def check(self):
+                    return self.full()
+
+            dq = collections.deque([1, 2])
+            dq.append(3)
+            q_dq = QueueLike(dq)
+            for _ in range(2500):
+                assert q_dq.check() is False
+            misses_after_dq = t.jit_stats()["exits"]["miss"]
+
+            # Also verify bytes, bytearray, and custom __len__ frame visibility
+            q_b = QueueLike(b"abcd")
+            q_ba = QueueLike(bytearray(b"ab"))
+            assert q_b.check() is True
+            assert q_ba.check() is False
+
+            seen_caller = []
+            class CustomSeq:
+                def __len__(self):
+                    seen_caller.append(sys._getframe(1).f_code.co_name)
+                    return 5
+            q_custom = QueueLike(CustomSeq())
+            assert q_custom.check() is True
+            assert seen_caller == ["qsize"]
+
+            # Hot try/except callee (Jinja2 Environment.getattr pattern):
+            # must not trigger materialize_one_frame misses and must preserve
+            # exception traceback frame semantics.
+            def get_or_item(obj, attr):
+                try:
+                    return getattr(obj, attr)
+                except AttributeError as e:
+                    assert e.__traceback__.tb_frame.f_code.co_name == "get_or_item"
+                return obj[attr]
+
+            def render_loop(items):
+                acc = 0
+                for d in items:
+                    acc += get_or_item(d, "v")
+                return acc
+
+            items = [{"v": i} for i in range(20)]
+            for _ in range(150):
+                assert render_loop(items) == 190
+            misses_before_hot = t.jit_stats()["exits"]["miss"]
+            for _ in range(100):
+                assert render_loop(items) == 190
+            misses_after_hot = t.jit_stats()["exits"]["miss"]
+            print(misses_after_dq, misses_after_hot - misses_before_hot)
+        """, "jit=on")
+        self.assertEqual(out.split(), ["0", "0"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1107,12 +1107,63 @@ word_uses_mj_buffer_fastpath(const _PyIRWord *words, _PyIRWord word, int handler
             return 0;
         }
         return ltp == &PyByteArray_Type || ltp == &PyBytes_Type ||
-               (ltp->tp_name != NULL &&
-                strcmp(ltp->tp_name, "array.array") == 0 &&
-                _PyType_IsNativeBufferStoreEligible(ltp));
+               _PyType_IsNativeBufferStoreEligible(ltp);
     }
     return ltp == &PyByteArray_Type || ltp == &PyMemoryView_Type ||
            _PyType_IsNativeBufferStoreEligible(ltp);
+}
+
+static int
+word_is_dict_setitem(const _PyIRWord *words, _PyIRWord word, int handler)
+{
+    if (handler == ROP_HANDLER_SetItem_Dict) {
+        return 1;
+    }
+    if (handler != ROP_HANDLER_SetItem_Generic) {
+        return 0;
+    }
+    uint32_t fb_idx = IR_D(word);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(words, fb_idx);
+    if (fh == NULL || fh->kind != FB_BINARY) {
+        return 0;
+    }
+    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+    if (fb->lhs_version == 0) {
+        return 0;
+    }
+    PyTypeObject *ltp = _PyType_LookupByVersion(fb->lhs_version);
+    return ltp == &PyDict_Type && ltp->tp_version_tag == fb->lhs_version;
+}
+
+static int
+header_is_dict_foriter(const _PyTraceEntry *entry,
+                       const _PyInterpreterFrame *frame,
+                       const _PyInstr *target)
+{
+    int h = (int)IR_HANDLER(*target);
+    if (!is_for_iter_handler(h)) {
+        return 0;
+    }
+    if (h == ROP_HANDLER_ForIter_DictItems) {
+        return 1;
+    }
+    int recv_slot = (int)IR_B(*target);
+    if (entry->exec == NULL || entry->exec->code == NULL ||
+        recv_slot + 1 >= _PyFrame_NumSlotsForCodeObject(entry->exec->code))
+    {
+        return 0;
+    }
+    PyValue recv = frame->slots[recv_slot];
+    if (!PyValue_IsPointerSpace(recv)) {
+        return 0;
+    }
+    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(recv));
+    return tp == &PyDictIterKey_Type ||
+           tp == &PyDictIterValue_Type ||
+           tp == &PyDictIterItem_Type;
 }
 
 /* Principled pre-admission cost model over [header, loop_end) (default
@@ -1122,6 +1173,9 @@ word_uses_mj_buffer_fastpath(const _PyIRWord *words, _PyIRWord word, int handler
  *     before ever recording or compiling a doomed trace.
  *  2. Static & feedback loop complexity scan over full [header, loop_end):
  *     - Generator ops (Yield / YieldFrom / Send / ForIter.Gen) -> blacklist.
+ *     - Loops whose JIT-M body uses specialized inline fast paths that JIT-T
+ *       would downgrade to C helper calls (native buffer ops; dict-iter +
+ *       Build.List / dict-put comprehension loops) -> blacklist.
  *     - Loop IR word count, branch count, and multi-backedge dispatch count ->
  *       rejects huge branchy lexer/dispatcher loops before recording.
  *     - Polymorphic path fan-out product (prod arity_i over FB_POLY sites) &
@@ -1157,6 +1211,9 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
     uint32_t n_branches = 0;
     uint32_t mega_sites = 0;
     uint32_t path_fanout = 1u;
+    int is_dict_foriter = header_is_dict_foriter(entry, frame, target);
+    int has_build_list = 0;
+    int has_dict_put = 0;
     for (uint32_t w = header; w < loop_end; ) {
         _PyIRWord word = words[w];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
@@ -1179,6 +1236,14 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
                 _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
                 return 0;
             }
+            if (handler == ROP_HANDLER_Build_List) {
+                has_build_list = 1;
+            }
+            else if (family == ROP_FAMILY_AddEntry ||
+                     word_is_dict_setitem(words, word, handler))
+            {
+                has_dict_put = 1;
+            }
             if (family == ROP_FAMILY_BranchTruth ||
                 family == ROP_FAMILY_BranchNone ||
                 family == ROP_FAMILY_TestBranch)
@@ -1190,7 +1255,10 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
         }
         w += wlen;
     }
-    if (mega_sites > pol->max_mega_sites ||
+    if ((is_dict_foriter &&
+         ((has_build_list && has_dict_put) ||
+          (n_words <= 16u && (has_build_list || has_dict_put)))) ||
+        mega_sites > pol->max_mega_sites ||
         path_fanout > pol->max_path_fanout ||
         n_words > pol->max_loop_words ||
         n_branches > pol->max_loop_branches ||

@@ -1486,6 +1486,54 @@ class TraceObservabilityTests(unittest.TestCase):
             # Every compiled call executes (k - 1) backedge iters per 1 loop-end exit
             self.assertGreaterEqual(iters / max(exits, 1), k - 2, (name, trees[name]))
 
+    def test_dict_comp_over_dict_iter_rejected_under_default_mode(self):
+        # Dict-comprehension / dict-building loops over a dict iterator
+        # (e.g. {v: [] for v in G}) stay in Method JIT under default heat-gated
+        # TRACE=on so JIT-T does not downgrade JIT-M's inline dict-iter +
+        # empty-list + dict-setitem fast paths, while pure arithmetic loops
+        # over a dict still compile cleanly.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def build_empty_lists(G):
+                return {v: [] for v in G}
+
+            def setitem_empty_lists(G):
+                d = {}
+                for v in G:
+                    d[v] = []
+                return d
+
+            def sum_dict_items(G):
+                s = 0
+                for k, v in G.items():
+                    s += v
+                return s
+
+            G = {i: i for i in range(120)}
+            for _ in range(40):
+                d1 = build_empty_lists(G)
+                d2 = setitem_empty_lists(G)
+                s = sum_dict_items(G)
+                assert len(d1) == 120 and d1[0] == []
+                assert len(d2) == 120 and d2[0] == []
+                assert s == 120 * 119 // 2
+
+            COMPILED, BLACKLISTED = 2, 3
+            st_comp = [e[1] for e in t.trace_entries(build_empty_lists.__code__)]
+            st_set = [e[1] for e in t.trace_entries(setitem_empty_lists.__code__)]
+            st_sum = [e[1] for e in t.trace_entries(sum_dict_items.__code__)]
+            print((COMPILED in st_comp, BLACKLISTED in st_comp,
+                   COMPILED in st_set, BLACKLISTED in st_set,
+                   COMPILED in st_sum))
+        """, jit="always", trace="on")
+        comp_c, comp_bl, set_c, set_bl, sum_c = got
+        self.assertFalse(comp_c)
+        self.assertTrue(comp_bl)
+        self.assertFalse(set_c)
+        self.assertTrue(set_bl)
+        self.assertTrue(sum_c)
+
 
 if __name__ == "__main__":
     unittest.main()

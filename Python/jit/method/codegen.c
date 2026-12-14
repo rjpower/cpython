@@ -1730,6 +1730,55 @@ mj_compute_reachability_full(const MJMethod *m, uint8_t *reachable,
 
 /* Phase 1: simplify CFG, compute reachability & tpl liveness, propagate cold
  * blocks, and lay out greedy hot chains followed by cold blocks. */
+/* A Jump.Warm backedge whose external entry is wrapped in a synthetic cold
+ * dom-fact guard adapter (py_word < 0, is_cold, nguards > 0, MJ_TERM_JUMP)
+ * bails to _PyEval_JitInterpret(w) on guard fail.  When _PyJit_WarmBackedge()
+ * enters via entries[w] (because the loop body has an unlowered gap), bailing
+ * back to word w re-invokes _PyJit_WarmBackedge() -> entries[w], livelocking.
+ * Redirect the adapter's guard-fail exits from word w to the backedge's target
+ * header word (ir_tail_Jump_Warm already polled eval_breaker before
+ * dispatching to _PyJit_WarmBackedge). */
+static int
+mj_fixup_jump_warm_ext_adapters(MJMethod *m)
+{
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
+            m->winfo[w].handler != ROP_HANDLER_Jump_Warm) {
+            continue;
+        }
+        int32_t eb = m->winfo[w].entry_block;
+        if (eb < 0 || (uint32_t)eb >= m->nblocks) {
+            continue;
+        }
+        MJBlock *ext = &m->blocks[eb];
+        if (!ext->is_cold || ext->nguards == 0) {
+            continue;
+        }
+        int tgt = _PyIR_StaticTarget(m->words, w);
+        if (tgt < 0 || (uint32_t)tgt >= m->nwords) {
+            continue;
+        }
+        uint32_t target_w = (uint32_t)tgt;
+        int32_t target_interp = -1;
+        for (uint16_t g = 0; g < ext->nguards; g++) {
+            int32_t gt = ext->guard_targets[g];
+            if (gt >= 0 && (uint32_t)gt < m->nblocks &&
+                m->blocks[gt].term == MJ_TERM_EXIT_INTERPRET &&
+                m->blocks[gt].u.exit.word == w) {
+                if (target_interp < 0) {
+                    target_interp = _PyMethodJit_GetInterpretBlock(m, target_w);
+                    if (target_interp < 0) {
+                        return -1;
+                    }
+                    ext = &m->blocks[eb];
+                }
+                ext->guard_targets[g] = target_interp;
+            }
+        }
+    }
+    return 0;
+}
+
 static int
 mj_emit_simplify_and_order(MJEmitCtx *ec)
 {
@@ -1742,6 +1791,9 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     else {
         folded = _PyMethodJit_OptimizeCFG(m);
         if (folded < 0) {
+            return -1;
+        }
+        if (mj_fixup_jump_warm_ext_adapters(m) < 0) {
             return -1;
         }
         if (mj_lower_fast_calls_and_tuple2(m) < 0) {
@@ -4189,9 +4241,28 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
         }
         if (blk->term == MJ_TERM_JUMP_WARM && blk->succ[0] >= 0) {
             _PyTraceSlot *slot = m->unit->sites[blk->u.jump_warm.site_idx].slot;
-            slot->header = blk->u.jump_warm.target;
+            uint32_t hdr_w = blk->u.jump_warm.target;
+            slot->header = hdr_w;
+            /* Known-length ForIter loops (list/tuple/str/bytes/range/dictitems/
+             * indexed/gen) already expose exact container length / remaining
+             * items directly to prefilter_short_foriter() at _PyTrace_Hot time,
+             * so skip emitting hot loop-header _PyTraceSlot entry increments on
+             * those headers (eliminating 14B/header bloat + cold slot-page
+             * dTLB traffic across 0/1-trip loops).  Keep preheader entry
+             * counters for while loops and opaque iterators (ForIter.Slot /
+             * ForIter.Generic) so check_loop_mean_trip() still rejects short
+             * trips before recording. */
+            int hdr_h = (hdr_w < m->nwords) ? (int)IR_HANDLER(m->words[hdr_w]) : 0;
+            int is_peekable_for_iter =
+                (hdr_h == ROP_HANDLER_ForIter_List ||
+                 hdr_h == ROP_HANDLER_ForIter_Tuple ||
+                 hdr_h == ROP_HANDLER_ForIter_Range ||
+                 hdr_h == ROP_HANDLER_ForIter_DictItems ||
+                 hdr_h == ROP_HANDLER_ForIter_Indexed ||
+                 hdr_h == ROP_HANDLER_ForIter_Gen);
             MJBlock *hdr = &m->blocks[blk->succ[0]];
-            if (trace_enabled && hdr->loop_entry_slot == NULL &&
+            if (trace_enabled && !is_peekable_for_iter &&
+                hdr->loop_entry_slot == NULL &&
                 (int32_t)blk->succ[0] != ec->w0_entry_block) {
                 hdr->loop_entry_slot = slot;
                 hdr->loop_body_label = _PyJitAsm_Label(&c->a);
@@ -4535,7 +4606,13 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
             m->winfo[w].entry_block >= 0 &&
             !m->blocks[m->winfo[w].entry_block].no_ext_entry &&
             _PyIR_HandlerFamily[m->winfo[w].handler] != IR_FAMILY_Return) {
-            rejoin_bits[w >> 6] |= (uint64_t)1 << (w & 63);
+            int32_t eb = m->winfo[w].entry_block;
+            int jw_guarded_ext =
+                (m->winfo[w].handler == ROP_HANDLER_Jump_Warm &&
+                 m->blocks[eb].is_cold && m->blocks[eb].nguards > 0);
+            if (!jw_guarded_ext) {
+                rejoin_bits[w >> 6] |= (uint64_t)1 << (w & 63);
+            }
         }
     }
     meta->nwords = m->nwords;

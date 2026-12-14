@@ -137,9 +137,18 @@ _PyFrame_SetLocalsSlow(_PyInterpreterFrame *frame, PyObject *locals)
 PyFrameObject *
 _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
 {
-    _PyFrame_PromoteBorrowedAbove(_PyThreadState_GET(), frame, false);
-    PyObject *exc = PyErr_GetRaisedException();
-    if (_PyFrame_MaterializeKwargs(frame) < 0) {
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL && tstate->current_frame == frame &&
+        frame->owner != FRAME_OWNED_BY_FRAME_OBJECT)
+    {
+        _PyFrame_PromoteBorrowedFunc(frame);
+    }
+    else {
+        _PyFrame_PromoteBorrowedAbove(tstate, frame, false);
+    }
+    PyObject *exc = tstate->current_exception;
+    tstate->current_exception = NULL;
+    if (_PyFrame_HasPendingKwargs(frame) && _PyFrame_MaterializeKwargs(frame) < 0) {
         Py_XDECREF(exc);
         return NULL;
     }
@@ -149,7 +158,7 @@ _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
         Py_XDECREF(exc);
         return NULL;
     }
-    PyErr_SetRaisedException(exc);
+    tstate->current_exception = exc;
 
     // GH-97002: There was a time when a frame object could be created when we
     // are allocating the new frame object f above, so frame->frame_obj would

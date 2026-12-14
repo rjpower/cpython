@@ -1063,6 +1063,75 @@ class YieldFromTests(unittest.TestCase):
         self.assertEqual(inspect.getgeneratorstate(gen_b), inspect.GEN_CLOSED)
         self.assertIsNone(gen_b.gi_yieldfrom)
 
+    def test_lazy_name_and_qualname(self):
+        def sample_gen():
+            yield 1
+
+        g = sample_gen()
+        self.assertEqual(g.__name__, "sample_gen")
+        self.assertEqual(g.__qualname__, sample_gen.__qualname__)
+        self.assertIn("sample_gen", repr(g))
+
+        g.__name__ = "custom_name"
+        g.__qualname__ = "custom.qualname"
+        self.assertEqual(g.__name__, "custom_name")
+        self.assertEqual(g.__qualname__, "custom.qualname")
+        self.assertIn("custom.qualname", repr(g))
+        self.assertEqual(list(g), [1])
+
+    def test_direct_c_entry_and_drain_warm(self):
+        def gen_objs(n):
+            for i in range(n):
+                yield [i]
+
+        def gen_ints(n):
+            i = 0
+            while i < n:
+                yield i
+                i += 1
+            return "done"
+
+        # Exercise both interpreter and JIT-compiled C->JIT entry & drain paths
+        for _ in range(120):
+            self.assertEqual(list(gen_objs(5)), [[0], [1], [2], [3], [4]])
+            self.assertEqual(list(gen_ints(5)), [0, 1, 2, 3, 4])
+            # ForIter.Gen with dying mortal items overwriting loop variable
+            acc = 0
+            for item in gen_objs(5):
+                acc += item[0]
+            self.assertEqual(acc, 10)
+
+        # Direct next() / StopIteration value after warmup
+        g = gen_ints(3)
+        self.assertEqual(next(g), 0)
+        self.assertEqual(next(g), 1)
+        self.assertEqual(next(g), 2)
+        with self.assertRaises(StopIteration) as cm:
+            next(g)
+        self.assertEqual(cm.exception.value, "done")
+        # Exhausted generator drain is empty
+        self.assertEqual(list(g), [])
+
+    def test_drain_target_mutation_and_reentry(self):
+        target = []
+
+        def mutating():
+            target.append("pre")
+            yield "y1"
+            target.append("mid")
+            yield "y2"
+
+        target.extend(mutating())
+        self.assertEqual(target, ["pre", "y1", "mid", "y2"])
+
+        def reenter():
+            yield 1
+            list(g)
+
+        g = reenter()
+        with self.assertRaisesRegex(ValueError, "already executing"):
+            list(g)
+
 
 tutorial_tests = """
 Let's try a simple generator:

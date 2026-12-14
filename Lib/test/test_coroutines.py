@@ -2783,6 +2783,70 @@ class OwnershipOfAwaitRowsTests(unittest.TestCase):
             self.assertIsNone(next(gen))
             self.assertEqual(gen.send(None), "ok")
 
+    def test_inline_sync_coro_return_and_aliasing(self):
+        import weakref
+
+        class Box:
+            pass
+
+        async def ret_val(x):
+            # Aliased locals holding the same mortal object (refcnt == 2)
+            a = x
+            b = a
+            return b
+
+        async def ret_fresh(i):
+            return [i, i + 1]
+
+        async def driver(n):
+            acc = 0
+            prev = None
+            for i in range(n):
+                obj = Box()
+                r = await ret_val(obj)
+                assert r is obj
+                # Overwrites local `prev` (dying refcnt==1 list) on each iter
+                prev = await ret_fresh(i)
+                acc += prev[0]
+            return acc
+
+        for _ in range(4):
+            yielded, res = run_async(driver(150))
+            self.assertEqual(yielded, [])
+            self.assertEqual(res, sum(range(150)))
+
+        # Weakref callback firing when completed coroutine closes
+        seen = []
+
+        async def simple():
+            return 7
+
+        async def await_with_weakref():
+            c = simple()
+            wr = weakref.ref(c, lambda r: seen.append("dead"))
+            val = await c
+            del c
+            return val, wr
+
+        for _ in range(80):
+            seen.clear()
+            yielded, (val, wr) = run_async(await_with_weakref())
+            self.assertEqual(yielded, [])
+            self.assertEqual(val, 7)
+            self.assertIsNone(wr())
+            self.assertEqual(seen, ["dead"])
+
+    def test_lazy_coro_name_and_unawaited_warning(self):
+        async def unawaited_sample():
+            return 1
+
+        c = unawaited_sample()
+        self.assertEqual(c.__name__, "unawaited_sample")
+        self.assertIn("unawaited_sample", repr(c))
+        with self.assertWarnsRegex(RuntimeWarning, "unawaited_sample"):
+            del c
+            support.gc_collect()
+
 
 if __name__=="__main__":
     unittest.main()

@@ -14,8 +14,10 @@
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK, _PyEvalActivation
 #include "pycore_ceval_jit.h"       // _PyEval_Jit*, _PyEval_EnterObserving
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
+#include "pycore_genobject.h"       // _PyGen_CloseCompleted, _PyGen_DRAIN_PINNED_OFFSET
 #include "pycore_interpframe.h"
 #include "pycore_jit_trace.h"       // _PyTrace_Hot, _PyTRACE_RESUME, _PyTRACE_ENTRY_OFFSET
+#include "pycore_rop_metadata.h"    // ROP_HANDLER_YieldFrom_Delegated, ROP_HANDLER_Send_Gen, ROP_HANDLER_ForIter_Gen
 #include "pycore_tstate.h"
 #include "jit_method_target.h"
 #include "jit_osr.h"
@@ -65,6 +67,10 @@ static const _PyTraceCSig GEN_RETURN_SIG = {
     4, 1, {_PyTRACE_CS_PTR},
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}
 };
+static const _PyTraceCSig GEN_CLOSE_COMPLETED_SIG = {
+    2, 0, {{0}},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
+};
 static const _PyTraceCSig TRACE_HOT_SIG = {
     5, 1, {_PyTRACE_CS_INT(4, 1)},
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
@@ -89,19 +95,21 @@ _PyMethodTarget_MinHelperOutBytes(void)
     uint32_t mat_out = _PyJitCodegen_SigOutBytes(&MATERIALIZE_SIG);
     uint32_t sus_out = _PyJitCodegen_SigOutBytes(&GEN_SUSPEND_SIG);
     uint32_t ret_out = _PyJitCodegen_SigOutBytes(&GEN_RETURN_SIG);
+    uint32_t gclose_out = _PyJitCodegen_SigOutBytes(&GEN_CLOSE_COMPLETED_SIG);
     uint32_t hot_out = _PyJitCodegen_SigOutBytes(&TRACE_HOT_SIG);
     uint32_t box_t2_out = _PyJitCodegen_SigOutBytes(&BOX_TUPLE2_SIG);
     uint32_t fast_drain_out = _PyJitCodegen_SigOutBytes(&FAST_DRAIN_SIG);
     if (drain_out == UINT32_MAX || take_out == UINT32_MAX ||
         spend_out == UINT32_MAX || alloc_out == UINT32_MAX ||
         mat_out == UINT32_MAX || sus_out == UINT32_MAX ||
-        ret_out == UINT32_MAX || hot_out == UINT32_MAX ||
+        ret_out == UINT32_MAX || gclose_out == UINT32_MAX ||
+        hot_out == UINT32_MAX ||
         box_t2_out == UINT32_MAX || fast_drain_out == UINT32_MAX) {
         return UINT32_MAX;
     }
     uint32_t m1 = Py_MAX(drain_out, Py_MAX(take_out, spend_out));
     uint32_t m2 = Py_MAX(alloc_out, Py_MAX(mat_out, Py_MAX(sus_out, Py_MAX(ret_out, hot_out))));
-    uint32_t m3 = Py_MAX(box_t2_out, fast_drain_out);
+    uint32_t m3 = Py_MAX(gclose_out, Py_MAX(box_t2_out, fast_drain_out));
     return Py_MAX(m1, Py_MAX(m2, m3));
 }
 
@@ -2626,6 +2634,247 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             break;
         }
         case MJ_TERM_GEN_SUSPEND: {
+#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS)
+            if (!b->is_cold && !m->has_fast_entry) {
+                static_assert(sizeof(((_PyInterpreterFrame *)0)->owner) == 1,
+                              "inline gen_suspend assumes 1-byte owner");
+                static_assert(sizeof(((_PyInterpreterFrame *)0)->return_slot) == 2,
+                              "inline gen_suspend assumes 2-byte return_slot");
+                static_assert(sizeof(((PyGenObject *)0)->gi_frame_state) == 1,
+                              "inline gen_suspend assumes 1-byte gi_frame_state");
+                static_assert(sizeof(((PyGenObject *)0)->gi_running_async) == 1,
+                              "inline gen_suspend assumes 1-byte drain pinned flag");
+                static_assert(sizeof(((_PyThreadStateImpl *)0)->generator_return_kind) == 4,
+                              "inline gen_suspend assumes 4-byte generator_return_kind");
+                static_assert(sizeof(((PyObject *)0)->ob_refcnt) == 4,
+                              "inline gen_suspend assumes 4-byte ob_refcnt");
+                static_assert(_PyCode_OBSERVED_MARK == ((uintptr_t)1 << 63),
+                              "inline gen_suspend assumes OBSERVED_MARK is bit 63");
+
+                int32_t gen_off = (int32_t)offsetof(PyGenObject, gi_iframe);
+                int32_t frame_state_disp =
+                    (int32_t)offsetof(PyGenObject, gi_frame_state) - gen_off;
+                int32_t exc_prev_disp =
+                    (int32_t)offsetof(PyGenObject, gi_exc_state.previous_item) - gen_off;
+                int32_t drain_pinned_disp =
+                    (int32_t)_PyGen_DRAIN_PINNED_OFFSET - gen_off;
+                int64_t next_pc = (int64_t)(uintptr_t)&m->words[b->u.gen_suspend.word + 1];
+                uint32_t packed = (uint32_t)b->u.gen_suspend.resume_slot |
+                                  ((uint32_t)b->u.gen_suspend.state << 16);
+
+                _PyTraceTarget_Move(c, gpr_loc(RAX), c->loc[b->u.gen_suspend.value],
+                                    _PyTRACE_GPR);
+
+                int cold_lbl = _PyJitAsm_Label(&c->a);
+                int not_thread_lbl = _PyJitAsm_Label(&c->a);
+                int py_consumer_lbl = _PyJitAsm_Label(&c->a);
+                int interp_lbl = _PyJitAsm_Label(&c->a);
+#ifndef WITH_DTRACE
+                int gen_nonpinned_lbl = _PyJitAsm_Label(&c->a);
+#endif
+
+                /* Guard: tstate->last_profiled_frame != frame */
+                x64_cmp_r_mem(&c->a, MJ_PIN_FRAME, MJ_PIN_TSTATE,
+                              (int32_t)offsetof(PyThreadState, last_profiled_frame));
+                x64_jcc(&c->a, CC_E, cold_lbl);
+
+                /* R10 = consumer = frame->previous */
+                x64_load(&c->a, R10, MJ_PIN_FRAME, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, previous), 8, 0);
+                x64_cmp_mem8_imm(&c->a, R10,
+                                 (int32_t)offsetof(_PyInterpreterFrame, owner),
+                                 FRAME_OWNED_BY_THREAD);
+                x64_jcc(&c->a, CC_NE, not_thread_lbl);
+
+                /* Fast path 1: Python consumer (FRAME_OWNED_BY_THREAD or
+                 * non-delegating FRAME_OWNED_BY_GENERATOR). */
+                _PyJitAsm_Bind(&c->a, py_consumer_lbl);
+                x64_load(&c->a, RCX, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2, 0);
+                x64_load(&c->a, R11, R10, RCX, 8,
+                         (int32_t)offsetof(_PyInterpreterFrame, slots), 8, 0);
+                x64_test_rr(&c->a, R11, R11);
+                uint32_t no_disp = x64_jcc_short_fwd(&c->a, CC_E);
+                if (c->owned_mask_label < 0) {
+                    c->owned_mask_label = _PyJitAsm_Label(&c->a);
+                }
+                x64_test_r64_rip_label(&c->a, R11, c->owned_mask_label);
+                uint32_t uncounted_disp = x64_jcc_short_fwd(&c->a, CC_NE);
+                x64_load(&c->a, RDX, R11, NO_INDEX, 1,
+                         (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
+                x64_cmp_imm(&c->a, RDX, 1);
+                x64_jcc(&c->a, CC_LE, cold_lbl);
+                x64_dec_mem(&c->a, R11, (int32_t)offsetof(PyObject, ob_refcnt), 4);
+#ifdef Py_REF_DEBUG
+                x64_load(&c->a, RDX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                         (int32_t)offsetof(PyThreadState, interp), 8, 0);
+                x64_dec_mem64(&c->a, RDX,
+                              (int32_t)offsetof(PyInterpreterState, object_state.reftotal));
+#endif
+                x64_patch_short_fwd(&c->a, uncounted_disp);
+                x64_patch_short_fwd(&c->a, no_disp);
+
+                /* Commit Python consumer delivery & generator suspension. */
+                x64_store(&c->a, RAX, R10, RCX, 8,
+                          (int32_t)offsetof(_PyInterpreterFrame, slots), 8);
+                x64_mov_imm(&c->a, R11, next_pc);
+                x64_store(&c->a, R11, MJ_PIN_FRAME, NO_INDEX, 1,
+                          (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+                x64_store_imm32(&c->a, (int32_t)b->u.gen_suspend.resume_slot,
+                                MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
+                x64_load(&c->a, R11, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8, 0);
+                x64_store(&c->a, R11, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, exc_info), 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8);
+                x64_store(&c->a, R10, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, current_frame), 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, previous), 8);
+                x64_store_imm32(&c->a, (int32_t)(int8_t)b->u.gen_suspend.state,
+                                MJ_PIN_FRAME, NO_INDEX, 1, frame_state_disp, 1);
+
+                x64_mov_rr(&c->a, TAIL_ARG(1), R10);
+                x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+                if (inline_hot_dispatch) {
+                    emit_dispatch_body(c, m, 0, 0, 0, tramps);
+                }
+                else {
+                    tramps->used |= MJ_TRAMP_DISPATCH;
+                    x64_jmp(&c->a, tramps->tramp_dispatch);
+                }
+
+                /* Non-thread consumer: INTERPRETER (direct C return) or
+                 * GENERATOR (pinned-chain C drain or non-delegating). */
+                _PyJitAsm_Bind(&c->a, not_thread_lbl);
+                x64_cmp_mem8_imm(&c->a, R10,
+                                 (int32_t)offsetof(_PyInterpreterFrame, owner),
+                                 FRAME_OWNED_BY_INTERPRETER);
+                x64_jcc(&c->a, CC_E, interp_lbl);
+                x64_cmp_mem8_imm(&c->a, R10,
+                                 (int32_t)offsetof(_PyInterpreterFrame, owner),
+                                 FRAME_OWNED_BY_GENERATOR);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+
+#ifndef WITH_DTRACE
+                /* Fast path 2: Pinned-chain C drain (depth-1 yield from under
+                 * _PyGen_DrainToList). Keeps consumer linked & FRAME_EXECUTING,
+                 * suspends only this leaf frame, writes activation.gen_dying =
+                 * frame, and returns yielded PyValue directly in RAX! */
+                x64_cmp_mem8_imm(&c->a, R10, drain_pinned_disp, 0);
+                x64_jcc(&c->a, CC_E, gen_nonpinned_lbl);
+                x64_load(&c->a, R11, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, previous), 8, 0);
+                x64_cmp_mem8_imm(&c->a, R11,
+                                 (int32_t)offsetof(_PyInterpreterFrame, owner),
+                                 FRAME_OWNED_BY_INTERPRETER);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+                x64_load(&c->a, RDX, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+                x64_load(&c->a, RCX, RDX, NO_INDEX, 1, 0, 8, 0);
+                x64_and_imm32(&c->a, RCX, IR_HANDLER_MASK);
+                x64_cmp_imm(&c->a, RCX, ROP_HANDLER_YieldFrom_Delegated);
+                x64_jcc(&c->a, CC_NE, py_consumer_lbl);
+                x64_load(&c->a, RDX, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, f_executable), 8, 0);
+                x64_load(&c->a, RDX, RDX, NO_INDEX, 1,
+                         (int32_t)offsetof(PyCodeObject, _co_instrumentation_version), 8, 0);
+                x64_test_rr(&c->a, RDX, RDX);
+                x64_jcc(&c->a, CC_S, cold_lbl);
+#ifdef Py_DEBUG
+                x64_test_mem8_imm(&c->a, R10,
+                                  (int32_t)offsetof(_PyInterpreterFrame, flags),
+                                  _PyFRAME_F_LLTRACE);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+#endif
+                x64_mov_imm(&c->a, RDX, next_pc);
+                x64_store(&c->a, RDX, MJ_PIN_FRAME, NO_INDEX, 1,
+                          (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+                x64_store_imm32(&c->a, (int32_t)b->u.gen_suspend.resume_slot,
+                                MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
+                x64_load(&c->a, RDX, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8, 0);
+                x64_store(&c->a, RDX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, exc_info), 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8);
+                x64_store(&c->a, R10, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, current_frame), 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, previous), 8);
+                x64_store_imm32(&c->a, (int32_t)(int8_t)b->u.gen_suspend.state,
+                                MJ_PIN_FRAME, NO_INDEX, 1, frame_state_disp, 1);
+                /* R11 = &activation.entry.frame: publish pinned suspended leaf
+                 * in unused entry.frame.slots[0] (return_slot is 1). */
+                x64_store(&c->a, MJ_PIN_FRAME, R11, NO_INDEX, 1,
+                          (int32_t)offsetof(_PyInterpreterFrame, slots), 8);
+                x64_store_imm32(&c->a, GENERATOR_YIELD, MJ_PIN_TSTATE, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyThreadStateImpl, generator_return_kind), 4);
+                emit_mj_epilogue(c, m);
+                x64_ret(&c->a);
+                emit_mj_epilogue_cfi_restore(c);
+
+                _PyJitAsm_Bind(&c->a, gen_nonpinned_lbl);
+#endif
+                /* Non-pinned generator consumer: if delegating (YieldFrom.Delegated),
+                 * fall back to _PyMethodJit_SuspendGenerator for _PyRop_SuspendChain;
+                 * otherwise (e.g. `for x in sub():` inside a generator), use fast path 1. */
+                x64_load(&c->a, RDX, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+                x64_load(&c->a, RCX, RDX, NO_INDEX, 1, 0, 8, 0);
+                x64_and_imm32(&c->a, RCX, IR_HANDLER_MASK);
+                x64_cmp_imm(&c->a, RCX, ROP_HANDLER_YieldFrom_Delegated);
+                x64_jcc(&c->a, CC_E, cold_lbl);
+                x64_jmp(&c->a, py_consumer_lbl);
+
+                /* Fast path 3: Direct C consumer (FRAME_OWNED_BY_INTERPRETER).
+                 * Suspend frame, pop entry->frame, and return RAX directly! */
+                _PyJitAsm_Bind(&c->a, interp_lbl);
+                x64_mov_imm(&c->a, RDX, next_pc);
+                x64_store(&c->a, RDX, MJ_PIN_FRAME, NO_INDEX, 1,
+                          (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+                x64_store_imm32(&c->a, (int32_t)b->u.gen_suspend.resume_slot,
+                                MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, return_slot), 2);
+                x64_load(&c->a, RDX, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8, 0);
+                x64_store(&c->a, RDX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, exc_info), 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8);
+                x64_load(&c->a, RDX, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, previous), 8, 0);
+                x64_store(&c->a, RDX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, current_frame), 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, previous), 8);
+                x64_store_imm32(&c->a, (int32_t)(int8_t)b->u.gen_suspend.state,
+                                MJ_PIN_FRAME, NO_INDEX, 1, frame_state_disp, 1);
+                x64_store_imm32(&c->a, GENERATOR_YIELD, MJ_PIN_TSTATE, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyThreadStateImpl, generator_return_kind), 4);
+                emit_mj_epilogue(c, m);
+                x64_ret(&c->a);
+                emit_mj_epilogue_cfi_restore(c);
+
+                /* Cold fallback: call _PyMethodJit_SuspendGenerator(tstate, frame,
+                 * next_pc, RAX, packed). */
+                _PyJitAsm_Bind(&c->a, cold_lbl);
+                _PyTraceCallArg cold_args[5] = {
+                    value_arg(gpr_loc(MJ_PIN_TSTATE)),
+                    value_arg(gpr_loc(MJ_PIN_FRAME)),
+                    {_PyTRACE_SRC_IMM, {0}, next_pc},
+                    value_arg(gpr_loc(RAX)),
+                    {_PyTRACE_SRC_IMM, {0}, (int64_t)packed},
+                };
+                _PyTraceCallLayout cold_layout;
+                (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SuspendGenerator,
+                                         &GEN_SUSPEND_SIG, cold_args, NULL, &cold_layout);
+                x64_mov_rr(&c->a, TAIL_ARG(1), RAX);
+                x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+                tramps->used |= MJ_TRAMP_DISPATCH;
+                x64_jmp(&c->a, tramps->tramp_dispatch);
+                break;
+            }
+#endif
             uint32_t packed = (uint32_t)b->u.gen_suspend.resume_slot |
                               ((uint32_t)b->u.gen_suspend.state << 16);
             _PyTraceCallArg args[5] = {
@@ -2652,6 +2901,352 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             break;
         }
         case MJ_TERM_GEN_RETURN: {
+#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS)
+            if (!b->is_cold && !m->has_fast_entry &&
+                b->u.gen_return.is_empty && m->exec->nfixed <= 16) {
+                static_assert(sizeof(_PyInstr) == 8,
+                              "inline gen_return assumes 8-byte _PyInstr");
+                static_assert(sizeof(((PyGenObject *)0)->gi_frame_state) == 1,
+                              "inline gen_return assumes 1-byte gi_frame_state");
+                static_assert(sizeof(((_PyInterpreterFrame *)0)->flags) == 1,
+                              "inline gen_return assumes 1-byte flags");
+                static_assert(sizeof(((PyObject *)0)->ob_refcnt) == 4,
+                              "inline gen_return assumes 4-byte ob_refcnt");
+                static_assert(sizeof(((_PyThreadStateImpl *)0)->generator_return_kind) == 4,
+                              "inline gen_return assumes 4-byte generator_return_kind");
+                static_assert(_PyCode_OBSERVED_MARK == ((uintptr_t)1 << 63),
+                              "inline gen_return assumes OBSERVED_MARK is bit 63");
+
+                int32_t gen_off = (int32_t)offsetof(PyGenObject, gi_iframe);
+                int32_t frame_state_disp =
+                    (int32_t)offsetof(PyGenObject, gi_frame_state) - gen_off;
+                int32_t exc_prev_disp =
+                    (int32_t)offsetof(PyGenObject, gi_exc_state.previous_item) - gen_off;
+                int32_t exc_val_disp =
+                    (int32_t)offsetof(PyGenObject, gi_exc_state.exc_value) - gen_off;
+
+                _PyTraceTarget_Move(c, gpr_loc(RAX), c->loc[b->u.gen_return.value],
+                                    _PyTRACE_GPR);
+
+                int cold_lbl = _PyJitAsm_Label(&c->a);
+                int clear_lbl = _PyJitAsm_Label(&c->a);
+                int check_foriter_lbl = _PyJitAsm_Label(&c->a);
+                int check_rcv_lbl = _PyJitAsm_Label(&c->a);
+                int py_complete_lbl = _PyJitAsm_Label(&c->a);
+                int foriter_commit_lbl = _PyJitAsm_Label(&c->a);
+                int finish_py_lbl = _PyJitAsm_Label(&c->a);
+                int close_gen_call_lbl = _PyJitAsm_Label(&c->a);
+                int err_lbl = _PyJitAsm_Label(&c->a);
+
+                /* Phase 1: check dying preconditions (read-only). */
+                x64_cmp_mem64_imm8(&c->a, MJ_PIN_FRAME,
+                                   (int32_t)offsetof(_PyInterpreterFrame, frame_obj), 0);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+                x64_test_mem8_imm(&c->a, MJ_PIN_FRAME,
+                                  (int32_t)offsetof(_PyInterpreterFrame, flags),
+                                  _PyFRAME_F_COLD);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+                x64_cmp_mem64_imm8(&c->a, MJ_PIN_FRAME, exc_val_disp, 0);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+                x64_cmp_r_mem(&c->a, MJ_PIN_FRAME, MJ_PIN_TSTATE,
+                              (int32_t)offsetof(PyThreadState, last_profiled_frame));
+                x64_jcc(&c->a, CC_E, cold_lbl);
+
+                /* Classify consumer (R10 = dying->previous):
+                 *   EDI = 0 -> FRAME_OWNED_BY_INTERPRETER
+                 *   EDI = 1 -> Send.Gen
+                 *   EDI = 2 -> ForIter.Gen (with uncounted return value) */
+                x64_load(&c->a, R10, MJ_PIN_FRAME, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, previous), 8, 0);
+                x64_cmp_mem8_imm(&c->a, R10,
+                                 (int32_t)offsetof(_PyInterpreterFrame, owner),
+                                 FRAME_OWNED_BY_INTERPRETER);
+                uint32_t not_interp = x64_jcc_short_fwd(&c->a, CC_NE);
+                x64_xor_rr32(&c->a, RDI, RDI);
+                x64_jmp(&c->a, clear_lbl);
+                x64_patch_short_fwd(&c->a, not_interp);
+
+                /* Check consumer code unobserved. */
+                x64_load(&c->a, RCX, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, f_executable), 8, 0);
+                x64_load(&c->a, RCX, RCX, NO_INDEX, 1,
+                         (int32_t)offsetof(PyCodeObject, _co_instrumentation_version), 8, 0);
+                x64_test_rr(&c->a, RCX, RCX);
+                x64_jcc(&c->a, CC_S, cold_lbl);
+
+                /* R9 = site = consumer->instr_ptr; RDX = word = *site */
+                x64_load(&c->a, R9, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
+                x64_load(&c->a, RDX, R9, NO_INDEX, 1, 0, 8, 0);
+                x64_mov_rr(&c->a, RCX, RDX);
+                x64_and_imm32(&c->a, RCX, IR_HANDLER_MASK);
+                x64_cmp_imm(&c->a, RCX, ROP_HANDLER_Send_Gen);
+                x64_jcc(&c->a, CC_NE, check_foriter_lbl);
+                x64_mov_imm(&c->a, RDI, 1);
+                x64_jmp(&c->a, check_rcv_lbl);
+
+                _PyJitAsm_Bind(&c->a, check_foriter_lbl);
+                x64_cmp_imm(&c->a, RCX, ROP_HANDLER_ForIter_Gen);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+                /* ForIter discards return value; fast path requires uncounted
+                 * value (None / inline / immortal). */
+                if (c->owned_mask_label < 0) {
+                    c->owned_mask_label = _PyJitAsm_Label(&c->a);
+                }
+                x64_test_r64_rip_label(&c->a, RAX, c->owned_mask_label);
+                x64_jcc(&c->a, CC_E, cold_lbl);
+                x64_mov_imm(&c->a, RDI, 2);
+
+                /* Verify consumer->slots[IR_B(word)] == gen and cursor == 0. */
+                _PyJitAsm_Bind(&c->a, check_rcv_lbl);
+                x64_mov_rr(&c->a, R8, RDX);
+                x64_shr_imm(&c->a, R8, 28);
+                x64_and_imm32(&c->a, R8, IR_FIELD_MAX);
+                x64_lea(&c->a, RSI, MJ_PIN_FRAME, NO_INDEX, 1, -gen_off);
+                x64_load(&c->a, RCX, R10, R8, 8,
+                         (int32_t)offsetof(_PyInterpreterFrame, slots), 8, 0);
+                x64_cmp_rr(&c->a, RCX, RSI);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+                x64_load(&c->a, RCX, R10, R8, 8,
+                         (int32_t)offsetof(_PyInterpreterFrame, slots) + 8, 8, 0);
+                x64_test_rr(&c->a, RCX, RCX);
+                x64_jcc(&c->a, CC_NE, cold_lbl);
+
+                /* Phase 2: One-pass inline clear of dying->slots[0..nfixed)
+                 * and dying->f_funcobj. Only decrements refcnt > 1 and zeroes
+                 * each cleared slot immediately, so any bail to cold_lbl leaves
+                 * dying in a valid FRAME_EXECUTING state for _PyMethodJit_GenReturn.
+                 * Preserves RAX, RDI, R8, R9, R10, RDX, MJ_PIN_TSTATE, MJ_PIN_FRAME. */
+                _PyJitAsm_Bind(&c->a, clear_lbl);
+                uint32_t nfixed = m->exec->nfixed;
+                uint32_t cfirst = m->exec->const_first;
+                uint32_t cend = cfirst + m->exec->nconst;
+                for (uint32_t s = 0; s < nfixed; s++) {
+                    int32_t sdisp = (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8u * s);
+                    if (s >= cfirst && s < cend) {
+                        x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1, sdisp, 8);
+                        continue;
+                    }
+                    x64_load(&c->a, RCX, MJ_PIN_FRAME, NO_INDEX, 1, sdisp, 8, 0);
+                    x64_test_rr(&c->a, RCX, RCX);
+                    uint32_t sk_null = x64_jcc_short_fwd(&c->a, CC_E);
+                    if (c->owned_mask_label < 0) {
+                        c->owned_mask_label = _PyJitAsm_Label(&c->a);
+                    }
+                    x64_test_r64_rip_label(&c->a, RCX, c->owned_mask_label);
+                    uint32_t sk_unc = x64_jcc_short_fwd(&c->a, CC_NE);
+                    x64_load(&c->a, RSI, RCX, NO_INDEX, 1,
+                             (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
+                    x64_cmp_imm(&c->a, RSI, 1);
+                    x64_jcc(&c->a, CC_LE, cold_lbl);
+                    x64_dec_mem(&c->a, RCX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
+#ifdef Py_REF_DEBUG
+                    x64_load(&c->a, RSI, MJ_PIN_TSTATE, NO_INDEX, 1,
+                             (int32_t)offsetof(PyThreadState, interp), 8, 0);
+                    x64_dec_mem64(&c->a, RSI,
+                                  (int32_t)offsetof(PyInterpreterState, object_state.reftotal));
+#endif
+                    x64_patch_short_fwd(&c->a, sk_unc);
+                    x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1, sdisp, 8);
+                    x64_patch_short_fwd(&c->a, sk_null);
+                }
+
+                /* Clear dying->f_funcobj (bail if NULL or refcnt <= 1). */
+                x64_load(&c->a, RCX, MJ_PIN_FRAME, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, f_funcobj), 8, 0);
+                x64_test_rr(&c->a, RCX, RCX);
+                x64_jcc(&c->a, CC_E, cold_lbl);
+                x64_load(&c->a, RSI, RCX, NO_INDEX, 1,
+                         (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
+                x64_cmp_imm(&c->a, RSI, 1);
+                x64_jcc(&c->a, CC_LE, cold_lbl);
+                x64_dec_mem(&c->a, RCX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
+#ifdef Py_REF_DEBUG
+                x64_load(&c->a, RSI, MJ_PIN_TSTATE, NO_INDEX, 1,
+                         (int32_t)offsetof(PyThreadState, interp), 8, 0);
+                x64_dec_mem64(&c->a, RSI,
+                              (int32_t)offsetof(PyInterpreterState, object_state.reftotal));
+#endif
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, f_funcobj), 8);
+
+                /* Dispatch on consumer tag in EDI (0 = INTERP, 1 = Send, 2 = ForIter). */
+                x64_test_rr(&c->a, RDI, RDI);
+                x64_jcc(&c->a, CC_NE, py_complete_lbl);
+
+                /* INTERPRETER consumer commit: pop entry->frame and return RAX! */
+                x64_store_imm32(&c->a, FRAME_CLEARED, MJ_PIN_FRAME, NO_INDEX, 1,
+                                frame_state_disp, 1);
+                x64_load(&c->a, RCX, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8, 0);
+                x64_store(&c->a, RCX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, exc_info), 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, previous), 8);
+                x64_load(&c->a, RCX, R10, NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, previous), 8, 0);
+                x64_store(&c->a, RCX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, current_frame), 8);
+                x64_store_imm32(&c->a, GENERATOR_RETURN, MJ_PIN_TSTATE, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyThreadStateImpl, generator_return_kind), 4);
+                emit_mj_epilogue(c, m);
+                x64_ret(&c->a);
+                emit_mj_epilogue_cfi_restore(c);
+
+                /* Send.Gen / ForIter.Gen consumer completion. */
+                _PyJitAsm_Bind(&c->a, py_complete_lbl);
+                x64_cmp_imm(&c->a, RDI, 1);
+                x64_jcc(&c->a, CC_NE, foriter_commit_lbl);
+
+                /* Send.Gen: check & decref old_completed = consumer->slots[IR_A(word)]
+                 * BEFORE committing FRAME_CLEARED so refcnt <= 1 bails cleanly.
+                 * Note: Send.Complete takes receiver (IR_B) before loading
+                 * old_completed (IR_A), so when IR_A == IR_B (the common case
+                 * where regalloc reuses the receiver temp slot), old_completed
+                 * is guaranteed NULL! */
+                x64_mov_rr(&c->a, RSI, RDX);
+                x64_shr_imm(&c->a, RSI, 16);
+                x64_and_imm32(&c->a, RSI, IR_FIELD_MAX);
+                x64_cmp_rr(&c->a, RSI, R8);
+                uint32_t oc_same_as_rcv = x64_jcc_short_fwd(&c->a, CC_E);
+                x64_load(&c->a, RCX, R10, RSI, 8,
+                         (int32_t)offsetof(_PyInterpreterFrame, slots), 8, 0);
+                x64_test_rr(&c->a, RCX, RCX);
+                uint32_t oc_null = x64_jcc_short_fwd(&c->a, CC_E);
+                if (c->owned_mask_label < 0) {
+                    c->owned_mask_label = _PyJitAsm_Label(&c->a);
+                }
+                x64_test_r64_rip_label(&c->a, RCX, c->owned_mask_label);
+                uint32_t oc_unc = x64_jcc_short_fwd(&c->a, CC_NE);
+                x64_load(&c->a, R11, RCX, NO_INDEX, 1,
+                         (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
+                x64_cmp_imm(&c->a, R11, 1);
+                x64_jcc(&c->a, CC_LE, cold_lbl);
+                x64_dec_mem(&c->a, RCX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
+#ifdef Py_REF_DEBUG
+                x64_load(&c->a, R11, MJ_PIN_TSTATE, NO_INDEX, 1,
+                         (int32_t)offsetof(PyThreadState, interp), 8, 0);
+                x64_dec_mem64(&c->a, R11,
+                              (int32_t)offsetof(PyInterpreterState, object_state.reftotal));
+#endif
+                x64_patch_short_fwd(&c->a, oc_unc);
+                x64_patch_short_fwd(&c->a, oc_null);
+                x64_patch_short_fwd(&c->a, oc_same_as_rcv);
+
+                /* Take receiver (gen) FIRST, then store Send.Gen return value
+                 * into completed slot (so RSI == R8 writes RAX cleanly). */
+                x64_store_imm32(&c->a, 0, R10, R8, 8,
+                                (int32_t)offsetof(_PyInterpreterFrame, slots), 8);
+                x64_store(&c->a, RAX, R10, RSI, 8,
+                          (int32_t)offsetof(_PyInterpreterFrame, slots), 8);
+                x64_jmp(&c->a, finish_py_lbl);
+
+                _PyJitAsm_Bind(&c->a, foriter_commit_lbl);
+                /* ForIter.Gen: value already verified uncounted; take receiver. */
+                x64_store_imm32(&c->a, 0, R10, R8, 8,
+                                (int32_t)offsetof(_PyInterpreterFrame, slots), 8);
+
+                /* Shared commit for Send.Gen & ForIter.Gen. */
+                _PyJitAsm_Bind(&c->a, finish_py_lbl);
+                x64_store_imm32(&c->a, FRAME_CLEARED, MJ_PIN_FRAME, NO_INDEX, 1,
+                                frame_state_disp, 1);
+                x64_load(&c->a, RCX, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8, 0);
+                x64_store(&c->a, RCX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, exc_info), 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1, exc_prev_disp, 8);
+                x64_store_imm32(&c->a, 0, MJ_PIN_FRAME, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyInterpreterFrame, previous), 8);
+                x64_store(&c->a, R10, MJ_PIN_TSTATE, NO_INDEX, 1,
+                          (int32_t)offsetof(PyThreadState, current_frame), 8);
+                /* R9 = after = site + 1 + ((int64_t)word >> 52) */
+                x64_sar_imm(&c->a, RDX, 52);
+                x64_lea(&c->a, R9, R9, RDX, 8, 8);
+                x64_store(&c->a, R9, R10, NO_INDEX, 1,
+                          (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8);
+
+                /* Close gen: fast dec if refcnt > 1, else _PyGen_CloseCompleted. */
+                x64_lea(&c->a, R8, MJ_PIN_FRAME, NO_INDEX, 1, -gen_off);
+                x64_load(&c->a, RCX, R8, NO_INDEX, 1,
+                         (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
+                x64_cmp_imm(&c->a, RCX, 1);
+                x64_jcc(&c->a, CC_LE, close_gen_call_lbl);
+                x64_dec_mem(&c->a, R8, (int32_t)offsetof(PyObject, ob_refcnt), 4);
+#ifdef Py_REF_DEBUG
+                x64_load(&c->a, RCX, MJ_PIN_TSTATE, NO_INDEX, 1,
+                         (int32_t)offsetof(PyThreadState, interp), 8, 0);
+                x64_dec_mem64(&c->a, RCX,
+                              (int32_t)offsetof(PyInterpreterState, object_state.reftotal));
+#endif
+                x64_store(&c->a, R9, R10, NO_INDEX, 1,
+                          (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+                x64_mov_rr(&c->a, TAIL_ARG(1), R10);
+                x64_mov_rr(&c->a, TAIL_ARG(2), R9);
+                if (inline_hot_dispatch) {
+                    emit_dispatch_body(c, m, 0, 0, 0, tramps);
+                }
+                else {
+                    tramps->used |= MJ_TRAMP_DISPATCH;
+                    x64_jmp(&c->a, tramps->tramp_dispatch);
+                }
+
+                /* Dying receiver (refcnt == 1, the common asyncio await case):
+                 * open departure window, run _PyGen_CloseCompleted, and dispatch. */
+                _PyJitAsm_Bind(&c->a, close_gen_call_lbl);
+                x64_store_imm32(&c->a, 1, MJ_PIN_TSTATE, NO_INDEX, 1,
+                                (int32_t)offsetof(_PyThreadStateImpl, jit_departing), 1);
+                _PyTraceCallArg close_args[2] = {
+                    value_arg(gpr_loc(MJ_PIN_TSTATE)),
+                    value_arg(gpr_loc(R8)),
+                };
+                _PyTraceCallLayout close_layout;
+                (void)_PyJitCodegen_Call(c, (const void *)_PyGen_CloseCompleted,
+                                         &GEN_CLOSE_COMPLETED_SIG, close_args,
+                                         NULL, &close_layout);
+                x64_load(&c->a, TAIL_ARG(1), MJ_PIN_TSTATE, NO_INDEX, 1,
+                         (int32_t)offsetof(PyThreadState, current_frame), 8, 0);
+                x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+                x64_store(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+                          (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+                if (inline_hot_dispatch) {
+                    emit_dispatch_body(c, m, 0, 0, 0, tramps);
+                }
+                else {
+                    tramps->used |= MJ_TRAMP_DISPATCH;
+                    x64_jmp(&c->a, tramps->tramp_dispatch);
+                }
+
+                /* Cold fallback: _PyMethodJit_GenReturn(tstate, frame, RAX, 1). */
+                _PyJitAsm_Bind(&c->a, cold_lbl);
+                _PyTraceCallArg cold_args[4] = {
+                    value_arg(gpr_loc(MJ_PIN_TSTATE)),
+                    value_arg(gpr_loc(MJ_PIN_FRAME)),
+                    value_arg(gpr_loc(RAX)),
+                    {_PyTRACE_SRC_IMM, {0}, (int64_t)b->u.gen_return.is_empty},
+                };
+                _PyTraceCallLayout cold_layout;
+                (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_GenReturn,
+                                         &GEN_RETURN_SIG, cold_args, NULL, &cold_layout);
+                x64_test_rr(&c->a, RAX, RAX);
+                x64_jcc(&c->a, CC_E, err_lbl);
+                x64_mov_rr(&c->a, TAIL_ARG(1), RAX);
+                x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, return_pc), 8, 0);
+                tramps->used |= MJ_TRAMP_DISPATCH;
+                x64_jmp(&c->a, tramps->tramp_dispatch);
+
+                _PyJitAsm_Bind(&c->a, err_lbl);
+                x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
+                x64_load(&c->a, TAIL_ARG(1), TAIL_ARG(0), NO_INDEX, 1,
+                         (int32_t)offsetof(PyThreadState, current_frame), 8, 0);
+                mov_word_idx(&c->a, TAIL_ARG(2), 0);
+                mov_word_idx(&c->a, TAIL_ARG(3), 0);
+                emit_mj_epilogue(c, m);
+                x64_jmp_abs(&c->a, (const void *)_PyEval_JitProcessError);
+                emit_mj_epilogue_cfi_restore(c);
+                break;
+            }
+#endif
             _PyTraceCallArg args[4] = {
                 value_arg(gpr_loc(MJ_PIN_TSTATE)),
                 value_arg(gpr_loc(MJ_PIN_FRAME)),

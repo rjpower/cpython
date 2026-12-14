@@ -5,6 +5,7 @@
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _PyEval_EvalFrameValue()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_frame.h"         // _PyInterpreterFrame
 #include "pycore_freelist.h"      // _Py_FREELIST_FREE()
 #include "pycore_gc.h"            // _PyGC_CLEAR_FINALIZED()
@@ -72,6 +73,42 @@ static const char *ASYNC_GEN_IGNORED_EXIT_MSG =
 static inline PyCodeObject *
 _PyGen_GetCode(PyGenObject *gen) {
     return _PyFrame_GetCode(&gen->gi_iframe);
+}
+
+static inline PyObject *
+gen_name_borrow(PyGenObject *gen)
+{
+    PyObject *name = FT_ATOMIC_LOAD_PTR_ACQUIRE(gen->gi_name);
+    if (name == NULL) {
+        name = _PyGen_GetCode(gen)->co_name;
+    }
+    return name;
+}
+
+static inline PyObject *
+gen_qualname_borrow(PyGenObject *gen)
+{
+    PyObject *qualname = FT_ATOMIC_LOAD_PTR_ACQUIRE(gen->gi_qualname);
+    if (qualname == NULL) {
+        qualname = _PyGen_GetCode(gen)->co_qualname;
+    }
+    return qualname;
+}
+
+/* Populate gi_qualname if lazily deferred before passing coro to
+ * _PyErr_WarnUnawaitedCoroutine (which reads cr_qualname directly). */
+static inline void
+gen_ensure_qualname(PyGenObject *gen)
+{
+    if (FT_ATOMIC_LOAD_PTR_ACQUIRE(gen->gi_qualname) == NULL) {
+        Py_BEGIN_CRITICAL_SECTION(gen);
+        if (gen->gi_qualname == NULL) {
+            FT_ATOMIC_STORE_PTR_RELEASE(
+                gen->gi_qualname,
+                Py_NewRef(_PyGen_GetCode(gen)->co_qualname));
+        }
+        Py_END_CRITICAL_SECTION();
+    }
 }
 
 PyCodeObject *
@@ -160,6 +197,7 @@ gen_finalize(PyObject *self)
     if (_PyGen_GetCode(gen)->co_flags & CO_COROUTINE &&
         gen->gi_frame_state == FRAME_CREATED)
     {
+        gen_ensure_qualname(gen);
         _PyErr_WarnUnawaitedCoroutine((PyObject *)gen);
     }
     else {
@@ -211,6 +249,7 @@ _PyGen_ClearFrame(PyGenObject *gen)
     } while (!_Py_GEN_TRY_SET_FRAME_STATE(gen, frame_state, FRAME_CLEARED));
 
     if (_PyGen_GetCode(gen)->co_flags & CO_COROUTINE) {
+        gen_ensure_qualname(gen);
         _PyErr_WarnUnawaitedCoroutine((PyObject *)gen);
     }
     gen_clear_frame(gen);
@@ -311,6 +350,16 @@ _PyGen_TryCloseClearedNoReentry(PyObject *self)
 #endif
 }
 
+void
+_PyGen_CloseCompleted(PyThreadState *tstate, PyObject *rcv)
+{
+    if (_PyGen_TryCloseClearedNoReentry(rcv)) {
+        return;
+    }
+    Py_DECREF(rcv);
+    _PyFinalizerQueue_DrainPending(tstate);
+}
+
 static void
 gen_dealloc(PyObject *self)
 {
@@ -396,26 +445,33 @@ static _PyStatusValue
 
     PyThreadState *tstate = _PyThreadState_GET();
     _PyInterpreterFrame *frame = &gen->gi_iframe;
+    PyValue result;
 
-    /* arg goes to the slot of the yield that suspended the frame, or of
-       the value that RETURN_GENERATOR returned */
-    _PyFrame_SetReturnValue(frame,
-                            PyValue_IsNull(arg) ? PyValue_None
-                                                : PyValue_DUP(arg));
-
-    _PyErr_StackItem *prev_exc_info = tstate->exc_info;
-    gen->gi_exc_state.previous_item = prev_exc_info;
-    tstate->exc_info = &gen->gi_exc_state;
-    /* The entry frame carries its actual interpreter-exit continuation. */
-
-    if (exc) {
-        assert(_PyErr_Occurred(tstate));
-        _PyErr_ChainStackItem();
+    if (!exc && tstate->interp->eval_frame == NULL) {
+        EVAL_CALL_STAT_INC(EVAL_CALL_GENERATOR);
+        result = _PyGen_EvalSendDirect(tstate, gen, arg);
     }
+    else {
+        /* arg goes to the slot of the yield that suspended the frame, or of
+           the value that RETURN_GENERATOR returned */
+        _PyFrame_SetReturnValue(frame,
+                                PyValue_IsNull(arg) ? PyValue_None
+                                                    : PyValue_DUP(arg));
 
-    EVAL_CALL_STAT_INC(EVAL_CALL_GENERATOR);
-    PyValue result = _PyEval_EvalFrameValue(tstate, frame, exc);
-    assert(tstate->exc_info == prev_exc_info);
+        _PyErr_StackItem *prev_exc_info = tstate->exc_info;
+        gen->gi_exc_state.previous_item = prev_exc_info;
+        tstate->exc_info = &gen->gi_exc_state;
+        /* The entry frame carries its actual interpreter-exit continuation. */
+
+        if (exc) {
+            assert(_PyErr_Occurred(tstate));
+            _PyErr_ChainStackItem();
+        }
+
+        EVAL_CALL_STAT_INC(EVAL_CALL_GENERATOR);
+        result = _PyEval_EvalFrameValue(tstate, frame, exc);
+        assert(tstate->exc_info == prev_exc_info);
+    }
 #ifndef Py_GIL_DISABLED
     assert(gen->gi_exc_state.previous_item == NULL);
     assert(frame->previous == NULL);
@@ -1000,15 +1056,14 @@ gen_repr(PyObject *self)
 {
     PyGenObject *gen = _PyGen_CAST(self);
     return PyUnicode_FromFormat("<generator object %S at %p>",
-                                gen->gi_qualname, gen);
+                                gen_qualname_borrow(gen), gen);
 }
 
 static PyObject *
 gen_get_name(PyObject *self, void *Py_UNUSED(ignored))
 {
     PyGenObject *op = _PyGen_CAST(self);
-    PyObject *name = FT_ATOMIC_LOAD_PTR_ACQUIRE(op->gi_name);
-    return Py_NewRef(name);
+    return Py_NewRef(gen_name_borrow(op));
 }
 
 static int
@@ -1035,8 +1090,7 @@ static PyObject *
 gen_get_qualname(PyObject *self, void *Py_UNUSED(ignored))
 {
     PyGenObject *op = _PyGen_CAST(self);
-    PyObject *qualname = FT_ATOMIC_LOAD_PTR_ACQUIRE(op->gi_qualname);
-    return Py_NewRef(qualname);
+    return Py_NewRef(gen_qualname_borrow(op));
 }
 
 static int
@@ -1330,17 +1384,26 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
     gen->gi_exc_state.previous_item = NULL;
     PyObject *name = FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_name);
     assert(name != NULL);
-    gen->gi_name = Py_NewRef(name);
     PyObject *qualname = FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname);
     assert(qualname != NULL);
-    gen->gi_qualname = Py_NewRef(qualname);
-    gen->gi_plain = coro_flags != CO_ASYNC_GENERATOR && origin == NULL &&
+    int plain = coro_flags != CO_ASYNC_GENERATOR && origin == NULL &&
         name == code->co_name && qualname == code->co_qualname;
+    gen->gi_plain = (int8_t)plain;
+    if (plain) {
+        /* Defer name/qualname refcounts until accessed; f_executable owns
+         * code for gen's lifetime. */
+        gen->gi_name = NULL;
+        gen->gi_qualname = NULL;
+    }
+    else {
+        gen->gi_name = Py_NewRef(name);
+        gen->gi_qualname = Py_NewRef(qualname);
+    }
     gen->gi_origin_or_finalizer = origin;
+    gen->gi_running_async = 0;
     if (coro_flags == CO_ASYNC_GENERATOR) {
         gen->gi_hooks_inited = 0;
         gen->gi_closed = 0;
-        gen->gi_running_async = 0;
     }
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     memset(frame->slots, 0, (size_t)nslots * sizeof(PyValue));
@@ -1526,7 +1589,7 @@ coro_repr(PyObject *self)
 {
     PyCoroObject *coro = _PyCoroObject_CAST(self);
     return PyUnicode_FromFormat("<coroutine object %S at %p>",
-                                coro->cr_qualname, coro);
+                                gen_qualname_borrow((PyGenObject *)coro), coro);
 }
 
 static PyObject *

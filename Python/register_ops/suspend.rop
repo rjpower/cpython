@@ -598,7 +598,9 @@ arm py.Send.Complete completion(py.Send.Yielded) split
   exits(branch)
 {
 ^entry(%v: O):
-  frame.Publish {completed = %v} retire [spent send.receiver, spent send.cursor,
+  %rcv = own.Take send.receiver : O
+  own.CloseCompletedReceiver %rcv : Unit
+  frame.Publish {completed = %v} retire [spent send.cursor,
       old completed] at py.Send.Completed
   cf.Exit branch(%done)
 }

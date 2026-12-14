@@ -5791,5 +5791,233 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         )
         self.assertEqual(res.out.decode().strip(), "OK")
 
+    def test_iter22a_dict_empty_insert_set_fastpaths_and_try_elision(self):
+        code = textwrap.dedent("""
+            import gc
+            import sys
+            import _testinternalcapi as capi
+
+            # 1. Empty-slot dict[k] = v and {k: v for ...} across u8 -> u16 resizes,
+            #    GC-tracked values, int51 keys, overwrites, and dummy slots.
+            def build_str_dict(keys):
+                d = {}
+                for k in keys:
+                    d[k] = []
+                return d
+
+            def build_str_dict_comp(keys):
+                return {k: [k] for k in keys}
+
+            def build_int_dict(n):
+                d = {}
+                for i in range(n):
+                    d[i] = i * 2
+                for i in range(0, n, 3):
+                    d[i] = i * 3
+                return d
+
+            keys = [f"k_{i}" for i in range(600)]
+            for _ in range(40):
+                d1 = build_str_dict(keys)
+                assert len(d1) == 600 and d1["k_0"] == [] and d1["k_599"] == []
+                assert gc.is_tracked(d1)
+                d2 = build_str_dict_comp(keys)
+                assert len(d2) == 600 and d2["k_42"] == ["k_42"]
+                d3 = build_int_dict(600)
+                assert len(d3) == 600 and d3[0] == 0 and d3[1] == 2 and d3[3] == 9
+
+            # Cycle GC soundness on empty-slot inserted dict
+            d_cyc = build_str_dict(["self"])
+            d_cyc["self"].append(d_cyc)
+            del d_cyc
+            gc.collect()
+
+            # Dict subclass and dummy slots must preserve semantics
+            class SubDict(dict):
+                def __init__(self):
+                    super().__init__()
+                    self.sets = 0
+                def __setitem__(self, k, v):
+                    self.sets += 1
+                    super().__setitem__(k, v)
+
+            def store_one(d, k, v):
+                d[k] = v
+
+            plain = {"a": 1}
+            for _ in range(150):
+                store_one(plain, "b", 2)
+                del plain["b"]
+            sd = SubDict()
+            store_one(sd, "x", 9)
+            assert sd["x"] == 9 and sd.sets == 1
+
+            # 2. set() empty alloc, set.add, {x for ...}, and k in set (str & int51)
+            def set_ops_str(items):
+                s = set()
+                for x in items:
+                    s.add(x)
+                for x in items:
+                    s.add(x)
+                hits = 0
+                for x in items:
+                    if x in s:
+                        hits += 1
+                misses = 0
+                for x in ("__nope_0__", "__nope_1__", "__nope_2__"):
+                    if x in s:
+                        misses += 1
+                return len(s), hits, misses
+
+            def set_ops_int(n):
+                s = {i for i in range(n)}
+                for i in range(n):
+                    s.add(i + n)
+                hits = 0
+                for i in range(2 * n):
+                    if i in s:
+                        hits += 1
+                return len(s), hits
+
+            for _ in range(40):
+                assert set_ops_str(keys) == (600, 600, 0)
+                assert set_ops_int(300) == (600, 600)
+
+            # 1-char ASCII bitmap invalidation on set.add
+            def add_and_check_ascii(s, ch):
+                s.add(ch)
+                return ch in s
+
+            s_ascii = {"a", "c"}
+            for _ in range(120):
+                assert add_and_check_ascii(s_ascii, "a")
+            assert add_and_check_ascii(s_ascii, "z")
+            assert "z" in s_ascii and "b" not in s_ascii
+
+            # Unhashable key must raise TypeError
+            try:
+                add_and_check_ascii(s_ascii, [])
+            except TypeError:
+                pass
+            else:
+                raise AssertionError("expected TypeError for unhashable list")
+
+            # 3. ExceptMatch.Match exact / subclass / tuple / invalid pattern
+            class MyErr(ValueError):
+                pass
+
+            def match_exact(e):
+                try:
+                    raise e
+                except KeyError:
+                    return "key"
+                except ValueError:
+                    return "val"
+                except (TypeError, IndexError):
+                    return "tup"
+
+            for _ in range(120):
+                assert match_exact(KeyError("k")) == "key"
+                assert match_exact(MyErr("m")) == "val"
+                assert match_exact(IndexError("i")) == "tup"
+
+            # 4. MJTryHandlerInfo exception elision + soundness guards
+            def try_dict_get(d, k, default):
+                try:
+                    return d[k]
+                except KeyError:
+                    return default
+
+            def try_list_get(lst, i):
+                try:
+                    return lst[i]
+                except IndexError:
+                    return None
+
+            def try_tuple_get(tup, i):
+                try:
+                    return tup[i]
+                except IndexError:
+                    return None
+
+            class Node:
+                def __init__(self, doc):
+                    self.document = doc
+
+            class HookAttr:
+                def __getattr__(self, name):
+                    return f"hook:{name}"
+
+            def try_attr_doc(x):
+                try:
+                    return x.document
+                except AttributeError:
+                    return None
+
+            class MissingDict(dict):
+                def __missing__(self, k):
+                    return f"missing:{k}"
+
+            base_d = {"a": 1, "b": 2}
+            base_l = [10, 20, 30]
+            base_t = (100, 200)
+            node = Node(42)
+
+            for _ in range(200):
+                assert try_dict_get(base_d, "a", -1) == 1
+                assert try_dict_get(base_d, "zzz", -1) == -1
+                assert try_list_get(base_l, 1) == 20
+                assert try_list_get(base_l, -1) == 30
+                assert try_list_get(base_l, 5) is None
+                assert try_list_get(base_l, -5) is None
+                assert try_tuple_get(base_t, 0) == 100
+                assert try_tuple_get(base_t, -1) == 200
+                assert try_tuple_get(base_t, 5) is None
+                assert try_attr_doc(node) == 42
+                assert try_attr_doc(None) is None
+
+            # __missing__ dict subclass and __getattr__ hook must NOT be elided
+            assert try_dict_get(MissingDict(), "zzz", -1) == "missing:zzz"
+            assert try_attr_doc(HookAttr()) == "hook:document"
+
+            # sys.monitoring RAISE / EXCEPTION_HANDLED must still fire!
+            mon_events = []
+            tool_id = sys.monitoring.DEBUGGER_ID
+            sys.monitoring.use_tool_id(tool_id, "iter22a_test")
+            try:
+                E = sys.monitoring.events
+                sys.monitoring.register_callback(
+                    tool_id, E.RAISE, lambda code, off, exc: mon_events.append(("R", type(exc).__name__)))
+                sys.monitoring.register_callback(
+                    tool_id, E.EXCEPTION_HANDLED, lambda code, off, exc: mon_events.append(("H", type(exc).__name__)))
+                sys.monitoring.set_events(tool_id, E.RAISE | E.EXCEPTION_HANDLED)
+                assert try_dict_get(base_d, "zzz", -1) == -1
+                assert try_list_get(base_l, 5) is None
+                assert try_attr_doc(None) is None
+            finally:
+                sys.monitoring.set_events(tool_id, 0)
+                sys.monitoring.free_tool_id(tool_id)
+            assert ("R", "KeyError") in mon_events and ("H", "KeyError") in mon_events
+            assert ("R", "IndexError") in mon_events and ("H", "IndexError") in mon_events
+            assert ("R", "AttributeError") in mon_events and ("H", "AttributeError") in mon_events
+
+            # Shadowing KeyError global after JIT compilation must NOT wrongly catch!
+            KeyError = ValueError
+            try:
+                try_dict_get(base_d, "zzz", -1)
+            except BaseException as exc:
+                assert type(exc).__name__ == "KeyError"
+            else:
+                raise AssertionError("shadowed KeyError should not catch builtin KeyError")
+
+            print("OK")
+        """)
+        res = script_helper.assert_python_ok(
+            "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+
 if __name__ == "__main__":
     unittest.main()

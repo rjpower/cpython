@@ -1060,7 +1060,10 @@ arm py.ForIter.Slot split
 ^Enumerate:
   obj.EnumerateListStep %a0 -> item ^Item, cold other ^AnySlot
 ^Other:
-  %has_iternext_value = obj.HasIternextValue %a0 : Bool
+  %o0 = val.AsObject %a0 : Obj
+  %tp0 = obj.LoadField %o0, Object.type : Obj<Type>
+  %iternext_fn = obj.LoadField %tp0, Type.value_iternext : Obj<Raw>
+  %has_iternext_value = arith.Ne %iternext_fn, 0 : Bool
   cf.Check %has_iternext_value
   cf.Goto ^AnySlot
 ^AnySlot:

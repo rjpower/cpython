@@ -268,6 +268,9 @@ typedef struct {
     int32_t empty_bid;
     int32_t fallback_bid;
     MJFramePhase phase;
+    uint8_t use_tpl_slots;
+    uint8_t take_kv;
+    uint8_t allow_empty_insert;
 } MJDictProbeSpec;
 
 /* ---- Cross-TU declarations: method_special_containers.c ---------------- */
@@ -339,6 +342,13 @@ extern int _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site,
                                                int32_t err_bid);
 extern int _PyMethodSpecial_TryInlineBuildMapEmpty(const MJInlineSite *site,
                                                    MJBlockEmit *be,
+                                                   const _PyJitRef *args,
+                                                   int32_t ok_bid,
+                                                   int16_t ok_pslot,
+                                                   int32_t err_bid);
+extern int _PyMethodSpecial_TryInlineAllocSetEmpty(const MJInlineSite *site,
+                                                   MJBlockEmit *be,
+                                                   uint16_t call_op,
                                                    const _PyJitRef *args,
                                                    int32_t ok_bid,
                                                    int16_t ok_pslot,

@@ -348,37 +348,33 @@ _PyRop_Complete_Send_Complete(
     (void)opcode;
     _PyIRWord *const this_instr = site;
     (void)this_instr;
-    PyValue own_send_receiver = PyValue_NULL;
     PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
+    PyValue rcv;
     PyValue own_send_cursor = PyValue_NULL;
     PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
     PyValue old_completed;
     PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
     PyValue v;
     v = ir_value;
-    own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
+    rcv = IR_HOME_TAKE(home_send_receiver, B, 0);
+    _PyRop_Extern(0, "own.CloseCompletedReceiver", _PyRop_CloseCompletedReceiver(rcv));
+    ROP_LEAF_DRAIN();
     own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
     old_completed = IR_HOME_LOAD(home_completed, A, 0);
     IR_HOME_WRITE(home_completed, A, 0, v);
     _PyValue_CheckHome(*home_completed);
-    ROP_TAIL_CLOSE(own_send_receiver, rop_Send_Complete_Tail0_0);
-    ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Complete_Tail0_1);
-    ROP_TAIL_CLOSE(old_completed, rop_Send_Complete_Tail0_2);
+    ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Complete_Tail0_0);
+    ROP_TAIL_CLOSE(old_completed, rop_Send_Complete_Tail0_1);
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_Send_Complete_Tail0_0:
-    ROP_TAIL_PARK_FIRST(own_send_receiver);
+    ROP_TAIL_PARK_FIRST(own_send_cursor);
     goto rop_Send_Complete_Tail0_Rest1;
     rop_Send_Complete_Tail0_1:
-    ROP_TAIL_PARK_FIRST(own_send_cursor);
-    goto rop_Send_Complete_Tail0_Rest2;
-    rop_Send_Complete_Tail0_2:
     ROP_TAIL_PARK_FIRST(old_completed);
-    goto rop_Send_Complete_Tail0_Rest3;
+    goto rop_Send_Complete_Tail0_Rest2;
     rop_Send_Complete_Tail0_Rest1:
-    ROP_TAIL_PARK(own_send_cursor);
-    rop_Send_Complete_Tail0_Rest2:
     ROP_TAIL_PARK(old_completed);
-    rop_Send_Complete_Tail0_Rest3:
+    rop_Send_Complete_Tail0_Rest2:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
 }
 

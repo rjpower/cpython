@@ -215,11 +215,33 @@ arm py.ExceptMatch.Match shared
 {
 ^entry:
   %pattern_v = frame.Use pattern : B
+  %exc_v = frame.Use exc : B
+  %pat_is_obj = val.IsObject %pattern_v : Bool
+  cf.Branch %pat_is_obj -> ^PatObj, cold ^Slow
+^PatObj:
+  %exc_is_obj = val.IsObject %exc_v : Bool
+  cf.Branch %exc_is_obj -> ^BothObj, cold ^Slow
+^BothObj:
+  %pat_o = val.AsObject %pattern_v : Obj
+  %exc_o = val.AsObject %exc_v : Obj
+  %exc_tp = obj.LoadField %exc_o, Object.type : Obj<Type>
+  %same_tp = arith.Eq %exc_tp, %pat_o : Bool
+  cf.Branch %same_tp -> ^ExactCheck, cold ^Slow
+^ExactCheck:
+  %flags = obj.LoadField %exc_tp, Type.flags : U64
+  %base_exc_flag = obj.BaseExceptionFlag : U64
+  %is_exc = arith.And %flags, %base_exc_flag : U64
+  %ok_exc = arith.Ne %is_exc, 0 : Bool
+  cf.Branch %ok_exc -> ^ExactHit, cold ^Slow
+^ExactHit:
+  cf.Goto ^Publish(true)
+^Slow:
   obj.CheckExceptType %thread, %pattern_v -> ok ^Checked, cold err ^Invalid
 ^Checked:
-  %exc_v = frame.Use exc : B
   %m = obj.ExceptionMatches %exc_v, %pattern_v : Bool
-  %r = val.TruthObject %m, false : O
+  cf.Goto ^Publish(%m)
+^Publish(%matched: Bool):
+  %r = val.TruthObject %matched, false : O
   frame.Publish {dst = %r} retire [spent pattern, old dst] at py.ExceptMatch.Done
   cf.Exit next
 ^Invalid(%e: Err):

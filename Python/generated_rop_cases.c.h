@@ -37908,10 +37908,15 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
             DISPATCH();
         }
 
-IR_OUTLINED_FN(Cold_ExceptMatch_Match_Invalid);
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow pattern_v;
+    PyValueBorrow exc_v;
+} rop_in_Cold_ExceptMatch_Match_Slow;
+static_assert(sizeof(rop_in_Cold_ExceptMatch_Match_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_ExceptMatch_Match_Slow);
 
-IR_OUTLINED_FN(Cold_ExceptMatch_Match_Invalid) {
-    // ExceptMatch.Match: the cold region from rop_ExceptMatch_Match_Invalid
+IR_OUTLINED_FN(Cold_ExceptMatch_Match_Slow) {
+    // ExceptMatch.Match: the cold region from rop_ExceptMatch_Match_Slow
     int opcode = ROP_HANDLER_ExceptMatch_Match;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -37919,15 +37924,62 @@ IR_OUTLINED_FN(Cold_ExceptMatch_Match_Invalid) {
     next_instr += 1;
     PyValue *const home_pattern = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow pattern_v;
-    int ret1;
     PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow exc_v;
-    bool m;
+    bool pat_is_obj;
+    bool exc_is_obj;
+    PyObject * pat_o;
+    PyObject * exc_o;
+    PyTypeObject * exc_tp;
+    bool same_tp;
+    uint64_t flags;
+    uint64_t base_exc_flag;
+    uint64_t is_exc;
+    bool ok_exc;
     PyValue r;
     PyValue own_pattern = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    goto rop_ExceptMatch_Match_Invalid;
+    int ret1;
+    bool m;
+    bool matched;
+    { const rop_in_Cold_ExceptMatch_Match_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_ExceptMatch_Match_Slow);
+      pattern_v = ir_in->pattern_v;
+      exc_v = ir_in->exc_v;
+    }
+    goto rop_ExceptMatch_Match_Slow;
+    rop_ExceptMatch_Match_Publish:
+    r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TruthObject", _PyRop_TruthObject(matched, false));
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        own_pattern = IR_HOME_TAKE(home_pattern, C, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, r);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(own_pattern, rop_ExceptMatch_Match_Tail0_0);
+    ROP_TAIL_CLOSE(old_dst, rop_ExceptMatch_Match_Tail0_1);
+    IR_OUTLINE_DISPATCH();
+    rop_ExceptMatch_Match_Tail0_0:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_pattern);
+    goto rop_ExceptMatch_Match_Tail0_Rest1;
+    rop_ExceptMatch_Match_Tail0_1:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(old_dst);
+    goto rop_ExceptMatch_Match_Tail0_Rest2;
+    rop_ExceptMatch_Match_Tail0_Rest1:
+    ROP_TAIL_PARK(old_dst);
+    rop_ExceptMatch_Match_Tail0_Rest2:
+    ROP_TAIL_DISPATCH();
+    rop_ExceptMatch_Match_Slow:
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.CheckExceptType", _PyRop_CheckExceptType(tstate, pattern_v));
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_ExceptMatch_Match_Invalid;
+    }
+    m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExceptionMatches", _PyRop_ExceptionMatches(exc_v, pattern_v));
+    matched = m;
+    goto rop_ExceptMatch_Match_Publish;
     rop_ExceptMatch_Match_Invalid:
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedOperand", _PyRop_RetireFailedOperand(frame, home_pattern));
     PROCESS_ERROR_AT(RAISE, 88, this_instr);
@@ -37944,23 +37996,51 @@ IR_OUTLINED_FN(Cold_ExceptMatch_Match_Invalid) {
             INSTRUCTION_STATS(ROP_HANDLER_ExceptMatch_Match);
             PyValue *const home_pattern = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow pattern_v;
-            int ret1;
             PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow exc_v;
-            bool m;
+            bool pat_is_obj;
+            bool exc_is_obj;
+            PyObject * pat_o;
+            PyObject * exc_o;
+            PyTypeObject * exc_tp;
+            bool same_tp;
+            uint64_t flags;
+            uint64_t base_exc_flag;
+            uint64_t is_exc;
+            bool ok_exc;
             PyValue r;
             PyValue own_pattern = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            int ret1;
+            bool m;
+            bool matched;
             pattern_v = PyValue_Borrow(IR_HOME_LOAD(home_pattern, C, 0));
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.CheckExceptType", _PyRop_CheckExceptType(tstate, pattern_v));
-            if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_ExceptMatch_Match_Invalid;
-            }
             exc_v = PyValue_Borrow(IR_HOME_LOAD(home_exc, B, 0));
-            m = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExceptionMatches", _PyRop_ExceptionMatches(exc_v, pattern_v));
-            r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TruthObject", _PyRop_TruthObject(m, false));
+            pat_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(pattern_v));
+            if (Py_UNLIKELY(!(pat_is_obj))) {
+                goto rop_ExceptMatch_Match_Slow;
+            }
+            exc_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(exc_v));
+            if (Py_UNLIKELY(!(exc_is_obj))) {
+                goto rop_ExceptMatch_Match_Slow;
+            }
+            pat_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(pattern_v));
+            exc_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(exc_v));
+            exc_tp = ((PyObject *)(exc_o))->ob_type;
+            same_tp = ((const void *)(exc_tp) == (const void *)(pat_o));
+            if (Py_UNLIKELY(!(same_tp))) {
+                goto rop_ExceptMatch_Match_Slow;
+            }
+            flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(exc_tp))->tp_flags);
+            base_exc_flag = ((uint64_t)(Py_TPFLAGS_BASE_EXC_SUBCLASS));
+            is_exc = ((uint64_t)(flags) & (uint64_t)(base_exc_flag));
+            ok_exc = (is_exc != 0);
+            if (Py_UNLIKELY(!(ok_exc))) {
+                goto rop_ExceptMatch_Match_Slow;
+            }
+            matched = true;
+            r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TruthObject", _PyRop_TruthObject(matched, false));
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_pattern = IR_HOME_TAKE(home_pattern, C, 0);
             }
@@ -37971,17 +38051,23 @@ IR_OUTLINED_FN(Cold_ExceptMatch_Match_Invalid) {
             ROP_TAIL_CLOSE(old_dst, rop_ExceptMatch_Match_Tail0_1);
             IR_OUTLINE_DISPATCH();
             rop_ExceptMatch_Match_Tail0_0:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_pattern);
             goto rop_ExceptMatch_Match_Tail0_Rest1;
             rop_ExceptMatch_Match_Tail0_1:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_dst);
             goto rop_ExceptMatch_Match_Tail0_Rest2;
             rop_ExceptMatch_Match_Tail0_Rest1:
             ROP_TAIL_PARK(old_dst);
             rop_ExceptMatch_Match_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_ExceptMatch_Match_Invalid:
-            IR_OUTLINE_GOTO(Cold_ExceptMatch_Match_Invalid);
+            rop_ExceptMatch_Match_Slow:
+            { rop_in_Cold_ExceptMatch_Match_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_ExceptMatch_Match_Slow);
+              ir_in->pattern_v = pattern_v;
+              ir_in->exc_v = exc_v;
+            }
+            IR_OUTLINE_GOTO(Cold_ExceptMatch_Match_Slow);
         }
 
 IR_OUTLINED_FN(Cold_ExceptGroupMatch_Split_Invalid);
@@ -45851,6 +45937,9 @@ IR_OUTLINED_FN(Out_ForIter_Gen_entry) {
             _PyStatusValue ret1;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+            PyObject * o0;
+            PyTypeObject * tp0;
+            void * iternext_fn;
             bool has_iternext_value;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
@@ -45909,7 +45998,10 @@ IR_OUTLINED_FN(Out_ForIter_Gen_entry) {
             exact_enumerate = false;
             goto rop_ForIter_Slot_exact_enumerate2_rest;
             rop_ForIter_Slot_Other:
-            has_iternext_value = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.HasIternextValue", _PyRop_HasIternextValue(a0));
+            o0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(a0));
+            tp0 = ((PyObject *)(o0))->ob_type;
+            iternext_fn = ((PyTypeObject *)(tp0))->tp_value.iternext;
+            has_iternext_value = (iternext_fn != 0);
             if (Py_UNLIKELY(!(has_iternext_value))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
@@ -45992,6 +46084,9 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other) {
     PyValue enumerate_list_step1_given;
     PyValue old_item;
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+    PyObject * o0;
+    PyTypeObject * tp0;
+    void * iternext_fn;
     bool has_iternext_value;
     _PyStatusValue ret1;
     PyValue own_pair_receiver = PyValue_NULL;
@@ -46106,6 +46201,9 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other) {
             PyValue enumerate_list_step1_given;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+            PyObject * o0;
+            PyTypeObject * tp0;
+            void * iternext_fn;
             bool has_iternext_value;
             _PyStatusValue ret1;
             PyValue own_pair_receiver = PyValue_NULL;
@@ -46210,7 +46308,10 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other) {
             exact_enumerate = false;
             goto rop_ForIter_Slot_exact_enumerate3_rest;
             rop_ForIter_Slot_Other:
-            has_iternext_value = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.HasIternextValue", _PyRop_HasIternextValue(a0));
+            o0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(a0));
+            tp0 = ((PyObject *)(o0))->ob_type;
+            iternext_fn = ((PyTypeObject *)(tp0))->tp_value.iternext;
+            has_iternext_value = (iternext_fn != 0);
             if (Py_UNLIKELY(!(has_iternext_value))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }

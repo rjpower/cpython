@@ -10,11 +10,13 @@
 #include "pycore_backoff.h"
 #include "pycore_ceval.h"
 #include "pycore_code.h"
+#include "pycore_dict.h"
 #include "pycore_feedback.h"
 #include "pycore_function.h"
 #include "pycore_ir.h"
 #include "pycore_ir_exception.h"
 #include "pycore_jit.h"
+#include "pycore_lazyimportobject.h"
 #include "pycore_lock.h"
 #include "jit_method.h"
 #include "pycore_pystate.h"
@@ -538,6 +540,233 @@ plan_word_miss_generic(const MJMethod *m, uint32_t w)
         return 0;
     }
     return can_lower_generic_handler(m, w, generic) ? (uint16_t)generic : 0;
+}
+
+static int
+plan_resolve_try_exc_global(MJMethod *m, uint32_t name_idx,
+                            PyTypeObject **out_exc_tp, uint8_t *out_is_builtin)
+{
+    if (m->code->co_names == NULL || !PyTuple_Check(m->code->co_names) ||
+        name_idx >= (uint32_t)PyTuple_GET_SIZE(m->code->co_names)) {
+        return 0;
+    }
+    PyObject *name = _PyTrace_NameAt(m->code, name_idx);
+    if (name == NULL || !PyUnicode_CheckExact(name)) {
+        return 0;
+    }
+    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+    if (hash == -1) {
+        return 0;
+    }
+    PyValue val = PyValue_NULL;
+    PyValueBorrow key_v = PyValue_FromObjectBorrow(name);
+    int rc = _PyDict_GetValue_KnownHash(
+        (PyDictObject *)m->compile_globals, key_v, hash, &val);
+    if (rc < 0) {
+        PyErr_Clear();
+        return 0;
+    }
+    uint8_t is_builtin = 0;
+    if (rc == 0) {
+        if (m->compile_builtins == NULL || !PyDict_CheckExact(m->compile_builtins)) {
+            return 0;
+        }
+        rc = _PyDict_GetValue_KnownHash(
+            (PyDictObject *)m->compile_builtins, key_v, hash, &val);
+        if (rc <= 0) {
+            if (rc < 0) {
+                PyErr_Clear();
+            }
+            return 0;
+        }
+        is_builtin = 1;
+    }
+    PyObject *vo = PyValue_IsObject(val) ? PyValue_AsKnownObjectBorrow(val) : NULL;
+    int matched = (vo != NULL && !PyLazyImport_CheckExact(vo) &&
+                   (vo == PyExc_KeyError ||
+                    vo == PyExc_AttributeError ||
+                    vo == PyExc_IndexError));
+    PyTypeObject *exc_tp = matched ? (PyTypeObject *)vo : NULL;
+    PyValue_CLOSE(val);
+    if (!matched) {
+        return 0;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (m->globals_cell == NULL) {
+        m->globals_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_globals);
+        if (m->globals_cell == NULL) {
+            return 0;
+        }
+    }
+    if (_PyMethodJit_DictCellAddKey(m->globals_cell, hash) < 0) {
+        return 0;
+    }
+    if (is_builtin) {
+        if (m->builtins_cell == NULL) {
+            m->builtins_cell = _PyMethodJit_AcquireDictCell(
+                interp, m->compile_builtins);
+            if (m->builtins_cell == NULL) {
+                return 0;
+            }
+        }
+        if (_PyMethodJit_DictCellAddKey(m->builtins_cell, hash) < 0) {
+            return 0;
+        }
+    }
+    *out_exc_tp = exc_tp;
+    *out_is_builtin = is_builtin;
+    return 1;
+}
+
+/* Recognize pure single-class try/except handlers (KeyError / AttributeError /
+ * IndexError) with no `as e` binding and no calls/closing mutations before
+ * ExceptLeave.Restore, enabling direct exception elision in Tier-2 JIT-M. */
+static void
+plan_try_handlers(MJMethod *m, uint8_t *word_cold)
+{
+    if (m->tier == MJ_TIER_BASELINE || m->code == NULL ||
+        m->code->_co_ir == NULL || m->exec == NULL ||
+        m->compile_globals == NULL || !PyDict_CheckExact(m->compile_globals))
+    {
+        return;
+    }
+    const _PyIRWord *words = m->words;
+    uint32_t nwords = m->nwords;
+    int min_clear = (int)(m->exec->const_first + m->exec->nconst) + 1;
+    int nslots = _PyFrame_NumSlotsForCodeObject(m->code);
+
+    _PyIRSemanticMap semantic = _PyIRSemantic_Stored(m->code);
+    const unsigned char *scan = semantic.exceptions;
+    const unsigned char *end = scan + semantic.exceptions_size;
+    enum { TRY_HANDLER_CAP = 32 };
+    MJTryHandlerInfo found[TRY_HANDLER_CAP];
+    uint16_t nfound = 0;
+
+    while (scan < end && nfound < TRY_HANDLER_CAP) {
+        _PyIRExceptionEntry entry;
+        if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
+            break;
+        }
+        if (entry.recipe != 0 || entry.start < 0 || entry.end <= entry.start ||
+            (uint32_t)entry.end > nwords || entry.target < 0 ||
+            (uint32_t)entry.target >= nwords)
+        {
+            continue;
+        }
+        int first = entry.slot - entry.lasti;
+        if (first < min_clear || first > nslots || nslots - first > 16) {
+            continue;
+        }
+
+        uint32_t w0 = (uint32_t)entry.target;
+        if (!m->winfo[w0].is_head ||
+            m->winfo[w0].handler != ROP_HANDLER_ExceptEnter_Install) {
+            continue;
+        }
+        uint32_t prev_slot = IR_A(words[w0]);
+        uint32_t held_slot = IR_B(words[w0]);
+
+        uint32_t w1 = w0 + (uint32_t)_PyIR_WordLength(words[w0]);
+        if (w1 >= nwords || !m->winfo[w1].is_head ||
+            _PyIR_HandlerFamily[m->winfo[w1].handler] != IR_FAMILY_GlobalRead) {
+            continue;
+        }
+        uint32_t pat_slot = IR_A(words[w1]);
+        uint32_t name_idx = IR_B(words[w1]);
+
+        uint32_t w2 = w1 + (uint32_t)_PyIR_WordLength(words[w1]);
+        if (w2 >= nwords || !m->winfo[w2].is_head ||
+            m->winfo[w2].handler != ROP_HANDLER_ExceptMatch_Match ||
+            IR_B(words[w2]) != held_slot || IR_C(words[w2]) != pat_slot)
+        {
+            continue;
+        }
+        uint32_t m_slot = IR_A(words[w2]);
+
+        uint32_t w3 = w2 + (uint32_t)_PyIR_WordLength(words[w2]);
+        if (w3 >= nwords || !m->winfo[w3].is_head ||
+            _PyIR_HandlerFamily[m->winfo[w3].handler] != IR_FAMILY_BranchTruth ||
+            IR_A(words[w3]) != m_slot)
+        {
+            continue;
+        }
+
+        uint32_t w4 = w3 + (uint32_t)_PyIR_WordLength(words[w3]);
+        if (w4 >= nwords || !m->winfo[w4].is_head ||
+            m->winfo[w4].handler != ROP_HANDLER_Retire_Close ||
+            IR_A(words[w4]) != 1 || IR_B(words[w4]) != held_slot)
+        {
+            continue;
+        }
+
+        uint32_t w5 = w4 + (uint32_t)_PyIR_WordLength(words[w4]);
+        if (w5 >= nwords || !m->winfo[w5].is_head) {
+            continue;
+        }
+        int16_t copy_dst = -1, copy_src = -1;
+        uint32_t leave_w = w5;
+        if (m->winfo[w5].handler == ROP_HANDLER_LocalRead_Bound) {
+            uint32_t dst = IR_A(words[w5]);
+            uint32_t src = IR_B(words[w5]);
+            if ((int)dst < first || (int)dst >= nslots || (int)src >= first) {
+                continue;
+            }
+            copy_dst = (int16_t)dst;
+            copy_src = (int16_t)src;
+            leave_w = w5 + (uint32_t)_PyIR_WordLength(words[w5]);
+            if (leave_w >= nwords || !m->winfo[leave_w].is_head) {
+                continue;
+            }
+        }
+        if (m->winfo[leave_w].handler != ROP_HANDLER_ExceptLeave_Restore ||
+            IR_A(words[leave_w]) != prev_slot)
+        {
+            continue;
+        }
+        uint32_t target_w = leave_w + (uint32_t)_PyIR_WordLength(words[leave_w]);
+        if (target_w >= nwords || !m->winfo[target_w].is_head ||
+            (target_w >= (uint32_t)entry.start && target_w < (uint32_t)entry.end))
+        {
+            continue;
+        }
+
+        PyTypeObject *exc_tp = NULL;
+        uint8_t is_builtin = 0;
+        if (!plan_resolve_try_exc_global(m, name_idx, &exc_tp, &is_builtin)) {
+            continue;
+        }
+
+        m->winfo[target_w].is_leader = 1;
+        if (word_cold != NULL) {
+            for (uint32_t u = target_w; u < nwords; ) {
+                if (u != target_w && m->winfo[u].is_leader) {
+                    break;
+                }
+                word_cold[u] = 0;
+                u += (uint32_t)_PyIR_WordLength(words[u]);
+            }
+        }
+        found[nfound++] = (MJTryHandlerInfo){
+            .try_start = (uint32_t)entry.start,
+            .try_end = (uint32_t)entry.end,
+            .target_w = target_w,
+            .first_clear = (int16_t)first,
+            .copy_dst = copy_dst,
+            .copy_src = copy_src,
+            .is_builtin = is_builtin,
+            .exc_type = exc_tp,
+        };
+    }
+
+    if (nfound > 0) {
+        MJTryHandlerInfo *arr = _PyJitZone_Alloc(
+            &m->zone, (size_t)nfound * sizeof(MJTryHandlerInfo));
+        if (arr != NULL) {
+            memcpy(arr, found, (size_t)nfound * sizeof(MJTryHandlerInfo));
+            m->try_handlers = arr;
+            m->ntry_handlers = nfound;
+        }
+    }
 }
 
 /* Decode the IR exception table via _PyIR_ExceptionNext() to mark every
@@ -1576,6 +1805,7 @@ _PyMethodPlan_Build(MJMethod *m)
             plan_mark_cold_blocks(m, word_cold);
         }
     }
+    plan_try_handlers(m, word_cold);
 
     /* Pass 2: decide per-word lowering, gates, miss copies, and OSR sites. */
     uint32_t nlowered = 0;

@@ -54,7 +54,6 @@ typedef enum {
     MJ_SPECIAL_UNPACK_GENERIC,
     MJ_SPECIAL_BINARY_GENERIC,
     MJ_SPECIAL_ADD_GENERIC,
-    MJ_SPECIAL_GETATTR_POINTER_SLOT,
     MJ_SPECIAL_FOR_ITER_GEN,
     MJ_SPECIAL_SEND_GEN,
     MJ_SPECIAL_YIELD,
@@ -340,6 +339,18 @@ typedef struct {
 } MJWordInfo;
 
 /* Whole-method compilation state (allocated on stack/zone during compile) */
+/* Recognized pure single-class try/except handler for exception elision */
+typedef struct {
+    uint32_t try_start;
+    uint32_t try_end;
+    uint32_t target_w;      /* word immediately after ExceptLeave.Restore */
+    int16_t  first_clear;   /* entry.slot - entry.lasti (error_clear_slots start) */
+    int16_t  copy_dst;      /* >= 0 if single LocalRead.Bound before ExceptLeave */
+    int16_t  copy_src;
+    uint8_t  is_builtin;    /* 1 if exc_type resolved via builtins, 0 if module globals */
+    PyTypeObject *exc_type; /* PyExc_KeyError / PyExc_AttributeError / PyExc_IndexError */
+} MJTryHandlerInfo;
+
 struct MJMethod {
     PyCodeObject *code;
     _PyCodeExec *exec;
@@ -411,6 +422,10 @@ struct MJMethod {
     uint8_t leaf_self_rejected;
     uint8_t leaf_argc;
     uint8_t leaf_nslots;
+
+    /* Pure try/except handlers eligible for exception elision (plan.c) */
+    MJTryHandlerInfo *try_handlers;
+    uint16_t ntry_handlers;
 
     int failed;
 };
@@ -719,6 +734,12 @@ extern void _PyMethodJit_ComputeTplLiveness(MJMethod *m,
                                             const uint8_t *reachable,
                                             uint64_t *tpl_live_in,
                                             uint64_t *tpl_live_out);
+
+extern const MJTryHandlerInfo *_PyMethodJit_FindTryHandler(
+    const MJMethod *m, uint32_t py_word, PyObject *exc_type);
+extern int32_t _PyMethodJit_EmitTryElideBlock(
+    MJMethod *m, uint32_t py_word, MJFramePhase phase,
+    const MJTryHandlerInfo *th, int32_t fallback_bid);
 
 /* Stage 2 (method/codegen.c): allocate, lower, place, and seal into unit.
  * Returns 0 on success, -1 on failure. */

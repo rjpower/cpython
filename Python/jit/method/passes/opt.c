@@ -9,6 +9,7 @@
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
 #include "jit_simplify.h"           // _PyJitFacts, _PyJitFold_*
+#include "generated_jit_patterns.c.h"
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "pycore_pystate.h"         // _PyStackChunk
@@ -3838,6 +3839,123 @@ mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi)
     return changed;
 }
 
+static int
+mj_simplify_block_patterns(MJBlock *b)
+{
+    _PyJitIR *ir = b->ir;
+    uint32_t nins = ir->nins;
+    int changed = 0;
+    for (uint32_t k = 0; k < nins; k++) {
+        _PyJitIns *ins = &ir->ins[k];
+        uint16_t op = ins->op;
+        if (op == _PyJIT_OP_trace_Const || ins->own != _PyJIT_OWN_NONE ||
+            !_PyJit_Ops[op].pure || _PyJit_Ops[op].ncases != 1 ||
+            _PyJit_Ops[op].nrequires != 0)
+        {
+            continue;
+        }
+        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        if (ins->nargs > 0 && ins->nargs <= _PyJIT_MAX_ARGS) {
+            uint64_t cv[_PyJIT_MAX_ARGS] = {0};
+            int all_c = 1;
+            for (int j = 0; j < ins->nargs; j++) {
+                if (a[j] >= k || ir->ins[a[j]].op != _PyJIT_OP_trace_Const) {
+                    all_c = 0;
+                    break;
+                }
+                cv[j] = (uint64_t)ir->ins[a[j]].imm;
+            }
+            int64_t out = 0;
+            if (all_c && _PyJitFold_EvalPureOp(op, cv, ins->nargs, &out)) {
+                uint8_t rep = ins->rep;
+                *ins = (_PyJitIns){
+                    .op = _PyJIT_OP_trace_Const,
+                    .rep = rep,
+                    .nargs = 0,
+                    .own = _PyJIT_OWN_NONE,
+                    .keeper = _PyJIT_NO_REF,
+                    .snap = _PyJIT_NO_SNAP,
+                    .field = _PyJIT_FIELD_COUNT,
+                    .imm = out,
+                };
+                changed = 1;
+                continue;
+            }
+        }
+
+        _PyJitRef alg_ref = _PyJIT_NO_REF;
+        uint8_t alg_rep = _PyJIT_REP_NONE;
+        int64_t alg_val = 0;
+        int alg = _PyJitFold_Algebraic(ir, op, ins->rep, a, ins->nargs, 1,
+                                       &alg_ref, &alg_rep, &alg_val);
+        if (alg == 1 && alg_ref < k && ir->ins[alg_ref].rep == ins->rep) {
+            mj_replace_ref(b, (_PyJitRef)k, alg_ref);
+            mj_erase_ins(ir, k);
+            changed = 1;
+            continue;
+        }
+        if (alg == 2 && alg_rep == ins->rep) {
+            *ins = (_PyJitIns){
+                .op = _PyJIT_OP_trace_Const,
+                .rep = alg_rep,
+                .nargs = 0,
+                .own = _PyJIT_OWN_NONE,
+                .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP,
+                .field = _PyJIT_FIELD_COUNT,
+                .imm = alg_val,
+            };
+            changed = 1;
+            continue;
+        }
+
+        _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, ins, a);
+        if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < k &&
+            ir->ins[rw.ref].rep == ins->rep)
+        {
+            mj_replace_ref(b, (_PyJitRef)k, rw.ref);
+            mj_erase_ins(ir, k);
+            changed = 1;
+        }
+        else if (rw.kind == _PyJIT_REWRITE_CONST && rw.rep == ins->rep) {
+            *ins = (_PyJitIns){
+                .op = _PyJIT_OP_trace_Const,
+                .rep = rw.rep,
+                .nargs = 0,
+                .own = _PyJIT_OWN_NONE,
+                .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP,
+                .field = _PyJIT_FIELD_COUNT,
+                .imm = rw.imm,
+            };
+            changed = 1;
+        }
+        else if (rw.kind == _PyJIT_REWRITE_OP && rw.rep == ins->rep &&
+                 rw.nargs <= ins->nargs)
+        {
+            int ok = 1;
+            for (int j = 0; j < rw.nargs; j++) {
+                if (rw.args[j] >= k) {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (ok) {
+                ins->op = rw.op;
+                ins->field = _PyJIT_FIELD_COUNT;
+                ins->imm = 0;
+                ins->nargs = rw.nargs;
+                _PyJitRef *dst = &ir->operands[ins->args];
+                for (int j = 0; j < rw.nargs; j++) {
+                    dst[j] = rw.args[j];
+                }
+                changed = 1;
+            }
+        }
+    }
+    return changed;
+}
+
 int
 _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
 {
@@ -3855,7 +3973,12 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
         if ((reach != NULL && !reach[bi]) || m->blocks[bi].is_cold) {
             continue;
         }
-        if (mj_forward_block_frame_slots(&m->blocks[bi], lmask_lo, lmask_hi)) {
+        int bchg = mj_forward_block_frame_slots(&m->blocks[bi], lmask_lo, lmask_hi);
+        if (mj_simplify_block_patterns(&m->blocks[bi])) {
+            bchg = 1;
+        }
+        if (bchg) {
+            _PyMethodOpt_DceBlock(&m->zone, &m->blocks[bi]);
             any = 1;
         }
     }

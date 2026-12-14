@@ -462,6 +462,7 @@ typedef enum {
     _PyJIT_FIELD_Type_prop_bloom,
     _PyJIT_FIELD_Type_value_getattro,
     _PyJIT_FIELD_Type_value_setattro,
+    _PyJIT_FIELD_Type_value_iternext,
     _PyJIT_FIELD_HeapType_getitem,
     _PyJIT_FIELD_HeapType_getitem_version,
     _PyJIT_FIELD_HeapType_iter,
@@ -473,6 +474,7 @@ typedef enum {
     _PyJIT_FIELD_InlineValues_shape,
     _PyJIT_FIELD_InlineValues_values,
     _PyJIT_FIELD_ManagedDictPointer_dict,
+    _PyJIT_FIELD_PointerSlot_value,
     _PyJIT_FIELD_Dict_used,
     _PyJIT_FIELD_Dict_keys,
     _PyJIT_FIELD_Dict_values,
@@ -481,6 +483,7 @@ typedef enum {
     _PyJIT_FIELD_DictKeys_log2_size,
     _PyJIT_FIELD_DictKeys_index_bytes,
     _PyJIT_FIELD_DictKeys_version,
+    _PyJIT_FIELD_DictKeys_usable,
     _PyJIT_FIELD_DictKeys_nentries,
     _PyJIT_FIELD_DictKeys_indices,
     _PyJIT_FIELD_DictKeyEntry_hash,
@@ -488,11 +491,14 @@ typedef enum {
     _PyJIT_FIELD_DictKeyEntry_value,
     _PyJIT_FIELD_UnicodeEntry_key,
     _PyJIT_FIELD_UnicodeEntry_value,
+    _PyJIT_FIELD_Set_flags,
     _PyJIT_FIELD_Set_fill,
     _PyJIT_FIELD_Set_used,
     _PyJIT_FIELD_Set_mask,
     _PyJIT_FIELD_Set_table,
+    _PyJIT_FIELD_Set_hash,
     _PyJIT_FIELD_Set_finger,
+    _PyJIT_FIELD_Set_weakreflist,
     _PyJIT_FIELD_DictIter_dict,
     _PyJIT_FIELD_DictIter_used,
     _PyJIT_FIELD_DictIter_pos,
@@ -684,7 +690,7 @@ PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];
 #define _PyJIT_MAX_REQUIRES 2
 #define _PyJIT_MAX_ENSURES 3
 #define _PyJIT_MAX_SUFFICIENT 4
-#define _PyJIT_FIELD_WORDS 3
+#define _PyJIT_FIELD_WORDS 4
 #define _PyJIT_EXACT_TYPES 4
 
 #endif  /* !Py_INTERNAL_JIT_OPS_H */

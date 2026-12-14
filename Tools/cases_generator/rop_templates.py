@@ -720,6 +720,8 @@ class Builder:
         if (callee == "own.RetireFailedCall" and isinstance(args[0], SpanLit)
                 and all(self.is_home(a) for a in args[0].items)):
             return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(a.name)) for a in args[0].items])]
+        if callee == "own.RetireFailedOperand" and len(args) >= 2 and self.is_home(args[1]):
+            return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(args[1].name))])]
         if callee == "frame.RecursionClear":
             return [Op(Code.OP, rop_trace_ops.op_id("trace.CStackOk"), dst, [], rep="BOOL")]
         x = self.program.externs.get(callee)
@@ -862,6 +864,20 @@ class Builder:
 
     def slot_view(self, callee: str, args, dst: int, rep: str) -> list[Op]:
         view = rop_layouts.SLOT_VIEWS[callee]
+        if view.c == rop_layouts._POINTER:
+            off, addr = self.temp("I64"), self.temp("PTR")
+            r = self.arg(args[1])
+            t = self.low.type_of(args[1])
+            lay = self.program.layouts.of_schema_type(t)
+            return [
+                Op(Code.FB_LOAD, dst=off, args=[r],
+                   aux=rop_trace_ops.field_id(lay.name, "offset"), rep="I64"),
+                Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), addr,
+                   [self.arg(args[0]), (Arg.VALUE, off)], rep="PTR"),
+                Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                   [(Arg.VALUE, addr), (Arg.NOINDEX, 0)],
+                   rop_trace_ops.field_id("PointerSlot", "value"), rep="PTR"),
+            ]
         if view.c != rop_layouts._WORD:
             return [self.unsupported(f"{callee} has no trace lowering")]
         ops, addr = self.slot_address(args[0], args[1])

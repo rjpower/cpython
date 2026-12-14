@@ -79,6 +79,43 @@ extern int _PyJitIntrinsic_EmitDictGetHit(
     _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef default_val,
     PyObject *const_ko, Py_hash_t const_hash, _PyJitRef *out_res);
 
+/* Compute branchless u8/u16 (3 <= log2 <= 15) index-table geometry for a
+ * combined PyDictKeysObject: outputs ix_ptr (&keys->dk_indices[slot << wide]
+ * minus offsetof(dk_indices)), idx_bytes (size << wide), ix_mask (0xFF or
+ * 0xFFFF), and optional ix_limit (128 or 32768). */
+extern void _PyJitIntrinsic_EmitDictIndexGeom(
+    const _PyJitEmitSink *s, _PyJitRef keys, _PyJitRef log2,
+    _PyJitRef size, _PyJitRef slot,
+    _PyJitRef *out_ix_ptr, _PyJitRef *out_idx_bytes,
+    _PyJitRef *out_ix_mask, _PyJitRef *out_ix_limit);
+
+/* Shared empty-slot insert into a combined PyDictObject (3 <= dk_log2_size <= 15).
+ * Caller has verified exact PyDict_Type, unwatched, ma_values == NULL, dk_kind
+ * matches is_general, key is exact str (cached hash) or inline int51 (hash != -1),
+ * GC tracking is satisfied, ix_ptr addresses dk_indices[slot << wide] == DKIX_EMPTY,
+ * ix_mask is 0xFF (u8) or 0xFFFF (u16), and idx_bytes == (1 << log2) << wide.
+ * Guards dk_usable > 0, then commits entry, dk_indices[slot], dk_version = 0,
+ * dk_usable--, dk_nentries++, and ma_used++.
+ * When take_kv != 0, key_val and val_val are already owned and moved directly. */
+extern int _PyJitIntrinsic_EmitDictInsertEmpty(
+    const _PyJitEmitSink *s, int is_general, int take_kv,
+    _PyJitRef do_, _PyJitRef keys, _PyJitRef ix_ptr, _PyJitRef ix_mask,
+    _PyJitRef idx_bytes, _PyJitRef hash, _PyJitRef key_val, _PyJitRef val_val);
+
+/* Compute &table[slot] for a 16-byte setentry hash table. */
+extern _PyJitRef _PyJitIntrinsic_EmitSetEntryPtr(
+    const _PyJitEmitSink *s, _PyJitRef table, _PyJitRef slot);
+
+/* Shared empty-slot commit into an exact PySetObject for an exact str or
+ * inline int51 key (neither is GC-tracked).  Caller has verified exact
+ * PySet_Type, slot `ep` holds PyValue_NULL, and `hash != -1`.  Guards
+ * (fill + 1) * 5 < mask * 3 before mutating fill, used, entry, and
+ * clearing _Py_SET_ASCII_STATE_MASK in ob_flags. */
+extern int _PyJitIntrinsic_EmitSetAddCommitEmpty(
+    const _PyJitEmitSink *s, int take_key, int is_int51,
+    _PyJitRef so, _PyJitRef mask, _PyJitRef ep,
+    _PyJitRef hash, _PyJitRef key_val);
+
 /* Shared compact-ASCII constant byte comparison (1 <= len <= 16). */
 extern _PyJitRef _PyJitIntrinsic_EmitAsciiBytesEq(
     const _PyJitEmitSink *s, _PyJitRef base, int64_t disp,

@@ -3280,6 +3280,39 @@ class TraceCallTests(unittest.TestCase):
                          "Tuple.size", "Set.used"):
             self.assertIn(expected, fields_loaded)
 
+    def test_iter22a_rop_templates_and_fastpaths(self):
+        # ExceptMatch.Match, ExceptGroupMatch.Split, and GetAttr.PointerSlot
+        # must all lower to traceable templates (no _PyTRACE_TPL_UNSUPPORTED).
+        tpl_path = ROOT / "Python" / "jit" / "generated" / "generated_jit_templates.h"
+        tpl_text = tpl_path.read_text(encoding="utf-8")
+        # Only the enum definition itself should mention _PyTRACE_TPL_UNSUPPORTED
+        # (zero unsupported ops emitted into any arm template).
+        self.assertEqual(tpl_text.count("_PyTRACE_TPL_UNSUPPORTED"), 1)
+        for arm_name in ("ExceptMatch.Match", "ExceptGroupMatch.Split",
+                         "GetAttr.PointerSlot"):
+            self.assertIn(arm_name, self.program.arms)
+            self.assertIn(f'{{"{arm_name}", 1,', tpl_text)
+        # ForIter.Slot loads Type.value_iternext directly (no obj.HasIternextValue).
+        foriter_slot = self.program.arms["ForIter.Slot"]
+        callees = {
+            stmt.value.callee
+            for blk in foriter_slot.graph.blocks
+            for stmt in blk.stmts
+            if isinstance(stmt, rop_model.Let)
+            and isinstance(stmt.value, rop_model.Call)
+        }
+        self.assertNotIn("obj.HasIternextValue", callees)
+        # Send.Complete uses own.CloseCompletedReceiver matching ForIter.Complete.
+        send_complete = self.program.completions["Send.Complete"]
+        send_callees = {
+            stmt.value.callee
+            for blk in send_complete.graph.blocks
+            for stmt in blk.stmts
+            if isinstance(stmt, rop_model.Let)
+            and isinstance(stmt.value, rop_model.Call)
+        }
+        self.assertIn("own.CloseCompletedReceiver", send_callees)
+
 
 if __name__ == "__main__":
     unittest.main()

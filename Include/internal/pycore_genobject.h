@@ -47,9 +47,31 @@ extern void _PyGen_DiscardCall(PyGenObject *gen);
 
 PyAPI_FUNC(PyObject *)_PyGen_yf(PyGenObject *);
 extern int _PyGen_ClearFrame(PyGenObject *self);
+/* Pinned-chain C drain flag on non-async PyGenObject (reuses the unused
+ * gi_running_async byte; async generators never enter _PyGen_DrainToList).
+ * When non-zero on an executing delegating generator inside _PyGen_DrainToList,
+ * a yielding sub-generator suspends directly back to the C drain loop while
+ * keeping this delegating parent linked on the frame stack. */
+#define _PyGen_DRAIN_PINNED_OFFSET offsetof(PyGenObject, gi_running_async)
+
 /* Consume a last owner only when cleared-container destruction cannot reenter.
  * False leaves the owner intact. */
 PyAPI_FUNC(bool) _PyGen_TryCloseClearedNoReentry(PyObject *self);
+
+/* Fast close for a completed generator/coroutine receiver from inline JIT-M
+ * generator return: uses _PyGen_TryCloseClearedNoReentry when possible,
+ * otherwise falls back to Py_DECREF + _PyFinalizerQueue_DrainPending. */
+extern void _PyGen_CloseCompleted(PyThreadState *tstate, PyObject *rcv);
+
+/* Direct C->JIT entry with _PyRop_EnterChain for non-throwing, unhooked
+ * gen_send_value_ex calls (defined in Python/rop_externs_frame.c). */
+extern PyValue _PyGen_EvalSendDirect(PyThreadState *tstate, PyGenObject *gen,
+                                     PyValueBorrow arg);
+
+/* Amortized C-consumer drain loop with pinned-chain delegation for
+ * list_extend_iter_lock_held ("".join(gen), list(gen), tuple(gen), etc.;
+ * defined in Python/rop_externs_frame.c). Returns 0 on success, -1 on error. */
+extern int _PyGen_DrainToList(PyGenObject *gen, PyListObject *list);
 
 /* Set StopIteration(value), or a bare StopIteration for PyValue_NULL.
    Return 0, or -1 with another exception set. StopIteration's value field

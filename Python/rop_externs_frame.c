@@ -3,6 +3,8 @@
  * value-span operations. */
 
 #include "ceval_shared.h"
+#include "ceval_tail.h"           // _PyEval_StartFrame(), _PyIRTailFn
+#include "pycore_genobject.h"     // _PyGen_EvalSendDirect(), _PyGen_DrainToList()
 
 /* ---- Internal helpers ---- */
 
@@ -291,6 +293,434 @@ _PyRop_EnterClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
     return _PyRop_LinkGenerator(tstate, frame, gen, sent);
+}
+
+/* ---- Direct C->JIT generator entry & pinned-chain drain ---------------- */
+
+#if defined(_PY_JIT_SUPPORTED)
+static inline Py_ALWAYS_INLINE _PyIRTailFn
+eval_gen_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *target,
+                   _PyInterpreterFrame *caller_frame,
+                   _PyInstr **out_next_instr)
+{
+    if (Py_UNLIKELY(target->depth > tstate->py_recursion_limit) ||
+        Py_UNLIKELY(((_PyThreadStateImpl *)tstate)->trace_recording) ||
+        Py_UNLIKELY(tstate->interp->eval_frame != NULL))
+    {
+        return NULL;
+    }
+#ifdef WITH_DTRACE
+    if (Py_UNLIKELY(PyDTrace_FUNCTION_ENTRY_ENABLED())) {
+        return NULL;
+    }
+#endif
+#ifdef Py_DEBUG
+    if (Py_UNLIKELY(_PyFrame_HasLLTrace(target)) ||
+        Py_UNLIKELY(caller_frame != NULL &&
+                    (caller_frame->flags & _PyFRAME_F_LLTRACE)) ||
+        Py_UNLIKELY(Py_GETENV("PYTHON_LLTRACE") != NULL))
+    {
+        return NULL;
+    }
+#else
+    (void)caller_frame;
+#endif
+    const _PyCodeExec *exec = _PyFrame_Exec(target);
+    const void *const *entries = exec->jit_entries;
+    if (entries == NULL || exec->observe != NULL) {
+        return NULL;
+    }
+    _PyInstr *next_instr = target->instr_ptr;
+    if (_PyRop_StartSkips(tstate, target, next_instr)) {
+        next_instr++;
+    }
+    if (IR_IS_STATIC_WORD(next_instr)) {
+        return NULL;
+    }
+    uint32_t idx = (uint32_t)(next_instr - target->ir_words);
+    if (idx >= exec->nwords || !_PyJitUnit_CanRejoin(exec->jit_unit, idx)) {
+        return NULL;
+    }
+    *out_next_instr = next_instr;
+    return (_PyIRTailFn)entries[idx];
+}
+
+static Py_NO_INLINE PyValue
+rop_call_gen_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyInstr *next_instr, _PyIRTailFn entry_fn)
+{
+    return entry_fn(tstate, frame, next_instr, 0);
+}
+#endif
+
+static Py_NO_INLINE PyValue
+rop_call_gen_start_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    return _PyEval_StartFrame(tstate, frame, frame->instr_ptr, 0);
+}
+
+/* Direct C->JIT entry for non-throwing, unhooked gen_send_value_ex calls:
+ * links the generator, descends any yield-from delegation chain via
+ * _PyRop_EnterChain, and jumps straight into a live JIT-M compiled entry
+ * without bouncing through _PyEval_EvalFrameLoop -> ir_tail_start_frame.
+ *
+ * Invariants match _PyEval_EvalFrameLoop (Python/ceval.c) and
+ * eval_vector_jit_direct (Python/ceval_call.c). */
+Py_NO_INLINE _Py_NO_STACK_PROTECTOR PyValue
+_PyGen_EvalSendDirect(PyThreadState *tstate, PyGenObject *gen,
+                      PyValueBorrow arg)
+{
+    _Py_EnsureTstateNotNULL(tstate);
+    check_invalid_reentrancy();
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
+    EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
+    CALL_STAT_INC(pyeval_calls);
+
+    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(tstate, ""))) {
+        gen->gi_exc_state.previous_item = tstate->exc_info;
+        tstate->exc_info = &gen->gi_exc_state;
+        _PyEval_FrameClearAndPop(tstate, frame);
+        return PyValue_NULL;
+    }
+
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+    PyObject **outer_floor = borrow->eval_floor;
+    int outer_request = _Py_eval_breaker_bit_is_set(tstate,
+                                                    _PY_BORROW_RELEASE_BIT);
+    PyObject **floor = borrow->top;
+    borrow->eval_floor = floor;
+    int outer_in_call = borrow->in_call;
+    borrow->in_call = 0;
+
+    _PyEvalActivation activation;
+    activation.previous = tstate_impl->eval_activation;
+    activation.source_error_frame = NULL;
+    activation.source_error_handler = (_PyExceptionHandler){0};
+    activation.observer_context = NULL;
+    activation.jit_departing = tstate_impl->jit_departing;
+    tstate_impl->jit_departing = 0;
+#ifdef Py_STATS
+    activation.last_handler = 0;
+#endif
+    tstate_impl->eval_activation = &activation;
+#if _Py_STACK_GROWS_DOWN
+    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation < (uintptr_t)activation.previous);
+#else
+    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation > (uintptr_t)activation.previous);
+#endif
+
+    _PyEntryFrame *entry = &activation.entry;
+    entry->frame.slots[0] = PyValue_NULL;
+    entry->stack[0] = PyValue_NULL;
+#if defined(Py_DEBUG)
+    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
+#endif
+    entry->frame.f_executable = NULL;
+    entry->frame.f_funcobj = NULL;
+    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
+    entry->frame.instr_ptr = tramp;
+    entry->frame.ir_words = tramp;
+    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
+    entry->frame.flags = 0;
+    entry->frame.return_slot = 1;
+    entry->frame.return_pc = tramp;
+    entry->frame.previous = tstate->current_frame;
+    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+
+    frame->previous = &entry->frame;
+    frame->depth = entry->frame.depth + 1;
+    _PyErr_StackItem *prev_exc_info = tstate->exc_info;
+    gen->gi_exc_state.previous_item = prev_exc_info;
+    tstate->exc_info = &gen->gi_exc_state;
+
+    PyValue sent = PyValue_IsNull(arg) ? PyValue_None : PyValue_DUP(arg);
+    _PyInterpreterFrame *target = _PyRop_EnterChain(
+        tstate, frame, PyValue_Borrow(sent));
+    _PyFrame_SetReturnValue(target, sent);
+    tstate->current_frame = target;
+
+    PyValue result;
+#if defined(_PY_JIT_SUPPORTED)
+    _PyInstr *next_instr;
+    _PyIRTailFn entry_fn = eval_gen_jit_entry(
+        tstate, target, entry->frame.previous, &next_instr);
+    if (entry_fn != NULL) {
+        tstate->interp->ceval.jit_handoffs++;
+        result = rop_call_gen_jit_entry(tstate, target, next_instr, entry_fn);
+    }
+    else
+#endif
+    {
+        result = rop_call_gen_start_frame(tstate, target);
+    }
+
+    assert(tstate->exc_info == prev_exc_info);
+    assert(tstate_impl->eval_activation == &activation);
+    assert(tstate_impl->trace_activation != &activation);
+    tstate_impl->eval_activation = activation.previous;
+    tstate_impl->jit_departing = activation.jit_departing;
+    if (Py_UNLIKELY(activation.previous == NULL &&
+                    (tstate->interp->ceval.jit_dead != NULL ||
+                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
+    {
+        _PyJit_Reclaim(tstate->interp);
+    }
+    assert(borrow->eval_floor == floor);
+    _PyBorrowScope_Exit(tstate, floor);
+    borrow->eval_floor = outer_floor;
+    borrow->in_call = outer_in_call;
+    if (Py_UNLIKELY(outer_request && outer_floor != NULL && borrow->top != outer_floor)) {
+        _PyBorrow_RequestRelease(tstate);
+    }
+    return result;
+}
+
+static int
+drain_gen_fallback(PyGenObject *gen, PyListObject *list)
+{
+    for (;;) {
+        _PyStatusValue step = _PyValue_IterNext((PyObject *)gen);
+        if (step.status == PYGEN_ERROR) {
+            return -1;
+        }
+        if (step.status == PYGEN_RETURN) {
+            return 0;
+        }
+        if (_PyList_AppendTakeValue(list, step.value) < 0) {
+            return -1;
+        }
+    }
+}
+
+/* Amortized C-consumer drain loop with pinned-chain yield-from delegation for
+ * list_extend_iter_lock_held ("".join(gen), list(gen), tuple(gen), etc.). */
+Py_NO_INLINE _Py_NO_STACK_PROTECTOR int
+_PyGen_DrainToList(PyGenObject *gen, PyListObject *list)
+{
+#ifdef Py_GIL_DISABLED
+    return drain_gen_fallback(gen, list);
+#else
+    assert(PyGen_CheckExact((PyObject *)gen));
+    int8_t frame_state = gen->gi_frame_state;
+    if (FRAME_STATE_FINISHED(frame_state)) {
+        return 0;
+    }
+    if (Py_UNLIKELY(frame_state == FRAME_EXECUTING)) {
+        PyErr_SetString(PyExc_ValueError, "generator already executing");
+        return -1;
+    }
+
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
+        return drain_gen_fallback(gen, list);
+    }
+
+    _Py_EnsureTstateNotNULL(tstate);
+    check_invalid_reentrancy();
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
+
+    gen->gi_frame_state = FRAME_EXECUTING;
+    _PyInterpreterFrame *root_frame = &gen->gi_iframe;
+    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(tstate, ""))) {
+        gen->gi_exc_state.previous_item = tstate->exc_info;
+        tstate->exc_info = &gen->gi_exc_state;
+        _PyEval_FrameClearAndPop(tstate, root_frame);
+        return -1;
+    }
+
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+    PyObject **outer_floor = borrow->eval_floor;
+    int outer_request = _Py_eval_breaker_bit_is_set(tstate,
+                                                    _PY_BORROW_RELEASE_BIT);
+    PyObject **floor = borrow->top;
+    borrow->eval_floor = floor;
+    int outer_in_call = borrow->in_call;
+    borrow->in_call = 0;
+
+    _PyEvalActivation activation;
+    activation.previous = tstate_impl->eval_activation;
+    activation.source_error_frame = NULL;
+    activation.source_error_handler = (_PyExceptionHandler){0};
+    activation.observer_context = NULL;
+    activation.jit_departing = tstate_impl->jit_departing;
+    tstate_impl->jit_departing = 0;
+#ifdef Py_STATS
+    activation.last_handler = 0;
+#endif
+    tstate_impl->eval_activation = &activation;
+#if _Py_STACK_GROWS_DOWN
+    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation < (uintptr_t)activation.previous);
+#else
+    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation > (uintptr_t)activation.previous);
+#endif
+
+    _PyEntryFrame *entry = &activation.entry;
+    entry->frame.slots[0] = PyValue_NULL;
+    entry->stack[0] = PyValue_NULL;
+#if defined(Py_DEBUG)
+    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
+#endif
+    entry->frame.f_executable = NULL;
+    entry->frame.f_funcobj = NULL;
+    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
+    entry->frame.instr_ptr = tramp;
+    entry->frame.ir_words = tramp;
+    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
+    entry->frame.flags = 0;
+    entry->frame.return_slot = 1;
+    entry->frame.return_pc = tramp;
+    entry->frame.previous = tstate->current_frame;
+    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+
+    /* Pin root so a delegating depth-1 sub-generator can suspend directly back
+     * here without unlinking/re-linking root on every yield. */
+    assert(gen->gi_running_async == 0);
+    gen->gi_running_async = 1;
+
+    int rc = 0;
+    _PyInterpreterFrame *pinned_leaf = NULL;
+    bool root_claimed = true;
+
+    for (;;) {
+        _PyInterpreterFrame *target;
+        if (pinned_leaf != NULL) {
+            assert(tstate->current_frame == root_frame);
+            assert(gen->gi_frame_state == FRAME_EXECUTING);
+            PyGenObject *leaf_gen = _PyGen_GetGeneratorFromFrame(pinned_leaf);
+            assert(leaf_gen->gi_frame_state < _PyGen_CLAIM_BOUND);
+            leaf_gen->gi_frame_state = FRAME_EXECUTING;
+            pinned_leaf->previous = root_frame;
+            pinned_leaf->depth = root_frame->depth + 1;
+            leaf_gen->gi_exc_state.previous_item = tstate->exc_info;
+            tstate->exc_info = &leaf_gen->gi_exc_state;
+            target = pinned_leaf;
+            pinned_leaf = NULL;
+        }
+        else {
+            if (!root_claimed) {
+                assert(gen->gi_frame_state < _PyGen_CLAIM_BOUND);
+                gen->gi_frame_state = FRAME_EXECUTING;
+                root_claimed = true;
+            }
+            root_frame->previous = &entry->frame;
+            root_frame->depth = entry->frame.depth + 1;
+            gen->gi_exc_state.previous_item = tstate->exc_info;
+            tstate->exc_info = &gen->gi_exc_state;
+            target = _PyRop_EnterChain(tstate, root_frame,
+                                       PyValue_Borrow(PyValue_None));
+        }
+        _PyFrame_SetReturnValue(target, PyValue_None);
+        tstate->current_frame = target;
+
+        EVAL_CALL_STAT_INC(EVAL_CALL_GENERATOR);
+        EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
+        CALL_STAT_INC(pyeval_calls);
+
+        /* Inline MJ_TERM_GEN_SUSPEND writes the suspended leaf frame into
+         * entry->frame.slots[0] and leaves tstate->current_frame == root_frame
+         * iff it took the pinned-chain fast path. */
+        entry->frame.slots[0] = PyValue_NULL;
+
+        PyValue result;
+#if defined(_PY_JIT_SUPPORTED)
+        _PyInstr *next_instr;
+        _PyIRTailFn entry_fn = eval_gen_jit_entry(
+            tstate, target, entry->frame.previous, &next_instr);
+        if (entry_fn != NULL) {
+            tstate->interp->ceval.jit_handoffs++;
+            result = rop_call_gen_jit_entry(tstate, target, next_instr, entry_fn);
+        }
+        else
+#endif
+        {
+            result = rop_call_gen_start_frame(tstate, target);
+        }
+
+        int return_kind = tstate_impl->generator_return_kind;
+        if (return_kind == GENERATOR_YIELD) {
+            assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
+            if (tstate->current_frame == root_frame) {
+                pinned_leaf = (_PyInterpreterFrame *)(uintptr_t)entry->frame.slots[0].bits;
+                entry->frame.slots[0] = PyValue_NULL;
+                assert(pinned_leaf != NULL);
+                assert(gen->gi_frame_state == FRAME_EXECUTING);
+            }
+            else {
+                pinned_leaf = NULL;
+                root_claimed = false;
+                assert(tstate->current_frame == entry->frame.previous);
+                assert(FRAME_STATE_SUSPENDED(gen->gi_frame_state));
+            }
+            if (Py_UNLIKELY(_PyList_AppendTakeValue(list, result) < 0)) {
+                if (pinned_leaf != NULL) {
+                    _PyInterpreterFrame *top = _PyRop_SuspendChain(tstate, root_frame);
+                    assert(top == &entry->frame);
+                    tstate->current_frame = top->previous;
+                }
+                rc = -1;
+                break;
+            }
+            if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
+                if (pinned_leaf != NULL) {
+                    _PyInterpreterFrame *top = _PyRop_SuspendChain(tstate, root_frame);
+                    assert(top == &entry->frame);
+                    tstate->current_frame = top->previous;
+                }
+                rc = 1;
+                break;
+            }
+            continue;
+        }
+
+        assert(return_kind == GENERATOR_RETURN);
+        assert(tstate->current_frame == entry->frame.previous);
+        assert(gen->gi_frame_state == FRAME_CLEARED);
+        if (PyValue_IsNull(result)) {
+            rc = -1;
+        }
+        else {
+            PyValue_CLOSE(result);
+            rc = 0;
+        }
+        break;
+    }
+
+    gen->gi_running_async = 0;
+
+    assert(tstate_impl->eval_activation == &activation);
+    assert(tstate_impl->trace_activation != &activation);
+    tstate_impl->eval_activation = activation.previous;
+    tstate_impl->jit_departing = activation.jit_departing;
+    if (Py_UNLIKELY(activation.previous == NULL &&
+                    (tstate->interp->ceval.jit_dead != NULL ||
+                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
+    {
+        _PyJit_Reclaim(tstate->interp);
+    }
+    assert(borrow->eval_floor == floor);
+    _PyBorrowScope_Exit(tstate, floor);
+    borrow->eval_floor = outer_floor;
+    borrow->in_call = outer_in_call;
+    if (Py_UNLIKELY(outer_request && outer_floor != NULL && borrow->top != outer_floor)) {
+        _PyBorrow_RequestRelease(tstate);
+    }
+
+    if (Py_UNLIKELY(rc == 1)) {
+        return drain_gen_fallback(gen, list);
+    }
+    return rc;
+#endif
 }
 
 /* ---- Python/register_ops/namespaces.rop ---- */

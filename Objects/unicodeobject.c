@@ -10801,11 +10801,23 @@ unicode_new_ascii_slice(const unsigned char *s, Py_ssize_t len)
     return res;
 }
 
-/* Fast 2-pass exact-ASCII join directly over a PyValue array (list/tuple
+static inline const unsigned char *
+unicode_ascii_data(PyObject *item)
+{
+    assert(PyUnicode_Check(item) && PyUnicode_IS_ASCII(item));
+    if (!Py_UNLIKELY(!PyUnicode_IS_COMPACT(item))) {
+        return (const unsigned char *)(((const PyASCIIObject *)item) + 1);
+    }
+    return (const unsigned char *)((const PyUnicodeObject *)item)->data.any;
+}
+
+/* Fast 2-pass ASCII join directly over a PyValue array (list/tuple
  * storage), avoiding temporary PyObject ** allocation and per-element
- * INCREF/DECREF.  Returns 1 if handled (*out_res set, possibly NULL on OOM),
- * or 0 to fall back to the general path (non-ASCII, str subclasses, overflow,
- * or non-str items). */
+ * INCREF/DECREF.  Supports both exact compact ASCII str and ASCII str
+ * subclasses (such as markupsafe.Markup) for seqlen > 1 while always
+ * returning an exact str.  Returns 1 if handled (*out_res set, possibly NULL
+ * on OOM), or 0 to fall back to the general path (non-ASCII, seqlen == 1
+ * subclass, overflow, or non-str items). */
 static _Py_NO_STACK_PROTECTOR int
 unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
                                Py_ssize_t seqlen, PyObject **out_res)
@@ -10836,12 +10848,11 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
         seplen = 1;
     }
     else {
-        if (Py_UNLIKELY(!PyUnicode_CheckExact(separator) ||
-                        !PyUnicode_IS_COMPACT_ASCII(separator))) {
+        if (Py_UNLIKELY(!PyUnicode_IS_ASCII(separator))) {
             return 0;
         }
         seplen = PyUnicode_GET_LENGTH(separator);
-        sep_data = (const unsigned char *)(((const PyASCIIObject *)separator) + 1);
+        sep_data = unicode_ascii_data(separator);
     }
 
     /* Small-N fast path (seqlen <= 16): cache data ptr + length on stack in
@@ -10856,8 +10867,8 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
                 return 0;
             }
             PyObject *item = PyValue_AsKnownObjectBorrow(v);
-            if (Py_UNLIKELY(!PyUnicode_CheckExact(item) ||
-                            !PyUnicode_IS_COMPACT_ASCII(item))) {
+            if (Py_UNLIKELY(!PyUnicode_Check(item) ||
+                            !PyUnicode_IS_ASCII(item))) {
                 return 0;
             }
             Py_ssize_t itemlen = PyUnicode_GET_LENGTH(item);
@@ -10865,7 +10876,7 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
                 return 0;
             }
             sz += itemlen;
-            ptrs[i] = (const unsigned char *)(((const PyASCIIObject *)item) + 1);
+            ptrs[i] = unicode_ascii_data(item);
             lens[i] = itemlen;
         }
         if (seplen != 0) {
@@ -10927,8 +10938,9 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
         return 1;
     }
 
-    /* Pass 1: verify all items are exact compact ASCII str and sum lengths. */
+    /* Pass 1: verify all items are ASCII str (exact or subclass) and sum lengths. */
     Py_ssize_t sz = 0;
+    int all_compact = 1;
     for (Py_ssize_t i = 0; i < seqlen; i++) {
         if (i + 4 < seqlen && PyValue_IsObject(vals[i + 4])) {
             __builtin_prefetch(PyValue_AsKnownObjectBorrow(vals[i + 4]), 0, 3);
@@ -10938,9 +10950,20 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
             return 0;
         }
         PyObject *item = PyValue_AsKnownObjectBorrow(v);
-        if (Py_UNLIKELY(!PyUnicode_CheckExact(item) ||
-                        !PyUnicode_IS_COMPACT_ASCII(item))) {
-            return 0;
+        if (Py_UNLIKELY(!PyUnicode_CheckExact(item))) {
+            if (Py_UNLIKELY(!PyUnicode_Check(item) ||
+                            !PyUnicode_IS_ASCII(item))) {
+                return 0;
+            }
+            if (!PyUnicode_IS_COMPACT(item)) {
+                all_compact = 0;
+            }
+        }
+        else if (Py_UNLIKELY(!PyUnicode_IS_COMPACT_ASCII(item))) {
+            if (Py_UNLIKELY(!PyUnicode_IS_ASCII(item))) {
+                return 0;
+            }
+            all_compact = 0;
         }
         Py_ssize_t itemlen = PyUnicode_GET_LENGTH(item);
         if (Py_UNLIKELY(itemlen > PY_SSIZE_T_MAX - sz)) {
@@ -10968,56 +10991,110 @@ unicode_join_values_ascii_fast(PyObject *separator, const PyValue *vals,
     }
     assert(PyUnicode_IS_COMPACT_ASCII(res));
     unsigned char *dst = (unsigned char *)(((PyASCIIObject *)res) + 1);
-    if (seplen == 0) {
-        for (Py_ssize_t i = 0; i < seqlen; i++) {
-            if (i + 4 < seqlen) {
-                __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
-            }
-            const PyASCIIObject *item =
-                (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
-            Py_ssize_t itemlen = item->length;
-            if (itemlen != 0) {
-                unicode_copy_ascii_bytes(
-                    dst, (const unsigned char *)(item + 1), itemlen);
-                dst += itemlen;
+    if (all_compact) {
+        if (seplen == 0) {
+            for (Py_ssize_t i = 0; i < seqlen; i++) {
+                if (i + 4 < seqlen) {
+                    __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                const PyASCIIObject *item =
+                    (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = item->length;
+                if (itemlen != 0) {
+                    unicode_copy_ascii_bytes(
+                        dst, (const unsigned char *)(item + 1), itemlen);
+                    dst += itemlen;
+                }
             }
         }
-    }
-    else if (seplen == 1) {
-        unsigned char sep_ch = sep_data[0];
-        for (Py_ssize_t i = 0; i < seqlen; i++) {
-            if (i + 4 < seqlen) {
-                __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+        else if (seplen == 1) {
+            unsigned char sep_ch = sep_data[0];
+            for (Py_ssize_t i = 0; i < seqlen; i++) {
+                if (i + 4 < seqlen) {
+                    __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                if (i != 0) {
+                    *dst++ = sep_ch;
+                }
+                const PyASCIIObject *item =
+                    (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = item->length;
+                if (itemlen != 0) {
+                    unicode_copy_ascii_bytes(
+                        dst, (const unsigned char *)(item + 1), itemlen);
+                    dst += itemlen;
+                }
             }
-            if (i != 0) {
-                *dst++ = sep_ch;
-            }
-            const PyASCIIObject *item =
-                (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
-            Py_ssize_t itemlen = item->length;
-            if (itemlen != 0) {
-                unicode_copy_ascii_bytes(
-                    dst, (const unsigned char *)(item + 1), itemlen);
-                dst += itemlen;
+        }
+        else {
+            for (Py_ssize_t i = 0; i < seqlen; i++) {
+                if (i + 4 < seqlen) {
+                    __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                if (i != 0) {
+                    unicode_copy_ascii_bytes(dst, sep_data, seplen);
+                    dst += seplen;
+                }
+                const PyASCIIObject *item =
+                    (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = item->length;
+                if (itemlen != 0) {
+                    unicode_copy_ascii_bytes(
+                        dst, (const unsigned char *)(item + 1), itemlen);
+                    dst += itemlen;
+                }
             }
         }
     }
     else {
-        for (Py_ssize_t i = 0; i < seqlen; i++) {
-            if (i + 4 < seqlen) {
-                __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+        if (seplen == 0) {
+            for (Py_ssize_t i = 0; i < seqlen; i++) {
+                if (i + 4 < seqlen) {
+                    __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                PyObject *item = _PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = PyUnicode_GET_LENGTH(item);
+                if (itemlen != 0) {
+                    unicode_copy_ascii_bytes(
+                        dst, unicode_ascii_data(item), itemlen);
+                    dst += itemlen;
+                }
             }
-            if (i != 0) {
-                unicode_copy_ascii_bytes(dst, sep_data, seplen);
-                dst += seplen;
+        }
+        else if (seplen == 1) {
+            unsigned char sep_ch = sep_data[0];
+            for (Py_ssize_t i = 0; i < seqlen; i++) {
+                if (i + 4 < seqlen) {
+                    __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                if (i != 0) {
+                    *dst++ = sep_ch;
+                }
+                PyObject *item = _PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = PyUnicode_GET_LENGTH(item);
+                if (itemlen != 0) {
+                    unicode_copy_ascii_bytes(
+                        dst, unicode_ascii_data(item), itemlen);
+                    dst += itemlen;
+                }
             }
-            const PyASCIIObject *item =
-                (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(vals[i]);
-            Py_ssize_t itemlen = item->length;
-            if (itemlen != 0) {
-                unicode_copy_ascii_bytes(
-                    dst, (const unsigned char *)(item + 1), itemlen);
-                dst += itemlen;
+        }
+        else {
+            for (Py_ssize_t i = 0; i < seqlen; i++) {
+                if (i + 4 < seqlen) {
+                    __builtin_prefetch(_PyValue_AsKnownObjectBorrowPointer(vals[i + 4]), 0, 3);
+                }
+                if (i != 0) {
+                    unicode_copy_ascii_bytes(dst, sep_data, seplen);
+                    dst += seplen;
+                }
+                PyObject *item = _PyValue_AsKnownObjectBorrowPointer(vals[i]);
+                Py_ssize_t itemlen = PyUnicode_GET_LENGTH(item);
+                if (itemlen != 0) {
+                    unicode_copy_ascii_bytes(
+                        dst, unicode_ascii_data(item), itemlen);
+                    dst += itemlen;
+                }
             }
         }
     }

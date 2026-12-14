@@ -6,6 +6,7 @@
 #include "pycore_ceval.h"         // _PyEval_GetBuiltin()
 #include "pycore_critical_section.h"  // _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED()
 #include "pycore_freelist.h"      // _Py_FREELIST_FREE(), _Py_FREELIST_POP()
+#include "pycore_genobject.h"     // _PyGen_DrainToList()
 #include "pycore_interp.h"        // PyInterpreterState.list
 #include "pycore_list.h"          // struct _Py_list_freelist, _PyListIterObject
 #include "pycore_long.h"          // _PyLong_DigitCount
@@ -1538,18 +1539,25 @@ list_extend_iter_lock_held(PyListObject *self, PyObject *iterable)
     }
 
     /* Run iterator to exhaustion. */
-    for (;;) {
-        /* The dispatcher clears a pending StopIteration and closes any
-           return value, so only a real error is left. */
-        _PyStatusValue step = _PyValue_IterNext(it);
-        if (step.status == PYGEN_ERROR) {
+    if (PyGen_CheckExact(it)) {
+        if (_PyGen_DrainToList((PyGenObject *)it, self) < 0) {
             goto error;
         }
-        if (step.status == PYGEN_RETURN) {
-            break;
-        }
+    }
+    else {
+        for (;;) {
+            /* The dispatcher clears a pending StopIteration and closes any
+               return value, so only a real error is left. */
+            _PyStatusValue step = _PyValue_IterNext(it);
+            if (step.status == PYGEN_ERROR) {
+                goto error;
+            }
+            if (step.status == PYGEN_RETURN) {
+                break;
+            }
 
-        if (_PyList_AppendTakeValue(self, step.value) < 0) goto error;
+            if (_PyList_AppendTakeValue(self, step.value) < 0) goto error;
+        }
     }
 
     /* Cut back result list if initial guess was too large. */

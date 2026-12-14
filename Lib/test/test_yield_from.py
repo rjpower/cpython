@@ -1598,6 +1598,106 @@ class TestInterestingEdgeCases(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "nobody expects the spanish inquisition"):
             next(iter(my_generator()))
 
+    def test_pinned_chain_drain_and_str_subclass_join(self):
+        class Markup(str):
+            pass
+
+        frags = [
+            Markup(f"<td>{i}</td>") if (i % 2 == 0) else f"<tr>{i}</tr>"
+            for i in range(40)
+        ]
+
+        def block():
+            for f in frags:
+                yield f
+
+        def nested_block():
+            yield from block()
+
+        def root():
+            yield "<table>"
+            yield from block()
+            yield "</table>"
+
+        def root_mixed():
+            yield "start:"
+            for x in block():
+                yield x
+            yield ":mid:"
+            yield from block()
+            yield ":end"
+
+        expected = "<table>" + "".join(frags) + "</table>"
+        expected_mixed = "start:" + "".join(frags) + ":mid:" + "".join(frags) + ":end"
+
+        for _ in range(120):
+            s = "".join(root())
+            self.assertIs(type(s), str)
+            self.assertEqual(s, expected)
+            s_mixed = "".join(root_mixed())
+            self.assertIs(type(s_mixed), str)
+            self.assertEqual(s_mixed, expected_mixed)
+
+        # Depth-2 yield from drain
+        def deep_root():
+            yield "["
+            yield from nested_block()
+            yield "]"
+        for _ in range(80):
+            self.assertEqual("".join(deep_root()), "[" + "".join(frags) + "]")
+
+        # Singleton str subclass still returns exact str, not subclass
+        s1 = "".join([Markup("only")])
+        self.assertIs(type(s1), str)
+        self.assertEqual(s1, "only")
+        # Subclass separator & small-N (<=16) & >16 & non-ASCII & empty subclass
+        s_small = Markup(",").join([Markup("a"), "b", Markup(""), "c"])
+        self.assertIs(type(s_small), str)
+        self.assertEqual(s_small, "a,b,,c")
+        s_uni = "".join([Markup("caf\xe9"), "!"])
+        self.assertIs(type(s_uni), str)
+        self.assertEqual(s_uni, "caf\xe9!")
+
+    def test_pinned_chain_drain_exceptions_and_nested_drain(self):
+        def failing_sub(boom_at):
+            for i in range(10):
+                if i == boom_at:
+                    raise ValueError(f"boom-{i}")
+                yield f"v{i}"
+
+        def catching_root():
+            yield "head"
+            try:
+                yield from failing_sub(4)
+            except ValueError as e:
+                yield f"caught:{e}"
+            yield "tail"
+
+        def uncaught_root():
+            yield "head"
+            yield from failing_sub(3)
+
+        def inner_drain_sub():
+            for i in range(5):
+                # Nested C drain inside a pinned sub-generator
+                sub = "".join(f"n{j}" for j in range(3))
+                yield f"{i}:{sub}"
+
+        def outer_nested_drain():
+            yield from inner_drain_sub()
+
+        for _ in range(100):
+            self.assertEqual(
+                list(catching_root()),
+                ["head", "v0", "v1", "v2", "v3", "caught:boom-4", "tail"],
+            )
+            with self.assertRaisesRegex(ValueError, "boom-3"):
+                list(uncaught_root())
+            self.assertEqual(
+                list(outer_nested_drain()),
+                [f"{i}:n0n1n2" for i in range(5)],
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -123,22 +123,206 @@ def is_bundled_shared_lib(arcname: str) -> bool:
     return False
 
 
+_CRT_FUNCS = frozenset({
+    "_init",
+    "_fini",
+    "deregister_tm_clones",
+    "register_tm_clones",
+    "__do_global_dtors_aux",
+    "frame_dummy",
+})
+_TEXT_SEC_RE = re.compile(r"\.text\s+\S+\s+([0-9a-fA-F]+)\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)")
+_O0_SPILL_RE = re.compile(
+    r"mov[lqw]?\s+%(?:rdi|edi|rsi|esi|rdx|edx|rcx|ecx|r8|r8d|r9|r9d),-0x[0-9a-f]+\(%rbp\)"
+)
+_DWARF_O0_RE = re.compile(r"(?:^|\s)-O0(?:\s|$)")
+
+
+def inspect_elf_optimization(
+    elf_path: Path,
+    *,
+    max_text_bytes: int = 65536,
+) -> dict[str, object]:
+    """Fast check for accidentally unoptimized (-O0) native extension ELF binaries.
+
+    Checks both DWARF DW_AT_producer (when present) and a bounded `.text` prologue
+    argument-spill heuristic (works on stripped ELFs, bounded to `max_text_bytes` so
+    even >100MB binaries finish in milliseconds).
+    """
+    dwarf_o0 = False
+    re_dwarf = subprocess.run(
+        ["readelf", "--debug-dump=info", "--dwarf-depth=1", str(elf_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if re_dwarf.returncode == 0:
+        c_cus = 0
+        o0_cus = 0
+        for line in re_dwarf.stdout.splitlines():
+            if "DW_AT_producer" not in line:
+                continue
+            if "rustc" in line:
+                continue
+            if "clang" in line or "GNU C" in line:
+                c_cus += 1
+                if _DWARF_O0_RE.search(line):
+                    o0_cus += 1
+        if c_cus > 0 and o0_cus / c_cus >= 0.5:
+            dwarf_o0 = True
+
+    total_funcs = 0
+    o0_funcs = 0
+    sec_res = subprocess.run(
+        ["readelf", "-S", "-W", str(elf_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    text_range: tuple[int, int] | None = None
+    if sec_res.returncode == 0:
+        for line in sec_res.stdout.splitlines():
+            if " .text " in line:
+                m = _TEXT_SEC_RE.search(line)
+                if m:
+                    start = int(m.group(1), 16)
+                    size = int(m.group(2), 16)
+                    if size > 0:
+                        text_range = (start, start + min(size, max_text_bytes))
+                    break
+
+    if text_range is not None:
+        od_res = subprocess.run(
+            [
+                "objdump",
+                "-d",
+                "--no-show-raw-insn",
+                f"--start-address=0x{text_range[0]:x}",
+                f"--stop-address=0x{text_range[1]:x}",
+                str(elf_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if od_res.returncode == 0:
+            cur_name = ""
+            cur_lines: list[str] = []
+
+            def _score_func(fname: str, lines: list[str]) -> None:
+                nonlocal total_funcs, o0_funcs
+                if not fname or fname in _CRT_FUNCS or "@plt" in fname or ".plt" in fname:
+                    return
+                if len(lines) < 4:
+                    return
+                total_funcs += 1
+                head_lines = lines[:10]
+                head = "\n".join(head_lines)
+                if "mov    %rsp,%rbp" in head:
+                    # Exclude GCC/Clang stack-canary stores (`mov %fs:0x28,%reg; mov %reg,-0x8(%rbp)`)
+                    # emitted even at -O3 when -fno-omit-frame-pointer is active.
+                    non_canary = [
+                        ln
+                        for idx, ln in enumerate(head_lines)
+                        if not (idx > 0 and "%fs:0x28" in head_lines[idx - 1])
+                    ]
+                    if _O0_SPILL_RE.search("\n".join(non_canary)):
+                        o0_funcs += 1
+
+            for line in od_res.stdout.splitlines():
+                if line.endswith(">:"):
+                    _score_func(cur_name, cur_lines)
+                    lt = line.rfind("<")
+                    cur_name = line[lt + 1 : -2] if lt != -1 else ""
+                    cur_lines = []
+                elif "\t" in line and len(cur_lines) < 12:
+                    cur_lines.append(line)
+            _score_func(cur_name, cur_lines)
+
+    ratio = (o0_funcs / total_funcs) if total_funcs > 0 else 0.0
+    likely_o0 = (
+        dwarf_o0
+        or (total_funcs >= 2 and ratio >= 0.45)
+        or (total_funcs == 1 and o0_funcs == 1)
+    )
+    return {
+        "likely_o0": likely_o0,
+        "o0_funcs": o0_funcs,
+        "total_funcs": total_funcs,
+        "ratio": round(ratio, 3),
+        "dwarf_o0": dwarf_o0,
+    }
+
+
+def inspect_wheel_o0_and_borrow(
+    wheel_path: Path,
+    *,
+    max_o0_exts: int = 12,
+) -> dict[str, object]:
+    """Scan a wheel's native extensions for -O0 compilation and _PyBorrow_* symbol imports."""
+    o0_extensions: list[dict[str, object]] = []
+    borrow_symbols: set[str] = set()
+    ext_count = 0
+
+    with tempfile.TemporaryDirectory(prefix="pyjit-o0scan-") as tmpdir:
+        tmp = Path(tmpdir)
+        with zipfile.ZipFile(wheel_path, "r") as zf:
+            so_files = [
+                n for n in zf.namelist()
+                if (n.endswith(".so") or ".so." in Path(n).name) and not is_bundled_shared_lib(n)
+            ]
+            ext_count = len(so_files)
+            for idx, name in enumerate(so_files):
+                zf.extract(name, tmp)
+                extracted = tmp / name
+                nm_res = subprocess.run(
+                    ["nm", "-D", "-u", str(extracted)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if nm_res.returncode == 0:
+                    for line in nm_res.stdout.splitlines():
+                        parts = line.split()
+                        if not parts:
+                            continue
+                        sym = parts[-1].split("@")[0]
+                        if "_PyBorrow" in sym:
+                            borrow_symbols.add(sym)
+                if idx < max_o0_exts:
+                    opt_info = inspect_elf_optimization(extracted)
+                    if opt_info["likely_o0"]:
+                        o0_extensions.append({"ext": name, **opt_info})
+
+    return {
+        "wheel": wheel_path.name,
+        "ext_count": ext_count,
+        "likely_o0": bool(o0_extensions),
+        "o0_extensions": o0_extensions,
+        "borrow_symbols": sorted(borrow_symbols),
+    }
+
+
 def verify_wheel(
     wheel_path: Path,
     python_exe: Path = DEFAULT_PYTHON,
     *,
     expect_native: bool | None = None,
     exported_syms: set[str] | None = None,
+    check_o0: bool = True,
+    fail_on_o0: bool = True,
 ) -> dict[str, object]:
-    """Verify wheel ABI suffix, undefined Py* symbols, and shared library linkage."""
+    """Verify wheel ABI suffix, undefined Py* symbols, shared library linkage, and -O0 sanity."""
     info = get_python_info(python_exe)
     ext_suffix = info["ext_suffix"]
     if exported_syms is None:
         exported_syms = get_exported_python_symbols(python_exe)
 
     errors: list[str] = []
+    warnings: list[str] = []
     ext_modules: list[str] = []
     bundled_libs: list[str] = []
+    o0_findings: list[dict[str, object]] = []
 
     with tempfile.TemporaryDirectory(prefix="pyjit-verify-") as tmpdir:
         tmp = Path(tmpdir)
@@ -148,6 +332,7 @@ def verify_wheel(
             for name in so_files:
                 zf.extract(name, tmp)
 
+        o0_checked = 0
         for name in so_files:
             extracted = tmp / name
             if is_bundled_shared_lib(name):
@@ -158,6 +343,21 @@ def verify_wheel(
                     errors.append(
                         f"Extension {name} does not end with expected EXT_SUFFIX '{ext_suffix}'"
                     )
+                if check_o0 and o0_checked < 12:
+                    o0_checked += 1
+                    opt_info = inspect_elf_optimization(extracted)
+                    if opt_info["likely_o0"]:
+                        finding = {"ext": name, **opt_info}
+                        o0_findings.append(finding)
+                        msg = (
+                            f"{name} appears compiled at -O0 "
+                            f"(prologue spills: {opt_info['o0_funcs']}/{opt_info['total_funcs']}="
+                            f"{float(opt_info['ratio']):.0%}, dwarf_o0={opt_info['dwarf_o0']})"
+                        )
+                        if fail_on_o0:
+                            errors.append(msg)
+                        else:
+                            warnings.append(msg)
 
             # Check undefined Py* / _Py* symbols
             nm_out = subprocess.check_output(["nm", "-D", "-u", str(extracted)], text=True)
@@ -202,6 +402,8 @@ def verify_wheel(
         "ext_modules": ext_modules,
         "bundled_libs": bundled_libs,
         "ext_suffix": ext_suffix,
+        "o0_findings": o0_findings,
+        "warnings": warnings,
     }
 
 
@@ -841,11 +1043,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_ver = sub.add_parser("verify", help="Verify wheel ABI suffix & symbols against PyJIT")
+    p_ver = sub.add_parser("verify", help="Verify wheel ABI suffix, symbols, and -O0 sanity against PyJIT")
     p_ver.add_argument("wheel", type=Path)
     p_ver.add_argument("--python", type=Path, default=DEFAULT_PYTHON)
     p_ver.add_argument("--expect-native", action="store_true", default=None)
     p_ver.add_argument("--expect-pure", action="store_true")
+    p_ver.add_argument("--allow-o0", action="store_true", help="Warn instead of failing if -O0 ELF is detected")
 
     p_ret = sub.add_parser("retag", help="Retag/repack a wheel")
     p_ret.add_argument("wheel", type=Path)
@@ -880,7 +1083,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.cmd == "verify":
         expect = False if args.expect_pure else args.expect_native
-        res = verify_wheel(args.wheel, args.python, expect_native=expect)
+        res = verify_wheel(args.wheel, args.python, expect_native=expect, fail_on_o0=not args.allow_o0)
         print(json.dumps(res, indent=2))
     elif args.cmd == "retag":
         out = retag_wheel(

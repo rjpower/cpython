@@ -5,8 +5,8 @@ ARG PYJIT_PREFIX=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build
 
 USER root
 
-RUN uv venv --python 3.13 /opt/upstream-venv && \
-    uv pip install --python /opt/upstream-venv/bin/python --only-binary :all: \
+RUN uv venv --python 3.15.1 /opt/upstream-venv && \
+    uv pip install --python /opt/upstream-venv/bin/python \
       regex==2026.1.14 \
       protobuf==6.33.6 \
       orjson==3.11.9 && \

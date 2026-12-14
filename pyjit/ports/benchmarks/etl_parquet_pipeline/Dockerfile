@@ -5,8 +5,19 @@ ARG PYJIT_PREFIX=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build
 
 USER root
 
-RUN uv venv --python 3.13 /opt/upstream-venv && \
-    uv pip install --python /opt/upstream-venv/bin/python --only-binary :all: \
+RUN --mount=type=bind,from=arrow_cpp,target=/opt/arrow-cpp \
+    uv venv --python 3.15.1 /opt/upstream-venv && \
+    CMAKE_PREFIX_PATH=/opt/arrow-cpp \
+    PYARROW_BUNDLE_ARROW_CPP=1 \
+    PYARROW_CMAKE_GENERATOR=Ninja \
+    PYARROW_PARALLEL=4 \
+    PYARROW_WITH_PARQUET=1 \
+    PYARROW_WITH_DATASET=1 \
+    PYARROW_WITH_ACERO=1 \
+    PYARROW_WITH_JSON=1 \
+    PYARROW_WITH_CSV=1 \
+    PYARROW_WITH_IPC=1 \
+    uv pip install --python /opt/upstream-venv/bin/python \
       pyarrow==23.0.1 \
       zstandard==0.25.0 \
       msgspec==0.20.0 \

@@ -10,10 +10,14 @@ ENV OPENBLAS_NUM_THREADS=1 \
     MKL_NUM_THREADS=1 \
     NUMEXPR_NUM_THREADS=1
 
-RUN uv venv --python 3.13 /opt/upstream-venv && \
-    uv pip install --python /opt/upstream-venv/bin/python --only-binary :all: \
-      numpy==2.3.5 \
-      scipy==1.17.0 \
+RUN uv venv --python 3.15.1 /opt/upstream-venv && \
+    uv pip install --python /opt/upstream-venv/bin/python \
+      meson-python meson ninja cython pybind11 pythran gast packaging setuptools wheel && \
+    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation \
+      numpy==2.3.5 && \
+    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation \
+      scipy==1.17.0 && \
+    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation \
       scikit-learn==1.8.0 && \
     chmod -R a+rX /opt/upstream-venv
 

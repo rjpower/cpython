@@ -5,8 +5,9 @@ ARG PYJIT_PREFIX=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build
 
 USER root
 
-RUN uv venv --python 3.13 /opt/upstream-venv && \
-    uv pip install --python /opt/upstream-venv/bin/python --only-binary :all: \
+RUN uv venv --python 3.15.1 /opt/upstream-venv && \
+    uv pip install --python /opt/upstream-venv/bin/python \
+      --no-binary sqlalchemy \
       sqlalchemy==2.0.46 \
       greenlet==3.3.1 && \
     chmod -R a+rX /opt/upstream-venv

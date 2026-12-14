@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Fortran/OpenBLAS/LAPACK base image for scientific & ML containerized benchmarks.
-# Reuses the pre-installed Upstream CPython 3.13 (PGO+LTO) from pyjit-bench-base.
+# Reuses uv 0.13.5 and pre-installed Upstream CPython 3.15.1 from pyjit-bench-base.
 
 FROM pyjit-ports-fortran:latest
 
@@ -10,6 +10,7 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python \
     UV_PYTHON_PREFERENCE=only-managed \
     UV_NO_CACHE=1
 
+COPY --from=pyjit-bench-base:latest /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/
 COPY --from=pyjit-bench-base:latest /opt/uv-python /opt/uv-python
 
 RUN mkdir -p /bench /tmp/bench-cache && \

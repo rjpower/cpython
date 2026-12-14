@@ -18,6 +18,7 @@ import io
 import json
 import os
 import posixpath
+import re
 import shutil
 import subprocess
 import sys
@@ -112,12 +113,46 @@ def compute_stamp(recipe_dir: Path, recipe: dict, soabi: str) -> str:
         p = COMPAT_DIR / "pyjit_port_compat.h"
         if p.is_file():
             h.update(p.read_bytes())
-    script_rel = recipe.get("build", {}).get("script")
+    build_cfg = recipe.get("build", {})
+    if (
+        build_cfg.get("compat_header")
+        or "CFLAGS" in build_cfg.get("env", {})
+        or "CXXFLAGS" in build_cfg.get("env", {})
+    ):
+        h.update(b"release-opt-flags-v1")
+    script_rel = build_cfg.get("script")
     if script_rel:
         p = recipe_dir / script_rel
         if p.is_file():
             h.update(p.read_bytes())
     return h.hexdigest()
+
+
+_OPT_FLAG_RE = re.compile(r"(?:^|\s)-O(?:[0-3sgz]|fast)?(?=\s|$)")
+
+
+def ensure_release_opt_flags(flags: str) -> str:
+    """Preserve -O3 -DNDEBUG and frame pointers when CFLAGS/CXXFLAGS is set in env.
+
+    Modern setuptools/distutils replaces sysconfig's CFLAGS (dropping -O3 -DNDEBUG)
+    whenever CFLAGS/CXXFLAGS is defined in the environment. When no explicit -O*
+    flag is present, prepend release optimization flags matching tj95-pgo sysconfig.
+    Safe for setuptools, meson, and cmake recipes alike.
+    """
+    flags = flags.strip()
+    if not flags:
+        return flags
+    if _OPT_FLAG_RE.search(flags):
+        return flags
+    tokens = set(flags.split())
+    prefix = ["-O3"]
+    if "-DNDEBUG" not in tokens and "-UNDEBUG" not in tokens:
+        prefix.append("-DNDEBUG")
+    if "-fno-omit-frame-pointer" not in tokens and "-fomit-frame-pointer" not in tokens:
+        prefix.append("-fno-omit-frame-pointer")
+    if "-mno-omit-leaf-frame-pointer" not in tokens and "-momit-leaf-frame-pointer" not in tokens:
+        prefix.append("-mno-omit-leaf-frame-pointer")
+    return " ".join(prefix) + " " + flags
 
 
 def _expand_env_value(val: str, ctx: dict[str, str]) -> str:
@@ -524,6 +559,11 @@ def build_port(
                 if compat_inc not in cur_flags:
                     env[flag_var] = f"{cur_flags} {compat_inc}".strip()
 
+        for flag_var in ("CFLAGS", "CXXFLAGS"):
+            if env.get(flag_var, "").strip():
+                env[flag_var] = ensure_release_opt_flags(env[flag_var])
+                log_fp.write(f"=== Effective {flag_var}={env[flag_var]} ===\n")
+
         if build_cfg.get("cython_patch"):
             subprocess.run(
                 [
@@ -892,7 +932,10 @@ def build_port(
         if verify_cfg.get("check_soabi", True):
             expect_native = verify_cfg.get("expect_native", True)
             ver_res = wheel_retag.verify_wheel(
-                built_whl, python_exe=python_exe, expect_native=expect_native
+                built_whl,
+                python_exe=python_exe,
+                expect_native=expect_native,
+                fail_on_o0=not verify_cfg.get("allow_o0", False),
             )
             log_fp.write(f"=== ABI verify PASSED ===\n{json.dumps(ver_res, indent=2)}\n")
             log_fp.flush()
@@ -998,6 +1041,7 @@ def run_port_in_container(
         "-e", "BAZEL_OUTPUT_USER_ROOT=/work/bazel",
         "-e", "TEST_TMPDIR=/work/bazel",
         "-e", "PYJIT_IN_CONTAINER=1",
+        "-e", "AR=ar",
         "-e", "MAKEFLAGS=-j4",
         "-e", "CMAKE_BUILD_PARALLEL_LEVEL=4",
         "-e", "CARGO_BUILD_JOBS=4",
@@ -1035,7 +1079,10 @@ def run_port_in_container(
             if verify_cfg.get("check_soabi", True):
                 expect_native = verify_cfg.get("expect_native", True)
                 ver_res = wheel_retag.verify_wheel(
-                    final_whl, python_exe=python_exe, expect_native=expect_native
+                    final_whl,
+                    python_exe=python_exe,
+                    expect_native=expect_native,
+                    fail_on_o0=not verify_cfg.get("allow_o0", False),
                 )
                 log_fp.write(f"=== Host ABI verify PASSED ===\n{json.dumps(ver_res, indent=2)}\n")
                 log_fp.flush()
@@ -1070,6 +1117,11 @@ def main() -> int:
     parser.add_argument("--phase", help="Build all ports matching this phase (e.g. 1a)")
     parser.add_argument("--all", action="store_true", help="Build all recipes")
     parser.add_argument("--list", action="store_true", help="List available recipes")
+    parser.add_argument(
+        "--list-o0",
+        action="store_true",
+        help="Scan wheelhouse for -O0 compiled wheels and _PyBorrow_* users",
+    )
     parser.add_argument("--force", action="store_true", help="Rebuild ignoring cached stamps")
     parser.add_argument("--no-smoke", action="store_true", help="Skip isolated import smoke test")
     parser.add_argument(
@@ -1095,6 +1147,51 @@ def main() -> int:
             deps = b.get("depends", [])
             ctr = b.get("container", "-")
             print(f"{name:22s} {p['version']:10s} phase={p.get('phase','-'):4s} kind={p['kind']:12s} ctr={ctr:7s} deps={deps}")
+        return 0
+
+    if args.list_o0:
+        dist_to_recipe: dict[str, str] = {}
+        for rname in recipes:
+            norm = re.sub(r"[-_.]+", "_", rname).lower()
+            dist_to_recipe[norm] = rname
+        o0_recipes: list[str] = []
+        borrow_recipes: list[str] = []
+        o0_unmapped: list[str] = []
+        for whl in sorted(args.wheelhouse.glob("*.whl")):
+            if whl.name.endswith("-none-any.whl"):
+                continue
+            scan = wheel_retag.inspect_wheel_o0_and_borrow(whl)
+            if scan["ext_count"] == 0:
+                continue
+            dist_norm = re.sub(r"[-_.]+", "_", whl.name.split("-")[0]).lower()
+            rname = dist_to_recipe.get(dist_norm)
+            is_o0 = bool(scan["likely_o0"])
+            borrows = list(scan["borrow_symbols"])
+            if is_o0:
+                if rname:
+                    o0_recipes.append(rname)
+                else:
+                    o0_unmapped.append(whl.name)
+            if borrows and rname:
+                borrow_recipes.append(rname)
+            if is_o0 or borrows:
+                tag = ("O0 " if is_o0 else "   ") + ("BORROW" if borrows else "      ")
+                o0_desc = ", ".join(
+                    f"{Path(e['ext']).name}({e['o0_funcs']}/{e['total_funcs']}={float(e['ratio']):.0%})"
+                    for e in scan["o0_extensions"][:2]
+                )
+                print(
+                    f"{tag} | {(rname or dist_norm):24s} | {whl.name:56s} | "
+                    f"o0=[{o0_desc}] borrow={borrows}"
+                )
+        o0_recipes = sorted(set(o0_recipes))
+        borrow_recipes = sorted(set(borrow_recipes))
+        union = topo_sort(sorted(set(o0_recipes) | set(borrow_recipes)), recipes)
+        print(f"\n-O0 recipes ({len(o0_recipes)}): {' '.join(o0_recipes)}")
+        if o0_unmapped:
+            print(f"-O0 unmapped wheels ({len(o0_unmapped)}): {' '.join(o0_unmapped)}")
+        print(f"_PyBorrow_* recipes ({len(borrow_recipes)}): {' '.join(borrow_recipes)}")
+        print(f"Union in topo order ({len(union)}): {' '.join(union)}")
         return 0
 
     if args.all:

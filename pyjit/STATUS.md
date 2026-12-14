@@ -8,8 +8,8 @@ under [results/](results/) (e.g., [results/iter13_16app_eval/README.md](results/
 
 | Field | Value |
 | --- | --- |
-| **Commit** | `6a6a4fe37f1` |
-| **Local tag** | `pyjit-golden-20261212-iter19` |
+| **Commit** | `8d1808e73e8` |
+| **Local tag** | `pyjit-golden-20261213-iter20` |
 | **Branches** | `pyjit/tj95`, local `pyjit/golden` (local-only tagging policy; no `git push`) |
 | **Supported profile** | Linux x86-64, GIL enabled (`Py_GIL_DISABLED` and 32-bit unsupported) |
 
@@ -21,29 +21,37 @@ the 16-app suite).
 
 ### 16-App Real-World Suite (`PYTHON_JIT=on PYTHON_TRACE=on`)
 
-| Build | ALL 16 | Core 8 | Other 8 | Beats Upstream |
+| Build / Baseline | ALL 16 | Core 8 | Other 8 | Beats Baseline |
 | --- | ---: | ---: | ---: | ---: |
-| **Clang 21 ThinLTO + PGO** (`tj95-pgo-prefix`) | **`0.5680×`** (`1.76×` faster) | **`0.5236×–0.5344×`** (`1.87–1.91×`) | **`0.6036×`** (`1.66×`, all-time best) | **14 / 14** |
-| **GCC 15.2 `-O3`** (`tj95-release`) | **`0.6412×`** (`1.56×` faster) | **`0.5928×`** (`1.69×`) | **`0.6935×`** (`1.44×`) | **14 / 14** |
+| **Clang 21 ThinLTO + PGO** vs **`main-pgo`** (CPy 3.16, Clang 21+ThinLTO+PGO+tail-call, all 16) | **`0.7485×`** (`1.34×` faster) | **`0.7042×`** (`1.42×`) | **`0.7955×`** (`1.26×`) | **14 / 16** |
+| **Clang 21 ThinLTO + PGO** vs `baseline-default` (14 comparable) | **`0.5571×`** (`1.80×` faster, record) | **`0.5185×`** (`1.93×`) | **`0.5986×`** (`1.67×`, record) | **14 / 14** |
+| **GCC 15.2 `-O3`** vs `baseline-default` (14 comparable) | **`0.6306×`** (`1.59×` faster, record) | **`0.5876×`** (`1.70×`) | **`0.6767×`** (`1.48×`, record) | **14 / 14** |
 
-Representative Clang 21 ThinLTO+PGO per-app ratios (`TRACE=on` vs `baseline-default`):
+Representative Clang 21 ThinLTO+PGO per-app ratios (`TRACE=on` vs `main-pgo` / `baseline-default`):
 
-| App | Ratio vs Upstream | Speedup |
+| App | vs `main-pgo` (Speedup) | vs `baseline-default` (Speedup) |
 | --- | ---: | ---: |
-| `tomli_loads` | `0.345×` | `2.90×` |
-| `pprint_pformat` | `0.414×` | `2.42×` |
-| `hexiom` | `0.489×` | `2.04×` |
-| `django_template` | `0.520×–0.523×` | `1.91–1.92×` |
-| `sqlglot_optimize` | `0.571×` | `1.75×` |
-| `html5lib` | `0.577×–0.591×` | `1.69–1.73×` |
-| `bpe_tokeniser` | `0.625×` | `1.60×` |
-| `docutils` | `0.742×` | `1.35×` |
+| `tomli_loads` | `0.455×` (`2.20×`) | `0.341×` (`2.93×`) |
+| `mako` | `0.488×` (`2.05×`) | `0.391×` (`2.56×`) |
+| `hexiom` | `0.586×` (`1.71×`) | `0.478×` (`2.09×`) |
+| `pprint_pformat` | `0.612×` (`1.63×`) | `0.412×` (`2.43×`) |
+| `pyflate` | `0.619×` (`1.62×`) | `0.535×` (`1.87×`) |
+| `html5lib` | `0.710×` (`1.41×`) | `0.595×` (`1.68×`) |
+| `bpe_tokeniser` | `0.786×` (`1.27×`) | `0.608×` (`1.64×`) |
+| `sqlglot_optimize` | `0.821×` (`1.22×`) | `0.560×` (`1.79×`) |
+
+### Real-World Containerized Ecosystem Suite (8 Apps vs CPython 3.15.1)
+
+Compared on quiet CPU 15 (3 interleaved repeats, 8/8 SHA-256 byte-identical) against **official Upstream CPython 3.15.1** (`Clang 23.1.3 + tail-call + Full-LTO + PGO + BOLT + mimalloc`). See [ports/benchmarks/README.md](ports/benchmarks/README.md).
+
+- **8-App Geomean**: **`1.00×`** (`1.0006×` `TRACE=on`, `1.0021×` `TRACE=off`) — parity with shipping CPython 3.15.1 BOLT+Full-LTO+tail-call (`api_json_validation` **`1.17×`**, `etl_parquet_pipeline` **`1.14×`**, `nlp_text_protobuf` **`1.02×`**, `graph_config_policy` **`0.99×–1.00×`**, `template_doc_render` **`0.98×`**).
+- **10 Pure-Python Stages Geomean**: **`1.17×` faster** (up to **`2.25×`** on `ml_tabular_workflow.python_eval_calibration` and **`1.43×`** on `api_json_validation.python_business_rules`).
 
 ### Real-World Workload: Zephyr Shuffle (`ports-zephyr-pgo-venv` vs CPython 3.12)
 
 | Benchmark | PyJIT (Clang PGO) | CPython 3.12 | Speedup |
 | --- | ---: | ---: | ---: |
-| Zephyr Shuffle `4×50k` | **`2.90–2.99 s`** | `3.89 s` | **`1.30×` faster** |
+| Zephyr Shuffle `4×50k` | **`2.88 s` best / `2.94 s` med** | `3.84 s` med | **`1.31×` faster** |
 | Zephyr Shuffle `8×50k` | **`5.87–5.92 s`** | `7.48 s` | **`1.26×` faster** |
 | Cold `import zephyr` | **`21.65 ms`** | — | — |
 
@@ -51,10 +59,11 @@ Representative Clang 21 ThinLTO+PGO per-app ratios (`TRACE=on` vs `baseline-defa
 
 | Gate | Status |
 | --- | --- |
-| **`PYTHONMALLOC=debug` test suites (`tj95-assert`)** | **71 / 71 suites PASS** (3,493 tests, 0 failures) |
+| **`PYTHONMALLOC=debug` test suites (`tj95-assert`)** | **72 / 72 suites PASS** (4,203 tests, 0 failures) |
 | **4-config stdlib sweep (`assert`, `release`, `clang`, `pgo`)** | **117 / 117 stdlib modules PASS** across all 4 configs |
-| **Static lint (`pyjit/tools/lint_static.py --strict`)** | **25 / 25 rules = 0 findings** (`<2s`) |
+| **Static lint (`pyjit/tools/lint_static.py --strict`)** | **25 / 25 rules = 0 findings** (`<4s`) |
 | **Header dependency check (`Tools/build/check_header_deps.py`)** | **Exit 0** (0 missing Makefile header prerequisites) |
+| **Ports ELF `-O0` audit (`pyjit/ports/build_ports.py --list-o0`)** | **0 `-O0` wheels** across all 89 verified wheels |
 
 ## Ecosystem Ports & Marin Health
 

@@ -4,11 +4,12 @@
 Realistic concurrent message router & cooperative coroutine/greenlet fan-out:
   1. `asyncio` pub/sub broker: 12 producer coroutines, topic/prefix router with
      bounded queues, `msgpack` wire framing, and 12 consumer coroutines tracking
-     per-tenant ledgers & idempotency keys across 18,000 messages.
+     per-tenant ledgers across 10 chained waves x 50,000 messages (500,000 msgs).
   2. Cooperative `greenlet` worker fiber pool: 32 greenlet workers multiplexed
      by a Python round-robin scheduler executing a stateful 4-stage pipeline
-     (decode -> token-bucket rate limit -> enrich -> aggregate) with tens of
-     thousands of explicit `greenlet.switch()` context switches.
+     (decode -> token-bucket rate limit -> enrich -> aggregate) across 10
+     chained waves x 50,000 messages (500,000 msgs, >1M explicit `greenlet.switch()`
+     context switches), chaining rate-limit & ledger state across waves.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ TOPICS = (
 )
 
 
-def generate_messages(n_msgs: int = 18000, seed: int = 20261213) -> list[bytes]:
+def generate_messages(n_msgs: int = 50000, seed: int = 20261213) -> list[bytes]:
     rng = random.Random(seed)
     tenants = [f"T-{i:03d}" for i in range(24)]
     frames: list[bytes] = []
@@ -60,149 +61,165 @@ def generate_messages(n_msgs: int = 18000, seed: int = 20261213) -> list[bytes]:
     return frames
 
 
-async def run_asyncio_broker(frames: list[bytes]) -> dict:
+async def run_asyncio_broker(frames: list[bytes], n_waves: int = 10) -> dict:
     n_producers = 12
     n_consumers = 12
-    router_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=256)
-    sub_queues: list[asyncio.Queue[dict | None]] = [
-        asyncio.Queue(maxsize=256) for _ in range(n_consumers)
-    ]
-
-    # Prefix routing table: each topic routes to 2 deterministic consumer shards
-    topic_routes: dict[str, tuple[int, int]] = {}
-    for idx, t in enumerate(TOPICS):
-        topic_routes[t] = (idx % n_consumers, (idx * 3 + 5) % n_consumers)
-
+    total_consumer_counts = [0] * n_consumers
+    merged_tenants: dict[str, int] = defaultdict(int)
     chunk_size = (len(frames) + n_producers - 1) // n_producers
 
-    async def producer(pid: int) -> None:
-        start = pid * chunk_size
-        end = min(len(frames), start + chunk_size)
-        for i in range(start, end):
-            await router_q.put(frames[i])
-            if (i & 31) == 31:
-                await asyncio.sleep(0)
+    for wave in range(n_waves):
+        router_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=256)
+        sub_queues: list[asyncio.Queue[dict | None]] = [
+            asyncio.Queue(maxsize=256) for _ in range(n_consumers)
+        ]
 
-    async def router() -> None:
-        while True:
-            raw = await router_q.get()
-            if raw is None:
-                break
-            msg = msgpack.unpackb(raw, raw=False)
-            c1, c2 = topic_routes[msg["topic"]]
-            await sub_queues[c1].put(msg)
-            if msg["priority"] == 0:
-                await sub_queues[c2].put(msg)
-        for q in sub_queues:
-            await q.put(None)
+        # Wave-rotated prefix routing table
+        topic_routes: dict[str, tuple[int, int]] = {}
+        for idx, t in enumerate(TOPICS):
+            topic_routes[t] = (
+                (idx + wave) % n_consumers,
+                (idx * 3 + 5 + wave) % n_consumers,
+            )
 
-    tenant_totals = [defaultdict(int) for _ in range(n_consumers)]
-    consumer_counts = [0] * n_consumers
+        async def producer(pid: int) -> None:
+            start = pid * chunk_size
+            end = min(len(frames), start + chunk_size)
+            for i in range(start, end):
+                await router_q.put(frames[i])
+                if (i & 31) == 31:
+                    await asyncio.sleep(0)
 
-    async def consumer(cid: int) -> None:
-        q = sub_queues[cid]
-        totals = tenant_totals[cid]
-        cnt = 0
-        while True:
-            msg = await q.get()
-            if msg is None:
-                break
-            cnt += 1
-            amt = msg["amount"]
-            if msg["topic"] == "payments.refund":
-                totals[msg["tenant"]] -= amt
-            else:
-                totals[msg["tenant"]] += amt
-        consumer_counts[cid] = cnt
+        async def router() -> None:
+            while True:
+                raw = await router_q.get()
+                if raw is None:
+                    break
+                msg = msgpack.unpackb(raw, raw=False)
+                c1, c2 = topic_routes[msg["topic"]]
+                await sub_queues[c1].put(msg)
+                if msg["priority"] == 0:
+                    await sub_queues[c2].put(msg)
+            for q in sub_queues:
+                await q.put(None)
 
-    router_task = asyncio.create_task(router())
-    consumer_tasks = [asyncio.create_task(consumer(c)) for c in range(n_consumers)]
-    producer_tasks = [asyncio.create_task(producer(p)) for p in range(n_producers)]
+        tenant_totals = [defaultdict(int) for _ in range(n_consumers)]
+        consumer_counts = [0] * n_consumers
+        wave_delta = (wave + 1) * 3
 
-    await asyncio.gather(*producer_tasks)
-    await router_q.put(None)
-    await router_task
-    await asyncio.gather(*consumer_tasks)
+        async def consumer(cid: int) -> None:
+            q = sub_queues[cid]
+            totals = tenant_totals[cid]
+            cnt = 0
+            while True:
+                msg = await q.get()
+                if msg is None:
+                    break
+                cnt += 1
+                amt = msg["amount"] + wave_delta
+                if msg["topic"] == "payments.refund":
+                    totals[msg["tenant"]] -= amt
+                else:
+                    totals[msg["tenant"]] += amt
+            consumer_counts[cid] = cnt
 
-    merged_tenants: dict[str, int] = defaultdict(int)
-    for d in tenant_totals:
-        for k, v in d.items():
-            merged_tenants[k] += v
+        router_task = asyncio.create_task(router())
+        consumer_tasks = [asyncio.create_task(consumer(c)) for c in range(n_consumers)]
+        producer_tasks = [asyncio.create_task(producer(p)) for p in range(n_producers)]
+
+        await asyncio.gather(*producer_tasks)
+        await router_q.put(None)
+        await router_task
+        await asyncio.gather(*consumer_tasks)
+
+        for c in range(n_consumers):
+            total_consumer_counts[c] += consumer_counts[c]
+            for k, v in tenant_totals[c].items():
+                merged_tenants[k] += v
 
     return {
-        "consumer_counts": consumer_counts,
+        "consumer_counts": total_consumer_counts,
         "tenant_totals": dict(sorted(merged_tenants.items())),
     }
 
 
-def run_greenlet_pipeline(frames: list[bytes]) -> dict:
-    """Cooperative 32-greenlet worker pool with stateful rate limiting & routing."""
+def run_greenlet_pipeline(frames: list[bytes], n_waves: int = 10) -> dict:
+    """Cooperative 32-greenlet worker pool chaining rate-limit & ledger state across waves."""
     n_workers = 32
     main_g = greenlet.getcurrent()
-    inbox: deque[bytes] = deque(frames)
 
-    # Shared deterministic state across cooperative fibers (no locks needed!)
+    # Shared deterministic state persisted across all waves
     rate_tokens: dict[str, int] = defaultdict(lambda: 600)
     topic_sum: dict[str, int] = defaultdict(int)
+    tenant_ledger: dict[str, int] = defaultdict(int)
     throttled = 0
     processed = 0
     switches = 0
 
-    def worker_fn(wid: int) -> None:
-        nonlocal throttled, processed
-        local_acc = 0
-        while True:
-            if not inbox:
-                return
-            raw = inbox.popleft()
-            msg = msgpack.unpackb(raw, raw=False)
-            tenant = msg["tenant"]
+    for wave in range(n_waves):
+        inbox: deque[bytes] = deque(frames)
+        wave_bonus = (wave & 7) + 1
 
-            # Yield cooperatively between decode and rate-limit check
-            main_g.switch("yield")
+        def worker_fn(wid: int) -> None:
+            nonlocal throttled, processed
+            local_acc = 0
+            while True:
+                if not inbox:
+                    return
+                raw = inbox.popleft()
+                msg = msgpack.unpackb(raw, raw=False)
+                tenant = msg["tenant"]
 
-            tok = rate_tokens[tenant]
-            if tok <= 0:
-                throttled += 1
-                rate_tokens[tenant] = 250  # refill window
+                # Yield cooperatively between decode and rate-limit check
                 main_g.switch("yield")
-            else:
-                rate_tokens[tenant] = tok - 1
 
-            # Enrich & aggregate
-            weight = 2 if msg["priority"] == 0 else 1
-            val = msg["amount"] * weight + (msg["seq"] & 15)
-            local_acc += val
-            topic_sum[msg["topic"]] += val
-            processed += 1
+                tok = rate_tokens[tenant]
+                if tok <= 0:
+                    throttled += 1
+                    rate_tokens[tenant] = 250
+                    main_g.switch("yield")
+                else:
+                    rate_tokens[tenant] = tok - 1
 
-            # Yield cooperatively before grabbing next work item
-            main_g.switch("yield")
+                # Enrich & aggregate into chained ledger
+                weight = 2 if msg["priority"] == 0 else 1
+                val = msg["amount"] * weight + ((msg["seq"] + wave_bonus) & 15)
+                local_acc += val
+                topic_sum[msg["topic"]] += val
+                if msg["topic"] == "payments.refund":
+                    tenant_ledger[tenant] -= val
+                else:
+                    tenant_ledger[tenant] += val
+                processed += 1
 
-    workers: deque[greenlet.greenlet] = deque(
-        greenlet.greenlet(lambda w=i: worker_fn(w)) for i in range(n_workers)
-    )
-    while workers:
-        g = workers.popleft()
-        res = g.switch()
-        switches += 1
-        if not g.dead:
-            workers.append(g)
+                # Yield cooperatively before grabbing next work item
+                main_g.switch("yield")
+
+        workers: deque[greenlet.greenlet] = deque(
+            greenlet.greenlet(lambda w=i: worker_fn(w)) for i in range(n_workers)
+        )
+        while workers:
+            g = workers.popleft()
+            g.switch()
+            switches += 1
+            if not g.dead:
+                workers.append(g)
 
     return {
         "processed": processed,
         "throttled": throttled,
         "switches": switches,
         "topic_sum": dict(sorted(topic_sum.items())),
+        "tenant_ledger": dict(sorted(tenant_ledger.items())),
     }
 
 
-def run_once(frames: list[bytes]) -> tuple[str, dict[str, float]]:
+def run_once(frames: list[bytes], n_waves: int = 10) -> tuple[str, dict[str, float]]:
     t0 = time.perf_counter()
-    async_res = asyncio.run(run_asyncio_broker(frames))
+    async_res = asyncio.run(run_asyncio_broker(frames, n_waves=n_waves))
     t1 = time.perf_counter()
 
-    greenlet_res = run_greenlet_pipeline(frames)
+    greenlet_res = run_greenlet_pipeline(frames, n_waves=n_waves)
     t2 = time.perf_counter()
 
     summary = {"asyncio": async_res, "greenlet": greenlet_res}
@@ -216,22 +233,24 @@ def run_once(frames: list[bytes]) -> tuple[str, dict[str, float]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--warmup", type=int, default=3)
-    parser.add_argument("--iters", type=int, default=5)
-    parser.add_argument("--msgs", type=int, default=45000)
+    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--iters", type=int, default=3)
+    parser.add_argument("--msgs", type=int, default=50000)
+    parser.add_argument("--waves", type=int, default=10)
     args = parser.parse_args()
 
     frames = generate_messages(n_msgs=args.msgs)
+    total_msg_ops = args.msgs * args.waves * 2
 
     digest = ""
     for _ in range(args.warmup):
-        digest, _ = run_once(frames)
+        digest, _ = run_once(frames, n_waves=args.waves)
 
     times: list[float] = []
     stage_samples: dict[str, list[float]] = {}
     for _ in range(args.iters):
         t0 = time.perf_counter()
-        d, stages = run_once(frames)
+        d, stages = run_once(frames, n_waves=args.waves)
         dt = time.perf_counter() - t0
         if d != digest:
             raise RuntimeError(f"Non-deterministic digest: {d} != {digest}")
@@ -254,7 +273,7 @@ def main() -> None:
         "median_s": round(med, 6),
         "min_s": round(min(times), 6),
         "max_s": round(max(times), 6),
-        "ops_per_sec": round((args.msgs * 2) / med, 2),
+        "ops_per_sec": round(total_msg_ops / med, 2),
         "ops_unit": "msgs/s",
         "rss_mb": round(rss_mb, 2),
         "digest": digest,

@@ -1,0 +1,581 @@
+#!/usr/bin/env python3
+"""C-API & Runtime Hotspot PGO/BOLT Training Workload (Pure Stdlib).
+
+Designed to run alongside `-m test --pgo` during PGO and BOLT profile collection
+for PyJIT (`tj95-bolt`) and CPython builds. Targets the exact hot paths that
+pure-Python `--pgo` under-trains (causing BOLT `.text.cold` splits or
+un-relocated `.bolt.org.text` symbols):
+
+  1. C-API sequence/borrow/numeric/refcount boundary (`PyList_GetItemRef`,
+     `PyTuple_GetItemRef`, `_Py*_BorrowItem*`, `PyDict_GetItemRef`,
+     `PyDict_NextEntryRef`, `PyNumber_Index`, `PyLong_AsLongLong`,
+     `PyFloat_AsDouble`, `PyIter_Next`, `_Py_IncRef` / `_Py_DecRef`) via
+     `_testcapi` / `_testlimitedcapi` (when present) + `array`/`struct`/
+     `memoryview`/`bytearray`/`operator`.
+  2. Nested generators, `yield from`, empty-return generators, and `asyncio`
+     `Queue` coroutines (`ir_tail_start_frame`, `ir_tail_Cold_Return_Empty`,
+     generator enter/suspend/return).
+  3. Caught exceptions in hot loops (`AttributeError` getattr-fallback,
+     `KeyError`, `IndexError`, `ValueError`, `StopIteration`).
+  4. Dicts with freshly decoded (unhashed, non-interned) UTF-8 string keys,
+     `defaultdict` / `setdefault`, and high-churn small `set` lifecycles.
+  5. Megamorphic attribute / descriptor / MRO lookup, `super().__new__` /
+     `super()` method dispatch, and `*args` / `**kwargs` (`CALL_EX`) forwarding.
+  6. Stdlib C-extension parsers & engines: `json`, `sqlite3`, `re`,
+     `html.parser`, and `xml.etree.ElementTree`.
+
+Runs deterministically in ~6-10 seconds with zero external dependencies.
+"""
+
+from __future__ import annotations
+
+import array
+import asyncio
+import collections
+import html.parser
+import json
+import operator
+import re
+import sqlite3
+import struct
+import time
+import xml.etree.ElementTree as ET
+
+
+def train_capi_extensions() -> int:
+    """Exercise C-API numeric, sequence, borrow, buffer, and refcount paths."""
+    acc = 0
+
+    # 1. Pure-stdlib C-API numeric/buffer/sequence hot loops
+    n = 4096
+    small_ints = [i & 255 for i in range(n)]
+    big_ints = [(i * 2654435761) & 0x7FFFFFFFFFFFFFFF for i in range(n)]
+    floats = [(i + 0.5) * 0.125 for i in range(n)]
+
+    for _ in range(180):
+        aq = array.array("q", big_ints)
+        ad = array.array("d", floats)
+        ai = array.array("i", small_ints)
+        acc += aq[123] + ai[456] + int(ad[789])
+        mv_q = memoryview(aq)
+        mv_b = mv_q.cast("B")
+        acc += mv_b[0] + mv_b[-1] + len(mv_q[10:200].tolist())
+        del mv_b, mv_q
+
+    ba = bytearray(b"abcdefgh01234567" * 512)
+    mv = memoryview(ba)
+    for k in range(8000):
+        off = (k * 13) & 1023
+        ba[off] = (ba[off] + 1) & 255
+        acc += mv[off] + len(ba[off : off + 64])
+    del mv
+
+    packer = struct.Struct("<qdfiH")
+    buf = bytearray(packer.size * 512)
+    for _ in range(250):
+        for j in range(512):
+            packer.pack_into(buf, j * packer.size, big_ints[j], floats[j], 0.5, j, j & 0xFFFF)
+        for qv, dv, fv, iv, hv in packer.iter_unpack(buf):
+            acc += (qv & 7) + iv + hv + int(dv + fv)
+
+    # operator.index directly hits PyNumber_Index
+    idx_fn = operator.index
+    for _ in range(250):
+        for v in small_ints:
+            acc += idx_fn(v)
+        for v in big_ints[:1024]:
+            acc += idx_fn(v) & 15
+
+    # 2. Direct C-API training via _testcapi / _testlimitedcapi when available
+    try:
+        import _testcapi  # type: ignore[import-not-found]
+    except ImportError:
+        _testcapi = None
+    try:
+        import _testlimitedcapi  # type: ignore[import-not-found]
+    except ImportError:
+        _testlimitedcapi = None
+
+    mixed_list = [
+        *(f"str_item_{i}" for i in range(64)),
+        *(i for i in range(-5, 64)),
+        *(100_000 + i * 7919 for i in range(32)),
+        *(i * 0.25 + 0.125 for i in range(32)),
+        None,
+        True,
+        False,
+        {"a": 1},
+    ]
+    mixed_tuple = tuple(mixed_list)
+    sample_dict = {f"field_{i}": (f"val_{i}" if i & 1 else i * 3) for i in range(32)}
+    sample_keys = list(sample_dict.keys())
+    sample_bkeys = [k.encode("utf-8") for k in sample_keys]
+
+    if _testlimitedcapi is not None:
+        list_get_ref = getattr(_testlimitedcapi, "list_get_item_ref", None)
+        tuple_get = getattr(_testlimitedcapi, "tuple_getitem", None)
+        as_ll = getattr(_testlimitedcapi, "pylong_aslonglong", None)
+        as_l = getattr(_testlimitedcapi, "pylong_aslong", None)
+        as_ull = getattr(_testlimitedcapi, "pylong_asunsignedlonglong", None)
+        as_dbl = getattr(_testlimitedcapi, "float_asdouble", None)
+        ref_api = getattr(_testlimitedcapi, "test_incref_decref_API", None)
+
+        mlen = len(mixed_list)
+        if list_get_ref is not None:
+            for _ in range(4500):
+                for i in range(mlen):
+                    if list_get_ref(mixed_list, i) is not None:
+                        acc += 1
+        if tuple_get is not None:
+            for _ in range(3000):
+                for i in range(mlen):
+                    if tuple_get(mixed_tuple, i) is not None:
+                        acc += 1
+        if as_ll is not None and as_l is not None and as_ull is not None:
+            for _ in range(2400):
+                for v in small_ints[:256]:
+                    acc += as_ll(v) + as_l(v) + as_ull(v)
+                for v in big_ints[:256]:
+                    acc += (as_ll(v) ^ as_ull(v)) & 7
+        if as_dbl is not None:
+            for _ in range(2400):
+                for v in floats[:256]:
+                    acc += int(as_dbl(v))
+        if ref_api is not None:
+            for _ in range(120_000):
+                ref_api()
+
+    if _testcapi is not None:
+        num_index = getattr(_testcapi, "number_index", None)
+        iter_next = getattr(_testcapi, "PyIter_Next", None)
+        dict_getref = getattr(_testcapi, "dict_getitemref", None)
+        dict_getsref = getattr(_testcapi, "dict_getitemstringref", None)
+        dict_next = getattr(_testcapi, "dict_next", None)
+        b_list = getattr(_testcapi, "borrow_compat_list_get", None)
+        b_tuple = getattr(_testcapi, "borrow_compat_tuple_get", None)
+        b_dict_get = getattr(_testcapi, "borrow_compat_dict_get", None)
+        b_dict_next = getattr(_testcapi, "borrow_compat_dict_next", None)
+
+        if num_index is not None:
+            for _ in range(2000):
+                for v in small_ints[:512]:
+                    acc += num_index(v)
+                for v in big_ints[:256]:
+                    acc += num_index(v) & 7
+        if iter_next is not None:
+            for _ in range(1200):
+                it = iter(small_ints[:1024])
+                while True:
+                    v = iter_next(it)
+                    if v is None:
+                        break
+                    acc += v
+                it2 = iter(mixed_list)
+                while iter_next(it2) is not None:
+                    acc += 1
+        if dict_getref is not None and dict_getsref is not None:
+            for _ in range(6000):
+                for k, bk in zip(sample_keys, sample_bkeys):
+                    if dict_getref(sample_dict, k) is not None:
+                        acc += 1
+                    if dict_getsref(sample_dict, bk) is not None:
+                        acc += 1
+        if dict_next is not None:
+            for _ in range(6000):
+                pos = 0
+                while True:
+                    res = dict_next(sample_dict, pos)
+                    if res is None:
+                        break
+                    _, pos, _, _ = res
+                    acc += 1
+        if b_list is not None and b_tuple is not None:
+            mlen = len(mixed_list)
+            for _ in range(1800):
+                for i in range(mlen):
+                    b_list(mixed_list, i, True)
+                    b_tuple(mixed_tuple, i, True)
+                    acc += 1
+        if b_dict_get is not None:
+            for _ in range(5000):
+                for k in sample_keys:
+                    b_dict_get(sample_dict, k, "getitem")
+                    acc += 1
+        if b_dict_next is not None:
+            for _ in range(5000):
+                b_dict_next(sample_dict)
+                acc += 1
+
+    return acc
+
+
+def train_generators_and_coroutines() -> int:
+    """Exercise nested generators, yield from, empty returns, and asyncio Queue."""
+    acc = 0
+
+    def empty_block(flag: bool):
+        if flag:
+            yield "banner"
+        return
+
+    def render_row(row: dict[str, object]):
+        yield "<tr><td>"
+        yield str(row["name"])
+        yield "</td><td>"
+        yield str(row["score"])
+        yield "</td></tr>"
+
+    def render_body(rows: list[dict[str, object]], show_banner: bool):
+        yield from empty_block(show_banner)
+        for row in rows:
+            yield from render_row(row)
+
+    def render_page(title: str, rows: list[dict[str, object]], show_banner: bool):
+        yield "<html><head><title>"
+        yield title
+        yield "</title></head><body><table>"
+        yield from render_body(rows, show_banner)
+        yield "</table></body></html>"
+
+    rows = [{"name": f"item_{i}", "score": i * 3 + 1} for i in range(16)]
+    for i in range(40_000):
+        page = "".join(render_page(f"Page {i}", rows, (i & 7) == 0))
+        acc += len(page)
+
+    # Generator send / close lifecycle
+    def accumulator():
+        total = 0
+        while True:
+            val = yield total
+            if val is None:
+                return total
+            total += val
+
+    for _ in range(30_000):
+        g = accumulator()
+        next(g)
+        for v in range(12):
+            acc += g.send(v)
+        g.close()
+
+    # Asyncio producer/consumer Queue with QueueEmpty caught exceptions
+    async def run_broker() -> int:
+        q: asyncio.Queue[int] = asyncio.Queue(maxsize=32)
+        subtotal = 0
+
+        async def producer() -> None:
+            for i in range(1500):
+                try:
+                    q.put_nowait(i)
+                except asyncio.QueueFull:
+                    await q.put(i)
+                if (i & 7) == 0:
+                    await asyncio.sleep(0)
+            await q.put(-1)
+
+        async def consumer() -> int:
+            local = 0
+            while True:
+                try:
+                    item = q.get_nowait()
+                except asyncio.QueueEmpty:
+                    item = await q.get()
+                if item < 0:
+                    return local
+                local += item
+
+        t1 = asyncio.create_task(producer())
+        t2 = asyncio.create_task(consumer())
+        await t1
+        subtotal += await t2
+        return subtotal
+
+    for _ in range(120):
+        acc += asyncio.run(run_broker())
+
+    return acc
+
+
+def train_caught_exceptions() -> int:
+    """Exercise caught AttributeError/KeyError/IndexError/ValueError/StopIteration."""
+    acc = 0
+    records = [{"title": f"doc_{i}", "count": i, "tag": f"t{i & 7}"} for i in range(64)]
+
+    def env_getattr(obj: object, attr: str):
+        try:
+            return getattr(obj, attr)
+        except AttributeError:
+            try:
+                return obj[attr]  # type: ignore[index]
+            except (TypeError, KeyError):
+                return None
+
+    for _ in range(6000):
+        for rec in records:
+            t = env_getattr(rec, "title")
+            c = env_getattr(rec, "count")
+            m = env_getattr(rec, "missing")
+            acc += len(t) + c + (0 if m is None else 1)
+
+    seq = [1, 2, 3]
+    raw_nums = ["10", "20", "bad", "30", "nope"]
+    for _ in range(60_000):
+        try:
+            _ = seq[5]
+        except IndexError:
+            acc += 1
+        for s in raw_nums:
+            try:
+                acc += int(s)
+            except ValueError:
+                acc += 1
+        it = iter(seq)
+        try:
+            while True:
+                acc += next(it)
+        except StopIteration:
+            pass
+
+    return acc
+
+
+def train_dicts_and_sets() -> int:
+    """Exercise unhashed fresh UTF-8 dict inserts, defaultdict, and small set churn."""
+    acc = 0
+    raw_key_bytes = [f"payload_key_{i}".encode("utf-8") for i in range(12)]
+    field_names = ("id", "name", "email", "score", "active", "tags", "meta", "role")
+
+    # Freshly decoded (unhashed, non-interned) string keys into fresh dicts
+    for r in range(180_000):
+        d: dict[str, int] = {}
+        for j, kb in enumerate(raw_key_bytes):
+            k = kb.decode("utf-8")
+            d[k] = r + j
+        acc += d["payload_key_0"] + d.get("payload_key_5", 0)
+        d.setdefault("extra_field", r)
+        acc += d.pop("extra_field")
+
+    # defaultdict + setdefault grouping
+    dd: collections.defaultdict[str, list[int]] = collections.defaultdict(list)
+    for i in range(120_000):
+        k = f"grp_{i & 63}".encode("utf-8").decode("utf-8")
+        dd[k].append(i)
+    acc += sum(len(v) for v in dd.values())
+
+    # High-churn small sets (like Pydantic __pydantic_fields_set__)
+    for i in range(500_000):
+        s: set[str] = set()
+        s.add(field_names[0])
+        s.add(field_names[1])
+        s.add(field_names[2])
+        s.add(field_names[3 + (i & 3)])
+        s.add(field_names[7])
+        if "email" in s:
+            acc += len(s)
+        s.discard("role")
+        fs = frozenset(s)
+        acc += len(fs)
+
+    return acc
+
+
+def train_oop_super_callex() -> int:
+    """Exercise megamorphic getattr/MRO, super().__new__/method, and *args/**kwargs."""
+    acc = 0
+
+    class Markup(str):
+        def __new__(cls, base: object = ""):
+            return super().__new__(cls, base)
+
+        def escape_wrap(self) -> "Markup":
+            return Markup(self.replace("&", "&amp;").replace("<", "&lt;"))
+
+    for i in range(200_000):
+        m = Markup(f"<span>row & {i}</span>").escape_wrap()
+        acc += len(m)
+
+    # 24-subclass megamorphic hierarchy with descriptors, properties, and super()
+    class BaseExpr:
+        is_number = False
+        is_symbol = False
+        is_mul = False
+        is_add = False
+
+        def __init__(self, *args: int, **opts: int):
+            self.args = args
+            self.weight = opts.get("weight", 1)
+            self.scale = opts.get("scale", 2)
+
+        @property
+        def total(self) -> int:
+            return sum(self.args) * self.weight
+
+        def compute(self, x: int) -> int:
+            return self.total + x * self.scale
+
+    subclasses = []
+    for k in range(24):
+        attrs = {
+            "kind_id": k,
+            "is_number": (k % 3 == 0),
+            "is_mul": (k % 4 == 0),
+            "is_add": (k % 5 == 0),
+            f"extra_{k % 6}": k * 7,
+        }
+
+        def _make_compute(bias: int):
+            def compute(self, x: int) -> int:
+                return super(type(self), self).compute(x) + bias
+            return compute
+
+        attrs["compute"] = _make_compute(k)
+        subclasses.append(type(f"ExprKind{k}", (BaseExpr,), attrs))
+
+    def forward_call(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    objs = [
+        forward_call(subclasses[i % 24], i & 7, (i + 1) & 7, weight=(i & 3) + 1, scale=2)
+        for i in range(240)
+    ]
+
+    for r in range(6000):
+        for o in objs:
+            if o.is_number:
+                acc += o.total
+            elif o.is_mul:
+                acc += o.weight + o.scale
+            else:
+                acc += o.compute(r & 7)
+            o.dynamic_tag = r & 15
+            acc += o.dynamic_tag
+
+    return acc
+
+
+def train_stdlib_parsers() -> int:
+    """Exercise json, sqlite3, re, html.parser, and xml.etree.ElementTree."""
+    acc = 0
+
+    # 1. JSON encode / decode
+    payload = [
+        {
+            "id": i,
+            "big": (i + 1) * 1_000_000_007,
+            "name": f"record_{i}",
+            "score": round(i * 0.37125, 5),
+            "active": (i & 1) == 0,
+            "note": None if (i % 5 == 0) else f"note {i}",
+            "tags": [f"t{i & 7}", f"g{(i + 3) & 7}"],
+            "meta": {"region": f"r{i & 3}", "rank": i % 100},
+        }
+        for i in range(160)
+    ]
+    for _ in range(300):
+        encoded = json.dumps(payload)
+        decoded = json.loads(encoded)
+        acc += len(decoded) + decoded[-1]["id"]
+
+    # 2. sqlite3 in-memory CRUD + aggregation
+    conn = sqlite3.connect(":memory:")
+    cur = conn.cursor()
+    cur.execute(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY, cat TEXT, val REAL, mask INTEGER, raw BLOB)"
+    )
+    rows = [
+        (i, f"cat_{i & 15}", (i + 1) * 0.25, (i * 1103515245) & 0x7FFFFFFF, b"bin" * (1 + (i & 3)))
+        for i in range(12_000)
+    ]
+    cur.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?)", rows)
+    conn.commit()
+    for _ in range(120):
+        for cat, cnt, total in cur.execute(
+            "SELECT cat, COUNT(*), SUM(val) FROM events WHERE id >= ? GROUP BY cat ORDER BY cat",
+            (100,),
+        ):
+            acc += len(cat) + cnt + int(total)
+    conn.close()
+
+    # 3. re pattern matching & substitution
+    pat_word = re.compile(r"\b([a-zA-Z_][a-zA-Z0-9_]{2,16})\s*=\s*(\d+(?:\.\d+)?)\b")
+    pat_tag = re.compile(r"<([a-z]+)(?:\s+[^>]*)?>([^<]*)</\1>")
+    sample_text = "\n".join(
+        f"alpha_{i} = {i * 3}; beta_{i} = {i}.25; <span class='x'>val_{i}</span> <em>ok_{i}</em>"
+        for i in range(250)
+    )
+    for _ in range(200):
+        for m in pat_word.finditer(sample_text):
+            acc += len(m.group(1)) + len(m.group(2))
+        replaced = pat_tag.sub(r"[\1:\2]", sample_text)
+        acc += len(replaced)
+
+    # 4. html.parser + xml.etree.ElementTree DOM traversal & serialization
+    class MiniHTMLParser(html.parser.HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.count = 0
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            self.count += len(tag) + len(attrs)
+
+        def handle_data(self, data: str) -> None:
+            self.count += len(data)
+
+    html_doc = (
+        "<html><body><div id='main'>"
+        + "".join(
+            f"<article data-id='{i}'><h2>Heading {i}</h2><p>Body &amp; text {i}</p></article>"
+            for i in range(120)
+        )
+        + "</div></body></html>"
+    )
+    for _ in range(250):
+        parser = MiniHTMLParser()
+        parser.feed(html_doc)
+        parser.close()
+        acc += parser.count
+
+    xml_doc = (
+        "<catalog>"
+        + "".join(
+            f"<item id='{i}' group='g{i & 7}'><name>Item {i}</name><price>{i}.99</price></item>"
+            for i in range(200)
+        )
+        + "</catalog>"
+    )
+    for _ in range(250):
+        root = ET.fromstring(xml_doc)
+        for item in root.findall("item"):
+            item.set("checked", "1")
+            name_el = item.find("name")
+            if name_el is not None and name_el.text:
+                acc += len(name_el.text)
+        acc += len(ET.tostring(root, encoding="unicode"))
+
+    return acc
+
+
+def main() -> int:
+    t0 = time.perf_counter()
+    phases = [
+        ("capi_extensions", train_capi_extensions),
+        ("generators_coroutines", train_generators_and_coroutines),
+        ("caught_exceptions", train_caught_exceptions),
+        ("dicts_and_sets", train_dicts_and_sets),
+        ("oop_super_callex", train_oop_super_callex),
+        ("stdlib_parsers", train_stdlib_parsers),
+    ]
+    total = 0
+    for name, fn in phases:
+        p0 = time.perf_counter()
+        res = fn()
+        dt = time.perf_counter() - p0
+        total ^= res
+        print(f"pgo_capi_train: {name:24s} {dt:6.3f}s (check={res & 0xFFFFFFFF:#x})")
+    elapsed = time.perf_counter() - t0
+    print(f"pgo_capi_train: TOTAL {elapsed:6.3f}s (checksum={total & 0xFFFFFFFF:#x})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

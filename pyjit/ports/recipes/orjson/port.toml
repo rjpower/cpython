@@ -10,9 +10,11 @@ url = "https://files.pythonhosted.org/packages/7e/0c/964746fcafbd16f8ff53219ad9f
 sha256 = "4fef17e1f8722c11587a6ef18e35902450221da0028e65dbaaa543619e68e48f"
 
 [build]
+container = "base"
 depends = []
 pyo3_patch = false
 patches = ["patches/0001-pyjit-orjson.patch"]
+maturin_args = ["--strip"]
 env = { CARGO_BUILD_JOBS = "4" }
 
 [verify]

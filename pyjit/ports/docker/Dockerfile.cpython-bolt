@@ -1,0 +1,68 @@
+# syntax=docker/dockerfile:1
+# CPython & PyJIT Shipping-Grade Builder Image
+# (Ubuntu 26.04 / glibc 2.43 + Clang 21 + LLD 21 + LLVM 21 + BOLT 21)
+#
+# Builds CPython/PyJIT with Clang 21 + Full-LTO + PGO + BOLT + mimalloc
+# linking directly against standard Ubuntu 26.04 runtime libraries (matching host).
+
+FROM ubuntu:26.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    git \
+    make \
+    pkg-config \
+    build-essential \
+    python3 \
+    netbase \
+    tzdata \
+    clang-21 \
+    libclang-rt-21-dev \
+    lld-21 \
+    llvm-21 \
+    bolt-21 \
+    zlib1g-dev \
+    libssl-dev \
+    libffi-dev \
+    libbz2-dev \
+    liblzma-dev \
+    libsqlite3-dev \
+    libreadline-dev \
+    libncurses-dev \
+    uuid-dev \
+    libgdbm-dev \
+    libgdbm-compat-dev \
+    libexpat1-dev \
+    tk-dev \
+    libzstd-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Symlink LLVM 21 / BOLT 21 tools into /usr/local/bin so CPython configure finds them cleanly
+RUN set -eux; \
+    for pair in \
+      "llvm-bolt-21:llvm-bolt" \
+      "merge-fdata-21:merge-fdata" \
+      "llvm-profdata-21:llvm-profdata" \
+      "llvm-ar-21:llvm-ar" \
+      "llvm-ranlib-21:llvm-ranlib" \
+      "lld-21:lld" \
+      "ld.lld-21:ld.lld"; do \
+      src="/usr/bin/${pair%%:*}"; \
+      dst="/usr/local/bin/${pair##*:}"; \
+      if [ ! -x "$src" ] && [ -x "/usr/lib/llvm-21/bin/${pair##*:}" ]; then \
+        src="/usr/lib/llvm-21/bin/${pair##*:}"; \
+      fi; \
+      test -x "$src"; \
+      ln -sf "$src" "$dst"; \
+    done; \
+    clang-21 --version; \
+    clang++-21 --version; \
+    llvm-bolt --version; \
+    merge-fdata --version; \
+    llvm-profdata --version; \
+    ld.lld --version
+
+ENV PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+WORKDIR /work

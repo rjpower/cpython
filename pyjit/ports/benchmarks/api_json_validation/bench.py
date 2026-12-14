@@ -6,7 +6,8 @@ FastAPI/Starlette-style API request batch processing:
   2. Validate & coerce nested schemas with `pydantic` v2 (Rust `pydantic-core` +
      Python field/model validators).
   3. Run realistic Python business rules (fraud scoring, tiered discounts,
-     regional tax, inventory allocation, priority routing).
+     regional tax, inventory allocation, priority routing) with state carried
+     across streamed deterministic batches.
   4. Encode response envelopes via `msgspec.Struct` + `msgspec.json.encode`
      and `orjson.dumps`.
 """
@@ -121,58 +122,65 @@ class OrderDecision(msgspec.Struct, frozen=True):
     item_count: int
 
 
-def generate_payloads(n_orders: int = 1200, seed: int = 20261213) -> list[bytes]:
-    rng = random.Random(seed)
+def generate_payload_batches(
+    batch_size: int = 15000,
+    n_batches: int = 6,
+    seed: int = 20261213,
+) -> list[list[bytes]]:
     tiers = ("standard", "plus", "enterprise")
     warehouses = ("WH-WEST", "WH-EAST", "WH-CENTRAL", "WH-EU1", "WH-AP1")
     coupon_choices = [None, None, None, "SAVE10", "VIP20", "WELCOME5", "FLASH15"]
-    payloads: list[bytes] = []
+    batches: list[list[bytes]] = []
 
-    for idx in range(n_orders):
-        region = rng.choice(REGIONS)
-        currency = rng.choice(CURRENCIES)
-        n_items = rng.randint(1, 6)
-        items = []
-        for j in range(n_items):
-            cat = rng.choice(CATEGORIES)
-            base_price = {
-                "electronics": rng.uniform(45.0, 1200.0),
-                "apparel": rng.uniform(15.0, 220.0),
-                "home": rng.uniform(20.0, 450.0),
-                "books": rng.uniform(8.0, 65.0),
-                "grocery": rng.uniform(3.0, 45.0),
-                "digital": rng.uniform(5.0, 199.0),
-            }[cat]
-            items.append(
-                {
-                    "sku": f" sku-{cat[:3]}-{rng.randint(1000, 9999)} ",
-                    "category": cat,
-                    "quantity": rng.randint(1, 5),
-                    "unit_price": round(base_price, 2),
-                    "warehouse": rng.choice(warehouses),
-                }
-            )
+    for b in range(n_batches):
+        rng = random.Random(seed + b * 9973)
+        payloads: list[bytes] = []
+        for idx in range(batch_size):
+            region = rng.choice(REGIONS)
+            currency = rng.choice(CURRENCIES)
+            n_items = rng.randint(1, 6)
+            items = []
+            for _ in range(n_items):
+                cat = rng.choice(CATEGORIES)
+                base_price = {
+                    "electronics": rng.uniform(45.0, 1200.0),
+                    "apparel": rng.uniform(15.0, 220.0),
+                    "home": rng.uniform(20.0, 450.0),
+                    "books": rng.uniform(8.0, 65.0),
+                    "grocery": rng.uniform(3.0, 45.0),
+                    "digital": rng.uniform(5.0, 199.0),
+                }[cat]
+                items.append(
+                    {
+                        "sku": f" sku-{cat[:3]}-{rng.randint(1000, 9999)} ",
+                        "category": cat,
+                        "quantity": rng.randint(1, 5),
+                        "unit_price": round(base_price, 2),
+                        "warehouse": rng.choice(warehouses),
+                    }
+                )
 
-        rec = {
-            "order_id": f"ORD-{idx:06d}",
-            "customer_id": f"CUST-{rng.randint(1, 450):05d}",
-            "email": f"User{rng.randint(1, 9999)}@Example-{rng.randint(1, 20)}.com",
-            "tier": rng.choice(tiers),
-            "currency": currency,
-            "coupon": rng.choice(coupon_choices),
-            "account_age_days": rng.randint(0, 1800),
-            "prior_chargebacks": 0 if rng.random() < 0.92 else rng.randint(1, 3),
-            "shipping": {
-                "street": f"{rng.randint(10, 9999)} Market St Apt {rng.randint(1, 40)}",
-                "city": f"City{rng.randint(1, 50)}",
-                "region": region.lower(),
-                "postal_code": f"{rng.randint(10000, 99999)}",
-            },
-            "items": items,
-            "ip_risk_score": round(rng.random() ** 2.2, 4),
-        }
-        payloads.append(orjson.dumps(rec))
-    return payloads
+            rec = {
+                "order_id": f"ORD-{b:02d}-{idx:06d}",
+                "customer_id": f"CUST-{rng.randint(1, 1800):05d}",
+                "email": f"User{rng.randint(1, 9999)}@Example-{rng.randint(1, 20)}.com",
+                "tier": rng.choice(tiers),
+                "currency": currency,
+                "coupon": rng.choice(coupon_choices),
+                "account_age_days": rng.randint(0, 1800),
+                "prior_chargebacks": 0 if rng.random() < 0.92 else rng.randint(1, 3),
+                "shipping": {
+                    "street": f"{rng.randint(10, 9999)} Market St Apt {rng.randint(1, 40)}",
+                    "city": f"City{rng.randint(1, 50)}",
+                    "region": region.lower(),
+                    "postal_code": f"{rng.randint(10000, 99999)}",
+                },
+                "items": items,
+                "ip_risk_score": round(rng.random() ** 2.2, 4),
+            }
+            payloads.append(orjson.dumps(rec))
+        batches.append(payloads)
+    return batches
 
 
 def evaluate_order(
@@ -232,7 +240,7 @@ def evaluate_order(
     # Inventory check & reservation
     stock_ok = True
     for item in order.items:
-        avail = inventory.get(item.sku, 12)
+        avail = inventory.get(item.sku, 20)
         if avail < item.quantity:
             stock_ok = False
             break
@@ -246,7 +254,7 @@ def evaluate_order(
     else:
         status = "APPROVED"
         for item in order.items:
-            inventory[item.sku] = inventory.get(item.sku, 12) - item.quantity
+            inventory[item.sku] = inventory.get(item.sku, 20) - item.quantity
         customer_spend[order.customer_id] = (
             customer_spend.get(order.customer_id, 0.0) + total_usd
         )
@@ -272,69 +280,91 @@ def evaluate_order(
     )
 
 
-def run_once(payloads: list[bytes]) -> tuple[str, dict[str, float]]:
-    t0 = time.perf_counter()
-    raw_objs = [orjson.loads(p) for p in payloads]
-    t1 = time.perf_counter()
-
-    orders = [OrderRequest.model_validate(obj) for obj in raw_objs]
-    t2 = time.perf_counter()
-
+def run_once(batches: list[list[bytes]]) -> tuple[str, dict[str, float]]:
     inventory: dict[str, int] = {}
     customer_spend: dict[str, float] = {}
-    decisions: list[OrderDecision] = []
     status_counts: dict[str, int] = {}
     revenue_cents = 0
+    total_orders = 0
 
-    for order in orders:
-        dec = evaluate_order(order, inventory, customer_spend)
-        decisions.append(dec)
-        status_counts[dec.status] = status_counts.get(dec.status, 0) + 1
-        if dec.status == "APPROVED":
-            revenue_cents += round(dec.total_usd * 100)
-    t3 = time.perf_counter()
+    t_decode = 0.0
+    t_validate = 0.0
+    t_rules = 0.0
+    t_encode = 0.0
 
-    encoded_batch = msgspec.json.encode(decisions)
+    h = hashlib.sha256()
+
+    for payloads in batches:
+        t0 = time.perf_counter()
+        raw_objs = [orjson.loads(p) for p in payloads]
+        t1 = time.perf_counter()
+
+        orders = [OrderRequest.model_validate(obj) for obj in raw_objs]
+        t2 = time.perf_counter()
+
+        decisions: list[OrderDecision] = []
+        for order in orders:
+            dec = evaluate_order(order, inventory, customer_spend)
+            decisions.append(dec)
+            status_counts[dec.status] = status_counts.get(dec.status, 0) + 1
+            if dec.status == "APPROVED":
+                revenue_cents += round(dec.total_usd * 100)
+        total_orders += len(decisions)
+        t3 = time.perf_counter()
+
+        encoded_batch = msgspec.json.encode(decisions)
+        t4 = time.perf_counter()
+
+        h.update(encoded_batch)
+        t_decode += t1 - t0
+        t_validate += t2 - t1
+        t_rules += t3 - t2
+        t_encode += t4 - t3
+        del raw_objs, orders, decisions, encoded_batch
+
+    t4a = time.perf_counter()
     summary_bytes = orjson.dumps(
         {
-            "count": len(decisions),
+            "count": total_orders,
             "status_counts": status_counts,
             "revenue_cents": revenue_cents,
+            "unique_skus_reserved": len(inventory),
+            "unique_customers_approved": len(customer_spend),
         },
         option=orjson.OPT_SORT_KEYS,
     )
-    t4 = time.perf_counter()
-
-    h = hashlib.sha256()
-    h.update(encoded_batch)
+    t_encode += time.perf_counter() - t4a
     h.update(summary_bytes)
+
     stages = {
-        "native_orjson_decode": t1 - t0,
-        "pydantic_v2_validate": t2 - t1,
-        "python_business_rules": t3 - t2,
-        "native_msgspec_orjson_encode": t4 - t3,
+        "native_orjson_decode": t_decode,
+        "pydantic_v2_validate": t_validate,
+        "python_business_rules": t_rules,
+        "native_msgspec_orjson_encode": t_encode,
     }
     return h.hexdigest(), stages
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--warmup", type=int, default=3)
-    parser.add_argument("--iters", type=int, default=5)
-    parser.add_argument("--orders", type=int, default=15000)
+    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--iters", type=int, default=3)
+    parser.add_argument("--batch-size", type=int, default=8000)
+    parser.add_argument("--batches", type=int, default=9)
     args = parser.parse_args()
 
-    payloads = generate_payloads(n_orders=args.orders)
+    batches = generate_payload_batches(batch_size=args.batch_size, n_batches=args.batches)
+    total_orders = args.batch_size * args.batches
 
     digest = ""
     for _ in range(args.warmup):
-        digest, _ = run_once(payloads)
+        digest, _ = run_once(batches)
 
     times: list[float] = []
     stage_samples: dict[str, list[float]] = {}
     for _ in range(args.iters):
         t0 = time.perf_counter()
-        d, stages = run_once(payloads)
+        d, stages = run_once(batches)
         dt = time.perf_counter() - t0
         if d != digest:
             raise RuntimeError(f"Non-deterministic digest: {d} != {digest}")
@@ -357,7 +387,7 @@ def main() -> None:
         "median_s": round(med, 6),
         "min_s": round(min(times), 6),
         "max_s": round(max(times), 6),
-        "ops_per_sec": round(args.orders / med, 2),
+        "ops_per_sec": round(total_orders / med, 2),
         "ops_unit": "orders/s",
         "rss_mb": round(rss_mb, 2),
         "digest": digest,

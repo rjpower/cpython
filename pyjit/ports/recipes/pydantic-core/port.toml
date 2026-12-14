@@ -10,11 +10,12 @@ url = "https://files.pythonhosted.org/packages/e6/6d/196e8c819e0e934f35a1a33b353
 sha256 = "84d2d38f7d163c4dec292f379e9de1960c661795442aca6c90d706436cb3749e"
 
 [build]
+container = "base"
 depends = []
 pyo3_patch = true
 retag_abi3_to_pyjit = true
 patches = ["patches/0001-pyjit-abi3.patch"]
-env = { CARGO_BUILD_JOBS = "6", CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/pydantic-core", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/pydantic-core" }
+env = { CARGO_BUILD_JOBS = "6", CARGO_TARGET_DIR = "{WORK_DIR}/target/pydantic-core", CARGO_BUILD_BUILD_DIR = "{WORK_DIR}/target/pydantic-core" }
 
 [verify]
 check_soabi = true

@@ -18,7 +18,12 @@ RUN --mount=type=bind,from=arrow_cpp,target=/opt/arrow-cpp \
     PYARROW_WITH_CSV=1 \
     PYARROW_WITH_IPC=1 \
     uv pip install --python /opt/upstream-venv/bin/python \
-      pyarrow==23.0.1 \
+      pyarrow==23.0.1 && \
+    CC=clang-21 CXX=clang++-21 \
+    CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    CXXFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    uv pip install --python /opt/upstream-venv/bin/python \
+      --no-binary zstandard,msgspec,xxhash \
       zstandard==0.25.0 \
       msgspec==0.20.0 \
       xxhash==3.6.0 && \

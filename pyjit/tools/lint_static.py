@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 25 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 27 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -27,6 +27,8 @@ Implements the 25 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   23. pj-freelist-gc-bits-safety
   24. pj-no-string-field-classify
   25. pj-raw-mem-frame-slot-cmask
+  26. pj-no-type-name-dispatch
+  27. pj-no-raw-cvalue-rop-helper
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -75,6 +77,8 @@ ALL_RULES = (
     "pj-freelist-gc-bits-safety",
     "pj-no-string-field-classify",
     "pj-raw-mem-frame-slot-cmask",
+    "pj-no-type-name-dispatch",
+    "pj-no-raw-cvalue-rop-helper",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -2269,6 +2273,89 @@ def check_raw_mem_frame_slot_cmask(repo: Path, cache: FileCache) -> list[Finding
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 26: pj-no-type-name-dispatch
+# ---------------------------------------------------------------------------
+_TP_NAME_CMP_RE = re.compile(r"\b(?:strcmp|strncmp)\s*\([^;]*->tp_name\b")
+
+
+def check_no_type_name_dispatch(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid strcmp/strncmp on ->tp_name inside Python/jit/ (use capability bits)."""
+    rule = "pj-no-type-name-dispatch"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/**/*.c",)):
+        if is_generated_file(rel, cache):
+            continue
+        if rel in ("Python/jit/core/log.c", "Python/jit/ir/ir.c"):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _TP_NAME_CMP_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "string comparison on `->tp_name` inside JIT; use "
+                            "type-identity or `_tp_slot_flags` capability bits"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 27: pj-no-raw-cvalue-rop-helper
+# ---------------------------------------------------------------------------
+_RAW_CVALUE_OP_RE = re.compile(r"\b_PyJIT_OP_call_CValue[0-4]\b")
+_ROP_HELPER_SYM_RE = re.compile(r"\b_PyRop_[A-Za-z0-9_]+\b")
+
+
+def check_no_raw_cvalue_rop_helper(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid wiring _PyRop_* helpers through generic call_CValue[0-4] ops."""
+    rule = "pj-no-raw-cvalue-rop-helper"
+    exempt = frozenset(
+        {
+            "Python/jit/method/special_calls.c",
+            "Python/jit/method/inline_vframe.c",
+            "Python/jit/trace/expand_calls.c",
+        }
+    )
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/method/**/*.c", "Python/jit/trace/**/*.c")):
+        if is_generated_file(rel, cache) or rel in exempt:
+            continue
+        noqa = cache.noqa(rel)
+        lines = cache.code_lines(rel)
+        for idx, line in enumerate(lines):
+            lineno = idx + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _RAW_CVALUE_OP_RE.search(line):
+                lo = max(0, idx - 8)
+                hi = min(len(lines), idx + 8)
+                window = "\n".join(lines[lo:hi])
+                m = _ROP_HELPER_SYM_RE.search(window)
+                if m:
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.96,
+                            message=(
+                                f"wiring internal `{m.group(0)}` through generic "
+                                "`_PyJIT_OP_call_CValue*`; declare it as a `.rop` extern"
+                            ),
+                        )
+                    )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -2295,6 +2382,8 @@ CHECK_DISPATCH = {
     "pj-freelist-gc-bits-safety": check_freelist_gc_bits_safety,
     "pj-no-string-field-classify": check_no_string_field_classify,
     "pj-raw-mem-frame-slot-cmask": check_raw_mem_frame_slot_cmask,
+    "pj-no-type-name-dispatch": check_no_type_name_dispatch,
+    "pj-no-raw-cvalue-rop-helper": check_no_raw_cvalue_rop_helper,
 }
 
 

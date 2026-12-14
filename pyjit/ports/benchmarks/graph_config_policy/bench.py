@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Benchmark 7: graph_config_policy
 
-Real infrastructure/service dependency analyzer & policy engine:
-  1. Parse a large multi-service YAML deployment manifest (500 services, teams,
-     tiers, SLOs, dependencies, resource quotas) with `yaml.CSafeLoader` (libyaml).
-  2. Build a 500-node service DAG with `networkx`, verify acyclicity, compute
+Real multi-region infrastructure/service dependency analyzer & policy engine:
+  1. Parse 4 regional YAML deployment manifests (4 x 850 services = 3,400
+     services, teams, tiers, SLOs, dependencies, quotas) with `yaml.CSafeLoader`
+     (libyaml).
+  2. Build each regional service DAG with `networkx`, verify acyclicity, compute
      topological deployment waves, shortest latency paths from edge gateways,
-     criticality/blast-radius (`ancestors`/`descendants`), and betweenness-style
-     bottleneck centrality.
-  3. Run a pure-Python organizational policy evaluator checking SLO propagation,
-     tier isolation, blast-radius caps, team resource budgets, and canary waves.
+     blast-radius (`ancestors`/`descendants`), betweenness centrality, and
+     weighted closeness centrality.
+  3. Run a pure-Python organizational policy & failover simulation engine:
+     bottom-up SLO propagation, tier isolation, PII boundary, team quotas,
+     zone-outage degradation simulation, top-50 critical-node failover SLO
+     propagation, and core-budgeted canary rollout planning.
 """
 
 from __future__ import annotations
@@ -29,212 +32,309 @@ import networkx as nx
 import yaml
 
 
-def generate_service_manifest(n_services: int = 500, seed: int = 20261213) -> str:
-    rng = random.Random(seed)
-    teams = [f"team-{t:02d}" for t in range(18)]
-    zones = ("us-west", "us-east", "eu-central")
+def generate_service_manifests(
+    n_services: int = 850, n_regions: int = 4, seed: int = 20261213
+) -> list[str]:
+    region_names = ("us-west", "us-east", "eu-central", "ap-northeast")
+    manifests: list[str] = []
 
-    # Assign services to tiers 0 (edge) -> 4 (core storage) so dependencies mostly flow downward
-    services = []
-    tier_nodes: dict[int, list[str]] = defaultdict(list)
-    for i in range(n_services):
-        if i < 25:
-            tier = 0
-        elif i < 110:
-            tier = 1
-        elif i < 260:
-            tier = 2
-        elif i < 410:
-            tier = 3
-        else:
-            tier = 4
-        name = f"svc-t{tier}-{i:03d}"
-        tier_nodes[tier].append(name)
-        services.append(
-            {
-                "name": name,
-                "tier": tier,
-                "team": rng.choice(teams),
-                "zone": rng.choice(zones),
-                "cpu_cores": rng.choice((1, 2, 4, 8, 16)),
-                "mem_gb": rng.choice((2, 4, 8, 16, 32)),
-                "slo_pct": rng.choice((99.5, 99.9, 99.95, 99.99)),
-                "latency_ms": round(rng.uniform(1.5, 45.0), 2),
-                "pii_access": rng.random() < 0.18,
-                "deps": [],
-            }
-        )
+    for r in range(n_regions):
+        rng = random.Random(seed + r * 4099)
+        teams = [f"team-{t:02d}" for t in range(24)]
+        zones = ("zone-a", "zone-b", "zone-c")
 
-    # Create DAG edges strictly from lower index to higher index (guarantees DAG!)
-    for idx, svc in enumerate(services):
-        tier = svc["tier"]
-        if tier == 4:
-            continue
-        candidates = []
-        for next_t in range(tier + 1, min(5, tier + 3)):
-            candidates.extend(tier_nodes[next_t])
-        k = rng.randint(1, min(5, len(candidates)))
-        chosen = sorted(rng.sample(candidates, k))
-        svc["deps"] = [
-            {"target": dep, "rpc_ms": round(rng.uniform(0.5, 18.0), 2), "critical": rng.random() < 0.65}
-            for dep in chosen
-        ]
+        t0_end = max(8, int(n_services * 0.05))
+        t1_end = int(n_services * 0.22)
+        t2_end = int(n_services * 0.52)
+        t3_end = int(n_services * 0.82)
 
-    manifest = {
-        "version": "2026.12",
-        "policies": {
-            "max_blast_radius": 65,
-            "max_team_cores": 220,
-            "max_chain_latency_ms": 180.0,
-            "tier0_min_slo": 99.9,
-        },
-        "services": services,
-    }
-    return yaml.safe_dump(manifest, sort_keys=True)
-
-
-def run_once(manifest_yaml: str) -> tuple[str, dict[str, float]]:
-    t0 = time.perf_counter()
-    cfg = yaml.load(manifest_yaml, Loader=yaml.CSafeLoader)
-    t1 = time.perf_counter()
-
-    services = cfg["services"]
-    policies = cfg["policies"]
-
-    G = nx.DiGraph()
-    svc_by_name: dict[str, dict] = {}
-    for svc in services:
-        name = svc["name"]
-        svc_by_name[name] = svc
-        G.add_node(
-            name,
-            tier=svc["tier"],
-            team=svc["team"],
-            slo=svc["slo_pct"],
-            latency=svc["latency_ms"],
-            pii=svc["pii_access"],
-        )
-
-    for svc in services:
-        u = svc["name"]
-        for dep in svc["deps"]:
-            G.add_edge(
-                u,
-                dep["target"],
-                weight=dep["rpc_ms"] + svc_by_name[dep["target"]]["latency_ms"],
-                critical=dep["critical"],
+        services = []
+        tier_nodes: dict[int, list[str]] = defaultdict(list)
+        for i in range(n_services):
+            if i < t0_end:
+                tier = 0
+            elif i < t1_end:
+                tier = 1
+            elif i < t2_end:
+                tier = 2
+            elif i < t3_end:
+                tier = 3
+            else:
+                tier = 4
+            name = f"svc-t{tier}-{i:04d}"
+            tier_nodes[tier].append(name)
+            services.append(
+                {
+                    "name": name,
+                    "tier": tier,
+                    "team": rng.choice(teams),
+                    "zone": rng.choice(zones),
+                    "cpu_cores": rng.choice((1, 2, 4, 8, 16)),
+                    "mem_gb": rng.choice((2, 4, 8, 16, 32)),
+                    "slo_pct": rng.choice((99.5, 99.9, 99.95, 99.99)),
+                    "latency_ms": round(rng.uniform(1.5, 45.0), 2),
+                    "pii_access": rng.random() < 0.18,
+                    "deps": [],
+                }
             )
 
-    assert nx.is_directed_acyclic_graph(G)
-    topo_waves = [sorted(gen) for gen in nx.topological_generations(G)]
+        # Strictly downward tier edges guarantee a DAG
+        for svc in services:
+            tier = svc["tier"]
+            if tier == 4:
+                continue
+            candidates = []
+            for next_t in range(tier + 1, min(5, tier + 3)):
+                candidates.extend(tier_nodes[next_t])
+            k = rng.randint(2, min(5, len(candidates)))
+            chosen = sorted(rng.sample(candidates, k))
+            svc["deps"] = [
+                {
+                    "target": dep,
+                    "rpc_ms": round(rng.uniform(0.5, 18.0), 2),
+                    "critical": rng.random() < 0.65,
+                }
+                for dep in chosen
+            ]
 
-    # Shortest weighted latency paths from every tier-0 edge service
-    edge_nodes = [s["name"] for s in services if s["tier"] == 0]
-    shortest_reach: dict[str, dict[str, float]] = {}
-    for src in edge_nodes:
-        shortest_reach[src] = nx.single_source_dijkstra_path_length(G, src, weight="weight")
+        manifest = {
+            "region": region_names[r % len(region_names)] + f"-{r}",
+            "version": "2026.12",
+            "policies": {
+                "max_blast_radius": int(n_services * 0.12),
+                "max_team_cores": 260,
+                "max_chain_latency_ms": 180.0,
+                "tier0_min_slo": 99.9,
+                "canary_wave_max_cores": 180,
+            },
+            "services": services,
+        }
+        manifests.append(yaml.safe_dump(manifest, sort_keys=True))
+    return manifests
 
-    # Blast radius (reverse ancestors = services affected if node fails) and transitive deps
-    blast_radius: dict[str, int] = {}
-    trans_deps: dict[str, int] = {}
-    for node in G.nodes():
-        blast_radius[node] = len(nx.ancestors(G, node))
-        trans_deps[node] = len(nx.descendants(G, node))
 
-    # Compute criticality via betweenness + weighted closeness centrality on the 500-node DAG
-    centrality = nx.betweenness_centrality(G, normalized=True)
-    pr = nx.closeness_centrality(G, distance="weight")
-    t2 = time.perf_counter()
-
-    # Pure-Python policy & SLO propagation engine
-    violations: list[str] = []
-    team_cores: dict[str, int] = defaultdict(int)
-    team_mem: dict[str, int] = defaultdict(int)
-    effective_slo: dict[str, float] = {}
-
-    # Compute bottom-up effective availability along critical dependencies
+def propagate_slo(
+    topo_waves: list[list[str]],
+    svc_by_name: dict[str, dict],
+    degraded_nodes: dict[str, float] | None = None,
+) -> dict[str, float]:
+    eff: dict[str, float] = {}
     for wave in reversed(topo_waves):
         for name in wave:
             svc = svc_by_name[name]
-            team_cores[svc["team"]] += svc["cpu_cores"]
-            team_mem[svc["team"]] += svc["mem_gb"]
-
             avail = svc["slo_pct"] / 100.0
+            if degraded_nodes is not None and name in degraded_nodes:
+                avail *= degraded_nodes[name]
             for dep in svc["deps"]:
                 if dep["critical"]:
-                    dep_avail = effective_slo[dep["target"]]
-                    avail *= dep_avail
-                    # Tier isolation check: edge/tier0 must not directly depend on tier4 storage
-                    if svc["tier"] == 0 and svc_by_name[dep["target"]]["tier"] >= 3:
-                        violations.append(f"TIER_SKIP:{name}->{dep['target']}")
-                    # PII leakage check: non-PII service depending critically on PII store
-                    if (not svc["pii_access"]) and svc_by_name[dep["target"]]["pii_access"]:
-                        violations.append(f"PII_BOUNDARY:{name}->{dep['target']}")
-            effective_slo[name] = avail
+                    avail *= eff[dep["target"]]
+            eff[name] = avail
+    return eff
 
-            if blast_radius[name] > policies["max_blast_radius"]:
-                violations.append(f"BLAST_CAP:{name}:{blast_radius[name]}")
 
-    # Check edge SLOs and max chain latency
-    max_chain_ms = policies["max_chain_latency_ms"]
-    min_edge_slo = policies["tier0_min_slo"] / 100.0
-    slow_paths = 0
-    for src, dists in shortest_reach.items():
-        if effective_slo[src] < min_edge_slo:
-            violations.append(f"EDGE_SLO:{src}:{effective_slo[src]:.5f}")
-        for dst, lat in dists.items():
-            if lat > max_chain_ms:
-                slow_paths += 1
+def run_once(manifests: list[str]) -> tuple[str, dict[str, float]]:
+    t_yaml = 0.0
+    t_nx = 0.0
+    t_policy = 0.0
+    region_reports: list[dict] = []
 
-    for team, cores in sorted(team_cores.items()):
-        if cores > policies["max_team_cores"]:
-            violations.append(f"TEAM_QUOTA:{team}:{cores}")
+    for manifest_yaml in manifests:
+        t0 = time.perf_counter()
+        cfg = yaml.load(manifest_yaml, Loader=yaml.CSafeLoader)
+        t1 = time.perf_counter()
 
-    top_critical = sorted(
-        ((round(centrality[n], 6), round(pr[n], 6), blast_radius[n], n) for n in G.nodes()),
-        key=lambda x: (-x[0], -x[1], -x[2], x[3]),
-    )[:15]
+        services = cfg["services"]
+        policies = cfg["policies"]
 
-    report = {
-        "nodes": G.number_of_nodes(),
-        "edges": G.number_of_edges(),
-        "waves": [len(w) for w in topo_waves],
-        "violation_count": len(violations),
-        "violations_sample": sorted(violations)[:40],
-        "slow_paths": slow_paths,
-        "top_critical": top_critical,
-        "team_cores": dict(sorted(team_cores.items())),
-        "mean_trans_deps": round(sum(trans_deps.values()) / len(trans_deps), 4),
-    }
-    payload = json.dumps(report, sort_keys=True).encode("utf-8")
-    t3 = time.perf_counter()
+        G = nx.DiGraph()
+        svc_by_name: dict[str, dict] = {}
+        for svc in services:
+            name = svc["name"]
+            svc_by_name[name] = svc
+            G.add_node(
+                name,
+                tier=svc["tier"],
+                team=svc["team"],
+                slo=svc["slo_pct"],
+                latency=svc["latency_ms"],
+                pii=svc["pii_access"],
+            )
+
+        for svc in services:
+            u = svc["name"]
+            for dep in svc["deps"]:
+                G.add_edge(
+                    u,
+                    dep["target"],
+                    weight=dep["rpc_ms"] + svc_by_name[dep["target"]]["latency_ms"],
+                    critical=dep["critical"],
+                )
+
+        assert nx.is_directed_acyclic_graph(G)
+        topo_waves = [sorted(gen) for gen in nx.topological_generations(G)]
+
+        edge_nodes = [s["name"] for s in services if s["tier"] == 0]
+        shortest_reach: dict[str, dict[str, float]] = {}
+        for src in edge_nodes:
+            shortest_reach[src] = nx.single_source_dijkstra_path_length(G, src, weight="weight")
+
+        blast_radius: dict[str, int] = {}
+        trans_deps: dict[str, int] = {}
+        for node in G.nodes():
+            blast_radius[node] = len(nx.ancestors(G, node))
+            trans_deps[node] = len(nx.descendants(G, node))
+
+        centrality = nx.betweenness_centrality(G, normalized=True)
+        closeness = nx.closeness_centrality(G, distance="weight")
+        t2 = time.perf_counter()
+
+        # Pure-Python policy, zone-outage, top-50 failover & canary wave simulation
+        violations: list[str] = []
+        team_cores: dict[str, int] = defaultdict(int)
+        team_mem: dict[str, int] = defaultdict(int)
+        zone_nodes: dict[str, list[str]] = defaultdict(list)
+        effective_slo: dict[str, float] = {}
+
+        for wave in reversed(topo_waves):
+            for name in wave:
+                svc = svc_by_name[name]
+                team_cores[svc["team"]] += svc["cpu_cores"]
+                team_mem[svc["team"]] += svc["mem_gb"]
+                zone_nodes[svc["zone"]].append(name)
+
+                avail = svc["slo_pct"] / 100.0
+                for dep in svc["deps"]:
+                    if dep["critical"]:
+                        avail *= effective_slo[dep["target"]]
+                        if svc["tier"] == 0 and svc_by_name[dep["target"]]["tier"] >= 3:
+                            violations.append(f"TIER_SKIP:{name}->{dep['target']}")
+                        if (not svc["pii_access"]) and svc_by_name[dep["target"]]["pii_access"]:
+                            violations.append(f"PII_BOUNDARY:{name}->{dep['target']}")
+                effective_slo[name] = avail
+
+                if blast_radius[name] > policies["max_blast_radius"]:
+                    violations.append(f"BLAST_CAP:{name}:{blast_radius[name]}")
+
+        max_chain_ms = policies["max_chain_latency_ms"]
+        min_edge_slo = policies["tier0_min_slo"] / 100.0
+        slow_paths = 0
+        for src, dists in shortest_reach.items():
+            if effective_slo[src] < min_edge_slo:
+                violations.append(f"EDGE_SLO:{src}:{effective_slo[src]:.5f}")
+            for _, lat in dists.items():
+                if lat > max_chain_ms:
+                    slow_paths += 1
+
+        for team, cores in sorted(team_cores.items()):
+            if cores > policies["max_team_cores"]:
+                violations.append(f"TEAM_QUOTA:{team}:{cores}")
+
+        # Zone-outage degradation simulation across all zones
+        zone_outage_breaches: dict[str, int] = {}
+        for z in sorted(zone_nodes):
+            degraded = {n: 0.85 for n in zone_nodes[z]}
+            eff_z = propagate_slo(topo_waves, svc_by_name, degraded)
+            zone_outage_breaches[z] = sum(1 for e in edge_nodes if eff_z[e] < min_edge_slo)
+
+        # Top-50 critical-node single-node failover simulation
+        ranked_nodes = sorted(
+            (
+                (round(centrality[n], 6), round(closeness[n], 6), blast_radius[n], n)
+                for n in G.nodes()
+            ),
+            key=lambda x: (-x[0], -x[1], -x[2], x[3]),
+        )
+        failover_slo_drop_sum = 0.0
+        failover_breaches_total = 0
+        for _, _, _, crit_node in ranked_nodes[:100]:
+            eff_f = propagate_slo(topo_waves, svc_by_name, {crit_node: 0.90})
+            for e in edge_nodes:
+                drop = effective_slo[e] - eff_f[e]
+                if drop > 0.0:
+                    failover_slo_drop_sum += drop
+                if eff_f[e] < min_edge_slo:
+                    failover_breaches_total += 1
+
+        # Canary rollout wave planner respecting per-batch core cap & zone diversity
+        max_wave_cores = policies["canary_wave_max_cores"]
+        canary_batches = 0
+        single_zone_batches = 0
+        for wave in reversed(topo_waves):
+            cur_cores = 0
+            cur_zones: set[str] = set()
+            for name in wave:
+                svc = svc_by_name[name]
+                c = svc["cpu_cores"]
+                if cur_cores > 0 and cur_cores + c > max_wave_cores:
+                    canary_batches += 1
+                    if len(cur_zones) < 2:
+                        single_zone_batches += 1
+                    cur_cores = 0
+                    cur_zones = set()
+                cur_cores += c
+                cur_zones.add(svc["zone"])
+            if cur_cores > 0:
+                canary_batches += 1
+                if len(cur_zones) < 2:
+                    single_zone_batches += 1
+
+        region_reports.append(
+            {
+                "region": cfg["region"],
+                "nodes": G.number_of_nodes(),
+                "edges": G.number_of_edges(),
+                "waves": [len(w) for w in topo_waves],
+                "violation_count": len(violations),
+                "violations_sample": sorted(violations)[:30],
+                "slow_paths": slow_paths,
+                "zone_outage_breaches": zone_outage_breaches,
+                "failover_breaches_total": failover_breaches_total,
+                "failover_slo_drop_sum": round(failover_slo_drop_sum, 4),
+                "canary_batches": [canary_batches, single_zone_batches],
+                "top_critical": ranked_nodes[:12],
+                "team_cores": dict(sorted(team_cores.items())),
+                "mean_trans_deps": round(sum(trans_deps.values()) / len(trans_deps), 4),
+            }
+        )
+        t3 = time.perf_counter()
+
+        t_yaml += t1 - t0
+        t_nx += t2 - t1
+        t_policy += t3 - t2
+
+    tp0 = time.perf_counter()
+    payload = json.dumps({"regions": region_reports}, sort_keys=True).encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()
+    t_policy += time.perf_counter() - tp0
 
     stages = {
-        "native_libyaml_load": t1 - t0,
-        "python_networkx_dag_analysis": t2 - t1,
-        "python_policy_slo_eval": t3 - t2,
+        "native_libyaml_load": t_yaml,
+        "python_networkx_dag_analysis": t_nx,
+        "python_policy_slo_eval": t_policy,
     }
-    return hashlib.sha256(payload).hexdigest(), stages
+    return digest, stages
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--warmup", type=int, default=3)
-    parser.add_argument("--iters", type=int, default=5)
-    parser.add_argument("--services", type=int, default=500)
+    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--iters", type=int, default=3)
+    parser.add_argument("--services", type=int, default=1500)
+    parser.add_argument("--regions", type=int, default=4)
     args = parser.parse_args()
 
-    manifest_yaml = generate_service_manifest(n_services=args.services)
+    manifests = generate_service_manifests(n_services=args.services, n_regions=args.regions)
+    total_services = args.services * args.regions
 
     digest = ""
     for _ in range(args.warmup):
-        digest, _ = run_once(manifest_yaml)
+        digest, _ = run_once(manifests)
 
     times: list[float] = []
     stage_samples: dict[str, list[float]] = {}
     for _ in range(args.iters):
         t0 = time.perf_counter()
-        d, stages = run_once(manifest_yaml)
+        d, stages = run_once(manifests)
         dt = time.perf_counter() - t0
         if d != digest:
             raise RuntimeError(f"Non-deterministic digest: {d} != {digest}")
@@ -257,7 +357,7 @@ def main() -> None:
         "median_s": round(med, 6),
         "min_s": round(min(times), 6),
         "max_s": round(max(times), 6),
-        "ops_per_sec": round(args.services / med, 2),
+        "ops_per_sec": round(total_services / med, 2),
         "ops_unit": "services/s",
         "rss_mb": round(rss_mb, 2),
         "digest": digest,

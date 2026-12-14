@@ -1,6 +1,6 @@
 diff -ruN a/src/types/dict.rs b/src/types/dict.rs
 --- a/src/types/dict.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/types/dict.rs	2026-12-11 18:11:10.980360168 -0800
++++ b/src/types/dict.rs	2026-12-13 23:25:16.350185831 -0800
 @@ -596,15 +596,13 @@
                  let mut key: *mut ffi::PyObject = core::ptr::null_mut();
                  let mut value: *mut ffi::PyObject = core::ptr::null_mut();
@@ -21,34 +21,27 @@ diff -ruN a/src/types/dict.rs b/src/types/dict.rs
                      ))
                  } else {
                      None
-@@ -842,18 +840,16 @@
+@@ -842,14 +840,12 @@
              let mut value: *mut ffi::PyObject = core::ptr::null_mut();
  
              // Safety: self.dict lives sufficiently long that the pointer is not dangling
 -            if unsafe { ffi::PyDict_Next(self.dict.as_ptr(), &mut self.ppos, &mut key, &mut value) }
--                != 0
-+            if unsafe { ffi::PyDict_NextEntryRef(self.dict.as_ptr(), &mut self.ppos, &mut key, &mut value) }
-+                > 0
++            if unsafe { ffi::_PyDict_BorrowNext(self.dict.as_ptr(), &mut self.ppos, &mut key, &mut value) }
+                 != 0
              {
                  let py = self.dict.py();
                  self.len -= 1;
 -                // Safety:
 -                // - PyDict_Next returns borrowed values
 -                // - we have already checked that `PyDict_Next` succeeded, so we can assume these to be non-null
-+                // Safety: PyDict_NextEntryRef returns owning refs; _PyBorrow_Keep ties them to the C call borrow scope
++                // Safety: _PyDict_BorrowNext returns borrowed refs (zero-copy for objects & small ints, scoped for inline scalars)
                  Some(unsafe {
                      (
--                        key.assume_borrowed_unchecked(py),
--                        value.assume_borrowed_unchecked(py),
-+                        ffi::_PyBorrow_Keep(key).assume_borrowed_unchecked(py),
-+                        ffi::_PyBorrow_Keep(value).assume_borrowed_unchecked(py),
-                     )
-                 })
-             } else {
+                         key.assume_borrowed_unchecked(py),
 diff -ruN a/src/types/tuple.rs b/src/types/tuple.rs
 --- a/src/types/tuple.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/types/tuple.rs	2026-12-11 18:11:10.980360168 -0800
-@@ -283,7 +283,10 @@
++++ b/src/types/tuple.rs	2026-12-13 23:25:16.349185827 -0800
+@@ -289,7 +289,10 @@
      }
  
      fn get_item(&self, index: usize) -> PyResult<Bound<'py, PyAny>> {
@@ -60,7 +53,7 @@ diff -ruN a/src/types/tuple.rs b/src/types/tuple.rs
      }
  
      fn get_borrowed_item<'a>(&'a self, index: usize) -> PyResult<Borrowed<'a, 'py, PyAny>> {
-@@ -291,7 +294,10 @@
+@@ -297,7 +300,10 @@
      }
  
      unsafe fn get_item_unchecked(&self, index: usize) -> Bound<'py, PyAny> {
@@ -72,31 +65,28 @@ diff -ruN a/src/types/tuple.rs b/src/types/tuple.rs
      }
  
      unsafe fn get_borrowed_item_unchecked<'a>(&'a self, index: usize) -> Borrowed<'a, 'py, PyAny> {
-@@ -340,8 +346,9 @@
+@@ -346,7 +352,7 @@
  impl<'a, 'py> Borrowed<'a, 'py, PyTuple> {
      fn get_borrowed_item(self, index: usize) -> PyResult<Borrowed<'a, 'py, PyAny>> {
          unsafe {
 -            ffi::PyTuple_GetItem(self.as_ptr(), index as Py_ssize_t)
--                .assume_borrowed_or_err(self.py())
-+            let owned = ffi::PyTuple_GetItemRef(self.as_ptr(), index as Py_ssize_t);
-+            let kept = if owned.is_null() { owned } else { ffi::_PyBorrow_Keep(owned) };
-+            kept.assume_borrowed_or_err(self.py())
++            ffi::_PyTuple_BorrowItem(self.as_ptr(), index as Py_ssize_t)
+                 .assume_borrowed_or_err(self.py())
          }
      }
- 
-@@ -352,13 +359,11 @@
+@@ -358,13 +364,11 @@
          cfg_select! {
              // SAFETY: caller has upheld the safety contract
              not(any(Py_LIMITED_API, PyPy, GraalPy)) => unsafe {
 -                ffi::PyTuple_GET_ITEM(self.as_ptr(), index as Py_ssize_t)
 -                    .assume_borrowed_unchecked(self.py())
-+                ffi::_PyBorrow_Keep(ffi::PyTuple_GetItemRef(self.as_ptr(), index as Py_ssize_t)).assume_borrowed_unchecked(self.py())
++                ffi::_PyTuple_BorrowItemUnchecked(self.as_ptr(), index as Py_ssize_t).assume_borrowed_unchecked(self.py())
              },
              // SAFETY: `PyTuple_GetItem` is known to always succeed under these conditions
              any(Py_LIMITED_API, PyPy, GraalPy) => unsafe {
 -                ffi::PyTuple_GetItem(self.as_ptr(), index as Py_ssize_t)
 -                    .assume_borrowed_unchecked(self.py())
-+                ffi::_PyBorrow_Keep(ffi::PyTuple_GetItemRef(self.as_ptr(), index as Py_ssize_t)).assume_borrowed_unchecked(self.py())
++                ffi::_PyTuple_BorrowItemUnchecked(self.as_ptr(), index as Py_ssize_t).assume_borrowed_unchecked(self.py())
              }
          }
      }

@@ -48,6 +48,19 @@ MODES = [
     ("pyjit_trace_off", "/opt/pyjit-venv/bin/python", {"PYTHON_JIT": "on", "PYTHON_TRACE": "off"}),
 ]
 
+SINGLE_THREAD_ENV = {
+    "OPENBLAS_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "BLIS_NUM_THREADS": "1",
+    "VECLIB_MAXIMUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+    "RAYON_NUM_THREADS": "1",
+    "POLARS_MAX_THREADS": "1",
+    "ARROW_NUM_THREADS": "1",
+    "ARROW_IO_THREADS": "1",
+}
+
 
 def run_cmd(cmd: list[str], timeout: int = 600, capture: bool = False) -> subprocess.CompletedProcess:
     return subprocess.run(
@@ -141,10 +154,11 @@ def run_container_once(
     wheelhouse: Path,
     cpu: str,
     extra_args: list[str],
-    timeout: int = 240,
+    timeout: int = 120,
 ) -> dict:
     uid = os.getuid()
     gid = os.getgid()
+    merged_env = {**SINGLE_THREAD_ENV, **env_vars}
     cmd = [
         "docker", "run", "--rm",
         "--user", f"{uid}:{gid}",
@@ -155,7 +169,7 @@ def run_container_once(
         "-v", f"{wheelhouse}:/wheelhouse:ro",
         "-e", "PYTHONHASHSEED=0",
     ]
-    for k, v in env_vars.items():
+    for k, v in merged_env.items():
         cmd.extend(["-e", f"{k}={v}"])
     cmd.extend([
         "--entrypoint", entrypoint,
@@ -212,7 +226,7 @@ def main() -> None:
         return
 
     active_modes = [MODES[0]] if args.upstream_only else list(MODES)
-    extra_args = ["--warmup", "1", "--iters", "2"] if args.quick else []
+    extra_args = ["--warmup", "1", "--iters", "2"] if args.quick else ["--warmup", "2", "--iters", "3"]
     repeats = 1 if args.quick else args.repeats
 
     all_runs: dict[str, dict[str, list[dict]]] = {

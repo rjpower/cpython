@@ -10,8 +10,10 @@ url = "https://files.pythonhosted.org/packages/76/65/21b3bc86aac7b8f2862db1e808f
 sha256 = "784db1dcdab56bf0517743e746dfb0f885fc68d948aba86eeec2cba234bdf1c0"
 
 [build]
+container = "fortran"
 depends = []
 cython_patch = true
+bundle_libs = ["libopenblas"]
 config_settings = ["compile-args=-j6"]
 env = { NINJAFLAGS = "-j6", CMAKE_BUILD_PARALLEL_LEVEL = "6" }
 patches = ["patches/0001-pyjit-capi.patch"]

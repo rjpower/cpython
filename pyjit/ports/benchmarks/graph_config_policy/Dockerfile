@@ -6,7 +6,12 @@ ARG PYJIT_PREFIX=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build
 USER root
 
 RUN uv venv --python 3.15.1 /opt/upstream-venv && \
+    CC=clang-21 CXX=clang++-21 \
+    CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    CXXFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    PYYAML_FORCE_LIBYAML=1 \
     uv pip install --python /opt/upstream-venv/bin/python \
+      --no-binary pyyaml \
       pyyaml==6.0.3 \
       networkx==3.7 && \
     chmod -R a+rX /opt/upstream-venv

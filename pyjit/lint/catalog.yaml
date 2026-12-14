@@ -804,6 +804,39 @@ rules:
           return 0;  /* skip direct dispatch in debug builds */
       #endif
 
+  pj-no-type-name-dispatch:
+    lane: interfaces
+    static_check: true
+    title: String comparison against ->tp_name inside JIT compiler or policy
+    condition: >-
+      `strcmp` or `strncmp` against `->tp_name` appears inside `Python/jit/**/*.c`
+      (excluding debug printing in `core/log.c` and `ir/ir.c`).
+    why_bad: >-
+      Hardcodes brittle type-name heuristics instead of checking exact type
+      identity or persistent `_tp_slot_flags` capability bits.
+    acceptable_when: >-
+      Debug logging or IR disassembly formatting in `core/log.c` / `ir/ir.c`.
+    bad_example: |-
+      if (strcmp(tp->tp_name, "array.array") == 0) { ... }
+
+  pj-no-raw-cvalue-rop-helper:
+    lane: interfaces
+    static_check: true
+    title: Internal _PyRop_* helper wired via generic call_CValue[0-4]
+    condition: >-
+      A JIT consumer under `Python/jit/{method,trace}/**/*.c` emits
+      `_PyJIT_OP_call_CValue[0-4]` pointing at an internal `_PyRop_*` symbol
+      instead of declaring it as a `.rop` extern.
+    why_bad: >-
+      Generic `call.CValue*` forces worst-case `runs_python | HEAP_ALL` effects,
+      killing cached heap facts and forcing pinned-local reloads around narrow
+      runtime helpers.
+    acceptable_when: >-
+      Generic CFunction/builtin dispatch in `special_calls.c`, `inline_vframe.c`,
+      and `trace/expand_calls.c`.
+    bad_example: |-
+      _PyMethodJit_BeEmitCall(be, _PyJIT_OP_call_CValue2, _PyRop_BufferGet1D, ...);
+
   pj-duplicate-logic-block:
     lane: complexity
     static_check: false

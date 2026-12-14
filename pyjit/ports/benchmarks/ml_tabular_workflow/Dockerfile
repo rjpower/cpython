@@ -13,11 +13,20 @@ ENV OPENBLAS_NUM_THREADS=1 \
 RUN uv venv --python 3.15.1 /opt/upstream-venv && \
     uv pip install --python /opt/upstream-venv/bin/python \
       meson-python meson ninja cython pybind11 pythran gast packaging setuptools wheel && \
-    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation \
+    CC=gcc CXX=g++ \
+    CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    CXXFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation --no-binary numpy \
       numpy==2.3.5 && \
-    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation \
+    CC=gcc CXX=g++ \
+    CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    CXXFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation --no-binary scipy \
       scipy==1.17.0 && \
-    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation \
+    CC=gcc CXX=g++ \
+    CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    CXXFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation --no-binary scikit-learn \
       scikit-learn==1.8.0 && \
     chmod -R a+rX /opt/upstream-venv
 

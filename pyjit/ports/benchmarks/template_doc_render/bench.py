@@ -3,11 +3,12 @@
 
 Real web/docs static site & SSR rendering pipeline:
   1. Parse YAML frontmatter (`yaml.CSafeLoader` libyaml) + pure-Python Markdown
-     block/heading/code/link parser across 260 multi-section documents.
+     block/heading/code/link parser across 3,600 multi-section documents
+     streamed in 8 chunks of 450 docs.
   2. Render complete HTML pages with `Jinja2` (template inheritance, macros,
      custom filters, navigation sidebar, tag clouds, table rendering, `markupsafe`).
   3. Post-process rendered HTML with `lxml.html` (DOM parse, heading anchor
-     injection, link rewriting, search-index text extraction, canonical serialize).
+     injection, link rewriting, merged search-index extraction, canonical serialize).
 """
 
 from __future__ import annotations
@@ -123,7 +124,7 @@ def reading_time(words: int) -> str:
     return f"{mins} min read"
 
 
-def generate_docs(n_docs: int = 260, seed: int = 20261213) -> list[str]:
+def generate_docs(n_docs: int = 3600, seed: int = 20261213) -> list[str]:
     rng = random.Random(seed)
     categories = ("runtime", "compiler", "storage", "networking", "security", "observability")
     authors = ("Alice Chen", "Bob Patel", "Carol Diaz", "David Kim", "Eve Novak")
@@ -143,8 +144,8 @@ def generate_docs(n_docs: int = 260, seed: int = 20261213) -> list[str]:
         cat = categories[i % len(categories)]
         tags = sorted(rng.sample(tag_pool, rng.randint(2, 5)))
         fm = {
-            "slug": f"{cat}-guide-{i:03d}",
-            "title": f"{cat.title()} Architecture Guide #{i:03d}",
+            "slug": f"{cat}-guide-{i:04d}",
+            "title": f"{cat.title()} Architecture Guide #{i:04d}",
             "category": cat,
             "author": rng.choice(authors),
             "version": f"2.{rng.randint(0, 9)}.{rng.randint(0, 15)}",
@@ -164,7 +165,7 @@ def generate_docs(n_docs: int = 260, seed: int = 20261213) -> list[str]:
             lines.append(f"## Section {sec + 1}: {rng.choice(vocab).title()} & {rng.choice(vocab).title()}")
             for _ in range(2):
                 words = [rng.choice(vocab) for _ in range(rng.randint(18, 30))]
-                sent = " ".join(words).capitalize() + f". See [related doc](/docs/{cat}-guide-{(i + 1) % n_docs:03d}.html)."
+                sent = " ".join(words).capitalize() + f". See [related doc](/docs/{cat}-guide-{(i + 1) % n_docs:04d}.html)."
                 lines.append(sent)
             lines.append("- " + " ".join(rng.choice(vocab) for _ in range(7)))
             lines.append("- " + " ".join(rng.choice(vocab) for _ in range(7)))
@@ -253,54 +254,74 @@ def build_jinja_template() -> jinja2.Template:
     return env.get_template("doc.html")
 
 
-def run_once(raw_docs: list[str], tmpl: jinja2.Template) -> tuple[str, dict[str, float]]:
-    t0 = time.perf_counter()
-    pages = [parse_markdown_doc(d) for d in raw_docs]
-    nav_links = [{"slug": p["slug"], "title": p["title"]} for p in pages[:25]]
-    t1 = time.perf_counter()
-
+def run_once(
+    raw_docs: list[str], tmpl: jinja2.Template, n_chunks: int = 8
+) -> tuple[str, dict[str, float]]:
     site = {"name": "PyJIT Engineering Docs"}
-    rendered = [tmpl.render(page=p, site=site, nav_links=nav_links) for p in pages]
-    t2 = time.perf_counter()
-
     h = hashlib.sha256()
-    search_index = []
-    for p, html_str in zip(pages, rendered):
-        tree = lxml_html.fromstring(html_str)
-        # Inject anchor ids on headings and rewrite /docs/ links to /v2/docs/
-        for h2 in tree.xpath("//h2"):
-            hid = slugify(h2.text_content())
-            h2.set("id", hid)
-        for a in tree.xpath("//a[@href]"):
-            href = a.get("href", "")
-            if href.startswith("/docs/"):
-                a.set("href", "/v2" + href)
-        article_text = " ".join(tree.xpath("//article//p/text()"))
-        search_index.append(
-            {
-                "slug": p["slug"],
-                "title": p["title"],
-                "snippet": article_text[:120],
-                "headings": len(tree.xpath("//h2")),
-            }
-        )
-        h.update(lxml_html.tostring(tree, encoding="utf-8"))
+    search_index: list[dict] = []
+    nav_links: list[dict] | None = None
+
+    t_parse = 0.0
+    t_render = 0.0
+    t_dom = 0.0
+
+    chunk_size = max(1, (len(raw_docs) + n_chunks - 1) // n_chunks)
+    for start in range(0, len(raw_docs), chunk_size):
+        chunk = raw_docs[start : start + chunk_size]
+
+        t0 = time.perf_counter()
+        pages = [parse_markdown_doc(d) for d in chunk]
+        if nav_links is None:
+            nav_links = [{"slug": p["slug"], "title": p["title"]} for p in pages[:25]]
+        t1 = time.perf_counter()
+
+        rendered = [tmpl.render(page=p, site=site, nav_links=nav_links) for p in pages]
+        t2 = time.perf_counter()
+
+        for p, html_str in zip(pages, rendered):
+            tree = lxml_html.fromstring(html_str)
+            for h2 in tree.xpath("//h2"):
+                hid = slugify(h2.text_content())
+                h2.set("id", hid)
+            for a in tree.xpath("//a[@href]"):
+                href = a.get("href", "")
+                if href.startswith("/docs/"):
+                    a.set("href", "/v2" + href)
+            article_text = " ".join(tree.xpath("//article//p/text()"))
+            search_index.append(
+                {
+                    "slug": p["slug"],
+                    "title": p["title"],
+                    "snippet": article_text[:120],
+                    "headings": len(tree.xpath("//h2")),
+                }
+            )
+            h.update(lxml_html.tostring(tree, encoding="utf-8"))
+        t3 = time.perf_counter()
+
+        t_parse += t1 - t0
+        t_render += t2 - t1
+        t_dom += t3 - t2
+
+    t_idx = time.perf_counter()
     h.update(json.dumps(search_index, sort_keys=True).encode("utf-8"))
-    t3 = time.perf_counter()
+    t_dom += time.perf_counter() - t_idx
 
     stages = {
-        "yaml_and_markdown_parse": t1 - t0,
-        "jinja2_template_render": t2 - t1,
-        "lxml_dom_postprocess": t3 - t2,
+        "yaml_and_markdown_parse": t_parse,
+        "jinja2_template_render": t_render,
+        "lxml_dom_postprocess": t_dom,
     }
     return h.hexdigest(), stages
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--warmup", type=int, default=3)
-    parser.add_argument("--iters", type=int, default=5)
-    parser.add_argument("--docs", type=int, default=420)
+    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--iters", type=int, default=3)
+    parser.add_argument("--docs", type=int, default=3600)
+    parser.add_argument("--chunks", type=int, default=8)
     args = parser.parse_args()
 
     raw_docs = generate_docs(n_docs=args.docs)
@@ -308,13 +329,13 @@ def main() -> None:
 
     digest = ""
     for _ in range(args.warmup):
-        digest, _ = run_once(raw_docs, tmpl)
+        digest, _ = run_once(raw_docs, tmpl, n_chunks=args.chunks)
 
     times: list[float] = []
     stage_samples: dict[str, list[float]] = {}
     for _ in range(args.iters):
         t0 = time.perf_counter()
-        d, stages = run_once(raw_docs, tmpl)
+        d, stages = run_once(raw_docs, tmpl, n_chunks=args.chunks)
         dt = time.perf_counter() - t0
         if d != digest:
             raise RuntimeError(f"Non-deterministic digest: {d} != {digest}")

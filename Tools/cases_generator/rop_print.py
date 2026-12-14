@@ -13,7 +13,7 @@ from typing import Iterable
 from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, TestKind
 from rop_facts import fact_text
 from rop_model import (ADAPTS_COUNTER, SELF_ELEMENT, LowerRow, MachineRow, ConstCond, EngineRule, FactCond, PatternApp, PatternNum,
-                       PatternVar, RewriteRule, SameCond, Admission, Bind, ModuleDecl, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
+                       PatternVar, RepCond, RewriteRule, SameCond, Admission, Bind, ModuleDecl, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Implication,
@@ -242,7 +242,11 @@ def _cond(c) -> str:
         args = [f"%{s}" for s in f.subjects] + ([f.type_arg.name] if f.type_arg else [])
         return f"{f.fact}({', '.join(args)})"
     if isinstance(c, ConstCond):
-        return f"%{c.var} {'==' if c.equal else '!='} {c.value}"
+        if c.op == "const":
+            return f"const(%{c.var})"
+        return f"%{c.var} {c.op} {c.value}"
+    if isinstance(c, RepCond):
+        return f"rep(%{c.var}) == {c.rep}"
     assert isinstance(c, SameCond)
     return f"%{c.a} == %{c.b}"
 

@@ -411,6 +411,19 @@ _PyRop_IndexedStep(PyValueBorrow iter, PyValueBorrow cursor, PyValue *next);
 Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_SlotStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValueBorrow iter);
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyRop_DictSizeChangedErr(void);
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyRop_SetSizeChangedErr(void);
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
+_PyRop_DictMaterializeIter(PyDictObject *d, Py_ssize_t pos, Py_ssize_t exp_used,
+                           uint32_t kind, PyValue *out_iter);
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
+_PyRop_SetScanStep(PyValueBorrow set_val, Py_ssize_t pos, Py_ssize_t exp_used,
+                   PyValue *next);
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
+_PyRop_SetMaterializeIter(PyValueBorrow set_val, Py_ssize_t pos,
+                          Py_ssize_t exp_used, PyValue *out_iter);
 Py_NO_INLINE PyAPI_FUNC(int)
 _PyRop_StopIterationEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           _PyInstr *site, PyValueBorrow receiver,

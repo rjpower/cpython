@@ -34,7 +34,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_syntax
     from rop_catalog import Scalar
     from rop_model import (ConstCond, FactCond, HandleType, PatternApp, PatternNum, PatternVar,
-                           RewriteRule, SameCond, ScalarType, WrapType)
+                           RepCond, RewriteRule, SameCond, ScalarType, WrapType)
 
 ROP_DIR = rop_check.ROP_DIR
 PROGRAM = rop_check.load(sorted(ROP_DIR.rglob("*.rop")))
@@ -112,6 +112,7 @@ class ModelTests(unittest.TestCase):
             Scalar.Scaled51: [i << shift for i in (0, 1, -1, -7, 5, 13, 51, 63, 64, 2**49,
                                                    2**50 - 1, -2**50)],
             Scalar.Size: [-3, -1, 0, 1, 5],
+            Scalar.I64: [-3, -1, 0, 1, 5, 2**40],
         }[t.scalar]
 
     @staticmethod
@@ -372,6 +373,8 @@ BUILTINS = {
     "arith.Xor": lambda a, b: a ^ b,
     "arith.Eq": lambda a, b: int(a == b),
     "arith.Ne": lambda a, b: int(a != b),
+    "arith.Shl": lambda a, b: rop_eval.u64(a << (b & 63)),
+    "arith.Shr": lambda a, b: rop_eval.u64(rop_eval.s64(a) >> (b & 63)),
 }
 INTS = [0, 1, 2, 7, 2**63, 2**64 - 1]
 
@@ -435,7 +438,26 @@ def holds_cond(cond, env):
         f = cond.fact
         return rop_eval.holds(CX, f.fact, env[f.subjects[0]], f.type_arg)
     if isinstance(cond, ConstCond):
-        return (env[cond.var] == cond.value) == cond.equal
+        v = env[cond.var]
+        if cond.op == "const":
+            return True
+        if cond.op == "==":
+            return v == cond.value
+        if cond.op == "!=":
+            return v != cond.value
+        if cond.op == ">=":
+            return v >= cond.value
+        if cond.op == "<=":
+            return v <= cond.value
+        if cond.op == ">":
+            return v > cond.value
+        if cond.op == "<":
+            return v < cond.value
+        raise AssertionError(cond.op)
+    if isinstance(cond, RepCond):
+        if cond.rep == "Bool":
+            return env[cond.var] in (0, 1)
+        return isinstance(env[cond.var], int)
     return env[cond.a] == env[cond.b]
 
 
@@ -467,7 +489,8 @@ class RuleDifferential(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.words = ModelTests().words()
+        index_base = K("Py_INDEX_BASE")
+        cls.words = [*ModelTests().words(), index_base, index_base | 5]
 
     def test_every_rule_of_the_build_computes_alike(self):
         for rule in rop_rules.rules_of(PROGRAM):
@@ -486,10 +509,10 @@ class RuleDifferential(unittest.TestCase):
 
     def test_algebraic_rules_of_the_form_compute_alike(self):
         program, rules = self.program_with(
-            "rule add_zero in fold\n  arith.Add(%x, 0)\n  => %x;\n"
-            "rule sub_self in fold\n  arith.Sub(%x, %y) when %x == %y\n  => 0;\n"
-            "rule xor_self in fold\n  arith.Xor(%x, %x)\n  => 0;\n"
-            "rule mul_one in fold\n  arith.Mul(1, %x)\n  => %x;\n")
+            "rule demo_add_zero in fold\n  arith.Add(%x, %k) when %k == 0\n  => %x;\n"
+            "rule demo_sub_self in fold\n  arith.Sub(%x, %y) when %x == %y\n  => 0;\n"
+            "rule demo_xor_self in fold\n  arith.Xor(%x, %y) when %x == %y\n  => 0;\n"
+            "rule demo_mul_one in fold\n  arith.Mul(%k, %x) when %k == 1\n  => %x;\n")
         for rule in rules:
             with self.subTest(rule=rule.name):
                 matched, bad = differ(program, rule, self.words)

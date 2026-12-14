@@ -1264,11 +1264,15 @@ class FactCond:
 
 @dataclass(frozen=True, slots=True)
 class ConstCond:
-    """`when %x == N` or `%x != N`: the value is, or is not, that constant"""
+    """`when const(%x)` or `when %x OP N` (`==`, `!=`, `>=`, `<=`, `>`, `<`)"""
     var: str
     value: int
-    equal: bool
+    op: str
     span: SrcSpan = _span()
+
+    @property
+    def equal(self) -> bool:
+        return self.op == "=="
 
 
 @dataclass(frozen=True, slots=True)
@@ -1279,7 +1283,15 @@ class SameCond:
     span: SrcSpan = _span()
 
 
-Cond = Union[FactCond, ConstCond, SameCond]
+@dataclass(frozen=True, slots=True)
+class RepCond:
+    """`when rep(%x) == Rep`: the IR representation of `%x` (`Bool`, `Int`, ...)"""
+    var: str
+    rep: str
+    span: SrcSpan = _span()
+
+
+Cond = Union[FactCond, ConstCond, SameCond, RepCond]
 
 
 @dataclass(frozen=True, slots=True)

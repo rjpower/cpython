@@ -3883,32 +3883,6 @@ mj_simplify_block_patterns(MJBlock *b)
             }
         }
 
-        _PyJitRef alg_ref = _PyJIT_NO_REF;
-        uint8_t alg_rep = _PyJIT_REP_NONE;
-        int64_t alg_val = 0;
-        int alg = _PyJitFold_Algebraic(ir, op, ins->rep, a, ins->nargs, 1,
-                                       &alg_ref, &alg_rep, &alg_val);
-        if (alg == 1 && alg_ref < k && ir->ins[alg_ref].rep == ins->rep) {
-            mj_replace_ref(b, (_PyJitRef)k, alg_ref);
-            mj_erase_ins(ir, k);
-            changed = 1;
-            continue;
-        }
-        if (alg == 2 && alg_rep == ins->rep) {
-            *ins = (_PyJitIns){
-                .op = _PyJIT_OP_trace_Const,
-                .rep = alg_rep,
-                .nargs = 0,
-                .own = _PyJIT_OWN_NONE,
-                .keeper = _PyJIT_NO_REF,
-                .snap = _PyJIT_NO_SNAP,
-                .field = _PyJIT_FIELD_COUNT,
-                .imm = alg_val,
-            };
-            changed = 1;
-            continue;
-        }
-
         _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, ins, a);
         if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < k &&
             ir->ins[rw.ref].rep == ins->rep)
@@ -3980,6 +3954,500 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
         if (bchg) {
             _PyMethodOpt_DceBlock(&m->zone, &m->blocks[bi]);
             any = 1;
+        }
+    }
+    return any;
+}
+
+/* Check whether block `b` is a pure FbHeader.counter tick block (e.g. from
+ * Binary.Generic) that reads/writes no frame slots and jumps to b->succ[0]. */
+static int
+mj_is_pure_fb_tick_block(const MJBlock *b)
+{
+    if (b->is_cold || b->term != MJ_TERM_JUMP || b->succ[0] < 0) {
+        return 0;
+    }
+    const _PyJitIR *ir = b->ir;
+    int saw_fb = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        switch (ins->op) {
+            case _PyJIT_OP_trace_Const:
+            case _PyJIT_OP_arith_Le:
+            case _PyJIT_OP_arith_Sub:
+            case _PyJIT_OP_trace_Guard:
+                break;
+            case _PyJIT_OP_obj_LoadField:
+            case _PyJIT_OP_obj_StoreField:
+                if (ins->field != _PyJIT_FIELD_FbHeader_counter) {
+                    return 0;
+                }
+                saw_fb = 1;
+                break;
+            default:
+                return 0;
+        }
+    }
+    return saw_fb;
+}
+
+/* Extract non-negative int51 constant mask M (0 <= M <= Py_INT_MAX) from a
+ * trace.Const holding an inline PyValue word. */
+static int
+mj_const_inline_int51_mask(const _PyJitIR *ir, _PyJitRef r, int64_t *out_mask)
+{
+    if (r >= ir->nins || ir->ins[r].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    PyValueBorrow v = {(uint64_t)ir->ins[r].imm};
+    if (!PyValue_IsInlineInt(v)) {
+        return 0;
+    }
+    int64_t m = PyValue_InlineInt64(v);
+    if (m < 0 || m > Py_INT_MAX) {
+        return 0;
+    }
+    *out_mask = m;
+    return 1;
+}
+
+/* Extract non-negative int51 mask M from a Scaled51 operand (either
+ * val.IntScaled(const_inline_int) or a trace.Const holding M << Py_INT_SHIFT). */
+static int
+mj_scaled_const_mask(const _PyJitIR *ir, _PyJitRef r, int64_t *out_mask)
+{
+    if (r >= ir->nins) {
+        return 0;
+    }
+    const _PyJitIns *ins = &ir->ins[r];
+    if (ins->op == _PyJIT_OP_val_IntScaled && ins->nargs == 1) {
+        return mj_const_inline_int51_mask(ir, _PyJitIR_Operands(ir, ins)[0], out_mask);
+    }
+    if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_SCALED) {
+        int64_t s = ins->imm;
+        if (s < 0 || (s & (((int64_t)1 << Py_INT_SHIFT) - 1)) != 0) {
+            return 0;
+        }
+        int64_t m = s >> Py_INT_SHIFT;
+        if (m < 0 || m > Py_INT_MAX) {
+            return 0;
+        }
+        *out_mask = m;
+        return 1;
+    }
+    return 0;
+}
+
+/* Check whether `b` consumes Frame.slots[tmp_slot] solely as one operand of
+ * `(tmp & M)` with constant 0 <= M <= Py_INT_MAX and then clears/overwrites
+ * Frame.slots[tmp_slot] before any escaping/raising op. */
+static int
+mj_block_consumes_slot_and_mask(const MJBlock *b, int tmp_slot, int64_t *out_mask)
+{
+    if (b->is_cold) {
+        return 0;
+    }
+    const _PyJitIR *ir = b->ir;
+    int32_t ld_k = -1;
+    int32_t scaled_k = -1;
+    int32_t and_k = -1;
+    int32_t from_k = -1;
+    int cleared = 0;
+    int64_t mask = -1;
+
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        if (ins->op == _PyJIT_OP_obj_LoadField &&
+            ins->field == _PyJIT_FIELD_Frame_slots &&
+            ins->nargs == 1 && ins->imm == tmp_slot)
+        {
+            if (ld_k >= 0 || cleared) {
+                return 0;
+            }
+            ld_k = (int32_t)k;
+            continue;
+        }
+        if (ld_k < 0) {
+            continue;
+        }
+        if (!cleared &&
+            (ins->op == _PyJIT_OP_obj_InitField || ins->op == _PyJIT_OP_obj_StoreField) &&
+            ins->field == _PyJIT_FIELD_Frame_slots &&
+            ins->nargs == 2 && ins->imm == tmp_slot)
+        {
+            if (and_k < 0) {
+                return 0;
+            }
+            if ((a[1] < k && ir->ins[a[1]].op == _PyJIT_OP_trace_Const &&
+                 ir->ins[a[1]].imm == 0) ||
+                (from_k >= 0 && a[1] == (_PyJitRef)from_k))
+            {
+                cleared = 1;
+                continue;
+            }
+            return 0;
+        }
+        for (int j = 0; j < ins->nargs; j++) {
+            if (a[j] == (_PyJitRef)ld_k) {
+                if (ins->op == _PyJIT_OP_val_BothInlineInt) {
+                    continue;
+                }
+                if (ins->op == _PyJIT_OP_val_IntScaled && scaled_k < 0) {
+                    scaled_k = (int32_t)k;
+                    continue;
+                }
+                return 0;
+            }
+            if (scaled_k >= 0 && a[j] == (_PyJitRef)scaled_k) {
+                if (ins->op == _PyJIT_OP_arith_And && ins->nargs == 2 && and_k < 0) {
+                    _PyJitRef other = (j == 0) ? a[1] : a[0];
+                    if (mj_scaled_const_mask(ir, other, &mask)) {
+                        and_k = (int32_t)k;
+                        continue;
+                    }
+                }
+                return 0;
+            }
+        }
+        if (and_k >= 0 && from_k < 0 && ins->op == _PyJIT_OP_val_FromIntScaled &&
+            ins->nargs == 1 && a[0] == (_PyJitRef)and_k)
+        {
+            from_k = (int32_t)k;
+        }
+    }
+    if (!cleared || and_k < 0 || mask < 0) {
+        return 0;
+    }
+    /* Make sure ld_k / scaled_k do not escape through the terminator. */
+    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
+    int nt = mj_block_term_refs((MJBlock *)b, trefs);
+    for (int i = 0; i < nt; i++) {
+        if (*trefs[i] == (_PyJitRef)ld_k ||
+            (scaled_k >= 0 && *trefs[i] == (_PyJitRef)scaled_k))
+        {
+            return 0;
+        }
+    }
+    *out_mask = mask;
+    return 1;
+}
+
+/* Rewrite `b` replacing `mul_k` (arith.MulChecked(a, b) with snap `mul_snap`)
+ * with 64-bit wrapping `(ScaledIndex(a) * ScaledIndex(b)) & mask`, removing
+ * its overflow guard.  Because Z -> Z/2^64Z is a ring homomorphism and
+ * 0 <= mask <= Py_INT_MAX < 2^50, `((uint64_t)a * (uint64_t)b) & mask` is
+ * bit-identical to arbitrary-precision Python `(a * b) & mask` for ALL int51
+ * inputs (positive, negative, or zero) and ALWAYS fits in int51. */
+static int
+mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
+                              int32_t from_k, int64_t mask)
+{
+    _PyJitIR *old_ir = b->ir;
+    uint32_t old_n = old_ir->nins;
+    if (old_n + 8 >= _PyJIT_MAX_INS) {
+        return 0;
+    }
+    uint16_t mul_snap = old_ir->ins[mul_k].snap;
+    if (mul_snap == _PyJIT_NO_SNAP || mul_snap >= b->nguards) {
+        return 0;
+    }
+    _PyJitIR *nir = _PyJitIR_New(&m->zone, 0);
+    _PyJitRef *map = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(_PyJitRef));
+    if (nir == NULL || map == NULL) {
+        return -1;
+    }
+    _PyJitRef masked_word_ref = _PyJIT_NO_REF;
+    for (uint32_t k = 0; k < old_n; k++) {
+        const _PyJitIns *ins = &old_ir->ins[k];
+        const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
+        if (k == mul_k) {
+            _PyJitRef a0 = map[oa[0]];
+            _PyJitRef a1 = map[oa[1]];
+            _PyJitRef dummy = 0;
+            _PyJitIns i_au = {
+                .op = _PyJIT_OP_val_ScaledIndex, .rep = _PyJIT_REP_SIZE,
+                .nargs = 1, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+            };
+            _PyJitRef r_au = _PyJitIR_Emit(nir, &i_au, &a0);
+            _PyJitRef r_bu = _PyJitIR_Emit(nir, &i_au, &a1);
+            _PyJitRef mul_args[2] = {r_au, r_bu};
+            _PyJitIns i_mul = {
+                .op = _PyJIT_OP_arith_Mul, .rep = _PyJIT_REP_I64,
+                .nargs = 2, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+            };
+            _PyJitRef r_prod = _PyJitIR_Emit(nir, &i_mul, mul_args);
+            _PyJitIns i_cm = {
+                .op = _PyJIT_OP_trace_Const, .rep = _PyJIT_REP_I64,
+                .nargs = 0, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+                .imm = mask,
+            };
+            _PyJitRef r_cm = _PyJitIR_Emit(nir, &i_cm, &dummy);
+            _PyJitRef and_args[2] = {r_prod, r_cm};
+            _PyJitIns i_and = {
+                .op = _PyJIT_OP_arith_And, .rep = _PyJIT_REP_I64,
+                .nargs = 2, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+            };
+            _PyJitRef r_masked = _PyJitIR_Emit(nir, &i_and, and_args);
+            _PyJitIns i_fi = {
+                .op = _PyJIT_OP_val_FromInlineInt, .rep = _PyJIT_REP_WORD,
+                .nargs = 1, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+            };
+            masked_word_ref = _PyJitIR_Emit(nir, &i_fi, &r_masked);
+            _PyJitIns i_sc = {
+                .op = _PyJIT_OP_val_IntScaled, .rep = _PyJIT_REP_SCALED,
+                .nargs = 1, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+            };
+            map[k] = _PyJitIR_Emit(nir, &i_sc, &masked_word_ref);
+            if (map[k] == _PyJIT_NO_REF || nir->error) {
+                return -1;
+            }
+            continue;
+        }
+        if (from_k >= 0 && k == (uint32_t)from_k && masked_word_ref != _PyJIT_NO_REF) {
+            map[k] = masked_word_ref;
+            continue;
+        }
+        _PyJitRef na[4];
+        for (int i = 0; i < ins->nargs && i < 4; i++) {
+            na[i] = (oa[i] < old_n) ? map[oa[i]] : oa[i];
+        }
+        _PyJitIns copy = *ins;
+        if (copy.keeper < old_n) {
+            copy.keeper = map[copy.keeper];
+        }
+        if (copy.snap != _PyJIT_NO_SNAP && copy.snap > mul_snap) {
+            copy.snap--;
+        }
+        map[k] = _PyJitIR_Emit(nir, &copy, na);
+        if (map[k] == _PyJIT_NO_REF || nir->error) {
+            return -1;
+        }
+    }
+    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
+    int nt = mj_block_term_refs(b, trefs);
+    for (int i = 0; i < nt; i++) {
+        if (*trefs[i] < old_n) {
+            *trefs[i] = map[*trefs[i]];
+        }
+    }
+    for (uint16_t ci = 0; ci < b->nclose_ips; ci++) {
+        if (b->close_ips[ci].ins_idx < old_n) {
+            b->close_ips[ci].ins_idx = (uint16_t)map[b->close_ips[ci].ins_idx];
+        }
+    }
+    /* Compact snaps and guard_targets by removing mul_snap. */
+    for (uint16_t g = mul_snap; g + 1 < b->nguards; g++) {
+        b->guard_targets[g] = b->guard_targets[g + 1];
+        old_ir->snaps[g] = old_ir->snaps[g + 1];
+    }
+    nir->snaps = old_ir->snaps;
+    nir->nsnaps = old_ir->nsnaps - 1;
+    nir->snaps_cap = old_ir->snaps_cap;
+    b->nguards = (uint16_t)nir->nsnaps;
+    b->ir = nir;
+    _PyMethodOpt_DceBlock(&m->zone, b);
+    return 1;
+}
+
+/* Fuse 64-bit `(a * b) & mask` where `0 <= mask <= Py_INT_MAX` across
+ * `Binary.Int_NB_MULTIPLY` + `Binary.{Int_NB_AND,Generic}` (both same-block
+ * and cross-block), eliminating int51 multiply overflow boxing and exits. */
+typedef struct {
+    int32_t from_k;
+    int32_t and_k;
+    int64_t mask;
+    int     tmp_slot;
+    int     store_k;
+    int     same_blk_cleared;
+    int     guard_after_mul;
+} MJMulUseScan;
+
+static int
+mj_scan_mul_uses(const _PyJitIR *ir, uint32_t mul_k, MJMulUseScan *out)
+{
+    out->from_k = -1;
+    out->and_k = -1;
+    out->mask = -1;
+    out->tmp_slot = -1;
+    out->store_k = -1;
+    out->same_blk_cleared = 0;
+    out->guard_after_mul = 0;
+
+    for (uint32_t j = mul_k + 1; j < ir->nins; j++) {
+        const _PyJitIns *u = &ir->ins[j];
+        const _PyJitRef *ua = _PyJitIR_Operands(ir, u);
+        if (u->snap != _PyJIT_NO_SNAP &&
+            (out->and_k < 0 || !out->same_blk_cleared))
+        {
+            out->guard_after_mul = 1;
+        }
+        for (int ai = 0; ai < u->nargs; ai++) {
+            if (ua[ai] == (_PyJitRef)mul_k) {
+                if (u->op == _PyJIT_OP_val_FromIntScaled && out->from_k < 0) {
+                    out->from_k = (int32_t)j;
+                    continue;
+                }
+                if (u->op == _PyJIT_OP_arith_And && u->nargs == 2 &&
+                    out->and_k < 0 && !out->guard_after_mul)
+                {
+                    _PyJitRef other = (ai == 0) ? ua[1] : ua[0];
+                    if (mj_scaled_const_mask(ir, other, &out->mask)) {
+                        out->and_k = (int32_t)j;
+                        continue;
+                    }
+                }
+                return 0;
+            }
+            if (out->from_k >= 0 && ua[ai] == (_PyJitRef)out->from_k) {
+                if ((u->op == _PyJIT_OP_obj_InitField ||
+                     u->op == _PyJIT_OP_obj_StoreField) &&
+                    u->field == _PyJIT_FIELD_Frame_slots &&
+                    ai == 1 && out->store_k < 0)
+                {
+                    out->tmp_slot = (int)u->imm;
+                    out->store_k = (int32_t)j;
+                    continue;
+                }
+                return 0;
+            }
+        }
+        if (out->tmp_slot >= 0 && out->store_k >= 0 &&
+            (int32_t)j > out->store_k && out->and_k >= 0 &&
+            (u->op == _PyJIT_OP_obj_InitField ||
+             u->op == _PyJIT_OP_obj_StoreField) &&
+            u->field == _PyJIT_FIELD_Frame_slots &&
+            u->imm == out->tmp_slot)
+        {
+            out->same_blk_cleared = 1;
+        }
+    }
+    return 1;
+}
+
+static int
+mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
+{
+    uint32_t nb = m->nblocks;
+    int any = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (dt != NULL && !dt->reach[bi]) {
+            continue;
+        }
+        MJBlock *b = &m->blocks[bi];
+        if (b->is_cold || b->nguards == 0) {
+            continue;
+        }
+        const _PyJitIR *ir = b->ir;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op != _PyJIT_OP_arith_MulChecked || ins->nargs != 2 ||
+                ins->imm != 0 || ins->snap == _PyJIT_NO_SNAP ||
+                ins->snap >= b->nguards)
+            {
+                continue;
+            }
+            int32_t ovf_bid = b->guard_targets[ins->snap];
+            if (ovf_bid < 0 || (uint32_t)ovf_bid >= nb) {
+                continue;
+            }
+            const MJBlock *ovf = &m->blocks[ovf_bid];
+            if (!ovf->is_cold || ovf->term != MJ_TERM_CASES ||
+                ovf->u.cases.call_op != _PyJIT_OP_arith_MultiplyWide)
+            {
+                continue;
+            }
+
+            /* Find uses of mul_k in b: check both same-block `arith.And` and
+             * cross-block `FromIntScaled -> Frame.slots[tmp]`. */
+            MJMulUseScan sc;
+            if (!mj_scan_mul_uses(ir, k, &sc)) {
+                continue;
+            }
+            int32_t from_k = sc.from_k;
+            int32_t and_k = sc.and_k;
+            int64_t mask = sc.mask;
+            int tmp_slot = sc.tmp_slot;
+            int same_blk_cleared = sc.same_blk_cleared;
+            int guard_after_mul = sc.guard_after_mul;
+            /* Ensure mul_k/from_k don't escape via terminator. */
+            int bad_use = 0;
+            _PyJitRef *trefs[MJ_MAX_TERM_REFS];
+            int nt = mj_block_term_refs(b, trefs);
+            for (int ti = 0; ti < nt; ti++) {
+                if (*trefs[ti] == (_PyJitRef)k ||
+                    (from_k >= 0 && *trefs[ti] == (_PyJitRef)from_k))
+                {
+                    bad_use = 1;
+                    break;
+                }
+            }
+            if (bad_use) {
+                continue;
+            }
+
+            /* Case 1: Same-block `MulChecked` + `And(const_mask)` where the
+             * temp slot (if stored) is cleared/overwritten in the same block. */
+            if (and_k >= 0 && mask >= 0 && (tmp_slot < 0 || same_blk_cleared)) {
+                int r = mj_rewrite_mul_checked_masked(m, b, k, from_k, mask);
+                if (r < 0) {
+                    return -1;
+                }
+                if (r > 0) {
+                    any = 1;
+                }
+                break;
+            }
+
+            /* Case 2: Cross-block `MulChecked -> Frame.slots[tmp_slot] -> jump`
+             * followed by `[pure fb.Tick] -> And(slots[tmp_slot], mask)`. */
+            if (guard_after_mul || b->term != MJ_TERM_JUMP || b->succ[0] < 0 ||
+                tmp_slot < 0 || from_k < 0)
+            {
+                continue;
+            }
+            int32_t next_bid = b->succ[0];
+            if ((uint32_t)next_bid >= nb) {
+                continue;
+            }
+            /* Verify ovf's success block joins the same next_bid. */
+            int32_t ovf_ok = ovf->succ[0];
+            if (ovf_ok < 0 || (uint32_t)ovf_ok >= nb ||
+                m->blocks[ovf_ok].term != MJ_TERM_JUMP ||
+                m->blocks[ovf_ok].succ[0] != next_bid)
+            {
+                continue;
+            }
+            int32_t and_bid = next_bid;
+            int bypass_tick = 0;
+            if (mj_is_pure_fb_tick_block(&m->blocks[next_bid])) {
+                int32_t after_tick = m->blocks[next_bid].succ[0];
+                if (after_tick < 0 || (uint32_t)after_tick >= nb) {
+                    continue;
+                }
+                and_bid = after_tick;
+                bypass_tick = 1;
+            }
+            if (!mj_block_consumes_slot_and_mask(&m->blocks[and_bid], tmp_slot, &mask)) {
+                continue;
+            }
+            int r = mj_rewrite_mul_checked_masked(m, b, k, from_k, mask);
+            if (r < 0) {
+                return -1;
+            }
+            if (r > 0) {
+                if (bypass_tick) {
+                    b->succ[0] = and_bid;
+                }
+                any = 1;
+            }
+            break;
         }
     }
     return any;
@@ -4089,22 +4557,92 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
     return 1;
 }
 
-/* Eliminate redundant val.TagIndex re-tagging in ForIter.List / ForIter.Tuple
- * step blocks: since B_hdr proved 0 <= untag(tword) < size < 2^47,
- * TagIndex(untag(tword) + 1) == tword + 1 with zero bit-tag overflow. */
+/* Check whether header branch condition `cond` proves that advancing the
+ * tagged cursor `tword_r` by 1 (`TagIndex(UntagIndex(tword_r) + 1)`) cannot
+ * overflow 47-bit PyValue_TagIndex:
+ *   - List / Tuple: `arith.LtU(val.UntagIndex(tword_r), List.size | Tuple.size)`
+ *   - Dict / DictView / Set packed cursor `(used:23 | pos:24)`:
+ *     `arith.LtU(arith.And(val.UntagIndex(tword_r), 0xFFFFFF), ...)` where
+ *     `pos < exp_used < 2^23` guarantees `raw + 1` stays within 47 bits and
+ *     cannot carry from pos into used. */
+static int
+mj_foriter_match_hdr_untag(const _PyJitIR *hir, _PyJitRef cond,
+                           _PyJitRef *out_untag, _PyJitRef *out_tword)
+{
+    if (cond >= hir->nins || hir->ins[cond].op != _PyJIT_OP_arith_LtU ||
+        hir->ins[cond].nargs != 2)
+    {
+        return 0;
+    }
+    const _PyJitRef *ca = _PyJitIR_Operands(hir, &hir->ins[cond]);
+    _PyJitRef lhs = ca[0], rhs = ca[1];
+    if (lhs >= hir->nins || rhs >= hir->nins) {
+        return 0;
+    }
+    _PyJitRef untag_r = _PyJIT_NO_REF;
+    if (hir->ins[lhs].op == _PyJIT_OP_val_UntagIndex &&
+        hir->ins[lhs].nargs == 1 &&
+        hir->ins[rhs].op == _PyJIT_OP_obj_LoadField &&
+        (hir->ins[rhs].field == _PyJIT_FIELD_List_size ||
+         hir->ins[rhs].field == _PyJIT_FIELD_Tuple_size))
+    {
+        untag_r = lhs;
+    }
+    else if (hir->ins[lhs].op == _PyJIT_OP_arith_And &&
+             hir->ins[lhs].nargs == 2)
+    {
+        const _PyJitRef *aa = _PyJitIR_Operands(hir, &hir->ins[lhs]);
+        for (int s = 0; s < 2; s++) {
+            _PyJitRef u = aa[s], m = aa[1 - s];
+            if (u < hir->nins && m < hir->nins &&
+                hir->ins[u].op == _PyJIT_OP_val_UntagIndex &&
+                hir->ins[u].nargs == 1 &&
+                hir->ins[m].op == _PyJIT_OP_trace_Const &&
+                hir->ins[m].imm == 0xFFFFFF)
+            {
+                untag_r = u;
+                break;
+            }
+        }
+    }
+    if (untag_r == _PyJIT_NO_REF) {
+        return 0;
+    }
+    _PyJitRef tword_r = _PyJitIR_Operands(hir, &hir->ins[untag_r])[0];
+    int idx_slot = -1;
+    if (tword_r >= untag_r ||
+        !mj_is_cur_frame_slot_load(hir, &hir->ins[tword_r], &idx_slot))
+    {
+        return 0;
+    }
+    *out_untag = untag_r;
+    *out_tword = tword_r;
+    return 1;
+}
+
+/* Eliminate redundant val.TagIndex re-tagging in ForIter step blocks (List,
+ * Tuple, Dict, DictView, Set) and fuse 64-bit `(a * b) & mask` multiplies. */
 int
 _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
 {
     const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
+    int any = 0;
+    int mr = mj_fuse_mul_and_mask(m, dt);
+    if (mr < 0) {
+        return -1;
+    }
+    if (mr > 0) {
+        any = 1;
+    }
     uint32_t nb = m->nblocks;
     if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
-        return 0;
+        return any;
     }
     uint32_t pc_s[256];
     uint32_t *pred_cnt = nb <= 256 ? pc_s
         : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
     if (pred_cnt == NULL) {
-        return 0;
+        return any;
     }
     memset(pred_cnt, 0, (size_t)nb * sizeof(uint32_t));
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -4128,7 +4666,6 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         }
     }
 
-    int any = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (dt != NULL && !dt->reach[bi]) {
             continue;
@@ -4147,25 +4684,9 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         const _PyJitIR *hir = hdr->ir;
-        _PyJitRef cond = hdr->u.branch.cond;
-        if (cond >= hir->nins || hir->ins[cond].op != _PyJIT_OP_arith_LtU ||
-            hir->ins[cond].nargs != 2) {
-            continue;
-        }
-        const _PyJitRef *ca = _PyJitIR_Operands(hir, &hir->ins[cond]);
-        _PyJitRef untag_r = ca[0], len_r = ca[1];
-        if (untag_r >= hir->nins || len_r >= hir->nins ||
-            hir->ins[untag_r].op != _PyJIT_OP_val_UntagIndex ||
-            hir->ins[untag_r].nargs != 1 ||
-            hir->ins[len_r].op != _PyJIT_OP_obj_LoadField ||
-            (hir->ins[len_r].field != _PyJIT_FIELD_List_size &&
-             hir->ins[len_r].field != _PyJIT_FIELD_Tuple_size)) {
-            continue;
-        }
-        _PyJitRef tword_r = _PyJitIR_Operands(hir, &hir->ins[untag_r])[0];
-        int idx_slot = -1;
-        if (tword_r >= untag_r ||
-            !mj_is_cur_frame_slot_load(hir, &hir->ins[tword_r], &idx_slot)) {
+        _PyJitRef untag_r = _PyJIT_NO_REF, tword_r = _PyJIT_NO_REF;
+        if (!mj_foriter_match_hdr_untag(hir, hdr->u.branch.cond,
+                                        &untag_r, &tword_r)) {
             continue;
         }
         int32_t t_idx = -1;

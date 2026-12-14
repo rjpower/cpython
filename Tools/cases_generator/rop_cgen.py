@@ -1286,6 +1286,8 @@ class ArmLowerer:
             return rop_layouts.SLOT_STORES[e.callee].result
         if e.callee == rop_layouts.UNICODE_ENTRY:
             return LayoutType("UnicodeEntry")
+        if e.callee == rop_layouts.GENERAL_ENTRY:
+            return LayoutType("DictKeyEntry")
         if e.callee == rop_layouts.MANAGED_DICT:
             return LayoutType("Dict")
         if e.callee in rop_layouts.SLOT_VIEWS:
@@ -1388,6 +1390,9 @@ class ArmLowerer:
         if e.callee == rop_layouts.UNICODE_ENTRY:
             k, i = (self.expr_text(a) for a in e.args)
             return f"(DK_UNICODE_ENTRIES((PyDictKeysObject *)({k})) + ({i}))"
+        if e.callee == rop_layouts.GENERAL_ENTRY:
+            k, i = (self.expr_text(a) for a in e.args)
+            return f"(DK_ENTRIES((PyDictKeysObject *)({k})) + ({i}))"
         if e.callee == rop_layouts.MANAGED_DICT:
             (base,) = e.args
             return f"_PyObject_GetManagedDict((PyObject *)({self.expr_text(base)}))"

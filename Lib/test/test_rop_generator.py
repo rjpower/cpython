@@ -1740,7 +1740,9 @@ class RuleTests(unittest.TestCase):
                          [("val.IntScaled", "val.FromIntScaled", None),
                           ("val.AsDouble", "val.FloatWord", 0),
                           ("val.AsDouble", "val.DoubleWord", None),
-                          ("val.UntagIndex", "val.TagIndex", None)])
+                          ("val.UntagIndex", "val.TagIndex", None),
+                          ("val.TagIndex", "val.UntagIndex", None),
+                          ("val.IntIndex", "val.FromInlineInt", None)])
 
     def test_refusals(self):
         cases = [
@@ -1805,6 +1807,42 @@ class RuleTests(unittest.TestCase):
         program = rop_check.check([rop_syntax.parse(bad, "r.rop"), LAYOUTS, *FACTS])
         self.assertIn("commutative is on a pure row of two operands of one type",
                       [d.message for d in program.diagnostics])
+
+    def test_const_comparison_and_rep_conditions_roundtrip_and_generate(self):
+        extra_rows = """\
+pure extern arith.AddI(%a: I64, %b: I64) -> I64
+  effects() commutative c add_i as scalar
+  evidence(review: "t", contract: "t");
+pure extern arith.EqI(%a: I64, %b: I64) -> Bool
+  effects() commutative c eq_i as bool
+  evidence(review: "t", contract: "t");
+"""
+        text = extra_rows + """\
+rule add_nonneg_const in fold
+  arith.AddI(%x, %k) when const(%k) and %k >= 0 and rep(%x) == I64
+  => %x;
+rule eq_self_bool in fold
+  arith.EqI(%x, %x) when rep(%x) == Bool
+  => true;
+"""
+        parsed = rop_syntax.parse(RULE_ROWS + text, "r.rop")
+        add_decl = [d for d in parsed.decls if getattr(d, "name", None) == "add_nonneg_const"][0]
+        eq_decl = [d for d in parsed.decls if getattr(d, "name", None) == "eq_self_bool"][0]
+        self.assertIn("when const(%k) and %k >= 0 and rep(%x) == I64", printed(parsed, add_decl))
+        self.assertIn("when rep(%x) == Bool", printed(parsed, eq_decl))
+        program = self.program(text)
+        self.assertEqual(rop_rules.check(program), ())
+        buf = io.StringIO()
+        rop_rules.write_patterns(buf, program, ["r.rop"])
+        patterns = buf.getvalue()
+        self.assertIn("add_nonneg_const", patterns)
+        self.assertIn("eq_self_bool", patterns)
+        self.assertIn("_PyJIT_REP_I64", patterns)
+        self.assertIn("_PyJIT_REP_BOOL", patterns)
+
+    def test_bad_rep_condition_is_refused(self):
+        text = "rule bad_rep in fold\n  val.Unbox(val.Box(%s)) when rep(%s) == BogusRep\n  => %s;\n"
+        self.assertIn("BogusRep is not a representation", self.diagnostics(text)[0])
 
 
 MACHINE_ROWS = """\

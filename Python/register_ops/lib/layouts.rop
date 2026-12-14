@@ -9,6 +9,9 @@
 layout Object c PyObject heap(python) {
   // __class__ assignment writes it, only between compatible heap types
   type: Ptr<Type> mutable keeps(static) c ob_type;
+  // Object header flags and GC state bits (64-bit builds)
+  ob_flags: U16 mutable c ob_flags;
+  gc_bits: U8 mutable c ob_gc_bits;
 }
 
 // A type: exactly type, or an instance of a metaclass, which obj.IsType
@@ -146,6 +149,29 @@ layout Set : Object c PySetObject exact(set) dealloc custom(set_dealloc) heap(co
   hash: Size mutable c hash;
   finger: Size mutable c finger;
   weakreflist: Ptr<Object> mutable c weakreflist;
+}
+
+// A frozenset: shares PySetObject layout with Set
+layout FrozenSet : Object c PySetObject exact(frozenset) dealloc custom(set_dealloc) heap(containers) {
+  fill: Size mutable c fill;
+  used: Size mutable c used;
+  mask: Size mutable c mask;
+  table: Ptr<Raw> mutable c table;
+}
+
+// An entry in a set or frozenset hash table (setentry)
+layout SetEntry c setentry dealloc custom(set_dealloc) heap(containers) {
+  key: Maybe<V> mutable c key;
+  hash: Size mutable c hash;
+}
+
+// Dictionary views (dict_items and dict_values share _PyDictViewObject)
+layout DictItemsView : Object c _PyDictViewObject exact(dict_items) heap(containers) {
+  dict: Ptr<Dict> init c dv_dict;
+}
+
+layout DictValuesView : Object c _PyDictViewObject exact(dict_values) heap(containers) {
+  dict: Ptr<Dict> init c dv_dict;
 }
 
 // A dictionary iterator (keys, values, or items): di_dict is NULL when exhausted
@@ -357,6 +383,7 @@ layout Bytes : Object c PyBytesObject heap(none) {
 layout ByteArray : Object c PyByteArrayObject heap(containers) {
   size: Size atomic c ob_base.ob_size;
   start: Ptr<Raw> mutable c ob_start;
+  exports: Size mutable c ob_exports;
 }
 
 // Exact int object (PyLongObject)

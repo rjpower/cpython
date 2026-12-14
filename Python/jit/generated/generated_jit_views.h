@@ -5782,6 +5782,87 @@ _PyJitB_obj_DictItemsStep(_PyJitRef it, int64_t ncase)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_DictItemsStep, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 1}, .args = {it}};
 }
 
+static inline _PyJitNode
+_PyJitB_obj_DictSizeChangedErr(void)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_DictSizeChangedErr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
+}
+
+static inline _PyJitNode
+_PyJitB_obj_SetSizeChangedErr(void)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_SetSizeChangedErr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
+}
+
+typedef struct { _PyJitRef d; _PyJitRef pos; _PyJitRef exp_used; _PyJitRef kind; _PyJitRef out_slot; int64_t ncase; } _PyJitV_obj_DictMaterializeIter;
+static inline _PyJitV_obj_DictMaterializeIter
+_PyJitV_obj_DictMaterializeIter_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_DictMaterializeIter, 5, 5);
+    return (_PyJitV_obj_DictMaterializeIter){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyJitV_obj_DictMaterializeIter
+_PyJitV_obj_DictMaterializeIter_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_DictMaterializeIter_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_DictMaterializeIter
+_PyJitV_obj_DictMaterializeIter_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_DictMaterializeIter_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_DictMaterializeIter(_PyJitRef d, _PyJitRef pos, _PyJitRef exp_used, _PyJitRef kind, _PyJitRef out_slot, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_DictMaterializeIter, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 5}, .args = {d, pos, exp_used, kind, out_slot}};
+}
+
+typedef struct { _PyJitRef s; _PyJitRef pos; _PyJitRef exp_used; _PyJitRef out_slot; int64_t ncase; } _PyJitV_obj_SetScanStep;
+static inline _PyJitV_obj_SetScanStep
+_PyJitV_obj_SetScanStep_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_SetScanStep, 4, 4);
+    return (_PyJitV_obj_SetScanStep){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_obj_SetScanStep
+_PyJitV_obj_SetScanStep_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_SetScanStep_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_SetScanStep
+_PyJitV_obj_SetScanStep_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_SetScanStep_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_SetScanStep(_PyJitRef s, _PyJitRef pos, _PyJitRef exp_used, _PyJitRef out_slot, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_SetScanStep, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {s, pos, exp_used, out_slot}};
+}
+
+typedef struct { _PyJitRef s; _PyJitRef pos; _PyJitRef exp_used; _PyJitRef out_slot; int64_t ncase; } _PyJitV_obj_SetMaterializeIter;
+static inline _PyJitV_obj_SetMaterializeIter
+_PyJitV_obj_SetMaterializeIter_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_obj_SetMaterializeIter, 4, 4);
+    return (_PyJitV_obj_SetMaterializeIter){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_obj_SetMaterializeIter
+_PyJitV_obj_SetMaterializeIter_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_obj_SetMaterializeIter_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_obj_SetMaterializeIter
+_PyJitV_obj_SetMaterializeIter_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_obj_SetMaterializeIter_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_obj_SetMaterializeIter(_PyJitRef s, _PyJitRef pos, _PyJitRef exp_used, _PyJitRef out_slot, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_SetMaterializeIter, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {s, pos, exp_used, out_slot}};
+}
+
 typedef struct { _PyJitRef t; } _PyJitV_obj_PairIdle;
 static inline _PyJitV_obj_PairIdle
 _PyJitV_obj_PairIdle_from(const _PyJitIns *ins, const _PyJitRef *x)

@@ -1,6 +1,7 @@
 pure extern arith.SameBool(%a: Bool, %b: Bool)
   -> Bool
   effects()
+  commutative
   c _PyRop_SameBool as bool
   evidence(
     review: "Reviewed P5. POP_JUMP_IF_NONE jumps when the test is its sense.",

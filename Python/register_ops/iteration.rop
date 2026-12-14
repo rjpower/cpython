@@ -10,6 +10,9 @@
 // whether a coroutine is allowed (Objects/codeobject.c)
 enum IterMode(ORDINARY_ITER, DELEGATE_COROUTINE_OK, DELEGATE_NO_COROUTINE);
 
+// Which element(s) a zero-alloc dict iteration step yields
+enum DictIterKind(KEY, ITEM, VALUE);
+
 family py.IterOpen(pair: Out<IterPair>, source: Src, fb: Fb<Iter>, mode: Enum<IterMode>)
   exits(next, raise, miss, again) generic(Generic);
 
@@ -460,6 +463,300 @@ extern obj.DictItemsStep(%it: B)
               "changed dict or a failed allocation. Refilling the pair closes its old items,"
               "which may run a finalizer.");
 
+// Cold error raisers and cold materializers for zero-alloc dict/set iteration
+
+extern obj.DictSizeChangedErr()
+  cases(err(%e: Err))
+  effects(allocates, raises)
+  c _PyRop_DictSizeChangedErr as raised
+  evidence(
+    review: "dictobject.c dictiter_size_changed_err: RuntimeError('dictionary changed size during iteration').",
+    contract: "Always raises RuntimeError; allocates the exception.");
+
+extern obj.SetSizeChangedErr()
+  cases(err(%e: Err))
+  effects(allocates, raises)
+  c _PyRop_SetSizeChangedErr as raised
+  evidence(
+    review: "setobject.c setiter_iternext_value: RuntimeError('Set changed size during iteration').",
+    contract: "Always raises RuntimeError; allocates the exception.");
+
+extern obj.DictMaterializeIter(%d: Obj<Dict>, %pos: Size, %exp_used: Size, %kind: Enum<DictIterKind>)
+  cases(item(%v: O, %new_it: O), end(%v: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_DictMaterializeIter as step_out
+  evidence(
+    review: "rop_externs_ops.c _PyRop_DictMaterializeIter: allocates _PyDictIterObject at (pos, exp_used) and steps once.",
+    contract: "item: new item and newly materialized _PyDictIterObject; end: None; err: RuntimeError or MemoryError.");
+
+extern obj.SetScanStep(%s: B, %pos: Size, %exp_used: Size)
+  cases(item(%v: O, %next: O), end(%v: O), err(%e: Err))
+  effects(reads(Set.table, Set.mask, SetEntry.key, SetEntry.hash), allocates(absorbed))
+  requires(val.IsObject(s))
+  c _PyRop_SetScanStep as step_out
+  evidence(
+    review: "rop_externs_ops.c _PyRop_SetScanStep: scans PySetObject.table[pos..mask] skipping unused/dummy slots.",
+    contract: "s is an exact set or frozenset with used == exp_used and mask < 2^23; returns owned key and packed next cursor, or end(None).");
+
+extern obj.SetMaterializeIter(%s: B, %pos: Size, %exp_used: Size)
+  cases(item(%v: O, %new_it: O), end(%v: O), err(%e: Err))
+  effects(allocates, raises)
+  requires(val.IsObject(s))
+  c _PyRop_SetMaterializeIter as step_out
+  evidence(
+    review: "rop_externs_ops.c _PyRop_SetMaterializeIter: allocates set_iterator positioned at pos and steps once.",
+    contract: "item: new item and materialized set_iterator; end: None; err: RuntimeError or MemoryError.");
+
+// Whether a dictionary is dense, combined, and fits the 23-bit packed cursor
+macro obj.DictDenseReady(%d: Obj<Dict>)
+  -> Bool
+  effects(reads(Dict.values, Dict.used, Dict.keys, DictKeys.nentries))
+  feedback()
+{
+^entry:
+  %readable = obj.DictReadableUnlocked %d : Bool
+  cf.Branch %readable -> ^CheckVals, ^No
+^CheckVals:
+  %vals = obj.LoadField %d, Dict.values : Obj<InlineValues>
+  %combined = arith.Eq %vals, 0 : Bool
+  cf.Branch %combined -> ^CheckUsed, ^No
+^CheckUsed:
+  %used = obj.LoadField %d, Dict.used : Size
+  %fits = arith.LtU %used, 8388608 : Bool
+  cf.Branch %fits -> ^CheckDense, ^No
+^CheckDense:
+  %dk = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %nentries = obj.LoadField %dk, DictKeys.nentries : Size
+  %dense = arith.Eq %nentries, %used : Bool
+  cf.Exit %dense
+^No:
+  cf.Exit false
+}
+
+// Whether an exact set (under the GIL) is dense and fits the 23-bit packed cursor
+macro obj.SetDenseReady(%v: B)
+  -> Bool
+  effects(reads(Object.type, Set.used, Set.fill, Set.mask))
+  feedback()
+gil {
+^entry:
+  %exact = obj.ExactSet %v : Bool
+  cf.Branch %exact -> ^Check, ^No
+^Check:
+  %s = obj.As %v, Set : Obj<Set>
+  %used = obj.LoadField %s, Set.used : Size
+  %fits_u = arith.LtU %used, 8388608 : Bool
+  cf.Branch %fits_u -> ^CheckFill, ^No
+^CheckFill:
+  %fill = obj.LoadField %s, Set.fill : Size
+  %dense = arith.Eq %fill, %used : Bool
+  cf.Branch %dense -> ^CheckMask, ^No
+^CheckMask:
+  %mask = obj.LoadField %s, Set.mask : Size
+  %fits_m = arith.LtU %mask, 8388608 : Bool
+  cf.Exit %fits_m
+^No:
+  cf.Exit false
+}
+free_threaded {
+^entry:
+  cf.Exit false
+}
+
+// Whether an exact frozenset (under the GIL) is dense and fits the 23-bit packed cursor
+macro obj.FrozenSetDenseReady(%v: B)
+  -> Bool
+  effects(reads(Object.type, FrozenSet.used, FrozenSet.fill, FrozenSet.mask))
+  feedback()
+gil {
+^entry:
+  %exact = obj.ExactFrozenSet %v : Bool
+  cf.Branch %exact -> ^Check, ^No
+^Check:
+  %s = obj.As %v, FrozenSet : Obj<FrozenSet>
+  %used = obj.LoadField %s, FrozenSet.used : Size
+  %fits_u = arith.LtU %used, 8388608 : Bool
+  cf.Branch %fits_u -> ^CheckFill, ^No
+^CheckFill:
+  %fill = obj.LoadField %s, FrozenSet.fill : Size
+  %dense = arith.Eq %fill, %used : Bool
+  cf.Branch %dense -> ^CheckMask, ^No
+^CheckMask:
+  %mask = obj.LoadField %s, FrozenSet.mask : Size
+  %fits_m = arith.LtU %mask, 8388608 : Bool
+  cf.Exit %fits_m
+^No:
+  cf.Exit false
+}
+free_threaded {
+^entry:
+  cf.Exit false
+}
+
+// Fast path of zero-alloc packed-cursor iteration over a combined dense Dict
+// yielding either keys (want_key=true) or values (want_key=false).  No
+// allocations and no exceptions on the hot path; cold exits handle size change
+// and mid-loop mutation materialization.
+macro obj.DictDenseSingle(%d: Obj<Dict>, %c: B, %want_key: Bool)
+  cases(item(%v: O, %next: O), end(%v: O), cold size_changed(), cold slow(%pos: Size, %exp_used: Size), cold raced())
+  effects(reads)
+  feedback()
+  requires(val.IsTaggedIndex(c))
+{
+^entry:
+  %raw = val.UntagIndex %c : Size
+  %pos = arith.And %raw, 16777215 : Size
+  %raw_i = arith.Add %raw, 0 : I64
+  %exp_i = arith.Shr %raw_i, 24 : I64
+  %exp_used = arith.Add %exp_i, 0 : Size
+  %used = obj.LoadField %d, Dict.used : Size
+  %same_size = arith.Eq %used, %exp_used : Bool
+  cf.Branch %same_size -> ^CheckReadable, cold ^SizeChanged
+^CheckReadable:
+  %readable = obj.DictReadableUnlocked %d : Bool
+  cf.Branch %readable -> ^CheckCombined, cold ^Slow
+^CheckCombined:
+  %vals = obj.LoadField %d, Dict.values : Obj<InlineValues>
+  %combined = arith.Eq %vals, 0 : Bool
+  cf.Branch %combined -> ^CheckDense, cold ^Slow
+^CheckDense:
+  %dk = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %nentries = obj.LoadField %dk, DictKeys.nentries : Size
+  %dense = arith.Eq %nentries, %exp_used : Bool
+  cf.Branch %dense -> ^CheckBounds, cold ^Slow
+^CheckBounds:
+  %pos_u32 = arith.Add %pos, 0 : U32
+  %has = obj.HasEntry %dk, %pos_u32 : Bool
+  cf.Branch %has -> ^Dispatch, ^End
+^Dispatch:
+  %is_uni = obj.IsUnicodeKeys %dk : Bool
+  cf.Branch %is_uni -> ^Unicode, cold ^General
+^Unicode:
+  %ue = obj.UnicodeEntry %dk, %pos_u32 : Obj<UnicodeEntry>
+  %uval_m = obj.LoadField %ue, UnicodeEntry.value : Maybe<B>
+  %uval_ok = val.Present %uval_m : Bool
+  cf.Branch %uval_ok -> ^UnicodeReady, cold ^Raced
+^UnicodeReady:
+  %uval_b = val.Unwrap %uval_m : B
+  cf.Branch %want_key -> ^UniKey, ^UniValue
+^UniKey:
+  %uk_ptr = obj.LoadField %ue, UnicodeEntry.key : Obj<Object>
+  %uk_w = val.FromObject %uk_ptr : B
+  %uk_o = own.Dup %uk_w : O
+  cf.Goto ^Advance(%uk_o)
+^UniValue:
+  %uv_o = own.Dup %uval_b : O
+  cf.Goto ^Advance(%uv_o)
+^General:
+  %ge = obj.GeneralEntry %dk, %pos_u32 : Obj<DictKeyEntry>
+  %gval_m = obj.LoadField %ge, DictKeyEntry.value : Maybe<B>
+  %gval_ok = val.Present %gval_m : Bool
+  cf.Branch %gval_ok -> ^GenKeyCheck, cold ^Raced
+^GenKeyCheck:
+  %gval_b = val.Unwrap %gval_m : B
+  %gkey_m = obj.LoadField %ge, DictKeyEntry.key : Maybe<B>
+  %gkey_ok = val.Present %gkey_m : Bool
+  cf.Branch %gkey_ok -> ^GenReady, cold ^Raced
+^GenReady:
+  %gkey_b = val.Unwrap %gkey_m : B
+  cf.Branch %want_key -> ^GenKey, ^GenValue
+^GenKey:
+  %gk_o = own.Dup %gkey_b : O
+  cf.Goto ^Advance(%gk_o)
+^GenValue:
+  %gv_o = own.Dup %gval_b : O
+  cf.Goto ^Advance(%gv_o)
+^Advance(%iv: O):
+  %next_raw = arith.Add %raw, 1 : Size
+  %nc = val.TagIndex %next_raw : O
+  cf.Exit item(%iv, %nc)
+^End:
+  %none = val.None : O
+  cf.Exit end(%none)
+^SizeChanged:
+  cf.Exit size_changed
+^Slow:
+  cf.Exit slow(%pos, %exp_used)
+^Raced:
+  cf.Exit raced
+}
+
+// Fast path of zero-alloc packed-cursor iteration over a combined dense Dict
+// borrowing (key, value) for `for k, v in d.items():`.  Pure reads so the
+// arm can restart via cf.Miss on unexpected concurrent races and build the
+// (k, v) 2-tuple directly in ^Item for JIT-M PEA / JIT-T Sink scalarization.
+macro obj.DictDensePair(%d: Obj<Dict>, %c: B)
+  cases(item(%k: B, %v: B, %next: O), end(%ev: O), cold size_changed(), cold slow(%pos: Size, %exp_used: Size), cold raced())
+  effects(reads)
+  feedback()
+  requires(val.IsTaggedIndex(c))
+{
+^entry:
+  %raw = val.UntagIndex %c : Size
+  %pos = arith.And %raw, 16777215 : Size
+  %raw_i = arith.Add %raw, 0 : I64
+  %exp_i = arith.Shr %raw_i, 24 : I64
+  %exp_used = arith.Add %exp_i, 0 : Size
+  %used = obj.LoadField %d, Dict.used : Size
+  %same_size = arith.Eq %used, %exp_used : Bool
+  cf.Branch %same_size -> ^CheckReadable, cold ^SizeChanged
+^CheckReadable:
+  %readable = obj.DictReadableUnlocked %d : Bool
+  cf.Branch %readable -> ^CheckCombined, cold ^Slow
+^CheckCombined:
+  %vals = obj.LoadField %d, Dict.values : Obj<InlineValues>
+  %combined = arith.Eq %vals, 0 : Bool
+  cf.Branch %combined -> ^CheckDense, cold ^Slow
+^CheckDense:
+  %dk = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %nentries = obj.LoadField %dk, DictKeys.nentries : Size
+  %dense = arith.Eq %nentries, %exp_used : Bool
+  cf.Branch %dense -> ^CheckBounds, cold ^Slow
+^CheckBounds:
+  %pos_u32 = arith.Add %pos, 0 : U32
+  %has = obj.HasEntry %dk, %pos_u32 : Bool
+  cf.Branch %has -> ^Dispatch, ^End
+^Dispatch:
+  %is_uni = obj.IsUnicodeKeys %dk : Bool
+  cf.Branch %is_uni -> ^Unicode, cold ^General
+^Unicode:
+  %ue = obj.UnicodeEntry %dk, %pos_u32 : Obj<UnicodeEntry>
+  %uval_m = obj.LoadField %ue, UnicodeEntry.value : Maybe<B>
+  %uval_ok = val.Present %uval_m : Bool
+  cf.Branch %uval_ok -> ^UniItem, cold ^Raced
+^UniItem:
+  %uval_b = val.Unwrap %uval_m : B
+  %uik_ptr = obj.LoadField %ue, UnicodeEntry.key : Obj<Object>
+  %uik_w = val.FromObject %uik_ptr : B
+  cf.Goto ^Advance(%uik_w, %uval_b)
+^General:
+  %ge = obj.GeneralEntry %dk, %pos_u32 : Obj<DictKeyEntry>
+  %gval_m = obj.LoadField %ge, DictKeyEntry.value : Maybe<B>
+  %gval_ok = val.Present %gval_m : Bool
+  cf.Branch %gval_ok -> ^GenKeyCheck, cold ^Raced
+^GenKeyCheck:
+  %gval_b = val.Unwrap %gval_m : B
+  %gkey_m = obj.LoadField %ge, DictKeyEntry.key : Maybe<B>
+  %gkey_ok = val.Present %gkey_m : Bool
+  cf.Branch %gkey_ok -> ^GenItem, cold ^Raced
+^GenItem:
+  %gkey_b = val.Unwrap %gkey_m : B
+  cf.Goto ^Advance(%gkey_b, %gval_b)
+^Advance(%kb: B, %vb: B):
+  %next_raw = arith.Add %raw, 1 : Size
+  %nc = val.TagIndex %next_raw : O
+  cf.Exit item(%kb, %vb, %nc)
+^End:
+  %none = val.None : O
+  cf.Exit end(%none)
+^SizeChanged:
+  cf.Exit size_changed
+^Slow:
+  cf.Exit slow(%pos, %exp_used)
+^Raced:
+  cf.Exit raced
+}
+
 // An exact enumerate (the type's own object, with en_sit)
 macro obj.ExactEnumerate(%v: B)
   -> Bool
@@ -663,7 +960,41 @@ macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
 ^TryIndexed:
   %v_v1 = frame.Use v : B
   %iter_by_index = obj.IterByIndex %v_v1 : Bool
-  cf.Branch %iter_by_index -> ^PickIndexed, ^TrySelf
+  cf.Branch %iter_by_index -> ^PickIndexed, ^TryDict
+^TryDict:
+  %v_d = frame.Use v : B
+  %is_dict = obj.ExactDict %v_d : Bool
+  cf.Branch %is_dict -> ^CheckDict, ^TryDictItems
+^CheckDict:
+  %d = obj.As %v_d, Dict : Obj<Dict>
+  %d_ready = obj.DictDenseReady %d : Bool
+  cf.Branch %d_ready -> ^PickDict, ^Backoff
+^TryDictItems:
+  %v_di = frame.Use v : B
+  %is_di = obj.ExactDictItems %v_di : Bool
+  cf.Branch %is_di -> ^CheckDictItems, ^TryDictValues
+^CheckDictItems:
+  %dvi = obj.As %v_di, DictItemsView : Obj<DictItemsView>
+  %di_d = obj.LoadField %dvi, DictItemsView.dict : Obj<Dict>
+  %di_ready = obj.DictDenseReady %di_d : Bool
+  cf.Branch %di_ready -> ^PickDictItems, ^Backoff
+^TryDictValues:
+  %v_dv = frame.Use v : B
+  %is_dv = obj.ExactDictValues %v_dv : Bool
+  cf.Branch %is_dv -> ^CheckDictValues, ^TrySet
+^CheckDictValues:
+  %dvv = obj.As %v_dv, DictValuesView : Obj<DictValuesView>
+  %dv_d = obj.LoadField %dvv, DictValuesView.dict : Obj<Dict>
+  %dv_ready = obj.DictDenseReady %dv_d : Bool
+  cf.Branch %dv_ready -> ^PickDictValues, ^Backoff
+^TrySet:
+  %v_s = frame.Use v : B
+  %s_ready = obj.SetDenseReady %v_s : Bool
+  cf.Branch %s_ready -> ^PickSet, ^TryFrozenSet
+^TryFrozenSet:
+  %v_fs = frame.Use v : B
+  %fs_ready = obj.FrozenSetDenseReady %v_fs : Bool
+  cf.Branch %fs_ready -> ^PickFrozenSet, ^TrySelf
 ^TrySelf:
   %v_v2 = frame.Use v : B
   %iter_self = obj.IterSelf %v_v2 : Bool
@@ -677,6 +1008,21 @@ macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
 ^PickIndexed:
   %c_indexed = fb.Candidate py.IterOpen.Indexed : Candidate<Iter>
   fb.Install %site, %f, %c_indexed -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickDict:
+  %c_dict = fb.Candidate py.IterOpen.Dict : Candidate<Iter>
+  fb.Install %site, %f, %c_dict -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickDictItems:
+  %c_di = fb.Candidate py.IterOpen.DictItems : Candidate<Iter>
+  fb.Install %site, %f, %c_di -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickDictValues:
+  %c_dv = fb.Candidate py.IterOpen.DictValues : Candidate<Iter>
+  fb.Install %site, %f, %c_dv -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickSet:
+  %c_set = fb.Candidate py.IterOpen.Set : Candidate<Iter>
+  fb.Install %site, %f, %c_set -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickFrozenSet:
+  %c_fset = fb.Candidate py.IterOpen.FrozenSet : Candidate<Iter>
+  fb.Install %site, %f, %c_fset -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSelf:
   %c_self = fb.Candidate py.IterOpen.Self : Candidate<Iter>
   fb.Install %site, %f, %c_self -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -707,7 +1053,22 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   cf.Branch %exact_list_iter -> ^PickList, ^TryTuple
 ^TryTuple:
   %exact_tuple = obj.ExactTuple %r : Bool
-  cf.Branch %exact_tuple -> ^PickTuple, ^PickIndexed
+  cf.Branch %exact_tuple -> ^PickTuple, ^TryDict
+^TryDict:
+  %exact_dict = obj.ExactDict %r : Bool
+  cf.Branch %exact_dict -> ^PickDict, ^TryDictItems
+^TryDictItems:
+  %exact_di = obj.ExactDictItems %r : Bool
+  cf.Branch %exact_di -> ^PickDictItems, ^TryDictValues
+^TryDictValues:
+  %exact_dv = obj.ExactDictValues %r : Bool
+  cf.Branch %exact_dv -> ^PickDictValues, ^TrySet
+^TrySet:
+  %exact_set = obj.ExactSet %r : Bool
+  cf.Branch %exact_set -> ^PickSet, ^TryFrozenSet
+^TryFrozenSet:
+  %exact_fset = obj.ExactFrozenSet %r : Bool
+  cf.Branch %exact_fset -> ^PickFrozenSet, ^PickIndexed
 ^TryRange:
   %exact_range_iter = obj.ExactRangeIter %r : Bool
   cf.Branch %exact_range_iter -> ^PickRange, ^TryGen
@@ -716,7 +1077,7 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   cf.Branch %exact_generator_iter -> ^PickGen, ^TryItems
 ^TryItems:
   %exact_dict_items = obj.ExactDictItemIter %r : Bool
-  cf.Branch %exact_dict_items -> ^PickItems, ^TrySlot
+  cf.Branch %exact_dict_items -> ^PickItemIter, ^TrySlot
 ^TrySlot:
   %has_iternext_value = obj.HasIternextValue %r : Bool
   cf.Branch %has_iternext_value -> ^PickSlot, ^Backoff
@@ -726,6 +1087,21 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
 ^PickTuple:
   %c_tuple = fb.Candidate py.ForIter.Tuple : Candidate<Iter>
   fb.Install %site, %f, %c_tuple -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickDict:
+  %c_dict = fb.Candidate py.ForIter.Dict : Candidate<Iter>
+  fb.Install %site, %f, %c_dict -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickDictItems:
+  %c_ditems = fb.Candidate py.ForIter.DictItems : Candidate<Iter>
+  fb.Install %site, %f, %c_ditems -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickDictValues:
+  %c_dvals = fb.Candidate py.ForIter.DictValues : Candidate<Iter>
+  fb.Install %site, %f, %c_dvals -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickSet:
+  %c_set = fb.Candidate py.ForIter.Set : Candidate<Iter>
+  fb.Install %site, %f, %c_set -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickFrozenSet:
+  %c_fset = fb.Candidate py.ForIter.FrozenSet : Candidate<Iter>
+  fb.Install %site, %f, %c_fset -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickIndexed:
   %c_indexed = fb.Candidate py.ForIter.Indexed : Candidate<Iter>
   fb.Install %site, %f, %c_indexed -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -735,8 +1111,8 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
 ^PickGen:
   %c_gen = fb.Candidate py.ForIter.Gen : Candidate<Iter>
   fb.Install %site, %f, %c_gen -> cold changed ^Changed, same ^Run, blocked ^Run
-^PickItems:
-  %c_items = fb.Candidate py.ForIter.DictItems : Candidate<Iter>
+^PickItemIter:
+  %c_items = fb.Candidate py.ForIter.DictItemIter : Candidate<Iter>
   fb.Install %site, %f, %c_items -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSlot:
   %c_slot = fb.Candidate py.ForIter.Slot : Candidate<Iter>
@@ -846,6 +1222,120 @@ arm py.IterOpen.Indexed inline
   %moved = own.Take source : O
   frame.Publish {pair.receiver = %moved, pair.cursor = %z} retire [spent source, old pair.receiver,
       old pair.cursor] at py.IterOpen.Done
+  cf.Exit next
+}
+
+// Zero-alloc dict / dict_items / dict_values / set / frozenset opens:
+// keep the container itself in pair.receiver and pack (used:23 | pos:24) in pair.cursor.
+arm py.IterOpen.Dict inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %is_ord = arith.Eq %mode, IterMode.ORDINARY_ITER : Bool
+  cf.Check %is_ord
+  %v = frame.Use source : B
+  %exact_dict = obj.ExactDict %v : Bool
+  cf.Check %exact_dict
+  %d = obj.As %v, Dict : Obj<Dict>
+  %ready = obj.DictDenseReady %d : Bool
+  cf.Check %ready
+  %used = obj.LoadField %d, Dict.used : Size
+  %cursor = val.PackIterCursor %used, 0 : O
+  %moved = own.Take source : O
+  frame.Publish {pair.receiver = %moved, pair.cursor = %cursor} retire [spent source,
+      old pair.receiver, old pair.cursor] at py.IterOpen.Done
+  cf.Exit next
+}
+
+arm py.IterOpen.DictItems inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %is_ord = arith.Eq %mode, IterMode.ORDINARY_ITER : Bool
+  cf.Check %is_ord
+  %v = frame.Use source : B
+  %exact_di = obj.ExactDictItems %v : Bool
+  cf.Check %exact_di
+  %dv = obj.As %v, DictItemsView : Obj<DictItemsView>
+  %d = obj.LoadField %dv, DictItemsView.dict : Obj<Dict>
+  %ready = obj.DictDenseReady %d : Bool
+  cf.Check %ready
+  %used = obj.LoadField %d, Dict.used : Size
+  %cursor = val.PackIterCursor %used, 0 : O
+  %moved = own.Take source : O
+  frame.Publish {pair.receiver = %moved, pair.cursor = %cursor} retire [spent source,
+      old pair.receiver, old pair.cursor] at py.IterOpen.Done
+  cf.Exit next
+}
+
+arm py.IterOpen.DictValues inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %is_ord = arith.Eq %mode, IterMode.ORDINARY_ITER : Bool
+  cf.Check %is_ord
+  %v = frame.Use source : B
+  %exact_dv = obj.ExactDictValues %v : Bool
+  cf.Check %exact_dv
+  %dv = obj.As %v, DictValuesView : Obj<DictValuesView>
+  %d = obj.LoadField %dv, DictValuesView.dict : Obj<Dict>
+  %ready = obj.DictDenseReady %d : Bool
+  cf.Check %ready
+  %used = obj.LoadField %d, Dict.used : Size
+  %cursor = val.PackIterCursor %used, 0 : O
+  %moved = own.Take source : O
+  frame.Publish {pair.receiver = %moved, pair.cursor = %cursor} retire [spent source,
+      old pair.receiver, old pair.cursor] at py.IterOpen.Done
+  cf.Exit next
+}
+
+arm py.IterOpen.Set inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %is_ord = arith.Eq %mode, IterMode.ORDINARY_ITER : Bool
+  cf.Check %is_ord
+  %v = frame.Use source : B
+  %ready = obj.SetDenseReady %v : Bool
+  cf.Check %ready
+  %exact_s = obj.ExactSet %v : Bool
+  cf.Check %exact_s
+  %s = obj.As %v, Set : Obj<Set>
+  %used = obj.LoadField %s, Set.used : Size
+  %cursor = val.PackIterCursor %used, 0 : O
+  %moved = own.Take source : O
+  frame.Publish {pair.receiver = %moved, pair.cursor = %cursor} retire [spent source,
+      old pair.receiver, old pair.cursor] at py.IterOpen.Done
+  cf.Exit next
+}
+
+arm py.IterOpen.FrozenSet inline
+  effects(reads, writes(Frame.slots), releases)
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %is_ord = arith.Eq %mode, IterMode.ORDINARY_ITER : Bool
+  cf.Check %is_ord
+  %v = frame.Use source : B
+  %ready = obj.FrozenSetDenseReady %v : Bool
+  cf.Check %ready
+  %exact_fs = obj.ExactFrozenSet %v : Bool
+  cf.Check %exact_fs
+  %s = obj.As %v, FrozenSet : Obj<FrozenSet>
+  %used = obj.LoadField %s, FrozenSet.used : Size
+  %cursor = val.PackIterCursor %used, 0 : O
+  %moved = own.Take source : O
+  frame.Publish {pair.receiver = %moved, pair.cursor = %cursor} retire [spent source,
+      old pair.receiver, old pair.cursor] at py.IterOpen.Done
   cf.Exit next
 }
 
@@ -1017,8 +1507,226 @@ arm py.ForIter.Complete completion(py.ForIter.Entered) split
   cf.Exit branch(%done)
 }
 
-// An exact dict item iterator, and a vacant cursor
+// Zero-alloc dict / dict_items / dict_values / set / frozenset iteration arms
+arm py.ForIter.Dict split
+  effects(reads, writes(Frame.slots), allocates, runs_python, raises,
+          releases on (item))
+  feedback()
+  exits(next, branch, miss, raise)
+{
+^entry:
+  %c = frame.Use pair.cursor : B
+  %is_idx = val.IsTaggedIndex %c : Bool
+  cf.Check %is_idx
+  %r = frame.Use pair.receiver : B
+  %exact_dict = obj.ExactDict %r : Bool
+  cf.Check %exact_dict
+  %d = obj.As %r, Dict : Obj<Dict>
+  obj.DictDenseSingle %d, %c, true ->
+      item ^Item,
+      end ^Exhausted,
+      cold size_changed ^SizeChanged,
+      cold slow ^Materialize,
+      cold raced ^Raced
+^Raced:
+  cf.Miss
+^SizeChanged:
+  obj.DictSizeChangedErr -> err ^Failed
+^Materialize(%pos: Size, %exp_used: Size):
+  obj.DictMaterializeIter %d, %pos, %exp_used, DictIterKind.KEY ->
+      item ^Item,
+      end ^Exhausted,
+      cold err ^Failed
+^Item(%iv: O, %nc: O):
+  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
+      old pair.cursor] at py.ForIter.Stepped
+  cf.Exit next
+^Exhausted(%ev: O):
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  cf.Exit branch(%done)
+^Failed(%e: Err):
+  cf.Raise py.ForIter.Failed, %e
+}
+
 arm py.ForIter.DictItems split
+  effects(reads, writes(Frame.slots, Tuple.items, GcLinks.*), allocates, runs_python, raises,
+          releases on (item))
+  feedback()
+  exits(next, branch, miss, raise)
+{
+^entry:
+  %c = frame.Use pair.cursor : B
+  %is_idx = val.IsTaggedIndex %c : Bool
+  cf.Check %is_idx
+  %r = frame.Use pair.receiver : B
+  %exact_di = obj.ExactDictItems %r : Bool
+  cf.Check %exact_di
+  %dv = obj.As %r, DictItemsView : Obj<DictItemsView>
+  %d = obj.LoadField %dv, DictItemsView.dict : Obj<Dict>
+  obj.DictDensePair %d, %c ->
+      item ^Item,
+      end ^Exhausted,
+      cold size_changed ^SizeChanged,
+      cold slow ^Materialize,
+      cold raced ^Raced
+^Raced:
+  cf.Miss
+^SizeChanged:
+  obj.DictSizeChangedErr -> err ^Failed
+^Materialize(%pos: Size, %exp_used: Size):
+  obj.DictMaterializeIter %d, %pos, %exp_used, DictIterKind.ITEM ->
+      item ^Materialized,
+      end ^Exhausted,
+      cold err ^Failed
+^Item(%kb: B, %vb: B, %nc: O):
+  %t = obj.Allocate Tuple, 2 : O
+  %tv = obj.As %t, Tuple : Obj<Tuple>
+  %ko = own.Dup %kb : O
+  %vo = own.Dup %vb : O
+  obj.InitField %tv, Tuple.items[0], %ko
+  obj.InitField %tv, Tuple.items[1], %vo
+  obj.TupleTrack %tv : Unit
+  frame.Publish {item = %t, pair.cursor = %nc} retire [old item,
+      old pair.cursor] at py.ForIter.Stepped
+  cf.Exit next
+^Materialized(%mv: O, %mit: O):
+  frame.Publish {item = %mv, pair.cursor = %mit} retire [old item,
+      old pair.cursor] at py.ForIter.Stepped
+  cf.Exit next
+^Exhausted(%ev: O):
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  cf.Exit branch(%done)
+^Failed(%e: Err):
+  cf.Raise py.ForIter.Failed, %e
+}
+
+arm py.ForIter.DictValues split
+  effects(reads, writes(Frame.slots), allocates, runs_python, raises,
+          releases on (item))
+  feedback()
+  exits(next, branch, miss, raise)
+{
+^entry:
+  %c = frame.Use pair.cursor : B
+  %is_idx = val.IsTaggedIndex %c : Bool
+  cf.Check %is_idx
+  %r = frame.Use pair.receiver : B
+  %exact_dv = obj.ExactDictValues %r : Bool
+  cf.Check %exact_dv
+  %dv = obj.As %r, DictValuesView : Obj<DictValuesView>
+  %d = obj.LoadField %dv, DictValuesView.dict : Obj<Dict>
+  obj.DictDenseSingle %d, %c, false ->
+      item ^Item,
+      end ^Exhausted,
+      cold size_changed ^SizeChanged,
+      cold slow ^Materialize,
+      cold raced ^Raced
+^Raced:
+  cf.Miss
+^SizeChanged:
+  obj.DictSizeChangedErr -> err ^Failed
+^Materialize(%pos: Size, %exp_used: Size):
+  obj.DictMaterializeIter %d, %pos, %exp_used, DictIterKind.VALUE ->
+      item ^Item,
+      end ^Exhausted,
+      cold err ^Failed
+^Item(%iv: O, %nc: O):
+  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
+      old pair.cursor] at py.ForIter.Stepped
+  cf.Exit next
+^Exhausted(%ev: O):
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  cf.Exit branch(%done)
+^Failed(%e: Err):
+  cf.Raise py.ForIter.Failed, %e
+}
+
+arm py.ForIter.Set split
+  effects(reads, writes(Frame.slots), allocates, runs_python, raises, releases on (item))
+  feedback()
+  exits(next, branch, miss, raise)
+{
+^entry:
+  %c = frame.Use pair.cursor : B
+  %is_idx = val.IsTaggedIndex %c : Bool
+  cf.Check %is_idx
+  %r = frame.Use pair.receiver : B
+  %exact_s = obj.ExactSet %r : Bool
+  cf.Check %exact_s
+  %s = obj.As %r, Set : Obj<Set>
+  %raw = val.UntagIndex %c : Size
+  %pos = arith.And %raw, 16777215 : Size
+  %raw_i = arith.Add %raw, 0 : I64
+  %exp_i = arith.Shr %raw_i, 24 : I64
+  %exp_used = arith.Add %exp_i, 0 : Size
+  %used = obj.LoadField %s, Set.used : Size
+  %same_size = arith.Eq %used, %exp_used : Bool
+  cf.Branch %same_size -> ^CheckMask, cold ^SizeChanged
+^CheckMask:
+  %mask = obj.LoadField %s, Set.mask : Size
+  %fits_m = arith.LtU %mask, 8388608 : Bool
+  cf.Branch %fits_m -> ^Scan, cold ^Materialize
+^Scan:
+  obj.SetScanStep %r, %pos, %exp_used -> item ^Item, end ^Exhausted, cold err ^Failed
+^SizeChanged:
+  obj.SetSizeChangedErr -> err ^Failed
+^Materialize:
+  obj.SetMaterializeIter %r, %pos, %exp_used ->
+      item ^Item,
+      end ^Exhausted,
+      cold err ^Failed
+^Item(%iv: O, %nc: O):
+  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
+      old pair.cursor] at py.ForIter.Stepped
+  cf.Exit next
+^Exhausted(%ev: O):
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  cf.Exit branch(%done)
+^Failed(%e: Err):
+  cf.Raise py.ForIter.Failed, %e
+}
+
+arm py.ForIter.FrozenSet split
+  effects(reads, writes(Frame.slots), allocates, runs_python, raises, releases on (item))
+  feedback()
+  exits(next, branch, miss, raise)
+{
+^entry:
+  %c = frame.Use pair.cursor : B
+  %is_idx = val.IsTaggedIndex %c : Bool
+  cf.Check %is_idx
+  %r = frame.Use pair.receiver : B
+  %exact_fs = obj.ExactFrozenSet %r : Bool
+  cf.Check %exact_fs
+  %s = obj.As %r, FrozenSet : Obj<FrozenSet>
+  %raw = val.UntagIndex %c : Size
+  %pos = arith.And %raw, 16777215 : Size
+  %raw_i = arith.Add %raw, 0 : I64
+  %exp_i = arith.Shr %raw_i, 24 : I64
+  %exp_used = arith.Add %exp_i, 0 : Size
+  %mask = obj.LoadField %s, FrozenSet.mask : Size
+  %fits_m = arith.LtU %mask, 8388608 : Bool
+  cf.Branch %fits_m -> ^Scan, cold ^Materialize
+^Scan:
+  obj.SetScanStep %r, %pos, %exp_used -> item ^Item, end ^Exhausted, cold err ^Failed
+^Materialize:
+  obj.SetMaterializeIter %r, %pos, %exp_used ->
+      item ^Item,
+      end ^Exhausted,
+      cold err ^Failed
+^Item(%iv: O, %nc: O):
+  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
+      old pair.cursor] at py.ForIter.Stepped
+  cf.Exit next
+^Exhausted(%ev: O):
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  cf.Exit branch(%done)
+^Failed(%e: Err):
+  cf.Raise py.ForIter.Failed, %e
+}
+
+// An exact dict item iterator (already allocated, e.g. iter(d.items())), and a vacant cursor
+arm py.ForIter.DictItemIter split
   effects(reads, writes, allocates, runs_python, raises, releases on (item))
   feedback()
   exits(next, branch, miss, raise)

@@ -9,10 +9,23 @@
  * _PyTraceEmitter coupling, shared by Method JIT and Trace JIT. */
 
 static inline int
+_pyjit_pat_has_const(const _PyJitIR *ir, _PyJitRef r)
+{
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const;
+}
+
+static inline int
 _pyjit_pat_is_const(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 {
     return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const &&
            _PyJitV_trace_Const_of(ir, r).value == v;
+}
+
+static inline int
+_pyjit_pat_is_const_other(const _PyJitIR *ir, _PyJitRef r, int64_t v)
+{
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const &&
+           _PyJitV_trace_Const_of(ir, r).value != v;
 }
 
 static inline _PyJitRewrite
@@ -30,6 +43,12 @@ _PyJitPattern_floor_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto,
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
     _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    if (v0.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
     return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
 }
 
@@ -48,6 +67,12 @@ _PyJitPattern_ceil_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto, 
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
     _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    if (v0.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
     return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
 }
 
@@ -63,6 +88,12 @@ _PyJitPattern_unscale_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
     _PyJitV_val_FromIntScaled v0 = _PyJitV_val_FromIntScaled_in(ir, p0);
+    if (v0.s >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.s].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
     return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.s};
 }
 
@@ -96,6 +127,12 @@ _PyJitPattern_double_of_float_word(const _PyJitIR *ir, const _PyJitIns *proto, c
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
     _PyJitV_val_FloatWord v0 = _PyJitV_val_FloatWord_in(ir, p0);
+    if (v0.z >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.z].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
     return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.z};
 }
 
@@ -111,6 +148,12 @@ _PyJitPattern_double_of_double_word(const _PyJitIR *ir, const _PyJitIns *proto, 
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
     _PyJitV_val_DoubleWord v0 = _PyJitV_val_DoubleWord_in(ir, p0);
+    if (v0.z >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.z].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
     return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.z};
 }
 
@@ -141,7 +184,55 @@ _PyJitPattern_untag_of_tag(const _PyJitIR *ir, const _PyJitIns *proto, const _Py
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
     _PyJitV_val_TagIndex v0 = _PyJitV_val_TagIndex_in(ir, p0);
+    if (v0.i >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.i].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
     return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.i};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_tag_of_untag(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_val_TagIndex v = _PyJitV_val_TagIndex_from(proto, args);
+    if (v.i >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.i];
+    if (p0->op != _PyJIT_OP_val_UntagIndex) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_val_UntagIndex v0 = _PyJitV_val_UntagIndex_in(ir, p0);
+    if (v0.c >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.c].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.c};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_index_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_val_IntIndex v = _PyJitV_val_IntIndex_from(proto, args);
+    if (v.k >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.k];
+    if (p0->op != _PyJIT_OP_val_FromInlineInt) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_in(ir, p0);
+    if (v0.v >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.v].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.v};
 }
 
 static inline _PyJitRewrite
@@ -157,6 +248,12 @@ _PyJitPattern_bool_of_truth_object(const _PyJitIR *ir, const _PyJitIns *proto, c
     }
     _PyJitV_val_TruthObject v0 = _PyJitV_val_TruthObject_in(ir, p0);
     if (!_pyjit_pat_is_const(ir, v0.invert, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.t >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.t].rep != proto->rep) {
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
     return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.t};
@@ -177,7 +274,759 @@ _PyJitPattern_trunc_of_int_to_double(const _PyJitIR *ir, const _PyJitIns *proto,
         return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
     }
     _PyJitV_arith_IntToDouble v0 = _PyJitV_arith_IntToDouble_in(ir, p0);
+    if (v0.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
     return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_is_object_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
+    if (v.v >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_FromInlineInt) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = _PyJIT_REP_BOOL, .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_is_object_of_int_scaled(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
+    if (v.v >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_FromIntScaled) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = _PyJIT_REP_BOOL, .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_is_object_of_double_word(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
+    if (v.v >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_DoubleWord) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = _PyJIT_REP_BOOL, .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_is_object_of_tag_index(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
+    if (v.v >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_TagIndex) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = _PyJIT_REP_BOOL, .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_is_object_of_truth_object(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
+    if (v.v >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_TruthObject) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = _PyJIT_REP_BOOL, .imm = 1};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_eq_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
+    if (v.b != v.a) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = _PyJIT_REP_BOOL, .imm = 1};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_ne_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
+    if (v.b != v.a) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = _PyJIT_REP_BOOL, .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_sub_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
+    if (v.b != v.a) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64)), .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_xor_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
+    if (v.b != v.a) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64)), .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_and_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
+    if (v.b != v.a) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_or_self(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
+    if (v.b != v.a) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_fold_from_end_nonneg(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_FoldFromEnd v = _PyJitV_arith_FoldFromEnd_from(proto, args);
+    if (!(_pyjit_pat_has_const(ir, v.i) && _PyJitV_trace_Const_of(ir, v.i).value >= 0LL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.i >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.i].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = proto->rep, .imm = _PyJitV_trace_Const_of(ir, v.i).value};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.i};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_same_bool_true(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
+    if (!_pyjit_pat_is_const_other(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_same_bool_true_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
+    if (!_pyjit_pat_is_const_other(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_same_bool_double_not(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.a];
+    if (p0->op != _PyJIT_OP_arith_Eq) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_same_bool_double_not_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.a];
+    if (p0->op != _PyJIT_OP_arith_Eq) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.b >= ir->nins || !(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_same_bool_double_not_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.b];
+    if (p0->op != _PyJIT_OP_arith_Eq) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_same_bool_double_not_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.b];
+    if (p0->op != _PyJIT_OP_arith_Eq) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.b >= ir->nins || !(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_eq_bool_true(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 1)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_eq_bool_true_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 1)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_eq_double_not(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.a];
+    if (p0->op != _PyJIT_OP_arith_Eq) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_eq_double_not_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.a];
+    if (p0->op != _PyJIT_OP_arith_Eq) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.b >= ir->nins || !(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_eq_double_not_2(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.b];
+    if (p0->op != _PyJIT_OP_arith_Eq) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.a >= ir->nins || !(ir->ins[v0.a].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_eq_double_not_3(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Eq v = _PyJitV_arith_Eq_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    const _PyJitIns *p0 = &ir->ins[v.b];
+    if (p0->op != _PyJIT_OP_arith_Eq) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    _PyJitV_arith_Eq v0 = _PyJitV_arith_Eq_in(ir, p0);
+    if (!_pyjit_pat_is_const(ir, v0.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.b >= ir->nins || !(ir->ins[v0.b].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v0.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v0.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v0.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_ne_bool_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins || !(ir->ins[v.a].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_ne_bool_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Ne v = _PyJitV_arith_Ne_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins || !(ir->ins[v.b].rep == _PyJIT_REP_BOOL)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_add_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_add_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Add v = _PyJitV_arith_Add_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_or_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_or_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Or v = _PyJitV_arith_Or_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_xor_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_xor_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Xor v = _PyJitV_arith_Xor_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_sub_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Sub v = _PyJitV_arith_Sub_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_shl_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Shl v = _PyJitV_arith_Shl_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_shr_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Shr v = _PyJitV_arith_Shr_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_mul_one(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 1)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.a};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_mul_one_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 1)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.b].rep != proto->rep) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = v.b};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_mul_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64)), .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_mul_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.b].rep))) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64)), .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_and_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.a >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.a].rep))) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64)), .imm = 0};
+}
+
+static inline _PyJitRewrite
+_PyJitPattern_and_zero_1(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    _PyJitV_arith_And v = _PyJitV_arith_And_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.a, 0)) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    if (v.b >= ir->nins || !(_PyJitRep_IsInt(ir->ins[v.b].rep))) {
+        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};
+    }
+    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_CONST, .rep = (proto->rep != _PyJIT_REP_NONE ? proto->rep : (proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64)), .imm = 0};
 }
 
 static inline _PyJitRewrite
@@ -211,6 +1060,10 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
             if (rw.kind != _PyJIT_REWRITE_NONE) {
                 return rw;
             }
+            rw = _PyJitPattern_index_of_inline_int(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
             break;
         }
         case _PyJIT_OP_val_AsDouble: {
@@ -235,6 +1088,13 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
             }
             break;
         }
+        case _PyJIT_OP_val_TagIndex: {
+            _PyJitRewrite rw = _PyJitPattern_tag_of_untag(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
         case _PyJIT_OP_val_BoolIsTrue: {
             _PyJitRewrite rw = _PyJitPattern_bool_of_truth_object(ir, proto, args);
             if (rw.kind != _PyJIT_REWRITE_NONE) {
@@ -244,6 +1104,209 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
         }
         case _PyJIT_OP_arith_TruncDoubleToInt51: {
             _PyJitRewrite rw = _PyJitPattern_trunc_of_int_to_double(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_val_IsObject: {
+            _PyJitRewrite rw = _PyJitPattern_is_object_of_inline_int(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_is_object_of_int_scaled(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_is_object_of_double_word(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_is_object_of_tag_index(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_is_object_of_truth_object(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Eq: {
+            _PyJitRewrite rw = _PyJitPattern_eq_self(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_eq_bool_true(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_eq_bool_true_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_eq_double_not(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_eq_double_not_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_eq_double_not_2(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_eq_double_not_3(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Ne: {
+            _PyJitRewrite rw = _PyJitPattern_ne_self(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_ne_bool_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_ne_bool_zero_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Sub: {
+            _PyJitRewrite rw = _PyJitPattern_sub_self(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_sub_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Xor: {
+            _PyJitRewrite rw = _PyJitPattern_xor_self(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_xor_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_xor_zero_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_And: {
+            _PyJitRewrite rw = _PyJitPattern_and_self(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_and_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_and_zero_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Or: {
+            _PyJitRewrite rw = _PyJitPattern_or_self(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_or_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_or_zero_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_FoldFromEnd: {
+            _PyJitRewrite rw = _PyJitPattern_fold_from_end_nonneg(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_SameBool: {
+            _PyJitRewrite rw = _PyJitPattern_same_bool_true(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_same_bool_true_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_same_bool_double_not(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_same_bool_double_not_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_same_bool_double_not_2(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_same_bool_double_not_3(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Add: {
+            _PyJitRewrite rw = _PyJitPattern_add_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_add_zero_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Shl: {
+            _PyJitRewrite rw = _PyJitPattern_shl_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Shr: {
+            _PyJitRewrite rw = _PyJitPattern_shr_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_Mul: {
+            _PyJitRewrite rw = _PyJitPattern_mul_one(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_mul_one_1(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_mul_zero(ir, proto, args);
+            if (rw.kind != _PyJIT_REWRITE_NONE) {
+                return rw;
+            }
+            rw = _PyJitPattern_mul_zero_1(ir, proto, args);
             if (rw.kind != _PyJIT_REWRITE_NONE) {
                 return rw;
             }

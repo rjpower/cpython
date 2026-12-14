@@ -3492,6 +3492,12 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int
         expect(c, scope, e.args[0], LayoutType("DictKeys"), block, i)
         expect(c, scope, e.args[1], ScalarType(Scalar.U32), block, i)
         return LayoutType("UnicodeEntry")
+    if e.callee == rop_layouts.GENERAL_ENTRY:
+        if not arity(2):
+            return None
+        expect(c, scope, e.args[0], LayoutType("DictKeys"), block, i)
+        expect(c, scope, e.args[1], ScalarType(Scalar.U32), block, i)
+        return LayoutType("DictKeyEntry")
     if e.callee == FB_LOAD:
         if not arity(2):
             return None

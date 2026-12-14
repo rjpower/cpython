@@ -304,11 +304,246 @@ _PyRop_OpenIter(_PyInterpreterFrame *frame, PyValueBorrow source, uint32_t mode)
     return (_PyStatusValue){indexed ? 1 : 0, got.first};
 }
 
+/* Packed-cursor helpers for zero-alloc dict / dict_items / dict_values / set
+ * iteration (iteration.rop).  Cursor encodes (exp_used << 24) | pos inside a
+ * 47-bit PyValue_TagIndex. */
+
+static inline _PyStatusValue
+rop_dict_packed_step_generic(PyDictObject *d, Py_ssize_t pos,
+                             Py_ssize_t exp_used, uint32_t kind, PyValue *next)
+{
+    if (d->ma_used != exp_used) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "dictionary changed size during iteration");
+        return (_PyStatusValue){-1, PyValue_NULL};
+    }
+    if (_PyDict_HasSplitTable(d) || d->ma_keys->dk_nentries != exp_used) {
+        return _PyRop_DictMaterializeIter(d, pos, exp_used, kind, next);
+    }
+    if (pos >= exp_used) {
+        return (_PyStatusValue){0, PyValue_None};
+    }
+    PyDictKeysObject *dk = d->ma_keys;
+    PyValue key = PyValue_NULL, val = PyValue_NULL;
+    if (dk->dk_kind == DICT_KEYS_UNICODE) {
+        PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(dk)[pos];
+        if (PyValue_IsNull(ep->me_value)) {
+            return _PyRop_DictMaterializeIter(d, pos, exp_used, kind, next);
+        }
+        if (kind != ROP_DICTITERKIND_VALUE) {
+            key = PyValue_DUP(_PyValue_PointerBorrow(ep->me_key));
+        }
+        if (kind != ROP_DICTITERKIND_KEY) {
+            val = PyValue_DUP(ep->me_value);
+        }
+    }
+    else {
+        PyDictKeyEntry *ep = &DK_ENTRIES(dk)[pos];
+        if (PyValue_IsNull(ep->me_value) || PyValue_IsNull(ep->me_key)) {
+            return _PyRop_DictMaterializeIter(d, pos, exp_used, kind, next);
+        }
+        if (kind != ROP_DICTITERKIND_VALUE) {
+            key = PyValue_DUP(ep->me_key);
+        }
+        if (kind != ROP_DICTITERKIND_KEY) {
+            val = PyValue_DUP(ep->me_value);
+        }
+    }
+    PyValue out;
+    if (kind == ROP_DICTITERKIND_KEY) {
+        out = key;
+    }
+    else if (kind == ROP_DICTITERKIND_VALUE) {
+        out = val;
+    }
+    else {
+        PyObject *tup = _PyTuple_FromPairTakeValue(key, val);
+        if (tup == NULL) {
+            return (_PyStatusValue){-1, PyValue_NULL};
+        }
+        out = PyValue_FromNonNumberSteal(tup);
+    }
+    *next = PyValue_TagIndex((exp_used << 24) | (pos + 1));
+    return (_PyStatusValue){1, out};
+}
+
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyRop_DictSizeChangedErr(void)
+{
+    PyErr_SetString(PyExc_RuntimeError,
+                    "dictionary changed size during iteration");
+}
+
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyRop_SetSizeChangedErr(void)
+{
+    PyErr_SetString(PyExc_RuntimeError,
+                    "Set changed size during iteration");
+}
+
+/* Cold path for ForIter.Dict / DictItems / DictValues when a dense combined
+ * dict acquires tombstones or converts mid-iteration while keeping ma_used ==
+ * exp_used.  Allocates a real _PyDictIterObject positioned at (pos, exp_used,
+ * len = exp_used - pos) and steps it once so exact CPython semantics (including
+ * "dictionary keys changed during iteration") are preserved. */
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
+_PyRop_DictMaterializeIter(PyDictObject *d, Py_ssize_t pos, Py_ssize_t exp_used,
+                           uint32_t kind, PyValue *out_iter)
+{
+    PyTypeObject *itertype;
+    switch (kind) {
+        case ROP_DICTITERKIND_KEY:
+            itertype = &PyDictIterKey_Type;
+            break;
+        case ROP_DICTITERKIND_ITEM:
+            itertype = &PyDictIterItem_Type;
+            break;
+        default:
+            itertype = &PyDictIterValue_Type;
+            break;
+    }
+    _PyDictIterObject *di = PyObject_GC_New(_PyDictIterObject, itertype);
+    if (di == NULL) {
+        return (_PyStatusValue){-1, PyValue_NULL};
+    }
+    di->di_dict = (PyDictObject *)Py_NewRef((PyObject *)d);
+    di->di_used = exp_used;
+    di->di_pos = pos;
+    di->len = (exp_used >= pos) ? (exp_used - pos) : 0;
+    di->di_result = NULL;
+    _PyObject_GC_TRACK(di);
+
+    _PyStatusValue step = _PyValue_IterStep((PyObject *)di);
+    if (step.status == PYGEN_NEXT) {
+        *out_iter = PyValue_FromNonNumberSteal((PyObject *)di);
+        return (_PyStatusValue){1, step.value};
+    }
+    Py_DECREF(di);
+    if (step.status == PYGEN_RETURN) {
+        return (_PyStatusValue){0, PyValue_None};
+    }
+    return (_PyStatusValue){-1, PyValue_NULL};
+}
+
+/* Scan a set or frozenset table starting at `pos` for the next active entry
+ * (skipping unused NULL slots and dummy hash == -1 tombstones).  Caller has
+ * already checked so->used == exp_used and so->mask < (1 << 23). */
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
+_PyRop_SetScanStep(PyValueBorrow set_val, Py_ssize_t pos, Py_ssize_t exp_used,
+                   PyValue *next)
+{
+    PySetObject *so = (PySetObject *)PyValue_AsKnownObjectBorrow(set_val);
+    setentry *table = so->table;
+    Py_ssize_t mask = so->mask;
+    Py_ssize_t i = pos;
+    while (i <= mask) {
+        PyValue k = table[i].key;
+        if (!PyValue_IsNull(k) && table[i].hash != -1) {
+            *next = PyValue_TagIndex((exp_used << 24) | (i + 1));
+            return (_PyStatusValue){1, PyValue_DUP(k)};
+        }
+        i++;
+    }
+    return (_PyStatusValue){0, PyValue_None};
+}
+
+/* Cold path for ForIter.Set when mask grows past 2^23 mid-iteration with
+ * unchanged used count: allocates a real set_iterator and steps it. */
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
+_PyRop_SetMaterializeIter(PyValueBorrow set_val, Py_ssize_t pos,
+                          Py_ssize_t exp_used, PyValue *out_iter)
+{
+    PyObject *so = PyValue_AsKnownObjectBorrow(set_val);
+    PySetObject *s = (PySetObject *)so;
+    if (s->used != exp_used) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "Set changed size during iteration");
+        return (_PyStatusValue){-1, PyValue_NULL};
+    }
+    PyObject *it = PySet_Type.tp_iter(so);
+    if (it == NULL) {
+        return (_PyStatusValue){-1, PyValue_NULL};
+    }
+    /* Match _PySetIterObject layout (Objects/setobject.c:setiterobject) by
+     * stepping through _PySet_NextValue if pos > 0, or simply scanning via
+     * _PySet_NextValue when mask >= 2^23. */
+    Py_ssize_t i = pos;
+    PyValue key = PyValue_NULL;
+    Py_hash_t hash = 0;
+    if (!_PySet_NextValue(s, &i, &key, &hash)) {
+        Py_DECREF(it);
+        return (_PyStatusValue){0, PyValue_None};
+    }
+    /* Advance the newly created iterator's si_pos to i via the matching
+     * PyObject_HEAD + {si_set, si_used, si_pos, len} layout. */
+    struct {
+        PyObject_HEAD
+        PySetObject *si_set;
+        Py_ssize_t si_used;
+        Py_ssize_t si_pos;
+        Py_ssize_t len;
+    } *si = (void *)it;
+    si->si_used = exp_used;
+    si->si_pos = i;
+    *out_iter = PyValue_FromNonNumberSteal(it);
+    return (_PyStatusValue){1, key};
+}
+
 /* One step: 1 an item (its cursor in *next), 0 the end, -1 raised */
 Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_ForIterStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    PyValueBorrow iter, PyValueBorrow cursor, PyValue *next)
 {
+    if (!PyValue_IsNull(cursor) && !PyValue_IsTaggedIndex(cursor) &&
+        PyValue_IsObject(cursor))
+    {
+        /* Materialized dict/set iterator held in pair.cursor after mid-loop
+         * mutation during Generic/Observed stepping. */
+        PyObject *mat = PyValue_AsKnownObjectBorrow(cursor);
+        _PyStatusValue step = _PyValue_IterStep(mat);
+        if (step.status == PYGEN_NEXT) {
+            *next = PyValue_DUP(cursor);
+            return (_PyStatusValue){1, step.value};
+        }
+        if (step.status == PYGEN_RETURN) {
+            return (_PyStatusValue){0, PyValue_IsNull(step.value) ? PyValue_None
+                                                                  : step.value};
+        }
+        return (_PyStatusValue){-1, PyValue_NULL};
+    }
+    if (PyValue_IsTaggedIndex(cursor) && PyValue_IsObject(iter)) {
+        PyObject *it_o = PyValue_AsKnownObjectBorrow(iter);
+        PyTypeObject *tp = Py_TYPE(it_o);
+        if (tp == &PyDict_Type || tp == &PyDictItems_Type ||
+            tp == &PyDictValues_Type)
+        {
+            Py_ssize_t raw = PyValue_UntagIndex(cursor);
+            Py_ssize_t pos = raw & 0xFFFFFF;
+            Py_ssize_t exp_used = raw >> 24;
+            PyDictObject *d = (tp == &PyDict_Type)
+                ? (PyDictObject *)it_o
+                : ((_PyDictViewObject *)it_o)->dv_dict;
+            uint32_t kind = (tp == &PyDict_Type) ? ROP_DICTITERKIND_KEY
+                : (tp == &PyDictItems_Type) ? ROP_DICTITERKIND_ITEM
+                                            : ROP_DICTITERKIND_VALUE;
+            return rop_dict_packed_step_generic(d, pos, exp_used, kind, next);
+        }
+        if (tp == &PySet_Type || tp == &PyFrozenSet_Type) {
+            Py_ssize_t raw = PyValue_UntagIndex(cursor);
+            Py_ssize_t pos = raw & 0xFFFFFF;
+            Py_ssize_t exp_used = raw >> 24;
+            PySetObject *so = (PySetObject *)it_o;
+            if (so->used != exp_used) {
+                PyErr_SetString(PyExc_RuntimeError,
+                                "Set changed size during iteration");
+                return (_PyStatusValue){-1, PyValue_NULL};
+            }
+            if (so->mask >= ((Py_ssize_t)1 << 23)) {
+                return _PyRop_SetMaterializeIter(iter, pos, exp_used, next);
+            }
+            return _PyRop_SetScanStep(iter, pos, exp_used, next);
+        }
+    }
     // The cursor is a tagged index or nothing: it owns no memory
     PyValue position = PyValue_IsNull(cursor)
         ? PyValue_NULL : PyValue_TagIndex(PyValue_UntagIndex(cursor));

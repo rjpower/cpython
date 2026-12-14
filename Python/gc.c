@@ -429,7 +429,7 @@ _PyGC_Init(PyInterpreterState *interp)
 #define GC_PREFETCH_RING_MASK (GC_PREFETCH_RING_SIZE - 1u)
 
 typedef struct {
-    PyObject *parent;
+    uintptr_t parent_tagged;  /* (uintptr_t)parent | (is_untrackable ? 1u : 0u) */
     PyObject *child;
 } gc_edge_slot;
 
@@ -437,37 +437,64 @@ typedef struct {
     gc_edge_slot slots[GC_PREFETCH_RING_SIZE];
     unsigned idx;
     gc_refs_table *rt;
+    Py_ssize_t has_edge_count;
 } gc_decref_ring;
 
 static inline void
-gc_decref_ring_push(gc_decref_ring *ring, PyObject *parent, PyObject *child)
+gc_decref_ring_process(gc_decref_ring *ring, gc_edge_slot prev)
+{
+    PyObject *child = prev.child;
+    PyObject *parent = (PyObject *)(prev.parent_tagged & ~(uintptr_t)1);
+    _PyObject_ASSERT(parent, !_PyObject_IsFreed(child));
+    if (child->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+        _PyObject_ASSERT(child, _PyObject_IS_GC(child));
+        gc_decref(ring->rt, child);
+        uint8_t pbits = parent->ob_gc_bits;
+        if (!(pbits & _PyGC_BITS_HAS_EDGE)) {
+            parent->ob_gc_bits = (uint8_t)(pbits | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
+            ring->has_edge_count++;
+        }
+    }
+    else if ((prev.parent_tagged & 1u) && (child->ob_flags & _Py_OBJ_HAVE_GC)) {
+        if (!(parent->ob_gc_bits & _PyGC_BITS_HAS_GC_REF)) {
+            if (!PyTuple_CheckExact(child) ||
+                _PyObject_GC_IS_TRACKED(child))
+            {
+                parent->ob_gc_bits |= _PyGC_BITS_HAS_GC_REF;
+            }
+        }
+    }
+}
+
+static inline void
+gc_decref_ring_push_tagged(gc_decref_ring *ring, uintptr_t parent_tagged, PyObject *child)
 {
     OBJECT_STAT_INC(object_visits);
     __builtin_prefetch(child, 0, 3);
     unsigned idx = ring->idx;
     gc_edge_slot prev = ring->slots[idx];
-    ring->slots[idx].parent = parent;
+    ring->slots[idx].parent_tagged = parent_tagged;
     ring->slots[idx].child = child;
     ring->idx = (idx + 1u) & GC_PREFETCH_RING_MASK;
     if (prev.child != NULL) {
-        _PyObject_ASSERT(prev.parent, !_PyObject_IsFreed(prev.child));
-        if (prev.child->ob_gc_bits & _PyGC_BITS_COLLECTING) {
-            _PyObject_ASSERT(prev.child, _PyObject_IS_GC(prev.child));
-            gc_decref(ring->rt, prev.child);
-            if ((prev.parent->ob_gc_bits & (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF)) !=
-                (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF))
-            {
-                prev.parent->ob_gc_bits |= (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
-            }
-        }
-        else if (prev.child->ob_flags & _Py_OBJ_HAVE_GC) {
-            if (!(prev.parent->ob_gc_bits & _PyGC_BITS_HAS_GC_REF)) {
-                if (!PyTuple_CheckExact(prev.child) ||
-                    _PyObject_GC_IS_TRACKED(prev.child))
-                {
-                    prev.parent->ob_gc_bits |= _PyGC_BITS_HAS_GC_REF;
-                }
-            }
+        gc_decref_ring_process(ring, prev);
+    }
+}
+
+/* Direct check for L1-hot non-untrackable children (e.g. heap type `tp` of
+ * an instance) without consuming a prefetch-ring slot. */
+static inline void
+gc_decref_direct_nountrack(gc_decref_ring *ring, PyObject *parent, PyObject *child)
+{
+    OBJECT_STAT_INC(object_visits);
+    _PyObject_ASSERT(parent, !_PyObject_IsFreed(child));
+    if (Py_UNLIKELY(child->ob_gc_bits & _PyGC_BITS_COLLECTING)) {
+        _PyObject_ASSERT(child, _PyObject_IS_GC(child));
+        gc_decref(ring->rt, child);
+        uint8_t pbits = parent->ob_gc_bits;
+        if (!(pbits & _PyGC_BITS_HAS_EDGE)) {
+            parent->ob_gc_bits = (uint8_t)(pbits | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
+            ring->has_edge_count++;
         }
     }
 }
@@ -479,34 +506,93 @@ gc_decref_ring_drain(gc_decref_ring *ring)
         gc_edge_slot prev = ring->slots[i];
         if (prev.child != NULL) {
             ring->slots[i].child = NULL;
-            _PyObject_ASSERT(prev.parent, !_PyObject_IsFreed(prev.child));
-            if (prev.child->ob_gc_bits & _PyGC_BITS_COLLECTING) {
-                _PyObject_ASSERT(prev.child, _PyObject_IS_GC(prev.child));
-                gc_decref(ring->rt, prev.child);
-                if ((prev.parent->ob_gc_bits & (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF)) !=
-                    (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF))
-                {
-                    prev.parent->ob_gc_bits |= (_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
-                }
-            }
-            else if (prev.child->ob_flags & _Py_OBJ_HAVE_GC) {
-                if (!(prev.parent->ob_gc_bits & _PyGC_BITS_HAS_GC_REF)) {
-                    if (!PyTuple_CheckExact(prev.child) ||
-                        _PyObject_GC_IS_TRACKED(prev.child))
-                    {
-                        prev.parent->ob_gc_bits |= _PyGC_BITS_HAS_GC_REF;
-                    }
-                }
-            }
+            gc_decref_ring_process(ring, prev);
         }
+    }
+}
+
+typedef struct {
+    Py_ssize_t surviving;
+    Py_ssize_t reached;
+    uint8_t next_gen_bits;
+    bool promote;
+    gc_objvec *resurrected;
+} gc_reach_state;
+
+/* Finalize a newly-confirmed reachable object: clear HAS_EDGE/HAS_GC_REF,
+ * untrack eligible primitive-only dicts/lists/tuples, promote surviving
+ * tracked objects directly to next_gen_bits, and optionally record in
+ * resurrected (for post-finalizer resurrection checks). */
+static inline void
+gc_finalize_reachable(gc_reach_state *st, PyObject *op)
+{
+    uint8_t bits = op->ob_gc_bits;
+    if (bits & _PyGC_BITS_HAS_GC_REF) {
+        bits &= (uint8_t)~(_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
+        if (st->promote && (bits & _PyGC_BITS_TRACKED)) {
+            bits = (uint8_t)((bits & ~_PyGC_BITS_GEN_MASK) | st->next_gen_bits);
+        }
+        op->ob_gc_bits = bits;
+        if (Py_TYPE(op) == &PyTuple_Type) {
+            _PyTuple_MaybeUntrack(op);
+        }
+        if (op->ob_gc_bits & _PyGC_BITS_TRACKED) {
+            assert(!st->promote || st->next_gen_bits != _PyGC_GEN_1 ||
+                   _mi_ptr_page(op)->py_has_gen1 == 1);
+            st->surviving++;
+        }
+    }
+    else {
+        PyTypeObject *tp = Py_TYPE(op);
+        if ((tp == &PyDict_Type || tp == &PyList_Type || tp == &PyTuple_Type) &&
+            (bits & _PyGC_BITS_TRACKED))
+        {
+            _PyObject_GC_UNTRACK(op);
+        }
+        else if (bits & _PyGC_BITS_TRACKED) {
+            bits &= (uint8_t)~_PyGC_BITS_HAS_EDGE;
+            if (st->promote) {
+                bits = (uint8_t)((bits & ~_PyGC_BITS_GEN_MASK) | st->next_gen_bits);
+                assert(st->next_gen_bits != _PyGC_GEN_1 ||
+                       _mi_ptr_page(op)->py_has_gen1 == 1);
+            }
+            op->ob_gc_bits = bits;
+            st->surviving++;
+        }
+        else {
+            op->ob_gc_bits = (uint8_t)(bits & ~_PyGC_BITS_HAS_EDGE);
+        }
+    }
+    if (Py_UNLIKELY(st->resurrected != NULL)) {
+        assert(st->resurrected->count < st->resurrected->capacity);
+        st->resurrected->items[st->resurrected->count++] = op;
     }
 }
 
 typedef struct {
     PyObject *slots[GC_PREFETCH_RING_SIZE];
     unsigned idx;
-    gc_objvec *reachable;
+    gc_objvec *bfs_queue;
+    gc_reach_state *state;
 } gc_reach_ring;
+
+static inline void
+gc_reach_mark(gc_reach_ring *ring, PyObject *prev)
+{
+    if (prev->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+        _PyObject_ASSERT(prev, _PyObject_IS_GC(prev));
+        _PyObject_ASSERT(prev, _PyObject_GC_IS_TRACKED(prev));
+        prev->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+        ring->state->reached++;
+        if (prev->ob_gc_bits & _PyGC_BITS_HAS_EDGE) {
+            assert(ring->bfs_queue->count < ring->bfs_queue->capacity);
+            ring->bfs_queue->items[ring->bfs_queue->count++] = prev;
+        }
+        else {
+            gc_finalize_reachable(ring->state, prev);
+        }
+    }
+}
 
 static inline void
 gc_reach_ring_push(gc_reach_ring *ring, PyObject *child)
@@ -517,12 +603,17 @@ gc_reach_ring_push(gc_reach_ring *ring, PyObject *child)
     PyObject *prev = ring->slots[idx];
     ring->slots[idx] = child;
     ring->idx = (idx + 1u) & GC_PREFETCH_RING_MASK;
-    if (prev != NULL && (prev->ob_gc_bits & _PyGC_BITS_COLLECTING)) {
-        _PyObject_ASSERT(prev, _PyObject_IS_GC(prev));
-        _PyObject_ASSERT(prev, _PyObject_GC_IS_TRACKED(prev));
-        assert(ring->reachable->count < ring->reachable->capacity);
-        prev->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
-        ring->reachable->items[ring->reachable->count++] = prev;
+    if (prev != NULL) {
+        gc_reach_mark(ring, prev);
+    }
+}
+
+static inline void
+gc_reach_direct(gc_reach_ring *ring, PyObject *child)
+{
+    OBJECT_STAT_INC(object_visits);
+    if (Py_UNLIKELY(child->ob_gc_bits & _PyGC_BITS_COLLECTING)) {
+        gc_reach_mark(ring, child);
     }
 }
 
@@ -533,19 +624,13 @@ gc_reach_ring_drain(gc_reach_ring *ring)
         PyObject *prev = ring->slots[i];
         if (prev != NULL) {
             ring->slots[i] = NULL;
-            if (prev->ob_gc_bits & _PyGC_BITS_COLLECTING) {
-                _PyObject_ASSERT(prev, _PyObject_IS_GC(prev));
-                _PyObject_ASSERT(prev, _PyObject_GC_IS_TRACKED(prev));
-                assert(ring->reachable->count < ring->reachable->capacity);
-                prev->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
-                ring->reachable->items[ring->reachable->count++] = prev;
-            }
+            gc_reach_mark(ring, prev);
         }
     }
 }
 
 struct gc_subtract_ctx {
-    PyObject *parent;
+    uintptr_t parent_tagged;
     gc_decref_ring *ring;
 };
 
@@ -553,7 +638,7 @@ int
 _PyGC_VisitDecref(PyObject *op, void *arg)
 {
     struct gc_subtract_ctx *ctx = (struct gc_subtract_ctx *)arg;
-    gc_decref_ring_push(ctx->ring, ctx->parent, op);
+    gc_decref_ring_push_tagged(ctx->ring, ctx->parent_tagged, op);
     return 0;
 }
 
@@ -586,10 +671,10 @@ visit_move_vec(PyObject *op, void *arg)
 }
 
 static inline void
-gc_visit_decref_val(PyObject *parent, gc_decref_ring *ring, PyValue v)
+gc_visit_decref_val_tagged(uintptr_t parent_tagged, gc_decref_ring *ring, PyValue v)
 {
     if (PyValue_RefcountOnObject(v)) {
-        gc_decref_ring_push(ring, parent, PyValue_AsKnownObjectBorrow(v));
+        gc_decref_ring_push_tagged(ring, parent_tagged, PyValue_AsKnownObjectBorrow(v));
     }
 }
 
@@ -602,10 +687,10 @@ gc_visit_reachable_val_fast(gc_reach_ring *ring, PyValue v)
 }
 
 static inline void
-gc_visit_decref_opt(PyObject *parent, gc_decref_ring *ring, PyObject *child)
+gc_visit_decref_opt_nountrack(PyObject *parent, gc_decref_ring *ring, PyObject *child)
 {
     if (child != NULL) {
-        gc_decref_ring_push(ring, parent, child);
+        gc_decref_ring_push_tagged(ring, (uintptr_t)parent, child);
     }
 }
 
@@ -621,7 +706,7 @@ static inline void
 gc_prefetch_container_backing(PyObject *op)
 {
     PyTypeObject *tp = Py_TYPE(op);
-    if (tp == &PyDict_Type || tp == &PyFrozenDict_Type) {
+    if (tp == &PyDict_Type) {
         PyDictObject *mp = (PyDictObject *)op;
         if (mp->ma_used != 0) {
             __builtin_prefetch(mp->ma_keys, 0, 3);
@@ -636,6 +721,15 @@ gc_prefetch_container_backing(PyObject *op)
             __builtin_prefetch(lst->ob_item, 0, 3);
         }
     }
+    else if (tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
+        return;
+    }
+    else if (tp == &PyFrozenDict_Type) {
+        PyDictObject *mp = (PyDictObject *)op;
+        if (mp->ma_used != 0) {
+            __builtin_prefetch(mp->ma_keys, 0, 3);
+        }
+    }
     else if (tp == &PySet_Type || tp == &PyFrozenSet_Type) {
         PySetObject *so = (PySetObject *)op;
         if (so->used != 0) {
@@ -648,10 +742,11 @@ gc_prefetch_container_backing(PyObject *op)
     }
 }
 
-static inline void
-gc_visit_subtype_decref(PyObject *op, PyTypeObject *tp, traverseproc subtype_trav,
-                        gc_decref_ring *ring, struct gc_subtract_ctx *sctx)
+static Py_NO_INLINE void
+gc_visit_subtype_decref_slow(PyObject *op, PyTypeObject *tp, traverseproc subtype_trav,
+                             gc_decref_ring *ring, struct gc_subtract_ctx *sctx)
 {
+    uintptr_t ptag = (uintptr_t)op;
     PyTypeObject *base = tp;
     traverseproc basetraverse;
     while ((basetraverse = base->tp_traverse) == subtype_trav) {
@@ -664,12 +759,12 @@ gc_visit_subtype_decref(PyObject *op, PyTypeObject *tp, traverseproc subtype_tra
                     if (mp->type == _Py_T_VALUE_EX || mp->type == _Py_T_VALUE) {
                         PyValue slot = *(PyValue *)((unsigned char *)op + mp->offset);
                         _PyValue_RecheckHome(slot);
-                        gc_visit_decref_val(op, ring, slot);
+                        gc_visit_decref_val_tagged(ptag, ring, slot);
                     }
                     else if (mp->type == Py_T_OBJECT_EX) {
                         PyObject *obj = *(PyObject **)((unsigned char *)op + mp->offset);
                         if (obj != NULL) {
-                            gc_decref_ring_push(ring, op, obj);
+                            gc_decref_ring_push_tagged(ring, ptag, obj);
                         }
                     }
                 }
@@ -685,12 +780,12 @@ gc_visit_subtype_decref(PyObject *op, PyTypeObject *tp, traverseproc subtype_tra
                     if (mp->type == _Py_T_VALUE_EX || mp->type == _Py_T_VALUE) {
                         PyValue slot = *(PyValue *)addr;
                         _PyValue_RecheckHome(slot);
-                        gc_visit_decref_val(op, ring, slot);
+                        gc_visit_decref_val_tagged(ptag, ring, slot);
                     }
                     else if (mp->type == Py_T_OBJECT_EX) {
                         PyObject *obj = *(PyObject **)addr;
                         if (obj != NULL) {
-                            gc_decref_ring_push(ring, op, obj);
+                            gc_decref_ring_push_tagged(ring, ptag, obj);
                         }
                     }
                 }
@@ -706,7 +801,7 @@ gc_visit_subtype_decref(PyObject *op, PyTypeObject *tp, traverseproc subtype_tra
             assert(tp->tp_dictoffset == -1);
             PyDictObject *dict = _PyObject_ManagedDictPointer(op)->dict;
             if (dict != NULL) {
-                gc_decref_ring_push(ring, op, (PyObject *)dict);
+                gc_decref_ring_push_tagged(ring, ptag, (PyObject *)dict);
             }
             else if (tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
                 PyDictValues *values = _PyObject_InlineValues(op);
@@ -714,7 +809,7 @@ gc_visit_subtype_decref(PyObject *op, PyTypeObject *tp, traverseproc subtype_tra
                     Py_ssize_t cap = values->capacity;
                     PyValue *vals = values->values;
                     for (Py_ssize_t j = 0; j < cap; j++) {
-                        gc_visit_decref_val(op, ring, vals[j]);
+                        gc_visit_decref_val_tagged(ptag, ring, vals[j]);
                     }
                 }
             }
@@ -722,7 +817,7 @@ gc_visit_subtype_decref(PyObject *op, PyTypeObject *tp, traverseproc subtype_tra
         else {
             PyObject **dictptr = _PyObject_ComputedDictPointer(op);
             if (dictptr != NULL && *dictptr != NULL) {
-                gc_decref_ring_push(ring, op, *dictptr);
+                gc_decref_ring_push_tagged(ring, ptag, *dictptr);
             }
         }
     }
@@ -730,18 +825,49 @@ gc_visit_subtype_decref(PyObject *op, PyTypeObject *tp, traverseproc subtype_tra
     if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) &&
         (!basetraverse || !(base->tp_flags & Py_TPFLAGS_HEAPTYPE)))
     {
-        gc_decref_ring_push(ring, op, (PyObject *)tp);
+        gc_decref_direct_nountrack(ring, op, (PyObject *)tp);
     }
 
     if (basetraverse != NULL) {
-        sctx->parent = op;
+        sctx->parent_tagged = ptag;
         (void)basetraverse(op, _PyGC_VisitDecref, sctx);
     }
 }
 
 static inline void
-gc_visit_subtype_reachable(PyObject *op, PyTypeObject *tp, traverseproc subtype_trav,
-                           gc_reach_ring *ring)
+gc_visit_subtype_decref(PyObject *op, PyTypeObject *tp, traverseproc subtype_trav,
+                        gc_decref_ring *ring, struct gc_subtract_ctx *sctx)
+{
+    if (Py_SIZE(tp) == 0 && tp->tp_base == &PyBaseObject_Type &&
+        (tp->tp_flags & (Py_TPFLAGS_MANAGED_DICT | Py_TPFLAGS_INLINE_VALUES)) ==
+        (Py_TPFLAGS_MANAGED_DICT | Py_TPFLAGS_INLINE_VALUES))
+    {
+        uintptr_t ptag = (uintptr_t)op;
+        PyDictObject *dict = _PyObject_ManagedDictPointer(op)->dict;
+        if (dict == NULL) {
+            PyDictValues *values = _PyObject_InlineValues(op);
+            if (values->valid) {
+                Py_ssize_t cap = values->capacity;
+                PyValue *vals = values->values;
+                for (Py_ssize_t j = 0; j < cap; j++) {
+                    gc_visit_decref_val_tagged(ptag, ring, vals[j]);
+                }
+            }
+        }
+        else {
+            gc_decref_ring_push_tagged(ring, ptag, (PyObject *)dict);
+        }
+        if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+            gc_decref_direct_nountrack(ring, op, (PyObject *)tp);
+        }
+        return;
+    }
+    gc_visit_subtype_decref_slow(op, tp, subtype_trav, ring, sctx);
+}
+
+static Py_NO_INLINE void
+gc_visit_subtype_reachable_slow(PyObject *op, PyTypeObject *tp, traverseproc subtype_trav,
+                                gc_reach_ring *ring)
 {
     PyTypeObject *base = tp;
     traverseproc basetraverse;
@@ -821,7 +947,7 @@ gc_visit_subtype_reachable(PyObject *op, PyTypeObject *tp, traverseproc subtype_
     if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) &&
         (!basetraverse || !(base->tp_flags & Py_TPFLAGS_HEAPTYPE)))
     {
-        gc_reach_ring_push(ring, (PyObject *)tp);
+        gc_reach_direct(ring, (PyObject *)tp);
     }
 
     if (basetraverse != NULL) {
@@ -829,47 +955,93 @@ gc_visit_subtype_reachable(PyObject *op, PyTypeObject *tp, traverseproc subtype_
     }
 }
 
-/* Partition `candidates` into `reachable_out` (with _PyGC_BITS_COLLECTING
- * cleared) and `unreachable_out` (with _PyGC_BITS_COLLECTING set).
+static inline void
+gc_visit_subtype_reachable(PyObject *op, PyTypeObject *tp, traverseproc subtype_trav,
+                           gc_reach_ring *ring)
+{
+    if (Py_SIZE(tp) == 0 && tp->tp_base == &PyBaseObject_Type &&
+        (tp->tp_flags & (Py_TPFLAGS_MANAGED_DICT | Py_TPFLAGS_INLINE_VALUES)) ==
+        (Py_TPFLAGS_MANAGED_DICT | Py_TPFLAGS_INLINE_VALUES))
+    {
+        PyDictObject *dict = _PyObject_ManagedDictPointer(op)->dict;
+        if (dict == NULL) {
+            PyDictValues *values = _PyObject_InlineValues(op);
+            if (values->valid) {
+                Py_ssize_t cap = values->capacity;
+                PyValue *vals = values->values;
+                for (Py_ssize_t j = 0; j < cap; j++) {
+                    gc_visit_reachable_val_fast(ring, vals[j]);
+                }
+            }
+        }
+        else {
+            gc_reach_ring_push(ring, (PyObject *)dict);
+        }
+        if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+            gc_reach_direct(ring, (PyObject *)tp);
+        }
+        return;
+    }
+    gc_visit_subtype_reachable_slow(op, tp, subtype_trav, ring);
+}
+
+/* Partition `candidates` into reachable (finalized/untracked/promoted in-place
+ * with _PyGC_BITS_COLLECTING cleared, and appended to `resurrected_out` when
+ * non-NULL) and `unreachable_out` (with _PyGC_BITS_COLLECTING set).
  * Always resets ob_gc_refs = 0 on every candidate before returning.
+ * When `pre_rt` is non-NULL, `gather_page_visitor` already initialized
+ * ob_gc_refs and _PyGC_BITS_COLLECTING on every candidate; ownership of
+ * `pre_rt` is consumed by this call.
  * When `held_ref` is true, each candidate has +1 ref held by the caller.
  * Returns 0 on success, -1 on OOM (leaving all bits/refs cleanly reset). */
 static int
-deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
+deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
                        gc_objvec *unreachable_out, Py_ssize_t *surviving_out,
-                       bool held_ref)
+                       gc_refs_table *pre_rt, uint8_t next_gen_bits,
+                       bool promote, bool held_ref)
 {
-    gc_refs_table rt;
-    gc_refs_init(&rt);
+    gc_refs_table local_rt;
+    gc_refs_table *rt;
+    if (pre_rt != NULL) {
+        rt = pre_rt;
+    }
+    else {
+        gc_refs_init(&local_rt);
+        rt = &local_rt;
+    }
     traverseproc subtype_trav = _PyType_GetSubtypeTraverse();
 
     Py_ssize_t n = candidates->count;
     PyObject **citems = candidates->items;
-    // Step 1: Initialize gc_refs and mark all candidates COLLECTING.
-    for (Py_ssize_t i = 0; i < n; i++) {
-        if (i + 8 < n) {
-            __builtin_prefetch(citems[i + 8], 1, 3);
-        }
-        PyObject *op = citems[i];
-        _PyObject_ASSERT(op, !_Py_IsImmortal(op));
-        _PyObject_ASSERT(op, (op->ob_gc_bits & (_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF)) == 0);
-        Py_ssize_t rc = Py_REFCNT(op);
-        if (held_ref) {
-            _PyObject_ASSERT(op, rc >= 1);
-            rc -= 1;
-        }
-        else {
-            _PyObject_ASSERT(op, rc > 0);
-        }
-        op->ob_gc_bits |= _PyGC_BITS_COLLECTING;
-        if (!gc_refs_set_initial(&rt, op, rc)) {
-            goto oom;
+
+    // Step 1: Initialize gc_refs and mark all candidates COLLECTING
+    // (skipped when gather_page_visitor already initialized them in L1).
+    if (pre_rt == NULL) {
+        for (Py_ssize_t i = 0; i < n; i++) {
+            if (i + 8 < n) {
+                __builtin_prefetch(citems[i + 8], 1, 3);
+            }
+            PyObject *op = citems[i];
+            _PyObject_ASSERT(op, !_Py_IsImmortal(op));
+            _PyObject_ASSERT(op, (op->ob_gc_bits & (_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF)) == 0);
+            Py_ssize_t rc = Py_REFCNT(op);
+            if (held_ref) {
+                _PyObject_ASSERT(op, rc >= 1);
+                rc -= 1;
+            }
+            else {
+                _PyObject_ASSERT(op, rc > 0);
+            }
+            op->ob_gc_bits |= _PyGC_BITS_COLLECTING;
+            if (!gc_refs_set_initial(rt, op, rc)) {
+                goto oom_before_step3;
+            }
         }
     }
 
     // Step 2: Subtract internal references (devirtualized top types + 16-way prefetch ring).
-    gc_decref_ring dring = { .idx = 0, .rt = &rt };
-    struct gc_subtract_ctx sctx = { .parent = NULL, .ring = &dring };
+    gc_decref_ring dring = { .idx = 0, .rt = rt, .has_edge_count = 0 };
+    struct gc_subtract_ctx sctx = { .parent_tagged = 0, .ring = &dring };
     for (Py_ssize_t i = 0; i < n; i++) {
         if (i + 8 < n) {
             __builtin_prefetch(citems[i + 8], 0, 3);
@@ -879,25 +1051,26 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
         }
         PyObject *op = citems[i];
         PyTypeObject *tp = Py_TYPE(op);
-        if (tp == &PyDict_Type || tp == &PyFrozenDict_Type) {
+        if (tp == &PyDict_Type) {
             PyDictObject *mp = (PyDictObject *)op;
             if (mp->ma_used == 0) {
                 continue;
             }
+            uintptr_t ptag = (uintptr_t)op | 1u;
             PyDictKeysObject *keys = mp->ma_keys;
             Py_ssize_t dn = keys->dk_nentries;
             if (keys->dk_kind != DICT_KEYS_GENERAL) {
                 if (mp->ma_values != NULL) {
                     PyValue *vals = mp->ma_values->values;
                     for (Py_ssize_t j = 0; j < dn; j++) {
-                        gc_visit_decref_val(op, &dring, vals[j]);
+                        gc_visit_decref_val_tagged(ptag, &dring, vals[j]);
                     }
                 }
                 else {
                     PyDictUnicodeEntry *entries = (PyDictUnicodeEntry *)(
                         (char *)keys->dk_indices + ((size_t)1 << keys->dk_log2_index_bytes));
                     for (Py_ssize_t j = 0; j < dn; j++) {
-                        gc_visit_decref_val(op, &dring, entries[j].me_value);
+                        gc_visit_decref_val_tagged(ptag, &dring, entries[j].me_value);
                     }
                 }
             }
@@ -907,16 +1080,32 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
                 for (Py_ssize_t j = 0; j < dn; j++) {
                     PyValue mv = entries[j].me_value;
                     if (!PyValue_IsNull(mv)) {
-                        gc_visit_decref_val(op, &dring, mv);
-                        gc_visit_decref_val(op, &dring, entries[j].me_key);
+                        gc_visit_decref_val_tagged(ptag, &dring, mv);
+                        gc_visit_decref_val_tagged(ptag, &dring, entries[j].me_key);
                     }
                 }
             }
+        }
+        else if (tp == &PyList_Type) {
+            PyListObject *lst = (PyListObject *)op;
+            Py_ssize_t ln = Py_SIZE(lst);
+            if (ln == 0) {
+                continue;
+            }
+            uintptr_t ptag = (uintptr_t)op | 1u;
+            PyValue *items = lst->ob_item;
+            for (Py_ssize_t j = 0; j < ln; j++) {
+                gc_visit_decref_val_tagged(ptag, &dring, items[j]);
+            }
+        }
+        else if (tp->tp_traverse == subtype_trav) {
+            gc_visit_subtype_decref(op, tp, subtype_trav, &dring, &sctx);
         }
         else if (tp == &PyTuple_Type) {
             if (_PyObject_HasNoCountedRefs(op)) {
                 continue;
             }
+            uintptr_t ptag = (uintptr_t)op | 1u;
             PyTupleObject *tup = (PyTupleObject *)op;
             Py_ssize_t tn = Py_SIZE(tup);
             for (Py_ssize_t j = 0; j < tn; j++) {
@@ -925,172 +1114,62 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
                     op->ob_gc_bits |= _PyGC_BITS_HAS_GC_REF;
                 }
                 else {
-                    gc_visit_decref_val(op, &dring, tv);
+                    gc_visit_decref_val_tagged(ptag, &dring, tv);
                 }
             }
         }
-        else if (tp == &PyList_Type) {
-            PyListObject *lst = (PyListObject *)op;
-            Py_ssize_t ln = Py_SIZE(lst);
-            if (ln == 0) {
-                continue;
-            }
-            PyValue *items = lst->ob_item;
-            for (Py_ssize_t j = 0; j < ln; j++) {
-                gc_visit_decref_val(op, &dring, items[j]);
-            }
+        else if (tp == &PyFunction_Type) {
+            PyFunctionObject *f = (PyFunctionObject *)op;
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_code);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_globals);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_defaults);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_builtins);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_kwdefaults);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_closure);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_name);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_qualname);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_doc);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_dict);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_module);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_annotations);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_annotate);
+            gc_visit_decref_opt_nountrack(op, &dring, f->func_typeparams);
+        }
+        else if (tp == &PyCell_Type) {
+            gc_visit_decref_val_tagged((uintptr_t)op, &dring, ((PyCellObject *)op)->ob_ref);
+        }
+        else if (tp == &PyMethod_Type) {
+            PyMethodObject *im = (PyMethodObject *)op;
+            gc_visit_decref_opt_nountrack(op, &dring, im->im_func);
+            gc_visit_decref_val_tagged((uintptr_t)op, &dring, im->im_self);
         }
         else if (tp == &PySet_Type || tp == &PyFrozenSet_Type) {
             PySetObject *so = (PySetObject *)op;
             if (so->used == 0) {
                 continue;
             }
+            uintptr_t ptag = (uintptr_t)op;
             setentry *table = so->table;
             Py_ssize_t mask = so->mask;
             for (Py_ssize_t j = 0; j <= mask; j++) {
                 if (table[j].hash != -1) {
-                    gc_visit_decref_val(op, &dring, table[j].key);
+                    gc_visit_decref_val_tagged(ptag, &dring, table[j].key);
                 }
             }
         }
-        else if (tp == &PyFunction_Type) {
-            PyFunctionObject *f = (PyFunctionObject *)op;
-            gc_visit_decref_opt(op, &dring, f->func_code);
-            gc_visit_decref_opt(op, &dring, f->func_globals);
-            gc_visit_decref_opt(op, &dring, f->func_defaults);
-            gc_visit_decref_opt(op, &dring, f->func_builtins);
-            gc_visit_decref_opt(op, &dring, f->func_kwdefaults);
-            gc_visit_decref_opt(op, &dring, f->func_closure);
-            gc_visit_decref_opt(op, &dring, f->func_name);
-            gc_visit_decref_opt(op, &dring, f->func_qualname);
-            gc_visit_decref_opt(op, &dring, f->func_doc);
-            gc_visit_decref_opt(op, &dring, f->func_dict);
-            gc_visit_decref_opt(op, &dring, f->func_module);
-            gc_visit_decref_opt(op, &dring, f->func_annotations);
-            gc_visit_decref_opt(op, &dring, f->func_annotate);
-            gc_visit_decref_opt(op, &dring, f->func_typeparams);
-        }
-        else if (tp == &PyMethodDescr_Type || tp == &PyWrapperDescr_Type ||
-                 tp == &PyMemberDescr_Type || tp == &PyGetSetDescr_Type ||
-                 tp == &PyClassMethodDescr_Type)
-        {
-            gc_visit_decref_opt(op, &dring, (PyObject *)((PyDescrObject *)op)->d_type);
-        }
-        else if (tp == &_PyWeakref_RefType || tp == &_PyWeakref_ProxyType ||
-                 tp == &_PyWeakref_CallableProxyType)
-        {
-            gc_visit_decref_opt(op, &dring, ((PyWeakReference *)op)->wr_callback);
-        }
-        else if (tp == &PyCFunction_Type || tp == &PyCMethod_Type) {
-            PyCFunctionObject *cm = (PyCFunctionObject *)op;
-            if (tp == &PyCMethod_Type) {
-                gc_visit_decref_opt(op, &dring, (PyObject *)((PyCMethodObject *)cm)->mm_class);
-            }
-            gc_visit_decref_val(op, &dring, cm->m_self);
-            gc_visit_decref_opt(op, &dring, cm->m_module);
-        }
-        else if (tp == &PyCell_Type) {
-            gc_visit_decref_val(op, &dring, ((PyCellObject *)op)->ob_ref);
-        }
-        else if (tp == &PyMethod_Type) {
-            PyMethodObject *im = (PyMethodObject *)op;
-            gc_visit_decref_opt(op, &dring, im->im_func);
-            gc_visit_decref_val(op, &dring, im->im_self);
-        }
-        else if (tp == &PyModule_Type) {
-            PyModuleObject *mod = (PyModuleObject *)op;
-            if (mod->md_state_traverse &&
-                (mod->md_state_size <= 0 || mod->md_state != NULL))
-            {
-                sctx.parent = op;
-                (void)mod->md_state_traverse(op, _PyGC_VisitDecref, &sctx);
-            }
-            gc_visit_decref_opt(op, &dring, mod->md_dict);
-        }
-        else if (tp->tp_traverse == subtype_trav) {
-            gc_visit_subtype_decref(op, tp, subtype_trav, &dring, &sctx);
-        }
-        else {
-            sctx.parent = op;
-            (void)tp->tp_traverse(op, _PyGC_VisitDecref, &sctx);
-        }
-    }
-    gc_decref_ring_drain(&dring);
-
-    // Pre-reserve reachable_out to hold at most all n candidates so Steps 3 & 4
-    // never reallocate or fail on push.
-    Py_ssize_t base_reachable = reachable_out->count;
-    Py_ssize_t target_reachable = base_reachable + n;
-    if (!gc_objvec_reserve(reachable_out, target_reachable)) {
-        goto oom;
-    }
-
-    // Step 3: Seed BFS worklist with directly reachable objects (gc_refs > 0).
-    PyObject **ritems = reachable_out->items;
-    Py_ssize_t rcount = base_reachable;
-    for (Py_ssize_t i = 0; i < n; i++) {
-        if (i + 8 < n) {
-            __builtin_prefetch(citems[i + 8], 1, 3);
-        }
-        PyObject *op = citems[i];
-        if (gc_get_refs(&rt, op) > 0) {
-            op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
-            ritems[rcount++] = op;
-        }
-    }
-    reachable_out->count = rcount;
-
-    // Step 4: Transitive closure from reachable objects (devirtualized top types,
-    // skipping candidates with zero collecting edges in Step 2).
-    // Early-exit as soon as all n candidates are marked reachable.
-    gc_reach_ring rring = { .idx = 0, .reachable = reachable_out };
-    Py_ssize_t ri = base_reachable;
-    for (;;) {
-        if (reachable_out->count == target_reachable) {
-            break;
-        }
-        if (ri >= reachable_out->count) {
-            Py_ssize_t prev_count = reachable_out->count;
-            gc_reach_ring_drain(&rring);
-            if (reachable_out->count == prev_count) {
-                break;
-            }
-            continue;
-        }
-        if (ri + 8 < reachable_out->count) {
-            __builtin_prefetch(reachable_out->items[ri + 8], 0, 3);
-        }
-        if (ri + 4 < reachable_out->count) {
-            PyObject *op4 = reachable_out->items[ri + 4];
-            if (op4->ob_gc_bits & _PyGC_BITS_HAS_EDGE) {
-                gc_prefetch_container_backing(op4);
-            }
-        }
-        PyObject *op = reachable_out->items[ri++];
-        if (!(op->ob_gc_bits & _PyGC_BITS_HAS_EDGE)) {
-            continue;
-        }
-        PyTypeObject *tp = Py_TYPE(op);
-        if (tp == &PyDict_Type || tp == &PyFrozenDict_Type) {
+        else if (tp == &PyFrozenDict_Type) {
             PyDictObject *mp = (PyDictObject *)op;
             if (mp->ma_used == 0) {
                 continue;
             }
+            uintptr_t ptag = (uintptr_t)op;
             PyDictKeysObject *keys = mp->ma_keys;
             Py_ssize_t dn = keys->dk_nentries;
             if (keys->dk_kind != DICT_KEYS_GENERAL) {
-                if (mp->ma_values != NULL) {
-                    PyValue *vals = mp->ma_values->values;
-                    for (Py_ssize_t j = 0; j < dn; j++) {
-                        gc_visit_reachable_val_fast(&rring, vals[j]);
-                    }
-                }
-                else {
-                    PyDictUnicodeEntry *entries = (PyDictUnicodeEntry *)(
-                        (char *)keys->dk_indices + ((size_t)1 << keys->dk_log2_index_bytes));
-                    for (Py_ssize_t j = 0; j < dn; j++) {
-                        gc_visit_reachable_val_fast(&rring, entries[j].me_value);
-                    }
+                PyDictUnicodeEntry *entries = (PyDictUnicodeEntry *)(
+                    (char *)keys->dk_indices + ((size_t)1 << keys->dk_log2_index_bytes));
+                for (Py_ssize_t j = 0; j < dn; j++) {
+                    gc_visit_decref_val_tagged(ptag, &dring, entries[j].me_value);
                 }
             }
             else {
@@ -1099,181 +1178,375 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *reachable_out,
                 for (Py_ssize_t j = 0; j < dn; j++) {
                     PyValue mv = entries[j].me_value;
                     if (!PyValue_IsNull(mv)) {
-                        gc_visit_reachable_val_fast(&rring, mv);
-                        gc_visit_reachable_val_fast(&rring, entries[j].me_key);
+                        gc_visit_decref_val_tagged(ptag, &dring, mv);
+                        gc_visit_decref_val_tagged(ptag, &dring, entries[j].me_key);
                     }
                 }
             }
-        }
-        else if (tp == &PyTuple_Type) {
-            if (_PyObject_HasNoCountedRefs(op)) {
-                continue;
-            }
-            PyTupleObject *tup = (PyTupleObject *)op;
-            Py_ssize_t tn = Py_SIZE(tup);
-            for (Py_ssize_t j = 0; j < tn; j++) {
-                gc_visit_reachable_val_fast(&rring, tup->ob_item[j]);
-            }
-        }
-        else if (tp == &PyList_Type) {
-            PyListObject *lst = (PyListObject *)op;
-            Py_ssize_t ln = Py_SIZE(lst);
-            if (ln == 0) {
-                continue;
-            }
-            PyValue *items = lst->ob_item;
-            for (Py_ssize_t j = 0; j < ln; j++) {
-                gc_visit_reachable_val_fast(&rring, items[j]);
-            }
-        }
-        else if (tp == &PySet_Type || tp == &PyFrozenSet_Type) {
-            PySetObject *so = (PySetObject *)op;
-            if (so->used == 0) {
-                continue;
-            }
-            setentry *table = so->table;
-            Py_ssize_t mask = so->mask;
-            for (Py_ssize_t j = 0; j <= mask; j++) {
-                if (table[j].hash != -1) {
-                    gc_visit_reachable_val_fast(&rring, table[j].key);
-                }
-            }
-        }
-        else if (tp == &PyFunction_Type) {
-            PyFunctionObject *f = (PyFunctionObject *)op;
-            gc_visit_reachable_opt(&rring, f->func_code);
-            gc_visit_reachable_opt(&rring, f->func_globals);
-            gc_visit_reachable_opt(&rring, f->func_defaults);
-            gc_visit_reachable_opt(&rring, f->func_builtins);
-            gc_visit_reachable_opt(&rring, f->func_kwdefaults);
-            gc_visit_reachable_opt(&rring, f->func_closure);
-            gc_visit_reachable_opt(&rring, f->func_name);
-            gc_visit_reachable_opt(&rring, f->func_qualname);
-            gc_visit_reachable_opt(&rring, f->func_doc);
-            gc_visit_reachable_opt(&rring, f->func_dict);
-            gc_visit_reachable_opt(&rring, f->func_module);
-            gc_visit_reachable_opt(&rring, f->func_annotations);
-            gc_visit_reachable_opt(&rring, f->func_annotate);
-            gc_visit_reachable_opt(&rring, f->func_typeparams);
         }
         else if (tp == &PyMethodDescr_Type || tp == &PyWrapperDescr_Type ||
                  tp == &PyMemberDescr_Type || tp == &PyGetSetDescr_Type ||
                  tp == &PyClassMethodDescr_Type)
         {
-            gc_visit_reachable_opt(&rring, (PyObject *)((PyDescrObject *)op)->d_type);
+            PyObject *dtype = (PyObject *)((PyDescrObject *)op)->d_type;
+            if (dtype != NULL) {
+                gc_decref_direct_nountrack(&dring, op, dtype);
+            }
         }
         else if (tp == &_PyWeakref_RefType || tp == &_PyWeakref_ProxyType ||
                  tp == &_PyWeakref_CallableProxyType)
         {
-            gc_visit_reachable_opt(&rring, ((PyWeakReference *)op)->wr_callback);
+            gc_visit_decref_opt_nountrack(op, &dring, ((PyWeakReference *)op)->wr_callback);
         }
         else if (tp == &PyCFunction_Type || tp == &PyCMethod_Type) {
             PyCFunctionObject *cm = (PyCFunctionObject *)op;
             if (tp == &PyCMethod_Type) {
-                gc_visit_reachable_opt(&rring, (PyObject *)((PyCMethodObject *)cm)->mm_class);
+                gc_visit_decref_opt_nountrack(op, &dring, (PyObject *)((PyCMethodObject *)cm)->mm_class);
             }
-            gc_visit_reachable_val_fast(&rring, cm->m_self);
-            gc_visit_reachable_opt(&rring, cm->m_module);
-        }
-        else if (tp == &PyCell_Type) {
-            gc_visit_reachable_val_fast(&rring, ((PyCellObject *)op)->ob_ref);
-        }
-        else if (tp == &PyMethod_Type) {
-            PyMethodObject *im = (PyMethodObject *)op;
-            gc_visit_reachable_opt(&rring, im->im_func);
-            gc_visit_reachable_val_fast(&rring, im->im_self);
+            gc_visit_decref_val_tagged((uintptr_t)op, &dring, cm->m_self);
+            gc_visit_decref_opt_nountrack(op, &dring, cm->m_module);
         }
         else if (tp == &PyModule_Type) {
             PyModuleObject *mod = (PyModuleObject *)op;
             if (mod->md_state_traverse &&
                 (mod->md_state_size <= 0 || mod->md_state != NULL))
             {
-                (void)mod->md_state_traverse(op, visit_reachable_vec, &rring);
+                sctx.parent_tagged = (uintptr_t)op;
+                (void)mod->md_state_traverse(op, _PyGC_VisitDecref, &sctx);
             }
-            gc_visit_reachable_opt(&rring, mod->md_dict);
-        }
-        else if (tp->tp_traverse == subtype_trav) {
-            gc_visit_subtype_reachable(op, tp, subtype_trav, &rring);
+            gc_visit_decref_opt_nountrack(op, &dring, mod->md_dict);
         }
         else {
-            (void)tp->tp_traverse(op, visit_reachable_vec, &rring);
+            sctx.parent_tagged = (uintptr_t)op;
+            (void)tp->tp_traverse(op, _PyGC_VisitDecref, &sctx);
         }
+    }
+    gc_decref_ring_drain(&dring);
+
+    // Pre-reserve bfs_queue to hold ONLY objects with HAS_EDGE (at most
+    // dring.has_edge_count) and optional resurrected_out (at most n) BEFORE
+    // mutating candidates in Step 3 so Steps 3 & 4 cannot fail with OOM.
+    gc_objvec bfs_queue;
+    gc_objvec_init(&bfs_queue);
+    if (dring.has_edge_count > 0 &&
+        !gc_objvec_reserve(&bfs_queue, dring.has_edge_count))
+    {
+        goto oom_before_step3;
+    }
+    if (resurrected_out != NULL &&
+        (!gc_objvec_reserve(resurrected_out, resurrected_out->count + n) ||
+         !gc_objvec_reserve(unreachable_out, unreachable_out->count + n)))
+    {
+        gc_objvec_fini(&bfs_queue);
+        goto oom_before_step3;
     }
 
-    // Step 5: Collect unreachable objects and clear ob_gc_refs & HAS_EDGE on ALL candidates.
-    // Keep HAS_GC_REF on reachable candidates until Step 6 consumes and clears it.
-    Py_ssize_t surviving = 0;
-    if (reachable_out->count == target_reachable) {
-        for (Py_ssize_t i = 0; i < n; i++) {
-            if (i + 8 < n) {
-                __builtin_prefetch(citems[i + 8], 1, 3);
+    // Step 3: Seed BFS with directly reachable HAS_EDGE roots, finalize
+    // leaf reachable objects immediately (clearing ob_gc_refs & promoting
+    // in the same L1 hit), and compact zero-ref candidates in-place.
+    gc_reach_state rstate = {
+        .surviving = 0,
+        .reached = 0,
+        .next_gen_bits = next_gen_bits,
+        .promote = promote,
+        .resurrected = resurrected_out,
+    };
+    PyObject **qitems = bfs_queue.items;
+    Py_ssize_t qcount = 0;
+    Py_ssize_t zero_count = 0;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        if (i + 8 < n) {
+            __builtin_prefetch(citems[i + 8], 1, 3);
+        }
+        PyObject *op = citems[i];
+        uint8_t r = op->ob_gc_refs;
+        bool is_root;
+        if ((uint8_t)(r - 1u) < (uint8_t)(_PyGC_REFS_OVERFLOW - 1u)) {
+            is_root = true;
+        }
+        else if (r == 0) {
+            is_root = false;
+        }
+        else {
+            is_root = (gc_get_refs(rt, op) > 0);
+        }
+        op->ob_gc_refs = 0;
+        if (is_root) {
+            uint8_t bits = (uint8_t)(op->ob_gc_bits & ~_PyGC_BITS_COLLECTING);
+            op->ob_gc_bits = bits;
+            rstate.reached++;
+            if (bits & _PyGC_BITS_HAS_EDGE) {
+                assert(qcount < bfs_queue.capacity);
+                qitems[qcount++] = op;
             }
-            PyObject *op = citems[i];
-            op->ob_gc_refs = 0;
-            op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_HAS_EDGE;
+            else {
+                gc_finalize_reachable(&rstate, op);
+            }
+        }
+        else {
+            citems[zero_count++] = op;
         }
     }
-    else {
-        for (Py_ssize_t i = 0; i < n; i++) {
-            if (i + 8 < n) {
-                __builtin_prefetch(citems[i + 8], 1, 3);
+    bfs_queue.count = qcount;
+    gc_refs_fini(rt);
+
+    // Step 4: Transitive closure from HAS_EDGE roots only.
+    // Early-exit as soon as all n candidates are reached.
+    Py_ssize_t ri = 0;
+    if (rstate.reached < n && bfs_queue.count > 0) {
+        gc_reach_ring rring = {
+            .idx = 0,
+            .bfs_queue = &bfs_queue,
+            .state = &rstate,
+        };
+        for (;;) {
+            if (rstate.reached == n) {
+                break;
             }
-            PyObject *op = citems[i];
-            op->ob_gc_refs = 0;
-            op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_HAS_EDGE;
-            if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
-                op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_HAS_GC_REF;
-                if (!gc_objvec_push(unreachable_out, op)) {
-                    // Finish clearing ob_gc_refs/HAS_EDGE/HAS_GC_REF on remaining items.
-                    for (Py_ssize_t j = i; j < n; j++) {
-                        citems[j]->ob_gc_refs = 0;
-                        citems[j]->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
+            if (ri >= bfs_queue.count) {
+                Py_ssize_t prev_reached = rstate.reached;
+                gc_reach_ring_drain(&rring);
+                if (rstate.reached == prev_reached) {
+                    break;
+                }
+                continue;
+            }
+            if (ri + 8 < bfs_queue.count) {
+                __builtin_prefetch(bfs_queue.items[ri + 8], 0, 3);
+            }
+            if (ri + 4 < bfs_queue.count) {
+                gc_prefetch_container_backing(bfs_queue.items[ri + 4]);
+            }
+            PyObject *op = bfs_queue.items[ri++];
+            PyTypeObject *tp = Py_TYPE(op);
+            if (tp == &PyDict_Type) {
+                PyDictObject *mp = (PyDictObject *)op;
+                if (mp->ma_used != 0) {
+                    PyDictKeysObject *keys = mp->ma_keys;
+                    Py_ssize_t dn = keys->dk_nentries;
+                    if (keys->dk_kind != DICT_KEYS_GENERAL) {
+                        if (mp->ma_values != NULL) {
+                            PyValue *vals = mp->ma_values->values;
+                            for (Py_ssize_t j = 0; j < dn; j++) {
+                                gc_visit_reachable_val_fast(&rring, vals[j]);
+                            }
+                        }
+                        else {
+                            PyDictUnicodeEntry *entries = (PyDictUnicodeEntry *)(
+                                (char *)keys->dk_indices + ((size_t)1 << keys->dk_log2_index_bytes));
+                            for (Py_ssize_t j = 0; j < dn; j++) {
+                                gc_visit_reachable_val_fast(&rring, entries[j].me_value);
+                            }
+                        }
                     }
-                    goto oom;
+                    else {
+                        PyDictKeyEntry *entries = (PyDictKeyEntry *)(
+                            (char *)keys->dk_indices + ((size_t)1 << keys->dk_log2_index_bytes));
+                        for (Py_ssize_t j = 0; j < dn; j++) {
+                            PyValue mv = entries[j].me_value;
+                            if (!PyValue_IsNull(mv)) {
+                                gc_visit_reachable_val_fast(&rring, mv);
+                                gc_visit_reachable_val_fast(&rring, entries[j].me_key);
+                            }
+                        }
+                    }
                 }
             }
-        }
-    }
-
-    gc_refs_fini(&rt);
-
-    // Step 6: Clear HAS_GC_REF and untrack eligible primitive-only dicts,
-    // lists, and tuples among reachable objects.
-    Py_ssize_t rtotal = reachable_out->count;
-    ritems = reachable_out->items;
-    for (Py_ssize_t i = 0; i < rtotal; i++) {
-        if (i + 8 < rtotal) {
-            __builtin_prefetch(ritems[i + 8], 1, 3);
-        }
-        PyObject *op = ritems[i];
-        uint8_t bits = op->ob_gc_bits;
-        PyTypeObject *tp = Py_TYPE(op);
-        if (bits & _PyGC_BITS_HAS_GC_REF) {
-            op->ob_gc_bits = (uint8_t)(bits & ~_PyGC_BITS_HAS_GC_REF);
-            if (tp == &PyTuple_Type) {
+            else if (tp == &PyList_Type) {
+                PyListObject *lst = (PyListObject *)op;
+                Py_ssize_t ln = Py_SIZE(lst);
+                PyValue *items = lst->ob_item;
+                for (Py_ssize_t j = 0; j < ln; j++) {
+                    gc_visit_reachable_val_fast(&rring, items[j]);
+                }
+            }
+            else if (tp->tp_traverse == subtype_trav) {
+                gc_visit_subtype_reachable(op, tp, subtype_trav, &rring);
+            }
+            else if (tp == &PyTuple_Type) {
+                if (!_PyObject_HasNoCountedRefs(op)) {
+                    PyTupleObject *tup = (PyTupleObject *)op;
+                    Py_ssize_t tn = Py_SIZE(tup);
+                    for (Py_ssize_t j = 0; j < tn; j++) {
+                        gc_visit_reachable_val_fast(&rring, tup->ob_item[j]);
+                    }
+                }
+            }
+            else if (tp == &PyFunction_Type) {
+                PyFunctionObject *f = (PyFunctionObject *)op;
+                gc_visit_reachable_opt(&rring, f->func_code);
+                gc_visit_reachable_opt(&rring, f->func_globals);
+                gc_visit_reachable_opt(&rring, f->func_defaults);
+                gc_visit_reachable_opt(&rring, f->func_builtins);
+                gc_visit_reachable_opt(&rring, f->func_kwdefaults);
+                gc_visit_reachable_opt(&rring, f->func_closure);
+                gc_visit_reachable_opt(&rring, f->func_name);
+                gc_visit_reachable_opt(&rring, f->func_qualname);
+                gc_visit_reachable_opt(&rring, f->func_doc);
+                gc_visit_reachable_opt(&rring, f->func_dict);
+                gc_visit_reachable_opt(&rring, f->func_module);
+                gc_visit_reachable_opt(&rring, f->func_annotations);
+                gc_visit_reachable_opt(&rring, f->func_annotate);
+                gc_visit_reachable_opt(&rring, f->func_typeparams);
+            }
+            else if (tp == &PyCell_Type) {
+                gc_visit_reachable_val_fast(&rring, ((PyCellObject *)op)->ob_ref);
+            }
+            else if (tp == &PyMethod_Type) {
+                PyMethodObject *im = (PyMethodObject *)op;
+                gc_visit_reachable_opt(&rring, im->im_func);
+                gc_visit_reachable_val_fast(&rring, im->im_self);
+            }
+            else if (tp == &PySet_Type || tp == &PyFrozenSet_Type) {
+                PySetObject *so = (PySetObject *)op;
+                if (so->used != 0) {
+                    setentry *table = so->table;
+                    Py_ssize_t mask = so->mask;
+                    for (Py_ssize_t j = 0; j <= mask; j++) {
+                        if (table[j].hash != -1) {
+                            gc_visit_reachable_val_fast(&rring, table[j].key);
+                        }
+                    }
+                }
+            }
+            else if (tp == &PyFrozenDict_Type) {
+                PyDictObject *mp = (PyDictObject *)op;
+                if (mp->ma_used != 0) {
+                    PyDictKeysObject *keys = mp->ma_keys;
+                    Py_ssize_t dn = keys->dk_nentries;
+                    if (keys->dk_kind != DICT_KEYS_GENERAL) {
+                        PyDictUnicodeEntry *entries = (PyDictUnicodeEntry *)(
+                            (char *)keys->dk_indices + ((size_t)1 << keys->dk_log2_index_bytes));
+                        for (Py_ssize_t j = 0; j < dn; j++) {
+                            gc_visit_reachable_val_fast(&rring, entries[j].me_value);
+                        }
+                    }
+                    else {
+                        PyDictKeyEntry *entries = (PyDictKeyEntry *)(
+                            (char *)keys->dk_indices + ((size_t)1 << keys->dk_log2_index_bytes));
+                        for (Py_ssize_t j = 0; j < dn; j++) {
+                            PyValue mv = entries[j].me_value;
+                            if (!PyValue_IsNull(mv)) {
+                                gc_visit_reachable_val_fast(&rring, mv);
+                                gc_visit_reachable_val_fast(&rring, entries[j].me_key);
+                            }
+                        }
+                    }
+                }
+            }
+            else if (tp == &PyMethodDescr_Type || tp == &PyWrapperDescr_Type ||
+                     tp == &PyMemberDescr_Type || tp == &PyGetSetDescr_Type ||
+                     tp == &PyClassMethodDescr_Type)
+            {
+                PyObject *dtype = (PyObject *)((PyDescrObject *)op)->d_type;
+                if (dtype != NULL) {
+                    gc_reach_direct(&rring, dtype);
+                }
+            }
+            else if (tp == &_PyWeakref_RefType || tp == &_PyWeakref_ProxyType ||
+                     tp == &_PyWeakref_CallableProxyType)
+            {
+                gc_visit_reachable_opt(&rring, ((PyWeakReference *)op)->wr_callback);
+            }
+            else if (tp == &PyCFunction_Type || tp == &PyCMethod_Type) {
+                PyCFunctionObject *cm = (PyCFunctionObject *)op;
+                if (tp == &PyCMethod_Type) {
+                    gc_visit_reachable_opt(&rring, (PyObject *)((PyCMethodObject *)cm)->mm_class);
+                }
+                gc_visit_reachable_val_fast(&rring, cm->m_self);
+                gc_visit_reachable_opt(&rring, cm->m_module);
+            }
+            else if (tp == &PyModule_Type) {
+                PyModuleObject *mod = (PyModuleObject *)op;
+                if (mod->md_state_traverse &&
+                    (mod->md_state_size <= 0 || mod->md_state != NULL))
+                {
+                    (void)mod->md_state_traverse(op, visit_reachable_vec, &rring);
+                }
+                gc_visit_reachable_opt(&rring, mod->md_dict);
+            }
+            else {
+                (void)tp->tp_traverse(op, visit_reachable_vec, &rring);
+            }
+            /* Every BFS item had HAS_EDGE (hence HAS_GC_REF) set: finalize
+             * directly using already-loaded tp without redundant checks. */
+            uint8_t fbits = (uint8_t)(op->ob_gc_bits & ~(_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF));
+            if (promote && (fbits & _PyGC_BITS_TRACKED)) {
+                fbits = (uint8_t)((fbits & ~_PyGC_BITS_GEN_MASK) | next_gen_bits);
+            }
+            op->ob_gc_bits = fbits;
+            if (Py_UNLIKELY(tp == &PyTuple_Type)) {
                 _PyTuple_MaybeUntrack(op);
             }
-        }
-        else if ((tp == &PyDict_Type || tp == &PyList_Type || tp == &PyTuple_Type) &&
-                 (bits & _PyGC_BITS_TRACKED))
-        {
-            _PyObject_GC_UNTRACK(op);
-        }
-        if (_PyObject_GC_IS_TRACKED(op)) {
-            surviving++;
+            if (op->ob_gc_bits & _PyGC_BITS_TRACKED) {
+                assert(!promote || next_gen_bits != _PyGC_GEN_1 ||
+                       _mi_ptr_page(op)->py_has_gen1 == 1);
+                rstate.surviving++;
+            }
+            if (Py_UNLIKELY(resurrected_out != NULL)) {
+                assert(resurrected_out->count < resurrected_out->capacity);
+                resurrected_out->items[resurrected_out->count++] = op;
+            }
         }
     }
-    *surviving_out = surviving;
+
+    // Finalize any BFS roots that did not need traversal (early-exit reached == n).
+    for (; ri < bfs_queue.count; ri++) {
+        if (ri + 8 < bfs_queue.count) {
+            __builtin_prefetch(bfs_queue.items[ri + 8], 1, 3);
+        }
+        gc_finalize_reachable(&rstate, bfs_queue.items[ri]);
+    }
+    gc_objvec_fini(&bfs_queue);
+
+    // Step 5: Collect unreachable objects ONLY when reached < n, scanning
+    // only the compacted zero-ref subset citems[0..zero_count-1].
+    if (rstate.reached < n) {
+        Py_ssize_t unreach_n = n - rstate.reached;
+        if (!gc_objvec_reserve(unreachable_out, unreachable_out->count + unreach_n)) {
+            for (Py_ssize_t i = 0; i < zero_count; i++) {
+                PyObject *op = citems[i];
+                if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+                    op->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
+                    uint8_t gen = gc_get_gen(op);
+                    if (gen == 0) {
+                        _mi_ptr_page(op)->py_gen0_cards |= gc_card_bit(op);
+                    }
+                    else if (gen == 1) {
+                        _mi_ptr_page(op)->py_has_gen1 = 1;
+                    }
+                }
+            }
+            candidates->count = 0;
+            unreachable_out->count = 0;
+            *surviving_out = rstate.surviving;
+            return -1;
+        }
+        PyObject **uitems = unreachable_out->items;
+        Py_ssize_t ucount = unreachable_out->count;
+        for (Py_ssize_t i = 0; i < zero_count; i++) {
+            PyObject *op = citems[i];
+            if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
+                op->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
+                uitems[ucount++] = op;
+            }
+        }
+        unreachable_out->count = ucount;
+    }
+
+    *surviving_out = rstate.surviving;
     return 0;
 
-oom:
+oom_before_step3:
     for (Py_ssize_t i = 0; i < n; i++) {
         PyObject *op = candidates->items[i];
         op->ob_gc_refs = 0;
         op->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
     }
-    gc_refs_fini(&rt);
-    reachable_out->count = 0;
+    gc_refs_fini(rt);
+    if (resurrected_out != NULL) {
+        resurrected_out->count = 0;
+    }
     unreachable_out->count = 0;
     *surviving_out = 0;
     return -1;
@@ -1562,10 +1835,32 @@ handle_legacy_finalizers_vec(PyThreadState *tstate, GCState *gcstate,
 struct gc_gather_args {
     Py_ssize_t offset;
     gc_objvec *candidates;
+    gc_refs_table *rt;
     int generation;
     bool oom;
     Py_ssize_t total_tracked;
 };
+
+static inline bool
+gather_push_candidate(struct gc_gather_args *a, PyObject *op)
+{
+    _PyObject_ASSERT(op, !_Py_IsImmortal(op));
+    _PyObject_ASSERT(op, (op->ob_gc_bits & (_PyGC_BITS_COLLECTING | _PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF)) == 0);
+    _PyObject_ASSERT(op, op->ob_gc_refs == 0);
+    Py_ssize_t rc = Py_REFCNT(op);
+    _PyObject_ASSERT(op, rc > 0);
+    if (Py_UNLIKELY(!gc_objvec_push(a->candidates, op))) {
+        a->oom = true;
+        return false;
+    }
+    op->ob_gc_bits |= _PyGC_BITS_COLLECTING;
+    if (Py_UNLIKELY(!gc_refs_set_initial(a->rt, op, rc))) {
+        op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+        a->oom = true;
+        return false;
+    }
+    return true;
+}
 
 static inline bool
 gather_gen0_block(struct gc_gather_args *a, uint8_t *block, bool *found_gen0)
@@ -1580,10 +1875,7 @@ gather_gen0_block(struct gc_gather_args *a, uint8_t *block, bool *found_gen0)
             return true;
         }
         *found_gen0 = true;
-        if (Py_UNLIKELY(!gc_objvec_push(a->candidates, op))) {
-            a->oom = true;
-            return false;
-        }
+        return gather_push_candidate(a, op);
     }
     return true;
 }
@@ -1741,6 +2033,88 @@ gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
     bool matches = (a->generation >= 2 || orig_cards != 0 || orig_gen1 != 0);
     int max_gen = a->generation;
 
+    // Gen-1 fast path: page has only gen0 dirty cards and zero gen1 objects.
+    if (a->generation == 1 && orig_gen1 == 0 && page->slice_count == 1 &&
+        orig_cards != UINT64_MAX)
+    {
+        const uint8_t *page_base =
+            (const uint8_t *)((uintptr_t)pstart & ~(uintptr_t)(MI_SMALL_PAGE_SIZE - 1));
+        const uint8_t *first_op = pstart + offset;
+#ifdef Py_DEBUG
+        uint64_t skipped = ~orig_cards;
+        while (skipped != 0) {
+            unsigned c = (unsigned)__builtin_ctzll(skipped);
+            skipped &= skipped - 1;
+            size_t i_start, i_end;
+            if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
+                                     &i_start, &i_end)) {
+                continue;
+            }
+            for (size_t i = i_start; i < i_end; i++) {
+                if (free_map != NULL &&
+                    (free_map[i / MI_INTPTR_BITS] & ((uintptr_t)1u << (i % MI_INTPTR_BITS))) != 0)
+                {
+                    continue;
+                }
+                PyObject *op = (PyObject *)(pstart + i * bsize + offset);
+                if ((op->ob_flags & _Py_OBJ_HAVE_GC) &&
+                    (op->ob_gc_bits & _PyGC_BITS_TRACKED) &&
+                    !_Py_IsImmortal(op))
+                {
+                    uint8_t gen = (uint8_t)((op->ob_gc_bits & _PyGC_BITS_GEN_MASK) >> _PyGC_BITS_GEN_SHIFT);
+                    _PyObject_ASSERT_WITH_MSG(
+                        op, gen > 1,
+                        "gen0/gen1 GC object found on clean card during gen1 scan");
+                }
+            }
+        }
+#endif
+        if (orig_cards == 0) {
+            return true;
+        }
+        bool dummy = false;
+        uint64_t cards = orig_cards;
+        if (free_map == NULL) {
+            while (cards != 0) {
+                unsigned c = (unsigned)__builtin_ctzll(cards);
+                cards &= cards - 1;
+                size_t i_start, i_end;
+                if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
+                                         &i_start, &i_end)) {
+                    continue;
+                }
+                uint8_t *blk = pstart + i_start * bsize;
+                for (size_t i = i_start; i < i_end; i++, blk += bsize) {
+                    if (!gather_gen0_block(a, blk, &dummy)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        else {
+            while (cards != 0) {
+                unsigned c = (unsigned)__builtin_ctzll(cards);
+                cards &= cards - 1;
+                size_t i_start, i_end;
+                if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
+                                         &i_start, &i_end)) {
+                    continue;
+                }
+                uint8_t *blk = pstart + i_start * bsize;
+                for (size_t i = i_start; i < i_end; i++, blk += bsize) {
+                    if ((free_map[i / MI_INTPTR_BITS] & ((uintptr_t)1u << (i % MI_INTPTR_BITS))) != 0) {
+                        continue;
+                    }
+                    if (!gather_gen0_block(a, blk, &dummy)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        page->py_gen0_cards = 0;
+        return true;
+    }
+
     GC_FOR_EACH_USED_BLOCK(pstart, capacity, bsize, free_map, blk, {
         PyObject *op = (PyObject *)(blk + offset);
         if (!(op->ob_flags & _Py_OBJ_HAVE_GC)) {
@@ -1777,8 +2151,7 @@ gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
         }
 #endif
         if ((int)gen <= max_gen) {
-            if (Py_UNLIKELY(!gc_objvec_push(a->candidates, op))) {
-                a->oom = true;
+            if (Py_UNLIKELY(!gather_push_candidate(a, op))) {
                 return false;
             }
         }
@@ -3371,18 +3744,20 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
             ? (uint8_t)((generation + 1) << _PyGC_BITS_GEN_SHIFT)
             : _PyGC_GEN_2;
 
-        gc_objvec candidates, reachable_vec, unreachable, finalizers;
+        gc_objvec candidates, unreachable, finalizers;
         gc_objvec final_unreachable, resurrected;
         gc_objvec_init(&candidates);
-        gc_objvec_init(&reachable_vec);
         gc_objvec_init(&unreachable);
         gc_objvec_init(&finalizers);
         gc_objvec_init(&final_unreachable);
         gc_objvec_init(&resurrected);
 
+        gc_refs_table gather_rt;
+        gc_refs_init(&gather_rt);
         struct gc_gather_args gather = {
             .offset = 0,
             .candidates = &candidates,
+            .rt = &gather_rt,
             .generation = generation,
             .oom = false,
             .total_tracked = 0,
@@ -3400,6 +3775,12 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 #  endif
         };
         if (gc_visit_heaps(tstate->interp, &visit, &gather.offset) < 0 || gather.oom) {
+            for (Py_ssize_t idx = 0; idx < candidates.count; idx++) {
+                PyObject *op = candidates.items[idx];
+                op->ob_gc_refs = 0;
+                op->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
+            }
+            gc_refs_fini(&gather_rt);
             gc_restore_page_gens(&candidates);
             gc_objvec_fini(&candidates);
             goto nohead_done;
@@ -3411,22 +3792,14 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 
         stats.candidates = candidates.count;
         Py_ssize_t reachable = 0;
-        if (deduce_unreachable_vec(&candidates, &reachable_vec, &unreachable,
-                                   &reachable, false) < 0)
+        if (deduce_unreachable_vec(&candidates, NULL, &unreachable,
+                                   &reachable, &gather_rt, next_gen_bits,
+                                   true, false) < 0)
         {
             gc_restore_page_gens(&candidates);
             goto nohead_cleanup;
         }
         gc_objvec_fini(&candidates);
-
-        // Promote surviving reachable objects to next generation.
-        for (Py_ssize_t idx = 0; idx < reachable_vec.count; idx++) {
-            PyObject *op = reachable_vec.items[idx];
-            if (_PyObject_GC_IS_TRACKED(op)) {
-                gc_set_gen_bits(op, next_gen_bits);
-            }
-        }
-        gc_objvec_fini(&reachable_vec);
 
         if (generation < NUM_GENERATIONS - 1) {
             if (generation == NUM_GENERATIONS - 2) {
@@ -3480,7 +3853,8 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
                 Py_ssize_t res_surviving = 0;
                 if (deduce_unreachable_vec(&unreachable, &resurrected,
                                            &final_unreachable,
-                                           &res_surviving, true) < 0)
+                                           &res_surviving, NULL, 0,
+                                           false, true) < 0)
                 {
                     // OOM during resurrection check: treat all remaining as resurrected.
                     for (Py_ssize_t idx = 0; idx < unreachable.count; idx++) {
@@ -3540,7 +3914,6 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 
     nohead_cleanup:
         gc_objvec_fini(&candidates);
-        gc_objvec_fini(&reachable_vec);
         gc_objvec_fini(&unreachable);
         gc_objvec_fini(&finalizers);
         gc_objvec_fini(&final_unreachable);

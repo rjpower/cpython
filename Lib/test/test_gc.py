@@ -1813,6 +1813,78 @@ class GCTests(unittest.TestCase):
             """)
             assert_python_ok("-c", script, PYJIT_TRACE="on")
 
+    @requires_gil_enabled('tests _Py_NO_GC_HEAD fused gather/deduce and gen1 card scan')
+    @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
+    def test_gen1_card_fastpath_and_fused_deduce_soundness(self):
+        import weakref
+
+        class Node:
+            def __init__(self, tag):
+                self.tag = tag
+                self.child = None
+
+        class Resurrector:
+            saved = []
+            def __init__(self, tag):
+                self.tag = tag
+                self.peer = None
+            def __del__(self):
+                Resurrector.saved.append(self)
+
+        # Populate Gen-2 with long-lived instances & dicts, leaving zero Gen-1 objects.
+        gen2 = [Node(f"old-{i}") for i in range(500)]
+        gc.collect()
+        gc.collect()
+        self.assertEqual(len(gc.get_objects(0)), 0)
+        self.assertEqual(len(gc.get_objects(1)), 0)
+
+        # Allocate fresh Gen-0 cycles + live objects on pages that have py_has_gen1 == 0,
+        # then directly run Gen-1 collection (exercises Gen-1 dirty-card fast path).
+        a = Node("cyc-a")
+        b = Node("cyc-b")
+        a.child = b
+        b.child = a
+        wr_a = weakref.ref(a)
+        live_leaf = Node("live-leaf")
+        live_root = Node("live-root")
+        live_root.child = live_leaf
+        del a, b
+
+        collected = gc.collect(1)
+        self.assertGreaterEqual(collected, 2)
+        self.assertIsNone(wr_a())
+        self.assertEqual(live_root.child.tag, "live-leaf")
+        self.assertIn(live_root, gc.get_objects(2))
+        self.assertIn(live_leaf, gc.get_objects(2))
+
+        # Test resurrection + weakref callback + freeze/unfreeze with fused deduce.
+        Resurrector.saved.clear()
+        r1 = Resurrector("r1")
+        r2 = Resurrector("r2")
+        r1.peer = r2
+        r2.peer = r1
+        wr_called = []
+        wr_r1 = weakref.ref(r1, lambda ref: wr_called.append(True))
+        del r1, r2
+        gc.collect(0)
+        self.assertEqual(len(wr_called), 1)
+        self.assertEqual(len(Resurrector.saved), 2)
+        Resurrector.saved.clear()
+        gc.collect()
+        self.assertIsNone(wr_r1())
+
+        # Freeze / unfreeze round-trip.
+        frozen_node = Node("frozen")
+        gc.freeze()
+        try:
+            self.assertGreater(gc.get_freeze_count(), 0)
+            self.assertNotIn(frozen_node, gc.get_objects())
+        finally:
+            gc.unfreeze()
+        self.assertEqual(gc.get_freeze_count(), 0)
+        self.assertIn(frozen_node, gc.get_objects(2))
+        del gen2, live_root, live_leaf, frozen_node
+
     @requires_gil_enabled('tests _Py_NO_GC_HEAD untracked gen0 accounting')
     @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
     def test_untracked_containers_no_phantom_gen0_count(self):

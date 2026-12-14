@@ -138,6 +138,52 @@ PyTuple_GetItemRef(PyObject *op, Py_ssize_t i)
     return _PyValue_THUNK_EXIT(PyTuple_GetValue(op, i), BOX_SITE_TUPLE);
 }
 
+static inline PyObject *
+tuple_borrow_value(PyValueBorrow v)
+{
+    if (PyValue_IsNull(v)) {
+        return NULL;
+    }
+    if (PyValue_IsObject(v)) {
+        return PyValue_AsKnownObjectBorrow(v);
+    }
+    if (PyValue_IsInlineInt(v)) {
+        int64_t ival = PyValue_InlineInt64(v);
+        if (_PY_IS_SMALL_INT(ival)) {
+            return (PyObject *)&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS + ival];
+        }
+        PyObject *box = PyLong_FromLongLong(ival);
+        return box != NULL ? _PyBorrow_Keep(box) : NULL;
+    }
+    assert(PyValue_IsInlineFloat(v));
+    PyObject *box = PyFloat_FromDouble(PyValue_InlineFloat(v));
+    return box != NULL ? _PyBorrow_Keep(box) : NULL;
+}
+
+PyAPI_FUNC(PyObject *)
+_PyTuple_BorrowItem(PyObject *op, Py_ssize_t i)
+{
+    if (!PyTuple_Check(op)) {
+        PyErr_BadInternalCall();
+        return NULL;
+    }
+    if (i < 0 || i >= Py_SIZE(op)) {
+        PyErr_SetString(PyExc_IndexError, "tuple index out of range");
+        return NULL;
+    }
+    PyValueBorrow v = PyValue_Borrow(_PyTuple_CAST(op)->ob_item[i]);
+    return tuple_borrow_value(v);
+}
+
+PyAPI_FUNC(PyObject *)
+_PyTuple_BorrowItemUnchecked(PyObject *op, Py_ssize_t i)
+{
+    PyTupleObject *tuple = _PyTuple_CAST(op);
+    assert(0 <= i && i < Py_SIZE(tuple));
+    PyValueBorrow v = PyValue_Borrow(tuple->ob_item[i]);
+    return tuple_borrow_value(v);
+}
+
 void
 (PyTuple_SET_VALUE)(PyObject *op, Py_ssize_t i, PyValue value)
 {

@@ -1,8 +1,12 @@
 #include "Python.h"
 
 #include "pycore_borrow.h"        // _PyBorrowScope_Exit()
+#include "pycore_cell.h"          // PyCell_GET_VALUE()
+#include "pycore_classobject.h"   // _PyMethod_GET_SELF_VALUE()
+#include "pycore_methodobject.h"  // _PyCFunction_GET_SELF_VALUE()
 #include "pycore_native_scope.h"
 #include "pycore_value_api.h"     // _PyBox_AT()
+#include "pycore_value_ops.h"     // _PyType_LookupValue()
 
 
 static void
@@ -174,4 +178,106 @@ _PyNativeScope_End(_PyNativeScope *scope)
     scope->callable = NULL;
     scope->objects = NULL;
     scope->nargs = 0;
+}
+
+
+/* Zero-cost borrowed C-API helpers for -DPy_VALUE_BORROW_COMPAT. */
+
+PyAPI_FUNC(PyObject *) _PyDict_BorrowItemString(PyObject *op, const char *key);
+
+static inline PyObject *
+native_borrow_value(PyValueBorrow v)
+{
+    if (PyValue_IsNull(v)) {
+        return NULL;
+    }
+    if (PyValue_IsObject(v)) {
+        return PyValue_AsKnownObjectBorrow(v);
+    }
+    if (PyValue_IsInlineInt(v)) {
+        int64_t ival = PyValue_InlineInt64(v);
+        if (_PY_IS_SMALL_INT(ival)) {
+            return (PyObject *)&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS + ival];
+        }
+        PyObject *box = PyLong_FromLongLong(ival);
+        return box != NULL ? _PyBorrow_Keep(box) : NULL;
+    }
+    assert(PyValue_IsInlineFloat(v));
+    PyObject *box = PyFloat_FromDouble(PyValue_InlineFloat(v));
+    return box != NULL ? _PyBorrow_Keep(box) : NULL;
+}
+
+PyAPI_FUNC(PyObject *)
+_PySys_BorrowObject(const char *name)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyObject *sysdict = tstate->interp->sysdict;
+    if (sysdict == NULL) {
+        return NULL;
+    }
+    return _PyDict_BorrowItemString(sysdict, name);
+}
+
+PyAPI_FUNC(PyObject *)
+_PyCFunction_BorrowSelf(PyObject *func)
+{
+    if (!PyCFunction_Check(func)) {
+        PyErr_BadInternalCall();
+        return NULL;
+    }
+    return native_borrow_value(_PyCFunction_GET_SELF_VALUE(func));
+}
+
+PyAPI_FUNC(PyObject *)
+_PyCFunction_BorrowSelfUnchecked(PyObject *func)
+{
+    assert(PyCFunction_Check(func));
+    return native_borrow_value(_PyCFunction_GET_SELF_VALUE(func));
+}
+
+PyAPI_FUNC(PyObject *)
+_PyMethod_BorrowSelf(PyObject *meth)
+{
+    if (!PyMethod_Check(meth)) {
+        PyErr_BadInternalCall();
+        return NULL;
+    }
+    return native_borrow_value(_PyMethod_GET_SELF_VALUE(meth));
+}
+
+PyAPI_FUNC(PyObject *)
+_PyMethod_BorrowSelfUnchecked(PyObject *meth)
+{
+    assert(PyMethod_Check(meth));
+    return native_borrow_value(_PyMethod_GET_SELF_VALUE(meth));
+}
+
+PyAPI_FUNC(PyObject *)
+_PyCell_BorrowGet(PyObject *cell)
+{
+    assert(PyCell_Check(cell));
+    return native_borrow_value(PyCell_GET_VALUE(cell));
+}
+
+PyAPI_FUNC(PyObject *)
+_PyType_BorrowLookup(PyTypeObject *type, PyObject *name)
+{
+    _PyStatusValue sv = _PyType_LookupValue(type, name);
+    if (!sv.status) {
+        return NULL;
+    }
+    if (PyValue_IsObject(sv.value)) {
+        PyObject *obj = PyValue_AsKnownObjectBorrow(sv.value);
+        if (_Py_IsImmortal(obj)) {
+            return obj;
+        }
+        if (Py_REFCNT(obj) > 1) {
+            PyValue_CLOSE(sv.value);
+            return obj;
+        }
+        return _PyBorrow_Keep(PyValue_AsKnownObjectSteal(sv.value));
+    }
+    PyObject *res = native_borrow_value(PyValue_Borrow(sv.value));
+    PyValue_XCLOSE(sv.value);
+    return res;
 }

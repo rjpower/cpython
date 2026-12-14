@@ -1034,13 +1034,9 @@ _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization)
     for (Py_ssize_t i = 0; i < PyTuple_MAXSAVESIZE; i++) {
         clear_freelist(&freelists->tuples[i], is_finalization, free_object_uncounted_gc);
     }
-    clear_freelist(&freelists->lists, is_finalization, free_object_uncounted_gc);
-    clear_freelist(&freelists->embedded_lists, is_finalization, free_object_uncounted_gc);
     clear_freelist(&freelists->list_iters, is_finalization, free_object);
     clear_freelist(&freelists->tuple_iters, is_finalization, free_object);
-    clear_freelist(&freelists->dicts, is_finalization, free_object_uncounted_gc);
     clear_freelist(&freelists->dictkeys, is_finalization, PyMem_Free);
-    clear_freelist(&freelists->sets, is_finalization, free_object_uncounted_gc);
     clear_freelist(&freelists->settables, is_finalization, PyMem_Free);
     clear_freelist(&freelists->slices, is_finalization, free_object);
     clear_freelist(&freelists->ranges, is_finalization, free_object);
@@ -1066,10 +1062,10 @@ _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization)
     clear_freelist(&freelists->ascii_48, is_finalization, PyObject_Free);
     clear_freelist(&freelists->ascii_64, is_finalization, PyObject_Free);
     clear_freelist(&freelists->functions, is_finalization, PyObject_GC_Del);
-    clear_freelist(&freelists->generators, is_finalization, PyObject_GC_Del);
-    clear_freelist(&freelists->base_exceptions, is_finalization, free_object_uncounted_gc);
-    clear_freelist(&freelists->attr_errors, is_finalization, free_object_uncounted_gc);
-    clear_freelist(&freelists->stop_iterations, is_finalization, free_object_uncounted_gc);
+#define _PY_CLEAR_UNCOUNTED_GC_FREELIST(name, maxfreelist) \
+    clear_freelist(&freelists->name, is_finalization, free_object_uncounted_gc);
+    PY_UNCOUNTED_GC_FREELIST_LIST(_PY_CLEAR_UNCOUNTED_GC_FREELIST)
+#undef _PY_CLEAR_UNCOUNTED_GC_FREELIST
 }
 
 /*

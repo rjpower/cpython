@@ -280,6 +280,127 @@ _PyMethodSpecial_EmitFreelistOrMiHeapPop(MJMethod *m, uint32_t py_word,
         obj_slot, init_bid, slow_bid);
 }
 
+typedef enum {
+    MJ_INIT_CONST_I64 = 0,
+    MJ_INIT_CONST_PTR = 1,
+    MJ_INIT_OBJ_ADDR = 2,
+} MJAllocInitKind;
+
+typedef struct {
+    uint16_t field_id;
+    uint8_t kind;
+    int64_t val;
+} MJAllocFieldInit;
+
+typedef struct {
+    size_t fl_offset;
+    size_t alloc_bytes;
+    PyTypeObject *type;
+    uint16_t extra_obj_flags;
+    uint8_t uncounted_gc;
+    uint8_t nfields;
+    uint16_t zero_tail_off;
+    uint16_t zero_tail_qwords;
+    MJAllocFieldInit fields[8];
+} MJAllocLayoutDesc;
+
+/* Emit freelist/mi_heap pop plus header and descriptor-driven field stores.
+ * Populates `*ibe_out` on `init_bid` and returns the loaded object ref in
+ * `*obj_out`. Callers with no custom tail pass `finish_to_ok = 1`. */
+static int
+emit_inline_gc_alloc_desc(const MJInlineSite *site, MJBlockEmit *be,
+                          const MJAllocLayoutDesc *desc, int16_t ok_pslot,
+                          int32_t init_bid, int32_t slow_bid, int32_t ok_bid,
+                          int finish_to_ok, MJBlockEmit *ibe_out,
+                          _PyJitRef *obj_out)
+{
+    static_assert(offsetof(PyObject, ob_refcnt) == 0,
+                  "inline GC alloc expects ob_refcnt at offset 0");
+    static_assert(offsetof(PyObject, ob_flags) == 6,
+                  "inline GC alloc expects ob_flags at offset 6");
+    static_assert(sizeof(((PyObject *)0)->ob_refcnt_full) == 8,
+                  "inline GC alloc expects 8-byte ob_refcnt_full");
+    MJMethod *m = site->m;
+#ifdef _Py_NO_GC_HEAD
+    int is_counted = desc->uncounted_gc ? 0 : 1;
+    if (emit_freelist_or_mi_heap_pop_ex(
+            m, site->py_word, be->frame_phase, be,
+            desc->fl_offset, (int)_Py_MIMALLOC_HEAP_GC, desc->alloc_bytes,
+            is_counted, is_counted, ok_pslot, init_bid, slow_bid) < 0) {
+        return -1;
+    }
+#else
+    if (_PyMethodSpecial_EmitFreelistOrMiHeapPop(
+            m, site->py_word, be->frame_phase, be,
+            desc->fl_offset, (int)_Py_MIMALLOC_HEAP_GC, desc->alloc_bytes, 1,
+            ok_pslot, init_bid, slow_bid) < 0) {
+        return -1;
+    }
+#endif
+
+    MJBlockEmit local_ibe;
+    MJBlockEmit *ibe = ibe_out != NULL ? ibe_out : &local_ibe;
+    _PyMethodJit_BeInit(ibe, m, init_bid, site->py_word, be->frame_phase, NULL);
+    _PyJitRef obj = _PyMethodJit_BeLoadTpl(ibe, (uint16_t)ok_pslot, _PyJIT_REP_PTR);
+    int64_t rc_full = mj_pack_refcnt_full(
+        1, (uint16_t)(_Py_OBJ_HAVE_GC | desc->extra_obj_flags));
+#ifdef _Py_NO_GC_HEAD
+    if (desc->uncounted_gc) {
+        static_assert(offsetof(PyObject, ob_gc_bits) == 5,
+                      "inline uncounted rc_full expects ob_gc_bits at byte 5");
+        rc_full |= ((int64_t)_PyGC_BITS_UNCOUNTED << 40);
+    }
+#endif
+    _PyMethodJit_BeStoreAtOff(
+        ibe, obj, (int64_t)offsetof(PyObject, ob_refcnt_full),
+        _PyMethodJit_BeConst(ibe, _PyJIT_REP_I64, rc_full));
+    _PyMethodJit_BeInitField(
+        ibe, obj, _PyJIT_FIELD_Object_type, -1,
+        _PyMethodJit_BeConst(ibe, _PyJIT_REP_PTR,
+                             (int64_t)(uintptr_t)desc->type));
+    for (uint8_t i = 0; i < desc->nfields; i++) {
+        const MJAllocFieldInit *fi = &desc->fields[i];
+        _PyJitRef v;
+        if (fi->kind == MJ_INIT_CONST_I64) {
+            v = _PyMethodJit_BeConst(ibe, _PyJIT_REP_I64, fi->val);
+        }
+        else if (fi->kind == MJ_INIT_CONST_PTR) {
+            v = _PyMethodJit_BeConst(ibe, _PyJIT_REP_PTR, fi->val);
+        }
+        else {
+            v = _PyMethodJit_BeEmitBinop(
+                ibe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj,
+                _PyMethodJit_BeConst(ibe, _PyJIT_REP_I64, fi->val));
+        }
+        _PyMethodJit_BeInitField(ibe, obj, fi->field_id, -1, v);
+    }
+    if (desc->zero_tail_qwords > 0) {
+        _PyJitRef zero = _PyMethodJit_BeConst(ibe, _PyJIT_REP_I64, 0);
+        for (uint16_t i = 0; i < desc->zero_tail_qwords; i++) {
+            _PyMethodJit_BeStoreAtOff(
+                ibe, obj, (int64_t)desc->zero_tail_off + (int64_t)i * 8, zero);
+        }
+    }
+    if (obj_out != NULL) {
+        *obj_out = obj;
+    }
+    if (finish_to_ok) {
+#ifdef _Py_NO_GC_HEAD
+        if (desc->uncounted_gc) {
+            MJBlock *ib = be_block(ibe);
+            ib->term = MJ_TERM_JUMP;
+            ib->succ[0] = ok_bid;
+            return m->failed ? -1 : 0;
+        }
+#endif
+        if (_PyMethodSpecial_EmitGcTrackFreshTo(
+                ibe, obj, (uint16_t)ok_pslot, ok_bid) < 0) {
+            return -1;
+        }
+    }
+    return m->failed ? -1 : 0;
+}
+
 int
 _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slot,
                       MJBlockEmit *be, const _PyJitRef *args,
@@ -287,12 +408,6 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
 {
     static_assert(sizeof(PyListObject) % sizeof(PyValue) == 0,
                   "inline embedded list expects PyValue-aligned PyListObject");
-    static_assert(offsetof(PyObject, ob_refcnt) == 0,
-                  "inline embedded list expects ob_refcnt at offset 0");
-    static_assert(offsetof(PyObject, ob_flags) == 6,
-                  "inline embedded list expects ob_flags at offset 6");
-    static_assert(sizeof(((PyObject *)0)->ob_refcnt_full) == 8,
-                  "inline embedded list expects 8-byte ob_refcnt_full");
     if (!mj_can_inline_freelist_alloc() || ok_pslot < 0 ||
         be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 8) {
         return 0;
@@ -336,57 +451,28 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
     sb->u.cases.second_slot[0] = -1;
     sb->u.cases.second_slot[1] = -1;
 
-    size_t emb_bytes = sizeof(PyListObject) +
-                       _Py_LIST_EMBEDDED_CAPACITY * sizeof(PyValue);
-#ifdef _Py_NO_GC_HEAD
-    int is_counted = (n > 0) ? 1 : 0;
-    if (emit_freelist_or_mi_heap_pop_ex(
-            m, site->py_word, be->frame_phase, be,
-            offsetof(struct _Py_freelists, embedded_lists),
-            (int)_Py_MIMALLOC_HEAP_GC, emb_bytes, is_counted, is_counted,
-            ok_pslot, init_bid, slow_bid) < 0) {
-        return -1;
-    }
-#else
-    if (_PyMethodSpecial_EmitFreelistOrMiHeapPop(
-            m, site->py_word, be->frame_phase, be,
-            offsetof(struct _Py_freelists, embedded_lists),
-            (int)_Py_MIMALLOC_HEAP_GC, emb_bytes, 1,
-            ok_pslot, init_bid, slow_bid) < 0) {
-        return -1;
-    }
-#endif
-
+    MJAllocLayoutDesc desc = {
+        .fl_offset = offsetof(struct _Py_freelists, embedded_lists),
+        .alloc_bytes = sizeof(PyListObject) +
+                       _Py_LIST_EMBEDDED_CAPACITY * sizeof(PyValue),
+        .type = &PyList_Type,
+        .extra_obj_flags = _Py_OBJ_LIST_EMBEDDED,
+        .uncounted_gc = (n == 0) ? 1 : 0,
+        .nfields = 3,
+        .fields = {
+            { _PyJIT_FIELD_List_size, MJ_INIT_CONST_I64, n },
+            { _PyJIT_FIELD_List_items, MJ_INIT_OBJ_ADDR,
+              (int64_t)sizeof(PyListObject) },
+            { _PyJIT_FIELD_List_allocated, MJ_INIT_CONST_I64,
+              _Py_LIST_EMBEDDED_CAPACITY },
+        },
+    };
     MJBlockEmit ibe;
-    _PyMethodJit_BeInit(&ibe, m, init_bid, site->py_word, be->frame_phase, NULL);
-    _PyJitRef emb = _PyMethodJit_BeLoadTpl(&ibe, (uint16_t)ok_pslot, _PyJIT_REP_PTR);
-    int64_t rc_full = mj_pack_refcnt_full(
-        1, (uint16_t)(_Py_OBJ_HAVE_GC | _Py_OBJ_LIST_EMBEDDED));
-#ifdef _Py_NO_GC_HEAD
-    if (n == 0) {
-        static_assert(offsetof(PyObject, ob_gc_bits) == 5,
-                      "inline uncounted rc_full expects ob_gc_bits at byte 5");
-        rc_full |= ((int64_t)_PyGC_BITS_UNCOUNTED << 40);
+    _PyJitRef emb = _PyJIT_NO_REF;
+    if (emit_inline_gc_alloc_desc(site, be, &desc, ok_pslot, init_bid,
+                                  slow_bid, ok_bid, n == 0, &ibe, &emb) < 0) {
+        return -1;
     }
-#endif
-    _PyMethodJit_BeStoreAtOff(
-        &ibe, emb, (int64_t)offsetof(PyObject, ob_refcnt_full),
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, rc_full));
-    _PyMethodJit_BeInitField(
-        &ibe, emb, _PyJIT_FIELD_Object_type, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_PTR,
-                             (int64_t)(uintptr_t)&PyList_Type));
-    _PyMethodJit_BeInitField(
-        &ibe, emb, _PyJIT_FIELD_List_size, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, n));
-    _PyJitRef inline_items = _PyMethodJit_BeEmitBinop(
-        &ibe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, emb,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, (int64_t)sizeof(PyListObject)));
-    _PyMethodJit_BeInitField(
-        &ibe, emb, _PyJIT_FIELD_List_items, -1, inline_items);
-    _PyMethodJit_BeInitField(
-        &ibe, emb, _PyJIT_FIELD_List_allocated, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, _Py_LIST_EMBEDDED_CAPACITY));
     if (n > 0) {
         _PyJitRef src_items = _PyMethodJit_BeLoadTpl(
             &ibe, (uint16_t)items_slot, _PyJIT_REP_PTR);
@@ -396,18 +482,10 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
             _PyJitRef v = _PyMethodJit_BeLoadAtOff(&ibe, src_items, src_off, _PyJIT_REP_WORD);
             _PyMethodJit_BeStoreAtOff(&ibe, emb, dst_off, v);
         }
-    }
-#ifdef _Py_NO_GC_HEAD
-    else {
-        /* Empty `[]` starts untracked and uncounted via ob_refcnt_full. */
-        MJBlock *ib = be_block(&ibe);
-        ib->term = MJ_TERM_JUMP;
-        ib->succ[0] = ok_bid;
-        return m->failed ? -1 : 1;
-    }
-#endif
-    if (_PyMethodSpecial_EmitGcTrackFreshTo(&ibe, emb, (uint16_t)ok_pslot, ok_bid) < 0) {
-        return -1;
+        if (_PyMethodSpecial_EmitGcTrackFreshTo(
+                &ibe, emb, (uint16_t)ok_pslot, ok_bid) < 0) {
+            return -1;
+        }
     }
     return m->failed ? -1 : 1;
 }
@@ -453,60 +531,25 @@ _PyMethodSpecial_TryInlineBuildMapEmpty(const MJInlineSite *site, MJBlockEmit *b
     sb->u.cases.second_slot[0] = -1;
     sb->u.cases.second_slot[1] = -1;
 
-#ifdef _Py_NO_GC_HEAD
-    if (emit_freelist_or_mi_heap_pop_ex(
-            m, site->py_word, be->frame_phase, be,
-            offsetof(struct _Py_freelists, dicts),
-            (int)_Py_MIMALLOC_HEAP_GC, sizeof(PyDictObject), 0, 0,
-            ok_pslot, init_bid, slow_bid) < 0) {
+    MJAllocLayoutDesc desc = {
+        .fl_offset = offsetof(struct _Py_freelists, dicts),
+        .alloc_bytes = sizeof(PyDictObject),
+        .type = &PyDict_Type,
+        .extra_obj_flags = 0,
+        .uncounted_gc = 1,
+        .nfields = 4,
+        .fields = {
+            { _PyJIT_FIELD_Dict_used, MJ_INIT_CONST_I64, 0 },
+            { _PyJIT_FIELD_Dict_watcher_tag, MJ_INIT_CONST_I64, 0 },
+            { _PyJIT_FIELD_Dict_keys, MJ_INIT_CONST_PTR,
+              (int64_t)(uintptr_t)empty_keys },
+            { _PyJIT_FIELD_Dict_values, MJ_INIT_CONST_PTR, 0 },
+        },
+    };
+    if (emit_inline_gc_alloc_desc(site, be, &desc, ok_pslot, init_bid,
+                                  slow_bid, ok_bid, 1, NULL, NULL) < 0) {
         return -1;
     }
-#else
-    if (_PyMethodSpecial_EmitFreelistOrMiHeapPop(
-            m, site->py_word, be->frame_phase, be,
-            offsetof(struct _Py_freelists, dicts),
-            (int)_Py_MIMALLOC_HEAP_GC, sizeof(PyDictObject), 1,
-            ok_pslot, init_bid, slow_bid) < 0) {
-        return -1;
-    }
-#endif
-
-    MJBlockEmit ibe;
-    _PyMethodJit_BeInit(&ibe, m, init_bid, site->py_word, be->frame_phase, NULL);
-    _PyJitRef mp = _PyMethodJit_BeLoadTpl(&ibe, (uint16_t)ok_pslot, _PyJIT_REP_PTR);
-    int64_t rc_full = mj_pack_refcnt_full(1, _Py_OBJ_HAVE_GC);
-#ifdef _Py_NO_GC_HEAD
-    static_assert(offsetof(PyObject, ob_gc_bits) == 5,
-                  "inline uncounted rc_full expects ob_gc_bits at byte 5");
-    rc_full |= ((int64_t)_PyGC_BITS_UNCOUNTED << 40);
-#endif
-    _PyJitRef zero = _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, 0);
-    _PyMethodJit_BeStoreAtOff(
-        &ibe, mp, (int64_t)offsetof(PyObject, ob_refcnt_full),
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, rc_full));
-    _PyMethodJit_BeInitField(
-        &ibe, mp, _PyJIT_FIELD_Object_type, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_PTR,
-                             (int64_t)(uintptr_t)&PyDict_Type));
-    _PyMethodJit_BeStoreAtOff(
-        &ibe, mp, (int64_t)offsetof(PyDictObject, ma_used), zero);
-    _PyMethodJit_BeInitField(
-        &ibe, mp, _PyJIT_FIELD_Dict_watcher_tag, -1, zero);
-    _PyMethodJit_BeInitField(
-        &ibe, mp, _PyJIT_FIELD_Dict_keys, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)empty_keys));
-    _PyMethodJit_BeInitField(
-        &ibe, mp, _PyJIT_FIELD_Dict_values, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_PTR, 0));
-#ifdef _Py_NO_GC_HEAD
-    MJBlock *ib = be_block(&ibe);
-    ib->term = MJ_TERM_JUMP;
-    ib->succ[0] = ok_bid;
-#else
-    if (_PyMethodSpecial_EmitGcTrackFreshTo(&ibe, mp, (uint16_t)ok_pslot, ok_bid) < 0) {
-        return -1;
-    }
-#endif
     return m->failed ? -1 : 1;
 }
 
@@ -629,72 +672,33 @@ _PyMethodSpecial_TryInlineAllocSetEmpty(const MJInlineSite *site, MJBlockEmit *b
         }
     }
 
-#ifdef _Py_NO_GC_HEAD
-    if (emit_freelist_or_mi_heap_pop_ex(
-            m, site->py_word, be->frame_phase, be,
-            offsetof(struct _Py_freelists, sets),
-            (int)_Py_MIMALLOC_HEAP_GC, sizeof(PySetObject), 0, 0,
-            ok_pslot, init_bid, slow_bid) < 0) {
-        return -1;
-    }
-#else
-    if (_PyMethodSpecial_EmitFreelistOrMiHeapPop(
-            m, site->py_word, be->frame_phase, be,
-            offsetof(struct _Py_freelists, sets),
-            (int)_Py_MIMALLOC_HEAP_GC, sizeof(PySetObject), 1,
-            ok_pslot, init_bid, slow_bid) < 0) {
-        return -1;
-    }
-#endif
-
-    MJBlockEmit ibe;
-    _PyMethodJit_BeInit(&ibe, m, init_bid, site->py_word, be->frame_phase, NULL);
-    _PyJitRef sp = _PyMethodJit_BeLoadTpl(&ibe, (uint16_t)ok_pslot, _PyJIT_REP_PTR);
-    int64_t rc_full = mj_pack_refcnt_full(1, _Py_OBJ_HAVE_GC);
-#ifdef _Py_NO_GC_HEAD
-    rc_full |= ((int64_t)_PyGC_BITS_UNCOUNTED << 40);
-#endif
-    _PyJitRef zero = _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, 0);
-    _PyJitRef neg1 = _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, -1);
-    _PyJitRef small_off = _PyMethodJit_BeConst(
-        &ibe, _PyJIT_REP_I64, (int64_t)offsetof(PySetObject, smalltable));
-    _PyJitRef small_ptr = _PyMethodJit_BeEmitBinop(
-        &ibe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, sp, small_off);
-    _PyMethodJit_BeStoreAtOff(
-        &ibe, sp, (int64_t)offsetof(PyObject, ob_refcnt_full),
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, rc_full));
-    _PyMethodJit_BeInitField(
-        &ibe, sp, _PyJIT_FIELD_Object_type, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_PTR,
-                             (int64_t)(uintptr_t)&PySet_Type));
-    _PyMethodJit_BeInitField(&ibe, sp, _PyJIT_FIELD_Set_fill, -1, zero);
-    _PyMethodJit_BeInitField(&ibe, sp, _PyJIT_FIELD_Set_used, -1, zero);
-    _PyMethodJit_BeInitField(
-        &ibe, sp, _PyJIT_FIELD_Set_mask, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, (int64_t)(PySet_MINSIZE - 1)));
-    _PyMethodJit_BeInitField(&ibe, sp, _PyJIT_FIELD_Set_table, -1, small_ptr);
-    _PyMethodJit_BeInitField(&ibe, sp, _PyJIT_FIELD_Set_hash, -1, neg1);
-    _PyMethodJit_BeInitField(&ibe, sp, _PyJIT_FIELD_Set_finger, -1, zero);
-    _PyMethodJit_BeInitField(
-        &ibe, sp, _PyJIT_FIELD_Set_weakreflist, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_PTR, 0));
     static_assert(sizeof(((PySetObject *)0)->smalltable) == PySet_MINSIZE * 16,
                   "inline set() init assumes 16-byte setentry smalltable");
-    for (int i = 0; i < PySet_MINSIZE * 2; i++) {
-        _PyMethodJit_BeStoreAtOff(
-            &ibe, sp,
-            (int64_t)offsetof(PySetObject, smalltable) + (int64_t)i * 8,
-            zero);
-    }
-#ifdef _Py_NO_GC_HEAD
-    MJBlock *ib = be_block(&ibe);
-    ib->term = MJ_TERM_JUMP;
-    ib->succ[0] = ok_bid;
-#else
-    if (_PyMethodSpecial_EmitGcTrackFreshTo(&ibe, sp, (uint16_t)ok_pslot, ok_bid) < 0) {
+    static const MJAllocLayoutDesc set_desc = {
+        .fl_offset = offsetof(struct _Py_freelists, sets),
+        .alloc_bytes = sizeof(PySetObject),
+        .type = &PySet_Type,
+        .extra_obj_flags = 0,
+        .uncounted_gc = 1,
+        .nfields = 7,
+        .zero_tail_off = (uint16_t)offsetof(PySetObject, smalltable),
+        .zero_tail_qwords = (uint16_t)(PySet_MINSIZE * 2),
+        .fields = {
+            { _PyJIT_FIELD_Set_fill, MJ_INIT_CONST_I64, 0 },
+            { _PyJIT_FIELD_Set_used, MJ_INIT_CONST_I64, 0 },
+            { _PyJIT_FIELD_Set_mask, MJ_INIT_CONST_I64,
+              (int64_t)(PySet_MINSIZE - 1) },
+            { _PyJIT_FIELD_Set_table, MJ_INIT_OBJ_ADDR,
+              (int64_t)offsetof(PySetObject, smalltable) },
+            { _PyJIT_FIELD_Set_hash, MJ_INIT_CONST_I64, -1 },
+            { _PyJIT_FIELD_Set_finger, MJ_INIT_CONST_I64, 0 },
+            { _PyJIT_FIELD_Set_weakreflist, MJ_INIT_CONST_PTR, 0 },
+        },
+    };
+    if (emit_inline_gc_alloc_desc(site, be, &set_desc, ok_pslot, init_bid,
+                                  slow_bid, ok_bid, 1, NULL, NULL) < 0) {
         return -1;
     }
-#endif
     return m->failed ? -1 : 1;
 }
 

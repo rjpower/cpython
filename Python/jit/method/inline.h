@@ -19,13 +19,14 @@ static_assert(MJ_INLINE_REF_VFRAME < _PyJIT_REF_SENTINEL_BASE,
               "MJ_INLINE_REF_VFRAME must not overlap pass sentinels");
 
 typedef enum {
-    MJ_INL_EXACT    = 0,
-    MJ_INL_BOUND    = 1,
-    MJ_INL_INIT     = 2,
-    MJ_INL_PLAN     = 3,
-    MJ_INL_BINARY   = 4,
-    MJ_INL_PROPERTY = 5,
-    MJ_INL_GETITEM  = 6,
+    MJ_INL_EXACT     = 0,
+    MJ_INL_BOUND     = 1,
+    MJ_INL_INIT      = 2,
+    MJ_INL_PLAN      = 3,
+    MJ_INL_BINARY    = 4,
+    MJ_INL_PROPERTY  = 5,
+    MJ_INL_GETITEM   = 6,
+    MJ_INL_SYNC_CORO = 7,
 } MJInlineCallKind;
 
 static inline int
@@ -55,6 +56,11 @@ typedef struct {
     const void *fb_ptr;         /* Binary/Add.PyMethod or GetAttr.Property feedback entry */
     MJInlineCallKind call_kind;
     uint8_t use_owned;          /* 0=Mode 0 pure/2PC, 1=Mode 1 owned+materialize */
+    uint8_t is_sync_coro;       /* 1=MJ_INL_SYNC_CORO (await coro() sync fast path) */
+    uint8_t sync_coro_bind_kind;/* underlying EXACT/BOUND/PLAN kind for sync coro */
+    uint32_t sync_coro_send_w;  /* caller Send.Gen/Generic word index */
+    uint32_t sync_coro_done_w;  /* caller done target word after Send */
+    uint16_t sync_coro_completed_slot; /* IR_A(caller_words[sync_coro_send_w]) */
     uint8_t self_present;
     uint8_t first_arg;
     uint8_t argc;               /* positional params of callee (co_argcount) */
@@ -93,6 +99,8 @@ typedef struct {
     uint8_t mat_only[MJ_INLINE_MAX_WORDS];
     uint16_t eff_handler[MJ_INLINE_MAX_WORDS];
     uint8_t is_nested_call[MJ_INLINE_MAX_WORDS];
+    uint16_t nested_next_w[MJ_INLINE_MAX_WORDS];
+    uint16_t nested_dst_slot[MJ_INLINE_MAX_WORDS];
     uint8_t is_builtin_call[MJ_INLINE_MAX_WORDS];
     uint8_t is_commit_tail[MJ_INLINE_MAX_WORDS];
     uint8_t vslot_touched[MJ_INLINE_MAX_SLOTS];
@@ -147,6 +155,24 @@ typedef struct MJInlineCtx {
     uint16_t *next_tpl_slot;
     const _PyCodeExec *const *ancestors;
 } MJInlineCtx;
+
+static inline MJInlineCallKind
+inl_plan_bind_kind(const MJInlinePlan *plan)
+{
+    return plan->call_kind == MJ_INL_SYNC_CORO
+        ? (MJInlineCallKind)plan->sync_coro_bind_kind
+        : plan->call_kind;
+}
+
+static inline int
+inl_is_return_handler(const MJInlinePlan *plan, int h)
+{
+    if (plan->is_sync_coro) {
+        return h == ROP_HANDLER_Return_Generator ||
+               h == ROP_HANDLER_Return_GeneratorEmpty;
+    }
+    return h == ROP_HANDLER_Return_Empty;
+}
 
 static inline MJBlock *
 inl_block(MJBlockEmit *be)

@@ -232,6 +232,7 @@ enum { CALL_CASE_EXACT, CALL_CASE_BOUND_EXACT, CALL_CASE_POLY_EXACT,
        CALL_CASE_BUILTIN_FAST_KEYWORDS, CALL_CASE_BOUND_1, CALL_CASE_BOUND_2,
        CALL_CASE_BOUND_METHOD_2, CALL_CASE_DESCRIPTOR_O, CALL_CASE_DESCRIPTOR_FAST,
        CALL_CASE_DESCRIPTOR_FAST_KEYWORDS, CALL_CASE_DESCRIPTOR_NOARGS,
+       CALL_CASE_BUILTIN_VARARGS, CALL_CASE_DESCRIPTOR_VARARGS,
        CALL_CASE_OTHER };
 
 static bool call_function_facts(_PyFbCall *fb, PyFunctionObject *func, int nargs,
@@ -370,6 +371,13 @@ call_classify_c_function(_PyFbCall *fb, PyObject *callable, int nargs)
         case METH_VALUE | METH_O:
             res = CALL_CASE_BUILTIN_FAST;
             break;
+        case METH_VARARGS:
+        case METH_VARARGS | METH_KEYWORDS:
+            if (nargs > 1) {
+                return CALL_CASE_OTHER;
+            }
+            res = CALL_CASE_BUILTIN_VARARGS;
+            break;
         default:
             return CALL_CASE_OTHER;
     }
@@ -426,6 +434,13 @@ call_classify_descriptor(_PyFbCall *fb, PyMethodDescrObject *descr, PyValue self
         case METH_FASTCALL | METH_KEYWORDS:
         case METH_VALUE | METH_KEYWORDS:
             res = CALL_CASE_DESCRIPTOR_FAST_KEYWORDS;
+            break;
+        case METH_VARARGS:
+        case METH_VARARGS | METH_KEYWORDS:
+            if (nargs < 1 || nargs > 2 || descr->d_method->ml_meth == NULL) {
+                return CALL_CASE_OTHER;
+            }
+            res = CALL_CASE_DESCRIPTOR_VARARGS;
             break;
         default:
             return CALL_CASE_OTHER;

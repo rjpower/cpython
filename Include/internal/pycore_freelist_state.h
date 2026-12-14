@@ -8,15 +8,13 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_freelist_defs.h"       // PY_UNCOUNTED_GC_FREELIST_LIST
+
 #  define PyTuple_MAXSAVESIZE 20     // Largest tuple to save on freelist
 #  define Py_tuple_MAXFREELIST 2000  // Maximum number of tuples of each size to save
-#  define Py_lists_MAXFREELIST 80
-#  define Py_embedded_lists_MAXFREELIST 80
 #  define Py_list_iters_MAXFREELIST 10
 #  define Py_tuple_iters_MAXFREELIST 10
-#  define Py_dicts_MAXFREELIST 80
 #  define Py_dictkeys_MAXFREELIST 80
-#  define Py_sets_MAXFREELIST 80
 #  define Py_settables_MAXFREELIST 64
 #  define Py_floats_MAXFREELIST 100
 #  define Py_complexes_MAXFREELIST 100
@@ -38,11 +36,15 @@ extern "C" {
 #  define _PY_INLINE_INST_NUM_BUCKETS 3
 #  define Py_ascii_short_MAXFREELIST 64
 #  define Py_functions_MAXFREELIST 64
-#  define Py_generators_MAXFREELIST 64
-#  define Py_generators_MAXSLOTS 31
-#  define Py_base_exceptions_MAXFREELIST 32
-#  define Py_attr_errors_MAXFREELIST 32
-#  define Py_stop_iterations_MAXFREELIST 16
+#  define Py_generators_small_MAXSLOTS 16
+#  define Py_generators_med_MAXSLOTS 48
+
+enum {
+#define _PY_DEF_UNCOUNTED_GC_LIMIT(name, maxfreelist) \
+    Py_##name##_MAXFREELIST = (maxfreelist),
+    PY_UNCOUNTED_GC_FREELIST_LIST(_PY_DEF_UNCOUNTED_GC_LIMIT)
+#undef _PY_DEF_UNCOUNTED_GC_LIMIT
+};
 
 // A generic freelist of either PyObjects or other data structures.
 struct _Py_freelist {
@@ -60,13 +62,9 @@ struct _Py_freelists {
     struct _Py_freelist complexes;
     struct _Py_freelist ints;
     struct _Py_freelist tuples[PyTuple_MAXSAVESIZE];
-    struct _Py_freelist lists;
-    struct _Py_freelist embedded_lists;
     struct _Py_freelist list_iters;
     struct _Py_freelist tuple_iters;
-    struct _Py_freelist dicts;
     struct _Py_freelist dictkeys;
-    struct _Py_freelist sets;
     struct _Py_freelist settables;
     struct _Py_freelist slices;
     struct _Py_freelist ranges;
@@ -85,10 +83,10 @@ struct _Py_freelists {
     struct _Py_freelist ascii_48;
     struct _Py_freelist ascii_64;
     struct _Py_freelist functions;
-    struct _Py_freelist generators;
-    struct _Py_freelist base_exceptions;
-    struct _Py_freelist attr_errors;
-    struct _Py_freelist stop_iterations;
+#define _PY_DEF_UNCOUNTED_GC_FIELD(name, maxfreelist) \
+    struct _Py_freelist name;
+    PY_UNCOUNTED_GC_FREELIST_LIST(_PY_DEF_UNCOUNTED_GC_FIELD)
+#undef _PY_DEF_UNCOUNTED_GC_FIELD
 };
 
 #ifdef __cplusplus

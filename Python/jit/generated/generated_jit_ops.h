@@ -328,6 +328,10 @@ typedef enum {
     _PyJIT_OP_call_CValue4,
     _PyJIT_OP_call_MethodDescrNoargs,
     _PyJIT_OP_call_MethodDescrO,
+    _PyJIT_OP_call_CVarargs0,
+    _PyJIT_OP_call_CVarargs1,
+    _PyJIT_OP_call_CVarargsKw0,
+    _PyJIT_OP_call_CVarargsKw1,
     _PyJIT_OP_obj_DictReadableUnlocked,
     _PyJIT_OP_obj_ListEnsureRoom,
     _PyJIT_OP_obj_ListPlaceItem,
@@ -685,7 +689,7 @@ PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];
 /* The most operands, cases and test facts of any op, and the words of
  * a field bitset */
 #define _PyJIT_MAX_ARGS 8
-#define _PyJIT_MAX_CASES 23
+#define _PyJIT_MAX_CASES 25
 #define _PyJIT_MAX_TESTS 2
 #define _PyJIT_MAX_REQUIRES 2
 #define _PyJIT_MAX_ENSURES 3

@@ -3,8 +3,13 @@
 
 #include "ceval_shared.h"
 #include "ceval_tail.h"
+#include "pycore_borrow.h"
 #include "pycore_descrobject.h"
+#include "pycore_freelist.h"
+#include "pycore_gc.h"
+#include "pycore_global_objects.h"
 #include "pycore_methodobject.h"
+#include "pycore_tuple.h"
 
 extern const _PyInstr *_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
 
@@ -2943,4 +2948,151 @@ _PyRop_ResidualBinary(_PyInterpreterFrame *frame, PyValueBorrow lhs,
         retire_bc_temps_on_error(frame, head[0]);
     }
     return result;
+}
+
+/* ---- Direct 0/1-arg METH_VARARGS & METH_VARARGS|METH_KEYWORDS helpers ---- */
+
+static inline PyTupleObject *
+varargs_alloc_tuple1(PyValueBorrow a0)
+{
+    PyTupleObject *args1 = (PyTupleObject *)_Py_FREELIST_POP_MEM(tuples[0]);
+    if (!Py_UNLIKELY(args1 == NULL)) {
+        _PyTuple_RESET_HASH_CACHE(args1);
+        _Py_NewReferenceKnownGC_Uncounted((PyObject *)args1);
+        assert(Py_IS_TYPE(args1, &PyTuple_Type) && Py_SIZE(args1) == 1);
+    }
+    else {
+#ifdef _Py_NO_GC_HEAD
+        args1 = (PyTupleObject *)_PyObject_GC_NewVarUntracked(&PyTuple_Type, 1);
+#else
+        args1 = (PyTupleObject *)_PyObject_GC_NewVar(&PyTuple_Type, 1);
+#endif
+        if (args1 == NULL) {
+            return NULL;
+        }
+        _PyTuple_RESET_HASH_CACHE(args1);
+    }
+    args1->ob_item[0] = PyValue_DUP(a0);
+#ifdef _Py_NO_GC_HEAD
+    if (_PyGC_ValueMayBeTracked(a0)) {
+        _PyObject_GC_TRACK(args1);
+    }
+    else if (!PyValue_RefcountOnObject(a0)) {
+        _PyObject_SetNoCountedRefs((PyObject *)args1);
+    }
+#else
+    _PyObject_GC_TRACK(args1);
+#endif
+    return args1;
+}
+
+static inline void
+varargs_release_tuple1(PyThreadState *tstate, PyTupleObject *args1)
+{
+#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS)
+    if (!Py_UNLIKELY(Py_REFCNT(args1) != 1 ||
+                     _PyRuntime.ref_tracer.tracer_func != NULL)) {
+        _PyObject_GC_UnTrackIfTracked((PyObject *)args1);
+        _PyObject_ClearNoCountedRefs((PyObject *)args1);
+        PyValue item0 = args1->ob_item[0];
+        args1->ob_item[0] = PyValue_NULL;
+        PyValue_XCLOSE(item0);
+#ifdef Py_REF_DEBUG
+        _Py_DecRefTotal(tstate);
+#else
+        (void)tstate;
+#endif
+        if (Py_UNLIKELY(!_Py_FREELIST_PUSH_UNCOUNTED_GC(
+                tuples[0], args1, Py_tuple_MAXFREELIST))) {
+            PyTuple_Type.tp_free((PyObject *)args1);
+        }
+        return;
+    }
+#else
+    (void)tstate;
+#endif
+    Py_DECREF(args1);
+}
+
+static inline PyValue
+call_cvarargs_impl(PyThreadState *tstate, void *meth, PyValueBorrow self,
+                   PyObject *args_tuple, int is_kw)
+{
+    PyObject *self_box = NULL;
+    PyObject *self_o;
+    if (PyValue_IsNull(self)) {
+        self_o = NULL;
+    }
+    else if (PyValue_IsObject(self)) {
+        self_o = PyValue_AsKnownObjectBorrow(self);
+    }
+    else {
+        self_box = PyValue_AsObject(self);
+        if (self_box == NULL) {
+            return PyValue_NULL;
+        }
+        self_o = self_box;
+    }
+    if (_Py_EnterRecursiveCallTstate(tstate, "")) {
+        Py_XDECREF(self_box);
+        return PyValue_NULL;
+    }
+    int was_in_call;
+    _PyBorrowMark mark = _PyBorrowCall_Enter(tstate, &was_in_call);
+    PyObject *res_o;
+    if (is_kw) {
+        res_o = _PyCFunctionWithKeywords_TrampolineCall(
+            (PyCFunctionWithKeywords)(void(*)(void))meth,
+            self_o, args_tuple, NULL);
+    }
+    else {
+        res_o = _PyCFunction_TrampolineCall(
+            (PyCFunction)(void(*)(void))meth,
+            self_o, args_tuple);
+    }
+    _PyBorrowCall_Exit(tstate, mark, was_in_call);
+    _Py_LeaveRecursiveCallTstate(tstate);
+    Py_XDECREF(self_box);
+    res_o = _Py_CheckFunctionResult(tstate, NULL, res_o, "C function");
+    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+}
+
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallCVarargs0(PyThreadState *tstate, void *meth, PyValueBorrow self)
+{
+    return call_cvarargs_impl(
+        tstate, meth, self, (PyObject *)&_Py_SINGLETON(tuple_empty), 0);
+}
+
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallCVarargs1(PyThreadState *tstate, void *meth, PyValueBorrow self,
+                     PyValueBorrow a0)
+{
+    PyTupleObject *args1 = varargs_alloc_tuple1(a0);
+    if (args1 == NULL) {
+        return PyValue_NULL;
+    }
+    PyValue res = call_cvarargs_impl(tstate, meth, self, (PyObject *)args1, 0);
+    varargs_release_tuple1(tstate, args1);
+    return res;
+}
+
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallCVarargsKw0(PyThreadState *tstate, void *meth, PyValueBorrow self)
+{
+    return call_cvarargs_impl(
+        tstate, meth, self, (PyObject *)&_Py_SINGLETON(tuple_empty), 1);
+}
+
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallCVarargsKw1(PyThreadState *tstate, void *meth, PyValueBorrow self,
+                       PyValueBorrow a0)
+{
+    PyTupleObject *args1 = varargs_alloc_tuple1(a0);
+    if (args1 == NULL) {
+        return PyValue_NULL;
+    }
+    PyValue res = call_cvarargs_impl(tstate, meth, self, (PyObject *)args1, 1);
+    varargs_release_tuple1(tstate, args1);
+    return res;
 }

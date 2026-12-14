@@ -471,6 +471,8 @@ const call.MethValue: I64 c METH_VALUE;
 const call.MethStatic: I64 c METH_STATIC;
 const call.MethFastcallKeywords: I64 c _Py_CALL_FASTCALL_KEYWORDS;
 const call.MethValueKeywords: I64 c _Py_CALL_VALUE_KEYWORDS;
+const call.MethVarargs: I64 c _Py_CALL_VARARGS;
+const call.MethVarargsKeywords: I64 c _Py_CALL_VARARGS_KEYWORDS;
 
 // Direct METH_VALUE C-method calls (0..4 positional args, kwnames == NULL).
 // Lowered in JIT backends as a direct call (when meth is constant and in
@@ -533,3 +535,38 @@ extern call.MethodDescrO(%t: Thread, %meth: Obj<Raw>, %self: B, %arg: B)
   evidence(
     review: "ceval.c _PyEval_CallMethodDescriptorO: invokes METH_O ml_meth on self and arg.",
     contract: "Borrows self and arg (boxing if inline), enters a borrow scope, converts return with PyValue_FromObjectSteal.");
+
+// Direct 0- and 1-arg METH_VARARGS and METH_VARARGS|METH_KEYWORDS calls
+// (kwargs == NULL). 0-arg passes the empty tuple singleton; 1-arg pops and
+// recycles a 1-tuple via freelists->tuples[0].
+extern call.CVarargs0(%t: Thread, %meth: Obj<Raw>, %self: Maybe<B>)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCVarargs0 as value_or_null
+  evidence(
+    review: "ceval_call.c _PyRop_CallCVarargs0: invokes METH_VARARGS ml_meth(self, empty_tuple).",
+    contract: "Borrows self (NULL or boxed if inline), enters recursion and borrow scope, returns owned PyValue or NULL.");
+
+extern call.CVarargs1(%t: Thread, %meth: Obj<Raw>, %self: Maybe<B>, %a0: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCVarargs1 as value_or_null
+  evidence(
+    review: "ceval_call.c _PyRop_CallCVarargs1: invokes METH_VARARGS ml_meth(self, args1) recycling tuples[0].",
+    contract: "Borrows self and a0, recycles 1-tuple into tuples[0] when refcnt == 1 post-call, returns owned PyValue or NULL.");
+
+extern call.CVarargsKw0(%t: Thread, %meth: Obj<Raw>, %self: Maybe<B>)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCVarargsKw0 as value_or_null
+  evidence(
+    review: "ceval_call.c _PyRop_CallCVarargsKw0: invokes METH_VARARGS|METH_KEYWORDS ml_meth(self, empty_tuple, NULL).",
+    contract: "Borrows self (NULL or boxed if inline), enters recursion and borrow scope, returns owned PyValue or NULL.");
+
+extern call.CVarargsKw1(%t: Thread, %meth: Obj<Raw>, %self: Maybe<B>, %a0: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_CallCVarargsKw1 as value_or_null
+  evidence(
+    review: "ceval_call.c _PyRop_CallCVarargsKw1: invokes METH_VARARGS|METH_KEYWORDS ml_meth(self, args1, NULL) recycling tuples[0].",
+    contract: "Borrows self and a0, recycles 1-tuple into tuples[0] when refcnt == 1 post-call, returns owned PyValue or NULL.");

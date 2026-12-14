@@ -93,6 +93,16 @@ extern int _PyGen_SetException(PyObject *typ, PyObject *val, PyObject *tb);
 PyAPI_FUNC(PyObject *)_PyCoro_GetAwaitableIter(PyObject *o);
 PyAPI_FUNC(PyObject *)_PyAsyncGenValueWrapperNew(PyThreadState *state, PyObject *);
 
+/* Cold materialization of a sync-inlined coroutine frame (MJ_MAT_F_SYNC_CORO).
+ * Allocates a PyCoroObject from the 2-bucket uncounted freelist, populates its
+ * embedded frame from vframe[2..2+nslots-1], installs it in caller's Send
+ * window at send_w, and returns &coro->gi_iframe. */
+extern _PyInterpreterFrame *_PyMethodJit_MaterializeCoro(
+    PyThreadState *tstate, _PyInterpreterFrame *caller,
+    const _PyCodeExec *callee_exec, uint32_t send_w,
+    int fn_owned, int bound_owned, int is_raise, int do_drain,
+    uint32_t resume_cw, uint32_t raise_entry, uint64_t *vframe);
+
 // Exported for external JIT support
 PyAPI_FUNC(PyObject *) _PyCoro_ComputeOrigin(int origin_depth, _PyInterpreterFrame *current_frame);
 

@@ -10,6 +10,7 @@
 #include "pycore_code.h"
 #include "pycore_dict.h"
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyValue_XCloseDraining()
+#include "pycore_genobject.h"     // _PyMethodJit_MaterializeCoro()
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
 #include "pycore_jit.h"
@@ -155,6 +156,15 @@ materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
                       uint32_t resume_cw, uint32_t raise_entry,
                       uint64_t *vframe)
 {
+    if (flags & MJ_MAT_F_SYNC_CORO) {
+        return _PyMethodJit_MaterializeCoro(
+            tstate, caller, callee_exec, call_w,
+            (flags & MJ_MAT_F_FN_OWNED) != 0,
+            (flags & MJ_MAT_F_BOUND_OWNED) != 0,
+            (flags & MJ_MAT_F_RAISE) != 0,
+            (flags & MJ_MAT_F_DRAIN) != 0,
+            resume_cw, raise_entry, vframe);
+    }
     PyValue func_val = _PyValue_FromTransferWord(vframe[0]);
     if (!(flags & MJ_MAT_F_FN_OWNED)) {
         func_val = PyValue_DUP(func_val);

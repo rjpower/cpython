@@ -1286,6 +1286,14 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallMethodDescrNoa
               "extern call.MethodDescrNoargs: _PyRop_CallMethodDescrNoargs has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallMethodDescrO), PyValue (*)(PyThreadState *, void *, PyValueBorrow, PyValueBorrow)),
               "extern call.MethodDescrO: _PyRop_CallMethodDescrO has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallCVarargs0), PyValue (*)(PyThreadState *, void *, PyValueBorrow)),
+              "extern call.CVarargs0: _PyRop_CallCVarargs0 has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallCVarargs1), PyValue (*)(PyThreadState *, void *, PyValueBorrow, PyValueBorrow)),
+              "extern call.CVarargs1: _PyRop_CallCVarargs1 has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallCVarargsKw0), PyValue (*)(PyThreadState *, void *, PyValueBorrow)),
+              "extern call.CVarargsKw0: _PyRop_CallCVarargsKw0 has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallCVarargsKw1), PyValue (*)(PyThreadState *, void *, PyValueBorrow, PyValueBorrow)),
+              "extern call.CVarargsKw1: _PyRop_CallCVarargsKw1 has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(const PyDictObject *)),
               "extern obj.DictReadableUnlocked: _PyDict_ReadableUnlocked has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListEnsureRoom), bool (*)(PyListObject *)),

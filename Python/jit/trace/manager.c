@@ -616,6 +616,27 @@ _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec)
 }
 
 void
+_PyTrace_CodeUnobserved(PyInterpreterState *interp)
+{
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL || mgr->buckets == NULL) {
+        return;
+    }
+    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+        for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+            if (e->observed_aborted && e->trace == NULL) {
+                e->observed_aborted = 0;
+                e->aborts = 0;
+                e->return_aborts = 0;
+                e->threshold = mgr->t_loop;
+                e->state = _PyTRACE_COUNTING;
+                _PyTrace_Arm(e, _PyTrace_ArmedCount(e));
+            }
+        }
+    }
+}
+
+void
 _PyTrace_UnlinkAll(PyInterpreterState *interp)
 {
     _PyTraceManager *mgr = interp->ceval.trace;

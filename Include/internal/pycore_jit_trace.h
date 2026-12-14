@@ -73,6 +73,7 @@ extern _PyTraceAction _PyTrace_Hot(PyThreadState *tstate,
 /* Runtime invalidation hooks (Python/pystate.c, Python/instrumentation.c) */
 extern void _PyTrace_UnlinkAll(PyInterpreterState *interp);
 extern void _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec);
+extern void _PyTrace_CodeUnobserved(PyInterpreterState *interp);
 #endif
 
 /* Observing-evaluator recorder hooks (Python/ceval_*.h, Python/pystate.c) */

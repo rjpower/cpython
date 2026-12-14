@@ -460,7 +460,9 @@ rule_load_global(_PyRegTr *t, const _PyRegOp *src)
     _PyRegOp null = *src;
     null.opcode = PUSH_NULL;
     null.oparg = 0;
-    return _PyRegTr_Stack(t, &null);
+    RETURN_IF_ERROR(_PyRegTr_Stack(t, &null));
+    t->op_cold[t->nops - 1].loc = _PyRegTr_SrcCold(t, src)->loc;
+    return SUCCESS;
 }
 
 /* BINARY_OP.  The selector routes to a family; this is the one place that

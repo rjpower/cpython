@@ -519,6 +519,9 @@ _PyTracePolicy_OnRootAbort(_PyTraceManager *mgr, _PyTraceEntry *entry,
     assert(entry->trace == NULL);
     assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
     mgr->aborts[cause]++;
+    if (cause == _PyTrace_ABORT_OBSERVED) {
+        entry->observed_aborted = 1;
+    }
     if (residual != NULL) {
         residual->trace_flags |= _PyTRACE_F_RESIDUAL;
     }
@@ -863,6 +866,7 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
     PyObject *obj = PyValue_AsKnownObjectBorrow(recv);
     if (PyValue_IsTaggedIndex(cur)) {
         Py_ssize_t total = -1;
+        Py_ssize_t idx = (Py_ssize_t)PyValue_UntagIndex(cur);
         if (PyList_CheckExact(obj)) {
             total = PyList_GET_SIZE(obj);
         }
@@ -875,10 +879,27 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
         else if (PyBytes_CheckExact(obj)) {
             total = PyBytes_GET_SIZE(obj);
         }
+        else if (PyDict_CheckExact(obj) ||
+                 Py_TYPE(obj) == &PyDictItems_Type ||
+                 Py_TYPE(obj) == &PyDictValues_Type)
+        {
+            /* Zero-alloc packed cursor: (exp_used << 24) | pos */
+            Py_ssize_t exp_used = idx >> 24;
+            Py_ssize_t pos = idx & 0xFFFFFF;
+            Py_ssize_t rem = (pos >= 0 && pos <= exp_used)
+                ? (exp_used - pos) : exp_used;
+            return prefilter_short_total_and_rem(entry, exp_used, rem, min_len);
+        }
+        else if (PySet_CheckExact(obj) || PyFrozenSet_CheckExact(obj)) {
+            /* Zero-alloc packed cursor: (exp_used << 24) | table_pos.
+             * table_pos is a hash-table index rather than yielded count, so
+             * use exp_used as remaining (rejecting short sets total < min_len). */
+            Py_ssize_t exp_used = idx >> 24;
+            return prefilter_short_total_and_rem(entry, exp_used, exp_used, min_len);
+        }
         if (total < 0) {
             return 1;
         }
-        Py_ssize_t idx = (Py_ssize_t)PyValue_UntagIndex(cur);
         Py_ssize_t rem = (idx >= 0) ? (total - idx) : total;
         return prefilter_short_total_and_rem(entry, total, rem, min_len);
     }
@@ -1148,7 +1169,10 @@ header_is_dict_foriter(const _PyTraceEntry *entry,
     if (!is_for_iter_handler(h)) {
         return 0;
     }
-    if (h == ROP_HANDLER_ForIter_DictItems) {
+    if (h == ROP_HANDLER_ForIter_Dict ||
+        h == ROP_HANDLER_ForIter_DictItems ||
+        h == ROP_HANDLER_ForIter_DictValues)
+    {
         return 1;
     }
     int recv_slot = (int)IR_B(*target);
@@ -1162,7 +1186,10 @@ header_is_dict_foriter(const _PyTraceEntry *entry,
         return 0;
     }
     PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(recv));
-    return tp == &PyDictIterKey_Type ||
+    return tp == &PyDict_Type ||
+           tp == &PyDictItems_Type ||
+           tp == &PyDictValues_Type ||
+           tp == &PyDictIterKey_Type ||
            tp == &PyDictIterValue_Type ||
            tp == &PyDictIterItem_Type;
 }

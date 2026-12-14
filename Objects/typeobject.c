@@ -1588,14 +1588,14 @@ type_dict_shadows_anc_member(PyTypeObject *sub, PyTypeObject *anc)
     if (anc_dict == NULL || !PyDict_CheckExact(anc_dict)) {
         return 1;
     }
-    int shadow = 0;
+    int has_shadow = 0;
     Py_BEGIN_CRITICAL_SECTION2(sub_dict, anc_dict);
     PyDictObject *sub_mp = (PyDictObject *)sub_dict;
     PyDictObject *anc_mp = (PyDictObject *)anc_dict;
     if (sub_mp->ma_keys->dk_kind == DICT_KEYS_GENERAL ||
         anc_mp->ma_keys->dk_kind == DICT_KEYS_GENERAL)
     {
-        shadow = 1;
+        has_shadow = 1;
     }
     else {
         Py_ssize_t pos = 0;
@@ -1604,19 +1604,19 @@ type_dict_shadows_anc_member(PyTypeObject *sub, PyTypeObject *anc)
             if (!PyValue_IsObject(key_v) ||
                 !PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(key_v)))
             {
-                shadow = 1;
+                has_shadow = 1;
                 break;
             }
             PyObject *key = PyValue_AsKnownObjectBorrow(key_v);
             Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(key);
             if (hash == -1 || dict_has_member_key_locked(anc_mp, key, hash)) {
-                shadow = 1;
+                has_shadow = 1;
                 break;
             }
         }
     }
     Py_END_CRITICAL_SECTION2();
-    return shadow;
+    return has_shadow;
 }
 
 static void

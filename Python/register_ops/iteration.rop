@@ -630,7 +630,7 @@ macro obj.DictDenseSingle(%d: Obj<Dict>, %c: B, %want_key: Bool)
   cf.Branch %has -> ^Dispatch, ^End
 ^Dispatch:
   %is_uni = obj.IsUnicodeKeys %dk : Bool
-  cf.Branch %is_uni -> ^Unicode, cold ^General
+  cf.Branch %is_uni -> ^Unicode, ^General
 ^Unicode:
   %ue = obj.UnicodeEntry %dk, %pos_u32 : Obj<UnicodeEntry>
   %uval_m = obj.LoadField %ue, UnicodeEntry.value : Maybe<B>
@@ -718,7 +718,7 @@ macro obj.DictDensePair(%d: Obj<Dict>, %c: B)
   cf.Branch %has -> ^Dispatch, ^End
 ^Dispatch:
   %is_uni = obj.IsUnicodeKeys %dk : Bool
-  cf.Branch %is_uni -> ^Unicode, cold ^General
+  cf.Branch %is_uni -> ^Unicode, ^General
 ^Unicode:
   %ue = obj.UnicodeEntry %dk, %pos_u32 : Obj<UnicodeEntry>
   %uval_m = obj.LoadField %ue, UnicodeEntry.value : Maybe<B>

@@ -19760,8 +19760,10 @@ IR_OUTLINED_FN(Cold_AttrWrite_Hint_Slow) {
             is_unicode_keys4_unicode = (is_unicode_keys4_kind != is_unicode_keys4_general);
             hint_store_ready3_is_unicode_keys = is_unicode_keys4_unicode;
             if (hint_store_ready3_is_unicode_keys) {
+                IR_LOG_CASE(0);
                 goto rop_AttrWrite_Hint_hint_store_ready3_Unicode;
             }
+            IR_LOG_CASE(1);
             goto rop_AttrWrite_Hint_hint_store_ready3_No;
             rop_AttrWrite_Hint_hint_store_ready3_Unicode:
             hint_store_ready3_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(hint_store_ready3_k)) + (hint_store_ready3_i));
@@ -50819,14 +50821,6 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Cold_ForIter_Dict_dict_dense_single2_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_Slow);
 
-typedef struct __attribute__((__may_alias__)) {
-    size_t dict_dense_single2_raw;
-    PyDictKeysObject * dict_dense_single2_dk;
-    uint32_t dict_dense_single2_pos_u32;
-} rop_in_Cold_ForIter_Dict_dict_dense_single2_General;
-static_assert(sizeof(rop_in_Cold_ForIter_Dict_dict_dense_single2_General) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_General);
-
 IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_SizeChanged) {
     // ForIter.Dict: the cold region from rop_ForIter_Dict_dict_dense_single2_SizeChanged
     int opcode = ROP_HANDLER_ForIter_Dict;
@@ -51065,139 +51059,6 @@ IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_Slow) {
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
 }
 
-IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_General) {
-    // ForIter.Dict: the cold region from rop_ForIter_Dict_dict_dense_single2_General
-    int opcode = ROP_HANDLER_ForIter_Dict;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow c;
-    bool is_idx;
-    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow r;
-    bool exact_dict1_is_object;
-    PyObject * exact_dict1_o;
-    PyTypeObject * exact_dict1_type;
-    PyTypeObject * exact_dict1_of;
-    bool exact_dict1_exact;
-    PyDictObject * d;
-    size_t dict_dense_single2_raw;
-    size_t dict_dense_single2_pos;
-    int64_t dict_dense_single2_raw_i;
-    int64_t dict_dense_single2_exp_i;
-    size_t dict_dense_single2_exp_used;
-    size_t dict_dense_single2_used;
-    bool dict_dense_single2_same_size;
-    bool dict_dense_single2_readable;
-    PyDictValues * dict_dense_single2_vals;
-    bool dict_dense_single2_combined;
-    PyDictKeysObject * dict_dense_single2_dk;
-    size_t dict_dense_single2_nentries;
-    bool dict_dense_single2_dense;
-    uint32_t dict_dense_single2_pos_u32;
-    size_t has_entry4_n;
-    size_t has_entry4_index;
-    bool has_entry4_in;
-    uint8_t is_unicode_keys3_kind;
-    uint8_t is_unicode_keys3_general;
-    bool is_unicode_keys3_unicode;
-    PyDictUnicodeEntry * dict_dense_single2_ue;
-    PyValueBorrow dict_dense_single2_uval_m;
-    bool dict_dense_single2_uval_ok;
-    PyValueBorrow dict_dense_single2_uval_b;
-    PyObject * dict_dense_single2_uk_ptr;
-    PyValueBorrow dict_dense_single2_uk_w;
-    PyValue dict_dense_single2_uk_o;
-    size_t dict_dense_single2_next_raw;
-    PyValue dict_dense_single2_nc;
-    PyValue arg1;
-    PyValue arg2;
-    PyValue old_item;
-    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-    PyValue old_pair_cursor;
-    size_t arg3;
-    size_t arg4;
-    PyValue out5;
-    _PyStatusValue ret6;
-    PyValue arg7;
-    PyValue arg8;
-    PyValue own_pair_receiver = PyValue_NULL;
-    PyValue own_pair_cursor = PyValue_NULL;
-    PyValue dict_dense_single2_none;
-    PyDictKeyEntry * dict_dense_single2_ge;
-    PyValueBorrow dict_dense_single2_gval_m;
-    bool dict_dense_single2_gval_ok;
-    PyValueBorrow dict_dense_single2_gval_b;
-    PyValueBorrow dict_dense_single2_gkey_m;
-    bool dict_dense_single2_gkey_ok;
-    PyValueBorrow dict_dense_single2_gkey_b;
-    PyValue dict_dense_single2_gk_o;
-    size_t pos;
-    size_t exp_used;
-    PyValue iv;
-    PyValue nc;
-    PyValue ev;
-    bool exact_dict;
-    PyValue dict_dense_single2_iv;
-    bool dict_dense_single2_is_uni;
-    bool dict_dense_single2_has;
-    { const rop_in_Cold_ForIter_Dict_dict_dense_single2_General *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Dict_dict_dense_single2_General);
-      dict_dense_single2_raw = ir_in->dict_dense_single2_raw;
-      dict_dense_single2_dk = ir_in->dict_dense_single2_dk;
-      dict_dense_single2_pos_u32 = ir_in->dict_dense_single2_pos_u32;
-    }
-    goto rop_ForIter_Dict_dict_dense_single2_General;
-    rop_ForIter_Dict_dict_dense_single2_Advance:
-    dict_dense_single2_next_raw = ((size_t)(dict_dense_single2_raw) + (size_t)(1));
-    dict_dense_single2_nc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex(dict_dense_single2_next_raw));
-    arg1 = dict_dense_single2_iv;
-    arg2 = dict_dense_single2_nc;
-    iv = arg1;
-    nc = arg2;
-    old_item = IR_HOME_LOAD(home_item, A, 0);
-    old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);
-    IR_HOME_WRITE(home_item, A, 0, iv);
-    _PyValue_CheckHome(*home_item);
-    IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
-    _PyValue_CheckTemp(*home_pair_cursor);
-    ROP_TAIL_CLOSE(old_item, rop_ForIter_Dict_Tail0_0);
-    ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Dict_Tail0_1);
-    IR_OUTLINE_DISPATCH();
-    rop_ForIter_Dict_Tail0_0:
-    IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(old_item);
-    goto rop_ForIter_Dict_Tail0_Rest1;
-    rop_ForIter_Dict_Tail0_1:
-    IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(old_pair_cursor);
-    goto rop_ForIter_Dict_Tail0_Rest2;
-    rop_ForIter_Dict_Tail0_Rest1:
-    ROP_TAIL_PARK(old_pair_cursor);
-    rop_ForIter_Dict_Tail0_Rest2:
-    ROP_TAIL_DISPATCH();
-    rop_ForIter_Dict_dict_dense_single2_General:
-    dict_dense_single2_ge = (DK_ENTRIES((PyDictKeysObject *)(dict_dense_single2_dk)) + (dict_dense_single2_pos_u32));
-    dict_dense_single2_gval_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_single2_ge))->me_value);
-    dict_dense_single2_gval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_gval_m));
-    if (Py_UNLIKELY(!(dict_dense_single2_gval_ok))) {
-        goto rop_ForIter_Dict_dict_dense_single2_Raced;
-    }
-    dict_dense_single2_gval_b = dict_dense_single2_gval_m;
-    dict_dense_single2_gkey_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_single2_ge))->me_key);
-    dict_dense_single2_gkey_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_gkey_m));
-    if (Py_UNLIKELY(!(dict_dense_single2_gkey_ok))) {
-        goto rop_ForIter_Dict_dict_dense_single2_Raced;
-    }
-    dict_dense_single2_gkey_b = dict_dense_single2_gkey_m;
-    dict_dense_single2_gk_o = PyValue_DUP(dict_dense_single2_gkey_b);
-    dict_dense_single2_iv = dict_dense_single2_gk_o;
-    goto rop_ForIter_Dict_dict_dense_single2_Advance;
-    rop_ForIter_Dict_dict_dense_single2_Raced:
-    JUMP_TO_PREDICTED(ForIter_Generic);
-}
-
         TARGET(ForIter_Dict) {
             // ForIter.Dict (split)
             int opcode = ROP_HANDLER_ForIter_Dict;
@@ -51339,9 +51200,13 @@ IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_General) {
             is_unicode_keys3_general = ((uint8_t)(DICT_KEYS_GENERAL));
             is_unicode_keys3_unicode = (is_unicode_keys3_kind != is_unicode_keys3_general);
             dict_dense_single2_is_uni = is_unicode_keys3_unicode;
-            if (Py_UNLIKELY(!(dict_dense_single2_is_uni))) {
-                goto rop_ForIter_Dict_dict_dense_single2_General;
+            if (dict_dense_single2_is_uni) {
+                IR_LOG_CASE(0);
+                goto rop_ForIter_Dict_dict_dense_single2_Unicode;
             }
+            IR_LOG_CASE(1);
+            goto rop_ForIter_Dict_dict_dense_single2_General;
+            rop_ForIter_Dict_dict_dense_single2_Unicode:
             dict_dense_single2_ue = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(dict_dense_single2_dk)) + (dict_dense_single2_pos_u32));
             dict_dense_single2_uval_m = PyValue_Borrow(((PyDictUnicodeEntry *)(dict_dense_single2_ue))->me_value);
             dict_dense_single2_uval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_uval_m));
@@ -51353,6 +51218,7 @@ IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_General) {
             dict_dense_single2_uk_w = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromObject", PyValue_FromObjectBorrow(dict_dense_single2_uk_ptr));
             dict_dense_single2_uk_o = PyValue_DUP(dict_dense_single2_uk_w);
             dict_dense_single2_iv = dict_dense_single2_uk_o;
+            rop_ForIter_Dict_dict_dense_single2_Advance:
             dict_dense_single2_next_raw = ((size_t)(dict_dense_single2_raw) + (size_t)(1));
             dict_dense_single2_nc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex(dict_dense_single2_next_raw));
             arg1 = dict_dense_single2_iv;
@@ -51422,12 +51288,22 @@ IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_General) {
             ev = dict_dense_single2_none;
             goto rop_ForIter_Dict_Exhausted;
             rop_ForIter_Dict_dict_dense_single2_General:
-            { rop_in_Cold_ForIter_Dict_dict_dense_single2_General *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Dict_dict_dense_single2_General);
-              ir_in->dict_dense_single2_raw = dict_dense_single2_raw;
-              ir_in->dict_dense_single2_dk = dict_dense_single2_dk;
-              ir_in->dict_dense_single2_pos_u32 = dict_dense_single2_pos_u32;
+            dict_dense_single2_ge = (DK_ENTRIES((PyDictKeysObject *)(dict_dense_single2_dk)) + (dict_dense_single2_pos_u32));
+            dict_dense_single2_gval_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_single2_ge))->me_value);
+            dict_dense_single2_gval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_gval_m));
+            if (Py_UNLIKELY(!(dict_dense_single2_gval_ok))) {
+                goto rop_ForIter_Dict_dict_dense_single2_Raced;
             }
-            IR_OUTLINE_GOTO(Cold_ForIter_Dict_dict_dense_single2_General);
+            dict_dense_single2_gval_b = dict_dense_single2_gval_m;
+            dict_dense_single2_gkey_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_single2_ge))->me_key);
+            dict_dense_single2_gkey_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_gkey_m));
+            if (Py_UNLIKELY(!(dict_dense_single2_gkey_ok))) {
+                goto rop_ForIter_Dict_dict_dense_single2_Raced;
+            }
+            dict_dense_single2_gkey_b = dict_dense_single2_gkey_m;
+            dict_dense_single2_gk_o = PyValue_DUP(dict_dense_single2_gkey_b);
+            dict_dense_single2_iv = dict_dense_single2_gk_o;
+            goto rop_ForIter_Dict_dict_dense_single2_Advance;
             rop_ForIter_Dict_dict_dense_single2_Raced:
             JUMP_TO_PREDICTED(ForIter_Generic);
         }
@@ -51441,14 +51317,6 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_ForIter_DictItems_dict_dense_pair2_Slow;
 static_assert(sizeof(rop_in_Cold_ForIter_DictItems_dict_dense_pair2_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_ForIter_DictItems_dict_dense_pair2_Slow);
-
-typedef struct __attribute__((__may_alias__)) {
-    size_t dict_dense_pair2_raw;
-    PyDictKeysObject * dict_dense_pair2_dk;
-    uint32_t dict_dense_pair2_pos_u32;
-} rop_in_Cold_ForIter_DictItems_dict_dense_pair2_General;
-static_assert(sizeof(rop_in_Cold_ForIter_DictItems_dict_dense_pair2_General) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_ForIter_DictItems_dict_dense_pair2_General);
 
 typedef struct __attribute__((__may_alias__)) {
     PyValue nc;
@@ -51718,173 +51586,6 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_dict_dense_pair2_Slow) {
     ROP_TAIL_DISPATCH();
 }
 
-IR_OUTLINED_FN(Cold_ForIter_DictItems_dict_dense_pair2_General) {
-    // ForIter.DictItems: the cold region from rop_ForIter_DictItems_dict_dense_pair2_General
-    int opcode = ROP_HANDLER_ForIter_DictItems;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow c;
-    bool is_idx;
-    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow r;
-    bool exact_dict_items1_is_object;
-    PyObject * exact_dict_items1_o;
-    PyTypeObject * exact_dict_items1_type;
-    PyTypeObject * exact_dict_items1_of;
-    bool exact_dict_items1_exact;
-    _PyDictViewObject * dv;
-    PyDictObject * d;
-    size_t dict_dense_pair2_raw;
-    size_t dict_dense_pair2_pos;
-    int64_t dict_dense_pair2_raw_i;
-    int64_t dict_dense_pair2_exp_i;
-    size_t dict_dense_pair2_exp_used;
-    size_t dict_dense_pair2_used;
-    bool dict_dense_pair2_same_size;
-    bool dict_dense_pair2_readable;
-    PyDictValues * dict_dense_pair2_vals;
-    bool dict_dense_pair2_combined;
-    PyDictKeysObject * dict_dense_pair2_dk;
-    size_t dict_dense_pair2_nentries;
-    bool dict_dense_pair2_dense;
-    uint32_t dict_dense_pair2_pos_u32;
-    size_t has_entry4_n;
-    size_t has_entry4_index;
-    bool has_entry4_in;
-    uint8_t is_unicode_keys3_kind;
-    uint8_t is_unicode_keys3_general;
-    bool is_unicode_keys3_unicode;
-    PyDictUnicodeEntry * dict_dense_pair2_ue;
-    PyValueBorrow dict_dense_pair2_uval_m;
-    bool dict_dense_pair2_uval_ok;
-    PyValueBorrow dict_dense_pair2_uval_b;
-    PyObject * dict_dense_pair2_uik_ptr;
-    PyValueBorrow dict_dense_pair2_uik_w;
-    PyValueBorrow arg1;
-    PyValueBorrow arg2;
-    size_t dict_dense_pair2_next_raw;
-    PyValue dict_dense_pair2_nc;
-    PyValueBorrow arg3;
-    PyValueBorrow arg4;
-    PyValue arg5;
-    PyValue ret6;
-    PyTupleObject * tv;
-    PyValue ko;
-    PyValue vo;
-    PyValue old_item;
-    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-    PyValue old_pair_cursor;
-    size_t arg7;
-    size_t arg8;
-    PyValue out9;
-    _PyStatusValue ret10;
-    PyValue arg11;
-    PyValue arg12;
-    PyValue own_pair_receiver = PyValue_NULL;
-    PyValue own_pair_cursor = PyValue_NULL;
-    PyValue dict_dense_pair2_none;
-    PyDictKeyEntry * dict_dense_pair2_ge;
-    PyValueBorrow dict_dense_pair2_gval_m;
-    bool dict_dense_pair2_gval_ok;
-    PyValueBorrow dict_dense_pair2_gval_b;
-    PyValueBorrow dict_dense_pair2_gkey_m;
-    bool dict_dense_pair2_gkey_ok;
-    PyValueBorrow dict_dense_pair2_gkey_b;
-    PyValueBorrow arg13;
-    PyValueBorrow arg14;
-    size_t pos;
-    size_t exp_used;
-    PyValueBorrow kb;
-    PyValueBorrow vb;
-    PyValue nc;
-    PyValue t;
-    PyValue mv;
-    PyValue mit;
-    PyValue ev;
-    bool exact_di;
-    PyValueBorrow dict_dense_pair2_kb;
-    PyValueBorrow dict_dense_pair2_vb;
-    bool dict_dense_pair2_is_uni;
-    bool dict_dense_pair2_has;
-    { const rop_in_Cold_ForIter_DictItems_dict_dense_pair2_General *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_DictItems_dict_dense_pair2_General);
-      dict_dense_pair2_raw = ir_in->dict_dense_pair2_raw;
-      dict_dense_pair2_dk = ir_in->dict_dense_pair2_dk;
-      dict_dense_pair2_pos_u32 = ir_in->dict_dense_pair2_pos_u32;
-    }
-    goto rop_ForIter_DictItems_dict_dense_pair2_General;
-    rop_ForIter_DictItems_dict_dense_pair2_Advance:
-    dict_dense_pair2_next_raw = ((size_t)(dict_dense_pair2_raw) + (size_t)(1));
-    dict_dense_pair2_nc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex(dict_dense_pair2_next_raw));
-    arg3 = dict_dense_pair2_kb;
-    arg4 = dict_dense_pair2_vb;
-    arg5 = dict_dense_pair2_nc;
-    kb = arg3;
-    vb = arg4;
-    nc = arg5;
-    IR_PUBLISH_IP();
-    ret6 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.AllocTuple", _PyRop_TupleAlloc(2));
-    if (Py_UNLIKELY(PyValue_IsNull(ret6))) {
-        goto rop_ForIter_DictItems_AllocFailed1;
-    }
-    t = ret6;
-    tv = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(t)));
-    ko = PyValue_DUP(kb);
-    vo = PyValue_DUP(vb);
-    ((PyTupleObject *)(tv))->ob_item[0] = ko;
-    _PyValue_CheckHome(((PyTupleObject *)(tv))->ob_item[0]);
-    ((PyTupleObject *)(tv))->ob_item[1] = vo;
-    _PyValue_CheckHome(((PyTupleObject *)(tv))->ob_item[1]);
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleTrack", _PyRop_TupleTrack(tv));
-    old_item = IR_HOME_LOAD(home_item, A, 0);
-    old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);
-    IR_HOME_WRITE(home_item, A, 0, t);
-    _PyValue_CheckHome(*home_item);
-    IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
-    _PyValue_CheckTemp(*home_pair_cursor);
-    ROP_TAIL_CLOSE(old_item, rop_ForIter_DictItems_Tail0_0);
-    ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_DictItems_Tail0_1);
-    IR_OUTLINE_DISPATCH();
-    rop_ForIter_DictItems_Tail0_0:
-    ROP_TAIL_PARK_FIRST(old_item);
-    goto rop_ForIter_DictItems_Tail0_Rest1;
-    rop_ForIter_DictItems_Tail0_1:
-    ROP_TAIL_PARK_FIRST(old_pair_cursor);
-    goto rop_ForIter_DictItems_Tail0_Rest2;
-    rop_ForIter_DictItems_Tail0_Rest1:
-    ROP_TAIL_PARK(old_pair_cursor);
-    rop_ForIter_DictItems_Tail0_Rest2:
-    ROP_TAIL_DISPATCH();
-    rop_ForIter_DictItems_dict_dense_pair2_General:
-    dict_dense_pair2_ge = (DK_ENTRIES((PyDictKeysObject *)(dict_dense_pair2_dk)) + (dict_dense_pair2_pos_u32));
-    dict_dense_pair2_gval_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_pair2_ge))->me_value);
-    dict_dense_pair2_gval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_pair2_gval_m));
-    if (Py_UNLIKELY(!(dict_dense_pair2_gval_ok))) {
-        goto rop_ForIter_DictItems_dict_dense_pair2_Raced;
-    }
-    dict_dense_pair2_gval_b = dict_dense_pair2_gval_m;
-    dict_dense_pair2_gkey_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_pair2_ge))->me_key);
-    dict_dense_pair2_gkey_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_pair2_gkey_m));
-    if (Py_UNLIKELY(!(dict_dense_pair2_gkey_ok))) {
-        goto rop_ForIter_DictItems_dict_dense_pair2_Raced;
-    }
-    dict_dense_pair2_gkey_b = dict_dense_pair2_gkey_m;
-    arg13 = dict_dense_pair2_gkey_b;
-    arg14 = dict_dense_pair2_gval_b;
-    dict_dense_pair2_kb = arg13;
-    dict_dense_pair2_vb = arg14;
-    goto rop_ForIter_DictItems_dict_dense_pair2_Advance;
-    rop_ForIter_DictItems_dict_dense_pair2_Raced:
-    JUMP_TO_PREDICTED(ForIter_Generic);
-    rop_ForIter_DictItems_AllocFailed1:
-    { rop_in_Cold_ForIter_DictItems_AllocFailed1 *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_DictItems_AllocFailed1);
-      ir_in->nc = nc;
-    }
-    IR_OUTLINE_GOTO(Cold_ForIter_DictItems_AllocFailed1);
-}
-
 IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
     // ForIter.DictItems: the cold region from rop_ForIter_DictItems_AllocFailed1
     int opcode = ROP_HANDLER_ForIter_DictItems;
@@ -52140,9 +51841,13 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
             is_unicode_keys3_general = ((uint8_t)(DICT_KEYS_GENERAL));
             is_unicode_keys3_unicode = (is_unicode_keys3_kind != is_unicode_keys3_general);
             dict_dense_pair2_is_uni = is_unicode_keys3_unicode;
-            if (Py_UNLIKELY(!(dict_dense_pair2_is_uni))) {
-                goto rop_ForIter_DictItems_dict_dense_pair2_General;
+            if (dict_dense_pair2_is_uni) {
+                IR_LOG_CASE(0);
+                goto rop_ForIter_DictItems_dict_dense_pair2_Unicode;
             }
+            IR_LOG_CASE(1);
+            goto rop_ForIter_DictItems_dict_dense_pair2_General;
+            rop_ForIter_DictItems_dict_dense_pair2_Unicode:
             dict_dense_pair2_ue = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(dict_dense_pair2_dk)) + (dict_dense_pair2_pos_u32));
             dict_dense_pair2_uval_m = PyValue_Borrow(((PyDictUnicodeEntry *)(dict_dense_pair2_ue))->me_value);
             dict_dense_pair2_uval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_pair2_uval_m));
@@ -52156,6 +51861,7 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
             arg2 = dict_dense_pair2_uval_b;
             dict_dense_pair2_kb = arg1;
             dict_dense_pair2_vb = arg2;
+            rop_ForIter_DictItems_dict_dense_pair2_Advance:
             dict_dense_pair2_next_raw = ((size_t)(dict_dense_pair2_raw) + (size_t)(1));
             dict_dense_pair2_nc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex(dict_dense_pair2_next_raw));
             arg3 = dict_dense_pair2_kb;
@@ -52239,12 +51945,24 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
             ev = dict_dense_pair2_none;
             goto rop_ForIter_DictItems_Exhausted;
             rop_ForIter_DictItems_dict_dense_pair2_General:
-            { rop_in_Cold_ForIter_DictItems_dict_dense_pair2_General *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_DictItems_dict_dense_pair2_General);
-              ir_in->dict_dense_pair2_raw = dict_dense_pair2_raw;
-              ir_in->dict_dense_pair2_dk = dict_dense_pair2_dk;
-              ir_in->dict_dense_pair2_pos_u32 = dict_dense_pair2_pos_u32;
+            dict_dense_pair2_ge = (DK_ENTRIES((PyDictKeysObject *)(dict_dense_pair2_dk)) + (dict_dense_pair2_pos_u32));
+            dict_dense_pair2_gval_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_pair2_ge))->me_value);
+            dict_dense_pair2_gval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_pair2_gval_m));
+            if (Py_UNLIKELY(!(dict_dense_pair2_gval_ok))) {
+                goto rop_ForIter_DictItems_dict_dense_pair2_Raced;
             }
-            IR_OUTLINE_GOTO(Cold_ForIter_DictItems_dict_dense_pair2_General);
+            dict_dense_pair2_gval_b = dict_dense_pair2_gval_m;
+            dict_dense_pair2_gkey_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_pair2_ge))->me_key);
+            dict_dense_pair2_gkey_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_pair2_gkey_m));
+            if (Py_UNLIKELY(!(dict_dense_pair2_gkey_ok))) {
+                goto rop_ForIter_DictItems_dict_dense_pair2_Raced;
+            }
+            dict_dense_pair2_gkey_b = dict_dense_pair2_gkey_m;
+            arg13 = dict_dense_pair2_gkey_b;
+            arg14 = dict_dense_pair2_gval_b;
+            dict_dense_pair2_kb = arg13;
+            dict_dense_pair2_vb = arg14;
+            goto rop_ForIter_DictItems_dict_dense_pair2_Advance;
             rop_ForIter_DictItems_dict_dense_pair2_Raced:
             JUMP_TO_PREDICTED(ForIter_Generic);
             rop_ForIter_DictItems_AllocFailed1:
@@ -52261,14 +51979,6 @@ typedef struct __attribute__((__may_alias__)) {
 } rop_in_Cold_ForIter_DictValues_dict_dense_single2_Slow;
 static_assert(sizeof(rop_in_Cold_ForIter_DictValues_dict_dense_single2_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_Slow);
-
-typedef struct __attribute__((__may_alias__)) {
-    size_t dict_dense_single2_raw;
-    PyDictKeysObject * dict_dense_single2_dk;
-    uint32_t dict_dense_single2_pos_u32;
-} rop_in_Cold_ForIter_DictValues_dict_dense_single2_General;
-static_assert(sizeof(rop_in_Cold_ForIter_DictValues_dict_dense_single2_General) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_General);
 
 IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_Slow) {
     // ForIter.DictValues: the cold region from rop_ForIter_DictValues_dict_dense_single2_Slow
@@ -52422,138 +52132,6 @@ IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_Slow) {
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
 }
 
-IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_General) {
-    // ForIter.DictValues: the cold region from rop_ForIter_DictValues_dict_dense_single2_General
-    int opcode = ROP_HANDLER_ForIter_DictValues;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow c;
-    bool is_idx;
-    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow r;
-    bool exact_dict_values1_is_object;
-    PyObject * exact_dict_values1_o;
-    PyTypeObject * exact_dict_values1_type;
-    PyTypeObject * exact_dict_values1_of;
-    bool exact_dict_values1_exact;
-    _PyDictViewObject * dv;
-    PyDictObject * d;
-    size_t dict_dense_single2_raw;
-    size_t dict_dense_single2_pos;
-    int64_t dict_dense_single2_raw_i;
-    int64_t dict_dense_single2_exp_i;
-    size_t dict_dense_single2_exp_used;
-    size_t dict_dense_single2_used;
-    bool dict_dense_single2_same_size;
-    bool dict_dense_single2_readable;
-    PyDictValues * dict_dense_single2_vals;
-    bool dict_dense_single2_combined;
-    PyDictKeysObject * dict_dense_single2_dk;
-    size_t dict_dense_single2_nentries;
-    bool dict_dense_single2_dense;
-    uint32_t dict_dense_single2_pos_u32;
-    size_t has_entry4_n;
-    size_t has_entry4_index;
-    bool has_entry4_in;
-    uint8_t is_unicode_keys3_kind;
-    uint8_t is_unicode_keys3_general;
-    bool is_unicode_keys3_unicode;
-    PyDictUnicodeEntry * dict_dense_single2_ue;
-    PyValueBorrow dict_dense_single2_uval_m;
-    bool dict_dense_single2_uval_ok;
-    PyValueBorrow dict_dense_single2_uval_b;
-    PyValue dict_dense_single2_uv_o;
-    size_t dict_dense_single2_next_raw;
-    PyValue dict_dense_single2_nc;
-    PyValue arg1;
-    PyValue arg2;
-    PyValue old_item;
-    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-    PyValue old_pair_cursor;
-    size_t arg3;
-    size_t arg4;
-    PyValue out5;
-    _PyStatusValue ret6;
-    PyValue arg7;
-    PyValue arg8;
-    PyValue own_pair_receiver = PyValue_NULL;
-    PyValue own_pair_cursor = PyValue_NULL;
-    PyValue dict_dense_single2_none;
-    PyDictKeyEntry * dict_dense_single2_ge;
-    PyValueBorrow dict_dense_single2_gval_m;
-    bool dict_dense_single2_gval_ok;
-    PyValueBorrow dict_dense_single2_gval_b;
-    PyValueBorrow dict_dense_single2_gkey_m;
-    bool dict_dense_single2_gkey_ok;
-    PyValueBorrow dict_dense_single2_gkey_b;
-    PyValue dict_dense_single2_gv_o;
-    size_t pos;
-    size_t exp_used;
-    PyValue iv;
-    PyValue nc;
-    PyValue ev;
-    bool exact_dv;
-    PyValue dict_dense_single2_iv;
-    bool dict_dense_single2_is_uni;
-    bool dict_dense_single2_has;
-    { const rop_in_Cold_ForIter_DictValues_dict_dense_single2_General *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_DictValues_dict_dense_single2_General);
-      dict_dense_single2_raw = ir_in->dict_dense_single2_raw;
-      dict_dense_single2_dk = ir_in->dict_dense_single2_dk;
-      dict_dense_single2_pos_u32 = ir_in->dict_dense_single2_pos_u32;
-    }
-    goto rop_ForIter_DictValues_dict_dense_single2_General;
-    rop_ForIter_DictValues_dict_dense_single2_Advance:
-    dict_dense_single2_next_raw = ((size_t)(dict_dense_single2_raw) + (size_t)(1));
-    dict_dense_single2_nc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex(dict_dense_single2_next_raw));
-    arg1 = dict_dense_single2_iv;
-    arg2 = dict_dense_single2_nc;
-    iv = arg1;
-    nc = arg2;
-    old_item = IR_HOME_LOAD(home_item, A, 0);
-    old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);
-    IR_HOME_WRITE(home_item, A, 0, iv);
-    _PyValue_CheckHome(*home_item);
-    IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
-    _PyValue_CheckTemp(*home_pair_cursor);
-    ROP_TAIL_CLOSE(old_item, rop_ForIter_DictValues_Tail0_0);
-    ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_DictValues_Tail0_1);
-    IR_OUTLINE_DISPATCH();
-    rop_ForIter_DictValues_Tail0_0:
-    IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(old_item);
-    goto rop_ForIter_DictValues_Tail0_Rest1;
-    rop_ForIter_DictValues_Tail0_1:
-    IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(old_pair_cursor);
-    goto rop_ForIter_DictValues_Tail0_Rest2;
-    rop_ForIter_DictValues_Tail0_Rest1:
-    ROP_TAIL_PARK(old_pair_cursor);
-    rop_ForIter_DictValues_Tail0_Rest2:
-    ROP_TAIL_DISPATCH();
-    rop_ForIter_DictValues_dict_dense_single2_General:
-    dict_dense_single2_ge = (DK_ENTRIES((PyDictKeysObject *)(dict_dense_single2_dk)) + (dict_dense_single2_pos_u32));
-    dict_dense_single2_gval_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_single2_ge))->me_value);
-    dict_dense_single2_gval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_gval_m));
-    if (Py_UNLIKELY(!(dict_dense_single2_gval_ok))) {
-        goto rop_ForIter_DictValues_dict_dense_single2_Raced;
-    }
-    dict_dense_single2_gval_b = dict_dense_single2_gval_m;
-    dict_dense_single2_gkey_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_single2_ge))->me_key);
-    dict_dense_single2_gkey_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_gkey_m));
-    if (Py_UNLIKELY(!(dict_dense_single2_gkey_ok))) {
-        goto rop_ForIter_DictValues_dict_dense_single2_Raced;
-    }
-    dict_dense_single2_gkey_b = dict_dense_single2_gkey_m;
-    dict_dense_single2_gv_o = PyValue_DUP(dict_dense_single2_gval_b);
-    dict_dense_single2_iv = dict_dense_single2_gv_o;
-    goto rop_ForIter_DictValues_dict_dense_single2_Advance;
-    rop_ForIter_DictValues_dict_dense_single2_Raced:
-    JUMP_TO_PREDICTED(ForIter_Generic);
-}
-
         TARGET(ForIter_DictValues) {
             // ForIter.DictValues (split)
             int opcode = ROP_HANDLER_ForIter_DictValues;
@@ -52695,9 +52273,13 @@ IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_General) {
             is_unicode_keys3_general = ((uint8_t)(DICT_KEYS_GENERAL));
             is_unicode_keys3_unicode = (is_unicode_keys3_kind != is_unicode_keys3_general);
             dict_dense_single2_is_uni = is_unicode_keys3_unicode;
-            if (Py_UNLIKELY(!(dict_dense_single2_is_uni))) {
-                goto rop_ForIter_DictValues_dict_dense_single2_General;
+            if (dict_dense_single2_is_uni) {
+                IR_LOG_CASE(0);
+                goto rop_ForIter_DictValues_dict_dense_single2_Unicode;
             }
+            IR_LOG_CASE(1);
+            goto rop_ForIter_DictValues_dict_dense_single2_General;
+            rop_ForIter_DictValues_dict_dense_single2_Unicode:
             dict_dense_single2_ue = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(dict_dense_single2_dk)) + (dict_dense_single2_pos_u32));
             dict_dense_single2_uval_m = PyValue_Borrow(((PyDictUnicodeEntry *)(dict_dense_single2_ue))->me_value);
             dict_dense_single2_uval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_uval_m));
@@ -52707,6 +52289,7 @@ IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_General) {
             dict_dense_single2_uval_b = dict_dense_single2_uval_m;
             dict_dense_single2_uv_o = PyValue_DUP(dict_dense_single2_uval_b);
             dict_dense_single2_iv = dict_dense_single2_uv_o;
+            rop_ForIter_DictValues_dict_dense_single2_Advance:
             dict_dense_single2_next_raw = ((size_t)(dict_dense_single2_raw) + (size_t)(1));
             dict_dense_single2_nc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex(dict_dense_single2_next_raw));
             arg1 = dict_dense_single2_iv;
@@ -52776,12 +52359,22 @@ IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_General) {
             ev = dict_dense_single2_none;
             goto rop_ForIter_DictValues_Exhausted;
             rop_ForIter_DictValues_dict_dense_single2_General:
-            { rop_in_Cold_ForIter_DictValues_dict_dense_single2_General *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_DictValues_dict_dense_single2_General);
-              ir_in->dict_dense_single2_raw = dict_dense_single2_raw;
-              ir_in->dict_dense_single2_dk = dict_dense_single2_dk;
-              ir_in->dict_dense_single2_pos_u32 = dict_dense_single2_pos_u32;
+            dict_dense_single2_ge = (DK_ENTRIES((PyDictKeysObject *)(dict_dense_single2_dk)) + (dict_dense_single2_pos_u32));
+            dict_dense_single2_gval_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_single2_ge))->me_value);
+            dict_dense_single2_gval_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_gval_m));
+            if (Py_UNLIKELY(!(dict_dense_single2_gval_ok))) {
+                goto rop_ForIter_DictValues_dict_dense_single2_Raced;
             }
-            IR_OUTLINE_GOTO(Cold_ForIter_DictValues_dict_dense_single2_General);
+            dict_dense_single2_gval_b = dict_dense_single2_gval_m;
+            dict_dense_single2_gkey_m = PyValue_Borrow(((PyDictKeyEntry *)(dict_dense_single2_ge))->me_key);
+            dict_dense_single2_gkey_ok = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(dict_dense_single2_gkey_m));
+            if (Py_UNLIKELY(!(dict_dense_single2_gkey_ok))) {
+                goto rop_ForIter_DictValues_dict_dense_single2_Raced;
+            }
+            dict_dense_single2_gkey_b = dict_dense_single2_gkey_m;
+            dict_dense_single2_gv_o = PyValue_DUP(dict_dense_single2_gval_b);
+            dict_dense_single2_iv = dict_dense_single2_gv_o;
+            goto rop_ForIter_DictValues_dict_dense_single2_Advance;
             rop_ForIter_DictValues_dict_dense_single2_Raced:
             JUMP_TO_PREDICTED(ForIter_Generic);
         }

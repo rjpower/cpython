@@ -372,6 +372,17 @@ class MemoryTests(unittest.TestCase):
                         break
                     hot_fillers.append((addr, chunk_size))
 
+            # Exhaust any remaining non-THP data-chunk pages via the cold
+            # whole-page allocator (verifying none enter the cold THP chunk).
+            checked_rw_chunks = set()
+            while (addr := jit_memory_alloc_cold(page_size)) is not None:
+                cid = addr // thp_chunk
+                self.assertNotEqual(cid, thp_chunk_id)
+                if cid not in checked_rw_chunks:
+                    self.assertEqual(maps_entry(addr)[:3], "rw-")
+                    checked_rw_chunks.add(cid)
+                rw_whole_pages.append(addr)
+
             self.assertIsNone(jit_memory_alloc_cold(page_size))
             for i, (addr, _) in enumerate(cold_blocks):
                 self.assertEqual(maps_entry(addr)[:3], "r-x")

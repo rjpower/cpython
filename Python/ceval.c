@@ -1222,11 +1222,11 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                       ingress == _PyIR_ERROR_INGRESS_EXIT_NOTRACE;
         _PyExceptionHandler found = {0};
         if (!exiting) {
-            found = get_frame_exception_handler(
-                frame, (int)_PyFrame_InstrOffset(frame, origin));
-            if (has_source) {
-                found = source;
-            }
+            found = has_source
+                ? source
+                : get_exception_handler(
+                    _PyFrame_GetCode(frame),
+                    (int)_PyFrame_InstrOffset(frame, origin));
         }
         if (ingress == _PyIR_ERROR_INGRESS_RAISE ||
             ingress == _PyIR_ERROR_INGRESS_CALLER ||
@@ -1268,6 +1268,9 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #ifndef Py_GIL_DISABLED
     after_tb_and_monitor_raise:
 #endif
+        if (!exiting) {
+            consume_frame_source_error(tstate, frame);
+        }
         if (found.handled) {
             if (found.recipe) {
                 error_apply_recipe(frame, found.recipe);

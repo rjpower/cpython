@@ -762,6 +762,9 @@ set_observed_mark(PyCodeObject *code, bool observed)
     if (code->_co_exec != NULL) {
         _PyIR_SetStartWord(code->_co_exec, _PyInterpreterState_GET());
     }
+    if (!observed) {
+        _PyTrace_CodeUnobserved(_PyInterpreterState_GET());
+    }
 }
 
 /* After DISABLE removed tools at word i, where a tool listened before if
@@ -2441,12 +2444,16 @@ done:;
         observed += monitoring->source_line_tools[j] != 0;
     }
     monitoring->observed_tools = observed;
+    bool was_observed = (code->_co_instrumentation_version & _PyCode_OBSERVED_MARK) != 0;
     FT_ATOMIC_STORE_UINTPTR_RELEASE(code->_co_instrumentation_version,
                                     global_version(interp));
     if (observed) {
         set_observed_mark(code, true);
     }
     _PyIR_SetStartWord(exec, interp);
+    if (!observed && was_observed) {
+        _PyTrace_CodeUnobserved(interp);
+    }
 
 #ifdef INSTRUMENT_DEBUG
     sanity_check_instrumentation(code);

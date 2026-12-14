@@ -547,17 +547,16 @@ get_exception_handler(PyCodeObject *code, int index)
     return none;
 }
 
-static _PyExceptionHandler
-get_frame_exception_handler(_PyInterpreterFrame *frame, int offset)
+static void
+consume_frame_source_error(PyThreadState *tstate_base, _PyInterpreterFrame *frame)
 {
-    _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
+    _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)tstate_base;
     _PyEvalActivation *activation = tstate->eval_activation;
     PyFrameObject *object = frame->frame_obj;
     if (object != NULL) {
         object->f_line_next = -1;
     }
     if (activation != NULL && activation->source_error_frame == frame) {
-        _PyExceptionHandler handler = activation->source_error_handler;
         activation->source_error_frame = NULL;
         activation->source_error_handler = (_PyExceptionHandler){0};
         if (object != NULL) {
@@ -565,9 +564,7 @@ get_frame_exception_handler(_PyInterpreterFrame *frame, int offset)
             object->f_source_event = -1;
             object->f_lineno = 0;
         }
-        return handler;
     }
-    return get_exception_handler(_PyFrame_GetCode(frame), offset);
 }
 
 /* Logic for the raise statement (too complicated for inlining).

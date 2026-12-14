@@ -1920,6 +1920,15 @@ call_native_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return call_vector_impl(tstate, frame, head, callable, receiver, keywords);
 }
 
+static inline PyValue
+check_cfunc_result(PyThreadState *tstate, PyObject *callable, PyObject *res_o)
+{
+    if (Py_UNLIKELY(res_o == NULL || _PyErr_Occurred(tstate))) {
+        res_o = _Py_CheckFunctionResult(tstate, callable, res_o, NULL);
+    }
+    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+}
+
 Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyAPI_FUNC(PyValue)
 _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValueBorrow fn, const _PyIRWord *head)
@@ -2013,7 +2022,7 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         _PyValue_AsKnownObjectBorrowPointer(small[0]));
                     _PyBorrowScope_Exit(tstate, mark);
                     _Py_LeaveRecursiveCallTstate(tstate);
-                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                    return check_cfunc_result(tstate, cobj, res_o);
                 }
             }
             else if (flags == METH_NOARGS && nargs == 0) {
@@ -2030,7 +2039,7 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         ml->ml_meth, self_o, NULL);
                     _PyBorrowScope_Exit(tstate, mark);
                     _Py_LeaveRecursiveCallTstate(tstate);
-                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                    return check_cfunc_result(tstate, cobj, res_o);
                 }
             }
             else if ((flags == METH_FASTCALL ||
@@ -2069,7 +2078,7 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     }
                     _PyBorrowScope_Exit(tstate, mark);
                     _Py_LeaveRecursiveCallTstate(tstate);
-                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                    return check_cfunc_result(tstate, cobj, res_o);
                 }
             }
         }
@@ -2110,7 +2119,7 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         _PyValue_AsKnownObjectBorrowPointer(small[1]));
                     _PyBorrowScope_Exit(tstate, mark);
                     _Py_LeaveRecursiveCallTstate(tstate);
-                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                    return check_cfunc_result(tstate, cobj, res_o);
                 }
                 else if (flags == METH_NOARGS && nargs == 1 &&
                          PyValue_IsObject(small[0]))
@@ -2125,7 +2134,7 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         _PyValue_AsKnownObjectBorrowPointer(small[0]), NULL);
                     _PyBorrowScope_Exit(tstate, mark);
                     _Py_LeaveRecursiveCallTstate(tstate);
-                    return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+                    return check_cfunc_result(tstate, cobj, res_o);
                 }
             }
         }

@@ -99,6 +99,7 @@ typedef struct _PyTraceEntry {
     uint8_t state;                  // _PyTraceState
     uint8_t aborts;
     uint8_t return_aborts;          // the aborts in a row at a return
+    uint8_t observed_aborted;       // aborted due to observed callee/root; re-arm on unobserve
     uint8_t retired;                // the times the thrash rule has unlinked its tree
     uint8_t linked;                 // the copy's jump goes to trace
     uint8_t short_trips;            // consecutive short-trip samples in ForIter pre-filter

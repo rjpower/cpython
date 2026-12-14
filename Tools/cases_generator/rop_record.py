@@ -29,7 +29,7 @@ from rop_bind import BOUND_OPS
 from rop_check import CANDIDATE, Program, arm_elements, group_parts
 from rop_expand import Origin, flatten
 from rop_facts import SHAPE_IS
-from rop_model import (makes_call, ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq, Guard,
+from rop_model import (makes_call, ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq, Goto, Guard,
                        HandleType, Let, Name, ScalarType, WrapType, flat_stmts, reachable,
                        successors, term_edges)
 
@@ -456,16 +456,44 @@ def payload_params(program: Program, blocks: Mapping[str, Block],
     return out
 
 
-def payload_field(block: Block, t: Branch, payloads: set[str]) -> bool:
-    """Whether a branch tests a field of an extern's payload, loaded in its block"""
+def payload_field(block: Block, t: Branch, payloads: set[str],
+                  kind_conds: set[str]) -> bool:
+    """Whether a branch tests a field of an extern's payload, loaded in its block,
+    or a dict's dynamic DictKeys.kind layout (unicode vs general entries)."""
     if not isinstance(t.cond, Name):
         return False
+    if t.cond.name in kind_conds:
+        return True
     for st in block.stmts:
         if isinstance(st, Let) and st.name == t.cond.name:
             v = st.value
             return (v.callee == "fb.Load" and isinstance(v.args[0], Name)
                     and v.args[0].name in payloads)
     return False
+
+
+def dict_keys_kind_conds(blocks: Mapping[str, Block],
+                         order: tuple[str, ...]) -> set[str]:
+    """SSA names derived from obj.LoadField(_, DictKeys.kind), tracked across
+    macro-inlining Goto block parameters."""
+    derived: set[str] = set()
+    for label in order:
+        b = blocks[label]
+        for st in b.stmts:
+            if isinstance(st, Let):
+                v = st.value
+                if (v.callee == "obj.LoadField" and len(v.args) >= 2 and
+                        getattr(v.args[1], "path", None) == "DictKeys.kind"):
+                    derived.add(st.name)
+                elif any(isinstance(a, Name) and a.name in derived for a in v.args):
+                    derived.add(st.name)
+        if isinstance(b.term, Goto):
+            tgt = b.term.target
+            params = blocks[tgt.label].params
+            for a, p in zip(tgt.args, params):
+                if isinstance(a, Name) and a.name in derived:
+                    derived.add(p.name)
+    return derived
 
 
 def trail_edges(program: Program, blocks: Mapping[str, Block],
@@ -478,13 +506,14 @@ def trail_edges(program: Program, blocks: Mapping[str, Block],
     later cases."""
     out: dict[tuple[str, str], int] = {}
     payloads = payload_params(program, blocks, order)
+    kind_conds = dict_keys_kind_conds(blocks, order)
     for label in order:
         o = origin.get(label)
         if o is not None and any(is_adaptation(program.macros.get(name)) is not None
                                  for name, _ in o.chain):
             continue
         t = blocks[label].term
-        if isinstance(t, Branch) and payload_field(blocks[label], t, payloads):
+        if isinstance(t, Branch) and payload_field(blocks[label], t, payloads, kind_conds):
             live = [e for e in (t.if_true, t.if_false) if e.freq is not Freq.cold and not e.miss]
         elif is_extern_call(program, t):
             live = [e for e in t.edges

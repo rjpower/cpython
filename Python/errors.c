@@ -7,6 +7,7 @@
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _Py_ReachedRecursionLimitWithMargin()
 #include "pycore_dict.h"          // PyDict_ContainsValue()
+#include "pycore_exceptions.h"    // _PyErr_NewBaseExceptionWithArgs()
 #include "pycore_fileutils.h"     // _PyFile_Flush
 #include "pycore_initconfig.h"    // _PyStatus_ERR()
 #include "pycore_pyerrors.h"      // _PyErr_Format()
@@ -179,11 +180,15 @@ get_normalization_failure_note(PyThreadState *tstate, PyObject *exception, PyVal
 
 /* Make value, an exception instance that the caller owns, the current
  * exception, chained to the exception being handled as its __context__. */
-static void
+void
 _PyErr_SetInstance(PyThreadState *tstate, PyObject *value)
 {
-    PyObject *exc_value = _PyErr_GetTopmostException(tstate)->exc_value;
-    if (exc_value != NULL && exc_value != Py_None) {
+    _PyErr_StackItem *top = tstate->exc_info;
+    PyObject *exc_value = top->exc_value;
+    if (Py_UNLIKELY(exc_value == NULL && top->previous_item != NULL)) {
+        exc_value = _PyErr_GetTopmostException(tstate)->exc_value;
+    }
+    if (Py_UNLIKELY(exc_value != NULL && exc_value != Py_None)) {
         /* Implicit exception chaining */
         Py_INCREF(exc_value);
         /* Avoid creating new reference cycles through the
@@ -227,6 +232,21 @@ _PyErr_SetInstance(PyThreadState *tstate, PyObject *value)
 void
 _PyErr_SetObject(PyThreadState *tstate, PyObject *exception, PyObject *value)
 {
+    if (exception == PyExc_IndexError) {
+        _Py_DECLARE_STR(list_err, "list index out of range");
+        if (value == &_Py_STR(list_err)) {
+            PyObject *args = tstate->interp->exc_state.list_index_error_args;
+            if (args != NULL) {
+                _PyErr_Clear(tstate);
+                PyObject *exc = _PyErr_NewBaseExceptionWithArgs(
+                    (PyTypeObject *)PyExc_IndexError, args);
+                if (exc != NULL) {
+                    _PyErr_SetInstance(tstate, exc);
+                }
+                return;
+            }
+        }
+    }
     if (exception != NULL &&
         !PyExceptionClass_Check(exception)) {
         _PyErr_Format(tstate, PyExc_SystemError,
@@ -349,8 +369,7 @@ void
     _PyErr_Clear(tstate);
 
     // The exception's args tuple holds the word: an inline key is not boxed.
-    PyValue args[1] = {{arg.bits}};
-    PyObject *exc = _PyErr_CreateExceptionFromArray(PyExc_KeyError, args, 1);
+    PyObject *exc = _PyErr_NewKeyErrorBits(arg.bits);
     if (!exc) {
         /* caller will expect error to be set anyway */
         return;
@@ -383,6 +402,24 @@ void
 _PyErr_SetString(PyThreadState *tstate, PyObject *exception,
                  const char *string)
 {
+    if (exception == PyExc_IndexError && string != NULL) {
+        PyObject *args = NULL;
+        if (string[0] == 't' && strcmp(string, "tuple index out of range") == 0) {
+            args = tstate->interp->exc_state.tuple_index_error_args;
+        }
+        else if (string[0] == 'l' && strcmp(string, "list index out of range") == 0) {
+            args = tstate->interp->exc_state.list_index_error_args;
+        }
+        if (args != NULL) {
+            _PyErr_Clear(tstate);
+            PyObject *exc = _PyErr_NewBaseExceptionWithArgs(
+                (PyTypeObject *)PyExc_IndexError, args);
+            if (exc != NULL) {
+                _PyErr_SetInstance(tstate, exc);
+            }
+            return;
+        }
+    }
     PyObject *value = PyUnicode_FromString(string);
     if (value != NULL) {
         _PyErr_SetObject(tstate, exception, value);

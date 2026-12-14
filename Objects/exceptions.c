@@ -10,7 +10,9 @@
 #include "pycore_ceval.h"         // _Py_EnterRecursiveCall
 #include "pycore_dict.h"          // PyDict_SetValue()
 #include "pycore_exceptions.h"    // struct _Py_exc_state
+#include "pycore_freelist.h"      // _Py_FREELIST_POP_UNCOUNTED_GC()
 #include "pycore_initconfig.h"
+#include "pycore_interpframe.h"   // _PyFrame_GetFrameObject()
 #include "pycore_list.h"          // PyList_GET_VALUE(), PyList_AppendValue()
 #include "pycore_long_value.h"    // _PyValue_AsLongAndOverflow()
 #include "pycore_modsupport.h"    // _PyArg_NoKeywords()
@@ -60,6 +62,296 @@ PyBaseExceptionObject_CAST(PyObject *exc)
     return (PyBaseExceptionObject *)exc;
 }
 
+static void BaseException_dealloc(PyObject *op);
+static inline void attr_error_clear_lazy_tp(PyAttributeErrorObject *self);
+static int attr_error_ensure_args_locked(PyAttributeErrorObject *self);
+
+static inline bool
+is_base_exception_freelist_type(PyTypeObject *tp)
+{
+    return !(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) &&
+           tp->tp_basicsize == sizeof(PyBaseExceptionObject) &&
+           tp->tp_dealloc == BaseException_dealloc &&
+           tp->tp_itemsize == 0 &&
+           tp->tp_weaklistoffset == 0;
+}
+
+static inline PyBaseExceptionObject *
+alloc_exception_untracked(PyTypeObject *type)
+{
+    PyBaseExceptionObject *self;
+    if (type == (PyTypeObject *)PyExc_AttributeError) {
+        self = (PyBaseExceptionObject *)_Py_FREELIST_POP_UNCOUNTED_GC(
+            PyAttributeErrorObject, attr_errors);
+        if (self == NULL) {
+#ifdef _Py_NO_GC_HEAD
+            self = (PyBaseExceptionObject *)_PyObject_GC_NewUntracked(type);
+#else
+            self = PyObject_GC_New(PyBaseExceptionObject, type);
+#endif
+        }
+        if (self != NULL) {
+            PyAttributeErrorObject *ae = (PyAttributeErrorObject *)self;
+            ae->obj = NULL;
+            ae->name = NULL;
+            ae->lazy_tp = 0;
+        }
+        return self;
+    }
+    if (type == (PyTypeObject *)PyExc_StopIteration) {
+        self = (PyBaseExceptionObject *)_Py_FREELIST_POP_UNCOUNTED_GC(
+            PyStopIterationObject, stop_iterations);
+        if (self == NULL) {
+#ifdef _Py_NO_GC_HEAD
+            self = (PyBaseExceptionObject *)_PyObject_GC_NewUntracked(type);
+#else
+            self = PyObject_GC_New(PyBaseExceptionObject, type);
+#endif
+        }
+        if (self != NULL) {
+            ((PyStopIterationObject *)self)->value = PyValue_NULL;
+        }
+        return self;
+    }
+    if (is_base_exception_freelist_type(type)) {
+        self = _Py_FREELIST_POP_UNCOUNTED_GC(PyBaseExceptionObject, base_exceptions);
+        if (self != NULL) {
+            Py_SET_TYPE(self, type);
+            return self;
+        }
+#ifdef _Py_NO_GC_HEAD
+        return (PyBaseExceptionObject *)_PyObject_GC_NewUntracked(type);
+#else
+        return PyObject_GC_New(PyBaseExceptionObject, type);
+#endif
+    }
+    return PyObject_GC_New(PyBaseExceptionObject, type);
+}
+
+static inline void
+init_exception_base_fields(PyBaseExceptionObject *self)
+{
+    self->dict = NULL;
+    self->notes = NULL;
+    self->traceback = NULL;
+    self->cause = NULL;
+    self->context = NULL;
+    self->suppress_context = 0;
+    self->lazy_tb_slot = 0;
+    self->lazy_tb_lasti = 0;
+}
+
+static inline int
+ensure_exception_args_locked(PyBaseExceptionObject *self)
+{
+    if (Py_UNLIKELY(Py_IS_TYPE(self, (PyTypeObject *)PyExc_AttributeError) &&
+                    ((PyAttributeErrorObject *)self)->lazy_tp != 0))
+    {
+        return attr_error_ensure_args_locked((PyAttributeErrorObject *)self);
+    }
+    return 0;
+}
+
+#ifndef Py_GIL_DISABLED
+void
+_PyException_DetachLazyTB(PyBaseExceptionObject *bexc)
+{
+    uint8_t slot1 = bexc->lazy_tb_slot;
+    if (slot1 == 0) {
+        return;
+    }
+    uint8_t slot = (uint8_t)(slot1 - 1);
+    struct _Py_exc_state *state = get_exc_state();
+    assert(slot < _PY_LAZY_TB_SLOTS);
+    _PyInterpreterFrame *frame = state->lazy_tb[slot].frame;
+    assert(frame != NULL);
+    assert(state->lazy_tb[slot].exc == bexc);
+    state->lazy_tb[slot].frame = NULL;
+    state->lazy_tb[slot].exc = NULL;
+    state->lazy_tb_mask &= (uint16_t)~(1u << slot);
+    bexc->lazy_tb_slot = 0;
+    frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
+    if (frame->frame_obj == NULL && !_PyFrame_OwnsCode(frame)) {
+        frame->flags &= (uint8_t)~_PyFRAME_F_COLD;
+    }
+}
+
+int
+_PyException_MaterializeLazyTB(PyBaseExceptionObject *bexc)
+{
+    uint8_t slot1 = bexc->lazy_tb_slot;
+    if (slot1 == 0) {
+        return 0;
+    }
+    uint8_t slot = (uint8_t)(slot1 - 1);
+    int lasti = bexc->lazy_tb_lasti;
+    struct _Py_exc_state *state = get_exc_state();
+    assert(slot < _PY_LAZY_TB_SLOTS);
+    _PyInterpreterFrame *frame = state->lazy_tb[slot].frame;
+    assert(frame != NULL);
+    assert(state->lazy_tb[slot].exc == bexc);
+    state->lazy_tb[slot].frame = NULL;
+    state->lazy_tb[slot].exc = NULL;
+    state->lazy_tb_mask &= (uint16_t)~(1u << slot);
+    bexc->lazy_tb_slot = 0;
+    frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
+
+    PyFrameObject *f = _PyFrame_GetFrameObject(frame);
+    if (f == NULL) {
+        if (frame->frame_obj == NULL && !_PyFrame_OwnsCode(frame)) {
+            frame->flags &= (uint8_t)~_PyFRAME_F_COLD;
+        }
+        return -1;
+    }
+    PyObject *newtb = _PyTraceBack_FromFrameAndLasti(bexc->traceback, f, lasti);
+    if (newtb == NULL) {
+        return -1;
+    }
+    Py_XSETREF(bexc->traceback, newtb);
+    return 0;
+}
+
+void
+_PyFrame_MaterializeLazyTB(_PyInterpreterFrame *frame)
+{
+    if (!_PyFrame_HasLazyTB(frame)) {
+        return;
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    struct _Py_exc_state *state = &tstate->interp->exc_state;
+    uint16_t mask = state->lazy_tb_mask;
+    while (mask != 0) {
+        int slot = __builtin_ctz((unsigned int)mask);
+        mask &= (uint16_t)(mask - 1);
+        if (state->lazy_tb[slot].frame == frame) {
+            PyBaseExceptionObject *bexc = state->lazy_tb[slot].exc;
+            assert(bexc != NULL);
+            PyObject *saved = tstate->current_exception;
+            tstate->current_exception = NULL;
+            if (_PyException_MaterializeLazyTB(bexc) < 0) {
+                PyErr_Clear();
+            }
+            tstate->current_exception = saved;
+            return;
+        }
+    }
+    assert(0 && "_PyFRAME_F_HAS_LAZY_TB set but frame not in lazy_tb table");
+    frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
+}
+
+int
+_PyException_AttachLazyTB(PyThreadState *tstate,
+                          PyBaseExceptionObject *bexc,
+                          _PyInterpreterFrame *frame)
+{
+    assert(frame->owner == FRAME_OWNED_BY_THREAD);
+    assert(frame->frame_obj == NULL);
+    assert(!_PyFrame_IsIncomplete(frame));
+    struct _Py_exc_state *state = &tstate->interp->exc_state;
+
+    if (Py_UNLIKELY(bexc->lazy_tb_slot != 0)) {
+        PyObject *saved = tstate->current_exception;
+        tstate->current_exception = NULL;
+        int rc = _PyException_MaterializeLazyTB(bexc);
+        if (rc < 0) {
+            _PyErr_ChainExceptions1(saved);
+            return -1;
+        }
+        tstate->current_exception = saved;
+        if (frame->frame_obj != NULL) {
+            return 1;
+        }
+    }
+    if (Py_UNLIKELY(_PyFrame_HasLazyTB(frame))) {
+        _PyFrame_MaterializeLazyTB(frame);
+        return 1;
+    }
+    uint16_t free_bits = (uint16_t)(~state->lazy_tb_mask);
+    uint8_t slot;
+    if (!Py_UNLIKELY(free_bits == 0)) {
+        slot = (uint8_t)__builtin_ctz((unsigned int)free_bits);
+    }
+    else {
+        slot = state->lazy_tb_evict_cursor;
+        state->lazy_tb_evict_cursor = (uint8_t)((slot + 1) & (_PY_LAZY_TB_SLOTS - 1));
+        PyBaseExceptionObject *victim = state->lazy_tb[slot].exc;
+        assert(victim != NULL);
+        PyObject *saved = tstate->current_exception;
+        tstate->current_exception = NULL;
+        if (_PyException_MaterializeLazyTB(victim) < 0) {
+            PyErr_Clear();
+        }
+        tstate->current_exception = saved;
+        assert((state->lazy_tb_mask & (1u << slot)) == 0);
+    }
+    state->lazy_tb[slot].frame = frame;
+    state->lazy_tb[slot].exc = bexc;
+    state->lazy_tb_mask |= (uint16_t)(1u << slot);
+    bexc->lazy_tb_slot = (unsigned char)(slot + 1);
+    bexc->lazy_tb_lasti = PyUnstable_InterpreterFrame_GetLasti(frame);
+    frame->flags |= (uint8_t)(_PyFRAME_F_COLD | _PyFRAME_F_HAS_LAZY_TB);
+    return 0;
+}
+#endif
+
+PyObject *
+_PyErr_NewBaseExceptionWithArgs(PyTypeObject *type, PyObject *args_tuple)
+{
+    assert(is_base_exception_freelist_type(type));
+    assert(args_tuple != NULL && PyTuple_Check(args_tuple));
+    PyBaseExceptionObject *self = alloc_exception_untracked(type);
+    if (self == NULL) {
+        return NULL;
+    }
+    init_exception_base_fields(self);
+    self->args = Py_NewRef(args_tuple);
+    _PyObject_GC_TRACK((PyObject *)self);
+    return (PyObject *)self;
+}
+
+PyObject *
+_PyErr_NewKeyErrorBits(uint64_t key_bits)
+{
+    PyTypeObject *type = (PyTypeObject *)PyExc_KeyError;
+    PyBaseExceptionObject *self = alloc_exception_untracked(type);
+    if (self == NULL) {
+        return NULL;
+    }
+    init_exception_base_fields(self);
+    PyValue arg = {key_bits};
+    self->args = _PyTuple_FromValueArray(&arg, 1);
+    if (self->args == NULL) {
+        PyObject_GC_Del(self);
+        return NULL;
+    }
+    _PyObject_GC_TRACK((PyObject *)self);
+    return (PyObject *)self;
+}
+
+void
+_PyErr_SetAttributeErrorInstance(PyThreadState *tstate, PyTypeObject *tp,
+                                 PyObject *obj, PyObject *name)
+{
+    if (tstate->current_exception != NULL) {
+        _PyErr_Clear(tstate);
+    }
+    PyAttributeErrorObject *self = (PyAttributeErrorObject *)alloc_exception_untracked(
+        (PyTypeObject *)PyExc_AttributeError);
+    if (self == NULL) {
+        return;
+    }
+    init_exception_base_fields((PyBaseExceptionObject *)self);
+    self->args = NULL;
+    self->obj = Py_XNewRef(obj);
+    self->name = Py_NewRef(name);
+    if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+        Py_INCREF(tp);
+    }
+    self->lazy_tp = (uintptr_t)tp | _PY_ATTR_ERR_LAZY_INSTANCE;
+    _PyObject_GC_TRACK((PyObject *)self);
+    _PyErr_SetInstance(tstate, (PyObject *)self);
+}
+
 /*
  *    BaseException
  */
@@ -68,14 +360,34 @@ BaseException_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 {
     PyBaseExceptionObject *self;
 
+    if (is_base_exception_freelist_type(type) ||
+        type == (PyTypeObject *)PyExc_AttributeError ||
+        type == (PyTypeObject *)PyExc_StopIteration)
+    {
+        self = alloc_exception_untracked(type);
+        if (!self) {
+            return NULL;
+        }
+        init_exception_base_fields(self);
+        if (args) {
+            self->args = Py_NewRef(args);
+        }
+        else {
+            self->args = PyTuple_New(0);
+            if (!self->args) {
+                PyObject_GC_Del(self);
+                return NULL;
+            }
+        }
+        _PyObject_GC_TRACK((PyObject *)self);
+        return (PyObject *)self;
+    }
+
     self = (PyBaseExceptionObject *)type->tp_alloc(type, 0);
     if (!self)
         return NULL;
     /* the dict is created on the fly in PyObject_GenericSetAttr */
-    self->dict = NULL;
-    self->notes = NULL;
-    self->traceback = self->cause = self->context = NULL;
-    self->suppress_context = 0;
+    init_exception_base_fields(self);
 
     if (args) {
         self->args = Py_NewRef(args);
@@ -98,6 +410,9 @@ BaseException_init(PyObject *op, PyObject *args, PyObject *kwds)
     if (!_PyArg_NoKeywords(Py_TYPE(self)->tp_name, kwds))
         return -1;
 
+    if (Py_IS_TYPE(self, (PyTypeObject *)PyExc_AttributeError)) {
+        attr_error_clear_lazy_tp((PyAttributeErrorObject *)self);
+    }
     Py_XSETREF(self->args, Py_NewRef(args));
     return 0;
 }
@@ -113,18 +428,13 @@ new_exception_base(PyTypeObject *type, const PyValue *args, Py_ssize_t nargs)
     /* PyObject_GC_Del below does not release a heap type's reference. */
     assert(type->tp_itemsize == 0 && PyType_IS_GC(type));
     assert(!(type->tp_flags & Py_TPFLAGS_HEAPTYPE));
-    PyBaseExceptionObject *self = PyObject_GC_New(PyBaseExceptionObject, type);
+    PyBaseExceptionObject *self = alloc_exception_untracked(type);
     if (!self) {
         return NULL;
     }
 
     // The dict is created on the fly in PyObject_GenericSetAttr()
-    self->dict = NULL;
-    self->notes = NULL;
-    self->traceback = NULL;
-    self->cause = NULL;
-    self->context = NULL;
-    self->suppress_context = 0;
+    init_exception_base_fields(self);
     self->args = _PyTuple_FromValueArray(args, nargs);
     if (!self->args) {
         PyObject_GC_Del(self);
@@ -181,6 +491,7 @@ AttributeError_vectorcall(PyThreadState *tstate, PyObject *type_obj,
     if (self) {
         self->obj = NULL;
         self->name = NULL;
+        self->lazy_tp = 0;
         PyObject_GC_Track(self);
     }
     return PyValue_PrepareOwned((PyObject *)self);
@@ -191,6 +502,11 @@ static int
 BaseException_clear(PyObject *op)
 {
     PyBaseExceptionObject *self = PyBaseExceptionObject_CAST(op);
+#ifndef Py_GIL_DISABLED
+    if (Py_UNLIKELY(self->lazy_tb_slot != 0)) {
+        _PyException_DetachLazyTB(self);
+    }
+#endif
     Py_CLEAR(self->dict);
     Py_CLEAR(self->args);
     Py_CLEAR(self->notes);
@@ -204,12 +520,18 @@ static void
 BaseException_dealloc(PyObject *op)
 {
     PyBaseExceptionObject *self = PyBaseExceptionObject_CAST(op);
-    PyObject_GC_UnTrack(self);
+    _PyObject_GC_UnTrackIfTracked(self);
     // bpo-44348: The trashcan mechanism prevents stack overflow when deleting
     // long chains of exceptions. For example, exceptions can be chained
     // through the __context__ attributes or the __traceback__ attribute.
     (void)BaseException_clear(op);
-    Py_TYPE(self)->tp_free(self);
+    PyTypeObject *tp = Py_TYPE(self);
+    if (is_base_exception_freelist_type(tp)) {
+        _Py_FREELIST_FREE_UNCOUNTED_GC(base_exceptions, self, tp->tp_free);
+    }
+    else {
+        tp->tp_free(self);
+    }
 }
 
 static int
@@ -234,6 +556,9 @@ static PyObject *
 BaseException_str_impl(PyBaseExceptionObject *self)
 /*[clinic end generated code: output=f9cf63c6d14a73fe input=cd946062d6786776]*/
 {
+    if (ensure_exception_args_locked(self) < 0) {
+        return NULL;
+    }
     switch (PyTuple_GET_SIZE(self->args)) {
     case 0:
         return Py_GetConstant(Py_CONSTANT_EMPTY_STR);
@@ -260,6 +585,9 @@ static PyObject *
 BaseException_repr_impl(PyBaseExceptionObject *self)
 /*[clinic end generated code: output=c885549a153a6007 input=20941168ad0ab577]*/
 {
+    if (ensure_exception_args_locked(self) < 0) {
+        return NULL;
+    }
     const char *name = _PyType_Name(Py_TYPE(self));
     if (PyTuple_GET_SIZE(self->args) == 1) {
         PyObject *arg = _PyValue_AsObjectAt(PyTuple_GET_VALUE((PyObject *)self->args, 0),
@@ -285,6 +613,9 @@ static PyValue
 BaseException___reduce___impl(PyBaseExceptionObject *self)
 /*[clinic end generated code: output=9ce4b122502f6677 input=283be5a10d9c964f]*/
 {
+    if (ensure_exception_args_locked(self) < 0) {
+        return PyValue_NULL;
+    }
     if (self->args && self->dict)
         return _PyValue_FromObjectResult(_PyTuple_PackValues(3, (PyValueBorrow[]){_PyValue_FromObjectKnown(_PyObject_CAST(Py_TYPE(self))), PyValue_FromObjectBorrow(self->args), PyValue_FromObjectBorrow(self->dict)}));
     else
@@ -428,6 +759,9 @@ static PyObject *
 BaseException_args_get_impl(PyBaseExceptionObject *self)
 /*[clinic end generated code: output=e02e34e35cf4d677 input=64282386e4d7822d]*/
 {
+    if (ensure_exception_args_locked(self) < 0) {
+        return NULL;
+    }
     if (self->args == NULL) {
         Py_RETURN_NONE;
     }
@@ -448,6 +782,9 @@ BaseException_args_set_impl(PyBaseExceptionObject *self, PyObject *value)
     seq = _PyValue_SequenceTuple(PyValue_FromObjectBorrow(value));
     if (!seq)
         return -1;
+    if (Py_IS_TYPE(self, (PyTypeObject *)PyExc_AttributeError)) {
+        attr_error_clear_lazy_tp((PyAttributeErrorObject *)self);
+    }
     Py_XSETREF(self->args, seq);
     return 0;
 }
@@ -462,6 +799,13 @@ static PyObject *
 BaseException___traceback___get_impl(PyBaseExceptionObject *self)
 /*[clinic end generated code: output=17cf874a52339398 input=a2277f0de62170cf]*/
 {
+#ifndef Py_GIL_DISABLED
+    if (Py_UNLIKELY(self->lazy_tb_slot != 0)) {
+        if (_PyException_MaterializeLazyTB(self) < 0) {
+            return NULL;
+        }
+    }
+#endif
     if (self->traceback == NULL) {
         Py_RETURN_NONE;
     }
@@ -481,9 +825,19 @@ BaseException___traceback___set_impl(PyBaseExceptionObject *self,
 /*[clinic end generated code: output=a82c86d9f29f48f0 input=12676035676badad]*/
 {
     if (PyTraceBack_Check(value)) {
+#ifndef Py_GIL_DISABLED
+        if (Py_UNLIKELY(self->lazy_tb_slot != 0)) {
+            _PyException_DetachLazyTB(self);
+        }
+#endif
         Py_XSETREF(self->traceback, Py_NewRef(value));
     }
     else if (value == Py_None) {
+#ifndef Py_GIL_DISABLED
+        if (Py_UNLIKELY(self->lazy_tb_slot != 0)) {
+            _PyException_DetachLazyTB(self);
+        }
+#endif
         Py_CLEAR(self->traceback);
     }
     else {
@@ -589,9 +943,21 @@ static PyGetSetDef BaseException_getset[] = {
 PyObject *
 PyException_GetTraceback(PyObject *self)
 {
+    PyBaseExceptionObject *bexc = PyBaseExceptionObject_CAST(self);
+#ifndef Py_GIL_DISABLED
+    if (Py_UNLIKELY(bexc->lazy_tb_slot != 0)) {
+        PyThreadState *tstate = _PyThreadState_GET();
+        PyObject *saved = tstate->current_exception;
+        tstate->current_exception = NULL;
+        if (_PyException_MaterializeLazyTB(bexc) < 0) {
+            PyErr_Clear();
+        }
+        tstate->current_exception = saved;
+    }
+#endif
     PyObject *traceback;
     Py_BEGIN_CRITICAL_SECTION(self);
-    traceback = Py_XNewRef(PyBaseExceptionObject_CAST(self)->traceback);
+    traceback = Py_XNewRef(bexc->traceback);
     Py_END_CRITICAL_SECTION();
     return traceback;
 }
@@ -650,9 +1016,12 @@ PyException_SetContext(PyObject *self, PyObject *context)
 PyObject *
 PyException_GetArgs(PyObject *self)
 {
-    PyObject *args;
+    PyBaseExceptionObject *bexc = PyBaseExceptionObject_CAST(self);
+    PyObject *args = NULL;
     Py_BEGIN_CRITICAL_SECTION(self);
-    args = Py_NewRef(PyBaseExceptionObject_CAST(self)->args);
+    if (ensure_exception_args_locked(bexc) == 0) {
+        args = Py_NewRef(bexc->args);
+    }
     Py_END_CRITICAL_SECTION();
     return args;
 }
@@ -660,9 +1029,13 @@ PyException_GetArgs(PyObject *self)
 void
 PyException_SetArgs(PyObject *self, PyObject *args)
 {
+    PyBaseExceptionObject *bexc = PyBaseExceptionObject_CAST(self);
     Py_BEGIN_CRITICAL_SECTION(self);
+    if (Py_IS_TYPE(bexc, (PyTypeObject *)PyExc_AttributeError)) {
+        attr_error_clear_lazy_tp((PyAttributeErrorObject *)bexc);
+    }
     Py_INCREF(args);
-    Py_XSETREF(PyBaseExceptionObject_CAST(self)->args, args);
+    Py_XSETREF(bexc->args, args);
     Py_END_CRITICAL_SECTION();
 }
 
@@ -869,9 +1242,15 @@ StopIteration_clear(PyObject *op)
 static void
 StopIteration_dealloc(PyObject *self)
 {
-    PyObject_GC_UnTrack(self);
+    _PyObject_GC_UnTrackIfTracked(self);
     (void)StopIteration_clear(self);
-    Py_TYPE(self)->tp_free(self);
+    PyTypeObject *tp = Py_TYPE(self);
+    if (tp == (PyTypeObject *)PyExc_StopIteration) {
+        _Py_FREELIST_FREE_UNCOUNTED_GC(stop_iterations, self, tp->tp_free);
+    }
+    else {
+        tp->tp_free(self);
+    }
 }
 
 static int
@@ -1738,6 +2117,10 @@ is_same_exception_metadata(PyObject *exc1, PyObject *exc2)
 
     PyBaseExceptionObject *e1 = (PyBaseExceptionObject *)exc1;
     PyBaseExceptionObject *e2 = (PyBaseExceptionObject *)exc2;
+#ifndef Py_GIL_DISABLED
+    assert(e1->lazy_tb_slot == 0);
+    assert(e2->lazy_tb_slot == 0);
+#endif
 
     return (e1->notes == e2->notes &&
             e1->traceback == e2->traceback &&
@@ -1766,6 +2149,13 @@ _PyExc_PrepReraiseStar(PyObject *orig, PyObject *excs)
 {
     /* orig must be a raised & caught exception, so it has a traceback */
     assert(PyExceptionInstance_Check(orig));
+#ifndef Py_GIL_DISABLED
+    if (PyBaseExceptionObject_CAST(orig)->lazy_tb_slot != 0 &&
+        _PyException_MaterializeLazyTB(PyBaseExceptionObject_CAST(orig)) < 0)
+    {
+        return NULL;
+    }
+#endif
     assert(PyBaseExceptionObject_CAST(orig)->traceback != NULL);
 
     assert(PyList_Check(excs));
@@ -1819,6 +2209,14 @@ _PyExc_PrepReraiseStar(PyObject *orig, PyObject *excs)
             Py_DECREF(e);
             continue;
         }
+#ifndef Py_GIL_DISABLED
+        if (PyBaseExceptionObject_CAST(e)->lazy_tb_slot != 0 &&
+            _PyException_MaterializeLazyTB(PyBaseExceptionObject_CAST(e)) < 0)
+        {
+            Py_DECREF(e);
+            goto done;
+        }
+#endif
         bool is_reraise = is_same_exception_metadata(e, orig);
         PyObject *append_list = is_reraise ? reraised_list : raised_list;
         int err = PyList_AppendValue(append_list, PyValue_FromObjectBorrow(e));
@@ -2411,6 +2809,8 @@ OSError_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 
     self->dict = NULL;
     self->traceback = self->cause = self->context = NULL;
+    self->lazy_tb_slot = 0;
+    self->lazy_tb_lasti = 0;
     self->written = -1;
 
     if (!oserror_use_init(type)) {
@@ -2875,10 +3275,50 @@ AttributeError_init(PyObject *op, PyObject *args, PyObject *kwds)
     return 0;
 }
 
+static inline void
+attr_error_clear_lazy_tp(PyAttributeErrorObject *self)
+{
+    uintptr_t tagged = self->lazy_tp;
+    if (tagged != 0) {
+        self->lazy_tp = 0;
+        PyTypeObject *tp = (PyTypeObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+        if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+            Py_DECREF(tp);
+        }
+    }
+}
+
+static int
+attr_error_ensure_args_locked(PyAttributeErrorObject *self)
+{
+    if (self->lazy_tp == 0) {
+        return 0;
+    }
+    PyTypeObject *tp = (PyTypeObject *)(self->lazy_tp & ~_PY_ATTR_ERR_LAZY_MASK);
+    PyObject *name = self->name;
+    assert(name != NULL && PyUnicode_Check(name));
+    PyObject *msg = PyUnicode_FromFormat(
+        "'%.100s' object has no attribute '%U'",
+        tp->tp_name, name);
+    if (msg == NULL) {
+        return -1;
+    }
+    PyObject *args = PyTuple_New(1);
+    if (args == NULL) {
+        Py_DECREF(msg);
+        return -1;
+    }
+    PyTuple_SET_VALUE(args, 0, PyValue_FromObjectSteal(msg));
+    Py_XSETREF(self->args, args);
+    attr_error_clear_lazy_tp(self);
+    return 0;
+}
+
 static int
 AttributeError_clear(PyObject *op)
 {
     PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
+    attr_error_clear_lazy_tp(self);
     Py_CLEAR(self->obj);
     Py_CLEAR(self->name);
     return BaseException_clear(op);
@@ -2887,9 +3327,15 @@ AttributeError_clear(PyObject *op)
 static void
 AttributeError_dealloc(PyObject *self)
 {
-    _PyObject_GC_UNTRACK(self);
+    _PyObject_GC_UnTrackIfTracked(self);
     (void)AttributeError_clear(self);
-    Py_TYPE(self)->tp_free(self);
+    PyTypeObject *tp = Py_TYPE(self);
+    if (tp == (PyTypeObject *)PyExc_AttributeError) {
+        _Py_FREELIST_FREE_UNCOUNTED_GC(attr_errors, self, tp->tp_free);
+    }
+    else {
+        tp->tp_free(self);
+    }
 }
 
 static PyObject *
@@ -2906,7 +3352,12 @@ AttributeError_str(PyObject *op)
         message the caller gave. */
 
     Py_BEGIN_CRITICAL_SECTION(self);
-    if (self->obj && self->name && PyUnicode_Check(self->name)) {
+    if (self->lazy_tp != 0) {
+        if (attr_error_ensure_args_locked(self) < 0) {
+            error = 1;
+        }
+    }
+    else if (self->obj && self->name && PyUnicode_Check(self->name)) {
         Py_ssize_t nargs = PyTuple_GET_SIZE(self->args);
         int synthesize = (nargs == 0);
         if (nargs == 1) {
@@ -2981,6 +3432,12 @@ AttributeError_traverse(PyObject *op, visitproc visit, void *arg)
     PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
     Py_VISIT(self->obj);
     Py_VISIT(self->name);
+    if (self->lazy_tp != 0) {
+        PyTypeObject *tp = (PyTypeObject *)(self->lazy_tp & ~_PY_ATTR_ERR_LAZY_MASK);
+        if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+            Py_VISIT(tp);
+        }
+    }
     return BaseException_traverse(op, visit, arg);
 }
 
@@ -2989,6 +3446,13 @@ static PyObject *
 AttributeError_getstate(PyObject *op, PyObject *Py_UNUSED(ignored))
 {
     PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
+    int rc = 0;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    rc = attr_error_ensure_args_locked(self);
+    Py_END_CRITICAL_SECTION();
+    if (rc < 0) {
+        return NULL;
+    }
     PyObject *dict = self->dict;
     if (self->name || self->args) {
         dict = dict ? PyDict_Copy(dict) : PyDict_New();
@@ -3028,9 +3492,65 @@ AttributeError_reduce(PyObject *op, PyObject *Py_UNUSED(ignored))
     return return_value;
 }
 
-static PyMemberDef AttributeError_members[] = {
-    {"name", _Py_T_OBJECT, offsetof(PyAttributeErrorObject, name), 0, PyDoc_STR("attribute name")},
-    {"obj", _Py_T_OBJECT, offsetof(PyAttributeErrorObject, obj), 0, PyDoc_STR("object")},
+static PyObject *
+AttributeError_name_get(PyObject *op, void *Py_UNUSED(closure))
+{
+    PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
+    PyObject *res;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    res = self->name ? Py_NewRef(self->name) : Py_NewRef(Py_None);
+    Py_END_CRITICAL_SECTION();
+    return res;
+}
+
+static int
+AttributeError_name_set(PyObject *op, PyObject *value, void *Py_UNUSED(closure))
+{
+    PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
+    int rc = 0;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    if (self->lazy_tp != 0 && attr_error_ensure_args_locked(self) < 0) {
+        rc = -1;
+    }
+    else {
+        Py_XSETREF(self->name, Py_XNewRef(value));
+    }
+    Py_END_CRITICAL_SECTION();
+    return rc;
+}
+
+static PyObject *
+AttributeError_obj_get(PyObject *op, void *Py_UNUSED(closure))
+{
+    PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
+    PyObject *res;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    res = self->obj ? Py_NewRef(self->obj) : Py_NewRef(Py_None);
+    Py_END_CRITICAL_SECTION();
+    return res;
+}
+
+static int
+AttributeError_obj_set(PyObject *op, PyObject *value, void *Py_UNUSED(closure))
+{
+    PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
+    int rc = 0;
+    Py_BEGIN_CRITICAL_SECTION(self);
+    if (self->lazy_tp != 0 && attr_error_ensure_args_locked(self) < 0) {
+        rc = -1;
+    }
+    else {
+        Py_XSETREF(self->obj, Py_XNewRef(value));
+    }
+    Py_END_CRITICAL_SECTION();
+    return rc;
+}
+
+static PyGetSetDef AttributeError_getset[] = {
+    {"name", AttributeError_name_get, AttributeError_name_set,
+     PyDoc_STR("attribute name"), NULL},
+    {"obj", AttributeError_obj_get, AttributeError_obj_set,
+     PyDoc_STR("object"), NULL},
     {NULL}  /* Sentinel */
 };
 
@@ -3042,8 +3562,9 @@ static PyMethodDef AttributeError_methods[] = {
 
 ComplexExtendsExceptionEx(PyExc_Exception, AttributeError,
                           AttributeError, 0,
-                          AttributeError_methods, AttributeError_members,
-                          0, AttributeError_str, 0, "Attribute not found.",
+                          AttributeError_methods, 0,
+                          AttributeError_getset, AttributeError_str, 0,
+                          "Attribute not found.",
                           (.tp_vectorcall = _PyValue_VectorcallThunk,
                            .tp_value_vectorcall =
                                (_Py_valuefunc)AttributeError_vectorcall));
@@ -4406,6 +4927,8 @@ get_memory_error(int allow_allocation, PyObject *args, PyObject *kwds)
         state->memerrors_freelist = (PyBaseExceptionObject *) self->dict;
         state->memerrors_numfree--;
         self->dict = NULL;
+        self->lazy_tb_slot = 0;
+        self->lazy_tb_lasti = 0;
         self->args = (PyObject *)&_Py_SINGLETON(tuple_empty);
         _Py_NewReference((PyObject *)self);
         _PyObject_GC_TRACK(self);
@@ -4867,6 +5390,26 @@ _PyExc_InitState(PyInterpreterState *interp)
     ADD_ERRNO(TimeoutError, WSAETIMEDOUT);
 #endif
 
+    _Py_DECLARE_STR(list_err, "list index out of range");
+    state->list_index_error_args = PyTuple_New(1);
+    if (state->list_index_error_args == NULL) {
+        return _PyStatus_NO_MEMORY();
+    }
+    PyTuple_SET_VALUE(state->list_index_error_args, 0,
+                      PyValue_FromObjectSteal(Py_NewRef(&_Py_STR(list_err))));
+
+    PyObject *tuple_err = PyUnicode_FromString("tuple index out of range");
+    if (tuple_err == NULL) {
+        return _PyStatus_NO_MEMORY();
+    }
+    state->tuple_index_error_args = PyTuple_New(1);
+    if (state->tuple_index_error_args == NULL) {
+        Py_DECREF(tuple_err);
+        return _PyStatus_NO_MEMORY();
+    }
+    PyTuple_SET_VALUE(state->tuple_index_error_args, 0,
+                      PyValue_FromObjectSteal(tuple_err));
+
     return _PyStatus_OK();
 
 #undef ADD_ERRNO
@@ -4922,8 +5465,13 @@ void
 _PyExc_Fini(PyInterpreterState *interp)
 {
     struct _Py_exc_state *state = &interp->exc_state;
+#ifndef Py_GIL_DISABLED
+    assert(state->lazy_tb_mask == 0);
+#endif
     free_preallocated_memerrors(state);
     Py_CLEAR(state->errnomap);
+    Py_CLEAR(state->list_index_error_args);
+    Py_CLEAR(state->tuple_index_error_args);
 
     _PyExc_FiniTypes(interp);
 }

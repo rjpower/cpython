@@ -2624,6 +2624,68 @@ class DictClearValueStorageTests(unittest.TestCase):
         self.assertEqual(destroyed, [0, 1])
         self.assertEqual(d[k0], 999)
 
+    def test_fromkeys_length_hint_presize_and_wide_str_build(self):
+        class CustomSizedIter:
+            def __init__(self, items, hint=None, fail=False):
+                self._items = items
+                self._hint = hint
+                self._fail = fail
+            def __len__(self):
+                if self._fail:
+                    raise RuntimeError("broken len")
+                return len(self._items) if self._hint is None else self._hint
+            def __iter__(self):
+                return iter(self._items)
+
+        class CustomHintIter:
+            def __init__(self, items, hint):
+                self._items = items
+                self._hint = hint
+            def __length_hint__(self):
+                return self._hint
+            def __iter__(self):
+                return iter(self._items)
+
+        keys = [f"node_{i:04d}" for i in range(1600)]
+        d = dict.fromkeys(CustomSizedIter(keys), 0.0)
+        self.assertEqual(len(d), 1600)
+        self.assertEqual(d["node_0000"], 0.0)
+        self.assertEqual(d["node_1599"], 0.0)
+
+        fd = frozendict.fromkeys(CustomSizedIter(keys), 1.5)
+        self.assertEqual(len(fd), 1600)
+        self.assertEqual(fd["node_0750"], 1.5)
+
+        # Mixed non-str keys after Unicode presize promote cleanly to general keys
+        mixed = list(range(300)) + keys[:300]
+        dm = dict.fromkeys(CustomSizedIter(mixed), None)
+        self.assertEqual(len(dm), 600)
+        self.assertIsNone(dm[0])
+        self.assertIsNone(dm["node_0000"])
+
+        # Huge length_hint is capped safely without MemoryError
+        d_huge = dict.fromkeys(CustomHintIter(["a", "b", "c"], 10**12), 42)
+        self.assertEqual(d_huge, {"a": 42, "b": 42, "c": 42})
+
+        # Broken __len__ propagates
+        with self.assertRaisesRegex(RuntimeError, "broken len"):
+            dict.fromkeys(CustomSizedIter(["a"], fail=True), 0)
+
+        # Wide log2 >= 8 str dict build + overwrite + delete + resize
+        wide = {}
+        for i, k in enumerate(keys):
+            wide[k] = i
+        self.assertEqual(len(wide), 1600)
+        for i, k in enumerate(keys):
+            wide[k] = i + 1
+        self.assertEqual(wide["node_1599"], 1600)
+        for k in keys[::2]:
+            del wide[k]
+        self.assertEqual(len(wide), 800)
+        for i in range(800):
+            wide[f"extra_{i:04d}"] = i
+        self.assertEqual(len(wide), 1600)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallMethod()
+#include "pycore_exceptions.h"    // _PyException_MaterializeLazyTB()
 #include "pycore_fileutils.h"     // _Py_BEGIN_SUPPRESS_IPH
 #include "pycore_frame.h"         // PyFrameObject
 #include "pycore_interp.h"        // PyInterpreterState.gc
@@ -329,6 +330,16 @@ _PyTraceBack_FromFrame(PyObject *tb_next, PyFrameObject *frame)
     return tb_create_unchecked((PyTracebackObject *)tb_next, frame, addr, source_line);
 }
 
+#ifndef Py_GIL_DISABLED
+PyObject *
+_PyTraceBack_FromFrameAndLasti(PyObject *tb_next, PyFrameObject *frame, int lasti)
+{
+    assert(tb_next == NULL || PyTraceBack_Check(tb_next));
+    assert(frame != NULL);
+    return tb_create_unchecked((PyTracebackObject *)tb_next, frame, lasti, -1);
+}
+#endif
+
 
 int
 PyTraceBack_Here(PyFrameObject *frame)
@@ -338,6 +349,14 @@ PyTraceBack_Here(PyFrameObject *frame)
     assert(exc != NULL && PyExceptionInstance_Check(exc));
     PyBaseExceptionObject *bexc = (PyBaseExceptionObject *)exc;
     tstate->current_exception = NULL;
+#ifndef Py_GIL_DISABLED
+    if (Py_UNLIKELY(bexc->lazy_tb_slot != 0)) {
+        if (_PyException_MaterializeLazyTB(bexc) < 0) {
+            _PyErr_ChainExceptions1(exc);
+            return -1;
+        }
+    }
+#endif
 #ifdef Py_GIL_DISABLED
     PyObject *tb;
     Py_BEGIN_CRITICAL_SECTION(exc);

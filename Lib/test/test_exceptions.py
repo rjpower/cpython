@@ -2977,5 +2977,106 @@ class PEP626Tests(unittest.TestCase):
                 1/0
         self.lineno_after_raise(after_with, 1, 1)
 
+
+class LazyAttributeErrorAndFreelistTests(unittest.TestCase):
+    def test_lazy_attribute_error_formatting_and_mutations(self):
+        # Static type (dict)
+        d = {"a": 1}
+        try:
+            getattr(d, "missing_attr")
+        except AttributeError as e:
+            self.assertEqual(e.name, "missing_attr")
+            self.assertIs(e.obj, d)
+            self.assertEqual(e.args, ("'dict' object has no attribute 'missing_attr'",))
+            self.assertEqual(str(e), "'dict' object has no attribute 'missing_attr'")
+            self.assertEqual(repr(e), "AttributeError(\"'dict' object has no attribute 'missing_attr'\")")
+
+        # Mutating e.name before reading e.args/str(e) must preserve original message
+        try:
+            getattr(d, "orig_name")
+        except AttributeError as e:
+            e.name = "mutated_name"
+            self.assertEqual(e.name, "mutated_name")
+            self.assertEqual(e.args, ("'dict' object has no attribute 'orig_name'",))
+            self.assertEqual(str(e), "'dict' object has no attribute 'orig_name'")
+
+        # Deleting e.name / e.obj before reading e.args must preserve original message
+        try:
+            getattr(d, "del_name")
+        except AttributeError as e:
+            del e.name
+            del e.obj
+            self.assertIsNone(e.name)
+            self.assertIsNone(e.obj)
+            self.assertEqual(e.args, ("'dict' object has no attribute 'del_name'",))
+
+        # Mutating obj.__class__ before reading e.args must preserve original type name
+        class A:
+            pass
+        class B:
+            pass
+        a = A()
+        try:
+            getattr(a, "nope")
+        except AttributeError as e:
+            a.__class__ = B
+            self.assertEqual(e.args, ("'A' object has no attribute 'nope'",))
+            self.assertEqual(str(e), "'A' object has no attribute 'nope'")
+
+        # Overwriting e.args before reading clears lazy formatting
+        try:
+            getattr(d, "ignored")
+        except AttributeError as e:
+            e.args = ("custom msg",)
+            self.assertEqual(e.args, ("custom msg",))
+            self.assertEqual(str(e), "custom msg")
+
+        # Pickling a lazy AttributeError before accessing .args
+        import pickle
+        try:
+            getattr(d, "pickled_attr")
+        except AttributeError as e:
+            e2 = pickle.loads(pickle.dumps(e))
+            self.assertEqual(e2.args, ("'dict' object has no attribute 'pickled_attr'",))
+            self.assertEqual(e2.name, "pickled_attr")
+            self.assertIsNone(e2.obj)
+
+        # Inline int object (boxed context)
+        try:
+            getattr(123, "no_such")
+        except AttributeError as e:
+            self.assertEqual(e.obj, 123)
+            self.assertEqual(e.name, "no_such")
+            self.assertEqual(e.args, ("'int' object has no attribute 'no_such'",))
+
+    def test_exception_freelist_churn_and_index_error_args(self):
+        d = {}
+        lst = [1, 2]
+        tup = (1, 2)
+        for i in range(200):
+            try:
+                getattr(d, "miss")
+            except AttributeError as e:
+                if i == 199:
+                    self.assertEqual(str(e), "'dict' object has no attribute 'miss'")
+            try:
+                _ = d[i]
+            except KeyError as e:
+                if i == 199:
+                    self.assertEqual(e.args, (199,))
+            try:
+                _ = lst[5]
+            except IndexError as e:
+                self.assertEqual(e.args, ("list index out of range",))
+            try:
+                _ = tup[5]
+            except IndexError as e:
+                self.assertEqual(e.args, ("tuple index out of range",))
+            try:
+                raise StopIteration(i)
+            except StopIteration as e:
+                self.assertEqual(e.value, i)
+
+
 if __name__ == '__main__':
     unittest.main()

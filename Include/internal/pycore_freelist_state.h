@@ -40,6 +40,9 @@ extern "C" {
 #  define Py_functions_MAXFREELIST 64
 #  define Py_generators_MAXFREELIST 64
 #  define Py_generators_MAXSLOTS 31
+#  define Py_base_exceptions_MAXFREELIST 32
+#  define Py_attr_errors_MAXFREELIST 32
+#  define Py_stop_iterations_MAXFREELIST 16
 
 // A generic freelist of either PyObjects or other data structures.
 struct _Py_freelist {
@@ -83,6 +86,9 @@ struct _Py_freelists {
     struct _Py_freelist ascii_64;
     struct _Py_freelist functions;
     struct _Py_freelist generators;
+    struct _Py_freelist base_exceptions;
+    struct _Py_freelist attr_errors;
+    struct _Py_freelist stop_iterations;
 };
 
 #ifdef __cplusplus

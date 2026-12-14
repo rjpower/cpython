@@ -1,6 +1,7 @@
 /* Execute compiled code */
 
 #include "ceval_shared.h"
+#include "pycore_exceptions.h"    // _PyException_AttachLazyTB()
 
 
 #ifdef HAVE_PTHREAD_NP_H
@@ -1217,6 +1218,16 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             monitor_throw(tstate, frame, origin + 1);
             ingress = _PyIR_ERROR_INGRESS_RAISE;
         }
+        int exiting = ingress == _PyIR_ERROR_INGRESS_EXIT ||
+                      ingress == _PyIR_ERROR_INGRESS_EXIT_NOTRACE;
+        _PyExceptionHandler found = {0};
+        if (!exiting) {
+            found = get_frame_exception_handler(
+                frame, (int)_PyFrame_InstrOffset(frame, origin));
+            if (has_source) {
+                found = source;
+            }
+        }
         if (ingress == _PyIR_ERROR_INGRESS_RAISE ||
             ingress == _PyIR_ERROR_INGRESS_CALLER ||
             ingress == _PyIR_ERROR_INGRESS_SOURCE)
@@ -1229,6 +1240,23 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #else
             assert(_PyErr_Occurred(tstate));
 #endif
+#ifndef Py_GIL_DISABLED
+            if (found.handled &&
+                frame->owner == FRAME_OWNED_BY_THREAD &&
+                frame->frame_obj == NULL &&
+                !_PyFrame_IsIncomplete(frame) &&
+                !has_source &&
+                !Py_IS_TYPE(tstate->current_exception, (PyTypeObject *)PyExc_MemoryError) &&
+                no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_RAISE) &&
+                no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_EXCEPTION_HANDLED))
+            {
+                int lazy_rc = _PyException_AttachLazyTB(
+                    tstate, (PyBaseExceptionObject *)tstate->current_exception, frame);
+                if (lazy_rc <= 0) {
+                    goto after_tb_and_monitor_raise;
+                }
+            }
+#endif
             if (!_PyFrame_IsIncomplete(frame)) {
                 PyFrameObject *f = _PyFrame_GetFrameObject(frame);
                 if (f != NULL) {
@@ -1237,16 +1265,9 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             }
             _PyEval_MonitorRaise(tstate, frame, origin);
         }
-        int exiting = ingress == _PyIR_ERROR_INGRESS_EXIT ||
-                      ingress == _PyIR_ERROR_INGRESS_EXIT_NOTRACE;
-        _PyExceptionHandler found = {0};
-        if (!exiting) {
-            found = get_frame_exception_handler(
-                frame, (int)_PyFrame_InstrOffset(frame, origin));
-            if (has_source) {
-                found = source;
-            }
-        }
+#ifndef Py_GIL_DISABLED
+    after_tb_and_monitor_raise:
+#endif
         if (found.handled) {
             if (found.recipe) {
                 error_apply_recipe(frame, found.recipe);

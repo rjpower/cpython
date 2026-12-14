@@ -4,11 +4,15 @@
 
 /* Error objects */
 
-/* PyException_HEAD defines the initial segment of every exception class. */
+/* PyException_HEAD defines the initial segment of every exception class.
+ * lazy_tb_slot (0 = none, 1..N = slot index + 1) and lazy_tb_lasti pack into
+ * the 7 bytes of alignment padding after suppress_context (zero size growth). */
 #define PyException_HEAD PyObject_HEAD PyObject *dict;\
              PyObject *args; PyObject *notes; PyObject *traceback;\
              PyObject *context; PyObject *cause;\
-             char suppress_context;
+             char suppress_context;\
+             unsigned char lazy_tb_slot;\
+             int lazy_tb_lasti;
 
 typedef struct {
     PyException_HEAD
@@ -60,6 +64,7 @@ typedef struct {
     PyException_HEAD
     PyObject *obj;
     PyObject *name;
+    uintptr_t lazy_tp;
 } PyAttributeErrorObject;
 
 /* Context manipulation (PEP 3134) */

@@ -45,6 +45,26 @@ IR_TAIL_FN(gen_return);
 IR_TAIL_FN(close_dispatch);
 #if IR_OBSERVING
 IR_TAIL_FN(observe_word);
+/* Before an unobserved frame leaves the observing evaluator for the normal
+ * evaluator, install the switch word on an observed caller so returning to it
+ * re-enters the observing evaluator (matching instrument_if_stale()). */
+static inline bool
+_PyEval_PrepareLeaveObserving(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    _PyInterpreterFrame *caller = frame->previous;
+    if (caller != NULL &&
+        caller->owner != FRAME_OWNED_BY_INTERPRETER &&
+        caller->return_pc != &_PyEval_SwitchWord &&
+        !_PyEval_SwitchSkips(caller) &&
+        !_PyEval_SwitchesLoop(caller, 1))
+    {
+        if (_PyEval_SwitchAt(tstate, caller, caller->return_pc) < 0) {
+            PyErr_Clear();
+            return false;
+        }
+    }
+    return true;
+}
 #elif defined(_PY_JIT_SUPPORTED)
 IR_TAIL_FN(jit_rejoin);
 #endif
@@ -90,10 +110,11 @@ IR_TAIL_FN(observe_word)
 {
     int opcode;
 #if _Py_TRACE_RECORDING
-    if (((_PyThreadStateImpl *)tstate)->trace_recording &&
-        _PyTrace_RecordWord(tstate, frame, next_instr) &&
-        _PyEval_SwitchesLoop(frame, IR_OBSERVING))
-    {
+    if (((_PyThreadStateImpl *)tstate)->trace_recording) {
+        (void)_PyTrace_RecordWord(tstate, frame, next_instr);
+    }
+    if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) &&
+                    _PyEval_PrepareLeaveObserving(tstate, frame))) {
         Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
     }
 #endif
@@ -186,6 +207,11 @@ _PyEval_ThrowFrame(Py_IR_TAIL_PARAMS)
 Py_IR_TAIL_CC PyValue
 IR_THIS_EVALUATOR(Py_IR_TAIL_PARAMS)
 {
+#if !IR_OBSERVING && defined(_PY_JIT_SUPPORTED)
+    if (frame->owner != FRAME_OWNED_BY_INTERPRETER) {
+        IR_JIT_SWITCH();
+    }
+#endif
     int opcode;
     DISPATCH();
 }

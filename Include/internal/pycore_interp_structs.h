@@ -618,7 +618,7 @@ typedef struct {
     void *_tp_cache;
 } managed_static_type_state;
 
-#define TYPE_VERSION_CACHE_SIZE (1<<12)  /* Must be a power of 2 */
+#define TYPE_VERSION_CACHE_SIZE (1<<13)  /* Must be a power of 2 (2-way = 16,384 entries) */
 
 /* 3-way set-associative SoA L1 global megamorphic type-attribute cache.
  * Each 3-way set is exactly 64 bytes (1x 64B cache line, 64B-aligned):
@@ -762,11 +762,12 @@ struct types_state {
     } for_extensions;
     PyMutex mutex;
 
-    // Borrowed references to type objects whose
-    // tp_version_tag % TYPE_VERSION_CACHE_SIZE
-    // once was equal to the index in the table.
-    // They are cleared when the type object is deallocated.
+    // Borrowed references to type objects in a 2-way set-associative cache
+    // indexed by tp_version_tag & (TYPE_VERSION_CACHE_SIZE - 1).
+    // Way 0 (type_version_cache) holds the MRU entry; way 1 holds the victim.
+    // Both ways are cleared when the type's version tag changes or on dealloc.
     PyTypeObject *type_version_cache[TYPE_VERSION_CACHE_SIZE];
+    PyTypeObject *type_version_cache_way1[TYPE_VERSION_CACHE_SIZE];
 
     /* 3-way set-associative 64B-aligned single-line SoA L1 megamorphic attribute
      * lookup cache fronting per-type L2 caches (Python/typecache.c). Heap-allocated
@@ -786,6 +787,49 @@ struct types_state {
     uint64_t pytype_data_descr_bloom1;
     uint64_t pytype_data_descr_bloom2;
 };
+
+/* Insert or refresh (tp, version) into the 2-way set-associative
+ * type_version_cache, keeping the invariant that tp never occupies both ways
+ * of a bucket simultaneously. */
+static inline void
+_PyType_CacheVersionTag(struct types_state *types, PyTypeObject *tp,
+                        unsigned int version)
+{
+    if (version == 0) {
+        return;
+    }
+    size_t idx = version & (TYPE_VERSION_CACHE_SIZE - 1);
+    PyTypeObject *w0 = types->type_version_cache[idx];
+    if (w0 == tp) {
+        return;
+    }
+    types->type_version_cache[idx] = tp;
+    if (w0 != NULL) {
+        types->type_version_cache_way1[idx] = w0;
+    }
+    else if (types->type_version_cache_way1[idx] == tp) {
+        types->type_version_cache_way1[idx] = NULL;
+    }
+}
+
+/* Remove tp from both ways of its type_version_cache bucket without evicting
+ * unrelated colliding types. */
+static inline void
+_PyType_ClearVersionCache(struct types_state *types, PyTypeObject *tp,
+                          unsigned int version)
+{
+    if (version == 0) {
+        return;
+    }
+    size_t idx = version & (TYPE_VERSION_CACHE_SIZE - 1);
+    if (types->type_version_cache[idx] == tp) {
+        types->type_version_cache[idx] = types->type_version_cache_way1[idx];
+        types->type_version_cache_way1[idx] = NULL;
+    }
+    else if (types->type_version_cache_way1[idx] == tp) {
+        types->type_version_cache_way1[idx] = NULL;
+    }
+}
 
 struct _warnings_runtime_state {
     /* Both 'filters' and 'onceregistry' can be set in warnings.py;

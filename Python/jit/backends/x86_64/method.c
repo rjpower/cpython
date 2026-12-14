@@ -2634,7 +2634,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             break;
         }
         case MJ_TERM_GEN_SUSPEND: {
-#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS)
+#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
             if (!b->is_cold && !m->has_fast_entry) {
                 static_assert(sizeof(((_PyInterpreterFrame *)0)->owner) == 1,
                               "inline gen_suspend assumes 1-byte owner");
@@ -2669,9 +2669,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 int not_thread_lbl = _PyJitAsm_Label(&c->a);
                 int py_consumer_lbl = _PyJitAsm_Label(&c->a);
                 int interp_lbl = _PyJitAsm_Label(&c->a);
-#ifndef WITH_DTRACE
                 int gen_nonpinned_lbl = _PyJitAsm_Label(&c->a);
-#endif
 
                 /* Guard: tstate->last_profiled_frame != frame */
                 x64_cmp_r_mem(&c->a, MJ_PIN_FRAME, MJ_PIN_TSTATE,
@@ -2757,7 +2755,6 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                  FRAME_OWNED_BY_GENERATOR);
                 x64_jcc(&c->a, CC_NE, cold_lbl);
 
-#ifndef WITH_DTRACE
                 /* Fast path 2: Pinned-chain C drain (depth-1 yield from under
                  * _PyGen_DrainToList). Keeps consumer linked & FRAME_EXECUTING,
                  * suspends only this leaf frame, writes activation.gen_dying =
@@ -2815,7 +2812,6 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 emit_mj_epilogue_cfi_restore(c);
 
                 _PyJitAsm_Bind(&c->a, gen_nonpinned_lbl);
-#endif
                 /* Non-pinned generator consumer: if delegating (YieldFrom.Delegated),
                  * fall back to _PyMethodJit_SuspendGenerator for _PyRop_SuspendChain;
                  * otherwise (e.g. `for x in sub():` inside a generator), use fast path 1. */
@@ -2901,7 +2897,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             break;
         }
         case MJ_TERM_GEN_RETURN: {
-#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS)
+#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
             if (!b->is_cold && !m->has_fast_entry &&
                 b->u.gen_return.is_empty && m->exec->nfixed <= 16) {
                 static_assert(sizeof(_PyInstr) == 8,

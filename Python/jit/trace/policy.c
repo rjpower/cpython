@@ -463,8 +463,9 @@ typedef struct {
  * blacklist at the first occurrence (generators) or after a short consecutive
  * streak (returns, which any other cause or a compile resets). */
 static const abort_rule abort_rules[_PyTrace_STATUS_COUNT] = {
-    [_PyTrace_ABORT_GENERATOR] = {.at_first = 1},
-    [_PyTrace_ABORT_RETURN]    = {.streak = _PyTRACE_MAX_RETURN_ABORTS},
+    [_PyTrace_ABORT_GENERATOR]    = {.at_first = 1},
+    [_PyTrace_ABORT_FIBER_SWITCH] = {.at_first = 1},
+    [_PyTrace_ABORT_RETURN]       = {.streak = _PyTRACE_MAX_RETURN_ABORTS},
 };
 
 /* Doubling warm-up backoff (used for retired/evicted roots and side aborts). */

@@ -664,7 +664,9 @@ _PyGen_DrainToList(PyGenObject *gen, PyListObject *list)
             }
             if (Py_UNLIKELY(_PyList_AppendTakeValue(list, result) < 0)) {
                 if (pinned_leaf != NULL) {
-                    _PyInterpreterFrame *top = _PyRop_SuspendChain(tstate, root_frame);
+                    _PyInterpreterFrame *top = _PyRop_SuspendFrame(
+                        tstate, root_frame, root_frame->return_pc + 1,
+                        FRAME_SUSPENDED_YIELD_FROM);
                     assert(top == &entry->frame);
                     tstate->current_frame = top->previous;
                 }
@@ -673,7 +675,9 @@ _PyGen_DrainToList(PyGenObject *gen, PyListObject *list)
             }
             if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
                 if (pinned_leaf != NULL) {
-                    _PyInterpreterFrame *top = _PyRop_SuspendChain(tstate, root_frame);
+                    _PyInterpreterFrame *top = _PyRop_SuspendFrame(
+                        tstate, root_frame, root_frame->return_pc + 1,
+                        FRAME_SUSPENDED_YIELD_FROM);
                     assert(top == &entry->frame);
                     tstate->current_frame = top->previous;
                 }

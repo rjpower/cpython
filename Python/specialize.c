@@ -544,6 +544,18 @@ _PyRop_FindExtension(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs_st, PyValue
     return true;
 }
 
+static inline uint32_t
+fb_type_version_refresh(PyTypeObject *tp)
+{
+    uint32_t v = fb_type_version(tp);
+#ifndef Py_GIL_DISABLED
+    if (v >= _Py_TYPE_VERSION_NEXT) {
+        _PyType_CacheVersionTag(&_PyInterpreterState_GET()->types, tp, v);
+    }
+#endif
+    return v;
+}
+
 void
 _PyRop_RecordOperands(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
 {
@@ -551,8 +563,8 @@ _PyRop_RecordOperands(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
         return;
     }
     memset(&fb->h + 1, 0, sizeof(_PyFbBinary) - sizeof(_PyFbHeader));
-    fb->lhs_version = fb_type_version(PyValue_TYPE(a));
-    fb->rhs_version = fb_type_version(PyValue_TYPE(b));
+    fb->lhs_version = fb_type_version_refresh(PyValue_TYPE(a));
+    fb->rhs_version = fb_type_version_refresh(PyValue_TYPE(b));
 }
 
 int
@@ -694,15 +706,15 @@ item_record(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
     memset(&fb->h + 1, 0, sizeof(_PyFbBinary) - sizeof(_PyFbHeader));
     PyTypeObject *vtp = PyValue_TYPE(v);
     PyTypeObject *ktp = PyValue_TYPE(k);
-    uint32_t lv = fb_type_version(vtp);
+    uint32_t lv = fb_type_version_refresh(vtp);
     if (lv == 0) {
         PyUnstable_Type_AssignVersionTag(vtp);
-        lv = fb_type_version(vtp);
+        lv = fb_type_version_refresh(vtp);
     }
-    uint32_t rv = fb_type_version(ktp);
+    uint32_t rv = fb_type_version_refresh(ktp);
     if (rv == 0) {
         PyUnstable_Type_AssignVersionTag(ktp);
-        rv = fb_type_version(ktp);
+        rv = fb_type_version_refresh(ktp);
     }
     fb->lhs_version = lv;
     fb->rhs_version = rv;
@@ -1056,7 +1068,7 @@ type_valid(PyTypeObject *Py_UNUSED(ty))
 void
 _PyRop_BeginTruth(_PyFbUnary *fb, PyValueBorrow v)
 {
-    fb->type_version = fb_type_version(PyValue_TYPE(v));
+    fb->type_version = fb_type_version_refresh(PyValue_TYPE(v));
 }
 
 /* Whether the type of v defines __iter__ as a generator function of the one

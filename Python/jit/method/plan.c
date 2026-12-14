@@ -618,6 +618,32 @@ plan_resolve_try_exc_global(MJMethod *m, uint32_t name_idx,
     return 1;
 }
 
+/* Verify a BranchTruth word specifically tests BRANCH_IF_FALSE (not
+ * BRANCH_IF_TRUE, Keep*, or Observed). */
+static int
+is_branch_if_false_handler(uint16_t h, _PyIRWord word)
+{
+    if (IR_C(word) != ROP_BRANCHMODE_BRANCH_IF_FALSE) {
+        return 0;
+    }
+    switch (h) {
+        case ROP_HANDLER_BranchTruth_Generic:
+        case ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE_T:
+        case ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE:
+        case ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE_L:
+        case ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE:
+        case ROP_HANDLER_BranchTruth_Float_BRANCH_IF_FALSE:
+        case ROP_HANDLER_BranchTruth_List_BRANCH_IF_FALSE:
+        case ROP_HANDLER_BranchTruth_None_BRANCH_IF_FALSE:
+        case ROP_HANDLER_BranchTruth_Str_BRANCH_IF_FALSE:
+        case ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE:
+        case ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 /* Recognize pure single-class try/except handlers (KeyError / AttributeError /
  * IndexError) with no `as e` binding and no calls/closing mutations before
  * ExceptLeave.Restore, enabling direct exception elision in Tier-2 JIT-M. */
@@ -647,13 +673,14 @@ plan_try_handlers(MJMethod *m, uint8_t *word_cold)
         if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
             break;
         }
-        if (entry.recipe != 0 || entry.start < 0 || entry.end <= entry.start ||
+        if (entry.recipe != 0 || entry.lasti != 0 ||
+            entry.start < 0 || entry.end <= entry.start ||
             (uint32_t)entry.end > nwords || entry.target < 0 ||
             (uint32_t)entry.target >= nwords)
         {
             continue;
         }
-        int first = entry.slot - entry.lasti;
+        int first = entry.slot;
         if (first < min_clear || first > nslots || nslots - first > 16) {
             continue;
         }
@@ -685,7 +712,7 @@ plan_try_handlers(MJMethod *m, uint8_t *word_cold)
 
         uint32_t w3 = w2 + (uint32_t)_PyIR_WordLength(words[w2]);
         if (w3 >= nwords || !m->winfo[w3].is_head ||
-            _PyIR_HandlerFamily[m->winfo[w3].handler] != IR_FAMILY_BranchTruth ||
+            !is_branch_if_false_handler(m->winfo[w3].handler, words[w3]) ||
             IR_A(words[w3]) != m_slot)
         {
             continue;

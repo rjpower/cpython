@@ -66,12 +66,23 @@ static void BaseException_dealloc(PyObject *op);
 static inline void attr_error_clear_lazy_tp(PyAttributeErrorObject *self);
 static int attr_error_ensure_args_locked(PyAttributeErrorObject *self);
 
+/* Second lazy_tp tag bit: stores a strong reference to a snapshotted
+ * PyUnicodeObject type name (e.g. ht_name) instead of PyTypeObject *, so
+ * mutating cls.__name__ after raise cannot alter e.args[0]. */
+#define _PY_ATTR_ERR_LAZY_HEAPNAME ((uintptr_t)2)
+static_assert((_PY_ATTR_ERR_LAZY_HEAPNAME & _PY_ATTR_ERR_LAZY_MASK) ==
+                  _PY_ATTR_ERR_LAZY_HEAPNAME &&
+              (_PY_ATTR_ERR_LAZY_HEAPNAME & _PY_ATTR_ERR_LAZY_INSTANCE) == 0,
+              "_PY_ATTR_ERR_LAZY_HEAPNAME must be a distinct bit in _PY_ATTR_ERR_LAZY_MASK");
+
 static inline bool
 is_base_exception_freelist_type(PyTypeObject *tp)
 {
     return !(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) &&
            tp->tp_basicsize == sizeof(PyBaseExceptionObject) &&
            tp->tp_dealloc == BaseException_dealloc &&
+           tp->tp_alloc == PyType_GenericAlloc &&
+           tp->tp_free == PyObject_GC_Del &&
            tp->tp_itemsize == 0 &&
            tp->tp_weaklistoffset == 0;
 }
@@ -153,6 +164,17 @@ ensure_exception_args_locked(PyBaseExceptionObject *self)
 }
 
 #ifndef Py_GIL_DISABLED
+static inline void
+frame_clear_cold_flag_if_plain(_PyInterpreterFrame *frame)
+{
+    if (frame->frame_obj == NULL &&
+        !_PyFrame_OwnsCode(frame) &&
+        !_PyFrame_HasLazyTB(frame))
+    {
+        frame->flags &= (uint8_t)~_PyFRAME_F_COLD;
+    }
+}
+
 void
 _PyException_DetachLazyTB(PyBaseExceptionObject *bexc)
 {
@@ -171,9 +193,7 @@ _PyException_DetachLazyTB(PyBaseExceptionObject *bexc)
     state->lazy_tb_mask &= (uint16_t)~(1u << slot);
     bexc->lazy_tb_slot = 0;
     frame->flags &= (uint8_t)~_PyFRAME_F_HAS_LAZY_TB;
-    if (frame->frame_obj == NULL && !_PyFrame_OwnsCode(frame)) {
-        frame->flags &= (uint8_t)~_PyFRAME_F_COLD;
-    }
+    frame_clear_cold_flag_if_plain(frame);
 }
 
 int
@@ -198,9 +218,7 @@ _PyException_MaterializeLazyTB(PyBaseExceptionObject *bexc)
 
     PyFrameObject *f = _PyFrame_GetFrameObject(frame);
     if (f == NULL) {
-        if (frame->frame_obj == NULL && !_PyFrame_OwnsCode(frame)) {
-            frame->flags &= (uint8_t)~_PyFRAME_F_COLD;
-        }
+        frame_clear_cold_flag_if_plain(frame);
         return -1;
     }
     PyObject *newtb = _PyTraceBack_FromFrameAndLasti(bexc->traceback, f, lasti);
@@ -335,19 +353,51 @@ _PyErr_SetAttributeErrorInstance(PyThreadState *tstate, PyTypeObject *tp,
     if (tstate->current_exception != NULL) {
         _PyErr_Clear(tstate);
     }
+    uintptr_t lazy_tp;
+    if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+        PyHeapTypeObject *ht = (PyHeapTypeObject *)tp;
+        if (ht->_ht_tpname == NULL || tp->tp_name != ht->_ht_tpname) {
+            /* Standard Python class or renamed heap type: tp->tp_name is
+             * ht->ht_name's UTF-8 buffer; snapshot ht_name with 0 allocs. */
+            PyObject *ht_name = ht->ht_name;
+            assert(ht_name != NULL && PyUnicode_Check(ht_name));
+            Py_INCREF(ht_name);
+            lazy_tp = (uintptr_t)ht_name | _PY_ATTR_ERR_LAZY_HEAPNAME;
+        }
+        else if (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
+            /* Immutable C heap type (PyType_FromSpec): tp_name cannot change. */
+            Py_INCREF(tp);
+            lazy_tp = (uintptr_t)tp | _PY_ATTR_ERR_LAZY_INSTANCE;
+        }
+        else {
+            /* Mutable C heap type with _ht_tpname (e.g. "mod.Cls"): snapshot
+             * tp_name as a str so subsequent __name__ mutation preserves it. */
+            PyObject *snap = PyUnicode_FromString(tp->tp_name);
+            if (snap == NULL) {
+                return;
+            }
+            lazy_tp = (uintptr_t)snap | _PY_ATTR_ERR_LAZY_HEAPNAME;
+        }
+    }
+    else {
+        lazy_tp = (uintptr_t)tp | _PY_ATTR_ERR_LAZY_INSTANCE;
+    }
     PyAttributeErrorObject *self = (PyAttributeErrorObject *)alloc_exception_untracked(
         (PyTypeObject *)PyExc_AttributeError);
     if (self == NULL) {
+        if ((lazy_tp & _PY_ATTR_ERR_LAZY_MASK) == _PY_ATTR_ERR_LAZY_HEAPNAME) {
+            Py_DECREF((PyObject *)(lazy_tp & ~_PY_ATTR_ERR_LAZY_MASK));
+        }
+        else if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+            Py_DECREF(tp);
+        }
         return;
     }
     init_exception_base_fields((PyBaseExceptionObject *)self);
     self->args = NULL;
     self->obj = Py_XNewRef(obj);
     self->name = Py_NewRef(name);
-    if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
-        Py_INCREF(tp);
-    }
-    self->lazy_tp = (uintptr_t)tp | _PY_ATTR_ERR_LAZY_INSTANCE;
+    self->lazy_tp = lazy_tp;
     _PyObject_GC_TRACK((PyObject *)self);
     _PyErr_SetInstance(tstate, (PyObject *)self);
 }
@@ -3281,9 +3331,15 @@ attr_error_clear_lazy_tp(PyAttributeErrorObject *self)
     uintptr_t tagged = self->lazy_tp;
     if (tagged != 0) {
         self->lazy_tp = 0;
-        PyTypeObject *tp = (PyTypeObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
-        if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
-            Py_DECREF(tp);
+        if ((tagged & _PY_ATTR_ERR_LAZY_MASK) == _PY_ATTR_ERR_LAZY_HEAPNAME) {
+            PyObject *tp_name_obj = (PyObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+            Py_DECREF(tp_name_obj);
+        }
+        else {
+            PyTypeObject *tp = (PyTypeObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+            if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+                Py_DECREF(tp);
+            }
         }
     }
 }
@@ -3291,15 +3347,27 @@ attr_error_clear_lazy_tp(PyAttributeErrorObject *self)
 static int
 attr_error_ensure_args_locked(PyAttributeErrorObject *self)
 {
-    if (self->lazy_tp == 0) {
+    uintptr_t tagged = self->lazy_tp;
+    if (tagged == 0) {
         return 0;
     }
-    PyTypeObject *tp = (PyTypeObject *)(self->lazy_tp & ~_PY_ATTR_ERR_LAZY_MASK);
+    const char *tp_name;
+    if ((tagged & _PY_ATTR_ERR_LAZY_MASK) == _PY_ATTR_ERR_LAZY_HEAPNAME) {
+        PyObject *tp_name_obj = (PyObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+        tp_name = PyUnicode_AsUTF8(tp_name_obj);
+        if (tp_name == NULL) {
+            return -1;
+        }
+    }
+    else {
+        PyTypeObject *tp = (PyTypeObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+        tp_name = tp->tp_name;
+    }
     PyObject *name = self->name;
     assert(name != NULL && PyUnicode_Check(name));
     PyObject *msg = PyUnicode_FromFormat(
         "'%.100s' object has no attribute '%U'",
-        tp->tp_name, name);
+        tp_name, name);
     if (msg == NULL) {
         return -1;
     }
@@ -3432,10 +3500,17 @@ AttributeError_traverse(PyObject *op, visitproc visit, void *arg)
     PyAttributeErrorObject *self = PyAttributeErrorObject_CAST(op);
     Py_VISIT(self->obj);
     Py_VISIT(self->name);
-    if (self->lazy_tp != 0) {
-        PyTypeObject *tp = (PyTypeObject *)(self->lazy_tp & ~_PY_ATTR_ERR_LAZY_MASK);
-        if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
-            Py_VISIT(tp);
+    uintptr_t tagged = self->lazy_tp;
+    if (tagged != 0) {
+        if ((tagged & _PY_ATTR_ERR_LAZY_MASK) == _PY_ATTR_ERR_LAZY_HEAPNAME) {
+            PyObject *tp_name_obj = (PyObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+            Py_VISIT(tp_name_obj);
+        }
+        else {
+            PyTypeObject *tp = (PyTypeObject *)(tagged & ~_PY_ATTR_ERR_LAZY_MASK);
+            if (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+                Py_VISIT(tp);
+            }
         }
     }
     return BaseException_traverse(op, visit, arg);

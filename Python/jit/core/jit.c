@@ -538,6 +538,28 @@ loop_has_gap(const _PyJitUnit *unit, const _PyIRWord *words,
     return 0;
 }
 
+static int
+backedge_needs_osr_reentry(PyThreadState *tstate, const _PyCodeExec *exec,
+                           const _PyJitUnit *unit, uint32_t this_w)
+{
+    if (unit->tier == _PyJIT_TIER_BASELINE) {
+        return 1;
+    }
+    if (tstate->interp->ceval.trace == NULL || unit->nsites == 0) {
+        return 0;
+    }
+    if (_PyJitOsr_BackedgeHasActiveTrace(exec, this_w)) {
+        return 1;
+    }
+    for (uint32_t i = 0; i < unit->nsites; i++) {
+        const _PyTraceSlot *slot = unit->sites[i].slot;
+        if (slot != NULL && slot->word == this_w) {
+            return slot->count != INT32_MAX;
+        }
+    }
+    return 0;
+}
+
 _PyJitUnit *
 _PyJit_WarmBackedge(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     _PyInstr *this_instr, _PyInstr *next_instr,
@@ -557,6 +579,7 @@ _PyJit_WarmBackedge(PyThreadState *tstate, _PyInterpreterFrame *frame,
         uint32_t this_w = (uint32_t)(this_instr - frame->ir_words);
         uint32_t next_w = (uint32_t)(next_instr - frame->ir_words);
         if (unit->arms[this_w] == ROP_HANDLER_Jump_Warm &&
+            backedge_needs_osr_reentry(tstate, exec, unit, this_w) &&
             loop_has_gap(unit, frame->ir_words, next_w, this_w)) {
             *resume_at = this_instr;
             return unit;

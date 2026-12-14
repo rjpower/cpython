@@ -47,8 +47,11 @@ static_assert(ROP_LOG_OPERANDS == _PyTrace_FACTS,
 typedef struct _PyTraceRecorder {
     _PyInstr *header;
     /* The frames entered in place, stack[0] the root, and the code index of
-     * each */
+     * each; root_caller is stack[0]->previous at start (compared by pointer
+     * identity only, never dereferenced) to distinguish a normal return from
+     * a C-level fiber/greenlet stack switch. */
     _PyInterpreterFrame *stack[_PyTrace_MAX_DEPTH + 1];
+    _PyInterpreterFrame *root_caller;
     uint8_t stack_code[_PyTrace_MAX_DEPTH + 1];
     int depth;
     /* A residual callee entered from stack[depth] runs unrecorded until
@@ -92,6 +95,7 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_BACKEND] = "backend",
     [_PyTrace_ABORT_FRAME] = "frame",
     [_PyTrace_ABORT_THRASH] = "thrash",
+    [_PyTrace_ABORT_FIBER_SWITCH] = "fiber_switch",
 };
 
 static const char *const event_names[] = {
@@ -203,6 +207,7 @@ start(PyThreadState *tstate, _PyInterpreterFrame *const *frames, uint32_t nframe
         }
     }
     rec->header = header;
+    rec->root_caller = frames[0]->previous;
     rec->depth = (int)(nframes - 1);
     rec->residual = 0;
     rec->logging = 0;
@@ -422,9 +427,23 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
         levels++;
     }
     if (levels <= 0) {
-        /* Below the root: it returned, or yielded */
-        return rec->stack[0]->owner == FRAME_OWNED_BY_GENERATOR
-               ? _PyTrace_ABORT_GENERATOR : _PyTrace_ABORT_RETURN;
+        /* Below the root: it returned, yielded, or switched to an unrelated
+         * fiber/greenlet stack via a C stack-switching call. */
+        if (rec->stack[0]->owner == FRAME_OWNED_BY_GENERATOR) {
+            return _PyTrace_ABORT_GENERATOR;
+        }
+        if (frame != rec->root_caller && rec->log.nentries > 0) {
+            int last_fam = _PyIR_HandlerFamily[
+                rec->log.entries[rec->log.nentries - 1].arm];
+            if (last_fam != IR_FAMILY_Return &&
+                last_fam != IR_FAMILY_Yield &&
+                last_fam != IR_FAMILY_Raise &&
+                last_fam != IR_FAMILY_Reraise)
+            {
+                return _PyTrace_ABORT_FIBER_SWITCH;
+            }
+        }
+        return _PyTrace_ABORT_RETURN;
     }
     if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
         return _PyTrace_ABORT_GENERATOR;

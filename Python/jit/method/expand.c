@@ -1232,6 +1232,28 @@ wc_try_inline_from_object_dup(WordCtx *wc, MJBlockEmit *be,
                 return 0;
             }
         }
+        int nedges = 0;
+        if (rop->code == _PyTRACE_TPL_GOTO) {
+            nedges = 1;
+        }
+        else if (rop->code == _PyTRACE_TPL_BRANCH) {
+            nedges = 2;
+        }
+        else if (rop->code == _PyTRACE_TPL_CASES) {
+            nedges = rop->flags;
+        }
+        for (int ei = 0; ei < nedges; ei++) {
+            const _PyTraceTplEdge *e = TPL_EDGE(t, rop->aux + ei);
+            for (int ej = 0; ej < e->nargs; ej++) {
+                const _PyTraceTplArg *ea = TPL_EDGE_ARG(t, e, ej);
+                if (ea->kind == _PyTRACE_TPLARG_VALUE &&
+                    ea->index != next_op->dst &&
+                    wc->val_slot[ea->index] < 0)
+                {
+                    return 0;
+                }
+            }
+        }
     }
     MJMethod *m = wc->m;
     MJFramePhase phase = be->frame_phase;
@@ -2430,8 +2452,13 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
     if (op->op == _PyJIT_OP_fb_Tick && n == 1 && ncases == 2 &&
         word_fb_entry(wc) != NULL) {
         const _PyFbHeader *fh = word_fb_entry(wc);
+        uint16_t cur_cnt = FT_ATOMIC_LOAD_UINT16_RELAXED(
+            fh->counter.value_and_backoff);
         if (fh == _PyIR_FbEntry(wc->m->words, IR_FB_SHARED) ||
-            backoff_counter_is_unreachable(fh->counter)) {
+            backoff_counter_is_unreachable(fh->counter) ||
+            fh->state == FB_MEGA ||
+            (wc->m->tier == MJ_TIER_OPT &&
+             (cur_cnt & BACKOFF_MASK) >= MAX_BACKOFF)) {
             wc_term_jump(wc, be, succ[0]);
             return wc->m->failed ? -1 : 0;
         }
@@ -3080,9 +3107,12 @@ wc_try_index_elide_target(WordCtx *wc, MJBlockEmit *be, _PyJitRef cond)
         return -1;
     }
     if (h == ROP_HANDLER_GetItem_ListIndex) {
-        if (ir->ins[lhs].op != _PyJIT_OP_arith_FoldFromEnd &&
-            !(ir->ins[rhs].op == _PyJIT_OP_obj_LoadField &&
-              ir->ins[rhs].field == _PyJIT_FIELD_List_size)) {
+        int is_neg_check = (ir->ins[rhs].op == _PyJIT_OP_trace_Const &&
+                            ir->ins[rhs].imm == 0);
+        int is_len_check = (ir->ins[rhs].op == _PyJIT_OP_obj_LoadField &&
+                            ir->ins[rhs].field == _PyJIT_FIELD_List_size);
+        if (ir->ins[lhs].op != _PyJIT_OP_arith_FoldFromEnd ||
+            !(is_neg_check || is_len_check)) {
             return -1;
         }
     }

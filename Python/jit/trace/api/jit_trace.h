@@ -58,6 +58,7 @@ typedef enum {
     _PyTrace_ABORT_BACKEND,     /* the backend did not compile its trace */
     _PyTrace_ABORT_FRAME,       /* the trace's frame is over a page (OverflowError) */
     _PyTrace_ABORT_THRASH,      /* default mode: the loop's tree exits more than it iterates */
+    _PyTrace_ABORT_FIBER_SWITCH,/* a C stack/fiber switch (e.g. greenlet.switch()) */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 

@@ -1324,12 +1324,9 @@ set_version_unlocked(PyTypeObject *tp, unsigned int version)
     assert(version == 0 || (tp->tp_versions_used != _Py_ATTR_CACHE_UNUSED));
 #ifndef Py_GIL_DISABLED
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    // lookup the old version and set to null
+    // lookup the old version and clear tp from both ways
     if (tp->tp_version_tag != 0) {
-        PyTypeObject **slot =
-            interp->types.type_version_cache
-            + (tp->tp_version_tag % TYPE_VERSION_CACHE_SIZE);
-        *slot = NULL;
+        _PyType_ClearVersionCache(&interp->types, tp, tp->tp_version_tag);
     }
     if (version) {
         tp->tp_versions_used++;
@@ -1351,11 +1348,8 @@ set_version_unlocked(PyTypeObject *tp, unsigned int version)
     }
     FT_ATOMIC_STORE_UINT_RELAXED(tp->tp_version_tag, version);
 #ifndef Py_GIL_DISABLED
-    if (version != 0) {
-        PyTypeObject **slot =
-            interp->types.type_version_cache
-            + (version % TYPE_VERSION_CACHE_SIZE);
-        *slot = tp;
+    if (version >= _Py_TYPE_VERSION_NEXT) {
+        _PyType_CacheVersionTag(&interp->types, tp, version);
     }
 #endif
 }
@@ -1869,9 +1863,21 @@ _PyType_LookupByVersion(unsigned int version)
         case _Py_TYPE_VERSION_COMPLEX: type = &PyComplex_Type; break;
         case _Py_TYPE_VERSION_FROZENDICT: type = &PyFrozenDict_Type; break;
         case _Py_TYPE_VERSION_MEMORYVIEW: type = &PyMemoryView_Type; break;
-        default:
-            type = interp->types.type_version_cache[version % TYPE_VERSION_CACHE_SIZE];
-            break;
+        default: {
+            size_t idx = version & (TYPE_VERSION_CACHE_SIZE - 1);
+            type = interp->types.type_version_cache[idx];
+            if (type != NULL && _PyType_MatchesVersion(interp, type, version)) {
+                return type;
+            }
+            PyTypeObject *w1 = interp->types.type_version_cache_way1[idx];
+            if (w1 != NULL && _PyType_MatchesVersion(interp, w1, version)) {
+                /* Promote hit to MRU way 0. */
+                interp->types.type_version_cache[idx] = w1;
+                interp->types.type_version_cache_way1[idx] = type;
+                return w1;
+            }
+            return NULL;
+        }
     }
     return type != NULL && _PyType_MatchesVersion(interp, type, version)
         ? type : NULL;
@@ -2174,8 +2180,7 @@ assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
         }
 #ifndef Py_GIL_DISABLED
         if (type->tp_version_tag >= _Py_TYPE_VERSION_NEXT) {
-            interp->types.type_version_cache[
-                type->tp_version_tag % TYPE_VERSION_CACHE_SIZE] = type;
+            _PyType_CacheVersionTag(&interp->types, type, type->tp_version_tag);
         }
 #endif
         return 1;
@@ -9240,6 +9245,13 @@ type_dealloc(PyObject *self)
     Py_XDECREF(type->tp_cache);
     clear_tp_subclasses(type);
     _PyTypeCache_Invalidate(type);
+#ifndef Py_GIL_DISABLED
+    if (type->tp_version_tag != 0) {
+        _PyType_ClearVersionCache(&_PyInterpreterState_GET()->types,
+                                  type, type->tp_version_tag);
+        type->tp_version_tag = 0;
+    }
+#endif
 
     /* A type's tp_doc is heap allocated, unlike the tp_doc slots
      * of most other objects.  It's okay to cast it to char *.

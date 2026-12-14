@@ -1004,6 +1004,45 @@ class TestFoldTests(unittest.TestCase):
                 self.assertIsNone(out["verify_after"], out)
                 self.assertEqual("val.FloatOperands" not in ops(out), folds)
 
+    def test_val_from_object_does_not_fold_is_object_on_unknown_ptr(self):
+        # val.FromObject(ptr) unboxes inlineable PyLong/PyFloat pointers into
+        # inline-tagged PyValues where val.IsObject is False. Having only the
+        # generic _PyTRACE_FACT_OBJECT fact on ptr (without a proven exact
+        # non-int/non-float type) MUST NOT fold away val.IsObject on the result.
+        ins = [
+            I("trace.Arg", imm=0, rep="word", own="borrowed"),          # 0
+            I("val.IsObject", 0),                                       # 1
+            I("trace.Guard", 1, snap=0),                                # 2
+            I("val.AsObject", 0),                                       # 3 (OBJECT fact only)
+            I("val.FromObject", 3, own="borrowed", keeper=0),           # 4
+            I("val.IsObject", 4),                                       # 5: must NOT fold!
+            I("trace.Result", 5, imm=0),                                # 6
+            I("trace.Return"),                                          # 7
+        ]
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(ops(out).count("val.IsObject"), 2, out)
+
+        # Contrast: when ptr is proven exact list (never unboxed to inline
+        # int/float), val.IsObject on val.FromObject(ptr) safely folds to True.
+        ins_list = [
+            I("trace.Arg", imm=0, rep="word", own="borrowed"),          # 0
+            I("val.IsObject", 0),                                       # 1
+            I("trace.Guard", 1, snap=0),                                # 2
+            I("val.AsObject", 0),                                       # 3
+            I("obj.LoadField", 3, field="Object.type", imm=-1),         # 4
+            I("trace.Const", imm=id(list), rep="ptr"),                  # 5
+            I("arith.Eq", 4, 5),                                        # 6
+            I("trace.Guard", 6, snap=0),                                # 7: exact list
+            I("val.FromObject", 3, own="borrowed", keeper=0),           # 8
+            I("val.IsObject", 8),                                       # 9: folds to True
+            I("trace.Result", 9, imm=0),                                # 10
+            I("trace.Return"),                                          # 11
+        ]
+        out_list = optimize(ins_list, [dict(word=0)])
+        self.assertIsNone(out_list["verify_after"], out_list)
+        self.assertEqual(ops(out_list).count("val.IsObject"), 1, out_list)
+
 
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
 class EvaluationAdapterTests(unittest.TestCase):

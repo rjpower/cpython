@@ -137,125 +137,96 @@ mj_licm_record_guard(const MJMethod *m, const _PyJitIR *ir, uint32_t guard_k,
         }
         return;
     }
-    _PyJitRef lhs = _PyJIT_NO_REF;
-    int64_t imm = 0;
-    if (ci->op == _PyJIT_OP_arith_Ne &&
-        !(lmh & (MJ_HEAP_CONTAINERS | MJ_HEAP_PYTHON)) &&
-        _PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm) && imm == 0 &&
-        ir->ins[lhs].op == _PyJIT_OP_mem_Load8 &&
-        ir->ins[lhs].imm == 0 && ir->ins[lhs].nargs == 1) {
-        _PyJitRef ptr = _PyJitIR_Operands(ir, &ir->ins[lhs])[0];
-        if (ptr >= lhs || ir->ins[ptr].op != _PyJIT_OP_trace_Const) {
-            return;
-        }
-        uintptr_t addr = (uintptr_t)ir->ins[ptr].imm;
-        if (m->globals_cell != NULL &&
-            addr == (uintptr_t)&m->globals_cell->valid && !hf->globals_valid_ok) {
-            hoist_f->globals_valid_ok = 1;
-        }
-        else if (m->builtins_cell != NULL &&
-                 addr == (uintptr_t)&m->builtins_cell->valid && !hf->builtins_valid_ok) {
-            hoist_f->builtins_valid_ok = 1;
-        }
+    MJGuardFact gf;
+    if (!_PyMethodOpt_ParseGuardFact(m, ir, cond, &gf)) {
         return;
     }
-    if (ci->op != _PyJIT_OP_arith_Eq ||
-        !_PyMethodOpt_DomExtractCmpConst(ir, ci, &lhs, &imm)) {
-        return;
-    }
-    const _PyJitIns *li = &ir->ins[lhs];
-    if (li->op != _PyJIT_OP_obj_LoadField || li->nargs != 1) {
-        return;
-    }
-    _PyJitRef base = _PyJitIR_Operands(ir, li)[0];
-    if (base >= lhs) {
-        return;
-    }
-    if (li->field == _PyJIT_FIELD_Function_globals &&
-        m->compile_globals != NULL &&
-        (uintptr_t)imm == (uintptr_t)m->compile_globals &&
-        ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
-        ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
-        ir->ins[base].nargs == 1 && !hf->globals_checked) {
-        _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-        if (fr < base && ir->ins[fr].op == _PyJIT_OP_trace_Frame) {
-            hoist_f->globals_checked = 1;
-        }
-        return;
-    }
-    if (li->field == _PyJIT_FIELD_Function_builtins &&
-        m->compile_builtins != NULL &&
-        (uintptr_t)imm == (uintptr_t)m->compile_builtins &&
-        ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
-        ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
-        ir->ins[base].nargs == 1 && !hf->builtins_checked) {
-        _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-        if (fr < base && ir->ins[fr].op == _PyJIT_OP_trace_Frame) {
-            hoist_f->builtins_checked = 1;
-        }
-        return;
-    }
-    if (li->field == _PyJIT_FIELD_Object_type && imm != 0) {
-        const PyTypeObject *tp = (const PyTypeObject *)(uintptr_t)imm;
-        int sl = -1;
-        if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
-            (!_PyMethodOpt_TypeIsImmutableClass(tp) && (lmh & MJ_HEAP_PYTHON)) ||
-            !mj_licm_ref_is_inv_slot(ir, _PyMethodOpt_DomUnwrapAsObj(ir, base), lws, &sl)) {
-            return;
-        }
-        const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
-        if (hso == NULL || hso->exact_tp != tp) {
-            hoist_f->slot_is_obj |= (1ULL << sl);
-            MJSlotObjFact *so = _PyMethodOpt_DomFindObj(hoist_f, sl, 1);
-            if (so != NULL) {
-                so->exact_tp = tp;
+    switch (gf.kind) {
+        case MJ_GFACT_GLOBALS_VALID:
+            if (!(lmh & (MJ_HEAP_CONTAINERS | MJ_HEAP_PYTHON)) &&
+                !hf->globals_valid_ok)
+            {
+                hoist_f->globals_valid_ok = 1;
             }
-        }
-        return;
-    }
-    if (li->field == _PyJIT_FIELD_Type_version && !(lmh & MJ_HEAP_PYTHON) &&
-        imm > 0 && imm <= UINT32_MAX &&
-        ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
-        ir->ins[base].field == _PyJIT_FIELD_Object_type &&
-        ir->ins[base].nargs == 1) {
-        _PyJitRef obj_r = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-        int sl = -1;
-        if (!mj_licm_ref_is_inv_slot(ir, _PyMethodOpt_DomUnwrapAsObj(ir, obj_r), lws, &sl)) {
             return;
-        }
-        const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
-        if (hso == NULL || hso->type_ver != (uint32_t)imm) {
-            hoist_f->slot_is_obj |= (1ULL << sl);
-            MJSlotObjFact *so = _PyMethodOpt_DomFindObj(hoist_f, sl, 1);
-            if (so != NULL) {
-                so->type_ver = (uint32_t)imm;
+        case MJ_GFACT_BUILTINS_VALID:
+            if (!(lmh & (MJ_HEAP_CONTAINERS | MJ_HEAP_PYTHON)) &&
+                !hf->builtins_valid_ok)
+            {
+                hoist_f->builtins_valid_ok = 1;
             }
-        }
-        return;
-    }
-    if (li->field == _PyJIT_FIELD_InlineValues_shape &&
-        !(lmh & (MJ_HEAP_SHAPES | MJ_HEAP_PYTHON)) &&
-        imm != 0 && ir->ins[base].op == _PyJIT_OP_obj_AddressAt &&
-        ir->ins[base].nargs >= 1) {
-        _PyJitRef obj_r = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-        int sl = -1;
-        if (!mj_licm_ref_is_inv_slot(ir, _PyMethodOpt_DomUnwrapAsObj(ir, obj_r), lws, &sl)) {
             return;
-        }
-        const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
-        const MJSlotObjFact *lso = _PyMethodOpt_DomFindObjConst(hoist_f, sl);
-        int have_tp = (hso != NULL && (hso->exact_tp != NULL || hso->type_ver != 0)) ||
-                      (lso != NULL && (lso->exact_tp != NULL || lso->type_ver != 0));
-        if (have_tp && (hso == NULL || hso->shape != (uint64_t)imm)) {
-            MJSlotObjFact *so = _PyMethodOpt_DomFindObj(hoist_f, sl, 1);
-            if (so != NULL) {
-                so->shape = (uint64_t)imm;
-                if (so->exact_tp == NULL && so->type_ver == 0 && hso != NULL) {
-                    so->exact_tp = hso->exact_tp;
-                    so->type_ver = hso->type_ver;
+        case MJ_GFACT_GLOBALS_DICT:
+            if (!hf->globals_checked) {
+                hoist_f->globals_checked = 1;
+            }
+            return;
+        case MJ_GFACT_BUILTINS_DICT:
+            if (!hf->builtins_checked) {
+                hoist_f->builtins_checked = 1;
+            }
+            return;
+        case MJ_GFACT_EXACT_TYPE: {
+            const PyTypeObject *tp = (const PyTypeObject *)(uintptr_t)gf.uval;
+            int sl = -1;
+            if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
+                (!_PyMethodOpt_TypeIsImmutableClass(tp) && (lmh & MJ_HEAP_PYTHON)) ||
+                !mj_licm_ref_is_inv_slot(ir, gf.val_ref, lws, &sl))
+            {
+                return;
+            }
+            const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
+            if (hso == NULL || hso->exact_tp != tp) {
+                hoist_f->slot_is_obj |= (1ULL << sl);
+                MJSlotObjFact *so = _PyMethodOpt_DomFindObj(hoist_f, sl, 1);
+                if (so != NULL) {
+                    so->exact_tp = tp;
                 }
             }
+            return;
         }
+        case MJ_GFACT_TYPE_VERSION: {
+            int sl = -1;
+            if ((lmh & MJ_HEAP_PYTHON) ||
+                !mj_licm_ref_is_inv_slot(ir, gf.val_ref, lws, &sl))
+            {
+                return;
+            }
+            const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
+            if (hso == NULL || hso->type_ver != (uint32_t)gf.uval) {
+                hoist_f->slot_is_obj |= (1ULL << sl);
+                MJSlotObjFact *so = _PyMethodOpt_DomFindObj(hoist_f, sl, 1);
+                if (so != NULL) {
+                    so->type_ver = (uint32_t)gf.uval;
+                }
+            }
+            return;
+        }
+        case MJ_GFACT_SHAPE: {
+            int sl = -1;
+            if ((lmh & (MJ_HEAP_SHAPES | MJ_HEAP_PYTHON)) ||
+                !mj_licm_ref_is_inv_slot(ir, gf.val_ref, lws, &sl))
+            {
+                return;
+            }
+            const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
+            const MJSlotObjFact *lso = _PyMethodOpt_DomFindObjConst(hoist_f, sl);
+            int have_tp = (hso != NULL && (hso->exact_tp != NULL || hso->type_ver != 0)) ||
+                          (lso != NULL && (lso->exact_tp != NULL || lso->type_ver != 0));
+            if (have_tp && (hso == NULL || hso->shape != gf.uval)) {
+                MJSlotObjFact *so = _PyMethodOpt_DomFindObj(hoist_f, sl, 1);
+                if (so != NULL) {
+                    so->shape = gf.uval;
+                    if (so->exact_tp == NULL && so->type_ver == 0 && hso != NULL) {
+                        so->exact_tp = hso->exact_tp;
+                        so->type_ver = hso->type_ver;
+                    }
+                }
+            }
+            return;
+        }
+        default:
+            return;
     }
 }
 

@@ -1143,6 +1143,9 @@ class Layout:
     # `view(F)`: the fact F of a value of the parent layout proves this one
     # (obj.As), as `exact(T)` does with obj.IsExact
     view: str | None = None
+    # `heap(none|containers|shapes|python)`: stratified heap alias class for
+    # non-immutable fields of this layout (_PyJitFieldInfo.heap_class)
+    heap_class: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

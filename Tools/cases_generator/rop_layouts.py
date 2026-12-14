@@ -572,6 +572,8 @@ def layout_checks(layouts: Layouts) -> list[str]:
                        f"              \"{where} is not the size of {ctype}\");")
             if not isinstance(f.kind, InlineKind) or isinstance(f.kind.of, LayoutRef):
                 types = f"{ctype}: 1"
+                if ctype == "int8_t":
+                    types += ", char: 1"
                 if isinstance(f.kind, PtrKind):
                     types += f", const {ctype}: 1"
                 out.append(f"static_assert(_Generic({member}, {types}, default: 0),\n"

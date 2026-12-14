@@ -645,6 +645,8 @@ def _layout(d: Layout) -> list[str]:
     if d.alloc is not None:
         sets = f" sets({', '.join(d.alloc_sets)})" if d.alloc_sets else ""
         head += f" alloc({d.alloc}{sets})"
+    if d.heap_class is not None:
+        head += f" heap({d.heap_class})"
     lines = [head + " {"]
     for f in d.fields:
         lines.extend(_comments(f.comments, 2))

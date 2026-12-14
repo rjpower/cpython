@@ -1648,45 +1648,28 @@ class HeapClass(enum.IntFlag):
     PYTHON = 1 << 2
 
 
-# Explicit classification for every non-schema layout with non-immutable fields.
-# Adding a new layout with mutable/atomic/shared/acquire fields to
-# lib/layouts.rop without classifying it here fails code generation so
-# optimizer alias tables cannot silently drift.
-LAYOUT_HEAP_CLASS: dict[str, HeapClass] = {
-    # Type / class metadata (kills type versions, non-immutable exact types, shapes, containers)
-    "Object": HeapClass.PYTHON,
-    "Type": HeapClass.PYTHON,
-    "HeapType": HeapClass.PYTHON,
-    # Per-instance attribute storage / shape transitions
-    "InlineValues": HeapClass.SHAPES,
-    "ManagedDictPointer": HeapClass.SHAPES,
-    # Mutable Python containers & their iterators / internal tables
-    "List": HeapClass.CONTAINERS,
-    "Tuple": HeapClass.CONTAINERS,
-    "Dict": HeapClass.CONTAINERS,
-    "DictKeys": HeapClass.CONTAINERS,
-    "DictKeyEntry": HeapClass.CONTAINERS,
-    "UnicodeEntry": HeapClass.CONTAINERS,
-    "Set": HeapClass.CONTAINERS,
-    "DictIter": HeapClass.CONTAINERS,
-    "ListIter": HeapClass.CONTAINERS,
-    "TupleIter": HeapClass.CONTAINERS,
-    "Enumerate": HeapClass.CONTAINERS,
-    "RangeIter": HeapClass.CONTAINERS,
-    # VM-internal / orthogonal mutable state (frame slots, thread/interp state,
-    # lazy string hash, closure cells, generator state, JIT entry points, feedback)
-    "Unicode": HeapClass.NONE,
-    "Cell": HeapClass.NONE,
-    "Function": HeapClass.NONE,
-    "CFunction": HeapClass.NONE,
-    "Method": HeapClass.NONE,
-    "Gen": HeapClass.NONE,
-    "CodeExec": HeapClass.NONE,
-    "Frame": HeapClass.NONE,
-    "Thread": HeapClass.NONE,
-    "Interp": HeapClass.NONE,
-    "Callee": HeapClass.NONE,
+HEAP_CLASS_BY_NAME: dict[str, HeapClass] = {
+    "none": HeapClass.NONE,
+    "containers": HeapClass.CONTAINERS,
+    "shapes": HeapClass.SHAPES,
+    "python": HeapClass.PYTHON,
 }
+
+
+class EffAspect(enum.IntFlag):
+    """Static op effect summary aspects (_PyJit_OpEffectAspects[_PyJIT_OP_COUNT])."""
+    NONE = 0
+    READS_FRAME_SLOTS = 1 << 0
+    WRITES_FRAME_SLOTS = 1 << 1
+    WRITES_NON_FRAME_MEM = 1 << 2
+    NEEDS_DRAIN_AFTER = 1 << 3
+
+
+NO_DRAIN_OPS = frozenset((
+    "frame.DrainFinalizers",
+    "own.RetireFrame",
+    "own.RetireFixed",
+))
 
 
 def field_is_immutable(f: LayoutField) -> bool:
@@ -1703,13 +1686,57 @@ def field_heap_class(lay: Layout, f: LayoutField) -> HeapClass:
     """Static heap effect class for layout field lay.f (_PyJitFieldInfo.heap_class)."""
     if field_is_immutable(f) or lay.schema is not None:
         return HeapClass.NONE
-    cls = LAYOUT_HEAP_CLASS.get(lay.name)
-    if cls is None:
+    if lay.heap_class is None:
         raise ValueError(
             f"layout {lay.name!r} has mutable field {f.name!r} with no "
-            f"LAYOUT_HEAP_CLASS entry in Tools/cases_generator/rop_trace_ops.py"
+            f"heap(...) annotation in Python/register_ops/lib/layouts.rop"
+        )
+    cls = HEAP_CLASS_BY_NAME.get(lay.heap_class)
+    if cls is None:
+        raise ValueError(
+            f"layout {lay.name!r} has unknown heap({lay.heap_class!r}) "
+            f"(expected one of: {', '.join(HEAP_CLASS_BY_NAME)})"
         )
     return cls
+
+
+def op_effect_aspects(e: Entry, writes_hc: HeapClass, frame_slots_fi: int) -> EffAspect:
+    """Static effect summary bitmask for op e (_PyJit_OpEffectAspects)."""
+    a = EffAspect.NONE
+    # READS_FRAME_SLOTS: mirrors _PyMethodOpt_OpCanObserveFrameSlots for non-field/non-raw-mem ops.
+    if (e.mem_kind is not MemKind.TPL and e.mem_kind is not MemKind.FIELD and
+            e.mem_kind is not MemKind.RAW and not e.pure and e.effects):
+        only_writes = (e.effects <= {Effect.writes})
+        if not (e.lowering is Lowering.MACHINE and e.reentry is Reentry.NONE and
+                only_writes and not e.frame_args and not e.binds_args and not e.dead_frame):
+            if not (Aspect.LINK_WRITER in e.aspects and e.reentry is Reentry.NONE and only_writes):
+                a |= EffAspect.READS_FRAME_SLOTS
+    # WRITES_FRAME_SLOTS: mirrors mj_call_may_write_slots.
+    writes_frame = (e.writes is ALL_FIELDS or
+                    (e.writes is not None and frame_slots_fi in e.writes))
+    if (e.reentry is Reentry.PYTHON or e.binds_args or e.dead_frame or
+            bool(e.effects & {Effect.runs_python, Effect.polls, Effect.switches_frame}) or
+            (Effect.writes in e.effects and writes_frame)):
+        a |= EffAspect.WRITES_FRAME_SLOTS
+    # WRITES_NON_FRAME_MEM: writes heap/non-frame memory or may release/run Python.
+    if (writes_hc is not HeapClass.NONE or e.reentry in (Reentry.DRAINS, Reentry.PYTHON) or
+            bool(e.effects & {Effect.runs_python, Effect.polls, Effect.switches_frame,
+                              Effect.releases})):
+        a |= EffAspect.WRITES_NON_FRAME_MEM
+    # NEEDS_DRAIN_AFTER: mirrors _PyMethodPlan_NeedsDrainAfter.
+    if e.name not in NO_DRAIN_OPS and e.reentry in (Reentry.DRAINS, Reentry.PYTHON):
+        a |= EffAspect.NEEDS_DRAIN_AFTER
+    return a
+
+
+def eff_aspects_text(a: EffAspect) -> str:
+    bits = [f"_PyJIT_EFF_{flag.name}" for flag in (
+        EffAspect.READS_FRAME_SLOTS,
+        EffAspect.WRITES_FRAME_SLOTS,
+        EffAspect.WRITES_NON_FRAME_MEM,
+        EffAspect.NEEDS_DRAIN_AFTER,
+    ) if flag in a]
+    return " | ".join(bits) if bits else "0"
 
 
 def heap_class_text(hc: HeapClass) -> str:
@@ -1785,7 +1812,15 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               + f"    _PyTRACE_FACT_RESULT = {RESULT:#x},\n"
               + "};\n"
               + f"#define _PyTRACE_FACTS_UNCOUNTED ({facts_mask(uncounted_facts())})\n\n")
-    out.write("/* The most operands, cases and test facts of any op, and the words of\n"
+    out.write("/* Static op effect summary aspects (Tools/cases_generator/rop_trace_ops.py) */\n"
+              "enum {\n"
+              "    _PyJIT_EFF_READS_FRAME_SLOTS    = 1u << 0,\n"
+              "    _PyJIT_EFF_WRITES_FRAME_SLOTS   = 1u << 1,\n"
+              "    _PyJIT_EFF_WRITES_NON_FRAME_MEM = 1u << 2,\n"
+              "    _PyJIT_EFF_NEEDS_DRAIN_AFTER    = 1u << 3,\n"
+              "};\n"
+              "PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];\n\n"
+              "/* The most operands, cases and test facts of any op, and the words of\n"
               " * a field bitset */\n"
               f"#define _PyJIT_MAX_ARGS {max(len(e.args) for e in entries)}\n"
               f"#define _PyJIT_MAX_CASES {max(len(e.cases) for e in entries)}\n"
@@ -2015,6 +2050,11 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     nwords = field_words(program)
     all_fields = fields(program)
     field_hclasses = [field_heap_class(lay, f) for lay, f in all_fields]
+    frame_slots_fi = next(
+        i for i, (lay, f) in enumerate(all_fields)
+        if lay.name == "Frame" and f.name == "slots"
+    )
+    eff_aspects_list: list[tuple[str, EffAspect]] = []
     for e in entries:
         call = (f"(const void *){call_symbol(calls[e.callee])}"
                 if e.lowering is Lowering.CALL else "NULL")
@@ -2022,10 +2062,13 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         outcomes = f"_PyTraceOutcomes_{e.callee}" if e.outcomes else "NULL"
         if e.writes is ALL_FIELDS:
             writes_hc = HeapClass.CONTAINERS | HeapClass.SHAPES | HeapClass.PYTHON
+        elif e.mem_role is MemRole.STORE and e.mem_kind is MemKind.RAW:
+            writes_hc = HeapClass.CONTAINERS
         else:
             writes_hc = HeapClass.NONE
             for fi in e.writes:
                 writes_hc |= field_hclasses[fi]
+        eff_aspects_list.append((e.name, op_effect_aspects(e, writes_hc, frame_slots_fi)))
         out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyJIT_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
@@ -2046,6 +2089,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.virtual_case}, _PyJIT_MEM_{e.mem_role.name}, '
                   f'_PyJIT_MEMKIND_{e.mem_kind.name}, {e.mem_width}, '
                   f'{aspects_text(e.aspects)}, {heap_class_text(writes_hc)}}},\n')
+    out.write("};\n\nconst uint8_t _PyJit_OpEffectAspects[_PyJIT_OP_COUNT] = {\n")
+    for ename, ea in eff_aspects_list:
+        out.write(f"    [{op_id(ename)}] = {eff_aspects_text(ea)},\n")
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")

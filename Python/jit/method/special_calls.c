@@ -692,16 +692,10 @@ int
 _PyMethodJit_ExpandGenericFallback(MJMethod *m, uint32_t w, int generic,
                                    int32_t entry_bid, int32_t raw_miss_bid)
 {
-    switch (_PyMethodPlan_SpecialHandler((uint16_t)generic)) {
-        case MJ_SPECIAL_BINARY_GENERIC:
-            return _PyMethodSpecial_ExpandBinaryGeneric(m, w, 0, entry_bid, 1, raw_miss_bid);
-        case MJ_SPECIAL_ADD_GENERIC:
-            return _PyMethodSpecial_ExpandBinaryGeneric(m, w, 1, entry_bid, 1, raw_miss_bid);
-        case MJ_SPECIAL_UNPACK_GENERIC:
-            return _PyMethodSpecial_ExpandUnpackGeneric(m, w, entry_bid, 1, raw_miss_bid);
-        default:
-            Py_UNREACHABLE();
-    }
+    MJSpecialHandler sp = _PyMethodPlan_SpecialHandler((uint16_t)generic);
+    const MJSpecialDesc *d = &_PyMethodJit_SpecialDescs[sp];
+    assert(d->expand_generic != NULL);
+    return d->expand_generic(m, w, entry_bid, 1, raw_miss_bid);
 }
 
 /* ---- Native generator enter, send, yield, and return lowerings --------- */
@@ -1824,76 +1818,157 @@ _PyMethodJit_TryInlineCasesOp(const MJInlineSite *site, uint16_t *next_slot,
     if (call_op == _PyJIT_OP_obj_SuperLookupBuiltinMethod &&
         ncases == 2 && nargs == 5) {
         return _PyMethodSpecial_TryInlineSuperLookup(
-            site, be, call_op, args, 1,
+            site, next_slot, be, call_op, args, 1,
             succ[0], pslot[0], sslot[0],
             succ[1], pslot[1], sslot[1]);
     }
     if (call_op == _PyJIT_OP_obj_SuperLookupBuiltin &&
         ncases == 2 && nargs == 4) {
         return _PyMethodSpecial_TryInlineSuperLookup(
-            site, be, call_op, args, 0,
+            site, next_slot, be, call_op, args, 0,
             succ[0], pslot[0], sslot[0],
             succ[1], pslot[1], sslot[1]);
     }
     return 0;
 }
 
+static int
+expand_call_poly_exact(MJMethod *m, uint32_t w)
+{
+    int inl = _PyMethodJit_TryInlineCallPoly(m, w);
+    if (inl != 0) {
+        return inl < 0 ? -1 : 0;
+    }
+    return _PyMethodJit_ExpandCallPolyExactAt(
+        m, w, m->winfo[w].entry_block, 0);
+}
+
+static int
+expand_unpack_tuple(MJMethod *m, uint32_t w)
+{
+    return _PyMethodSpecial_ExpandUnpackSeq(m, w, 0);
+}
+
+static int
+expand_unpack_list(MJMethod *m, uint32_t w)
+{
+    return _PyMethodSpecial_ExpandUnpackSeq(m, w, 1);
+}
+
+static int
+expand_binary_generic_fb(MJMethod *m, uint32_t w, int32_t entry_bid,
+                         uint8_t force_cold, int32_t due_bid)
+{
+    return _PyMethodSpecial_ExpandBinaryGeneric(m, w, 0, entry_bid, force_cold, due_bid);
+}
+
+static int
+expand_add_generic_fb(MJMethod *m, uint32_t w, int32_t entry_bid,
+                      uint8_t force_cold, int32_t due_bid)
+{
+    return _PyMethodSpecial_ExpandBinaryGeneric(m, w, 1, entry_bid, force_cold, due_bid);
+}
+
+static int
+expand_special_generic_entry(MJMethod *m, uint32_t w, MJSpecialHandler kind)
+{
+    int32_t due_bid = _PyMethodJit_GetInterpretBlock(m, w);
+    if (due_bid < 0) {
+        return -1;
+    }
+    return _PyMethodJit_SpecialDescs[kind].expand_generic(
+        m, w, m->winfo[w].entry_block, 0, due_bid);
+}
+
+static int
+expand_unpack_generic_entry(MJMethod *m, uint32_t w)
+{
+    return expand_special_generic_entry(m, w, MJ_SPECIAL_UNPACK_GENERIC);
+}
+
+static int
+expand_binary_generic_entry(MJMethod *m, uint32_t w)
+{
+    return expand_special_generic_entry(m, w, MJ_SPECIAL_BINARY_GENERIC);
+}
+
+static int
+expand_add_generic_entry(MJMethod *m, uint32_t w)
+{
+    return expand_special_generic_entry(m, w, MJ_SPECIAL_ADD_GENERIC);
+}
+
+const MJSpecialDesc _PyMethodJit_SpecialDescs[MJ_SPECIAL_COUNT] = {
+    [MJ_SPECIAL_NONE] = {
+        {0, 0}, MJ_SPCHK_NONE, 0, 0, NULL, NULL,
+    },
+    [MJ_SPECIAL_JUMP_WARM] = {
+        {ROP_HANDLER_Jump_Warm, ROP_HANDLER_Jump_Poll},
+        MJ_SPCHK_STATIC_TGT, 0, 0, expand_jump_warm, NULL,
+    },
+    [MJ_SPECIAL_START_FRAME] = {
+        {ROP_HANDLER_Start_Frame, 0},
+        MJ_SPCHK_START_FRAME, 0, 0, expand_start_frame, NULL,
+    },
+    [MJ_SPECIAL_RESUME_POLL] = {
+        {ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm},
+        MJ_SPCHK_NEXT_WORD, 0, 0, expand_resume_poll, NULL,
+    },
+    [MJ_SPECIAL_CALL_POLY_EXACT] = {
+        {ROP_HANDLER_Call_PolyExact, 0},
+        MJ_SPCHK_WORD_BOUNDS, 0, 0, expand_call_poly_exact, NULL,
+    },
+    [MJ_SPECIAL_UNPACK_TUPLE] = {
+        {ROP_HANDLER_Unpack_Tuple, 0},
+        MJ_SPCHK_UNPACK_COUNT, 0, 0, expand_unpack_tuple, NULL,
+    },
+    [MJ_SPECIAL_UNPACK_LIST] = {
+        {ROP_HANDLER_Unpack_List, 0},
+        MJ_SPCHK_UNPACK_COUNT, 0, 0, expand_unpack_list, NULL,
+    },
+    [MJ_SPECIAL_UNPACK_GENERIC] = {
+        {ROP_HANDLER_Unpack_Generic, 0},
+        MJ_SPCHK_GENERIC_FALLBACK, 1, 0,
+        expand_unpack_generic_entry, _PyMethodSpecial_ExpandUnpackGeneric,
+    },
+    [MJ_SPECIAL_BINARY_GENERIC] = {
+        {ROP_HANDLER_Binary_Generic, 0},
+        MJ_SPCHK_GENERIC_FALLBACK, 1, 2,
+        expand_binary_generic_entry, expand_binary_generic_fb,
+    },
+    [MJ_SPECIAL_ADD_GENERIC] = {
+        {ROP_HANDLER_Add_Generic, 0},
+        MJ_SPCHK_GENERIC_FALLBACK, 1, 1,
+        expand_add_generic_entry, expand_add_generic_fb,
+    },
+    [MJ_SPECIAL_GETATTR_POINTER_SLOT] = {
+        {ROP_HANDLER_GetAttr_PointerSlot, 0},
+        MJ_SPCHK_WORD_BOUNDS, 0, 0, expand_getattr_pointer_slot, NULL,
+    },
+    [MJ_SPECIAL_FOR_ITER_GEN] = {
+        {ROP_HANDLER_ForIter_Gen, 0},
+        MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0, expand_for_iter_gen, NULL,
+    },
+    [MJ_SPECIAL_SEND_GEN] = {
+        {ROP_HANDLER_Send_Gen, 0},
+        MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0, expand_send_gen, NULL,
+    },
+    [MJ_SPECIAL_YIELD] = {
+        {ROP_HANDLER_Yield_Ordinary, ROP_HANDLER_YieldFrom_Delegated},
+        MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0, expand_yield, NULL,
+    },
+    [MJ_SPECIAL_RETURN_GENERATOR] = {
+        {ROP_HANDLER_Return_Generator, ROP_HANDLER_Return_GeneratorEmpty},
+        MJ_SPCHK_WORD_BOUNDS, 0, 0, expand_return_generator, NULL,
+    },
+};
+
 int
 _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w, MJSpecialHandler kind)
 {
-    switch (kind) {
-        case MJ_SPECIAL_JUMP_WARM:
-            return expand_jump_warm(m, w);
-        case MJ_SPECIAL_START_FRAME:
-            return expand_start_frame(m, w);
-        case MJ_SPECIAL_RESUME_POLL:
-            return expand_resume_poll(m, w);
-        case MJ_SPECIAL_CALL_POLY_EXACT: {
-            int inl = _PyMethodJit_TryInlineCallPoly(m, w);
-            if (inl != 0) {
-                return inl < 0 ? -1 : 0;
-            }
-            return _PyMethodJit_ExpandCallPolyExactAt(
-                m, w, m->winfo[w].entry_block, 0);
-        }
-        case MJ_SPECIAL_UNPACK_TUPLE:
-            return _PyMethodSpecial_ExpandUnpackSeq(m, w, 0);
-        case MJ_SPECIAL_UNPACK_LIST:
-            return _PyMethodSpecial_ExpandUnpackSeq(m, w, 1);
-        case MJ_SPECIAL_UNPACK_GENERIC: {
-            int32_t due_bid = _PyMethodJit_GetInterpretBlock(m, w);
-            if (due_bid < 0) {
-                return -1;
-            }
-            return _PyMethodSpecial_ExpandUnpackGeneric(m, w, m->winfo[w].entry_block, 0, due_bid);
-        }
-        case MJ_SPECIAL_BINARY_GENERIC: {
-            int32_t due_bid = _PyMethodJit_GetInterpretBlock(m, w);
-            if (due_bid < 0) {
-                return -1;
-            }
-            return _PyMethodSpecial_ExpandBinaryGeneric(m, w, 0, m->winfo[w].entry_block, 0, due_bid);
-        }
-        case MJ_SPECIAL_ADD_GENERIC: {
-            int32_t due_bid = _PyMethodJit_GetInterpretBlock(m, w);
-            if (due_bid < 0) {
-                return -1;
-            }
-            return _PyMethodSpecial_ExpandBinaryGeneric(m, w, 1, m->winfo[w].entry_block, 0, due_bid);
-        }
-        case MJ_SPECIAL_GETATTR_POINTER_SLOT:
-            return expand_getattr_pointer_slot(m, w);
-        case MJ_SPECIAL_FOR_ITER_GEN:
-            return expand_for_iter_gen(m, w);
-        case MJ_SPECIAL_SEND_GEN:
-            return expand_send_gen(m, w);
-        case MJ_SPECIAL_YIELD:
-            return expand_yield(m, w);
-        case MJ_SPECIAL_RETURN_GENERATOR:
-            return expand_return_generator(m, w);
-        case MJ_SPECIAL_NONE:
-            Py_UNREACHABLE();
-    }
-    Py_UNREACHABLE();
+    assert(kind > MJ_SPECIAL_NONE && kind < MJ_SPECIAL_COUNT);
+    const MJSpecialDesc *d = &_PyMethodJit_SpecialDescs[kind];
+    assert(d->expand != NULL);
+    return d->expand(m, w);
 }
 #endif  /* _PY_JIT_SUPPORTED */

@@ -659,6 +659,11 @@ class Parser:
                     alloc_sets.append(self.ident("a field").text)
                 self.expect(")")
             self.expect(")")
+        heap_class = None
+        if self.accept("heap"):
+            self.expect("(")
+            heap_class = self.ident("a heap class (none, containers, shapes, python)").text
+            self.expect(")")
         self.expect("{")
         fields: list[LayoutField] = []
         while not self.peek("}"):
@@ -666,7 +671,8 @@ class Parser:
             fields.append(replace(self.layout_field(), comments=cm))
         self.expect("}")
         return Layout(name.text, parent, ctype, tuple(fields), exact, schema, role, dealloc,
-                      start.span, alloc=alloc, view=view, alloc_sets=tuple(alloc_sets))
+                      start.span, alloc=alloc, view=view, alloc_sets=tuple(alloc_sets),
+                      heap_class=heap_class)
 
     def builtin_type(self) -> BuiltinType:
         name = self.ident("a builtin type")

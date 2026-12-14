@@ -29,58 +29,26 @@
 #include "jit_template.h"
 #include "internal.h"
 
-/* Single authoritative classification of hand-lowered special handlers. */
+/* Single authoritative classification via _PyMethodJit_SpecialDescs[]. */
 MJSpecialHandler
 _PyMethodPlan_SpecialHandler(uint16_t handler)
 {
-    switch (handler) {
-        case ROP_HANDLER_Jump_Warm:
-        case ROP_HANDLER_Jump_Poll:
-            return MJ_SPECIAL_JUMP_WARM;
-        case ROP_HANDLER_Start_Frame:
-            return MJ_SPECIAL_START_FRAME;
-        case ROP_HANDLER_Resume_Poll:
-        case ROP_HANDLER_Resume_Warm:
-            return MJ_SPECIAL_RESUME_POLL;
-        case ROP_HANDLER_Call_PolyExact:
-            return MJ_SPECIAL_CALL_POLY_EXACT;
-        case ROP_HANDLER_Unpack_Tuple:
-            return MJ_SPECIAL_UNPACK_TUPLE;
-        case ROP_HANDLER_Unpack_List:
-            return MJ_SPECIAL_UNPACK_LIST;
-        case ROP_HANDLER_Unpack_Generic:
-            return MJ_SPECIAL_UNPACK_GENERIC;
-        case ROP_HANDLER_Binary_Generic:
-            return MJ_SPECIAL_BINARY_GENERIC;
-        case ROP_HANDLER_Add_Generic:
-            return MJ_SPECIAL_ADD_GENERIC;
-        case ROP_HANDLER_GetAttr_PointerSlot:
-            return MJ_SPECIAL_GETATTR_POINTER_SLOT;
-        case ROP_HANDLER_ForIter_Gen:
-            return MJ_SPECIAL_FOR_ITER_GEN;
-        case ROP_HANDLER_Send_Gen:
-            return MJ_SPECIAL_SEND_GEN;
-        case ROP_HANDLER_Yield_Ordinary:
-        case ROP_HANDLER_YieldFrom_Delegated:
-            return MJ_SPECIAL_YIELD;
-        case ROP_HANDLER_Return_Generator:
-        case ROP_HANDLER_Return_GeneratorEmpty:
-            return MJ_SPECIAL_RETURN_GENERATOR;
-        default:
-            return MJ_SPECIAL_NONE;
+    if (handler == 0) {
+        return MJ_SPECIAL_NONE;
     }
+    for (int k = 1; k < MJ_SPECIAL_COUNT; k++) {
+        const MJSpecialDesc *d = &_PyMethodJit_SpecialDescs[k];
+        if (d->handlers[0] == handler || d->handlers[1] == handler) {
+            return (MJSpecialHandler)k;
+        }
+    }
+    return MJ_SPECIAL_NONE;
 }
 
 int
 _PyMethodPlan_NeedsDrainAfter(int op)
 {
-    if (op == _PyJIT_OP_frame_DrainFinalizers ||
-        op == _PyJIT_OP_own_RetireFrame ||
-        op == _PyJIT_OP_own_RetireFixed) {
-        return 0;
-    }
-    uint8_t re = _PyJit_Ops[op].reentry;
-    return re == _PyJIT_REENTRY_DRAINS || re == _PyJIT_REENTRY_PYTHON;
+    return (_PyJit_OpEffectAspects[op] & _PyJIT_EFF_NEEDS_DRAIN_AFTER) != 0;
 }
 
 /* ---- Per-template immutable plan cache --------------------------------- */
@@ -473,7 +441,7 @@ word_is_untouched_cold_generic(const MJMethod *m, uint32_t w, int handler)
 }
 
 /* Whether generic handler can be lowered for word w (either via its template
- * or via a hand-lowered special generic fallback in method_special.c). */
+ * or via a hand-lowered special generic fallback in _PyMethodJit_SpecialDescs). */
 static int
 can_lower_generic_handler(const MJMethod *m, uint32_t w, int generic)
 {
@@ -481,66 +449,58 @@ can_lower_generic_handler(const MJMethod *m, uint32_t w, int generic)
     if (wlen == 0 || w + wlen > m->nwords) {
         return 0;
     }
-    switch (_PyMethodPlan_SpecialHandler((uint16_t)generic)) {
-        case MJ_SPECIAL_BINARY_GENERIC:
-            return wlen >= 2;
-        case MJ_SPECIAL_ADD_GENERIC:
-            return wlen >= 1;
-        case MJ_SPECIAL_UNPACK_GENERIC: {
-            uint32_t count = IR_A(m->words[w]);
-            return count <= _PY_ROP_PARK;
+    MJSpecialHandler sp = _PyMethodPlan_SpecialHandler((uint16_t)generic);
+    const MJSpecialDesc *d = &_PyMethodJit_SpecialDescs[sp];
+    if (d->is_generic_fb) {
+        if (d->generic_min_wlen > 0) {
+            return wlen >= d->generic_min_wlen;
         }
-        default:
-            if (generic == ROP_HANDLER_ForIter_Generic) {
-                int tgt = _PyMethodJit_StaticTarget(m->words, w);
-                return wlen == 1 && w + 1 < m->nwords &&
-                       tgt >= 0 && (uint32_t)tgt < m->nwords;
-            }
-            return _PyMethodPlan_CanLowerTemplate(m, w, generic);
+        uint32_t count = IR_A(m->words[w]);
+        return count <= _PY_ROP_PARK;
     }
+    if (generic == ROP_HANDLER_ForIter_Generic) {
+        int tgt = _PyMethodJit_StaticTarget(m->words, w);
+        return wlen == 1 && w + 1 < m->nwords &&
+               tgt >= 0 && (uint32_t)tgt < m->nwords;
+    }
+    return _PyMethodPlan_CanLowerTemplate(m, w, generic);
 }
 
 int
 _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
 {
     uint16_t handler = (uint16_t)IR_HANDLER(m->words[w]);
-    switch (_PyMethodPlan_SpecialHandler(handler)) {
-        case MJ_SPECIAL_JUMP_WARM: {
+    MJSpecialHandler sp = _PyMethodPlan_SpecialHandler(handler);
+    switch ((MJSpecialCheckKind)_PyMethodJit_SpecialDescs[sp].check_kind) {
+        case MJ_SPCHK_STATIC_TGT: {
             int tgt = _PyMethodJit_StaticTarget(m->words, w);
             return tgt >= 0 && (uint32_t)tgt < m->nwords;
         }
-        case MJ_SPECIAL_START_FRAME: {
+        case MJ_SPCHK_START_FRAME: {
             int tgt = _PyMethodJit_StaticTarget(m->words, w);
             return tgt >= 0 && (uint32_t)tgt < m->nwords && w + 1 < m->nwords;
         }
-        case MJ_SPECIAL_RESUME_POLL:
+        case MJ_SPCHK_NEXT_WORD:
             return w + 1 < m->nwords;
-        case MJ_SPECIAL_CALL_POLY_EXACT:
-        case MJ_SPECIAL_GETATTR_POINTER_SLOT:
-        case MJ_SPECIAL_RETURN_GENERATOR: {
+        case MJ_SPCHK_WORD_BOUNDS: {
             uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
             return wlen > 0 && w + wlen <= m->nwords;
         }
-        case MJ_SPECIAL_FOR_ITER_GEN:
-        case MJ_SPECIAL_SEND_GEN:
-        case MJ_SPECIAL_YIELD: {
+        case MJ_SPCHK_SINGLE_WORD_NEXT: {
             uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
             return wlen == 1 && w + 1 < m->nwords;
         }
-        case MJ_SPECIAL_UNPACK_TUPLE:
-        case MJ_SPECIAL_UNPACK_LIST: {
+        case MJ_SPCHK_UNPACK_COUNT: {
             uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
             uint32_t count = IR_A(m->words[w]);
             return wlen > 0 && w + wlen <= m->nwords && count <= _PY_ROP_PARK;
         }
-        case MJ_SPECIAL_UNPACK_GENERIC:
-        case MJ_SPECIAL_BINARY_GENERIC:
-        case MJ_SPECIAL_ADD_GENERIC:
+        case MJ_SPCHK_GENERIC_FALLBACK:
             if (!can_lower_generic_handler(m, w, handler)) {
                 return 0;
             }
             return !word_is_untouched_cold_generic(m, w, handler);
-        case MJ_SPECIAL_NONE:
+        case MJ_SPCHK_NONE:
             if (handler == ROP_HANDLER_ForIter_Generic) {
                 if (!can_lower_generic_handler(m, w, handler)) {
                     return 0;
@@ -1367,7 +1327,6 @@ is_pure_buf_lease_intervening_word(const MJMethod *m, uint32_t w, int obj_slot)
         case ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE:
         case ROP_HANDLER_GetItem_ListIndex:
         case ROP_HANDLER_GetItem_TupleIndex:
-        case ROP_HANDLER_GetItem_Ascii:
         case ROP_HANDLER_GetAttr_Instance:
         case ROP_HANDLER_GetAttr_Shape:
         case ROP_HANDLER_GetAttr_ValueSlot:

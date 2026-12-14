@@ -456,3 +456,467 @@ _PyRop_BuildTemplate(PyValueBorrow strings, PyValueBorrow interpolations)
                                       PyValue_AsKnownObjectBorrow(interpolations));
     return res == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res);
 }
+
+/* ---- Generic C Buffer Protocol 1D/2D typed scalar indexing helpers ---- */
+
+static int
+rop_parse_buffer_format(const char *fmt, Py_ssize_t itemsize)
+{
+    if (fmt == NULL) {
+        return itemsize == 1 ? _Py_BUF_FMT_U8 : _Py_BUF_FMT_UNSUPPORTED;
+    }
+    char c = fmt[0];
+    if (c == '@' || c == '='
+#ifndef WORDS_BIGENDIAN
+        || c == '<'
+#else
+        || c == '>'
+#endif
+        )
+    {
+        c = fmt[1];
+        if (c == '\0' || fmt[2] != '\0') {
+            return _Py_BUF_FMT_UNSUPPORTED;
+        }
+    }
+    else if (fmt[1] != '\0') {
+        return _Py_BUF_FMT_UNSUPPORTED;
+    }
+    switch (c) {
+        case 'd': return itemsize == (Py_ssize_t)sizeof(double) ? _Py_BUF_FMT_F64 : 0;
+        case 'f': return itemsize == (Py_ssize_t)sizeof(float) ? _Py_BUF_FMT_F32 : 0;
+        case 'q': return itemsize == 8 ? _Py_BUF_FMT_I64 : 0;
+        case 'l':
+            if (itemsize == 8) return _Py_BUF_FMT_I64;
+            if (itemsize == 4) return _Py_BUF_FMT_I32;
+            return 0;
+        case 'i': return itemsize == 4 ? _Py_BUF_FMT_I32 : 0;
+        case 'h': return itemsize == 2 ? _Py_BUF_FMT_I16 : 0;
+        case 'b': return itemsize == 1 ? _Py_BUF_FMT_I8 : 0;
+        case 'B': return itemsize == 1 ? _Py_BUF_FMT_U8 : 0;
+        case 'H': return itemsize == 2 ? _Py_BUF_FMT_U16 : 0;
+        case 'I': return itemsize == 4 ? _Py_BUF_FMT_U32 : 0;
+        case 'L':
+            if (itemsize == 8) return _Py_BUF_FMT_U64;
+            if (itemsize == 4) return _Py_BUF_FMT_U32;
+            return 0;
+        case 'Q': return itemsize == 8 ? _Py_BUF_FMT_U64 : 0;
+        default: return _Py_BUF_FMT_UNSUPPORTED;
+    }
+}
+
+static int
+rop_buffer_store_scalar(void *dst, int fmt_code, PyValueBorrow val)
+{
+    switch (fmt_code) {
+        case _Py_BUF_FMT_F64: {
+            double d;
+            if (PyValue_IsInlineFloat(val)) {
+                d = PyValue_InlineFloat(val);
+            }
+            else if (PyValue_IsInlineInt(val)) {
+                d = (double)PyValue_InlineInt64(val);
+            }
+            else if (PyValue_IsObject(val)) {
+                PyObject *vo = PyValue_AsKnownObjectBorrow(val);
+                if (PyFloat_CheckExact(vo)) {
+                    d = PyFloat_AS_DOUBLE(vo);
+                }
+                else {
+                    return 0;
+                }
+            }
+            else {
+                return 0;
+            }
+            memcpy(dst, &d, sizeof(double));
+            return 1;
+        }
+        case _Py_BUF_FMT_F32: {
+            double d;
+            if (PyValue_IsInlineFloat(val)) {
+                d = PyValue_InlineFloat(val);
+            }
+            else if (PyValue_IsInlineInt(val)) {
+                d = (double)PyValue_InlineInt64(val);
+            }
+            else if (PyValue_IsObject(val)) {
+                PyObject *vo = PyValue_AsKnownObjectBorrow(val);
+                if (PyFloat_CheckExact(vo)) {
+                    d = PyFloat_AS_DOUBLE(vo);
+                }
+                else {
+                    return 0;
+                }
+            }
+            else {
+                return 0;
+            }
+            float f = (float)d;
+            memcpy(dst, &f, sizeof(float));
+            return 1;
+        }
+        case _Py_BUF_FMT_I64: {
+            if (!PyValue_IsInlineInt(val)) {
+                return 0;
+            }
+            int64_t iv = PyValue_InlineInt64(val);
+            memcpy(dst, &iv, sizeof(int64_t));
+            return 1;
+        }
+        case _Py_BUF_FMT_I32: {
+            if (!PyValue_IsInlineInt(val)) {
+                return 0;
+            }
+            int64_t iv = PyValue_InlineInt64(val);
+            if (iv < INT32_MIN || iv > INT32_MAX) {
+                return 0;
+            }
+            int32_t v32 = (int32_t)iv;
+            memcpy(dst, &v32, sizeof(int32_t));
+            return 1;
+        }
+        case _Py_BUF_FMT_I16: {
+            if (!PyValue_IsInlineInt(val)) {
+                return 0;
+            }
+            int64_t iv = PyValue_InlineInt64(val);
+            if (iv < INT16_MIN || iv > INT16_MAX) {
+                return 0;
+            }
+            int16_t v16 = (int16_t)iv;
+            memcpy(dst, &v16, sizeof(int16_t));
+            return 1;
+        }
+        case _Py_BUF_FMT_I8: {
+            if (!PyValue_IsInlineInt(val)) {
+                return 0;
+            }
+            int64_t iv = PyValue_InlineInt64(val);
+            if (iv < INT8_MIN || iv > INT8_MAX) {
+                return 0;
+            }
+            int8_t v8 = (int8_t)iv;
+            memcpy(dst, &v8, sizeof(int8_t));
+            return 1;
+        }
+        case _Py_BUF_FMT_U8: {
+            if (!PyValue_IsInlineInt(val)) {
+                return 0;
+            }
+            int64_t iv = PyValue_InlineInt64(val);
+            if ((uint64_t)iv > 255u) {
+                return 0;
+            }
+            uint8_t u8 = (uint8_t)iv;
+            memcpy(dst, &u8, sizeof(uint8_t));
+            return 1;
+        }
+        case _Py_BUF_FMT_U16: {
+            if (!PyValue_IsInlineInt(val)) {
+                return 0;
+            }
+            int64_t iv = PyValue_InlineInt64(val);
+            if ((uint64_t)iv > UINT16_MAX) {
+                return 0;
+            }
+            uint16_t u16 = (uint16_t)iv;
+            memcpy(dst, &u16, sizeof(uint16_t));
+            return 1;
+        }
+        case _Py_BUF_FMT_U32: {
+            if (!PyValue_IsInlineInt(val)) {
+                return 0;
+            }
+            int64_t iv = PyValue_InlineInt64(val);
+            if ((uint64_t)iv > UINT32_MAX) {
+                return 0;
+            }
+            uint32_t u32 = (uint32_t)iv;
+            memcpy(dst, &u32, sizeof(uint32_t));
+            return 1;
+        }
+        case _Py_BUF_FMT_U64: {
+            if (!PyValue_IsInlineInt(val)) {
+                return 0;
+            }
+            int64_t iv = PyValue_InlineInt64(val);
+            if (iv < 0) {
+                return 0;
+            }
+            uint64_t u64 = (uint64_t)iv;
+            memcpy(dst, &u64, sizeof(uint64_t));
+            return 1;
+        }
+        default:
+            return 0;
+    }
+}
+
+/* Value-native C Buffer Protocol 1D store: args = {idx0, val}.
+ * Returns PyValue_True on success, PyValue_False on fallback (never raises). */
+PyValue
+_PyRop_BufferSet1D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
+                   PyObject *kwnames)
+{
+    assert(nargs == 2 && kwnames == NULL);
+    (void)nargs; (void)kwnames;
+    if (!PyValue_IsObject(self) || !PyValue_IsInlineInt(args[0])) {
+        return PyValue_False;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(self);
+    PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
+    if (bp == NULL || bp->bf_getbuffer == NULL) {
+        return PyValue_False;
+    }
+    Py_buffer view;
+    if (bp->bf_getbuffer(obj, &view,
+                         PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
+    {
+        PyErr_Clear();
+        return PyValue_False;
+    }
+    int ok = 0;
+    if (view.ndim == 1 && view.suboffsets == NULL && !view.readonly &&
+        view.shape != NULL && view.strides != NULL)
+    {
+        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(args[0]);
+        Py_ssize_t n0 = view.shape[0];
+        if (i < 0) {
+            i += n0;
+        }
+        if ((size_t)i < (size_t)n0) {
+            int fmt = rop_parse_buffer_format(view.format, view.itemsize);
+            if (fmt != _Py_BUF_FMT_UNSUPPORTED) {
+                char *dst = (char *)view.buf + i * view.strides[0];
+                ok = rop_buffer_store_scalar(dst, fmt, PyValue_Borrow(args[1]));
+            }
+        }
+    }
+    PyBuffer_Release(&view);
+    return ok ? PyValue_True : PyValue_False;
+}
+
+/* Value-native C Buffer Protocol 2D store: args = {idx0, idx1, val}.
+ * Returns PyValue_True on success, PyValue_False on fallback (never raises). */
+PyValue
+_PyRop_BufferSet2D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
+                   PyObject *kwnames)
+{
+    assert(nargs == 3 && kwnames == NULL);
+    (void)nargs; (void)kwnames;
+    if (!PyValue_IsObject(self) ||
+        !PyValue_IsInlineInt(args[0]) || !PyValue_IsInlineInt(args[1]))
+    {
+        return PyValue_False;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(self);
+    PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
+    if (bp == NULL || bp->bf_getbuffer == NULL) {
+        return PyValue_False;
+    }
+    Py_buffer view;
+    if (bp->bf_getbuffer(obj, &view,
+                         PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
+    {
+        PyErr_Clear();
+        return PyValue_False;
+    }
+    int ok = 0;
+    if (view.ndim == 2 && view.suboffsets == NULL && !view.readonly &&
+        view.shape != NULL && view.strides != NULL)
+    {
+        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(args[0]);
+        Py_ssize_t j = (Py_ssize_t)PyValue_InlineInt64(args[1]);
+        Py_ssize_t n0 = view.shape[0];
+        Py_ssize_t n1 = view.shape[1];
+        if (i < 0) {
+            i += n0;
+        }
+        if (j < 0) {
+            j += n1;
+        }
+        if ((size_t)i < (size_t)n0 && (size_t)j < (size_t)n1) {
+            int fmt = rop_parse_buffer_format(view.format, view.itemsize);
+            if (fmt != _Py_BUF_FMT_UNSUPPORTED) {
+                char *dst = (char *)view.buf +
+                            i * view.strides[0] + j * view.strides[1];
+                ok = rop_buffer_store_scalar(dst, fmt, PyValue_Borrow(args[2]));
+            }
+        }
+    }
+    PyBuffer_Release(&view);
+    return ok ? PyValue_True : PyValue_False;
+}
+
+/* Value-native C Buffer Protocol 1D scalar load for types whose __getitem__
+ * returns exact Python int/float (e.g. array.array). Returns
+ * PyValue_NotImplemented on fallback (never raises). */
+PyValue
+_PyRop_BufferGet1D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
+                   PyObject *kwnames)
+{
+    assert(nargs == 1 && kwnames == NULL);
+    (void)nargs; (void)kwnames;
+    if (!PyValue_IsObject(self) || !PyValue_IsInlineInt(args[0])) {
+        return PyValue_NotImplemented;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(self);
+    PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
+    if (bp == NULL || bp->bf_getbuffer == NULL) {
+        return PyValue_NotImplemented;
+    }
+    Py_buffer view;
+    if (bp->bf_getbuffer(obj, &view, PyBUF_STRIDES | PyBUF_FORMAT) < 0) {
+        PyErr_Clear();
+        return PyValue_NotImplemented;
+    }
+    PyValue res = PyValue_NotImplemented;
+    if (view.ndim == 1 && view.suboffsets == NULL &&
+        view.shape != NULL && view.strides != NULL)
+    {
+        Py_ssize_t i = (Py_ssize_t)PyValue_InlineInt64(args[0]);
+        Py_ssize_t n0 = view.shape[0];
+        if (i < 0) {
+            i += n0;
+        }
+        if ((size_t)i < (size_t)n0) {
+            int fmt = rop_parse_buffer_format(view.format, view.itemsize);
+            const char *src = (const char *)view.buf + i * view.strides[0];
+            switch (fmt) {
+                case _Py_BUF_FMT_F64: {
+                    double d;
+                    memcpy(&d, src, sizeof(double));
+                    if (!isnan(d)) {
+                        res = PyValue_FromDouble(d);
+                    }
+                    break;
+                }
+                case _Py_BUF_FMT_F32: {
+                    float f;
+                    memcpy(&f, src, sizeof(float));
+                    double d = (double)f;
+                    if (!isnan(d)) {
+                        res = PyValue_FromDouble(d);
+                    }
+                    break;
+                }
+                case _Py_BUF_FMT_I64: {
+                    int64_t iv;
+                    memcpy(&iv, src, sizeof(int64_t));
+                    if (_PyValue_IntFitsInline(iv)) {
+                        res = PyValue_FromInlineInt(iv);
+                    }
+                    break;
+                }
+                case _Py_BUF_FMT_I32: {
+                    int32_t v32;
+                    memcpy(&v32, src, sizeof(int32_t));
+                    res = PyValue_FromInlineInt((int64_t)v32);
+                    break;
+                }
+                case _Py_BUF_FMT_I16: {
+                    int16_t v16;
+                    memcpy(&v16, src, sizeof(int16_t));
+                    res = PyValue_FromInlineInt((int64_t)v16);
+                    break;
+                }
+                case _Py_BUF_FMT_I8: {
+                    int8_t v8;
+                    memcpy(&v8, src, sizeof(int8_t));
+                    res = PyValue_FromInlineInt((int64_t)v8);
+                    break;
+                }
+                case _Py_BUF_FMT_U8: {
+                    uint8_t u8;
+                    memcpy(&u8, src, sizeof(uint8_t));
+                    res = PyValue_FromInlineInt((int64_t)u8);
+                    break;
+                }
+                case _Py_BUF_FMT_U16: {
+                    uint16_t u16;
+                    memcpy(&u16, src, sizeof(uint16_t));
+                    res = PyValue_FromInlineInt((int64_t)u16);
+                    break;
+                }
+                case _Py_BUF_FMT_U32: {
+                    uint32_t u32;
+                    memcpy(&u32, src, sizeof(uint32_t));
+                    res = PyValue_FromInlineInt((int64_t)u32);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+    }
+    PyBuffer_Release(&view);
+    return res;
+}
+
+#ifndef Py_GIL_DISABLED
+_PyBufferLeaseView _PyRop_ActiveBufferLease;
+
+/* Acquire a short-lived 2D writable Py_buffer lease for a pure JIT-M store
+ * window (zero Python calls inside the window, guaranteed released on every
+ * exit edge). Returns inline int fmt_code (1..5) on success, PyValue_False
+ * on fallback (never raises). */
+PyValue
+_PyRop_BufferLeaseAcquire2D(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
+                            PyObject *kwnames)
+{
+    assert(nargs == 0 && kwnames == NULL);
+    (void)args; (void)nargs; (void)kwnames;
+    if (_PyRop_ActiveBufferLease.active) {
+        return PyValue_False;
+    }
+    if (!PyValue_IsObject(self)) {
+        return PyValue_False;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(self);
+    PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
+    if (bp == NULL || bp->bf_getbuffer == NULL) {
+        return PyValue_False;
+    }
+    _PyBufferLeaseView *L = &_PyRop_ActiveBufferLease;
+    if (bp->bf_getbuffer(obj, &L->view,
+                         PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
+    {
+        PyErr_Clear();
+        return PyValue_False;
+    }
+    if (L->view.ndim != 2 || L->view.suboffsets != NULL || L->view.readonly ||
+        L->view.shape == NULL || L->view.strides == NULL)
+    {
+        PyBuffer_Release(&L->view);
+        return PyValue_False;
+    }
+    int fmt = rop_parse_buffer_format(L->view.format, L->view.itemsize);
+    if (fmt != _Py_BUF_FMT_F64 && fmt != _Py_BUF_FMT_I64 &&
+        fmt != _Py_BUF_FMT_I32 && fmt != _Py_BUF_FMT_U8)
+    {
+        PyBuffer_Release(&L->view);
+        return PyValue_False;
+    }
+    L->buf = L->view.buf;
+    L->shape0 = L->view.shape[0];
+    L->shape1 = L->view.shape[1];
+    L->stride0 = L->view.strides[0];
+    L->stride1 = L->view.strides[1];
+    L->fmt_code = fmt;
+    L->active = 1;
+    return PyValue_FromInlineInt(fmt);
+}
+
+PyValue
+_PyRop_BufferLeaseRelease(PyValueBorrow self, PyValue *args, Py_ssize_t nargs,
+                          PyObject *kwnames)
+{
+    assert(nargs == 0 && kwnames == NULL);
+    assert(_PyRop_ActiveBufferLease.active);
+    (void)self; (void)args; (void)nargs; (void)kwnames;
+    _PyRop_ActiveBufferLease.active = 0;
+    PyBuffer_Release(&_PyRop_ActiveBufferLease.view);
+    return PyValue_None;
+}
+#endif

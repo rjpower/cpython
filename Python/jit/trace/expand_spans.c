@@ -587,6 +587,73 @@ _PyTraceExpand_ResidualOp(compiler *c)
     int dst = (int)IR_A(w0);
     c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
 
+    if (c->w.entry->arm == ROP_HANDLER_GetAttr_PointerSlot) {
+        const _PyFbAttr *fb = (const _PyFbAttr *)_PyIR_FbEntry(
+            c->act.words, (uint32_t)IR_D(w0));
+        uint32_t tv = fb != NULL ? fb->type_version : 0;
+        uint32_t off = fb != NULL ? fb->index : 0;
+        if (tv != 0 && off > 0) {
+            int obj_slot = (int)IR_B(w0);
+            _PyJitRef obj_v = _PyTraceState_ReadSlot(c, obj_slot, 0);
+            if (failed(c)) {
+                return -1;
+            }
+            _PyJitRef is_obj = emit_node(c, _PyJitB_val_IsObject(obj_v),
+                                         _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            if (failed(c) || _PyTraceExpand_GuardWith(c, is_obj, 1, 0) < 0) {
+                return -1;
+            }
+            _PyJitRef o = emit_node(c, _PyJitB_val_AsObject(obj_v),
+                                    _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            _PyJitRef tp = emit_node(c, _PyJitB_obj_LoadField(o, _PyJIT_NO_REF, _PyJIT_FIELD_Object_type, -1),
+                                     _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            _PyJitRef ver = emit_node(c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF, _PyJIT_FIELD_Type_version, -1),
+                                      _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            _PyJitRef ver_ok = emit_node(
+                c, _PyJitB_arith_Eq(ver, konst(c, _PyJIT_REP_I64, (int64_t)tv)),
+                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            if (failed(c) || _PyTraceExpand_GuardWith(c, ver_ok, 1, 0) < 0) {
+                return -1;
+            }
+            _PyJitRef field = emit_node(c, _PyJitB_mem_Load64(o, (int64_t)off),
+                                        _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            _PyJitRef nz = emit_node(
+                c, _PyJitB_arith_Ne(field, konst(c, _PyJIT_REP_PTR, 0)),
+                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            if (failed(c) || _PyTraceExpand_GuardWith(c, nz, 1, 0) < 0) {
+                return -1;
+            }
+            _PyJitRef item = emit_node(c, _PyJitB_val_FromObject(field),
+                                       _PyJIT_REP_WORD, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            _PyJitRef z = emit_node(c, _PyJitB_own_Dup(item),
+                                    _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
+                                    _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+            if (failed(c)) {
+                return -1;
+            }
+            _PyJitRef to_close[2];
+            int nclose = 0;
+            _PyJitRef old_dst;
+            if (publish_dst_home(c, dst, z, &old_dst) < 0) {
+                return -1;
+            }
+            if (!(w0 & IR_F_LOCAL_B) && obj_slot != dst &&
+                take_temp_for_close(c, obj_slot, to_close, &nclose, 1) < 0) {
+                return -1;
+            }
+            c->w.published = 1;
+            while (nclose > 0) {
+                if (_PyTraceExpand_CloseOwner(c, to_close[--nclose]) < 0) {
+                    return -1;
+                }
+            }
+            if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
+                return -1;
+            }
+            return failed(c) ? -1 : 0;
+        }
+    }
+
     /* Guard C stack room before entering a residual call */
     _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(), _PyJIT_REP_BOOL, 0,
                                _PyJIT_NO_REF, _PyJIT_NO_SNAP);

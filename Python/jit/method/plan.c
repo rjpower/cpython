@@ -756,6 +756,14 @@ can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
     if (m->winfo[cur_w].miss_generic != 0) {
         return 0;
     }
+    if (m->winfo[next_w].buf_set2d_w != UINT32_MAX ||
+        m->winfo[next_w].buf_set2d_consumed ||
+        m->winfo[next_w].buf_in_lease_win ||
+        m->winfo[cur_w].buf_set2d_w != UINT32_MAX ||
+        m->winfo[cur_w].buf_set2d_consumed ||
+        m->winfo[cur_w].buf_in_lease_win) {
+        return 0;
+    }
     if (m->can_fast_tuple2 &&
         (m->winfo[next_w].tuple2_ret_w != UINT32_MAX ||
          m->winfo[next_w].is_tuple2_const_ret ||
@@ -795,6 +803,11 @@ plan_ebb_groups(MJMethod *m)
             continue;
         }
         uint16_t h = m->winfo[w].handler;
+        if (m->winfo[w].buf_set2d_w != UINT32_MAX ||
+            m->winfo[w].buf_set2d_consumed ||
+            m->winfo[w].buf_in_lease_win) {
+            continue;
+        }
         if (m->can_fast_tuple2 &&
             (m->winfo[w].tuple2_ret_w != UINT32_MAX ||
              m->winfo[w].is_tuple2_const_ret ||
@@ -1243,6 +1256,279 @@ plan_leaf_entry(MJMethod *m)
 #endif
 }
 
+/* Helper: return the observed receiver PyTypeObject* if SetItem.Generic at
+ * `set_w` has live feedback for an eligible C Buffer Protocol type with a
+ * 2-tuple key (including PyMemoryView_Type for direct fused inline lowering
+ * and external exporters like numpy.ndarray for fused / leased lowering). */
+static PyTypeObject *
+plan_external_buf_set2d_type(const MJMethod *m, uint32_t set_w)
+{
+    uint32_t fb_idx = IR_D(m->words[set_w]);
+    if (fb_idx == IR_FB_SHARED) {
+        return NULL;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(m->words, fb_idx);
+    if (fh == NULL || fh->kind != FB_BINARY) {
+        return NULL;
+    }
+    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+    if (fb->lhs_version == 0 || fb->rhs_version == 0) {
+        return NULL;
+    }
+    PyTypeObject *rtp = _PyType_LookupByVersion(fb->rhs_version);
+    if (rtp != &PyTuple_Type) {
+        return NULL;
+    }
+    PyTypeObject *ltp = _PyType_LookupByVersion(fb->lhs_version);
+    if (ltp == NULL || ltp->tp_version_tag != fb->lhs_version ||
+        ltp == &PyByteArray_Type ||
+        !_PyType_IsNativeBufferStoreEligible(ltp))
+    {
+        return NULL;
+    }
+    return ltp;
+}
+
+static int
+word_writes_slot(const _PyIRWord *words, uint32_t w, uint16_t handler, int target_slot)
+{
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    _PyIRWord word = words[w];
+    uint16_t fields[4] = {
+        (uint16_t)IR_A(word), (uint16_t)IR_B(word),
+        (uint16_t)IR_C(word), (uint16_t)IR_D(word),
+    };
+    for (int f = 0; f < 4; f++) {
+        uint8_t r = fmt->roles[f];
+        if ((r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT) &&
+            (int)fields[f] == target_slot) {
+            return 1;
+        }
+        if (r == _PyIR_ROLE_GROUP) {
+            int first = 0, is_src = 0;
+            int cnt = _PyIR_SpanBounds(&words[w], handler, f, &first, &is_src);
+            if (!is_src) {
+                for (int i = 0; i < cnt; i++) {
+                    if (_PyIR_SpanElement(&words[w], handler, first + i) == target_slot) {
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int
+is_pure_buf_lease_intervening_word(const MJMethod *m, uint32_t w, int obj_slot)
+{
+    if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
+        m->winfo[w].is_leader || m->winfo[w].is_exc_handler ||
+        m->winfo[w].miss_generic != 0)
+    {
+        return 0;
+    }
+    uint16_t h = m->winfo[w].handler;
+    if (_PyMethodPlan_SpecialHandler(h) != MJ_SPECIAL_NONE) {
+        return 0;
+    }
+    if (word_writes_slot(m->words, w, h, obj_slot)) {
+        return 0;
+    }
+    int d = _PyIR_DeclaredArm(h);
+    switch (d) {
+        case ROP_HANDLER_Const_Pool:
+        case ROP_HANDLER_Const_Small:
+        case ROP_HANDLER_Const_Common:
+        case ROP_HANDLER_LocalRead_Bound:
+        case ROP_HANDLER_LocalRead_Checked:
+        case ROP_HANDLER_LocalWrite_Store:
+        case ROP_HANDLER_LocalWrite_Restore:
+        case ROP_HANDLER_Move_Transfer:
+        case ROP_HANDLER_Move_Copy:
+        case ROP_HANDLER_Add_Int:
+        case ROP_HANDLER_Add_Float:
+        case ROP_HANDLER_Binary_Int_NB_INPLACE_ADD:
+        case ROP_HANDLER_Binary_Int_NB_SUBTRACT:
+        case ROP_HANDLER_Binary_Int_NB_INPLACE_SUBTRACT:
+        case ROP_HANDLER_Binary_Int_NB_MULTIPLY:
+        case ROP_HANDLER_Binary_Int_NB_INPLACE_MULTIPLY:
+        case ROP_HANDLER_Binary_Int_NB_FLOOR_DIVIDE:
+        case ROP_HANDLER_Binary_Int_NB_REMAINDER:
+        case ROP_HANDLER_Binary_Int_NB_AND:
+        case ROP_HANDLER_Binary_Int_NB_OR:
+        case ROP_HANDLER_Binary_Int_NB_XOR:
+        case ROP_HANDLER_Binary_Int_NB_RSHIFT:
+        case ROP_HANDLER_Binary_Float_NB_INPLACE_ADD:
+        case ROP_HANDLER_Binary_Float_NB_SUBTRACT:
+        case ROP_HANDLER_Binary_Float_NB_INPLACE_SUBTRACT:
+        case ROP_HANDLER_Binary_Float_NB_MULTIPLY:
+        case ROP_HANDLER_Binary_Float_NB_INPLACE_MULTIPLY:
+        case ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE:
+        case ROP_HANDLER_GetItem_ListIndex:
+        case ROP_HANDLER_GetItem_TupleIndex:
+        case ROP_HANDLER_GetItem_Ascii:
+        case ROP_HANDLER_GetAttr_Instance:
+        case ROP_HANDLER_GetAttr_Shape:
+        case ROP_HANDLER_GetAttr_ValueSlot:
+        case ROP_HANDLER_GetAttr_Hint:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* Plan fused Build.Tuple(2) + SetItem.Generic pairs and pure multi-store
+ * Py_buffer lease windows for external C Buffer Protocol objects. */
+static void
+plan_buffer_set2d(MJMethod *m)
+{
+    if (m->tier != MJ_TIER_OPT || m->code == NULL) {
+        return;
+    }
+    uint32_t nwords = m->nwords;
+    const _PyIRWord *words = m->words;
+    int nfixed = _PyCode_IRFixed(m->code);
+
+    /* Pass 1: identify fused Build.Tuple(2) + SetItem.Generic pairs. */
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        if (len == 0) {
+            len = 1;
+        }
+        if (m->winfo[w].is_head && m->winfo[w].lowered &&
+            m->winfo[w].handler == ROP_HANDLER_Build_Tuple &&
+            m->winfo[w].tuple2_ret_w == UINT32_MAX &&
+            w + len < nwords)
+        {
+            uint32_t sw = w + len;
+            if (m->winfo[sw].is_head && m->winfo[sw].lowered &&
+                !m->winfo[sw].is_leader && !m->winfo[sw].is_exc_handler &&
+                m->winfo[sw].handler == ROP_HANDLER_SetItem_Generic &&
+                plan_external_buf_set2d_type(m, sw) != NULL)
+            {
+                int first = 0, is_src = 0;
+                int cnt = _PyIR_SpanBounds(&words[w], ROP_HANDLER_Build_Tuple,
+                                           0, &first, &is_src);
+                int dst_slot = (int)IR_A(words[w]);
+                _PyIRWord sword = words[sw];
+                int obj_slot = (int)IR_A(sword);
+                int key_slot = (int)IR_B(sword);
+                int val_slot = (int)IR_C(sword);
+                if (cnt == 2 && is_src &&
+                    dst_slot == key_slot && dst_slot >= nfixed &&
+                    (sword & IR_F_LOCAL_B) == 0 &&
+                    dst_slot != obj_slot && dst_slot != val_slot)
+                {
+                    int src0 = _PyIR_SpanElement(&words[w], ROP_HANDLER_Build_Tuple,
+                                                 first + 0);
+                    int src1 = _PyIR_SpanElement(&words[w], ROP_HANDLER_Build_Tuple,
+                                                 first + 1);
+                    int no_alias =
+                        (src0 != src1 || src0 < nfixed) &&
+                        (src0 != obj_slot || src0 < nfixed) &&
+                        (src1 != obj_slot || src1 < nfixed) &&
+                        (src0 != val_slot || src0 < nfixed) &&
+                        (src1 != val_slot || src1 < nfixed) &&
+                        (obj_slot != val_slot || (sword & IR_F_LOCAL_A) != 0);
+                    if (no_alias) {
+                        m->winfo[w].buf_set2d_w = sw;
+                        m->winfo[sw].buf_set2d_consumed = 1;
+                        m->winfo[sw].ebb_head = w;
+                        if (m->winfo[sw].needs_gate) {
+                            m->winfo[w].has_body_gate = 1;
+                            m->winfo[sw].gate_word = w;
+                        }
+                    }
+                }
+            }
+        }
+        w += len;
+    }
+
+#ifndef Py_GIL_DISABLED
+    /* Pass 2: group >= 2 fused 2D stores to the same local obj_slot & type
+     * separated only by pure non-Python words into a single Py_buffer lease
+     * window (acquires Py_buffer once, lowers all stores inline, releases once
+     * on fallthrough and on every cold exit edge). */
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        if (len == 0) {
+            len = 1;
+        }
+        if (m->winfo[w].buf_set2d_w == UINT32_MAX ||
+            m->winfo[w].buf_in_lease_win)
+        {
+            w += len;
+            continue;
+        }
+        uint32_t sw0 = m->winfo[w].buf_set2d_w;
+        _PyIRWord sword0 = words[sw0];
+        if ((sword0 & IR_F_LOCAL_A) == 0) {
+            w += len;
+            continue;
+        }
+        int obj_slot = (int)IR_A(sword0);
+        PyTypeObject *ltp = plan_external_buf_set2d_type(m, sw0);
+        if (ltp == NULL || ltp == &PyMemoryView_Type) {
+            w += len;
+            continue;
+        }
+        uint32_t last_sw = sw0;
+        int nstores = 1;
+        uint32_t cur = sw0 + (uint32_t)_PyIR_WordLength(words[sw0]);
+        int ninter = 0;
+        while (cur < nwords && ninter < 96 && nstores < 32) {
+            uint32_t clen = (uint32_t)_PyIR_WordLength(words[cur]);
+            if (clen == 0) {
+                clen = 1;
+            }
+            if (m->winfo[cur].buf_set2d_w != UINT32_MAX &&
+                !m->winfo[cur].is_leader && !m->winfo[cur].is_exc_handler)
+            {
+                uint32_t csw = m->winfo[cur].buf_set2d_w;
+                _PyIRWord csword = words[csw];
+                if ((csword & IR_F_LOCAL_A) != 0 &&
+                    (int)IR_A(csword) == obj_slot &&
+                    plan_external_buf_set2d_type(m, csw) == ltp)
+                {
+                    nstores++;
+                    last_sw = csw;
+                    cur = csw + (uint32_t)_PyIR_WordLength(words[csw]);
+                    continue;
+                }
+                break;
+            }
+            if (!is_pure_buf_lease_intervening_word(m, cur, obj_slot)) {
+                break;
+            }
+            ninter++;
+            cur += clen;
+        }
+        if (nstores >= 2) {
+            m->winfo[w].buf_lease_end_w = last_sw;
+            uint32_t u = sw0 + (uint32_t)_PyIR_WordLength(words[sw0]);
+            while (u <= last_sw) {
+                uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
+                if (ulen == 0) {
+                    ulen = 1;
+                }
+                m->winfo[u].buf_in_lease_win = 1;
+                m->winfo[u].ebb_head = w;
+                if (m->winfo[u].needs_gate) {
+                    m->winfo[w].has_body_gate = 1;
+                    m->winfo[u].gate_word = w;
+                }
+                u += ulen;
+            }
+            w = last_sw + (uint32_t)_PyIR_WordLength(words[last_sw]);
+            continue;
+        }
+        w += len;
+    }
+#endif
+}
+
 int
 _PyMethodPlan_Build(MJMethod *m)
 {
@@ -1262,8 +1548,12 @@ _PyMethodPlan_Build(MJMethod *m)
         m->winfo[i].site_idx = UINT32_MAX;
         m->winfo[i].tuple2_ret_w = UINT32_MAX;
         m->winfo[i].tuple2_call_ret_w = UINT32_MAX;
+        m->winfo[i].buf_set2d_w = UINT32_MAX;
+        m->winfo[i].buf_lease_end_w = UINT32_MAX;
         m->winfo[i].is_tuple2_const_ret = 0;
         m->winfo[i].is_tuple2_unpack_ret = 0;
+        m->winfo[i].buf_set2d_consumed = 0;
+        m->winfo[i].buf_in_lease_win = 0;
     }
     if (nwords > 0) {
         m->winfo[0].is_leader = 1;
@@ -1360,13 +1650,16 @@ _PyMethodPlan_Build(MJMethod *m)
 
     plan_fast_entry(m);
     plan_leaf_entry(m);
+    plan_buffer_set2d(m);
     plan_ebb_groups(m);
 
     /* Allocate entry blocks ONLY for lowered EBB heads (never for interior
-     * merged words, so no pre-allocated block is ever clobbered). */
+     * merged words, fused SetItem words, or interior lease-window words). */
     for (uint32_t w = 0; w < nwords; w++) {
         if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
-            m->winfo[w].ebb_head != w) {
+            m->winfo[w].ebb_head != w ||
+            m->winfo[w].buf_set2d_consumed ||
+            m->winfo[w].buf_in_lease_win) {
             continue;
         }
         int32_t bid = _PyMethodJit_NewBlock(m, (int32_t)w, 0);

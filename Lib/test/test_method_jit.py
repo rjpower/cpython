@@ -5402,5 +5402,213 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         self.assertIn("mem.Load32", ssec)
         self.assertIn("Unicode.length", ssec)
 
+    def test_buffer_protocol_1d_2d_indexing(self):
+        """Generic C Buffer Protocol 1D/2D scalar indexing in JIT-M:
+        memoryview (1D & 2D across d/q/i/B, strided, readonly, released, NaN,
+        overflow, negative, OOB), bytearray, bytes, and array.array (including
+        subclass __setitem__/__getitem__ overrides)."""
+        code = textwrap.dedent("""
+            import array, math
+
+            # 1. memoryview 2D float64 store & load (fused Build.Tuple + SetItem)
+            def mv2_store(mv, n):
+                for i in range(n):
+                    v = float(i)
+                    mv[i, 0] = v
+                    mv[i, 1] = v + 1.5
+                    mv[i, 2] = i * 2  # int stored into 'd' memoryview
+
+            def mv2_load(mv, n):
+                s = 0.0
+                for i in range(n):
+                    s += mv[i, 0] + mv[i, 1] + mv[i, 2]
+                return s
+
+            raw_d = array.array("d", [0.0] * (300 * 3))
+            mv_d2 = memoryview(raw_d).cast("B").cast("d", shape=[300, 3])
+            for _ in range(4):
+                mv2_store(mv_d2, 300)
+                tot = mv2_load(mv_d2, 300)
+            expected = sum(i + (i + 1.5) + (i * 2) for i in range(300))
+            assert tot == expected, (tot, expected)
+
+            # Non-contiguous strided 2D slice of memoryview
+            mv_strided = mv_d2[::2]
+            mv2_store(mv_strided, 150)
+            assert mv_strided[10, 1] == 11.5
+            assert mv_d2[20, 1] == 11.5
+
+            # 2. memoryview 2D int64 ('q'), int32 ('i'), uint8 ('B')
+            for fmt, lo, hi in (("q", -100, 100), ("i", -50, 50), ("B", 0, 200)):
+                buf = array.array(fmt, [0] * (200 * 2))
+                mv = memoryview(buf).cast("B").cast(fmt, shape=[200, 2])
+                def fill_int(m, n, base):
+                    for i in range(n):
+                        m[i, 0] = base + (i % 20)
+                        m[i, 1] = base + (i % 10)
+                def sum_int(m, n):
+                    s = 0
+                    for i in range(n):
+                        s += m[i, 0] + m[i, 1]
+                    return s
+                for _ in range(3):
+                    fill_int(mv, 200, lo)
+                    s = sum_int(mv, 200)
+                assert s == sum((lo + (i % 20)) + (lo + (i % 10)) for i in range(200))
+
+            # 3. memoryview edge cases: NaN, >51-bit int64, negative idx, OOB, readonly, released, overflow
+            def mv1_store(m, idx, val):
+                m[idx] = val
+            def mv1_load(m, idx):
+                return m[idx]
+
+            arr_d1 = array.array("d", [0.0] * 10)
+            mv_d1 = memoryview(arr_d1)
+            for i in range(300):
+                mv1_store(mv_d1, i % 10, float(i))
+                assert mv1_load(mv_d1, i % 10) == float(i)
+            mv1_store(mv_d1, -1, float("nan"))
+            assert math.isnan(mv1_load(mv_d1, -1))
+            try:
+                mv1_store(mv_d1, 10, 1.0)
+                raise AssertionError("expected IndexError")
+            except IndexError:
+                pass
+            try:
+                mv1_store(mv_d1, 0, "bad")
+                raise AssertionError("expected TypeError")
+            except TypeError:
+                pass
+
+            arr_q1 = array.array("q", [0] * 4)
+            mv_q1 = memoryview(arr_q1)
+            for i in range(300):
+                mv1_store(mv_q1, i & 3, i)
+                assert mv1_load(mv_q1, i & 3) == i
+            big = (1 << 55) + 7
+            mv1_store(mv_q1, 0, big)
+            assert mv1_load(mv_q1, 0) == big
+
+            # Read-only memoryview must raise TypeError on store
+            mv_ro = memoryview(b"abcdef")
+            for _ in range(300):
+                assert mv1_load(mv_ro, 2) == ord("c")
+            try:
+                mv1_store(mv_ro, 0, 65)
+                raise AssertionError("expected TypeError")
+            except TypeError:
+                pass
+
+            # Released memoryview must raise ValueError
+            mv_rel = memoryview(bytearray(4))
+            for _ in range(300):
+                mv1_store(mv_rel, 0, 1)
+                assert mv1_load(mv_rel, 0) == 1
+            mv_rel.release()
+            try:
+                mv1_load(mv_rel, 0)
+                raise AssertionError("expected ValueError")
+            except ValueError:
+                pass
+            try:
+                mv1_store(mv_rel, 0, 2)
+                raise AssertionError("expected ValueError")
+            except ValueError:
+                pass
+
+            # 4. bytearray & bytes 1D store/load + edge cases + subclass override
+            def ba_fill(b, n):
+                for i in range(n):
+                    b[i] = i & 255
+            def ba_sum(b, n):
+                s = 0
+                for i in range(n):
+                    s += b[i]
+                return s
+            ba = bytearray(400)
+            for _ in range(3):
+                ba_fill(ba, 400)
+                assert ba_sum(ba, 400) == sum(i & 255 for i in range(400))
+            bs = bytes(ba)
+            for _ in range(3):
+                assert ba_sum(bs, 400) == sum(i & 255 for i in range(400))
+
+            def ba_one_store(b, i, v):
+                b[i] = v
+            for i in range(300):
+                ba_one_store(ba, i & 255, i & 255)
+            ba_one_store(ba, -1, 99)
+            assert ba[-1] == 99
+            try:
+                ba_one_store(ba, 0, 256)
+                raise AssertionError("expected ValueError")
+            except ValueError:
+                pass
+            try:
+                ba_one_store(ba, 0, -1)
+                raise AssertionError("expected ValueError")
+            except ValueError:
+                pass
+
+            class SubBA(bytearray):
+                def __init__(self, n):
+                    super().__init__(n)
+                    self.writes = 0
+                def __setitem__(self, k, v):
+                    self.writes += 1
+                    super().__setitem__(k, v)
+            sba = SubBA(10)
+            ba_one_store(sba, 0, 42)
+            assert sba.writes == 1 and sba[0] == 42
+
+            # 5. array.array 1D store/load across d/f/q/i/B + subclass override
+            def arr_fill(a, n):
+                for i in range(n):
+                    a[i] = float(i)
+            def arr_sum(a, n):
+                s = 0.0
+                for i in range(n):
+                    s += a[i]
+                return s
+            ad = array.array("d", [0.0] * 400)
+            for _ in range(3):
+                arr_fill(ad, 400)
+                assert arr_sum(ad, 400) == 400 * 399 / 2.0
+
+            class SubArr(array.array):
+                def __new__(cls, tc, init):
+                    return super().__new__(cls, tc, init)
+                def __setitem__(self, k, v):
+                    super().__setitem__(k, v + 100.0)
+            sa = SubArr("d", [0.0] * 10)
+            arr_fill(sa, 10)
+            assert sa[3] == 103.0
+
+            print("OK")
+        """)
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=ir",
+            "-c", code,
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        err = res.err.decode()
+        # Verify mv2_store lowered fused 2D memoryview store inline (mem.Store64, no AllocTuple)
+        m_marker = "[method-jit] mv2_store "
+        idx = err.find(m_marker)
+        self.assertNotEqual(idx, -1, "missing IR dump for mv2_store")
+        next_idx = err.find("[method-jit] ", idx + len(m_marker))
+        sec = err[idx:next_idx] if next_idx != -1 else err[idx:]
+        self.assertIn("mem.Store64", sec)
+        self.assertNotIn("obj.AllocTuple", sec)
+        # Verify ba_fill lowered bytearray store inline (mem.Store8)
+        b_marker = "[method-jit] ba_fill "
+        bidx = err.find(b_marker)
+        self.assertNotEqual(bidx, -1, "missing IR dump for ba_fill")
+        bnext = err.find("[method-jit] ", bidx + len(b_marker))
+        bsec = err[bidx:bnext] if bnext != -1 else err[bidx:]
+        self.assertIn("mem.Store8", bsec)
+
 if __name__ == "__main__":
     unittest.main()

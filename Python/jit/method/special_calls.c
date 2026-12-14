@@ -655,25 +655,36 @@ expand_getattr_pointer_slot(MJMethod *m, uint32_t w)
         return -1;
     }
 
-    _PyJitRef item = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_FromObject, _PyJIT_REP_WORD, field);
-    _PyJitRef result = _PyMethodJit_BeDup(&be, item);
+    int32_t pub_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    if (pub_bid < 0) {
+        return -1;
+    }
+    uint16_t next_slot = 0;
+    int16_t res_slot = special_alloc_tpl(m, &next_slot);
+    if (_PyMethodSpecial_EmitPointerObjToOwnedValue(
+            m, w, MJ_FRAME_LIVE, &next_slot, &be, field,
+            pub_bid, res_slot) < 0) {
+        return -1;
+    }
 
+    MJBlockEmit pbe;
+    _PyMethodJit_BeInit(&pbe, m, pub_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef result = _PyMethodJit_BeLoadTpl(&pbe, (uint16_t)res_slot, _PyJIT_REP_WORD);
     _PyJitRef taken_obj = _PyJIT_NO_REF;
     if (!obj_local) {
-        taken_obj = v;
-        _PyMethodJit_BeStoreHome(&be, obj_slot,
-                                 _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0));
+        taken_obj = _PyMethodJit_BeLoadHome(&pbe, obj_slot);
+        _PyMethodJit_BeStoreHome(&pbe, obj_slot,
+                                 _PyMethodJit_BeConst(&pbe, _PyJIT_REP_WORD, 0));
     }
-    _PyJitRef old_dst = _PyMethodJit_BeLoadHome(&be, dst_slot);
-    _PyMethodJit_BeStoreHome(&be, dst_slot, result);
+    _PyJitRef old_dst = _PyMethodJit_BeLoadHome(&pbe, dst_slot);
+    _PyMethodJit_BeStoreHome(&pbe, dst_slot, result);
     if (taken_obj != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&be, taken_obj);
+        _PyMethodJit_BeClose(&pbe, taken_obj);
     }
-    _PyMethodJit_BeClose(&be, old_dst);
+    _PyMethodJit_BeClose(&pbe, old_dst);
 
-    be_block(&be)->term = MJ_TERM_JUMP;
-    be_block(&be)->succ[0] = next_bid;
+    be_block(&pbe)->term = MJ_TERM_JUMP;
+    be_block(&pbe)->succ[0] = next_bid;
     return m->failed ? -1 : 0;
 }
 
@@ -1775,7 +1786,7 @@ _PyMethodJit_TryInlineCasesOp(const MJInlineSite *site, uint16_t *next_slot,
                               const int16_t *pslot, const int16_t *sslot)
 {
     int crc = _PyMethodSpecial_TryInlineContainerCases(
-        site, next_slot, be, call_op, args, nargs, ncases, succ, pslot);
+        site, next_slot, be, call_op, args, nargs, ncases, fh, succ, pslot);
     if (crc != 0) {
         return crc;
     }

@@ -584,6 +584,10 @@ extern int _PyMethodJit_TryInlineCasesOp(const MJInlineSite *site,
 extern int _PyMethodSpecial_CanInlineBuiltinWord(const MJMethod *m,
                                                  const _PyCodeExec *exec,
                                                  uint32_t w, int handler);
+extern int _PyMethodSpecial_ExpandFusedBufferSet2D(MJMethod *m, uint32_t build_w);
+#ifndef Py_GIL_DISABLED
+extern int _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w);
+#endif
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);

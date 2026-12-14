@@ -158,10 +158,10 @@ classify_descriptor(PyValue value, bool has_getattr)
         if (desc_cls == &PyMemberDescr_Type) {
             PyMemberDescrObject *member = (PyMemberDescrObject *)descriptor;
             struct PyMemberDef *dmem = member->d_member;
-            if (dmem->type == _Py_T_VALUE_EX) {
+            if (dmem->type == _Py_T_VALUE_EX || dmem->type == _Py_T_VALUE) {
                 return OBJECT_SLOT;
             }
-            if (dmem->type == _Py_T_OBJECT) {
+            if (dmem->type == _Py_T_OBJECT || dmem->type == Py_T_OBJECT_EX) {
                 return POINTER_SLOT;
             }
             return OTHER_SLOT;
@@ -492,7 +492,8 @@ instance_has_key(PyObject *obj, PyObject *name, uint32_t *shared_keys_version)
     if ((cls->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0) {
         return false;
     }
-    if (cls->tp_flags & Py_TPFLAGS_INLINE_VALUES) {
+    if ((cls->tp_flags & Py_TPFLAGS_INLINE_VALUES) &&
+        FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(obj)->valid)) {
         PyDictKeysObject *keys = ((PyHeapTypeObject *)cls)->ht_cached_keys;
         Py_ssize_t index =
             _PyDictKeys_StringLookupAndVersion(keys, name, shared_keys_version);
@@ -617,11 +618,11 @@ specialize_slot_load(PyObject *owner, _PyFbAttr *fb, PyObject *descr,
     fb->index = (uint32_t)offset;
     fb->type_version = tp_version;
     if (kind == OBJECT_SLOT) {
-        assert(dmem->type == _Py_T_VALUE_EX);
+        assert(dmem->type == _Py_T_VALUE_EX || dmem->type == _Py_T_VALUE);
         nominate_attr(out, ATTR_SLOT);
     }
     else {
-        assert(dmem->type == _Py_T_OBJECT);
+        assert(dmem->type == _Py_T_OBJECT || dmem->type == Py_T_OBJECT_EX);
         nominate_attr(out, ATTR_SLOT_POINTER);
     }
     return 0;
@@ -892,7 +893,7 @@ attr_specialize_store(PyValueBorrow owner_st, _PyInstr *instr, PyObject *name,
                 SPECIALIZATION_FAIL(IR_FAMILY_AttrWrite, SPEC_FAIL_OUT_OF_RANGE);
                 goto done;
             }
-            assert(dmem->type == _Py_T_VALUE_EX);
+            assert(dmem->type == _Py_T_VALUE_EX || dmem->type == _Py_T_VALUE);
             assert(offset > 0);
             fb->index = (uint32_t)offset;
             fb->type_version = tp_version;
@@ -1357,14 +1358,14 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
     attr_kind nominated_kind;
     unsigned long tp_flags = PyType_GetFlags(owner_cls);
     if (tp_flags & Py_TPFLAGS_INLINE_VALUES) {
-        #ifndef Py_GIL_DISABLED
-        assert(_PyDictKeys_StringLookup(
-                   ((PyHeapTypeObject *)owner_cls)->ht_cached_keys, name) < 0);
-        #endif
         if (shared_keys_version == 0) {
             SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OUT_OF_VERSIONS);
             return 0;
         }
+        #ifndef Py_GIL_DISABLED
+        assert(_PyDictKeys_StringLookup(
+                   ((PyHeapTypeObject *)owner_cls)->ht_cached_keys, name) < 0);
+        #endif
         nominated_kind = is_method ? ATTR_METHOD_WITH_VALUES
                                    : ATTR_NONDESCRIPTOR_WITH_VALUES;
     }

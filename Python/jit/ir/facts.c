@@ -403,7 +403,10 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             }
             const _PyTraceFactRoot *oroot = &f->of[f->root[obj]];
             if (oroot->type != NULL) {
-                establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, oroot->type, k);
+                if (oroot->type != (const void *)&PyLong_Type &&
+                    oroot->type != (const void *)&PyFloat_Type) {
+                    establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, oroot->type, k);
+                }
             }
             else if (oroot->facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT)) {
                 establish(f, (_PyJitRef)k, _PyTRACE_FACT_OBJECT, NULL, k);

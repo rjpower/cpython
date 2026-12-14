@@ -293,8 +293,12 @@ typedef struct {
     uint32_t site_idx;          // index into unit->sites if Jump.Warm, else UINT32_MAX
     uint32_t tuple2_ret_w;        // paired Return.Empty word for Build.Tuple(2), else UINT32_MAX
     uint32_t tuple2_call_ret_w;   // paired Return.Empty word for Call.Exact/BoundExact, else UINT32_MAX
+    uint32_t buf_set2d_w;         // paired SetItem.Generic word for fused Build.Tuple(2)+SetItem, else UINT32_MAX
+    uint32_t buf_lease_end_w;     // last SetItem.Generic word in a pure 2D buffer lease window, else UINT32_MAX
     uint8_t is_tuple2_const_ret;  // 1 if Return.Empty returns a constant exact 2-tuple
     uint8_t is_tuple2_unpack_ret; // 1 if Return.Empty needs dynamic 2-tuple unpack on fast_mode==2
+    uint8_t buf_set2d_consumed;   // 1 if SetItem.Generic is fused with preceding Build.Tuple(2)
+    uint8_t buf_in_lease_win;     // 1 if interior word of an enclosing buffer lease window
 } MJWordInfo;
 
 /* Whole-method compilation state (allocated on stack/zone during compile) */

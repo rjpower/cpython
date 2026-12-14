@@ -490,6 +490,16 @@ _PySpec_TowardGeneric(_PyInstr *instr, _PyFbHeader *h, int handler)
     int generic = _PyIR_DeclaredArm(_PyCode_InstrHandler(
         _PyFrame_GetCode(frame), _PyFrame_InstrOffset(frame, instr)));
     int declared = _PyIR_DeclaredArm(handler);
+    if (h->state == FB_MEGA) {
+        set_counter(h, initial_unreachable_backoff_counter());
+        return generic;
+    }
+    if (h->kind == FB_ATTR && h->state == FB_POLY &&
+        (declared == ROP_HANDLER_GetAttr_Hint ||
+         declared == ROP_HANDLER_GetAttr_PointerSlot))
+    {
+        return generic;
+    }
     if (declared == current || declared == generic) {
         return handler;
     }
@@ -682,8 +692,20 @@ item_record(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
         return false;
     }
     memset(&fb->h + 1, 0, sizeof(_PyFbBinary) - sizeof(_PyFbHeader));
-    fb->lhs_version = fb_type_version(PyValue_TYPE(v));
-    fb->rhs_version = fb_type_version(PyValue_TYPE(k));
+    PyTypeObject *vtp = PyValue_TYPE(v);
+    PyTypeObject *ktp = PyValue_TYPE(k);
+    uint32_t lv = fb_type_version(vtp);
+    if (lv == 0) {
+        PyUnstable_Type_AssignVersionTag(vtp);
+        lv = fb_type_version(vtp);
+    }
+    uint32_t rv = fb_type_version(ktp);
+    if (rv == 0) {
+        PyUnstable_Type_AssignVersionTag(ktp);
+        rv = fb_type_version(ktp);
+    }
+    fb->lhs_version = lv;
+    fb->rhs_version = rv;
     return true;
 }
 

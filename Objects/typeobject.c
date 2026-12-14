@@ -1848,6 +1848,7 @@ _PyType_LookupByVersion(unsigned int version)
         case _Py_TYPE_VERSION_BYTES: type = &PyBytes_Type; break;
         case _Py_TYPE_VERSION_COMPLEX: type = &PyComplex_Type; break;
         case _Py_TYPE_VERSION_FROZENDICT: type = &PyFrozenDict_Type; break;
+        case _Py_TYPE_VERSION_MEMORYVIEW: type = &PyMemoryView_Type; break;
         default:
             type = interp->types.type_version_cache[version % TYPE_VERSION_CACHE_SIZE];
             break;
@@ -2100,18 +2101,29 @@ type_compute_attr_flags(PyTypeObject *type)
         if (mro_has_getattr_no_alloc(type)) {
             flags |= _Py_TPATTR_NO_FRAME_TARGET;
         }
+        if (mro_inherits_attr_from(type, &PyBaseObject_Type,
+                                   &_Py_ID(__getattribute__))) {
+            flags |= _Py_TPATTR_GENERIC_GETATTRO;
+        }
     }
     else if (slot == _Py_slot_tp_getattro) {
         /* Custom __getattribute__ may be a frame target for any name. */
+        if (mro_inherits_attr_from(type, &PyBaseObject_Type,
+                                   &_Py_ID(__getattribute__))) {
+            flags |= _Py_TPATTR_GENERIC_GETATTRO;
+        }
     }
     else if (_PyType_VALUE_SLOT(type, getattro) != _PyObject_GenericGetAttrValue) {
         flags |= _Py_TPATTR_NO_FRAME_TARGET;
     }
-    else if (bloom == 0) {
-        flags |= _Py_TPATTR_NO_FRAME_TARGET;
-    }
-    else if (bloom != UINT32_MAX) {
-        flags |= _Py_TPATTR_PROP_BLOOM;
+    else {
+        flags |= _Py_TPATTR_GENERIC_GETATTRO;
+        if (bloom == 0) {
+            flags |= _Py_TPATTR_NO_FRAME_TARGET;
+        }
+        else if (bloom != UINT32_MAX) {
+            flags |= _Py_TPATTR_PROP_BLOOM;
+        }
     }
     if (mro_has_object_class(type)) {
         flags |= _Py_TPATTR_OBJECT_CLASS;
@@ -2140,6 +2152,12 @@ assign_version_tag(PyInterpreterState *interp, PyTypeObject *type)
         if ((FT_ATOMIC_LOAD_UINT8_RELAXED(type->_tp_attr_flags) & _Py_TPATTR_VALID) == 0) {
             type_compute_attr_flags(type);
         }
+#ifndef Py_GIL_DISABLED
+        if (type->tp_version_tag >= _Py_TYPE_VERSION_NEXT) {
+            interp->types.type_version_cache[
+                type->tp_version_tag % TYPE_VERSION_CACHE_SIZE] = type;
+        }
+#endif
         return 1;
     }
     if (!_PyType_HasFeature(type, Py_TPFLAGS_READY)) {
@@ -14647,6 +14665,29 @@ _Py_slot_tp_getattr_hook_value(PyValueBorrow self_value, PyObject *name)
     PyValue getattr, getattribute;
     PyValue res;
 
+    /* Fast path: when _Py_TPATTR_GENERIC_GETATTRO is cached on tp, we already
+       know __getattribute__ is object.__getattribute__, so try the generic
+       lookup first and only look up __getattr__ when the attribute is absent. */
+    if ((FT_ATOMIC_LOAD_UINT8(tp->_tp_attr_flags) &
+         _Py_TPATTR_GENERIC_GETATTRO) != 0)
+    {
+        _PyStatusValue found =
+            _PyObject_GenericLookupAttrValue(self_value, name, NULL);
+        if (found.status != 0) {
+            return found.value;
+        }
+        (void)_PyType_LookupValueAndVersion(tp, &_Py_ID(__getattr__), &getattr);
+        if (PyValue_IsNull(getattr)) {
+#ifndef Py_GIL_DISABLED
+            _PyType_WriteSlotPair(
+                tp, _Py_VALUE_SLOT_INDEX_getattro, (void *)_Py_slot_tp_getattro,
+                _Py_VALUE_SLOT_INIT(getattro, _Py_slot_tp_getattro_value));
+#endif
+            return _Py_slot_tp_getattro_value(self_value, name);
+        }
+        return call_attribute(self, getattr, name);
+    }
+
     /* speed hack: we could use lookup_maybe, but that would resolve the
        method fully for each attribute lookup for classes with
        __getattr__, even when the attribute is present. So we look the
@@ -15164,6 +15205,24 @@ fail:
     Py_XDECREF(ret);
     Py_DECREF(flags_obj);
     return -1;
+}
+
+int
+_PyType_IsNativeBufferStoreEligible(PyTypeObject *tp)
+{
+    if (tp == NULL || tp->tp_as_buffer == NULL ||
+        tp->tp_as_buffer->bf_getbuffer == NULL ||
+        tp->tp_as_buffer->bf_getbuffer == slot_bf_getbuffer)
+    {
+        return 0;
+    }
+    if (tp->tp_as_mapping == NULL ||
+        tp->tp_as_mapping->mp_ass_subscript == NULL ||
+        tp->tp_as_mapping->mp_ass_subscript == slot_mp_ass_subscript)
+    {
+        return 0;
+    }
+    return 1;
 }
 
 static releasebufferproc

@@ -1387,7 +1387,7 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
         return -1;
     }
     if (_PyMethodSpecial_EmitGetattrL1HitBlocks(site, be->frame_phase, ctx->next_slot, &probe,
-                                   obj_slot, ok_bid, ok_pslot,
+                                   obj_slot, name, ok_bid, ok_pslot,
                                    absent_bid, fallback_bid) < 0) {
         return -1;
     }

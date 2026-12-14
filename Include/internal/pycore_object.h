@@ -1253,6 +1253,37 @@ static inline Py_ALWAYS_INLINE void _Py_INCREF_MORTAL(PyObject *op)
  * references. */
 PyAPI_FUNC(int) _PyObject_VisitType(PyObject *op, visitproc visit, void *arg);
 
+/* Generic C Buffer Protocol JIT fast-path lease staging (active only across
+ * a single non-reentrant pure JIT-M window; released on every exit edge). */
+enum {
+    _Py_BUF_FMT_UNSUPPORTED = 0,
+    _Py_BUF_FMT_F64 = 1,
+    _Py_BUF_FMT_I64 = 2,
+    _Py_BUF_FMT_F32 = 3,
+    _Py_BUF_FMT_I32 = 4,
+    _Py_BUF_FMT_U8  = 5,
+    _Py_BUF_FMT_I16 = 6,
+    _Py_BUF_FMT_I8  = 7,
+    _Py_BUF_FMT_U16 = 8,
+    _Py_BUF_FMT_U32 = 9,
+    _Py_BUF_FMT_U64 = 10,
+};
+
+#ifndef Py_GIL_DISABLED
+typedef struct _PyBufferLeaseView {
+    Py_buffer view;
+    void *buf;
+    Py_ssize_t shape0;
+    Py_ssize_t shape1;
+    Py_ssize_t stride0;
+    Py_ssize_t stride1;
+    int64_t fmt_code;
+    int active;
+} _PyBufferLeaseView;
+
+extern _PyBufferLeaseView _PyRop_ActiveBufferLease;
+#endif
+
 #ifdef __cplusplus
 }
 #endif

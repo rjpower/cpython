@@ -96,12 +96,18 @@ typedef enum {
     MJ_GFACT_EXACT_TYPE,        /* obj.ob_type == tp (val_ref = unwrapped obj) */
     MJ_GFACT_TYPE_VERSION,      /* obj.ob_type.tp_version_tag == ver (val_ref = unwrapped obj) */
     MJ_GFACT_SHAPE,             /* InlineValues(obj).shape == shape (val_ref = unwrapped obj) */
+    MJ_GFACT_FIELD_CONST,       /* (obj[.base_field].field [& mask]) <cmp_op> uval */
 } MJGuardFactKind;
 
 typedef struct {
     MJGuardFactKind kind;
-    _PyJitRef val_ref;          /* unwrapped value ref for EXACT_TYPE / TYPE_VERSION / SHAPE */
-    uint64_t uval;              /* pointer (EXACT_TYPE) or version/shape integer */
+    _PyJitRef val_ref;          /* unwrapped value ref for EXACT_TYPE / TYPE_VERSION / SHAPE / FIELD_CONST */
+    uint64_t uval;              /* pointer (EXACT_TYPE), version/shape, or imm (FIELD_CONST) */
+    uint64_t mask;              /* 0 = unmasked, nonzero = (val & mask) for FIELD_CONST */
+    uint16_t field;             /* field id (or 2nd-hop field id) for FIELD_CONST */
+    uint16_t base_field;        /* _PyJIT_FIELD_COUNT for 1-hop, else 1st-hop field id */
+    uint16_t cmp_op;            /* _PyJIT_OP_arith_{Eq,Ne,LtU} for FIELD_CONST */
+    uint8_t field_rep;          /* rep of loaded field for FIELD_CONST */
 } MJGuardFact;
 
 extern int _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,

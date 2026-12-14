@@ -3259,7 +3259,7 @@ class TraceCallTests(unittest.TestCase):
             mutability=rop_catalog.Mutability.mutable,
             member="items",
         )
-        with self.assertRaisesRegex(ValueError, "LAYOUT_HEAP_CLASS"):
+        with self.assertRaisesRegex(ValueError, r"heap\(\.\.\.\) annotation"):
             rop_trace_ops.field_heap_class(fake_lay, fake_field)
 
     def test_size_inline_is_macro_and_len_inlines_five_containers(self):

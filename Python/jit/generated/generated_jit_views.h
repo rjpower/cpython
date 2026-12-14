@@ -7157,6 +7157,98 @@ _PyJitB_call_MethodDescrO(_PyJitRef t, _PyJitRef meth, _PyJitRef self, _PyJitRef
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_MethodDescrO, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, meth, self, arg}};
 }
 
+typedef struct { _PyJitRef t; _PyJitRef meth; _PyJitRef self; int64_t ncase; } _PyJitV_call_CVarargs0;
+static inline _PyJitV_call_CVarargs0
+_PyJitV_call_CVarargs0_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_CVarargs0, 3, 3);
+    return (_PyJitV_call_CVarargs0){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyJitV_call_CVarargs0
+_PyJitV_call_CVarargs0_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_CVarargs0_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_call_CVarargs0
+_PyJitV_call_CVarargs0_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_CVarargs0_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_call_CVarargs0(_PyJitRef t, _PyJitRef meth, _PyJitRef self, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CVarargs0, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, meth, self}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef meth; _PyJitRef self; _PyJitRef a0; int64_t ncase; } _PyJitV_call_CVarargs1;
+static inline _PyJitV_call_CVarargs1
+_PyJitV_call_CVarargs1_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_CVarargs1, 4, 4);
+    return (_PyJitV_call_CVarargs1){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_CVarargs1
+_PyJitV_call_CVarargs1_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_CVarargs1_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_call_CVarargs1
+_PyJitV_call_CVarargs1_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_CVarargs1_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_call_CVarargs1(_PyJitRef t, _PyJitRef meth, _PyJitRef self, _PyJitRef a0, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CVarargs1, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, meth, self, a0}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef meth; _PyJitRef self; int64_t ncase; } _PyJitV_call_CVarargsKw0;
+static inline _PyJitV_call_CVarargsKw0
+_PyJitV_call_CVarargsKw0_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_CVarargsKw0, 3, 3);
+    return (_PyJitV_call_CVarargsKw0){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyJitV_call_CVarargsKw0
+_PyJitV_call_CVarargsKw0_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_CVarargsKw0_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_call_CVarargsKw0
+_PyJitV_call_CVarargsKw0_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_CVarargsKw0_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_call_CVarargsKw0(_PyJitRef t, _PyJitRef meth, _PyJitRef self, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CVarargsKw0, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, meth, self}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef meth; _PyJitRef self; _PyJitRef a0; int64_t ncase; } _PyJitV_call_CVarargsKw1;
+static inline _PyJitV_call_CVarargsKw1
+_PyJitV_call_CVarargsKw1_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_CVarargsKw1, 4, 4);
+    return (_PyJitV_call_CVarargsKw1){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_CVarargsKw1
+_PyJitV_call_CVarargsKw1_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_CVarargsKw1_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_call_CVarargsKw1
+_PyJitV_call_CVarargsKw1_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_CVarargsKw1_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_call_CVarargsKw1(_PyJitRef t, _PyJitRef meth, _PyJitRef self, _PyJitRef a0, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_CVarargsKw1, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, meth, self, a0}};
+}
+
 typedef struct { _PyJitRef d; } _PyJitV_obj_DictReadableUnlocked;
 static inline _PyJitV_obj_DictReadableUnlocked
 _PyJitV_obj_DictReadableUnlocked_from(const _PyJitIns *ins, const _PyJitRef *x)

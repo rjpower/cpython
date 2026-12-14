@@ -1810,12 +1810,10 @@ make_new_set_untracked(PyTypeObject *type, PyObject *iterable)
     PySetObject *so;
 
     if (type == &PySet_Type) {
-        so = _Py_FREELIST_POP_UNCOUNTED_GC(PySetObject, sets);
+        so = _Py_FREELIST_ALLOC_UNCOUNTED_GC(
+            PySetObject, sets, &PySet_Type, false);
         if (so == NULL) {
-            so = (PySetObject *)_PyObject_GC_NewUntracked(&PySet_Type);
-            if (so == NULL) {
-                return NULL;
-            }
+            return NULL;
         }
         assert(Py_IS_TYPE(so, &PySet_Type));
         set_ascii_invalidate(so);

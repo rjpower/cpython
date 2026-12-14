@@ -59,6 +59,14 @@ _Py_freelists_GET(void)
 // Pops a PyObject from an uncounted container GC freelist with _PyGC_BITS_UNCOUNTED set
 #define _Py_FREELIST_POP_UNCOUNTED_GC(TYPE, NAME) \
     _Py_CAST(TYPE *, _PyFreeList_PopUncountedGC(_Py_FREELIST_POP_MEM(NAME)))
+// Pops from an uncounted GC freelist or allocates a fresh GC object of `TP`.
+#define _Py_FREELIST_ALLOC_UNCOUNTED_GC(TYPE, NAME, TP, TRACK) \
+    _Py_CAST(TYPE *, _PyFreeList_AllocUncountedGC(             \
+        &_Py_freelists_GET()->NAME, (TP), (TRACK)))
+// Pops from an uncounted GC var-object freelist or allocates with `NITEMS`.
+#define _Py_FREELIST_ALLOC_VAR_UNCOUNTED_GC(TYPE, NAME, TP, NITEMS) \
+    _Py_CAST(TYPE *, _PyFreeList_AllocVarUncountedGC(               \
+        &_Py_freelists_GET()->NAME, (TP), (NITEMS)))
 
 #define _Py_FREELIST_SIZE(NAME) (int)((_Py_freelists_GET()->NAME).size)
 
@@ -180,6 +188,51 @@ _PyFreeList_PopUncountedGC(void *mem)
         _Py_NewReferenceKnownGC_Uncounted((PyObject *)mem);
     }
     return (PyObject *)mem;
+}
+
+static inline PyObject *
+_PyFreeList_AllocUncountedGC(struct _Py_freelist *fl, PyTypeObject *type,
+                             bool track)
+{
+    void *mem = _PyFreeList_PopMem(fl);
+    if (mem != NULL) {
+        PyObject *op = (PyObject *)mem;
+        if (Py_TYPE(op) != type) {
+            assert(_Py_IsImmortal(type));
+            Py_SET_TYPE(op, type);
+        }
+        _Py_NewReferenceKnownGC_Uncounted(op);
+        return op;
+    }
+#ifdef _Py_NO_GC_HEAD
+    if (!track) {
+        return _PyObject_GC_NewUntracked(type);
+    }
+#else
+    (void)track;
+#endif
+    return _PyObject_GC_New(type);
+}
+
+static inline PyObject *
+_PyFreeList_AllocVarUncountedGC(struct _Py_freelist *fl, PyTypeObject *type,
+                                Py_ssize_t nitems)
+{
+    void *mem = _PyFreeList_PopMem(fl);
+    if (mem != NULL) {
+        PyObject *op = (PyObject *)mem;
+        if (Py_TYPE(op) != type) {
+            assert(_Py_IsImmortal(type));
+            Py_SET_TYPE(op, type);
+        }
+        _Py_NewReferenceKnownGC_Uncounted(op);
+        return op;
+    }
+#ifdef _Py_NO_GC_HEAD
+    return (PyObject *)_PyObject_GC_NewVarUntracked(type, nitems);
+#else
+    return (PyObject *)_PyObject_GC_NewVar(type, nitems);
+#endif
 }
 
 extern void _PyObject_ClearFreeLists(struct _Py_freelists *freelists, int is_finalization);

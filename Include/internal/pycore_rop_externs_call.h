@@ -976,6 +976,17 @@ _PyRop_CallMethodDescrNoargs(PyThreadState *tstate, void *meth,
         tstate, (PyCFunction)(void(*)(void))meth, self);
 }
 
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallCVarargs0(PyThreadState *tstate, void *meth, PyValueBorrow self);
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallCVarargs1(PyThreadState *tstate, void *meth, PyValueBorrow self,
+                     PyValueBorrow a0);
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallCVarargsKw0(PyThreadState *tstate, void *meth, PyValueBorrow self);
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallCVarargsKw1(PyThreadState *tstate, void *meth, PyValueBorrow self,
+                       PyValueBorrow a0);
+
 #ifdef __cplusplus
 }
 #endif

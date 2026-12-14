@@ -102,6 +102,7 @@ enum {
     MJ_MAT_F_RAISE       = 1u << 4,
     MJ_MAT_F_DRAIN       = 1u << 5,
     MJ_MAT_F_CHAIN       = 1u << 6,
+    MJ_MAT_F_SYNC_CORO   = 1u << 7,
 };
 
 typedef struct {

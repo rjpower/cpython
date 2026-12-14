@@ -641,6 +641,22 @@ inl_emit_eval_frame_guard(MJBlockEmit *be, int32_t fallback_bid)
 }
 
 static int
+inl_emit_coro_origin_guard(MJBlockEmit *be, int32_t fallback_bid)
+{
+    static_assert(sizeof(((PyThreadState *)0)->coroutine_origin_tracking_depth) == 4,
+                  "coro origin guard expects 32-bit coroutine_origin_tracking_depth");
+    _PyJitRef tstate = _PyMethodJit_BeThread(be);
+    _PyJitRef depth = _PyMethodJit_BeEmitOp(
+        be, _PyJIT_OP_mem_Load32, _PyJIT_REP_I64, 0,
+        (int64_t)offsetof(PyThreadState, coroutine_origin_tracking_depth),
+        &tstate, 1);
+    _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        depth, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    return _PyMethodJit_BeEmitGuard(be, ok, fallback_bid);
+}
+
+static int
 inl_emit_binary_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
                              _PyJitRef lhs_word, _PyJitRef rhs_word,
                              int32_t fallback_bid, _PyJitRef *out_callee_func)
@@ -796,7 +812,7 @@ inl_emit_entry_guards(MJMethod *m, MJBlockEmit *be, const MJInlinePlan *plan,
     }
 
     int rc;
-    switch (plan->call_kind) {
+    switch (inl_plan_bind_kind(plan)) {
         case MJ_INL_EXACT:
         case MJ_INL_PLAN:
             rc = inl_emit_exact_entry_guards(be, plan, fn_word, has_self, self_word,
@@ -827,6 +843,12 @@ inl_emit_entry_guards(MJMethod *m, MJBlockEmit *be, const MJInlinePlan *plan,
     }
     if (rc < 0) {
         return -1;
+    }
+    if (plan->is_sync_coro) {
+        if (inl_emit_coro_origin_guard(be, fallback_bid) < 0 ||
+            inl_emit_eval_frame_guard(be, fallback_bid) < 0) {
+            return -1;
+        }
     }
     if (inl_emit_defaults_and_closure_guards(be, plan, *out_callee_func, fallback_bid,
                                              out_defaults, out_kwdef_vals,
@@ -895,8 +917,9 @@ inl_bind_args_and_closure(MJInlineCtx *ic, MJInlineCtx *outer_ic,
     memset(slot_filled, 0, plan->nslots);
     _PyJitRef zero_w = _PyJIT_NO_REF;
 
+    MJInlineCallKind bind_kind = inl_plan_bind_kind(plan);
     int dst_arg = 0;
-    if (inl_call_kind_is_noncall(plan->call_kind)) {
+    if (inl_call_kind_is_noncall(bind_kind)) {
         int oslots[2] = { (int)IR_B(head[0]), (int)IR_C(head[0]) };
         int locals[2] = {
             (head[0] & IR_F_LOCAL_B) != 0,
@@ -929,13 +952,13 @@ inl_bind_args_and_closure(MJInlineCtx *ic, MJInlineCtx *outer_ic,
         }
         dst_arg = (int)plan->filled_args;
     }
-    else if (plan->call_kind == MJ_INL_BOUND) {
+    else if (bind_kind == MJ_INL_BOUND) {
         _PyJitRef rv = owned ? _PyMethodJit_BeDup(be, receiver) : receiver;
         _PyMethodInline_WriteVSlot(ic, be, 0, rv);
         slot_filled[0] = 1;
         dst_arg = 1;
     }
-    else if (plan->call_kind == MJ_INL_INIT) {
+    else if (bind_kind == MJ_INL_INIT) {
         _PyMethodInline_WriteVSlot(ic, be, 0, init_self);
         slot_filled[0] = 1;
         dst_arg = 1;
@@ -1171,7 +1194,7 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
                 if (inl_emit_commit_tail(ic, pbe, root_call_w, root_next_bid) < 0) return -1;
                 break;
             }
-            if (plan->eff_handler[cw] == ROP_HANDLER_Return_Empty) {
+            if (inl_is_return_handler(plan, (int)plan->eff_handler[cw])) {
                 _PyIRWord rw = plan->exec->words[cw];
                 int rslot = (int)IR_A(rw);
                 _PyJitRef rv = _PyMethodInline_ReadVSlot(ic, pbe, rslot);
@@ -1209,13 +1232,15 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
                 *ic->next_tpl_slot = call_tpl_mark;
                 if (pbe->bid != old_bid) {
                     inl_invalidate_ssa_cache(ic);
-                    int dst_s = (int)IR_A(plan->exec->words[cw]);
+                    int dst_s = (int)plan->nested_dst_slot[cw];
                     if (dst_s < (int)plan->nslots && ic->vslot_tpl[dst_s] >= 0) {
                         ic->vslot[dst_s] = _PyMethodJit_BeLoadTpl(
                             pbe, (uint16_t)ic->vslot_tpl[dst_s], _PyJIT_REP_WORD);
                     }
                 }
-                uint32_t nw = cw + plan->wlen[cw];
+                uint32_t nw = plan->nested_next_w[cw] != 0
+                    ? (uint32_t)plan->nested_next_w[cw]
+                    : (cw + plan->wlen[cw]);
                 if (plan->leader[nw]) {
                     inl_block(pbe)->term = MJ_TERM_JUMP;
                     inl_block(pbe)->succ[0] = ic->word_bid[nw];
@@ -1254,20 +1279,21 @@ inl_init_mode1_callable_slots(MJInlineCtx *ic, MJInlineCtx *outer_ic,
                               _PyJitRef cfunc, int16_t bound_tpl_slot)
 {
     _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
-    if (ic->plan->call_kind == MJ_INL_BINARY) {
+    MJInlineCallKind bind_kind = inl_plan_bind_kind(ic->plan);
+    if (bind_kind == MJ_INL_BINARY) {
         _PyMethodJit_BeStoreTpl(be, (uint16_t)ic->func_tpl_slot,
                                 inl_func_as_word(be, cfunc));
         _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, zero_w);
         ic->mat_base_flags = MJ_MAT_F_IS_INIT;
     }
-    else if (ic->plan->call_kind == MJ_INL_PROPERTY ||
-             ic->plan->call_kind == MJ_INL_GETITEM) {
+    else if (bind_kind == MJ_INL_PROPERTY ||
+             bind_kind == MJ_INL_GETITEM) {
         _PyMethodJit_BeStoreTpl(be, (uint16_t)ic->func_tpl_slot,
                                 inl_func_as_word(be, cfunc));
         _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, zero_w);
         ic->mat_base_flags = 0;
     }
-    else if (ic->plan->call_kind == MJ_INL_BOUND) {
+    else if (bind_kind == MJ_INL_BOUND) {
         _PyMethodJit_BeStoreTpl(be, (uint16_t)ic->func_tpl_slot,
                                 inl_func_as_word(be, cfunc));
         if (!fn_local) {
@@ -1281,7 +1307,7 @@ inl_init_mode1_callable_slots(MJInlineCtx *ic, MJInlineCtx *outer_ic,
         }
     }
     else {
-        /* Call.Exact / Call.PyGeneral / CallKw.Plan / Call.Generic */
+        /* Call.Exact / Call.PyGeneral / CallKw.Plan / Call.Generic / Call.Generator */
         if (!fn_local) {
             _PyJitRef fn_own = inl_commit_read(outer_ic, be, fn_slot);
             inl_commit_write(outer_ic, be, fn_slot, zero_w);
@@ -1293,6 +1319,9 @@ inl_init_mode1_callable_slots(MJInlineCtx *ic, MJInlineCtx *outer_ic,
                                     inl_func_as_word(be, cfunc));
         }
         _PyMethodJit_BeStoreTpl(be, (uint16_t)bound_tpl_slot, zero_w);
+    }
+    if (ic->plan->is_sync_coro) {
+        ic->mat_base_flags |= MJ_MAT_F_SYNC_CORO;
     }
     ic->callee_func = cfunc;
 }
@@ -1358,9 +1387,10 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
         nic.root_call_w = outer_ic->root_call_w;
         nic.root_ret_w = outer_ic->root_ret_w;
         nic.root_dst_slot = outer_ic->root_dst_slot;
-        nic.outer_call_w = cw;
-        nic.outer_ret_w = cw + nested_wlen;
-        nic.outer_dst_slot = (uint16_t)dst_slot;
+        nic.outer_call_w = nested.is_sync_coro ? nested.sync_coro_send_w : cw;
+        nic.outer_ret_w = nested.is_sync_coro ? nested.sync_coro_done_w : (cw + nested_wlen);
+        nic.outer_dst_slot = nested.is_sync_coro
+            ? nested.sync_coro_completed_slot : (uint16_t)dst_slot;
 
         /* Reserve contiguous tpl_slots after outer's vframe: [func, bound, vslot[0..nslots-1]]. */
         nic.vframe_tpl_base = *nic.next_tpl_slot;
@@ -1691,9 +1721,10 @@ inl_emit_call_arm(MJMethod *m, uint32_t w, MJInlinePlan *plan,
     ic.m = m;
     ic.plan = plan;
     ic.depth = 0;
-    ic.root_call_w = w;
-    ic.root_ret_w = w + call_wlen;
-    ic.root_dst_slot = (uint16_t)dst_slot;
+    ic.root_call_w = plan->is_sync_coro ? plan->sync_coro_send_w : w;
+    ic.root_ret_w = plan->is_sync_coro ? plan->sync_coro_done_w : (w + call_wlen);
+    ic.root_dst_slot = plan->is_sync_coro
+        ? plan->sync_coro_completed_slot : (uint16_t)dst_slot;
     ic.fallback_bid = fallback_bid;
     ic.next_tpl_slot = &next_tpl;
     ic.ancestors = ancestors;
@@ -1721,6 +1752,9 @@ _PyMethodInline_IsCandidateHandler(uint16_t handler)
         case ROP_HANDLER_CallKw_Plan:
         case ROP_HANDLER_Call_Generic:
         case ROP_HANDLER_Call_BoundGeneral:
+        case ROP_HANDLER_Call_Generator:
+        case ROP_HANDLER_Call_PlanGenerator:
+        case ROP_HANDLER_CallKw_Generator:
         case ROP_HANDLER_Binary_PyMethod:
         case ROP_HANDLER_Add_PyMethod:
         case ROP_HANDLER_GetAttr_Property:
@@ -1754,7 +1788,8 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
     }
 
     uint32_t call_wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
-    int32_t next_bid = _PyMethodJit_TargetWordBlock(m, w + call_wlen);
+    uint32_t next_w = plan.is_sync_coro ? plan.sync_coro_done_w : (w + call_wlen);
+    int32_t next_bid = _PyMethodJit_TargetWordBlock(m, next_w);
     int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (next_bid < 0 || fallback_bid < 0) return -1;
     if (_PyMethodJit_ExpandTemplateWord(m, w, handler, fallback_bid, 1, -1,

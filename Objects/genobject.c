@@ -11,6 +11,7 @@
 #include "pycore_gc.h"            // _PyGC_CLEAR_FINALIZED()
 #include "pycore_genobject.h"     // _PyGen_SetStopIterationValue()
 #include "pycore_interpframe.h"   // _PyFrame_GetCode()
+#include "pycore_ir.h"            // _PyIRWord, IR_B()
 #include "pycore_lock.h"          // _Py_yield()
 #include "pycore_modsupport.h"    // _PyArg_CheckPositional()
 #include "pycore_object.h"        // _PyObject_GC_UNTRACK()
@@ -267,15 +268,19 @@ gen_alloc(PyTypeObject *type, int nslots)
                   "PyGenObject and PyAsyncGenObject must share frame slot offset");
     assert(type == &PyGen_Type || type == &PyCoro_Type ||
            type == &PyAsyncGen_Type);
-    if (nslots <= Py_generators_MAXSLOTS) {
-        PyGenObject *gen = (PyGenObject *)_Py_FREELIST_POP_MEM(generators);
-        if (gen != NULL) {
-            _PyObject_InitKnownGC((PyObject *)gen, type, true);
-            return gen;
-        }
-        return PyObject_GC_NewVar(PyGenObject, type, Py_generators_MAXSLOTS);
+    if (nslots <= Py_generators_small_MAXSLOTS) {
+        return _Py_FREELIST_ALLOC_VAR_UNCOUNTED_GC(
+            PyGenObject, generators_small, type, Py_generators_small_MAXSLOTS);
     }
+    if (nslots <= Py_generators_med_MAXSLOTS) {
+        return _Py_FREELIST_ALLOC_VAR_UNCOUNTED_GC(
+            PyGenObject, generators_med, type, Py_generators_med_MAXSLOTS);
+    }
+#ifdef _Py_NO_GC_HEAD
+    return (PyGenObject *)_PyObject_GC_NewVarUntracked(type, nslots);
+#else
     return PyObject_GC_NewVar(PyGenObject, type, nslots);
+#endif
 }
 
 static inline void
@@ -290,19 +295,24 @@ gen_dealloc_finish(PyGenObject *gen)
            PyAsyncGen_CheckExact(gen));
     assert(!_PyObject_GC_IS_TRACKED((PyObject *)gen));
     _PyGC_CLEAR_FINALIZED((PyObject *)gen);
-    if (nslots >= 0 && nslots <= Py_generators_MAXSLOTS) {
-        _Py_FREELIST_FREE(generators, gen, PyObject_GC_Del);
+    if (nslots >= 0) {
+        if (nslots <= Py_generators_small_MAXSLOTS) {
+            _Py_FREELIST_FREE_UNCOUNTED_GC(generators_small, gen, PyObject_GC_Del);
+            return;
+        }
+        if (nslots <= Py_generators_med_MAXSLOTS) {
+            _Py_FREELIST_FREE_UNCOUNTED_GC(generators_med, gen, PyObject_GC_Del);
+            return;
+        }
     }
-    else {
-        PyObject_GC_Del(gen);
-    }
+    PyObject_GC_Del(gen);
 }
 
 #ifndef Py_GIL_DISABLED
 static void
 gen_dealloc_cleared_no_reentry(PyObject *self)
 {
-    _PyObject_GC_UNTRACK(self);
+    _PyObject_GC_UnTrackIfTracked(self);
     gen_dealloc_finish(_PyGen_CAST(self));
 }
 #endif
@@ -365,7 +375,7 @@ gen_dealloc(PyObject *self)
 {
     PyGenObject *gen = _PyGen_CAST(self);
 
-    _PyObject_GC_UNTRACK(gen);
+    _PyObject_GC_UnTrackIfTracked(gen);
 
     // A finished generator has nothing to finalize.  The finalizer is
     // queued (pycore_finalizer_queue.h) before the weak references are
@@ -376,7 +386,7 @@ gen_dealloc(PyObject *self)
         if (PyObject_CallFinalizerFromDealloc(self))
             return;                     /* resurrected.  :( */
 
-        _PyObject_GC_UNTRACK(self);
+        _PyObject_GC_UnTrackIfTracked(self);
     }
 
     FT_CLEAR_WEAKREFS(self, gen->gi_weakreflist);
@@ -1413,7 +1423,6 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
         gen->gi_frame_state = FRAME_CLEARED;
         _PyFrame_ClearSlots(frame, nslots);
         Py_CLEAR(frame->f_funcobj);
-        _PyObject_GC_TRACK(gen);
         Py_DECREF(gen);
         return NULL;
     }
@@ -1427,6 +1436,109 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
     _PyFrame_CopyFreeVars(frame, code);
     _PyObject_GC_TRACK(gen);
     return gen;
+}
+
+_PyInterpreterFrame *
+_PyMethodJit_MaterializeCoro(PyThreadState *tstate,
+                             _PyInterpreterFrame *caller,
+                             const _PyCodeExec *callee_exec,
+                             uint32_t send_w,
+                             int fn_owned, int bound_owned,
+                             int is_raise, int do_drain,
+                             uint32_t resume_cw, uint32_t raise_entry,
+                             uint64_t *vframe)
+{
+    PyValue func_val = _PyValue_FromTransferWord(vframe[0]);
+    if (!fn_owned) {
+        func_val = PyValue_DUP(func_val);
+    }
+    if (bound_owned) {
+        PyValue bound_val = _PyValue_FromTransferWord(vframe[1]);
+        PyValue_XCLOSE(bound_val);
+    }
+
+    PyFunctionObject *func =
+        (PyFunctionObject *)PyValue_AsKnownObjectBorrow(func_val);
+    PyCodeObject *code = callee_exec->code;
+    assert((code->co_flags & (CO_COROUTINE | CO_GENERATOR | CO_ASYNC_GENERATOR))
+           == CO_COROUTINE);
+    int nslots = _PyFrame_NumSlotsForCodeObject(code);
+    PyGenObject *gen = gen_alloc(&PyCoro_Type, nslots);
+    if (gen == NULL) {
+        Py_FatalError("out of memory materializing coroutine frame");
+    }
+    gen->gi_weakreflist = NULL;
+    gen->gi_exc_state.exc_value = NULL;
+    gen->gi_exc_state.previous_item = tstate->exc_info;
+    tstate->exc_info = &gen->gi_exc_state;
+
+    PyObject *name = FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_name);
+    assert(name != NULL);
+    PyObject *qualname = FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname);
+    assert(qualname != NULL);
+    int plain = (name == code->co_name && qualname == code->co_qualname);
+    gen->gi_plain = (int8_t)plain;
+    if (plain) {
+        gen->gi_name = NULL;
+        gen->gi_qualname = NULL;
+    }
+    else {
+        gen->gi_name = Py_NewRef(name);
+        gen->gi_qualname = Py_NewRef(qualname);
+    }
+    gen->gi_origin_or_finalizer = NULL;
+    gen->gi_running_async = 0;
+
+    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    _PyFrame_InitPushed(frame, caller, func_val, callee_exec);
+    frame->owner = FRAME_OWNED_BY_GENERATOR;
+    Py_INCREF(code);
+    _PyFrame_InitImage(frame, code, callee_exec);
+
+    int cfirst = (int)callee_exec->const_first;
+    int cend = cfirst + (int)callee_exec->nconst;
+    PyValue *cslots = _PyFrame_Slots(frame);
+    for (int s = 0; s < nslots; s++) {
+        if (s >= cfirst && s < cend) {
+            continue;
+        }
+        cslots[s] = _PyValue_FromTransferWord(vframe[2 + s]);
+    }
+    frame->instr_ptr = frame->ir_words + resume_cw;
+    frame->return_slot = (uint16_t)_PyFrame_DiscardSlotForCodeObject(code);
+    gen->gi_frame_state = FRAME_EXECUTING;
+    _PyObject_GC_TRACK(gen);
+
+    /* Link coro into caller's Send window at send_w matching Send.Gen's
+     * frame.Enter(resume=Send.Yielded, complete=Send.Complete) state. */
+    _PyIRWord send_word = caller->ir_words[send_w];
+    uint16_t send_rcv_slot = (uint16_t)IR_B(send_word);
+    PyValue *caller_slots = _PyFrame_Slots(caller);
+    PyValue old_rcv = caller_slots[send_rcv_slot];
+    PyValue old_cur = caller_slots[send_rcv_slot + 1];
+    PyValue old_val = caller_slots[send_rcv_slot + 2];
+    caller_slots[send_rcv_slot] = PyValue_FromObjectSteal((PyObject *)gen);
+    caller_slots[send_rcv_slot + 1] = PyValue_NULL;
+    caller_slots[send_rcv_slot + 2] = PyValue_NULL;
+
+    caller->instr_ptr = caller->ir_words + send_w;
+    caller->return_slot = (uint16_t)(send_rcv_slot + 2);
+    caller->return_pc = caller->ir_words + send_w + 1;
+    tstate->current_frame = frame;
+
+    PyValue_XCLOSE(old_rcv);
+    PyValue_XCLOSE(old_cur);
+    PyValue_XCLOSE(old_val);
+
+    if (is_raise) {
+        _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
+        act->exit_next = frame->ir_words + resume_cw;
+        act->exit_entry = raise_entry;
+    }
+    if (do_drain) {
+        _PyFinalizerQueue_DrainPending(tstate);
+    }
+    return frame;
 }
 
 /* Abandon a generator from _PyGen_NewCall whose arguments could not be bound:
@@ -1445,22 +1557,22 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
 {
     PyCodeObject *code = _PyFrame_GetCode(f->f_frame);
     int size = _PyFrame_NumSlotsForCodeObject(code);
-    PyGenObject *gen = gen_alloc(type, size);
-    if (gen == NULL) {
-        Py_DECREF(f);
-        return NULL;
-    }
     PyObject *origin = NULL;
     if (type == &PyCoro_Type) {
         int depth = _PyThreadState_GET()->coroutine_origin_tracking_depth;
         if (depth != 0) {
             origin = _PyCoro_ComputeOrigin(depth, _PyEval_GetFrame());
             if (origin == NULL) {
-                PyObject_GC_Del(gen);
                 Py_DECREF(f);
                 return NULL;
             }
         }
+    }
+    PyGenObject *gen = gen_alloc(type, size);
+    if (gen == NULL) {
+        Py_XDECREF(origin);
+        Py_DECREF(f);
+        return NULL;
     }
     /* Copy the frame */
     assert(f->f_frame->frame_obj == NULL);

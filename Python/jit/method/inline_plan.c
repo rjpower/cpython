@@ -14,6 +14,7 @@
 #include "pycore_function.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
+#include "pycore_opcode_utils.h"
 #include "pycore_pystate.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_value.h"
@@ -1010,6 +1011,7 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
 
     switch (call_handler) {
         case ROP_HANDLER_Call_Exact:
+        case ROP_HANDLER_Call_Generator:
             if (kwonly != 0 || ce == NULL || ce->operands != (uint16_t)argc ||
                 ce->first > 1 || (uint32_t)ce->first + ce->operands != (uint32_t)slot_opds) {
                 return 0;
@@ -1044,10 +1046,16 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             plan->use_owned = 1;
             return 1;
         case ROP_HANDLER_Call_PyGeneral:
-        case ROP_HANDLER_CallKw_Plan: {
+        case ROP_HANDLER_Call_PlanGenerator:
+        case ROP_HANDLER_CallKw_Plan:
+        case ROP_HANDLER_CallKw_Generator: {
+            uint16_t bad_flags = _Py_CALL_BIND_VARARGS | _Py_CALL_BIND_NEW_KWARGS |
+                                 _Py_CALL_BIND_VIRTUAL_KWARGS;
+            if (!plan->is_sync_coro) {
+                bad_flags |= _Py_CALL_BIND_GENERATOR;
+            }
             if (bp == NULL || !(bp->flags & _Py_CALL_BIND_VALID) ||
-                (bp->flags & (_Py_CALL_BIND_VARARGS | _Py_CALL_BIND_NEW_KWARGS |
-                              _Py_CALL_BIND_VIRTUAL_KWARGS | _Py_CALL_BIND_GENERATOR)) != 0 ||
+                (bp->flags & bad_flags) != 0 ||
                 bp->filled > (uint8_t)argc) {
                 return 0;
             }
@@ -1060,7 +1068,8 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
             else if (bp->positional != bp->filled) {
                 return 0;
             }
-            if (call_handler == ROP_HANDLER_CallKw_Plan) {
+            if (call_handler == ROP_HANDLER_CallKw_Plan ||
+                call_handler == ROP_HANDLER_CallKw_Generator) {
                 if (bp->keywords == 0 || bp->keywords > _Py_CALL_BIND_KEYWORD_CAPACITY) {
                     return 0;
                 }
@@ -1213,6 +1222,83 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
     }
 }
 
+/* Recognize the non-escaping `await coro(...)` idiom in the caller IR:
+ *   call_w:   Call.{Generator,PlanGenerator,BoundGeneral,Generic,Kw.Plan} -> coro_slot
+ *   w1:       Awaitable.Await(send_rcv_slot, coro_slot [non-local])
+ *   w_const:  Const.Common[_T](send_rcv_slot + 2, CONSTANT_NONE)
+ *   w_send:   Send.{Gen,Generic}(completed_slot, send_rcv_slot [non-local]) -> done_w
+ */
+static int
+inl_match_sync_coro_await(const _PyCodeExec *caller_exec, uint32_t call_w,
+                          uint32_t call_wlen, uint32_t *out_send_w,
+                          uint32_t *out_done_w, uint16_t *out_completed_slot)
+{
+    if (caller_exec == NULL || caller_exec->code == NULL) {
+        return 0;
+    }
+    const _PyIRWord *words = caller_exec->words;
+    uint32_t nw = caller_exec->nwords;
+    int nfixed = _PyCode_IRFixed(caller_exec->code);
+    int nslots = _PyFrame_NumSlotsForCodeObject(caller_exec->code);
+    uint16_t coro_slot = (uint16_t)IR_A(words[call_w]);
+    if ((int)coro_slot < nfixed) {
+        return 0;
+    }
+
+    uint32_t w1 = call_w + call_wlen;
+    if (w1 >= nw) {
+        return 0;
+    }
+    _PyIRWord await_w = words[w1];
+    if (IR_HANDLER(await_w) != ROP_HANDLER_Awaitable_Await ||
+        _PyIR_WordLength(await_w) != 1 ||
+        (await_w & IR_F_LOCAL_B) != 0 ||
+        IR_B(await_w) != coro_slot) {
+        return 0;
+    }
+    uint16_t send_rcv_slot = (uint16_t)IR_A(await_w);
+    if ((int)send_rcv_slot < nfixed || (int)send_rcv_slot + 2 >= nslots) {
+        return 0;
+    }
+
+    uint32_t w_const = w1 + 1;
+    if (w_const >= nw) {
+        return 0;
+    }
+    _PyIRWord cw = words[w_const];
+    int ch = IR_HANDLER(cw);
+    uint32_t cidx = (uint32_t)IR_B(cw) | ((uint32_t)IR_C(cw) << 12);
+    if ((ch != ROP_HANDLER_Const_Common && ch != ROP_HANDLER_Const_Common_T) ||
+        _PyIR_WordLength(cw) != 1 ||
+        IR_A(cw) != (uint32_t)(send_rcv_slot + 2) ||
+        cidx != CONSTANT_NONE) {
+        return 0;
+    }
+
+    uint32_t w_send = w_const + 1;
+    if (w_send >= nw || w_send > 0xFFFFFu) {
+        return 0;
+    }
+    _PyIRWord sw = words[w_send];
+    int sh = IR_HANDLER(sw);
+    if ((sh != ROP_HANDLER_Send_Gen && sh != ROP_HANDLER_Send_Generic) ||
+        _PyIR_WordLength(sw) != 1 ||
+        (sw & IR_F_LOCAL_B) != 0 ||
+        IR_B(sw) != send_rcv_slot) {
+        return 0;
+    }
+    int32_t done_w = _PyIR_StaticTarget(words, w_send);
+    if (done_w <= (int32_t)w_send || (uint32_t)done_w >= nw ||
+        (uint32_t)done_w > 0xFFFFFu) {
+        return 0;
+    }
+
+    *out_send_w = w_send;
+    *out_done_w = (uint32_t)done_w;
+    *out_completed_slot = (uint16_t)IR_A(sw);
+    return 1;
+}
+
 /* Validate live callee function/code/exec and extract call binding shape. */
 static int
 extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
@@ -1275,10 +1361,13 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
     }
+    int is_coro = (code->co_flags & (CO_GENERATOR | CO_COROUTINE |
+                                     CO_ASYNC_GENERATOR)) == CO_COROUTINE;
     if (exec->nwords < 3 || exec->nwords > MJ_INLINE_MAX_WORDS ||
         code->co_nfreevars > MJ_INLINE_MAX_FREEVARS || code->co_ncellvars > 8 ||
-        (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
+        (code->co_flags & (CO_GENERATOR | CO_ASYNC_GENERATOR |
                            CO_VARARGS | CO_VARKEYWORDS)) != 0 ||
+        (is_coro && code->co_ncellvars != 0) ||
         _PyCode_IsObserved(code)) {
         return 0;
     }
@@ -1300,6 +1389,9 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     uint32_t call_wlen = (uint32_t)_PyIR_WordLength(head);
     int slot_opds = 0;
     if (inl_is_noncall_handler(call_handler)) {
+        if (is_coro) {
+            return 0;
+        }
         uint32_t expect_len = (call_handler == ROP_HANDLER_Binary_PyMethod) ? 2u : 1u;
         if (call_wlen != expect_len ||
             IR_HANDLER(exec->words[0]) != ROP_HANDLER_Start_Frame) {
@@ -1316,19 +1408,53 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
     }
-    int w1_h = IR_HANDLER(exec->words[1]);
+    uint32_t sync_send_w = 0, sync_done_w = 0;
+    uint16_t sync_completed_slot = 0;
     int start_w;
-    if (w1_h == ROP_HANDLER_Resume_Poll || w1_h == ROP_HANDLER_Resume_Warm) {
-        start_w = _PyIR_StaticTarget(exec->words, 0);
-        if (start_w < 2 || (uint32_t)start_w >= exec->nwords) {
+    if (is_coro) {
+        if (call_handler != ROP_HANDLER_Call_Generator &&
+            call_handler != ROP_HANDLER_Call_PlanGenerator &&
+            call_handler != ROP_HANDLER_Call_BoundGeneral &&
+            call_handler != ROP_HANDLER_Call_Generic &&
+            call_handler != ROP_HANDLER_CallKw_Plan &&
+            call_handler != ROP_HANDLER_CallKw_Generator) {
             return 0;
+        }
+        if (!inl_match_sync_coro_await(ancestors[depth], call_w, call_wlen,
+                                       &sync_send_w, &sync_done_w,
+                                       &sync_completed_slot)) {
+            return 0;
+        }
+        int ft = _PyCode_FirstTraceable(code);
+        if (ft < 1 || (uint32_t)ft >= exec->nwords) {
+            return 0;
+        }
+        int fth = IR_HANDLER(exec->words[ft]);
+        if (ft == 1 && (fth == ROP_HANDLER_Resume_Poll ||
+                        fth == ROP_HANDLER_Resume_Warm)) {
+            start_w = _PyIR_StaticTarget(exec->words, 0);
+            if (start_w < 2 || (uint32_t)start_w >= exec->nwords) {
+                return 0;
+            }
+        }
+        else {
+            start_w = ft;
         }
     }
     else {
-        /* Start.Frame only skips words[1] when words[1] is Resume.Poll/Warm.
-         * For callees with cellvars, words[1..] are CellMake.Wrap prologue
-         * words that must execute before the Resume word. */
-        start_w = 1;
+        int w1_h = IR_HANDLER(exec->words[1]);
+        if (w1_h == ROP_HANDLER_Resume_Poll || w1_h == ROP_HANDLER_Resume_Warm) {
+            start_w = _PyIR_StaticTarget(exec->words, 0);
+            if (start_w < 2 || (uint32_t)start_w >= exec->nwords) {
+                return 0;
+            }
+        }
+        else {
+            /* Start.Frame only skips words[1] when words[1] is Resume.Poll/Warm.
+             * For callees with cellvars, words[1..] are CellMake.Wrap prologue
+             * words that must execute before the Resume word. */
+            start_w = 1;
+        }
     }
 
     memset(plan, 0, sizeof(*plan));
@@ -1337,6 +1463,10 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     plan->func_version = fver;
     plan->type_version = type_ver;
     plan->fb_ptr = fb_ptr;
+    plan->is_sync_coro = (uint8_t)is_coro;
+    plan->sync_coro_send_w = sync_send_w;
+    plan->sync_coro_done_w = sync_done_w;
+    plan->sync_coro_completed_slot = sync_completed_slot;
     plan->argc = (uint8_t)argc;
     plan->kwonly_count = (uint8_t)kwonly;
     plan->total_params = (uint8_t)total_params;
@@ -1350,11 +1480,11 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     plan->max_depth_used = (uint8_t)(depth + 1);
     plan->commit_start_w = -1;
     plan->trailing_get_w = -1;
-    uint32_t next_cw = call_w + call_wlen;
+    uint32_t next_cw = is_coro ? sync_done_w : (call_w + call_wlen);
     if (ancestors[depth] != NULL && next_cw < ancestors[depth]->nwords) {
         _PyIRWord nw = caller_words[next_cw];
         int nh = IR_HANDLER(nw);
-        int dst_slot = (int)IR_A(head);
+        int dst_slot = is_coro ? (int)sync_completed_slot : (int)IR_A(head);
         if ((nh == ROP_HANDLER_Unpack_Tuple || nh == ROP_HANDLER_Unpack_List ||
              nh == ROP_HANDLER_Unpack_Generic ||
              nh == ROP_HANDLER_GetItem_TupleIndex ||
@@ -1364,11 +1494,18 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
             plan->caller_unpacks = 1;
         }
     }
-    if (code->co_ncellvars > 0) {
+    if (code->co_ncellvars > 0 || is_coro) {
         plan->use_owned = 1;
     }
-    return extract_call_binding(interp, live_func, code, head, slot_opds,
-                                call_handler, type_ver, ce, bp, depth, plan);
+    if (!extract_call_binding(interp, live_func, code, head, slot_opds,
+                              call_handler, type_ver, ce, bp, depth, plan)) {
+        return 0;
+    }
+    if (is_coro) {
+        plan->sync_coro_bind_kind = (uint8_t)plan->call_kind;
+        plan->call_kind = MJ_INL_SYNC_CORO;
+    }
+    return 1;
 }
 
 /* Scan a straight-line AttrWrite.Shape commit tail starting at cw (Mode 0). */
@@ -1470,7 +1607,7 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
      * (direct/mutual recursion): marking a recursive call mat_only turns
      * zero-handoff JIT-to-JIT calls into per-step frame materializations. */
     if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact ||
-        h == ROP_HANDLER_Call_Init) {
+        h == ROP_HANDLER_Call_Init || h == ROP_HANDLER_Call_Generator) {
         uint32_t cfb_idx = IR_D(exec->words[cw]);
         if (cfb_idx != IR_FB_SHARED) {
             const _PyFbHeader *cfh = _PyIR_FbEntry(exec->words, cfb_idx);
@@ -1536,7 +1673,11 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
                 plan->max_mat_slots = chain_slots;
             }
         }
-        uint32_t next_w = cw + len;
+        uint32_t next_w = nested.is_sync_coro ? nested.sync_coro_done_w : (cw + len);
+        plan->nested_next_w[cw] = (uint16_t)next_w;
+        plan->nested_dst_slot[cw] = nested.is_sync_coro
+            ? nested.sync_coro_completed_slot
+            : (uint16_t)IR_A(exec->words[cw]);
         if (next_w >= exec->nwords || !plan->is_head[next_w]) {
             return 0;
         }
@@ -1573,7 +1714,23 @@ inl_raw_is_return(int h)
     return h == ROP_HANDLER_Return_Empty ||
            h == ROP_HANDLER_Return_Ordinary ||
            h == ROP_HANDLER_Return_Observed ||
-           h == ROP_HANDLER_Return_External;
+           h == ROP_HANDLER_Return_External ||
+           h == ROP_HANDLER_Return_Generator ||
+           h == ROP_HANDLER_Return_GeneratorEmpty;
+}
+
+static inline int
+inl_is_coro_suspend_handler(int h)
+{
+    int fam = _PyIR_HandlerFamily[h];
+    return fam == ROP_FAMILY_Yield ||
+           fam == ROP_FAMILY_YieldFrom ||
+           fam == ROP_FAMILY_Send ||
+           fam == ROP_FAMILY_Awaitable ||
+           fam == ROP_FAMILY_AsyncIterNext ||
+           fam == ROP_FAMILY_AsyncIterOpen ||
+           fam == ROP_FAMILY_CleanupThrow ||
+           fam == ROP_FAMILY_EndAsyncFor;
 }
 
 /* Compute raw_live[cw] = 1 iff word cw can reach a normal Return or a loop
@@ -1652,7 +1809,7 @@ inl_prune_cold_error_words(MJInlinePlan *plan, const uint8_t *raw_live)
     while (qh < qt) {
         uint32_t cw = q[qh++];
         if (plan->mat_only[cw] ||
-            plan->eff_handler[cw] == ROP_HANDLER_Return_Empty) {
+            inl_is_return_handler(plan, (int)plan->eff_handler[cw])) {
             continue;
         }
         int h = (int)plan->eff_handler[cw];
@@ -1673,7 +1830,9 @@ inl_prune_cold_error_words(MJInlinePlan *plan, const uint8_t *raw_live)
                 q[qt++] = (uint32_t)tgt;
             }
         }
-        uint32_t next_w = cw + plan->wlen[cw];
+        uint32_t next_w = (plan->is_nested_call[cw] && plan->nested_next_w[cw] != 0)
+            ? (uint32_t)plan->nested_next_w[cw]
+            : (cw + plan->wlen[cw]);
         if (next_w < nw && !new_reach[next_w]) {
             new_reach[next_w] = 1;
             q[qt++] = next_w;
@@ -1862,7 +2021,7 @@ inl_compute_ro_params(MJInlinePlan *plan)
             h == ROP_HANDLER_Resume_Poll) {
             continue;
         }
-        if (h == ROP_HANDLER_Return_Empty) {
+        if (inl_is_return_handler(plan, h)) {
             if ((w0 & IR_F_LOCAL_A) == 0 && (int)IR_A(w0) < tp) {
                 written |= (1u << IR_A(w0));
             }
@@ -1871,6 +2030,9 @@ inl_compute_ro_params(MJInlinePlan *plan)
         if (plan->is_nested_call[cw]) {
             if ((int)IR_A(w0) < tp) {
                 written |= (1u << IR_A(w0));
+            }
+            if ((int)plan->nested_dst_slot[cw] < tp) {
+                written |= (1u << plan->nested_dst_slot[cw]);
             }
             if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
                 written |= (1u << IR_B(w0));
@@ -2124,6 +2286,9 @@ inl_allow_hot_mat_fastpath(const MJInlinePlan *plan)
     if (plan->call_kind == MJ_INL_PROPERTY && plan->hot_words <= 24u) {
         return 1;
     }
+    if (plan->is_sync_coro && plan->hot_words <= 48u) {
+        return 1;
+    }
     return 0;
 }
 
@@ -2202,7 +2367,7 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
             continue;
         }
         hot_w += plan->wlen[cw];
-        if (plan->eff_handler[cw] == ROP_HANDLER_Return_Empty) {
+        if (inl_is_return_handler(plan, (int)plan->eff_handler[cw])) {
             nret++;
         }
         else if (plan->eff_handler[cw] == ROP_HANDLER_Build_Tuple) {
@@ -2224,7 +2389,8 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
         ? 64u
         : (MJ_INLINE_MAX_HOT_WORDS +
            ((ret_tup && plan->caller_unpacks) ? MJ_INLINE_PEA_BONUS : 0));
-    if (nret == 0 || hot_w == 0 || hot_w > max_hot || non_err_w > max_hot) {
+    if (nret == 0 || hot_w == 0 || hot_w > max_hot ||
+        (!plan->is_sync_coro && non_err_w > max_hot)) {
         return 0;
     }
     if (plan->has_loop && !inl_validate_leaf_loop(plan, has_non_err_mat)) {
@@ -2297,6 +2463,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     memset(plan->mat_only, 0, exec->nwords);
     memset(plan->eff_handler, 0, exec->nwords * sizeof(uint16_t));
     memset(plan->is_nested_call, 0, exec->nwords);
+    memset(plan->nested_next_w, 0, exec->nwords * sizeof(uint16_t));
+    memset(plan->nested_dst_slot, 0, exec->nwords * sizeof(uint16_t));
     memset(plan->is_builtin_call, 0, exec->nwords);
     memset(plan->is_commit_tail, 0, exec->nwords);
     memset(plan->vslot_touched, 0, plan->nslots);
@@ -2336,9 +2504,13 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             plan->eff_handler[cw] = (uint16_t)h;
             continue;
         }
-        if (h == ROP_HANDLER_Return_Empty) {
+        if (inl_is_return_handler(plan, h)) {
             plan->eff_handler[cw] = (uint16_t)h;
             plan->nreturns++;
+            continue;
+        }
+        if (plan->is_sync_coro && inl_is_coro_suspend_handler(h)) {
+            if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
             continue;
         }
         if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
@@ -2389,6 +2561,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact ||
             h == ROP_HANDLER_Call_PyGeneral || h == ROP_HANDLER_CallKw_Plan ||
             h == ROP_HANDLER_Call_BoundGeneral || h == ROP_HANDLER_Call_Generic ||
+            h == ROP_HANDLER_Call_Generator || h == ROP_HANDLER_Call_PlanGenerator ||
+            h == ROP_HANDLER_CallKw_Generator ||
             h == ROP_HANDLER_GetAttr_Property || h == ROP_HANDLER_GetItem_Getitem ||
             h == ROP_HANDLER_Add_PyMethod || h == ROP_HANDLER_Binary_PyMethod ||
             (owned_mode && depth == 0 && h == ROP_HANDLER_Call_Init)) {
@@ -2649,7 +2823,9 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
     const _PyBindPlan *bp = NULL;
     uint32_t tv = 0;
     if (call_handler == ROP_HANDLER_Call_PyGeneral ||
-        call_handler == ROP_HANDLER_CallKw_Plan) {
+        call_handler == ROP_HANDLER_Call_PlanGenerator ||
+        call_handler == ROP_HANDLER_CallKw_Plan ||
+        call_handler == ROP_HANDLER_CallKw_Generator) {
         bp = &cfb->plan;
     }
     else if (call_handler == ROP_HANDLER_Call_Generic) {

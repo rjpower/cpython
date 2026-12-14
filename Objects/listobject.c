@@ -331,14 +331,10 @@ PyList_New(Py_ssize_t size)
     }
 #endif
 
-    PyListObject *op = _Py_FREELIST_POP_UNCOUNTED_GC(PyListObject, lists);
+    PyListObject *op = _Py_FREELIST_ALLOC_UNCOUNTED_GC(
+        PyListObject, lists, &PyList_Type, track);
     if (op == NULL) {
-        op = track
-            ? PyObject_GC_New(PyListObject, &PyList_Type)
-            : (PyListObject *)_PyObject_GC_NewUntracked(&PyList_Type);
-        if (op == NULL) {
-            return NULL;
-        }
+        return NULL;
     }
     if (size <= 0) {
         op->ob_item = NULL;
@@ -371,14 +367,10 @@ list_new_prealloc(Py_ssize_t size, bool track)
         return (PyObject *)list_new_embedded(0, false, track);
     }
 #endif
-    PyListObject *op = _Py_FREELIST_POP_UNCOUNTED_GC(PyListObject, lists);
+    PyListObject *op = _Py_FREELIST_ALLOC_UNCOUNTED_GC(
+        PyListObject, lists, &PyList_Type, track);
     if (op == NULL) {
-        op = track
-            ? PyObject_GC_New(PyListObject, &PyList_Type)
-            : (PyListObject *)_PyObject_GC_NewUntracked(&PyList_Type);
-        if (op == NULL) {
-            return NULL;
-        }
+        return NULL;
     }
     op->ob_item = PyMem_New(PyValue, size);
     if (op->ob_item == NULL) {
@@ -3737,16 +3729,10 @@ list_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
          * list_extend_from_values / list_extend_iter_lock_held can use
          * exact preallocation (ob_item == NULL), starting untracked under
          * _Py_NO_GC_HEAD and re-tracking only if a GC element is added. */
-        PyListObject *op = _Py_FREELIST_POP_UNCOUNTED_GC(PyListObject, lists);
+        PyListObject *op = _Py_FREELIST_ALLOC_UNCOUNTED_GC(
+            PyListObject, lists, &PyList_Type, false);
         if (op == NULL) {
-#ifdef _Py_NO_GC_HEAD
-            op = (PyListObject *)_PyObject_GC_NewUntracked(&PyList_Type);
-#else
-            op = PyObject_GC_New(PyListObject, &PyList_Type);
-#endif
-            if (op == NULL) {
-                return PyValue_NULL;
-            }
+            return PyValue_NULL;
         }
         op->ob_item = NULL;
         Py_SET_SIZE(op, 0);

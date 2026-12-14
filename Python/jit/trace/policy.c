@@ -19,6 +19,7 @@
 #include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
 #include "pycore_range.h"           // _PyRangeIterObject
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
+#include "pycore_typeobject.h"      // _PyType_LookupByVersion(), _PyType_IsNativeBufferStoreEligible()
 #include "pycore_value.h"           // PyValue_IsTaggedIndex(), PyValue_UntagIndex()
 
 #ifdef _PY_JIT_SUPPORTED
@@ -1068,6 +1069,52 @@ account_word_feedback(const _PyIRWord *words, _PyIRWord word,
     }
 }
 
+static int
+word_uses_mj_buffer_fastpath(const _PyIRWord *words, _PyIRWord word, int handler)
+{
+    if (handler != ROP_HANDLER_SetItem_Generic &&
+        handler != ROP_HANDLER_GetItem_Generic)
+    {
+        return 0;
+    }
+    uint32_t fb_idx = IR_D(word);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(words, fb_idx);
+    if (fh == NULL || fh->kind != FB_BINARY) {
+        return 0;
+    }
+    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+    if (fb->lhs_version == 0 || fb->rhs_version == 0) {
+        return 0;
+    }
+    PyTypeObject *ltp = _PyType_LookupByVersion(fb->lhs_version);
+    PyTypeObject *rtp = _PyType_LookupByVersion(fb->rhs_version);
+    if (ltp == NULL || ltp->tp_version_tag != fb->lhs_version ||
+        rtp == NULL || rtp->tp_version_tag != fb->rhs_version)
+    {
+        return 0;
+    }
+    if (rtp != &PyLong_Type && rtp != &PyTuple_Type) {
+        return 0;
+    }
+    if (handler == ROP_HANDLER_GetItem_Generic) {
+        if (ltp == &PyMemoryView_Type) {
+            return 1;
+        }
+        if (rtp != &PyLong_Type) {
+            return 0;
+        }
+        return ltp == &PyByteArray_Type || ltp == &PyBytes_Type ||
+               (ltp->tp_name != NULL &&
+                strcmp(ltp->tp_name, "array.array") == 0 &&
+                _PyType_IsNativeBufferStoreEligible(ltp));
+    }
+    return ltp == &PyByteArray_Type || ltp == &PyMemoryView_Type ||
+           _PyType_IsNativeBufferStoreEligible(ltp);
+}
+
 /* Principled pre-admission cost model over [header, loop_end) (default
  * heat-gated mode only):
  *  1. Mean loop trip count (total_backedges / completed entries) from
@@ -1124,7 +1171,8 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
             if (family == ROP_FAMILY_Yield ||
                 family == ROP_FAMILY_YieldFrom ||
                 family == ROP_FAMILY_Send ||
-                handler == ROP_HANDLER_ForIter_Gen)
+                handler == ROP_HANDLER_ForIter_Gen ||
+                word_uses_mj_buffer_fastpath(words, word, handler))
             {
                 entry->state = _PyTRACE_BLACKLISTED;
                 propagate_header_retirement(interp, entry, 1);

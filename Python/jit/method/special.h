@@ -201,6 +201,37 @@ be_test_bit_in_mask128(MJBlockEmit *be, _PyJitRef ch,
     return be_test_bit_in_mask(be, shift, mask);
 }
 
+static inline int
+be_guard_inline_i64(MJBlockEmit *be, _PyJitRef iv, int32_t fail_bid)
+{
+    _PyJitRef outside = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_IntOutsideInline, _PyJIT_REP_BOOL, iv);
+    return be_guard_cmp(be, _PyJIT_OP_arith_Eq, outside,
+                        _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0),
+                        fail_bid);
+}
+
+static inline int
+be_guard_box_inline_i64(MJBlockEmit *be, _PyJitRef iv, int32_t fail_bid,
+                        _PyJitRef *out_word)
+{
+    if (be_guard_inline_i64(be, iv, fail_bid) < 0) {
+        return -1;
+    }
+    *out_word = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, iv);
+    return 0;
+}
+
+static inline _PyJitRef
+be_sign_extend_u32_to_i64(MJBlockEmit *be, _PyJitRef u32)
+{
+    _PyJitRef sign_bit = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_I64, (int64_t)0x80000000LL);
+    _PyJitRef xored = be_arith_i64(be, _PyJIT_OP_arith_Xor, u32, sign_bit);
+    return be_arith_i64(be, _PyJIT_OP_arith_Sub, xored, sign_bit);
+}
+
 /* ---- Dict Probe-0 shared descriptor ------------------------------------ */
 
 typedef enum {
@@ -272,12 +303,25 @@ extern int _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w,
                                                 int is_add, int32_t entry_bid,
                                                 uint8_t force_cold,
                                                 int32_t due_bid);
+extern PyValue _PyRop_BufferSet1D(PyValueBorrow self, PyValue *args,
+                                  Py_ssize_t nargs, PyObject *kwnames);
+extern PyValue _PyRop_BufferSet2D(PyValueBorrow self, PyValue *args,
+                                  Py_ssize_t nargs, PyObject *kwnames);
+extern PyValue _PyRop_BufferGet1D(PyValueBorrow self, PyValue *args,
+                                  Py_ssize_t nargs, PyObject *kwnames);
+#ifndef Py_GIL_DISABLED
+extern PyValue _PyRop_BufferLeaseAcquire2D(PyValueBorrow self, PyValue *args,
+                                           Py_ssize_t nargs, PyObject *kwnames);
+extern PyValue _PyRop_BufferLeaseRelease(PyValueBorrow self, PyValue *args,
+                                         Py_ssize_t nargs, PyObject *kwnames);
+#endif
 extern int _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
                                                     uint16_t *next_slot,
                                                     MJBlockEmit *be,
                                                     uint16_t call_op,
                                                     const _PyJitRef *args,
                                                     int nargs, int ncases,
+                                                    const _PyFbHeader *fh,
                                                     const int32_t *succ,
                                                     const int16_t *pslot);
 
@@ -317,7 +361,8 @@ typedef struct {
     int tp_reload_kind;       /* 0 = AsObject(slot)->ob_type, 1 = AsObject(slot), 2 = tpl PTR */
     int64_t slot_guard_off;   /* If > 0: guard *(tp + slot_guard_off) == slot_guard_fn */
     uintptr_t slot_guard_fn;  /* Expected tp_value.{getattro,setattro} pointer */
-    int32_t non_generic_bid;  /* Miss target for slot_guard_off check */
+    int use_generic_getattro_flag; /* If 1: guard (tp->_tp_attr_flags & _Py_TPATTR_GENERIC_GETATTRO) != 0 */
+    int32_t non_generic_bid;  /* Miss target for slot_guard_off / generic_getattro check */
     int32_t fallback_bid;     /* Miss target for L1 lookup / version==0 / l1==NULL */
     int want_meta;            /* Populate out->meta_slot with u8 set->meta[w] */
     int want_val;             /* Populate out->val_slot with WORD set->value_bits[w] */
@@ -372,10 +417,15 @@ extern int _PyMethodSpecial_EmitGetattrL1HitBlocks(const MJInlineSite *site,
                                                    uint16_t *next_slot,
                                                    const MJL1ProbeResult *probe,
                                                    int obj_slot,
+                                                   PyObject *name,
                                                    int32_t ok_bid,
                                                    int16_t ok_pslot,
                                                    int32_t absent_bid,
                                                    int32_t fallback_bid);
+extern int _PyMethodSpecial_EmitPointerObjToOwnedValue(
+    MJMethod *m, uint32_t py_word, MJFramePhase phase,
+    uint16_t *next_slot, MJBlockEmit *be, _PyJitRef ptr,
+    int32_t ok_bid, int16_t ok_pslot);
 extern int _PyMethodSpecial_TryInlineGetattrL1(const MJInlineSite *site,
                                                uint16_t *next_slot,
                                                MJBlockEmit *be,

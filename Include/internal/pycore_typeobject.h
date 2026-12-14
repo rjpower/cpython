@@ -45,6 +45,7 @@ _PyType_IteratesByIndex(PyTypeObject *type)
 #define _Py_TYPE_VERSION_BYTES 10
 #define _Py_TYPE_VERSION_COMPLEX 11
 #define _Py_TYPE_VERSION_FROZENDICT 12
+#define _Py_TYPE_VERSION_MEMORYVIEW 13
 
 #define _Py_TYPE_VERSION_NEXT 16
 
@@ -273,6 +274,7 @@ _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **re
 #define _Py_TPATTR_PROP_BLOOM          (1u << 2)
 #define _Py_TPATTR_OBJECT_CLASS        (1u << 3)
 #define _Py_TPATTR_PLAIN_INSTANCECHECK (1u << 4)
+#define _Py_TPATTR_GENERIC_GETATTRO    (1u << 5)
 
 /* CHA slot-shadow tracking flags in PyTypeObject._tp_slot_flags.
  * _Py_TPSLOT_HAS_MEMBERS:
@@ -291,6 +293,7 @@ _PyType_GetBaseByToken_Borrow(PyTypeObject *type, void *token, PyTypeObject **re
 
 extern int _PyType_MarkBaseSlotGuarded(PyTypeObject *base_tp,
                                        unsigned int expected_ver);
+extern int _PyType_IsNativeBufferStoreEligible(PyTypeObject *tp);
 
 static inline uint32_t
 _PyType_PropBloomBit(Py_hash_t hash)

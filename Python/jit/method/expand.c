@@ -4720,7 +4720,9 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
     }
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
-            m->winfo[w].ebb_head != w) {
+            m->winfo[w].ebb_head != w ||
+            m->winfo[w].buf_set2d_consumed ||
+            m->winfo[w].buf_in_lease_win) {
             continue;
         }
         uint16_t h = m->winfo[w].handler;
@@ -4741,6 +4743,14 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             else {
                 rc = _PyMethodJit_ExpandSpecial(m, w, special);
             }
+        }
+#ifndef Py_GIL_DISABLED
+        else if (!is_baseline && m->winfo[w].buf_lease_end_w != UINT32_MAX) {
+            rc = _PyMethodSpecial_ExpandBufferLeaseWindow(m, w);
+        }
+#endif
+        else if (!is_baseline && m->winfo[w].buf_set2d_w != UINT32_MAX) {
+            rc = _PyMethodSpecial_ExpandFusedBufferSet2D(m, w);
         }
         else if (h == ROP_HANDLER_ForIter_Generic) {
             int32_t entry_bid = m->winfo[w].entry_block;

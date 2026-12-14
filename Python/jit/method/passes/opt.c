@@ -2007,11 +2007,14 @@ mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
     }
     if (ins->op == _PyJIT_OP_val_FromObject && ins->nargs == 1) {
         _PyJitRef p = _PyJitIR_Operands(ir, ins)[0];
-        st->rf[k] |= _PyTrace_Facts[_PyTRACE_FACT_OBJECT].implies;
         if (p < k && st->rtp[p] != NULL) {
-            st->rtp[k] = st->rtp[p];
-            const void *ign = NULL;
-            st->rf[k] |= mj_dom_fact_implies(_PyTRACE_FACT_EXACT, st->rtp[p], &ign);
+            const PyTypeObject *ptp = (const PyTypeObject *)st->rtp[p];
+            if (ptp != &PyLong_Type && ptp != &PyFloat_Type) {
+                st->rf[k] |= _PyTrace_Facts[_PyTRACE_FACT_OBJECT].implies;
+                st->rtp[k] = st->rtp[p];
+                const void *ign = NULL;
+                st->rf[k] |= mj_dom_fact_implies(_PyTRACE_FACT_EXACT, st->rtp[p], &ign);
+            }
         }
         return;
     }

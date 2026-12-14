@@ -1925,6 +1925,132 @@ class TestMethodJitRegallocV2(unittest.TestCase):
         shadowed[3].fn = 4242
         self.assertEqual(get_fn(shadowed[3]), 4242)
 
+    def test_getattr_hook_generic_fastpath(self):
+        """__getattr__-hooked heap types with default object.__getattribute__
+        specialize inline for present attributes (both inline-values and
+        materialized managed-dict instances like BaseModel) while preserving
+        __getattr__ fallback on missing attributes and dynamic __getattribute__
+        overrides."""
+        class HookedBase:
+            def __getattr__(self, name):
+                if name == "fallback_val":
+                    return 999
+                raise AttributeError(name)
+
+        class HookedMaterialized(HookedBase):
+            def __init__(self, x, y):
+                # Materialize __dict__ directly (leaving inline values invalid)
+                object.__setattr__(self, "__dict__", {"x": x, "y": y})
+
+        # 1. Monomorphic materialized __dict__ + __getattr__ hook
+        hm = HookedMaterialized(42, 3.5)
+
+        def read_mono(o):
+            return o.x
+
+        def read_missing(o):
+            return o.fallback_val
+
+        for _ in range(400):
+            self.assertEqual(read_mono(hm), 42)
+            self.assertEqual(read_missing(hm), 999)
+
+        hm.x = 123
+        self.assertEqual(read_mono(hm), 123)
+        del hm.x
+        with self.assertRaises(AttributeError):
+            read_mono(hm)
+        hm.x = 77
+        self.assertEqual(read_mono(hm), 77)
+
+        # 2. Polymorphic and megamorphic __getattr__-hooked subclasses
+        subs = [type(f"HookSub{i}", (HookedMaterialized,), {}) for i in range(6)]
+        objs = [cls(i * 10, float(i)) for i, cls in enumerate(subs)]
+
+        def read_mega(o):
+            return o.x
+
+        for _ in range(300):
+            for i, o in enumerate(objs):
+                self.assertEqual(read_mega(o), i * 10)
+
+        # Missing attribute on one subclass must invoke __getattr__
+        del objs[2].x
+        subs[2].__getattr__ = lambda self, name: f"hook:{name}"
+        self.assertEqual(read_mega(objs[2]), "hook:x")
+        self.assertEqual(read_mega(objs[3]), 30)
+
+        # Dynamically installing __getattribute__ must invalidate _Py_TPATTR_GENERIC_GETATTRO
+        subs[4].__getattribute__ = lambda self, name: "intercepted"
+        self.assertEqual(read_mega(objs[4]), "intercepted")
+        del subs[4].__getattribute__
+        self.assertEqual(read_mega(objs[4]), 40)
+
+    def test_c_extension_member_descriptors(self):
+        """C-extension PyMemberDef scalar and pointer-object descriptors
+        (Py_T_DOUBLE, Py_T_PYSSIZET, Py_T_INT, Py_T_BOOL, _Py_T_OBJECT,
+        Py_T_OBJECT_EX) lower inline with exact boxing/NaN/big-int/NULL semantics."""
+        import math
+
+        # complex.real / complex.imag (Py_T_DOUBLE)
+        def read_real(z):
+            return z.real
+
+        def read_imag(z):
+            return z.imag
+
+        zs = [complex(i * 0.5, -i * 0.25) for i in range(4)]
+        for _ in range(300):
+            for i, z in enumerate(zs):
+                self.assertEqual(read_real(z), i * 0.5)
+                self.assertEqual(read_imag(z), -i * 0.25)
+        nan_z = complex(float("nan"), float("inf"))
+        self.assertTrue(math.isnan(read_real(nan_z)))
+        self.assertTrue(math.isinf(read_imag(nan_z)))
+
+        # slice.start / stop / step (Py_T_OBJECT_EX / _Py_T_OBJECT)
+        def read_start(obj):
+            return obj.start
+
+        s_int = slice(7, 20, 2)
+        s_big = slice(1 << 80, 20, 1)
+        s_flt = slice(1.5, 2.5, 0.5)
+        s_nan = slice(float("nan"), 1, 1)
+        s_str = slice("abc", None, None)
+        s_none = slice(None, 5, 1)
+
+        for _ in range(300):
+            self.assertEqual(read_start(s_int), 7)
+        self.assertEqual(read_start(s_big), 1 << 80)
+        self.assertEqual(read_start(s_flt), 1.5)
+        self.assertTrue(math.isnan(read_start(s_nan)))
+        self.assertEqual(read_start(s_str), "abc")
+        self.assertIsNone(read_start(s_none))
+
+        # Polymorphic C-extension + Python object mix on `.start` (slice + range + custom)
+        class CustomStart:
+            def __init__(self, start):
+                self.start = start
+
+        mixed = [slice(11, 20, 1), range(22, 30, 1), CustomStart(33)]
+
+        def read_poly_start(o):
+            return o.start
+
+        for _ in range(300):
+            self.assertEqual(read_poly_start(mixed[0]), 11)
+            self.assertEqual(read_poly_start(mixed[1]), 22)
+            self.assertEqual(read_poly_start(mixed[2]), 33)
+
+        # Py_T_PYSSIZET / Py_T_BOOL / Py_T_INT on builtin C objects (e.g. BaseException / memoryview / type)
+        def read_basicsize(t):
+            return t.__basicsize__
+
+        types_list = [int, float, str, list, dict, tuple]
+        for _ in range(300):
+            for t in types_list:
+                self.assertGreater(read_basicsize(t), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4092,6 +4092,7 @@ PyTypeObject PyMemoryView_Type = {
     0,                                        /* tp_init */
     0,                                        /* tp_alloc */
     memoryview,                               /* tp_new */
+    .tp_version_tag = _Py_TYPE_VERSION_MEMORYVIEW,
     .tp_value = {
         .subscript = _Py_VALUE_SLOT_INIT(subscript, memory_subscript_value),
         .ass_subscript = _Py_VALUE_SLOT_INIT(ass_subscript,

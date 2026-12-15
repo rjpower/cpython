@@ -585,7 +585,11 @@ extern int _PyMethodSpecial_CanInlineBuiltinWord(const MJMethod *m,
                                                  const _PyCodeExec *exec,
                                                  uint32_t w, int handler);
 extern int _PyMethodSpecial_ExpandFusedBufferSet2D(MJMethod *m, uint32_t build_w);
+extern int _PyMethodSpecial_ExpandUnaryNegFast(MJMethod *m, uint32_t w,
+                                               int32_t entry_bid,
+                                               MJBlockEmit *ebb_be);
 #ifndef Py_GIL_DISABLED
+extern int _PyMethodSpecial_ExpandFusedBufferGet2D(MJMethod *m, uint32_t build_w);
 extern int _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w);
 #endif
 

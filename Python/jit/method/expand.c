@@ -4054,6 +4054,19 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         }
         entry_bid = ebb_be->bid;
     }
+    if (handler == ROP_HANDLER_Unary_Generic &&
+        IR_C(m->words[w]) == ROP_UNARYOP_NEGATIVE &&
+        !force_cold && m->tier != MJ_TIER_BASELINE &&
+        raw_miss_bid < 0 && next_override_bid < 0 &&
+        ebb_next_w == UINT32_MAX) {
+        if (_PyMethodSpecial_ExpandUnaryNegFast(m, w, entry_bid, ebb_be) < 0) {
+            return -1;
+        }
+        if (out_ebb_continued != NULL) {
+            *out_ebb_continued = 0;
+        }
+        return 0;
+    }
     WordCtx wc;
     wc.m = m;
     wc.w = w;
@@ -5380,6 +5393,11 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
         else if (!is_baseline && m->winfo[w].buf_set2d_w != UINT32_MAX) {
             rc = _PyMethodSpecial_ExpandFusedBufferSet2D(m, w);
         }
+#ifndef Py_GIL_DISABLED
+        else if (!is_baseline && m->winfo[w].buf_get2d_w != UINT32_MAX) {
+            rc = _PyMethodSpecial_ExpandFusedBufferGet2D(m, w);
+        }
+#endif
         else if (h == ROP_HANDLER_ForIter_Generic) {
             int32_t entry_bid = m->winfo[w].entry_block;
             if (w == t1_entry_word) {

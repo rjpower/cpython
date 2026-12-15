@@ -275,6 +275,13 @@ extern int _PyJitIntrinsic_EmitBufferScalarGet(
     int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid,
     _PyJitRef *out_res);
 
+/* Same as _PyJitIntrinsic_EmitBufferScalarGet for 2D memoryview when the two
+ * index operands (pre_k0, pre_k1) are already available without a 2-tuple. */
+extern int _PyJitIntrinsic_EmitBufferScalarGet2D(
+    const _PyJitEmitSink *s, int scalar_fmt,
+    _PyJitRef obj_val, _PyJitRef pre_k0, _PyJitRef pre_k1,
+    int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid);
+
 /* Shared native buffer scalar Set (bytearray, memoryview 1D/2D).
  * When buf_kind == _PyJIT_BUF_KIND_MEMVIEW_2D and pre_k0 != _PyJIT_NO_REF,
  * uses (pre_k0, pre_k1) directly instead of unpacking a 2-tuple key_val. */

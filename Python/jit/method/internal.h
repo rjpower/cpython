@@ -342,6 +342,7 @@ typedef struct {
     uint32_t tuple2_ret_w;        // paired Return.Empty word for Build.Tuple(2), else UINT32_MAX
     uint32_t tuple2_call_ret_w;   // paired Return.Empty word for Call.Exact/BoundExact, else UINT32_MAX
     uint32_t buf_set2d_w;         // paired SetItem.Generic word for fused Build.Tuple(2)+SetItem, else UINT32_MAX
+    uint32_t buf_get2d_w;         // paired GetItem.Generic word for fused Build.Tuple(2)+GetItem, else UINT32_MAX
     uint32_t buf_lease_end_w;     // last SetItem.Generic word in a pure 2D buffer lease window, else UINT32_MAX
     uint8_t is_tuple2_const_ret;  // 1 if Return.Empty returns a constant exact 2-tuple
     uint8_t is_tuple2_unpack_ret; // 1 if Return.Empty needs dynamic 2-tuple unpack on fast_mode==2
@@ -413,6 +414,10 @@ struct MJMethod {
 
     /* Demand-driven saved type_epoch tpl_slot + 1 (0 = unused) */
     uint16_t epoch_tpl_slot_plus1;
+    /* Compile-time 2D memoryview scalar-format & contiguous-inner-stride hints
+     * sampled from evaluating->slots[0..63] (always runtime-guarded). */
+    uint8_t mv2d_fmt_hint[64];
+    uint8_t mv2d_contig_hint[64];
 
     uint32_t pea_tuples_sunk;
 
@@ -538,10 +543,11 @@ _PyMethodJit_WordNeedsExternalEntry(const MJMethod *m, uint32_t w,
     int fam = _PyIR_HandlerFamily[h];
     int needs = (fam == IR_FAMILY_Resume) || *prev_resumes_next;
     *prev_resumes_next =
-        !wi->lowered ||
-        ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0) ||
-        fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
-        fam == IR_FAMILY_Send;
+        !wi->buf_set2d_consumed &&
+        (!wi->lowered ||
+         ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0) ||
+         fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
+         fam == IR_FAMILY_Send);
     return needs;
 }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
@@ -675,6 +681,11 @@ extern int32_t _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
                                                  uint32_t ret_w,
                                                  MJTuple2RetMode mode,
                                                  int16_t s0, int16_t s1);
+extern int _PyMethodSpecial_EmitAllocSlotsInit(
+    MJMethod *m, uint32_t py_word, MJBlockEmit *be,
+    PyTypeObject *tp, _PyJitRef cls_ptr, uint32_t alloc_word,
+    int publish_ip_on_slow, int16_t cls_slot, int16_t self_slot,
+    int32_t post_alloc_bid, int32_t err_bid);
 
 /* Small-callee inliner (method_inline_{plan,vframe,call}.c) */
 extern int _PyMethodInline_IsCandidateHandler(uint16_t handler);

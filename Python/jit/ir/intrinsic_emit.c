@@ -2601,10 +2601,11 @@ _pyjit_sink_guard_mv_fmt(const _PyJitEmitSink *s,
         fallback_bid);
 }
 
-int
-_PyJitIntrinsic_EmitBufferScalarGet(
+static int
+emit_buffer_scalar_get_impl(
     const _PyJitEmitSink *s, int buf_kind, int scalar_fmt,
     _PyJitRef obj_val, _PyJitRef key_val,
+    _PyJitRef pre_k0, _PyJitRef pre_k1,
     int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid,
     _PyJitRef *out_res)
 {
@@ -2660,7 +2661,7 @@ _PyJitIntrinsic_EmitBufferScalarGet(
     int is_2d = (buf_kind == _PyJIT_BUF_KIND_MEMVIEW_2D);
     _PyJitRef fmt_ch = _PyJIT_NO_REF, itemsize = _PyJIT_NO_REF, addr = _PyJIT_NO_REF;
     if (_pyjit_sink_emit_mv_probe_addr(s, obj_val, key_val, is_2d, 0,
-                                       _PyJIT_NO_REF, _PyJIT_NO_REF,
+                                       pre_k0, pre_k1,
                                        fallback_bid, &fmt_ch, &itemsize,
                                        &addr) < 0) {
         return -1;
@@ -2690,6 +2691,29 @@ _PyJitIntrinsic_EmitBufferScalarGet(
         *out_res = res;
     }
     return 0;
+}
+
+int
+_PyJitIntrinsic_EmitBufferScalarGet(
+    const _PyJitEmitSink *s, int buf_kind, int scalar_fmt,
+    _PyJitRef obj_val, _PyJitRef key_val,
+    int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid,
+    _PyJitRef *out_res)
+{
+    return emit_buffer_scalar_get_impl(
+        s, buf_kind, scalar_fmt, obj_val, key_val,
+        _PyJIT_NO_REF, _PyJIT_NO_REF, ok_bid, ok_pslot, fallback_bid, out_res);
+}
+
+int
+_PyJitIntrinsic_EmitBufferScalarGet2D(
+    const _PyJitEmitSink *s, int scalar_fmt,
+    _PyJitRef obj_val, _PyJitRef pre_k0, _PyJitRef pre_k1,
+    int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid)
+{
+    return emit_buffer_scalar_get_impl(
+        s, _PyJIT_BUF_KIND_MEMVIEW_2D, scalar_fmt, obj_val, _PyJIT_NO_REF,
+        pre_k0, pre_k1, ok_bid, ok_pslot, fallback_bid, NULL);
 }
 
 int

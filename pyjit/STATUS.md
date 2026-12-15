@@ -8,8 +8,8 @@ under [results/](results/) (e.g., [results/iter13_16app_eval/README.md](results/
 
 | Field | Value |
 | --- | --- |
-| **Commit** | `a85b22d6c6b` |
-| **Local tag** | `pyjit-golden-20261214-iter22` |
+| **Commit** | `11a15909ba2` |
+| **Local tag** | `pyjit-golden-20261214-iter23` |
 | **Branches** | `pyjit/tj95`, local `pyjit/golden` (local-only tagging policy; no `git push`) |
 | **Supported profile** | Linux x86-64, GIL enabled (`Py_GIL_DISABLED` and 32-bit unsupported) |
 
@@ -23,29 +23,29 @@ the 16-app suite).
 
 | Build / Baseline | ALL 16 | Core 8 | Other 8 | Beats Baseline |
 | --- | ---: | ---: | ---: | ---: |
-| **Clang 21 Full-LTO + PGO + BOLT** vs **`main-bolt`** (identical CPy 3.16 BOLT+tail-call, all 16) | **`0.7491×`** (`1.33×` faster) | **`0.7114×`** (`1.41×`) | **`0.7888×`** (`1.27×`) | **13 / 16** |
-| **Clang 21 Full-LTO + PGO + BOLT** vs `baseline-default` (14 comparable) | **`0.5244×`** (`1.91×` faster) | **`0.4814×`** (`2.08×`, sub-`0.50×`) | **`0.5713×`** (`1.75×`) | **14 / 14** |
-| **GCC 15.2 `-O3`** vs `baseline-default` (14 comparable) | **`0.6296×`** (`1.59×` faster, record) | **`0.5842×`** (`1.71×`, record) | **`0.6785×`** (`1.47×`) | **14 / 14** |
+| **Clang 21 Full-LTO + PGO + BOLT** vs **`main-bolt`** (identical CPy 3.16 BOLT+tail-call, all 16) | **`0.7466×`** (`1.34×` faster) | **`0.7071×`** (`1.41×`, record) | **`0.7883×`** (`1.27×`) | **13 / 16** |
+| **Clang 21 Full-LTO + PGO + BOLT** vs `baseline-default` (14 comparable) | **`0.5201×`** (`1.92×` faster, record) | **`0.4730×`** (`2.11×`, record) | **`0.5719×`** (`1.75×`) | **14 / 14** |
+| **GCC 15.2 `-O3`** vs `baseline-default` (14 comparable) | **`0.6307×`** (`1.59×` faster) | **`0.5818×`** (`1.72×`, record) | **`0.6837×`** (`1.46×`) | **14 / 14** |
 
 Representative Clang 21 Full-LTO+PGO+BOLT per-app ratios (`TRACE=on` vs `main-bolt` / `baseline-default`):
 
 | App | vs `main-bolt` (Speedup) | vs `baseline-default` (Speedup) |
 | --- | ---: | ---: |
 | `tomli_loads` | `0.477×` (`2.10×`) | `0.331×` (`3.02×`) |
-| `mako` | `0.501×` (`2.00×`) | `0.383×` (`2.61×`) |
-| `hexiom` | `0.594×` (`1.68×`) | `0.460×` (`2.17×`) |
-| `pyflate` | `0.599×` (`1.67×`) | `0.518×` (`1.93×`) |
-| `pprint_pformat` | `0.626×` (`1.60×`) | `0.395×` (`2.53×`) |
-| `html5lib` | `0.647×` (`1.55×`) | `0.483×` (`2.07×`) |
-| `dulwich_log` | `0.810×` (`1.23×`) | `0.621×` (`1.61×`) |
-| `docutils` | `0.872×` (`1.15×`) | `0.653×` (`1.53×`) |
+| `mako` | `0.508×` (`1.97×`) | `0.388×` (`2.58×`) |
+| `hexiom` | `0.543×` (`1.84×`) | `0.420×` (`2.38×`) |
+| `pyflate` | `0.583×` (`1.72×`) | `0.504×` (`1.98×`) |
+| `pprint_pformat` | `0.633×` (`1.58×`) | `0.399×` (`2.51×`) |
+| `html5lib` | `0.633×` (`1.58×`) | `0.473×` (`2.11×`) |
+| `dulwich_log` | `0.814×` (`1.23×`) | `0.624×` (`1.60×`) |
+| `docutils` | `0.895×` (`1.12×`) | `0.671×` (`1.49×`) |
 
 ### Real-World Containerized Ecosystem Suite (8 Fair ~2–3s Apps vs CPython 3.15.1)
 
 Compared on quiet CPU 15 (2 interleaved repeats × `warmup=2, iters=3`, 8/8 SHA-256 byte-identical, pure-C OpenBLAS/SQLite/`libxml2`/PyArrow parity within 1.6%, single-threaded) against **official Upstream CPython 3.15.1** (`Clang 23.1.3 + tail-call + Full-LTO + PGO + BOLT + mimalloc`). See [ports/benchmarks/README.md](ports/benchmarks/README.md).
 
-- **8-App Geomean**: **`1.139×` (`1.14×` faster, `TRACE=on`) / `1.146×` (`1.15×`, `TRACE=off`) — 8 / 8 beat CPython 3.15.1** (`api_json_validation` **`1.29×–1.32×`**, `graph_config_policy` **`1.23×–1.24×`**, `template_doc_render` **`1.14×`** [with `jinja2` **`1.53×`**!], `orm_sqlite_analytics` **`1.13×`**, `etl_parquet_pipeline` **`1.12×`**, `nlp_text_protobuf` **`1.10×`**, `async_greenlet_broker` **`1.10×–1.14×`** [with `asyncio` **`1.34×`**!], `ml_tabular_workflow` **`1.01×–1.02×`**).
-- **10 Pure-Python Stages Geomean**: **`1.26×` faster** (up to **`1.76×`** on `api_json_validation.python_business_rules`, **`1.74×`** on `ml_tabular_workflow.python_eval_calibration`, **`1.53×`** on `jinja2_template_render`, **`1.36×`** on `python_networkx_dag_analysis`, **`1.34×`** on `python_asyncio_msgpack_broker`).
+- **8-App Geomean**: **`1.155×` (`1.16×` faster, `TRACE=on`) / `1.149×` (`1.15×`, `TRACE=off`) — 8 / 8 beat CPython 3.15.1** (`api_json_validation` **`1.31×`**, `async_greenlet_broker` **`1.18×`** [with `asyncio` **`1.34×`** & `greenlet` **`1.05×`**!], `graph_config_policy` **`1.17×`**, `orm_sqlite_analytics` **`1.15×`**, `template_doc_render` **`1.12×–1.13×`** [with `jinja2` **`1.52×–1.55×`**!], `nlp_text_protobuf` **`1.12×`**, `etl_parquet_pipeline` **`1.11×`**, `ml_tabular_workflow` **`1.10×`** [with `feature_engineering` **`1.52×`**!]).
+- **10 `python_*` Pure-Python Stages Geomean**: **`1.32×` faster** (**`1.34×`** across all 11 pure-Python stages incl. `jinja2`; up to **`1.86×`** on `ml_tabular_workflow.python_eval_calibration`, **`1.75×`** on `api_json_validation.python_business_rules`, **`1.52×`** on `ml_tabular_workflow.python_feature_engineering` and `jinja2_template_render`, **`1.34×`** on `python_asyncio_msgpack_broker`, **`1.24×`** on `python_networkx_dag_analysis`).
 
 ### Real-World Workload: Zephyr Shuffle (`ports-zephyr-pgo-venv` vs CPython 3.12)
 
@@ -59,10 +59,10 @@ Compared on quiet CPU 15 (2 interleaved repeats × `warmup=2, iters=3`, 8/8 SHA-
 
 | Gate | Status |
 | --- | --- |
-| **`PYTHONMALLOC=debug` test suites (`tj95-assert`)** | **84 / 84 suites PASS** (6,669 tests, 0 failures) |
-| **`PYTHON_JIT=always` THP safety suites** | **2 / 2 suites PASS** (164 tests, 0 failures) |
+| **`PYTHONMALLOC=debug` test suites (`tj95-assert`)** | **231 / 231 runnable suites PASS** (17,900+ tests, 0 failures; 2 Windows-only skipped) |
+| **`PYTHON_JIT=always` stress & THP safety suites** | **6 / 6 suites PASS** (221 tests, 0 failures) |
 | **4-config stdlib sweep (`assert`, `release`, `clang`, `bolt`)** | **117 / 117 stdlib modules PASS** across all 4 configs |
-| **Static lint (`pyjit/tools/lint_static.py --strict`)** | **27 / 27 rules = 0 findings** (`<4s`) |
+| **Static lint (`pyjit/tools/lint_static.py --strict`)** | **30 / 30 rules = 0 findings** (`<4s`) |
 | **Header dependency check (`Tools/build/check_header_deps.py`)** | **Exit 0** (0 missing Makefile header prerequisites) |
 | **Ports ELF `-O0` audit (`pyjit/ports/build_ports.py --list-o0`)** | **0 `-O0` wheels** across all 89 verified wheels |
 

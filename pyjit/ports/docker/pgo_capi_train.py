@@ -555,6 +555,92 @@ def train_stdlib_parsers() -> int:
     return acc
 
 
+def train_iter23_hotpaths() -> int:
+    """Train Iter 22/23 hot paths so BOLT keeps them in hot .text (not .cold.0):
+    - str-subclass ASCII ''.join (markupsafe.Markup -> unicode_join_values_ascii_fast)
+    - namedtuple subclass alloc/dealloc (urllib.parse.SplitResult -> subtype_dealloc)
+    - zero-alloc ForIter.Dict / DictItems / DictValues / Set / FrozenSet
+    - sync-completing async def + asyncio.Queue (MJ_INL_SYNC_CORO + 2-bucket generators)
+    - 0/1-arg METH_VARARGS calls (call.CVarargs0 / call.CVarargs1)
+    """
+    acc = 0
+
+    # 1. str-subclass ASCII ''.join (matches markupsafe.Markup in Jinja2)
+    class MarkupStr(str):
+        __slots__ = ()
+
+    pieces = [
+        MarkupStr(f"<div class='row-{i & 15}'>item-{i}</div>") if (i & 1) else f"<span>{i}</span>"
+        for i in range(64)
+    ]
+    for _ in range(3000):
+        joined = "".join(pieces)
+        acc += len(joined)
+
+    # 2. namedtuple subclass alloc/teardown (matches urllib.parse.SplitResult in ETL)
+    SplitRec = collections.namedtuple("SplitRec", "scheme netloc path query fragment")
+
+    class SplitRecSub(SplitRec):
+        __slots__ = ()
+
+    for i in range(40_000):
+        r = SplitRecSub("https", f"h{i & 31}.example.com", "/api/v1/items", "q=1", "")
+        acc += len(r.netloc) + len(r.path)
+
+    # 3. Zero-alloc ForIter.Dict / DictItems / DictValues / Set / FrozenSet
+    d_str = {f"node_{i}": i * 3 + 1 for i in range(64)}
+    d_int = {i: i * 5 + 2 for i in range(64)}
+    s_str = {f"edge_{i}" for i in range(64)}
+    fs_str = frozenset(s_str)
+    for _ in range(2500):
+        for k in d_str:
+            acc += len(k)
+        for k, v in d_str.items():
+            acc += v
+        for v in d_int.values():
+            acc += v
+        for x in s_str:
+            acc += len(x)
+        for x in fs_str:
+            acc += len(x)
+
+    # 4. Sync-completing async def + asyncio.Queue (MJ_INL_SYNC_CORO)
+    async def fast_add(a: int, b: int) -> int:
+        return (a * 3 + b) & 0xFFFF
+
+    async def fast_outer(n: int) -> int:
+        s = 0
+        for i in range(n):
+            s += await fast_add(i, i & 7)
+        return s
+
+    async def run_sync_coro() -> int:
+        q: asyncio.Queue[int] = asyncio.Queue(maxsize=128)
+        total = await fast_outer(12_000)
+        for _ in range(150):
+            for i in range(64):
+                await q.put(i)
+            for _ in range(64):
+                total += await q.get()
+        return total
+
+    acc += asyncio.run(run_sync_coro())
+
+    # 5. 0/1-arg METH_VARARGS calls via sqlite3/struct/array C methods
+    conn = sqlite3.connect(":memory:")
+    cur = conn.cursor()
+    cur.execute("CREATE TABLE t (x INT)")
+    cur.execute("INSERT INTO t VALUES (42)")
+    for _ in range(8000):
+        cur.execute("SELECT x FROM t")
+        row = cur.fetchone()
+        if row:
+            acc += row[0]
+    conn.close()
+
+    return acc
+
+
 def main() -> int:
     t0 = time.perf_counter()
     phases = [
@@ -564,6 +650,7 @@ def main() -> int:
         ("dicts_and_sets", train_dicts_and_sets),
         ("oop_super_callex", train_oop_super_callex),
         ("stdlib_parsers", train_stdlib_parsers),
+        ("iter23_hotpaths", train_iter23_hotpaths),
     ]
     total = 0
     for name, fn in phases:

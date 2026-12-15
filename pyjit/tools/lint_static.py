@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 27 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 30 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -29,6 +29,9 @@ Implements the 27 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   25. pj-raw-mem-frame-slot-cmask
   26. pj-no-type-name-dispatch
   27. pj-no-raw-cvalue-rop-helper
+  28. pj-no-adhoc-method-intrinsic
+  29. pj-freelist-uncounted-gc-registry
+  30. pj-no-direct-type-version-cache
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -79,6 +82,9 @@ ALL_RULES = (
     "pj-raw-mem-frame-slot-cmask",
     "pj-no-type-name-dispatch",
     "pj-no-raw-cvalue-rop-helper",
+    "pj-no-adhoc-method-intrinsic",
+    "pj-freelist-uncounted-gc-registry",
+    "pj-no-direct-type-version-cache",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -2356,6 +2362,137 @@ def check_no_raw_cvalue_rop_helper(repo: Path, cache: FileCache) -> list[Finding
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 28: pj-no-adhoc-method-intrinsic
+# ---------------------------------------------------------------------------
+_ADHOC_TP_METHODS_RE = re.compile(
+    r"\bPy(?:Set|Dict|List|Tuple|Unicode|Bytes|ByteArray)_Type\.tp_methods\b"
+    r"|\bstrcmp\s*\([^;\n]*->\s*ml_name\b"
+)
+
+
+def check_no_adhoc_method_intrinsic(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid ad-hoc tp_methods / ml_name strcmp scans in JIT code; register
+    built-in method intrinsics in `Python/jit/ir/intrinsics.def`."""
+    rule = "pj-no-adhoc-method-intrinsic"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/method/**/*.c", "Python/jit/trace/**/*.c")):
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _ADHOC_TP_METHODS_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "ad-hoc `tp_methods`/`ml_name` scan in JIT; register "
+                            "built-in method intrinsics in `Python/jit/ir/intrinsics.def`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 29: pj-freelist-uncounted-gc-registry
+# ---------------------------------------------------------------------------
+_FL_DEF_ENTRY_RE = re.compile(
+    r"\b(?:PY_UNCOUNTED_GC_FREELIST|X)\s*\(\s*([A-Za-z0-9_]+)\s*,"
+)
+_FL_UNCOUNTED_USE_RE = re.compile(
+    r"\b_Py_FREELIST_(?:POP|FREE|ALLOC|ALLOC_VAR)_UNCOUNTED_GC\s*\(\s*([A-Za-z0-9_]+)\b"
+)
+
+
+def check_freelist_uncounted_gc_registry(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure every uncounted GC freelist used in Objects/ is registered in
+    `Include/internal/pycore_freelist_defs.h`."""
+    rule = "pj-freelist-uncounted-gc-registry"
+    findings: list[Finding] = []
+    defs_rel = "Include/internal/pycore_freelist_defs.h"
+    if not (repo / defs_rel).is_file():
+        return findings
+    registered = {
+        m.group(1) for m in _FL_DEF_ENTRY_RE.finditer("\n".join(cache.code_lines(defs_rel)))
+    }
+    for rel in expand_globs(repo, ("Objects/**/*.c", "Python/**/*.c")):
+        if is_generated_file(rel, cache):
+            continue
+        raw_text = cache.raw(rel)
+        if "_UNCOUNTED_GC" not in raw_text:
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            for m in _FL_UNCOUNTED_USE_RE.finditer(line):
+                name = m.group(1)
+                if name not in registered:
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=1.00,
+                            message=(
+                                f"uncounted GC freelist `{name}` is not registered "
+                                f"in `{defs_rel}`"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 30: pj-no-direct-type-version-cache
+# ---------------------------------------------------------------------------
+_DIRECT_TYPE_VERSION_CACHE_RE = re.compile(r"\btype_version_cache(?:_way1)?\s*\[")
+_DIRECT_TYPE_VERSION_CACHE_ALLOW = frozenset(
+    {
+        "Objects/typeobject.c",
+        "Include/internal/pycore_interp_structs.h",
+    }
+)
+
+
+def check_no_direct_type_version_cache(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid direct indexing of `type_version_cache[...]` outside typeobject.c /
+    pycore_interp_structs.h; use `_PyType_LookupByVersion` for 2-way lookups."""
+    rule = "pj-no-direct-type-version-cache"
+    findings: list[Finding] = []
+    for rel in expand_globs(
+        repo, ("Python/**/*.c", "Python/**/*.h", "Objects/**/*.c", "Include/**/*.h")
+    ):
+        if is_generated_file(rel, cache) or rel in _DIRECT_TYPE_VERSION_CACHE_ALLOW:
+            continue
+        if "type_version_cache" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _DIRECT_TYPE_VERSION_CACHE_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            "direct `type_version_cache[...]` indexing bypasses 2-way "
+                            "lookup; call `_PyType_LookupByVersion(...)`"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -2384,6 +2521,9 @@ CHECK_DISPATCH = {
     "pj-raw-mem-frame-slot-cmask": check_raw_mem_frame_slot_cmask,
     "pj-no-type-name-dispatch": check_no_type_name_dispatch,
     "pj-no-raw-cvalue-rop-helper": check_no_raw_cvalue_rop_helper,
+    "pj-no-adhoc-method-intrinsic": check_no_adhoc_method_intrinsic,
+    "pj-freelist-uncounted-gc-registry": check_freelist_uncounted_gc_registry,
+    "pj-no-direct-type-version-cache": check_no_direct_type_version_cache,
 }
 
 

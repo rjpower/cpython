@@ -1647,6 +1647,7 @@ _PyMethodPlan_Build(MJMethod *m)
         m->winfo[i].is_tuple2_unpack_ret = 0;
         m->winfo[i].buf_set2d_consumed = 0;
         m->winfo[i].buf_in_lease_win = 0;
+        m->winfo[i].buf_2d_opt = 0;
     }
     if (nwords > 0) {
         m->winfo[0].is_leader = 1;

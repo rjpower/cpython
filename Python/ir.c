@@ -274,7 +274,11 @@ make_exec(PyCodeObject *co, const _PyCodeIR *ir)
     }
     /* A call is a head and its operand words, whose fields name its operands */
     for (Py_ssize_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
-        if (_PyIR_HandlerHasOperands(IR_HANDLER(words[i]))) {
+        uint32_t h = (uint32_t)IR_HANDLER(words[i]);
+        if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
+            exec->jit_has_loop = 1;
+        }
+        if (_PyIR_HandlerHasOperands(h)) {
             words[i] = (words[i] & ~(IR_F_CALL_OWES_CALLABLE | IR_F_CALL_OWES_OPERANDS))
                        | _PyIR_ExecCallFlags(&words[i], exec->nfixed);
         }

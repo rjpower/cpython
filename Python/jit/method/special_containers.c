@@ -4647,6 +4647,9 @@ try_inline_buffer_getitem(const MJInlineSite *site, uint16_t *next_slot,
                 ok_bid, ok_pslot, fallback_bid, NULL) < 0) {
             return -1;
         }
+        if (is_mv2 && site->py_word < m->nwords) {
+            m->winfo[site->py_word].buf_2d_opt = 1;
+        }
         return m->failed ? -1 : 1;
     }
 
@@ -4772,6 +4775,9 @@ try_inline_buffer_setitem(const MJInlineSite *site, uint16_t *next_slot,
                 _PyJIT_NO_REF, _PyJIT_NO_REF, ok_bid, fallback_bid) < 0) {
             return -1;
         }
+        if (is_mv2 && site->py_word < m->nwords) {
+            m->winfo[site->py_word].buf_2d_opt = 1;
+        }
         return m->failed ? -1 : 1;
     }
 #endif
@@ -4840,6 +4846,9 @@ try_inline_buffer_setitem(const MJInlineSite *site, uint16_t *next_slot,
         }
         b->term = MJ_TERM_CASES;
         b->u.cases.call_op = _PyJIT_OP_obj_BufferSet2D;
+        if (site->py_word < m->nwords) {
+            m->winfo[site->py_word].buf_2d_opt = 1;
+        }
         b->u.cases.call_nargs = 4;
         b->u.cases.ncases = 2;
         b->u.cases.drain_after = 0;

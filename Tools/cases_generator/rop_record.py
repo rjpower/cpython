@@ -474,16 +474,18 @@ def payload_field(block: Block, t: Branch, payloads: set[str],
 
 def dict_keys_kind_conds(blocks: Mapping[str, Block],
                          order: tuple[str, ...]) -> set[str]:
-    """SSA names derived from obj.LoadField(_, DictKeys.kind), tracked across
-    macro-inlining Goto block parameters."""
+    """SSA names derived from dynamic heap layout/memory reads
+    (DictKeys.kind or raw mem.Load*), tracked across macro-inlining Goto
+    block parameters so cf.Branch on them receives case trails."""
     derived: set[str] = set()
     for label in order:
         b = blocks[label]
         for st in b.stmts:
             if isinstance(st, Let):
                 v = st.value
-                if (v.callee == "obj.LoadField" and len(v.args) >= 2 and
-                        getattr(v.args[1], "path", None) == "DictKeys.kind"):
+                if ((v.callee == "obj.LoadField" and len(v.args) >= 2 and
+                        getattr(v.args[1], "path", None) == "DictKeys.kind")
+                        or v.callee in ("mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64")):
                     derived.add(st.name)
                 elif any(isinstance(a, Name) and a.name in derived for a in v.args):
                     derived.add(st.name)

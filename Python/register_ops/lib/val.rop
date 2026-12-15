@@ -225,9 +225,9 @@ macro val.CursorUsed(%c: B)
 {
 ^entry:
   %raw = val.UntagIndex %c : Size
-  %raw_i = arith.Add %raw, 0 : I64
+  %raw_i = arith.Cast %raw : I64
   %used_i = arith.Shr %raw_i, 24 : I64
-  %used = arith.Add %used_i, 0 : Size
+  %used = arith.Cast %used_i : Size
   cf.Exit %used
 }
 
@@ -278,7 +278,7 @@ macro val.SizeInline(%n: Size)
   feedback()
 {
 ^entry:
-  %v = arith.Add %n, 0 : I64
+  %v = arith.Cast %n : I64
   %max = val.InlineIntMax : I64
   %lim = arith.Add %max, 1 : I64
   %fits = arith.LtU %v, %lim : Bool

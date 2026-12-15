@@ -1187,10 +1187,34 @@ _PyTraceExpand_SuperMethod(compiler *c)
     if (failed(c)) {
         return -1;
     }
+    /* Locate the real obj.SuperLookupBuiltinMethod CASES op in the generated
+     * template so continuation exits execute the template directly via eval.c. */
+    const _PyTraceTpl *t = c->w.tpl;
+    uint16_t cases_block = 0, cases_op = 0, second_param = 0;
+    int found_cases = 0;
+    for (int bi = 0; t != NULL && bi < t->nblocks && !found_cases; bi++) {
+        const _PyTraceTplBlock *tb = TPL_BLOCK(t, bi);
+        for (int oi = 0; oi < tb->nops; oi++) {
+            const _PyTraceTplOp *top = TPL_OP(t, tb->ops + oi);
+            if (top->code == _PyTRACE_TPL_CASES &&
+                top->op == _PyJIT_OP_obj_SuperLookupBuiltinMethod) {
+                cases_block = (uint16_t)bi;
+                cases_op = (uint16_t)oi;
+                const _PyTraceTplEdge *e0 = TPL_EDGE(t, top->aux + 0);
+                const _PyTraceTplBlock *res_b = TPL_BLOCK(t, e0->block);
+                second_param = TPL_PARAM(t, res_b, 1);
+                found_cases = 1;
+                break;
+            }
+        }
+    }
+    if (!found_cases) {
+        return refuse(c, "SuperMethod.Builtin template missing SuperLookupBuiltinMethod");
+    }
     _PyTraceCont ret_cont = {
         .handler = (uint16_t)arm,
-        .block = 0,
-        .op = 0,
+        .block = cases_block,
+        .op = cases_op,
         .start = _PyTRACE_CONT_RETURNED,
         .ncase = 0,
         .payload = _PyJIT_NO_REF,
@@ -1222,14 +1246,14 @@ _PyTraceExpand_SuperMethod(compiler *c)
     }
     _PyTraceCont case_cont = {
         .handler = (uint16_t)arm,
-        .block = 0,
-        .op = 0,
+        .block = cases_block,
+        .op = cases_op,
         .start = _PyTRACE_CONT_CASE,
         .ncase = 0,
         .payload = f,
         .out = _PyJIT_NO_REF,
     };
-    _PyTraceContValue cap = {0, s};
+    _PyTraceContValue cap = {second_param, s};
     if (_PyJitIR_Continue(c->ir, case_snap, &case_cont, &cap, 1) < 0) {
         return refuse(c, "no memory");
     }

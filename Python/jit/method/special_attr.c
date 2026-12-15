@@ -1,5 +1,18 @@
-/* Hand-lowered L1 type-cache probes and polymorphic attribute/method/setattr
- * PIC ladders for the method JIT (Python/jit/method/special_attr.c). */
+/* Compile-time feedback-driven L1 type-cache probes, polymorphic attribute /
+ * method / setattr PIC ladders, and super_cache lookup for the method JIT
+ * (Python/jit/method/special_attr.c).
+ *
+ * Architectural boundary vs. declarative .rop specs:
+ *   Monomorphic attribute/method fast paths (GetAttr.{Shape,Instance,ValueSlot,
+ *   PointerSlot,Module}, GetMethod.{MethodValues,NoDict,LazyDict,ClassMethod},
+ *   AttrWrite.Shape*, and SuperAttr/SuperMethod templates) live in
+ *   Python/register_ops/{getattr,attrs}.rop so Interpreter, JIT-M, and JIT-T
+ *   share one verified source of truth.
+ *   This file intentionally retains ONLY compile-time specializations that
+ *   depend on live _PyFbAttr/_PyFbPoly feedback, compile-time interned name
+ *   hashing, CHA base-slot dispatch, or enclosing try/except AttributeError
+ *   elision (plus _PyMethodSpecial_TryInlineSuperLookup, now reachable via the
+ *   declarative Super* templates). */
 
 #include "Python.h"
 #include "pycore_code.h"
@@ -3215,18 +3228,15 @@ emit_super_cache_probe(const MJInlineSite *site, int16_t *next_slot,
     _PyJitRef interp = _PyMethodJit_BeLoadFieldCached(
         &pbe, _PyMethodJit_BeThread(&pbe), _PyJIT_FIELD_Thread_interp,
         _PyJIT_REP_PTR, -1);
-    static_assert(sizeof(((PyInterpreterState *)0)->types.mutation_depth) == 4,
-                  "super_cache mutation_depth guard expects 32-bit unsigned int");
-    _PyJitRef mut_depth = _PyMethodJit_BeLoadU32At(
-        &pbe, interp, (int64_t)offsetof(PyInterpreterState, types.mutation_depth));
+    _PyJitRef mut_depth = _PyMethodJit_BeLoadFieldCached(
+        &pbe, interp, _PyJIT_FIELD_Interp_mutation_depth, _PyJIT_REP_I64, -1);
     if (be_guard_cmp(&pbe, _PyJIT_OP_arith_Eq, mut_depth,
                      _PyMethodJit_BeConst(&pbe, _PyJIT_REP_I64, 0),
                      fallback_bid) < 0) {
         return -1;
     }
-    _PyJitRef cache = _PyMethodJit_BeLoadAtOff(
-        &pbe, interp, (int64_t)offsetof(PyInterpreterState, types.super_cache),
-        _PyJIT_REP_PTR);
+    _PyJitRef cache = _PyMethodJit_BeLoadFieldCached(
+        &pbe, interp, _PyJIT_FIELD_Interp_super_cache, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&pbe, _PyJIT_OP_arith_Ne, cache,
                      _PyMethodJit_BeConst(&pbe, _PyJIT_REP_PTR, 0),
                      fallback_bid) < 0) {

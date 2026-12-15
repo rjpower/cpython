@@ -1231,6 +1231,7 @@ typedef struct {
                   f'{int(name in p.lowered)}, {int(arm.inlines)}, {int(arm.in_place)}, '
                   f'{int(arm.poly)}}},\n')
     out.write("};\n\n")
+    write_arm_effects(out, p)
     write_arm_log(out, p)
     out.write(f"static const _PyRopPoint _PyRop_Points[{len(p.points)}] = {{\n")
     for name, k in p.points.items():
@@ -1245,6 +1246,104 @@ typedef struct {
     write_selectors(out, prog)
     write_chain_roles(out, prog)
     out.write("#endif\n")
+
+
+def write_arm_effects(out: TextIO, p: Products) -> None:
+    """Generated per-arm effect, purity, control-flow, and branch-sense flags
+    derived directly from each .rop arm's contract, exits, and enum member sets,
+    plus the RegCFG pure-catch scanner declaration."""
+    prog = p.program
+    bif_base: set[str] = set()
+    bt_fam = prog.families.get("BranchTruth")
+    if bt_fam is not None and bt_fam.generic:
+        bif_base.add(f"BranchTruth.{bt_fam.generic}")
+    for ms in prog.member_sets.values():
+        if ms.family == "BranchTruth" and ms.enum == "BranchMode":
+            a = ms.arm_of("BRANCH_IF_FALSE")
+            if a is not None:
+                bif_base.add(a)
+    bif_all = set(bif_base)
+    for name, arm in prog.arms.items():
+        if arm.locals is not None and name[:-len(arm.locals) - 1] in bif_base:
+            bif_all.add(name)
+
+    out.write("""/* Generated per-arm effect/purity/control-flow/branch-sense flags
+ * (derived from Python/register_ops .rop contracts, exits, and member sets). */
+#define _PyROP_ARM_EFF_READS           (1u << 0)
+#define _PyROP_ARM_EFF_WRITES_FRAME    (1u << 1)
+#define _PyROP_ARM_EFF_WRITES_HEAP     (1u << 2)
+#define _PyROP_ARM_EFF_RUNS_PYTHON     (1u << 3)
+#define _PyROP_ARM_EFF_ALLOCATES       (1u << 4)
+#define _PyROP_ARM_EFF_RAISES          (1u << 5)
+#define _PyROP_ARM_EFF_SWITCHES_FRAME  (1u << 6)
+#define _PyROP_ARM_EFF_POLLS           (1u << 7)
+#define _PyROP_ARM_EFF_CAN_FALLTHROUGH (1u << 8)
+#define _PyROP_ARM_EFF_STRAIGHT_LINE   (1u << 9)
+#define _PyROP_ARM_EFF_BRANCH_IF_FALSE (1u << 10)
+#define _PyROP_ARM_EFF_LOCAL_STORE     (1u << 11)
+
+static const uint16_t _PyRop_ArmEffects[ROP_NUM_ARMS] = {
+""")
+    for name, arm in prog.arms.items():
+        effs = arm.contract.effects
+        eset = arm.contract.effect_set
+        exits = set(rop_check.arm_exits(arm))
+        bits: list[str] = []
+        if Effect.reads in eset:
+            bits.append("_PyROP_ARM_EFF_READS")
+        writes_frame = any(
+            e.effect is Effect.writes and (not e.fields or "Frame.slots" in e.fields)
+            for e in effs)
+        writes_heap = any(
+            e.effect is Effect.writes and (not e.fields or any(f != "Frame.slots" for f in e.fields))
+            for e in effs)
+        if writes_frame:
+            bits.append("_PyROP_ARM_EFF_WRITES_FRAME")
+        if writes_heap:
+            bits.append("_PyROP_ARM_EFF_WRITES_HEAP")
+        if Effect.runs_python in eset:
+            bits.append("_PyROP_ARM_EFF_RUNS_PYTHON")
+        if Effect.allocates in eset:
+            bits.append("_PyROP_ARM_EFF_ALLOCATES")
+        if exits & {"raise", "unwind"}:
+            bits.append("_PyROP_ARM_EFF_RAISES")
+        if Effect.switches_frame in eset or "enter" in exits:
+            bits.append("_PyROP_ARM_EFF_SWITCHES_FRAME")
+        if Effect.polls in eset:
+            bits.append("_PyROP_ARM_EFF_POLLS")
+        if exits & {"next", "enter", "yield"}:
+            bits.append("_PyROP_ARM_EFF_CAN_FALLTHROUGH")
+        if "next" in exits and not (exits & {"jump", "branch", "return", "yield", "enter"}):
+            bits.append("_PyROP_ARM_EFF_STRAIGHT_LINE")
+        if name in bif_all:
+            bits.append("_PyROP_ARM_EFF_BRANCH_IF_FALSE")
+        if (arm.family == "LocalWrite" and not arm.observes
+                and "next" in exits and "raise" not in exits):
+            bits.append("_PyROP_ARM_EFF_LOCAL_STORE")
+        val = " | ".join(bits) if bits else "0"
+        out.write(f"    [{handler(name)} - ROP_FIRST_HANDLER] = {val},  /* {name} */\n")
+    out.write("};\n\n")
+    out.write("""/* Pure single-class try/except handler descriptor scanned by
+ * _PyRegCfg_ScanPureCatch() (Python/regcfg/regcfg.c) using generated
+ * _PyRop_Families[] operand descriptors and _PyRop_ArmEffects[]. */
+typedef struct {
+    uint32_t try_start;
+    uint32_t try_end;
+    uint32_t target_w;
+    uint32_t exc_name_idx;
+    int16_t first_clear;
+    int16_t copy_dst;
+    int16_t copy_src;
+} _PyRegCfgPureCatch;
+
+extern int _PyRegCfg_ScanPureCatch(const unsigned char *exc_table,
+                                   Py_ssize_t exc_size,
+                                   const _PyIRWord *words,
+                                   uint32_t nwords,
+                                   int min_clear, int nslots,
+                                   _PyRegCfgPureCatch *out, int cap);
+
+""")
 
 
 def write_arm_log(out: TextIO, p: Products) -> None:

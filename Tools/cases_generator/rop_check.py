@@ -3112,7 +3112,115 @@ def type_of_op(c: Checker, scope: Scope, e: Call, want: Type | None, block: str,
     """The type of a let's operation"""
     if e.callee in rop_layouts.ARITH:
         return type_of_arith(c, scope, e, want, block, i)
+    if e.callee == rop_layouts.CAST:
+        return type_of_cast(c, scope, e, want, block, i)
+    if e.callee in rop_layouts.MEM_OPS:
+        return type_of_mem(c, scope, e, want, block, i)
     return type_of_call(c, scope, e, block, i, want)
+
+
+def type_of_cast(c: Checker, scope: Scope, e: Call, want: Type | None, block: str, i: int
+                 ) -> Type | None:
+    """arith.Cast %x : T — zero-cost scalar integer width/signedness conversion."""
+    if len(e.args) != 1:
+        c.report(e.span, scope.definition, f"{e.callee} takes 1 operand, not {len(e.args)}")
+        return None
+    kinds = INTEGERS | {Scalar.Scaled51}
+    t = type_of(c, scope, e.args[0], None, block, i)
+    if t is not None and not (isinstance(t, ScalarType) and t.scalar in kinds):
+        c.report(e.args[0].span, scope.definition,
+                 f"{e.callee}: {expr_text(e.args[0])} is {type_text(t)}, not an integer scalar")
+    if want is not None and not (isinstance(want, ScalarType) and want.scalar in kinds):
+        c.report(e.span, scope.definition,
+                 f"{e.callee}: target type {type_text(want)} is not an integer scalar")
+        return None
+    return want or t or SIZE
+
+
+def _is_mem_base(t: Type | None) -> bool:
+    if t is None:
+        return True
+    if isinstance(t, LayoutType):
+        return True
+    if isinstance(t, HandleType) and t.handle in rop_layouts.HANDLE_LAYOUTS:
+        return True
+    return False
+
+
+def type_of_mem(c: Checker, scope: Scope, e: Call, want: Type | None, block: str, i: int
+                ) -> Type | None:
+    """mem.Load{8,16,32,64}(%base, %off), mem.Store{8,16,32,64}(%base, %off, %val),
+    mem.Prefetch(%base, %off)."""
+    d = scope.definition
+    if e.callee in rop_layouts.MEM_LOADS:
+        if len(e.args) != 2:
+            c.report(e.span, d, f"{e.callee} takes 2 operands, not {len(e.args)}")
+            return None
+        bt = type_of(c, scope, e.args[0], None, block, i)
+        if not _is_mem_base(bt):
+            c.report(e.args[0].span, d,
+                     f"{e.callee}: {expr_text(e.args[0])} is {type_text(bt)}, not a pointer")
+        ot = type_of(c, scope, e.args[1], SIZE, block, i)
+        if ot is not None and not (isinstance(ot, ScalarType) and ot.scalar in INTEGERS):
+            c.report(e.args[1].span, d,
+                     f"{e.callee}: offset {expr_text(e.args[1])} is {type_text(ot)}, not an integer")
+        width = rop_layouts.MEM_LOADS[e.callee][0]
+        if width < 8:
+            if want is not None and not (isinstance(want, ScalarType) and want.scalar in INTEGERS):
+                c.report(e.span, d,
+                         f"{e.callee}: result type {type_text(want)} is not an integer scalar")
+                return None
+            return want or ScalarType({1: Scalar.U8, 2: Scalar.U16, 4: Scalar.U32}[width])
+        if want is not None:
+            ok = ((isinstance(want, ScalarType) and want.scalar in WIDE_INTEGERS)
+                  or isinstance(want, LayoutType)
+                  or want in (B, WrapType(Wrap.Maybe, B), T(Handle.Obj)))
+            if not ok:
+                c.report(e.span, d,
+                         f"{e.callee}: unsupported 64-bit result type {type_text(want)}")
+                return None
+            return want
+        return ScalarType(Scalar.U64)
+    if e.callee in rop_layouts.MEM_STORES:
+        if len(e.args) != 3:
+            c.report(e.span, d, f"{e.callee} takes 3 operands, not {len(e.args)}")
+            return None
+        bt = type_of(c, scope, e.args[0], None, block, i)
+        if not _is_mem_base(bt):
+            c.report(e.args[0].span, d,
+                     f"{e.callee}: {expr_text(e.args[0])} is {type_text(bt)}, not a pointer")
+        ot = type_of(c, scope, e.args[1], SIZE, block, i)
+        if ot is not None and not (isinstance(ot, ScalarType) and ot.scalar in INTEGERS):
+            c.report(e.args[1].span, d,
+                     f"{e.callee}: offset {expr_text(e.args[1])} is {type_text(ot)}, not an integer")
+        vt = type_of(c, scope, e.args[2], None, block, i)
+        width = rop_layouts.MEM_STORES[e.callee][0]
+        if width < 8:
+            if vt is not None and not (isinstance(vt, ScalarType) and vt.scalar in INTEGERS):
+                c.report(e.args[2].span, d,
+                         f"{e.callee}: value {expr_text(e.args[2])} is {type_text(vt)}, not an integer")
+        else:
+            ok = (vt is None
+                  or (isinstance(vt, ScalarType) and vt.scalar in INTEGERS)
+                  or isinstance(vt, LayoutType)
+                  or vt in (B, WrapType(Wrap.Maybe, B), T(Handle.Obj)))
+            if not ok:
+                c.report(e.args[2].span, d,
+                         f"{e.callee}: unsupported 64-bit value type {type_text(vt)}")
+        return UNIT
+    # mem.Prefetch
+    if len(e.args) != 2:
+        c.report(e.span, d, f"{e.callee} takes 2 operands, not {len(e.args)}")
+        return None
+    bt = type_of(c, scope, e.args[0], None, block, i)
+    if not _is_mem_base(bt):
+        c.report(e.args[0].span, d,
+                 f"{e.callee}: {expr_text(e.args[0])} is {type_text(bt)}, not a pointer")
+    ot = type_of(c, scope, e.args[1], SIZE, block, i)
+    if ot is not None and not (isinstance(ot, ScalarType) and ot.scalar in INTEGERS):
+        c.report(e.args[1].span, d,
+                 f"{e.callee}: offset {expr_text(e.args[1])} is {type_text(ot)}, not an integer")
+    return UNIT
 
 
 def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int

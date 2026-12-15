@@ -79,38 +79,32 @@ extern int _PyJitIntrinsic_EmitDictGetHit(
     _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef default_val,
     PyObject *const_ko, Py_hash_t const_hash, _PyJitRef *out_res);
 
-/* Compute branchless u8/u16 (3 <= log2 <= 15) index-table geometry for a
- * combined PyDictKeysObject: outputs ix_ptr, idx_bytes (size << wide),
- * ix_mask (0xFF or 0xFFFF), optional ix_limit (128 or 32768), and optional
- * ix_shift (0 or 8).  When out_ix_shift != NULL, backs ix_ptr up by 1 byte
- * when wide == 0 && slot == size - 1 so a 16-bit read stays strictly inside
- * dk_indices[0..size-1] and never reads uninitialized dk_entries[0]. */
-extern void _PyJitIntrinsic_EmitDictIndexGeom(
-    const _PyJitEmitSink *s, _PyJitRef keys, _PyJitRef log2,
-    _PyJitRef size, _PyJitRef slot,
-    _PyJitRef *out_ix_ptr, _PyJitRef *out_ix_shift,
-    _PyJitRef *out_idx_bytes, _PyJitRef *out_ix_mask,
-    _PyJitRef *out_ix_limit);
+/* Width-specialized (u8 vs u16) combined-dict index load:
+ *   is_u16 == 0 (3 <= log2 <= 7):  1-byte load at keys + slot + dk_indices
+ *   is_u16 == 1 (8 <= log2 <= 15): 2-byte load at keys + (slot << 1) + dk_indices
+ * Zero variable `cl` shifts, zero OOB reads (naturally F9-clean).
+ * Outputs idx_bytes (size or size << 1), empty_val (0xFF or 0xFFFF), and
+ * limit (128 or 32768). */
+extern _PyJitRef _PyJitIntrinsic_EmitDictLoadIndexWidth(
+    const _PyJitEmitSink *s, _PyJitRef keys, _PyJitRef size, _PyJitRef slot,
+    int is_u16, _PyJitRef *out_idx_bytes,
+    int64_t *out_empty_val, int64_t *out_limit);
 
-/* Load the unsigned u8/u16 dict index from safe 16-bit address `ix_ptr`:
- *   (load_u16(ix_ptr + offsetof(dk_indices)) >> ix_shift) & ix_mask. */
-extern _PyJitRef _PyJitIntrinsic_EmitDictLoadIndex(
-    const _PyJitEmitSink *s, _PyJitRef ix_ptr, _PyJitRef ix_shift,
-    _PyJitRef ix_mask);
+/* Reserve an empty slot in a combined PyDictObject with 1-byte (is_u16 == 0)
+ * or 2-byte (is_u16 != 0) indices: guards dk_usable > 0, stores dk_nentries
+ * into dk_indices[slot] via a direct 1-byte or 2-byte store (zero RMW), and
+ * returns the entry base pointer for _PyJitIntrinsic_EmitDictCommitEmpty(). */
+extern _PyJitRef _PyJitIntrinsic_EmitDictReserveEmptyWidth(
+    const _PyJitEmitSink *s, int is_general, int is_u16,
+    _PyJitRef keys, _PyJitRef size, _PyJitRef slot);
 
-/* Shared empty-slot insert into a combined PyDictObject (3 <= dk_log2_size <= 15).
- * Caller has verified exact PyDict_Type, unwatched, ma_values == NULL, dk_kind
- * matches is_general, key is exact str (cached hash) or inline int51 (hash != -1),
- * GC tracking is satisfied, ix_ptr addresses dk_indices[slot << wide] == DKIX_EMPTY,
- * ix_mask is 0xFF (u8) or 0xFFFF (u16), and idx_bytes == (1 << log2) << wide.
- * Guards dk_usable > 0, then commits entry (initializing dk_entries[n] before
- * the 16-bit masked write to dk_indices[slot]), dk_version = 0, dk_usable--,
- * dk_nentries++, and ma_used++.
- * When take_kv != 0, key_val and val_val are already owned and moved directly. */
-extern int _PyJitIntrinsic_EmitDictInsertEmpty(
+/* Commit a reserved empty-slot dict insert into entry base `ep` (no guards,
+ * no calls): clears dk_version, stores me_hash/me_key/me_value, and updates
+ * dk_usable--, dk_nentries++, ma_used++. */
+extern void _PyJitIntrinsic_EmitDictCommitEmpty(
     const _PyJitEmitSink *s, int is_general, int take_kv,
-    _PyJitRef do_, _PyJitRef keys, _PyJitRef ix_ptr, _PyJitRef ix_mask,
-    _PyJitRef idx_bytes, _PyJitRef hash, _PyJitRef key_val, _PyJitRef val_val);
+    _PyJitRef do_, _PyJitRef keys, _PyJitRef ep,
+    _PyJitRef hash, _PyJitRef key_val, _PyJitRef val_val);
 
 /* Compute &table[slot] for a 16-byte setentry hash table. */
 extern _PyJitRef _PyJitIntrinsic_EmitSetEntryPtr(

@@ -239,7 +239,7 @@ fact obj.ShapeIs(%o: Obj, %r: Recipe<Attr>)
 ^entry:
   %iv = obj.InlineValues %o : Obj<InlineValues>
   %shape = obj.LoadField %iv, InlineValues.shape : U8
-  %current = arith.Add %shape, 0 : U32
+  %current = arith.Cast %shape : U32
   %want = fb.Load %r, aux : U32
   %same = arith.Eq %current, %want : Bool
   cf.Exit %same
@@ -387,7 +387,7 @@ fact obj.KeysAre(%k: Obj<DictKeys>, %v: U32)
 fact obj.EntryIn(%k: Obj<DictKeys>, %i: U32) {
 ^entry:
   %n = obj.LoadField %k, DictKeys.nentries : Size
-  %index = arith.Add %i, 0 : Size
+  %index = arith.Cast %i : Size
   %in = arith.LtU %index, %n : Bool
   cf.Exit %in
 }

@@ -46,6 +46,8 @@ typedef struct {
     int nrecipes;
     uint64_t items_old[MAX_PENDING];    // the values PUBLISH_ITEMS and TAKE_HOMES keep
     int nitems_old;
+    uint64_t span_buf[MAX_PENDING];     // stack staging for TAKE_SPAN
+    int nspan_buf;
     char *why;
     size_t whysize;
 } evaluator;
@@ -245,6 +247,30 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
         case _PyJIT_OP_obj_AddressAt:
             *out = args[0] + args[1];
             return 0;
+        case _PyJIT_OP_mem_Load8:
+            *out = (uint64_t)*(const uint8_t *)(uintptr_t)args[0];
+            return 0;
+        case _PyJIT_OP_mem_Load16:
+            *out = (uint64_t)*(const uint16_t *)(uintptr_t)args[0];
+            return 0;
+        case _PyJIT_OP_mem_Load32:
+            *out = (uint64_t)*(const uint32_t *)(uintptr_t)args[0];
+            return 0;
+        case _PyJIT_OP_mem_Load64:
+            *out = *(const uint64_t *)(uintptr_t)args[0];
+            return 0;
+        case _PyJIT_OP_mem_Store8:
+            *(uint8_t *)(uintptr_t)args[0] = (uint8_t)args[1];
+            return 0;
+        case _PyJIT_OP_mem_Store16:
+            *(uint16_t *)(uintptr_t)args[0] = (uint16_t)args[1];
+            return 0;
+        case _PyJIT_OP_mem_Store32:
+            *(uint32_t *)(uintptr_t)args[0] = (uint32_t)args[1];
+            return 0;
+        case _PyJIT_OP_mem_Store64:
+            *(uint64_t *)(uintptr_t)args[0] = args[1];
+            return 0;
         case _PyJIT_OP_own_Dup:
             _PyTrace_RefDup(args[0]);
             *out = args[0];
@@ -400,6 +426,38 @@ eval_take_homes(evaluator *e, const _PyTraceTplOp *op)
     return 0;
 }
 
+/* Take a span of source homes into evaluator->span_buf: locals are duped,
+ * temporaries are moved out of their homes. */
+static int
+eval_take_span(evaluator *e, const _PyTraceTplOp *op, uint64_t *out)
+{
+    int n = (int)e->opd[op->aux];
+    if (n == 0) {
+        *out = 0;
+        return 0;
+    }
+    if (e->nspan_buf + n > MAX_PENDING) {
+        return eval_refuse(e, "a span of more than %d homes", MAX_PENDING);
+    }
+    int base = e->nspan_buf;
+    int nlocals = _PyCode_IRFixed(_PyFrame_GetCode(e->frame));
+    for (int i = 0; i < n; i++) {
+        PyValue *home = eval_span_home(e, op->aux, i);
+        uint64_t w;
+        if (home - e->frame->slots < nlocals) {
+            w = _PyTrace_HomeWord(home);
+            _PyTrace_RefDup(w);
+        }
+        else {
+            w = _PyTrace_TakeHomeWord(e->frame, home);
+        }
+        e->span_buf[base + i] = w;
+    }
+    e->nspan_buf += n;
+    *out = (uint64_t)(uintptr_t)&e->span_buf[base];
+    return 0;
+}
+
 /* Decode the operands of the word at index word of frame for template t */
 static void
 eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
@@ -408,6 +466,7 @@ eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint3
     memset(e, 0, offsetof(evaluator, val));
     e->nrecipes = 0;
     e->nitems_old = 0;
+    e->nspan_buf = 0;
     e->tstate = tstate;
     e->frame = frame;
     e->words = frame->ir_words;
@@ -483,6 +542,11 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     break;
                 case _PyTRACE_TPL_TAKE_RANGE:
                     eval_take_range(e, op);
+                    break;
+                case _PyTRACE_TPL_TAKE_SPAN:
+                    if (eval_take_span(e, op, &out) < 0) {
+                        return -1;
+                    }
                     break;
                 case _PyTRACE_TPL_PUBLISH_ITEMS:
                     if (eval_publish_items(e, op) < 0) {
@@ -704,54 +768,6 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
                           const uint64_t *values, uint32_t nvalues, uint32_t *next,
                           uint32_t *entry, char *why, size_t size)
 {
-    if (handler == ROP_HANDLER_SuperMethod_Builtin ||
-        handler == ROP_HANDLER_SuperMethodExplicit_Builtin)
-    {
-        const _PyIRWord *w = &frame->ir_words[word];
-        int nlocals = _PyCode_IRFixed(_PyFrame_GetCode(frame));
-        uint32_t part_slots[3];
-        uint8_t part_local[3];
-        for (int i = 0; i < 3; i++) {
-            part_slots[i] = (uint32_t)_PyIR_SpanElementAt(w, 0, 1, i);
-            part_local[i] = part_slots[i] < (uint32_t)nlocals;
-        }
-        if (start == _PyTRACE_CONT_RETURNED && index != 0) {
-            _PyTrace_RetireFailed(frame, part_slots, part_local, 3);
-            *entry = handler == ROP_HANDLER_SuperMethodExplicit_Builtin
-                     ? ROP_POINT_SuperMethodExplicit_Failed
-                     : ROP_POINT_SuperMethod_Failed;
-            *next = word;
-            return 2;
-        }
-        uint64_t f_word = payload;
-        uint64_t s_word = (start == _PyTRACE_CONT_CASE && nvalues > 0)
-                          ? values[0] : payload2;
-        uint64_t taken[3] = {0, 0, 0};
-        for (int i = 0; i < 3; i++) {
-            if (!part_local[i]) {
-                taken[i] = _PyTrace_TakeHomeWord(frame, &frame->slots[part_slots[i]]);
-            }
-        }
-        PyValue *home_callable = &frame->slots[IR_A(w[0])];
-        PyValue *home_self_dst = &frame->slots[IR_B(w[0])];
-        uint64_t old_callable = _PyTrace_HomeWord(home_callable);
-        uint64_t old_self_dst = _PyTrace_HomeWord(home_self_dst);
-        _PyTrace_WriteHomeWord(frame, home_callable, f_word);
-        _PyTrace_WriteHomeWord(frame, home_self_dst, s_word);
-        for (int i = 0; i < 3; i++) {
-            if (taken[i] != 0 && _PyTrace_RefClose(taken[i])) {
-                _PyFinalizerQueue_DrainPending(tstate);
-            }
-        }
-        if (old_callable != 0 && _PyTrace_RefClose(old_callable)) {
-            _PyFinalizerQueue_DrainPending(tstate);
-        }
-        if (old_self_dst != 0 && _PyTrace_RefClose(old_self_dst)) {
-            _PyFinalizerQueue_DrainPending(tstate);
-        }
-        *next = word + (uint32_t)_PyIR_WordLength(w[0]);
-        return 0;
-    }
     const _PyTraceTpl *t = template_of(handler);
     if (t == NULL) {
         PyOS_snprintf(why, size, "handler %d has no template", handler);

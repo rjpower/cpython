@@ -336,12 +336,85 @@ macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResu
   cf.Exit err(%e)
 }
 
-macro frame.SetTestAtOrigin(%a0: B, %a1: B)
-  cases(yes(), no(), cold err(%e: Err))
-  effects(runs_python, raises)
+// Inline probe 0..1 on an exact set/frozenset for exact str or inline int51
+// keys using layouts.rop + mem.Load64 (shared by Interpreter, JIT-M, and JIT-T).
+macro obj.SetContainsFast(%c: B, %item: B)
+  cases(yes(), no(), cold slow())
+  effects(reads)
   feedback()
+  requires(obj.ExactAnySet(c))
 {
 ^entry:
+  %gil = obj.GilBuilt : Bool
+  cf.Branch %gil -> ^Gil, cold ^Slow
+^Gil:
+  %is_obj = val.IsObject %item : Bool
+  cf.Branch %is_obj -> ^CheckStr, ^CheckInt
+^CheckStr:
+  %is_str = obj.ExactStr %item : Bool
+  cf.Branch %is_str -> ^StrHash, cold ^Slow
+^StrHash:
+  %u = obj.As %item, Unicode : Obj<Unicode>
+  %shash = obj.LoadField %u, Unicode.hash : Size
+  %sneg1 = arith.Sub 0, 1 : Size
+  %shash_ok = arith.Ne %shash, %sneg1 : Bool
+  cf.Branch %shash_ok -> ^Probe(%shash), cold ^Slow
+^CheckInt:
+  %is_int = val.BothInlineInt %item, %item : Bool
+  cf.Branch %is_int -> ^IntHash, cold ^Slow
+^IntHash:
+  %ihash = val.IntIndex %item : Size
+  %ineg1 = arith.Sub 0, 1 : Size
+  %ihash_ok = arith.Ne %ihash, %ineg1 : Bool
+  cf.Branch %ihash_ok -> ^Probe(%ihash), cold ^Slow
+^Probe(%hash: Size):
+  %so = obj.As %c, Set : Obj<Set>
+  %mask = obj.LoadField %so, Set.mask : Size
+  %table = obj.LoadField %so, Set.table : Obj<Raw>
+  %idx = arith.And %hash, %mask : Size
+  %off0 = arith.Shl %idx, 4 : Size
+  %ekey0 = mem.Load64 %table, %off0 : Maybe<B>
+  %present0 = val.Present %ekey0 : Bool
+  cf.Branch %present0 -> ^CheckKey0, ^No
+^CheckKey0:
+  %k0 = val.Unwrap %ekey0 : B
+  %hit0 = val.Same %k0, %item : Bool
+  cf.Branch %hit0 -> ^Yes, ^Probe1
+^Probe1:
+  %idx9 = arith.Add %idx, 9 : Size
+  %in_lin = arith.Le %idx9, %mask : Bool
+  cf.Branch %in_lin -> ^CheckHash0, cold ^Slow
+^CheckHash0:
+  %hoff0 = arith.Add %off0, 8 : Size
+  %ehash0 = mem.Load64 %table, %hoff0 : Size
+  %diff_h = arith.Ne %ehash0, %hash : Bool
+  cf.Branch %diff_h -> ^LoadKey1, cold ^Slow
+^LoadKey1:
+  %off1 = arith.Add %off0, 16 : Size
+  %ekey1 = mem.Load64 %table, %off1 : Maybe<B>
+  %present1 = val.Present %ekey1 : Bool
+  cf.Branch %present1 -> ^CheckKey1, ^No
+^CheckKey1:
+  %k1 = val.Unwrap %ekey1 : B
+  %hit1 = val.Same %k1, %item : Bool
+  cf.Branch %hit1 -> ^Yes, cold ^Slow
+^Yes:
+  cf.Exit yes
+^No:
+  cf.Exit no
+^Slow:
+  cf.Exit slow
+}
+
+macro frame.SetTestAtOrigin(%a0: B, %a1: B)
+  cases(yes(), no(), cold err(%e: Err))
+  effects(reads, runs_python, raises)
+  feedback()
+  requires(obj.ExactAnySet(a1))
+{
+^entry:
+  obj.SetContainsFast %a1, %a0 -> yes ^Yes, no ^No, cold slow ^Slow
+^Slow:
   obj.SetContains %a1, %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)

@@ -824,6 +824,17 @@ class Interpreter:
         if c == rop_layouts.AS:
             # A view of a value is the object's address, without the no-count tag
             return object_of(cx, self.eval(e.args[0]))
+        if c == rop_layouts.CAST:
+            return self.eval(e.args[0])
+        if c in rop_layouts.MEM_LOADS:
+            addr = u64(self.eval(e.args[0])) + s64(self.eval(e.args[1]))
+            return cx.load(addr, rop_layouts.MEM_LOADS[c][2])
+        if c in rop_layouts.MEM_STORES:
+            addr = u64(self.eval(e.args[0])) + s64(self.eval(e.args[1]))
+            cx.store(addr, rop_layouts.MEM_STORES[c][2], self.eval(e.args[2]))
+            return 0
+        if c == rop_layouts.MEM_PREFETCH:
+            return 0
         if c == rop_layouts.TYPE_OBJECT:
             return cx.addr(BuiltinType[e.args[0].name].value)
         if c == rop_layouts.FB_LOAD:

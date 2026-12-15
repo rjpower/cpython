@@ -1019,15 +1019,19 @@ class TraceTemplateTests(unittest.TestCase):
                 self.assertTrue(self.tpls[arm].traceable, self.tpls[arm].reason)
 
     def test_a_refined_element_is_decoded_like_an_operand(self):
-        # PatternClass.Match reads its three parts as homes of the word; what
-        # keeps it untraceable is a row with no lowering
+        # PatternClass.Match reads its three parts as homes of the word and
+        # retires the span via TAKE_SPAN (from own.RetireSources); only the
+        # value-span gather still keeps it untraceable in JIT-T.
         t = self.tpls["PatternClass.Match"]
-        self.assertEqual(t.reason, "own.RetireSources has no lowering")
+        self.assertEqual(t.reason, "a value span: the compiler does not gather one yet")
         position = [p.operand for p in self.products.program.encodings["PatternClass"].placements
                     ].index("parts")
         elements = [o for o in t.operands if o.position == position]
-        self.assertEqual([(o.kind, o.bits, o.part) for o in elements], [("HOME", 12, 0)] * 3)
-        self.assertEqual(len({o.offset for o in elements}), 3)
+        home_elems = [o for o in elements if o.kind == "HOME"]
+        span_elems = [o for o in elements if o.kind == "SPAN"]
+        self.assertEqual([(o.kind, o.bits, o.part) for o in home_elems], [("HOME", 12, 0)] * 3)
+        self.assertEqual(len({o.offset for o in home_elems}), 3)
+        self.assertEqual([(o.kind, o.bits, o.part) for o in span_elems], [("SPAN", 12, 0)])
         for arm in ("BuildText.Template", "BuildText.Interpolation", "Call.Bound2"):
             with self.subTest(arm=arm):
                 self.assertNotIn("element", self.tpls[arm].reason)
@@ -3350,6 +3354,52 @@ class TraceCallTests(unittest.TestCase):
             and isinstance(stmt.value, rop_model.Call)
         }
         self.assertIn("own.CloseCompletedReceiver", send_callees)
+
+    def test_iter24b_super_mem_cast_and_arm_effects(self):
+        # All 8 Super* arms generate real method-JIT templates via TAKE_SPAN
+        # lowering of own.RetireSources (nblocks > 0), and GetMethod.LazyDict,
+        # CellRead.Get, Contains.Set generate traceable templates.
+        tpl_path = ROOT / "Python" / "jit" / "generated" / "generated_jit_templates.h"
+        tpl_text = tpl_path.read_text(encoding="utf-8")
+        for arm_name in (
+            "SuperAttr.Generic", "SuperAttr.Builtin",
+            "SuperAttrExplicit.Generic", "SuperAttrExplicit.Builtin",
+            "SuperMethod.Generic", "SuperMethod.Builtin",
+            "SuperMethodExplicit.Generic", "SuperMethodExplicit.Builtin",
+        ):
+            self.assertIn(arm_name, self.program.arms)
+            self.assertRegex(
+                tpl_text,
+                rf'\{{ "{arm_name}"|\{{"{arm_name}", [01], 0, 1, 0, [01], 255, 0, 438, 0, 0, [1-9]',
+            )
+        for arm_name in ("GetMethod.LazyDict", "CellRead.Get", "Contains.Set"):
+            self.assertIn(arm_name, self.program.arms)
+            self.assertIn(f'{{"{arm_name}", 1,', tpl_text)
+
+        # mem.* dialect and arith.Cast are wired into syntax/layouts/checker.
+        self.assertIn("mem", rop_syntax.DIALECTS)
+        self.assertEqual(rop_layouts.CAST, "arith.Cast")
+        for op in ("mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64"):
+            self.assertIn(op, rop_layouts.MEM_LOADS)
+        for op in ("mem.Store8", "mem.Store16", "mem.Store32", "mem.Store64"):
+            self.assertIn(op, rop_layouts.MEM_STORES)
+        self.assertIn("obj.SetContainsFast", self.program.macros)
+
+        # Generated _PyRop_ArmEffects[] encodes branch polarity and purity.
+        meta_text = (ROOT / "Include" / "internal" / "pycore_rop_metadata.h").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("_PyRop_ArmEffects[ROP_NUM_ARMS]", meta_text)
+        self.assertIn("_PyRegCfg_ScanPureCatch", meta_text)
+        bif_lines = [
+            l for l in meta_text.splitlines()
+            if "_PyROP_ARM_EFF_BRANCH_IF_FALSE" in l and "[ROP_HANDLER_" in l
+        ]
+        self.assertEqual(len(bif_lines), 11)
+        for l in bif_lines:
+            self.assertNotIn("BRANCH_IF_TRUE", l)
+            self.assertNotIn("Observed", l)
+            self.assertNotIn("Keep", l)
 
 
 if __name__ == "__main__":

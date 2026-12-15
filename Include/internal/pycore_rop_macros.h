@@ -97,7 +97,7 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     goto L_has_entry2_entry;
     L_has_entry2_entry:
     has_entry2_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(k))->dk_nentries);
-    has_entry2_index = ((size_t)(i) + (size_t)(0));
+    has_entry2_index = ((size_t)(i));
     has_entry2_in = ((uint64_t)(has_entry2_index) < (uint64_t)(has_entry2_n));
     has_entry = has_entry2_in;
     goto L_has_entry2_rest;
@@ -1721,7 +1721,7 @@ _PyRop_Bind_builtins_len(PyValueBorrow x, PyValue *out)
     (void)r0;
     goto L_size_inline1_entry;
     L_size_inline1_entry:
-    size_inline1_v = ((int64_t)((uint64_t)(r0) + (uint64_t)(0)));
+    size_inline1_v = ((int64_t)(r0));
     size_inline1_max = ((int64_t)(Py_INT_MAX));
     size_inline1_lim = ((int64_t)((uint64_t)(size_inline1_max) + (uint64_t)(1)));
     size_inline1_fits = ((uint64_t)(size_inline1_v) < (uint64_t)(size_inline1_lim));

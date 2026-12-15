@@ -1413,6 +1413,10 @@ expand_exit_op(compiler *c, const _PyTraceTplOp *op)
     const _PyTraceTpl *t = c->w.tpl;
     uint32_t to;
     if (op->aux == _PyTRACE_TPL_EXIT_ENTER) {
+        if (c->w.nretired_span != 0) {
+            return refuse(c, "%d retired span owners left at the word's end",
+                          c->w.nretired_span);
+        }
         _PyJitRef f = _PyTraceExpand_ArgRef(c, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
         /* The result goes to the home that the resume point defines, or for
          * a completing call to the discard slot of the caller's code */
@@ -1434,6 +1438,10 @@ expand_exit_op(compiler *c, const _PyTraceTplOp *op)
         if (lf->complete) {
             if ((const _PyInstr *)(uintptr_t)const_value(c, head) != IR_COMPLETE_HEAD) {
                 return refuse(c, "a completing call returns to a word");
+            }
+            if (c->w.nretired_span != 0) {
+                return refuse(c, "%d retired span owners left at the word's end",
+                              c->w.nretired_span);
             }
             if (c->w.npending) {
                 return refuse(c, "%d owners left at the word's end", c->w.npending);
@@ -1460,6 +1468,10 @@ expand_exit_op(compiler *c, const _PyTraceTplOp *op)
     if (to != c->w.next) {
         return refuse(c, "the template leaves at w%u, the log at w%u",
                       (unsigned)to, (unsigned)c->w.next);
+    }
+    if (c->w.nretired_span != 0) {
+        return refuse(c, "%d retired span owners left at the word's end",
+                      c->w.nretired_span);
     }
     if (c->w.npending) {
         return refuse(c, "%d owners left at the word's end", c->w.npending);

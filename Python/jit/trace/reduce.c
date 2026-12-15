@@ -25,9 +25,12 @@
 static int
 is_span_build_arm(int arm)
 {
-    /* 1-case OP builders whose C helper has an OOM error outcome; CASES
-     * builders (Build.Map, Build.Set, Function.Make) expand directly via
-     * _PyTRACE_TPL_TAKE_SPAN. */
+    /* Span builders whose ROP op is a 1-outcome _PyTRACE_TPL_OP with an
+     * implicit OOM error case (info->ncases > 1): _PyTRACE_TPL_TAKE_SPAN sets
+     * c->w.effect = 1 before the op, so _PyTraceExpand_Op would refuse the
+     * post-effect snapshot, whereas _PyTraceExpand_SpanBuild emits it with
+     * _PyTRACE_SNAP_RAISE.  _PyTRACE_TPL_CASES builders (Build.Map, Build.Set,
+     * Function.Make) expand directly via _PyTRACE_TPL_TAKE_SPAN + expand_cases. */
     switch (arm) {
         case ROP_HANDLER_Build_List:
         case ROP_HANDLER_BuildText_Join:

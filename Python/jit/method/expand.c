@@ -114,8 +114,7 @@ static void
 frame_home_close(void *ctx, MJBlockEmit *be, _PyJitRef val, int track_drain)
 {
     (void)ctx;
-    (void)track_drain;
-    _PyMethodJit_BeClose(be, val);
+    _PyMethodJit_BeCloseEx(be, val, !track_drain);
 }
 
 static int16_t
@@ -1494,6 +1493,59 @@ _PyMethodJit_TplEmitOpCore(MJTplWalk *tw, MJBlockEmit *be,
     return tw->m->failed ? -1 : 0;
 }
 
+/* Return 1 if template block `tb` unconditionally reaches _PyTRACE_TPL_EXIT_RAISE
+ * (directly or through unconditional GOTO edges). */
+static int
+tpl_block_is_exit_raise(const _PyTraceTpl *t, const _PyTraceTplBlock *tb)
+{
+    for (int hops = 0; tb != NULL && tb->nops > 0 && hops < t->nblocks; hops++) {
+        const _PyTraceTplOp *last = TPL_OP(t, tb->ops + tb->nops - 1);
+        if (last->code == _PyTRACE_TPL_EXIT) {
+            return last->aux == _PyTRACE_TPL_EXIT_RAISE;
+        }
+        if (last->code == _PyTRACE_TPL_GOTO) {
+            const _PyTraceTplEdge *ge = TPL_EDGE(t, last->aux);
+            if (ge->block == _PyTRACE_TPL_NO_BLOCK) {
+                return 0;
+            }
+            tb = TPL_BLOCK(t, ge->block);
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* Emit strictly nodrain closes for retired temporary sources, optionally
+ * saving/clearing/restoring tstate->current_exception around the closes
+ * (own.RetireFailedCall) so tp_dealloc / weakref callbacks never observe or
+ * clobber the active exception. */
+static void
+mj_emit_nodrain_closes_preserving_exc(const MJHomeOps *h, void *ctx,
+                                      MJBlockEmit *be,
+                                      const _PyJitRef *to_close, int nc,
+                                      int preserve_exc)
+{
+    if (nc <= 0) {
+        return;
+    }
+    _PyJitRef tstate = _PyJIT_NO_REF;
+    _PyJitRef saved_exc = _PyJIT_NO_REF;
+    int64_t exc_off = (int64_t)offsetof(PyThreadState, current_exception);
+    if (preserve_exc) {
+        tstate = _PyMethodJit_BeThread(be);
+        saved_exc = _PyMethodJit_BeLoadAtOff(be, tstate, exc_off, _PyJIT_REP_PTR);
+        _PyMethodJit_BeStoreAtOff(be, tstate, exc_off,
+                                  _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
+    }
+    for (int k = 0; k < nc; k++) {
+        h->close_val(ctx, be, to_close[k], 0);
+    }
+    if (preserve_exc) {
+        _PyMethodJit_BeStoreAtOff(be, tstate, exc_off, saved_exc);
+    }
+}
+
 static int
 wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
              int op_idx, const _PyTraceTplOp *op, const _PyTraceTplOp *next_op)
@@ -1511,7 +1563,13 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
     if (op->op == _PyJIT_OP_own_Close) {
         _PyJitRef v = wc_arg_ref(wc, be, TPL_ARG(wc->tpl, op, 0), _PyJIT_REP_WORD);
         if (v != _PyJIT_NO_REF) {
-            _PyMethodJit_BeClose(be, v);
+            if (tpl_block_is_exit_raise(wc->tpl, tb)) {
+                mj_emit_nodrain_closes_preserving_exc(
+                    &FrameHomeOps, wc, be, &v, 1, 1);
+            }
+            else {
+                _PyMethodJit_BeClose(be, v);
+            }
         }
         return wc->m->failed ? -1 : 0;
     }
@@ -1960,9 +2018,8 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                                   _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
                 }
             }
-            for (int k = 0; k < nc; k++) {
-                _PyMethodJit_BeCloseEx(be, to_close[k], 1);
-            }
+            mj_emit_nodrain_closes_preserving_exc(
+                h, ctx, be, to_close, nc, op->flags != 0);
             return tw->m->failed ? -1 : 0;
         }
         case _PyTRACE_TPL_PUBLISH_ITEMS: {
@@ -2012,7 +2069,7 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                 for (int k = 0; k < *tw->nitems_old; k++) {
                     _PyJitRef old = _PyMethodJit_BeLoadTpl(
                         be, (uint16_t)tw->items_old_slot[k], _PyJIT_REP_WORD);
-                    h->close_val(ctx, be, old, 0);
+                    h->close_val(ctx, be, old, 1);
                 }
                 *tw->nitems_old = 0;
             }
@@ -2044,7 +2101,7 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                 h->store_slot(ctx, be, sl, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
             }
             for (int j = nc - 1; j >= 0; j--) {
-                h->close_val(ctx, be, to_close[j], 0);
+                h->close_val(ctx, be, to_close[j], 1);
             }
             return tw->m->failed ? -1 : 0;
         }
@@ -2165,9 +2222,8 @@ _PyMethodJit_TplExpandHomeOp(MJTplWalk *tw, MJBlockEmit *be,
                                       _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
                     }
                 }
-                for (int j = 0; j < nc; j++) {
-                    h->close_val(ctx, be, to_close[j], 0);
-                }
+                mj_emit_nodrain_closes_preserving_exc(
+                    h, ctx, be, to_close, nc, 1);
             }
             return tw->m->failed ? -1 : 0;
         default:
@@ -3887,6 +3943,14 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
     const _PyTraceTpl *t = wc->tpl;
     int i = *op_idx;
     const _PyTraceTplOp *op = TPL_OP(t, tb->ops + i);
+    if (op->code == _PyTRACE_TPL_CLOSE && tpl_block_is_exit_raise(t, tb)) {
+        _PyJitRef v = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
+        if (v != _PyJIT_NO_REF) {
+            mj_emit_nodrain_closes_preserving_exc(
+                &FrameHomeOps, wc, be, &v, 1, 1);
+        }
+        return m->failed ? -1 : 0;
+    }
     int handled = 0;
     MJTplWalk tw = wc_walk(wc);
     int hrc = _PyMethodJit_TplExpandHomeOp(&tw, be, op, &handled);

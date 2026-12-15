@@ -33,8 +33,9 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_rules
     import rop_syntax
     from rop_catalog import Scalar
-    from rop_model import (ConstCond, FactCond, HandleType, PatternApp, PatternNum, PatternVar,
-                           RepCond, RewriteRule, SameCond, ScalarType, WrapType)
+    from rop_model import (ConstCond, FactCond, HandleType, LayoutType, NonNegCond, PatternApp,
+                           PatternNum, PatternVar, RepCond, RewriteRule, SameCond, ScalarType,
+                           WrapType)
 
 ROP_DIR = rop_check.ROP_DIR
 PROGRAM = rop_check.load(sorted(ROP_DIR.rglob("*.rop")))
@@ -368,11 +369,14 @@ BUILTINS = {
     "arith.Add": lambda a, b: rop_eval.u64(a + b),
     "arith.Sub": lambda a, b: rop_eval.u64(a - b),
     "arith.Mul": lambda a, b: rop_eval.u64(a * b),
-    "arith.And": lambda a, b: a & b,
-    "arith.Or": lambda a, b: a | b,
-    "arith.Xor": lambda a, b: a ^ b,
-    "arith.Eq": lambda a, b: int(a == b),
-    "arith.Ne": lambda a, b: int(a != b),
+    "arith.And": lambda a, b: rop_eval.u64(a & b),
+    "arith.Or": lambda a, b: rop_eval.u64(a | b),
+    "arith.Xor": lambda a, b: rop_eval.u64(a ^ b),
+    "arith.Eq": lambda a, b: int(rop_eval.u64(a) == rop_eval.u64(b)),
+    "arith.Ne": lambda a, b: int(rop_eval.u64(a) != rop_eval.u64(b)),
+    "arith.Lt": lambda a, b: int(rop_eval.s64(a) < rop_eval.s64(b)),
+    "arith.Le": lambda a, b: int(rop_eval.s64(a) <= rop_eval.s64(b)),
+    "arith.LtU": lambda a, b: int(rop_eval.u64(a) < rop_eval.u64(b)),
     "arith.Shl": lambda a, b: rop_eval.u64(a << (b & 63)),
     "arith.Shr": lambda a, b: rop_eval.u64(rop_eval.s64(a) >> (b & 63)),
 }
@@ -413,6 +417,8 @@ def value(program, term, env, matching):
 def pool(t, words):
     if t is None:
         return INTS
+    if isinstance(t, LayoutType):
+        return [w for w in words if w and rop_eval.is_pointer_space(CX, w)]
     if isinstance(t, ScalarType) and t.scalar is Scalar.Size:
         # What a row such as val.TagIndex asserts of its operand
         return [-1, 0, 1, 5, 2**40]
@@ -457,7 +463,11 @@ def holds_cond(cond, env):
     if isinstance(cond, RepCond):
         if cond.rep == "Bool":
             return env[cond.var] in (0, 1)
+        if cond.rep == "F64":
+            return isinstance(env[cond.var], float)
         return isinstance(env[cond.var], int)
+    if isinstance(cond, NonNegCond):
+        return isinstance(env[cond.var], int) and rop_eval.s64(env[cond.var]) >= 0
     return env[cond.a] == env[cond.b]
 
 
@@ -477,7 +487,10 @@ def differ(program, rule, words):
         except NoMatch:
             continue
         matched += 1
-        if not ModelTests.same(want, got):
+        same = (rop_eval.u64(want) == rop_eval.u64(got)
+                if isinstance(want, int) and isinstance(got, int)
+                else ModelTests.same(want, got))
+        if not same:
             bad.append((env, want, got))
     return matched, bad
 

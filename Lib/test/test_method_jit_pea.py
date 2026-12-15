@@ -433,8 +433,8 @@ class TestPeaPhase2Instances(unittest.TestCase):
             f"expected PEA-2A on use_vec6:\n{err}",
         )
         self.assertTrue(
-            any("use_slotted " in l and "pea_tuples=0" in l for l in lines),
-            f"Slotted should NOT be sunk:\n{err}",
+            any("use_slotted " in l and "pea_tuples=1" in l for l in lines),
+            f"expected PEA-2A on leaf __slots__ class use_slotted:\n{err}",
         )
         self.assertTrue(
             any("use_with_del " in l and "pea_tuples=0" in l for l in lines),
@@ -1078,8 +1078,8 @@ class TestDunderAndDescriptorInlining(unittest.TestCase):
         )
         self.assertEqual(out2, "OK")
         self.assertTrue(
-            any("reflect " in l and "pea_tuples=1" in l for l in err2.splitlines()),
-            f"expected PEA-2A on reflect:\n{err2}",
+            any("reflect " in l and "pea_tuples=2" in l for l in err2.splitlines()),
+            f"expected chained PEA-2A (pea_tuples=2) on reflect:\n{err2}",
         )
 
     def test_binary_notimplemented_reflection_errors_and_refcounts(self):

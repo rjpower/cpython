@@ -1463,13 +1463,7 @@ frozenset_hash(PyObject *self)
 
 /***** Set iterator type ***********************************************/
 
-typedef struct {
-    PyObject_HEAD
-    PySetObject *si_set; /* Set to NULL when iterator is exhausted */
-    Py_ssize_t si_used;
-    Py_ssize_t si_pos;
-    Py_ssize_t len;
-} setiterobject;
+typedef _PySetIterObject setiterobject;
 
 static void
 setiter_dealloc(PyObject *self)

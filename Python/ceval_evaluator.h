@@ -46,21 +46,29 @@ IR_TAIL_FN(close_dispatch);
 #if IR_OBSERVING
 IR_TAIL_FN(observe_word);
 /* Before an unobserved frame leaves the observing evaluator for the normal
- * evaluator, install the switch word on an observed caller so returning to it
- * re-enters the observing evaluator (matching instrument_if_stale()). */
+ * evaluator, walk the ancestor chain and install the switch word on the first
+ * observed ancestor (stopping at any ancestor already protected by
+ * &_PyEval_SwitchWord) so returning to an observed ancestor always re-enters
+ * the observing evaluator even across multi-frame chains. */
 static inline bool
 _PyEval_PrepareLeaveObserving(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
-    _PyInterpreterFrame *caller = frame->previous;
-    if (caller != NULL &&
-        caller->owner != FRAME_OWNED_BY_INTERPRETER &&
-        caller->return_pc != &_PyEval_SwitchWord &&
-        !_PyEval_SwitchSkips(caller) &&
-        !_PyEval_SwitchesLoop(caller, 1))
+    for (_PyInterpreterFrame *anc = frame->previous;
+         anc != NULL && anc->owner != FRAME_OWNED_BY_INTERPRETER;
+         anc = anc->previous)
     {
-        if (_PyEval_SwitchAt(tstate, caller, caller->return_pc) < 0) {
-            PyErr_Clear();
-            return false;
+        if (anc->return_pc == &_PyEval_SwitchWord) {
+            break;
+        }
+        if (_PyEval_SwitchSkips(anc)) {
+            continue;
+        }
+        if (!_PyEval_SwitchesLoop(anc, 1)) {
+            if (_PyEval_SwitchAt(tstate, anc, anc->return_pc) < 0) {
+                PyErr_Clear();
+                return false;
+            }
+            break;
         }
     }
     return true;
@@ -113,11 +121,11 @@ IR_TAIL_FN(observe_word)
     if (((_PyThreadStateImpl *)tstate)->trace_recording) {
         (void)_PyTrace_RecordWord(tstate, frame, next_instr);
     }
+#endif
     if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) &&
                     _PyEval_PrepareLeaveObserving(tstate, frame))) {
         Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
     }
-#endif
     uint8_t observed = _PyFrame_Observed(frame, next_instr);
     if (observed & (_PyIR_OBSERVE_LINE | _PyIR_OBSERVE_INSTRUCTION)) {
         int status = _PyEval_LocationEvents(tstate, frame, next_instr);
@@ -180,6 +188,12 @@ IR_TAIL_FN(switch_loop)
 {
     next_instr = _PyEval_SwitchLoop(tstate, frame);
     if (_PyEval_SwitchesLoop(frame, IR_OBSERVING)) {
+#if IR_OBSERVING
+        if (!_PyEval_PrepareLeaveObserving(tstate, frame)) {
+            int opcode;
+            DISPATCH();
+        }
+#endif
         Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
     }
     int opcode;

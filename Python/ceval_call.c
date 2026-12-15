@@ -2964,23 +2964,13 @@ _PyRop_ResidualBinary(_PyInterpreterFrame *frame, PyValueBorrow lhs,
 static inline PyTupleObject *
 varargs_alloc_tuple1(PyValueBorrow a0)
 {
-    PyTupleObject *args1 = (PyTupleObject *)_Py_FREELIST_POP_MEM(tuples[0]);
-    if (!Py_UNLIKELY(args1 == NULL)) {
-        _PyTuple_RESET_HASH_CACHE(args1);
-        _Py_NewReferenceKnownGC_Uncounted((PyObject *)args1);
-        assert(Py_IS_TYPE(args1, &PyTuple_Type) && Py_SIZE(args1) == 1);
+    PyTupleObject *args1 = _Py_FREELIST_ALLOC_VAR_UNCOUNTED_GC(
+        PyTupleObject, tuples[0], &PyTuple_Type, 1);
+    if (Py_UNLIKELY(args1 == NULL)) {
+        return NULL;
     }
-    else {
-#ifdef _Py_NO_GC_HEAD
-        args1 = (PyTupleObject *)_PyObject_GC_NewVarUntracked(&PyTuple_Type, 1);
-#else
-        args1 = (PyTupleObject *)_PyObject_GC_NewVar(&PyTuple_Type, 1);
-#endif
-        if (args1 == NULL) {
-            return NULL;
-        }
-        _PyTuple_RESET_HASH_CACHE(args1);
-    }
+    assert(Py_IS_TYPE(args1, &PyTuple_Type) && Py_SIZE(args1) == 1);
+    _PyTuple_RESET_HASH_CACHE(args1);
     args1->ob_item[0] = PyValue_DUP(a0);
 #ifdef _Py_NO_GC_HEAD
     if (_PyGC_ValueMayBeTracked(a0)) {
@@ -3023,6 +3013,42 @@ varargs_release_tuple1(PyThreadState *tstate, PyTupleObject *args1)
     Py_DECREF(args1);
 }
 
+static Py_NO_INLINE PyObject *
+call_cvarargs_check_result_slow(PyThreadState *tstate, void *meth, PyObject *res_o)
+{
+    PyObject *callable = NULL;
+    _PyInterpreterFrame *frame = tstate->current_frame;
+    if (frame != NULL && frame->owner != FRAME_OWNED_BY_INTERPRETER &&
+        frame->instr_ptr != NULL && frame->ir_words != NULL)
+    {
+        _PyIRWord w = *frame->instr_ptr;
+        int h = (int)IR_HANDLER(w);
+        if (_PyIR_HandlerFamily[h] == IR_FAMILY_Call) {
+            uint32_t fn_slot = IR_B(w);
+            if ((int)fn_slot < _PyFrame_NumSlotsForCodeObject(_PyFrame_GetCode(frame))) {
+                PyValue fn_v = frame->slots[fn_slot];
+                if (PyValue_IsObject(fn_v)) {
+                    PyObject *fn_o = PyValue_AsKnownObjectBorrow(fn_v);
+                    if (PyCFunction_CheckExact(fn_o) &&
+                        (void *)(uintptr_t)PyCFunction_GET_FUNCTION(fn_o) == meth)
+                    {
+                        callable = fn_o;
+                    }
+                    else if (Py_IS_TYPE(fn_o, &PyMethodDescr_Type) &&
+                             (void *)(uintptr_t)((PyMethodDescrObject *)fn_o)->d_method->ml_meth == meth)
+                    {
+                        callable = fn_o;
+                    }
+                }
+            }
+        }
+    }
+    if (callable != NULL) {
+        return _Py_CheckFunctionResult(tstate, callable, res_o, NULL);
+    }
+    return _Py_CheckFunctionResult(tstate, NULL, res_o, "C function");
+}
+
 static inline PyValue
 call_cvarargs_impl(PyThreadState *tstate, void *meth, PyValueBorrow self,
                    PyObject *args_tuple, int is_kw)
@@ -3062,7 +3088,9 @@ call_cvarargs_impl(PyThreadState *tstate, void *meth, PyValueBorrow self,
     _PyBorrowCall_Exit(tstate, mark, was_in_call);
     _Py_LeaveRecursiveCallTstate(tstate);
     Py_XDECREF(self_box);
-    res_o = _Py_CheckFunctionResult(tstate, NULL, res_o, "C function");
+    if (Py_UNLIKELY((res_o == NULL) != (_PyErr_Occurred(tstate) != NULL))) {
+        res_o = call_cvarargs_check_result_slow(tstate, meth, res_o);
+    }
     return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
 }
 

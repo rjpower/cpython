@@ -270,10 +270,31 @@ mj_licm_close_is_non_reentrant(const _PyJitIR *ir, uint32_t k,
     return 0;
 }
 
-/* Collect all cold blocks that can reach a hot interior block of L (e.g.
- * ForIter.Range's BoxI64 overflow block B28->B30->B5).  Returns number of
- * cold blocks collected in cold_wk[], or -1 if an external/unsafe cold path
- * exists. */
+typedef struct {
+    uint32_t       nb;
+    uint32_t       hdr;
+    const uint8_t *in_loop;
+    const uint8_t *in_cold_loop;
+    int            hits;
+} MJLicmColdHitCtx;
+
+static void
+mj_licm_check_cold_hit_edge(const MJBlockEdge *edge, void *vctx)
+{
+    MJLicmColdHitCtx *ctx = (MJLicmColdHitCtx *)vctx;
+    int32_t t = edge->target;
+    if (t >= 0 && (uint32_t)t < ctx->nb &&
+        (((uint32_t)t != ctx->hdr && ctx->in_loop[t]) || ctx->in_cold_loop[t]))
+    {
+        ctx->hits = 1;
+    }
+}
+
+/* Collect all cold blocks that can reach a hot interior block (x != h) of L
+ * (e.g. ForIter.Range's BoxI64 overflow block B28->B30->B5).  Cold blocks that
+ * target only h are external cold predecessors of h and are redirected through
+ * the preheader instead of included in the loop interior.  Returns number of
+ * cold blocks collected in cold_wk[], or -1 if overflow. */
 static int
 mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
                                  const uint8_t *in_loop, uint32_t nb,
@@ -283,9 +304,11 @@ mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
 {
     int ncold = 0;
     memset(in_cold_loop, 0, (size_t)nb);
-    /* Reverse BFS from hot cold_rejoin blocks in L through cold predecessors. */
+    /* Reverse BFS from hot interior (x != h) cold_rejoin blocks in L through
+     * cold predecessors (loop_wk[0] is the loop header h). */
+    uint32_t hdr = (lqt > 0) ? loop_wk[0] : UINT32_MAX;
     uint8_t any_cr = 0;
-    for (uint32_t i = 0; i < lqt; i++) {
+    for (uint32_t i = 1; i < lqt; i++) {
         if (dt->is_cold_rejoin[loop_wk[i]]) {
             any_cr = 1;
             break;
@@ -294,8 +317,8 @@ mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
     if (!any_cr) {
         return 0;
     }
-    /* Scan all cold blocks to find edges targeting in_loop blocks or other
-     * collected cold blocks (fixed point; loops have very few cold rejoins). */
+    /* Scan all cold blocks to find edges targeting interior in_loop blocks or
+     * other collected cold blocks (fixed point; loops have very few cold rejoins). */
     int changed = 1;
     while (changed) {
         changed = 0;
@@ -303,29 +326,16 @@ mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
             if (!m->blocks[cb].is_cold || in_cold_loop[cb]) {
                 continue;
             }
-            const MJBlock *b = &m->blocks[cb];
-            int hits = 0;
-            int nsucc = (b->term == MJ_TERM_CASES) ? (int)b->u.cases.ncases
-                      : (b->term == MJ_TERM_BRANCH || b->term == MJ_TERM_ALLOC_INIT ? 2
-                      : (b->term == MJ_TERM_JUMP || b->term == MJ_TERM_JUMP_WARM ||
-                         b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_SPEND_ARGS ? 1 : 0));
-            for (int s = 0; s < nsucc; s++) {
-                int32_t t = b->succ[s];
-                if (t >= 0 && (uint32_t)t < nb && (in_loop[t] || in_cold_loop[t])) {
-                    hits = 1;
-                    break;
-                }
-            }
-            if (!hits) {
-                for (uint16_t g = 0; g < b->nguards; g++) {
-                    int32_t t = b->guard_targets[g];
-                    if (t >= 0 && (uint32_t)t < nb && (in_loop[t] || in_cold_loop[t])) {
-                        hits = 1;
-                        break;
-                    }
-                }
-            }
-            if (hits) {
+            MJLicmColdHitCtx hctx = {
+                .nb = nb,
+                .hdr = hdr,
+                .in_loop = in_loop,
+                .in_cold_loop = in_cold_loop,
+                .hits = 0,
+            };
+            _PyMethodOpt_BlockForEachEdge(&m->blocks[cb],
+                                          mj_licm_check_cold_hit_edge, &hctx);
+            if (hctx.hits) {
                 if (ncold >= max_cold) {
                     return -1;
                 }
@@ -394,10 +404,7 @@ mj_licm_block_box_i64_tpl(const MJMethod *m, uint32_t nb, uint32_t bi)
     int npreds = 0;
     for (uint32_t p = 0; p < nb; p++) {
         const MJBlock *pb = &m->blocks[p];
-        int nsucc = (pb->term == MJ_TERM_CASES) ? (int)pb->u.cases.ncases
-                  : (pb->term == MJ_TERM_BRANCH || pb->term == MJ_TERM_ALLOC_INIT ? 2
-                  : (pb->term == MJ_TERM_JUMP || pb->term == MJ_TERM_JUMP_WARM ||
-                     pb->term == MJ_TERM_TAKE_ARGS || pb->term == MJ_TERM_SPEND_ARGS ? 1 : 0));
+        int nsucc = _PyMethodOpt_BlockTermNSucc(pb);
         for (int s = 0; s < nsucc; s++) {
             if (pb->succ[s] == (int32_t)bi) {
                 npreds++;
@@ -1292,25 +1299,6 @@ mj_licm_is_exit_term(MJTermKind term)
            term == MJ_TERM_EXIT_REDIRECT;
 }
 
-static inline int
-mj_licm_term_nsucc(const MJBlock *b)
-{
-    switch (b->term) {
-        case MJ_TERM_JUMP:
-        case MJ_TERM_JUMP_WARM:
-        case MJ_TERM_TAKE_ARGS:
-        case MJ_TERM_SPEND_ARGS:
-            return 1;
-        case MJ_TERM_BRANCH:
-        case MJ_TERM_ALLOC_INIT:
-            return 2;
-        case MJ_TERM_CASES:
-            return (int)b->u.cases.ncases;
-        default:
-            return 0;
-    }
-}
-
 static int
 mj_licm_is_pure_release_block(const MJMethod *m, const uint8_t *in_loop,
                               uint32_t nb, int32_t bid)
@@ -1374,6 +1362,23 @@ mj_licm_get_lease_release_tramp(MJMethod *m, MJLicmLeaseTrampCache *cache,
     return tbid;
 }
 
+static int
+mj_licm_block_targets_hdr(const MJBlock *b, int32_t hdr)
+{
+    int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+    for (int s = 0; s < nsucc; s++) {
+        if (b->succ[s] == hdr) {
+            return 1;
+        }
+    }
+    for (uint16_t g = 0; g < b->nguards; g++) {
+        if (b->guard_targets[g] == hdr) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Detect whether natural loop L (together with any non-reentrant cold rejoin
  * blocks like ForIter.Range's BoxI64) contains a hoistable 2D buffer lease on
  * a single loop-invariant slot with zero reentrant/Python/call effects.
@@ -1389,6 +1394,7 @@ mj_licm_detect_loop_lease(const MJMethod *m, const MJDomTree *dt,
     if ((lmh & MJ_HEAP_PYTHON) != 0 || ncold < 0) {
         return 0;
     }
+    int32_t hdr = (lqt > 0) ? (int32_t)loop_wk[0] : -1;
     int lease_slot = -1;
     int has_dom_acq = 0;
     int has_rel = 0;
@@ -1396,6 +1402,12 @@ mj_licm_detect_loop_lease(const MJMethod *m, const MJDomTree *dt,
     for (uint32_t idx = 0; idx < total; idx++) {
         uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
         const MJBlock *b = &m->blocks[bi];
+        if (idx >= lqt && hdr >= 0 && mj_licm_block_targets_hdr(b, hdr)) {
+            /* Do not include a cold interior block that also branches back to
+             * header h, since cold-edge redirection to ph_bid would re-enter
+             * BufferLeaseAcquire2D while the lease is still held. */
+            return 0;
+        }
         const _PyJitIR *ir = b->ir;
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
@@ -1596,7 +1608,7 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
             m->blocks[bi].succ[0] = tbid;
             continue;
         }
-        int nsucc = mj_licm_term_nsucc(&m->blocks[bi]);
+        int nsucc = _PyMethodOpt_BlockTermNSucc(&m->blocks[bi]);
         for (int s = 0; s < nsucc; s++) {
             int32_t tgt = m->blocks[bi].succ[s];
             if (tgt < 0 || tgt == rel_jw_bid) {
@@ -1624,13 +1636,8 @@ _PyMethodOpt_RedirectColdEdgesTo(MJMethod *m, uint32_t nb_scan,
         if (!m->blocks[cb].is_cold || (int32_t)cb == new_tgt) {
             continue;
         }
-        MJBlock *b = &m->blocks[cb];
-        int nsucc = (b->term == MJ_TERM_CASES) ? b->u.cases.ncases : MJ_MAX_CASES;
-        for (int si = 0; si < nsucc; si++) {
-            if (b->succ[si] == old_tgt) {
-                b->succ[si] = new_tgt;
-            }
-        }
+        (void)_PyMethodOpt_BlockRedirectTarget(m, (int32_t)cb,
+                                               old_tgt, new_tgt);
     }
 }
 
@@ -1998,13 +2005,8 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
 #endif
 
     for (int pi = 0; pi < li->npres; pi++) {
-        MJBlock *pb = &m->blocks[li->pres[pi]];
-        int nsucc = (pb->term == MJ_TERM_CASES) ? pb->u.cases.ncases : MJ_MAX_CASES;
-        for (int si = 0; si < nsucc; si++) {
-            if (pb->succ[si] == (int32_t)h) {
-                pb->succ[si] = ph_bid;
-            }
-        }
+        (void)_PyMethodOpt_BlockRedirectTarget(m, (int32_t)li->pres[pi],
+                                               (int32_t)h, ph_bid);
     }
     /* Redirect any cold predecessors (e.g. Resume.Poll slow path or cold miss
      * blocks targeting h) through PH so hoisted guards, tpl loads, and leases

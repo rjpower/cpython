@@ -474,17 +474,37 @@ _PyRop_SetMaterializeIter(PyValueBorrow set_val, Py_ssize_t pos,
         Py_DECREF(it);
         return (_PyStatusValue){0, PyValue_None};
     }
-    /* Advance the newly created iterator's si_pos to i via the matching
-     * PyObject_HEAD + {si_set, si_used, si_pos, len} layout. */
-    struct {
-        PyObject_HEAD
-        PySetObject *si_set;
-        Py_ssize_t si_used;
-        Py_ssize_t si_pos;
-        Py_ssize_t len;
-    } *si = (void *)it;
+    /* Advance the newly created iterator to index i and compute accurate
+     * remaining item count for __length_hint__ / __reduce__. */
+    _PySetIterObject *si = (_PySetIterObject *)it;
+    Py_ssize_t remaining = 0;
+    if (i <= (s->mask + 1) / 2) {
+        Py_ssize_t yielded = 0;
+        for (Py_ssize_t j = 0; j < i; j++) {
+            PyValue k = s->table[j].key;
+            if (!PyValue_IsNull(k) &&
+                !(PyValue_IsObject(k) &&
+                  PyValue_AsKnownObjectBorrow(k) == _PySet_Dummy))
+            {
+                yielded++;
+            }
+        }
+        remaining = exp_used - yielded;
+    }
+    else {
+        for (Py_ssize_t j = i; j <= s->mask; j++) {
+            PyValue k = s->table[j].key;
+            if (!PyValue_IsNull(k) &&
+                !(PyValue_IsObject(k) &&
+                  PyValue_AsKnownObjectBorrow(k) == _PySet_Dummy))
+            {
+                remaining++;
+            }
+        }
+    }
     si->si_used = exp_used;
     si->si_pos = i;
+    si->len = remaining >= 0 ? remaining : 0;
     *out_iter = PyValue_FromNonNumberSteal(it);
     return (_PyStatusValue){1, key};
 }
@@ -888,6 +908,26 @@ rop_buffer_store_scalar(void *dst, int fmt_code, PyValueBorrow val)
     }
 }
 
+/* Acquire a Py_buffer ONLY from a pure-C buffer exporter (rejecting PEP 688
+ * Python __buffer__ / __release_buffer__ slots before invoking bf_getbuffer).
+ * Safe to call from non-reentrant, no-runs_python JIT/ROP fast paths.
+ * Returns 0 on success, -1 on fallback (clearing negotiation errors cleanly). */
+static inline int
+rop_get_pure_c_buffer(PyObject *obj, Py_buffer *view, int flags)
+{
+    PyTypeObject *tp = Py_TYPE(obj);
+    if (!_PyBuffer_IsPureC(tp)) {
+        return -1;
+    }
+    if (tp->tp_as_buffer->bf_getbuffer(obj, view, flags) < 0) {
+        if (PyErr_Occurred()) {
+            PyErr_Clear();
+        }
+        return -1;
+    }
+    return 0;
+}
+
 /* Value-native C Buffer Protocol 1D store.
  * Returns true on success, false on fallback (never raises). */
 bool
@@ -897,15 +937,10 @@ _PyRop_BufferSet1D(PyValueBorrow self, PyValueBorrow idx, PyValueBorrow val)
         return false;
     }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self);
-    PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
-    if (bp == NULL || bp->bf_getbuffer == NULL) {
-        return false;
-    }
     Py_buffer view;
-    if (bp->bf_getbuffer(obj, &view,
-                         PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
+    if (rop_get_pure_c_buffer(
+            obj, &view, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
     {
-        PyErr_Clear();
         return false;
     }
     int ok = 0;
@@ -941,15 +976,10 @@ _PyRop_BufferSet2D(PyValueBorrow self, PyValueBorrow i0, PyValueBorrow i1,
         return false;
     }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self);
-    PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
-    if (bp == NULL || bp->bf_getbuffer == NULL) {
-        return false;
-    }
     Py_buffer view;
-    if (bp->bf_getbuffer(obj, &view,
-                         PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
+    if (rop_get_pure_c_buffer(
+            obj, &view, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
     {
-        PyErr_Clear();
         return false;
     }
     int ok = 0;
@@ -989,13 +1019,8 @@ _PyRop_BufferGet1D(PyValueBorrow self, PyValueBorrow idx)
         return PyValue_NotImplemented;
     }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self);
-    PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
-    if (bp == NULL || bp->bf_getbuffer == NULL) {
-        return PyValue_NotImplemented;
-    }
     Py_buffer view;
-    if (bp->bf_getbuffer(obj, &view, PyBUF_STRIDES | PyBUF_FORMAT) < 0) {
-        PyErr_Clear();
+    if (rop_get_pure_c_buffer(obj, &view, PyBUF_STRIDES | PyBUF_FORMAT) < 0) {
         return PyValue_NotImplemented;
     }
     PyValue res = PyValue_NotImplemented;
@@ -1098,15 +1123,10 @@ _PyRop_BufferLeaseAcquire2D(PyValueBorrow self)
         return false;
     }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self);
-    PyBufferProcs *bp = Py_TYPE(obj)->tp_as_buffer;
-    if (bp == NULL || bp->bf_getbuffer == NULL) {
-        return false;
-    }
     _PyBufferLeaseView *L = &_PyRop_ActiveBufferLease;
-    if (bp->bf_getbuffer(obj, &L->view,
-                         PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
+    if (rop_get_pure_c_buffer(
+            obj, &L->view, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE) < 0)
     {
-        PyErr_Clear();
         return false;
     }
     if (L->view.ndim != 2 || L->view.suboffsets != NULL || L->view.readonly ||

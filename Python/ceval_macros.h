@@ -449,9 +449,14 @@ do { \
     { \
         NEXTOPARG(); \
         PRE_DISPATCH_GOTO(); \
-        if (opcode != IR_H_SWITCH && opcode != ROP_HANDLER_Completion_Call && \
-            _PyFrame_Observed(frame, next_instr)) { \
-            JUMP_TO_LABEL(observe_word); \
+        if (opcode != IR_H_SWITCH && opcode != ROP_HANDLER_Completion_Call) { \
+            if (_PyFrame_Observed(frame, next_instr)) { \
+                JUMP_TO_LABEL(observe_word); \
+            } \
+            if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, IR_OBSERVING) && \
+                            _PyEval_PrepareLeaveObserving(tstate, frame))) { \
+                Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word); \
+            } \
         } \
         DISPATCH_GOTO(); \
     }

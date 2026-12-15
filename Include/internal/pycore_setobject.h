@@ -33,6 +33,14 @@ PyAPI_FUNC(int) _PySet_Update(PyObject *set, PyObject *iterable);
 // Export for the gdb plugin's (python-gdb.py) benefit
 PyAPI_DATA(PyObject *) _PySet_Dummy;
 
+typedef struct {
+    PyObject_HEAD
+    PySetObject *si_set; /* Set to NULL when iterator is exhausted */
+    Py_ssize_t si_used;
+    Py_ssize_t si_pos;
+    Py_ssize_t len;
+} _PySetIterObject;
+
 // The value forms of PySet_Contains(), PySet_Add() and PySet_Discard(): they
 // borrow the key (AddValue takes a count of its own). Internal, like every
 // function that takes or returns a PyValueBorrow; each reader macro lets the

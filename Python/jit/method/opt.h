@@ -130,6 +130,14 @@ extern int _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins);
 extern int _PyMethodOpt_OpCanObserveFrameSlots(const _PyJitIns *ins);
 extern int _PyMethodOpt_RawMemCanWriteFrameSlots(const _PyJitIR *ir,
                                                  const _PyJitIns *ins);
+/* Prove that Frame.slots[slot] is overwritten/cleared inside block `b` from
+ * `start_k` onward with zero intervening deopt guards (except an optional
+ * proven-redundant `allow_guard_k`), raising ops, or frame-slot observers. */
+extern int _PyMethodOpt_SlotConsumedBeforeGuard(const MJBlock *b, int slot,
+                                                uint32_t start_k,
+                                                int32_t allow_guard_k,
+                                                int32_t *out_load_k,
+                                                int32_t *out_clear_k);
 
 static inline int
 _PyMethodOpt_InsCanWriteFrameSlots(const _PyJitIR *ir,

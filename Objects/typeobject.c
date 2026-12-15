@@ -9232,6 +9232,16 @@ type_dealloc(PyObject *self)
     }
 
     _PyObject_GC_UNTRACK(type);
+    /* Detach type from lookup and version caches BEFORE weakref callbacks or
+     * C tp_dealloc calls on tp_base/tp_dict/tp_mro can inspect them. */
+    _PyTypeCache_Invalidate(type);
+#ifndef Py_GIL_DISABLED
+    if (type->tp_version_tag != 0) {
+        _PyType_ClearVersionCache(&_PyInterpreterState_GET()->types,
+                                  type, type->tp_version_tag);
+        type->tp_version_tag = 0;
+    }
+#endif
     type_dealloc_common(type);
 
     // PyObject_ClearWeakRefs() raises an exception if Py_REFCNT() != 0
@@ -9244,14 +9254,6 @@ type_dealloc(PyObject *self)
     Py_XDECREF(type->tp_mro);
     Py_XDECREF(type->tp_cache);
     clear_tp_subclasses(type);
-    _PyTypeCache_Invalidate(type);
-#ifndef Py_GIL_DISABLED
-    if (type->tp_version_tag != 0) {
-        _PyType_ClearVersionCache(&_PyInterpreterState_GET()->types,
-                                  type, type->tp_version_tag);
-        type->tp_version_tag = 0;
-    }
-#endif
 
     /* A type's tp_doc is heap allocated, unlike the tp_doc slots
      * of most other objects.  It's okay to cast it to char *.
@@ -15338,6 +15340,19 @@ _PyType_EnableDirectBufferLoad(PyTypeObject *tp)
 }
 
 int
+_PyBuffer_IsPureC(const PyTypeObject *tp)
+{
+    if (tp == NULL || tp == &_PyBufferWrapper_Type) {
+        return 0;
+    }
+    const PyBufferProcs *bp = tp->tp_as_buffer;
+    return bp != NULL &&
+           bp->bf_getbuffer != NULL &&
+           bp->bf_getbuffer != slot_bf_getbuffer &&
+           bp->bf_releasebuffer != slot_bf_releasebuffer;
+}
+
+int
 _PyType_IsNativeBufferStoreEligible(PyTypeObject *tp)
 {
     if (tp == NULL ||
@@ -15346,10 +15361,7 @@ _PyType_IsNativeBufferStoreEligible(PyTypeObject *tp)
     {
         return 0;
     }
-    if (tp->tp_as_buffer == NULL ||
-        tp->tp_as_buffer->bf_getbuffer == NULL ||
-        tp->tp_as_buffer->bf_getbuffer == slot_bf_getbuffer)
-    {
+    if (!_PyBuffer_IsPureC(tp)) {
         return 0;
     }
     if (tp->tp_as_mapping == NULL ||
@@ -15370,10 +15382,7 @@ _PyType_IsNativeBufferLoadEligible(PyTypeObject *tp)
     {
         return 0;
     }
-    if (tp->tp_as_buffer == NULL ||
-        tp->tp_as_buffer->bf_getbuffer == NULL ||
-        tp->tp_as_buffer->bf_getbuffer == slot_bf_getbuffer)
-    {
+    if (!_PyBuffer_IsPureC(tp)) {
         return 0;
     }
     return 1;

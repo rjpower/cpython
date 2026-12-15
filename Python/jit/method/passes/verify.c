@@ -333,6 +333,373 @@ mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
     Py_UNREACHABLE();
 }
 
+static void
+mj_verify_collect_ext_entries(const MJMethod *m, uint8_t *is_ext_entry)
+{
+    uint32_t nb = m->nblocks;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
+            m->winfo[w].ebb_head != w)
+        {
+            continue;
+        }
+        int32_t eb = m->winfo[w].entry_block;
+        if (eb >= 0 && (uint32_t)eb < nb &&
+            (w == 0 || !m->blocks[eb].no_ext_entry))
+        {
+            is_ext_entry[eb] = 1;
+        }
+    }
+}
+
+static void
+mj_verify_lease_edge(const MJMethod *m, const char *stage,
+                     const uint8_t *is_ext_entry, int8_t *lease_in,
+                     uint32_t *wq, uint32_t *wqt,
+                     uint32_t from_bi, const char *edge_kind,
+                     int32_t tgt, int8_t st)
+{
+    if (tgt < 0) {
+        return;
+    }
+    MJ_VERIFY_CHECK((uint32_t)tgt < m->nblocks,
+                    "B%u %s -> B%d out of range", from_bi, edge_kind, tgt);
+    if (is_ext_entry[tgt]) {
+        MJ_VERIFY_CHECK(st == 0,
+                        "B%u %s -> B%d enters external entry with active buffer lease",
+                        from_bi, edge_kind, tgt);
+    }
+    if (lease_in[tgt] < 0) {
+        lease_in[tgt] = st;
+        wq[(*wqt)++] = (uint32_t)tgt;
+    }
+    else {
+        MJ_VERIFY_CHECK(lease_in[tgt] == st,
+                        "B%u %s -> B%d buffer-lease merge conflict (have %d, existing %d)",
+                        from_bi, edge_kind, tgt, (int)st, (int)lease_in[tgt]);
+    }
+}
+
+/* Forward 2-state (0/1) buffer-lease balance dataflow verifier.
+ * Proves across ALL CFG edges (succ[], guard_targets[], aux_edges) that:
+ *   - Every external entry starts with lease == 0;
+ *   - Acquire requires 0 (succ[0] -> 1, succ[1] -> 0); Release requires 1 -> 0;
+ *   - No merge conflicts (0 vs 1);
+ *   - No Python calls, polls, drains, frame switches, non-NODRAIN closes,
+ *     JUMP_WARM polls, or exit terminators occur while lease == 1. */
+static void
+mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
+                       const char *stage)
+{
+    uint32_t nb = m->nblocks;
+    int8_t *lease_in = PyMem_RawMalloc((size_t)nb);
+    uint32_t *wq = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
+    if (lease_in == NULL || wq == NULL) {
+        PyMem_RawFree(lease_in);
+        PyMem_RawFree(wq);
+        return;
+    }
+    memset(lease_in, -1, (size_t)nb);
+    uint32_t wqh = 0, wqt = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (is_ext_entry[bi]) {
+            lease_in[bi] = 0;
+            wq[wqt++] = bi;
+        }
+    }
+    while (wqh < wqt) {
+        uint32_t bi = wq[wqh++];
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        int8_t st = lease_in[bi];
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->snap != _PyJIT_NO_SNAP) {
+                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                                     bi, "guard", b->guard_targets[ins->snap], st);
+            }
+            if (ins->op == _PyJIT_OP_obj_BufferLeaseRelease) {
+                MJ_VERIFY_CHECK(st == 1,
+                                "B%u %%%u: BufferLeaseRelease with lease=%d (expected 1)",
+                                bi, k, (int)st);
+                st = 0;
+                continue;
+            }
+            if (st == 1) {
+                if (ins->op == _PyJIT_OP_own_Close) {
+                    MJ_VERIFY_CHECK((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0,
+                                    "B%u %%%u: draining own.Close while buffer lease active",
+                                    bi, k);
+                }
+                else {
+                    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+                    MJ_VERIFY_CHECK(
+                        (info->effects & (_PyJIT_EFFECT_runs_python |
+                                          _PyJIT_EFFECT_polls |
+                                          _PyJIT_EFFECT_switches_frame |
+                                          _PyJIT_EFFECT_releases)) == 0 &&
+                        info->reentry < _PyJIT_REENTRY_DRAINS,
+                        "B%u %%%u: %s forbidden while buffer lease active",
+                        bi, k, info->name);
+                }
+            }
+        }
+        if (b->term == MJ_TERM_CASES &&
+            b->u.cases.call_op == _PyJIT_OP_obj_BufferLeaseAcquire2D)
+        {
+            MJ_VERIFY_CHECK(st == 0,
+                            "B%u: BufferLeaseAcquire2D while buffer lease already active",
+                            bi);
+            MJ_VERIFY_CHECK(b->u.cases.ncases == 2,
+                            "B%u: BufferLeaseAcquire2D must have 2 cases", bi);
+            mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                                 bi, "acquire.ok", b->succ[0], 1);
+            mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                                 bi, "acquire.fail", b->succ[1], 0);
+        }
+        else if (b->term == MJ_TERM_CASES) {
+            if (st == 1) {
+                const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
+                MJ_VERIFY_CHECK(
+                    !b->u.cases.drain_after &&
+                    cinfo->reentry < _PyJIT_REENTRY_DRAINS &&
+                    (cinfo->effects & (_PyJIT_EFFECT_runs_python |
+                                       _PyJIT_EFFECT_polls |
+                                       _PyJIT_EFFECT_switches_frame |
+                                       _PyJIT_EFFECT_releases)) == 0,
+                    "B%u: CASES %s forbidden while buffer lease active",
+                    bi, cinfo->name);
+            }
+            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                                     bi, "cases", b->succ[ci], st);
+            }
+        }
+        else if (b->term == MJ_TERM_JUMP || b->term == MJ_TERM_BRANCH) {
+            int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+            for (int si = 0; si < nsucc; si++) {
+                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                                     bi, "succ", b->succ[si], st);
+            }
+        }
+        else if (b->term == MJ_TERM_JUMP_WARM || b->term == MJ_TERM_TAKE_ARGS ||
+                 b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT)
+        {
+            MJ_VERIFY_CHECK(st == 0,
+                            "B%u: terminator %d forbidden while buffer lease active",
+                            bi, (int)b->term);
+            int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+            for (int si = 0; si < nsucc; si++) {
+                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                                     bi, "succ", b->succ[si], 0);
+            }
+        }
+        else {
+            MJ_VERIFY_CHECK(st == 0,
+                            "B%u: exit terminator %d leaks active buffer lease",
+                            bi, (int)b->term);
+            int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
+            int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
+            int32_t extras[5] = {
+                b->fast_t2_bid,
+                (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
+                is_fc ? b->u.dispatch.ret2_bid : -1,
+                is_fc ? b->u.dispatch.tail_t2_bid : -1,
+                is_lc ? b->u.dispatch.leaf_fb_bid : -1,
+            };
+            for (int ei = 0; ei < 5; ei++) {
+                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                                     bi, "aux", extras[ei], 0);
+            }
+        }
+    }
+    PyMem_RawFree(lease_in);
+    PyMem_RawFree(wq);
+}
+
+typedef struct {
+    uint64_t w[2];
+} MJVerifyTplBits;
+
+static inline void
+mj_tpl_bits_set(MJVerifyTplBits *b, int64_t slot)
+{
+    if (slot >= 0 && slot < 128) {
+        b->w[slot >> 6] |= (UINT64_C(1) << (slot & 63));
+    }
+}
+
+static inline int
+mj_tpl_bits_has(MJVerifyTplBits b, int64_t slot)
+{
+    if (slot < 0 || slot >= 128) {
+        return 1;
+    }
+    return (b.w[slot >> 6] & (UINT64_C(1) << (slot & 63))) != 0;
+}
+
+typedef struct {
+    uint32_t         nb;
+    MJVerifyTplBits *def_in;
+    uint8_t         *seen;
+    uint8_t         *in_q;
+    uint32_t        *wq;
+    uint32_t         wqh;
+    uint32_t         wqt;
+    uint32_t         qcount;
+} MJVerifyTplCtx;
+
+static inline void
+mj_verify_tpl_meet(MJVerifyTplCtx *ctx, int32_t tgt, MJVerifyTplBits val)
+{
+    if (tgt < 0 || (uint32_t)tgt >= ctx->nb) {
+        return;
+    }
+    uint32_t u = (uint32_t)tgt;
+    if (!ctx->seen[u]) {
+        ctx->seen[u] = 1;
+        ctx->def_in[u] = val;
+        ctx->in_q[u] = 1;
+        ctx->wq[ctx->wqt] = u;
+        ctx->wqt = (ctx->wqt + 1u == ctx->nb) ? 0u : ctx->wqt + 1u;
+        ctx->qcount++;
+        return;
+    }
+    uint64_t n0 = ctx->def_in[u].w[0] & val.w[0];
+    uint64_t n1 = ctx->def_in[u].w[1] & val.w[1];
+    if (n0 != ctx->def_in[u].w[0] || n1 != ctx->def_in[u].w[1]) {
+        ctx->def_in[u].w[0] = n0;
+        ctx->def_in[u].w[1] = n1;
+        if (!ctx->in_q[u]) {
+            ctx->in_q[u] = 1;
+            ctx->wq[ctx->wqt] = u;
+            ctx->wqt = (ctx->wqt + 1u == ctx->nb) ? 0u : ctx->wqt + 1u;
+            ctx->qcount++;
+        }
+    }
+}
+
+/* Forward definite-assignment dataflow verifier for tpl_slots.
+ * Intersects defined tpl_slot bitsets across ALL CFG edges (succ[],
+ * guard_targets[], aux_edges), starting empty (except epoch_tpl_slot_plus1)
+ * at every external entry (!no_ext_entry), and asserts every trace.TplLoad
+ * reads an initialized tpl_slot. */
+static void
+mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
+                  const char *stage)
+{
+    uint32_t nb = m->nblocks;
+    MJVerifyTplBits *def_in = PyMem_RawCalloc(nb, sizeof(MJVerifyTplBits));
+    uint8_t *seen = PyMem_RawCalloc(nb, 1);
+    uint8_t *in_q = PyMem_RawCalloc(nb, 1);
+    uint32_t *wq = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
+    if (def_in == NULL || seen == NULL || in_q == NULL || wq == NULL) {
+        PyMem_RawFree(def_in);
+        PyMem_RawFree(seen);
+        PyMem_RawFree(in_q);
+        PyMem_RawFree(wq);
+        return;
+    }
+    MJVerifyTplBits ext_init = {{0, 0}};
+    if (m->epoch_tpl_slot_plus1 != 0) {
+        mj_tpl_bits_set(&ext_init, (int64_t)(m->epoch_tpl_slot_plus1 - 1u));
+    }
+    MJVerifyTplCtx ctx = {
+        .nb = nb, .def_in = def_in, .seen = seen, .in_q = in_q,
+        .wq = wq, .wqh = 0, .wqt = 0, .qcount = 0,
+    };
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (is_ext_entry[bi]) {
+            seen[bi] = 1;
+            def_in[bi] = ext_init;
+            in_q[bi] = 1;
+            wq[ctx.wqt] = bi;
+            ctx.wqt = (ctx.wqt + 1u == nb) ? 0u : ctx.wqt + 1u;
+            ctx.qcount++;
+        }
+    }
+    while (ctx.qcount > 0) {
+        uint32_t bi = wq[ctx.wqh];
+        ctx.wqh = (ctx.wqh + 1u == nb) ? 0u : ctx.wqh + 1u;
+        ctx.qcount--;
+        in_q[bi] = 0;
+
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        MJVerifyTplBits cur = def_in[bi];
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->snap != _PyJIT_NO_SNAP) {
+                mj_verify_tpl_meet(&ctx, b->guard_targets[ins->snap], cur);
+            }
+            if (ins->op == _PyJIT_OP_trace_TplStore) {
+                mj_tpl_bits_set(&cur, ins->imm);
+            }
+        }
+        if (b->term == MJ_TERM_CASES) {
+            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                MJVerifyTplBits ecur = cur;
+                if (b->u.cases.payload_slot[ci] >= 0) {
+                    mj_tpl_bits_set(&ecur, b->u.cases.payload_slot[ci]);
+                }
+                if (b->u.cases.second_slot[ci] >= 0) {
+                    mj_tpl_bits_set(&ecur, b->u.cases.second_slot[ci]);
+                }
+                mj_verify_tpl_meet(&ctx, b->succ[ci], ecur);
+            }
+        }
+        else if (b->term == MJ_TERM_ALLOC_INIT) {
+            MJVerifyTplBits ecur0 = cur;
+            mj_tpl_bits_set(&ecur0, b->u.alloc_init.result_slot);
+            mj_verify_tpl_meet(&ctx, b->succ[0], ecur0);
+            mj_verify_tpl_meet(&ctx, b->succ[1], cur);
+        }
+        else {
+            int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+            for (int si = 0; si < nsucc; si++) {
+                mj_verify_tpl_meet(&ctx, b->succ[si], cur);
+            }
+        }
+        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
+        int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
+        int32_t extras[5] = {
+            b->fast_t2_bid,
+            (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
+            is_fc ? b->u.dispatch.ret2_bid : -1,
+            is_fc ? b->u.dispatch.tail_t2_bid : -1,
+            is_lc ? b->u.dispatch.leaf_fb_bid : -1,
+        };
+        for (int ei = 0; ei < 5; ei++) {
+            mj_verify_tpl_meet(&ctx, extras[ei], cur);
+        }
+    }
+
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!seen[bi]) {
+            continue;
+        }
+        const _PyJitIR *ir = m->blocks[bi].ir;
+        MJVerifyTplBits cur = def_in[bi];
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_trace_TplLoad) {
+                MJ_VERIFY_CHECK(
+                    mj_tpl_bits_has(cur, ins->imm),
+                    "B%u %%%u: trace.TplLoad(%lld) reads uninitialized tpl_slot",
+                    bi, k, (long long)ins->imm);
+            }
+            else if (ins->op == _PyJIT_OP_trace_TplStore) {
+                mj_tpl_bits_set(&cur, ins->imm);
+            }
+        }
+    }
+
+    PyMem_RawFree(def_in);
+    PyMem_RawFree(seen);
+    PyMem_RawFree(in_q);
+    PyMem_RawFree(wq);
+}
+
 void
 _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
 {
@@ -383,6 +750,8 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
         }
     }
 
+    int has_lease = 0;
+    int has_tpl_load = 0;
     while (qh < qt) {
         uint32_t bi = q[qh++];
         const MJBlock *b = &m->blocks[bi];
@@ -405,6 +774,21 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
                         bi, (unsigned)b->nguards, (unsigned)b->guards_cap);
 
         mj_verify_block_ir(m, b, stage);
+
+        if (b->term == MJ_TERM_CASES &&
+            b->u.cases.call_op == _PyJIT_OP_obj_BufferLeaseAcquire2D)
+        {
+            has_lease = 1;
+        }
+        for (uint32_t k = 0; k < b->ir->nins; k++) {
+            uint16_t op = b->ir->ins[k].op;
+            if (op == _PyJIT_OP_obj_BufferLeaseRelease) {
+                has_lease = 1;
+            }
+            else if (op == _PyJIT_OP_trace_TplLoad) {
+                has_tpl_load = 1;
+            }
+        }
 
         for (uint16_t g = 0; g < b->nguards; g++) {
             int32_t tgt = b->guard_targets[g];
@@ -449,6 +833,20 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
                 reach[eb] = 1;
                 q[qt++] = (uint32_t)eb;
             }
+        }
+    }
+
+    if (has_lease || (has_tpl_load && m->max_tpl_slots > 0)) {
+        uint8_t *is_ext_entry = PyMem_RawCalloc(nb, 1);
+        if (is_ext_entry != NULL) {
+            mj_verify_collect_ext_entries(m, is_ext_entry);
+            if (has_lease) {
+                mj_verify_buffer_lease(m, is_ext_entry, stage);
+            }
+            if (has_tpl_load && m->max_tpl_slots > 0) {
+                mj_verify_tpl_def(m, is_ext_entry, stage);
+            }
+            PyMem_RawFree(is_ext_entry);
         }
     }
 

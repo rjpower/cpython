@@ -207,6 +207,11 @@ extern PyTypeObject _PyBufferWrapper_Type;
  * deallocation queues such a release (pycore_finalizer_queue.h). */
 extern int _PyBuffer_ReleaseRunsPython(PyObject *obj);
 
+/* Whether tp implements the buffer protocol purely in C (non-NULL
+ * bf_getbuffer, neither PEP 688 __buffer__/__release_buffer__ Python slots
+ * nor _PyBufferWrapper_Type).  Safe for non-reentrant C fast paths. */
+extern int _PyBuffer_IsPureC(const PyTypeObject *tp);
+
 PyAPI_FUNC(PyObject*) _PySuper_Lookup(PyTypeObject *su_type, PyObject *su_obj,
                                  PyObject *name, int *meth_found);
 

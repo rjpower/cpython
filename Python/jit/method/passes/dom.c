@@ -14,6 +14,105 @@
 
 #include "opt.h"
 
+/* Unified CFG edge inspection & atomic rewiring helpers. */
+int
+_PyMethodOpt_BlockTermNSucc(const MJBlock *b)
+{
+    switch (b->term) {
+        case MJ_TERM_JUMP:
+        case MJ_TERM_JUMP_WARM:
+        case MJ_TERM_TAKE_ARGS:
+        case MJ_TERM_SPEND_ARGS:
+            return 1;
+        case MJ_TERM_BRANCH:
+        case MJ_TERM_ALLOC_INIT:
+            return 2;
+        case MJ_TERM_CASES:
+            return (int)b->u.cases.ncases;
+        default:
+            return 0;
+    }
+}
+
+int
+_PyMethodOpt_BlockRedirectTarget(MJMethod *m, int32_t bid,
+                                 int32_t old_target, int32_t new_target)
+{
+    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
+    MJBlock *b = &m->blocks[bid];
+    int changed = 0;
+    int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+    for (int si = 0; si < nsucc; si++) {
+        if (b->succ[si] == old_target) {
+            b->succ[si] = new_target;
+            changed = 1;
+        }
+    }
+    for (uint16_t g = 0; g < b->nguards; g++) {
+        if (b->guard_targets[g] == old_target) {
+            b->guard_targets[g] = new_target;
+            changed = 1;
+        }
+    }
+    if (b->fast_t2_bid == old_target) {
+        b->fast_t2_bid = new_target;
+        changed = 1;
+    }
+    if (b->term == MJ_TERM_EXIT_DISPATCH) {
+        if (b->u.dispatch.fast_call || b->u.dispatch.leaf_call) {
+            if (b->u.dispatch.ret1_bid == old_target) {
+                b->u.dispatch.ret1_bid = new_target;
+                changed = 1;
+            }
+        }
+        if (b->u.dispatch.fast_call) {
+            if (b->u.dispatch.ret2_bid == old_target) {
+                b->u.dispatch.ret2_bid = new_target;
+                changed = 1;
+            }
+            if (b->u.dispatch.tail_t2_bid == old_target) {
+                b->u.dispatch.tail_t2_bid = new_target;
+                changed = 1;
+            }
+        }
+        if (b->u.dispatch.leaf_call) {
+            if (b->u.dispatch.leaf_fb_bid == old_target) {
+                b->u.dispatch.leaf_fb_bid = new_target;
+                changed = 1;
+            }
+        }
+    }
+    return changed;
+}
+
+void
+_PyMethodOpt_BlockForEachEdge(const MJBlock *b,
+                              void (*fn)(const MJBlockEdge *edge, void *ctx),
+                              void *ctx)
+{
+    int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+    for (int si = 0; si < nsucc; si++) {
+        if (b->succ[si] >= 0) {
+            MJBlockEdge e = {
+                .target = b->succ[si],
+                .is_guard = 0,
+                .idx = (uint16_t)si,
+            };
+            fn(&e, ctx);
+        }
+    }
+    for (uint16_t g = 0; g < b->nguards; g++) {
+        if (b->guard_targets[g] >= 0) {
+            MJBlockEdge e = {
+                .target = b->guard_targets[g],
+                .is_guard = 1,
+                .idx = g,
+            };
+            fn(&e, ctx);
+        }
+    }
+}
+
 /* Local inline successor extraction (avoids out-of-line calls to
  * _PyMethodJit_BlockSuccs in dom.c hot loops). */
 static inline int
@@ -1158,6 +1257,10 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         for (uint32_t pi = dt->pred_off[h]; pi < dt->pred_off[h + 1]; pi++) {
             uint32_t p = dt->pred_edges[pi];
             if (p == (uint32_t)d) {
+                uint32_t gk = mj_dom_first_guard_k_for_target(db, (int32_t)h);
+                if (gk < min_d_guard_k) {
+                    min_d_guard_k = gk;
+                }
                 continue;
             }
             if (p == dt->root || p >= nb || dt->rpo_idx[p] < 0 ||
@@ -1185,6 +1288,33 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
     }
     dt->cold_kill_slots[bi] = kill_slots;
     dt->cold_kill_heap[bi] = kill_heap;
+#ifndef NDEBUG
+    /* Structural cross-check: every block x in cold_vis U hot_vis U {bi}
+     * targeted by a guard in d = cold_rejoin_dom[bi] must satisfy
+     * cold_rejoin_from_out[bi] == 0 && cold_rejoin_dom_k[bi] <= first_guard_k(d, x). */
+    {
+        uint32_t nins_d = db->ir->nins;
+        uint32_t gk_bi = mj_dom_first_guard_k_for_target(db, (int32_t)bi);
+        if (gk_bi < nins_d) {
+            assert(dt->cold_rejoin_from_out[bi] == 0);
+            assert((uint32_t)dt->cold_rejoin_dom_k[bi] <= gk_bi);
+        }
+        for (uint32_t ci = 0; ci < cqt; ci++) {
+            uint32_t gk = mj_dom_first_guard_k_for_target(db, (int32_t)cold_q[ci]);
+            if (gk < nins_d) {
+                assert(dt->cold_rejoin_from_out[bi] == 0);
+                assert((uint32_t)dt->cold_rejoin_dom_k[bi] <= gk);
+            }
+        }
+        for (uint32_t hi = 0; hi < hqt; hi++) {
+            uint32_t gk = mj_dom_first_guard_k_for_target(db, (int32_t)hot_q[hi]);
+            if (gk < nins_d) {
+                assert(dt->cold_rejoin_from_out[bi] == 0);
+                assert((uint32_t)dt->cold_rejoin_dom_k[bi] <= gk);
+            }
+        }
+    }
+#endif
 cleanup:
     for (uint32_t ci = 0; ci < cqt; ci++) {
         cold_vis[cold_q[ci]] = 0;

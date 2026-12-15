@@ -727,6 +727,26 @@ extern int _PyMethodJit_RefOnlyUsedBy(const MJBlock *b, _PyJitRef r,
                                       uint32_t only_k);
 extern void _PyMethodJit_BlockSuccs(const MJBlock *b,
                                     int32_t out[MJ_MAX_CASES], int *nout);
+
+/* Unified CFG edge inspection & atomic rewiring (passes/dom.c).
+ * Always handles BOTH terminator successors (b->succ[]) AND guard side-exit
+ * targets (b->guard_targets[]) together, preventing succ[]/guard_targets[]
+ * drift when passes rewire CFG edges. */
+typedef struct {
+    int32_t  target;
+    uint8_t  is_guard;  /* 0 = b->succ[idx], 1 = b->guard_targets[idx] */
+    uint16_t idx;
+} MJBlockEdge;
+
+extern int _PyMethodOpt_BlockTermNSucc(const MJBlock *b);
+extern int _PyMethodOpt_BlockRedirectTarget(MJMethod *m, int32_t bid,
+                                            int32_t old_target,
+                                            int32_t new_target);
+extern void _PyMethodOpt_BlockForEachEdge(
+    const MJBlock *b,
+    void (*fn)(const MJBlockEdge *edge, void *ctx),
+    void *ctx);
+
 extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
                                              uint8_t *reachable,
                                              uint32_t *bfs_q);

@@ -1462,7 +1462,7 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     /* Handler 0 is no pair predecessor (INSTRUCTION_STATS()) */
     activation.last_handler = 0;
 #endif
-    tstate_impl->eval_activation = &activation;
+    _PyEval_LinkActivation(tstate_impl, &activation);
 #if _Py_STACK_GROWS_DOWN
     assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
     assert(activation.previous == NULL ||
@@ -1510,7 +1510,7 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     assert(tstate_impl->eval_activation == &activation);
     /* The recorder ended any recording of this activation at its exit */
     assert(tstate_impl->trace_activation != &activation);
-    tstate_impl->eval_activation = activation.previous;
+    _PyEval_UnlinkActivation(tstate_impl, &activation);
     goto leave;
 
 early_exit:
@@ -1523,7 +1523,7 @@ early_exit:
     assert(frame == &entry->frame);
     /* Restore previous frame and exit */
     tstate->current_frame = frame->previous;
-    tstate_impl->eval_activation = activation.previous;
+    _PyEval_UnlinkActivation(tstate_impl, &activation);
     result = PyValue_NULL;
 
 leave:

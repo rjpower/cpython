@@ -86,12 +86,30 @@ typedef struct _PyTraceSlab {
     struct _PyTraceSlab *next;
 } _PyTraceSlab;
 
+#ifndef NDEBUG
+static int
+slot_in_slabs(const _PyTraceManager *mgr, const _PyTraceSlot *slot)
+{
+    const uint8_t *p = (const uint8_t *)slot;
+    for (const _PyTraceSlab *s = mgr->slabs; s != NULL; s = s->next) {
+        if (p >= s->page.start &&
+            p + sizeof(_PyTraceSlot) <= s->page.start + s->page.size &&
+            ((size_t)(p - s->page.start) % sizeof(_PyTraceSlot)) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
 static void
 slot_push(_PyTraceManager *mgr, _PyTraceSlot *slot)
 {
     /* A free slot's 8 bytes hold the next free slot */
     static_assert(sizeof(_PyTraceSlot) >= sizeof(void *),
                   "_PyTraceSlot must hold a freelist pointer");
+    assert(slot_in_slabs(mgr, slot));
     memcpy((void *)slot, &mgr->free_slots, sizeof(void *));
     mgr->free_slots = slot;
 }
@@ -119,7 +137,9 @@ _PyTrace_SlotAlloc(PyInterpreterState *interp)
         }
     }
     _PyTraceSlot *slot = mgr->free_slots;
+    assert(slot_in_slabs(mgr, slot));
     memcpy(&mgr->free_slots, (const void *)slot, sizeof(void *));
+    assert(mgr->free_slots == NULL || slot_in_slabs(mgr, mgr->free_slots));
     return slot;
 }
 

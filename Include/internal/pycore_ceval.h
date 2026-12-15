@@ -113,6 +113,38 @@ typedef struct _PyEvalActivation {
 #endif
 } _PyEvalActivation;
 
+/* Link/unlink a stack-allocated _PyEvalActivation on tstate_impl and keep
+ * interp->ceval.eval_activations in sync so JIT reclamation detects any
+ * activation hidden on a suspended C-stack fiber (e.g. greenlet). */
+static inline void
+_PyEval_LinkActivation(_PyThreadStateImpl *tstate_impl,
+                       _PyEvalActivation *activation)
+{
+    tstate_impl->eval_activation = activation;
+#ifdef Py_GIL_DISABLED
+    _Py_atomic_add_uint32(&tstate_impl->base.interp->ceval.eval_activations, 1);
+#else
+    tstate_impl->base.interp->ceval.eval_activations++;
+#endif
+}
+
+static inline void
+_PyEval_UnlinkActivation(_PyThreadStateImpl *tstate_impl,
+                         _PyEvalActivation *activation)
+{
+    assert(tstate_impl->eval_activation == activation);
+    tstate_impl->eval_activation = activation->previous;
+#ifdef Py_GIL_DISABLED
+    uint32_t prev = _Py_atomic_add_uint32(
+        &tstate_impl->base.interp->ceval.eval_activations, (uint32_t)-1);
+    assert(prev > 0);
+    (void)prev;
+#else
+    assert(tstate_impl->base.interp->ceval.eval_activations > 0);
+    tstate_impl->base.interp->ceval.eval_activations--;
+#endif
+}
+
 /* Retain a failed source event's handler recipe across cleanup reentry. */
 extern void _PyEval_RecordSourceError(PyThreadState *tstate,
                                     _PyInterpreterFrame *frame,

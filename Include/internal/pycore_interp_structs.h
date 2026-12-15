@@ -125,6 +125,11 @@ struct _ceval_state {
        jit_config.jit_warmup_base, rises to jit_config.jit_warmup_over while
        live hot/cold bytes exceed the configured budgets (Python/jit.c). */
     uint32_t jit_warmup;
+    /* Live _PyEvalActivation records across all threads and suspended
+       C-stack fibers (e.g. greenlet).  Compared against activations visible
+       on tstate->eval_activation chains during JIT unit/trace reclamation
+       (Python/jit/core/jit.c). */
+    uint32_t eval_activations;
     uint64_t jit_live_hot_bytes;
     uint64_t jit_live_cold_bytes;
     uint64_t jit_live_tier1_hot_bytes;

@@ -2661,7 +2661,7 @@ eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #ifdef Py_STATS
     activation.last_handler = 0;
 #endif
-    tstate_impl->eval_activation = &activation;
+    _PyEval_LinkActivation(tstate_impl, &activation);
 #if _Py_STACK_GROWS_DOWN
     assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
     assert(activation.previous == NULL ||
@@ -2697,7 +2697,7 @@ eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
     assert(tstate_impl->eval_activation == &activation);
     assert(tstate_impl->trace_activation != &activation);
-    tstate_impl->eval_activation = activation.previous;
+    _PyEval_UnlinkActivation(tstate_impl, &activation);
     tstate_impl->jit_departing = activation.jit_departing;
     if (Py_UNLIKELY(activation.previous == NULL &&
                     (tstate->interp->ceval.jit_dead != NULL ||

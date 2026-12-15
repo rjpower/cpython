@@ -6025,6 +6025,31 @@ jit_compile(PyObject *self, PyObject *code_object)
 #endif
 }
 
+/* Simulate a C-level fiber/greenlet switch: temporarily hide the caller's
+ * eval_activation, current_frame, and jit_departing (matching what greenlet
+ * saves/restores across a C stack switch), invoke callable(), and restore the
+ * saved state before returning back into the caller's in-flight frame. */
+static PyObject *
+call_with_suspended_activation(PyObject *self, PyObject *callable)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyEvalActivation *saved_activation = tstate_impl->eval_activation;
+    _PyInterpreterFrame *saved_frame = tstate->current_frame;
+    uint8_t saved_departing = tstate_impl->jit_departing;
+
+    tstate_impl->eval_activation = NULL;
+    tstate->current_frame = NULL;
+    tstate_impl->jit_departing = 0;
+
+    PyObject *res = PyObject_CallNoArgs(callable);
+
+    tstate_impl->eval_activation = saved_activation;
+    tstate->current_frame = saved_frame;
+    tstate_impl->jit_departing = saved_departing;
+    return res;
+}
+
 #ifdef _PY_JIT_SUPPORTED
 
 /* The trace manager's test hooks (Python/trace_manager.c).  Traces are
@@ -6350,6 +6375,7 @@ static PyMethodDef module_functions[] = {
     {"jit_stats", jit_stats, METH_NOARGS},
     {"jit_heat", jit_heat, METH_O},
     {"set_jit_warmup", set_jit_warmup, METH_O},
+    {"call_with_suspended_activation", call_with_suspended_activation, METH_O},
     {"test_frame_arena", test_frame_arena, METH_NOARGS},
     {"check_ir_retirement", _PyCFunction_CAST(check_ir_retirement),
      METH_VARARGS | METH_KEYWORDS, NULL},

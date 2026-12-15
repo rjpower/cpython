@@ -686,6 +686,38 @@ frame_running(PyInterpreterState *interp, const _PyIRWord *words,
     return found;
 }
 
+/* Whether any thread of interp has a suspended evaluation activation not
+ * currently linked on tstate->eval_activation (e.g. a C stack-switching
+ * fiber/greenlet whose activation chain and C stack were saved away).  A
+ * suspended fiber's saved C stack may hold live return addresses into any
+ * superseded JIT unit or trace, so reclamation must wait until every
+ * activation is visible again. */
+static bool
+has_suspended_activations(PyInterpreterState *interp)
+{
+    uint32_t visible = 0;
+    HEAD_LOCK(interp->runtime);
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
+        for (_PyEvalActivation *a = impl->eval_activation;
+             a != NULL; a = a->previous)
+        {
+            visible++;
+        }
+    }
+    uint32_t active =
+#ifdef Py_GIL_DISABLED
+        _Py_atomic_load_uint32(&interp->ceval.eval_activations);
+#else
+        interp->ceval.eval_activations;
+#endif
+    HEAD_UNLOCK(interp->runtime);
+#ifndef Py_GIL_DISABLED
+    assert(visible <= active);
+#endif
+    return visible < active;
+}
+
 /* Whether a thread of interp may still run unit, which is on the dead list
  * or superseded */
 static bool
@@ -693,6 +725,7 @@ may_run(PyInterpreterState *interp, const _PyJitUnit *unit,
         const _PyInterpreterFrame *evaluating)
 {
     return in_departure_window(interp) ||
+           has_suspended_activations(interp) ||
            (unit->superseded && frame_running(interp, unit->words, evaluating));
 }
 
@@ -717,10 +750,13 @@ supersede(PyInterpreterState *interp, _PyJitUnit *unit,
 static void
 reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating)
 {
+    if (in_departure_window(interp) || has_suspended_activations(interp)) {
+        return;
+    }
     _PyJitUnit **link = &interp->ceval.jit_dead;
     while (*link != NULL) {
         _PyJitUnit *unit = *link;
-        if (may_run(interp, unit, evaluating)) {
+        if (unit->superseded && frame_running(interp, unit->words, evaluating)) {
             link = &unit->older;
             continue;
         }
@@ -740,7 +776,7 @@ int
 _PyJit_ThreadsMayRun(PyInterpreterState *interp, const _PyIRWord *const *words,
                      Py_ssize_t nwords)
 {
-    if (in_departure_window(interp)) {
+    if (in_departure_window(interp) || has_suspended_activations(interp)) {
         return 1;
     }
     for (Py_ssize_t i = 0; i < nwords; i++) {

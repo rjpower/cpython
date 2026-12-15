@@ -833,6 +833,7 @@ OPENSSL_INCLUDES
 ENSUREPIP
 CFLAGS_EVALUATOR
 CFLAGS_CEVAL
+JIT_OS_PLATFORM
 JIT_BACKEND_ARCH
 SRCDIRS
 THREADHEADERS
@@ -35023,6 +35024,13 @@ case $host_cpu in #(
     JIT_BACKEND_ARCH=x86_64 ;;
 esac
 
+case $host_os in #(
+  darwin*) :
+    JIT_OS_PLATFORM=darwin ;; #(
+  *) :
+    JIT_OS_PLATFORM=linux ;;
+esac
+
 SRCDIRS="\
   Modules \
   Modules/_ctypes \
@@ -35052,6 +35060,7 @@ SRCDIRS="\
   Python/regcfg \
   Python/jit \
   Python/jit/core \
+  Python/jit/core/platform \
   Python/jit/ir \
   Python/jit/target \
   Python/jit/method \

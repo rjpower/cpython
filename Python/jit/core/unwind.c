@@ -237,30 +237,8 @@ _PyJitUnwind_End(_PyJitUnwind *u)
 
 #ifdef _PY_JIT_SUPPORTED
 
-#include "pycore_lock.h"            // PyMutex
 #include "jit_asm.h"         // _PyJitAsm, _PyJitCfiRow, _PyJitTarget_DwarfReg
-
-#ifdef __linux__
-#  include <elf.h>
-#endif
-
-/* libgcc / Apple libunwind export these, though headers rarely declare them.
- * On macOS (Apple libunwind), __register_frame / __deregister_frame expect a
- * pointer to a single FDE rather than a zero-terminated CIE+FDE table. */
-extern void __register_frame(const void *);
-extern void __deregister_frame(const void *);
-
-static const void *
-eh_frame_register_ptr(const uint8_t *eh_frame)
-{
-#ifdef __APPLE__
-    uint32_t cie_len = 0;
-    memcpy(&cie_len, eh_frame, sizeof(cie_len));
-    return eh_frame + 4 + cie_len;
-#else
-    return eh_frame;
-#endif
-}
+#include "platform.h"        // _PyJitOs_*
 
 size_t
 _PyJitUnwind_Terminate(_PyJitUnwind *u)
@@ -412,269 +390,30 @@ _PyJitUnwind_FreeBuf(_PyJitUnwindEntry *entry)
     }
 }
 
-#ifdef __linux__
-/* gdb's JIT interface: gdb sets a breakpoint in __jit_debug_register_code()
- * and, when it is hit, reads the symbol file (an ELF image in this process's
- * memory) of descriptor.relevant_entry.  The list and the descriptor are
- * guarded by one lock. */
-enum {
-    JIT_NOACTION = 0,
-    JIT_REGISTER_FN = 1,
-    JIT_UNREGISTER_FN = 2,
-};
-
-struct jit_code_entry {
-    struct jit_code_entry *next;
-    struct jit_code_entry *prev;
-    const char *symfile_addr;
-    uint64_t symfile_size;
-};
-
-struct jit_descriptor {
-    uint32_t version;
-    uint32_t action_flag;
-    struct jit_code_entry *relevant_entry;
-    struct jit_code_entry *first_entry;
-};
-
-static PyMutex jit_debug_mutex;
-
-Py_EXPORTED_SYMBOL volatile struct jit_descriptor __jit_debug_descriptor = {
-    1, JIT_NOACTION, NULL, NULL
-};
-
-Py_EXPORTED_SYMBOL void __attribute__((noinline))
-__jit_debug_register_code(void)
-{
-    /* gdb's breakpoint; keep the call from being optimised away */
-    __asm__ __volatile__("" ::: "memory");
-}
-
-static void
-gdb_announce(struct jit_code_entry *entry, uint32_t action)
-{
-    __jit_debug_descriptor.relevant_entry = entry;
-    __jit_debug_descriptor.action_flag = action;
-    __jit_debug_register_code();
-    __jit_debug_descriptor.action_flag = JIT_NOACTION;
-    __jit_debug_descriptor.relevant_entry = NULL;
-}
-
-/* An ELF image for gdb of one unit: .text (and optional .text.cold), which
- * describe the code in this process's memory (SHT_NOBITS), function symbols,
- * and the unit's .eh_frame (using DW_EH_PE_absptr so FDE addresses are
- * position-independent).  Returns the entry, or NULL if there is no memory. */
-static struct jit_code_entry *
-gdb_register(const _PyJitCode *hot_code, const _PyJitCode *cold_code,
-             const _PyJitUnwindEntry *unwind, const char *name)
-{
-    int has_hot = hot_code != NULL && hot_code->start != NULL && hot_code->size > 0;
-    int has_cold = cold_code != NULL && cold_code->start != NULL && cold_code->size > 0;
-    if (!has_hot && !has_cold) {
-        return NULL;
-    }
-
-    int split = has_hot && has_cold;
-    const _PyJitCode *primary = has_hot ? hot_code : cold_code;
-
-    enum {
-        SH_NULL = 0,
-        SH_TEXT = 1,
-        SH_TEXT_COLD = 2,
-        SH_EH_FRAME = 3,
-        SH_SHSTRTAB = 4,
-        SH_STRTAB = 5,
-        SH_SYMTAB = 6,
-        SH_NUM = 7,
-    };
-    static const char shstrtab[] =
-        "\0.text\0.text.cold\0.eh_frame\0.shstrtab\0.strtab\0.symtab";
-    const size_t sh_text = 1;
-    const size_t sh_text_cold = sh_text + sizeof(".text");
-    const size_t sh_eh_frame = sh_text_cold + sizeof(".text.cold");
-    const size_t sh_shstrtab = sh_eh_frame + sizeof(".eh_frame");
-    const size_t sh_strtab = sh_shstrtab + sizeof(".shstrtab");
-    const size_t sh_symtab = sh_strtab + sizeof(".strtab");
-
-    size_t name_len = strlen(name);
-    size_t cold_name_off = 1 + name_len + 1;
-    size_t strtab_size = split
-        ? (cold_name_off + name_len + sizeof(".cold"))
-        : (1 + name_len + 1);
-    size_t nsyms = split ? 5 : 3;
-    size_t symtab_size = nsyms * sizeof(Elf64_Sym);
-
-    size_t frame_size = unwind->eh_frame_hot_size + unwind->eh_frame_cold_size + 4;
-
-    size_t eh_off = _Py_SIZE_ROUND_UP(sizeof(Elf64_Ehdr), 16);
-    size_t shstr_off = eh_off + frame_size;
-    size_t str_off = shstr_off + sizeof(shstrtab);
-    size_t sym_off = _Py_SIZE_ROUND_UP(str_off + strtab_size, 8);
-    size_t sh_off = _Py_SIZE_ROUND_UP(sym_off + symtab_size, sizeof(Elf64_Shdr));
-    size_t total_size = sh_off + SH_NUM * sizeof(Elf64_Shdr);
-
-    struct jit_code_entry *entry = PyMem_RawCalloc(1, sizeof(*entry) + total_size);
-    if (entry == NULL) {
-        return NULL;
-    }
-    uint8_t *buf = (uint8_t *)(entry + 1);
-
-    Elf64_Ehdr *ehdr = (Elf64_Ehdr *)buf;
-    memcpy(ehdr->e_ident, ELFMAG, SELFMAG);
-    ehdr->e_ident[EI_CLASS] = ELFCLASS64;
-    ehdr->e_ident[EI_DATA] = ELFDATA2LSB;
-    ehdr->e_ident[EI_VERSION] = EV_CURRENT;
-    ehdr->e_ident[EI_OSABI] = ELFOSABI_NONE;
-    ehdr->e_type = ET_DYN;
-    ehdr->e_machine = _PyJitUnwind_Target.elf_machine;
-    ehdr->e_version = EV_CURRENT;
-    ehdr->e_shoff = sh_off;
-    ehdr->e_ehsize = sizeof(Elf64_Ehdr);
-    ehdr->e_shentsize = sizeof(Elf64_Shdr);
-    ehdr->e_shnum = SH_NUM;
-    ehdr->e_shstrndx = SH_SHSTRTAB;
-
-    uint8_t *eh_dst = buf + eh_off;
-    if (unwind->eh_frame_hot != NULL && unwind->eh_frame_hot_size > 0) {
-        memcpy(eh_dst, unwind->eh_frame_hot, unwind->eh_frame_hot_size);
-        eh_dst += unwind->eh_frame_hot_size;
-    }
-    if (unwind->eh_frame_cold != NULL && unwind->eh_frame_cold_size > 0) {
-        memcpy(eh_dst, unwind->eh_frame_cold, unwind->eh_frame_cold_size);
-        eh_dst += unwind->eh_frame_cold_size;
-    }
-    /* Trailing 4 zero bytes already zeroed by PyMem_RawCalloc. */
-
-    memcpy(buf + shstr_off, shstrtab, sizeof(shstrtab));
-    memcpy(buf + str_off + 1, name, name_len);
-    if (split) {
-        memcpy(buf + str_off + cold_name_off, name, name_len);
-        memcpy(buf + str_off + cold_name_off + name_len, ".cold", sizeof(".cold"));
-    }
-
-    Elf64_Sym *syms = (Elf64_Sym *)(buf + sym_off);
-    syms[1].st_info = ELF64_ST_INFO(STB_LOCAL, STT_SECTION);
-    syms[1].st_shndx = SH_TEXT;
-    if (split) {
-        syms[2].st_info = ELF64_ST_INFO(STB_LOCAL, STT_SECTION);
-        syms[2].st_shndx = SH_TEXT_COLD;
-        syms[3].st_name = 1;
-        syms[3].st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
-        syms[3].st_other = STV_DEFAULT;
-        syms[3].st_shndx = SH_TEXT;
-        syms[3].st_value = (Elf64_Addr)(uintptr_t)hot_code->start;
-        syms[3].st_size = hot_code->size;
-        syms[4].st_name = (Elf64_Word)cold_name_off;
-        syms[4].st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
-        syms[4].st_other = STV_DEFAULT;
-        syms[4].st_shndx = SH_TEXT_COLD;
-        syms[4].st_value = (Elf64_Addr)(uintptr_t)cold_code->start;
-        syms[4].st_size = cold_code->size;
-    }
-    else {
-        syms[2].st_name = 1;
-        syms[2].st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
-        syms[2].st_other = STV_DEFAULT;
-        syms[2].st_shndx = SH_TEXT;
-        syms[2].st_value = (Elf64_Addr)(uintptr_t)primary->start;
-        syms[2].st_size = primary->size;
-    }
-
-    Elf64_Shdr *shdrs = (Elf64_Shdr *)(buf + sh_off);
-    shdrs[SH_TEXT] = (Elf64_Shdr){
-        .sh_name = sh_text, .sh_type = SHT_NOBITS,
-        .sh_flags = SHF_ALLOC | SHF_EXECINSTR,
-        .sh_addr = (Elf64_Addr)(uintptr_t)primary->start,
-        .sh_size = primary->size,
-        .sh_addralign = 16};
-    if (split) {
-        shdrs[SH_TEXT_COLD] = (Elf64_Shdr){
-            .sh_name = sh_text_cold, .sh_type = SHT_NOBITS,
-            .sh_flags = SHF_ALLOC | SHF_EXECINSTR,
-            .sh_addr = (Elf64_Addr)(uintptr_t)cold_code->start,
-            .sh_size = cold_code->size,
-            .sh_addralign = 16};
-    }
-    shdrs[SH_EH_FRAME] = (Elf64_Shdr){
-        .sh_name = sh_eh_frame, .sh_type = SHT_PROGBITS, .sh_flags = SHF_ALLOC,
-        .sh_addr = (Elf64_Addr)(uintptr_t)(buf + eh_off),
-        .sh_offset = eh_off, .sh_size = frame_size, .sh_addralign = 8};
-    shdrs[SH_SHSTRTAB] = (Elf64_Shdr){
-        .sh_name = sh_shstrtab, .sh_type = SHT_STRTAB,
-        .sh_offset = shstr_off, .sh_size = sizeof(shstrtab), .sh_addralign = 1};
-    shdrs[SH_STRTAB] = (Elf64_Shdr){
-        .sh_name = sh_strtab, .sh_type = SHT_STRTAB,
-        .sh_offset = str_off, .sh_size = strtab_size, .sh_addralign = 1};
-    shdrs[SH_SYMTAB] = (Elf64_Shdr){
-        .sh_name = sh_symtab, .sh_type = SHT_SYMTAB,
-        .sh_offset = sym_off, .sh_size = symtab_size,
-        .sh_link = SH_STRTAB, .sh_info = split ? 3 : 2,
-        .sh_addralign = 8, .sh_entsize = sizeof(Elf64_Sym)};
-
-    entry->symfile_addr = (const char *)buf;
-    entry->symfile_size = total_size;
-    PyMutex_Lock(&jit_debug_mutex);
-    entry->next = __jit_debug_descriptor.first_entry;
-    if (entry->next != NULL) {
-        entry->next->prev = entry;
-    }
-    __jit_debug_descriptor.first_entry = entry;
-    gdb_announce(entry, JIT_REGISTER_FN);
-    PyMutex_Unlock(&jit_debug_mutex);
-    return entry;
-}
-
-static void
-gdb_deregister(struct jit_code_entry *entry)
-{
-    PyMutex_Lock(&jit_debug_mutex);
-    if (entry->prev != NULL) {
-        entry->prev->next = entry->next;
-    }
-    else {
-        __jit_debug_descriptor.first_entry = entry->next;
-    }
-    if (entry->next != NULL) {
-        entry->next->prev = entry->prev;
-    }
-    gdb_announce(entry, JIT_UNREGISTER_FN);
-    PyMutex_Unlock(&jit_debug_mutex);
-    PyMem_RawFree(entry);
-}
-#endif  /* __linux__ */
-
 void
 _PyJitUnwind_Register(_PyJitUnwindEntry *entry, const _PyJitCode *hot_code,
                       const _PyJitCode *cold_code, const char *name)
 {
     if (entry->eh_frame_hot != NULL) {
-        __register_frame(eh_frame_register_ptr(entry->eh_frame_hot));
+        _PyJitOs_RegisterEhFrame(entry->eh_frame_hot);
     }
     if (entry->eh_frame_cold != NULL) {
-        __register_frame(eh_frame_register_ptr(entry->eh_frame_cold));
+        _PyJitOs_RegisterEhFrame(entry->eh_frame_cold);
     }
-#ifdef __linux__
-    entry->gdb = gdb_register(hot_code, cold_code, entry, name);
-#else
-    (void)hot_code;
-    (void)cold_code;
-    (void)name;
-#endif
+    entry->gdb = _PyJitOs_GdbRegister(hot_code, cold_code, entry, name);
 }
 
 void
 _PyJitUnwind_Deregister(_PyJitUnwindEntry *entry)
 {
-#ifdef __linux__
     if (entry->gdb != NULL) {
-        gdb_deregister(entry->gdb);
+        _PyJitOs_GdbDeregister((struct jit_code_entry *)entry->gdb);
     }
-#endif
     if (entry->eh_frame_cold != NULL) {
-        __deregister_frame(eh_frame_register_ptr(entry->eh_frame_cold));
+        _PyJitOs_DeregisterEhFrame(entry->eh_frame_cold);
     }
     if (entry->eh_frame_hot != NULL) {
-        __deregister_frame(eh_frame_register_ptr(entry->eh_frame_hot));
+        _PyJitOs_DeregisterEhFrame(entry->eh_frame_hot);
     }
     PyMem_RawFree(entry->eh_frame);
     *entry = (_PyJitUnwindEntry){0};
@@ -683,11 +422,7 @@ _PyJitUnwind_Deregister(_PyJitUnwindEntry *entry)
 void
 _PyJitUnwind_AfterFork_Child(void)
 {
-#ifdef __linux__
-    /* Another thread may have held the lock at fork(); only this thread
-     * runs in the child, and it is not inside a registration. */
-    jit_debug_mutex = (PyMutex){0};
-#endif
+    _PyJitOs_GdbAfterForkChild();
 }
 
 #endif  // _PY_JIT_SUPPORTED

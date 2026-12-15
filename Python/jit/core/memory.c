@@ -2,72 +2,16 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"
+#include "platform.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
-#ifdef __APPLE__
-#  include <dlfcn.h>                // dladdr()
-#  include <libkern/OSCacheControl.h>  // sys_icache_invalidate()
-#  include <mach-o/getsect.h>       // getsegmentdata()
-#  include <mach-o/loader.h>        // struct mach_header_64
-#  include <pthread.h>              // pthread_jit_write_protect_np()
-#else
-#  include <link.h>                 // dl_iterate_phdr()
-#endif
-#include <sys/mman.h>
-#include <unistd.h>
-
-#if defined(__APPLE__) && defined(__aarch64__)
-#  define JIT_USE_MAP_JIT 1
-#else
-#  define JIT_USE_MAP_JIT 0
-#endif
-
-#if !defined(__APPLE__) && !defined(MAP_FIXED_NOREPLACE)
-#  define MAP_FIXED_NOREPLACE 0x100000
-#endif
-
-#if defined(__aarch64__)
-/* AArch64 direct B/BL reach is +-128 MiB; keep the reservation within 64 MiB
- * so hot<->cold branches always fit in a single B instruction. */
-#  define RESERVATION_SIZE ((size_t)64 << 20)
-#  define MAX_SPAN (((uintptr_t)1 << 27) - ((uintptr_t)1 << 20))
-#else
-#  define RESERVATION_SIZE ((size_t)512 << 20)
-// Every call from the reservation to the text must stay below 2 GiB.  The
-// slack covers the rel32 field's own offset and rounding.
-#  define MAX_SPAN (((uintptr_t)1 << 31) - ((uintptr_t)1 << 20))
-#endif
 // Candidate addresses are tried at this stride away from the text.
 #define SEARCH_STRIDE ((uintptr_t)4 << 20)
 
-static inline void
-jit_icache_invalidate(void *start, size_t size)
-{
-#if defined(__APPLE__)
-    sys_icache_invalidate(start, size);
-#elif defined(__aarch64__)
-    __builtin___clear_cache((char *)start, (char *)start + size);
-#else
-    (void)start;
-    (void)size;
-#endif
-}
-
-static inline int
-jit_mprotect(void *addr, size_t len, int prot)
-{
-#if JIT_USE_MAP_JIT
-    /* Apple Silicon MAP_JIT pages remain mapped RWX and enforce W^X per-thread
-     * via pthread_jit_write_protect_np(); mprotect() is not used on them. */
-    (void)addr;
-    (void)len;
-    (void)prot;
-    return 0;
-#else
-    return mprotect(addr, len, prot);
-#endif
-}
+#define JIT_PROT_NONE _PyJIT_OS_PROT_NONE
+#define JIT_PROT_RW   (_PyJIT_OS_PROT_READ | _PyJIT_OS_PROT_WRITE)
+#define JIT_PROT_RX   (_PyJIT_OS_PROT_READ | _PyJIT_OS_PROT_EXEC)
 
 // Transparent huge page granularity (2 MiB) and minimum live pages in a 2 MiB
 // chunk before promoting it to a unified 2 MiB THP mapping.
@@ -160,7 +104,7 @@ static struct {
     uint8_t *used;                // one byte per page: PAGE_FREE/(WHOLE|SLAB)[|COLD][|RX]
     JitChunk *chunks;             // one entry per 2 MiB THP chunk, or NULL if disabled
     size_t pages_per_chunk;       // THP_CHUNK_SIZE / page_size, or 0 if THP disabled
-    size_t nchunks;               // RESERVATION_SIZE / THP_CHUNK_SIZE
+    size_t nchunks;               // _PyJIT_CODE_RESERVATION_SIZE / THP_CHUNK_SIZE
     size_t cold_code_start;       // starting page index for cold code band
     size_t next_hot;              // upward search cursor for hot code pages [0, npages]
     size_t next_cold;             // upward search cursor for cold code pages [0, npages]
@@ -175,156 +119,38 @@ static struct {
     size_t slab_table_cap;        // power of 2, or 0
     size_t nslabs;
     JitSlab *buckets[JIT_MEM_NPOOLS][SLAB_NUM_BUCKETS];
-#if JIT_USE_MAP_JIT
-    size_t map_jit_rw_depth;      // nested unsealed code blocks on MAP_JIT
-#endif
 } memory;
 
-static inline void
-jit_map_jit_write_begin(void)
-{
-#if JIT_USE_MAP_JIT
-    if (memory.map_jit_rw_depth++ == 0) {
-        pthread_jit_write_protect_np(0);
-    }
-#endif
-}
-
-static inline void
-jit_map_jit_write_end(void)
-{
-#if JIT_USE_MAP_JIT
-    assert(memory.map_jit_rw_depth > 0);
-    if (--memory.map_jit_rw_depth == 0) {
-        pthread_jit_write_protect_np(1);
-    }
-#endif
-}
-
-typedef struct {
-    uintptr_t symbol;
-    uintptr_t low;
-    uintptr_t high;
-} TextSearch;
-
-#ifdef __APPLE__
-static int
-find_text_bounds(TextSearch *search)
-{
-    Dl_info dli;
-    if (!dladdr((const void *)search->symbol, &dli) || dli.dli_fbase == NULL) {
-        return 0;
-    }
-    unsigned long seg_size = 0;
-    uint8_t *seg = getsegmentdata((const struct mach_header_64 *)dli.dli_fbase,
-                                  "__TEXT", &seg_size);
-    if (seg == NULL || seg_size == 0) {
-        return 0;
-    }
-    search->low = (uintptr_t)seg;
-    search->high = search->low + (uintptr_t)seg_size;
-    return 1;
-}
-#else
-/* The extent of the loaded object that contains the symbol: the span of its
-   PT_LOAD segments. */
-static int
-find_text(struct dl_phdr_info *info, size_t size, void *data)
-{
-    TextSearch *search = (TextSearch *)data;
-    uintptr_t low = UINTPTR_MAX, high = 0;
-    int contains = 0;
-    for (int i = 0; i < info->dlpi_phnum; i++) {
-        const ElfW(Phdr) *phdr = &info->dlpi_phdr[i];
-        if (phdr->p_type != PT_LOAD) {
-            continue;
-        }
-        uintptr_t start = info->dlpi_addr + phdr->p_vaddr;
-        uintptr_t end = start + phdr->p_memsz;
-        low = Py_MIN(low, start);
-        high = Py_MAX(high, end);
-        contains |= start <= search->symbol && search->symbol < end;
-    }
-    if (!contains) {
-        return 0;
-    }
-    search->low = low;
-    search->high = high;
-    return 1;
-}
-
-static int
-find_text_bounds(TextSearch *search)
-{
-    return dl_iterate_phdr(find_text, search) != 0;
-}
-#endif
-
-#if JIT_USE_MAP_JIT
-static uint8_t *
-reserve_near(uintptr_t Py_UNUSED(low), uintptr_t Py_UNUSED(high))
-{
-    /* Apple Silicon permits a single MAP_JIT region per process with
-     * hardware-enforced per-thread W^X (pthread_jit_write_protect_np). */
-    void *p = mmap(NULL, RESERVATION_SIZE,
-                   PROT_READ | PROT_WRITE | PROT_EXEC,
-                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT, -1, 0);
-    if (p == MAP_FAILED) {
-        return NULL;
-    }
-    pthread_jit_write_protect_np(1);
-    return (uint8_t *)p;
-}
-#else
-static uint8_t *
-try_reserve(uintptr_t address)
-{
-    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-#ifdef MAP_NORESERVE
-    flags |= MAP_NORESERVE;
-#endif
-#ifdef MAP_FIXED_NOREPLACE
-    flags |= MAP_FIXED_NOREPLACE;
-#endif
-    void *p = mmap((void *)address, RESERVATION_SIZE, PROT_NONE,
-                   flags, -1, 0);
-    if (p == MAP_FAILED) {
-        return NULL;
-    }
-    if ((uintptr_t)p != address) {
-        // A kernel that ignores MAP_FIXED_NOREPLACE treats it as a hint.
-        munmap(p, RESERVATION_SIZE);
-        return NULL;
-    }
-    return p;
-}
-
 /* Reserve address space such that the whole reservation and the text lie in
-   a window of less than MAX_SPAN: above the text first, then below. */
+   a window of less than _PyJIT_CODE_MAX_SPAN: above the text first, then below. */
 static uint8_t *
 reserve_near(uintptr_t low, uintptr_t high)
 {
+    size_t res_size = _PyJIT_CODE_RESERVATION_SIZE;
+    uintptr_t max_span = _PyJIT_CODE_MAX_SPAN;
     uintptr_t above = (high + SEARCH_STRIDE - 1) & ~(SEARCH_STRIDE - 1);
-    for (uintptr_t a = above; a + RESERVATION_SIZE - low < MAX_SPAN;
+    for (uintptr_t a = above; a + res_size - low < max_span;
          a += SEARCH_STRIDE)
     {
-        uint8_t *p = try_reserve(a);
+        void *p = _PyJitOs_ReserveRange((void *)a, res_size, 1);
         if (p != NULL) {
-            return p;
+            return (uint8_t *)p;
         }
     }
-    uintptr_t below = (low & ~(SEARCH_STRIDE - 1)) - RESERVATION_SIZE;
-    for (uintptr_t a = below; a >= SEARCH_STRIDE && high - a < MAX_SPAN;
-         a -= SEARCH_STRIDE)
-    {
-        uint8_t *p = try_reserve(a);
-        if (p != NULL) {
-            return p;
+    uintptr_t low_aligned = low & ~(SEARCH_STRIDE - 1);
+    if (low_aligned >= res_size + SEARCH_STRIDE) {
+        uintptr_t below = low_aligned - res_size;
+        for (uintptr_t a = below; a >= SEARCH_STRIDE && high - a < max_span;
+             a -= SEARCH_STRIDE)
+        {
+            void *p = _PyJitOs_ReserveRange((void *)a, res_size, 1);
+            if (p != NULL) {
+                return (uint8_t *)p;
+            }
         }
     }
     return NULL;
 }
-#endif
 
 static int
 init_locked(void)
@@ -333,49 +159,49 @@ init_locked(void)
         return memory.state;
     }
     memory.state = -1;
-    TextSearch search = {.symbol = (uintptr_t)&_PyJitMemory_Init};
-    if (!find_text_bounds(&search)) {
+    uintptr_t text_low = 0, text_high = 0;
+    if (_PyJitOs_FindTextRange(&text_low, &text_high) < 0) {
         return -1;
     }
-    long page_size = sysconf(_SC_PAGESIZE);
-    if (page_size <= 0 || ((size_t)page_size & (SUBPAGE_ALIGN - 1)) != 0) {
+    size_t page_size = _PyJitOs_PageSize();
+    if (page_size == 0 || (page_size & (SUBPAGE_ALIGN - 1)) != 0) {
         return -1;
     }
-    uint8_t *base = reserve_near(search.low, search.high);
+    size_t res_size = _PyJIT_CODE_RESERVATION_SIZE;
+    uint8_t *base = reserve_near(text_low, text_high);
     if (base == NULL) {
         return -1;
     }
-    size_t npages = RESERVATION_SIZE / (size_t)page_size;
+    size_t npages = res_size / page_size;
     uint8_t *used = PyMem_RawCalloc(npages, 1);
     if (used == NULL) {
-        munmap(base, RESERVATION_SIZE);
+        _PyJitOs_UnmapRange(base, res_size);
         return -1;
     }
     size_t pages_per_chunk = 0;
     size_t nchunks = 0;
     JitChunk *chunks = NULL;
-#ifndef __APPLE__
-    if ((size_t)page_size < THP_CHUNK_SIZE &&
-        (THP_CHUNK_SIZE % (size_t)page_size) == 0 &&
+    if (_PyJitOs_SupportsThp() &&
+        page_size < THP_CHUNK_SIZE &&
+        (THP_CHUNK_SIZE % page_size) == 0 &&
         ((uintptr_t)base & (THP_CHUNK_SIZE - 1)) == 0 &&
-        (RESERVATION_SIZE % THP_CHUNK_SIZE) == 0)
+        (res_size % THP_CHUNK_SIZE) == 0)
     {
-        pages_per_chunk = THP_CHUNK_SIZE / (size_t)page_size;
-        nchunks = RESERVATION_SIZE / THP_CHUNK_SIZE;
+        pages_per_chunk = THP_CHUNK_SIZE / page_size;
+        nchunks = res_size / THP_CHUNK_SIZE;
         chunks = PyMem_RawCalloc(nchunks, sizeof(JitChunk));
         if (chunks == NULL) {
             PyMem_RawFree(used);
-            munmap(base, RESERVATION_SIZE);
+            _PyJitOs_UnmapRange(base, res_size);
             return -1;
         }
     }
-#endif
     size_t cold_code_start = npages / 2;
     if (chunks != NULL && nchunks > COLD_CODE_START_CHUNK + RESERVED_DATA_CHUNKS) {
         cold_code_start = COLD_CODE_START_CHUNK * pages_per_chunk;
     }
     memory.base = base;
-    memory.page_size = (size_t)page_size;
+    memory.page_size = page_size;
     memory.npages = npages;
     memory.used = used;
     memory.chunks = chunks;
@@ -385,8 +211,8 @@ init_locked(void)
     memory.next_hot = 0;
     memory.next_cold = cold_code_start;
     memory.next_cold_data = npages;
-    memory.text_low = search.low;
-    memory.text_high = search.high;
+    memory.text_low = text_low;
+    memory.text_high = text_high;
     memory.state = 1;
     return 1;
 }
@@ -416,19 +242,6 @@ chunk_base_ptr(size_t c)
     return memory.base + c * THP_CHUNK_SIZE;
 }
 
-static void
-chunk_advise_thp(uint8_t *base)
-{
-#ifdef MADV_HUGEPAGE
-    (void)madvise(base, THP_CHUNK_SIZE, MADV_HUGEPAGE);
-#ifdef MADV_COLLAPSE
-    (void)madvise(base, THP_CHUNK_SIZE, MADV_COLLAPSE);
-#endif
-#else
-    (void)base;
-#endif
-}
-
 /* Promote a code-only 2 MiB chunk (hot or cold) to a unified RX THP mapping
    once it holds at least THP_MIN_PAGES live pages and has zero currently-
    writable pages and zero permanently-RW data pages.  Promoting cold-code
@@ -448,8 +261,8 @@ chunk_try_promote(size_t c)
         return;
     }
     uint8_t *base = chunk_base_ptr(c);
-    if (mprotect(base, THP_CHUNK_SIZE, PROT_READ | PROT_EXEC) == 0) {
-        chunk_advise_thp(base);
+    if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) == 0) {
+        (void)_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE);
         chunk->is_thp = 1;
         chunk->thp_is_rx = 1;
     }
@@ -463,9 +276,7 @@ chunk_ensure_rw(size_t c)
     if (!chunk->thp_is_rx) {
         return 0;
     }
-    if (mprotect(chunk_base_ptr(c), THP_CHUNK_SIZE,
-                 PROT_READ | PROT_WRITE) < 0)
-    {
+    if (_PyJitOs_Protect(chunk_base_ptr(c), THP_CHUNK_SIZE, JIT_PROT_RW) < 0) {
         return -1;
     }
     chunk->thp_is_rx = 0;
@@ -480,9 +291,7 @@ chunk_ensure_rx(size_t c)
     if (chunk->thp_is_rx) {
         return 0;
     }
-    if (mprotect(chunk_base_ptr(c), THP_CHUNK_SIZE,
-                 PROT_READ | PROT_EXEC) < 0)
-    {
+    if (_PyJitOs_Protect(chunk_base_ptr(c), THP_CHUNK_SIZE, JIT_PROT_RX) < 0) {
         return -1;
     }
     chunk->thp_is_rx = 1;
@@ -852,7 +661,7 @@ slab_create_locked(_PyJitMemPool pool)
         }
     }
     else {
-        if (jit_mprotect(page_start, memory.page_size, PROT_READ | PROT_WRITE) < 0) {
+        if (_PyJitOs_Protect(page_start, memory.page_size, JIT_PROT_RW) < 0) {
             PyMem_RawFree(slab);
             return NULL;
         }
@@ -1056,8 +865,8 @@ slab_alloc_locked(size_t size, size_t aligned, _PyJitMemPool pool, _PyJitCode *c
             }
         }
         else {
-            if (jit_mprotect(slab->page_start, memory.page_size,
-                             PROT_READ | PROT_WRITE) < 0)
+            if (_PyJitOs_Protect(slab->page_start, memory.page_size,
+                                 JIT_PROT_RW) < 0)
             {
                 return -1;
             }
@@ -1103,11 +912,10 @@ whole_range_rollback_rw(size_t first, size_t end, size_t c_first, size_t c_fail)
         for (size_t p = p0; p < p1; p++) {
             uint8_t tag = memory.used[p];
             if (page_kind(tag) == PAGE_FREE) {
-                (void)jit_mprotect(memory.base + p * page_size, page_size, PROT_NONE);
+                (void)_PyJitOs_Protect(memory.base + p * page_size, page_size, JIT_PROT_NONE);
             }
             else if (tag & PAGE_RX_BIT) {
-                (void)jit_mprotect(memory.base + p * page_size, page_size,
-                                   PROT_READ | PROT_EXEC);
+                (void)_PyJitOs_Protect(memory.base + p * page_size, page_size, JIT_PROT_RX);
             }
         }
     }
@@ -1118,8 +926,8 @@ whole_range_make_rw(size_t first, size_t count)
 {
     size_t page_size = memory.page_size;
     if (memory.chunks == NULL) {
-        return jit_mprotect(memory.base + first * page_size,
-                            count * page_size, PROT_READ | PROT_WRITE);
+        return _PyJitOs_Protect(memory.base + first * page_size,
+                                count * page_size, JIT_PROT_RW);
     }
     size_t ppc = memory.pages_per_chunk;
     size_t end = first + count;
@@ -1135,8 +943,8 @@ whole_range_make_rw(size_t first, size_t count)
             }
         }
         else {
-            if (jit_mprotect(memory.base + p0 * page_size,
-                             (p1 - p0) * page_size, PROT_READ | PROT_WRITE) < 0)
+            if (_PyJitOs_Protect(memory.base + p0 * page_size,
+                                 (p1 - p0) * page_size, JIT_PROT_RW) < 0)
             {
                 whole_range_rollback_rw(first, end, c_first, c);
                 return -1;
@@ -1161,9 +969,8 @@ whole_range_restore_rx_pages(size_t p0, size_t p1)
         while (p < p1 && (memory.used[p] & PAGE_RX_BIT)) {
             p++;
         }
-        if (jit_mprotect(memory.base + run_start * page_size,
-                         (p - run_start) * page_size,
-                         PROT_READ | PROT_EXEC) < 0)
+        if (_PyJitOs_Protect(memory.base + run_start * page_size,
+                             (p - run_start) * page_size, JIT_PROT_RX) < 0)
         {
             for (size_t q = run_start; q < p; q++) {
                 memory.used[q] &= (uint8_t)~PAGE_RX_BIT;
@@ -1183,8 +990,8 @@ whole_range_seal(size_t first, size_t count)
     size_t page_size = memory.page_size;
     size_t end = first + count;
     if (memory.chunks == NULL) {
-        int rc = jit_mprotect(memory.base + first * page_size,
-                              count * page_size, PROT_READ | PROT_EXEC);
+        int rc = _PyJitOs_Protect(memory.base + first * page_size,
+                                  count * page_size, JIT_PROT_RX);
         if (rc == 0) {
             for (size_t p = first; p < end; p++) {
                 memory.used[p] |= PAGE_RX_BIT;
@@ -1216,8 +1023,8 @@ whole_range_seal(size_t first, size_t count)
             chunk->rw_pages -= (uint16_t)nrw;
         }
         else {
-            if (jit_mprotect(memory.base + p0 * page_size,
-                             (p1 - p0) * page_size, PROT_READ | PROT_EXEC) < 0)
+            if (_PyJitOs_Protect(memory.base + p0 * page_size,
+                                 (p1 - p0) * page_size, JIT_PROT_RX) < 0)
             {
                 return -1;
             }
@@ -1280,12 +1087,12 @@ _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
     PyMutex_Lock(&memory.lock);
     size_t page_size = memory.page_size;
     int result = -1;
-    if (size <= RESERVATION_SIZE) {
+    if (size <= _PyJIT_CODE_RESERVATION_SIZE) {
         size_t aligned = (size + SUBPAGE_ALIGN - 1) & ~(size_t)(SUBPAGE_ALIGN - 1);
         if (aligned < page_size) {
             result = slab_alloc_locked(size, aligned, pool, code);
             if (result == 0) {
-                jit_map_jit_write_begin();
+                _PyJitOs_CodeWriteBegin();
             }
         }
         else {
@@ -1332,7 +1139,7 @@ _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
                     code->start = start;
                     code->size = size;
                     if (!is_data) {
-                        jit_map_jit_write_begin();
+                        _PyJitOs_CodeWriteBegin();
                     }
                     result = 0;
                 }
@@ -1375,8 +1182,7 @@ _PyJitMemory_Seal(const _PyJitCode *code)
                     }
                 }
                 else {
-                    rc = jit_mprotect(slab->page_start, page_size,
-                                      PROT_READ | PROT_EXEC);
+                    rc = _PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX);
                     if (rc == 0) {
                         slab->is_rx = 1;
                         slab_bit_clear(slab, slot);
@@ -1390,8 +1196,7 @@ _PyJitMemory_Seal(const _PyJitCode *code)
                 }
             }
             else {
-                rc = jit_mprotect(slab->page_start, page_size,
-                                  PROT_READ | PROT_EXEC);
+                rc = _PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX);
                 if (rc == 0) {
                     slab->is_rx = 1;
                     slab_bit_clear(slab, slot);
@@ -1411,8 +1216,8 @@ _PyJitMemory_Seal(const _PyJitCode *code)
         rc = whole_range_seal(first, count);
     }
     if (rc == 0) {
-        jit_icache_invalidate(code->start, code->size);
-        jit_map_jit_write_end();
+        _PyJitOs_FlushIcache(code->start, code->size);
+        _PyJitOs_CodeWriteEnd();
     }
     PyMutex_Unlock(&memory.lock);
     return rc;
@@ -1441,7 +1246,7 @@ _PyJitMemory_Unseal(const _PyJitCode *code)
                 rc = chunk_ensure_rw(chunk_index(first));
             }
             else {
-                rc = jit_mprotect(slab->page_start, page_size, PROT_READ | PROT_WRITE);
+                rc = _PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RW);
             }
             if (rc == 0) {
                 slab->is_rx = 0;
@@ -1464,7 +1269,7 @@ _PyJitMemory_Unseal(const _PyJitCode *code)
         rc = whole_range_unseal(first, count);
     }
     if (rc == 0) {
-        jit_map_jit_write_begin();
+        _PyJitOs_CodeWriteBegin();
     }
     PyMutex_Unlock(&memory.lock);
     return rc;
@@ -1521,7 +1326,7 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
         if (chunk != NULL && chunk->is_thp) {
             if (!chunk->thp_is_rx) {
                 memcpy(at, bytes, n);
-                jit_icache_invalidate(at, n);
+                _PyJitOs_FlushIcache(at, n);
                 rc = 0;
             }
             else if (chunk_ensure_rw(chunk_index(first)) < 0) {
@@ -1529,26 +1334,24 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
             }
             else {
                 memcpy(at, bytes, n);
-                jit_icache_invalidate(at, n);
+                _PyJitOs_FlushIcache(at, n);
                 rc = chunk_ensure_rx(chunk_index(first));
             }
         }
         else if (!slab->is_rx) {
             memcpy(at, bytes, n);
-            jit_icache_invalidate(at, n);
+            _PyJitOs_FlushIcache(at, n);
             rc = 0;
         }
-        else if (jit_mprotect(slab->page_start, page_size,
-                              PROT_READ | PROT_WRITE) < 0)
-        {
+        else if (_PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RW) < 0) {
             rc = -1;
         }
         else {
-            jit_map_jit_write_begin();
+            _PyJitOs_CodeWriteBegin();
             memcpy(at, bytes, n);
-            jit_icache_invalidate(at, n);
-            jit_map_jit_write_end();
-            rc = jit_mprotect(slab->page_start, page_size, PROT_READ | PROT_EXEC);
+            _PyJitOs_FlushIcache(at, n);
+            _PyJitOs_CodeWriteEnd();
+            rc = _PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX);
             if (rc < 0) {
                 slab->is_rx = 0;
                 if (chunk != NULL) {
@@ -1565,10 +1368,10 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
             rc = -1;
         }
         else {
-            jit_map_jit_write_begin();
+            _PyJitOs_CodeWriteBegin();
             memcpy(at, bytes, n);
-            jit_icache_invalidate(at, n);
-            jit_map_jit_write_end();
+            _PyJitOs_FlushIcache(at, n);
+            _PyJitOs_CodeWriteEnd();
             rc = 0;
             if (memory.chunks == NULL) {
                 rc = whole_range_restore_rx_pages(first, first + count);
@@ -1629,8 +1432,8 @@ chunk_drop_if_empty(size_t c, JitChunk *chunk)
         return 1;
     }
     uint8_t *cbase = chunk_base_ptr(c);
-    int dropped = madvise(cbase, THP_CHUNK_SIZE, MADV_DONTNEED) == 0
-        && mprotect(cbase, THP_CHUNK_SIZE, PROT_NONE) == 0;
+    int dropped = _PyJitOs_DiscardPages(cbase, THP_CHUNK_SIZE) == 0
+        && _PyJitOs_Protect(cbase, THP_CHUNK_SIZE, JIT_PROT_NONE) == 0;
     assert(dropped);
     if (dropped) {
         chunk->is_thp = 0;
@@ -1684,8 +1487,8 @@ slab_free_empty_page(size_t first, uint8_t *page_start, int was_slab_rw,
     }
     // Drop the contents, then the access.  The page stays marked as
     // used if the system refuses, so that it is never handed out again.
-    int dropped = madvise(page_start, memory.page_size, MADV_DONTNEED) == 0
-        && jit_mprotect(page_start, memory.page_size, PROT_NONE) == 0;
+    int dropped = _PyJitOs_DiscardPages(page_start, memory.page_size) == 0
+        && _PyJitOs_Protect(page_start, memory.page_size, JIT_PROT_NONE) == 0;
     assert(dropped);
     if (dropped) {
         memory.used[first] = PAGE_FREE;
@@ -1739,7 +1542,7 @@ slab_free_locked(const _PyJitCode *code, size_t first, _PyJitMemPool pool)
         assert(slab->rw_count > 0);
         slab_bit_clear(slab, slot);
         slab->rw_count--;
-        jit_map_jit_write_end();
+        _PyJitOs_CodeWriteEnd();
     }
     slab->live_count--;
     if (pool == _PyJIT_MEM_HOT) {
@@ -1773,7 +1576,7 @@ slab_free_locked(const _PyJitCode *code, size_t first, _PyJitMemPool pool)
         }
         return;
     }
-    int rc = jit_mprotect(slab->page_start, page_size, PROT_READ | PROT_EXEC);
+    int rc = _PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX);
     assert(rc == 0);
     if (rc == 0) {
         slab->is_rx = 1;
@@ -1840,8 +1643,8 @@ whole_free_chunk_slice(size_t c, size_t p0, size_t p1, _PyJitMemPool pool)
         return;
     }
     uint8_t *sub_start = memory.base + p0 * memory.page_size;
-    int dropped = madvise(sub_start, n * memory.page_size, MADV_DONTNEED) == 0
-        && mprotect(sub_start, n * memory.page_size, PROT_NONE) == 0;
+    int dropped = _PyJitOs_DiscardPages(sub_start, n * memory.page_size) == 0
+        && _PyJitOs_Protect(sub_start, n * memory.page_size, JIT_PROT_NONE) == 0;
     assert(dropped);
     if (dropped) {
         memset(memory.used + p0, PAGE_FREE, n);
@@ -1871,12 +1674,12 @@ whole_free_locked(const _PyJitCode *code, size_t first, _PyJitMemPool pool)
     if (memory.chunks == NULL) {
         int is_data = (memory.used[first] & PAGE_DATA_BIT) != 0;
         int was_unsealed = !is_data && !(memory.used[first] & PAGE_RX_BIT);
-        int dropped = madvise(code->start, count * page_size, MADV_DONTNEED) == 0
-            && jit_mprotect(code->start, count * page_size, PROT_NONE) == 0;
+        int dropped = _PyJitOs_DiscardPages(code->start, count * page_size) == 0
+            && _PyJitOs_Protect(code->start, count * page_size, JIT_PROT_NONE) == 0;
         assert(dropped);
         if (dropped) {
             if (was_unsealed) {
-                jit_map_jit_write_end();
+                _PyJitOs_CodeWriteEnd();
             }
             memset(memory.used + first, PAGE_FREE, count);
             free_pool_pages_update(pool, is_data, first, count);
@@ -1935,7 +1738,7 @@ _PyJitMemory_GetStats(_PyJitMemoryStats *stats)
     PyMutex_Lock(&memory.lock);
     *stats = (_PyJitMemoryStats){
         .reservation = (uintptr_t)memory.base,
-        .reservation_size = memory.base != NULL ? RESERVATION_SIZE : 0,
+        .reservation_size = memory.base != NULL ? _PyJIT_CODE_RESERVATION_SIZE : 0,
         .text_low = memory.text_low,
         .text_high = memory.text_high,
         .pages_in_use = memory.hot_pages_in_use + memory.cold_pages_in_use,
@@ -1956,11 +1759,11 @@ _PyJitMemory_InRel32Range(const void *target)
         return 0;
     }
     uintptr_t lo = (uintptr_t)memory.base;
-    uintptr_t hi = lo + RESERVATION_SIZE;
+    uintptr_t hi = lo + _PyJIT_CODE_RESERVATION_SIZE;
     uintptr_t t = (uintptr_t)target;
     uintptr_t d_lo = t >= lo ? t - lo : lo - t;
     uintptr_t d_hi = t >= hi ? t - hi : hi - t;
-    return d_lo <= MAX_SPAN && d_hi <= MAX_SPAN;
+    return d_lo <= _PyJIT_CODE_MAX_SPAN && d_hi <= _PyJIT_CODE_MAX_SPAN;
 }
 
 #endif  // _PY_JIT_SUPPORTED

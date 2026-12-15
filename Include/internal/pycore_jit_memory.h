@@ -102,6 +102,11 @@ PyAPI_FUNC(void) _PyJitMemory_GetStats(_PyJitMemoryStats *stats);
    of `target` (e.g. a C symbol inside libpython or a nearby extension). */
 PyAPI_FUNC(int) _PyJitMemory_InRel32Range(const void *target);
 
+/* Target-supplied code reservation size and maximum PC-relative branch/call
+   span (defined by the active backend in Python/jit/backends/<arch>/unwind.c). */
+extern const size_t _PyJIT_CODE_RESERVATION_SIZE;
+extern const uintptr_t _PyJIT_CODE_MAX_SPAN;
+
 #endif  // _PY_JIT_SUPPORTED
 
 #ifdef __cplusplus

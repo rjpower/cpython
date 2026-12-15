@@ -987,6 +987,19 @@ Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallCVarargsKw1(PyThreadState *tstate, void *meth, PyValueBorrow self,
                        PyValueBorrow a0);
 
+extern void _PyMethodJit_TakeCallArgs(_PyInterpreterFrame *caller,
+                                      _PyInterpreterFrame *child,
+                                      const _PyIRWord *head,
+                                      int64_t dst_off, int64_t first,
+                                      int64_t count);
+extern void _PyMethodJit_SpendArgs(_PyInterpreterFrame *frame,
+                                   const _PyIRWord *head,
+                                   int64_t kept_slot);
+extern PyObject *_PyMethodJit_AllocInit(PyThreadState *tstate,
+                                        _PyInterpreterFrame *frame,
+                                        PyTypeObject *tp,
+                                        const _PyIRWord *head);
+
 #ifdef __cplusplus
 }
 #endif

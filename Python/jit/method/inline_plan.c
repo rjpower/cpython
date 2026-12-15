@@ -42,6 +42,29 @@ is_attrwrite_shape_handler(int h)
 }
 
 static int
+is_attrwrite_slot_handler(int h)
+{
+    return h == ROP_HANDLER_AttrWrite_Slot ||
+           h == ROP_HANDLER_AttrWrite_Slot_LT ||
+           h == ROP_HANDLER_AttrWrite_Slot_TT;
+}
+
+static int
+can_inline_attrwrite_slot(const _PyCodeExec *exec, uint32_t cw)
+{
+    uint32_t fb_idx = IR_D(exec->words[cw]);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(exec->words, fb_idx);
+    if (fh == NULL || fh->kind != FB_ATTR) {
+        return 0;
+    }
+    const _PyFbAttr *afb = (const _PyFbAttr *)fh;
+    return afb->type_version != 0 && afb->offset >= (uint32_t)sizeof(PyObject);
+}
+
+static int
 is_getattr_shape_handler(int h)
 {
     return h == ROP_HANDLER_GetAttr_Shape ||
@@ -1650,13 +1673,14 @@ analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
         plan->nreturns++;
         return 1;
     }
+    int saw_slot_write = 0;
     while (tw < exec->nwords && plan->is_head[tw]) {
         int th = IR_HANDLER(exec->words[tw]);
         uint32_t tlen = plan->wlen[tw];
         plan->is_commit_tail[tw] = 1;
         plan->reach[tw] = 1;
         plan->eff_handler[tw] = (uint16_t)th;
-        if (is_attrwrite_shape_handler(th)) {
+        if (is_attrwrite_shape_handler(th) || is_attrwrite_slot_handler(th)) {
             if (saw_trailing_get || plan->nwrites >= MJ_INLINE_MAX_WRITES) {
                 return 0;
             }
@@ -1666,19 +1690,26 @@ analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
             const _PyFbHeader *afh = _PyIR_FbEntry(exec->words, afb_idx);
             if (afh == NULL || afh->kind != FB_ATTR) return 0;
             const _PyFbAttr *afb = (const _PyFbAttr *)afh;
-            if (afb->type_version == 0) return 0;
+            int is_slot = is_attrwrite_slot_handler(th);
+            if (afb->type_version == 0 ||
+                (is_slot && afb->offset < (uint32_t)sizeof(PyObject))) {
+                return 0;
+            }
             MJInlineWrite *wr = &plan->writes[plan->nwrites++];
             wr->w = tw;
             wr->obj_slot = (uint16_t)IR_A(w0);
             wr->val_slot = (uint16_t)IR_C(w0);
             wr->type_version = afb->type_version;
-            wr->shape = afb->shape;
+            wr->shape = is_slot ? UINT32_MAX : afb->shape;
             wr->offset = afb->offset;
+            if (is_slot) {
+                saw_slot_write = 1;
+            }
             tw += tlen;
             continue;
         }
         if ((is_getattr_shape_handler(th) || is_getattr_polyshape_handler(th)) &&
-            !saw_trailing_get) {
+            !saw_trailing_get && !saw_slot_write) {
             _PyIRWord w0 = exec->words[tw];
             uint32_t afb_idx = IR_D(w0);
             if (afb_idx == IR_FB_SHARED) return 0;
@@ -1957,7 +1988,9 @@ inl_prune_cold_error_words(MJInlinePlan *plan, const uint8_t *raw_live)
             }
             continue;
         }
-        if (!plan->is_nested_call[cw] && h != ROP_HANDLER_GetAttr_PointerSlot) {
+        if (!plan->is_nested_call[cw] &&
+            h != ROP_HANDLER_GetAttr_PointerSlot &&
+            !is_attrwrite_slot_handler(h)) {
             int tgt = _PyIR_StaticTarget(exec->words, cw);
             if (tgt >= 0 && (uint32_t)tgt < nw && !new_reach[tgt]) {
                 new_reach[tgt] = 1;
@@ -2289,6 +2322,15 @@ inl_compute_ro_params(MJInlinePlan *plan)
             }
             if ((w0 & IR_F_LOCAL_B) == 0 && (int)IR_B(w0) < tp) {
                 written |= (1u << IR_B(w0));
+            }
+            continue;
+        }
+        if (is_attrwrite_slot_handler(h)) {
+            if ((w0 & IR_F_LOCAL_A) == 0 && (int)IR_A(w0) < tp) {
+                written |= (1u << IR_A(w0));
+            }
+            if ((w0 & IR_F_LOCAL_C) == 0 && (int)IR_C(w0) < tp) {
+                written |= (1u << IR_C(w0));
             }
             continue;
         }
@@ -2811,6 +2853,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         uint8_t dkind = 0;
         if (!owned_mode &&
             (is_attrwrite_shape_handler(h) ||
+             is_attrwrite_slot_handler(h) ||
              can_commit_tail_deque_call(exec, cw, h, &dkind))) {
             if (depth > 2 || plan->call_kind == MJ_INL_BINARY ||
                 plan->commit_start_w >= 0 ||
@@ -2835,6 +2878,15 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         }
         if (h == ROP_HANDLER_GetAttr_PointerSlot) {
             if (!can_inline_pointer_slot(exec, cw)) {
+                if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
+                continue;
+            }
+            plan->eff_handler[cw] = (uint16_t)h;
+            if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
+            continue;
+        }
+        if (owned_mode && is_attrwrite_slot_handler(h)) {
+            if (!can_inline_attrwrite_slot(exec, cw)) {
                 if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
                 continue;
             }

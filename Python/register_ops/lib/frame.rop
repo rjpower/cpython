@@ -41,3 +41,21 @@ macro frame.ExtensionAtOrigin(%f: Fb<Binary>, %a0: B, %a1: B)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
+
+// Copies call operand values from caller homes into child frame slots.
+extern frame.TakeCallArgs(%caller: Frame, %child: Frame, a: Args, %dst_off: I64, %first: I64, %count: I64)
+  -> Unit
+  effects(reads, writes(Frame.slots))
+  c _PyMethodJit_TakeCallArgs as unit
+  evidence(
+    review: "Python/jit/method/jit.c _PyMethodJit_TakeCallArgs: copies count call operands into child slots.",
+    contract: "Moves non-local caller operand homes and counts locals into child slots starting at dst_off. No allocation, no Python, no failure.");
+
+// Releases non-local call operand homes other than kept_slot (or all when negative).
+extern frame.SpendArgs(%f: Frame, a: Args, %kept_slot: I64)
+  -> Unit
+  effects(reads, writes(Frame.slots), runs_python, releases)
+  c _PyMethodJit_SpendArgs as unit
+  evidence(
+    review: "Python/jit/method/jit.c _PyMethodJit_SpendArgs: retires non-local call operands and drains finalizers.",
+    contract: "Takes non-local call operand homes other than kept_slot and closes them with draining; finalizers may run Python.");

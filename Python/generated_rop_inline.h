@@ -8,6 +8,10 @@ static_assert(sizeof(((PyObject *)0)->ob_type) == sizeof(PyTypeObject *),
               "layout Object.type: PyObject.ob_type is not the size of PyTypeObject *");
 static_assert(_Generic(((PyObject *)0)->ob_type, PyTypeObject *: 1, const PyTypeObject *: 1, default: 0),
               "layout Object.type: PyObject.ob_type is not PyTypeObject *");
+static_assert(sizeof(((PyObject *)0)->ob_refcnt_full) == sizeof(int64_t),
+              "layout Object.refcnt_full: PyObject.ob_refcnt_full is not the size of int64_t");
+static_assert(_Generic(((PyObject *)0)->ob_refcnt_full, int64_t: 1, default: 0),
+              "layout Object.refcnt_full: PyObject.ob_refcnt_full is not int64_t");
 static_assert(sizeof(((PyObject *)0)->ob_flags) == sizeof(uint16_t),
               "layout Object.ob_flags: PyObject.ob_flags is not the size of uint16_t");
 static_assert(_Generic(((PyObject *)0)->ob_flags, uint16_t: 1, default: 0),
@@ -466,6 +470,10 @@ static_assert(sizeof(((PyThreadState *)0)->current_frame) == sizeof(_PyInterpret
               "layout Thread.current_frame: PyThreadState.current_frame is not the size of _PyInterpreterFrame *");
 static_assert(_Generic(((PyThreadState *)0)->current_frame, _PyInterpreterFrame *: 1, const _PyInterpreterFrame *: 1, default: 0),
               "layout Thread.current_frame: PyThreadState.current_frame is not _PyInterpreterFrame *");
+static_assert(sizeof(((PyThreadState *)0)->freelists) == sizeof(struct _Py_freelists *),
+              "layout Thread.freelists: PyThreadState.freelists is not the size of struct _Py_freelists *");
+static_assert(_Generic(((PyThreadState *)0)->freelists, struct _Py_freelists *: 1, const struct _Py_freelists *: 1, default: 0),
+              "layout Thread.freelists: PyThreadState.freelists is not struct _Py_freelists *");
 static_assert(sizeof(((PyInterpreterState *)0)->common_consts[0]) == sizeof(PyValue),
               "layout Interp.common_consts: PyInterpreterState.common_consts holds PyValue elements");
 static_assert(sizeof(((PyInterpreterState *)0)->eval_frame) == sizeof(void *),
@@ -478,6 +486,62 @@ static_assert(_Generic(((PyInterpreterState *)0)->types.mutation_depth, uint32_t
               "layout Interp.mutation_depth: PyInterpreterState.types.mutation_depth is not uint32_t");
 static_assert(sizeof(((PyInterpreterState *)0)->types.super_cache) == sizeof(void *),
               "layout Interp.super_cache: PyInterpreterState.types.super_cache is a pointer");
+static_assert(sizeof(((PyInterpreterState *)0)->gc.generation0) == sizeof(PyGC_Head *),
+              "layout Interp.gc_generation0: PyInterpreterState.gc.generation0 is not the size of PyGC_Head *");
+static_assert(_Generic(((PyInterpreterState *)0)->gc.generation0, PyGC_Head *: 1, const PyGC_Head *: 1, default: 0),
+              "layout Interp.gc_generation0: PyInterpreterState.gc.generation0 is not PyGC_Head *");
+static_assert(sizeof(((PyInterpreterState *)0)->gc.heap_size) == sizeof(Py_ssize_t),
+              "layout Interp.gc_heap_size: PyInterpreterState.gc.heap_size is not the size of Py_ssize_t");
+static_assert(_Generic(((PyInterpreterState *)0)->gc.heap_size, Py_ssize_t: 1, default: 0),
+              "layout Interp.gc_heap_size: PyInterpreterState.gc.heap_size is not Py_ssize_t");
+static_assert(sizeof(((struct _Py_freelist *)0)->freelist) == sizeof(void *),
+              "layout FreeList.freelist: struct _Py_freelist.freelist is a pointer");
+static_assert(sizeof(((struct _Py_freelist *)0)->size) == sizeof(Py_ssize_t),
+              "layout FreeList.size: struct _Py_freelist.size is not the size of Py_ssize_t");
+static_assert(_Generic(((struct _Py_freelist *)0)->size, Py_ssize_t: 1, default: 0),
+              "layout FreeList.size: struct _Py_freelist.size is not Py_ssize_t");
+static_assert(sizeof(((struct _Py_freelists *)0)->embedded_lists) == sizeof(struct _Py_freelist),
+              "layout FreeLists.embedded_lists: struct _Py_freelists.embedded_lists is not the size of struct _Py_freelist");
+static_assert(_Generic(((struct _Py_freelists *)0)->embedded_lists, struct _Py_freelist: 1, default: 0),
+              "layout FreeLists.embedded_lists: struct _Py_freelists.embedded_lists is not struct _Py_freelist");
+static_assert(sizeof(((struct _Py_freelists *)0)->dicts) == sizeof(struct _Py_freelist),
+              "layout FreeLists.dicts: struct _Py_freelists.dicts is not the size of struct _Py_freelist");
+static_assert(_Generic(((struct _Py_freelists *)0)->dicts, struct _Py_freelist: 1, default: 0),
+              "layout FreeLists.dicts: struct _Py_freelists.dicts is not struct _Py_freelist");
+static_assert(sizeof(((struct _Py_freelists *)0)->sets) == sizeof(struct _Py_freelist),
+              "layout FreeLists.sets: struct _Py_freelists.sets is not the size of struct _Py_freelist");
+static_assert(_Generic(((struct _Py_freelists *)0)->sets, struct _Py_freelist: 1, default: 0),
+              "layout FreeLists.sets: struct _Py_freelists.sets is not struct _Py_freelist");
+static_assert(sizeof(((struct _Py_freelists *)0)->ascii_48) == sizeof(struct _Py_freelist),
+              "layout FreeLists.ascii_48: struct _Py_freelists.ascii_48 is not the size of struct _Py_freelist");
+static_assert(_Generic(((struct _Py_freelists *)0)->ascii_48, struct _Py_freelist: 1, default: 0),
+              "layout FreeLists.ascii_48: struct _Py_freelists.ascii_48 is not struct _Py_freelist");
+static_assert(sizeof(((struct _Py_freelists *)0)->ascii_64) == sizeof(struct _Py_freelist),
+              "layout FreeLists.ascii_64: struct _Py_freelists.ascii_64 is not the size of struct _Py_freelist");
+static_assert(_Generic(((struct _Py_freelists *)0)->ascii_64, struct _Py_freelist: 1, default: 0),
+              "layout FreeLists.ascii_64: struct _Py_freelists.ascii_64 is not struct _Py_freelist");
+static_assert(sizeof(((_PyThreadStateImpl *)0)->mimalloc.initialized) == sizeof(int32_t),
+              "layout ThreadImpl.mi_initialized: _PyThreadStateImpl.mimalloc.initialized is not the size of int32_t");
+static_assert(_Generic(((_PyThreadStateImpl *)0)->mimalloc.initialized, int32_t: 1, default: 0),
+              "layout ThreadImpl.mi_initialized: _PyThreadStateImpl.mimalloc.initialized is not int32_t");
+static_assert(sizeof(((mi_heap_t *)0)->pages_free_direct[0]) == sizeof(Py_ssize_t),
+              "layout MiHeap.pages_free_direct: mi_heap_t.pages_free_direct holds Py_ssize_t elements");
+static_assert(sizeof(((mi_page_t *)0)->free) == sizeof(void *),
+              "layout MiPage.free: mi_page_t.free is a pointer");
+static_assert(sizeof(((mi_page_t *)0)->used) == sizeof(uint16_t),
+              "layout MiPage.used: mi_page_t.used is not the size of uint16_t");
+static_assert(_Generic(((mi_page_t *)0)->used, uint16_t: 1, default: 0),
+              "layout MiPage.used: mi_page_t.used is not uint16_t");
+static_assert(sizeof(((mi_page_t *)0)->py_gen0_cards) == sizeof(uint64_t),
+              "layout MiPage.py_gen0_cards: mi_page_t.py_gen0_cards is not the size of uint64_t");
+static_assert(_Generic(((mi_page_t *)0)->py_gen0_cards, uint64_t: 1, default: 0),
+              "layout MiPage.py_gen0_cards: mi_page_t.py_gen0_cards is not uint64_t");
+static_assert(sizeof(((mi_slice_t *)0)->slice_offset) == sizeof(uint32_t),
+              "layout MiSlice.slice_offset: mi_slice_t.slice_offset is not the size of uint32_t");
+static_assert(_Generic(((mi_slice_t *)0)->slice_offset, uint32_t: 1, default: 0),
+              "layout MiSlice.slice_offset: mi_slice_t.slice_offset is not uint32_t");
+static_assert(sizeof(((mi_block_t *)0)->next) == sizeof(void *),
+              "layout MiBlock.next: mi_block_t.next is a pointer");
 static_assert(sizeof(((struct _type_cache_l1_set *)0)->version_tag[0]) == sizeof(uint32_t),
               "layout TypeCacheL1Set.version_tag: struct _type_cache_l1_set.version_tag holds uint32_t elements");
 static_assert(sizeof(((struct _type_cache_l1_set *)0)->meta[0]) == sizeof(uint8_t),
@@ -596,6 +660,10 @@ static_assert(sizeof(((_PyFbPoly *)0)->index[0]) == sizeof(uint32_t),
               "layout FbPoly.index: _PyFbPoly.index holds uint32_t elements");
 static_assert(sizeof(((_PyFbPoly *)0)->handler[0]) == sizeof(uint16_t),
               "layout FbPoly.handler: _PyFbPoly.handler holds uint16_t elements");
+static_assert(sizeof(((PyGC_Head *)0)->_gc_next) == sizeof(void *),
+              "layout GcLinks.next: PyGC_Head._gc_next is a pointer");
+static_assert(sizeof(((PyGC_Head *)0)->_gc_prev) == sizeof(void *),
+              "layout GcLinks.prev: PyGC_Head._gc_prev is a pointer");
 static_assert(sizeof(((_PyFbCallee *)0)->nslots) == sizeof(uint16_t),
               "layout Callee.nslots: _PyFbCallee.nslots is not the size of uint16_t");
 static_assert(_Generic(((_PyFbCallee *)0)->nslots, uint16_t: 1, default: 0),
@@ -1368,8 +1436,14 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallCVarargsKw0), 
               "extern call.CVarargsKw0: _PyRop_CallCVarargsKw0 has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallCVarargsKw1), PyValue (*)(PyThreadState *, void *, PyValueBorrow, PyValueBorrow)),
               "extern call.CVarargsKw1: _PyRop_CallCVarargsKw1 has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyMethodJit_AllocInit), PyObject * (*)(PyThreadState *, _PyInterpreterFrame *, PyTypeObject *, const _PyIRWord *)),
+              "extern call.AllocInit: _PyMethodJit_AllocInit has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(const PyDictObject *)),
               "extern obj.DictReadableUnlocked: _PyDict_ReadableUnlocked has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyMethodJit_TakeCallArgs), void (*)(_PyInterpreterFrame *, _PyInterpreterFrame *, const _PyIRWord *, int64_t, int64_t, int64_t)),
+              "extern frame.TakeCallArgs: _PyMethodJit_TakeCallArgs has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyMethodJit_SpendArgs), void (*)(_PyInterpreterFrame *, const _PyIRWord *, int64_t)),
+              "extern frame.SpendArgs: _PyMethodJit_SpendArgs has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListEnsureRoom), bool (*)(PyListObject *)),
               "extern obj.ListEnsureRoom: _PyRop_ListEnsureRoom has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListPlaceItem), void (*)(PyListObject *, Py_ssize_t, PyValue)),

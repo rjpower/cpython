@@ -5564,11 +5564,14 @@ lower_post_pea_tuple_track(MJMethod *m, uint32_t bi)
     _PyJitRef tv = _PyJitIR_Operands(ir, &ir->ins[k_track])[0];
     if (tv >= (uint32_t)k_track) return 0;
 
-    _PyJitRef item_ref[4] = {_PyJIT_NO_REF, _PyJIT_NO_REF,
-                             _PyJIT_NO_REF, _PyJIT_NO_REF};
+    _PyJitRef item_ref[_PyJIT_MAX_ARGS];
+    for (int i = 0; i < _PyJIT_MAX_ARGS; i++) {
+        item_ref[i] = _PyJIT_NO_REF;
+    }
     uint32_t seen_mask = 0;
     for (uint32_t k = 0; k < (uint32_t)k_track; k++) {
         const _PyJitIns *ins = &ir->ins[k];
+        assert(ins->nargs <= _PyJIT_MAX_ARGS);
         if (ins->op == _PyJIT_OP_obj_InitField &&
             ins->field == _PyJIT_FIELD_Tuple_items && ins->nargs == 2) {
             const _PyJitRef *a = _PyJitIR_Operands(ir, ins);

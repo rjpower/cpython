@@ -1323,10 +1323,11 @@ gen_emit_return_phase1(MJMethod *m, uint32_t w, MJBlockEmit *be,
     eb->succ[0] = interp_tag_bid;
     eb->succ[1] = check_py_bid;
 
-    /* tag = 0 (INTERPRETER) */
+    /* tag = 0 (INTERPRETER); zero tpl[2] so all paths into clear_bid define it */
     MJBlockEmit itbe;
     _PyMethodJit_BeInit(&itbe, m, interp_tag_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyMethodJit_BeStoreTpl(&itbe, 1, _PyMethodJit_BeConst(&itbe, _PyJIT_REP_I64, 0));
+    _PyMethodJit_BeStoreTpl(&itbe, 2, _PyMethodJit_BeConst(&itbe, _PyJIT_REP_I64, 0));
     be_block(&itbe)->term = MJ_TERM_JUMP;
     be_block(&itbe)->succ[0] = clear_bid;
 

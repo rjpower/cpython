@@ -747,6 +747,18 @@ extern int _PyMethodOpt_BlockTermNSucc(const MJBlock *b);
 extern int _PyMethodOpt_BlockRedirectTarget(MJMethod *m, int32_t bid,
                                             int32_t old_target,
                                             int32_t new_target);
+extern void _PyMethodOpt_BlockSetTermJump(MJMethod *m, int32_t bid,
+                                          int32_t dst);
+extern void _PyMethodOpt_BlockSetTermBranch(MJMethod *m, int32_t bid,
+                                            _PyJitRef cond,
+                                            int32_t t_dst, int32_t f_dst);
+extern void _PyMethodOpt_BlockSetTermJumpWarm(MJMethod *m, int32_t bid,
+                                              int32_t dst, uint32_t word,
+                                              uint32_t target,
+                                              uint32_t site_idx);
+extern void _PyMethodOpt_BlockSetTermCases2(MJMethod *m, int32_t bid,
+                                            uint16_t call_op, _PyJitRef arg0,
+                                            int32_t dst0, int32_t dst1);
 extern void _PyMethodOpt_BlockForEachEdge(
     const MJBlock *b,
     void (*fn)(const MJBlockEdge *edge, void *ctx),

@@ -185,8 +185,8 @@ def alloc_diagnostics(src: str) -> list[tuple[int, int, str]]:
 # A method object made by its layout's allocator, its init fields set from
 # two borrows; the allocation comes before the macro holds an owner
 METHOD_LAYOUTS = (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text().replace(
-    "exact(method) dealloc owns(func, self) {",
-    "exact(method) dealloc owns(func, self) alloc(MethodNew) {")
+    "exact(method) dealloc owns(func, self) heap(none) {",
+    "exact(method) dealloc owns(func, self) alloc(MethodNew) heap(none) {")
 
 BIND = """\
 family py.M(dst: Dst, f: Src, s: Src)
@@ -241,7 +241,7 @@ class ObjectAllocateTests(unittest.TestCase):
     def test_round_trip(self):
         self.assertEqual(rop_print.print_file(rop_syntax.parse(BIND, "m.rop")), BIND)
         layouts = rop_syntax.parse(METHOD_LAYOUTS, "layouts.rop")
-        self.assertIn(" alloc(MethodNew) {", rop_print.print_file(layouts))
+        self.assertIn(" alloc(MethodNew) heap(none) {", rop_print.print_file(layouts))
 
     def test_verified(self):
         self.assertEqual(method_diagnostics(BIND), [])
@@ -999,7 +999,7 @@ class AllocatorSetsTests(unittest.TestCase):
 
     def test_round_trip(self):
         layouts = (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text()
-        self.assertIn(f" {TUPLE_ALLOC} {{", rop_print.print_file(
+        self.assertIn(f" {TUPLE_ALLOC} heap(containers) {{", rop_print.print_file(
             rop_syntax.parse(layouts, "layouts.rop")))
 
     def test_c(self):

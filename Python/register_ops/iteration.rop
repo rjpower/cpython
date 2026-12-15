@@ -495,7 +495,7 @@ extern obj.SetScanStep(%s: B, %pos: Size, %exp_used: Size)
   requires(val.IsObject(s))
   c _PyRop_SetScanStep as step_out
   evidence(
-    review: "rop_externs_ops.c _PyRop_SetScanStep: scans PySetObject.table[pos..mask] skipping unused/dummy slots.",
+    review: "rop_externs_ops.c _PyRop_SetScanStep: scans PySetObject.table[pos..mask] skipping empty/dummy slots.",
     contract: "s is an exact set or frozenset with used == exp_used and mask < 2^23; returns owned key and packed next cursor, or end(None).");
 
 extern obj.SetMaterializeIter(%s: B, %pos: Size, %exp_used: Size)

@@ -86,6 +86,62 @@ _PyMethodOpt_BlockRedirectTarget(MJMethod *m, int32_t bid,
 }
 
 void
+_PyMethodOpt_BlockSetTermJump(MJMethod *m, int32_t bid, int32_t dst)
+{
+    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
+    MJBlock *b = &m->blocks[bid];
+    b->term = MJ_TERM_JUMP;
+    b->succ[0] = dst;
+}
+
+void
+_PyMethodOpt_BlockSetTermBranch(MJMethod *m, int32_t bid, _PyJitRef cond,
+                                int32_t t_dst, int32_t f_dst)
+{
+    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
+    MJBlock *b = &m->blocks[bid];
+    b->term = MJ_TERM_BRANCH;
+    b->u.branch.cond = cond;
+    b->succ[0] = t_dst;
+    b->succ[1] = f_dst;
+}
+
+void
+_PyMethodOpt_BlockSetTermJumpWarm(MJMethod *m, int32_t bid, int32_t dst,
+                                  uint32_t word, uint32_t target,
+                                  uint32_t site_idx)
+{
+    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
+    MJBlock *b = &m->blocks[bid];
+    b->term = MJ_TERM_JUMP_WARM;
+    b->succ[0] = dst;
+    b->u.jump_warm.word = word;
+    b->u.jump_warm.target = target;
+    b->u.jump_warm.site_idx = site_idx;
+}
+
+void
+_PyMethodOpt_BlockSetTermCases2(MJMethod *m, int32_t bid, uint16_t call_op,
+                                _PyJitRef arg0, int32_t dst0, int32_t dst1)
+{
+    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
+    MJBlock *b = &m->blocks[bid];
+    b->term = MJ_TERM_CASES;
+    b->u.cases.call_op = call_op;
+    b->u.cases.call_nargs = 1;
+    b->u.cases.ncases = 2;
+    b->u.cases.drain_after = 0;
+    b->u.cases.call_out_slot = _PyJIT_NO_REF;
+    b->u.cases.call_args[0] = arg0;
+    b->succ[0] = dst0;
+    b->succ[1] = dst1;
+    b->u.cases.payload_slot[0] = -1;
+    b->u.cases.payload_slot[1] = -1;
+    b->u.cases.second_slot[0] = -1;
+    b->u.cases.second_slot[1] = -1;
+}
+
+void
 _PyMethodOpt_BlockForEachEdge(const MJBlock *b,
                               void (*fn)(const MJBlockEdge *edge, void *ctx),
                               void *ctx)

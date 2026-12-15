@@ -966,7 +966,7 @@ class NarrowScalarTests(unittest.TestCase):
 
     def test_the_binding(self):
         self.assertIn("static_assert(_Generic(((PyGenObject *)0)->gi_frame_state, int8_t: 1, "
-                      "default: 0),", "\n".join(rop_layouts.layout_checks(rop_check.check([LAYOUTS]).layouts)))
+                      "char: 1, default: 0),", "\n".join(rop_layouts.layout_checks(rop_check.check([LAYOUTS]).layouts)))
 
     def test_an_immediate_fits_the_width(self):
         self.assertIn("200 does not fit I8",
@@ -1078,7 +1078,7 @@ class FactTests(unittest.TestCase):
         return rop_layouts.kill_fields(self.program.layouts, self.program.macros, fact)
 
     def test_kill_sets_are_the_fields_a_definition_reads(self):
-        self.assertEqual(self.kills("obj.InBounds"), {"List.size", "Tuple.size"})
+        self.assertEqual(self.kills("obj.InBounds"), {"List.size", "Tuple.size", "Unicode.length"})
         self.assertEqual(self.kills("obj.TypeIs"), {"Object.type", "Type.version"})
         # Object.type compared with a static type object is kept (keeps(static))
         self.assertEqual(self.kills("obj.IsExact"), frozenset())

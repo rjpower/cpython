@@ -19,6 +19,7 @@
 #include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
 #include "pycore_range.h"           // _PyRangeIterObject
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
+#include "pycore_setobject.h"       // _PySetIterObject
 #include "pycore_typeobject.h"      // _PyType_LookupByVersion(), _PyType_IsNativeBufferStoreEligible()
 #include "pycore_value.h"           // PyValue_IsTaggedIndex(), PyValue_UntagIndex()
 
@@ -780,17 +781,6 @@ for_iter_has_enclosing_loop(PyCodeObject *code, uint32_t anchor)
  *    remaining) by re-arming for 1 more backedge without penalty so the next
  *    call records with >=2 iterations remaining. */
 
-/* Mirror of setiterobject (Objects/setobject.c), verified against tp_basicsize
- * before reading so prefilter_short_foriter stays O(1) and allocation-free
- * inside _PyTrace_Hot. */
-typedef struct {
-    PyObject_HEAD
-    PySetObject *si_set;
-    Py_ssize_t si_used;
-    Py_ssize_t si_pos;
-    Py_ssize_t len;
-} TraceSetIterObject;
-
 static int
 prefilter_short_total_and_rem(_PyTraceEntry *entry, Py_ssize_t total,
                               Py_ssize_t rem, Py_ssize_t min_len)
@@ -940,9 +930,9 @@ prefilter_short_foriter(PyInterpreterState *interp, const _PyTraceManager *mgr,
         return prefilter_short_total_and_rem(entry, total, di->len, min_len);
     }
     if (tp == &PySetIter_Type &&
-        tp->tp_basicsize == (Py_ssize_t)sizeof(TraceSetIterObject))
+        tp->tp_basicsize == (Py_ssize_t)sizeof(_PySetIterObject))
     {
-        const TraceSetIterObject *si = (const TraceSetIterObject *)obj;
+        const _PySetIterObject *si = (const _PySetIterObject *)obj;
         Py_ssize_t total = (si->si_set != NULL) ? si->si_used : 0;
         return prefilter_short_total_and_rem(entry, total, si->len, min_len);
     }

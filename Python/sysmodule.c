@@ -572,6 +572,11 @@ sys_addaudithook_impl(PyObject *module, PyValueBorrow hook)
     if (PyList_AppendValue(interp->audit_hooks, hook) < 0) {
         return PyValue_NULL;
     }
+    /* Lazy list tracking re-tracks an untracked list when a potentially
+     * tracked hook is appended; keep audit_hooks hidden from gc.get_objects(). */
+    if (_PyObject_GC_IS_TRACKED(interp->audit_hooks)) {
+        PyObject_GC_UnTrack(interp->audit_hooks);
+    }
 
     return PyValue_None;
 }

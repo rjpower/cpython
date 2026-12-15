@@ -94,7 +94,7 @@ layout PointerSlot c PyManagedDictPointer heap(python) {
   value: Ptr<Raw> mutable c dict;
 }
 
-// A PyValue word addressed at offset 0 (used for stack-staged span retirement
+// A PyValue word addressed at offset 0 (used for C-staged span retirement
 // and raw 64-bit word loads)
 layout ValueSlot c setentry dealloc owns(value) heap(none) {
   value: Maybe<V> mutable c key;

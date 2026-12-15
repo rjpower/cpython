@@ -651,7 +651,7 @@ extern obj.BufferLeaseAcquire2D(%obj: B)
   c _PyRop_BufferLeaseAcquire2D as bool_cases
   evidence(
     review: "Python/rop_externs_ops.c _PyRop_BufferLeaseAcquire2D: acquires short-lived 2D"
-            "writable Py_buffer into _PyRop_ActiveBufferLease for a non-reentrant window.",
+            "writable Py_buffer into _PyRop_ActiveBufferLease for a non-reentrant region.",
     contract: "Operand borrowed; returns true on acquire, false on fallback (never raises).");
 
 extern obj.BufferLeaseRelease()

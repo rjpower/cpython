@@ -338,11 +338,10 @@ macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResu
 
 // Inline probe 0..1 on an exact set/frozenset for exact str or inline int51
 // keys using layouts.rop + mem.Load64 (shared by Interpreter, JIT-M, and JIT-T).
-macro obj.SetContainsFast(%c: B, %item: B)
+macro obj.SetContainsFast(%so: Obj<Set>, %item: B)
   cases(yes(), no(), cold slow())
   effects(reads)
   feedback()
-  requires(obj.ExactAnySet(c))
 {
 ^entry:
   %gil = obj.GilBuilt : Bool
@@ -368,7 +367,6 @@ macro obj.SetContainsFast(%c: B, %item: B)
   %ihash_ok = arith.Ne %ihash, %ineg1 : Bool
   cf.Branch %ihash_ok -> ^Probe(%ihash), cold ^Slow
 ^Probe(%hash: Size):
-  %so = obj.As %c, Set : Obj<Set>
   %mask = obj.LoadField %so, Set.mask : Size
   %table = obj.LoadField %so, Set.table : Obj<Raw>
   %idx = arith.And %hash, %mask : Size
@@ -406,14 +404,13 @@ macro obj.SetContainsFast(%c: B, %item: B)
   cf.Exit slow
 }
 
-macro frame.SetTestAtOrigin(%a0: B, %a1: B)
+macro frame.SetTestAtOrigin(%a0: B, %a1: B, %so: Obj<Set>)
   cases(yes(), no(), cold err(%e: Err))
   effects(reads, runs_python, raises)
   feedback()
-  requires(obj.ExactAnySet(a1))
 {
 ^entry:
-  obj.SetContainsFast %a1, %a0 -> yes ^Yes, no ^No, cold slow ^Slow
+  obj.SetContainsFast %so, %a0 -> yes ^Yes, no ^No, cold slow ^Slow
 ^Slow:
   obj.SetContains %a1, %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
@@ -809,7 +806,8 @@ arm py.Contains.Set shared
   cf.Check %exact_any_set
   %a0 = frame.Use item : B
   %a1 = frame.Use container : B
-  frame.SetTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
+  %so = obj.As %a1, Set : Obj<Set>
+  frame.SetTestAtOrigin %a0, %a1, %so -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -990,7 +988,8 @@ arm py.TestBranch.Set shared over(test: CONTAINS) over(locals: CONTAINS.TT; rest
   cf.Check %exact_any_set
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
-  frame.SetTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
+  %so = obj.As %a1, Set : Obj<Set>
+  frame.SetTestAtOrigin %a0, %a1, %so -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:

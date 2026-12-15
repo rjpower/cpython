@@ -279,8 +279,8 @@ class ModeTests(unittest.TestCase):
         count, _ = self.count_verifications("gc.collect()")
         self.assertEqual(count, 1 if support.Py_DEBUG else 0)
 
-    # Enough live allocations for several collections of generation 1.
-    ALLOCATE = "gc.enable(); keep = [[] for i in range(100_000)]"
+    # Enough live tracked allocations for several collections of generation 1.
+    ALLOCATE = "gc.enable(); x = []; keep = [[x] for i in range(100_000)]"
 
     @unittest.skipIf(support.Py_GC, "Py_GC has one generation")
     def test_explicit_collections_only(self):

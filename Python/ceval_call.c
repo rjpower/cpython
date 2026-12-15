@@ -1400,10 +1400,16 @@ static Py_NO_INLINE CALL_NO_STACK_PROTECTOR int
 call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
                             _CallDict *items)
 {
-    if (Py_UNLIKELY(!PyDict_CheckExact(dict) ||
-                    PyDict_GET_SIZE(dict) > CALL_BIND_DICT_MAX))
-    {
+    if (Py_UNLIKELY(!PyDict_CheckExact(dict))) {
         return 0;
+    }
+    Py_ssize_t used = PyDict_GET_SIZE(dict);
+    if (Py_UNLIKELY(used > CALL_BIND_DICT_MAX)) {
+        return 0;
+    }
+    if (used == 0) {
+        items->count = 0;
+        return 1;
     }
 #ifndef Py_GIL_DISABLED
     PyDictObject *mp = (PyDictObject *)dict;
@@ -1414,11 +1420,29 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
         int total = code->co_argcount + code->co_kwonlyargcount;
         int first = code->co_posonlyargcount;
         int has_varkw = (code->co_flags & CO_VARKEYWORDS) != 0;
-        int count = 0;
         if (first >= total) {
             if (!has_varkw) {
                 return 0;
             }
+            if (used == 1 && nentries == 1) {
+                assert(!PyValue_IsNull(ep[0].me_value));
+                items->dests[0] = _Py_CALL_BIND_TO_KWARGS;
+                items->keys[0] = _PyValue_PointerBorrow(ep[0].me_key);
+                items->values[0] = PyValue_Borrow(ep[0].me_value);
+                items->count = 1;
+                return 1;
+            }
+            if (nentries == used) {
+                for (Py_ssize_t i = 0; i < used; i++) {
+                    assert(!PyValue_IsNull(ep[i].me_value));
+                    items->dests[i] = _Py_CALL_BIND_TO_KWARGS;
+                    items->keys[i] = _PyValue_PointerBorrow(ep[i].me_key);
+                    items->values[i] = PyValue_Borrow(ep[i].me_value);
+                }
+                items->count = (int)used;
+                return 1;
+            }
+            int count = 0;
             for (Py_ssize_t i = 0; i < nentries; i++) {
                 PyValue value = ep[i].me_value;
                 if (PyValue_IsNull(value)) {
@@ -1427,12 +1451,64 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
                 items->dests[count] = _Py_CALL_BIND_TO_KWARGS;
                 items->keys[count] = _PyValue_PointerBorrow(ep[i].me_key);
                 items->values[count] = PyValue_Borrow(value);
-                count++;
+                if (++count == used) {
+                    break;
+                }
             }
             items->count = count;
             return 1;
         }
         const PyValue *varnames = _PyTuple_ITEMS(code->co_localsplusnames);
+        if (used == 1 && nentries == 1) {
+            PyValue value = ep[0].me_value;
+            PyObject *name = ep[0].me_key;
+            assert(!PyValue_IsNull(value) && name != NULL &&
+                   PyUnicode_CheckExact(name));
+            PyValueBorrow name_val = _PyValue_PointerBorrow(name);
+            int slot = first;
+            while (slot < total && !PyValue_Is(varnames[slot], name_val)) {
+                slot++;
+            }
+            if (slot < total) {
+                if (Py_UNLIKELY(slot < filled)) {
+                    return 0;
+                }
+                items->dests[0] = (uint16_t)slot;
+                items->keys[0] = PyValue_Borrow(varnames[slot]);
+                items->values[0] = PyValue_Borrow(value);
+                items->count = 1;
+                return 1;
+            }
+            if (Py_UNLIKELY(PyUnicode_CHECK_INTERNED(name) == SSTATE_NOT_INTERNED)) {
+                for (slot = first; slot < total; slot++) {
+                    if (_PyUnicode_Equal(
+                            _PyValue_AsKnownObjectBorrowPointer(varnames[slot]),
+                            name))
+                    {
+                        break;
+                    }
+                }
+                if (slot < total) {
+                    if (Py_UNLIKELY(slot < filled)) {
+                        return 0;
+                    }
+                    items->dests[0] = (uint16_t)slot;
+                    items->keys[0] = _PyValue_PointerBorrow(name);
+                    items->values[0] = PyValue_Borrow(value);
+                    items->count = 1;
+                    return 1;
+                }
+            }
+            if (!has_varkw) {
+                return 0;
+            }
+            items->dests[0] = _Py_CALL_BIND_TO_KWARGS;
+            items->keys[0] = _PyValue_PointerBorrow(name);
+            items->values[0] = PyValue_Borrow(value);
+            items->count = 1;
+            return 1;
+        }
+        int count = 0;
         for (Py_ssize_t i = 0; i < nentries; i++) {
             PyValue value = ep[i].me_value;
             if (PyValue_IsNull(value)) {
@@ -1455,7 +1531,9 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
                 items->dests[count] = (uint16_t)slot;
                 items->keys[count] = PyValue_Borrow(varnames[slot]);
                 items->values[count] = PyValue_Borrow(value);
-                count++;
+                if (++count == used) {
+                    break;
+                }
                 continue;
             }
             if (Py_UNLIKELY(PyUnicode_CHECK_INTERNED(name) == SSTATE_NOT_INTERNED)) {
@@ -1474,7 +1552,9 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
                     items->dests[count] = (uint16_t)slot;
                     items->keys[count] = _PyValue_PointerBorrow(name);
                     items->values[count] = PyValue_Borrow(value);
-                    count++;
+                    if (++count == used) {
+                        break;
+                    }
                     continue;
                 }
             }
@@ -1484,7 +1564,9 @@ call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
             items->dests[count] = _Py_CALL_BIND_TO_KWARGS;
             items->keys[count] = _PyValue_PointerBorrow(name);
             items->values[count] = PyValue_Borrow(value);
-            count++;
+            if (++count == used) {
+                break;
+            }
         }
         items->count = count;
         return 1;
@@ -1506,6 +1588,9 @@ _PyEval_call_bind_dict_kwargs(const _CallDict *items)
             values[count] = _PyIR_AdoptTemp(items->values[i]);
             count++;
         }
+    }
+    if (count == 0) {
+        return PyDict_New();
     }
     return _PyDict_FromValueItems(keys, 1, values, 1, count);
 }
@@ -1815,13 +1900,96 @@ _PyEval_call_bind_positional(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return call_bind_simple(tstate, frame, head, callable, receiver, plan);
 }
 
+static inline void
+call_bind_copy_tuple_items(PyValue *dst, const PyValue *src, int n)
+{
+    if (n > 0) {
+        dst[0] = PyValue_DUP(src[0]);
+        if (n > 1) {
+            dst[1] = PyValue_DUP(src[1]);
+            if (n > 2) {
+                dst[2] = PyValue_DUP(src[2]);
+                if (n > 3) {
+                    dst[3] = PyValue_DUP(src[3]);
+                    for (int i = 4; i < n; i++) {
+                        dst[i] = PyValue_DUP(src[i]);
+                    }
+                }
+            }
+        }
+    }
+}
+
 static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
 call_bind_tuple_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                        PyObject *tuple, const _PyBindPlan *plan)
 {
+#ifdef Py_GIL_DISABLED
+    return (_PyCallResult){1, NULL};
+#else
+    int bits = plan->flags;
+    if (Py_UNLIKELY(!(bits & _Py_CALL_BIND_VALID))) {
+        return (_PyCallResult){1, NULL};
+    }
+    assert(!(bits & _Py_CALL_BIND_GENERAL) && plan->keywords == 0 &&
+           plan->kwonly_mask == 0);
+    PyFunctionObject *func =
+        (PyFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(callable);
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    if (Py_UNLIKELY(!_PyThreadState_HasStackSpace(tstate, code->co_framesize))) {
+        return (_PyCallResult){1, NULL};
+    }
+    int need = plan->need;
+    assert((need == 0) == (plan->default_mask == 0));
+    PyObject *defaults = NULL;
+    int first_default = 0;
+    if (need != 0) {
+        defaults = func->func_defaults;
+        Py_ssize_t ndefaults = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
+        int argcount = code->co_argcount;
+        if (Py_UNLIKELY((size_t)(ndefaults - need) > (size_t)(argcount - need))) {
+            return (_PyCallResult){1, NULL};
+        }
+        first_default = argcount - (int)ndefaults;
+    }
+    int lead = !PyValue_IsNull(receiver);
+    int filled = plan->filled;
+    assert(!lead || filled >= 1);
+    assert(need == 0 ||
+           plan->default_mask == (uint16_t)(((1u << (filled + need)) - (1u << filled))));
+    PyValue function = PyValue_DUP(callable);
+    _PyInterpreterFrame *target = _PyFrame_PushUncheckedFrom(
+        tstate, function, frame, filled + need);
+    PyValue *base = target->slots;
+    PyValue *arguments = base;
+    if (lead) {
+        *arguments++ = PyValue_DUP(receiver);
+    }
+    call_bind_copy_tuple_items(arguments, _PyTuple_ITEMS(tuple), filled - lead);
+    if (need != 0) {
+        const PyValue *def_items = _PyTuple_ITEMS(defaults);
+        for (unsigned int mask = plan->default_mask; mask; mask &= mask - 1) {
+            int slot = __builtin_ctz(mask);
+            base[slot] = PyValue_DUP(def_items[slot - first_default]);
+        }
+    }
+    if (Py_UNLIKELY(bits & _Py_CALL_BIND_VIRTUAL_KWARGS)) {
+        _PyFrame_SetPendingKwargs(target);
+    }
+    call_commit(tstate, frame, head, target);
+    return (_PyCallResult){0, target};
+#endif
+}
+
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
+call_bind_tuple_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     _PyInstr *head, PyValueBorrow callable, PyValue receiver,
+                     PyObject *tuple, const _CallDict *items,
+                     const _PyBindPlan *plan)
+{
     return call_bind_core(tstate, frame, head, callable, receiver, plan,
-                          tuple, NULL, 1);
+                          tuple, items, 0);
 }
 
 static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
@@ -1830,8 +1998,120 @@ call_bind_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyObject *tuple, const _CallDict *items,
                 const _PyBindPlan *plan)
 {
-    return call_bind_core(tstate, frame, head, callable, receiver, plan,
-                          tuple, items, 0);
+#ifdef Py_GIL_DISABLED
+    return (_PyCallResult){1, NULL};
+#else
+    int bits = plan->flags;
+    if (Py_UNLIKELY(!(bits & _Py_CALL_BIND_VALID) ||
+                    (bits & _Py_CALL_BIND_GENERATOR)))
+    {
+        return (_PyCallResult){1, NULL};
+    }
+    /* Split cold kwonly-default plans out of line so the hot *args / **kwargs
+     * tuple-bind path carries no kwdefaults[16] stack array or spills. */
+    if (Py_UNLIKELY(plan->kwonly_mask != 0)) {
+        return call_bind_tuple_slow(tstate, frame, head, callable, receiver,
+                                    tuple, items, plan);
+    }
+    PyFunctionObject *func =
+        (PyFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(callable);
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    if (Py_UNLIKELY(!_PyThreadState_HasStackSpace(tstate, code->co_framesize))) {
+        return (_PyCallResult){1, NULL};
+    }
+    int argcount = code->co_argcount;
+    int need = plan->need;
+    assert((need == 0) == (plan->default_mask == 0));
+    PyObject *defaults = NULL;
+    int first_default = 0;
+    if (need != 0) {
+        defaults = func->func_defaults;
+        Py_ssize_t ndefaults = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
+        if (Py_UNLIKELY((size_t)(ndefaults - need) > (size_t)(argcount - need))) {
+            return (_PyCallResult){1, NULL};
+        }
+        first_default = argcount - (int)ndefaults;
+    }
+    int lead = !PyValue_IsNull(receiver);
+    int positional = plan->positional;
+    int filled = plan->filled;
+    int extras = positional - filled;
+    int kwcount = plan->keywords;
+    assert(!lead || filled >= 1);
+    assert((items == NULL && kwcount == 0) ||
+           (items != NULL && kwcount == items->count));
+    PyObject *extras_tuple = NULL;
+    PyObject *kwargs = NULL;
+    if (extras > 0) {
+        if (filled == lead && PyTuple_CheckExact(tuple)) {
+            assert(extras == PyTuple_GET_SIZE(tuple));
+            extras_tuple = Py_NewRef(tuple);
+        }
+        else {
+            extras_tuple = _PyTuple_FromValueArray(
+                _PyTuple_ITEMS(tuple) + (filled - lead), extras);
+            if (Py_UNLIKELY(extras_tuple == NULL)) {
+                return (_PyCallResult){-1, NULL};
+            }
+        }
+    }
+    if (bits & _Py_CALL_BIND_NEW_KWARGS) {
+        if (items == NULL || items->count == 0) {
+            kwargs = PyDict_New();
+        }
+        else {
+            kwargs = _PyEval_call_bind_dict_kwargs(items);
+        }
+        if (Py_UNLIKELY(kwargs == NULL)) {
+            Py_XDECREF(extras_tuple);
+            return (_PyCallResult){-1, NULL};
+        }
+    }
+    PyValue function = PyValue_DUP(callable);
+    int zero_from = kwcount == 0 ? filled + need : filled;
+    assert(kwcount != 0 || need == 0 ||
+           plan->default_mask == (uint16_t)(((1u << (filled + need)) - (1u << filled))));
+    _PyInterpreterFrame *target = _PyFrame_PushUncheckedFrom(
+        tstate, function, frame, zero_from);
+    PyValue *base = target->slots;
+    PyValue *arguments = base;
+    if (lead) {
+        *arguments++ = PyValue_DUP(receiver);
+    }
+    call_bind_copy_tuple_items(arguments, _PyTuple_ITEMS(tuple), filled - lead);
+    if (items != NULL) {
+        const uint16_t *destinations = items->dests;
+        for (int i = 0; i < kwcount; i++) {
+            if (destinations[i] != _Py_CALL_BIND_TO_KWARGS) {
+                base[destinations[i]] = PyValue_DUP(items->values[i]);
+            }
+        }
+    }
+    if (need != 0) {
+        const PyValue *def_items = _PyTuple_ITEMS(defaults);
+        for (unsigned int mask = plan->default_mask; mask; mask &= mask - 1) {
+            int slot = __builtin_ctz(mask);
+            base[slot] = PyValue_DUP(def_items[slot - first_default]);
+        }
+    }
+    int extra_slot = argcount + code->co_kwonlyargcount;
+    if (bits & _Py_CALL_BIND_VARARGS) {
+        base[extra_slot++] = extras_tuple != NULL
+            ? PyValue_FromObjectSteal(extras_tuple)
+            : (PyValue)_PyValue_STATIC_IMMORTAL(&_Py_SINGLETON(tuple_empty));
+    }
+    if (kwargs != NULL) {
+        base[extra_slot] = PyValue_FromObjectSteal(kwargs);
+    }
+    if (bits & _Py_CALL_BIND_VIRTUAL_KWARGS) {
+        _PyFrame_SetPendingKwargs(target);
+    }
+    if (kwcount != 0) {
+        CALL_STAT_INC(keyword_plan_hits);
+    }
+    call_commit(tstate, frame, head, target);
+    return (_PyCallResult){0, target};
+#endif
 }
 
 /* The frame of any Python function call: the operands are gathered into an
@@ -2790,6 +3070,10 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
 {
     EVAL_CALL_STAT_INC(EVAL_CALL_FUNCTION_VECTORCALL);
     PyFunctionObject *function = (PyFunctionObject *)func;
+    PyCodeObject *code = (PyCodeObject *)function->func_code;
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_prefetch(&code->_co_exec, 0, 3);
+#endif
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     uint32_t meta = function->func_call_meta;
     if (Py_UNLIKELY(kwnames != NULL ||
@@ -2798,7 +3082,6 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
                      ((uint64_t)_Py_FUNC_META_EXACT_FAST + (uint64_t)nargs)))) {
         return eval_vector_value_slow(tstate, function, args, nargsf, kwnames);
     }
-    PyCodeObject *code = (PyCodeObject *)function->func_code;
     assert(code_binds_exactly(code, nargs) && !code_creates_generator(code) &&
            nargs <= 4);
     const _PyCodeExec *exec =
@@ -2806,6 +3089,9 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
     if (Py_UNLIKELY(exec == NULL)) {
         return eval_vector_value_slow(tstate, function, args, nargsf, kwnames);
     }
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_prefetch(exec, 0, 3);
+#endif
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
     if (Py_UNLIKELY(!_PyThreadState_HasFrameSpace(tstate, nslots))) {
         return eval_vector_value_slow(tstate, function, args, nargsf, kwnames);

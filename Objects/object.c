@@ -2654,26 +2654,10 @@ try_fast_getset_get(PyValueBorrow v, PyObject *obj, PyTypeObject *tp,
 }
 
 static inline Py_ALWAYS_INLINE PyValue
-generic_getattr_value_inline(PyValueBorrow v, PyObject *name, PyObject *dict,
-                             int suppress)
+generic_getattr_value_with_cache(PyValueBorrow v, PyObject *name, PyObject *dict,
+                                 PyObject *obj, PyTypeObject *tp,
+                                 int suppress, _PyTypeCacheResult cache_hit)
 {
-    /* Make sure the logic of _PyValue_GetMethod is in sync with
-       this method.
-    */
-
-    /* One test of the receiver; an inline receiver has no instance
-       attributes. */
-    PyObject *obj = PyValue_ObjectOrNull(v);
-    PyTypeObject *tp = obj != NULL ? Py_TYPE(obj) : _PyValue_TypeNotPointer(v);
-
-    /* The public entries (PyObject_GenericGetAttr() and
-       _PyObject_GenericGetAttrWithDict()) test the name; the value slot is
-       reached from _PyValue_GetAttr(), which has. */
-    assert(PyUnicode_Check(name));
-
-    /* See "Lifetime of a class attribute": descr_value is borrowed from the
-       type cache until pinned, then owned by owner, as is tp. */
-    _PyTypeCacheResult cache_hit = _PyTypeCache_LookupResult(tp, name);
     PyValueBorrow descr_value = cache_hit.value;
     uint8_t inst_kind = _Py_TYPECACHE_INST_KIND(cache_hit.inst_kind);
     uint8_t descr_kind = _Py_TYPECACHE_DESCR_KIND(cache_hit.inst_kind);
@@ -2757,6 +2741,31 @@ generic_getattr_value_inline(PyValueBorrow v, PyObject *name, PyObject *dict,
     }
 
     return generic_getattr_value_slow(v, name, dict, suppress, cache_hit);
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+generic_getattr_value_inline(PyValueBorrow v, PyObject *name, PyObject *dict,
+                             int suppress)
+{
+    /* Make sure the logic of _PyValue_GetMethod is in sync with
+       this method.
+    */
+
+    /* One test of the receiver; an inline receiver has no instance
+       attributes. */
+    PyObject *obj = PyValue_ObjectOrNull(v);
+    PyTypeObject *tp = obj != NULL ? Py_TYPE(obj) : _PyValue_TypeNotPointer(v);
+
+    /* The public entries (PyObject_GenericGetAttr() and
+       _PyObject_GenericGetAttrWithDict()) test the name; the value slot is
+       reached from _PyValue_GetAttr(), which has. */
+    assert(PyUnicode_Check(name));
+
+    /* See "Lifetime of a class attribute": descr_value is borrowed from the
+       type cache until pinned, then owned by owner, as is tp. */
+    _PyTypeCacheResult cache_hit = _PyTypeCache_LookupResult(tp, name);
+    return generic_getattr_value_with_cache(
+        v, name, dict, obj, tp, suppress, cache_hit);
 }
 
 static inline Py_ALWAYS_INLINE PyValue
@@ -2997,62 +3006,177 @@ PyValue _Py_NO_STACK_PROTECTOR
 }
 
 #ifndef Py_GIL_DISABLED
+static inline int
+generic_lookup_l1_return_class(const struct _type_cache_l1_set *set,
+                               PyValue *out)
+{
+    PyValueBorrow val = _PyValueGuarded_Load(
+        (_PyValueGuarded){set->value_bits[0]});
+    if (!PyValue_IsNull(val)) {
+        *out = PyValue_DUP(val);
+        return 1;
+    }
+    *out = PyValue_NULL;
+    return 0;
+}
+
+static inline int
+generic_lookup_l1_probe_dict(PyDictObject *mp, PyObject *name,
+                             const struct _type_cache_l1_set *set,
+                             PyValue *out)
+{
+    if (mp != NULL && mp->ma_used != 0) {
+        if (!dict_lookup_is_no_python(mp, name)) {
+            return -1;
+        }
+        PyValue attr = PyValue_NULL;
+        int rc = _PyDict_GetValue(mp, PyValue_FromObjectBorrow(name), &attr);
+        if (!PyValue_IsNull(attr)) {
+            *out = attr;
+            return 1;
+        }
+        if (rc < 0) {
+            return -1;
+        }
+    }
+    return generic_lookup_l1_return_class(set, out);
+}
+
 /* Resolve a cached L1 entry for _PyObject_GenericLookupAttrValue when
    dict == NULL.  Returns 1 with *out = owned value on hit, 0 with
    *out = PyValue_NULL on proven miss (no exception set), or -1 to fall
-   back to generic_getattr_value(). */
+   back to generic_lookup_value_nonfast_way0() without re-probing L1. */
 static inline int
-generic_lookup_l1_entry(PyObject *obj, PyTypeObject *tp,
+generic_lookup_l1_entry(PyObject *obj, PyTypeObject *tp, PyObject *name,
                         const struct _type_cache_l1_set *set,
                         PyValue *out)
 {
     uint8_t meta = set->meta[0];
     if (meta == _Py_TYPECACHE_META_NO_DICT_NONE) {
-        PyValueBorrow val = _PyValueGuarded_Load(
-            (_PyValueGuarded){set->value_bits[0]});
-        if (!PyValue_IsNull(val)) {
-            *out = PyValue_DUP(val);
-            return 1;
-        }
-        *out = PyValue_NULL;
-        return 0;
+        return generic_lookup_l1_return_class(set, out);
     }
-    if (meta < _Py_TYPECACHE_META_INLINE_NONE_16_END) {
-        PyDictValues *values = (PyDictValues *)((char *)obj + sizeof(PyObject));
+    if (meta == (_Py_TYPECACHE_META_NONINLINE_NONE_BASE | _Py_TYPECACHE_INST_UNKNOWN)) {
+        PyDictObject *mp;
+        if (!(tp->tp_flags & (Py_TPFLAGS_INLINE_VALUES | Py_TPFLAGS_MANAGED_DICT))) {
+            Py_ssize_t dictoffset = tp->tp_dictoffset;
+            if (dictoffset <= 0) {
+                return -1;
+            }
+            mp = *(PyDictObject **)((char *)obj + dictoffset);
+        }
+        else if (!(tp->tp_flags & Py_TPFLAGS_INLINE_VALUES)) {
+            mp = _PyObject_GetManagedDict(obj);
+        }
+        else {
+            return -1;
+        }
+        return generic_lookup_l1_probe_dict(mp, name, set, out);
+    }
+    if (meta < _Py_TYPECACHE_META_INLINE_NONE_END) {
+        size_t off = (meta < _Py_TYPECACHE_META_INLINE_NONE_16_END)
+            ? sizeof(PyObject) : (size_t)tp->tp_basicsize;
+        uint8_t ix = meta & _Py_TYPECACHE_META_IX_MASK;
+        PyDictValues *values = (PyDictValues *)((char *)obj + off);
         if (values->valid) {
-            if (meta < values->capacity) {
-                PyValueBorrow slot = PyValue_Borrow(values->values[meta]);
+            if (ix < values->capacity) {
+                PyValueBorrow slot = PyValue_Borrow(values->values[ix]);
                 if (!PyValue_IsNull(slot)) {
                     *out = PyValue_DUP(slot);
                     return 1;
                 }
             }
-            PyValueBorrow val = _PyValueGuarded_Load(
-                (_PyValueGuarded){set->value_bits[0]});
-            if (!PyValue_IsNull(val)) {
-                *out = PyValue_DUP(val);
-                return 1;
-            }
-            *out = PyValue_NULL;
-            return 0;
+            return generic_lookup_l1_return_class(set, out);
         }
-        return -1;
+        PyDictObject *mp = _PyObject_GetManagedDict(obj);
+        if (mp == NULL) {
+            return -1;
+        }
+        return generic_lookup_l1_probe_dict(mp, name, set, out);
     }
     if (meta == _Py_TYPECACHE_META_NOT_IN_KEYS_NONE) {
         PyDictValues *values = (PyDictValues *)((char *)obj + tp->tp_basicsize);
         if (values->valid) {
-            PyValueBorrow val = _PyValueGuarded_Load(
-                (_PyValueGuarded){set->value_bits[0]});
-            if (!PyValue_IsNull(val)) {
-                *out = PyValue_DUP(val);
-                return 1;
-            }
-            *out = PyValue_NULL;
-            return 0;
+            return generic_lookup_l1_return_class(set, out);
         }
-        return -1;
+        PyDictObject *mp = _PyObject_GetManagedDict(obj);
+        if (mp == NULL) {
+            return -1;
+        }
+        return generic_lookup_l1_probe_dict(mp, name, set, out);
     }
     return -1;
+}
+
+static inline _PyStatusValue
+generic_lookup_finish(PyValue res)
+{
+    if (!PyValue_IsNull(res)) {
+        return (_PyStatusValue){1, res};
+    }
+    return (_PyStatusValue){PyErr_Occurred() ? -1 : 0, PyValue_NULL};
+}
+
+#if defined(__GNUC__) && __GNUC__ >= 8 && !defined(__clang__)
+__attribute__((noipa))
+#endif
+static Py_NO_INLINE _Py_NO_STACK_PROTECTOR _PyStatusValue
+generic_lookup_value_nonfast_way0(PyValueBorrow v, PyObject *name,
+                                  PyObject *obj, PyTypeObject *tp,
+                                  const struct _type_cache_l1_set *set)
+{
+    uint8_t meta = set->meta[0];
+    uint8_t packed = _PyTypeCache_MetaToInstKind(meta);
+    uint8_t ik = _Py_TYPECACHE_INST_KIND(packed);
+    uint16_t bsize = (ik == _Py_TYPECACHE_INST_INLINE_SLOT ||
+                      ik == _Py_TYPECACHE_INST_NOT_IN_KEYS)
+        ? (uint16_t)tp->tp_basicsize : 0u;
+    _PyTypeCacheResult cache_hit = {
+        .version = set->version_tag[0],
+        .inst_basicsize = bsize,
+        .inst_kind = packed,
+        .inst_ix = _PyTypeCache_MetaToInstIx(meta),
+        .value = _PyValueGuarded_Load((_PyValueGuarded){set->value_bits[0]}),
+    };
+    return generic_lookup_finish(
+        generic_getattr_value_with_cache(v, name, NULL, obj, tp, 1, cache_hit));
+}
+
+#if defined(__GNUC__) && __GNUC__ >= 8 && !defined(__clang__)
+__attribute__((noipa))
+#endif
+static Py_NO_INLINE _Py_NO_STACK_PROTECTOR _PyStatusValue
+generic_lookup_value_l1_slow(PyValueBorrow v, PyObject *name,
+                             PyObject *obj, PyTypeObject *tp,
+                             unsigned int version,
+                             struct _type_cache_l1_set *set)
+{
+    for (uint32_t i = 1; i < _Py_TYPECACHE_L1_WAYS; i++) {
+        if (set->version_tag[i] == version && set->name[i] == name) {
+            assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+            _PyTypeCache_L1PromoteWay(set, i);
+            OBJECT_STAT_INC_COND(type_cache_hits, !_PyType_IsDunderName(name));
+            OBJECT_STAT_INC_COND(type_cache_dunder_hits, _PyType_IsDunderName(name));
+            PyValue out;
+            int rc = generic_lookup_l1_entry(obj, tp, name, set, &out);
+            if (rc >= 0) {
+                return (_PyStatusValue){rc, out};
+            }
+            return generic_lookup_value_nonfast_way0(v, name, obj, tp, set);
+        }
+    }
+    _PyTypeCacheResult cache_hit = _PyTypeCache_LookupSlow(tp, name);
+    return generic_lookup_finish(
+        generic_getattr_value_with_cache(v, name, NULL, obj, tp, 1, cache_hit));
+}
+
+static Py_NO_INLINE _Py_NO_STACK_PROTECTOR _PyStatusValue
+generic_lookup_value_l1miss(PyValueBorrow v, PyObject *name)
+{
+    PyObject *obj = PyValue_ObjectOrNull(v);
+    PyTypeObject *tp = obj != NULL ? Py_TYPE(obj) : _PyValue_TypeNotPointer(v);
+    _PyTypeCacheResult cache_hit = _PyTypeCache_LookupSlow(tp, name);
+    return generic_lookup_finish(
+        generic_getattr_value_with_cache(v, name, NULL, obj, tp, 1, cache_hit));
 }
 #endif
 
@@ -3076,39 +3200,22 @@ _PyStatusValue _Py_NO_STACK_PROTECTOR
                                      set->name[0] != name))
                     {
                         assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+                        OBJECT_STAT_INC_COND(type_cache_hits,
+                                             !_PyType_IsDunderName(name));
+                        OBJECT_STAT_INC_COND(type_cache_dunder_hits,
+                                             _PyType_IsDunderName(name));
                         PyValue out;
-                        int rc = generic_lookup_l1_entry(obj, tp, set, &out);
+                        int rc = generic_lookup_l1_entry(obj, tp, name, set, &out);
                         if (rc >= 0) {
-                            OBJECT_STAT_INC_COND(type_cache_hits,
-                                                 !_PyType_IsDunderName(name));
-                            OBJECT_STAT_INC_COND(type_cache_dunder_hits,
-                                                 _PyType_IsDunderName(name));
                             return (_PyStatusValue){rc, out};
                         }
+                        return generic_lookup_value_nonfast_way0(v, name, obj, tp, set);
                     }
-                    else {
-                        for (uint32_t i = 1; i < _Py_TYPECACHE_L1_WAYS; i++) {
-                            if (set->version_tag[i] == version &&
-                                set->name[i] == name)
-                            {
-                                assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
-                                _PyTypeCache_L1PromoteWay(set, i);
-                                PyValue out;
-                                int rc = generic_lookup_l1_entry(obj, tp, set, &out);
-                                if (rc >= 0) {
-                                    OBJECT_STAT_INC_COND(type_cache_hits,
-                                                         !_PyType_IsDunderName(name));
-                                    OBJECT_STAT_INC_COND(type_cache_dunder_hits,
-                                                         _PyType_IsDunderName(name));
-                                    return (_PyStatusValue){rc, out};
-                                }
-                                break;
-                            }
-                        }
-                    }
+                    return generic_lookup_value_l1_slow(v, name, obj, tp, version, set);
                 }
             }
         }
+        return generic_lookup_value_l1miss(v, name);
     }
 #endif
     PyValue res = generic_getattr_value(v, name, dict, 1);

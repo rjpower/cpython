@@ -985,6 +985,7 @@ emit_intrinsic_dict_get(const MJIntrinsicCtx *ctx)
         .empty_bid = empty_bid,
         .fallback_bid = fallback_bid,
         .phase = be->frame_phase,
+        .allow_dict_subclass = 1,
     };
     if (_PyMethodSpecial_EmitDictProbe0(be, &spec, dict_ref, key_ref,
                                         _PyJIT_NO_REF, kkind, const_ko,

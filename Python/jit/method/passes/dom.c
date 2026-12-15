@@ -469,11 +469,11 @@ mj_dom_block_hot_succs(const MJBlock *b, const uint8_t *is_cold,
 }
 
 static int
-mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach,
+mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                      const uint8_t *is_cold, uint8_t *is_must_ext,
                      uint8_t *is_cold_rejoin, uint8_t *is_jw_hdr)
 {
-    uint32_t nb = m->nblocks;
+    uint32_t nb = reach_nb;
     /* is_must_ext and is_jw_hdr are already populated for JUMP_WARM loops
      * during the fused is_cold pass in _PyMethodOpt_DomBuild. */
     if (is_cold_rejoin != NULL) {
@@ -1535,7 +1535,7 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     }
 
     int any_cold_rejoin = mj_dom_mark_must_ext(
-        m, dt->reach, is_cold, dt->is_must_ext, dt->is_cold_rejoin,
+        m, dt->reach, dt->nb, is_cold, dt->is_must_ext, dt->is_cold_rejoin,
         dt->is_jw_hdr);
     mj_dom_compute_rpo(m, dt, is_cold, scratch);
     int cfg_has_be = 0;

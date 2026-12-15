@@ -202,6 +202,10 @@ mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
             MJ_VERIFY_CHECK(cinfo->outcomes != NULL,
                             "B%u CASES %s has no outcomes",
                             bi, cinfo->name);
+            MJ_VERIFY_CHECK(b->u.cases.ncases == cinfo->ncases,
+                            "B%u CASES %s ncases=%u != expected %u",
+                            bi, cinfo->name, (unsigned)b->u.cases.ncases,
+                            (unsigned)cinfo->ncases);
             MJ_VERIFY_CHECK(b->u.cases.call_nargs == cinfo->nargs &&
                             b->u.cases.call_nargs <= _PyJIT_MAX_ARGS + 1,
                             "B%u CASES %s call_nargs=%u != expected %u",
@@ -259,6 +263,9 @@ mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
                             bi, b->u.jump_warm.site_idx, m->nsites);
             return 1;
         case MJ_TERM_TAKE_ARGS:
+            /* Rule 43: helper terminators must be lowered before codegen. */
+            MJ_VERIFY_CHECK(stage == NULL || strcmp(stage, "pre-codegen") != 0,
+                            "B%u: unlowered MJ_TERM_TAKE_ARGS in pre-codegen", bi);
             MJ_VERIFY_CHECK(b->u.take_args.word < m->nwords,
                             "B%u TAKE_ARGS word=%u >= nwords=%u",
                             bi, b->u.take_args.word, m->nwords);
@@ -277,11 +284,15 @@ mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
                             "B%u TAKE_ARGS operand rep mismatch", bi);
             return 1;
         case MJ_TERM_SPEND_ARGS:
+            MJ_VERIFY_CHECK(stage == NULL || strcmp(stage, "pre-codegen") != 0,
+                            "B%u: unlowered MJ_TERM_SPEND_ARGS in pre-codegen", bi);
             MJ_VERIFY_CHECK(b->u.spend_args.word < m->nwords,
                             "B%u SPEND_ARGS word=%u >= nwords=%u",
                             bi, b->u.spend_args.word, m->nwords);
             return 1;
         case MJ_TERM_ALLOC_INIT:
+            MJ_VERIFY_CHECK(stage == NULL || strcmp(stage, "pre-codegen") != 0,
+                            "B%u: unlowered MJ_TERM_ALLOC_INIT in pre-codegen", bi);
             MJ_VERIFY_CHECK(b->u.alloc_init.word < m->nwords,
                             "B%u ALLOC_INIT word=%u >= nwords=%u",
                             bi, b->u.alloc_init.word, m->nwords);
@@ -715,15 +726,27 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
         }
         int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
         int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
-        int32_t extras[5] = {
-            b->fast_t2_bid,
-            (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
-            is_fc ? b->u.dispatch.ret2_bid : -1,
-            is_fc ? b->u.dispatch.tail_t2_bid : -1,
-            is_lc ? b->u.dispatch.leaf_fb_bid : -1,
-        };
-        for (int ei = 0; ei < 5; ei++) {
-            mj_verify_tpl_meet(&ctx, extras[ei], cur);
+        mj_verify_tpl_meet(&ctx, b->fast_t2_bid, cur);
+        if (is_fc || is_lc) {
+            MJVerifyTplBits r1 = cur;
+            if (b->u.dispatch.ret_tpl0 >= 0) {
+                mj_tpl_bits_set(&r1, b->u.dispatch.ret_tpl0);
+            }
+            mj_verify_tpl_meet(&ctx, b->u.dispatch.ret1_bid, r1);
+        }
+        if (is_fc) {
+            MJVerifyTplBits r2 = cur;
+            if (b->u.dispatch.ret_tpl0 >= 0) {
+                mj_tpl_bits_set(&r2, b->u.dispatch.ret_tpl0);
+            }
+            if (b->u.dispatch.ret_tpl1 >= 0) {
+                mj_tpl_bits_set(&r2, b->u.dispatch.ret_tpl1);
+            }
+            mj_verify_tpl_meet(&ctx, b->u.dispatch.ret2_bid, r2);
+            mj_verify_tpl_meet(&ctx, b->u.dispatch.tail_t2_bid, r2);
+        }
+        if (is_lc) {
+            mj_verify_tpl_meet(&ctx, b->u.dispatch.leaf_fb_bid, cur);
         }
     }
 
@@ -945,6 +968,70 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
         if (b->term != MJ_TERM_NONE) {
             mj_verify_block_targets(m, b, stage);
         }
+    }
+
+    /* Rule 44: backward fixed-point must_raise[] over reachable blocks.
+     * Any block whose every exit (guards + terminator successors) must reach
+     * MJ_TERM_EXIT_RAISE runs with an active exception and must never contain
+     * a draining own.Close (missing _PyJIT_CLOSE_NODRAIN). */
+    uint8_t *must_raise = PyMem_RawCalloc(nb, 1);
+    if (must_raise != NULL) {
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            if (reach[bi] && m->blocks[bi].term == MJ_TERM_EXIT_RAISE) {
+                must_raise[bi] = 1;
+            }
+        }
+        int mr_changed = 1;
+        while (mr_changed) {
+            mr_changed = 0;
+            for (uint32_t bi = 0; bi < nb; bi++) {
+                if (!reach[bi] || must_raise[bi]) {
+                    continue;
+                }
+                const MJBlock *b = &m->blocks[bi];
+                int term_raises = 0;
+                if (b->term == MJ_TERM_JUMP && b->succ[0] >= 0 &&
+                    must_raise[b->succ[0]]) {
+                    term_raises = 1;
+                }
+                else if (b->term == MJ_TERM_BRANCH &&
+                         b->succ[0] >= 0 && b->succ[1] >= 0 &&
+                         must_raise[b->succ[0]] && must_raise[b->succ[1]]) {
+                    term_raises = 1;
+                }
+                if (!term_raises) {
+                    continue;
+                }
+                int guards_ok = 1;
+                for (uint16_t g = 0; g < b->nguards; g++) {
+                    int32_t gt = b->guard_targets[g];
+                    if (gt < 0 || !must_raise[gt]) {
+                        guards_ok = 0;
+                        break;
+                    }
+                }
+                if (guards_ok) {
+                    must_raise[bi] = 1;
+                    mr_changed = 1;
+                }
+            }
+        }
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            if (!must_raise[bi]) {
+                continue;
+            }
+            const MJBlock *b = &m->blocks[bi];
+            const _PyJitIR *ir = b->ir;
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                const _PyJitIns *ins = &ir->ins[k];
+                if (ins->op == _PyJIT_OP_own_Close) {
+                    MJ_VERIFY_CHECK((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0,
+                                    "B%u %%%u: draining own.Close (imm=%lld) in must_raise block",
+                                    bi, k, (long long)ins->imm);
+                }
+            }
+        }
+        PyMem_RawFree(must_raise);
     }
 
     if (has_lease || (has_tpl_load && m->max_tpl_slots > 0)) {

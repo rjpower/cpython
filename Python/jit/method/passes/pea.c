@@ -3853,7 +3853,7 @@ mj_pea_tuple_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
     for (int i = 0; i < ctx->n; i++) {
         _PyJitRef ei = _PyMethodJit_BeLoadTpl(&obe, elem_tpl[i], _PyJIT_REP_WORD);
         _PyMethodJit_BeStoreTpl(&obe, elem_tpl[i], zero_w);
-        _PyMethodJit_BeClose(&obe, ei);
+        _PyMethodJit_BeCloseEx(&obe, ei, 1);
     }
     m->blocks[oom_bid].term = MJ_TERM_JUMP;
     m->blocks[oom_bid].succ[0] = raise_tgt;
@@ -5259,8 +5259,8 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
                   "post-PEA tuple alloc expects ob_gc_bits at byte 5");
     rc_full |= ((int64_t)_PyGC_BITS_UNCOUNTED << 40);
 #endif
-    _PyMethodJit_BeStoreAtOff(
-        &ibe, tup, (int64_t)offsetof(PyObject, ob_refcnt_full),
+    _PyMethodJit_BeInitField(
+        &ibe, tup, _PyJIT_FIELD_Object_refcnt_full, -1,
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, rc_full));
     _PyMethodJit_BeInitField(
         &ibe, tup, _PyJIT_FIELD_Object_type, -1,

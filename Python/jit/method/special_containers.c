@@ -1868,6 +1868,9 @@ mj_dict_store_reload_dkv(void *cb_ctx, _PyJitRef *out_d,
 static int32_t
 emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
                            int is_u16);
+static int32_t
+emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
+                           Py_hash_t const_hash, int is_u16, uint8_t is_cold);
 
 /* Shared width-specialized (u8 or u16) dict probe-0 tail for GET / CONTAINS:
  * loads 1-byte (u8) or 2-byte (u16) index via _PyJitIntrinsic_EmitDictLoadIndexWidth
@@ -1939,7 +1942,10 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
                   "Dict probe0 assumes DKIX_EMPTY == -1");
     MJMethod *m = spec->site->m;
     uint8_t cur_cold = be_block(be)->is_cold;
-    uint8_t u16_cold = (key_mode == MJ_DICT_KMODE_INT &&
+    uint8_t in_loop = (spec->site->py_word < m->nwords &&
+                       m->winfo[spec->site->py_word].in_loop) ? 1 : 0;
+    uint8_t u16_cold = ((key_mode == MJ_DICT_KMODE_INT ||
+                         (key_mode == MJ_DICT_KMODE_STR && in_loop)) &&
                         (spec->op_kind == MJ_DICT_OP_GET ||
                          spec->op_kind == MJ_DICT_OP_STORE))
         ? cur_cold : 1;
@@ -1957,6 +1963,7 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
             .key_mode = key_mode,
             .take_kv = spec->take_kv,
             .allow_empty_insert = spec->allow_empty_insert,
+            .allow_dict_subclass = spec->allow_dict_subclass,
             .u16_cold = u16_cold,
             .cur_cold = cur_cold,
             .ok_bid = spec->hit_bid,
@@ -1980,11 +1987,25 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
                                              _PyJIT_REP_PTR, dict_ref);
     _PyJitRef dtp = _PyMethodJit_BeLoadFieldCached(
         be, do_, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, dtp,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)&PyDict_Type),
-                     fb) < 0) {
-        return -1;
+    if (spec->allow_dict_subclass) {
+        _PyJitRef tflags = _PyMethodJit_BeLoadFieldCached(
+            be, dtp, _PyJIT_FIELD_Type_flags, _PyJIT_REP_I64, -1);
+        _PyJitRef is_dsub = be_arith_i64(
+            be, _PyJIT_OP_arith_And, tflags,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                 (int64_t)Py_TPFLAGS_DICT_SUBCLASS));
+        if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, is_dsub,
+                         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0), fb) < 0) {
+            return -1;
+        }
+    }
+    else {
+        if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, dtp,
+                         _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
+                                              (int64_t)(uintptr_t)&PyDict_Type),
+                         fb) < 0) {
+            return -1;
+        }
     }
     _PyJitRef ma_values = _PyMethodJit_BeLoadFieldCached(
         be, do_, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
@@ -2012,6 +2033,13 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
     if (use_int_probe1) {
         p1_u8 = emit_dict_int_probe1_block(spec, const_hash, 0);
         p1_u16 = emit_dict_int_probe1_block(spec, const_hash, 1);
+        if (p1_u8 < 0 || p1_u16 < 0) {
+            return -1;
+        }
+    }
+    else if (key_mode == MJ_DICT_KMODE_STR) {
+        p1_u8 = emit_dict_str_probe1_block(spec, const_ko, const_hash, 0, 1);
+        p1_u16 = emit_dict_str_probe1_block(spec, const_ko, const_hash, 1, u16_cold);
         if (p1_u8 < 0 || p1_u16 < 0) {
             return -1;
         }
@@ -2181,6 +2209,97 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
         &p1sink, keys, idx_bytes, ix1, 1, &key_disp, &val_disp);
     _PyJitRef me_key1 = _PyMethodJit_BeLoadAtOff(&p1, ep1, key_disp, _PyJIT_REP_WORD);
     if (be_guard_cmp(&p1, _PyJIT_OP_arith_Eq, me_key1, k, fb) < 0) {
+        return -1;
+    }
+    _PyJitRef me_val1 = _PyMethodJit_BeLoadAtOff(&p1, ep1, val_disp, _PyJIT_REP_WORD);
+    if (be_guard_cmp(&p1, _PyJIT_OP_arith_Ne, me_val1,
+                     _PyMethodJit_BeConst(&p1, _PyJIT_REP_WORD, 0), fb) < 0) {
+        return -1;
+    }
+    if (spec->op_kind == MJ_DICT_OP_GET) {
+        _PyMethodJit_BeStoreTpl(&p1, (uint16_t)spec->hit_pslot, me_val1);
+    }
+    be_block(&p1)->term = MJ_TERM_JUMP;
+    be_block(&p1)->succ[0] = spec->hit_bid;
+    return m->failed ? -1 : bid;
+}
+
+/* Width-specialized (u8 or u16) probe-1 fallback for exact str keys on
+ * combined DICT_KEYS_UNICODE tables (GET / CONTAINS). Sole predecessor is
+ * be_emit_dict_probe0_core after verifying dict/subclass, ma_values == NULL,
+ * DICT_KEYS_UNICODE, exact width is_u16, exact str key with hash != -1,
+ * and 0 <= ix0 < limit with me_key0 != ko. */
+static int32_t
+emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
+                           Py_hash_t const_hash, int is_u16, uint8_t is_cold)
+{
+    if (spec->op_kind == MJ_DICT_OP_STORE) {
+        return spec->fallback_bid;
+    }
+    MJMethod *m = spec->site->m;
+    int32_t fb = spec->fallback_bid;
+    int32_t bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    if (bid < 0) {
+        return -1;
+    }
+    MJBlockEmit p1;
+    _PyMethodJit_BeInit(&p1, m, bid, spec->site->py_word, spec->phase, NULL);
+    _PyJitRef d = dict_spec_load(&p1, spec, spec->dict_slot);
+    _PyJitRef ko;
+    if (const_ko != NULL) {
+        ko = _PyMethodJit_BeConst(&p1, _PyJIT_REP_PTR, (int64_t)(uintptr_t)const_ko);
+    }
+    else {
+        _PyJitRef k = dict_spec_load(&p1, spec, spec->key_slot);
+        ko = _PyMethodJit_BeEmitUnary(&p1, _PyJIT_OP_val_AsObject,
+                                      _PyJIT_REP_PTR, k);
+    }
+    _PyJitRef do_ = _PyMethodJit_BeEmitUnary(&p1, _PyJIT_OP_val_AsObject,
+                                             _PyJIT_REP_PTR, d);
+    _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
+        &p1, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+    _PyJitRef log2 = _PyMethodJit_BeLoadFieldCached(
+        &p1, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+    _PyJitRef hash = (const_hash != -1)
+        ? _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, (int64_t)const_hash)
+        : _PyMethodJit_BeLoadFieldCached(&p1, ko, _PyJIT_FIELD_Unicode_hash,
+                                         _PyJIT_REP_I64, -1);
+    _PyJitRef size = _PyJIT_NO_REF;
+    _PyJitRef slot0 = be_pow2_mask_slot(&p1, log2, hash, &size);
+    MJIntrinsicSinkCtx p1sctx = { .be = &p1, .fallback_bid = fb };
+    _PyJitEmitSink p1sink = mj_make_intrinsic_sink(&p1sctx);
+    _PyJitRef idx_bytes = _PyJIT_NO_REF;
+    int64_t empty_val = 0, limit = 0;
+    _PyJitRef ix0 = _PyJitIntrinsic_EmitDictLoadIndexWidth(
+        &p1sink, keys, size, slot0, is_u16, &idx_bytes, &empty_val, &limit);
+    int64_t key_disp = 0, val_disp = 0;
+    _PyJitRef ep0 = _PyJitIntrinsic_EmitDictEntryAddr(
+        &p1sink, keys, idx_bytes, ix0, 0, &key_disp, &val_disp);
+    _PyJitRef me_key0 = _PyMethodJit_BeLoadAtOff(&p1, ep0, key_disp, _PyJIT_REP_PTR);
+    _PyJitRef me_hash0 = _PyMethodJit_BeLoadFieldCached(
+        &p1, me_key0, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(&p1, _PyJIT_OP_arith_Ne, me_hash0, hash, fb) < 0) {
+        return -1;
+    }
+
+    _PyJitRef slot1 = be_dict_probe1_slot(&p1, slot0, hash, size);
+    _PyJitRef ix1 = _PyJitIntrinsic_EmitDictLoadIndexWidth(
+        &p1sink, keys, size, slot1, is_u16, NULL, NULL, NULL);
+    if (spec->empty_bid >= 0) {
+        if (be_guard_cmp(&p1, _PyJIT_OP_arith_Ne, ix1,
+                         _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, empty_val),
+                         spec->empty_bid) < 0) {
+            return -1;
+        }
+    }
+    if (be_guard_cmp(&p1, _PyJIT_OP_arith_LtU, ix1,
+                     _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, limit), fb) < 0) {
+        return -1;
+    }
+    _PyJitRef ep1 = _PyJitIntrinsic_EmitDictEntryAddr(
+        &p1sink, keys, idx_bytes, ix1, 0, NULL, NULL);
+    _PyJitRef me_key1 = _PyMethodJit_BeLoadAtOff(&p1, ep1, key_disp, _PyJIT_REP_PTR);
+    if (be_guard_cmp(&p1, _PyJIT_OP_arith_Eq, me_key1, ko, fb) < 0) {
         return -1;
     }
     _PyJitRef me_val1 = _PyMethodJit_BeLoadAtOff(&p1, ep1, val_disp, _PyJIT_REP_WORD);
@@ -2500,6 +2619,7 @@ try_inline_dict_first_probe(const MJInlineSite *site, MJBlockEmit *be,
         .empty_bid = empty_bid,
         .fallback_bid = fallback_bid,
         .phase = be->frame_phase,
+        .allow_dict_subclass = (empty_bid == absent_bid) ? 1 : 0,
     };
     if (_PyMethodSpecial_EmitDictProbe0(be, &spec, args[0], args[1], _PyJIT_NO_REF,
                                   kkind, const_ko, const_hash) < 0) {
@@ -2709,6 +2829,80 @@ be_guard_obj_flag_bits(MJBlockEmit *be, _PyJitRef obj_val, uint16_t field,
 }
 #endif
 
+static inline _PyJitRef
+dict_store_reload_slot(const MJDictProbeSpec *spec, MJBlockEmit *be, int16_t slot)
+{
+    return spec->use_tpl_slots
+        ? _PyMethodJit_BeLoadTpl(be, (uint16_t)slot, _PyJIT_REP_WORD)
+        : site_load_slot(spec->site, be, slot);
+}
+
+static int
+be_emit_dict_store_with_gc_guard(MJBlockEmit *be, const MJDictProbeSpec *spec,
+                                 _PyJitRef dict_ref, _PyJitRef key_ref,
+                                 _PyJitRef val_ref, MJDictKeyKind kkind,
+                                 PyObject *const_ko, Py_hash_t const_hash)
+{
+    MJMethod *m = spec->site->m;
+#ifdef _Py_NO_GC_HEAD
+    if (!dict_store_val_is_const_non_gc(be, val_ref)) {
+        /* Soundness guard for primitive-only dict GC untracking:
+         * if val is a heap object and dict is untracked, check whether val
+         * carries _Py_OBJ_HAVE_GC in a cold block and bail to C fallback
+         * (which re-tracks dict) before mutating me_value. Primitive values
+         * (int51/float/bool/None) skip all memory loads and stay inline. */
+        int32_t probe_bid = _PyMethodJit_NewBlock(m, -1, 0);
+        int32_t untracked_chk_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        if (probe_bid < 0 || untracked_chk_bid < 0) {
+            return -1;
+        }
+        _PyJitRef val_is_obj = _PyMethodJit_BeEmitUnary(
+            be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, val_ref);
+        if (_PyMethodJit_BeEmitGuard(be, val_is_obj, probe_bid) < 0) {
+            return -1;
+        }
+        if (be_guard_obj_flag_bits(be, dict_ref,
+                                   _PyJIT_FIELD_Object_gc_bits,
+                                   (int64_t)_PyGC_BITS_TRACKED,
+                                   _PyJIT_OP_arith_Ne, untracked_chk_bid) < 0) {
+            return -1;
+        }
+        be_block(be)->term = MJ_TERM_JUMP;
+        be_block(be)->succ[0] = probe_bid;
+
+        MJBlockEmit ube;
+        _PyMethodJit_BeInit(&ube, m, untracked_chk_bid, spec->site->py_word,
+                            be->frame_phase, NULL);
+        _PyJitRef uv = dict_store_reload_slot(spec, &ube, spec->val_slot);
+        if (be_guard_obj_flag_bits(&ube, uv,
+                                   _PyJIT_FIELD_Object_ob_flags,
+                                   (int64_t)_Py_OBJ_HAVE_GC,
+                                   _PyJIT_OP_arith_Eq, spec->fallback_bid) < 0) {
+            return -1;
+        }
+        be_block(&ube)->term = MJ_TERM_JUMP;
+        be_block(&ube)->succ[0] = probe_bid;
+
+        MJBlockEmit pbe;
+        _PyMethodJit_BeInit(&pbe, m, probe_bid, spec->site->py_word,
+                            be->frame_phase, NULL);
+        _PyJitRef pd = dict_store_reload_slot(spec, &pbe, spec->dict_slot);
+        _PyJitRef pk = dict_store_reload_slot(spec, &pbe, spec->key_slot);
+        _PyJitRef pv = dict_store_reload_slot(spec, &pbe, spec->val_slot);
+        if (_PyMethodSpecial_EmitDictProbe0(&pbe, spec, pd, pk, pv,
+                                            kkind, const_ko, const_hash) < 0) {
+            return -1;
+        }
+        return m->failed ? -1 : 1;
+    }
+#endif
+    if (_PyMethodSpecial_EmitDictProbe0(be, spec, dict_ref, key_ref, val_ref,
+                                        kkind, const_ko, const_hash) < 0) {
+        return -1;
+    }
+    return m->failed ? -1 : 1;
+}
+
 static int
 try_inline_dict_store(const MJInlineSite *site, uint16_t *next_slot,
                       MJBlockEmit *be, const _PyJitRef *args,
@@ -2769,65 +2963,11 @@ try_inline_dict_store(const MJInlineSite *site, uint16_t *next_slot,
         .use_tpl_slots = 0,
         .take_kv = 0,
         .allow_empty_insert = (kkind != MJ_DKEY_CONST_PTR),
+        .allow_dict_subclass = 1,
         .next_slot = next_slot,
     };
-#ifdef _Py_NO_GC_HEAD
-    if (!dict_store_val_is_const_non_gc(be, args[2])) {
-        /* Soundness guard for primitive-only dict GC untracking:
-         * if val is a heap object and dict is untracked, check whether val
-         * carries _Py_OBJ_HAVE_GC in a cold block and bail to C _PyRop_DictStore
-         * (which re-tracks dict) before mutating me_value. Primitive values
-         * (int51/float/bool/None) skip all memory loads and stay inline. */
-        int32_t probe_bid = _PyMethodJit_NewBlock(m, -1, 0);
-        int32_t untracked_chk_bid = _PyMethodJit_NewBlock(m, -1, 1);
-        if (probe_bid < 0 || untracked_chk_bid < 0) {
-            return -1;
-        }
-        _PyJitRef val_is_obj = _PyMethodJit_BeEmitUnary(
-            be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, args[2]);
-        if (_PyMethodJit_BeEmitGuard(be, val_is_obj, probe_bid) < 0) {
-            return -1;
-        }
-        if (be_guard_obj_flag_bits(be, args[0],
-                                   _PyJIT_FIELD_Object_gc_bits,
-                                   (int64_t)_PyGC_BITS_TRACKED,
-                                   _PyJIT_OP_arith_Ne, untracked_chk_bid) < 0) {
-            return -1;
-        }
-        be_block(be)->term = MJ_TERM_JUMP;
-        be_block(be)->succ[0] = probe_bid;
-
-        MJBlockEmit ube;
-        _PyMethodJit_BeInit(&ube, m, untracked_chk_bid, site->py_word,
-                            be->frame_phase, NULL);
-        _PyJitRef uv = site_load_slot(site, &ube, val_slot);
-        if (be_guard_obj_flag_bits(&ube, uv,
-                                   _PyJIT_FIELD_Object_ob_flags,
-                                   (int64_t)_Py_OBJ_HAVE_GC,
-                                   _PyJIT_OP_arith_Eq, fallback_bid) < 0) {
-            return -1;
-        }
-        be_block(&ube)->term = MJ_TERM_JUMP;
-        be_block(&ube)->succ[0] = probe_bid;
-
-        MJBlockEmit pbe;
-        _PyMethodJit_BeInit(&pbe, m, probe_bid, site->py_word,
-                            be->frame_phase, NULL);
-        _PyJitRef pd = site_load_slot(site, &pbe, dict_slot);
-        _PyJitRef pk = site_load_slot(site, &pbe, key_slot);
-        _PyJitRef pv = site_load_slot(site, &pbe, val_slot);
-        if (_PyMethodSpecial_EmitDictProbe0(&pbe, &spec, pd, pk, pv,
-                                            kkind, const_ko, const_hash) < 0) {
-            return -1;
-        }
-        return m->failed ? -1 : 1;
-    }
-#endif
-    if (_PyMethodSpecial_EmitDictProbe0(be, &spec, args[0], args[1], args[2],
-                                  kkind, const_ko, const_hash) < 0) {
-        return -1;
-    }
-    return m->failed ? -1 : 1;
+    return be_emit_dict_store_with_gc_guard(
+        be, &spec, args[0], args[1], args[2], kkind, const_ko, const_hash);
 }
 
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
@@ -2901,58 +3041,8 @@ try_inline_dict_put(const MJInlineSite *site, uint16_t *next_slot,
         .allow_empty_insert = 1,
         .next_slot = next_slot,
     };
-#ifdef _Py_NO_GC_HEAD
-    if (!dict_store_val_is_const_non_gc(be, args[2])) {
-        int32_t probe_bid = _PyMethodJit_NewBlock(m, -1, 0);
-        int32_t untracked_chk_bid = _PyMethodJit_NewBlock(m, -1, 1);
-        if (probe_bid < 0 || untracked_chk_bid < 0) {
-            return -1;
-        }
-        _PyJitRef val_is_obj = _PyMethodJit_BeEmitUnary(
-            be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, args[2]);
-        if (_PyMethodJit_BeEmitGuard(be, val_is_obj, probe_bid) < 0) {
-            return -1;
-        }
-        if (be_guard_obj_flag_bits(be, args[0],
-                                   _PyJIT_FIELD_Object_gc_bits,
-                                   (int64_t)_PyGC_BITS_TRACKED,
-                                   _PyJIT_OP_arith_Ne, untracked_chk_bid) < 0) {
-            return -1;
-        }
-        be_block(be)->term = MJ_TERM_JUMP;
-        be_block(be)->succ[0] = probe_bid;
-
-        MJBlockEmit ube;
-        _PyMethodJit_BeInit(&ube, m, untracked_chk_bid, site->py_word,
-                            be->frame_phase, NULL);
-        _PyJitRef uv = _PyMethodJit_BeLoadTpl(&ube, (uint16_t)val_tpl, _PyJIT_REP_WORD);
-        if (be_guard_obj_flag_bits(&ube, uv,
-                                   _PyJIT_FIELD_Object_ob_flags,
-                                   (int64_t)_Py_OBJ_HAVE_GC,
-                                   _PyJIT_OP_arith_Eq, fallback_bid) < 0) {
-            return -1;
-        }
-        be_block(&ube)->term = MJ_TERM_JUMP;
-        be_block(&ube)->succ[0] = probe_bid;
-
-        MJBlockEmit pbe;
-        _PyMethodJit_BeInit(&pbe, m, probe_bid, site->py_word,
-                            be->frame_phase, NULL);
-        _PyJitRef pd = _PyMethodJit_BeLoadTpl(&pbe, (uint16_t)dict_tpl, _PyJIT_REP_WORD);
-        _PyJitRef pk = _PyMethodJit_BeLoadTpl(&pbe, (uint16_t)key_tpl, _PyJIT_REP_WORD);
-        _PyJitRef pv = _PyMethodJit_BeLoadTpl(&pbe, (uint16_t)val_tpl, _PyJIT_REP_WORD);
-        if (_PyMethodSpecial_EmitDictProbe0(&pbe, &spec, pd, pk, pv,
-                                            kkind, const_ko, const_hash) < 0) {
-            return -1;
-        }
-        return m->failed ? -1 : 1;
-    }
-#endif
-    if (_PyMethodSpecial_EmitDictProbe0(be, &spec, args[0], args[1], args[2],
-                                        kkind, const_ko, const_hash) < 0) {
-        return -1;
-    }
-    return m->failed ? -1 : 1;
+    return be_emit_dict_store_with_gc_guard(
+        be, &spec, args[0], args[1], args[2], kkind, const_ko, const_hash);
 }
 #endif
 

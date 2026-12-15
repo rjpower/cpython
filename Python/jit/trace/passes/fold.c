@@ -176,9 +176,16 @@ _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         em->stats.folds++;
         return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
     }
+    if (!_PyJitSimplify_OpHasPattern(proto->op)) {
+        return _PyTRACE_RULE_NEXT;
+    }
     TraceFactQueryCtx qctx = {&em->facts, em->ir->nins};
     _PyJitFactQuery fq = {trace_fact_query, &qctx, NULL};
-    return trace_apply_pattern(em, _PyJitSimplify_Pattern(em->ir, proto, args, &fq));
+    _PyJitRewrite rw;
+    if (!_PyJitSimplify_Pattern(em->ir, proto, args, &fq, &rw)) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    return trace_apply_pattern(em, rw);
 }
 
 /* Mandatory: a pure op the backend cannot lower is evaluated */
@@ -194,9 +201,16 @@ _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         em->stats.folds++;
         return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
     }
+    if (!_PyJitSimplify_OpHasPattern(proto->op)) {
+        return _PyTRACE_RULE_NEXT;
+    }
     TraceFactQueryCtx qctx = {&em->facts, em->ir->nins};
     _PyJitFactQuery fq = {trace_fact_query, &qctx, NULL};
-    return trace_apply_pattern(em, _PyJitSimplify_Pattern(em->ir, proto, args, &fq));
+    _PyJitRewrite rw;
+    if (!_PyJitSimplify_Pattern(em->ir, proto, args, &fq, &rw)) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    return trace_apply_pattern(em, rw);
 }
 
 /* mandatory: obj.PairIdle is false in a trace, which builds the enumerate's

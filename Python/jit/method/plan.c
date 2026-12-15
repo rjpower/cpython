@@ -1729,6 +1729,12 @@ _PyMethodPlan_Build(MJMethod *m)
             if (m->tier != MJ_TIER_BASELINE &&
                 _PyMethodPlan_SpecialHandler((uint16_t)h) == MJ_SPECIAL_JUMP_WARM) {
                 m->winfo[w].site_idx = m->nsites++;
+                uint32_t jtgt = _PyIR_StaticTarget(m->words, w);
+                if (jtgt <= w) {
+                    for (uint32_t lw = jtgt; lw <= w; lw++) {
+                        m->winfo[lw].in_loop = 1;
+                    }
+                }
             }
         }
         else if (w + len < nwords) {

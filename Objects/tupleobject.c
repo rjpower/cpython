@@ -3,6 +3,7 @@
 #include "Python.h"
 #include "pycore_abstract.h"      // _PyIndex_Check()
 #include "pycore_borrow.h"        // _PyValue_BorrowAsObject()
+#include "pycore_bytesobject.h"   // _PyBytes_GET_CACHED_HASH()
 #include "pycore_ceval.h"         // _PyEval_GetBuiltin()
 #include "pycore_freelist.h"      // _Py_FREELIST_PUSH()
 #include "pycore_gc.h"            // _PyObject_GC_IS_TRACKED()
@@ -656,27 +657,56 @@ tuple_hash(PyObject *op)
     Py_ssize_t len = Py_SIZE(v);
     PyValue *item = v->ob_item;
 
-    /* Fast path for exact 2-tuples of inline int51s: hashing two inline ints
-       cannot recurse or raise, avoiding recursion-depth accounting and generic
-       _PyValue_Hash dispatch. */
-    if (len == 2 &&
-        PyValue_IsInlineInt(item[0]) && PyValue_IsInlineInt(item[1]))
-    {
-        Py_uhash_t h0 = (Py_uhash_t)_PyLong_WordHash(PyValue_InlineInt64(item[0]));
-        Py_uhash_t h1 = (Py_uhash_t)_PyLong_WordHash(PyValue_InlineInt64(item[1]));
-        acc = _PyTuple_HASH_XXPRIME_5;
-        acc += h0 * _PyTuple_HASH_XXPRIME_2;
-        acc = _PyTuple_HASH_XXROTATE(acc);
-        acc *= _PyTuple_HASH_XXPRIME_1;
-        acc += h1 * _PyTuple_HASH_XXPRIME_2;
-        acc = _PyTuple_HASH_XXROTATE(acc);
-        acc *= _PyTuple_HASH_XXPRIME_1;
-        acc += 2 ^ (_PyTuple_HASH_XXPRIME_5 ^ 3527539UL);
-        if (acc == (Py_uhash_t)-1) {
-            acc = 1546275796;
+    /* Fast path for exact 2-tuples of inline int51s, cached-hash exact strs,
+       or cached-hash exact bytes: hashing cannot recurse or raise, avoiding
+       recursion-depth accounting and generic _PyValue_Hash dispatch. */
+    if (len == 2) {
+        Py_uhash_t h0 = 0, h1 = 0;
+        int fast_ok = 0;
+        if (PyValue_IsInlineInt(item[0]) && PyValue_IsInlineInt(item[1])) {
+            h0 = (Py_uhash_t)_PyLong_WordHash(PyValue_InlineInt64(item[0]));
+            h1 = (Py_uhash_t)_PyLong_WordHash(PyValue_InlineInt64(item[1]));
+            fast_ok = 1;
         }
-        FT_ATOMIC_STORE_SSIZE_RELAXED(v->ob_hash, acc);
-        return acc;
+        else if (PyValue_IsObject(item[0]) && PyValue_IsObject(item[1])) {
+            PyObject *o0 = PyValue_AsKnownObjectBorrow(item[0]);
+            PyObject *o1 = PyValue_AsKnownObjectBorrow(item[1]);
+            if (PyUnicode_CheckExact(o0) && PyUnicode_CheckExact(o1)) {
+                Py_hash_t sh0 = FT_ATOMIC_LOAD_SSIZE_RELAXED(
+                    _PyASCIIObject_CAST(o0)->hash);
+                Py_hash_t sh1 = FT_ATOMIC_LOAD_SSIZE_RELAXED(
+                    _PyASCIIObject_CAST(o1)->hash);
+                if (sh0 != -1 && sh1 != -1) {
+                    h0 = (Py_uhash_t)sh0;
+                    h1 = (Py_uhash_t)sh1;
+                    fast_ok = 1;
+                }
+            }
+            else if (PyBytes_CheckExact(o0) && PyBytes_CheckExact(o1)) {
+                Py_hash_t sh0 = _PyBytes_GET_CACHED_HASH(_PyBytes_CAST(o0));
+                Py_hash_t sh1 = _PyBytes_GET_CACHED_HASH(_PyBytes_CAST(o1));
+                if (sh0 != -1 && sh1 != -1) {
+                    h0 = (Py_uhash_t)sh0;
+                    h1 = (Py_uhash_t)sh1;
+                    fast_ok = 1;
+                }
+            }
+        }
+        if (fast_ok) {
+            acc = _PyTuple_HASH_XXPRIME_5;
+            acc += h0 * _PyTuple_HASH_XXPRIME_2;
+            acc = _PyTuple_HASH_XXROTATE(acc);
+            acc *= _PyTuple_HASH_XXPRIME_1;
+            acc += h1 * _PyTuple_HASH_XXPRIME_2;
+            acc = _PyTuple_HASH_XXROTATE(acc);
+            acc *= _PyTuple_HASH_XXPRIME_1;
+            acc += 2 ^ (_PyTuple_HASH_XXPRIME_5 ^ 3527539UL);
+            if (acc == (Py_uhash_t)-1) {
+                acc = 1546275796;
+            }
+            FT_ATOMIC_STORE_SSIZE_RELAXED(v->ob_hash, acc);
+            return acc;
+        }
     }
 
     /* Hashing an item recurses back into tuple_hash() when that item is

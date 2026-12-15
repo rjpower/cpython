@@ -289,22 +289,28 @@ simplify_eval_rewrite_op(const _PyJitIR *ir, const _PyJitRewriteOp *op,
     return _PyJitFold_EvalPureOp(op->op, cv, op->nargs, out);
 }
 
-_PyJitRewrite
+int
 _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
-                       const _PyJitRef *args, const _PyJitFactQuery *fq)
+                       const _PyJitRef *args, const _PyJitFactQuery *fq,
+                       _PyJitRewrite *out)
 {
-    _PyJitRewrite rw = _pyjit_simplify_pattern(ir, proto, args, fq);
-    if (rw.kind != _PyJIT_REWRITE_OPS) {
-        return rw;
+    if (!_PyJitSimplify_OpHasPattern(proto->op)) {
+        return 0;
+    }
+    if (!_pyjit_simplify_pattern(ir, proto, args, fq, out)) {
+        return 0;
+    }
+    if (out->kind != _PyJIT_REWRITE_OPS) {
+        return 1;
     }
     /* Collapse a 2-op chain whose first op has all-constant operands
      * (e.g. reassociation `Add(x, Add(c1, c2))`) into a single op with an
      * inline constant, then check constant/identity folds on the result. */
-    if (rw.nops == 2) {
+    if (out->nops == 2) {
         int64_t c0 = 0;
-        if (simplify_eval_rewrite_op(ir, &rw.ops[0], &c0)) {
-            uint8_t c0_rep = rw.ops[0].rep;
-            _PyJitRewriteOp op1 = rw.ops[1];
+        if (simplify_eval_rewrite_op(ir, &out->ops[0], &c0)) {
+            uint8_t c0_rep = out->ops[0].rep;
+            _PyJitRewriteOp op1 = out->ops[1];
             for (int i = 0; i < op1.nargs; i++) {
                 if (op1.args[i] == _PyJIT_REWRITE_TEMP0) {
                     op1.args[i] = _PyJIT_REWRITE_IMM;
@@ -312,20 +318,19 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
                     op1.const_val[i] = c0;
                 }
             }
-            rw.nops = 1;
-            rw.ops[0] = op1;
+            out->nops = 1;
+            out->ops[0] = op1;
         }
     }
-    if (rw.nops == 1) {
+    if (out->nops == 1) {
         int64_t c = 0;
-        if (simplify_eval_rewrite_op(ir, &rw.ops[0], &c)) {
-            return (_PyJitRewrite){
-                .kind = _PyJIT_REWRITE_CONST,
-                .rep = rw.ops[0].rep,
-                .imm = c,
-            };
+        if (simplify_eval_rewrite_op(ir, &out->ops[0], &c)) {
+            out->kind = _PyJIT_REWRITE_CONST;
+            out->rep = out->ops[0].rep;
+            out->imm = c;
+            return 1;
         }
-        const _PyJitRewriteOp *o = &rw.ops[0];
+        const _PyJitRewriteOp *o = &out->ops[0];
         if (o->nargs == 2) {
             int i0 = (o->args[0] == _PyJIT_REWRITE_IMM);
             int i1 = (o->args[1] == _PyJIT_REWRITE_IMM);
@@ -341,41 +346,45 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
                          o->op == _PyJIT_OP_arith_Or ||
                          o->op == _PyJIT_OP_arith_Xor ||
                          (o->op == _PyJIT_OP_arith_Sub && ci == 1)) && exact_ok) {
-                        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = x};
+                        out->kind = _PyJIT_REWRITE_REF;
+                        out->ref = x;
+                        return 1;
                     }
                     if ((o->op == _PyJIT_OP_arith_Mul ||
                          o->op == _PyJIT_OP_arith_And) &&
                         x < ir->nins &&
                         (_PyJitRep_IsInt(ir->ins[x].rep) ||
                          ir->ins[x].rep == _PyJIT_REP_SCALED)) {
-                        return (_PyJitRewrite){
-                            .kind = _PyJIT_REWRITE_CONST,
-                            .rep = o->rep,
-                            .imm = 0,
-                        };
+                        out->kind = _PyJIT_REWRITE_CONST;
+                        out->rep = o->rep;
+                        out->imm = 0;
+                        return 1;
                     }
                 }
                 else if (cv == 1 && o->op == _PyJIT_OP_arith_Mul && exact_ok) {
-                    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = x};
+                    out->kind = _PyJIT_REWRITE_REF;
+                    out->ref = x;
+                    return 1;
                 }
                 else if (cv == -1) {
                     if (o->op == _PyJIT_OP_arith_And && exact_ok) {
-                        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = x};
+                        out->kind = _PyJIT_REWRITE_REF;
+                        out->ref = x;
+                        return 1;
                     }
                     if (o->op == _PyJIT_OP_arith_Or && x < ir->nins &&
                         (ir->ins[x].rep == _PyJIT_REP_I64 ||
                          ir->ins[x].rep == _PyJIT_REP_SIZE)) {
-                        return (_PyJitRewrite){
-                            .kind = _PyJIT_REWRITE_CONST,
-                            .rep = o->rep,
-                            .imm = -1,
-                        };
+                        out->kind = _PyJIT_REWRITE_CONST;
+                        out->rep = o->rep;
+                        out->imm = -1;
+                        return 1;
                     }
                 }
             }
         }
     }
-    return rw;
+    return 1;
 }
 
 /* Whether a test row of two operands declares the same facts of each */

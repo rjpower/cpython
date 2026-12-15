@@ -118,6 +118,7 @@ As a consequence of this, split keys have a maximum size of 16.
 #include "Python.h"
 #include "pycore_bitutils.h"      // _Py_bit_length
 #include "pycore_borrow.h"        // _PyValue_BorrowAsObject()
+#include "pycore_bytesobject.h"   // _PyBytes_GET_CACHED_HASH()
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _PyEval_GetBuiltin()
 #include "pycore_code.h"          // stats
@@ -1623,6 +1624,21 @@ unicodekeys_lookup_unicode(PyDictKeysObject* dk, PyObject *key, Py_hash_t hash)
     return unicodekeys_lookup_unicode_fast(dk, key, hash);
 }
 
+static inline int
+dict_bytes_eq(PyObject *aa, PyObject *bb)
+{
+    PyBytesObject *a = _PyBytes_CAST(aa);
+    PyBytesObject *b = _PyBytes_CAST(bb);
+    Py_ssize_t len = Py_SIZE(a);
+    if (Py_SIZE(b) != len) {
+        return 0;
+    }
+    if (a->ob_sval[0] != b->ob_sval[0]) {
+        return 0;
+    }
+    return memcmp(a->ob_sval, b->ob_sval, (size_t)len) == 0;
+}
+
 #ifndef Py_GIL_DISABLED
 static inline Py_hash_t
 unicode_get_or_compute_hash_noreentry(PyObject *key)
@@ -1634,6 +1650,23 @@ unicode_get_or_compute_hash_noreentry(PyObject *key)
                              PyUnicode_GET_LENGTH(key) * PyUnicode_KIND(key));
         assert(hash != -1);
         _PyASCIIObject_CAST(key)->hash = hash;
+    }
+    return hash;
+}
+
+static inline Py_hash_t
+bytes_get_or_compute_hash_noreentry(PyObject *key)
+{
+    assert(PyBytes_CheckExact(key));
+    PyBytesObject *a = _PyBytes_CAST(key);
+    Py_hash_t hash = _PyBytes_GET_CACHED_HASH(a);
+    if (hash == -1) {
+        hash = Py_HashBuffer(a->ob_sval, Py_SIZE(a));
+        assert(hash != -1);
+_Py_COMP_DIAG_PUSH
+_Py_COMP_DIAG_IGNORE_DEPR_DECLS
+        a->ob_shash = hash;
+_Py_COMP_DIAG_POP
     }
     return hash;
 }
@@ -1889,6 +1922,143 @@ dict_tuple_leaf_eq(PyValue a, PyValue b)
     return -1;
 }
 
+/* Non-reentering equality for a 2-tuple leaf element `a` known to be exact str,
+ * exact bytes, or inline int51 against stored element `b`. Returns 1 if equal,
+ * 0 if definitely unequal, -1 to defer to full Python comparison (preserving
+ * BytesWarning, memoryview/bytearray equality, and custom __eq__). */
+static inline int
+dict_tuple2_leaf_elem_eq(PyValue a, PyValue b)
+{
+    if (_PyValue_IsSameWord(a, b)) {
+        return 1;
+    }
+    if (PyValue_IsInlineInt(a)) {
+        if (PyValue_IsInlineInt(b)) {
+            return 0;
+        }
+        if (PyValue_IsObject(b)) {
+            PyObject *bo = PyValue_AsKnownObjectBorrow(b);
+            if (PyUnicode_CheckExact(bo) || bo == Py_None) {
+                return 0;
+            }
+        }
+        return -1;
+    }
+    assert(PyValue_IsObject(a));
+    PyObject *ao = PyValue_AsKnownObjectBorrow(a);
+    if (PyUnicode_CheckExact(ao)) {
+        if (PyValue_IsInlineInt(b) || PyValue_IsInlineFloat(b)) {
+            return 0;
+        }
+        if (PyValue_IsObject(b)) {
+            PyObject *bo = PyValue_AsKnownObjectBorrow(b);
+            if (PyUnicode_CheckExact(bo)) {
+                if (PyUnicode_GET_LENGTH(ao) != PyUnicode_GET_LENGTH(bo)) {
+                    return 0;
+                }
+                Py_hash_t ha = unicode_get_hash(ao);
+                Py_hash_t hb = unicode_get_hash(bo);
+                if (ha != -1 && hb != -1 && ha != hb) {
+                    return 0;
+                }
+                return unicode_eq(ao, bo) ? 1 : 0;
+            }
+            if (PyLong_CheckExact(bo) || PyFloat_CheckExact(bo) ||
+                PyBool_Check(bo) || bo == Py_None) {
+                return 0;
+            }
+        }
+        return -1;
+    }
+    assert(PyBytes_CheckExact(ao));
+    if (PyValue_IsObject(b)) {
+        PyObject *bo = PyValue_AsKnownObjectBorrow(b);
+        if (PyBytes_CheckExact(bo)) {
+            if (Py_SIZE(ao) != Py_SIZE(bo)) {
+                return 0;
+            }
+            Py_hash_t ha = _PyBytes_GET_CACHED_HASH(_PyBytes_CAST(ao));
+            Py_hash_t hb = _PyBytes_GET_CACHED_HASH(_PyBytes_CAST(bo));
+            if (ha != -1 && hb != -1 && ha != hb) {
+                return 0;
+            }
+            return dict_bytes_eq(ao, bo) ? 1 : 0;
+        }
+    }
+    return -1;
+}
+
+/* Compute or reuse cached hash for an exact 2-tuple whose elements are each
+ * exact str, exact bytes, or inline int51. Returns 1 and writes *out_hash, or
+ * 0 otherwise. */
+static inline int
+dict_tuple2_leaf_hash(PyTupleObject *tup, Py_hash_t *out_hash)
+{
+    PyValue k0 = tup->ob_item[0];
+    PyValue k1 = tup->ob_item[1];
+    int kind0 = 0, kind1 = 0; /* 0: int51, 1: str, 2: bytes */
+    PyObject *o0 = NULL, *o1 = NULL;
+    if (!PyValue_IsInlineInt(k0)) {
+        if (!PyValue_IsObject(k0)) {
+            return 0;
+        }
+        o0 = PyValue_AsKnownObjectBorrow(k0);
+        if (PyUnicode_CheckExact(o0)) {
+            kind0 = 1;
+        }
+        else if (PyBytes_CheckExact(o0)) {
+            kind0 = 2;
+        }
+        else {
+            return 0;
+        }
+    }
+    if (!PyValue_IsInlineInt(k1)) {
+        if (!PyValue_IsObject(k1)) {
+            return 0;
+        }
+        o1 = PyValue_AsKnownObjectBorrow(k1);
+        if (PyUnicode_CheckExact(o1)) {
+            kind1 = 1;
+        }
+        else if (PyBytes_CheckExact(o1)) {
+            kind1 = 2;
+        }
+        else {
+            return 0;
+        }
+    }
+    Py_uhash_t cached = FT_ATOMIC_LOAD_SSIZE_RELAXED(tup->ob_hash);
+    if (cached != (Py_uhash_t)-1) {
+        *out_hash = (Py_hash_t)cached;
+        return 1;
+    }
+    Py_uhash_t h0 = kind0 == 0
+        ? (Py_uhash_t)_PyLong_WordHash(PyValue_InlineInt64(k0))
+        : (kind0 == 1
+           ? (Py_uhash_t)unicode_get_or_compute_hash_noreentry(o0)
+           : (Py_uhash_t)bytes_get_or_compute_hash_noreentry(o0));
+    Py_uhash_t h1 = kind1 == 0
+        ? (Py_uhash_t)_PyLong_WordHash(PyValue_InlineInt64(k1))
+        : (kind1 == 1
+           ? (Py_uhash_t)unicode_get_or_compute_hash_noreentry(o1)
+           : (Py_uhash_t)bytes_get_or_compute_hash_noreentry(o1));
+    Py_uhash_t acc = _PyTuple_HASH_XXPRIME_5;
+    acc += h0 * _PyTuple_HASH_XXPRIME_2;
+    acc = _PyTuple_HASH_XXROTATE(acc);
+    acc *= _PyTuple_HASH_XXPRIME_1;
+    acc += h1 * _PyTuple_HASH_XXPRIME_2;
+    acc = _PyTuple_HASH_XXROTATE(acc);
+    acc *= _PyTuple_HASH_XXPRIME_1;
+    acc += (Py_uhash_t)2 ^ (_PyTuple_HASH_XXPRIME_5 ^ 3527539UL);
+    if (acc == (Py_uhash_t)-1) {
+        acc = 1546275796;
+    }
+    FT_ATOMIC_STORE_SSIZE_RELAXED(tup->ob_hash, (Py_hash_t)acc);
+    *out_hash = (Py_hash_t)acc;
+    return 1;
+}
+
 static Py_NO_INLINE PyValueBorrow
 dict_try_get_fast_borrow_tuple(PyDictObject *dict, PyDictKeysObject *keys,
                                PyValueBorrow key, PyObject *key_obj)
@@ -1898,6 +2068,65 @@ dict_try_get_fast_borrow_tuple(PyDictObject *dict, PyDictKeysObject *keys,
     }
     PyTupleObject *tup = _PyTuple_CAST(key_obj);
     Py_ssize_t len = Py_SIZE(tup);
+    if (len == 2) {
+        Py_hash_t hash;
+        if (dict_tuple2_leaf_hash(tup, &hash)) {
+            PyValue k0 = tup->ob_item[0];
+            PyValue k1 = tup->ob_item[1];
+            size_t mask = DK_MASK(keys);
+            size_t perturb = (size_t)hash;
+            size_t i = (size_t)hash & mask;
+            PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
+            for (;;) {
+                Py_ssize_t index = dictkeys_get_index(keys, i);
+                if (index >= 0) {
+                    assert(index < keys->dk_nentries);
+                    PyDictKeyEntry *entry = &ep0[index];
+                    if (PyValue_Is(entry->me_key, key)) {
+                        if (PyValue_IsNull(entry->me_value)) {
+                            return PyValue_Borrow(PyValue_NULL);
+                        }
+                        assert(_PyValue_IsHome(entry->me_value));
+                        return PyValue_Borrow(entry->me_value);
+                    }
+                    if (entry->me_hash == hash) {
+                        if (!PyValue_IsObject(entry->me_key)) {
+                            return PyValue_Borrow(PyValue_NULL);
+                        }
+                        PyObject *ep_key = PyValue_AsKnownObjectBorrow(entry->me_key);
+                        if (!PyTuple_CheckExact(ep_key)) {
+                            return PyValue_Borrow(PyValue_NULL);
+                        }
+                        PyTupleObject *ep_tup = _PyTuple_CAST(ep_key);
+                        if (Py_SIZE(ep_tup) == 2) {
+                            int r0 = dict_tuple2_leaf_elem_eq(k0, ep_tup->ob_item[0]);
+                            if (r0 < 0) {
+                                return PyValue_Borrow(PyValue_NULL);
+                            }
+                            if (r0 > 0) {
+                                int r1 = dict_tuple2_leaf_elem_eq(k1, ep_tup->ob_item[1]);
+                                if (r1 < 0) {
+                                    return PyValue_Borrow(PyValue_NULL);
+                                }
+                                if (r1 > 0) {
+                                    if (PyValue_IsNull(entry->me_value)) {
+                                        return PyValue_Borrow(PyValue_NULL);
+                                    }
+                                    assert(_PyValue_IsHome(entry->me_value));
+                                    return PyValue_Borrow(entry->me_value);
+                                }
+                            }
+                        }
+                    }
+                }
+                else if (index == DKIX_EMPTY) {
+                    return PyValue_Borrow(PyValue_NULL);
+                }
+                perturb >>= PERTURB_SHIFT;
+                i = mask & (i * 5 + perturb + 1);
+            }
+        }
+    }
     if (len <= 0 || len > 4) {
         return PyValue_Borrow(PyValue_NULL);
     }
@@ -1994,8 +2223,14 @@ _PyDict_TryGetFastBorrow(PyValueBorrow container, PyValueBorrow key)
         return PyValue_Borrow(PyValue_NULL);
     }
     PyObject *object = PyValue_AsKnownObjectBorrow(container);
-    if (Py_UNLIKELY(!PyDict_CheckExact(object))) {
-        return PyValue_Borrow(PyValue_NULL);
+    PyTypeObject *tp = Py_TYPE(object);
+    if (Py_UNLIKELY(tp != &PyDict_Type)) {
+        if (!(tp->tp_flags & Py_TPFLAGS_DICT_SUBCLASS) ||
+            tp->tp_as_mapping == NULL ||
+            tp->tp_as_mapping->mp_subscript != _PyDict_Subscript)
+        {
+            return PyValue_Borrow(PyValue_NULL);
+        }
     }
     PyDictObject *dict = (PyDictObject *)object;
     PyDictKeysObject *keys = dict->ma_keys;
@@ -2064,14 +2299,6 @@ _PyDict_TryGetFastBorrow(PyValueBorrow container, PyValueBorrow key)
 
     return PyValue_Borrow(PyValue_NULL);
 #endif
-}
-
-static inline int
-dict_bytes_eq(PyObject *a, PyObject *b)
-{
-    Py_ssize_t na = Py_SIZE(a);
-    return na == Py_SIZE(b) &&
-           memcmp(PyBytes_AS_STRING(a), PyBytes_AS_STRING(b), (size_t)na) == 0;
 }
 
 static inline int
@@ -2631,6 +2858,204 @@ dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
                             i = mask & (i * 5 + perturb + 1);
                             ix = dictkeys_get_index(dk, i);
                         }
+                    }
+                    if (PyValue_IsObject(k0) && PyValue_IsObject(k1)) {
+                        PyObject *s0 = _PyValue_AsKnownObjectBorrowPointer(k0);
+                        PyObject *s1 = _PyValue_AsKnownObjectBorrowPointer(k1);
+                        if (PyUnicode_CheckExact(s0) && PyUnicode_CheckExact(s1)) {
+                            Py_ssize_t l0 = PyUnicode_GET_LENGTH(s0);
+                            Py_ssize_t l1 = PyUnicode_GET_LENGTH(s1);
+                            Py_hash_t h0 = unicode_get_hash(s0);
+                            Py_hash_t h1 = unicode_get_hash(s1);
+                            for (;;) {
+                                if (ix >= 0) {
+                                    PyDictKeyEntry *ep = &ep0[ix];
+                                    if (PyValue_Is(ep->me_key, key)) {
+                                        *value_addr = PyValue_Borrow(ep->me_value);
+                                        return ix;
+                                    }
+                                    if (ep->me_hash == hash) {
+                                        if (PyValue_IsObject(ep->me_key)) {
+                                            PyObject *eo =
+                                                _PyValue_AsKnownObjectBorrowPointer(ep->me_key);
+                                            if (PyTuple_CheckExact(eo)) {
+                                                if (Py_SIZE(eo) != 2) {
+                                                    goto next_str2_probe;
+                                                }
+                                                PyTupleObject *et = (PyTupleObject *)eo;
+                                                PyValue e0 = et->ob_item[0];
+                                                if (!_PyValue_IsSameWord(e0, k0)) {
+                                                    if (!PyValue_IsObject(e0)) {
+                                                        if (PyValue_IsInlineInt(e0) ||
+                                                            PyValue_IsInlineFloat(e0)) {
+                                                            goto next_str2_probe;
+                                                        }
+                                                        return dict_lookup_general_slow(
+                                                            mp, key, hash, value_addr);
+                                                    }
+                                                    PyObject *eo0 =
+                                                        _PyValue_AsKnownObjectBorrowPointer(e0);
+                                                    if (!PyUnicode_CheckExact(eo0)) {
+                                                        if (PyLong_CheckExact(eo0) ||
+                                                            PyFloat_CheckExact(eo0) ||
+                                                            PyBool_Check(eo0) ||
+                                                            eo0 == Py_None) {
+                                                            goto next_str2_probe;
+                                                        }
+                                                        return dict_lookup_general_slow(
+                                                            mp, key, hash, value_addr);
+                                                    }
+                                                    if (PyUnicode_GET_LENGTH(eo0) != l0) {
+                                                        goto next_str2_probe;
+                                                    }
+                                                    Py_hash_t eh0 = unicode_get_hash(eo0);
+                                                    if (h0 != -1 && eh0 != -1 && eh0 != h0) {
+                                                        goto next_str2_probe;
+                                                    }
+                                                    if (!dict_unicode_eq(eo0, s0)) {
+                                                        goto next_str2_probe;
+                                                    }
+                                                }
+                                                PyValue e1 = et->ob_item[1];
+                                                if (!_PyValue_IsSameWord(e1, k1)) {
+                                                    if (!PyValue_IsObject(e1)) {
+                                                        if (PyValue_IsInlineInt(e1) ||
+                                                            PyValue_IsInlineFloat(e1)) {
+                                                            goto next_str2_probe;
+                                                        }
+                                                        return dict_lookup_general_slow(
+                                                            mp, key, hash, value_addr);
+                                                    }
+                                                    PyObject *eo1 =
+                                                        _PyValue_AsKnownObjectBorrowPointer(e1);
+                                                    if (!PyUnicode_CheckExact(eo1)) {
+                                                        if (PyLong_CheckExact(eo1) ||
+                                                            PyFloat_CheckExact(eo1) ||
+                                                            PyBool_Check(eo1) ||
+                                                            eo1 == Py_None) {
+                                                            goto next_str2_probe;
+                                                        }
+                                                        return dict_lookup_general_slow(
+                                                            mp, key, hash, value_addr);
+                                                    }
+                                                    if (PyUnicode_GET_LENGTH(eo1) != l1) {
+                                                        goto next_str2_probe;
+                                                    }
+                                                    Py_hash_t eh1 = unicode_get_hash(eo1);
+                                                    if (h1 != -1 && eh1 != -1 && eh1 != h1) {
+                                                        goto next_str2_probe;
+                                                    }
+                                                    if (!dict_unicode_eq(eo1, s1)) {
+                                                        goto next_str2_probe;
+                                                    }
+                                                }
+                                                *value_addr = PyValue_Borrow(ep->me_value);
+                                                return ix;
+                                            }
+                                        }
+                                        return dict_lookup_general_slow(
+                                            mp, key, hash, value_addr);
+                                    }
+                                }
+                                else if (ix == DKIX_EMPTY) {
+                                    *value_addr = PyValue_Borrow(PyValue_NULL);
+                                    return DKIX_EMPTY;
+                                }
+                            next_str2_probe:
+                                perturb >>= PERTURB_SHIFT;
+                                i = mask & (i * 5 + perturb + 1);
+                                ix = dictkeys_get_index(dk, i);
+                            }
+                        }
+#ifndef Py_GIL_DISABLED
+                        else if (PyBytes_CheckExact(s0) && PyBytes_CheckExact(s1)) {
+                            Py_ssize_t l0 = Py_SIZE(s0);
+                            Py_ssize_t l1 = Py_SIZE(s1);
+                            Py_hash_t h0 = _PyBytes_GET_CACHED_HASH(_PyBytes_CAST(s0));
+                            Py_hash_t h1 = _PyBytes_GET_CACHED_HASH(_PyBytes_CAST(s1));
+                            for (;;) {
+                                if (ix >= 0) {
+                                    PyDictKeyEntry *ep = &ep0[ix];
+                                    if (PyValue_Is(ep->me_key, key)) {
+                                        *value_addr = PyValue_Borrow(ep->me_value);
+                                        return ix;
+                                    }
+                                    if (ep->me_hash == hash) {
+                                        if (PyValue_IsObject(ep->me_key)) {
+                                            PyObject *eo =
+                                                _PyValue_AsKnownObjectBorrowPointer(ep->me_key);
+                                            if (PyTuple_CheckExact(eo)) {
+                                                if (Py_SIZE(eo) != 2) {
+                                                    goto next_bytes2_probe;
+                                                }
+                                                PyTupleObject *et = (PyTupleObject *)eo;
+                                                PyValue e0 = et->ob_item[0];
+                                                if (!_PyValue_IsSameWord(e0, k0)) {
+                                                    if (!PyValue_IsObject(e0)) {
+                                                        return dict_lookup_general_slow(
+                                                            mp, key, hash, value_addr);
+                                                    }
+                                                    PyObject *eo0 =
+                                                        _PyValue_AsKnownObjectBorrowPointer(e0);
+                                                    if (!PyBytes_CheckExact(eo0)) {
+                                                        return dict_lookup_general_slow(
+                                                            mp, key, hash, value_addr);
+                                                    }
+                                                    if (Py_SIZE(eo0) != l0) {
+                                                        goto next_bytes2_probe;
+                                                    }
+                                                    Py_hash_t eh0 = _PyBytes_GET_CACHED_HASH(
+                                                        _PyBytes_CAST(eo0));
+                                                    if (h0 != -1 && eh0 != -1 && eh0 != h0) {
+                                                        goto next_bytes2_probe;
+                                                    }
+                                                    if (!dict_bytes_eq(eo0, s0)) {
+                                                        goto next_bytes2_probe;
+                                                    }
+                                                }
+                                                PyValue e1 = et->ob_item[1];
+                                                if (!_PyValue_IsSameWord(e1, k1)) {
+                                                    if (!PyValue_IsObject(e1)) {
+                                                        return dict_lookup_general_slow(
+                                                            mp, key, hash, value_addr);
+                                                    }
+                                                    PyObject *eo1 =
+                                                        _PyValue_AsKnownObjectBorrowPointer(e1);
+                                                    if (!PyBytes_CheckExact(eo1)) {
+                                                        return dict_lookup_general_slow(
+                                                            mp, key, hash, value_addr);
+                                                    }
+                                                    if (Py_SIZE(eo1) != l1) {
+                                                        goto next_bytes2_probe;
+                                                    }
+                                                    Py_hash_t eh1 = _PyBytes_GET_CACHED_HASH(
+                                                        _PyBytes_CAST(eo1));
+                                                    if (h1 != -1 && eh1 != -1 && eh1 != h1) {
+                                                        goto next_bytes2_probe;
+                                                    }
+                                                    if (!dict_bytes_eq(eo1, s1)) {
+                                                        goto next_bytes2_probe;
+                                                    }
+                                                }
+                                                *value_addr = PyValue_Borrow(ep->me_value);
+                                                return ix;
+                                            }
+                                        }
+                                        return dict_lookup_general_slow(
+                                            mp, key, hash, value_addr);
+                                    }
+                                }
+                                else if (ix == DKIX_EMPTY) {
+                                    *value_addr = PyValue_Borrow(PyValue_NULL);
+                                    return DKIX_EMPTY;
+                                }
+                            next_bytes2_probe:
+                                perturb >>= PERTURB_SHIFT;
+                                i = mask & (i * 5 + perturb + 1);
+                                ix = dictkeys_get_index(dk, i);
+                            }
+                        }
+#endif
                     }
                     for (;;) {
                         if (ix >= 0) {
@@ -4030,6 +4455,19 @@ dict_fast_value_hash(PyValueBorrow key)
                 return hash;
             }
         }
+        else if (PyTuple_CheckExact(object)) {
+            Py_hash_t hash = FT_ATOMIC_LOAD_SSIZE_RELAXED(
+                _PyTuple_CAST(object)->ob_hash);
+            if (hash != -1) {
+                return hash;
+            }
+        }
+        else if (PyBytes_CheckExact(object)) {
+            Py_hash_t hash = _PyBytes_GET_CACHED_HASH(_PyBytes_CAST(object));
+            if (hash != -1) {
+                return hash;
+            }
+        }
     }
     else if (PyValue_IsInlineInt(key)) {
         return _PyLong_WordHash(PyValue_InlineInt64(key));
@@ -4633,6 +5071,120 @@ int
     return _PyDict_SetValue((PyDictObject *)op, key, value);
 }
 
+#ifndef Py_GIL_DISABLED
+static Py_NO_INLINE int
+insertdict_tuple2_leaf(PyDictObject *mp, PyValueBorrow key,
+                       PyTupleObject *tup, PyValueBorrow value)
+{
+    assert(!(mp->_ma_watcher_tag & DICT_WATCHER_MASK));
+    assert(mp->ma_values == NULL);
+    Py_hash_t hash;
+    if (!dict_tuple2_leaf_hash(tup, &hash)) {
+        return _PyDict_SetValue_Take2(mp, PyValue_DUP(key), PyValue_DUP(value));
+    }
+    PyDictKeysObject *keys = mp->ma_keys;
+    if (keys == Py_EMPTY_KEYS) {
+        PyDictKeysObject *newkeys = new_keys_object_inline(
+            PyDict_LOG_MINSIZE, false);
+        if (newkeys == NULL) {
+            return -1;
+        }
+        dict_maintain_tracking(mp, key, value);
+        PyValue owned_key = PyValue_DUP(key);
+        PyValue owned_val = PyValue_DUP(value);
+        _PyValue_CheckHome(owned_key);
+        _PyValue_CheckHome(owned_val);
+        ((int8_t *)newkeys->dk_indices)[(size_t)hash & (PyDict_MINSIZE - 1)] = 0;
+        PyDictKeyEntry *ep = DK_ENTRIES(newkeys);
+        ep->me_key = owned_key;
+        ep->me_value = owned_val;
+        ep->me_hash = hash;
+        newkeys->dk_usable--;
+        newkeys->dk_nentries = 1;
+        mp->ma_used = 1;
+        set_keys(mp, newkeys);
+        return 0;
+    }
+    if (keys->dk_kind == DICT_KEYS_GENERAL) {
+        PyValue k0 = tup->ob_item[0];
+        PyValue k1 = tup->ob_item[1];
+        size_t mask = DK_MASK(keys);
+        size_t perturb = (size_t)hash;
+        size_t i = (size_t)hash & mask;
+        PyDictKeyEntry *entries = DK_ENTRIES(keys);
+        Py_ssize_t free_slot = -1;
+        for (;;) {
+            Py_ssize_t ix = dictkeys_get_index(keys, i);
+            if (ix >= 0) {
+                PyDictKeyEntry *ep = &entries[ix];
+                if (PyValue_Is(ep->me_key, key)) {
+                    replace_value(mp, key, ix,
+                                  PyValue_Borrow(ep->me_value),
+                                  PyValue_DUP(value));
+                    return 0;
+                }
+                if (ep->me_hash == hash) {
+                    if (PyValue_IsObject(ep->me_key)) {
+                        PyObject *eo = PyValue_AsKnownObjectBorrow(ep->me_key);
+                        if (PyTuple_CheckExact(eo)) {
+                            if (Py_SIZE(eo) == 2) {
+                                PyTupleObject *et = _PyTuple_CAST(eo);
+                                int r0 = dict_tuple2_leaf_elem_eq(
+                                    k0, et->ob_item[0]);
+                                if (r0 == 0) {
+                                    goto next_ins_t2;
+                                }
+                                if (r0 > 0) {
+                                    int r1 = dict_tuple2_leaf_elem_eq(
+                                        k1, et->ob_item[1]);
+                                    if (r1 == 0) {
+                                        goto next_ins_t2;
+                                    }
+                                    if (r1 > 0) {
+                                        replace_value(
+                                            mp, key, ix,
+                                            PyValue_Borrow(ep->me_value),
+                                            PyValue_DUP(value));
+                                        return 0;
+                                    }
+                                }
+                            }
+                            else {
+                                goto next_ins_t2;
+                            }
+                        }
+                    }
+                    return _PyDict_SetValue_Take2_KnownHash(
+                        mp, PyValue_DUP(key), PyValue_DUP(value), hash);
+                }
+            }
+            else {
+                if (free_slot < 0) {
+                    free_slot = (Py_ssize_t)i;
+                }
+                if (ix == DKIX_EMPTY) {
+                    break;
+                }
+            }
+        next_ins_t2:
+            perturb >>= PERTURB_SHIFT;
+            i = mask & (i * 5 + perturb + 1);
+        }
+        if (Py_UNLIKELY(keys->dk_usable <= 0)) {
+            if (insertion_resize(mp, 0) < 0) {
+                return -1;
+            }
+            free_slot = find_empty_slot(mp->ma_keys, hash);
+        }
+        insert_combined_dict(mp, hash, free_slot,
+                             PyValue_DUP(key), PyValue_DUP(value));
+        return 0;
+    }
+    return _PyDict_SetValue_Take2_KnownHash(
+        mp, PyValue_DUP(key), PyValue_DUP(value), hash);
+}
+#endif
+
 static Py_NO_INLINE int
 dict_set_value_slow(PyDictObject *mp, PyValueBorrow key, PyValueBorrow value)
 {
@@ -4673,6 +5225,15 @@ dict_set_value_slow(PyDictObject *mp, PyValueBorrow key, PyValueBorrow value)
         }
         return _PyDict_SetValue_Take2_KnownHash(mp, PyValue_DUP(key),
                                                 PyValue_DUP(value), hash);
+    }
+    if (!Py_UNLIKELY((mp->_ma_watcher_tag & DICT_WATCHER_MASK) != 0 ||
+                     mp->ma_values != NULL) &&
+        PyValue_IsObject(key))
+    {
+        PyObject *ko = PyValue_AsKnownObjectBorrow(key);
+        if (PyTuple_CheckExact(ko) && Py_SIZE(ko) == 2) {
+            return insertdict_tuple2_leaf(mp, key, _PyTuple_CAST(ko), value);
+        }
     }
 #endif
     return _PyDict_SetValue_Take2(mp, PyValue_DUP(key), PyValue_DUP(value));

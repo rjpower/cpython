@@ -670,7 +670,7 @@ class PurePatternMatcher:
 
     def miss(self, test: str) -> None:
         self.emit(f"if ({test}) {{")
-        self.emit("    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};")
+        self.emit("    return 0;")
         self.emit("}")
 
     def match_args(self, app: PatternApp, view: str) -> None:
@@ -748,7 +748,7 @@ class PurePatternMatcher:
             self.emit("{")
             self.emit("    int fi = 0;")
             self.emit(f"    if (fq->query(fq->ctx, {fact}, {ty}, {r}, &fi) != 1) {{")
-            self.emit("        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};")
+            self.emit("        return 0;")
             self.emit("    }")
             self.emit("    used_in |= fi;")
             self.emit("}")
@@ -818,7 +818,7 @@ class PurePatternMatcher:
             rep_expr = f"_PyJIT_REP_{e.cases[0].name}"
         elif is_root:
             fallback = (f"ir->ins[{first_var_ref}].rep" if first_var_ref is not None
-                        else ("rw.ops[0].rep" if out_ops else "_PyJIT_REP_I64"))
+                        else ("out->ops[0].rep" if out_ops else "_PyJIT_REP_I64"))
             rep_expr = f"(proto->rep != _PyJIT_REP_NONE ? proto->rep : {fallback})"
         else:
             rep_expr = (f"ir->ins[{first_var_ref}].rep" if first_var_ref is not None
@@ -829,7 +829,7 @@ class PurePatternMatcher:
             cval_exprs.append("0")
         idx = len(out_ops)
         out_ops.append(
-            f"rw.ops[{idx}] = (_PyJitRewriteOp){{"
+            f"out->ops[{idx}] = (_PyJitRewriteOp){{"
             f".op = {op_id(app.op)}, .rep = {rep_expr}, .nargs = {len(app.args)}, "
             f".args = {{{arg_exprs[0]}, {arg_exprs[1]}}}, "
             f".const_rep = {{{crep_exprs[0]}, {crep_exprs[1]}}}, "
@@ -863,14 +863,17 @@ class PurePatternMatcher:
                     self.emit("    if (fq->out_from_in != NULL && used_in) {")
                     self.emit("        *fq->out_from_in = 1;")
                     self.emit("    }")
-                self.emit(f"    return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_CONST, "
-                          f".rep = proto->rep, .imm = _PyJitV_trace_Const_of(ir, {r}).value}};")
+                self.emit("    out->kind = _PyJIT_REWRITE_CONST;")
+                self.emit("    out->rep = proto->rep;")
+                self.emit(f"    out->imm = _PyJitV_trace_Const_of(ir, {r}).value;")
+                self.emit("    return 1;")
                 self.emit("}")
             else:
                 self.miss(f"proto->rep != _PyJIT_REP_NONE && ir->ins[{r}].rep != proto->rep")
             self.commit_fact_used_in()
-            self.emit(f"return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_REF, "
-                      f".ref = {r}}};")
+            self.emit("out->kind = _PyJIT_REWRITE_REF;")
+            self.emit(f"out->ref = {r};")
+            self.emit("return 1;")
         elif isinstance(res, PatternNum):
             root_e = self.entries[self.pattern.op]
             root_rep = result_rep(root_e, case)
@@ -878,23 +881,24 @@ class PurePatternMatcher:
                         else "(proto->rep != _PyJIT_REP_NONE ? proto->rep : "
                              "(proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64))")
             self.commit_fact_used_in()
-            self.emit(f"return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_CONST, "
-                      f".rep = {rep_expr}, .imm = {res.value}LL}};")
+            self.emit("out->kind = _PyJIT_REWRITE_CONST;")
+            self.emit(f"out->rep = {rep_expr};")
+            self.emit(f"out->imm = {res.value}LL;")
+            self.emit("return 1;")
         else:
             assert isinstance(res, PatternApp)
             op_inits: list[str] = []
             self.collect_rhs_ops(res, True, op_inits)
-            self.emit("_PyJitRewrite rw = {0};")
-            self.emit("rw.kind = _PyJIT_REWRITE_OPS;")
-            self.emit(f"rw.nops = {len(op_inits)};")
+            self.emit("out->kind = _PyJIT_REWRITE_OPS;")
+            self.emit(f"out->nops = {len(op_inits)};")
             for stmt in op_inits:
                 self.emit(stmt)
             self.commit_fact_used_in()
-            self.emit("return rw;")
+            self.emit("return 1;")
         fq_param = ", const _PyJitFactQuery *fq" if self.has_facts else ""
-        return ("static inline _PyJitRewrite\n"
+        return ("static inline int\n"
                 f"{name}(const _PyJitIR *ir, const _PyJitIns *proto, "
-                f"const _PyJitRef *args{fq_param})\n{{\n"
+                f"const _PyJitRef *args{fq_param}, _PyJitRewrite *out)\n{{\n"
                 + "\n".join(self.lines) + "\n}\n")
 
 
@@ -942,26 +946,36 @@ def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
                   "           _PyJitV_trace_Const_of(ir, r).value != v;\n}\n\n")
     for text in fn_texts:
         out.write(text + "\n")
-    out.write("static _PyJitRewrite\n"
+    op_index = {e.name: i for i, e in enumerate(entries_list)}
+    nwords = (len(entries_list) + 63) // 64
+    bit_words = [0] * nwords
+    for op in by_op:
+        idx = op_index[op]
+        bit_words[idx >> 6] |= 1 << (idx & 63)
+    out.write("/* 1-bit fast-reject table: bit `op` is set iff op has a pattern rule. */\n"
+              "const uint64_t _PyJit_OpHasPatternRule[(_PyJIT_OP_COUNT + 63) / 64] = {\n")
+    for wv in bit_words:
+        out.write(f"    {wv:#018x}ULL,\n")
+    out.write("};\n\n")
+    out.write("static int\n"
               "_pyjit_simplify_pattern(const _PyJitIR *ir, const _PyJitIns *proto,\n"
-              "                        const _PyJitRef *args, const _PyJitFactQuery *fq)\n{\n"
+              "                        const _PyJitRef *args, const _PyJitFactQuery *fq,\n"
+              "                        _PyJitRewrite *out)\n{\n"
               "    (void)fq;\n"
               "    switch (proto->op) {\n")
     for op, syms in by_op.items():
         out.write(f"        case {op_id(op)}: {{\n")
-        for idx, (sym, has_facts) in enumerate(syms):
-            decl = "_PyJitRewrite " if idx == 0 else ""
-            call_args = "ir, proto, args, fq" if has_facts else "ir, proto, args"
-            out.write(f"            {decl}rw = {sym}({call_args});\n"
-                      "            if (rw.kind != _PyJIT_REWRITE_NONE) {\n"
-                      "                return rw;\n"
+        for sym, has_facts in syms:
+            call_args = "ir, proto, args, fq, out" if has_facts else "ir, proto, args, out"
+            out.write(f"            if ({sym}({call_args})) {{\n"
+                      "                return 1;\n"
                       "            }\n")
         out.write("            break;\n"
                   "        }\n")
     out.write("        default:\n"
               "            break;\n"
               "    }\n"
-              "    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};\n"
+              "    return 0;\n"
               "}\n\n"
               "#endif /* !Py_INTERNAL_JIT_PATTERNS_C_H */\n")
 

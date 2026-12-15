@@ -4190,10 +4190,6 @@ _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler, int32_t en
                                    out_ebb_continued, -1);
 }
 
-extern int _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
-                                                 int32_t entry_bid,
-                                                 int32_t raw_miss_bid);
-
 static int
 expand_miss_generic(MJMethod *m, uint32_t w, int generic)
 {

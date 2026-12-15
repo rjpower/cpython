@@ -3142,6 +3142,8 @@ class IdentityTranslationTest(unittest.TestCase):
         results = set()
         for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
             for start in range(4):
+                # Drain the set freelist so Build.Set hits the heap allocator.
+                gc.collect()
                 _testcapi.set_nomemory(start, start + 1)
                 try:
                     result = self.comp(xs)

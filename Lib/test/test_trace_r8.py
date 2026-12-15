@@ -263,12 +263,12 @@ class ResidualGenericFallbackTests(unittest.TestCase):
                 total = 0
                 f0 = sys._getframe()
                 for i in range(n):
-                    f = f0
-                    depth = 0
-                    while f is not None and depth < 4:
+                    f = f0.f_back
+                    if f is not None:
+                        total += 1
                         f = f.f_back
-                        depth += 1
-                    total += depth
+                        if f is not None:
+                            total += 1
                 return total
 
             def read_dyn(n, d):

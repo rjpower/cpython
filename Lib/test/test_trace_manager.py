@@ -53,14 +53,19 @@ PRELUDE = """
             i += 1
         return s
 
-    # The same loop with a word whose arm has no traceable template: the
-    # log compiler refuses its closed logs, each an abort
+    # The same loop with a word whose arm has no traceable template
+    # (CellDelete.Unbind): the log compiler refuses its closed logs, each an
+    # abort
     def refused(n):
         s = 0
         i = 0
+        cell = 0
+        def _keep():
+            return cell
         while i < n:
+            cell = i
             s += i
-            tpl = t"{s}"
+            del cell
             i += 1
         return s
 

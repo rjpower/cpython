@@ -363,20 +363,20 @@ can_residual_foriter(compiler *c)
     if (c->w.next != next_word) {
         return 0;
     }
-    for (int m = 0; m < e->nfacts; m++) {
-        const _PyTraceFact *f = &e->facts[m];
-        if (f->tag != _PyTrace_TAG_OBJECT && f->tag != _PyTrace_TAG_IMMORTAL) {
-            return 0;
-        }
-        if (f->type == (uintptr_t)&PyGen_Type) {
-            return 0;
-        }
-        if (fact_holds(f, _PyTRACE_FACT_ITER_BY_INDEX, 0) == 1) {
-            return 0;
-        }
-        return 1;
+    if (e->nfacts == 0) {
+        return 0;
     }
-    return 0;
+    const _PyTraceFact *f = &e->facts[0];
+    if (f->tag != _PyTrace_TAG_OBJECT && f->tag != _PyTrace_TAG_IMMORTAL) {
+        return 0;
+    }
+    if (f->type == (uintptr_t)&PyGen_Type) {
+        return 0;
+    }
+    if (fact_holds(f, _PyTRACE_FACT_ITER_BY_INDEX, 0) == 1) {
+        return 0;
+    }
+    return 1;
 }
 
 /* The template of entry k and the dispatch target it starts at; for a residual

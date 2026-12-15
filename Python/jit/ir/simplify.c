@@ -78,12 +78,6 @@ _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out
 }
 
 static inline int
-is_const(const _PyJitIR *ir, _PyJitRef r)
-{
-    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const;
-}
-
-static inline int
 rep_compatible(uint8_t want, uint8_t have)
 {
     return want == _PyJIT_REP_NONE || _PyJitRep_Accepts(want, have);

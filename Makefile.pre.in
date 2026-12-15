@@ -3552,7 +3552,8 @@ Python/jit/ir/facts.o: $(srcdir)/Python/jit/ir/facts.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/simplify.o: $(srcdir)/Python/jit/ir/simplify.c \
-		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
+		$(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/intrinsics.o: $(srcdir)/Python/jit/ir/intrinsics.c \
@@ -3655,7 +3656,7 @@ Python/jit/method/special_calls.o: $(srcdir)/Python/jit/method/special_calls.c $
 Python/jit/method/tpl_analyze.o: $(srcdir)/Python/jit/method/tpl_analyze.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/expand.o: $(srcdir)/Python/jit/method/expand.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h
+Python/jit/method/expand.o: $(srcdir)/Python/jit/method/expand.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/inline_plan.o: $(srcdir)/Python/jit/method/inline_plan.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h
@@ -3664,7 +3665,7 @@ Python/jit/method/inline_plan.o: $(srcdir)/Python/jit/method/inline_plan.c $(JIT
 Python/jit/method/inline_vframe.o: $(srcdir)/Python/jit/method/inline_vframe.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/inline_call.o: $(srcdir)/Python/jit/method/inline_call.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h
+Python/jit/method/inline_call.o: $(srcdir)/Python/jit/method/inline_call.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(srcdir)/Python/jit/method/special.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_BASE_DEPS)
@@ -3682,7 +3683,7 @@ Python/jit/method/passes/licm.o: $(srcdir)/Python/jit/method/passes/licm.c $(JIT
 Python/jit/method/passes/rc.o: $(srcdir)/Python/jit/method/passes/rc.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/opt.o: $(srcdir)/Python/jit/method/passes/opt.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+Python/jit/method/passes/opt.o: $(srcdir)/Python/jit/method/passes/opt.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/opt.h

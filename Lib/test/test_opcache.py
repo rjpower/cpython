@@ -995,11 +995,11 @@ class TestRacesDoNotCrash(TestBase):
     @requires_specialization
     def test_load_attr_module(self):
         def get_items():
-            items = []
-            for _ in range(self.ITEMS):
-                item = types.ModuleType("<item>")
-                items.append(item)
-            return items
+            # Share one module across the batch (like test_load_attr_class shares
+            # one class) so GetAttr.Module stays monomorphic on one dict version
+            # instead of turning megamorphic across self.ITEMS distinct dicts.
+            item = types.ModuleType("<item>")
+            return [item] * self.ITEMS
 
         def read(items):
             for item in items:

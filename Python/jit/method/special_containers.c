@@ -2097,7 +2097,8 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
     uint8_t in_loop = (spec->site->py_word < m->nwords &&
                        m->winfo[spec->site->py_word].in_loop) ? 1 : 0;
     uint8_t u16_cold = ((key_mode == MJ_DICT_KMODE_INT ||
-                         (key_mode == MJ_DICT_KMODE_STR && in_loop)) &&
+                         (key_mode == MJ_DICT_KMODE_STR && in_loop &&
+                          const_ko == NULL)) &&
                         (spec->op_kind == MJ_DICT_OP_GET ||
                          spec->op_kind == MJ_DICT_OP_STORE))
         ? cur_cold : 1;

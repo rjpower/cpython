@@ -1947,8 +1947,8 @@ _pyjit_populate_dict_str_probe1_cfg_block(const _PyJitCfgSink *s,
     int32_t fb = cfg->fallback_bid;
     int32_t p1_empty = -1;
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
-    if (cfg->allow_empty_insert) {
-        p1_empty = s->new_block(s->ctx, is_u16 ? cfg->u16_cold : 1);
+    if (cfg->allow_empty_insert && cfg->const_ko == NULL) {
+        p1_empty = s->new_block(s->ctx, 1);
         if (p1_empty < 0) {
             return -1;
         }
@@ -2198,14 +2198,16 @@ _PyJitIntrinsic_EmitDictSetItemCfg(const _PyJitCfgSink *s,
         if (empty_u8 < 0) {
             return -1;
         }
-        empty_u16 = s->new_block(s->ctx, cfg->u16_cold);
-        if (empty_u16 < 0) {
-            return -1;
+        if (cfg->const_ko == NULL) {
+            empty_u16 = s->new_block(s->ctx, cfg->u16_cold);
+            if (empty_u16 < 0) {
+                return -1;
+            }
         }
     }
 #endif
     int32_t p1_u8 = -1, p1_u16 = -1;
-    if (!is_general && ow_bid >= 0) {
+    if (!is_general && ow_bid >= 0 && cfg->const_ko == NULL) {
         p1_u8 = s->new_block(s->ctx, 1);
         p1_u16 = s->new_block(s->ctx, cfg->u16_cold);
         if (p1_u8 < 0 || p1_u16 < 0) {

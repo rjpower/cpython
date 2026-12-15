@@ -650,5 +650,80 @@ class TestDeadLocalMoveLivenessBounds(unittest.TestCase):
         self.assertEqual(out, "OK")
 
 
+class TestAsyncGenDrainPinnedNoAlias(unittest.TestCase):
+    """Regression test: PyAsyncGenObject.ag_running_async must never alias
+    PyGenObject.gi_drain_pinned when an async generator awaits a JIT-compiled
+    @types.coroutine generator."""
+
+    def test_asyncgen_await_jit_types_coroutine(self):
+        for jit in ("always", "on"):
+            with self.subTest(jit=jit):
+                out = run_child(
+                    """
+                    import contextlib
+                    import types
+
+                    @types.coroutine
+                    def _async_yield(v):
+                        return (yield v)
+
+                    class MyError(Exception):
+                        pass
+
+                    async def agenfn():
+                        try:
+                            await _async_yield(1)
+                        except MyError:
+                            await _async_yield(2)
+                        return
+                        yield
+
+                    async def anext_impl(it, default):
+                        try:
+                            return await type(it).__anext__(it)
+                        except StopAsyncIteration:
+                            return default
+
+                    # Warm up _async_yield so JIT-M compiles its yield path
+                    # even under default PYTHON_JIT=on.
+                    for i in range(400):
+                        g0 = _async_yield(i)
+                        assert next(g0) == i
+                        try:
+                            g0.send(i + 1)
+                        except StopIteration as e:
+                            assert e.value == i + 1
+
+                    for _ in range(20):
+                        agen = agenfn()
+                        with contextlib.closing(anext_impl(agen, "default").__await__()) as g:
+                            assert g.send(None) == 1
+                            assert g.throw(MyError()) == 2
+                            try:
+                                g.send(None)
+                            except StopIteration as e:
+                                assert e.value == "default", e.value
+                            else:
+                                raise AssertionError("StopIteration not raised")
+
+                    # Also exercise pinned _PyGen_DrainToList on sync yield-from
+                    def leaf(n):
+                        for i in range(n):
+                            yield i
+
+                    def deleg(n):
+                        yield from leaf(n)
+
+                    for _ in range(50):
+                        assert list(deleg(16)) == list(range(16))
+
+                    print("OK")
+                    """,
+                    jit=jit,
+                    trace="off",
+                )
+                self.assertEqual(out, "OK")
+
+
 if __name__ == "__main__":
     unittest.main()

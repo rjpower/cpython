@@ -585,8 +585,8 @@ _PyGen_DrainToList(PyGenObject *gen, PyListObject *list)
 
     /* Pin root so a delegating depth-1 sub-generator can suspend directly back
      * here without unlinking/re-linking root on every yield. */
-    assert(gen->gi_running_async == 0);
-    gen->gi_running_async = 1;
+    assert(gen->gi_drain_pinned == 0);
+    gen->gi_drain_pinned = 1;
 
     int rc = 0;
     _PyInterpreterFrame *pinned_leaf = NULL;
@@ -700,7 +700,7 @@ _PyGen_DrainToList(PyGenObject *gen, PyListObject *list)
         break;
     }
 
-    gen->gi_running_async = 0;
+    gen->gi_drain_pinned = 0;
 
     assert(tstate_impl->eval_activation == &activation);
     assert(tstate_impl->trace_activation != &activation);

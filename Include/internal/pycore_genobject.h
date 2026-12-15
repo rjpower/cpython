@@ -47,12 +47,12 @@ extern void _PyGen_DiscardCall(PyGenObject *gen);
 
 PyAPI_FUNC(PyObject *)_PyGen_yf(PyGenObject *);
 extern int _PyGen_ClearFrame(PyGenObject *self);
-/* Pinned-chain C drain flag on non-async PyGenObject (reuses the unused
- * gi_running_async byte; async generators never enter _PyGen_DrainToList).
- * When non-zero on an executing delegating generator inside _PyGen_DrainToList,
- * a yielding sub-generator suspends directly back to the C drain loop while
- * keeping this delegating parent linked on the frame stack. */
-#define _PyGen_DRAIN_PINNED_OFFSET offsetof(PyGenObject, gi_running_async)
+/* Pinned-chain C drain flag on PyGenObject (dedicated byte in _PyGenObject_HEAD
+ * padding, distinct from ag_running_async). When non-zero on an executing
+ * delegating generator inside _PyGen_DrainToList, a yielding sub-generator
+ * suspends directly back to the C drain loop while keeping this delegating
+ * parent linked on the frame stack. */
+#define _PyGen_DRAIN_PINNED_OFFSET offsetof(PyGenObject, gi_drain_pinned)
 
 /* Consume a last owner only when cleared-container destruction cannot reenter.
  * False leaves the owner intact. */

@@ -1411,6 +1411,7 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
     }
     gen->gi_origin_or_finalizer = origin;
     gen->gi_running_async = 0;
+    gen->gi_drain_pinned = 0;
     if (coro_flags == CO_ASYNC_GENERATOR) {
         gen->gi_hooks_inited = 0;
         gen->gi_closed = 0;
@@ -1488,6 +1489,7 @@ _PyMethodJit_MaterializeCoro(PyThreadState *tstate,
     }
     gen->gi_origin_or_finalizer = NULL;
     gen->gi_running_async = 0;
+    gen->gi_drain_pinned = 0;
 
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     _PyFrame_InitPushed(frame, caller, func_val, callee_exec);
@@ -1594,6 +1596,7 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
     gen->gi_closed = 0;
     gen->gi_hooks_inited = 0;
     gen->gi_running_async = 0;
+    gen->gi_drain_pinned = 0;
     // It has a frame object
     gen->gi_plain = 0;
     if (name != NULL)

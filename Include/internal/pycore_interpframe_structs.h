@@ -121,6 +121,10 @@ static_assert(offsetof(_PyInterpreterFrame, slots) == 64,
      * one else refers to it, it can be freed without running code.  Set     \
      * when it is created and cleared where one of these is given. */        \
     int8_t prefix##_plain;                                                  \
+    /* Set to 1 while _PyGen_DrainToList pins this generator as a delegating \
+     * root (distinct from ag_running_async so async generators awaiting a  \
+     * JIT-compiled @types.coroutine never alias the drain-pinned flag). */ \
+    int8_t prefix##_drain_pinned;                                           \
     _PyInterpreterFrame prefix##_iframe;                                    \
 
 struct _PyGenObject {

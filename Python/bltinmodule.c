@@ -1483,28 +1483,38 @@ builtin_exec_impl(PyObject *module, PyValueBorrow source,
 }
 
 
+static Py_NO_INLINE _Py_COLD_FUNCTION PyValue
+builtin_getattr_bad_args(Py_ssize_t nargs, PyValueBorrow name)
+{
+    if (nargs < 2 || nargs > 3) {
+        _PyArg_CheckPositional("getattr", nargs, 2, 3);
+        return PyValue_NULL;
+    }
+    PyErr_Format(PyExc_TypeError,
+                 "attribute name must be string, not '%.200s'",
+                 PyValue_TYPE(name)->tp_name);
+    return PyValue_NULL;
+}
+
 /* AC: cannot convert yet, as needs PEP 457 group support in inspect */
 static PyValue
 builtin_getattr(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,
                 PyObject *kwnames)
 {
-    if (!_PyArg_CheckPositional("getattr", nargs, 2, 3)) {
-        return PyValue_NULL;
+    if (Py_UNLIKELY(nargs < 2 || nargs > 3)) {
+        return builtin_getattr_bad_args(nargs, PyValue_Borrow(PyValue_NULL));
     }
     PyValueBorrow obj = PyValue_Borrow(args[0]);
     PyValueBorrow name = PyValue_Borrow(args[1]);
-    if (!PyValue_IsObject(name)) {
-        PyErr_Format(PyExc_TypeError,
-                     "attribute name must be string, not '%.200s'",
-                     PyValue_TYPE(name)->tp_name);
-        return PyValue_NULL;
+    if (Py_UNLIKELY(!PyValue_IsObject(name))) {
+        return builtin_getattr_bad_args(nargs, name);
     }
     PyObject *name_obj = PyValue_AsKnownObjectBorrow(name);
     if (nargs == 2) {
         return _PyValue_GetAttr(obj, name_obj);
     }
     _PyStatusValue result = _PyValue_GetOptionalAttr(obj, name_obj);
-    if (result.status < 0) {
+    if (Py_UNLIKELY(result.status < 0)) {
         return PyValue_NULL;
     }
     if (result.status == 0) {
@@ -1570,13 +1580,15 @@ static PyValue
 builtin_hasattr_impl(PyObject *module, PyValueBorrow obj, PyValueBorrow name)
 /*[clinic end generated code: output=89dcf5dddb9efd55 input=0faec9787d979542]*/
 {
-    PyObject *name_o = _PyValue_AsObjectAt(name, BOX_SITE_PARSER);
-    if (name_o == NULL) {
+    if (Py_UNLIKELY(!PyValue_IsObject(name))) {
+        PyErr_Format(PyExc_TypeError,
+                     "attribute name must be string, not '%.200s'",
+                     PyValue_TYPE(name)->tp_name);
         return PyValue_NULL;
     }
-    _PyStatusValue r = _PyValue_GetOptionalAttr(obj, name_o);
-    Py_DECREF(name_o);
-    if (r.status < 0) {
+    _PyStatusValue r = _PyValue_GetOptionalAttr(
+        obj, PyValue_AsKnownObjectBorrow(name));
+    if (Py_UNLIKELY(r.status < 0)) {
         return PyValue_NULL;
     }
     if (r.status == 0) {

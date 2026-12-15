@@ -24,6 +24,7 @@
 #include "Python.h"
 
 #include "pycore_ir.h"                // _PyIR_FormatOf()
+#include "pycore_ir_exception.h"      // _PyIR_ExceptionNext()
 #include "jit_log.h"           // _PyJitLog_ChannelOn(), JIT_LOG_CONT()
 #include "jit_pipeline.h"      // _PyJitPassMeta, _PyJIT_PASS_F_REQUIRED
 #include "pycore_lock.h"              // _PyOnceFlag, _PyOnceFlag_CallOnce()
@@ -633,4 +634,208 @@ _PyRegCfg_AssignConstSlots(_PyRegCfg *cfg, PyObject *consts)
     err = _PyRegCfg_ResolveMoves(cfg);
     maybe_dump(cfg, "resolution");
     return err;
+}
+
+
+/* ---- Pure-catch exception handler scanner ------------------------------ */
+
+/* Read a named operand field from an encoded IR word using the generated
+ * _PyRop_Families[] operand descriptors (zero hardcoded IR_A/IR_B/IR_C). */
+static int
+regcfg_read_rop_field(const _PyIRWord *word, int rop_family,
+                      const char *opd_name, uint32_t *out)
+{
+    const _PyRopFamily *f = &_PyRop_Families[rop_family];
+    for (uint8_t i = 0; i < f->noperands; i++) {
+        const _PyRopOperand *o = &f->operands[i];
+        if (strcmp(o->name, opd_name) == 0 && o->bits > 0 && o->bits <= 32) {
+            uint32_t widx = o->offset / 64u;
+            uint32_t shift = o->offset % 64u;
+            uint64_t mask = (o->bits == 32) ? 0xFFFFFFFFULL
+                                            : ((1ULL << o->bits) - 1ULL);
+            *out = (uint32_t)((word[widx] >> shift) & mask);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static inline uint32_t
+regcfg_step_word(const _PyIRWord *words, uint32_t w, uint32_t nwords)
+{
+    int len = _PyIR_WordLength(words[w]);
+    if (len <= 0 || w + (uint32_t)len > nwords) {
+        return nwords;
+    }
+    return w + (uint32_t)len;
+}
+
+/* Scan the IR exception table for pure single-class try/except handlers
+ * (no `as e` binding, no calls or mutations before ExceptLeave.Restore).
+ * Uses generated _PyRop_Families[] field descriptors, _PyIR_SpanBounds(),
+ * and _PyRop_ArmEffects[] (_PyROP_ARM_EFF_BRANCH_IF_FALSE). */
+int
+_PyRegCfg_ScanPureCatch(const unsigned char *exc_table, Py_ssize_t exc_size,
+                        const _PyIRWord *words, uint32_t nwords,
+                        int min_clear, int nslots,
+                        _PyRegCfgPureCatch *out, int cap)
+{
+    if (exc_table == NULL || exc_size <= 0 || words == NULL ||
+        out == NULL || cap <= 0)
+    {
+        return 0;
+    }
+    const unsigned char *scan = exc_table;
+    const unsigned char *end = exc_table + exc_size;
+    int nfound = 0;
+
+    while (scan < end && nfound < cap) {
+        _PyIRExceptionEntry entry;
+        if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
+            break;
+        }
+        if (entry.recipe != 0 || entry.lasti != 0 ||
+            entry.start < 0 || entry.end <= entry.start ||
+            (uint32_t)entry.end > nwords || entry.target < 0 ||
+            (uint32_t)entry.target >= nwords)
+        {
+            continue;
+        }
+        int first = entry.slot;
+        if (first < min_clear || first > nslots || nslots - first > 16) {
+            continue;
+        }
+
+        uint32_t w0 = (uint32_t)entry.target;
+        if (IR_HANDLER(words[w0]) != ROP_HANDLER_ExceptEnter_Install) {
+            continue;
+        }
+        uint32_t prev_slot = 0, held_slot = 0;
+        if (!regcfg_read_rop_field(&words[w0], ROP_FAMILY_ExceptEnter,
+                                   "prev", &prev_slot) ||
+            !regcfg_read_rop_field(&words[w0], ROP_FAMILY_ExceptEnter,
+                                   "held", &held_slot))
+        {
+            continue;
+        }
+
+        uint32_t w1 = regcfg_step_word(words, w0, nwords);
+        if (w1 >= nwords ||
+            _PyIR_HandlerFamily[IR_HANDLER(words[w1])] != IR_FAMILY_GlobalRead)
+        {
+            continue;
+        }
+        uint32_t pat_slot = 0, name_idx = 0;
+        if (!regcfg_read_rop_field(&words[w1], ROP_FAMILY_GlobalRead,
+                                   "dst", &pat_slot) ||
+            !regcfg_read_rop_field(&words[w1], ROP_FAMILY_GlobalRead,
+                                   "name", &name_idx))
+        {
+            continue;
+        }
+
+        uint32_t w2 = regcfg_step_word(words, w1, nwords);
+        if (w2 >= nwords ||
+            IR_HANDLER(words[w2]) != ROP_HANDLER_ExceptMatch_Match)
+        {
+            continue;
+        }
+        uint32_t m_slot = 0, m_exc = 0, m_pat = 0;
+        if (!regcfg_read_rop_field(&words[w2], ROP_FAMILY_ExceptMatch,
+                                   "dst", &m_slot) ||
+            !regcfg_read_rop_field(&words[w2], ROP_FAMILY_ExceptMatch,
+                                   "exc", &m_exc) ||
+            !regcfg_read_rop_field(&words[w2], ROP_FAMILY_ExceptMatch,
+                                   "pattern", &m_pat) ||
+            m_exc != held_slot || m_pat != pat_slot)
+        {
+            continue;
+        }
+
+        uint32_t w3 = regcfg_step_word(words, w2, nwords);
+        if (w3 >= nwords) {
+            continue;
+        }
+        uint16_t h3 = (uint16_t)IR_HANDLER(words[w3]);
+        if (h3 < ROP_FIRST_HANDLER || h3 >= ROP_FIRST_HANDLER + ROP_NUM_ARMS ||
+            (_PyRop_ArmEffects[h3 - ROP_FIRST_HANDLER] &
+             _PyROP_ARM_EFF_BRANCH_IF_FALSE) == 0)
+        {
+            continue;
+        }
+        uint32_t br_val = 0, br_mode = 0;
+        if (!regcfg_read_rop_field(&words[w3], ROP_FAMILY_BranchTruth,
+                                   "value", &br_val) ||
+            !regcfg_read_rop_field(&words[w3], ROP_FAMILY_BranchTruth,
+                                   "mode", &br_mode) ||
+            br_val != m_slot || br_mode != ROP_BRANCHMODE_BRANCH_IF_FALSE)
+        {
+            continue;
+        }
+
+        uint32_t w4 = regcfg_step_word(words, w3, nwords);
+        if (w4 >= nwords ||
+            IR_HANDLER(words[w4]) != ROP_HANDLER_Retire_Close)
+        {
+            continue;
+        }
+        int span_first = 0, span_is_src = 0;
+        int span_cnt = _PyIR_SpanBounds(&words[w4], ROP_HANDLER_Retire_Close,
+                                        0, &span_first, &span_is_src);
+        if (span_cnt != 1 || !span_is_src ||
+            _PyIR_SpanElement(&words[w4], ROP_HANDLER_Retire_Close,
+                              span_first) != (int)held_slot)
+        {
+            continue;
+        }
+
+        uint32_t w5 = regcfg_step_word(words, w4, nwords);
+        if (w5 >= nwords) {
+            continue;
+        }
+        int16_t copy_dst = -1, copy_src = -1;
+        uint32_t leave_w = w5;
+        if (IR_HANDLER(words[w5]) == ROP_HANDLER_LocalRead_Bound) {
+            uint32_t dst = 0, src = 0;
+            if (!regcfg_read_rop_field(&words[w5], ROP_FAMILY_LocalRead,
+                                       "dst", &dst) ||
+                !regcfg_read_rop_field(&words[w5], ROP_FAMILY_LocalRead,
+                                       "local", &src) ||
+                (int)dst < first || (int)dst >= nslots || (int)src >= first)
+            {
+                continue;
+            }
+            copy_dst = (int16_t)dst;
+            copy_src = (int16_t)src;
+            leave_w = regcfg_step_word(words, w5, nwords);
+            if (leave_w >= nwords) {
+                continue;
+            }
+        }
+        uint32_t saved_slot = 0;
+        if (IR_HANDLER(words[leave_w]) != ROP_HANDLER_ExceptLeave_Restore ||
+            !regcfg_read_rop_field(&words[leave_w], ROP_FAMILY_ExceptLeave,
+                                   "saved", &saved_slot) ||
+            saved_slot != prev_slot)
+        {
+            continue;
+        }
+        uint32_t target_w = regcfg_step_word(words, leave_w, nwords);
+        if (target_w >= nwords ||
+            (target_w >= (uint32_t)entry.start && target_w < (uint32_t)entry.end))
+        {
+            continue;
+        }
+
+        out[nfound++] = (_PyRegCfgPureCatch){
+            .try_start = (uint32_t)entry.start,
+            .try_end = (uint32_t)entry.end,
+            .target_w = target_w,
+            .exc_name_idx = name_idx,
+            .first_clear = (int16_t)first,
+            .copy_dst = copy_dst,
+            .copy_src = copy_src,
+        };
+    }
+    return nfound;
 }

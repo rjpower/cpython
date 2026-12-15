@@ -687,6 +687,12 @@ class Builder:
                        [self.arg(a) for a in args], rep=rep)]
         if callee in (rop_layouts.AS, "val.Unwrap"):
             return [Op(Code.VIEW, dst=dst, args=[self.arg(args[0])], rep=rep)]
+        if callee == rop_layouts.CAST:
+            a = self.arg(args[0])
+            code = Code.VIEW if a[0] is Arg.VALUE else Code.CONST
+            return [Op(code, dst=dst, args=[a], rep=rep)]
+        if callee in rop_layouts.MEM_OPS:
+            return self.mem_op(callee, args, dst, rep)
         if callee == rop_layouts.FB_LOAD:
             return [self.fb_load(s, dst, rep)]
         if callee == rop_layouts.MAKE_RECIPE:
@@ -722,6 +728,30 @@ class Builder:
         if (callee == "own.RetireFailedCall" and isinstance(args[0], SpanLit)
                 and all(self.is_home(a) for a in args[0].items)):
             return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(a.name)) for a in args[0].items])]
+        if (callee in ("own.RetireSources", "own.RetireFailedCall")
+                and isinstance(args[0], Name)
+                and self.low.is_span_operand(args[0].name)):
+            span_name = args[0].name
+            count = sum(1 for el in self.low.elements.values() if el.operand == span_name)
+            if count > 0:
+                buf = self.temp("PTR")
+                ops = [Op(Code.TAKE_SPAN, dst=buf, aux=self.operand(span_name), rep="PTR")]
+                for k in range(count):
+                    if k == 0:
+                        ptr = buf
+                    else:
+                        ptr = self.temp("PTR")
+                        ops.append(Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), ptr,
+                                      [(Arg.VALUE, buf),
+                                       self.const(f"(int64_t)({k} * sizeof(PyValue))")],
+                                      rep="PTR"))
+                    v = self.temp("WORD")
+                    ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), v,
+                                  [(Arg.VALUE, ptr), (Arg.NOINDEX, 0)],
+                                  rop_trace_ops.field_id("ValueSlot", "value"), rep="WORD"))
+                    ops.append(Op(Code.OP, rop_trace_ops.op_id("own.Close"), NO_VALUE,
+                                  [(Arg.VALUE, v)], rep="NONE", consume=1))
+                return ops
         if callee == "own.RetireFailedOperand" and len(args) >= 2 and self.is_home(args[1]):
             return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(args[1].name))])]
         if callee == "frame.RecursionClear":
@@ -848,6 +878,40 @@ class Builder:
                rop_trace_ops.field_id(*MANAGED_DICT_FIELD), rep=rep),
         ]
 
+    def mem_op(self, callee: str, args, dst: int, rep: str) -> list[Op]:
+        """Lower mem.Load{8,16,32,64} / mem.Store{8,16,32,64} / mem.Prefetch
+        into obj.AddressAt (when offset != 0) + machine mem op."""
+        base, off = args[0], args[1]
+        ops: list[Op] = []
+        if isinstance(off, Nat) and off.value == 0:
+            addr = self.arg(base)
+        else:
+            a = self.temp("PTR")
+            ops.append(Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), a,
+                          [self.arg(base), self.arg(off)], rep="PTR"))
+            addr = (Arg.VALUE, a)
+        if callee in rop_layouts.MEM_LOADS:
+            width = rop_layouts.MEM_LOADS[callee][0]
+            if width < 8:
+                ops.append(Op(Code.OP, rop_trace_ops.op_id(callee), dst, [addr], rep="I64"))
+            elif rep == "PTR":
+                ops.append(Op(Code.OP, rop_trace_ops.op_id("mem.Load64"), dst, [addr], rep="PTR"))
+            elif rep == "WORD":
+                ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                              [addr, (Arg.NOINDEX, 0)],
+                              rop_trace_ops.field_id("ValueSlot", "value"), rep="WORD"))
+            else:
+                ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                              [addr, (Arg.NOINDEX, 0)],
+                              rop_trace_ops.field_id("I64Slot", "value"), rep=rep))
+            return ops
+        if callee in rop_layouts.MEM_STORES:
+            ops.append(Op(Code.OP, rop_trace_ops.op_id(callee), NO_VALUE,
+                          [addr, self.arg(args[2])], rep="NONE"))
+            return ops
+        ops.append(Op(Code.OP, rop_trace_ops.op_id("mem.Prefetch"), NO_VALUE, [addr], rep="NONE"))
+        return ops
+
     def slot_address(self, base: Operand, recipe: Operand) -> tuple[list[Op], int]:
         """The address of a struct whose InlineValues.values[0] is the
         object's word at the recipe's byte offset (_PyObject_ValueSlot)"""
@@ -880,6 +944,22 @@ class Builder:
                 Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
                    [(Arg.VALUE, addr), (Arg.NOINDEX, 0)],
                    rop_trace_ops.field_id("PointerSlot", "value"), rep="PTR"),
+            ]
+        if callee == "obj.DictPointer":
+            off, at, addr = self.temp("I64"), self.temp("I64"), self.temp("PTR")
+            r = self.arg(args[1])
+            t = self.low.type_of(args[1])
+            lay = self.program.layouts.of_schema_type(t)
+            return [
+                Op(Code.FB_LOAD, dst=off, args=[r],
+                   aux=rop_trace_ops.field_id(lay.name, "offset"), rep="I64"),
+                Op(Code.OP, rop_trace_ops.op_id("arith.Add"), at,
+                   [(Arg.VALUE, off), self.const("(int64_t)MANAGED_DICT_OFFSET")], rep="I64"),
+                Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), addr,
+                   [self.arg(args[0]), (Arg.VALUE, at)], rep="PTR"),
+                Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                   [(Arg.VALUE, addr), (Arg.NOINDEX, 0)],
+                   rop_trace_ops.field_id(*MANAGED_DICT_FIELD), rep="PTR"),
             ]
         if view.c != rop_layouts._WORD:
             return [self.unsupported(f"{callee} has no trace lowering")]
@@ -2255,6 +2335,18 @@ METHOD_JIT_ARMS = frozenset({
     "Function.Make",
     "BuildSlice.Generic",
     "BuildText.Join",
+    "BuildText.Interpolation",
+    "BuildText.InterpolationFormat",
+    "BuildText.Template",
+    "PatternClass.Match",
+    "SuperAttr.Generic",
+    "SuperAttr.Builtin",
+    "SuperAttrExplicit.Generic",
+    "SuperAttrExplicit.Builtin",
+    "SuperMethod.Generic",
+    "SuperMethod.Builtin",
+    "SuperMethodExplicit.Generic",
+    "SuperMethodExplicit.Builtin",
     "Awaitable.Await",
 })
 

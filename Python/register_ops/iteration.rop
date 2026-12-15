@@ -606,9 +606,9 @@ macro obj.DictDenseSingle(%d: Obj<Dict>, %c: B, %want_key: Bool)
 ^entry:
   %raw = val.UntagIndex %c : Size
   %pos = arith.And %raw, 16777215 : Size
-  %raw_i = arith.Add %raw, 0 : I64
+  %raw_i = arith.Cast %raw : I64
   %exp_i = arith.Shr %raw_i, 24 : I64
-  %exp_used = arith.Add %exp_i, 0 : Size
+  %exp_used = arith.Cast %exp_i : Size
   %used = obj.LoadField %d, Dict.used : Size
   %same_size = arith.Eq %used, %exp_used : Bool
   cf.Branch %same_size -> ^CheckReadable, cold ^SizeChanged
@@ -625,7 +625,7 @@ macro obj.DictDenseSingle(%d: Obj<Dict>, %c: B, %want_key: Bool)
   %dense = arith.Eq %nentries, %exp_used : Bool
   cf.Branch %dense -> ^CheckBounds, cold ^Slow
 ^CheckBounds:
-  %pos_u32 = arith.Add %pos, 0 : U32
+  %pos_u32 = arith.Cast %pos : U32
   %has = obj.HasEntry %dk, %pos_u32 : Bool
   cf.Branch %has -> ^Dispatch, ^End
 ^Dispatch:
@@ -694,9 +694,9 @@ macro obj.DictDensePair(%d: Obj<Dict>, %c: B)
 ^entry:
   %raw = val.UntagIndex %c : Size
   %pos = arith.And %raw, 16777215 : Size
-  %raw_i = arith.Add %raw, 0 : I64
+  %raw_i = arith.Cast %raw : I64
   %exp_i = arith.Shr %raw_i, 24 : I64
-  %exp_used = arith.Add %exp_i, 0 : Size
+  %exp_used = arith.Cast %exp_i : Size
   %used = obj.LoadField %d, Dict.used : Size
   %same_size = arith.Eq %used, %exp_used : Bool
   cf.Branch %same_size -> ^CheckReadable, cold ^SizeChanged
@@ -713,7 +713,7 @@ macro obj.DictDensePair(%d: Obj<Dict>, %c: B)
   %dense = arith.Eq %nentries, %exp_used : Bool
   cf.Branch %dense -> ^CheckBounds, cold ^Slow
 ^CheckBounds:
-  %pos_u32 = arith.Add %pos, 0 : U32
+  %pos_u32 = arith.Cast %pos : U32
   %has = obj.HasEntry %dk, %pos_u32 : Bool
   cf.Branch %has -> ^Dispatch, ^End
 ^Dispatch:
@@ -1656,9 +1656,9 @@ arm py.ForIter.Set split
   %s = obj.As %r, Set : Obj<Set>
   %raw = val.UntagIndex %c : Size
   %pos = arith.And %raw, 16777215 : Size
-  %raw_i = arith.Add %raw, 0 : I64
+  %raw_i = arith.Cast %raw : I64
   %exp_i = arith.Shr %raw_i, 24 : I64
-  %exp_used = arith.Add %exp_i, 0 : Size
+  %exp_used = arith.Cast %exp_i : Size
   %used = obj.LoadField %s, Set.used : Size
   %same_size = arith.Eq %used, %exp_used : Bool
   cf.Branch %same_size -> ^CheckMask, cold ^SizeChanged
@@ -1701,9 +1701,9 @@ arm py.ForIter.FrozenSet split
   %s = obj.As %r, FrozenSet : Obj<FrozenSet>
   %raw = val.UntagIndex %c : Size
   %pos = arith.And %raw, 16777215 : Size
-  %raw_i = arith.Add %raw, 0 : I64
+  %raw_i = arith.Cast %raw : I64
   %exp_i = arith.Shr %raw_i, 24 : I64
-  %exp_used = arith.Add %exp_i, 0 : Size
+  %exp_used = arith.Cast %exp_i : Size
   %mask = obj.LoadField %s, FrozenSet.mask : Size
   %fits_m = arith.LtU %mask, 8388608 : Bool
   cf.Branch %fits_m -> ^Scan, cold ^Materialize

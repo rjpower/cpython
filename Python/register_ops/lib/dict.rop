@@ -49,7 +49,7 @@ macro obj.HasEntry(%k: Obj<DictKeys>, %i: U32)
 {
 ^entry:
   %n = obj.LoadField %k, DictKeys.nentries : Size
-  %index = arith.Add %i, 0 : Size
+  %index = arith.Cast %i : Size
   %in = arith.LtU %index, %n : Bool
   cf.Exit %in
 }

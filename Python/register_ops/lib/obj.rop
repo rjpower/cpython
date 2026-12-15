@@ -145,7 +145,7 @@ macro obj.ShapeCurrent(%o: Obj, %r: Recipe<Attr>)
 ^Values:
   %iv = obj.InlineValues %o : Obj<InlineValues>
   %shape = obj.LoadField %iv, InlineValues.shape : U8
-  %current = arith.Add %shape, 0 : U32
+  %current = arith.Cast %shape : U32
   %want = fb.Load %r, aux : U32
   %same = arith.Eq %current, %want : Bool
   cf.Exit %same

@@ -104,6 +104,14 @@ static_assert(_Generic(((PyManagedDictPointer *)0)->dict, PyDictObject *: 1, con
               "layout ManagedDictPointer.dict: PyManagedDictPointer.dict is not PyDictObject *");
 static_assert(sizeof(((PyManagedDictPointer *)0)->dict) == sizeof(void *),
               "layout PointerSlot.value: PyManagedDictPointer.dict is a pointer");
+static_assert(sizeof(((setentry *)0)->key) == sizeof(PyValue),
+              "layout ValueSlot.value: setentry.key is not the size of PyValue");
+static_assert(_Generic(((setentry *)0)->key, PyValue: 1, default: 0),
+              "layout ValueSlot.value: setentry.key is not PyValue");
+static_assert(sizeof(((PyDictKeyEntry *)0)->me_hash) == sizeof(Py_ssize_t),
+              "layout I64Slot.value: PyDictKeyEntry.me_hash is not the size of Py_ssize_t");
+static_assert(_Generic(((PyDictKeyEntry *)0)->me_hash, Py_ssize_t: 1, default: 0),
+              "layout I64Slot.value: PyDictKeyEntry.me_hash is not Py_ssize_t");
 static_assert(sizeof(((PyDictObject *)0)->ma_used) == sizeof(Py_ssize_t),
               "layout Dict.used: PyDictObject.ma_used is not the size of Py_ssize_t");
 static_assert(_Generic(((PyDictObject *)0)->ma_used, Py_ssize_t: 1, default: 0),
@@ -464,6 +472,20 @@ static_assert(sizeof(((PyInterpreterState *)0)->eval_frame) == sizeof(void *),
               "layout Interp.eval_frame: PyInterpreterState.eval_frame is a pointer");
 static_assert(sizeof(((PyInterpreterState *)0)->types.type_cache_l1) == sizeof(void *),
               "layout Interp.type_cache_l1: PyInterpreterState.types.type_cache_l1 is a pointer");
+static_assert(sizeof(((PyInterpreterState *)0)->types.mutation_depth) == sizeof(uint32_t),
+              "layout Interp.mutation_depth: PyInterpreterState.types.mutation_depth is not the size of uint32_t");
+static_assert(_Generic(((PyInterpreterState *)0)->types.mutation_depth, uint32_t: 1, default: 0),
+              "layout Interp.mutation_depth: PyInterpreterState.types.mutation_depth is not uint32_t");
+static_assert(sizeof(((PyInterpreterState *)0)->types.super_cache) == sizeof(void *),
+              "layout Interp.super_cache: PyInterpreterState.types.super_cache is a pointer");
+static_assert(sizeof(((struct _type_cache_l1_set *)0)->version_tag[0]) == sizeof(uint32_t),
+              "layout TypeCacheL1Set.version_tag: struct _type_cache_l1_set.version_tag holds uint32_t elements");
+static_assert(sizeof(((struct _type_cache_l1_set *)0)->meta[0]) == sizeof(uint8_t),
+              "layout TypeCacheL1Set.meta: struct _type_cache_l1_set.meta holds uint8_t elements");
+static_assert(sizeof(((struct _type_cache_l1_set *)0)->name[0]) == sizeof(Py_ssize_t),
+              "layout TypeCacheL1Set.name: struct _type_cache_l1_set.name holds Py_ssize_t elements");
+static_assert(sizeof(((struct _type_cache_l1_set *)0)->value_bits[0]) == sizeof(uint64_t),
+              "layout TypeCacheL1Set.value_bits: struct _type_cache_l1_set.value_bits holds uint64_t elements");
 static_assert(sizeof(((PyVarObject *)0)->ob_size) == sizeof(Py_ssize_t),
               "layout VarObject.size: PyVarObject.ob_size is not the size of Py_ssize_t");
 static_assert(_Generic(((PyVarObject *)0)->ob_size, Py_ssize_t: 1, default: 0),

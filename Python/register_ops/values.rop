@@ -17,7 +17,7 @@ macro obj.CodeConstant(%fr: Frame, %i: U16)
 ^entry:
   %code = obj.LoadField %fr, Frame.executable : Obj<Code>
   %consts = obj.LoadField %code, Code.consts : Obj<Tuple>
-  %index = arith.Add %i, 0 : Size
+  %index = arith.Cast %i : Size
   %c = obj.LoadField %consts, Tuple.items[%index] : B
   %v = own.Dup %c : O
   cf.Exit %v
@@ -41,7 +41,7 @@ arm py.Const.Small inline select(small)
   ensures(next.val.IsInlineInt(dst))
 {
 ^entry:
-  %n = arith.Add %index, 0 : I64
+  %n = arith.Cast %index : I64
   %v = val.FromInlineInt %n : O
   frame.Publish {dst = %v} retire [old dst] at py.Const.Done
   cf.Exit next
@@ -54,7 +54,7 @@ arm py.Const.Common inline select(common) over(locals: T; rest)
 {
 ^entry:
   %interp = obj.LoadField %thread, Thread.interp : Obj<Interp>
-  %i = arith.Add %index, 0 : Size
+  %i = arith.Cast %index : Size
   %c = obj.LoadField %interp, Interp.common_consts[%i] : B
   %v = own.Dup %c : O
   frame.Publish {dst = %v} retire [old dst] at py.Const.Done

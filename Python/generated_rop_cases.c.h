@@ -18998,7 +18998,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
             rop_AttrWrite_Shape_TT_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
+            shape_current3_current = ((uint32_t)(shape_current3_shape));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_filled2_shape_current = shape_current3_same;
@@ -19128,7 +19128,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
             rop_AttrWrite_Shape_LL_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
+            shape_current3_current = ((uint32_t)(shape_current3_shape));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_filled2_shape_current = shape_current3_same;
@@ -19248,7 +19248,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
             rop_AttrWrite_Shape_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
+            shape_current3_current = ((uint32_t)(shape_current3_shape));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_filled2_shape_current = shape_current3_same;
@@ -19379,7 +19379,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
             rop_AttrWrite_ShapeAdd_LL_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
+            shape_current3_current = ((uint32_t)(shape_current3_shape));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_vacant2_shape_current = shape_current3_same;
@@ -19499,7 +19499,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_Slow) {
             rop_AttrWrite_ShapeAdd_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
+            shape_current3_current = ((uint32_t)(shape_current3_shape));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_vacant2_shape_current = shape_current3_same;
@@ -19747,7 +19747,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Hint_Slow) {
             hint_store_ready3_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(hint_store_ready3_d))->ma_keys);
             hint_store_ready3_i = (r).offset;
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hint_store_ready3_k))->dk_nentries);
-            has_entry5_index = ((size_t)(hint_store_ready3_i) + (size_t)(0));
+            has_entry5_index = ((size_t)(hint_store_ready3_i));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             hint_store_ready3_has_entry = has_entry5_in;
             if (hint_store_ready3_has_entry) {
@@ -40263,7 +40263,59 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_events_pending1_Pending) {
             PROCESS_ERROR_AT(RAISE, 61, this_instr);
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow cell_contents1_h;
+} rop_in_Cold_CellRead_Get_cell_contents1_Slow;
+static_assert(sizeof(rop_in_Cold_CellRead_Get_cell_contents1_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Slow);
+
 IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty);
+
+IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Slow) {
+    // CellRead.Get: the cold region from rop_CellRead_Get_cell_contents1_Slow
+    int opcode = ROP_HANDLER_CellRead_Get;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_cell = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow cell_contents1_h;
+    bool cell_contents1_gil;
+    PyCellObject * cell_contents1_cell;
+    PyValueBorrow cell_contents1_ref;
+    bool cell_contents1_present;
+    PyValueBorrow cell_contents1_b;
+    PyValue cell_contents1_v;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValue out1;
+    uint16_t cell_s;
+    PyValue v;
+    PyValue cell_contents1_sv;
+    { const rop_in_Cold_CellRead_Get_cell_contents1_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellRead_Get_cell_contents1_Slow);
+      cell_contents1_h = ir_in->cell_contents1_h;
+    }
+    goto rop_CellRead_Get_cell_contents1_Slow;
+    rop_CellRead_Get_Full:
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, v);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(old_dst, rop_CellRead_Get_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_CellRead_Get_Tail0_0:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(old_dst);
+    ROP_TAIL_DISPATCH();
+    rop_CellRead_Get_cell_contents1_Slow:
+    if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellGet", _PyRop_CellGet(cell_contents1_h, &out1)))) {
+        goto rop_CellRead_Get_cell_contents1_Empty;
+    }
+    cell_contents1_sv = out1;
+    v = cell_contents1_sv;
+    goto rop_CellRead_Get_Full;
+    rop_CellRead_Get_cell_contents1_Empty:
+    IR_OUTLINE_GOTO(Cold_CellRead_Get_cell_contents1_Empty);
+}
 
 IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty) {
     // CellRead.Get: the cold region from rop_CellRead_Get_cell_contents1_Empty
@@ -40274,12 +40326,18 @@ IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty) {
     next_instr += 1;
     PyValue *const home_cell = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow cell_contents1_h;
-    PyValue out1;
+    bool cell_contents1_gil;
+    PyCellObject * cell_contents1_cell;
+    PyValueBorrow cell_contents1_ref;
+    bool cell_contents1_present;
+    PyValueBorrow cell_contents1_b;
+    PyValue cell_contents1_v;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValue out1;
     uint16_t cell_s;
     PyValue v;
-    PyValue cell_contents1_v;
+    PyValue cell_contents1_sv;
     goto rop_CellRead_Get_cell_contents1_Empty;
     rop_CellRead_Get_cell_contents1_Empty:
     cell_s = (uint16_t)IR_B(ir_word);
@@ -40299,17 +40357,31 @@ IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty) {
             INSTRUCTION_STATS(ROP_HANDLER_CellRead_Get);
             PyValue *const home_cell = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow cell_contents1_h;
-            PyValue out1;
+            bool cell_contents1_gil;
+            PyCellObject * cell_contents1_cell;
+            PyValueBorrow cell_contents1_ref;
+            bool cell_contents1_present;
+            PyValueBorrow cell_contents1_b;
+            PyValue cell_contents1_v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValue out1;
             uint16_t cell_s;
             PyValue v;
-            PyValue cell_contents1_v;
+            PyValue cell_contents1_sv;
             cell_contents1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, B, 0));
-            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellGet", _PyRop_CellGet(cell_contents1_h, &out1)))) {
+            cell_contents1_gil = ((bool)(_PyAttr_GIL_BUILT));
+            if (Py_UNLIKELY(!(cell_contents1_gil))) {
+                goto rop_CellRead_Get_cell_contents1_Slow;
+            }
+            cell_contents1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_contents1_h)));
+            cell_contents1_ref = PyValue_Borrow(((PyCellObject *)(cell_contents1_cell))->ob_ref);
+            cell_contents1_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(cell_contents1_ref));
+            if (Py_UNLIKELY(!(cell_contents1_present))) {
                 goto rop_CellRead_Get_cell_contents1_Empty;
             }
-            cell_contents1_v = out1;
+            cell_contents1_b = cell_contents1_ref;
+            cell_contents1_v = PyValue_DUP(cell_contents1_b);
             v = cell_contents1_v;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
@@ -40320,9 +40392,21 @@ IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty) {
             IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
+            rop_CellRead_Get_cell_contents1_Slow:
+            { rop_in_Cold_CellRead_Get_cell_contents1_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellRead_Get_cell_contents1_Slow);
+              ir_in->cell_contents1_h = cell_contents1_h;
+            }
+            IR_OUTLINE_GOTO(Cold_CellRead_Get_cell_contents1_Slow);
             rop_CellRead_Get_cell_contents1_Empty:
             IR_OUTLINE_GOTO(Cold_CellRead_Get_cell_contents1_Empty);
         }
+
+typedef struct __attribute__((__may_alias__)) {
+    uint16_t cell_s;
+    PyValueBorrow cell_contents1_h;
+} rop_in_Cold_CellMapRead_Lookup_cell_contents1_Slow;
+static_assert(sizeof(rop_in_Cold_CellMapRead_Lookup_cell_contents1_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Slow);
 
 typedef struct __attribute__((__may_alias__)) {
     uint16_t cell_s;
@@ -40331,6 +40415,71 @@ static_assert(sizeof(rop_in_Cold_CellMapRead_Lookup_cell_contents1_Empty) <= IR_
 IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Empty);
 
 IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed);
+
+IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Slow) {
+    // CellMapRead.Lookup: the cold region from rop_CellMapRead_Lookup_cell_contents1_Slow
+    int opcode = ROP_HANDLER_CellMapRead_Lookup;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_mapping = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
+    uint16_t cell_s;
+    _PyStatusValue ret1;
+    PyValue own_mapping = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValue *const home_cell = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow cell_contents1_h;
+    bool cell_contents1_gil;
+    PyCellObject * cell_contents1_cell;
+    PyValueBorrow cell_contents1_ref;
+    bool cell_contents1_present;
+    PyValueBorrow cell_contents1_b;
+    PyValue cell_contents1_v;
+    PyValue out2;
+    _PyRopSrcs srcs3;
+    PyValue z;
+    PyValue cell_contents1_sv;
+    { const rop_in_Cold_CellMapRead_Lookup_cell_contents1_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_cell_contents1_Slow);
+      cell_s = ir_in->cell_s;
+      cell_contents1_h = ir_in->cell_contents1_h;
+    }
+    goto rop_CellMapRead_Lookup_cell_contents1_Slow;
+    rop_CellMapRead_Lookup_Done:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_mapping = IR_HOME_TAKE(home_mapping, B, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(own_mapping, rop_CellMapRead_Lookup_Tail0_0);
+    ROP_TAIL_CLOSE(old_dst, rop_CellMapRead_Lookup_Tail0_1);
+    IR_OUTLINE_DISPATCH();
+    rop_CellMapRead_Lookup_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_mapping);
+    goto rop_CellMapRead_Lookup_Tail0_Rest1;
+    rop_CellMapRead_Lookup_Tail0_1:
+    ROP_TAIL_PARK_FIRST(old_dst);
+    goto rop_CellMapRead_Lookup_Tail0_Rest2;
+    rop_CellMapRead_Lookup_Tail0_Rest1:
+    ROP_TAIL_PARK(old_dst);
+    rop_CellMapRead_Lookup_Tail0_Rest2:
+    ROP_TAIL_DISPATCH();
+    rop_CellMapRead_Lookup_cell_contents1_Slow:
+    if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellGet", _PyRop_CellGet(cell_contents1_h, &out2)))) {
+        goto rop_CellMapRead_Lookup_cell_contents1_Empty;
+    }
+    cell_contents1_sv = out2;
+    z = cell_contents1_sv;
+    goto rop_CellMapRead_Lookup_Done;
+    rop_CellMapRead_Lookup_cell_contents1_Empty:
+    { rop_in_Cold_CellMapRead_Lookup_cell_contents1_Empty *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_cell_contents1_Empty);
+      ir_in->cell_s = cell_s;
+    }
+    IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_cell_contents1_Empty);
+}
 
 IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Empty) {
     // CellMapRead.Lookup: the cold region from rop_CellMapRead_Lookup_cell_contents1_Empty
@@ -40348,10 +40497,16 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Empty) {
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue *const home_cell = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow cell_contents1_h;
+    bool cell_contents1_gil;
+    PyCellObject * cell_contents1_cell;
+    PyValueBorrow cell_contents1_ref;
+    bool cell_contents1_present;
+    PyValueBorrow cell_contents1_b;
+    PyValue cell_contents1_v;
     PyValue out2;
     _PyRopSrcs srcs3;
     PyValue z;
-    PyValue cell_contents1_v;
+    PyValue cell_contents1_sv;
     { const rop_in_Cold_CellMapRead_Lookup_cell_contents1_Empty *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_cell_contents1_Empty);
       cell_s = ir_in->cell_s;
     }
@@ -40377,10 +40532,16 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed) {
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue *const home_cell = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow cell_contents1_h;
+    bool cell_contents1_gil;
+    PyCellObject * cell_contents1_cell;
+    PyValueBorrow cell_contents1_ref;
+    bool cell_contents1_present;
+    PyValueBorrow cell_contents1_b;
+    PyValue cell_contents1_v;
     PyValue out2;
     _PyRopSrcs srcs3;
     PyValue z;
-    PyValue cell_contents1_v;
+    PyValue cell_contents1_sv;
     goto rop_CellMapRead_Lookup_Failed;
     rop_CellMapRead_Lookup_Failed:
     srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
@@ -40406,10 +40567,16 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed) {
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue *const home_cell = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow cell_contents1_h;
+            bool cell_contents1_gil;
+            PyCellObject * cell_contents1_cell;
+            PyValueBorrow cell_contents1_ref;
+            bool cell_contents1_present;
+            PyValueBorrow cell_contents1_b;
+            PyValue cell_contents1_v;
             PyValue out2;
             _PyRopSrcs srcs3;
             PyValue z;
-            PyValue cell_contents1_v;
+            PyValue cell_contents1_sv;
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
             cell_s = (uint16_t)IR_C(ir_word);
             IR_PUBLISH_IP();
@@ -40446,12 +40613,26 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed) {
             ROP_TAIL_DISPATCH();
             rop_CellMapRead_Lookup_Own:
             cell_contents1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, C, 0));
-            if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellGet", _PyRop_CellGet(cell_contents1_h, &out2)))) {
+            cell_contents1_gil = ((bool)(_PyAttr_GIL_BUILT));
+            if (Py_UNLIKELY(!(cell_contents1_gil))) {
+                goto rop_CellMapRead_Lookup_cell_contents1_Slow;
+            }
+            cell_contents1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_contents1_h)));
+            cell_contents1_ref = PyValue_Borrow(((PyCellObject *)(cell_contents1_cell))->ob_ref);
+            cell_contents1_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(cell_contents1_ref));
+            if (Py_UNLIKELY(!(cell_contents1_present))) {
                 goto rop_CellMapRead_Lookup_cell_contents1_Empty;
             }
-            cell_contents1_v = out2;
+            cell_contents1_b = cell_contents1_ref;
+            cell_contents1_v = PyValue_DUP(cell_contents1_b);
             z = cell_contents1_v;
             goto rop_CellMapRead_Lookup_Done;
+            rop_CellMapRead_Lookup_cell_contents1_Slow:
+            { rop_in_Cold_CellMapRead_Lookup_cell_contents1_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_cell_contents1_Slow);
+              ir_in->cell_s = cell_s;
+              ir_in->cell_contents1_h = cell_contents1_h;
+            }
+            IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_cell_contents1_Slow);
             rop_CellMapRead_Lookup_cell_contents1_Empty:
             { rop_in_Cold_CellMapRead_Lookup_cell_contents1_Empty *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_cell_contents1_Empty);
               ir_in->cell_s = cell_s;
@@ -43114,7 +43295,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             rop_GetAttr_Shape_TL_shape_current2_Values:
             shape_current2_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current2_shape = ((PyDictValues *)(shape_current2_iv))->shape;
-            shape_current2_current = ((uint32_t)(shape_current2_shape) + (uint32_t)(0));
+            shape_current2_current = ((uint32_t)(shape_current2_shape));
             shape_current2_want = (r).aux;
             shape_current2_same = (shape_current2_current == shape_current2_want);
             shape_current = shape_current2_same;
@@ -43225,7 +43406,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             rop_GetAttr_Shape_shape_current2_Values:
             shape_current2_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current2_shape = ((PyDictValues *)(shape_current2_iv))->shape;
-            shape_current2_current = ((uint32_t)(shape_current2_shape) + (uint32_t)(0));
+            shape_current2_current = ((uint32_t)(shape_current2_shape));
             shape_current2_want = (r).aux;
             shape_current2_same = (shape_current2_current == shape_current2_want);
             shape_current = shape_current2_same;
@@ -43601,7 +43782,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 goto rop_GetAttr_Module_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
-            has_entry5_index = ((size_t)(module_entry2_i) + (size_t)(0));
+            has_entry5_index = ((size_t)(module_entry2_i));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             versioned_value3_has_entry = has_entry5_in;
             if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
@@ -43733,7 +43914,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             hinted_entry2_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(hinted_entry2_d))->ma_keys);
             hinted_entry2_i = (r).offset;
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hinted_entry2_k))->dk_nentries);
-            has_entry4_index = ((size_t)(hinted_entry2_i) + (size_t)(0));
+            has_entry4_index = ((size_t)(hinted_entry2_i));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             hinted_entry2_has_entry = has_entry4_in;
             if (Py_UNLIKELY(!(hinted_entry2_has_entry))) {
@@ -44775,7 +44956,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 goto rop_GetMethod_Module_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
-            has_entry5_index = ((size_t)(module_entry2_i) + (size_t)(0));
+            has_entry5_index = ((size_t)(module_entry2_i));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             versioned_value3_has_entry = has_entry5_in;
             if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
@@ -51163,9 +51344,9 @@ IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_Slow) {
             d = ((PyDictObject *)(PyValue_AsKnownObjectBorrow(r)));
             dict_dense_single2_raw = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.UntagIndex", PyValue_UntagIndex(c));
             dict_dense_single2_pos = ((size_t)(dict_dense_single2_raw) & (size_t)(16777215));
-            dict_dense_single2_raw_i = ((int64_t)((uint64_t)(dict_dense_single2_raw) + (uint64_t)(0)));
+            dict_dense_single2_raw_i = ((int64_t)(dict_dense_single2_raw));
             dict_dense_single2_exp_i = ((int64_t)(dict_dense_single2_raw_i) >> (int64_t)(24));
-            dict_dense_single2_exp_used = ((size_t)(dict_dense_single2_exp_i) + (size_t)(0));
+            dict_dense_single2_exp_used = ((size_t)(dict_dense_single2_exp_i));
             dict_dense_single2_used = ((PyDictObject *)(d))->ma_used;
             dict_dense_single2_same_size = (dict_dense_single2_used == dict_dense_single2_exp_used);
             if (Py_UNLIKELY(!(dict_dense_single2_same_size))) {
@@ -51186,9 +51367,9 @@ IR_OUTLINED_FN(Cold_ForIter_Dict_dict_dense_single2_Slow) {
             if (Py_UNLIKELY(!(dict_dense_single2_dense))) {
                 goto rop_ForIter_Dict_dict_dense_single2_Slow;
             }
-            dict_dense_single2_pos_u32 = ((uint32_t)(dict_dense_single2_pos) + (uint32_t)(0));
+            dict_dense_single2_pos_u32 = ((uint32_t)(dict_dense_single2_pos));
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(dict_dense_single2_dk))->dk_nentries);
-            has_entry4_index = ((size_t)(dict_dense_single2_pos_u32) + (size_t)(0));
+            has_entry4_index = ((size_t)(dict_dense_single2_pos_u32));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             dict_dense_single2_has = has_entry4_in;
             if (dict_dense_single2_has) {
@@ -51804,9 +51985,9 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
             d = ((_PyDictViewObject *)(dv))->dv_dict;
             dict_dense_pair2_raw = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.UntagIndex", PyValue_UntagIndex(c));
             dict_dense_pair2_pos = ((size_t)(dict_dense_pair2_raw) & (size_t)(16777215));
-            dict_dense_pair2_raw_i = ((int64_t)((uint64_t)(dict_dense_pair2_raw) + (uint64_t)(0)));
+            dict_dense_pair2_raw_i = ((int64_t)(dict_dense_pair2_raw));
             dict_dense_pair2_exp_i = ((int64_t)(dict_dense_pair2_raw_i) >> (int64_t)(24));
-            dict_dense_pair2_exp_used = ((size_t)(dict_dense_pair2_exp_i) + (size_t)(0));
+            dict_dense_pair2_exp_used = ((size_t)(dict_dense_pair2_exp_i));
             dict_dense_pair2_used = ((PyDictObject *)(d))->ma_used;
             dict_dense_pair2_same_size = (dict_dense_pair2_used == dict_dense_pair2_exp_used);
             if (Py_UNLIKELY(!(dict_dense_pair2_same_size))) {
@@ -51827,9 +52008,9 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
             if (Py_UNLIKELY(!(dict_dense_pair2_dense))) {
                 goto rop_ForIter_DictItems_dict_dense_pair2_Slow;
             }
-            dict_dense_pair2_pos_u32 = ((uint32_t)(dict_dense_pair2_pos) + (uint32_t)(0));
+            dict_dense_pair2_pos_u32 = ((uint32_t)(dict_dense_pair2_pos));
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(dict_dense_pair2_dk))->dk_nentries);
-            has_entry4_index = ((size_t)(dict_dense_pair2_pos_u32) + (size_t)(0));
+            has_entry4_index = ((size_t)(dict_dense_pair2_pos_u32));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             dict_dense_pair2_has = has_entry4_in;
             if (dict_dense_pair2_has) {
@@ -52236,9 +52417,9 @@ IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_Slow) {
             d = ((_PyDictViewObject *)(dv))->dv_dict;
             dict_dense_single2_raw = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.UntagIndex", PyValue_UntagIndex(c));
             dict_dense_single2_pos = ((size_t)(dict_dense_single2_raw) & (size_t)(16777215));
-            dict_dense_single2_raw_i = ((int64_t)((uint64_t)(dict_dense_single2_raw) + (uint64_t)(0)));
+            dict_dense_single2_raw_i = ((int64_t)(dict_dense_single2_raw));
             dict_dense_single2_exp_i = ((int64_t)(dict_dense_single2_raw_i) >> (int64_t)(24));
-            dict_dense_single2_exp_used = ((size_t)(dict_dense_single2_exp_i) + (size_t)(0));
+            dict_dense_single2_exp_used = ((size_t)(dict_dense_single2_exp_i));
             dict_dense_single2_used = ((PyDictObject *)(d))->ma_used;
             dict_dense_single2_same_size = (dict_dense_single2_used == dict_dense_single2_exp_used);
             if (Py_UNLIKELY(!(dict_dense_single2_same_size))) {
@@ -52259,9 +52440,9 @@ IR_OUTLINED_FN(Cold_ForIter_DictValues_dict_dense_single2_Slow) {
             if (Py_UNLIKELY(!(dict_dense_single2_dense))) {
                 goto rop_ForIter_DictValues_dict_dense_single2_Slow;
             }
-            dict_dense_single2_pos_u32 = ((uint32_t)(dict_dense_single2_pos) + (uint32_t)(0));
+            dict_dense_single2_pos_u32 = ((uint32_t)(dict_dense_single2_pos));
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(dict_dense_single2_dk))->dk_nentries);
-            has_entry4_index = ((size_t)(dict_dense_single2_pos_u32) + (size_t)(0));
+            has_entry4_index = ((size_t)(dict_dense_single2_pos_u32));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             dict_dense_single2_has = has_entry4_in;
             if (dict_dense_single2_has) {
@@ -52619,9 +52800,9 @@ IR_OUTLINED_FN(Cold_ForIter_Set_Materialize) {
             s = ((PySetObject *)(PyValue_AsKnownObjectBorrow(r)));
             raw = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.UntagIndex", PyValue_UntagIndex(c));
             pos = ((size_t)(raw) & (size_t)(16777215));
-            raw_i = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            raw_i = ((int64_t)(raw));
             exp_i = ((int64_t)(raw_i) >> (int64_t)(24));
-            exp_used = ((size_t)(exp_i) + (size_t)(0));
+            exp_used = ((size_t)(exp_i));
             used = ((PySetObject *)(s))->used;
             same_size = (used == exp_used);
             if (Py_UNLIKELY(!(same_size))) {
@@ -52885,9 +53066,9 @@ IR_OUTLINED_FN(Cold_ForIter_FrozenSet_Materialize) {
             s = ((PySetObject *)(PyValue_AsKnownObjectBorrow(r)));
             raw = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.UntagIndex", PyValue_UntagIndex(c));
             pos = ((size_t)(raw) & (size_t)(16777215));
-            raw_i = ((int64_t)((uint64_t)(raw) + (uint64_t)(0)));
+            raw_i = ((int64_t)(raw));
             exp_i = ((int64_t)(raw_i) >> (int64_t)(24));
-            exp_used = ((size_t)(exp_i) + (size_t)(0));
+            exp_used = ((size_t)(exp_i));
             mask = ((PySetObject *)(s))->mask;
             fits_m = ((uint64_t)(mask) < (uint64_t)(8388608));
             if (Py_UNLIKELY(!(fits_m))) {
@@ -53815,7 +53996,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
                 goto rop_GlobalRead_Module_T_versioned_value2_Absent;
             }
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value2_k))->dk_nentries);
-            has_entry4_index = ((size_t)(global_slot1_i) + (size_t)(0));
+            has_entry4_index = ((size_t)(global_slot1_i));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             versioned_value2_has_entry = has_entry4_in;
             if (Py_UNLIKELY(!(versioned_value2_has_entry))) {
@@ -53898,7 +54079,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
                 goto rop_GlobalRead_Module_versioned_value2_Absent;
             }
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value2_k))->dk_nentries);
-            has_entry4_index = ((size_t)(global_slot1_i) + (size_t)(0));
+            has_entry4_index = ((size_t)(global_slot1_i));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             versioned_value2_has_entry = has_entry4_in;
             if (Py_UNLIKELY(!(versioned_value2_has_entry))) {
@@ -54025,7 +54206,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
                 goto rop_GlobalRead_Builtin_T_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
-            has_entry5_index = ((size_t)(builtin_slot2_i) + (size_t)(0));
+            has_entry5_index = ((size_t)(builtin_slot2_i));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             versioned_value3_has_entry = has_entry5_in;
             if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
@@ -54148,7 +54329,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
                 goto rop_GlobalRead_Builtin_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
-            has_entry5_index = ((size_t)(builtin_slot2_i) + (size_t)(0));
+            has_entry5_index = ((size_t)(builtin_slot2_i));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             versioned_value3_has_entry = has_entry5_in;
             if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
@@ -61389,10 +61570,15 @@ IR_OUTLINED_FN(Cold_Send_Observed_Moved) {
             ROP_TAIL_DISPATCH();
         }
 
-IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed);
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow a0;
+    PyValueBorrow a1;
+} rop_in_Cold_Contains_Set_set_contains_fast2_Slow;
+static_assert(sizeof(rop_in_Cold_Contains_Set_set_contains_fast2_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow);
 
-IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed) {
-    // Contains.Set: the cold region from rop_Contains_Set_set_test_at_origin1_Failed
+IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
+    // Contains.Set: the cold region from rop_Contains_Set_set_contains_fast2_Slow
     int opcode = ROP_HANDLER_Contains_Set;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -61404,21 +61590,121 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed) {
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
-    int ret1;
+    bool set_contains_fast2_gil;
+    bool set_contains_fast2_is_obj;
+    bool exact_str3_is_object;
+    PyObject * exact_str3_o;
+    PyTypeObject * exact_str3_type;
+    PyTypeObject * exact_str3_of;
+    bool exact_str3_exact;
+    PyASCIIObject * set_contains_fast2_u;
+    size_t set_contains_fast2_shash;
+    size_t set_contains_fast2_sneg1;
+    bool set_contains_fast2_shash_ok;
+    PySetObject * set_contains_fast2_so;
+    size_t set_contains_fast2_mask;
+    void * set_contains_fast2_table;
+    size_t set_contains_fast2_idx;
+    size_t set_contains_fast2_off0;
+    PyValueBorrow set_contains_fast2_ekey0;
+    bool set_contains_fast2_present0;
+    PyValueBorrow set_contains_fast2_k0;
+    bool set_contains_fast2_hit0;
     PyValue truth_object;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool set_contains_fast2_is_int;
+    size_t set_contains_fast2_ihash;
+    size_t set_contains_fast2_ineg1;
+    bool set_contains_fast2_ihash_ok;
+    int ret1;
+    size_t set_contains_fast2_idx9;
+    bool set_contains_fast2_in_lin;
+    size_t set_contains_fast2_hoff0;
+    size_t set_contains_fast2_ehash0;
+    bool set_contains_fast2_diff_h;
+    size_t set_contains_fast2_off1;
+    PyValueBorrow set_contains_fast2_ekey1;
+    bool set_contains_fast2_present1;
+    PyValueBorrow set_contains_fast2_k1;
+    bool set_contains_fast2_hit1;
     _PyRopSrcs srcs2;
     PyValue truth_object1;
     PyValue z;
     bool set_test_at_origin1_hit;
-    goto rop_Contains_Set_set_test_at_origin1_Failed;
+    size_t set_contains_fast2_hash;
+    bool set_contains_fast2_is_str;
+    { const rop_in_Cold_Contains_Set_set_contains_fast2_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Set_set_contains_fast2_Slow);
+      a0 = ir_in->a0;
+      a1 = ir_in->a1;
+    }
+    goto rop_Contains_Set_set_contains_fast2_Slow;
+    rop_Contains_Set_set_test_at_origin1_Yes:
+    set_test_at_origin1_hit = true;
+    rop_Contains_Set_set_test_at_origin1_Said:
+    if (set_test_at_origin1_hit) {
+        goto rop_Contains_Set_set_test_at_origin1_Is;
+    }
+    goto rop_Contains_Set_set_test_at_origin1_Not;
+    rop_Contains_Set_set_test_at_origin1_Is:
+    truth_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TruthObject", _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word)));
+    z = truth_object;
+    rop_Contains_Set_Finish:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_item = IR_HOME_TAKE(home_item, B, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        own_container = IR_HOME_TAKE(home_container, C, 0);
+    }
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(own_container, rop_Contains_Set_Tail0_0);
+    ROP_TAIL_CLOSE(own_item, rop_Contains_Set_Tail0_1);
+    ROP_TAIL_CLOSE(old_dst, rop_Contains_Set_Tail0_2);
+    IR_OUTLINE_DISPATCH();
+    rop_Contains_Set_Tail0_0:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_container);
+    goto rop_Contains_Set_Tail0_Rest1;
+    rop_Contains_Set_Tail0_1:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_item);
+    goto rop_Contains_Set_Tail0_Rest2;
+    rop_Contains_Set_Tail0_2:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(old_dst);
+    goto rop_Contains_Set_Tail0_Rest3;
+    rop_Contains_Set_Tail0_Rest1:
+    ROP_TAIL_PARK(own_item);
+    rop_Contains_Set_Tail0_Rest2:
+    ROP_TAIL_PARK(old_dst);
+    rop_Contains_Set_Tail0_Rest3:
+    ROP_TAIL_DISPATCH();
+    rop_Contains_Set_set_contains_fast2_Slow:
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains(a1, a0));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_Contains_Set_set_test_at_origin1_Failed;
+    }
+    if (ret1 > 0) {
+        IR_LOG_CASE(6);
+        goto rop_Contains_Set_set_test_at_origin1_Yes;
+    }
+    IR_LOG_CASE(7);
+    set_test_at_origin1_hit = false;
+    goto rop_Contains_Set_set_test_at_origin1_Said;
     rop_Contains_Set_set_test_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 75, this_instr);
+    rop_Contains_Set_set_test_at_origin1_Not:
+    truth_object1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TruthObject", _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word)));
+    z = truth_object1;
+    goto rop_Contains_Set_Finish;
 }
 
         TARGET(Contains_Set) {
@@ -61436,16 +61722,52 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed) {
             PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
-            int ret1;
+            bool set_contains_fast2_gil;
+            bool set_contains_fast2_is_obj;
+            bool exact_str3_is_object;
+            PyObject * exact_str3_o;
+            PyTypeObject * exact_str3_type;
+            PyTypeObject * exact_str3_of;
+            bool exact_str3_exact;
+            PyASCIIObject * set_contains_fast2_u;
+            size_t set_contains_fast2_shash;
+            size_t set_contains_fast2_sneg1;
+            bool set_contains_fast2_shash_ok;
+            PySetObject * set_contains_fast2_so;
+            size_t set_contains_fast2_mask;
+            void * set_contains_fast2_table;
+            size_t set_contains_fast2_idx;
+            size_t set_contains_fast2_off0;
+            PyValueBorrow set_contains_fast2_ekey0;
+            bool set_contains_fast2_present0;
+            PyValueBorrow set_contains_fast2_k0;
+            bool set_contains_fast2_hit0;
             PyValue truth_object;
             PyValue own_item = PyValue_NULL;
             PyValue own_container = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool set_contains_fast2_is_int;
+            size_t set_contains_fast2_ihash;
+            size_t set_contains_fast2_ineg1;
+            bool set_contains_fast2_ihash_ok;
+            int ret1;
+            size_t set_contains_fast2_idx9;
+            bool set_contains_fast2_in_lin;
+            size_t set_contains_fast2_hoff0;
+            size_t set_contains_fast2_ehash0;
+            bool set_contains_fast2_diff_h;
+            size_t set_contains_fast2_off1;
+            PyValueBorrow set_contains_fast2_ekey1;
+            bool set_contains_fast2_present1;
+            PyValueBorrow set_contains_fast2_k1;
+            bool set_contains_fast2_hit1;
             _PyRopSrcs srcs2;
             PyValue truth_object1;
             PyValue z;
             bool set_test_at_origin1_hit;
+            size_t set_contains_fast2_hash;
+            bool set_contains_fast2_is_str;
             container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
             exact_any_set = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnySet", _PyRop_ExactAnySet(container_v));
             if (Py_UNLIKELY(!(exact_any_set))) {
@@ -61453,17 +61775,63 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed) {
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains(a1, a0));
-            ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_Contains_Set_set_test_at_origin1_Failed;
+            set_contains_fast2_gil = ((bool)(_PyAttr_GIL_BUILT));
+            if (Py_UNLIKELY(!(set_contains_fast2_gil))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
             }
-            if (ret1 == 0) {
-                IR_LOG_CASE(1);
-                goto rop_Contains_Set_set_test_at_origin1_No;
+            set_contains_fast2_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
+            if (set_contains_fast2_is_obj) {
+                goto rop_Contains_Set_set_contains_fast2_CheckStr;
             }
-            IR_LOG_CASE(0);
+            goto rop_Contains_Set_set_contains_fast2_CheckInt;
+            rop_Contains_Set_set_contains_fast2_CheckStr:
+            exact_str3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
+            if (exact_str3_is_object) {
+                goto rop_Contains_Set_exact_str3_Object;
+            }
+            goto rop_Contains_Set_exact_str3_No;
+            rop_Contains_Set_exact_str3_Object:
+            exact_str3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(a0));
+            exact_str3_type = ((PyObject *)(exact_str3_o))->ob_type;
+            exact_str3_of = (&PyUnicode_Type);
+            exact_str3_exact = (exact_str3_type == exact_str3_of);
+            set_contains_fast2_is_str = exact_str3_exact;
+            rop_Contains_Set_exact_str3_rest:
+            if (Py_UNLIKELY(!(set_contains_fast2_is_str))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_u = ((PyASCIIObject *)(PyValue_AsKnownObjectBorrow(a0)));
+            set_contains_fast2_shash = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyASCIIObject *)(set_contains_fast2_u))->hash);
+            set_contains_fast2_sneg1 = ((size_t)(0) - (size_t)(1));
+            set_contains_fast2_shash_ok = (set_contains_fast2_shash != set_contains_fast2_sneg1);
+            if (Py_UNLIKELY(!(set_contains_fast2_shash_ok))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hash = set_contains_fast2_shash;
+            rop_Contains_Set_set_contains_fast2_Probe:
+            set_contains_fast2_so = ((PySetObject *)(PyValue_AsKnownObjectBorrow(a1)));
+            set_contains_fast2_mask = ((PySetObject *)(set_contains_fast2_so))->mask;
+            set_contains_fast2_table = ((PySetObject *)(set_contains_fast2_so))->table;
+            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hash) & (size_t)(set_contains_fast2_mask));
+            set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
+            set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
+            set_contains_fast2_present0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey0));
+            if (set_contains_fast2_present0) {
+                IR_LOG_CASE(0);
+                goto rop_Contains_Set_set_contains_fast2_CheckKey0;
+            }
+            IR_LOG_CASE(1);
+            goto rop_Contains_Set_set_contains_fast2_No;
+            rop_Contains_Set_set_contains_fast2_CheckKey0:
+            set_contains_fast2_k0 = set_contains_fast2_ekey0;
+            set_contains_fast2_hit0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is(set_contains_fast2_k0, a0));
+            if (set_contains_fast2_hit0) {
+                IR_LOG_CASE(2);
+                goto rop_Contains_Set_set_contains_fast2_Yes;
+            }
+            IR_LOG_CASE(3);
+            goto rop_Contains_Set_set_contains_fast2_Probe1;
+            rop_Contains_Set_set_contains_fast2_Yes:
             set_test_at_origin1_hit = true;
             rop_Contains_Set_set_test_at_origin1_Said:
             if (set_test_at_origin1_hit) {
@@ -61488,12 +61856,15 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed) {
             ROP_TAIL_CLOSE(old_dst, rop_Contains_Set_Tail0_2);
             DISPATCH();
             rop_Contains_Set_Tail0_0:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_container);
             goto rop_Contains_Set_Tail0_Rest1;
             rop_Contains_Set_Tail0_1:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_item);
             goto rop_Contains_Set_Tail0_Rest2;
             rop_Contains_Set_Tail0_2:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_dst);
             goto rop_Contains_Set_Tail0_Rest3;
             rop_Contains_Set_Tail0_Rest1:
@@ -61502,11 +61873,61 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed) {
             ROP_TAIL_PARK(old_dst);
             rop_Contains_Set_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
-            rop_Contains_Set_set_test_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_Contains_Set_set_test_at_origin1_Failed);
+            rop_Contains_Set_set_contains_fast2_CheckInt:
+            set_contains_fast2_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(a0, a0));
+            if (Py_UNLIKELY(!(set_contains_fast2_is_int))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_ihash = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(a0));
+            set_contains_fast2_ineg1 = ((size_t)(0) - (size_t)(1));
+            set_contains_fast2_ihash_ok = (set_contains_fast2_ihash != set_contains_fast2_ineg1);
+            if (Py_UNLIKELY(!(set_contains_fast2_ihash_ok))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hash = set_contains_fast2_ihash;
+            goto rop_Contains_Set_set_contains_fast2_Probe;
+            rop_Contains_Set_set_contains_fast2_Slow:
+            { rop_in_Cold_Contains_Set_set_contains_fast2_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Set_set_contains_fast2_Slow);
+              ir_in->a0 = a0;
+              ir_in->a1 = a1;
+            }
+            IR_OUTLINE_GOTO(Cold_Contains_Set_set_contains_fast2_Slow);
             rop_Contains_Set_set_test_at_origin1_No:
             set_test_at_origin1_hit = false;
             goto rop_Contains_Set_set_test_at_origin1_Said;
+            rop_Contains_Set_exact_str3_No:
+            set_contains_fast2_is_str = false;
+            goto rop_Contains_Set_exact_str3_rest;
+            rop_Contains_Set_set_contains_fast2_Probe1:
+            set_contains_fast2_idx9 = ((size_t)(set_contains_fast2_idx) + (size_t)(9));
+            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx9) <= (int64_t)(set_contains_fast2_mask));
+            if (Py_UNLIKELY(!(set_contains_fast2_in_lin))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hoff0 = ((size_t)(set_contains_fast2_off0) + (size_t)(8));
+            set_contains_fast2_ehash0 = ((size_t)(*(const uint64_t *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_hoff0))));
+            set_contains_fast2_diff_h = (set_contains_fast2_ehash0 != set_contains_fast2_hash);
+            if (Py_UNLIKELY(!(set_contains_fast2_diff_h))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_off1 = ((size_t)(set_contains_fast2_off0) + (size_t)(16));
+            set_contains_fast2_ekey1 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off1)));
+            set_contains_fast2_present1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey1));
+            if (set_contains_fast2_present1) {
+                IR_LOG_CASE(4);
+                goto rop_Contains_Set_set_contains_fast2_CheckKey1;
+            }
+            IR_LOG_CASE(5);
+            goto rop_Contains_Set_set_contains_fast2_No;
+            rop_Contains_Set_set_contains_fast2_CheckKey1:
+            set_contains_fast2_k1 = set_contains_fast2_ekey1;
+            set_contains_fast2_hit1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is(set_contains_fast2_k1, a0));
+            if (Py_UNLIKELY(!(set_contains_fast2_hit1))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
+            }
+            goto rop_Contains_Set_set_contains_fast2_Yes;
+            rop_Contains_Set_set_contains_fast2_No:
+            goto rop_Contains_Set_set_test_at_origin1_No;
             rop_Contains_Set_set_test_at_origin1_Not:
             truth_object1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TruthObject", _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word)));
             z = truth_object1;
@@ -62997,10 +63418,15 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
             ROP_TAIL_DISPATCH();
         }
 
-IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed);
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow a0;
+    PyValueBorrow a1;
+} rop_in_Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+static_assert(sizeof(rop_in_Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow);
 
-IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed) {
-    // TestBranch.Set_CONTAINS_TT: the cold region from rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed
+IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
+    // TestBranch.Set_CONTAINS_TT: the cold region from rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow
     int opcode = ROP_HANDLER_TestBranch_Set_CONTAINS_TT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -63012,18 +63438,126 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed) {
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
-    int ret1;
+    bool set_contains_fast2_gil;
+    bool set_contains_fast2_is_obj;
+    bool exact_str3_is_object;
+    PyObject * exact_str3_o;
+    PyTypeObject * exact_str3_type;
+    PyTypeObject * exact_str3_of;
+    bool exact_str3_exact;
+    PyASCIIObject * set_contains_fast2_u;
+    size_t set_contains_fast2_shash;
+    size_t set_contains_fast2_sneg1;
+    bool set_contains_fast2_shash_ok;
+    PySetObject * set_contains_fast2_so;
+    size_t set_contains_fast2_mask;
+    void * set_contains_fast2_table;
+    size_t set_contains_fast2_idx;
+    size_t set_contains_fast2_off0;
+    PyValueBorrow set_contains_fast2_ekey0;
+    bool set_contains_fast2_present0;
+    PyValueBorrow set_contains_fast2_k0;
+    bool set_contains_fast2_hit0;
     bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
+    bool set_contains_fast2_is_int;
+    size_t set_contains_fast2_ihash;
+    size_t set_contains_fast2_ineg1;
+    bool set_contains_fast2_ihash_ok;
+    int ret1;
+    size_t set_contains_fast2_idx9;
+    bool set_contains_fast2_in_lin;
+    size_t set_contains_fast2_hoff0;
+    size_t set_contains_fast2_ehash0;
+    bool set_contains_fast2_diff_h;
+    size_t set_contains_fast2_off1;
+    PyValueBorrow set_contains_fast2_ekey1;
+    bool set_contains_fast2_present1;
+    PyValueBorrow set_contains_fast2_k1;
+    bool set_contains_fast2_hit1;
     _PyRopSrcs srcs2;
     bool hit;
     bool set_test_at_origin1_hit;
-    goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed;
+    size_t set_contains_fast2_hash;
+    bool set_contains_fast2_is_str;
+    { const rop_in_Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow);
+      a0 = ir_in->a0;
+      a1 = ir_in->a1;
+    }
+    goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+    rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Yes:
+    set_test_at_origin1_hit = true;
+    rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Said:
+    if (set_test_at_origin1_hit) {
+        goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Is;
+    }
+    goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Not;
+    rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Is:
+    hit = true;
+    rop_TestBranch_Set_CONTAINS_TT_Test:
+    same_bool = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SameBool", _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit));
+    if (same_bool) {
+        goto rop_TestBranch_Set_CONTAINS_TT_Taken;
+    }
+    goto rop_TestBranch_Set_CONTAINS_TT_Fall;
+    rop_TestBranch_Set_CONTAINS_TT_Taken:
+    own_x = IR_HOME_TAKE(home_x, A, 0);
+    own_y = IR_HOME_TAKE(home_y, B, 0);
+    ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_CONTAINS_TT_Tail0_0);
+    ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_TT_Tail0_1);
+    IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+    rop_TestBranch_Set_CONTAINS_TT_Tail0_0:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_y);
+    goto rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest1;
+    rop_TestBranch_Set_CONTAINS_TT_Tail0_1:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_x);
+    goto rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest2;
+    rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest1:
+    ROP_TAIL_PARK(own_x);
+    rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest2:
+    ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+    rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow:
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains(a1, a0));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed;
+    }
+    if (ret1 > 0) {
+        IR_LOG_CASE(6);
+        goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Yes;
+    }
+    IR_LOG_CASE(7);
+    set_test_at_origin1_hit = false;
+    goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Said;
     rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {0, 0}, {home_y, home_x}};
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 197, this_instr);
+    rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Not:
+    hit = false;
+    goto rop_TestBranch_Set_CONTAINS_TT_Test;
+    rop_TestBranch_Set_CONTAINS_TT_Fall:
+    own_x = IR_HOME_TAKE(home_x, A, 0);
+    own_y = IR_HOME_TAKE(home_y, B, 0);
+    ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_CONTAINS_TT_Tail1_0);
+    ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_TT_Tail1_1);
+    IR_OUTLINE_DISPATCH();
+    rop_TestBranch_Set_CONTAINS_TT_Tail1_0:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_y);
+    goto rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest1;
+    rop_TestBranch_Set_CONTAINS_TT_Tail1_1:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_x);
+    goto rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest2;
+    rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest1:
+    ROP_TAIL_PARK(own_x);
+    rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest2:
+    ROP_TAIL_DISPATCH();
 }
 
         TARGET(TestBranch_Set_CONTAINS_TT) {
@@ -63041,13 +63575,49 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed) {
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
-            int ret1;
+            bool set_contains_fast2_gil;
+            bool set_contains_fast2_is_obj;
+            bool exact_str3_is_object;
+            PyObject * exact_str3_o;
+            PyTypeObject * exact_str3_type;
+            PyTypeObject * exact_str3_of;
+            bool exact_str3_exact;
+            PyASCIIObject * set_contains_fast2_u;
+            size_t set_contains_fast2_shash;
+            size_t set_contains_fast2_sneg1;
+            bool set_contains_fast2_shash_ok;
+            PySetObject * set_contains_fast2_so;
+            size_t set_contains_fast2_mask;
+            void * set_contains_fast2_table;
+            size_t set_contains_fast2_idx;
+            size_t set_contains_fast2_off0;
+            PyValueBorrow set_contains_fast2_ekey0;
+            bool set_contains_fast2_present0;
+            PyValueBorrow set_contains_fast2_k0;
+            bool set_contains_fast2_hit0;
             bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
+            bool set_contains_fast2_is_int;
+            size_t set_contains_fast2_ihash;
+            size_t set_contains_fast2_ineg1;
+            bool set_contains_fast2_ihash_ok;
+            int ret1;
+            size_t set_contains_fast2_idx9;
+            bool set_contains_fast2_in_lin;
+            size_t set_contains_fast2_hoff0;
+            size_t set_contains_fast2_ehash0;
+            bool set_contains_fast2_diff_h;
+            size_t set_contains_fast2_off1;
+            PyValueBorrow set_contains_fast2_ekey1;
+            bool set_contains_fast2_present1;
+            PyValueBorrow set_contains_fast2_k1;
+            bool set_contains_fast2_hit1;
             _PyRopSrcs srcs2;
             bool hit;
             bool set_test_at_origin1_hit;
+            size_t set_contains_fast2_hash;
+            bool set_contains_fast2_is_str;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             exact_any_set = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnySet", _PyRop_ExactAnySet(y_v));
@@ -63056,17 +63626,63 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed) {
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains(a1, a0));
-            ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed;
+            set_contains_fast2_gil = ((bool)(_PyAttr_GIL_BUILT));
+            if (Py_UNLIKELY(!(set_contains_fast2_gil))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
             }
-            if (ret1 == 0) {
-                IR_LOG_CASE(1);
-                goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_No;
+            set_contains_fast2_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
+            if (set_contains_fast2_is_obj) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_CheckStr;
             }
-            IR_LOG_CASE(0);
+            goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_CheckInt;
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_CheckStr:
+            exact_str3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
+            if (exact_str3_is_object) {
+                goto rop_TestBranch_Set_CONTAINS_TT_exact_str3_Object;
+            }
+            goto rop_TestBranch_Set_CONTAINS_TT_exact_str3_No;
+            rop_TestBranch_Set_CONTAINS_TT_exact_str3_Object:
+            exact_str3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(a0));
+            exact_str3_type = ((PyObject *)(exact_str3_o))->ob_type;
+            exact_str3_of = (&PyUnicode_Type);
+            exact_str3_exact = (exact_str3_type == exact_str3_of);
+            set_contains_fast2_is_str = exact_str3_exact;
+            rop_TestBranch_Set_CONTAINS_TT_exact_str3_rest:
+            if (Py_UNLIKELY(!(set_contains_fast2_is_str))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_u = ((PyASCIIObject *)(PyValue_AsKnownObjectBorrow(a0)));
+            set_contains_fast2_shash = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyASCIIObject *)(set_contains_fast2_u))->hash);
+            set_contains_fast2_sneg1 = ((size_t)(0) - (size_t)(1));
+            set_contains_fast2_shash_ok = (set_contains_fast2_shash != set_contains_fast2_sneg1);
+            if (Py_UNLIKELY(!(set_contains_fast2_shash_ok))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hash = set_contains_fast2_shash;
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Probe:
+            set_contains_fast2_so = ((PySetObject *)(PyValue_AsKnownObjectBorrow(a1)));
+            set_contains_fast2_mask = ((PySetObject *)(set_contains_fast2_so))->mask;
+            set_contains_fast2_table = ((PySetObject *)(set_contains_fast2_so))->table;
+            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hash) & (size_t)(set_contains_fast2_mask));
+            set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
+            set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
+            set_contains_fast2_present0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey0));
+            if (set_contains_fast2_present0) {
+                IR_LOG_CASE(0);
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_CheckKey0;
+            }
+            IR_LOG_CASE(1);
+            goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_No;
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_CheckKey0:
+            set_contains_fast2_k0 = set_contains_fast2_ekey0;
+            set_contains_fast2_hit0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is(set_contains_fast2_k0, a0));
+            if (set_contains_fast2_hit0) {
+                IR_LOG_CASE(2);
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Yes;
+            }
+            IR_LOG_CASE(3);
+            goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Probe1;
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Yes:
             set_test_at_origin1_hit = true;
             rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Said:
             if (set_test_at_origin1_hit) {
@@ -63088,20 +63704,72 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed) {
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_TT_Tail0_1);
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Set_CONTAINS_TT_Tail0_0:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest1;
             rop_TestBranch_Set_CONTAINS_TT_Tail0_1:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_x);
             goto rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest2;
             rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest1:
             ROP_TAIL_PARK(own_x);
             rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed);
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_CheckInt:
+            set_contains_fast2_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(a0, a0));
+            if (Py_UNLIKELY(!(set_contains_fast2_is_int))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_ihash = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(a0));
+            set_contains_fast2_ineg1 = ((size_t)(0) - (size_t)(1));
+            set_contains_fast2_ihash_ok = (set_contains_fast2_ihash != set_contains_fast2_ineg1);
+            if (Py_UNLIKELY(!(set_contains_fast2_ihash_ok))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hash = set_contains_fast2_ihash;
+            goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Probe;
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow:
+            { rop_in_Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow);
+              ir_in->a0 = a0;
+              ir_in->a1 = a1;
+            }
+            IR_OUTLINE_GOTO(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow);
             rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_No:
             set_test_at_origin1_hit = false;
             goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Said;
+            rop_TestBranch_Set_CONTAINS_TT_exact_str3_No:
+            set_contains_fast2_is_str = false;
+            goto rop_TestBranch_Set_CONTAINS_TT_exact_str3_rest;
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Probe1:
+            set_contains_fast2_idx9 = ((size_t)(set_contains_fast2_idx) + (size_t)(9));
+            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx9) <= (int64_t)(set_contains_fast2_mask));
+            if (Py_UNLIKELY(!(set_contains_fast2_in_lin))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hoff0 = ((size_t)(set_contains_fast2_off0) + (size_t)(8));
+            set_contains_fast2_ehash0 = ((size_t)(*(const uint64_t *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_hoff0))));
+            set_contains_fast2_diff_h = (set_contains_fast2_ehash0 != set_contains_fast2_hash);
+            if (Py_UNLIKELY(!(set_contains_fast2_diff_h))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_off1 = ((size_t)(set_contains_fast2_off0) + (size_t)(16));
+            set_contains_fast2_ekey1 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off1)));
+            set_contains_fast2_present1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey1));
+            if (set_contains_fast2_present1) {
+                IR_LOG_CASE(4);
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_CheckKey1;
+            }
+            IR_LOG_CASE(5);
+            goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_No;
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_CheckKey1:
+            set_contains_fast2_k1 = set_contains_fast2_ekey1;
+            set_contains_fast2_hit1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is(set_contains_fast2_k1, a0));
+            if (Py_UNLIKELY(!(set_contains_fast2_hit1))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+            }
+            goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Yes;
+            rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_No:
+            goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_No;
             rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Not:
             hit = false;
             goto rop_TestBranch_Set_CONTAINS_TT_Test;
@@ -63112,9 +63780,11 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed) {
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_TT_Tail1_1);
             DISPATCH();
             rop_TestBranch_Set_CONTAINS_TT_Tail1_0:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest1;
             rop_TestBranch_Set_CONTAINS_TT_Tail1_1:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_x);
             goto rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest2;
             rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest1:
@@ -63123,10 +63793,15 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed) {
             ROP_TAIL_DISPATCH();
         }
 
-IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed);
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow a0;
+    PyValueBorrow a1;
+} rop_in_Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+static_assert(sizeof(rop_in_Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow);
 
-IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed) {
-    // TestBranch.Set_CONTAINS: the cold region from rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed
+IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
+    // TestBranch.Set_CONTAINS: the cold region from rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow
     int opcode = ROP_HANDLER_TestBranch_Set_CONTAINS;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -63138,18 +63813,134 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed) {
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
-    int ret1;
+    bool set_contains_fast2_gil;
+    bool set_contains_fast2_is_obj;
+    bool exact_str3_is_object;
+    PyObject * exact_str3_o;
+    PyTypeObject * exact_str3_type;
+    PyTypeObject * exact_str3_of;
+    bool exact_str3_exact;
+    PyASCIIObject * set_contains_fast2_u;
+    size_t set_contains_fast2_shash;
+    size_t set_contains_fast2_sneg1;
+    bool set_contains_fast2_shash_ok;
+    PySetObject * set_contains_fast2_so;
+    size_t set_contains_fast2_mask;
+    void * set_contains_fast2_table;
+    size_t set_contains_fast2_idx;
+    size_t set_contains_fast2_off0;
+    PyValueBorrow set_contains_fast2_ekey0;
+    bool set_contains_fast2_present0;
+    PyValueBorrow set_contains_fast2_k0;
+    bool set_contains_fast2_hit0;
     bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
+    bool set_contains_fast2_is_int;
+    size_t set_contains_fast2_ihash;
+    size_t set_contains_fast2_ineg1;
+    bool set_contains_fast2_ihash_ok;
+    int ret1;
+    size_t set_contains_fast2_idx9;
+    bool set_contains_fast2_in_lin;
+    size_t set_contains_fast2_hoff0;
+    size_t set_contains_fast2_ehash0;
+    bool set_contains_fast2_diff_h;
+    size_t set_contains_fast2_off1;
+    PyValueBorrow set_contains_fast2_ekey1;
+    bool set_contains_fast2_present1;
+    PyValueBorrow set_contains_fast2_k1;
+    bool set_contains_fast2_hit1;
     _PyRopSrcs srcs2;
     bool hit;
     bool set_test_at_origin1_hit;
-    goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed;
+    size_t set_contains_fast2_hash;
+    bool set_contains_fast2_is_str;
+    { const rop_in_Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow);
+      a0 = ir_in->a0;
+      a1 = ir_in->a1;
+    }
+    goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+    rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Yes:
+    set_test_at_origin1_hit = true;
+    rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Said:
+    if (set_test_at_origin1_hit) {
+        goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Is;
+    }
+    goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Not;
+    rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Is:
+    hit = true;
+    rop_TestBranch_Set_CONTAINS_Test:
+    same_bool = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SameBool", _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit));
+    if (same_bool) {
+        goto rop_TestBranch_Set_CONTAINS_Taken;
+    }
+    goto rop_TestBranch_Set_CONTAINS_Fall;
+    rop_TestBranch_Set_CONTAINS_Taken:
+    if (!(ir_word & IR_F_LOCAL_A)) {
+        own_x = IR_HOME_TAKE(home_x, A, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_y = IR_HOME_TAKE(home_y, B, 0);
+    }
+    ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_CONTAINS_Tail0_0);
+    ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_Tail0_1);
+    IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+    rop_TestBranch_Set_CONTAINS_Tail0_0:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_y);
+    goto rop_TestBranch_Set_CONTAINS_Tail0_Rest1;
+    rop_TestBranch_Set_CONTAINS_Tail0_1:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_x);
+    goto rop_TestBranch_Set_CONTAINS_Tail0_Rest2;
+    rop_TestBranch_Set_CONTAINS_Tail0_Rest1:
+    ROP_TAIL_PARK(own_x);
+    rop_TestBranch_Set_CONTAINS_Tail0_Rest2:
+    ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+    rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow:
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains(a1, a0));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed;
+    }
+    if (ret1 > 0) {
+        IR_LOG_CASE(6);
+        goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Yes;
+    }
+    IR_LOG_CASE(7);
+    set_test_at_origin1_hit = false;
+    goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Said;
     rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedCall", _PyRop_RetireFailedCall(&srcs2));
     PROCESS_ERROR_AT(RAISE, 197, this_instr);
+    rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Not:
+    hit = false;
+    goto rop_TestBranch_Set_CONTAINS_Test;
+    rop_TestBranch_Set_CONTAINS_Fall:
+    if (!(ir_word & IR_F_LOCAL_A)) {
+        own_x = IR_HOME_TAKE(home_x, A, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_y = IR_HOME_TAKE(home_y, B, 0);
+    }
+    ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_CONTAINS_Tail1_0);
+    ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_Tail1_1);
+    IR_OUTLINE_DISPATCH();
+    rop_TestBranch_Set_CONTAINS_Tail1_0:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_y);
+    goto rop_TestBranch_Set_CONTAINS_Tail1_Rest1;
+    rop_TestBranch_Set_CONTAINS_Tail1_1:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(own_x);
+    goto rop_TestBranch_Set_CONTAINS_Tail1_Rest2;
+    rop_TestBranch_Set_CONTAINS_Tail1_Rest1:
+    ROP_TAIL_PARK(own_x);
+    rop_TestBranch_Set_CONTAINS_Tail1_Rest2:
+    ROP_TAIL_DISPATCH();
 }
 
         TARGET(TestBranch_Set_CONTAINS) {
@@ -63167,13 +63958,49 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed) {
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
-            int ret1;
+            bool set_contains_fast2_gil;
+            bool set_contains_fast2_is_obj;
+            bool exact_str3_is_object;
+            PyObject * exact_str3_o;
+            PyTypeObject * exact_str3_type;
+            PyTypeObject * exact_str3_of;
+            bool exact_str3_exact;
+            PyASCIIObject * set_contains_fast2_u;
+            size_t set_contains_fast2_shash;
+            size_t set_contains_fast2_sneg1;
+            bool set_contains_fast2_shash_ok;
+            PySetObject * set_contains_fast2_so;
+            size_t set_contains_fast2_mask;
+            void * set_contains_fast2_table;
+            size_t set_contains_fast2_idx;
+            size_t set_contains_fast2_off0;
+            PyValueBorrow set_contains_fast2_ekey0;
+            bool set_contains_fast2_present0;
+            PyValueBorrow set_contains_fast2_k0;
+            bool set_contains_fast2_hit0;
             bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
+            bool set_contains_fast2_is_int;
+            size_t set_contains_fast2_ihash;
+            size_t set_contains_fast2_ineg1;
+            bool set_contains_fast2_ihash_ok;
+            int ret1;
+            size_t set_contains_fast2_idx9;
+            bool set_contains_fast2_in_lin;
+            size_t set_contains_fast2_hoff0;
+            size_t set_contains_fast2_ehash0;
+            bool set_contains_fast2_diff_h;
+            size_t set_contains_fast2_off1;
+            PyValueBorrow set_contains_fast2_ekey1;
+            bool set_contains_fast2_present1;
+            PyValueBorrow set_contains_fast2_k1;
+            bool set_contains_fast2_hit1;
             _PyRopSrcs srcs2;
             bool hit;
             bool set_test_at_origin1_hit;
+            size_t set_contains_fast2_hash;
+            bool set_contains_fast2_is_str;
             y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             exact_any_set = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnySet", _PyRop_ExactAnySet(y_v));
             if (Py_UNLIKELY(!(exact_any_set))) {
@@ -63181,17 +64008,63 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed) {
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains(a1, a0));
-            ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed;
+            set_contains_fast2_gil = ((bool)(_PyAttr_GIL_BUILT));
+            if (Py_UNLIKELY(!(set_contains_fast2_gil))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
             }
-            if (ret1 == 0) {
-                IR_LOG_CASE(1);
-                goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_No;
+            set_contains_fast2_is_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
+            if (set_contains_fast2_is_obj) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_CheckStr;
             }
-            IR_LOG_CASE(0);
+            goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_CheckInt;
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_CheckStr:
+            exact_str3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
+            if (exact_str3_is_object) {
+                goto rop_TestBranch_Set_CONTAINS_exact_str3_Object;
+            }
+            goto rop_TestBranch_Set_CONTAINS_exact_str3_No;
+            rop_TestBranch_Set_CONTAINS_exact_str3_Object:
+            exact_str3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(a0));
+            exact_str3_type = ((PyObject *)(exact_str3_o))->ob_type;
+            exact_str3_of = (&PyUnicode_Type);
+            exact_str3_exact = (exact_str3_type == exact_str3_of);
+            set_contains_fast2_is_str = exact_str3_exact;
+            rop_TestBranch_Set_CONTAINS_exact_str3_rest:
+            if (Py_UNLIKELY(!(set_contains_fast2_is_str))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_u = ((PyASCIIObject *)(PyValue_AsKnownObjectBorrow(a0)));
+            set_contains_fast2_shash = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyASCIIObject *)(set_contains_fast2_u))->hash);
+            set_contains_fast2_sneg1 = ((size_t)(0) - (size_t)(1));
+            set_contains_fast2_shash_ok = (set_contains_fast2_shash != set_contains_fast2_sneg1);
+            if (Py_UNLIKELY(!(set_contains_fast2_shash_ok))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hash = set_contains_fast2_shash;
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_Probe:
+            set_contains_fast2_so = ((PySetObject *)(PyValue_AsKnownObjectBorrow(a1)));
+            set_contains_fast2_mask = ((PySetObject *)(set_contains_fast2_so))->mask;
+            set_contains_fast2_table = ((PySetObject *)(set_contains_fast2_so))->table;
+            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hash) & (size_t)(set_contains_fast2_mask));
+            set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
+            set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
+            set_contains_fast2_present0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey0));
+            if (set_contains_fast2_present0) {
+                IR_LOG_CASE(0);
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_CheckKey0;
+            }
+            IR_LOG_CASE(1);
+            goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_No;
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_CheckKey0:
+            set_contains_fast2_k0 = set_contains_fast2_ekey0;
+            set_contains_fast2_hit0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is(set_contains_fast2_k0, a0));
+            if (set_contains_fast2_hit0) {
+                IR_LOG_CASE(2);
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Yes;
+            }
+            IR_LOG_CASE(3);
+            goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Probe1;
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_Yes:
             set_test_at_origin1_hit = true;
             rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Said:
             if (set_test_at_origin1_hit) {
@@ -63217,20 +64090,72 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed) {
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_Tail0_1);
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Set_CONTAINS_Tail0_0:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Set_CONTAINS_Tail0_Rest1;
             rop_TestBranch_Set_CONTAINS_Tail0_1:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_x);
             goto rop_TestBranch_Set_CONTAINS_Tail0_Rest2;
             rop_TestBranch_Set_CONTAINS_Tail0_Rest1:
             ROP_TAIL_PARK(own_x);
             rop_TestBranch_Set_CONTAINS_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed);
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_CheckInt:
+            set_contains_fast2_is_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(a0, a0));
+            if (Py_UNLIKELY(!(set_contains_fast2_is_int))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_ihash = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(a0));
+            set_contains_fast2_ineg1 = ((size_t)(0) - (size_t)(1));
+            set_contains_fast2_ihash_ok = (set_contains_fast2_ihash != set_contains_fast2_ineg1);
+            if (Py_UNLIKELY(!(set_contains_fast2_ihash_ok))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hash = set_contains_fast2_ihash;
+            goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Probe;
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow:
+            { rop_in_Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow);
+              ir_in->a0 = a0;
+              ir_in->a1 = a1;
+            }
+            IR_OUTLINE_GOTO(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow);
             rop_TestBranch_Set_CONTAINS_set_test_at_origin1_No:
             set_test_at_origin1_hit = false;
             goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Said;
+            rop_TestBranch_Set_CONTAINS_exact_str3_No:
+            set_contains_fast2_is_str = false;
+            goto rop_TestBranch_Set_CONTAINS_exact_str3_rest;
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_Probe1:
+            set_contains_fast2_idx9 = ((size_t)(set_contains_fast2_idx) + (size_t)(9));
+            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx9) <= (int64_t)(set_contains_fast2_mask));
+            if (Py_UNLIKELY(!(set_contains_fast2_in_lin))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_hoff0 = ((size_t)(set_contains_fast2_off0) + (size_t)(8));
+            set_contains_fast2_ehash0 = ((size_t)(*(const uint64_t *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_hoff0))));
+            set_contains_fast2_diff_h = (set_contains_fast2_ehash0 != set_contains_fast2_hash);
+            if (Py_UNLIKELY(!(set_contains_fast2_diff_h))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_off1 = ((size_t)(set_contains_fast2_off0) + (size_t)(16));
+            set_contains_fast2_ekey1 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off1)));
+            set_contains_fast2_present1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey1));
+            if (set_contains_fast2_present1) {
+                IR_LOG_CASE(4);
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_CheckKey1;
+            }
+            IR_LOG_CASE(5);
+            goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_No;
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_CheckKey1:
+            set_contains_fast2_k1 = set_contains_fast2_ekey1;
+            set_contains_fast2_hit1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is(set_contains_fast2_k1, a0));
+            if (Py_UNLIKELY(!(set_contains_fast2_hit1))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+            }
+            goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Yes;
+            rop_TestBranch_Set_CONTAINS_set_contains_fast2_No:
+            goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_No;
             rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Not:
             hit = false;
             goto rop_TestBranch_Set_CONTAINS_Test;
@@ -63245,9 +64170,11 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed) {
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_Tail1_1);
             DISPATCH();
             rop_TestBranch_Set_CONTAINS_Tail1_0:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Set_CONTAINS_Tail1_Rest1;
             rop_TestBranch_Set_CONTAINS_Tail1_1:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_x);
             goto rop_TestBranch_Set_CONTAINS_Tail1_Rest2;
             rop_TestBranch_Set_CONTAINS_Tail1_Rest1:
@@ -67491,7 +68418,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             assert((ir_word & (IR_F_LOCAL_A)) == (0));
             code_constant1_code = ((_PyInterpreterFrame *)(frame))->f_executable;
             code_constant1_consts = ((PyTupleObject *)(((PyCodeObject *)(code_constant1_code))->co_consts));
-            code_constant1_index = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
+            code_constant1_index = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))));
             code_constant1_c = PyValue_Borrow(((PyTupleObject *)(code_constant1_consts))->ob_item[code_constant1_index]);
             code_constant1_v = PyValue_DUP(code_constant1_c);
             v = code_constant1_v;
@@ -67520,7 +68447,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             PyValue v;
             code_constant1_code = ((_PyInterpreterFrame *)(frame))->f_executable;
             code_constant1_consts = ((PyTupleObject *)(((PyCodeObject *)(code_constant1_code))->co_consts));
-            code_constant1_index = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
+            code_constant1_index = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))));
             code_constant1_c = PyValue_Borrow(((PyTupleObject *)(code_constant1_consts))->ob_item[code_constant1_index]);
             code_constant1_v = PyValue_DUP(code_constant1_c);
             v = code_constant1_v;
@@ -67548,7 +68475,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             PyValue v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            n = ((int64_t)((uint64_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (uint64_t)(0)));
+            n = ((int64_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))));
             v = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromInlineInt", PyValue_FromInlineInt(n));
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
@@ -67577,7 +68504,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             assert((ir_word & (IR_F_LOCAL_A)) == (0));
             interp = ((PyThreadState *)(tstate))->interp;
-            i = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
+            i = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))));
             c = PyValue_Borrow(((PyInterpreterState *)(interp))->common_consts[i]);
             v = PyValue_DUP(c);
             assert(PyValue_IsNull(*home_dst));
@@ -67602,7 +68529,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             interp = ((PyThreadState *)(tstate))->interp;
-            i = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
+            i = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))));
             c = PyValue_Borrow(((PyInterpreterState *)(interp))->common_consts[i]);
             v = PyValue_DUP(c);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);

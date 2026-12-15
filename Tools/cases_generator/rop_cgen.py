@@ -1156,6 +1156,12 @@ class ArmLowerer:
     def expr(self, e: Operand, want: Type | None = None) -> str:
         if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, want)
+        if isinstance(e, Call) and e.callee == rop_layouts.CAST:
+            ctype = c_type(want, self.program.layouts) if want is not None else None
+            val = self.expr_text(e.args[0])
+            return f"(({ctype})({val}))" if ctype is not None else val
+        if isinstance(e, Call) and e.callee in rop_layouts.MEM_LOADS:
+            return self.mem_load_expr(e, want)
         if (isinstance(e, Call) and e.callee in ("own.Take", "own.Evict") and len(e.args) == 1
                 and want == WrapType(Wrap.Maybe, HandleType(Handle.O))):
             return self.maybe_take(e.args[0], e.callee == "own.Evict")
@@ -1181,6 +1187,39 @@ class ArmLowerer:
                 and not ctype.startswith(("uint", "size_t"))):
             return f"(({ctype})((uint64_t)({a}) {op} (uint64_t)({b})))"
         return f"(({ctype})({a}) {op} ({ctype})({b}))"
+
+    def mem_load_expr(self, e: Call, want: Type | None) -> str:
+        base, off = self.expr_text(e.args[0]), self.expr_text(e.args[1])
+        width, utype, _ = rop_layouts.MEM_LOADS[e.callee]
+        addr = f"((const char *)({base}) + (ptrdiff_t)({off}))"
+        if width == 8:
+            if want in (HandleType(Handle.B), WrapType(Wrap.Maybe, HandleType(Handle.B))):
+                return f"PyValue_Borrow(*(const PyValue *){addr})"
+            if isinstance(want, LayoutType) or want == HandleType(Handle.Obj):
+                ctype = c_type(want, self.program.layouts)
+                return f"(*({ctype} const *){addr})"
+        raw = f"(*(const {utype} *){addr})"
+        if want is not None:
+            ctype = c_type(want, self.program.layouts)
+            return f"(({ctype}){raw})"
+        return raw
+
+    def lower_mem_stmt(self, s: Let) -> None:
+        e = s.value
+        base, off = self.expr_text(e.args[0]), self.expr_text(e.args[1])
+        if e.callee == rop_layouts.MEM_PREFETCH:
+            self.emit(f"(void)((const char *)({base}) + (ptrdiff_t)({off}));")
+            return
+        width, utype, _ = rop_layouts.MEM_STORES[e.callee]
+        addr = f"((char *)({base}) + (ptrdiff_t)({off}))"
+        val = self.expr_text(e.args[2])
+        vt = self.type_of(e.args[2])
+        if width == 8 and vt in (HandleType(Handle.B), WrapType(Wrap.Maybe, HandleType(Handle.B))):
+            self.emit(f"*(PyValue *){addr} = _PyValue_FromBorrow({val});")
+        elif width == 8 and (isinstance(vt, LayoutType) or vt == HandleType(Handle.Obj)):
+            self.emit(f"*(void **){addr} = (void *)({val});")
+        else:
+            self.emit(f"*({utype} *){addr} = ({utype})({val});")
 
     def expr_text(self, e: Operand) -> str:
         if isinstance(e, Name):
@@ -1305,6 +1344,12 @@ class ArmLowerer:
             return ScalarType(Scalar.Bool)
         if e.callee in rop_layouts.ARITH:
             return ScalarType(Scalar.Size)
+        if e.callee == rop_layouts.CAST:
+            return ScalarType(Scalar.Size)
+        if e.callee in rop_layouts.MEM_LOADS:
+            return ScalarType(Scalar.U64)
+        if e.callee in rop_layouts.MEM_STORES or e.callee == rop_layouts.MEM_PREFETCH:
+            return ScalarType(Scalar.Unit)
         if e.callee == INIT_FIELD:
             return ScalarType(Scalar.Unit)
         if e.callee == MAKE_RECIPE:
@@ -1429,6 +1474,10 @@ class ArmLowerer:
             return f"(({lays.by_name[ref.layout].ctype}){{{', '.join(members)}}})"
         if e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, None)
+        if e.callee == rop_layouts.CAST:
+            return self.expr_text(e.args[0])
+        if e.callee in rop_layouts.MEM_LOADS:
+            return self.mem_load_expr(e, None)
         a, b = (self.expr_text(x) for x in e.args)
         if e.callee in rop_layouts.ORDERED:
             ctype, op = rop_layouts.ORDERED[e.callee]
@@ -1979,6 +2028,9 @@ class ArmLowerer:
             return
         if s.value.callee == TAKE_RANGE:
             self.lower_take_range(s)
+            return
+        if s.value.callee in rop_layouts.MEM_STORES or s.value.callee == rop_layouts.MEM_PREFETCH:
+            self.lower_mem_stmt(s)
             return
         t = c_type(s.type, self.program.layouts)
         x = self.program.externs.get(s.value.callee)

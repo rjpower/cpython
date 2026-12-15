@@ -94,6 +94,17 @@ layout PointerSlot c PyManagedDictPointer heap(python) {
   value: Ptr<Raw> mutable c dict;
 }
 
+// A PyValue word addressed at offset 0 (used for stack-staged span retirement
+// and raw 64-bit word loads)
+layout ValueSlot c setentry dealloc owns(value) heap(none) {
+  value: Maybe<V> mutable c key;
+}
+
+// A 64-bit integer word addressed at offset 0 (used for raw 64-bit scalar loads)
+layout I64Slot c PyDictKeyEntry heap(none) {
+  value: Size mutable c me_hash;
+}
+
 // A dictionary, or a subclass's: the fields are those of PyDictObject
 layout Dict : Object c PyDictObject exact(dict) dealloc custom(dict_dealloc) heap(containers) {
   // Number of active items in the dictionary
@@ -140,7 +151,7 @@ layout UnicodeEntry c PyDictUnicodeEntry dealloc custom(free_keys_object) heap(c
 }
 
 // A set or frozenset: shared PySetObject header
-layout Set : Object c PySetObject exact(set) dealloc custom(set_dealloc) heap(containers) {
+layout Set : Object c PySetObject exact(set) view(obj.ExactAnySet) dealloc custom(set_dealloc) heap(containers) {
   flags: U16 mutable c ob_base.ob_flags;
   fill: Size mutable c fill;
   used: Size mutable c used;
@@ -366,6 +377,18 @@ layout Interp c PyInterpreterState heap(none) {
   eval_frame: Ptr<Raw> mutable c eval_frame;
   // L1 megamorphic attribute lookup cache table
   type_cache_l1: Ptr<Raw> mutable c types.type_cache_l1;
+  // Active type-mutation depth (nonzero while a type modification is in flight)
+  mutation_depth: U32 mutable c types.mutation_depth;
+  // Direct-mapped super() descriptor lookup cache
+  super_cache: Ptr<Raw> mutable c types.super_cache;
+}
+
+// 3-way set-associative 64B-aligned SoA L1 type-cache set
+layout TypeCacheL1Set c struct _type_cache_l1_set heap(none) {
+  version_tag: Inline<Array<U32>> mutable c version_tag;
+  meta: Inline<Array<U8>> mutable c meta;
+  name: Inline<Array<Size>> mutable c name;
+  value_bits: Inline<Array<U64>> mutable c value_bits;
 }
 
 // Variable-size object header (PyVarObject)

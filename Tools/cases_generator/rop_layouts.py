@@ -73,6 +73,22 @@ COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
 #   and its result I64 (Size is C's size_t).
 ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
          "arith.Or": "|", "arith.Xor": "^", "arith.Shl": "<<", "arith.Shr": ">>"}
+CAST = "arith.Cast"
+# Raw memory dialect (machine.rop mem.Load*/Store*/Prefetch)
+MEM_LOADS = {
+    "mem.Load8": (1, "uint8_t", "u8"),
+    "mem.Load16": (2, "uint16_t", "u16"),
+    "mem.Load32": (4, "uint32_t", "u32"),
+    "mem.Load64": (8, "uint64_t", "u64"),
+}
+MEM_STORES = {
+    "mem.Store8": (1, "uint8_t", "u8"),
+    "mem.Store16": (2, "uint16_t", "u16"),
+    "mem.Store32": (4, "uint32_t", "u32"),
+    "mem.Store64": (8, "uint64_t", "u64"),
+}
+MEM_PREFETCH = "mem.Prefetch"
+MEM_OPS = frozenset((*MEM_LOADS, *MEM_STORES, MEM_PREFETCH))
 BITWISE = frozenset(("arith.And", "arith.Or", "arith.Xor"))
 WRAPPING = frozenset(("arith.Add", "arith.Sub", "arith.Mul"))
 SHIFTS = frozenset(("arith.Shl", "arith.Shr"))
@@ -147,13 +163,13 @@ SLOT_STORES = {
 
 FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, MAKE_RECIPE, AS, FB_LOAD,
                         TYPE_OBJECT, INLINE_VALUES, UNICODE_ENTRY, GENERAL_ENTRY, MANAGED_DICT,
-                        *SLOT_VIEWS, *SLOT_STORES))
-             | COMPARES | frozenset(ARITH))
+                        CAST, *SLOT_VIEWS, *SLOT_STORES))
+             | COMPARES | frozenset(ARITH) | MEM_OPS)
 # The typed views: no operation, the value's own identity.  `val.AsObject`
 # is a row of lib/val.rop (the untyped view of a word as an object).  A fact
 # term names a field by its layout, so a computed view (obj.InlineValues)
 # also stands for its object there.
-VIEWS = frozenset((AS, "val.AsObject", INLINE_VALUES))
+VIEWS = frozenset((AS, CAST, "val.AsObject", INLINE_VALUES))
 
 
 @dataclass(frozen=True)

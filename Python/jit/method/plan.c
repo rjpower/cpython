@@ -618,35 +618,9 @@ plan_resolve_try_exc_global(MJMethod *m, uint32_t name_idx,
     return 1;
 }
 
-/* Verify a BranchTruth word specifically tests BRANCH_IF_FALSE (not
- * BRANCH_IF_TRUE, Keep*, or Observed). */
-static int
-is_branch_if_false_handler(uint16_t h, _PyIRWord word)
-{
-    if (IR_C(word) != ROP_BRANCHMODE_BRANCH_IF_FALSE) {
-        return 0;
-    }
-    switch (h) {
-        case ROP_HANDLER_BranchTruth_Generic:
-        case ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE_T:
-        case ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE:
-        case ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE_L:
-        case ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE:
-        case ROP_HANDLER_BranchTruth_Float_BRANCH_IF_FALSE:
-        case ROP_HANDLER_BranchTruth_List_BRANCH_IF_FALSE:
-        case ROP_HANDLER_BranchTruth_None_BRANCH_IF_FALSE:
-        case ROP_HANDLER_BranchTruth_Str_BRANCH_IF_FALSE:
-        case ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE:
-        case ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE:
-            return 1;
-        default:
-            return 0;
-    }
-}
-
 /* Recognize pure single-class try/except handlers (KeyError / AttributeError /
- * IndexError) with no `as e` binding and no calls/closing mutations before
- * ExceptLeave.Restore, enabling direct exception elision in Tier-2 JIT-M. */
+ * IndexError) scanned by _PyRegCfg_ScanPureCatch() (Python/regcfg/regcfg.c),
+ * resolving each exception class against compile-time globals/builtins. */
 static void
 plan_try_handlers(MJMethod *m, uint8_t *word_cold)
 {
@@ -662,111 +636,32 @@ plan_try_handlers(MJMethod *m, uint8_t *word_cold)
     int nslots = _PyFrame_NumSlotsForCodeObject(m->code);
 
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(m->code);
-    const unsigned char *scan = semantic.exceptions;
-    const unsigned char *end = scan + semantic.exceptions_size;
     enum { TRY_HANDLER_CAP = 32 };
+    _PyRegCfgPureCatch catches[TRY_HANDLER_CAP];
+    int ncatches = _PyRegCfg_ScanPureCatch(
+        semantic.exceptions, semantic.exceptions_size,
+        words, nwords, min_clear, nslots, catches, TRY_HANDLER_CAP);
+    if (ncatches <= 0) {
+        return;
+    }
+
     MJTryHandlerInfo found[TRY_HANDLER_CAP];
     uint16_t nfound = 0;
-
-    while (scan < end && nfound < TRY_HANDLER_CAP) {
-        _PyIRExceptionEntry entry;
-        if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
-            break;
-        }
-        if (entry.recipe != 0 || entry.lasti != 0 ||
-            entry.start < 0 || entry.end <= entry.start ||
-            (uint32_t)entry.end > nwords || entry.target < 0 ||
-            (uint32_t)entry.target >= nwords)
-        {
+    for (int i = 0; i < ncatches; i++) {
+        const _PyRegCfgPureCatch *pc = &catches[i];
+        if (!m->winfo[pc->target_w].is_head) {
             continue;
         }
-        int first = entry.slot;
-        if (first < min_clear || first > nslots || nslots - first > 16) {
-            continue;
-        }
-
-        uint32_t w0 = (uint32_t)entry.target;
-        if (!m->winfo[w0].is_head ||
-            m->winfo[w0].handler != ROP_HANDLER_ExceptEnter_Install) {
-            continue;
-        }
-        uint32_t prev_slot = IR_A(words[w0]);
-        uint32_t held_slot = IR_B(words[w0]);
-
-        uint32_t w1 = w0 + (uint32_t)_PyIR_WordLength(words[w0]);
-        if (w1 >= nwords || !m->winfo[w1].is_head ||
-            _PyIR_HandlerFamily[m->winfo[w1].handler] != IR_FAMILY_GlobalRead) {
-            continue;
-        }
-        uint32_t pat_slot = IR_A(words[w1]);
-        uint32_t name_idx = IR_B(words[w1]);
-
-        uint32_t w2 = w1 + (uint32_t)_PyIR_WordLength(words[w1]);
-        if (w2 >= nwords || !m->winfo[w2].is_head ||
-            m->winfo[w2].handler != ROP_HANDLER_ExceptMatch_Match ||
-            IR_B(words[w2]) != held_slot || IR_C(words[w2]) != pat_slot)
-        {
-            continue;
-        }
-        uint32_t m_slot = IR_A(words[w2]);
-
-        uint32_t w3 = w2 + (uint32_t)_PyIR_WordLength(words[w2]);
-        if (w3 >= nwords || !m->winfo[w3].is_head ||
-            !is_branch_if_false_handler(m->winfo[w3].handler, words[w3]) ||
-            IR_A(words[w3]) != m_slot)
-        {
-            continue;
-        }
-
-        uint32_t w4 = w3 + (uint32_t)_PyIR_WordLength(words[w3]);
-        if (w4 >= nwords || !m->winfo[w4].is_head ||
-            m->winfo[w4].handler != ROP_HANDLER_Retire_Close ||
-            IR_A(words[w4]) != 1 || IR_B(words[w4]) != held_slot)
-        {
-            continue;
-        }
-
-        uint32_t w5 = w4 + (uint32_t)_PyIR_WordLength(words[w4]);
-        if (w5 >= nwords || !m->winfo[w5].is_head) {
-            continue;
-        }
-        int16_t copy_dst = -1, copy_src = -1;
-        uint32_t leave_w = w5;
-        if (m->winfo[w5].handler == ROP_HANDLER_LocalRead_Bound) {
-            uint32_t dst = IR_A(words[w5]);
-            uint32_t src = IR_B(words[w5]);
-            if ((int)dst < first || (int)dst >= nslots || (int)src >= first) {
-                continue;
-            }
-            copy_dst = (int16_t)dst;
-            copy_src = (int16_t)src;
-            leave_w = w5 + (uint32_t)_PyIR_WordLength(words[w5]);
-            if (leave_w >= nwords || !m->winfo[leave_w].is_head) {
-                continue;
-            }
-        }
-        if (m->winfo[leave_w].handler != ROP_HANDLER_ExceptLeave_Restore ||
-            IR_A(words[leave_w]) != prev_slot)
-        {
-            continue;
-        }
-        uint32_t target_w = leave_w + (uint32_t)_PyIR_WordLength(words[leave_w]);
-        if (target_w >= nwords || !m->winfo[target_w].is_head ||
-            (target_w >= (uint32_t)entry.start && target_w < (uint32_t)entry.end))
-        {
-            continue;
-        }
-
         PyTypeObject *exc_tp = NULL;
         uint8_t is_builtin = 0;
-        if (!plan_resolve_try_exc_global(m, name_idx, &exc_tp, &is_builtin)) {
+        if (!plan_resolve_try_exc_global(m, pc->exc_name_idx,
+                                         &exc_tp, &is_builtin)) {
             continue;
         }
-
-        m->winfo[target_w].is_leader = 1;
+        m->winfo[pc->target_w].is_leader = 1;
         if (word_cold != NULL) {
-            for (uint32_t u = target_w; u < nwords; ) {
-                if (u != target_w && m->winfo[u].is_leader) {
+            for (uint32_t u = pc->target_w; u < nwords; ) {
+                if (u != pc->target_w && m->winfo[u].is_leader) {
                     break;
                 }
                 word_cold[u] = 0;
@@ -774,12 +669,12 @@ plan_try_handlers(MJMethod *m, uint8_t *word_cold)
             }
         }
         found[nfound++] = (MJTryHandlerInfo){
-            .try_start = (uint32_t)entry.start,
-            .try_end = (uint32_t)entry.end,
-            .target_w = target_w,
-            .first_clear = (int16_t)first,
-            .copy_dst = copy_dst,
-            .copy_src = copy_src,
+            .try_start = pc->try_start,
+            .try_end = pc->try_end,
+            .target_w = pc->target_w,
+            .first_clear = pc->first_clear,
+            .copy_dst = pc->copy_dst,
+            .copy_src = pc->copy_src,
             .is_builtin = is_builtin,
             .exc_type = exc_tp,
         };
@@ -1069,8 +964,13 @@ word_has_touched_fb(const MJMethod *m, uint32_t w, uint16_t warmup)
 }
 
 static int
-family_falls_through(int fam)
+handler_falls_through(uint16_t h)
 {
+    if (h >= ROP_FIRST_HANDLER && h < ROP_FIRST_HANDLER + ROP_NUM_ARMS) {
+        return (_PyRop_ArmEffects[h - ROP_FIRST_HANDLER] &
+                _PyROP_ARM_EFF_CAN_FALLTHROUGH) != 0;
+    }
+    int fam = _PyIR_HandlerFamily[h];
     return fam != IR_FAMILY_Jump &&
            fam != IR_FAMILY_Return &&
            fam != IR_FAMILY_Raise &&
@@ -1177,12 +1077,13 @@ plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
             w += len;
         }
         uint32_t last_w = bb_last_w[b];
-        int last_fam = _PyIR_HandlerFamily[m->winfo[last_w].handler];
+        uint16_t last_h = m->winfo[last_w].handler;
+        int last_fam = _PyIR_HandlerFamily[last_h];
         int tgt = _PyMethodJit_StaticTarget(words, last_w);
         if (tgt >= 0 && (uint32_t)tgt < nwords && word_bb[tgt] >= 0) {
             bb_has_pred[word_bb[tgt]] = 1;
         }
-        if (family_falls_through(last_fam) && bb_end[b] < nwords &&
+        if (handler_falls_through(last_h) && bb_end[b] < nwords &&
             word_bb[bb_end[b]] >= 0) {
             bb_has_pred[word_bb[bb_end[b]]] = 1;
         }
@@ -1217,7 +1118,7 @@ plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
     while (qh < qt) {
         uint32_t b = bfs_q[qh++];
         uint32_t last_w = bb_last_w[b];
-        int last_fam = _PyIR_HandlerFamily[m->winfo[last_w].handler];
+        uint16_t last_h = m->winfo[last_w].handler;
         int tgt = _PyMethodJit_StaticTarget(words, last_w);
         if (tgt >= 0 && (uint32_t)tgt < nwords) {
             int32_t sb = word_bb[tgt];
@@ -1226,7 +1127,7 @@ plan_mark_cold_blocks(MJMethod *m, uint8_t *word_cold)
                 bfs_q[qt++] = (uint32_t)sb;
             }
         }
-        if (family_falls_through(last_fam) && bb_end[b] < nwords) {
+        if (handler_falls_through(last_h) && bb_end[b] < nwords) {
             int32_t fb_bb = word_bb[bb_end[b]];
             if (fb_bb >= 0 && !bb_cold[fb_bb] && !bb_reach[fb_bb]) {
                 bb_reach[fb_bb] = 1;
@@ -1551,46 +1452,18 @@ is_pure_buf_lease_intervening_word(const MJMethod *m, uint32_t w, int obj_slot)
     if (word_writes_slot(m->words, w, h, obj_slot)) {
         return 0;
     }
-    int d = _PyIR_DeclaredArm(h);
-    switch (d) {
-        case ROP_HANDLER_Const_Pool:
-        case ROP_HANDLER_Const_Small:
-        case ROP_HANDLER_Const_Common:
-        case ROP_HANDLER_LocalRead_Bound:
-        case ROP_HANDLER_LocalRead_Checked:
-        case ROP_HANDLER_LocalWrite_Store:
-        case ROP_HANDLER_LocalWrite_Restore:
-        case ROP_HANDLER_Move_Transfer:
-        case ROP_HANDLER_Move_Copy:
-        case ROP_HANDLER_Add_Int:
-        case ROP_HANDLER_Add_Float:
-        case ROP_HANDLER_Binary_Int_NB_INPLACE_ADD:
-        case ROP_HANDLER_Binary_Int_NB_SUBTRACT:
-        case ROP_HANDLER_Binary_Int_NB_INPLACE_SUBTRACT:
-        case ROP_HANDLER_Binary_Int_NB_MULTIPLY:
-        case ROP_HANDLER_Binary_Int_NB_INPLACE_MULTIPLY:
-        case ROP_HANDLER_Binary_Int_NB_FLOOR_DIVIDE:
-        case ROP_HANDLER_Binary_Int_NB_REMAINDER:
-        case ROP_HANDLER_Binary_Int_NB_AND:
-        case ROP_HANDLER_Binary_Int_NB_OR:
-        case ROP_HANDLER_Binary_Int_NB_XOR:
-        case ROP_HANDLER_Binary_Int_NB_RSHIFT:
-        case ROP_HANDLER_Binary_Float_NB_INPLACE_ADD:
-        case ROP_HANDLER_Binary_Float_NB_SUBTRACT:
-        case ROP_HANDLER_Binary_Float_NB_INPLACE_SUBTRACT:
-        case ROP_HANDLER_Binary_Float_NB_MULTIPLY:
-        case ROP_HANDLER_Binary_Float_NB_INPLACE_MULTIPLY:
-        case ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE:
-        case ROP_HANDLER_GetItem_ListIndex:
-        case ROP_HANDLER_GetItem_TupleIndex:
-        case ROP_HANDLER_GetAttr_Instance:
-        case ROP_HANDLER_GetAttr_Shape:
-        case ROP_HANDLER_GetAttr_ValueSlot:
-        case ROP_HANDLER_GetAttr_Hint:
-            return 1;
-        default:
-            return 0;
+    if (h < ROP_FIRST_HANDLER || h >= ROP_FIRST_HANDLER + ROP_NUM_ARMS) {
+        return 0;
     }
+    uint16_t eff = _PyRop_ArmEffects[h - ROP_FIRST_HANDLER];
+    if (eff & _PyROP_ARM_EFF_LOCAL_STORE) {
+        return 1;
+    }
+    return (eff & (_PyROP_ARM_EFF_STRAIGHT_LINE |
+                   _PyROP_ARM_EFF_WRITES_HEAP |
+                   _PyROP_ARM_EFF_RUNS_PYTHON |
+                   _PyROP_ARM_EFF_SWITCHES_FRAME |
+                   _PyROP_ARM_EFF_POLLS)) == _PyROP_ARM_EFF_STRAIGHT_LINE;
 }
 
 /* Plan fused Build.Tuple(2) + SetItem.Generic pairs and pure multi-store
@@ -1809,9 +1682,8 @@ _PyMethodPlan_Build(MJMethod *m)
                 m->winfo[w + len].is_leader = 1;
             }
         }
-        int fam = _PyIR_HandlerFamily[h];
         if (((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0 ||
-             !family_falls_through(fam)) &&
+             !handler_falls_through((uint16_t)h)) &&
             w + len < nwords) {
             m->winfo[w + len].is_leader = 1;
         }

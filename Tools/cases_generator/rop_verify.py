@@ -1255,6 +1255,14 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
     lays = w.program.layouts
     args = [value(w, st, a) for a in e.args]
     what = f"{e.callee} {', '.join(expr_text(a) for a in e.args)}"
+    if e.callee == rop_layouts.CAST or e.callee == rop_layouts.MEM_PREFETCH:
+        return
+    if e.callee in rop_layouts.MEM_LOADS:
+        use_effect(w, st, Effect.reads, e.span, what)
+        return
+    if e.callee in rop_layouts.MEM_STORES:
+        use_effect(w, st, Effect.writes, e.span, what)
+        return
     if e.callee == LOAD_FIELD:
         ref = e.args[1]
         assert isinstance(ref, FieldRef)
@@ -2202,6 +2210,8 @@ def unstable_bound(w: Walk, e: Operand | Call, seen: set[str]) -> str | None:
     if isinstance(e, Call):
         if e.callee == FB_LOAD:
             return None
+        if e.callee == rop_layouts.CAST:
+            return unstable_bound(w, e.args[0], seen)
         if e.callee == LOAD_FIELD:
             ref = e.args[1]
             assert isinstance(ref, FieldRef)

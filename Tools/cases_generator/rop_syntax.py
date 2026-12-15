@@ -48,7 +48,7 @@ PUNCT = {
     lexer.LT: "<", lexer.GT: ">", lexer.LE: "<=", lexer.MOD: "%", lexer.XOR: "^", lexer.TIMES: "*",
     lexer.EQ: "==", lexer.NE: "!=",
 }
-DIALECTS = frozenset(("val", "arith", "obj", "own", "frame", "fb", "call", "cf"))
+DIALECTS = frozenset(("val", "arith", "obj", "own", "frame", "fb", "call", "cf", "mem"))
 PY = "py"
 # The field operations, whose second operand is a field (`L.f[%i]`)
 FIELD_OPS = frozenset(("obj.LoadField", "obj.StoreField", "obj.InitField"))
@@ -71,7 +71,9 @@ E = TypeVar("E", bound=enum.Enum)
 
 # The concrete syntax that the parser reads and rop_print writes.
 # Operations written with no result type: they yield Unit
-NO_RESULT_OPS = frozenset(("obj.InitField", "own.Close", "own.TakeRange"))
+NO_RESULT_OPS = frozenset(("obj.InitField", "own.Close", "own.TakeRange",
+                           "mem.Store8", "mem.Store16", "mem.Store32", "mem.Store64",
+                           "mem.Prefetch"))
 HOME_HANDLES = frozenset((Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free,
                           Handle.Part, Handle.Args, Handle.IterPair, Handle.SendWindow))
 
@@ -630,6 +632,8 @@ class Parser:
         parent = self.ident("a parent layout").text if self.accept(":") else None
         self.expect("c")
         ctype = self.ident("a C struct").text
+        if ctype == "struct":
+            ctype = "struct " + self.ident("a C struct tag").text
         exact = schema = role = dealloc = None
         if self.accept("exact"):
             self.expect("(")

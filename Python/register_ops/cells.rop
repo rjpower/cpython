@@ -78,7 +78,9 @@ extern obj.CellEmpty(%h: B)
     contract: "The cell is borrowed and left empty. The previous contents owned, or NULL; no"
               "exception, no memory, no callback.");
 
-// The contents of the cell in a home: a new owner, absent when it is empty
+// The contents of the cell in a home: a new owner, absent when it is empty.
+// On GIL builds reads Cell.ref directly inline (shared by Interpreter, JIT-M,
+// and JIT-T); free-threaded builds use the atomic/locked obj.CellGet protocol.
 macro obj.CellContents(c: Cell)
   cases(hit(%v: O), cold absent())
   effects(reads(Cell.ref))
@@ -86,9 +88,21 @@ macro obj.CellContents(c: Cell)
 {
 ^entry:
   %h = frame.Use c : B
-  obj.CellGet %h -> hit ^Full, cold absent ^Empty
-^Full(%v: O):
+  %gil = obj.GilBuilt : Bool
+  cf.Branch %gil -> ^Gil, cold ^Slow
+^Gil:
+  %cell = obj.As %h, Cell : Obj<Cell>
+  %ref = obj.LoadField %cell, Cell.ref : Maybe<B>
+  %present = val.Present %ref : Bool
+  cf.Branch %present -> ^Hit, cold ^Empty
+^Hit:
+  %b = val.Unwrap %ref : B
+  %v = own.Dup %b : O
   cf.Exit hit(%v)
+^Slow:
+  obj.CellGet %h -> hit ^Full, cold absent ^Empty
+^Full(%sv: O):
+  cf.Exit hit(%sv)
 ^Empty:
   cf.Exit absent
 }

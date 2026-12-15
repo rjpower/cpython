@@ -8,7 +8,6 @@
 #include "pycore_interp.h"          // PyInterpreterState
 #include "pycore_jit.h"
 #include "pycore_jit_config.h"
-#include "pycore_rop_metadata.h"    // ROP_HANDLER_Jump_Warm, ROP_HANDLER_Jump_Poll
 #include "jit_policy.h"
 
 #include <limits.h>
@@ -140,41 +139,22 @@ can_compile_tier1(const PyInterpreterState *interp, const PyCodeObject *co,
     return 1;
 }
 
-/* Size & L2i-pressure warmup scaling for default jit=on mode:
- * Wide ORM/CLI codebases (e.g. sqlalchemy_declarative, argparse) execute
- * hundreds of medium/large loop-free functions ~1000-3000 times, which at flat
- * 1024 warmup compiles >1 MiB of hot code (35x L1i) and burns compile time
- * while hurting IPC.  Small functions (<= 64 words) and looping functions
- * always compile immediately at base warmup; large loop-free functions and
- * loop-free code under elevated live hot-code pressure require proportionally
- * higher heat before committing a Tier-2 unit (and loop-free Tier-1 units
- * defer Tier-2 promotion under the same pressure). */
-#define _PyJIT_LOOPFREE_SCALE_WORDS     64u
-#define _PyJIT_HOT_PRESSURE_MED         (256ULL * 1024ULL)
-#define _PyJIT_HOT_PRESSURE_HIGH        (512ULL * 1024ULL)
+/* Size & code-cache pressure warmup scaling for default jit=on mode:
+ * Small/medium functions (<= 192 words) and all looping functions always
+ * compile promptly at base warmup so wide ORM/AST/graph apps (e.g.
+ * sqlalchemy_declarative, sqlglot_optimize, networkx) do not starve hot
+ * methods in the interpreter.  Only genuinely large loop-free functions
+ * (> 192 words, e.g. large CLI/init scripts) require proportionally higher
+ * heat before committing a Tier-2 unit, and additional pressure throttling
+ * engages only once live hot code approaches _PyJIT_CODE_BUDGET (75% = 1.5 MiB). */
+#define _PyJIT_LOOPFREE_SCALE_WORDS     192u
+#define _PyJIT_LOOPFREE_PRESSURE_WORDS  128u
+#define _PyJIT_HOT_PRESSURE_HIGH        (1536ULL * 1024ULL)
 
-static int
+static inline int
 exec_has_loop(const _PyCodeExec *exec)
 {
-    if (exec == NULL || exec->words == NULL) {
-        return 0;
-    }
-    uint32_t nwords = exec->nwords;
-    const _PyIRWord *words = exec->words;
-    uint32_t w = 0;
-    while (w < nwords) {
-        _PyIRWord word = words[w];
-        uint32_t h = (uint32_t)IR_HANDLER(word);
-        if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
-            return 1;
-        }
-        uint32_t len = (uint32_t)_PyIR_WordLength(word);
-        if (len == 0 || len > nwords - w) {
-            break;
-        }
-        w += len;
-    }
-    return 0;
+    return exec != NULL && exec->jit_has_loop != 0;
 }
 
 static int
@@ -194,19 +174,14 @@ static uint32_t
 loopfree_warmup_multiplier(const PyInterpreterState *interp,
                            const _PyCodeExec *exec)
 {
-    uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
-    int has_loop = exec_has_loop(exec);
-    if (has_loop) {
-        if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH &&
-            exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS * 2u)
-        {
-            return 2u;
-        }
+    if (exec_has_loop(exec)) {
         return 1u;
     }
+    uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
     uint32_t mult = 1u;
     if (exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS) {
-        mult = exec->nwords / _PyJIT_LOOPFREE_SCALE_WORDS;
+        mult = (exec->nwords + _PyJIT_LOOPFREE_SCALE_WORDS - 1u) /
+               _PyJIT_LOOPFREE_SCALE_WORDS;
         if (mult < 2u) {
             mult = 2u;
         }
@@ -214,17 +189,13 @@ loopfree_warmup_multiplier(const PyInterpreterState *interp,
             mult = 4u;
         }
     }
-    if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
-        mult = mult * 2u;
-        if (mult < 4u) {
-            mult = 4u;
-        }
-        else if (mult > 8u) {
+    if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH &&
+        exec->nwords > _PyJIT_LOOPFREE_PRESSURE_WORDS)
+    {
+        mult *= 2u;
+        if (mult > 8u) {
             mult = 8u;
         }
-    }
-    else if (live_hot >= _PyJIT_HOT_PRESSURE_MED && mult < 2u) {
-        mult = 2u;
     }
     return mult;
 }

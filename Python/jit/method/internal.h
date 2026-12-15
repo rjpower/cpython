@@ -347,6 +347,7 @@ typedef struct {
     uint8_t is_tuple2_unpack_ret; // 1 if Return.Empty needs dynamic 2-tuple unpack on fast_mode==2
     uint8_t buf_set2d_consumed;   // 1 if SetItem.Generic is fused with preceding Build.Tuple(2)
     uint8_t buf_in_lease_win;     // 1 if interior word of an enclosing buffer lease window
+    uint8_t buf_2d_opt;           // 1 if expanded with Tier-2 2D buffer/memoryview fast path
 } MJWordInfo;
 
 /* Whole-method compilation state (allocated on stack/zone during compile) */

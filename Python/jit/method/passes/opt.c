@@ -839,12 +839,15 @@ mj_dom_mark_call_tentative(MJDomFacts *f, uint64_t ro_slots,
         if (kill & bit) {
             continue;
         }
-        if (preserve & bit) {
+        if ((preserve & bit) && (f->slot_is_obj & bit)) {
             o.shape = 0;
             if (o.exact_tp != NULL || o.type_ver != 0) {
                 f->obj[out++] = o;
                 preserved_obj |= bit;
             }
+            continue;
+        }
+        if (preserve & bit) {
             continue;
         }
         if (kill_sh) {
@@ -872,13 +875,22 @@ mj_dom_make_fc_tentative(MJDomFacts *f, uint64_t ro_slots)
     uint64_t has = out.slot_is_obj;
     for (uint8_t i = 0; i < f->nobj; i++) {
         int sl = f->obj[i].slot;
-        if (sl < 0 || sl >= MJ_DOM_MAX_SLOTS || !(ro_slots & (1ULL << sl))) {
+        if (sl < 0 || sl >= MJ_DOM_MAX_SLOTS ||
+            !(ro_slots & (1ULL << sl)) || !(f->slot_is_obj & (1ULL << sl))) {
             continue;
         }
         MJSlotObjFact o = f->obj[i];
         o.shape = 0;
         if (o.exact_tp != NULL &&
             (((const PyTypeObject *)o.exact_tp)->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+            o.exact_tp = NULL;
+        }
+        if (o.exact_tp != NULL &&
+            (o.exact_tp == (const void *)&PyLong_Type ||
+             o.exact_tp == (const void *)&PyFloat_Type) &&
+            (o.slot < 0 || o.slot >= MJ_DOM_MAX_SLOTS ||
+             !(f->slot_is_obj & (1ULL << o.slot))))
+        {
             o.exact_tp = NULL;
         }
         if (o.exact_tp != NULL || o.type_ver != 0) {
@@ -1078,7 +1090,12 @@ mj_dom_sync_slot_from_ref(MJDomFacts *cur, int slot, _PyTraceFactSet fs,
     if (uncounted || (fs & _PyTRACE_FACTS_UNCOUNTED)) {
         cur->slot_is_uncounted |= bit;
     }
-    if (exact_tp != NULL) {
+    /* Only record exact_tp in MJSlotObjFact for heap PyObject* slots
+     * (slot_is_obj).  Inline ints and inline floats are NOT PyValue_IsObject
+     * and already restore &PyLong_Type / &PyFloat_Type via slot_is_int /
+     * slot_is_float; storing them in cur->obj[] would cause tentative call
+     * preservation to emit an always-failing IsObject guard in ext_H. */
+    if (exact_tp != NULL && (cur->slot_is_obj & bit) != 0) {
         MJSlotObjFact *so = _PyMethodOpt_DomFindObj(cur, slot, 1);
         if (so != NULL) {
             so->exact_tp = exact_tp;
@@ -1401,7 +1418,8 @@ mj_dom_arith_guard_check(MJDomBlockState *st, _PyJitRef cond, int record,
             }
             mj_dom_set_rtp(st, v, tp);
             const void *ign = NULL;
-            st->rf[v] |= mj_dom_fact_implies(_PyTRACE_FACT_EXACT, tp, &ign);
+            st->rf[v] |= _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT) |
+                         mj_dom_fact_implies(_PyTRACE_FACT_EXACT, tp, &ign);
             int sl = mj_dom_ref_is_live_slot(st, v);
             if (sl >= 0) {
                 uint64_t bit = 1ULL << sl;
@@ -2567,6 +2585,14 @@ _PyMethodOpt_DomFilterGuardableFacts(MJDomFacts *f)
         MJSlotObjFact o = f->obj[i];
         if (o.exact_tp != NULL &&
             (((const PyTypeObject *)o.exact_tp)->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+            o.exact_tp = NULL;
+        }
+        if (o.exact_tp != NULL &&
+            (o.exact_tp == (const void *)&PyLong_Type ||
+             o.exact_tp == (const void *)&PyFloat_Type) &&
+            (o.slot < 0 || o.slot >= MJ_DOM_MAX_SLOTS ||
+             !(f->slot_is_obj & (1ULL << o.slot))))
+        {
             o.exact_tp = NULL;
         }
         if (o.exact_tp == (const void *)&_PyNone_Type ||

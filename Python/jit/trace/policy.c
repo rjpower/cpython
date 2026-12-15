@@ -1194,6 +1194,12 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
     {
         return 1;
     }
+    if ((entry->site.mj_loop_flags & _PyJIT_OSR_LOOP_OPT_BUFFER) != 0) {
+        entry->state = _PyTRACE_BLACKLISTED;
+        propagate_header_retirement(interp, entry, 1);
+        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        return 0;
+    }
     const _PyTraceRootCostPolicy *pol = &TRACE_ROOT_COST_POLICY;
     uint32_t header = (uint32_t)(target - frame->ir_words);
     uint32_t backedge = entry->word;

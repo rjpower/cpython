@@ -4319,9 +4319,31 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
             continue;
         }
         if (blk->term == MJ_TERM_JUMP_WARM && blk->succ[0] >= 0) {
-            _PyTraceSlot *slot = m->unit->sites[blk->u.jump_warm.site_idx].slot;
+            _PyTraceSite *site = &m->unit->sites[blk->u.jump_warm.site_idx];
+            _PyTraceSlot *slot = site->slot;
             uint32_t hdr_w = blk->u.jump_warm.target;
             slot->header = hdr_w;
+            /* Expose compiler-derived Tier-2 2D buffer optimization metadata
+             * (fused Build.Tuple+SetItem, hoisted 2D buffer leases, or inline
+             * 2D memoryview fast paths with PEA-eliminated index tuples) to
+             * trace admission so JIT-T does not replace a zero-alloc Tier-2
+             * CFG loop with a tuple-allocating linear trace. */
+            if (m->tier == MJ_TIER_OPT &&
+                hdr_w < slot->word && slot->word < m->nwords)
+            {
+                for (uint32_t u = hdr_w; u < slot->word; u++) {
+                    if (!m->winfo[u].is_head) {
+                        continue;
+                    }
+                    if (m->winfo[u].buf_set2d_w != UINT32_MAX ||
+                        m->winfo[u].buf_lease_end_w != UINT32_MAX ||
+                        m->winfo[u].buf_2d_opt)
+                    {
+                        site->mj_loop_flags |= _PyJIT_OSR_LOOP_OPT_BUFFER;
+                        break;
+                    }
+                }
+            }
             /* Known-length ForIter loops (list/tuple/str/bytes/range/dictitems/
              * indexed/gen) already expose exact container length / remaining
              * items directly to prefilter_short_foriter() at _PyTrace_Hot time,

@@ -638,7 +638,9 @@ typedef struct _PyCodeExec {
     uint8_t jit_miss_recompiles;
     /* _PyTRACE_F_* (Include/internal/pycore_trace.h) */
     uint8_t trace_flags;
-    uint32_t _jit_reserved;
+    /* 1 if words[] contains Jump.Warm or Jump.Poll (computed once in make_exec) */
+    uint8_t jit_has_loop;
+    uint8_t _jit_reserved[3];
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;

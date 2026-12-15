@@ -566,7 +566,15 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
         (void)_PyJitTarget_SaveOsrSite(sites[i].jump, sites[i].gate,
                                        &entry->saved_osr);
         if (entry->trace != NULL) {
-            link_trace(entry);
+            if (mgr->mode == _PyTRACE_ON && mgr->use_heat_gate &&
+                (entry->site.mj_loop_flags & _PyJIT_OSR_LOOP_OPT_BUFFER) != 0)
+            {
+                _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_SUPERSEDED);
+                entry->state = _PyTRACE_BLACKLISTED;
+            }
+            else {
+                link_trace(entry);
+            }
         }
         _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
     }

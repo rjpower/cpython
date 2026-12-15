@@ -7541,6 +7541,87 @@ static int
     return status;
 }
 
+#ifndef Py_GIL_DISABLED
+/* Probe-0 fast path for _PyDict_SetDefaultValue / dict.setdefault on combined
+ * unicode-key dicts (exact str with cached hash) and combined general dicts
+ * (inline int key).  Returns 1 on hit, 0 on empty-slot insert, or -2 to fall
+ * back to dict_setdefault_value_lock_held(). */
+static inline int
+dict_setdefault_value_fast(PyDictObject *mp, PyValueBorrow key_in,
+                           PyValueBorrow value_in, PyValue *result)
+{
+    PyDictKeysObject *keys = mp->ma_keys;
+    if (keys->dk_kind == DICT_KEYS_UNICODE) {
+        if (!PyValue_IsPointerSpace(key_in)) {
+            return -2;
+        }
+        PyObject *key_obj = _PyValue_AsKnownObjectBorrowPointer(key_in);
+        if (!PyUnicode_CheckExact(key_obj)) {
+            return -2;
+        }
+        Py_hash_t hash = unicode_get_hash(key_obj);
+        if (hash == -1) {
+            return -2;
+        }
+        size_t i = (size_t)hash & DK_MASK(keys);
+        Py_ssize_t ix0 = dictkeys_get_index(keys, i);
+        if (ix0 >= 0) {
+            PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(keys)[ix0];
+            PyObject *ep_key = ep->me_key;
+            if (ep_key == key_obj ||
+                (unicode_get_hash(ep_key) == hash &&
+                 dict_unicode_eq(ep_key, key_obj)))
+            {
+                assert(!PyValue_IsNull(ep->me_value));
+                if (result != NULL) {
+                    *result = PyValue_DUP(ep->me_value);
+                }
+                return 1;
+            }
+            return -2;
+        }
+        if (ix0 == DKIX_EMPTY && keys->dk_usable > 0 &&
+            !(mp->_ma_watcher_tag & DICT_WATCHER_MASK))
+        {
+            if (result != NULL) {
+                *result = PyValue_DUP(value_in);
+            }
+            insert_combined_dict(mp, hash, (Py_ssize_t)i,
+                                 PyValue_DUP(key_in), PyValue_DUP(value_in));
+            return 0;
+        }
+        return -2;
+    }
+    if (keys->dk_kind == DICT_KEYS_GENERAL && PyValue_IsInlineInt(key_in)) {
+        Py_hash_t hash = _PyLong_WordHash(PyValue_InlineInt64(key_in));
+        size_t i = (size_t)hash & DK_MASK(keys);
+        Py_ssize_t ix0 = dictkeys_get_index(keys, i);
+        if (ix0 >= 0) {
+            PyDictKeyEntry *ep = &DK_ENTRIES(keys)[ix0];
+            if (PyValue_Is(ep->me_key, key_in)) {
+                assert(!PyValue_IsNull(ep->me_value));
+                if (result != NULL) {
+                    *result = PyValue_DUP(ep->me_value);
+                }
+                return 1;
+            }
+            return -2;
+        }
+        if (ix0 == DKIX_EMPTY && keys->dk_usable > 0 &&
+            !(mp->_ma_watcher_tag & DICT_WATCHER_MASK))
+        {
+            if (result != NULL) {
+                *result = PyValue_DUP(value_in);
+            }
+            insert_combined_dict(mp, hash, (Py_ssize_t)i,
+                                 PyValue_DUP(key_in), PyValue_DUP(value_in));
+            return 0;
+        }
+    }
+    return -2;
+}
+#endif
+
 int
 (_PyDict_SetDefaultValue)(PyObject *op, PyValueBorrow key_in,
                           PyValueBorrow value_in, PyValue *result)
@@ -7554,6 +7635,13 @@ int
         return -1;
     }
     assert(can_modify_dict((PyDictObject *)op));
+#ifndef Py_GIL_DISABLED
+    int fast = dict_setdefault_value_fast((PyDictObject *)op, key_in,
+                                          value_in, result);
+    if (fast >= 0) {
+        return fast;
+    }
+#endif
     Py_hash_t hash = dict_fast_value_hash(key_in);
     if (hash != -1) {
         return dict_setdefault_value_lock_held((PyDictObject *)op, key_in,
@@ -7700,6 +7788,13 @@ dict_setdefault_impl(PyDictObject *self, PyValueBorrow key,
                      PyValueBorrow default_value)
 /*[clinic end generated code: output=12ff2eaedbe0f293 input=9237af9a0a224302]*/
 {
+#ifndef Py_GIL_DISABLED
+    PyValue fast_val = PyValue_NULL;
+    int fast = dict_setdefault_value_fast(self, key, default_value, &fast_val);
+    if (fast >= 0) {
+        return fast_val;
+    }
+#endif
     Py_hash_t hash = dict_fast_value_hash(key);
     if (hash == -1) {
         // Only an object can fail to hash.

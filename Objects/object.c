@@ -1325,6 +1325,42 @@ richcompare_exit(PyValueBorrow left, PyValueBorrow right, int op)
             _PyLong_WordCompare(_PyLong_CompactValue((PyLongObject *)a),
                                 _PyLong_CompactValue((PyLongObject *)b)), op);
     }
+    if (f == PyTuple_Type.tp_richcompare) {
+        /* Inline-value & identity fast exit for tuples (heapq, sorted, astar):
+         * runs no Python code and needs no recursion guard; falls back to the
+         * protocol on any non-identical non-inline element (including distinct
+         * NaNs, bools, big ints, strings, or nested containers). */
+        PyTupleObject *vt = (PyTupleObject *)a;
+        PyTupleObject *wt = (PyTupleObject *)b;
+        Py_ssize_t vlen = Py_SIZE(vt);
+        Py_ssize_t wlen = Py_SIZE(wt);
+        Py_ssize_t n = vlen < wlen ? vlen : wlen;
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyValue vi = vt->ob_item[i];
+            PyValue wi = wt->ob_item[i];
+            if (PyValue_Is(vi, wi)) {
+                continue;
+            }
+            if (PyValue_IsInline(vi) && PyValue_IsInline(wi)) {
+                if (PyValue_BothInlineInt(vi, wi)) {
+                    int64_t x = _PyValue_IntScaled(vi);
+                    int64_t y = _PyValue_IntScaled(wi);
+                    assert(x != y);
+                    return _PyLong_CompareOp(_PyLong_WordCompare(x, y), op);
+                }
+                double x = 0.0, y = 0.0;
+                bool floats = PyValue_FloatOperandValues(vi, wi, &x, &y);
+                assert(floats);
+                (void)floats;
+                if (x == y) {
+                    continue;
+                }
+                return _PyFloat_CompareOp(x, y, op);
+            }
+            return -1;
+        }
+        return _PyLong_CompareOp(_PyLong_WordCompare(vlen, wlen), op);
+    }
     if (f == PyBaseObject_Type.tp_richcompare && (op == Py_EQ || op == Py_NE)) {
         /* object's == is identity, and its != inverts it. */
         return (a == b) == (op == Py_EQ);

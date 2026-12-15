@@ -27,6 +27,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "pycore_ceval_jit.h"
+#include "jit_intrinsic_emit.h"
 #include "internal.h"
 
 /* ---- Runtime helpers called from method-JIT generated code ------------- */
@@ -1335,6 +1336,56 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
                 }
             }
         }
+#ifndef Py_GIL_DISABLED
+        if (evaluating != NULL && m.tier == MJ_TIER_OPT)
+        {
+            int nf = _PyCode_IRFixed(code);
+            if (nf > 64) {
+                nf = 64;
+            }
+            for (int sl = 0; sl < nf; sl++) {
+                PyValueBorrow vb = PyValue_Borrow(evaluating->slots[sl]);
+                if (!PyValue_IsObject(vb)) {
+                    continue;
+                }
+                PyObject *o = PyValue_AsKnownObjectBorrow(vb);
+                if (!Py_IS_TYPE(o, &PyMemoryView_Type)) {
+                    continue;
+                }
+                PyMemoryViewObject *mv = (PyMemoryViewObject *)o;
+                if ((mv->flags & _Py_MEMORYVIEW_RELEASED) != 0) {
+                    continue;
+                }
+                const Py_buffer *view = &mv->view;
+                if (view->ndim != 2 || view->suboffsets != NULL ||
+                    view->format == NULL || view->format[0] == '\0' ||
+                    view->format[1] != '\0' ||
+                    view->shape == NULL || view->strides == NULL)
+                {
+                    continue;
+                }
+                uint8_t hint = 0;
+                char ch = view->format[0];
+                if (ch == 'd' && view->itemsize == 8) {
+                    hint = _PyJIT_BUF_FMT_F64;
+                }
+                else if ((ch == 'q' || ch == 'l') && view->itemsize == 8) {
+                    hint = _PyJIT_BUF_FMT_I64;
+                }
+                else if (ch == 'i' && view->itemsize == 4) {
+                    hint = _PyJIT_BUF_FMT_I32;
+                }
+                else if (ch == 'B' && view->itemsize == 1) {
+                    hint = _PyJIT_BUF_FMT_U8;
+                }
+                if (hint != 0) {
+                    m.mv2d_fmt_hint[sl] = hint;
+                    m.mv2d_contig_hint[sl] =
+                        (view->strides[1] == view->itemsize) ? 1 : 0;
+                }
+            }
+        }
+#endif
         _PyJitZone_Init(&m.zone);
 
         rc = -1;

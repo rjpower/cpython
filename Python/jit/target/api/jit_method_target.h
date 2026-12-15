@@ -199,8 +199,10 @@ typedef struct {
         /* MJ_TERM_ALLOC_INIT */
         struct {
             uint32_t word;
+            uint32_t slots_tv;       /* > 0 => __slots__ type_version for inline mimalloc lowering */
             _PyJitRef cls;
             int16_t result_slot;
+            uint8_t publish_ip;      /* 1 => publish frame->instr_ptr on slow path */
         } alloc_init;
 
         /* MJ_TERM_MATERIALIZE */

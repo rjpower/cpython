@@ -30,12 +30,6 @@
 #include "inline.h"
 #include "special.h"
 
-extern int _PyMethodSpecial_EmitAllocSlotsInit(
-    MJMethod *m, uint32_t py_word, MJBlockEmit *be,
-    PyTypeObject *tp, _PyJitRef cls_ptr, uint32_t alloc_word,
-    int publish_ip_on_slow, int16_t cls_slot, int16_t self_slot,
-    int32_t post_alloc_bid, int32_t err_bid);
-
 static inline int
 inl_is_attrwrite_slot_handler(int h)
 {
@@ -1791,25 +1785,18 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
             _PyMethodJit_BeStoreTpl(be, (uint16_t)nic.func_tpl_slot,
                                     inl_func_as_word(be, cfunc));
             PyTypeObject *init_tp = _PyType_LookupByVersion(nested.type_version);
-            int fast_slots = 0;
-            if (init_tp != NULL &&
-                (init_tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0) {
-                int16_t cls_slot = inl_alloc_tpl(&nic);
-                fast_slots = _PyMethodSpecial_EmitAllocSlotsInit(
-                    m, outer_ic->root_call_w, be, init_tp, cls_ptr,
-                    outer_ic->root_call_w, 0, cls_slot, self_slot,
-                    post_alloc, err_bid);
-                if (fast_slots < 0) return -1;
-            }
-            if (fast_slots == 0) {
-                MJBlock *ab = inl_block(be);
-                ab->term = MJ_TERM_ALLOC_INIT;
-                ab->u.alloc_init.word = outer_ic->root_call_w;
-                ab->u.alloc_init.cls = cls_ptr;
-                ab->u.alloc_init.result_slot = self_slot;
-                ab->succ[0] = post_alloc;
-                ab->succ[1] = err_bid;
-            }
+            uint32_t slots_tv = (init_tp != NULL &&
+                                 (init_tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0)
+                                    ? nested.type_version : 0;
+            MJBlock *ab = inl_block(be);
+            ab->term = MJ_TERM_ALLOC_INIT;
+            ab->u.alloc_init.word = outer_ic->root_call_w;
+            ab->u.alloc_init.slots_tv = slots_tv;
+            ab->u.alloc_init.cls = cls_ptr;
+            ab->u.alloc_init.result_slot = self_slot;
+            ab->u.alloc_init.publish_ip = 0;
+            ab->succ[0] = post_alloc;
+            ab->succ[1] = err_bid;
 
             int32_t mat_raise = _PyMethodInline_NewMatBlock(
                 outer_ic, cw, ROP_POINT_Call_InitFailed, MJ_MAT_F_RAISE);
@@ -2024,25 +2011,21 @@ inl_emit_mode1_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
         _PyMethodJit_BeStoreTpl(ebb_be, (uint16_t)ic->func_tpl_slot,
                                 inl_func_as_word(ebb_be, cfunc));
         PyTypeObject *init_tp = _PyType_LookupByVersion(plan->type_version);
-        int fast_slots = 0;
-        if (init_tp != NULL &&
-            (init_tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0) {
-            int16_t cls_slot = inl_alloc_tpl(ic);
-            fast_slots = _PyMethodSpecial_EmitAllocSlotsInit(
-                m, w, ebb_be, init_tp, cls_ptr, w, 1, cls_slot, self_slot,
-                post_alloc, err_bid);
-            if (fast_slots < 0) return -1;
-        }
-        if (fast_slots == 0) {
+        uint32_t slots_tv = (init_tp != NULL &&
+                             (init_tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0)
+                                ? plan->type_version : 0;
+        if (slots_tv == 0) {
             _PyMethodJit_BePublishIp(ebb_be);
-            MJBlock *ab = inl_block(ebb_be);
-            ab->term = MJ_TERM_ALLOC_INIT;
-            ab->u.alloc_init.word = w;
-            ab->u.alloc_init.cls = cls_ptr;
-            ab->u.alloc_init.result_slot = self_slot;
-            ab->succ[0] = post_alloc;
-            ab->succ[1] = err_bid;
         }
+        MJBlock *ab = inl_block(ebb_be);
+        ab->term = MJ_TERM_ALLOC_INIT;
+        ab->u.alloc_init.word = w;
+        ab->u.alloc_init.slots_tv = slots_tv;
+        ab->u.alloc_init.cls = cls_ptr;
+        ab->u.alloc_init.result_slot = self_slot;
+        ab->u.alloc_init.publish_ip = (slots_tv != 0) ? 1 : 0;
+        ab->succ[0] = post_alloc;
+        ab->succ[1] = err_bid;
 
         m->blocks[err_bid].term = MJ_TERM_EXIT_RAISE;
         m->blocks[err_bid].u.exit_raise.word = w;
@@ -2051,7 +2034,7 @@ inl_emit_mode1_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
 
         MJEbbState *ebb = ebb_be->ebb;
         _PyMethodJit_BeInit(ebb_be, m, post_alloc, w,
-                            fast_slots ? MJ_FRAME_LIVE : MJ_FRAME_IP_PUBLISHED,
+                            (slots_tv != 0) ? MJ_FRAME_LIVE : MJ_FRAME_IP_PUBLISHED,
                             ebb);
         init_self = _PyMethodJit_BeLoadTpl(ebb_be, (uint16_t)self_slot, _PyJIT_REP_WORD);
         _PyJitRef cfunc_raw = _PyMethodJit_BeLoadTpl(ebb_be, (uint16_t)ic->func_tpl_slot, _PyJIT_REP_WORD);

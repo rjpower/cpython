@@ -68,19 +68,23 @@
 #define MJ_DOM_MAX_HOT_SUCCS    (MJ_MAX_CASES + 32)
 
 /* Loop-invariant code motion chain/use/guard/block caps (passes/licm.c). */
-#define MJ_LICM_MAX_CHAINS   12
-#define MJ_LICM_MAX_USES     256
-#define MJ_LICM_MAX_FGUARDS  16
-#define MJ_LICM_MAX_DOM_BLKS 64
+#define MJ_LICM_MAX_CHAINS     24
+#define MJ_LICM_MAX_USES       256
+#define MJ_LICM_MAX_FGUARDS    32
+#define MJ_LICM_MAX_DOM_BLKS   64
+#define MJ_LICM_MAX_MV2D       8
+#define MJ_LICM_MAX_MV2D_ROWS  16
+#define MJ_LICM_MAX_MV2D_USES  32
 
 /* Partial escape analysis (PEA) object, CFG, and cloning budgets (passes/pea.c). */
 #define MJ_PEA_MAX_ELEMS       4
 #define MJ_PEA_MAX_ATTRS       6
-#define MJ_PEA_MAX_BLOCKS     48
+#define MJ_PEA_MAX_BLOCKS     64
 #define MJ_PEA_MAX_ALIASES     4
 #define MJ_PEA_MAX_CTPL       32
-#define MJ_PEA_MAX_CLONES     16
-#define MJ_PEA_MAX_CLONE_INSNS 1536u
+#define MJ_PEA_MAX_CLONES     48
+#define MJ_PEA_MAX_CLONE_INSNS 2048u
+#define MJ_PEA_MAX_EXITS      256
 
 /* Stage-2 virtual-temp block/load tracking caps (passes/rc.c). */
 #define MJ_REG_MAX_BLOCKS 16

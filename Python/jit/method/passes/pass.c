@@ -17,6 +17,8 @@ static const MJPassDesc mj_passes[] = {
      _PyMethodPass_FoldTplJumps},
     {{"elide_rc",     MJ_PASS_ELIDE_RC,  0,                      0,          0},
      _PyMethodPass_ElideRc},
+    {{"stage2_pre",   MJ_PASS_STAGE2,    0,                      0,          0},
+     _PyMethodPass_Stage2Temps},
     {{"dom_opt",      MJ_PASS_DOM_OPT,   0,                      0,
       MJ_AN_DOM | MJ_AN_DOM_IDOM},
      _PyMethodPass_DomOpt},

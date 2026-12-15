@@ -1778,7 +1778,8 @@ mj_fixup_jump_warm_ext_adapters(MJMethod *m)
 static int
 mj_lower_helper_terminators(MJMethod *m)
 {
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    uint32_t orig_nb = m->nblocks;
+    for (uint32_t bi = 0; bi < orig_nb; bi++) {
         MJBlock *b = &m->blocks[bi];
         if (b->term != MJ_TERM_TAKE_ARGS &&
             b->term != MJ_TERM_SPEND_ARGS &&
@@ -1828,10 +1829,41 @@ mj_lower_helper_terminators(MJMethod *m)
         }
         else {
             uint32_t word = b->u.alloc_init.word;
+            uint32_t slots_tv = b->u.alloc_init.slots_tv;
             _PyJitRef cls = b->u.alloc_init.cls;
             int16_t result_slot = b->u.alloc_init.result_slot;
+            uint8_t publish_ip = b->u.alloc_init.publish_ip;
             int32_t ok_bid = b->succ[0];
             int32_t err_bid = b->succ[1];
+            if (slots_tv != 0 && m->max_tpl_slots < MJ_EBB_MAX_TPL) {
+                PyTypeObject *init_tp = _PyType_LookupByVersion(slots_tv);
+                if (init_tp != NULL &&
+                    (init_tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0)
+                {
+                    int16_t cls_slot = (int16_t)m->max_tpl_slots;
+                    int fast = _PyMethodSpecial_EmitAllocSlotsInit(
+                        m, word, &be, init_tp, cls, word, (int)publish_ip,
+                        cls_slot, result_slot, ok_bid, err_bid);
+                    if (fast < 0) {
+                        return -1;
+                    }
+                    if (fast > 0) {
+                        m->max_tpl_slots++;
+                        continue;
+                    }
+                }
+            }
+            if (publish_ip) {
+                _PyJitRef ip_args[2] = {
+                    _PyMethodJit_BeFrame(&be),
+                    _PyMethodJit_BeConst(
+                        &be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[word]),
+                };
+                (void)_PyMethodJit_BeEmitOp(
+                    &be, _PyJIT_OP_obj_StoreField, _PyJIT_REP_NONE,
+                    _PyJIT_FIELD_Frame_instr_ptr, -1, ip_args, 2);
+            }
+            b = &m->blocks[bi];
             _PyJitRef args[4] = {
                 _PyMethodJit_BeThread(&be),
                 _PyMethodJit_BeFrame(&be),
@@ -4185,6 +4217,9 @@ static int
 mj_prev_word_hot_resumes_next(const MJMethod *m, uint32_t w)
 {
     const MJWordInfo *wi = &m->winfo[w];
+    if (wi->buf_set2d_consumed) {
+        return 0;
+    }
     uint16_t h = wi->handler;
     int fam = _PyIR_HandlerFamily[h];
     if (!wi->lowered || fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
@@ -4336,6 +4371,7 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
                         continue;
                     }
                     if (m->winfo[u].buf_set2d_w != UINT32_MAX ||
+                        m->winfo[u].buf_get2d_w != UINT32_MAX ||
                         m->winfo[u].buf_lease_end_w != UINT32_MAX ||
                         m->winfo[u].buf_2d_opt)
                     {

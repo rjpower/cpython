@@ -868,9 +868,11 @@ can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
         return 0;
     }
     if (m->winfo[next_w].buf_set2d_w != UINT32_MAX ||
+        m->winfo[next_w].buf_get2d_w != UINT32_MAX ||
         m->winfo[next_w].buf_set2d_consumed ||
         m->winfo[next_w].buf_in_lease_win ||
         m->winfo[cur_w].buf_set2d_w != UINT32_MAX ||
+        m->winfo[cur_w].buf_get2d_w != UINT32_MAX ||
         m->winfo[cur_w].buf_set2d_consumed ||
         m->winfo[cur_w].buf_in_lease_win) {
         return 0;
@@ -915,6 +917,7 @@ plan_ebb_groups(MJMethod *m)
         }
         uint16_t h = m->winfo[w].handler;
         if (m->winfo[w].buf_set2d_w != UINT32_MAX ||
+            m->winfo[w].buf_get2d_w != UINT32_MAX ||
             m->winfo[w].buf_set2d_consumed ||
             m->winfo[w].buf_in_lease_win) {
             continue;
@@ -1406,6 +1409,29 @@ plan_external_buf_set2d_type(const MJMethod *m, uint32_t set_w)
     return ltp;
 }
 
+#ifndef Py_GIL_DISABLED
+static int
+plan_mv_buf_get2d_eligible(const MJMethod *m, uint32_t get_w)
+{
+    uint32_t fb_idx = IR_D(m->words[get_w]);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(m->words, fb_idx);
+    if (fh == NULL || fh->kind != FB_BINARY) {
+        return 0;
+    }
+    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+    if (fb->lhs_version == 0 || fb->rhs_version == 0) {
+        return 0;
+    }
+    PyTypeObject *ltp = _PyType_LookupByVersion(fb->lhs_version);
+    PyTypeObject *rtp = _PyType_LookupByVersion(fb->rhs_version);
+    return (ltp == &PyMemoryView_Type && ltp->tp_version_tag == fb->lhs_version &&
+            rtp == &PyTuple_Type && rtp->tp_version_tag == fb->rhs_version);
+}
+#endif
+
 static int
 word_writes_slot(const _PyIRWord *words, uint32_t w, uint16_t handler, int target_slot)
 {
@@ -1535,6 +1561,44 @@ plan_buffer_set2d(MJMethod *m)
                     }
                 }
             }
+#ifndef Py_GIL_DISABLED
+            else if (m->winfo[sw].is_head && m->winfo[sw].lowered &&
+                     !m->winfo[sw].is_leader && !m->winfo[sw].is_exc_handler &&
+                     m->winfo[sw].handler == ROP_HANDLER_GetItem_Generic &&
+                     plan_mv_buf_get2d_eligible(m, sw))
+            {
+                int first = 0, is_src = 0;
+                int cnt = _PyIR_SpanBounds(&words[w], ROP_HANDLER_Build_Tuple,
+                                           0, &first, &is_src);
+                int dst_slot = (int)IR_A(words[w]);
+                _PyIRWord gword = words[sw];
+                int obj_slot = (int)IR_B(gword);
+                int key_slot = (int)IR_C(gword);
+                if (cnt == 2 && is_src &&
+                    dst_slot == key_slot && dst_slot >= nfixed &&
+                    (gword & IR_F_LOCAL_C) == 0 &&
+                    dst_slot != obj_slot)
+                {
+                    int src0 = _PyIR_SpanElement(&words[w], ROP_HANDLER_Build_Tuple,
+                                                 first + 0);
+                    int src1 = _PyIR_SpanElement(&words[w], ROP_HANDLER_Build_Tuple,
+                                                 first + 1);
+                    int no_alias =
+                        (src0 != src1 || src0 < nfixed) &&
+                        (src0 != obj_slot || src0 < nfixed) &&
+                        (src1 != obj_slot || src1 < nfixed);
+                    if (no_alias) {
+                        m->winfo[w].buf_get2d_w = sw;
+                        m->winfo[sw].buf_set2d_consumed = 1;
+                        m->winfo[sw].ebb_head = w;
+                        if (m->winfo[sw].needs_gate) {
+                            m->winfo[w].has_body_gate = 1;
+                            m->winfo[sw].gate_word = w;
+                        }
+                    }
+                }
+            }
+#endif
         }
         w += len;
     }
@@ -1642,6 +1706,7 @@ _PyMethodPlan_Build(MJMethod *m)
         m->winfo[i].tuple2_ret_w = UINT32_MAX;
         m->winfo[i].tuple2_call_ret_w = UINT32_MAX;
         m->winfo[i].buf_set2d_w = UINT32_MAX;
+        m->winfo[i].buf_get2d_w = UINT32_MAX;
         m->winfo[i].buf_lease_end_w = UINT32_MAX;
         m->winfo[i].is_tuple2_const_ret = 0;
         m->winfo[i].is_tuple2_unpack_ret = 0;

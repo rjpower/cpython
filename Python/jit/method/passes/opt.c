@@ -839,15 +839,15 @@ mj_dom_mark_call_tentative(MJDomFacts *f, uint64_t ro_slots,
         if (kill & bit) {
             continue;
         }
-        if ((preserve & bit) && (f->slot_is_obj & bit)) {
+        if (preserve & bit) {
+            if (!(f->slot_is_obj & bit)) {
+                continue;
+            }
             o.shape = 0;
             if (o.exact_tp != NULL || o.type_ver != 0) {
                 f->obj[out++] = o;
                 preserved_obj |= bit;
             }
-            continue;
-        }
-        if (preserve & bit) {
             continue;
         }
         if (kill_sh) {
@@ -876,7 +876,8 @@ mj_dom_make_fc_tentative(MJDomFacts *f, uint64_t ro_slots)
     for (uint8_t i = 0; i < f->nobj; i++) {
         int sl = f->obj[i].slot;
         if (sl < 0 || sl >= MJ_DOM_MAX_SLOTS ||
-            !(ro_slots & (1ULL << sl)) || !(f->slot_is_obj & (1ULL << sl))) {
+            !(ro_slots & (1ULL << sl)) ||
+            !(out.slot_is_obj & (1ULL << sl))) {
             continue;
         }
         MJSlotObjFact o = f->obj[i];
@@ -2587,12 +2588,14 @@ _PyMethodOpt_DomFilterGuardableFacts(MJDomFacts *f)
             (((const PyTypeObject *)o.exact_tp)->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
             o.exact_tp = NULL;
         }
-        if (o.exact_tp != NULL &&
-            (o.exact_tp == (const void *)&PyLong_Type ||
+        /* Inline ints/floats are not pointer-space objects, so exact_tp ==
+         * PyLong_Type / PyFloat_Type cannot be guarded via val.IsObject unless
+         * slot_is_obj is proven (slot_is_int/slot_is_float are guarded via
+         * BothInlineInt/BothInlineFloat directly). */
+        if ((o.exact_tp == (const void *)&PyLong_Type ||
              o.exact_tp == (const void *)&PyFloat_Type) &&
             (o.slot < 0 || o.slot >= MJ_DOM_MAX_SLOTS ||
-             !(f->slot_is_obj & (1ULL << o.slot))))
-        {
+             !(f->slot_is_obj & (1ULL << o.slot)))) {
             o.exact_tp = NULL;
         }
         if (o.exact_tp == (const void *)&_PyNone_Type ||
@@ -5418,6 +5421,12 @@ _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins)
     if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
         PyValueBorrow v = { (uintptr_t)ins->imm };
         return PyValue_IsNull(v) || !PyValue_RefcountOnObject(v);
+    }
+    if (ins->op == _PyJIT_OP_obj_LoadField &&
+        ins->field == _PyJIT_FIELD_Interp_common_consts)
+    {
+        /* All entries in interp->common_consts[] are immortalized at init. */
+        return 1;
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     int64_t ncase = _PyJitIR_Case(ins);

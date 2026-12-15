@@ -81,7 +81,7 @@ def include_dirs(builddir):
 def resolve(name, includer, builddir):
     includer_dir = os.path.dirname(includer)
     dirs = [includer_dir]
-    if os.path.basename(includer_dir) == "passes":
+    if os.path.basename(includer_dir) in ("passes", "platform"):
         dirs.append(os.path.dirname(includer_dir))
     dirs.extend(include_dirs(builddir))
     for directory in dirs:

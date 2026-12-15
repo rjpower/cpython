@@ -36,9 +36,10 @@
 #include "jit_osr.h"
 #include "jit_target.h"
 #include "jit_trace_target.h"
-#include "generated_jit_machine.c.h"
 
 #ifdef _PY_JIT_SUPPORTED
+
+#include "generated_jit_machine.c.h"
 
 /* Maximum trace stack frame (saved registers included).  Frames above a
  * 4 KiB page are probed page-by-page in _PyTraceTarget_Prologue(). */

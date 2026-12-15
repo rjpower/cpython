@@ -8039,6 +8039,12 @@ AS_CASE([$host_cpu],
   [JIT_BACKEND_ARCH=x86_64]
 )
 
+AC_SUBST([JIT_OS_PLATFORM])
+AS_CASE([$host_os],
+  [darwin*], [JIT_OS_PLATFORM=darwin],
+  [JIT_OS_PLATFORM=linux]
+)
+
 AC_SUBST([SRCDIRS])
 SRCDIRS="\
   Modules \
@@ -8069,6 +8075,7 @@ SRCDIRS="\
   Python/regcfg \
   Python/jit \
   Python/jit/core \
+  Python/jit/core/platform \
   Python/jit/ir \
   Python/jit/target \
   Python/jit/method \

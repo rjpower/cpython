@@ -144,6 +144,7 @@ CFLAGS_EVALUATOR=@CFLAGS_EVALUATOR@
 # Python/regcfg/internal.h, and JIT subsystems cannot include each other's
 # private headers or flat Python/*.h).
 JIT_BACKEND_ARCH=	@JIT_BACKEND_ARCH@
+JIT_OS_PLATFORM=	@JIT_OS_PLATFORM@
 JIT_CORE_API_INC=	-I$(srcdir)/Python/jit/core/api
 JIT_IR_API_INC=		-I$(srcdir)/Python/jit/ir/api -I$(srcdir)/Python/jit/generated
 JIT_TARGET_API_INC=	-I$(srcdir)/Python/jit/target/api
@@ -151,7 +152,7 @@ JIT_METHOD_API_INC=	-I$(srcdir)/Python/jit/method/api
 JIT_TRACE_API_INC=	-I$(srcdir)/Python/jit/trace/api
 
 REGCFG_CFLAGS=		-I$(srcdir)/Python/regcfg
-JIT_CORE_INFRA_CFLAGS=	$(JIT_CORE_API_INC)
+JIT_CORE_INFRA_CFLAGS=	-I$(srcdir)/Python/jit/core $(JIT_CORE_API_INC)
 JIT_CORE_DISPATCH_CFLAGS=$(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_METHOD_API_INC) $(JIT_TRACE_API_INC)
 JIT_IR_CFLAGS=		-I$(srcdir)/Python/jit/ir $(JIT_CORE_API_INC) $(JIT_IR_API_INC)
 JIT_TARGET_CFLAGS=	-I$(srcdir)/Python/jit/target $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
@@ -521,6 +522,7 @@ PYTHON_OBJS=	\
 		Python/jit/core/config.o \
 		Python/jit/core/log.o \
 		Python/jit/core/memory.o \
+		Python/jit/core/platform/$(JIT_OS_PLATFORM).o \
 		Python/jit/core/policy.o \
 		Python/jit/core/unwind.o \
 		Python/jit/core/zone.o \
@@ -3524,13 +3526,20 @@ Python/jit/core/config.o: $(srcdir)/Python/jit/core/config.c $(JIT_CORE_API_HEAD
 Python/jit/core/log.o: $(srcdir)/Python/jit/core/log.c $(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) $(JIT_IR_API_INC) -o $@ $<
-Python/jit/core/memory.o: $(srcdir)/Python/jit/core/memory.c
+Python/jit/core/memory.o: $(srcdir)/Python/jit/core/memory.c \
+		$(srcdir)/Python/jit/core/platform.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
+Python/jit/core/platform/$(JIT_OS_PLATFORM).o: \
+		$(srcdir)/Python/jit/core/platform/$(JIT_OS_PLATFORM).c \
+		$(srcdir)/Python/jit/core/platform.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
 Python/jit/core/policy.o: $(srcdir)/Python/jit/core/policy.c $(JIT_CORE_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
-Python/jit/core/unwind.o: $(srcdir)/Python/jit/core/unwind.c $(JIT_CORE_API_HEADERS)
+Python/jit/core/unwind.o: $(srcdir)/Python/jit/core/unwind.c \
+		$(JIT_CORE_API_HEADERS) $(srcdir)/Python/jit/core/platform.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
 Python/jit/core/zone.o: $(srcdir)/Python/jit/core/zone.c $(JIT_CORE_API_HEADERS)

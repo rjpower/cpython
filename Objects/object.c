@@ -1661,22 +1661,30 @@ call_getattro(PyTypeObject *tp, PyValueBorrow v, PyObject *name)
     return adapt_getattro(tp->tp_getattro, tp->tp_getattr, v, name);
 }
 
+static Py_NO_INLINE _Py_COLD_FUNCTION void
+getattr_finish_error(PyValueBorrow v, PyObject *name)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyObject *cur = tstate->current_exception;
+    if (!(cur != NULL && Py_IS_TYPE(cur, (PyTypeObject *)PyExc_AttributeError) &&
+          (((PyAttributeErrorObject *)cur)->name != NULL ||
+           ((PyAttributeErrorObject *)cur)->obj != NULL)))
+    {
+        value_attribute_error_context(v, name);
+    }
+}
+
 PyValue
 (_PyValue_GetAttr)(PyValueBorrow v, PyObject *name)
 {
-    if (!PyUnicode_CheckExact(name) && _PyObject_CheckAttributeName(name) < 0) {
+    if (Py_UNLIKELY(!PyUnicode_CheckExact(name)) &&
+        _PyObject_CheckAttributeName(name) < 0)
+    {
         return PyValue_NULL;
     }
     PyValue result = call_getattro(PyValue_TYPE(v), v, name);
-    if (PyValue_IsNull(result)) {
-        PyThreadState *tstate = _PyThreadState_GET();
-        PyObject *cur = tstate->current_exception;
-        if (!(cur != NULL && Py_IS_TYPE(cur, (PyTypeObject *)PyExc_AttributeError) &&
-              (((PyAttributeErrorObject *)cur)->name != NULL ||
-               ((PyAttributeErrorObject *)cur)->obj != NULL)))
-        {
-            value_attribute_error_context(v, name);
-        }
+    if (Py_UNLIKELY(PyValue_IsNull(result))) {
+        getattr_finish_error(v, name);
     }
     return result;
 }
@@ -1690,7 +1698,9 @@ PyObject_GetAttr(PyObject *v, PyObject *name)
 _PyStatusValue
 (_PyValue_GetOptionalAttr)(PyValueBorrow v, PyObject *name)
 {
-    if (_PyObject_CheckAttributeName(name) < 0) {
+    if (Py_UNLIKELY(!PyUnicode_CheckExact(name)) &&
+        _PyObject_CheckAttributeName(name) < 0)
+    {
         return (_PyStatusValue){-1, PyValue_NULL};
     }
     PyTypeObject *tp = PyValue_TYPE(v);
@@ -2986,10 +2996,121 @@ PyValue _Py_NO_STACK_PROTECTOR
 #endif
 }
 
-_PyStatusValue
+#ifndef Py_GIL_DISABLED
+/* Resolve a cached L1 entry for _PyObject_GenericLookupAttrValue when
+   dict == NULL.  Returns 1 with *out = owned value on hit, 0 with
+   *out = PyValue_NULL on proven miss (no exception set), or -1 to fall
+   back to generic_getattr_value(). */
+static inline int
+generic_lookup_l1_entry(PyObject *obj, PyTypeObject *tp,
+                        const struct _type_cache_l1_set *set,
+                        PyValue *out)
+{
+    uint8_t meta = set->meta[0];
+    if (meta == _Py_TYPECACHE_META_NO_DICT_NONE) {
+        PyValueBorrow val = _PyValueGuarded_Load(
+            (_PyValueGuarded){set->value_bits[0]});
+        if (!PyValue_IsNull(val)) {
+            *out = PyValue_DUP(val);
+            return 1;
+        }
+        *out = PyValue_NULL;
+        return 0;
+    }
+    if (meta < _Py_TYPECACHE_META_INLINE_NONE_16_END) {
+        PyDictValues *values = (PyDictValues *)((char *)obj + sizeof(PyObject));
+        if (values->valid) {
+            if (meta < values->capacity) {
+                PyValueBorrow slot = PyValue_Borrow(values->values[meta]);
+                if (!PyValue_IsNull(slot)) {
+                    *out = PyValue_DUP(slot);
+                    return 1;
+                }
+            }
+            PyValueBorrow val = _PyValueGuarded_Load(
+                (_PyValueGuarded){set->value_bits[0]});
+            if (!PyValue_IsNull(val)) {
+                *out = PyValue_DUP(val);
+                return 1;
+            }
+            *out = PyValue_NULL;
+            return 0;
+        }
+        return -1;
+    }
+    if (meta == _Py_TYPECACHE_META_NOT_IN_KEYS_NONE) {
+        PyDictValues *values = (PyDictValues *)((char *)obj + tp->tp_basicsize);
+        if (values->valid) {
+            PyValueBorrow val = _PyValueGuarded_Load(
+                (_PyValueGuarded){set->value_bits[0]});
+            if (!PyValue_IsNull(val)) {
+                *out = PyValue_DUP(val);
+                return 1;
+            }
+            *out = PyValue_NULL;
+            return 0;
+        }
+        return -1;
+    }
+    return -1;
+}
+#endif
+
+_PyStatusValue _Py_NO_STACK_PROTECTOR
 (_PyObject_GenericLookupAttrValue)(PyValueBorrow v, PyObject *name,
                                    PyObject *dict)
 {
+#ifndef Py_GIL_DISABLED
+    if (dict == NULL) {
+        PyObject *obj = PyValue_ObjectOrNull(v);
+        if (!Py_UNLIKELY(obj == NULL)) {
+            PyTypeObject *tp = Py_TYPE(obj);
+            unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag);
+            if (!Py_UNLIKELY(version == 0)) {
+                PyInterpreterState *interp = _PyInterpreterState_GET();
+                struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
+                if (!Py_UNLIKELY(l1 == NULL)) {
+                    struct _type_cache_l1_set *set =
+                        _PyTypeCache_L1SetPtr(l1, version, name);
+                    if (!Py_UNLIKELY(set->version_tag[0] != version ||
+                                     set->name[0] != name))
+                    {
+                        assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+                        PyValue out;
+                        int rc = generic_lookup_l1_entry(obj, tp, set, &out);
+                        if (rc >= 0) {
+                            OBJECT_STAT_INC_COND(type_cache_hits,
+                                                 !_PyType_IsDunderName(name));
+                            OBJECT_STAT_INC_COND(type_cache_dunder_hits,
+                                                 _PyType_IsDunderName(name));
+                            return (_PyStatusValue){rc, out};
+                        }
+                    }
+                    else {
+                        for (uint32_t i = 1; i < _Py_TYPECACHE_L1_WAYS; i++) {
+                            if (set->version_tag[i] == version &&
+                                set->name[i] == name)
+                            {
+                                assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
+                                _PyTypeCache_L1PromoteWay(set, i);
+                                PyValue out;
+                                int rc = generic_lookup_l1_entry(obj, tp, set, &out);
+                                if (rc >= 0) {
+                                    OBJECT_STAT_INC_COND(type_cache_hits,
+                                                         !_PyType_IsDunderName(name));
+                                    OBJECT_STAT_INC_COND(type_cache_dunder_hits,
+                                                         _PyType_IsDunderName(name));
+                                    return (_PyStatusValue){rc, out};
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+#endif
     PyValue res = generic_getattr_value(v, name, dict, 1);
     if (!PyValue_IsNull(res)) {
         return (_PyStatusValue){1, res};
@@ -3001,7 +3122,9 @@ Py_VALUE_ENTRY PyObject *
 _PyObject_GenericGetAttrWithDict(PyObject *obj, PyObject *name,
                                  PyObject *dict, int suppress)
 {
-    if (_PyObject_CheckAttributeName(name) < 0) {
+    if (Py_UNLIKELY(!PyUnicode_CheckExact(name)) &&
+        _PyObject_CheckAttributeName(name) < 0)
+    {
         return NULL;
     }
     return _PyValue_THUNK_EXIT(

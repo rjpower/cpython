@@ -713,6 +713,9 @@ gc_prefetch_container_backing(PyObject *op)
             if (mp->ma_values != NULL) {
                 __builtin_prefetch(mp->ma_values, 0, 3);
             }
+            else {
+                __builtin_prefetch((const char *)mp->ma_keys + 64, 0, 1);
+            }
         }
     }
     else if (tp == &PyList_Type) {
@@ -1018,6 +1021,9 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
     // (skipped when gather_page_visitor already initialized them in L1).
     if (pre_rt == NULL) {
         for (Py_ssize_t i = 0; i < n; i++) {
+            if (i + 24 < n) {
+                __builtin_prefetch(citems[i + 24], 0, 1);
+            }
             if (i + 8 < n) {
                 __builtin_prefetch(citems[i + 8], 1, 3);
             }
@@ -1255,6 +1261,9 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
     Py_ssize_t qcount = 0;
     Py_ssize_t zero_count = 0;
     for (Py_ssize_t i = 0; i < n; i++) {
+        if (i + 24 < n) {
+            __builtin_prefetch(citems[i + 24], 0, 1);
+        }
         if (i + 8 < n) {
             __builtin_prefetch(citems[i + 8], 1, 3);
         }
@@ -1525,6 +1534,9 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
         PyObject **uitems = unreachable_out->items;
         Py_ssize_t ucount = unreachable_out->count;
         for (Py_ssize_t i = 0; i < zero_count; i++) {
+            if (i + 16 < zero_count) {
+                __builtin_prefetch(citems[i + 16], 0, 1);
+            }
             PyObject *op = citems[i];
             if (op->ob_gc_bits & _PyGC_BITS_COLLECTING) {
                 op->ob_gc_bits &= (uint8_t)~(_PyGC_BITS_HAS_EDGE | _PyGC_BITS_HAS_GC_REF);
